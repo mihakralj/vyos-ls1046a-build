@@ -860,6 +860,17 @@ else
     echo "ERROR: $NF_FLOW_REVOKE_PATCH missing"; exit 1
 fi
 
+# Issue #53: LS1046A Lynx 10G SerDes SGMII CDR-lock recovery watchdog.
+# Wires kernel/common/files/drivers/phy/freescale/phy-fsl-lynx-10g-cdr.c into
+# drivers/phy/freescale/{Kconfig,Makefile}.
+LYNX_10G_CDR_PATCH="$COMMON_FIXES_DIR/160-ls1046a-lynx-10g-cdr.patch"
+if [ -f "$LYNX_10G_CDR_PATCH" ]; then
+    echo "### Staging $(basename "$LYNX_10G_CDR_PATCH") (LS1046A Lynx 10G SerDes SGMII CDR watchdog)"
+    cp "$LYNX_10G_CDR_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $LYNX_10G_CDR_PATCH missing"; exit 1
+fi
+
 ### ASK2 in-tree kernel patches: none.
 #
 # There is no flavor-gated patch bucket any more. This block used to stage
