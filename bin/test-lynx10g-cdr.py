@@ -1,0 +1,434 @@
+#!/usr/bin/env python3
+"""Host behavioral and wiring test for the LS1046A Lynx 10G SerDes SGMII
+CDR-lock recovery watchdog (issue #53).
+
+Verifies:
+  1. New kernel driver + shared state-machine header exist under
+     kernel/common/files/drivers/phy/freescale/.
+  2. Patch 160-ls1046a-lynx-10g-cdr.patch exists and is staged in
+     bin/ci-setup-kernel.sh.
+  3. CONFIG_PHY_FSL_LYNX_10G_CDR=y is enabled in 08-dpaa1.config.
+  4. board/dtb/mono-gateway-dk.dts defines serdes@1ea0000 (serdes1) and
+     serdes@1eb0000 (serdes2) without attaching `phys` to ethernet@ nodes.
+  5. arch/serdes-ethernet.md records eth2/mac2 on SerDes2 Lane B SGMII.
+  6. Compiles the exact C CDR state-machine header with gcc -Wall -Wextra
+     -Werror against a mock big-endian MMIO register bank and verifies all
+     silicon safety invariants (lane filtering, transient glitch filter,
+     RRST bit preservation, big-endian byte layout, backoff, race guard,
+     and strict isolation of PCIe/XFI/OFF lanes).
+"""
+
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent.parent
+
+DRIVER_C = ROOT / "kernel/common/files/drivers/phy/freescale/phy-fsl-lynx-10g-cdr.c"
+CORE_H = ROOT / "kernel/common/files/drivers/phy/freescale/phy-fsl-lynx-10g-cdr.h"
+PATCH = ROOT / "kernel/common/patches/fixes/160-ls1046a-lynx-10g-cdr.patch"
+CI_SETUP = ROOT / "bin/ci-setup-kernel.sh"
+CFG = ROOT / "kernel/common/kernel-config/08-dpaa1.config"
+DTS = ROOT / "board/dtb/mono-gateway-dk.dts"
+DOC = ROOT / "arch/serdes-ethernet.md"
+
+
+HARNESS_C = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef uint32_t u32;
+typedef uint64_t u64;
+typedef uint8_t  u8;
+
+#define BIT(nr)            (1UL << (nr))
+#define GENMASK(h, l)      (((~0UL) - (1UL << (l)) + 1) & (~0UL >> (64 - 1 - (h))))
+#define FIELD_GET(mask, v) (((v) & (mask)) >> __builtin_ctzl(mask))
+
+#include "phy-fsl-lynx-10g-cdr.h"
+
+struct mock_serdes {
+    uint8_t mmio[0x2000];
+    int writes[LYNX_10G_NUM_LANES];
+    u32 write_log[32];
+    int write_log_len;
+    int sleep_us_total;
+    int tcsr3_reads[LYNX_10G_NUM_LANES];
+    /* Scripted TCSR3 sequence per lane (used while index < len) */
+    u32 scripted_tcsr3[LYNX_10G_NUM_LANES][8];
+    int scripted_tcsr3_len[LYNX_10G_NUM_LANES];
+    /* Optional GCR0 mutation fired on the Nth write or sleep */
+    bool mutate_gcr0_on_confirm;
+    u32  mutated_gcr0_val;
+    int  mutate_lane;
+    /* Track posted-write flushing readback: every GCR0 write must be read back before sleep */
+    bool pending_gcr0_flush[LYNX_10G_NUM_LANES];
+};
+
+static void mmio_put_be32(uint8_t *buf, u32 off, u32 val)
+{
+    buf[off + 0] = (val >> 24) & 0xff;
+    buf[off + 1] = (val >> 16) & 0xff;
+    buf[off + 2] = (val >>  8) & 0xff;
+    buf[off + 3] = (val >>  0) & 0xff;
+}
+
+static u32 mmio_get_be32(const uint8_t *buf, u32 off)
+{
+    return ((u32)buf[off + 0] << 24) |
+           ((u32)buf[off + 1] << 16) |
+           ((u32)buf[off + 2] <<  8) |
+           ((u32)buf[off + 3] <<  0);
+}
+
+static u32 mock_read32(void *ctx, u32 off)
+{
+    struct mock_serdes *m = ctx;
+    assert(off + 4 <= sizeof(m->mmio));
+    if (off >= 0x800 && off < 0x900) {
+        int lane = (off - 0x800) / 0x40;
+        u32 reg = (off - 0x800) % 0x40;
+        if (reg == LYNX_10G_LN_GCR0) {
+            m->pending_gcr0_flush[lane] = false;
+        } else if (reg == LYNX_10G_LN_TCSR3) {
+            int idx = m->tcsr3_reads[lane]++;
+            if (idx < m->scripted_tcsr3_len[lane]) {
+                u32 v = m->scripted_tcsr3[lane][idx];
+                mmio_put_be32(m->mmio, off, v);
+                return v;
+            }
+        }
+    }
+    return mmio_get_be32(m->mmio, off);
+}
+
+static void mock_write32(void *ctx, u32 off, u32 val)
+{
+    struct mock_serdes *m = ctx;
+    assert(off + 4 <= sizeof(m->mmio));
+    assert(off >= 0x800 && off < 0x900);
+    int lane = (off - 0x800) / 0x40;
+    u32 reg = (off - 0x800) % 0x40;
+    /* Watchdog must ONLY ever write LNaGCR0 */
+    assert(reg == LYNX_10G_LN_GCR0);
+    assert(!m->pending_gcr0_flush[lane]);
+    m->pending_gcr0_flush[lane] = true;
+    m->writes[lane]++;
+    if (m->write_log_len < 32)
+        m->write_log[m->write_log_len++] = val;
+    mmio_put_be32(m->mmio, off, val);
+}
+
+static void mock_sleep_us(void *ctx, unsigned int min_us, unsigned int max_us)
+{
+    struct mock_serdes *m = ctx;
+    assert(min_us > 0 && max_us >= min_us);
+    for (unsigned int l = 0; l < LYNX_10G_NUM_LANES; l++)
+        assert(!m->pending_gcr0_flush[l]);
+    m->sleep_us_total += (int)min_us;
+    if (m->mutate_gcr0_on_confirm && min_us >= LYNX_10G_CDR_CONFIRM_US) {
+        m->mutate_gcr0_on_confirm = false;
+        mmio_put_be32(m->mmio, LYNX_10G_LNaGCR0(m->mutate_lane), m->mutated_gcr0_val);
+    }
+}
+
+static const struct lynx_10g_cdr_ops mock_ops = {
+    .read32   = mock_read32,
+    .write32  = mock_write32,
+    .sleep_us = mock_sleep_us,
+};
+
+static void test_lane_discovery_real_dut1(void)
+{
+    /* Real DUT1 SerDes1 register dump (big-endian):
+     *   Lane 0 (A, eth1 SGMII): 0xaa611080
+     *   Lane 1 (B, eth0 SGMII): 0xaa611080
+     *   Lane 2 (C, eth4 XFI):   0x33651500
+     *   Lane 3 (D, eth3 XFI):   0x33651500
+     */
+    struct mock_serdes sd1;
+    memset(&sd1, 0, sizeof(sd1));
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(0), 0xaa611080);
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(1), 0xaa611080);
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(2), 0x33651500);
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(3), 0x33651500);
+    assert(lynx_10g_discover_sgmii_lanes(&mock_ops, &sd1) == 0x03U);
+
+    /* Real DUT1 SerDes2 register dump (big-endian):
+     *   Lane 0 (A, PCIe 3.0):   0x11650000
+     *   Lane 1 (B, eth2 SGMII): 0x22611080
+     *   Lane 2 (C, OFF):        0x111d0000
+     *   Lane 3 (D, PCIe 1.0):   0x11650000
+     */
+    struct mock_serdes sd2;
+    memset(&sd2, 0, sizeof(sd2));
+    mmio_put_be32(sd2.mmio, LYNX_10G_LNaGCR0(0), 0x11650000);
+    mmio_put_be32(sd2.mmio, LYNX_10G_LNaGCR0(1), 0x22611080);
+    mmio_put_be32(sd2.mmio, LYNX_10G_LNaGCR0(2), 0x111d0000);
+    mmio_put_be32(sd2.mmio, LYNX_10G_LNaGCR0(3), 0x11650000);
+    assert(lynx_10g_discover_sgmii_lanes(&mock_ops, &sd2) == 0x02U);
+}
+
+static void test_steady_locked_and_isolation(void)
+{
+    struct mock_serdes sd2;
+    struct lynx_10g_lane_state st[LYNX_10G_NUM_LANES];
+    struct lynx_10g_cdr_event ev;
+    memset(&sd2, 0, sizeof(sd2));
+    memset(st, 0, sizeof(st));
+
+    mmio_put_be32(sd2.mmio, LYNX_10G_LNaGCR0(0), 0x11650000);
+    mmio_put_be32(sd2.mmio, LYNX_10G_LNaTCSR3(0), 0x04000000);
+    mmio_put_be32(sd2.mmio, LYNX_10G_LNaGCR0(1), 0x22611080);
+    mmio_put_be32(sd2.mmio, LYNX_10G_LNaTCSR3(1), 0x08000000);
+    mmio_put_be32(sd2.mmio, LYNX_10G_LNaGCR0(2), 0x111d0000);
+    mmio_put_be32(sd2.mmio, LYNX_10G_LNaTCSR3(2), 0x04000000);
+    mmio_put_be32(sd2.mmio, LYNX_10G_LNaGCR0(3), 0x11650000);
+    mmio_put_be32(sd2.mmio, LYNX_10G_LNaTCSR3(3), 0x04000000);
+
+    for (unsigned int lane = 0; lane < LYNX_10G_NUM_LANES; lane++) {
+        enum lynx_10g_cdr_action act =
+            lynx_10g_cdr_poll_lane(&mock_ops, &sd2, lane, &st[lane], &ev);
+        assert(act == LYNX_10G_CDR_NONE);
+        assert(sd2.writes[lane] == 0);
+    }
+    assert(st[1].resets == 0 && st[1].glitches == 0);
+}
+
+static void test_transient_glitch_ignored(void)
+{
+    struct mock_serdes sd1;
+    struct lynx_10g_lane_state st;
+    struct lynx_10g_cdr_event ev;
+    memset(&sd1, 0, sizeof(sd1));
+    memset(&st, 0, sizeof(st));
+
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(0), 0xaa611080);
+    sd1.scripted_tcsr3[0][0] = 0x00000000; /* transient drop */
+    sd1.scripted_tcsr3[0][1] = 0x08000000; /* recovered on confirm read */
+    sd1.scripted_tcsr3_len[0] = 2;
+
+    enum lynx_10g_cdr_action act =
+        lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 0, &st, &ev);
+    assert(act == LYNX_10G_CDR_GLITCH);
+    assert(sd1.writes[0] == 0);
+    assert(st.glitches == 1);
+    assert(st.resets == 0);
+}
+
+static void test_confirmed_loss_relock_and_bit_preservation(void)
+{
+    struct mock_serdes sd1;
+    struct lynx_10g_lane_state st;
+    struct lynx_10g_cdr_event ev;
+    memset(&sd1, 0, sizeof(sd1));
+    memset(&st, 0, sizeof(st));
+
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(1), 0xaa611080);
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaRECR1(1), 0x0000001f);
+    sd1.scripted_tcsr3[1][0] = 0x00000000; /* initial read: unlocked */
+    sd1.scripted_tcsr3[1][1] = 0x00000000; /* confirm read: still unlocked */
+    sd1.scripted_tcsr3[1][2] = 0x00000000; /* 1st poll after RRST: locking */
+    sd1.scripted_tcsr3[1][3] = 0x08000000; /* 2nd poll after RRST: locked! */
+    sd1.scripted_tcsr3_len[1] = 4;
+
+    enum lynx_10g_cdr_action act =
+        lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 1, &st, &ev);
+    assert(act == LYNX_10G_CDR_RELOCKED);
+    assert(sd1.writes[1] == 2);
+    assert(sd1.write_log[0] == 0xaa211080U); /* ONLY BIT(22) cleared */
+    assert(sd1.write_log[1] == 0xaa611080U); /* exact original restored */
+    /* Verify big-endian wire bytes in MMIO */
+    assert(sd1.mmio[LYNX_10G_LNaGCR0(1) + 0] == 0xaa);
+    assert(sd1.mmio[LYNX_10G_LNaGCR0(1) + 1] == 0x61);
+    assert(sd1.mmio[LYNX_10G_LNaGCR0(1) + 2] == 0x10);
+    assert(sd1.mmio[LYNX_10G_LNaGCR0(1) + 3] == 0x80);
+    assert(st.resets == 1);
+    assert(st.relock_ok == 1);
+    assert(st.relock_fail == 0);
+    assert(st.backoff_ticks == 0);
+    assert(ev.recr1_before == 0x0000001fU);
+    assert(ev.tcsr3_before == 0x00000000U);
+    assert(ev.tcsr3_after == 0x08000000U);
+}
+
+static void test_persistent_loss_backoff_and_passive_recovery(void)
+{
+    struct mock_serdes sd1;
+    struct lynx_10g_lane_state st;
+    struct lynx_10g_cdr_event ev;
+    memset(&sd1, 0, sizeof(sd1));
+    memset(&st, 0, sizeof(st));
+
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(0), 0xaa611080);
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaTCSR3(0), 0x00000000);
+
+    /* Tick 1: first failed reset -> backoff set to 1 */
+    assert(lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 0, &st, &ev) == LYNX_10G_CDR_RELOCK_FAILED);
+    assert(st.resets == 1 && st.relock_fail == 1);
+    assert(st.backoff_ticks == 1 && st.backoff_remaining == 1);
+
+    /* Tick 2: skipped due to backoff_remaining=1 -> decremented to 0, no write */
+    int writes_before = sd1.writes[0];
+    assert(lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 0, &st, &ev) == LYNX_10G_CDR_BACKOFF);
+    assert(sd1.writes[0] == writes_before);
+
+    /* Tick 3: retry fails -> backoff doubles to 2 */
+    assert(lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 0, &st, &ev) == LYNX_10G_CDR_RELOCK_FAILED);
+    assert(st.resets == 2 && st.backoff_ticks == 2 && st.backoff_remaining == 2);
+
+    /* Run until backoff hits cap (30) */
+    for (int i = 0; i < 120; i++)
+        lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 0, &st, &ev);
+    assert(st.backoff_ticks == LYNX_10G_CDR_MAX_BACKOFF_TICKS);
+
+    /* Now PHY comes back passively while backed off */
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaTCSR3(0), 0x08000000);
+    writes_before = sd1.writes[0];
+    assert(lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 0, &st, &ev) == LYNX_10G_CDR_PASSIVE_RECOVERY);
+    assert(sd1.writes[0] == writes_before);
+    assert(st.backoff_ticks == 0 && st.backoff_remaining == 0);
+}
+
+static void test_race_guard_aborts_if_lane_reconfigured(void)
+{
+    struct mock_serdes sd1;
+    struct lynx_10g_lane_state st;
+    struct lynx_10g_cdr_event ev;
+    memset(&sd1, 0, sizeof(sd1));
+    memset(&st, 0, sizeof(st));
+
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(0), 0xaa611080);
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaTCSR3(0), 0x00000000);
+    /* Simulate firmware or another entity setting RX_PD=1 during confirm sleep */
+    sd1.mutate_gcr0_on_confirm = true;
+    sd1.mutate_lane = 0;
+    sd1.mutated_gcr0_val = 0xaa611080U | LYNX_10G_LNaGCR0_RX_PD;
+
+    assert(lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 0, &st, &ev) == LYNX_10G_CDR_NONE);
+    assert(sd1.writes[0] == 0);
+    assert(st.resets == 0);
+}
+
+static void test_confirm_recovery_after_backoff_reports_passive_recovery(void)
+{
+    struct mock_serdes sd1;
+    struct lynx_10g_lane_state st;
+    struct lynx_10g_cdr_event ev;
+    memset(&sd1, 0, sizeof(sd1));
+    memset(&st, 0, sizeof(st));
+
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(0), 0xaa611080);
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaTCSR3(0), 0x00000000);
+
+    /* Fail once -> enters backoff (ticks=1, remaining=1) */
+    assert(lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 0, &st, &ev) == LYNX_10G_CDR_RELOCK_FAILED);
+    assert(st.backoff_ticks == 1);
+    /* Consume backoff tick */
+    assert(lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 0, &st, &ev) == LYNX_10G_CDR_BACKOFF);
+    /* Retry tick: 1st read unlocked, confirm read locked -> must return PASSIVE_RECOVERY */
+    sd1.tcsr3_reads[0] = 0;
+    sd1.scripted_tcsr3[0][0] = 0x00000000;
+    sd1.scripted_tcsr3[0][1] = 0x08000000;
+    sd1.scripted_tcsr3_len[0] = 2;
+    assert(lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 0, &st, &ev) == LYNX_10G_CDR_PASSIVE_RECOVERY);
+    assert(st.backoff_ticks == 0 && st.backoff_remaining == 0);
+    assert(st.glitches == 0 && sd1.writes[0] == 2);
+    assert(!sd1.pending_gcr0_flush[0]);
+    assert(ev.tcsr3_after == 0x08000000U);
+}
+
+int main(void)
+{
+    test_lane_discovery_real_dut1();
+    test_steady_locked_and_isolation();
+    test_transient_glitch_ignored();
+    test_confirmed_loss_relock_and_bit_preservation();
+    test_persistent_loss_backoff_and_passive_recovery();
+    test_race_guard_aborts_if_lane_reconfigured();
+    test_confirm_recovery_after_backoff_reports_passive_recovery();
+    printf("OK: all 7 Lynx 10G CDR C state-machine tests passed\n");
+    return 0;
+}
+"""
+
+
+def main() -> int:
+    failures: list[str] = []
+
+    for label, path in [
+        ("driver source", DRIVER_C),
+        ("core header", CORE_H),
+        ("kernel patch", PATCH),
+    ]:
+        if not path.is_file():
+            failures.append(f"missing {label}: {path.relative_to(ROOT)}")
+
+    ci_txt = CI_SETUP.read_text()
+    if "160-ls1046a-lynx-10g-cdr.patch" not in ci_txt:
+        failures.append("bin/ci-setup-kernel.sh does not stage 160-ls1046a-lynx-10g-cdr.patch")
+
+    cfg_txt = CFG.read_text()
+    if not re.search(r"^CONFIG_PHY_FSL_LYNX_10G_CDR=y$", cfg_txt, re.M):
+        failures.append("kernel/common/kernel-config/08-dpaa1.config missing CONFIG_PHY_FSL_LYNX_10G_CDR=y")
+
+    dts_txt = DTS.read_text()
+    for needle in [
+        "serdes@1ea0000",
+        "fsl,ls1046a-serdes1",
+        "reg = <0x0 0x1ea0000 0x0 0x2000>;",
+        "serdes@1eb0000",
+        "fsl,ls1046a-serdes2",
+        "reg = <0x0 0x1eb0000 0x0 0x2000>;",
+    ]:
+        if needle not in dts_txt:
+            failures.append(f"board/dtb/mono-gateway-dk.dts missing '{needle}'")
+    if re.search(r'\bphys\s*=\s*<&serdes', dts_txt):
+        failures.append("board/dtb/mono-gateway-dk.dts must NOT attach phys=<&serdes*> to ethernet@ nodes")
+
+    doc_txt = DOC.read_text()
+    if "m2 -->|RGMII|" in doc_txt or "| `eth2` | mac2 | RGMII |" in doc_txt:
+        failures.append("arch/serdes-ethernet.md still lists eth2/mac2 as RGMII instead of SerDes2 Lane B SGMII")
+    if "0x1EB_0000" not in doc_txt or "mac2" not in doc_txt:
+        failures.append("arch/serdes-ethernet.md missing SerDes2/mac2 documentation")
+
+    if CORE_H.is_file():
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "test_cdr.c"
+            exe = Path(td) / "test_cdr"
+            src.write_text(HARNESS_C)
+            res = subprocess.run(
+                [
+                    "gcc", "-Wall", "-Wextra", "-Werror", "-O2",
+                    f"-I{CORE_H.parent}",
+                    str(src), "-o", str(exe),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode != 0:
+                failures.append(f"host C compile failed:\n{res.stderr}")
+            else:
+                run = subprocess.run([str(exe)], capture_output=True, text=True)
+                if run.returncode != 0:
+                    failures.append(f"host C test failed:\n{run.stdout}{run.stderr}")
+                else:
+                    print(run.stdout.strip())
+
+    if failures:
+        print("FAIL:")
+        for f in failures:
+            print(f"  - {f}")
+        return 1
+
+    print("PASS: Lynx 10G SerDes CDR-lock watchdog wiring, DTS, docs, and C behavioral tests")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
