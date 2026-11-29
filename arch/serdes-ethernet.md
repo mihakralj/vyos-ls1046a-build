@@ -10,10 +10,13 @@ flowchart LR
     subgraph FMAN["FMan v3"]
         m2["mEMAC2"]; m5["mEMAC5"]; m6["mEMAC6"]; m9["mEMAC9"]; m10["mEMAC10"]
     end
-    subgraph SD1["SerDes1 (0x1EA_0000)"]
+    subgraph SD1["SerDes1 (0x1EA_0000, 0x1133)"]
         lD["Lane D"]; lC["Lane C"]; lB["Lane B"]; lA["Lane A"]
     end
-    m2 -->|RGMII| PHY2["RGMII PHY → eth2"]
+    subgraph SD2["SerDes2 (0x1EB_0000, 0x5A06)"]
+        s2B["Lane B"]
+    end
+    m2 -->|SGMII| s2B --> eth2
     m5 -->|SGMII| lB --> eth0
     m6 -->|SGMII| lA --> eth1
     m9 -->|XFI 10G| lD --> eth3
@@ -24,8 +27,10 @@ flowchart LR
 
 ## 1. SerDes topology
 
-Two SerDes blocks, **4 lanes each**, fully RCW-driven. SerDes1 carries **all FMan networking**;
-SerDes2 is PCIe/SATA. Lane rate 1.25–10.3125 Gbaud; two PLLs per block.
+Two SerDes blocks, **4 lanes each**, fully RCW-driven. SerDes1 (`SRDS_PRTCL_S1 = 0x1133`) carries
+`eth0`, `eth1`, `eth3`, and `eth4`; SerDes2 (`SRDS_PRTCL_S2 = 0x5A06`) carries PCIe on Lanes A/D
+and **SGMII `eth2` (FM1-MAC2) on Lane B** (`0x01EB0840`). Lane rate 1.25–10.3125 Gbaud; two PLLs
+per block.
 
 | Block | Base | RCW protocol field |
 |---|---|---|
@@ -94,7 +99,7 @@ Features: 8 exact-match MAC addrs + 64-bin multicast hash; promiscuous; 802.3x P
 EEE (802.3az) on 10G; VLAN single+double-tag detect; full RMON/MIB-II stats; magic-packet WoL.
 
 - **10G path** (`IFMODE=00`) is used for XFI **and** SGMII/2.5G via SerDes.
-- **RGMII** (`IFMODE=10`,`RG=1`) needs a 125 MHz `RGMII_CLKREF125` input (board mac2/3 RGMII PHY).
+- **RGMII** (`IFMODE=10`,`RG=1`) needs a 125 MHz `RGMII_CLKREF125` input (FMan MAC3/MAC4 only; unused on Mono Gateway DK).
 - **MDIO:** each MAC has an **internal** MDIO (on-chip PCS — Clause 22 for SGMII) and **external** MDIO
   (off-chip PHY). XFI/KR PCS uses **Clause 45** (`ENC45=1`). `MDIO_CLK_DIV` default 40 (ratio 81), max
   internal MDC 10 MHz — **don't change for internal MDIO**.
@@ -117,11 +122,11 @@ Reconciling silicon MACs → Linux netdevs (ASK2 spec §2.3). The SoC has 8 mEMA
 
 | netdev | MAC | PHY/lane |
 |---|---|---|
-| `eth0` | mac5 | SGMII (lane B) |
-| `eth1` | mac6 | SGMII (lane A) |
-| `eth2` | mac2 | RGMII |
-| `eth3` | mac9 | XFI 10G (lane D, TECR0 0x8D8) |
-| `eth4` | mac10 | XFI 10G (lane C, TECR0 0x898) |
+| `eth0` | mac5 | SGMII (SerDes1 lane B, `0x01EA0840`) |
+| `eth1` | mac6 | SGMII (SerDes1 lane A, `0x01EA0800`) |
+| `eth2` | mac2 | SGMII (SerDes2 lane B, `0x01EB0840`) |
+| `eth3` | mac9 | XFI 10G (SerDes1 lane D, `0x01EA08C0`, TECR0 0x8D8) |
+| `eth4` | mac10 | XFI 10G (SerDes1 lane C, `0x01EA0880`, TECR0 0x898) |
 | `OP1` | fman0-oh@2 | offline — **IPsec reinject** (SEC→FMan, [`sec-caam.md`](sec-caam.md)) |
 | `OP2` | fman0-oh@3 | offline — **bridge flood / multicast replicate** |
 
