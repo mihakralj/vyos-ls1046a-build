@@ -5,14 +5,15 @@
 #   DUT=vyos@192.168.1.185 PORT=eth3 CYCLES=100 PEER=10.99.1.112 bash bin/testrig-port-loop.sh
 # Never run on eth0 (SSH lifeline) and never while the A8 soak owns the DUT.
 set -u
-DUT=${DUT:-vyos@192.168.1.185}; PORT=${PORT:-eth3}; CYCLES=${CYCLES:-100}
+. "$(dirname "$0")/testrig-env.sh"
+DUT=${DUT:-${ASK2_DUT:-vyos@192.168.1.185}}; PORT=${PORT:-eth3}; CYCLES=${CYCLES:-100}
 case $PORT in
   eth3) HW=0x10; PEER=${PEER:-10.99.1.112} ;;
   eth4) HW=0x11; PEER=${PEER:-10.99.2.113} ;;
   *) echo "PORT must be eth3 or eth4" >&2; exit 2 ;;
 esac
 KEY=${RIG_KEY:-$HOME/.ssh/vyos_key}
-d(){ ssh -i "$KEY" -o ConnectTimeout=10 "$DUT" "$@"; }
+d(){ ssh -n -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 "$DUT" "$@"; }
 fail=0
 chk(){ if [ "$2" = "$3" ]; then echo "PASS $1 ($3)"; else echo "FAIL $1: got '$2' want '$3'"; fail=$((fail+1)); fi; }
 used(){ d "sudo cat /sys/kernel/debug/fman_pcd/0/muram_budget | awk '/^used/{print \$2}'"; }

@@ -10,13 +10,20 @@
 # stops hitting. Builds the bridge with ip(8): REBOOT the DUT afterwards.
 # Settings: DUT (SSH target), GEN1/GEN2, NS (generator netns, empty = root namespace), IF (generator port).
 set -u
+. "$(dirname "$0")/testrig-env.sh"
+RUN_ON=${RUN_ON:-agent}
 FAILS=0
 CYCLES=${CYCLES:-100}; JOIN_EVERY=${JOIN_EVERY:-10}
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
-DUT="ssh -n $SSHO -i $HOME/.ssh/vyos_key ${DUT:-vyos@192.168.1.185}"
-D1="ssh -n $SSHO ${GEN1:-admin@192.168.1.112}"; D2="ssh -n $SSHO ${GEN2:-admin@192.168.1.113}"
+DUT="ssh -n $SSHO ${RIG_SSHK:--i $HOME/.ssh/vyos_key} ${DUT:-${ASK2_DUT:-vyos@192.168.1.185}}"
+D1="ssh -n $SSHO $RIG_SSHK ${GEN1:-admin@192.168.1.112}"
+if [ "$RUN_ON" = dell2 ]; then
+  D2="bash -c"
+else
+  D2="ssh -n $SSHO $RIG_SSHK ${GEN2:-admin@192.168.1.113}"
+fi
 NS=${NS:-}; NX=""; [ -n "$NS" ] && NX="ip netns exec $NS"
-IF=${IF:-enp1s0f0np0}
+IF=${IF:-${GEN_IF:-enp1s0f0np0}}
 M1=$($D1 "sudo $NX cat /sys/class/net/$IF/address"); M2=$($D2 "sudo $NX cat /sys/class/net/$IF/address")
 P=/sys/module/ask/parameters/bridge_offload; PCD=/sys/kernel/debug/fman_pcd/0; BR=br-b6
 ERR='F-256|SYNC timed out|DMA bus error|WARNING:|BUG:|Oops|circular locking|inconsistent lock|suspicious RCU|re-engage failed'

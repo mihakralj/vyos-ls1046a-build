@@ -42,10 +42,15 @@ RIG_NS=${RIG_NS:-}
 if [ -n "$RIG_NS" ]; then IFG=$GEN_IF_NS; NSX="ip netns exec $RIG_NS "; else IFG=$GEN_IF; NSX=""; fi
 
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
+RUN_ON=${RUN_ON:-agent}
 dut(){ ssh -n $SSHO $RIG_SSHK "$ASK2_DUT" "$1"; }
 # generator commands go in on stdin and run as root (inside RIG_NS when set)
 g1(){ ssh $SSHO $RIG_SSHK "$GEN1" "sudo ${NSX}bash -s" <<< "$1"; }
-g2(){ ssh $SSHO $RIG_SSHK "$GEN2" "sudo ${NSX}bash -s" <<< "$1"; }
+if [ "$RUN_ON" = dell2 ]; then
+  g2(){ sudo ${NSX}bash -s <<< "$1"; }
+else
+  g2(){ ssh $SSHO $RIG_SSHK "$GEN2" "sudo ${NSX}bash -s" <<< "$1"; }
+fi
 PCD=/sys/kernel/debug/fman_pcd/0
 ERR='F-256|SYNC timed out|DMA bus error|WARNING:|BUG:|Oops|Call trace|circular locking|suspicious RCU|re-engage failed|RX-deaf|Err FD'
 TAG=pppoe-res-$$; FAILS=0
