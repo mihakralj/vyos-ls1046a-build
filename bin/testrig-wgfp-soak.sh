@@ -12,17 +12,27 @@
 #             software-accounted buffer consumption; sink queues and fe_flow must be empty afterwards.
 #             Refuses kernels without the validated frm_cnt_encoding=host stats marker.
 set -u
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+. "$SCRIPT_DIR/testrig-env.sh"
+RUN_ON=${RUN_ON:-agent}
+rig_require ASK2_DUT GEN1
+[ "$RUN_ON" = dell2 ] || rig_require GEN2
 MODE=${1:-}; DUR=${DUR:-600}; PORT_BASE=${PORT_BASE:-5241}
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
-dut(){ ssh -n $SSHO -i $HOME/.ssh/vyos_key vyos@192.168.1.185 "$1"; }
-D1="ssh -n $SSHO admin@192.168.1.112"; D2="ssh -n $SSHO admin@192.168.1.113"
+dut(){ ssh -n $SSHO $RIG_SSHK "$ASK2_DUT" "$1"; }
+D1="ssh -n $SSHO $RIG_SSHK $GEN1"
+if [ "$RUN_ON" = dell2 ]; then
+  D2="bash -c"
+else
+  D2="ssh -n $SSHO $RIG_SSHK $GEN2"
+fi
 WP=/sys/module/wireguard/parameters/wgfp_peer; WL=/sys/module/wireguard/parameters/wgfp_peer_lease
 LEASE_TOKEN=${WG_LEASE_TOKEN:-$(cat "${WG_STATE_PATH:-/tmp/wg-rig}.single-lease/token" 2>/dev/null)}
 DBG=/sys/kernel/debug/dpaa_wgfp
 bp(){
   case "$1" in eth3|eth4) ;; *) echo "invalid pool interface: $1" >&2; return 2;; esac
-  ssh $SSHO -i "$HOME/.ssh/vyos_key" vyos@192.168.1.185 sudo -n python3 - "$1" \
-    < "$(dirname "$0")/bman-pool-count.py"
+  ssh $SSHO $RIG_SSHK "$ASK2_DUT" sudo -n python3 - "$1" \
+    < "$SCRIPT_DIR/bman-pool-count.py"
 }
 bp_accounted(){
   local stats count
@@ -94,12 +104,18 @@ soak)
   server_pids=(); client_pids=(); server_files=(); client_files=()
   bound=0; snap_owned=0
   stop_owned(){
-    local side=$1 pid started port host
+    local side=$1 pid started port
     IFS=: read -r pid started port <<< "$2"
     [[ $pid =~ ^[0-9]+$ && $started =~ ^[0-9]+$ && $port =~ ^[0-9]+$ && $pid -gt 1 ]] || return 1
-    if [ "$side" = server ]; then host=admin@192.168.1.113; else host=admin@192.168.1.112; fi
-    ssh $SSHO "$host" python3 - "$pid" "$started" "$side" "$port" \
-      < "$(dirname "$0")/testrig-wgfp-stop.py"
+    if [ "$side" = server ] && [ "$RUN_ON" = dell2 ]; then
+      python3 - "$pid" "$started" "$side" "$port" < "$SCRIPT_DIR/testrig-wgfp-stop.py"
+    elif [ "$side" = server ]; then
+      ssh $SSHO $RIG_SSHK "$GEN2" python3 - "$pid" "$started" "$side" "$port" \
+        < "$SCRIPT_DIR/testrig-wgfp-stop.py"
+    else
+      ssh $SSHO $RIG_SSHK "$GEN1" python3 - "$pid" "$started" "$side" "$port" \
+        < "$SCRIPT_DIR/testrig-wgfp-stop.py"
+    fi
   }
   owned_binding(){
     [[ $1 == on*" dev=wg0" ]]
@@ -118,7 +134,7 @@ soak)
     fi
   }
   read_iperf_result(){
-    ssh $SSHO admin@192.168.1.112 python3 - "$1" "$DUR" <<'PY'
+    ssh $SSHO $RIG_SSHK "$GEN1" python3 - "$1" "$DUR" <<'PY'
 import json
 import math
 import sys
@@ -181,10 +197,9 @@ PY
   trap cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  for host in admin@192.168.1.112 admin@192.168.1.113; do
-    ssh $SSHO "$host" "python3 -c 'import os,signal; fd=os.pidfd_open(os.getpid()); os.close(fd); assert hasattr(signal,\"pidfd_send_signal\")'" ||
-      { echo "ABORT: generator lacks Python pidfd support" >&2; exit 1; }
-  done
+  $D1 "python3 -c 'import os,signal; fd=os.pidfd_open(os.getpid()); os.close(fd); assert hasattr(signal,\"pidfd_send_signal\")'" &&
+  $D2 "python3 -c 'import os,signal; fd=os.pidfd_open(os.getpid()); os.close(fd); assert hasattr(signal,\"pidfd_send_signal\")'" ||
+    { echo "ABORT: generator lacks Python pidfd support" >&2; exit 1; }
   [[ $LEASE_TOKEN =~ ^[0-9a-f]{32}$ ]] || { echo "ABORT: no wgfp lease token (run KEEP=1 bin/testrig-wireguard.sh setup wg-v4)" >&2; exit 1; }
   current=$(dut "sudo cat $WP") || { echo "ABORT: cannot read wgfp_peer" >&2; exit 1; }
   [ "$current" = off ] || { echo "ABORT: fast path already bound; refusing to replace it" >&2; exit 1; }

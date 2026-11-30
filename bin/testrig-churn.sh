@@ -11,7 +11,7 @@ set -u
 DIP=$1 O=$2
 DELAYS=${DELAYS:-500 0} RATES=${RATES:-0 5000 20000} SECS=${SECS:-60} ELEPH_PPS=${ELEPH_PPS:-200000}
 P=/mnt/builds/wgfp/plan; mkdir -p "$O"; CSV=$O/churn.csv
-. /mnt/builds/vyos-ls1046a-build/bin/testrig-env.sh
+. "$(dirname "$0")/testrig-env.sh"
 st(){ printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a $P/STATUS; }
 D="ssh -n -o BatchMode=yes -o ConnectTimeout=20 -o IdentitiesOnly=yes -i $HOME/.ssh/vyos_key vyos@$DIP"
 T="ssh -n -o BatchMode=yes -o ConnectTimeout=20 $RIG_SSHK $GEN1"
