@@ -75,11 +75,13 @@ def check_tree(ktree: Path) -> None:
         (td_p / "g4_kg_body.h").write_text(kg_body)
         (td_p / "g4_pcd_body.h").write_text(pcd_body)
         binary = td_p / "fman_g4_dispatch"
+        extra_flags = ["-DFMAN_F332=1"] if "F-332" in pcd_c else []
         subprocess.run(
             [
                 "cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                 "-Wno-unused-parameter", "-Wno-unused-function",
                 "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                *extra_flags,
                 "-I", str(td_p), str(HARNESS), "-o", str(binary),
             ],
             check=True,
@@ -104,6 +106,11 @@ def main() -> int:
 
     if "F-323" in (ktree / PCD_C).read_text():
         check_tree(ktree)
+        # F-324 and later rewrite F-323 output, so F_323's own applied-state
+        # check only holds at the F-323 stage (where CI runs this test).
+        if "F-324" in (ktree / PCD_C).read_text():
+            print("PASS test-f323-fixup (already applied, later fixups present; ASan/UBSan only)")
+            return 0
         with tempfile.TemporaryDirectory(prefix="f323-idem-") as td:
             td_p = Path(td)
             for rel in FILES:

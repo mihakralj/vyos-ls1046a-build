@@ -21,8 +21,10 @@ typedef uint32_t u32;
 struct mutex { bool held; };
 struct keygen_scheme {
 	bool used, ekfc_only;
-	u8 hw_port_id;
+	bool use_hashing, symmetric_hash, miss_rss;
+	u8 hw_port_id, hashShift;
 	u32 next_engine, cc_base_offset, cc_bits_sel, match_vector, ekfc, base_fqid;
+	u32 hash_fqid_count;
 };
 struct fman_keygen { struct keygen_scheme schemes[FM_KG_MAX_NUM_OF_SCHEMES]; };
 struct fman_port { int unused; };
@@ -123,6 +125,38 @@ static int keygen_cls_plan0_passall(struct fman_keygen *kg, u8 port) { return 0;
 static int fman_port_set_lcv_split(struct fman_port *port, u32 a, u32 b, u32 c) { return 0; }
 static void fman_pcd_fe_v6node_set_miss_nia(struct fman_pcd *pcd, u32 node, u32 nia) { }
 
+#ifdef FMAN_F332
+static u8 miss_kg_sid;
+static int miss_kg_calls;
+
+static bool is_power_of_2(unsigned long n)
+{
+	return n != 0 && (n & (n - 1)) == 0;
+}
+
+static int keygen_scheme_setup_verified(struct fman_keygen *kg, u8 id)
+{
+	kg->schemes[id].used = true;
+	return 0;
+}
+
+static int keygen_scheme_clear(struct fman_keygen *kg, u8 id)
+{
+	memset(&kg->schemes[id], 0, sizeof(kg->schemes[id]));
+	return 0;
+}
+
+static int fman_pcd_fe_node_set_miss_kg(struct fman_pcd *pcd, u32 node, u8 rss_sid)
+{
+	(void)pcd;
+	assert(node == NODE);
+	miss_kg_sid = rss_sid;
+	miss_kg_calls++;
+	node_step = ++steps;
+	return 0;
+}
+#endif
+
 #include "kg_arm_full.h"
 
 static struct fman_keygen kg;
@@ -146,6 +180,10 @@ static void reset(void)
 	steps = node_step = rccb_step = scheme_step = cc_clear_calls = setup_calls = 0;
 	find_calls = vanish_on_find = fqid_change_on_find = 0;
 	fail_cc = fail_setup = setup_commits_before_fail = wants_v6 = false;
+#ifdef FMAN_F332
+	miss_kg_sid = 0;
+	miss_kg_calls = 0;
+#endif
 }
 
 static int arm(bool *started, u8 *saved)
@@ -218,6 +256,29 @@ int main(void)
 	wants_v6 = true;
 	assert(!arm(&started, &saved));
 	assert(!pcd.lock.held && rccb == NODE && hw_accc[3]);
+
+#ifdef FMAN_F332
+	/* F-332: hashed primary scheme allocates secondary top-down miss_rss (31)
+	 * and programs node miss NIA -> 31 before RCCB and AC_CC. */
+	reset();
+	kg.schemes[3].use_hashing = true;
+	kg.schemes[3].hash_fqid_count = 128;
+	assert(!arm(&started, &saved));
+	assert(started && !pcd.lock.held);
+	assert(miss_kg_calls == 1 && miss_kg_sid == 31);
+	assert(node_step && node_step < rccb_step && rccb_step < scheme_step);
+	assert(kg.schemes[31].used && kg.schemes[31].miss_rss &&
+	       kg.schemes[31].next_engine == 0 && kg.schemes[31].base_fqid == FQID &&
+	       kg.schemes[31].hash_fqid_count == 128);
+
+	/* F-332 rollback: RCCB SYNC failure unbinds and clears miss_rss slot 31. */
+	reset();
+	kg.schemes[3].use_hashing = true;
+	kg.schemes[3].hash_fqid_count = 128;
+	fail_cc = true;
+	assert(arm(&started, &saved) == -ETIMEDOUT);
+	assert(!kg.schemes[31].used && !rccb && cc_clear_calls == 1 && !pcd.lock.held);
+#endif
 
 	puts("FE arm: F-311 RCCB+SYNC+CC_EN before AC_CC; failed scheme write keeps RCCB");
 	return 0;

@@ -387,7 +387,7 @@ static int ask_neigh_netevent(struct notifier_block *nb,
 			ev->cache_gen = cur_gen;
 			spin_unlock_bh(&ask_neigh_ev_lock);
 			atomic_inc(&ask_neigh_ev_coalesced);
-			schedule_work(&ask_neigh_work);
+			queue_work(ask_ctrl_wq, &ask_neigh_work);
 			return NOTIFY_DONE;
 		}
 	}
@@ -437,7 +437,7 @@ static int ask_neigh_netevent(struct notifier_block *nb,
 	ask_neigh_ev_count++;
 	spin_unlock_bh(&ask_neigh_ev_lock);
 
-	schedule_work(&ask_neigh_work);
+	queue_work(ask_ctrl_wq, &ask_neigh_work);
 	return NOTIFY_DONE;
 }
 

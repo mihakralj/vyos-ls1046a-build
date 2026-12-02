@@ -778,6 +778,31 @@ static void dpaa_ceetm_quarantine_class(struct dpaa_ceetm_class *cls,
 			   cls->cq_prio, reason);
 }
 
+static int dpaa_ceetm_parse_rates(const struct tc_htb_qopt_offload *opt,
+				  u64 *rate_bps, u64 *ceil_bps)
+{
+	struct qm_ceetm_rate tr;
+	u64 excess_bps;
+	int err;
+
+	if (check_mul_overflow(opt->rate, 8ULL, rate_bps) ||
+	    check_mul_overflow(opt->ceil, 8ULL, ceil_bps)) {
+		NL_SET_ERR_MSG_MOD(opt->extack,
+				   "CEETM shaper rate exceeds 64-bit bps");
+		return -ERANGE;
+	}
+	excess_bps = *ceil_bps > *rate_bps ? *ceil_bps - *rate_bps : 0;
+	err = qman_ceetm_bps2tokenrate(*rate_bps, &tr, 0);
+	if (!err)
+		err = qman_ceetm_bps2tokenrate(excess_bps, &tr, 0);
+	if (err) {
+		NL_SET_ERR_MSG_MOD(opt->extack,
+				   "CEETM shaper rate exceeds hardware token-rate ceiling");
+		return err;
+	}
+	return 0;
+}
+
 static int dpaa_ceetm_chan_set_rates(struct net_device *net_dev,
 				     struct dpaa_ceetm_chan *ch,
 				     u64 rate_bps, u64 ceil_bps)
@@ -1614,6 +1639,12 @@ static int dpaa_ceetm_htb_leaf_alloc(struct net_device *net_dev,
 		}
 	}
 
+	if (opt->parent_classid == TC_HTB_CLASSID_ROOT) {
+		err = dpaa_ceetm_parse_rates(opt, &rate_bps, &ceil_bps);
+		if (err)
+			return err;
+	}
+
 	/* Pair PRE_CHANGE with POST_CHANGE so ASK2's transition fence stays
 	 * balanced and any pre-existing HW flow carrying ct->mark == minor
 	 * (previously on defcls) re-admits onto the new leaf class immediately. */
@@ -1638,8 +1669,6 @@ static int dpaa_ceetm_htb_leaf_alloc(struct net_device *net_dev,
 					   "no free CEETM channel");
 			return -ENOSPC;
 		}
-		rate_bps = opt->rate * 8;
-		ceil_bps = opt->ceil * 8;
 		err = dpaa_ceetm_chan_build(net_dev, ceetm, ch, minor,
 					    rate_bps, ceil_bps);
 		if (err) {
@@ -1941,8 +1970,9 @@ static int dpaa_ceetm_htb_node_modify(struct net_device *net_dev,
 	/* Inner 2-level channel rate/ceil modify (live via QMan MC, 0 drops). */
 	ch = dpaa_ceetm_find_inner_chan(ceetm, minor);
 	if (ch) {
-		rate_bps = opt->rate * 8;
-		ceil_bps = opt->ceil * 8;
+		err = dpaa_ceetm_parse_rates(opt, &rate_bps, &ceil_bps);
+		if (err)
+			return err;
 		err = dpaa_ceetm_chan_set_rates(net_dev, ch, rate_bps, ceil_bps);
 		if (err) {
 			NL_SET_ERR_MSG_MOD(opt->extack,
@@ -2027,8 +2057,9 @@ static int dpaa_ceetm_htb_node_modify(struct net_device *net_dev,
 		return 0;
 	}
 
-	rate_bps = opt->rate * 8;
-	ceil_bps = opt->ceil * 8;
+	err = dpaa_ceetm_parse_rates(opt, &rate_bps, &ceil_bps);
+	if (err)
+		return err;
 	err = dpaa_ceetm_chan_set_rates(net_dev, ch, rate_bps, ceil_bps);
 	if (err) {
 		NL_SET_ERR_MSG_MOD(opt->extack,

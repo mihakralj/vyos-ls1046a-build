@@ -349,6 +349,17 @@ verify_vendor_ports(){
   ' "$1"
 }
 
+# Pre-flight single-flow UDP RX-queue spread check (catches dirty X710 GLQF_HASH_INSET after DPDK/TRex).
+if [ "${SKIP_RSS_CHECK:-0}" != 1 ] && [ -x "$HERE/testrig-gen-tune.sh" ] &&
+   { [ "$DUT_KIND" = ask2 ] || [ "$DUT_KIND" = vendor ]; }; then
+  RIG_NS="$RIG_NS" RSS_IPERF_PORT="$IPERF_PORT" "$HERE/testrig-gen-tune.sh" rss-check || {
+    echo "ERROR: generator X710 RSS sanity check failed; reset X710 (bin/testrig-gen-tune.sh globr) or set SKIP_RSS_CHECK=1 to override" >&2
+    exit 1
+  }
+fi
+
+HW_RATIO_MAX=${HW_RATIO_MAX:-1.35}
+STRICT_HW_RATIO=${STRICT_HW_RATIO:-0}
 echo "ts,cell,gbps,dut_busy,dut_softirq,gen_cpu,retrans,hw_pkts,data_pkts_est,hw_ratio,verdict" > "$OUT"
 printf '%-15s %7s %6s %6s %6s %8s %12s %6s  %s\n' cell Gbit/s busy% sirq% gen% retrans hw_pkts ratio verdict
 
@@ -490,9 +501,21 @@ EOS
     hw=$(( est > krx ? est - krx : 0 ))
   fi
   ratio=$(awk -v h="$hw" -v e="$est" 'BEGIN{if(e>0) printf "%.2f", h/e; else print "0"}')
-  verdict=$(awk -v r="$ratio" -v g="$gbps" 'BEGIN{if(g<0.1) print "FAIL(no traffic)"; else if(r>=0.9) print "HW"; else if(r>=0.1) print "PARTIAL"; else print "SW"}')
+  verdict=$(awk -v r="$ratio" -v g="$gbps" -v rmax="$HW_RATIO_MAX" -v strict="$STRICT_HW_RATIO" 'BEGIN{
+    if(g<0.1) print "FAIL(no traffic)";
+    else if(r>rmax) print (strict==1 ? "FAIL(REORDER)" : "WARN(REORDER?)");
+    else if(r>=0.9) print "HW";
+    else if(r>=0.1) print "PARTIAL";
+    else print "SW"
+  }')
+  if [[ "$verdict" == *REORDER* ]]; then
+    echo "WARNING: $tag hw_ratio=$ratio exceeds HW_RATIO_MAX=$HW_RATIO_MAX — possible generator X710 RSS corruption / intra-flow reordering (run bin/testrig-gen-tune.sh rss-check / globr)" >&2
+  fi
   printf '%-15s %7s %6s %6s %6s %8s %12s %6s  %s\n' "$tag" "$gbps" "$busy" "$sirq" "$gen" "$rt" "$hw" "$ratio" "$verdict"
   echo "$(date +%H:%M:%S),$tag,$gbps,$busy,$sirq,$gen,$rt,$hw,$est,$ratio,$verdict" >> "$OUT"
+  if [ "$STRICT_HW_RATIO" = 1 ] && [[ "$verdict" == "FAIL(REORDER)" ]]; then
+    exit 1
+  fi
   sleep 8
 done
 echo "csv: $OUT"
