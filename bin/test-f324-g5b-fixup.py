@@ -256,7 +256,8 @@ static struct fman_pcd_fe_port *fman_pcd_fe_port_find(struct fman_pcd *pcd, u8 p
     return pid == pcd->port.port_id ? &pcd->port : NULL;
 }
 static u32 fman_pcd_resolve_miss_fqid(struct fman_pcd *pcd, u8 pid) { (void)pcd; (void)pid; return 0x300; }
-static int fman_pcd_kg_port_get_miss_rss_scheme(struct fman_pcd *pcd, u8 pid, u8 *sid_out) {
+/* Called only once F-332 has run; at the F-324 CI stage it is unused. */
+static int __attribute__((unused)) fman_pcd_kg_port_get_miss_rss_scheme(struct fman_pcd *pcd, u8 pid, u8 *sid_out) {
     (void)pcd; (void)pid; (void)sid_out; return -ENOENT;
 }
 static bool fman_pcd_fe_primary_has_hxs_conflict(struct fman_pcd_fe_port *fp, u8 hxs) {
