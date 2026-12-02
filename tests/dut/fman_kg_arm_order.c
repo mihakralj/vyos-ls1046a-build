@@ -11,6 +11,7 @@ typedef uint32_t u32;
 #define FM_KG_MAX_NUM_OF_SCHEMES 32
 #define pr_info(...) ((void)0)
 #define pr_warn(...) ((void)0)
+#define pr_warn_ratelimited(...) ((void)0)
 #define pr_err(...) ((void)0)
 #define EXPORT_SYMBOL_GPL(x)
 
