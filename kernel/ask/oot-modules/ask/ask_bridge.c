@@ -72,6 +72,10 @@
 #include <linux/module.h>
 #include <linux/unaligned.h>
 #include <net/switchdev.h>
+#if IS_ENABLED(CONFIG_NF_TABLES)
+#include <net/netfilter/nf_tables.h>
+#include <net/netfilter/nf_tables_core.h>
+#endif
 #include <linux/fsl/fman_pcd.h>
 #include <uapi/linux/ask/ask.h>	/* ASK_FAM_V4/V6 */
 
@@ -264,7 +268,7 @@ EXPORT_SYMBOL_GPL(ask_bridge_fe_action);
 void ask_bridge_kick(void)
 {
 	if (READ_ONCE(ask_bridge_ready))
-		schedule_work(&ask_bridge_work);
+		queue_work(ask_ctrl_wq, &ask_bridge_work);
 }
 
 /* D1 / G5b: in mixed-profile IRB mode (default), bridge members keep ROUTED on
@@ -460,6 +464,119 @@ static bool ask_bridge_vlan_ok(struct net_device *in, struct net_device *out,
 	return true;
 }
 
+static const struct nf_hook_ops ask_bridge_nf_ops;
+
+/*
+ * Return true if any bridge-family filter hook (nftables bridge chain, BPF,
+ * ebtables, or unknown module) is registered on PRE_ROUTING, FORWARD, or
+ * POST_ROUTING of init_net.  An L2_DA hardware entry matches only
+ * (DA, SA, VID, EtherType), so any L3/L4 bridge rule would be bypassed
+ * (we-are-mono/ASK A476).  br_netfilter's own default hooks (loaded on VyOS
+ * with call-iptables=0, call-ip6tables=0) are allowed here and checked
+ * per-frame via ask_skb_has_nf_bridge(skb) in ask_bridge_hook(). Note:
+ * brnet->call_iptables is module-private in br_netfilter, so toggling
+ * bridge-nf-call-iptables 0->1 at runtime blocks all new offloads
+ * immediately while existing hardware records age out after bridge_idle_sec.
+ * nftables chains that cannot drop or change a frame are allowed too (see
+ * ask_bridge_nft_chain_noop()).
+ */
+static inline bool ask_skb_has_nf_bridge(const struct sk_buff *skb)
+{
+#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+	return nf_bridge_info_exists(skb);
+#else
+	return false;
+#endif
+}
+
+/*
+ * True when an nf_tables bridge base chain cannot drop or change a frame:
+ * policy accept and no active rule, or the first active rule is an
+ * unconditional accept (optionally after a counter). VyOS renders such a
+ * chain for every unconfigured `firewall bridge <hook> filter` (default
+ * action accept), so it must not block bridge offload. Offloaded frames
+ * skip the chain's counter. RCU read side.
+ */
+static bool ask_bridge_nft_chain_noop(const struct nf_hook_ops *op)
+{
+#if IS_ENABLED(CONFIG_NF_TABLES)
+	const struct nft_chain *chain = op->priv;
+	const struct nft_expr *expr, *last;
+	const struct nft_rule *rule;
+
+	if (!chain || nft_base_chain(chain)->policy != NF_ACCEPT)
+		return false;
+	list_for_each_entry_rcu(rule, &chain->rules, list) {
+		if (!nft_is_active(&init_net, rule))
+			continue;
+		nft_rule_for_each_expr(expr, last, rule) {
+			const struct nft_immediate_expr *imm;
+
+			if (!strcmp(expr->ops->type->name, "counter"))
+				continue;
+			if (strcmp(expr->ops->type->name, "immediate"))
+				return false;
+			imm = nft_expr_priv(expr);
+			return imm->dreg == NFT_REG_VERDICT &&
+			       imm->data.verdict.code == NF_ACCEPT;
+		}
+		return false;
+	}
+	return true;
+#else
+	return false;
+#endif
+}
+
+static bool ask_bridge_nf_filtered(void)
+{
+#if IS_ENABLED(CONFIG_NETFILTER_FAMILY_BRIDGE)
+	static const unsigned int mask = BIT(NF_BR_PRE_ROUTING) |
+					 BIT(NF_BR_FORWARD) |
+					 BIT(NF_BR_POST_ROUTING);
+	const struct nf_hook_entries *e;
+	struct nf_hook_ops **ops;
+	unsigned int i, j;
+	bool filtered = false;
+
+	rcu_read_lock();
+	for (i = 0; i < ARRAY_SIZE(init_net.nf.hooks_bridge) && !filtered; i++) {
+		if (!(mask & BIT(i)))
+			continue;
+		e = rcu_dereference(init_net.nf.hooks_bridge[i]);
+		if (!e)
+			continue;
+		ops = nf_hook_entries_get_hook_ops(e);
+		for (j = 0; j < e->num_hook_entries; j++) {
+			const struct nf_hook_ops *op = READ_ONCE(ops[j]);
+
+			if (op == &ask_bridge_nf_ops)
+				continue;
+			if (op->hook_ops_type == NF_HOOK_OP_NF_TABLES &&
+			    ask_bridge_nft_chain_noop(op))
+				continue;
+			if (op->hook_ops_type != NF_HOOK_OP_UNDEFINED) {
+				filtered = true;
+				break;
+			}
+			/* Permit only br_netfilter's own fixed priorities. */
+			if ((i == NF_BR_PRE_ROUTING || i == NF_BR_FORWARD) &&
+			    op->priority == NF_BR_PRI_BRNF)
+				continue;
+			if (i == NF_BR_POST_ROUTING &&
+			    op->priority == NF_BR_PRI_LAST)
+				continue;
+			filtered = true;
+			break;
+		}
+	}
+	rcu_read_unlock();
+	return filtered;
+#else
+	return false;
+#endif
+}
+
 /*
  * Would a record with @key (in -> out, bridge VLAN @vid) be correct now?
  * Fills the ingress port, the egress FQ and the action (what the bridge
@@ -480,6 +597,7 @@ static bool ask_bridge_flow_ok(int br_ifindex, int in_ifindex, int out_ifindex,
 	u8 eport;
 
 	if (!READ_ONCE(ask_bridge_ready) || !ask_hw_bridge_offload_armed() ||
+	    ask_bridge_nf_filtered() ||
 	    !br || !in || !out || in == out || !netif_is_bridge_master(br) ||
 	    br_vlan_enabled(br) != filtering ||
 	    !ask_bridge_member_ok(in, br, iport) ||
@@ -875,7 +993,7 @@ static void ask_bridge_work_fn(struct work_struct *w)
 	for (i = 0; i < n; i++)
 		ask_bridge_admit(&ask_bridge_cand_work[i]);
 	if (ask_bridge_n_recs)	/* no-op while a pass is pending */
-		queue_delayed_work(system_wq, &ask_bridge_age_work,
+		queue_delayed_work(ask_ctrl_wq, &ask_bridge_age_work,
 				   ASK_BRIDGE_AGE_PERIOD);
 	mutex_unlock(&ask_bridge_lock);
 	/* Run class sync again after resync so any port whose stale L2 records
@@ -924,7 +1042,7 @@ static void ask_bridge_age_fn(struct work_struct *w)
 	}
 	ask_bridge_resync();
 	if (ask_bridge_n_recs)	/* no-op while a pass is pending */
-		queue_delayed_work(system_wq, &ask_bridge_age_work,
+		queue_delayed_work(ask_ctrl_wq, &ask_bridge_age_work,
 				   ASK_BRIDGE_AGE_PERIOD);
 	mutex_unlock(&ask_bridge_lock);
 	rtnl_unlock();
@@ -966,7 +1084,10 @@ static unsigned int ask_bridge_hook(void *priv, struct sk_buff *skb,
 			return NF_ACCEPT;
 		tci = skb_vlan_tag_get(skb);
 	}
+	/* Hook-table policy (ask_bridge_nf_filtered) is checked once per
+	 * candidate in ask_bridge_flow_ok(), not per frame. */
 	if (!ask_hw_bridge_offload_armed() ||
+	    ask_skb_has_nf_bridge(skb) ||
 	    (eth->h_proto != htons(ETH_P_IP) &&
 	     eth->h_proto != htons(ETH_P_IPV6)) ||
 	    !is_valid_ether_addr(eth->h_dest) ||
@@ -1401,6 +1522,8 @@ err_blocking:
 	ask_bridge_notifiers_registered = false;
 err:
 	WRITE_ONCE(ask_bridge_ready, false);
+	cancel_work_sync(&ask_bridge_work);
+	cancel_delayed_work_sync(&ask_bridge_age_work);
 	return rc;
 }
 

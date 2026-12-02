@@ -57,6 +57,7 @@
 #include <net/arp.h>
 #include <net/inet_ecn.h>
 #include <net/ip6_route.h>
+#include <net/ipv6_stubs.h>
 #include <net/neighbour.h>
 #include <net/route.h>
 #include <net/tcp.h>
@@ -1350,6 +1351,50 @@ struct wgfp_obs_ring {
 static DEFINE_PER_CPU(struct wgfp_obs_ring, wgfp_obs);
 static atomic64_t wgfp_obs_epoch = ATOMIC64_INIT(1);
 static atomic_t wgfp_quiesce_active = ATOMIC_INIT(0);
+/* Dedicated high-priority unbound workqueue for WGFP control/teardown work so
+ * nice-0 NAPI/softirq saturation cannot starve refreshes or flow withdrawals.
+ * Intentionally omits WQ_MEM_RECLAIM because workers sleep/acquire locks. */
+static struct workqueue_struct *wgfp_ctrl_wq;
+
+static inline struct workqueue_struct *wgfp_wq(void)
+{
+	struct workqueue_struct *wq = READ_ONCE(wgfp_ctrl_wq);
+
+	return wq ? wq : system_unbound_wq;
+}
+
+static bool wgfp_outer_ct_natted(struct net *net, u8 family,
+				 const void *saddr, const void *daddr,
+				 __be16 sport, __be16 dport)
+{
+#if IS_REACHABLE(CONFIG_NF_CONNTRACK)
+	struct nf_conntrack_tuple tuple = {};
+	struct nf_conntrack_tuple_hash *h;
+	bool natted = false;
+
+	tuple.src.l3num = family;
+	tuple.dst.protonum = IPPROTO_UDP;
+	tuple.src.u.udp.port = sport;
+	tuple.dst.u.udp.port = dport;
+	if (family == AF_INET) {
+		tuple.src.u3.ip = *(const __be32 *)saddr;
+		tuple.dst.u3.ip = *(const __be32 *)daddr;
+	} else {
+		tuple.src.u3.in6 = *(const struct in6_addr *)saddr;
+		tuple.dst.u3.in6 = *(const struct in6_addr *)daddr;
+	}
+	h = nf_conntrack_find_get(net, &nf_ct_zone_dflt, &tuple);
+	if (h) {
+		struct nf_conn *ct = nf_ct_tuplehash_to_ctrack(h);
+
+		natted = !!(ct->status & IPS_NAT_MASK);
+		nf_ct_put(ct);
+	}
+	return natted;
+#else
+	return false;
+#endif
+}
 
 /* On by default: WireGuard offload follows the port offload, and a bound
  * peer's receive side is accelerated like its transmit side (the P6, P2b-3
@@ -1390,6 +1435,14 @@ static bool wgfp_resolve_l2_path(struct net_device *dev,
 {
 	memset(out, 0, sizeof(*out));
 	if (!dev || !netif_running(dev))
+		return false;
+	/* VRF members get a per-VRF conntrack zone (VyOS vrf_zones) that the
+	 * default-zone wgfp_outer_ct_natted() cannot see, so a NATted outer
+	 * flow would look clean: keep VRF outer paths in software.
+	 * ponytail: VRF WireGuard is never offloaded; look up the VRF's zone
+	 * if that is needed.
+	 */
+	if (netif_is_l3_slave(dev) || netif_is_l3_master(dev))
 		return false;
 	if (dev->type == ARPHRD_PPP) {
 		struct net_device_path_stack stack;
@@ -1578,6 +1631,7 @@ static struct wgfp_tmpl *wgfp_tmpl4(struct wgfp_pst *pst, const struct endpoint 
 		.daddr = ep->addr4.sin_addr.s_addr,
 		.saddr = ep->src4.s_addr,
 		.fl4_dport = ep->addr4.sin_port,
+		.fl4_sport = htons(wg->incoming_port),
 		.flowi4_mark = wg->fwmark,
 		.flowi4_proto = IPPROTO_UDP,
 	};
@@ -1588,11 +1642,19 @@ static struct wgfp_tmpl *wgfp_tmpl4(struct wgfp_pst *pst, const struct endpoint 
 	struct iphdr *ip;
 	struct udphdr *udp;
 	bool resolved;
-	__be32 nh;
+	__be32 nh, saddr;
 
 	rt = ip_route_output_key(dev_net(pst->wgdev), &fl);
 	if (IS_ERR(rt))
 		return NULL;
+	if (dst_xfrm(&rt->dst))
+		goto out;
+	nh = rt_nexthop(rt, fl.daddr);
+	saddr = fl.saddr ?: inet_select_addr(rt->dst.dev, nh, RT_SCOPE_UNIVERSE);
+	if (!saddr ||
+	    wgfp_outer_ct_natted(dev_net(pst->wgdev), AF_INET, &saddr, &fl.daddr,
+				 fl.fl4_sport, fl.fl4_dport))
+		goto out;
 	rcu_read_lock();
 	resolved = wgfp_resolve_l2_path(rt->dst.dev, &path);
 	rcu_read_unlock();
@@ -1605,7 +1667,6 @@ static struct wgfp_tmpl *wgfp_tmpl4(struct wgfp_pst *pst, const struct endpoint 
 	if (!t)
 		goto out_put;
 	t->egress = dpaa_wgfp_egress(phys_dev);	/* < 0: not a DPAA port */
-	nh = rt_nexthop(rt, fl.daddr);
 	/* outer family policy: the physical port under the tunnel */
 	if (t->egress < 0 || !dpaa_wgfp_family_ok(phys_dev, AF_INET) ||
 	    !wgfp_tmpl_l2_path(t, rt->dst.dev, &path, &arp_tbl, &nh,
@@ -1623,10 +1684,10 @@ static struct wgfp_tmpl *wgfp_tmpl4(struct wgfp_pst *pst, const struct endpoint 
 	ip->frag_off = htons(IP_DF);
 	ip->ttl = ip4_dst_hoplimit(&rt->dst);
 	ip->protocol = IPPROTO_UDP;
-	ip->saddr = fl.saddr ?: inet_select_addr(rt->dst.dev, nh, RT_SCOPE_UNIVERSE);
+	ip->saddr = saddr;
 	ip->daddr = fl.daddr;
 	udp = (struct udphdr *)(ip + 1);
-	udp->source = htons(wg->incoming_port);
+	udp->source = fl.fl4_sport;
 	udp->dest = fl.fl4_dport;
 out_put:
 	dev_put(phys_dev);
@@ -1660,11 +1721,16 @@ static struct wgfp_tmpl *wgfp_tmpl6(struct wgfp_pst *pst, const struct endpoint 
 	struct udphdr *udp;
 	bool resolved;
 
-	dst = ip6_route_output(net, NULL, &fl);
-	if (dst->error)
+	dst = ipv6_stub->ipv6_dst_lookup_flow(net, NULL, &fl, NULL);
+	if (IS_ERR(dst))
+		return NULL;
+	if (dst->error || dst_xfrm(dst))
 		goto out;
 	if (ipv6_addr_any(&fl.saddr) &&
 	    ipv6_dev_get_saddr(net, dst->dev, &fl.daddr, 0, &fl.saddr))
+		goto out;
+	if (wgfp_outer_ct_natted(net, AF_INET6, &fl.saddr, &fl.daddr,
+				 fl.fl6_sport, fl.fl6_dport))
 		goto out;
 	rcu_read_lock();
 	resolved = wgfp_resolve_l2_path(dst->dev, &path);
@@ -1718,22 +1784,24 @@ static void wgfp_pst_refresh(struct work_struct *w)
 
 	if (READ_ONCE(pst->stopping))
 		return;
-	read_lock_bh(&peer->endpoint_lock);
-	ep = peer->endpoint;
-	read_unlock_bh(&peer->endpoint_lock);
-	/* No usable route, DPAA egress, neighbour or endpoint: no template,
-	 * so frames punt to the stack instead of leaving with stale headers. */
-	if (ep.addr.sa_family == AF_INET)
-		t = wgfp_tmpl4(pst, &ep);
-	else if (ep.addr.sa_family == AF_INET6)
-		t = wgfp_tmpl6(pst, &ep);
+	if (netif_running(pst->wgdev)) {
+		read_lock_bh(&peer->endpoint_lock);
+		ep = peer->endpoint;
+		read_unlock_bh(&peer->endpoint_lock);
+		/* No usable route, DPAA egress, neighbour or endpoint: no template,
+		 * so frames punt to the stack instead of leaving with stale headers. */
+		if (ep.addr.sa_family == AF_INET)
+			t = wgfp_tmpl4(pst, &ep);
+		else if (ep.addr.sa_family == AF_INET6)
+			t = wgfp_tmpl6(pst, &ep);
+	}
 	old = rcu_replace_pointer(pst->tmpl, t, true);
 	if (old)
 		kfree_rcu(old, rcu);
 	wgfp_pst_rx_sync(pst);
 	wgfp_rx_fold(pst);
 	if (!READ_ONCE(pst->stopping))
-		schedule_delayed_work(&pst->refresh, HZ);
+		queue_delayed_work(wgfp_wq(), &pst->refresh, HZ);
 }
 
 /* ---- flow table ---- */
@@ -1970,7 +2038,7 @@ static void wgfp_flow_withdraw(struct wgfp_flow *fl, atomic64_t *why)
 		fl->del = true;
 		if (why)
 			atomic64_inc(why);
-		queue_work(system_wq, &wgfp_flow_work);
+		queue_work(wgfp_wq(), &wgfp_flow_work);
 	}
 	spin_unlock_bh(&wgfp_flows_lock);
 }
@@ -2145,7 +2213,7 @@ static unsigned int wgfp_rflow_hook(void *priv, struct sk_buff *skb,
 		if (time_after(jiffies, READ_ONCE(wgfp_eg_next))) {
 			WRITE_ONCE(wgfp_eg_next, jiffies + HZ);
 			WRITE_ONCE(wgfp_eg_want, out->ifindex);
-			schedule_work(&wgfp_eg_work);
+			queue_work(wgfp_wq(), &wgfp_eg_work);
 		}
 		return NF_ACCEPT;
 	}
@@ -2479,7 +2547,7 @@ static int wgfp_rx_fast_frame(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl,
 	u64 nonce;
 
 	exp_mac = is_zero_ether_addr(fl->dst_mac) ? dev->dev_addr : fl->dst_mac;
-	if (f->len < ETH_HLEN || !(pst->wgdev->flags & IFF_UP) ||
+	if (f->len < ETH_HLEN || !netif_running(pst->wgdev) ||
 	    !ether_addr_equal(eth->h_dest, exp_mac))
 		return 0;
 	if (!wgfp_parse_l2((const u8 *)eth, f->len, &l3_off, &l3_avail,
@@ -2647,7 +2715,7 @@ static int wgfp_punt(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl,
 	return 1;
 }
 
-/* Does the template still point at the peer's endpoint?  Lockless. */
+/* Does the template still point at the peer's endpoint and local port? Lockless. */
 static bool wgfp_endpoint_matches(const struct wg_peer *peer,
 				  const struct wgfp_tmpl *t)
 {
@@ -2655,6 +2723,8 @@ static bool wgfp_endpoint_matches(const struct wg_peer *peer,
 							   sizeof(*udp));
 
 	if (READ_ONCE(peer->endpoint.addr.sa_family) != t->family)
+		return false;
+	if (udp->source != htons(READ_ONCE(peer->device->incoming_port)))
 		return false;
 	if (t->family == AF_INET)
 		return READ_ONCE(peer->endpoint.addr4.sin_addr.s_addr) ==
@@ -2682,7 +2752,8 @@ static int wgfp_rx_frame(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl)
 	u32 len, hl, udp_len;
 	bool plain;
 
-	if (!dev || !(dev->flags & IFF_UP))
+	if (!dev || !(dev->flags & IFF_UP) ||
+	    !fl->pst || !netif_running(fl->pst->wgdev))
 		return 0;
 	if (READ_ONCE(wgfp_rx_fast)) {
 		if (wgfp_rx_fast_frame(f, fl, dev))
@@ -2786,6 +2857,8 @@ static int wgfp_peer_frame(void *priv, struct dpaa_wgfp_frame *f)
 		return wgfp_rx_frame(f, fl);
 	pst = fl->pst;
 	peer = pst->peer;
+	if (unlikely(!netif_running(pst->wgdev)))
+		goto decline;
 	mtu = READ_ONCE(pst->wgdev->mtu);
 
 	/* Oversize (the stack fragments or sends ICMP) and a removed peer are
@@ -2831,7 +2904,7 @@ static int wgfp_peer_frame(void *priv, struct dpaa_wgfp_frame *f)
 		 * synchronize_rcu() before the refresh work is cancelled for good. */
 		if (unlikely(!wgfp_endpoint_matches(peer, t))) {
 			if (!READ_ONCE(pst->stopping))
-				mod_delayed_work(system_wq, &pst->refresh, 0);
+				mod_delayed_work(wgfp_wq(), &pst->refresh, 0);
 			goto decline;
 		}
 		kp = rcu_dereference(peer->keypairs.current_keypair);
@@ -2847,7 +2920,7 @@ static int wgfp_peer_frame(void *priv, struct dpaa_wgfp_frame *f)
 			    time_after(jiffies, next) &&
 			    cmpxchg(&pst->last_refresh_kick, next,
 				    jiffies + HZ / 4) == next)
-				mod_delayed_work(system_wq, &pst->refresh, 0);
+				mod_delayed_work(wgfp_wq(), &pst->refresh, 0);
 			goto decline;
 		}
 		ctr = (u64)atomic64_inc_return(&kp->sending_counter) - 1;
@@ -2951,7 +3024,7 @@ void wg_fastpath_rx_observe(struct wg_device *wg, struct sk_buff *skb)
 	const struct udphdr *udp;
 	u32 avail;
 
-	if (!wg || !skb || !wg->dev || !skb->skb_iif)
+	if (!wg || !skb || !wg->dev || !netif_running(wg->dev) || !skb->skb_iif)
 		return;
 	if ((u8 *)skb_transport_header(skb) < skb->head ||
 	    (u8 *)(udp_hdr(skb) + 1) > skb_tail_pointer(skb))
@@ -2986,6 +3059,8 @@ void wg_fastpath_rx_observe(struct wg_device *wg, struct sk_buff *skb)
 	t.dport = udp->dest;
 	t.proto = IPPROTO_UDP;
 
+	/* No conntrack lookup here (per packet): wgfp_pst_rx_sync() checks NAT
+	 * on the observed tuple before it admits a record. */
 	ring = this_cpu_ptr(&wgfp_obs);
 	o = &ring->e[ring->next++ % WGFP_OBS_PER_CPU];
 	WRITE_ONCE(ring->seq, ring->seq + 1);
@@ -2999,13 +3074,16 @@ void wg_fastpath_rx_observe(struct wg_device *wg, struct sk_buff *skb)
 	WRITE_ONCE(ring->seq, ring->seq + 1);
 }
 
-/* Find a fresh observation of @pst's current endpoint on any port. */
+/* Find the newest fresh observation of @pst's current endpoint and listen-port. */
 static bool wgfp_rx_observed(struct wgfp_pst *pst, struct dpaa_wgfp_tuple *rt,
 			     int *ifindex)
 {
 	u64 cur_epoch = atomic64_read(&wgfp_obs_epoch);
-	unsigned long now = jiffies;
-	int cpu;
+	__be16 want_dport = htons(READ_ONCE(pst->peer->device->incoming_port));
+	unsigned long now = jiffies, best_jiffies = 0;
+	struct dpaa_wgfp_tuple best_rt = {};
+	int cpu, best_ifindex = 0;
+	bool found = false;
 	unsigned int i;
 
 	for_each_possible_cpu(cpu) {
@@ -3017,25 +3095,33 @@ static bool wgfp_rx_observed(struct wgfp_pst *pst, struct dpaa_wgfp_tuple *rt,
 			continue;
 		smp_rmb();
 		for (i = 0; i < WGFP_OBS_PER_CPU; i++) {
-			struct wgfp_obs *o = &ring->e[i];
+			struct wgfp_obs cand = ring->e[i];
 
-			if (!o->t.family ||
-			    o->wg_ifindex != pst->wgdev->ifindex ||
-			    o->ifindex <= 0 ||
-			    o->epoch != cur_epoch ||
-			    time_after(now, o->jiffies + WGFP_OBS_TTL))
-				continue;
-			if (!wgfp_endpoint_is(pst->peer, &o->t))
-				continue;
-			*rt = o->t;
-			*ifindex = o->ifindex;
 			smp_rmb();
-			if (READ_ONCE(ring->seq) == seq)
-				return true;
-			break;	/* racing writer: try another CPU's ring */
+			if (READ_ONCE(ring->seq) != seq)
+				break;	/* racing writer: try another CPU's ring */
+			if (!cand.t.family ||
+			    cand.wg_ifindex != pst->wgdev->ifindex ||
+			    cand.ifindex <= 0 ||
+			    cand.epoch != cur_epoch ||
+			    cand.t.dport != want_dport ||
+			    time_after(now, cand.jiffies + WGFP_OBS_TTL))
+				continue;
+			if (!wgfp_endpoint_is(pst->peer, &cand.t))
+				continue;
+			if (!found || time_after(cand.jiffies, best_jiffies)) {
+				best_rt = cand.t;
+				best_ifindex = cand.ifindex;
+				best_jiffies = cand.jiffies;
+				found = true;
+			}
 		}
 	}
-	return false;
+	if (!found)
+		return false;
+	*rt = best_rt;
+	*ifindex = best_ifindex;
+	return true;
 }
 
 /* WGFP sinks require contiguous single-buffer RX FDs; jumbo ports (>3300 MTU)
@@ -3055,7 +3141,14 @@ static void wgfp_pst_rx_sync(struct wgfp_pst *pst)
 	int ifindex = 0;
 
 	if (READ_ONCE(wgfp_rx) && !READ_ONCE(pst->peer->is_dead) &&
-	    !READ_ONCE(pst->stopping) && wgfp_rx_observed(pst, &rt, &ifindex)) {
+	    !READ_ONCE(pst->stopping) && netif_running(pst->wgdev) &&
+	    wgfp_rx_observed(pst, &rt, &ifindex) &&
+	    !wgfp_outer_ct_natted(dev_net(pst->wgdev), rt.family,
+				  rt.family == AF_INET ? (const void *)&rt.daddr :
+							 (const void *)&rt.daddr6,
+				  rt.family == AF_INET ? (const void *)&rt.saddr :
+							 (const void *)&rt.saddr6,
+				  rt.dport, rt.sport)) {
 		struct net_device *dev = dev_get_by_index(&init_net, ifindex);
 
 		if (dev) {
@@ -3094,7 +3187,7 @@ static void wgfp_pst_rx_sync(struct wgfp_pst *pst)
 		   !ether_addr_equal(fl->dst_mac, dst_mac))) {
 		if (!fl->del) {
 			fl->del = true;
-			queue_work(system_wq, &wgfp_flow_work);
+			queue_work(wgfp_wq(), &wgfp_flow_work);
 		}
 		pst->rxfl = NULL;
 		fl = NULL;
@@ -3116,7 +3209,7 @@ static void wgfp_pst_rx_sync(struct wgfp_pst *pst)
 			pst->rxfl = fl;
 			hash_add_rcu(wgfp_flows, &fl->node, fl->hash);
 			wgfp_nflows++;
-			queue_work(system_wq, &wgfp_flow_work);
+			queue_work(wgfp_wq(), &wgfp_flow_work);
 		}
 	}
 	spin_unlock_bh(&wgfp_flows_lock);
@@ -3377,7 +3470,7 @@ static struct wgfp_pst *wgfp_pst_get_locked(struct wg_peer *peer,
 	INIT_DELAYED_WORK(&pst->refresh, wgfp_pst_refresh);
 	hash_add(wgfp_psts, &pst->node, (unsigned long)peer);
 	wgfp_npsts++;
-	schedule_delayed_work(&pst->refresh, 0);
+	queue_delayed_work(wgfp_wq(), &pst->refresh, 0);
 	return pst;
 }
 
@@ -3471,7 +3564,7 @@ void wg_fastpath_learn(struct wg_peer *peer, struct sk_buff *skb)
 		if (fin) {
 			if (!fl->del) {
 				fl->del = true;
-				queue_work(system_wq, &wgfp_flow_work);
+				queue_work(wgfp_wq(), &wgfp_flow_work);
 			}
 		} else if (fl->pst->peer != peer ||
 			   memcmp(&fl->nat, &nat, sizeof(nat))) {
@@ -3481,12 +3574,12 @@ void wg_fastpath_learn(struct wg_peer *peer, struct sk_buff *skb)
 				fl->since = jiffies;
 			} else if (!fl->del) {
 				fl->del = true;
-				queue_work(system_wq, &wgfp_flow_work);
+				queue_work(wgfp_wq(), &wgfp_flow_work);
 			}
 		} else if (fl->state == WGFP_LEARNING && ++fl->pkts >= WGFP_ADMIT) {
 			fl->pkts = 0;
 			fl->state = WGFP_PENDING;
-			queue_work(system_wq, &wgfp_flow_work);
+			queue_work(wgfp_wq(), &wgfp_flow_work);
 		}
 		goto out;
 	}
@@ -3642,7 +3735,7 @@ static void wgfp_flow_work_fn(struct work_struct *w)
 		spin_unlock_bh(&wgfp_flows_lock);
 	}
 	if (more)
-		queue_work(system_wq, &wgfp_flow_work);
+		queue_work(wgfp_wq(), &wgfp_flow_work);
 }
 
 static int wgfp_quiesce_flows_locked_loop(int ifindex)
@@ -3678,7 +3771,7 @@ static int wgfp_quiesce_flows_locked_loop(int ifindex)
 		spin_unlock_bh(&wgfp_flows_lock);
 		if (!pending)
 			break;
-		queue_work(system_wq, &wgfp_flow_work);
+		queue_work(wgfp_wq(), &wgfp_flow_work);
 		flush_work(&wgfp_flow_work);
 	}
 
@@ -4037,12 +4130,12 @@ static void wgfp_age_fn(struct work_struct *w)
 	kfree_skb(probe);
 	kfree(job);
 	if (kick)
-		queue_work(system_wq, &wgfp_flow_work);
+		queue_work(wgfp_wq(), &wgfp_flow_work);
 	wgfp_rflows_reap(false);
 	wgfp_psts_reap(false);
 reschedule:
 	if (rcu_access_pointer(wgfp_bs))
-		schedule_delayed_work(&wgfp_age_work, WGFP_AGE_PERIOD);
+		queue_delayed_work(wgfp_wq(), &wgfp_age_work, WGFP_AGE_PERIOD);
 }
 
 /* Teardown: the binding is marked stopping and RCU learning readers drained. */
@@ -4168,7 +4261,7 @@ static void wgfp_refresh_psts(void)
 	spin_lock_bh(&wgfp_flows_lock);
 	hash_for_each(wgfp_psts, bkt, pst, node)
 		if (!READ_ONCE(pst->stopping))
-			mod_delayed_work(system_wq, &pst->refresh, 0);
+			mod_delayed_work(wgfp_wq(), &pst->refresh, 0);
 	spin_unlock_bh(&wgfp_flows_lock);
 }
 
@@ -4184,9 +4277,23 @@ static int wgfp_netdev_event(struct notifier_block *nb, unsigned long event,
 			(void)wgfp_port_quiesce(NULL, dev);
 		return NOTIFY_DONE;
 	}
-	if ((event == NETDEV_DOWN || event == NETDEV_UNREGISTER) && dev &&
-	    (dev->type == ARPHRD_PPP || is_vlan_dev(dev)))
-		wgfp_refresh_psts();
+	if ((event == NETDEV_DOWN || event == NETDEV_UNREGISTER) && dev) {
+		bool refresh = (dev->type == ARPHRD_PPP || is_vlan_dev(dev));
+
+		if (!refresh && event == NETDEV_DOWN) {
+			rcu_read_lock();
+			bs = rcu_dereference(wgfp_bs);
+			for (i = 0; bs && i < bs->n; i++) {
+				if (bs->wgdev[i] == dev) {
+					refresh = true;
+					break;
+				}
+			}
+			rcu_read_unlock();
+		}
+		if (refresh)
+			wgfp_refresh_psts();
+	}
 	if (event != NETDEV_UNREGISTER)
 		return NOTIFY_DONE;
 	rcu_read_lock();
@@ -4194,7 +4301,7 @@ static int wgfp_netdev_event(struct notifier_block *nb, unsigned long event,
 	for (i = 0; bs && i < bs->n; i++)
 		if (bs->wgdev[i] == dev) {
 			set_bit(i, &bs->invalidated);
-			schedule_work(&wgfp_stop_work);
+			queue_work(wgfp_wq(), &wgfp_stop_work);
 		}
 	rcu_read_unlock();
 	return NOTIFY_DONE;
@@ -4280,6 +4387,14 @@ static int wgfp_peer_start(char *names, bool distinct)
 	if (!try_module_get(THIS_MODULE))
 		goto err;
 	module_ref = true;
+	if (!wgfp_ctrl_wq) {
+		wgfp_ctrl_wq = alloc_workqueue("wgfp_ctrl_wq",
+					       WQ_UNBOUND | WQ_HIGHPRI, 0);
+		if (!wgfp_ctrl_wq) {
+			err = -ENOMEM;
+			goto err;
+		}
+	}
 	err = dpaa_wgfp_register(&wgfp_peer_ops, NULL);
 	if (err)
 		goto err;
@@ -4303,7 +4418,7 @@ static int wgfp_peer_start(char *names, bool distinct)
 		goto err_consumer;
 	}
 	wgfp_nf_register();
-	schedule_delayed_work(&wgfp_age_work, WGFP_AGE_PERIOD);
+	queue_delayed_work(wgfp_wq(), &wgfp_age_work, WGFP_AGE_PERIOD);
 	pr_info("fastpath peer mode on: %u device(s)\n", bs->n);
 	return 0;
 err_consumer:
@@ -4595,4 +4710,8 @@ void wg_fastpath_uninit(void)
 		wgfp_lab_stop();
 	mutex_unlock(&wgfp_lab_lock);
 	cancel_work_sync(&wgfp_stop_work);
+	if (!err && wgfp_ctrl_wq) {
+		destroy_workqueue(wgfp_ctrl_wq);
+		wgfp_ctrl_wq = NULL;
+	}
 }

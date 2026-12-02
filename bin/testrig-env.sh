@@ -12,6 +12,7 @@
 #   RIG_OUT              result directory (default ~/testrig/out)
 #   GEN_IF, GEN_IF_NS    generator ports facing the first DUT (root namespace) and the second DUT
 #   VENDOR_NS            network namespace that holds GEN_IF_NS on both generators (default n106)
+#   RSS_G1_IP, RSS_G2_IP generator test addresses for testrig-gen-tune.sh rss-check
 #   PPPOE_USER           PPPoE test account in gen1's /etc/ppp/chap-secrets
 #   PPPOE_PLUGIN         rp-pppoe plugin path for pppoe-server on gen1
 #   RUN_ON=gen2          the driver runs on generator 2 (its commands run locally); `dell2` is an alias

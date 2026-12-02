@@ -1850,8 +1850,8 @@ poll_next:
 				    READ_ONCE(ask_flow_pending_count));
 
 rearm:
-	schedule_delayed_work(&ask_flow_pending_poll_work,
-			      msecs_to_jiffies(ASK_FLOW_PENDING_POLL_INTERVAL_MS));
+	queue_delayed_work(ask_ctrl_wq, &ask_flow_pending_poll_work,
+			   msecs_to_jiffies(ASK_FLOW_PENDING_POLL_INTERVAL_MS));
 }
 
 /* ------------------------------------------------------------------------- */
@@ -4072,7 +4072,7 @@ void ask_flow_pppoe_flush(void)
 		} else {
 			ask_pppoe_session_epoch++;
 		}
-		schedule_work(&ask_pppoe_flush_work);
+		queue_work(ask_ctrl_wq, &ask_pppoe_flush_work);
 	}
 	spin_unlock_bh(&ask_flow_pending_lock);
 	if (exhausted)
@@ -4327,8 +4327,8 @@ static void ask_devchg_flush_fn(struct work_struct *w)
 			for (i = 0; i < ask_devchg_snap_n; i++)
 				ask_devchg_queue_locked(ask_devchg_snap[i]);
 		if (ask_devchg_live)
-			schedule_delayed_work(&ask_devchg_flush_work,
-					      msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
+			queue_delayed_work(ask_ctrl_wq, &ask_devchg_flush_work,
+					   msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
 		spin_unlock_bh(&ask_devchg_lock);
 	} else if (rc) {
 		atomic_inc(&ask_retire_incomplete);
@@ -4349,7 +4349,7 @@ static void ask_devchg_queue(int ifindex)
 	}
 	ask_devchg_queue_locked(ifindex);
 	ask_devchg_g3_epoch = ask_policy_mark_g3_dirty(ASK_G3_DEV);
-	schedule_delayed_work(&ask_devchg_flush_work, 0);
+	queue_delayed_work(ask_ctrl_wq, &ask_devchg_flush_work, 0);
 	spin_unlock_bh(&ask_devchg_lock);
 }
 
@@ -4448,8 +4448,8 @@ static void ask_fdbchg_flush_fn(struct work_struct *w)
 			for (i = 0; i < ask_fdbchg_snap_n; i++)
 				ask_fdbchg_requeue_locked(&ask_fdbchg_snap[i]);
 		if (ask_fdb_live)
-			schedule_delayed_work(&ask_fdbchg_flush_work,
-					      msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
+			queue_delayed_work(ask_ctrl_wq, &ask_fdbchg_flush_work,
+					   msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
 		spin_unlock_bh(&ask_fdbchg_lock);
 	} else if (rc) {
 		atomic_inc(&ask_retire_incomplete);
@@ -4488,7 +4488,7 @@ void ask_flow_fdb_change(const u8 *addr, int ifindex)
 		ask_fdbchg_all = true;
 	}
 	ask_fdbchg_g3_epoch = ask_policy_mark_g3_dirty(ASK_G3_FDB);
-	schedule_delayed_work(&ask_fdbchg_flush_work, 0);
+	queue_delayed_work(ask_ctrl_wq, &ask_fdbchg_flush_work, 0);
 	spin_unlock_bh(&ask_fdbchg_lock);
 }
 
@@ -4608,8 +4608,8 @@ static void ask_fibchg_flush_fn(struct work_struct *w)
 			for (i = 0; i < ask_fibchg_snap_n; i++)
 				ask_fibchg_queue_pfx_locked(&ask_fibchg_snap[i]);
 		if (READ_ONCE(ask_fib_live))
-			schedule_delayed_work(&ask_fibchg_flush_work,
-					      msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
+			queue_delayed_work(ask_ctrl_wq, &ask_fibchg_flush_work,
+					   msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
 		spin_unlock_bh(&ask_fibchg_lock);
 	} else if (rc) {
 		atomic_inc(&ask_retire_incomplete);
@@ -4640,8 +4640,8 @@ static void ask_fibchg_queue(u8 l3, const void *addr, unsigned int alen,
 	else
 		ask_fibchg_queue_pfx_locked(&p);
 	ask_fibchg_g3_epoch = ask_policy_mark_g3_dirty(ASK_G3_FIB);
-	schedule_delayed_work(&ask_fibchg_flush_work,
-			      msecs_to_jiffies(ASK_FIBCHG_DELAY_MS));
+	queue_delayed_work(ask_ctrl_wq, &ask_fibchg_flush_work,
+			   msecs_to_jiffies(ASK_FIBCHG_DELAY_MS));
 	spin_unlock_bh(&ask_fibchg_lock);
 }
 
@@ -6112,7 +6112,7 @@ static void ask_stats_scan_fn(struct work_struct *w)
 		} while (rc == 0 && !READ_ONCE(ask_stats_scan_stopped));
 	}
 	if (!READ_ONCE(ask_stats_scan_stopped))
-		queue_delayed_work(system_unbound_wq, &ask_stats_scan_work,
+		queue_delayed_work(ask_ctrl_wq, &ask_stats_scan_work,
 				   ASK_STATS_SCAN_PERIOD);
 }
 
@@ -7795,7 +7795,7 @@ static void ask_tc_qdisc_workfn(struct work_struct *work)
 		WRITE_ONCE(ask_tc_qdisc_withdraw_retry, true);
 
 	if (!READ_ONCE(ask_tc_qdisc_stopped))
-		queue_delayed_work(system_unbound_wq, &ask_tc_qdisc_work, HZ);
+		queue_delayed_work(ask_ctrl_wq, &ask_tc_qdisc_work, HZ);
 }
 
 static const struct dpaa_flow_offload_ops ask_flow_offload_ops = {
@@ -7864,16 +7864,16 @@ int ask_flow_offload_init(void)
 	 * (or fails to match our filter) for cookies we deferred.
 	 */
 	INIT_DELAYED_WORK(&ask_flow_pending_poll_work, ask_flow_pending_poll_fn);
-	schedule_delayed_work(&ask_flow_pending_poll_work,
-			      msecs_to_jiffies(ASK_FLOW_PENDING_POLL_INTERVAL_MS));
+	queue_delayed_work(ask_ctrl_wq, &ask_flow_pending_poll_work,
+			   msecs_to_jiffies(ASK_FLOW_PENDING_POLL_INTERVAL_MS));
 
 	/* F-315: batched hardware stats, once a second while flows are offloaded. */
 	WRITE_ONCE(ask_stats_scan_stopped, false);
-	queue_delayed_work(system_unbound_wq, &ask_stats_scan_work, HZ);
+	queue_delayed_work(ask_ctrl_wq, &ask_stats_scan_work, HZ);
 
 	/* G10: 1-Hz software-qdisc bypass guard. */
 	WRITE_ONCE(ask_tc_qdisc_stopped, false);
-	queue_delayed_work(system_unbound_wq, &ask_tc_qdisc_work, HZ);
+	queue_delayed_work(ask_ctrl_wq, &ask_tc_qdisc_work, HZ);
 
 	/* T-M6-SP4: PPPoE session-down flush. */
 	spin_lock_bh(&ask_flow_pending_lock);

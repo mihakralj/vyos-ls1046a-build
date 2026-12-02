@@ -6,9 +6,6 @@ firewall {
         interface eth4
         offload hardware
     }
-    global-options {
-        hardware-offload-delay 500
-    }
     ipv4 {
         forward {
             filter {

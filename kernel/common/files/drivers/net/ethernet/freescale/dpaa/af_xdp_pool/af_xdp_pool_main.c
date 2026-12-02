@@ -42,6 +42,7 @@
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/printk.h>
+#include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/spinlock.h>
 #include <linux/dma-mapping.h>
@@ -195,6 +196,8 @@ struct afx_txconf {
 	struct dpaa_priv *priv;
 	u16 qid;
 	int cpu;		/* qband owner CPU, claimed in afx_pick_cpu() */
+	struct completion retired;
+	bool dying;
 };
 
 struct af_xdp_port {
@@ -298,7 +301,11 @@ static enum qman_cb_dqrr_result afx_txconf_dqrr(struct qman_portal *portal,
 {
 	struct afx_txconf *c = container_of(fq, struct afx_txconf, fq);
 	struct dpaa_priv *priv = c->priv;
-	struct dpaa_percpu_priv *pcpu = this_cpu_ptr(priv->percpu_priv);
+	struct dpaa_percpu_priv *pcpu;
+
+	if (unlikely(READ_ONCE(c->dying)))
+		return qman_cb_dqrr_consume;
+	pcpu = this_cpu_ptr(priv->percpu_priv);
 
 	if (sched_napi) {
 		qman_p_irqsource_remove(portal, QM_PIRQ_DQRI);
@@ -313,6 +320,17 @@ static enum qman_cb_dqrr_result afx_txconf_dqrr(struct qman_portal *portal,
 	return qman_cb_dqrr_consume;
 }
 
+static void afx_txconf_fqs(struct qman_portal *portal, struct qman_fq *fq,
+			   const union qm_mr_entry *msg)
+{
+	struct afx_txconf *c = container_of(fq, struct afx_txconf, fq);
+	u8 verb = msg->verb & QM_MR_VERB_TYPE_MASK;
+
+	if (verb == QM_MR_VERB_FQRN || verb == QM_MR_VERB_FQRL ||
+	    verb == QM_MR_VERB_FQRNI)
+		complete_all(&c->retired);
+}
+
 static int afx_txconf_create(struct dpaa_priv *priv, struct af_xdp_port *port,
 			     u16 qid, int cpu)
 {
@@ -322,7 +340,10 @@ static int afx_txconf_create(struct dpaa_priv *priv, struct af_xdp_port *port,
 
 	c->priv = priv;
 	c->qid = qid;
+	c->dying = false;
+	init_completion(&c->retired);
 	c->fq.cb.dqrr = afx_txconf_dqrr;
+	c->fq.cb.fqs = afx_txconf_fqs;
 
 	err = qman_create_fq(0, QMAN_FQ_FLAG_NO_ENQUEUE |
 			     QMAN_FQ_FLAG_DYNAMIC_FQID, &c->fq);
@@ -343,26 +364,52 @@ static int afx_txconf_create(struct dpaa_priv *priv, struct af_xdp_port *port,
 	return 0;
 }
 
-/* Only called with nothing in flight, so the FQ is empty. */
-static void afx_txconf_destroy(struct dpaa_priv *priv, struct afx_txconf *c)
+/* Only called with nothing in flight, so the FQ is empty.
+ * Returns true iff the FQ reached OOS and was safely destroyed; returns false
+ * if QMan may still reference @c->fq (caller must quarantine @port). */
+static bool afx_txconf_destroy(struct dpaa_priv *priv, struct afx_txconf *c)
 {
 	struct device *dev = priv->net_dev->dev.parent;
-	int err, i;
+	u32 flags = 0;
+	int err;
 
-	err = qman_retire_fq(&c->fq, NULL);
-	if (err < 0)
-		dev_warn(dev, "af_xdp_pool: retire Tx confirm FQ %u: %d\n",
-			 c->fq.fqid, err);
-	/* 1: retirement pending until the portal sees the FQRN. */
-	for (i = 0; err >= 0 && i < 100 &&
-	     c->fq.state != qman_fq_state_retired; i++)
-		msleep(10);
+	WRITE_ONCE(c->dying, true);
+	err = qman_retire_fq(&c->fq, &flags);
+	if (err < 0) {
+		dev_err(dev, "af_xdp_pool: retire Tx confirm FQ %u failed (%d); quarantining FQ\n",
+			c->fq.fqid, err);
+		(void)try_module_get(THIS_MODULE);
+		return false;
+	}
+	/* 1: retirement pending until portal MR task delivers FQRN/FQRL. */
+	if (err == 1) {
+		if (!wait_for_completion_timeout(&c->retired,
+						 msecs_to_jiffies(1000))) {
+			dev_err(dev, "af_xdp_pool: retire Tx confirm FQ %u timed out; quarantining FQ\n",
+				c->fq.fqid);
+			(void)try_module_get(THIS_MODULE);
+			return false;
+		}
+	}
+	/* Wait for any preempt-disabled portal MR/DQRR task on other CPUs to
+	 * finish invoking cb.fqs()/cb.dqrr() before OOS/destroy/kfree. */
+	synchronize_rcu();
+	if (READ_ONCE(c->fq.state) != qman_fq_state_retired) {
+		dev_err(dev, "af_xdp_pool: Tx confirm FQ %u not retired (state=%d); quarantining FQ\n",
+			c->fq.fqid, READ_ONCE(c->fq.state));
+		(void)try_module_get(THIS_MODULE);
+		return false;
+	}
 	err = qman_oos_fq(&c->fq);
-	if (err < 0)
-		dev_warn(dev, "af_xdp_pool: OOS Tx confirm FQ %u: %d\n",
-			 c->fq.fqid, err);
+	if (err < 0) {
+		dev_err(dev, "af_xdp_pool: OOS Tx confirm FQ %u failed (%d); quarantining FQ\n",
+			c->fq.fqid, err);
+		(void)try_module_get(THIS_MODULE);
+		return false;
+	}
 	qman_destroy_fq(&c->fq);
 	afx_put_cpu(c->cpu);
+	return true;
 }
 
 /*
@@ -591,6 +638,7 @@ static int af_xdp_pool_xsk_pool_attach(struct dpaa_priv *priv,
 	struct fman_port *rxp;
 	u32 rx_off, data_max, bsize;
 	u32 slots = 1U << AFX_TABLE_BITS;
+	bool txc_freed = true;
 	int ret, target_cpu;
 
 	if (!priv || !pool)
@@ -776,7 +824,7 @@ err_unpublish:
 	priv->xsk_bpid[queue_id] = 0;
 	priv->xsk_bpool[queue_id] = NULL;
 	synchronize_net();
-	afx_txconf_destroy(priv, &port->txc);
+	txc_freed = afx_txconf_destroy(priv, &port->txc);
 err_rxq:
 	xdp_rxq_info_unreg(&priv->xsk_zc_rxq[queue_id]);
 err_bpool:
@@ -785,8 +833,10 @@ err_dma:
 	xsk_pool_dma_unmap(pool, DMA_ATTR_SKIP_CPU_SYNC);
 err_map:
 	kvfree(port->map.slot);
+	port->map.slot = NULL;
 err_port:
-	kfree(port);
+	if (txc_freed)
+		kfree(port);
 	priv->xsk_pool_attach_fail++;
 	return ret;
 }
@@ -860,6 +910,7 @@ static int af_xdp_pool_xsk_pool_detach(struct dpaa_priv *priv, u16 queue_id)
 {
 	struct af_xdp_port *port;
 	struct fman_port *rxp;
+	bool txc_freed;
 	int ret, tries;
 	u32 live;
 
@@ -955,7 +1006,7 @@ static int af_xdp_pool_xsk_pool_detach(struct dpaa_priv *priv, u16 queue_id)
 
 	if (port->allmulti)
 		dev_set_allmulti(priv->net_dev, -1);
-	afx_txconf_destroy(priv, &port->txc);
+	txc_freed = afx_txconf_destroy(priv, &port->txc);
 	if (xdp_rxq_info_is_reg(&priv->xsk_zc_rxq[queue_id]))
 		xdp_rxq_info_unreg(&priv->xsk_zc_rxq[queue_id]);
 	xsk_pool_dma_unmap(port->pool, DMA_ATTR_SKIP_CPU_SYNC);
@@ -963,7 +1014,9 @@ static int af_xdp_pool_xsk_pool_detach(struct dpaa_priv *priv, u16 queue_id)
 	priv->xsk_bpool[queue_id] = NULL;
 	priv->xsk_bpid[queue_id] = 0;
 	kvfree(port->map.slot);
-	kfree(port);
+	port->map.slot = NULL;
+	if (txc_freed)
+		kfree(port);
 
 	if (rxp && fman_port_enable(rxp))
 		priv->xsk_pool_detach_timeout++;

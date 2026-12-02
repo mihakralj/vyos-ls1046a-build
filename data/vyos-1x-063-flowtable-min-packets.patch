@@ -1,0 +1,152 @@
+diff --git a/data/templates/firewall/nftables-offload.j2 b/data/templates/firewall/nftables-offload.j2
+index 3ade536c4..ba125e0d1 100644
+--- a/data/templates/firewall/nftables-offload.j2
++++ b/data/templates/firewall/nftables-offload.j2
+@@ -12,7 +12,7 @@
+    ipv4|ipv6` ports that no user flowtable covers. The chain hooks forward
+    AFTER the filter chains (priority 10), so it only sees packets the
+    firewall accepted; ALG control sessions stay in software. #}
+-{% macro ask_auto(devices) %}
++{% macro ask_auto(devices, min_packets=0) %}
+     flowtable VYOS_FLOWTABLE_ASK_AUTO {
+         hook ingress priority 0; devices = { {{ devices | join(', ') }} };
+         flags offload;
+@@ -24,6 +24,6 @@
+         ct state != established return
+         meta l4proto tcp ct original proto-dst { 21, 1723, 5060, 5061 } return
+         meta l4proto udp ct original proto-dst { 5060, 5061 } return
+-        meta l4proto { tcp, udp } counter flow add @VYOS_FLOWTABLE_ASK_AUTO
++        meta l4proto { tcp, udp } {{ 'ct packets >= ' ~ min_packets ~ ' ' if min_packets else '' }}counter flow add @VYOS_FLOWTABLE_ASK_AUTO
+     }
+ {% endmacro %}
+diff --git a/data/templates/firewall/nftables.j2 b/data/templates/firewall/nftables.j2
+index 17cd37e17..dcf6e48c8 100755
+--- a/data/templates/firewall/nftables.j2
++++ b/data/templates/firewall/nftables.j2
+@@ -215,7 +215,7 @@ table ip vyos_filter {
+ 
+     chain VYOS_STATE_POLICY_FORWARD {
+ {%     if global_options.state_policy.offload is vyos_defined %}
+-        counter flow add @VYOS_FLOWTABLE_{{ global_options.state_policy.offload.offload_target }}
++        {{ 'ct packets >= ' ~ ask_offload_min_packets ~ ' ' if ask_offload_min_packets else '' }}counter flow add @VYOS_FLOWTABLE_{{ global_options.state_policy.offload.offload_target }}
+ {%     endif %}
+ {%     if global_options.state_policy.established is vyos_defined %}
+         {{ global_options.state_policy.established | nft_state_policy('established') }}
+@@ -230,7 +230,7 @@ table ip vyos_filter {
+     }
+ {% endif %}
+ {% if ask_auto_flowtable.ipv4 is vyos_defined %}
+-{{ offload_tmpl.ask_auto(ask_auto_flowtable.ipv4) }}
++{{ offload_tmpl.ask_auto(ask_auto_flowtable.ipv4, ask_offload_min_packets) }}
+ {% endif %}
+ }
+ 
+@@ -414,7 +414,7 @@ table ip6 vyos_filter {
+ 
+     chain VYOS_STATE_POLICY6_FORWARD {
+ {%     if global_options.state_policy.offload is vyos_defined %}
+-        counter flow add @VYOS_FLOWTABLE_{{ global_options.state_policy.offload.offload_target }}
++        {{ 'ct packets >= ' ~ ask_offload_min_packets ~ ' ' if ask_offload_min_packets else '' }}counter flow add @VYOS_FLOWTABLE_{{ global_options.state_policy.offload.offload_target }}
+ {%     endif %}
+ {%     if global_options.state_policy.established is vyos_defined %}
+         {{ global_options.state_policy.established | nft_state_policy('established') }}
+@@ -429,7 +429,7 @@ table ip6 vyos_filter {
+     }
+ {% endif %}
+ {% if ask_auto_flowtable.ipv6 is vyos_defined %}
+-{{ offload_tmpl.ask_auto(ask_auto_flowtable.ipv6) }}
++{{ offload_tmpl.ask_auto(ask_auto_flowtable.ipv6, ask_offload_min_packets) }}
+ {% endif %}
+ }
+ 
+diff --git a/interface-definitions/include/firewall/global-options.xml.i b/interface-definitions/include/firewall/global-options.xml.i
+index a14a4b2bb..9574720cd 100644
+--- a/interface-definitions/include/firewall/global-options.xml.i
++++ b/interface-definitions/include/firewall/global-options.xml.i
+@@ -194,6 +194,19 @@
+         <valueless/>
+       </properties>
+     </leafNode>
++    <leafNode name="hardware-offload-min-packets">
++      <properties>
++        <help>Minimum conntrack packets before adding a flow to a flowtable (skips short-lived flows)</help>
++        <valueHelp>
++          <format>u32:0-10000</format>
++          <description>Packet count threshold (0 disables the packet gate; default 16)</description>
++        </valueHelp>
++        <constraint>
++          <validator name="numeric" argument="--range 0-10000"/>
++        </constraint>
++      </properties>
++      <defaultValue>16</defaultValue>
++    </leafNode>
+     <leafNode name="ip-src-route">
+       <properties>
+         <help>Policy for handling IPv4 packets with source route option</help>
+diff --git a/python/vyos/firewall.py b/python/vyos/firewall.py
+index 81c5a27b8..70246ecb0 100755
+--- a/python/vyos/firewall.py
++++ b/python/vyos/firewall.py
+@@ -575,6 +575,9 @@ def parse_rule(rule_conf, hook, fw_name, rule_id, ip_name):
+     if 'last_used' in rule_conf:
+         output.append('last')
+ 
++    if rule_conf.get('action') == 'offload' and rule_conf.get('_offload_min_packets'):
++        output.append(f'ct packets >= {rule_conf["_offload_min_packets"]}')
++
+     output.append('counter')
+ 
+     if 'add_address_to_group' in rule_conf:
+diff --git a/src/conf_mode/firewall.py b/src/conf_mode/firewall.py
+index fd5c7ba42..f4a396bb6 100644
+--- a/src/conf_mode/firewall.py
++++ b/src/conf_mode/firewall.py
+@@ -209,6 +209,18 @@ def get_config(config=None):
+ 
+     firewall['ask_auto_flowtable'] = get_ask_auto_flowtable(conf, firewall)
+ 
++    # LS1046A ASK2: gate short-lived flows before `flow add @FT` (both S0 SW
++    # rhashtable and S1 ASK workqueue churn). Propagate the global packet
++    # threshold onto every `action offload` rule so nft_rule emits `ct packets`.
++    offload_min_raw = dict_search('global_options.hardware_offload_min_packets', firewall)
++    offload_min_pkts = 16 if offload_min_raw is None else int(offload_min_raw)
++    firewall['ask_offload_min_packets'] = offload_min_pkts
++    if offload_min_pkts > 0:
++        for rules, _ in dict_search_recursive(firewall, 'rule'):
++            for rule_conf in rules.values():
++                if isinstance(rule_conf, dict) and rule_conf.get('action') == 'offload':
++                    rule_conf['_offload_min_packets'] = offload_min_pkts
++
+     # G7 Track 0 (D8): snapshot Suricata, ethernet, and bridge state for
+     # commit-time silent-bypass validation.
+     firewall['_g7_suricata'] = conf.get_config_dict(
+@@ -929,6 +941,11 @@ def apply(firewall):
+     if offload_delay is not None and os.path.exists(ask_offload_delay):
+         write_file(ask_offload_delay, offload_delay)
+ 
++    offload_min_pkts = firewall.get('ask_offload_min_packets', 0)
++    if offload_min_pkts > 0 and (firewall.get('flowtable') or firewall.get('ask_auto_flowtable')):
++        if os.path.exists('/proc/sys/net/netfilter/nf_conntrack_acct'):
++            write_file('/proc/sys/net/netfilter/nf_conntrack_acct', '1')
++
+     # F-192 (LS1046A, 2026-08-14): the DPAA1 netdev advertises NETIF_F_HW_TC
+     # toggleable but defaults it OFF, and the standard `offload hw-tc-offload`
+     # interface config does not apply it at runtime.  Switch the feature on
+diff --git a/src/conf_mode/system_conntrack.py b/src/conf_mode/system_conntrack.py
+index a639013c3..28ee895e3 100644
+--- a/src/conf_mode/system_conntrack.py
++++ b/src/conf_mode/system_conntrack.py
+@@ -235,6 +235,13 @@ def generate(conntrack):
+     for family in conntrack['ask_auto_families']:
+         conntrack[f'{family}_firewall_action'] = 'accept'
+ 
++    # LS1046A ASK2: `ct packets >= N` before `flow add @FT` requires conntrack
++    # packet accounting (nf_conntrack_acct=1) whenever a flowtable is active.
++    offload_min_pkts = dict_search_args(conntrack['firewall'], 'global_options', 'hardware_offload_min_packets')
++    offload_min_pkts = 16 if offload_min_pkts is None else int(offload_min_pkts)
++    if offload_min_pkts > 0 and (conntrack['firewall'].get('flowtable') or conntrack['ask_auto_families']):
++        conntrack['flow_accounting'] = {}
++
+     render(sysctl_file, 'conntrack/sysctl.conf.j2', conntrack)
+     render(nftables_ct_file, 'conntrack/nftables-ct.j2', conntrack)
+ 

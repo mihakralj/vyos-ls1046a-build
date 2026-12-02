@@ -645,13 +645,16 @@ static bool ask_hw_cached_valid;
  * frame-mode QMan CGR (priv->offload_cgr, F-316) instead of per-FQ byte
  * tail-drop, so individual flows can burst beyond 256 KiB without premature
  * tail-drop while aggregate occupancy stays bounded below half the RX buffer
- * pool. At standard MTU (<= egress_fq_min_mtu, default 1500), new flows use
- * the single legacy FQ to avoid WQ6 16-FQ DRR interleaving (which halves
- * receiver GRO aggregation and costs ~0.8-1.2 Gbit/s on 1500 B bidir). Above
- * egress_fq_min_mtu (jumbo), each routed flow takes the least-used FQ of the
- * per-port set at insert (preventing jumbo data from head-of-line blocking
- * reverse ACKs) and releases it at remove. egress_fqs=0 forces the legacy FQ
- * at all MTUs; egress_fq_min_mtu=0 forces the per-flow set at all MTUs.
+ * pool. At standard MTU (<= egress_fq_min_mtu, default 1500), TCP flows use
+ * the single legacy FQ (ics_cred=0) to avoid WQ6 16-FQ DRR interleaving
+ * (which halves receiver GRO aggregation and costs ~0.8-1.2 Gbit/s on 1500 B
+ * bidir), while non-TCP flows (UDP/PTP/DNS/VoIP) use the per-flow FQ set so
+ * they are never head-of-line blocked behind a saturated bulk TCP queue and
+ * multi-flow UDP spreads across all 16 FQs. Above egress_fq_min_mtu (jumbo),
+ * TCP flows also take the least-used FQ of the per-port set at insert
+ * (preventing jumbo data from head-of-line blocking reverse ACKs) and release
+ * it at remove. egress_fqs=0 forces the legacy FQ for all flows and MTUs;
+ * egress_fq_min_mtu=0 forces the per-flow set for TCP at all MTUs.
  */
 static unsigned int ask_egress_fqs = ASK_HW_FLOW_FQS;
 module_param_named(egress_fqs, ask_egress_fqs, uint, 0644);
@@ -660,7 +663,7 @@ MODULE_PARM_DESC(egress_fqs,
 static unsigned int ask_egress_fq_min_mtu = ETH_DATA_LEN;
 module_param_named(egress_fq_min_mtu, ask_egress_fq_min_mtu, uint, 0644);
 MODULE_PARM_DESC(egress_fq_min_mtu,
-		 "Minimum egress port MTU above which per-flow TX FQs are used (0 = always, default 1500)");
+		 "Minimum egress port MTU above which TCP uses per-flow TX FQs (0 = always, default 1500; non-TCP always uses per-flow FQs when egress_fqs > 0)");
 static unsigned int ask_egress_fq_ics = 0x4000;
 module_param_named(egress_fq_ics, ask_egress_fq_ics, uint, 0444);
 MODULE_PARM_DESC(egress_fq_ics,
@@ -1036,6 +1039,9 @@ bool ask_hw_flow_policy_current(const struct ask_flow_key *key)
  * ttl_punt      IPv4 TTL <= 1 and IPv6 hop limit <= 1 (A14). The FE drops
  *               TTL 1 with no ICMP and rewrites hop limit 1 -> 0 and
  *               0 -> 255; the kernel sends ICMP time exceeded instead.
+ *               The same IPv4/IPv6 HXS routines (F-334) also punt IPv4
+ *               with options and IPv6 Hop-by-Hop, so ttl_punt=0 lets the
+ *               FE forward those too.
  *
  * Both default on. Punted frames skip KeyGen RSS, so they land on one CPU.
  * Writing a parameter re-applies it to ports that are already engaged. If
@@ -1119,7 +1125,7 @@ MODULE_PARM_DESC(tcp_ctl_punt,
 		 "Send TCP SYN/FIN/RST on ROUTED-engaged ports to the kernel so conntrack sees offloaded flows close (default 1; applies to engaged ports on write)");
 module_param_cb(ttl_punt, &ask_punt_param_ops, &ask_ttl_punt, 0644);
 MODULE_PARM_DESC(ttl_punt,
-		 "Send IPv4 TTL <= 1 and IPv6 hop limit <= 1 on ROUTED-engaged ports to the kernel for ICMP time exceeded (default 1; applies to engaged ports on write)");
+		 "Send IPv4 TTL <= 1, IPv4 with options, IPv6 hop limit <= 1 and IPv6 Hop-by-Hop on ROUTED-engaged ports to the kernel (default 1; applies to engaged ports on write)");
 
 /*
  * F-323 (G4 multi-table dispatch): opt-in validation hook (default 0 so
@@ -2334,10 +2340,12 @@ static int ask_hw_fe_prepare_disengage(void *data)
 	ask_hw_set_family_locked(transition->port_id, 0);
 	if (transition->port_id < ARRAY_SIZE(ask_hw_port_udp_class))
 		WRITE_ONCE(ask_hw_port_udp_class[transition->port_id], 0);
+	/* F-332: always disarm F-266 control punt before FE disarm tears down
+	 * the port's secondary miss_rss KeyGen scheme (including re-engage). */
+	rc = ask_hw_punt_apply(transition->hw, transition->port, 0);
+	if (rc)
+		return rc;
 	if (transition->remove_dependents) {
-		rc = ask_hw_punt_apply(transition->hw, transition->port, 0);
-		if (rc)
-			return rc;
 		rc = ask_vlan_cc_teardown_port(transition->port_id);
 		if (rc)
 			return rc;
@@ -2652,6 +2660,8 @@ int ask_hw_fe_reengage(u8 hw_port_id)
 			   fman_pcd_fe_enq_get_offset(h->fman));
 		ask_hw_g4_attach_port(h, p);
 		ask_hw_set_family_locked(hw_port_id, family);
+		/* F-332: re-arm F-266 control punt against the new miss_rss scheme. */
+		(void)ask_hw_punt_apply(h, p, ask_hw_punt_wanted(p));
 		ask_pr_info("hw: FE re-engaged port 0x%02x after VLAN CC teardown (RCCB restored)\n",
 			    hw_port_id);
 	}
@@ -3130,10 +3140,11 @@ static void ask_hw_prewarm_flow_fqs(u8 hw_port_id, int slot)
 
 /*
  * Pick @slot's least-used per-flow FQ (lowest index on a tie) and count the
- * flow on it; @legacy when the set is empty, egress_fqs=0, or egress port MTU
- * is at or below egress_fq_min_mtu. h->lock held.
+ * flow on it; @legacy when the set is empty, egress_fqs=0, or @l4_proto is
+ * TCP and egress port MTU is at or below egress_fq_min_mtu. h->lock held.
  */
-static u32 ask_hw_flow_fq_get(struct ask_hw_pcd *h, int slot, u32 legacy)
+static u32 ask_hw_flow_fq_get(struct ask_hw_pcd *h, int slot, u32 legacy,
+			      u8 l4_proto)
 {
 	unsigned int min_mtu = READ_ONCE(ask_egress_fq_min_mtu);
 	struct net_device *dev = h->noconf_tx[slot].dev;
@@ -3149,7 +3160,8 @@ static u32 ask_hw_flow_fq_get(struct ask_hw_pcd *h, int slot, u32 legacy)
 		h->noconf_tx[slot].ceetm_users++;
 		return legacy;
 	}
-	if (!n || (min_mtu && (!dev || READ_ONCE(dev->mtu) <= min_mtu))) {
+	if (!n || (l4_proto == IPPROTO_TCP && min_mtu &&
+		   (!dev || READ_ONCE(dev->mtu) <= min_mtu))) {
 		h->noconf_tx[slot].legacy_users++;
 		return legacy;
 	}
@@ -4058,7 +4070,7 @@ int ask_hw_flow_insert(const struct ask_flow_key *key,
 	 * ask_flow_offload.c. This function now only snapshots the cookie
 	 * metadata for teardown (port_id, sink_ifindex, sink_fqid). */
 
-	tx_fqid = ask_hw_flow_fq_get(h, oif_slot, tx_fqid);
+	tx_fqid = ask_hw_flow_fq_get(h, oif_slot, tx_fqid, key->l4_proto);
 
 	ck.fm           = h->fman;
 	ck.port_id      = port_id;

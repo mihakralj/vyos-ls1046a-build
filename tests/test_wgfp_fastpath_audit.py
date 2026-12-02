@@ -1,0 +1,94 @@
+"""Host ASan/UBSan + source-contract test for wireguard/fastpath.c audit fixes."""
+
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FASTPATH_C = ROOT / "kernel/common/files/drivers/net/wireguard/fastpath.c"
+HARNESS = ROOT / "tests/dut/wgfp_rx_observed.c"
+
+
+def _extract_fn(src: str, name: str) -> str:
+    m = re.search(
+        rf"(?m)^(?:static )?(?:struct [a-zA-Z0-9_]+ \*|(?:bool|int|void) ){re.escape(name)}\([^;]*?\n\{{\n[\s\S]*?\n\}}\n",
+        src,
+    )
+    assert m, f"function {name} not found in fastpath.c"
+    return m.group(0)
+
+
+def test_wgfp_rx_observed_and_endpoint_matches_asan():
+    src = FASTPATH_C.read_text()
+    body = _extract_fn(src, "wgfp_endpoint_matches") + "\n" + _extract_fn(src, "wgfp_rx_observed")
+    with tempfile.TemporaryDirectory(prefix="wgfp-audit-") as td:
+        td_p = Path(td)
+        (td_p / "wgfp_audit_body.h").write_text(body)
+        bin_path = td_p / "wgfp_rx_observed"
+        subprocess.run(
+            [
+                "cc", "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
+                "-Wno-unused-parameter",
+                "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                "-I", str(td_p), str(HARNESS), "-o", str(bin_path),
+            ],
+            check=True,
+        )
+        subprocess.run([str(bin_path)], check=True, timeout=15)
+
+
+def test_wgfp_fastpath_outer_and_down_guards():
+    src = FASTPATH_C.read_text()
+
+    tmpl4 = _extract_fn(src, "wgfp_tmpl4")
+    assert ".fl4_sport = htons(wg->incoming_port)" in tmpl4, "wgfp_tmpl4 must set fl4_sport"
+    assert "dst_xfrm(&rt->dst)" in tmpl4, "wgfp_tmpl4 must reject IPsec-wrapped outer routes"
+    assert "wgfp_outer_ct_natted(" in tmpl4, "wgfp_tmpl4 must reject NAT'd/MASQUERADEd outer UDP"
+
+    tmpl6 = _extract_fn(src, "wgfp_tmpl6")
+    assert "ipv6_dst_lookup_flow(" in tmpl6, "wgfp_tmpl6 must use ipv6_dst_lookup_flow() for XFRM lookup"
+    assert "dst_xfrm(dst)" in tmpl6, "wgfp_tmpl6 must reject IPsec-wrapped outer routes"
+    assert "wgfp_outer_ct_natted(" in tmpl6, "wgfp_tmpl6 must reject NAT'd/MASQUERADEd outer UDP"
+
+    obs = _extract_fn(src, "wg_fastpath_rx_observe")
+    assert "wgfp_outer_ct_natted(" not in obs, (
+        "wg_fastpath_rx_observe runs per packet; the NAT check belongs to wgfp_pst_rx_sync admission"
+    )
+    assert "netif_running(wg->dev)" in obs, "wg_fastpath_rx_observe must require wg dev running"
+
+    l2 = _extract_fn(src, "wgfp_resolve_l2_path")
+    assert "netif_is_l3_slave(dev)" in l2 and "netif_is_l3_master(dev)" in l2, (
+        "wgfp_resolve_l2_path must refuse VRF devices (per-VRF CT zone hides NAT from the default-zone check)"
+    )
+
+    rx_sync = _extract_fn(src, "wgfp_pst_rx_sync")
+    assert "netif_running(pst->wgdev)" in rx_sync, "wgfp_pst_rx_sync must require wgdev running"
+    assert "wgfp_outer_ct_natted(" in rx_sync, "wgfp_pst_rx_sync must withdraw NAT'd outer UDP"
+
+    rx_frame = _extract_fn(src, "wgfp_rx_frame")
+    assert "netif_running(" in rx_frame, "wgfp_rx_frame must require wgdev running"
+
+    peer_frame = _extract_fn(src, "wgfp_peer_frame")
+    assert "netif_running(pst->wgdev)" in peer_frame, "wgfp_peer_frame must require wgdev running"
+
+    refresh = _extract_fn(src, "wgfp_pst_refresh")
+    assert "netif_running(pst->wgdev)" in refresh, "wgfp_pst_refresh must drop template when wgdev down"
+
+    nd_ev = _extract_fn(src, "wgfp_netdev_event")
+    assert "NETDEV_DOWN" in nd_ev and "wgfp_refresh_psts()" in nd_ev
+    assert "wgdev" in nd_ev and "NETDEV_DOWN" in nd_ev
+
+    # Dedicated WQ_UNBOUND | WQ_HIGHPRI workqueue (NO WQ_MEM_RECLAIM)
+    code = re.sub(r"/\*[\s\S]*?\*/", "", src)
+    code = re.sub(r"//.*", "", code)
+    assert re.search(
+        r'alloc_workqueue\s*\(\s*"wgfp_ctrl_wq"\s*,\s*WQ_UNBOUND\s*\|\s*WQ_HIGHPRI\s*,\s*0\s*\)',
+        code,
+    ), "fastpath.c must allocate wgfp_ctrl_wq with WQ_UNBOUND | WQ_HIGHPRI"
+    assert "WQ_MEM_RECLAIM" not in code, "wgfp_ctrl_wq must not set WQ_MEM_RECLAIM (RTNL work)"
+    assert "schedule_work(" not in code and "schedule_delayed_work(" not in code, (
+        "fastpath.c control work must use wgfp_ctrl_wq, not nice-0 system_wq"
+    )
+    assert "system_wq" not in code, "fastpath.c must not queue control work on system_wq"

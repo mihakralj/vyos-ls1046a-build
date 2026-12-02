@@ -210,15 +210,18 @@ static void ask_align_work_fn(struct work_struct *w)
 	}
 	rtnl_unlock();
 	if (READ_ONCE(ask_align_running))
-		schedule_delayed_work(&ask_align_work, ASK_ALIGN_PERIOD);
+		queue_delayed_work(ask_ctrl_wq, &ask_align_work, ASK_ALIGN_PERIOD);
 }
 
 static int ask_align_on_set(const char *val, const struct kernel_param *kp)
 {
 	int err = param_set_bool(val, kp);
 
-	if (!err && READ_ONCE(ask_align_running))
-		mod_delayed_work(system_wq, &ask_align_work, 0);
+	if (!err && try_module_get(THIS_MODULE)) {
+		if (READ_ONCE(ask_align_running))
+			mod_delayed_work(ask_ctrl_wq, &ask_align_work, 0);
+		module_put(THIS_MODULE);
+	}
 	return err;
 }
 
@@ -257,7 +260,7 @@ MODULE_PARM_DESC(align_ports, "RX ports whose margin the adaptive alignment has 
 void ask_align_start(void)
 {
 	WRITE_ONCE(ask_align_running, true);
-	schedule_delayed_work(&ask_align_work, ASK_ALIGN_PERIOD);
+	queue_delayed_work(ask_ctrl_wq, &ask_align_work, ASK_ALIGN_PERIOD);
 }
 
 void ask_align_stop(void)
