@@ -205,8 +205,8 @@ Packet rate and connections,1518-byte packets,"Mpps · MRR, 1024 flows",,,,1.61,
 Packet rate and connections,IMIX,Mpps,,,0.61,5.06,0.19,4.31
 Packet rate and connections,IMIX,Mpps · 1 flow,,,,4.29,0.19,4.00
 Packet rate and connections,UDP,"Up, no loss",,,7.22,9.85,2.14,9.85
-Packet rate and connections,New connections,"Per second, p99 0.73 ms",,,"5,000","7,000","8,500","17,500"
-Packet rate and connections,New connections,"Per second, max",,,"24,991","28,451","16,000","30,000"
+Packet rate and connections,New connections,"Per second, p99 0.73 ms",,,"5,000","17,500","8,500","17,500"
+Packet rate and connections,New connections,"Per second, max",,,"24,991","29,989","16,000","30,000"
 Packet rate and connections,"Flow scaling, seconds until all carried","2,048 flows",,,,1 s,,1 s
 Packet rate and connections,"Flow scaling, seconds until all carried","16,384 flows",,,,4 s,,1 s
 Packet rate and connections,"Flow scaling, seconds until all carried","65,536 flows",,,,10 s,,never
