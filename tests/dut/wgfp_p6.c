@@ -34,6 +34,7 @@ typedef uint64_t u64;
 #define HZ 250
 #define time_after(a, b) ((long)((b) - (a)) < 0)
 #define IFF_UP 1
+#define netif_running(dev) (!!((dev)->flags & IFF_UP))	/* __LINK_STATE_START, modelled by IFF_UP */
 #define CHECKSUM_UNNECESSARY 1
 #define TCPHDR_FIN 0x01
 #define TCPHDR_SYN 0x02

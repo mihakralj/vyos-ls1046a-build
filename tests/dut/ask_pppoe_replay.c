@@ -61,6 +61,8 @@ struct ask_flow_key {
 	u16 nat_sport, nat_dport, egress_mtu, vlan_ingress_vid;
 	u16 vlan_push_tci, vlan_push_tpid, pppoe_push_sid;
 	u64 family_policy_seq;
+	u32 ceetm_classid;
+	int oif_phys_ifindex;
 };
 struct fman_pcd_fe_flow_action {
 	u8 key[ASK_FE_KEY_SIZE_DUAL], key_size, table_idx;
@@ -70,6 +72,7 @@ struct fman_pcd_fe_flow_action {
 	u16 vlan_ingress_vid, vlan_push_tci, vlan_push_tpid, pppoe_sid;
 	u32 enq_off, tx_fqid;
 	u64 owner_token;
+	bool dscp_fq_map;
 };
 
 static bool pppoe_enabled, ask_ipv6_hw_frag = true, ask_vlan_push_only = true;
@@ -228,6 +231,16 @@ static bool ask_hw_tx_fqid_live_locked(struct ask_hw_pcd *guard, u32 tx_fqid)
 	(void)guard; (void)tx_fqid;
 	return true;
 }
+/* G10 CEETM (4ec2fb73): no CEETM egress here, so no DSCP map and no software qdisc; the
+ * CEETM-side cases live in bin/test-g10-*.py */
+#define rcu_read_lock() do { } while (0)
+#define rcu_read_unlock() do { } while (0)
+static struct net_device *dev_get_by_index_rcu(int *net, int ifindex) { (void)net; (void)ifindex; return NULL; }
+static bool is_vlan_dev(const struct net_device *dev) { (void)dev; return false; }
+static struct net_device *vlan_dev_real_dev(const struct net_device *dev) { return (struct net_device *)dev; }
+static bool dpaa_ceetm_classid_is_live(struct net_device *dev, u32 classid) { (void)dev; (void)classid; return false; }
+static bool dpaa_ceetm_dscp_map_active(struct net_device *dev) { (void)dev; return false; }
+static bool ask_hw_dev_has_soft_qdisc(u32 ifindex) { (void)ifindex; return false; }
 #include "ask_fe_insert_body.h"
 #include "ask_pppoe_port_body.h"
 

@@ -378,6 +378,26 @@ static void ask_hw_set_ready(bool ready) { hw_ready = ready; }
 static bool align_running;
 static void ask_align_start(void) { assert(!align_running); align_running = true; }
 static void ask_align_stop(void) { align_running = false; }
+/* ask_ctrl_wq (63f84dd2): allocated first in ask_init(), destroyed on every unwind and in ask_exit() */
+#define WQ_UNBOUND 0x2
+#define WQ_HIGHPRI 0x10
+struct workqueue_struct { int flags; };
+static struct workqueue_struct the_wq, *ask_ctrl_wq;
+static int live_wqs;
+static bool fail_wq;
+static struct workqueue_struct *alloc_workqueue(const char *name, unsigned int flags, int max_active)
+{
+	(void)name; (void)max_active;
+	if (fail_wq)
+		return NULL;
+	assert(!live_wqs++);
+	the_wq.flags = flags;
+	return &the_wq;
+}
+static void destroy_workqueue(struct workqueue_struct *wq)
+{
+	assert(wq == &the_wq && live_wqs-- == 1);
+}
 #include "ask_main_body.h"
 
 int main(int argc, char **argv)
@@ -482,6 +502,7 @@ int main(int argc, char **argv)
 			memset(exit_calls, 0, sizeof(exit_calls));
 			fail_init = failure;
 			assert(ask_init() == -EIO && !hw_ready && !align_running);
+			assert(!live_wqs && !ask_ctrl_wq);
 			/* No callback registration before all fallible setup passes. */
 			assert(init_calls[REGISTER] == (failure == REGISTER));
 			for (int i = 0; i < failure; i++)
@@ -489,9 +510,16 @@ int main(int argc, char **argv)
 			assert(!exit_calls[failure]);
 		}
 		fail_init = -1;
+		memset(init_calls, 0, sizeof(init_calls));
+		fail_wq = true;
+		assert(ask_init() == -ENOMEM && !live_wqs);
+		for (int i = 0; i <= REGISTER; i++)
+			assert(!init_calls[i]);
+		fail_wq = false;
 		assert(!ask_init() && hw_ready && align_running);
+		assert(live_wqs == 1 && the_wq.flags == (WQ_UNBOUND | WQ_HIGHPRI));
 		ask_exit();
-		assert(!hw_ready && !align_running);
+		assert(!hw_ready && !align_running && !live_wqs && !ask_ctrl_wq);
 	} else {
 		abort();
 	}

@@ -70,14 +70,14 @@ def test_genl_family_uses_per_op_policies():
     assert "[ASK_FLOW_ATTR_ID]" in gf and "NLA_U64" in gf
     assert "[ASK_ATTR_FLOW]" in gf and "NLA_POLICY_NESTED(ask_flow_policy)" in gf
 
-    # SET_POLICER doit accepts both flat ask.yaml attrs and legacy nested ASK_ATTR_POLICER.
+    # SET_POLICER keeps its op policy but refuses: the tc matchall police offload owns the
+    # port-wide ingress policer (G10 Phase 4), and a genl write would clobber it.
     sp_start = genl.index(
         "static int ask_genl_set_policer_doit(struct sk_buff *skb, struct genl_info *info)\n{"
     )
     sp = genl[sp_start:genl.index("\n}\n", sp_start) + 3]
-    assert "info->attrs[ASK_ATTR_POLICER]" in sp
-    assert "attrs = info->attrs;" in sp
-    assert "attrs[ASK_POLICER_ATTR_PORT_ID]" in sp
+    assert "return -EOPNOTSUPP;" in sp and "NL_SET_ERR_MSG_MOD(info->extack" in sp
+    assert "info->attrs" not in sp
 
     # GET_FLOW rejects ambiguous hybrid requests carrying both flat id and nested flow.
     gc_start = genl.index(

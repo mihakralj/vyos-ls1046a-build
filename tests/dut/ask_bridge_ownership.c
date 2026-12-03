@@ -215,13 +215,14 @@ static bool ask_hw_l2_port_tearing_down(struct ask_hw_pcd *h, u8 port)
 }
 
 static int l2_fq_users;
-static int ask_hw_l2_fq_get_locked(struct ask_hw_pcd *h, u32 fqid)
+/* the out_ifindex (4ec2fb73, CEETM) only selects the egress FQ class; not modelled */
+static int ask_hw_l2_fq_get_locked(struct ask_hw_pcd *h, u32 fqid, int out_ifindex)
 {
 	assert(h->lock.held && fqid);
 	l2_fq_users++;
 	return 0;
 }
-static void ask_hw_l2_fq_put_locked(struct ask_hw_pcd *h, u32 fqid)
+static void ask_hw_l2_fq_put_locked(struct ask_hw_pcd *h, u32 fqid, int out_ifindex)
 {
 	assert(h->lock.held);
 	if (!fqid)
@@ -229,7 +230,7 @@ static void ask_hw_l2_fq_put_locked(struct ask_hw_pcd *h, u32 fqid)
 	if (l2_fq_users > 0)
 		l2_fq_users--;
 }
-static void ask_hw_l2_fq_put(u32 fqid)
+static void ask_hw_l2_fq_put(u32 fqid, int out_ifindex)
 {
 	if (fqid && l2_fq_users > 0)
 		l2_fq_users--;
@@ -325,6 +326,23 @@ static int fman_pcd_fe_class_flow_get_stats_identified(struct fman *fm, u8 port,
 						     token, pkts, bytes, ts);
 }
 
+/* egress devices for the CEETM DSCP-map refusal (4ec2fb73): ifindex 5 is a port with an
+ * active DSCP map, 6 a VLAN on it, 2 a plain port */
+struct net_device { int ifindex; bool dscp_map; struct net_device *real; };
+static int init_net;
+static struct net_device debug_egress = { .ifindex = 2 };
+static struct net_device dscp_port = { .ifindex = 5, .dscp_map = true };
+static struct net_device dscp_vlan = { .ifindex = 6, .real = &dscp_port };
+#define rcu_read_lock() do { } while (0)
+#define rcu_read_unlock() do { } while (0)
+static struct net_device *dev_get_by_index_rcu(int *net, int ifindex)
+{
+	return ifindex == 5 ? &dscp_port : ifindex == 6 ? &dscp_vlan :
+	       ifindex == 2 ? &debug_egress : NULL;
+}
+static bool is_vlan_dev(const struct net_device *dev) { return dev->real; }
+static struct net_device *vlan_dev_real_dev(const struct net_device *dev) { return dev->real; }
+static bool dpaa_ceetm_dscp_map_active(const struct net_device *dev) { return dev->dscp_map; }
 #include "bridge_hw.h"
 
 static void ask_bridge_sa_release(int bridge, int ingress, const u8 *sa, u16 vid)
@@ -368,9 +386,6 @@ static int kstrtobool(const char *val, bool *enabled)
 }
 #include "bridge_switch.h"
 
-struct net_device { int ifindex; };
-static int init_net;
-static struct net_device debug_egress = { .ifindex = 2 };
 static __attribute__((unused)) int ask_hw_b2_port_of(const char *name, u8 *port)
 {
 	*port = 0x10;
@@ -434,7 +449,9 @@ static unsigned int ask_bridge_n_cand;
 static int ask_bridge_cand_lock, candidate_admits;
 #define spin_lock_bh(lock) ((void)(lock))
 #define spin_unlock_bh(lock) ((void)(lock))
-static void *system_wq;
+/* bridge work runs on ask_ctrl_wq (63f84dd2) */
+struct workqueue_struct { int unused; };
+static struct workqueue_struct ctrl_wq, *ask_ctrl_wq = &ctrl_wq;
 static struct net_device bridge_dev = { .ifindex = 1 };
 static unsigned long bridge_age = 1000;
 static int age_queues;
@@ -448,8 +465,8 @@ static unsigned long br_get_ageing_time(struct net_device *br)
 	return bridge_age;
 }
 static unsigned long clock_t_to_jiffies(unsigned long age) { return age; }
-static void queue_delayed_work(void *wq, struct delayed_work *work,
-			       unsigned long delay) { age_queues++; }
+static void queue_delayed_work(struct workqueue_struct *wq, struct delayed_work *work,
+			       unsigned long delay) { assert(wq == ask_ctrl_wq); age_queues++; }
 static void ask_bridge_admit(const struct ask_bridge_cand *candidate)
 {
 	candidate_admits++;
@@ -665,8 +682,13 @@ int main(void)
 	add_result = 0;
 
 	/* Admission, ageing and deletion carry the same nonzero FE identity. */
-	assert(ask_hw_l2_record(0x10, key, 9, 1, 4, 0, true) == -EINVAL);
-	assert(ask_hw_l2_record(0x10, key, 0, 1, 4, 0, false) == -EINVAL);
+	assert(ask_hw_l2_record(0x10, key, 9, 1, 4, 0, 2, true) == -EINVAL);
+	assert(ask_hw_l2_record(0x10, key, 0, 1, 4, 0, 2, false) == -EINVAL);
+	/* an egress with an active CEETM DSCP map, directly or under a VLAN, stays in software */
+	before_adds = adds;
+	assert(ask_hw_l2_record(0x10, key, 9, 1, 4, 77, 5, true) == -EOPNOTSUPP);
+	assert(ask_hw_l2_record(0x10, key, 9, 1, 4, 77, 6, true) == -EOPNOTSUPP);
+	assert(adds == before_adds && !l2_fq_users);
 	u64 packets = 999;
 	assert(ask_hw_l2_record_hits(0x10, key, 0, &packets) == -EINVAL);
 	jiffies = 10;
