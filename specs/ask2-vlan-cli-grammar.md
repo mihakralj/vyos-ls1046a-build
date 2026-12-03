@@ -150,7 +150,7 @@ if _vlan_on:
 ```
 
 Also extend the existing `_ask_on` expression (and the VPP-side check in
-`vpp.py`) to include `offload.vlan` so the mutex and RPS-force logic treat a
+`vpp.py`) to include `offload.vlan` so the mutex logic treats a
 VLAN-only-armed port as ASK-engaged.
 
 ## 4. Operational (show) grammar
