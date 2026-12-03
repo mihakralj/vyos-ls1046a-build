@@ -4,6 +4,7 @@
  * tests/ask_offload_flood.py; jiffies, atomics and the first-seen xarray are mocked. */
 #include <assert.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -25,8 +26,28 @@ static int atomic_xchg(atomic_t *a, int v) { int o = a->counter; a->counter = v;
 static unsigned long jiffies;
 static unsigned long msecs_to_jiffies(unsigned int ms) { return ms * HZ / 1000; }
 
+/* conntrack age: a cookie is &flow->tuplehash[dir].tuple; small-int cookies are not addresses */
+typedef uint64_t u64;
+#define NSEC_PER_MSEC 1000000ULL
+#define FLOW_OFFLOAD_DIR_MAX 2
+#define container_of(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type, member)))
+struct flow_offload_tuple { int dir; };
+struct flow_offload_tuple_rhash { struct flow_offload_tuple tuple; };
+struct nf_conn { int id; };
+struct flow_offload { struct flow_offload_tuple_rhash tuplehash[FLOW_OFFLOAD_DIR_MAX]; struct nf_conn *ct; };
+struct nf_conn_tstamp { u64 start, stop; };
+static struct nf_conn test_ct;
+static struct flow_offload test_flow = { .tuplehash = { { { 0 } }, { { 1 } } }, .ct = &test_ct };
+static struct nf_conn_tstamp test_ts;
+static bool have_ts;
+static u64 now_ns;
+#define virt_addr_valid(p) ((void *)(p) == &test_flow.tuplehash[0].tuple || (void *)(p) == &test_flow.tuplehash[1].tuple)
+static struct nf_conn_tstamp *nf_conn_tstamp_find(const struct nf_conn *ct) { (void)ct; return have_ts ? &test_ts : NULL; }
+static u64 ktime_get_real_ns(void) { return now_ns; }
+
 /* first-seen xarray: value entries per cookie */
 #define MAXC 20000
+#define SLOT(c) ((c) % MAXC)	/* flow cookies are addresses */
 struct xarray { int id; };
 static unsigned long seen_at[MAXC];
 static bool seen[MAXC], fail_store;
@@ -35,13 +56,13 @@ static void *xa_mk_value(unsigned long v) { return (void *)((v << 1) | 1); }
 static bool xa_is_value(const void *e) { return (uintptr_t)e & 1; }
 static unsigned long xa_to_value(const void *e) { return (uintptr_t)e >> 1; }
 static int xa_err(void *e) { return e == (void *)-12 ? -12 : 0; }
-static void *xa_load(struct xarray *xa, unsigned long c) { (void)xa; return seen[c] ? xa_mk_value(seen_at[c]) : NULL; }
+static void *xa_load(struct xarray *xa, unsigned long c) { (void)xa; return seen[SLOT(c)] ? xa_mk_value(seen_at[SLOT(c)]) : NULL; }
 static void *xa_store(struct xarray *xa, unsigned long c, void *e, int gfp)
 {
 	(void)xa; (void)gfp;
 	if (fail_store)
 		return (void *)-12;
-	seen[c] = true; seen_at[c] = xa_to_value(e); stores++;
+	seen[SLOT(c)] = true; seen_at[SLOT(c)] = xa_to_value(e); stores++;
 	return NULL;
 }
 
@@ -55,7 +76,7 @@ static unsigned int ask_offload_delay_ms;
 static void reset(unsigned int delay, unsigned int rate)
 {
 	memset(seen, 0, sizeof(seen)); stores = 0; fail_store = false;
-	ask_offload_delay_ms = delay; ask_offload_flood_rate = rate;
+	ask_offload_delay_ms = delay; ask_offload_flood_rate = rate; have_ts = false;
 	atomic_set(&ask_offload_new_cur, 0); ask_offload_new_prev = 0; ask_offload_win_start = 0;
 }
 
@@ -115,6 +136,37 @@ int main(void)
 	reset(500, 1000);
 	fail_store = true;
 	assert(!ask_offload_too_young(9));
+
+	/* conntrack age decides when the timestamp extension has it */
+	unsigned long orig = (unsigned long)&test_flow.tuplehash[0].tuple;
+	unsigned long reply = (unsigned long)&test_flow.tuplehash[1].tuple;
+	u64 ms = NSEC_PER_MSEC;
+
+	/* a slow flow's first REPLACE comes after the gate: admitted at once, both directions */
+	reset(500, 1000);
+	jiffies = 4000 * HZ; now_ns = 5000000 * ms; have_ts = true;
+	test_ts.start = now_ns - 1100 * ms;
+	assert(!ask_offload_too_young(orig) && !ask_offload_too_young(reply) && stores == 2);
+	/* a young conntrack still waits; it goes once the conntrack, not the stamp, is 500 ms old */
+	reset(500, 1000);
+	have_ts = true;
+	test_ts.start = now_ns - 100 * ms;
+	assert(ask_offload_too_young(orig));
+	jiffies += 30; now_ns += 300 * ms;	/* stamp 300 ms, conntrack 400 ms */
+	assert(ask_offload_too_young(orig));
+	jiffies += 15; now_ns += 150 * ms;	/* stamp 450 ms, conntrack 550 ms */
+	assert(!ask_offload_too_young(orig));
+	/* without the extension, or with the wall clock stepped back, the stamp alone decides */
+	reset(500, 1000);
+	test_ts.start = now_ns - 1100 * ms;
+	assert(ask_offload_too_young(orig));
+	reset(500, 1000);
+	have_ts = true;
+	test_ts.start = now_ns + 1000 * ms;
+	assert(ask_offload_too_young(reply));
+	/* both gates off: the conntrack is not consulted */
+	reset(0, 0);
+	assert(!ask_offload_too_young(orig) && stores == 0);
 
 	puts("ask_offload_flood: OK");
 	return 0;
