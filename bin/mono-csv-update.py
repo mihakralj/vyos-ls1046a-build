@@ -18,14 +18,10 @@ def main() -> int:
     args = sys.argv[1:]
     if args and args[0] == "--openwrt":
         args = args[1:]
-        upstream = ROOT / "benchmarks/mono-gateway-performance-openwrt-upstream.csv"
-        target = ROOT / "benchmarks/mono-gateway-performance-openwrt.csv"
-    else:
-        upstream = ROOT / "benchmarks/mono-gateway-performance-upstream.csv"
-        target = ROOT / "benchmarks/mono-gateway-performance-vyos.csv"
+    target = ROOT / "benchmarks/mono-gateway-performance.csv"
 
     if not args:
-        print("Usage: mono-csv-update.py [--openwrt] 'Group|Category|Flow|col=val' ...", file=sys.stderr)
+        print("Usage: mono-csv-update.py 'Group|Category|Flow|col=val' ...", file=sys.stderr)
         return 2
 
     updates: dict[tuple[str, str, str, str], str] = {}
@@ -39,12 +35,8 @@ def main() -> int:
             raise SystemExit(f"Bad col {col!r} in {arg!r} (want one of {sorted(COL_IDX)})")
         updates[(g, c, fl, col)] = val
 
-    with upstream.open("r", encoding="utf-8-sig", newline="") as f:
-        u_rows = list(csv.reader(f))
     with target.open("r", encoding="utf-8-sig", newline="") as f:
         rows = list(csv.reader(f))
-
-    assert len(rows) == len(u_rows) and rows[0] == u_rows[0]
 
     hit = set()
     for r in rows[1:]:
