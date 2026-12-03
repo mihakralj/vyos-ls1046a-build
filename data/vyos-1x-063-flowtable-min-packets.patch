@@ -1,3 +1,13 @@
+diff --git a/data/templates/conntrack/sysctl.conf.j2 b/data/templates/conntrack/sysctl.conf.j2
+index 8d934db9c..5ff90fb70 100644
+--- a/data/templates/conntrack/sysctl.conf.j2
++++ b/data/templates/conntrack/sysctl.conf.j2
+@@ -8,4 +8,4 @@
+ net.netfilter.nf_conntrack_tcp_loose = {{ '1' if tcp.loose is vyos_defined('enable') else '0' }}
+ net.netfilter.nf_conntrack_tcp_max_retrans = {{ tcp.max_retrans }}
+ net.netfilter.nf_conntrack_acct = {{ '1' if flow_accounting is vyos_defined else '0' }}
+-net.netfilter.nf_conntrack_timestamp = {{ '1' if log.timestamp is vyos_defined else '0' }}
++net.netfilter.nf_conntrack_timestamp = {{ '1' if log.timestamp is vyos_defined or ask_ct_timestamp is vyos_defined else '0' }}
 diff --git a/data/templates/firewall/nftables-offload.j2 b/data/templates/firewall/nftables-offload.j2
 index 3ade536c4..ba125e0d1 100644
 --- a/data/templates/firewall/nftables-offload.j2
@@ -120,14 +130,17 @@ index fd5c7ba42..f4a396bb6 100644
      # G7 Track 0 (D8): snapshot Suricata, ethernet, and bridge state for
      # commit-time silent-bypass validation.
      firewall['_g7_suricata'] = conf.get_config_dict(
-@@ -929,6 +941,11 @@ def apply(firewall):
+@@ -929,6 +941,14 @@ def apply(firewall):
      if offload_delay is not None and os.path.exists(ask_offload_delay):
          write_file(ask_offload_delay, offload_delay)
- 
+
 +    offload_min_pkts = firewall.get('ask_offload_min_packets', 0)
 +    if offload_min_pkts > 0 and (firewall.get('flowtable') or firewall.get('ask_auto_flowtable')):
 +        if os.path.exists('/proc/sys/net/netfilter/nf_conntrack_acct'):
 +            write_file('/proc/sys/net/netfilter/nf_conntrack_acct', '1')
++        # ask.ko ages a flow from conntrack creation, so the packet gate does not add a 1 s retry
++        if os.path.exists('/proc/sys/net/netfilter/nf_conntrack_timestamp'):
++            write_file('/proc/sys/net/netfilter/nf_conntrack_timestamp', '1')
 +
      # F-192 (LS1046A, 2026-08-14): the DPAA1 netdev advertises NETIF_F_HW_TC
      # toggleable but defaults it OFF, and the standard `offload hw-tc-offload`
@@ -136,16 +149,18 @@ diff --git a/src/conf_mode/system_conntrack.py b/src/conf_mode/system_conntrack.
 index a639013c3..28ee895e3 100644
 --- a/src/conf_mode/system_conntrack.py
 +++ b/src/conf_mode/system_conntrack.py
-@@ -235,6 +235,13 @@ def generate(conntrack):
+@@ -235,6 +235,15 @@ def generate(conntrack):
      for family in conntrack['ask_auto_families']:
          conntrack[f'{family}_firewall_action'] = 'accept'
- 
+
 +    # LS1046A ASK2: `ct packets >= N` before `flow add @FT` requires conntrack
-+    # packet accounting (nf_conntrack_acct=1) whenever a flowtable is active.
++    # packet accounting (nf_conntrack_acct=1) whenever a flowtable is active,
++    # and timestamps (nf_conntrack_timestamp=1) so ask.ko ages flows from creation.
 +    offload_min_pkts = dict_search_args(conntrack['firewall'], 'global_options', 'hardware_offload_min_packets')
 +    offload_min_pkts = 16 if offload_min_pkts is None else int(offload_min_pkts)
 +    if offload_min_pkts > 0 and (conntrack['firewall'].get('flowtable') or conntrack['ask_auto_families']):
 +        conntrack['flow_accounting'] = {}
++        conntrack['ask_ct_timestamp'] = {}
 +
      render(sysctl_file, 'conntrack/sysctl.conf.j2', conntrack)
      render(nftables_ct_file, 'conntrack/nftables-ct.j2', conntrack)
