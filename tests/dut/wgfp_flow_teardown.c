@@ -65,7 +65,9 @@ static int wgfp_withdraw_fail, wgfp_withdraws, wgfp_decline_withdraws;
 #define WRITE_ONCE(x, v) ((x) = (v))
 
 static int wgfp_age_work, wgfp_flow_work, wgfp_flows_lock;
-static int *system_wq;
+/* WGFP control work runs on wgfp_wq() (63f84dd2) */
+static int ctrl_wq;
+static int *wgfp_wq(void) { return &ctrl_wq; }
 
 static void wgfp_flow_free_locked(struct wgfp_flow *fl)
 {
@@ -87,6 +89,7 @@ static struct net_device *dev_get_by_index(void *net, int ifindex)
 static void dev_put(struct net_device *dev) {}
 static bool queue_work(int *wq, int *work)
 {
+	assert(wq == &ctrl_wq);
 	queued++;
 	return true;
 }

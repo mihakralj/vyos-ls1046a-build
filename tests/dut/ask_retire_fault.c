@@ -106,6 +106,11 @@ static bool schedule_delayed_work(struct delayed_work *dw, unsigned long d)
 	last_delay = d;
 	return true;
 }
+/* control work runs on the dedicated ask_ctrl_wq (63f84dd2), never the system queue */
+struct workqueue_struct { int id; };
+static struct workqueue_struct ctrl_wq_storage, *ask_ctrl_wq = &ctrl_wq_storage;
+#define queue_work(wq, w) (assert((wq) == ask_ctrl_wq), schedule_work(w))
+#define queue_delayed_work(wq, w, d) (assert((wq) == ask_ctrl_wq), schedule_delayed_work(w, d))
 
 static int alloc_fail_after = -1;
 static int alloc_calls;
