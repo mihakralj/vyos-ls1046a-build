@@ -860,6 +860,17 @@ else
     echo "ERROR: $NF_FLOW_REVOKE_PATCH missing"; exit 1
 fi
 
+# A448 (we-are-mono/ASK patch 186): flowtable walks hold softirqs off per
+# batch of 64 flows, and the GC and table release yield the CPU between
+# batches. Applies after 155.
+NF_FLOW_WALK_PATCH="$COMMON_FIXES_DIR/165-nf-flow-table-walk-batching.patch"
+if [ -f "$NF_FLOW_WALK_PATCH" ]; then
+    echo "### Staging $(basename "$NF_FLOW_WALK_PATCH") (batched flowtable walks, GC yields the CPU)"
+    cp "$NF_FLOW_WALK_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $NF_FLOW_WALK_PATCH missing"; exit 1
+fi
+
 # Issue #53: LS1046A Lynx 10G SerDes SGMII CDR-lock recovery watchdog.
 # Wires kernel/common/files/drivers/phy/freescale/phy-fsl-lynx-10g-cdr.c into
 # drivers/phy/freescale/{Kconfig,Makefile}.

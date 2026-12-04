@@ -1,0 +1,153 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Fri, 4 Dec 2026 12:00:00 +0000
+Subject: [PATCH] netfilter: nf_flow_table: let table walks give softirqs and
+ the CPU a turn
+
+A flowtable walk is one RCU read-side section. With preempt=none (the
+VyOS default on PREEMPT_DYNAMIC) the GC keeps its CPU until it is through
+the table, and softirqs raised meanwhile run inside it, at every
+interrupt exit and at every TCP flow retired (flow_offload_fixup_tcp()
+takes the conntrack lock with softirqs disabled).
+
+On the LS1046A with 131,072 hardware-offloaded flows a GC pass takes up
+to 270 ms, once a second, and a nice -20 task pinned to the GC's CPU
+waited up to 271 ms. we-are-mono/ASK saw a 23 s soft lockup when a route
+change retired thousands of TCP flows under receive load (A448).
+
+Walk in nf_flow_table_walk(), which holds softirqs off across batches of
+64 flows and lets them run between batches. The GC and the table's
+release also sleep between batches when the CPU is wanted and resume at
+the flow they stopped before; both run with the GC excluded from
+removing flows beside them. The other walks (device cleanup, revoke) do
+not sleep. Based on we-are-mono/ASK patch 186 (GPL-2.0).
+
+Applies after 155-nf-flow-offload-direct-dst-and-revoke.patch.
+
+Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+---
+ net/netfilter/nf_flow_table_core.c | 65 ++++++++++++++++++++++++++++++++------
+ 1 file changed, 56 insertions(+), 9 deletions(-)
+
+diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
+index d3de4385b..7d7ce855a 100644
+--- a/net/netfilter/nf_flow_table_core.c
++++ b/net/netfilter/nf_flow_table_core.c
+@@ -428,19 +428,40 @@ flow_offload_lookup(struct nf_flowtable *flow_table,
+ }
+ EXPORT_SYMBOL_GPL(flow_offload_lookup);
+ 
+-static int
+-nf_flow_table_iterate(struct nf_flowtable *flow_table,
+-		      void (*iter)(struct nf_flowtable *flowtable,
+-				   struct flow_offload *flow, void *data),
+-		      void *data)
++/* Flows a walk handles with softirqs held off. */
++#define NF_FLOW_TABLE_WALK_BATCH	64
++
++/* A walk is one RCU read-side section, which a kernel without preemptible RCU
++ * cannot preempt: it keeps its CPU, and holds up every grace period, until it
++ * is through the table. Softirqs raised meanwhile ran inside it, at each
++ * interrupt's exit and at every TCP flow retired (flow_offload_fixup_tcp()
++ * takes the conntrack lock with softirqs disabled), so under a receive load
++ * the CPU could not keep up with, a change that retired thousands of flows
++ * held the CPU for seconds. Softirqs are held off across a batch of flows
++ * instead and run between batches; the callbacks already run under RCU, and
++ * the packet path calls the same helpers with softirqs disabled.
++ *
++ * @resched also lets the walk sleep between batches. It stops before an
++ * original direction it has not handled, finds it again on waking and
++ * resumes there; an entry removed meanwhile only makes the walk skip flows,
++ * which the next GC pass sees. Only the GC and the table's release use it;
++ * the release and a revoke that removes flows both cancel the GC first.
++ * Based on we-are-mono/ASK patch 186 (A448).
++ */
++static int nf_flow_table_walk(struct nf_flowtable *flow_table,
++			      void (*iter)(struct nf_flowtable *flowtable,
++					   struct flow_offload *flow, void *data),
++			      void *data, bool resched)
+ {
+ 	struct flow_offload_tuple_rhash *tuplehash;
+ 	struct rhashtable_iter hti;
+ 	struct flow_offload *flow;
++	unsigned int batch = 0;
+ 	int err = 0;
+ 
+ 	rhashtable_walk_enter(&flow_table->rhashtable, &hti);
+ 	rhashtable_walk_start(&hti);
++	local_bh_disable();
+ 
+ 	while ((tuplehash = rhashtable_walk_next(&hti))) {
+ 		if (IS_ERR(tuplehash)) {
+@@ -453,16 +474,42 @@ nf_flow_table_iterate(struct nf_flowtable *flow_table,
+ 		if (tuplehash->tuple.dir)
+ 			continue;
+ 
++		if (++batch == NF_FLOW_TABLE_WALK_BATCH) {
++			batch = 0;
++			local_bh_enable();
++			if (resched && need_resched()) {
++				rhashtable_walk_stop(&hti);
++				cond_resched();
++				rhashtable_walk_start(&hti);
++				tuplehash = rhashtable_walk_peek(&hti);
++			}
++			local_bh_disable();
++			if (!tuplehash)
++				break;
++			if (IS_ERR(tuplehash) || tuplehash->tuple.dir)
++				continue;
++		}
++
+ 		flow = container_of(tuplehash, struct flow_offload, tuplehash[0]);
+ 
+ 		iter(flow_table, flow, data);
+ 	}
++	local_bh_enable();
+ 	rhashtable_walk_stop(&hti);
+ 	rhashtable_walk_exit(&hti);
+ 
+ 	return err;
+ }
+ 
++static int
++nf_flow_table_iterate(struct nf_flowtable *flow_table,
++		      void (*iter)(struct nf_flowtable *flowtable,
++				   struct flow_offload *flow, void *data),
++		      void *data)
++{
++	return nf_flow_table_walk(flow_table, iter, data, false);
++}
++
+ static bool nf_flow_custom_gc(struct nf_flowtable *flow_table,
+ 			      const struct flow_offload *flow)
+ {
+@@ -613,7 +660,7 @@ static void nf_flow_offload_gc_step(struct nf_flowtable *flow_table,
+ 
+ void nf_flow_table_gc_run(struct nf_flowtable *flow_table)
+ {
+-	nf_flow_table_iterate(flow_table, nf_flow_offload_gc_step, NULL);
++	nf_flow_table_walk(flow_table, nf_flow_offload_gc_step, NULL, true);
+ }
+ 
+ static void nf_flow_offload_work_gc(struct work_struct *work)
+@@ -1029,7 +1076,7 @@ void nf_flow_table_free(struct nf_flowtable *flow_table)
+ 	cancel_delayed_work_sync(&flow_table->gc_work);
+ 	nf_flow_table_offload_flush(flow_table);
+ 	/* ... no more pending work after this stage ... */
+-	nf_flow_table_iterate(flow_table, nf_flow_table_do_cleanup, NULL);
++	nf_flow_table_walk(flow_table, nf_flow_table_do_cleanup, NULL, true);
+ 	nf_flow_table_gc_run(flow_table);
+ 	/* An unsettled delete re-arms itself on the next gc pass, so retry a
+ 	 * bounded number of times. The final flush leaves no work that could
+@@ -1038,8 +1085,8 @@ void nf_flow_table_free(struct nf_flowtable *flow_table)
+ 	for (pass = 0; pass < NF_FLOW_TABLE_FREE_SETTLE_PASSES; pass++)
+ 		nf_flow_table_offload_flush_cleanup(flow_table);
+ 	nf_flow_table_offload_flush(flow_table);
+-	nf_flow_table_iterate(flow_table, nf_flow_table_free_step,
+-			      &quarantined);
++	nf_flow_table_walk(flow_table, nf_flow_table_free_step,
++			   &quarantined, true);
+ 	if (quarantined)
+ 		pr_warn("nf_flow_table: %u flow(s) with unsettled hardware delete quarantined at table free\n",
+ 			quarantined);
