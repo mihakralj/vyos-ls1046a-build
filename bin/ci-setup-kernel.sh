@@ -3197,7 +3197,22 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # F-331: G10 Phase 5b QMan CEETM WBFS group/weight API + 5-tuple hash spreading.
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_331.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-g10-phase5b-wbfs.py" 2>&1
-    python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_arm_table 2>&1
+    # F-332: 4-core hardware RSS on FMan ehash MISS and F-266 TCP control punt.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_332.py" 2>&1
+    # F-333: Pin QMan/BMan portal IRQs (IRQF_NOBALANCING) + WQ_HIGHPRI qman_portal_wq.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_333.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_qbman_irq_nobalancing.py" "$(pwd)" 2>&1
+    # F-334: Punt IPv4 IP options and IPv6 Hop-by-Hop headers in F-266 soft parser.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_334.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_ctl_punt_ip_opts.py" "$(pwd)" 2>&1
+    # F-335: Fix BMan SGT fragment buffer leak in dpaa_wgfp_fd_release().
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_335.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_wgfp_sg_release.py" "$(pwd)" 2>&1
+    # F-336: QMan portal DQRR interrupt period 100 -> 40 us (kernel-path latency).
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_336.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_qman_irq_period.py" "$(pwd)" 2>&1
+    python3 "${GITHUB_WORKSPACE}/bin/test-f332-miss-rss.py" "$(pwd)" 2>&1
+    python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_arm_table,fman_kg_arm_order 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fe-stats-lock.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-keygen-window.py" "$(pwd)" 2>&1
     echo "### fman_pcd/fman_keygen: F-323/F-324 G4+G5b multi-table dispatch verified"

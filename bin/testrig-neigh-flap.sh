@@ -11,7 +11,7 @@ DIP=$1 O=$2 N=$3
 HOLD_RATE=${HOLD_RATE:-100kpps} HOLD_S=${HOLD_S:-150} BOGUS_MAC=${BOGUS_MAC:-02:00:00:00:00:01}
 GEN_IP3=${GEN_IP3:-10.99.1.112} GEN_MAC3=${GEN_MAC3:-3c:fd:fe:2a:f0:20}
 GEN_IP4=${GEN_IP4:-10.99.2.113} GEN_MAC4=${GEN_MAC4:-3c:fd:fe:2a:f0:22}
-. /mnt/builds/vyos-ls1046a-build/bin/testrig-env.sh
+. "$(dirname "$0")/testrig-env.sh"
 mkdir -p "$O"
 D="ssh -n -o BatchMode=yes -o ConnectTimeout=20 -o IdentitiesOnly=yes -i $HOME/.ssh/vyos_key vyos@$DIP"
 T="ssh -n -o BatchMode=yes -o ConnectTimeout=20 $RIG_SSHK $GEN1"

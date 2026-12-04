@@ -21,7 +21,7 @@ REPS=${REPS:-1} DRAIN_MAX=${DRAIN_MAX:-300} PRIME=${PRIME:-1}   # PRIME=0: hold 
 GEN_IP3=${GEN_IP3:-10.99.1.112} GEN_MAC3=${GEN_MAC3:-3c:fd:fe:2a:f0:20}
 GEN_IP4=${GEN_IP4:-10.99.2.113} GEN_MAC4=${GEN_MAC4:-3c:fd:fe:2a:f0:22}
 P=/mnt/builds/wgfp/plan; mkdir -p "$O"; CSV=$O/ladder3.csv
-. /mnt/builds/vyos-ls1046a-build/bin/testrig-env.sh
+. "$(dirname "$0")/testrig-env.sh"
 st(){ printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a $P/STATUS; }
 DUT_USER=${DUT_USER:-vyos} DUT_KEY=${DUT_KEY:-$HOME/.ssh/vyos_key}
 D="ssh -n -o BatchMode=yes -o ConnectTimeout=20 -o IdentitiesOnly=yes -i $DUT_KEY $DUT_USER@$DIP"

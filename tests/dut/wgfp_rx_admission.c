@@ -5,6 +5,7 @@
 #include <linux/ip.h>
 #include <linux/ipv6.h>
 #include <linux/udp.h>
+#include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -59,10 +60,14 @@ struct sk_buff {
 struct net_device {
 	int ifindex;
 	unsigned int mtu;
+	bool down;
 };
+#define netif_running(dev) (!(dev)->down)
+#define dev_net(dev) ((void)(dev), (struct net *)&init_net)
 
 struct wg_device {
 	struct net_device *dev;
+	uint16_t incoming_port;
 };
 
 struct dpaa_wgfp_tuple {
@@ -110,6 +115,7 @@ struct endpoint {
 
 struct wg_peer {
 	struct endpoint endpoint;
+	struct wg_device *device;
 	bool is_dead;
 };
 
@@ -131,7 +137,16 @@ struct wgfp_flow {
 	bool rx, del;
 };
 
-static int wgfp_flows_lock, wgfp_flow_work, system_wq;
+static int wgfp_flows_lock, wgfp_flow_work, ctrl_wq;
+static int *wgfp_wq(void) { return &ctrl_wq; }
+struct net;
+static bool outer_natted;
+static bool wgfp_outer_ct_natted(struct net *net, u8 family, const void *saddr, const void *daddr,
+				 __be16 sport, __be16 dport)
+{
+	(void)net; (void)family; (void)saddr; (void)daddr; (void)sport; (void)dport;
+	return outer_natted;
+}
 static int wgfp_flows;
 static unsigned int wgfp_nflows, work_queued, notices;
 static unsigned long jiffies;
@@ -171,9 +186,9 @@ static struct net_device *dev_get_by_index(void *net, int ifindex)
 }
 #define dev_put(dev) ((void)(dev))
 #define dpaa_wgfp_family_ok(dev, family) ((void)(dev), (void)(family), true)
-static void queue_work(int queue, int *work)
+static void queue_work(int *queue, int *work)
 {
-	(void)queue;
+	assert(queue == &ctrl_wq);
 	(void)work;
 	work_queued++;
 }
@@ -198,7 +213,8 @@ static void obs_put(struct net_device *dev, struct dpaa_wgfp_tuple *t,
 int main(void)
 {
 	struct net_device eth4 = { .ifindex = 4 };
-	struct wg_peer peer = { 0 };
+	struct wg_device wg = { .incoming_port = 51999 };
+	struct wg_peer peer = { .device = &wg };
 	struct wgfp_pst pst = { .peer = &peer, .wgdev = &eth4 };
 	struct dpaa_wgfp_tuple t = { 0 };
 
@@ -220,6 +236,16 @@ int main(void)
 		fprintf(stderr, "unobserved tuple admitted\n");
 		return 1;
 	}
+
+	/* 63f84dd2: a tuple not addressed to the device's listen port is not admitted */
+	wg.incoming_port = 51998;
+	obs_put(&eth4, &t, eth4.ifindex);
+	wgfp_pst_rx_sync(&pst);
+	if (pst.rxfl || wgfp_nflows || work_queued) {
+		fprintf(stderr, "tuple to another UDP port admitted\n");
+		return 10;
+	}
+	wg.incoming_port = 51999;
 
 	/* exact tuple on eth4: admitted, carries that ingress port */
 	obs_put(&eth4, &t, eth4.ifindex);
@@ -269,5 +295,27 @@ int main(void)
 		return 6;
 	}
 	fake_dev.mtu = 1500;
+
+	/* 63f84dd2: an admitted record is withdrawn when the outer UDP is NAT'd
+	 * or the WireGuard device goes down */
+	wgfp_pst_rx_sync(&pst);
+	if (!pst.rxfl) {
+		fprintf(stderr, "observed tuple not re-admitted\n");
+		return 7;
+	}
+	outer_natted = true;
+	wgfp_pst_rx_sync(&pst);
+	if (pst.rxfl) {
+		fprintf(stderr, "NAT'd outer UDP kept the record\n");
+		return 8;
+	}
+	outer_natted = false;
+	wgfp_pst_rx_sync(&pst);
+	eth4.down = true;
+	wgfp_pst_rx_sync(&pst);
+	if (pst.rxfl) {
+		fprintf(stderr, "downed WireGuard device kept the record\n");
+		return 9;
+	}
 	return 0;
 }

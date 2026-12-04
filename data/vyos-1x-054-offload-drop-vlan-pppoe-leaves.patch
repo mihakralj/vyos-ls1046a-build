@@ -117,7 +117,7 @@ index 922e205f5234dbd42c0c10b0403f8d67a41b5dd2..d393ebd21f1a7b6d13f8d5f70599ecae
 +        self.set_ask_offload(ask_mask)
  
          # RPS - Receive Packet Steering
-         # ASK's IPv6/NAT/VLAN misses take the kernel RX softirq path; on this
+         self.set_rps(dict_search('offload.rps', config) is not None)
 diff --git a/src/conf_mode/interfaces_bridge.py b/src/conf_mode/interfaces_bridge.py
 index ba98e6ce80adc8bd9ca67fa6f81547f6e501a81b..e25880c9979980097f16149ad4b6495aec92b999 100644
 --- a/src/conf_mode/interfaces_bridge.py

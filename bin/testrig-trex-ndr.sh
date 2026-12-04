@@ -14,7 +14,7 @@
 # (tx_pps/rx_pps), throughput from the delivered rate. JSON, logs and DUT snapshots per search beside it.
 DUT=$1 DIP=$2 GEN=$3 O=$4 REPS=${5:-1 2 3}
 P=/mnt/builds/wgfp/plan; mkdir -p $O; CSV=$O/results-$DUT.csv
-. /mnt/builds/vyos-ls1046a-build/bin/testrig-env.sh
+. "$(dirname "$0")/testrig-env.sh"
 st(){ printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a $P/STATUS; }
 DUT_USER=${DUT_USER:-vyos} DUT_KEY=${DUT_KEY:-$HOME/.ssh/vyos_key}
 D="ssh -n -o BatchMode=yes -o ConnectTimeout=20 -o IdentitiesOnly=yes -i $DUT_KEY $DUT_USER@$DIP"

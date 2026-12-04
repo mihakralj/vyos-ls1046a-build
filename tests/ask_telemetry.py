@@ -236,6 +236,11 @@ def test_vyos_cli_formatting_helpers(monkeypatch):
         spec.loader.exec_module(m)
         return m
 
+    # show_offload imports the real inspection-bypass guard, which needs only vyos.ConfigError
+    vyos_mod.ConfigError = type("ConfigError", (Exception,), {})
+    monkeypatch.setitem(sys.modules, "vyos.ask_inspection_guard",
+                        _load(ROOT / "data/vyos-1x-files/python/vyos/ask_inspection_guard.py",
+                              "vyos.ask_inspection_guard"))
     so = _load(SHOW_OFFLOAD, "show_offload_test")
     sa = _load(SHOW_ASK, "show_ask_offload_test")
 

@@ -58,7 +58,7 @@ def test_p6_rx_bytes_fold():
         assert "wgfp_rx_stats(pst, msg_len)" in body and "rx_bytes" not in body
     # the refresh worker folds once a second
     refresh = _between(source, "static void wgfp_pst_refresh(", "\n/* ---- flow table")
-    assert refresh.index("wgfp_rx_fold(pst)") < refresh.index("schedule_delayed_work")
+    assert refresh.index("wgfp_rx_fold(pst)") < refresh.index("queue_delayed_work(wgfp_wq()")
     # teardown folds the remainder after the grace period, before the frees
     reap = source[source.index("synchronize_rcu();", source.index("pst->stopping = true;")):]
     reap = reap[:reap.index("kfree_rcu(pst, rcu);")]

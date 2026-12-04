@@ -1,0 +1,296 @@
+﻿Group,Category,Flow,OPNsense 26.7.7_X CPU path,OPNsense 26.7.7_X HW offload (cdx),VyOS CPU path,VyOS HW offload (ASK2),OpenWRT CPU path,OpenWRT HW offload
+NAT and port forwarding,NAT44 (IPv4 NAT),Up,,,4.78,9.42,1.37,9.42
+NAT and port forwarding,NAT44 (IPv4 NAT),Up · 1 stream,,,3.44,9.42,1.26,9.41
+NAT and port forwarding,NAT44 (IPv4 NAT),Up · 8 streams,,,4.32,9.42,1.37,9.42
+NAT and port forwarding,NAT44 (IPv4 NAT),Down,,,4.86,9.42,1.42,9.42
+NAT and port forwarding,NAT44 (IPv4 NAT),Down · 1 stream,,,4,9.42,1.32,9.42
+NAT and port forwarding,NAT44 (IPv4 NAT),Down · 8 streams,,,4.41,9.42,1.42,9.41
+NAT and port forwarding,NAT44 (IPv4 NAT),Both,,16.2,4.84,18.3,1.49,18.3
+NAT and port forwarding,NAT66 (IPv6 NAT),Up,,,4.74,9.29,1.76,9.28
+NAT and port forwarding,NAT66 (IPv6 NAT),Up · 1 stream,,,4.94,9.29,1.76,9.28
+NAT and port forwarding,NAT66 (IPv6 NAT),Up · 8 streams,,,6.55,9.29,1.69,9.28
+NAT and port forwarding,NAT66 (IPv6 NAT),Down,,,4.77,9.29,1.78,9.28
+NAT and port forwarding,NAT66 (IPv6 NAT),Down · 1 stream,,,4.43,9.29,1.78,9.28
+NAT and port forwarding,NAT66 (IPv6 NAT),Down · 8 streams,,,7.09,9.29,1.70,9.28
+NAT and port forwarding,NAT66 (IPv6 NAT),Both,,,4.77,18.1,1.65,18.0
+NAT and port forwarding,Port forward,Up,,,4.82,9.42,1.71,9.42
+NAT and port forwarding,Port forward,Up · 1 stream,,,,9.42,1.83,9.42
+NAT and port forwarding,Port forward,Up · 8 streams,,,,9.42,1.71,9.42
+NAT and port forwarding,Port forward,Down,,,4.76,9.42,1.73,9.42
+NAT and port forwarding,Port forward,Both,,,4.79,18.3,1.63,18.3
+NAT and port forwarding,Port forward IPv6,Up,,,,9.29,1.68,9.29
+NAT and port forwarding,Port forward IPv6,Down,,,,9.29,1.69,9.29
+NAT and port forwarding,Port forward IPv6,Both,,,,18.1,1.63,18.1
+NAT and port forwarding,NAT64,Up,,,,,,
+NAT and port forwarding,NAT64,Down,,,,,,
+NAT and port forwarding,NAT64,Both,,,,,,
+NAT and port forwarding,NPTv6,Up,,,2.65,,,
+NAT and port forwarding,NPTv6,Down,,,2.48,,,
+NAT and port forwarding,NPTv6,Both,,,2.52,,,
+PPPoE,PPPoE,Up,,,4.82,9.36,1.76,9.36
+PPPoE,PPPoE,Up · 1 stream,,,3.31,9.37,1.83,9.36
+PPPoE,PPPoE,Up · 4 streams,,,,9.36,1.81,9.36
+PPPoE,PPPoE,Up · 8 streams,,,,9.36,1.76,9.36
+PPPoE,PPPoE,Down,,,4.6,9.37,1.65,9.36
+PPPoE,PPPoE,Down · 1 stream,,,3.36,9.02,1.26,1.31
+PPPoE,PPPoE,Both,,,4.69,18.2,1.67,15.6
+PPPoE,Port forward over PPPoE,Up,,,5.94,9.36,1.76,9.36
+PPPoE,Port forward over PPPoE,Up · 1 stream,,,3.55,9.36,1.86,9.36
+PPPoE,Port forward over PPPoE,Up · 8 streams,,,5.94,9.36,1.76,9.36
+PPPoE,Port forward over PPPoE,Down,,,4.13,9.36,1.65,9.36
+PPPoE,Port forward over PPPoE,Down · 1 stream,,,3.62,9.02,1.25,1.33
+PPPoE,Port forward over PPPoE,Down · 8 streams,,,4.13,9.36,1.65,9.36
+PPPoE,Port forward over PPPoE,Both,,,5.17,16.3,1.71,15.6
+PPPoE,WireGuard + NAT + PPPoE + VLAN,Up,,,0.68,4.66,0.90,0.73
+PPPoE,WireGuard + NAT + PPPoE + VLAN,Down,,,1.25,4.65,1.50,1.60
+PPPoE,WireGuard + NAT + PPPoE + VLAN,Both,,,1.24,4.53,1.20,1.10
+PPPoE,WireGuard + NAT + PPPoE + VLAN IPv6,Up,,,,4.51,0.80,0.79
+PPPoE,WireGuard + NAT + PPPoE + VLAN IPv6,Down,,,,4.62,1.44,1.40
+PPPoE,WireGuard + NAT + PPPoE + VLAN IPv6,Both,,,,4.52,1.14,1.11
+PPPoE,NAT + PPPoE + VLAN,Up,,,4.7,9.34,1.74,9.34
+PPPoE,NAT + PPPoE + VLAN,Down,,,4.76,9.34,1.29,9.34
+PPPoE,NAT + PPPoE + VLAN,Both,,,4.73,16,1.74,12.5
+PPPoE,NAT + PPPoE + VLAN IPv6,Up,,,,9.21,1.70,9.21
+PPPoE,NAT + PPPoE + VLAN IPv6,Down,,,,9.21,1.17,9.21
+PPPoE,NAT + PPPoE + VLAN IPv6,Both,,,,15.8,1.70,12.3
+PPPoE,PPPoE IPv6,Up,,,5.99,9.23,1.70,9.23
+PPPoE,PPPoE IPv6,Down,,,6.63,9.23,1.64,9.23
+PPPoE,PPPoE IPv6,Both,,,6.23,17.9,1.66,15.3
+VLAN,"Routed IPv4, VLAN to VLAN",Up,2.01,,4.78,9.39,1.73,9.39
+VLAN,"Routed IPv4, VLAN to VLAN",Up · 1 stream,1.38,,4.02,9.39,1.81,9.39
+VLAN,"Routed IPv4, VLAN to VLAN",Up · 4 streams,2.01,,,9.39,1.77,9.39
+VLAN,"Routed IPv4, VLAN to VLAN",Up · 8 streams,,,7.10,9.39,1.73,9.39
+VLAN,"Routed IPv4, VLAN to VLAN",Down,,,4.82,9.39,1.68,9.39
+VLAN,"Routed IPv4, VLAN to VLAN",Down · 1 stream,,,4.01,9.39,1.79,9.39
+VLAN,"Routed IPv4, VLAN to VLAN",Down · 8 streams,,,6.58,9.39,1.68,9.39
+VLAN,"Routed IPv4, VLAN to VLAN",Both,,13.7,4.82,18.3,1.67,18.3
+VLAN,"Routed IPv4, VLAN to VLAN",Both · VLAN translate,,13.7,,18.3,1.67,18.3
+VLAN,"Routed IPv6, VLAN to VLAN",Up,,,4.76,9.26,1.70,9.26
+VLAN,"Routed IPv6, VLAN to VLAN",Up · 1 stream,,,4.07,9.26,1.76,9.26
+VLAN,"Routed IPv6, VLAN to VLAN",Up · 8 streams,,,6.75,9.26,1.70,9.26
+VLAN,"Routed IPv6, VLAN to VLAN",Down,,,4.74,9.26,1.72,9.26
+VLAN,"Routed IPv6, VLAN to VLAN",Down · 1 stream,,,4.05,9.26,1.77,9.26
+VLAN,"Routed IPv6, VLAN to VLAN",Down · 8 streams,,,6.96,9.26,1.72,9.26
+VLAN,"Routed IPv6, VLAN to VLAN",Both,,,4.75,18,1.64,18.0
+VLAN,VLAN to port,Up,,,4.77,9.39,1.70,9.39
+VLAN,VLAN to port,Down,,,4.79,9.39,1.71,9.39
+VLAN,VLAN to port,Both,,,4.78,16.2,1.62,13.3
+VLAN,VLAN to port IPv6,Up,,,,9.26,1.66,9.26
+VLAN,VLAN to port IPv6,Down,,,,9.26,1.68,9.26
+VLAN,VLAN to port IPv6,Both,,,,15.8,1.61,13.1
+VLAN,VLAN 802.1ad (QinQ),Up,,,6.56,,1.74,
+VLAN,VLAN 802.1ad (QinQ),Down,,,5.7,,1.73,
+VLAN,VLAN 802.1ad (QinQ),Both,,,6.24,,1.69,
+Routing and multi-WAN,"Routed, port to port",Up,,9.35,4.82,9.42,1.39,9.42
+Routing and multi-WAN,"Routed, port to port",Down,,,4.91,9.42,1.37,9.42
+Routing and multi-WAN,"Routed, port to port",Both,,15.9,4.83,18.4,1.49,18.3
+Routing and multi-WAN,"Routed IPv6, port to port",Up,,,,9.29,1.66,9.28
+Routing and multi-WAN,"Routed IPv6, port to port",Down,,,,9.29,1.67,9.28
+Routing and multi-WAN,"Routed IPv6, port to port",Both,,,,18.1,1.61,18.0
+Routing and multi-WAN,Multi-WAN failover,Up,,,7.14,9.39,1.73,9.39
+Routing and multi-WAN,Multi-WAN failover,Down,,,7.03,9.39,1.68,9.39
+Routing and multi-WAN,Multi-WAN failover,Both,,,6.83,16.2,1.69,13.3
+Routing and multi-WAN,Multi-WAN load balance,Up,,,6.49,9.39,1.69,9.39
+Routing and multi-WAN,Multi-WAN load balance,Down,,,4.59,9.39,1.69,9.39
+Routing and multi-WAN,Multi-WAN load balance,Both,,,5.96,16.3,1.65,13.3
+VPN,"WireGuard IPv4, 1 tunnel",Up,0.85,,1.77,4.7,1.32,3.83
+VPN,"WireGuard IPv4, 1 tunnel",Up · 1 stream,,,0.94,1.32,1.52,1.54
+VPN,"WireGuard IPv4, 1 tunnel",Up · 4 streams,,,1.11,4.70,1.35,3.49
+VPN,"WireGuard IPv4, 1 tunnel",Down,,,1.35,4.75,0.74,1.92
+VPN,"WireGuard IPv4, 1 tunnel",Down · 1 stream,,,1.11,3.24,0.74,1.77
+VPN,"WireGuard IPv4, 1 tunnel",Down · 4 streams,,,1.12,4.77,0.74,1.90
+VPN,"WireGuard IPv4, 1 tunnel",Both,,,1.45,4.6,0.98,2.47
+VPN,"WireGuard IPv4, 2 tunnels",Up,,,1.98,4.72,1.91,4.47
+VPN,"WireGuard IPv4, 2 tunnels",Down,,,1.64,4.70,1.16,1.94
+VPN,"WireGuard IPv4, 2 tunnels",Both,,,1.83,4.55,1.49,2.63
+VPN,"WireGuard IPv4, 4 tunnels",Up,,,2,4.71,1.94,4.13
+VPN,"WireGuard IPv4, 4 tunnels",Down,,,1.79,4.07,1.10,1.97
+VPN,"WireGuard IPv4, 4 tunnels",Both,,,1.9,3.97,1.48,2.81
+VPN,"WireGuard over IPv6, 1 tunnel",Up,,,1.78,4.61,1.39,1.07
+VPN,"WireGuard over IPv6, 1 tunnel",Down,,,1.38,4.74,1.60,1.55
+VPN,"WireGuard over IPv6, 1 tunnel",Both,,,1.46,4.57,1.47,1.21
+VPN,"WireGuard over IPv6, 2 tunnels",Up,,,1.94,4.63,1.57,1.29
+VPN,"WireGuard over IPv6, 2 tunnels",Down,,,1.71,4.68,1.58,1.52
+VPN,"WireGuard over IPv6, 2 tunnels",Both,,,1.81,4.55,1.54,1.37
+VPN,"WireGuard over IPv6, 4 tunnels",Up,,,1.96,4.65,1.69,1.66
+VPN,"WireGuard over IPv6, 4 tunnels",Down,,,1.75,4.67,1.60,1.58
+VPN,"WireGuard over IPv6, 4 tunnels",Both,,,1.89,4.53,1.59,1.70
+VPN,"OpenVPN, UDP",Up,,,0.18,,0.15,
+VPN,"OpenVPN, UDP",Down,,,0.2,,0.14,
+VPN,"OpenVPN, UDP",Both,,,0.2,,0.14,
+VPN,"OpenVPN, DCO",Up,,,0.56,,0.45,
+VPN,"OpenVPN, DCO",Down,,,0.67,,0.80,
+VPN,"OpenVPN, DCO",Both,,,0.65,,0.57,
+VPN,"IPsec AES-GCM, 1 tunnel",Up,,,1.61,,1.80,2.49
+VPN,"IPsec AES-GCM, 1 tunnel",Up · 1 stream,,,1.23,,1.80,2.49
+VPN,"IPsec AES-GCM, 1 tunnel",Up · 8 streams,,,1.61,,1.36,2.48
+VPN,"IPsec AES-GCM, 1 tunnel",Down,,,1.03,,1.70,2.50
+VPN,"IPsec AES-GCM, 1 tunnel",Down · 1 stream,,,1.03,,1.70,2.50
+VPN,"IPsec AES-GCM, 1 tunnel",Down · 8 streams,,,0.99,,1.22,2.49
+VPN,"IPsec AES-GCM, 1 tunnel",Both,,,1.64,,1.36,2.51
+VPN,"IPsec AES-GCM, 4 tunnels",Up,,,2.44,,1.36,2.47
+VPN,"IPsec AES-GCM, 4 tunnels",Down,,,1.23,,1.27,2.49
+VPN,"IPsec AES-GCM, 4 tunnels",Both,,,2,,1.74,2.52
+VPN,IPsec + NAT-T,Up,,,,,1.62,2.38
+VPN,IPsec + NAT-T,Up · 1 stream,,,,,1.62,2.38
+VPN,IPsec + NAT-T,Down,,,,,1.22,2.49
+VPN,IPsec + NAT-T,Down · 1 stream,,,,,1.22,2.49
+VPN,IPsec + NAT-T,Both,,,,,1.27,2.34
+VPN,IPsec IPv6,Up,,,,,1.33,2.46
+VPN,IPsec IPv6,Down,,,,,1.17,2.44
+VPN,IPsec IPv6,Both,,,,,1.36,2.49
+VPN,IPsec AES-CBC + SHA,Up,,,1.82,,1.45,2.02
+VPN,IPsec AES-CBC + SHA,Down,,,0.84,,1.28,1.56
+VPN,IPsec AES-CBC + SHA,Both,,,1.66,,1.38,1.89
+Firewall services,Shaper,Up,,,3.63,9.42,1.67,9.42
+Firewall services,Shaper,Down,,,3.68,9.42,1.67,9.42
+Firewall services,Shaper,Both,,,3.89,17.9,1.64,18.2
+Firewall services,Shaper,Up · highest shaped rate,,,,9.42,1.67,9.42
+Firewall services,Shaper,"Latency, fq_codel (ms)",,,0.23,0.43,2.80,0.46
+Firewall services,Shaper,"Latency, fq_codel at 2 Gbit/s (ms)",,,,0.43,1.99,0.46
+Firewall services,Shaper,"Latency, FIFO (ms)",,,5.68,1.66,5.59,0.95
+Firewall services,Suricata IDS,Up,,,3.79,,,
+Firewall services,Suricata IDS,Up · IDS on,,,3.79,,,
+Firewall services,Suricata IDS,Up · IDS off,,,4.54,,,
+Firewall services,Suricata IDS,Down,,,3.32,,,
+Firewall services,Suricata IDS,Both,,,3.73,,,
+Firewall services,Suricata IPS (inline),Up,,,0.55,,,
+Firewall services,Suricata IPS (inline),Down,,,0.64,,,
+Firewall services,Suricata IPS (inline),Both,,,0.65,,,
+Firewall services,DNS resolver (Unbound),Queries/s,,,32715,,"37,269",
+Firewall services,Captive portal,Up,,,,,,
+Firewall services,Captive portal,Up · 1 stream,,,,,,
+Firewall services,Captive portal,Up · 8 streams,,,,,,
+Firewall services,Captive portal,Down,,,,,,
+Firewall services,Captive portal,Both,,,,,,
+Firewall services,Web proxy,Up,,,,,,
+Firewall services,Web proxy,Down,,,,,,
+Firewall services,Web proxy,Both,,,,,,
+Packet rate and connections,64-byte packets,Mpps,1.16,,0.63,6.08,0.20,4.50
+Packet rate and connections,64-byte packets,Mpps · 1 flow,,,0.39,5.02,0.20,4.14
+Packet rate and connections,64-byte packets,Mpps · 256 flows,,,0.63,6.08,0.20,4.50
+Packet rate and connections,64-byte packets,Mpps · 1024 flows,,,0.62,6.08,0.05,4.50
+Packet rate and connections,64-byte packets,"Mpps · paced, no loss",0.85,,0.63,5.81,0.15,3.93
+Packet rate and connections,64-byte packets,Mpps · unpaced,1.16,,0.63,6.08,0.20,4.50
+Packet rate and connections,64-byte packets,"Mpps · NDR, 1 flow",,,,4.13,,3.58
+Packet rate and connections,64-byte packets,"Mpps · PDR, 1 flow",,,,5.00,,4.10
+Packet rate and connections,64-byte packets,"Mpps · MRR, 1 flow",,,,5.02,,4.14
+Packet rate and connections,64-byte packets,"Mpps · NDR, 1024 flows",,,,5.81,0.15,3.93
+Packet rate and connections,64-byte packets,"Mpps · PDR, 1024 flows",,,,6.04,0.15,4.49
+Packet rate and connections,64-byte packets,"Mpps · MRR, 1024 flows",,,,6.08,0.05,4.50
+Packet rate and connections,"64-byte packets, IPv6",Mpps,,,0.71,6.4,0.20,4.69
+Packet rate and connections,"64-byte packets, IPv6",Mpps · 1 flow,,,,5.42,0.20,4.32
+Packet rate and connections,128-byte packets,Mpps,,,0.62,5.94,0.20,4.47
+Packet rate and connections,128-byte packets,Mpps · 1 flow,,,,4.67,0.20,4.19
+Packet rate and connections,256-byte packets,Mpps,,,0.62,5.32,0.20,4.33
+Packet rate and connections,256-byte packets,Mpps · 1 flow,,,,4.39,0.20,4.07
+Packet rate and connections,512-byte packets,Mpps,,,0.61,3.73,0.20,3.77
+Packet rate and connections,512-byte packets,Mpps · 1 flow,,,0.4,3.68,0.19,3.59
+Packet rate and connections,512-byte packets,"Mpps · NDR, 1 flow",,,,2.88,,2.40
+Packet rate and connections,512-byte packets,"Mpps · PDR, 1 flow",,,,3.68,,3.59
+Packet rate and connections,512-byte packets,"Mpps · MRR, 1 flow",,,,3.64,,3.59
+Packet rate and connections,512-byte packets,"Mpps · NDR, 1024 flows",,,,2.99,,2.45
+Packet rate and connections,512-byte packets,"Mpps · PDR, 1024 flows",,,,3.73,,3.76
+Packet rate and connections,512-byte packets,"Mpps · MRR, 1024 flows",,,,3.58,,3.77
+Packet rate and connections,1024-byte packets,Mpps,,,0.6,2.06,0.19,2.00
+Packet rate and connections,1024-byte packets,Mpps · 1 flow,,,,2.09,0.19,2.15
+Packet rate and connections,1518-byte packets,Mpps,,,0.58,1.61,0.19,1.61
+Packet rate and connections,1518-byte packets,Mpps · 1 flow,,,,1.61,0.18,1.62
+Packet rate and connections,1518-byte packets,"Mpps · NDR, 1 flow",,,,1.43,,1.07
+Packet rate and connections,1518-byte packets,"Mpps · PDR, 1 flow",,,,1.61,,1.61
+Packet rate and connections,1518-byte packets,"Mpps · MRR, 1 flow",,,,1.61,,1.62
+Packet rate and connections,1518-byte packets,"Mpps · NDR, 1024 flows",,,,1.41,,1.07
+Packet rate and connections,1518-byte packets,"Mpps · PDR, 1024 flows",,,,1.6,,1.61
+Packet rate and connections,1518-byte packets,"Mpps · MRR, 1024 flows",,,,1.61,,1.60
+Packet rate and connections,IMIX,Mpps,,,0.61,5.06,0.19,4.31
+Packet rate and connections,IMIX,Mpps · 1 flow,,,,4.29,0.19,4.00
+Packet rate and connections,UDP,"Up, no loss",,,7.22,9.85,2.14,9.85
+Packet rate and connections,New connections,"Per second, p99 0.73 ms",,,"5,000","17,500","8,500","17,500"
+Packet rate and connections,New connections,"Per second, max",,,"24,991","29,989","16,000","30,000"
+Packet rate and connections,"Flow scaling, seconds until all carried","2,048 flows",,,,1.2 s,,0.1 s
+Packet rate and connections,"Flow scaling, seconds until all carried","16,384 flows",,,,2.1 s,,0.6 s
+Packet rate and connections,"Flow scaling, seconds until all carried","65,536 flows",,,,8.4 s,,never
+Packet rate and connections,"Flow scaling, seconds until all carried","131,072 flows",,,,17.8 s,,never
+Packet rate and connections,"Flow scaling, seconds until all carried","262,144 flows",,,,38.7 s,,never
+Packet rate and connections,"Flow scaling, loss at 3 Mpps","2,048 flows",,,,0.0031 %,,0.0041 %
+Packet rate and connections,"Flow scaling, loss at 3 Mpps","16,384 flows",,,,0.0000 %,,0.0004 %
+Packet rate and connections,"Flow scaling, loss at 3 Mpps","65,536 flows",,,,0.0004 %,,68.49 %
+Packet rate and connections,"Flow scaling, loss at 3 Mpps","131,072 flows",,,,0.0006 %,,80.98 %
+Packet rate and connections,"Flow scaling, loss at 3 Mpps","262,144 flows",,,,0.2667 %,,87.24 %
+Packet rate and connections,Concurrent states,Max,,,"262,144","303,104","262,144","16,384"
+Packet rate and connections,Latency,Idle (µs),,,103,3.61,126,3.62
+Packet rate and connections,Latency,Full load (µs),,,103,7.19,126,8.84
+Bridge and link layer,Bridge IPv4,Up,,,4.73,9.41,1.76,9.42
+Bridge and link layer,Bridge IPv4,Up · 1 stream,,,2.84,9.41,1.96,9.41
+Bridge and link layer,Bridge IPv4,Up · 8 streams,,,,9.41,1.76,9.42
+Bridge and link layer,Bridge IPv4,Down,,,4.8,9.41,1.77,9.42
+Bridge and link layer,Bridge IPv4,Down · 1 stream,,,2.84,9.41,1.96,9.42
+Bridge and link layer,Bridge IPv4,Both,,,4.77,18.2,1.72,17.9
+Bridge and link layer,Bridge IPv6,Up,,,4.26,9.28,1.75,9.29
+Bridge and link layer,Bridge IPv6,Up · 1 stream,,,3.29,9.29,1.95,9.28
+Bridge and link layer,Bridge IPv6,Up · 8 streams,,,,9.28,1.75,9.29
+Bridge and link layer,Bridge IPv6,Down,,,4.31,9.28,1.76,9.29
+Bridge and link layer,Bridge IPv6,Down · 1 stream,,,3.32,9.28,1.92,9.28
+Bridge and link layer,Bridge IPv6,Both,,,4.45,18.2,1.71,17.8
+Bridge and link layer,Bridge with VLAN members,Up,,,5.59,9.39,1.78,9.39
+Bridge and link layer,Bridge with VLAN members,Down,,,3.77,9.39,1.76,9.39
+Bridge and link layer,Bridge with VLAN members,Both,,,4.56,13.1,1.73,12.8
+Bridge and link layer,CARP through the VIP,Up,,,,,,
+Bridge and link layer,CARP through the VIP,Up · many streams,,,,,,
+Bridge and link layer,CARP through the VIP,Up · 1 stream,,,,,,
+Bridge and link layer,CARP through the VIP,Down,,,,,,
+Bridge and link layer,CARP through the VIP,Both,,,,,,
+Bridge and link layer,"LAGG / LACP, 2 × 1G",Up,,,,,,
+Bridge and link layer,"LAGG / LACP, 2 × 1G",Up · per link,,,,,,
+Bridge and link layer,"LAGG / LACP, 2 × 1G",Down,,,,,,
+Bridge and link layer,"LAGG / LACP, 2 × 1G",Both,,,,,,
+Bridge and link layer,LAGG failover,Cable pull,,,,,,
+Traffic to and from the router,"TCP to the router, 1 stream",Up,2.2,,1.95,n/a,2.21,n/a
+Traffic to and from the router,"TCP to the router, 8 streams",Up,2.2,,3.20,n/a,2.17,n/a
+Traffic to and from the router,TCP sent by the router,Down,1.25,,4.14,n/a,8.25,n/a
+Traffic to and from the router,"Fragmented UDP, routed",Up,1.3,,0.5,0.95,1.09,0.98
+"Jumbo frames, 9k MTU","Routed, port to port",Up,,,9.9,9.9,9.90,9.90
+"Jumbo frames, 9k MTU","Routed, port to port",Down,,,9.89,9.9,9.90,9.90
+"Jumbo frames, 9k MTU","Routed, port to port",Both,,,13.2,18.7,10.9,18.3
+"Jumbo frames, 9k MTU","Routed IPv6, port to port",Up,,,,9.88,9.88,9.88
+"Jumbo frames, 9k MTU","Routed IPv6, port to port",Down,,,,9.88,9.88,9.88
+"Jumbo frames, 9k MTU","Routed IPv6, port to port",Both,,,,18.8,10.8,18.2
+"Jumbo frames, 9k MTU",NAT44,Up,,,9.9,9.9,9.90,9.90
+"Jumbo frames, 9k MTU",NAT44,Down,,,9.89,9.9,9.90,9.90
+"Jumbo frames, 9k MTU",NAT44,Both,,,13.2,18.8,10.7,18.3
+"Jumbo frames, 9k MTU",NAT66,Up,,,,9.88,9.88,9.88
+"Jumbo frames, 9k MTU",NAT66,Down,,,,9.88,9.88,9.88
+"Jumbo frames, 9k MTU",NAT66,Both,,,,18.8,10.7,18.4
+"Jumbo frames, 9k MTU",VLAN to VLAN,Up,,,9.9,9.9,9.90,9.90
+"Jumbo frames, 9k MTU",VLAN to VLAN,Down,,,9.89,9.9,9.89,9.90
+"Jumbo frames, 9k MTU",VLAN to VLAN,Both,,,13.2,18.8,10.7,18.4
+"Jumbo frames, 9k MTU",VLAN to VLAN IPv6,Up,,,,9.87,9.81,9.87
+"Jumbo frames, 9k MTU",VLAN to VLAN IPv6,Down,,,,9.87,9.87,9.87
+"Jumbo frames, 9k MTU",VLAN to VLAN IPv6,Both,,,,18.7,10.5,18.3
+"Jumbo frames, 9k MTU",VLAN to port,Up,,,9.9,9.9,9.90,9.90
+"Jumbo frames, 9k MTU",VLAN to port,Down,,,9.9,9.90,9.89,9.90
+"Jumbo frames, 9k MTU",VLAN to port,Both,,,13.3,14.6,10.7,14.9
+"Jumbo frames, 9k MTU",VLAN to port IPv6,Up,,,,9.88,9.88,9.87
+"Jumbo frames, 9k MTU",VLAN to port IPv6,Down,,,,9.87,9.84,9.87
+"Jumbo frames, 9k MTU",VLAN to port IPv6,Both,,,,14.5,10.8,15.0
+"Jumbo frames, 9k MTU",Bridge,Up,,,9.9,9.9,9.90,9.90
+"Jumbo frames, 9k MTU",Bridge,Down,,,9.9,9.9,9.90,9.90
+"Jumbo frames, 9k MTU",Bridge,Both,,,13.3,18.9,11.2,18.7
+"Jumbo frames, 9k MTU",Bridge IPv6,Up,,,,9.88,9.88,9.88
+"Jumbo frames, 9k MTU",Bridge IPv6,Down,,,,9.88,9.88,9.88
+"Jumbo frames, 9k MTU",Bridge IPv6,Both,,,,18.7,11.4,18.7
+Other tunnels,GRE,Up,,,3.02,,,
+Other tunnels,GRE,Down,,,2.82,,,
+Other tunnels,GRE,Both,,,2.86,,,
+Other tunnels,GIF (IPv6 in IPv4),Up,,,3.09,,,
+Other tunnels,GIF (IPv6 in IPv4),Down,,,2.53,,,
+Other tunnels,GIF (IPv6 in IPv4),Both,,,2.94,,,
+Other tunnels,VXLAN,Up,,,1.62,,,
+Other tunnels,VXLAN,Down,,,1.75,,,
+Other tunnels,VXLAN,Both,,,1.77,,,
+Other tunnels,L2TP / PPTP,Up,,,0.97,,,
+Other tunnels,L2TP / PPTP,Down,,,0.73,,,
+Other tunnels,L2TP / PPTP,Both,,,0.95,,,
+Multicast,Multicast routing,Up,,,0.93,,1.02,8.50
+Multicast,Multicast routing,Down,,,0.95,,1.00,7.88
+Multicast,Multicast routing,Both,,,1.73,,1.94,16.3

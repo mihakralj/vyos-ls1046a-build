@@ -66,6 +66,7 @@
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_ecache.h>	/* IPCT_ASSURED for offloaded UDP */
 #include <net/netfilter/nf_conntrack_acct.h>	/* S6 volume gate */
+#include <net/netfilter/nf_conntrack_timestamp.h>	/* age gate: ct start */
 #include <net/route.h>		/* rt_nexthop(): routed-endpoint next hop */
 #include <net/ip6_route.h>	/* rt6_nexthop() */
 #include <net/addrconf.h>
@@ -202,7 +203,9 @@ MODULE_PARM_DESC(ipv6_hw_frag,
  * whole established timeout), and they cost no hardware insert or delete. A
  * refused REPLACE is retried by nf_flowtable's flow_offload_refresh() at most
  * once a second, and only while packets still pass through software, so any
- * value below ~1000 means "offload at the first retry" (~1 s). VyOS sets it
+ * value below ~1000 means "offload at the first retry" (~1 s), unless the
+ * conntrack is already older than the gate when its first REPLACE arrives
+ * (ask_offload_ct_older_than(), conntrack timestamps on). VyOS sets it
  * from `firewall global-options hardware-offload-delay` (vyos-1x-055).
  * First-REPLACE times live in a value xarray keyed by cookie until DESTROY
  * or the last block unbind erases them; they are not
@@ -284,9 +287,44 @@ static unsigned int ask_offload_gate_ms(unsigned int ms)
 	return ask_offload_flooding() ? max(ms, ASK_OFFLOAD_FLOOD_DELAY_MS) : ms;
 }
 
+/* The conntrack behind a REPLACE cookie, or NULL. Lifetime: called from
+ * the REPLACE work item, whose NF_FLOW_PENDING bit keeps the flow (and its ct
+ * reference) alive; no pointer is kept. */
+static const struct nf_conn *ask_cookie_ct(unsigned long cookie)
+{
+	const struct flow_offload_tuple *t;
+	int dir;
+
+	if (!cookie || !virt_addr_valid((void *)cookie))
+		return NULL;
+	t = (const struct flow_offload_tuple *)cookie;
+	dir = t->dir;
+	if (dir < 0 || dir >= FLOW_OFFLOAD_DIR_MAX)
+		return NULL;
+	return container_of(t, struct flow_offload, tuplehash[dir].tuple)->ct;
+}
+
+/* True when the connection was confirmed at least @ms ago. Needs the conntrack
+ * timestamp extension (net.netfilter.nf_conntrack_timestamp=1, new conntracks
+ * only); without it, or if the wall clock stepped back, it answers false and the
+ * first-REPLACE stamp alone decides. */
+static bool ask_offload_ct_older_than(unsigned long cookie, unsigned int ms)
+{
+	const struct nf_conn *ct = ask_cookie_ct(cookie);
+	const struct nf_conn_tstamp *ts = ct ? nf_conn_tstamp_find(ct) : NULL;
+	u64 start = ts ? READ_ONCE(ts->start) : 0, now = ktime_get_real_ns();
+
+	return start && now > start && now - start >= (u64)ms * NSEC_PER_MSEC;
+}
+
 /* True while @cookie is younger than the gate (offload_delay_ms, raised to the
  * flood floor during a flood). The first REPLACE stores the stamp and counts the
- * arrival; on memory pressure the flow is offloaded at once. */
+ * arrival; on memory pressure the flow is offloaded at once. Age counts from the
+ * conntrack's creation when the timestamp extension has it: the nft packet gate
+ * (`ct packets >= N`) makes the first REPLACE late for slow flows, and a refused
+ * REPLACE costs a full second before flow_offload_refresh() retries it. The
+ * creation time is the same for every bound block and both directions, so the
+ * blocks still agree (see the comment above ask_offload_delay_ms). */
 static bool ask_offload_too_young(unsigned long cookie)
 {
 	unsigned int ms = READ_ONCE(ask_offload_delay_ms);
@@ -300,10 +338,12 @@ static bool ask_offload_too_young(unsigned long cookie)
 				    xa_mk_value(jiffies), GFP_KERNEL)))
 			return false;
 		ask_offload_rate_note();
-		return ask_offload_gate_ms(ms) != 0;
+		ms = ask_offload_gate_ms(ms);
+		return ms && !ask_offload_ct_older_than(cookie, ms);
 	}
 	ms = ask_offload_gate_ms(ms);
-	return ms && time_before(jiffies, xa_to_value(e) + msecs_to_jiffies(ms));
+	return ms && time_before(jiffies, xa_to_value(e) + msecs_to_jiffies(ms)) &&
+	       !ask_offload_ct_older_than(cookie, ms);
 }
 
 /*
@@ -325,28 +365,18 @@ MODULE_PARM_DESC(offload_min_bytes,
 		 "Bytes (both directions) a connection must carry before hardware offload (default 0: off)");
 static DEFINE_RATELIMIT_STATE(ask_offload_no_acct_rs, 60 * HZ, 1);
 
-/* Lifetime: called from the REPLACE work item, whose NF_FLOW_PENDING bit keeps
- * the flow (and its ct reference) alive; no pointer is kept. */
 static bool ask_offload_too_small(unsigned long cookie)
 {
 	unsigned int mp = READ_ONCE(ask_offload_min_packets);
 	unsigned int mb = READ_ONCE(ask_offload_min_bytes);
-	const struct flow_offload_tuple *t;
-	const struct flow_offload *flow;
+	const struct nf_conn *ct;
 	struct nf_conn_acct *acct;
 	u64 packets, bytes;
-	int dir;
 
 	if (!mp && !mb)
 		return false;
-	if (!cookie || !virt_addr_valid((void *)cookie))
-		return false;
-	t = (const struct flow_offload_tuple *)cookie;
-	dir = t->dir;
-	if (dir < 0 || dir >= FLOW_OFFLOAD_DIR_MAX)
-		return false;
-	flow = container_of(t, struct flow_offload, tuplehash[dir].tuple);
-	acct = flow->ct ? nf_conn_acct_find(flow->ct) : NULL;
+	ct = ask_cookie_ct(cookie);
+	acct = ct ? nf_conn_acct_find(ct) : NULL;
 	if (!acct) {
 		if (__ratelimit(&ask_offload_no_acct_rs))
 			pr_warn("ask: offload_min_packets/bytes set but conntrack accounting is off (net.netfilter.nf_conntrack_acct=1); offloading ungated\n");
@@ -1850,8 +1880,8 @@ poll_next:
 				    READ_ONCE(ask_flow_pending_count));
 
 rearm:
-	schedule_delayed_work(&ask_flow_pending_poll_work,
-			      msecs_to_jiffies(ASK_FLOW_PENDING_POLL_INTERVAL_MS));
+	queue_delayed_work(ask_ctrl_wq, &ask_flow_pending_poll_work,
+			   msecs_to_jiffies(ASK_FLOW_PENDING_POLL_INTERVAL_MS));
 }
 
 /* ------------------------------------------------------------------------- */
@@ -4072,7 +4102,7 @@ void ask_flow_pppoe_flush(void)
 		} else {
 			ask_pppoe_session_epoch++;
 		}
-		schedule_work(&ask_pppoe_flush_work);
+		queue_work(ask_ctrl_wq, &ask_pppoe_flush_work);
 	}
 	spin_unlock_bh(&ask_flow_pending_lock);
 	if (exhausted)
@@ -4327,8 +4357,8 @@ static void ask_devchg_flush_fn(struct work_struct *w)
 			for (i = 0; i < ask_devchg_snap_n; i++)
 				ask_devchg_queue_locked(ask_devchg_snap[i]);
 		if (ask_devchg_live)
-			schedule_delayed_work(&ask_devchg_flush_work,
-					      msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
+			queue_delayed_work(ask_ctrl_wq, &ask_devchg_flush_work,
+					   msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
 		spin_unlock_bh(&ask_devchg_lock);
 	} else if (rc) {
 		atomic_inc(&ask_retire_incomplete);
@@ -4349,7 +4379,7 @@ static void ask_devchg_queue(int ifindex)
 	}
 	ask_devchg_queue_locked(ifindex);
 	ask_devchg_g3_epoch = ask_policy_mark_g3_dirty(ASK_G3_DEV);
-	schedule_delayed_work(&ask_devchg_flush_work, 0);
+	queue_delayed_work(ask_ctrl_wq, &ask_devchg_flush_work, 0);
 	spin_unlock_bh(&ask_devchg_lock);
 }
 
@@ -4448,8 +4478,8 @@ static void ask_fdbchg_flush_fn(struct work_struct *w)
 			for (i = 0; i < ask_fdbchg_snap_n; i++)
 				ask_fdbchg_requeue_locked(&ask_fdbchg_snap[i]);
 		if (ask_fdb_live)
-			schedule_delayed_work(&ask_fdbchg_flush_work,
-					      msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
+			queue_delayed_work(ask_ctrl_wq, &ask_fdbchg_flush_work,
+					   msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
 		spin_unlock_bh(&ask_fdbchg_lock);
 	} else if (rc) {
 		atomic_inc(&ask_retire_incomplete);
@@ -4488,7 +4518,7 @@ void ask_flow_fdb_change(const u8 *addr, int ifindex)
 		ask_fdbchg_all = true;
 	}
 	ask_fdbchg_g3_epoch = ask_policy_mark_g3_dirty(ASK_G3_FDB);
-	schedule_delayed_work(&ask_fdbchg_flush_work, 0);
+	queue_delayed_work(ask_ctrl_wq, &ask_fdbchg_flush_work, 0);
 	spin_unlock_bh(&ask_fdbchg_lock);
 }
 
@@ -4608,8 +4638,8 @@ static void ask_fibchg_flush_fn(struct work_struct *w)
 			for (i = 0; i < ask_fibchg_snap_n; i++)
 				ask_fibchg_queue_pfx_locked(&ask_fibchg_snap[i]);
 		if (READ_ONCE(ask_fib_live))
-			schedule_delayed_work(&ask_fibchg_flush_work,
-					      msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
+			queue_delayed_work(ask_ctrl_wq, &ask_fibchg_flush_work,
+					   msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
 		spin_unlock_bh(&ask_fibchg_lock);
 	} else if (rc) {
 		atomic_inc(&ask_retire_incomplete);
@@ -4640,8 +4670,8 @@ static void ask_fibchg_queue(u8 l3, const void *addr, unsigned int alen,
 	else
 		ask_fibchg_queue_pfx_locked(&p);
 	ask_fibchg_g3_epoch = ask_policy_mark_g3_dirty(ASK_G3_FIB);
-	schedule_delayed_work(&ask_fibchg_flush_work,
-			      msecs_to_jiffies(ASK_FIBCHG_DELAY_MS));
+	queue_delayed_work(ask_ctrl_wq, &ask_fibchg_flush_work,
+			   msecs_to_jiffies(ASK_FIBCHG_DELAY_MS));
 	spin_unlock_bh(&ask_fibchg_lock);
 }
 
@@ -6112,7 +6142,7 @@ static void ask_stats_scan_fn(struct work_struct *w)
 		} while (rc == 0 && !READ_ONCE(ask_stats_scan_stopped));
 	}
 	if (!READ_ONCE(ask_stats_scan_stopped))
-		queue_delayed_work(system_unbound_wq, &ask_stats_scan_work,
+		queue_delayed_work(ask_ctrl_wq, &ask_stats_scan_work,
 				   ASK_STATS_SCAN_PERIOD);
 }
 
@@ -7795,7 +7825,7 @@ static void ask_tc_qdisc_workfn(struct work_struct *work)
 		WRITE_ONCE(ask_tc_qdisc_withdraw_retry, true);
 
 	if (!READ_ONCE(ask_tc_qdisc_stopped))
-		queue_delayed_work(system_unbound_wq, &ask_tc_qdisc_work, HZ);
+		queue_delayed_work(ask_ctrl_wq, &ask_tc_qdisc_work, HZ);
 }
 
 static const struct dpaa_flow_offload_ops ask_flow_offload_ops = {
@@ -7864,16 +7894,16 @@ int ask_flow_offload_init(void)
 	 * (or fails to match our filter) for cookies we deferred.
 	 */
 	INIT_DELAYED_WORK(&ask_flow_pending_poll_work, ask_flow_pending_poll_fn);
-	schedule_delayed_work(&ask_flow_pending_poll_work,
-			      msecs_to_jiffies(ASK_FLOW_PENDING_POLL_INTERVAL_MS));
+	queue_delayed_work(ask_ctrl_wq, &ask_flow_pending_poll_work,
+			   msecs_to_jiffies(ASK_FLOW_PENDING_POLL_INTERVAL_MS));
 
 	/* F-315: batched hardware stats, once a second while flows are offloaded. */
 	WRITE_ONCE(ask_stats_scan_stopped, false);
-	queue_delayed_work(system_unbound_wq, &ask_stats_scan_work, HZ);
+	queue_delayed_work(ask_ctrl_wq, &ask_stats_scan_work, HZ);
 
 	/* G10: 1-Hz software-qdisc bypass guard. */
 	WRITE_ONCE(ask_tc_qdisc_stopped, false);
-	queue_delayed_work(system_unbound_wq, &ask_tc_qdisc_work, HZ);
+	queue_delayed_work(ask_ctrl_wq, &ask_tc_qdisc_work, HZ);
 
 	/* T-M6-SP4: PPPoE session-down flush. */
 	spin_lock_bh(&ask_flow_pending_lock);
