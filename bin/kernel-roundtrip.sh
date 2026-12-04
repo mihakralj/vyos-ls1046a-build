@@ -220,8 +220,9 @@ cmd_verify() (
     tmp=$(mktemp -d) || die "Could not create a temporary export directory"
     trap 'rm -rf -- "$tmp"' EXIT
 
-    ensure_tree "$KSRC"
-    if ! git -C "$KSRC" rev-parse --verify --quiet "refs/heads/$KERNEL_BRANCH" >/dev/null; then
+    # An existing canonical branch is verified as it is; only a missing one is bootstrapped.
+    if ! (cd "$KSRC" 2>/dev/null && git rev-parse --verify --quiet "refs/heads/$KERNEL_BRANCH" >/dev/null 2>&1); then
+        ensure_tree "$KSRC"
         echo "### $KERNEL_BRANCH not in $KSRC: bootstrapping it from the patch files"
         ( cmd_import "$KSRC" ) || die "import failed"
     fi
