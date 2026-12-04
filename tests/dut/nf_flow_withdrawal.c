@@ -200,13 +200,24 @@ static void flow_offload_del(struct nf_flowtable *table, struct flow_offload *fl
 	gc_removes++;
 }
 static struct flow_offload *destroy_test_flow;
-static void nf_flow_table_iterate(struct nf_flowtable *table,
-				 void (*fn)(struct nf_flowtable *,
-					    struct flow_offload *, void *),
-				 void *data)
+static __attribute__((unused)) void
+nf_flow_table_iterate(struct nf_flowtable *table,
+		      void (*fn)(struct nf_flowtable *,
+				 struct flow_offload *, void *),
+		      void *data)
 {
 	if (destroy_test_flow && !gc_removes && hash_removes < 2)
 		fn(table, destroy_test_flow, data);
+}
+/* Patch 165 walks the GC and the table's release through nf_flow_table_walk(). */
+static __attribute__((unused)) int
+nf_flow_table_walk(struct nf_flowtable *table,
+		   void (*fn)(struct nf_flowtable *,
+			      struct flow_offload *, void *),
+		   void *data, bool resched)
+{
+	nf_flow_table_iterate(table, fn, data);
+	return 0;
 }
 
 #include "nf_flow_withdrawal_body.h"
