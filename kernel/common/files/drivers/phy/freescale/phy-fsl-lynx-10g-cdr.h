@@ -8,6 +8,7 @@
  *   SerDes2 CCSR: 0x01EB0000 (size 0x2000, big-endian 32-bit)
  *   Per-lane block (lanes A..D = 0..3): offset 0x800 + lane * 0x40
  *     +0x00 LNaGCR0: bit 22 = RRST (active-low RX reset; 1=run, 0=reset)
+ *                    bit 21 = TRST (active-low TX reset; 1=run, 0=reset)
  *                    bit 20 = RX_PD (1=powered down)
  *                    bits 11:7 = PROTS (0x01 = SGMII/1000BASE-X/KX/QSGMII)
  *     +0x14 LNaRECR1: RX equalizer control/status (diagnostic snapshot)
@@ -37,6 +38,8 @@
 #define LYNX_10G_LNaTCSR3(lane)		(LYNX_10G_LANE_BASE(lane) + LYNX_10G_LN_TCSR3)
 
 #define LYNX_10G_LNaGCR0_RRST		BIT(22)
+#define LYNX_10G_LNaGCR0_TRST		BIT(21)
+#define LYNX_10G_LNaGCR0_LANE_RST	(LYNX_10G_LNaGCR0_RRST | LYNX_10G_LNaGCR0_TRST)
 #define LYNX_10G_LNaGCR0_RX_PD		BIT(20)
 #define LYNX_10G_LNaGCR0_PROTS_MASK	GENMASK(11, 7)
 #define LYNX_10G_LNaGCR0_PROTS_SGMII	0x01U
@@ -49,6 +52,21 @@
 #define LYNX_10G_CDR_POLL_SLEEP_US	50U
 #define LYNX_10G_CDR_POLL_RETRIES	10U
 #define LYNX_10G_CDR_MAX_BACKOFF_TICKS	30U
+
+/*
+ * Link-stuck trigger (#53): the lane can keep CDR lock while the PHY's SGMII
+ * receiver and the PCS autonegotiation have lost sync. Reset the lane once
+ * the port has been up with copper link but no MAC carrier for this many
+ * polls, then back off (doubling, capped) while it stays stuck.
+ */
+#define LYNX_10G_LINK_STUCK_TICKS	5U
+#define LYNX_10G_LINK_MAX_BACKOFF_TICKS	300U
+
+enum lynx_10g_link_state {
+	LYNX_10G_LINK_UNKNOWN = 0,	/* no MAC mapped, or not sampled this tick */
+	LYNX_10G_LINK_OK,		/* carrier up, port down or no copper link */
+	LYNX_10G_LINK_STUCK,		/* port up, copper link up, no carrier */
+};
 
 struct lynx_10g_cdr_ops {
 	u32 (*read32)(void *ctx, u32 off);
@@ -64,6 +82,10 @@ struct lynx_10g_lane_state {
 	unsigned int backoff_ticks;
 	unsigned int backoff_remaining;
 	bool unlocked_logged;
+	u64 link_resets;
+	unsigned int link_stuck_ticks;
+	unsigned int link_backoff_ticks;
+	unsigned int link_backoff_remaining;
 };
 
 struct lynx_10g_cdr_event {
@@ -82,11 +104,13 @@ enum lynx_10g_cdr_action {
 	LYNX_10G_CDR_RELOCKED,
 	LYNX_10G_CDR_RELOCK_FAILED,
 	LYNX_10G_CDR_PASSIVE_RECOVERY,
+	LYNX_10G_LINK_RESET,
+	LYNX_10G_LINK_RECOVERED,
 };
 
 static inline bool lynx_10g_lane_is_active_sgmii(u32 gcr0)
 {
-	if (!(gcr0 & LYNX_10G_LNaGCR0_RRST))
+	if ((gcr0 & LYNX_10G_LNaGCR0_LANE_RST) != LYNX_10G_LNaGCR0_LANE_RST)
 		return false;
 	if (gcr0 & LYNX_10G_LNaGCR0_RX_PD)
 		return false;
@@ -107,6 +131,24 @@ static inline u8 lynx_10g_discover_sgmii_lanes(const struct lynx_10g_cdr_ops *op
 			mask |= (u8)BIT(lane);
 	}
 	return mask;
+}
+
+/*
+ * Pulse active-low LNaGCR0.RRST and TRST together (NXP lynx_10g_lane_halt/
+ * reset). RRST alone relocks the CDR but can leave the PHY's SGMII receiver
+ * and the PCS autonegotiation stuck (#53). Preserve all other bits. Read back
+ * after each write to flush posted MT_DEVICE_nGnRE writes before the >=50 ns
+ * pulse and the caller's lock-poll window.
+ */
+static inline void lynx_10g_lane_reset_pulse(const struct lynx_10g_cdr_ops *ops,
+					     void *ctx, unsigned int lane, u32 gcr0)
+{
+	ops->write32(ctx, LYNX_10G_LNaGCR0(lane), gcr0 & ~LYNX_10G_LNaGCR0_LANE_RST);
+	(void)ops->read32(ctx, LYNX_10G_LNaGCR0(lane));
+	ops->sleep_us(ctx, LYNX_10G_CDR_RRST_PULSE_US,
+		      LYNX_10G_CDR_RRST_PULSE_US * 2U);
+	ops->write32(ctx, LYNX_10G_LNaGCR0(lane), gcr0 | LYNX_10G_LNaGCR0_LANE_RST);
+	(void)ops->read32(ctx, LYNX_10G_LNaGCR0(lane));
 }
 
 static inline enum lynx_10g_cdr_action
@@ -166,17 +208,7 @@ lynx_10g_cdr_poll_lane(const struct lynx_10g_cdr_ops *ops, void *ctx,
 	ev->tcsr1_before = ops->read32(ctx, LYNX_10G_LNaTCSR1(lane));
 	ev->tcsr3_before = tcsr3;
 
-	/*
-	 * Pulse active-low LNaGCR0.RRST (BIT(22)) while preserving all other
-	 * bits. Read back after each write to flush posted MT_DEVICE_nGnRE
-	 * writes before the minimum >=50 ns pulse delay and lock-poll window.
-	 */
-	ops->write32(ctx, LYNX_10G_LNaGCR0(lane), gcr0 & ~LYNX_10G_LNaGCR0_RRST);
-	(void)ops->read32(ctx, LYNX_10G_LNaGCR0(lane));
-	ops->sleep_us(ctx, LYNX_10G_CDR_RRST_PULSE_US,
-		      LYNX_10G_CDR_RRST_PULSE_US * 2U);
-	ops->write32(ctx, LYNX_10G_LNaGCR0(lane), gcr0 | LYNX_10G_LNaGCR0_RRST);
-	(void)ops->read32(ctx, LYNX_10G_LNaGCR0(lane));
+	lynx_10g_lane_reset_pulse(ops, ctx, lane, gcr0);
 
 	st->resets++;
 
@@ -208,6 +240,60 @@ lynx_10g_cdr_poll_lane(const struct lynx_10g_cdr_ops *ops, void *ctx,
 	st->backoff_remaining = st->backoff_ticks;
 
 	return LYNX_10G_CDR_RELOCK_FAILED;
+}
+
+/*
+ * One link-stuck poll for a lane whose CDR poll took no action this tick.
+ * Returns LYNX_10G_LINK_RESET after pulsing the lane, LYNX_10G_LINK_RECOVERED
+ * when carrier returns after a reset, LYNX_10G_CDR_BACKOFF while waiting, else
+ * LYNX_10G_CDR_NONE.
+ */
+static inline enum lynx_10g_cdr_action
+lynx_10g_link_poll_lane(const struct lynx_10g_cdr_ops *ops, void *ctx,
+			unsigned int lane, struct lynx_10g_lane_state *st,
+			enum lynx_10g_link_state link)
+{
+	u32 gcr0;
+
+	if (lane >= LYNX_10G_NUM_LANES || link == LYNX_10G_LINK_UNKNOWN)
+		return LYNX_10G_CDR_NONE;
+
+	if (link == LYNX_10G_LINK_OK) {
+		bool was_reset = st->link_backoff_ticks != 0;
+
+		st->link_stuck_ticks = 0;
+		st->link_backoff_ticks = 0;
+		st->link_backoff_remaining = 0;
+		return was_reset ? LYNX_10G_LINK_RECOVERED : LYNX_10G_CDR_NONE;
+	}
+
+	if (st->link_backoff_remaining) {
+		st->link_backoff_remaining--;
+		return LYNX_10G_CDR_BACKOFF;
+	}
+
+	if (st->link_stuck_ticks < LYNX_10G_LINK_STUCK_TICKS) {
+		st->link_stuck_ticks++;
+		if (st->link_stuck_ticks < LYNX_10G_LINK_STUCK_TICKS)
+			return LYNX_10G_CDR_NONE;
+	}
+
+	gcr0 = ops->read32(ctx, LYNX_10G_LNaGCR0(lane));
+	if (!lynx_10g_lane_is_active_sgmii(gcr0))
+		return LYNX_10G_CDR_NONE;
+
+	lynx_10g_lane_reset_pulse(ops, ctx, lane, gcr0);
+	st->link_resets++;
+
+	if (!st->link_backoff_ticks)
+		st->link_backoff_ticks = LYNX_10G_LINK_STUCK_TICKS;
+	else if (st->link_backoff_ticks * 2U < LYNX_10G_LINK_MAX_BACKOFF_TICKS)
+		st->link_backoff_ticks *= 2U;
+	else
+		st->link_backoff_ticks = LYNX_10G_LINK_MAX_BACKOFF_TICKS;
+	st->link_backoff_remaining = st->link_backoff_ticks;
+
+	return LYNX_10G_LINK_RESET;
 }
 
 #endif /* _PHY_FSL_LYNX_10G_CDR_H */
