@@ -84,7 +84,7 @@ jobs:
           #     (failures, and non-release builds)
           if [ "${JOB_STATUS}" = "success" ] && { [ "${BUILD_BRANCH}" = "main" ] || [[ "${BUILD_BRANCH}" == nxp-sdk* ]]; }; then
             IS_RELEASE=1
-            CHANNEL_ID="1494357051378503862"
+            CHANNEL_ID="1578237364189270127"
           else
             IS_RELEASE=0
             CHANNEL_ID="1519025519327318239"
