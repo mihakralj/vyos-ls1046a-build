@@ -2,22 +2,43 @@
 
 # VyOS for Mono Gateway Development Kit (NXP LS1046A)
 
+> [!IMPORTANT]
+> **Independent Community Project — Not Affiliated With or Supported by Mono**
+>
+> This repository is an **independent, community-maintained build** of VyOS 1.5.x for the aarch64 [Mono Gateway Development Kit](https://docs.mono.si/gateway-development-kit/hardware-description).
+> * It is **not** endorsed, warranted, or commercially supported by Mono (`we-are-mono`).
+> * It implements **ASK2** (`ask.ko`), a modern in-tree FMan/QMan hardware offload rewrite (nftables flowtable) alongside VPP/AF_XDP rather than NXP's legacy ASK1/CDX stack.
+> * If you are looking for Mono's official, vendor-maintained VyOS build using their standard `we-are-mono/ASK` board support package, see **[we-are-mono/vyos](https://github.com/we-are-mono/vyos)** instead.
+> * Please report issues with this build **only** in [this repository's issue tracker](https://github.com/mihakralj/vyos-ls1046a-build/issues) — do not file support requests with Mono or upstream VyOS (`vyos.dev`).
+>
+> **Community & Discussion:** Join the **[VyOS on LS1046A Discord Server](https://discord.gg/TmS6anVKX)** for build discussions, benchmarks, and development updates.
+
 This repo builds VyOS for the aarch64 [Mono Gateway Development Kit](https://docs.mono.si/gateway-development-kit/hardware-description) based on latest [VyOS 1.5.x. 'rolling' release](https://vyos.net/get/nightly-builds/).
 
 **This is the first and only VyOS build for bare-metal aarch64 networking hardware targeting support for both ASIC HW-offload *and* VPP.**
 
-**The hardware earns the effort.** The Mono Gateway Development Kit is build around the [NXP LS1046A](https://www.nxp.com/docs/en/data-sheet/LS1046A.pdf) SoC - four Cortex-A72 cores at 1.6 GHz, with a hardware ASIC alongside which chews through packets before the CPU even notices they've arrived. The Mono Gateway Development Kit further adds 8 GB of ECC DDR4, three RJ45 ports, and two SFP+ cages - an ideal package for HW-offloaded, wire-speed networking on aarch64.
+**The hardware earns the effort.** The Mono Gateway Development Kit is built around the [NXP LS1046A](https://www.nxp.com/docs/en/data-sheet/LS1046A.pdf) SoC - four Cortex-A72 cores at 1.6 GHz, with a hardware ASIC alongside which chews through packets before the CPU even notices they've arrived. The Mono Gateway Development Kit further adds 8 GB of ECC DDR4, three RJ45 ports, and two SFP+ cages - an ideal package for HW-offloaded, wire-speed networking on aarch64.
 
 **Nothing in this class exists for use as a home router,** and that gap is an opportunity. Historically, NXP sold the LS1046A SoC to telecoms carriers and switch vendors, alongside a generalised [Application Solutions Kit (ASK)](https://www.nxp.com/design/design-center/software/embedded-software/software-for-industrial-networking/gateway-ask:VORTIQA-ASK) to control the HW-offload network accelerator functions. In developing the Gateway Development Kit, Mono purchased and with permission, [released the ASK source](https://github.com/we-are-mono/ASK) under GPL v2.0. 
 
 The LS1046A SoC uses the Data Path Acceleration Architecture (DPAA1), which defines the ASIC functions, and how they interoperate. 
 
-**VyOS enables pushing this hardware to its full potential now that aarch64 is becoming a first-class citizen in `1.5.x`.**  This repo documents the development of DPAA1/ASK HW-offloading rebuilt to modern standards as `ASK2`, and the compliment this can provide to Vector Packet Processing (VPP) on this HW.
+**VyOS enables pushing this hardware to its full potential now that aarch64 is becoming a first-class citizen in `1.5.x`.**  This repo documents the development of DPAA1/ASK HW-offloading rebuilt to modern standards as `ASK2`, and the complement this can provide to Vector Packet Processing (VPP) on this HW.
+
+## Build Comparison: Community (`ASK2`) vs. Official Mono (`ASK1`)
+
+| Aspect | `mihakralj/vyos-ls1046a-build` (This Repo) | `we-are-mono/vyos` (Official Vendor Repo) |
+| ------ | ----------------------------------------- | ----------------------------------------- |
+| **Maintainer & Support** | Independent community R&D (best-effort, no SLA) | Maintained by Mono (`we-are-mono`) |
+| **HW Offload Engine** | **ASK2 (`ask.ko`)** — modern in-tree FMan/QMan rewrite (nftables flowtable) | **ASK1** — NXP legacy ASK / CDX flowtable stack |
+| **Dataplane Architecture** | Dual-dataplane: ASK2 HW offload + VPP (`AF_XDP` overlay) | Standard vendor BSP (`we-are-mono/ASK`) |
+| **Intended Audience** | Enthusiasts, homelabs, and DPAA1/VPP researchers | Users seeking Mono's official vendor-supported image |
 
 ## Overview & Getting Started
 
 | **I want to...**                                   | **Go to...**                                                                                                                                                      |
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Discuss builds, benchmarks & development**       | **[Discord Server](https://discord.gg/TmS6anVKX)**: Community chat (`VyOS on LS1046A`)                                                                            |
 | **Use VyOS** on the Mono Gateway                   | **[INSTALL.md](INSTALL.md)**: Start here                                                                                                                          |
 | **Understand the HW**                              | [HARDWARE.md](HARDWARE.md): Physical HW, boot-chain and known quirks                                                                                              |
 | **Update the Firmware**                            | [FIRMWARE.md](FIRMWARE.md): A *'how-to'* guide                                                                                                                    |
@@ -32,7 +53,7 @@ The LS1046A SoC uses the Data Path Acceleration Architecture (DPAA1), which defi
 > Review the [open issues](https://github.com/mihakralj/vyos-ls1046a-build/issues) before installing. Some limitations are permanent hardware constraints. Better to know before you're three hours into a rack installation.
 ## Architecture & Design
 
-The design specs and deep-dives behind the build. Start here to understand *how* it works, not just how to run it. Plans and Specs utilise [HADS](https://github.com/catcam/hads) to structure information.
+The design specs and deep-dives behind the build. Start here to understand *how* it works, not just how to run it.
 
 | Document                                                                           | What's inside                                                                                                                                                                                                                   |
 | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -59,7 +80,7 @@ Built on demand via GitHub Actions (`workflow_dispatch` — trigger "VyOS LS1046
 This is, as far as anyone can tell, the only VyOS build targeting bare-metal ARM64 networking hardware with HW offload and VPP. Some highlights from the wreckage:
 
 - **10G SFP+ with VPP kernel bypass.** AF_XDP on eth3/eth4 polls at 2.47M packets/sec. The stock kernel path grinds through ~3-5 Gbps on those same ports. Not a typo.
-- **CAAM hardware crypto.** IPsec AES-GCM offload via 3 Job Rings at ~2-3 Gbps encrypted throughput. WireGuard (ChaCha20-Poly1305) cannot use CAAM: it runs on ARM64 NEON SIMD instead, topping out around 1 Gbps. Pick your poison.
+- **CAAM hardware crypto & WireGuard fast path (WGFP).** IPsec AES-GCM offload via 3 Job Rings at ~2-3 Gbps encrypted throughput. WireGuard (ChaCha20-Poly1305) cannot use CAAM, so WGFP pairs DPAA1 zero-copy fast-path forwarding with multi-core ARM64 NEON SIMD to reach up to `4.77 Gbit/s` (`4.53-4.77 Gbit/s` across 1-4 IPv4/IPv6 tunnels).
 - **DPAA1 Frame Manager.** Five-port hardware packet engine handles parsing, core distribution, and buffer management before the CPU sees a single byte. Jumbo frames at 9578 MTU on RJ45. SFP+ ports cap at 3290 MTU under AF_XDP (DPAA1 XDP hard limit on `fsl_dpaa_mac`).
 - **PTP hardware timestamping.** Nanosecond precision via `ptp_qoriq` on `/dev/ptp0`.
 - **U-Boot direct boot.** `vyos.env` on the ext4 partition selects the active image. No GRUB, no OOM, no overhead. Image upgrades write the file automatically.
@@ -84,3 +105,5 @@ This is, as far as anyone can tell, the only VyOS build targeting bare-metal ARM
 ## License
 
 The build scripts, patches, and documentation in this repository are licensed under the [Apache License 2.0](LICENSE). Vendored and upstream sources keep their own licenses: VyOS and the Linux kernel are GPLv2, and `accel-ppp-ng/` ships its own `COPYING`. ARM64 builder image from [huihuimoe/vyos-arm64-build](https://github.com/huihuimoe/vyos-arm64-build). Hardware documentation from [mono-gateway-docs](https://github.com/we-are-mono/docs/tree/master).
+
+**Disclaimer:** This is an independent open-source project provided *"as is"*, without warranty of any kind, and is not affiliated with, endorsed by, or supported by Mono.
