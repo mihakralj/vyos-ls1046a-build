@@ -208,15 +208,15 @@ Packet rate and connections,UDP,"Up, no loss",,,7.22,9.85,2.14,9.85
 Packet rate and connections,New connections,"Per second, p99 0.73 ms",,,"5,000","17,500","8,500","17,500"
 Packet rate and connections,New connections,"Per second, max",,,"24,991","29,989","16,000","30,000"
 Packet rate and connections,"Flow scaling, seconds until all carried","2,048 flows",,,,1.2 s,,0.1 s
-Packet rate and connections,"Flow scaling, seconds until all carried","16,384 flows",,,,3.1 s,,0.6 s
-Packet rate and connections,"Flow scaling, seconds until all carried","65,536 flows",,,,9.1 s,,never
-Packet rate and connections,"Flow scaling, seconds until all carried","131,072 flows",,,,18.5 s,,never
-Packet rate and connections,"Flow scaling, seconds until all carried","262,144 flows",,,,40.4 s,,never
-Packet rate and connections,"Flow scaling, loss at 3 Mpps","2,048 flows",,,,0.0007 %,,0.0041 %
-Packet rate and connections,"Flow scaling, loss at 3 Mpps","16,384 flows",,,,0.0034 %,,0.0004 %
-Packet rate and connections,"Flow scaling, loss at 3 Mpps","65,536 flows",,,,0.0041 %,,68.49 %
-Packet rate and connections,"Flow scaling, loss at 3 Mpps","131,072 flows",,,,0.0083 %,,80.98 %
-Packet rate and connections,"Flow scaling, loss at 3 Mpps","262,144 flows",,,,0.0704 %,,87.24 %
+Packet rate and connections,"Flow scaling, seconds until all carried","16,384 flows",,,,2.1 s,,0.6 s
+Packet rate and connections,"Flow scaling, seconds until all carried","65,536 flows",,,,8.4 s,,never
+Packet rate and connections,"Flow scaling, seconds until all carried","131,072 flows",,,,17.8 s,,never
+Packet rate and connections,"Flow scaling, seconds until all carried","262,144 flows",,,,38.7 s,,never
+Packet rate and connections,"Flow scaling, loss at 3 Mpps","2,048 flows",,,,0.0031 %,,0.0041 %
+Packet rate and connections,"Flow scaling, loss at 3 Mpps","16,384 flows",,,,0.0000 %,,0.0004 %
+Packet rate and connections,"Flow scaling, loss at 3 Mpps","65,536 flows",,,,0.0004 %,,68.49 %
+Packet rate and connections,"Flow scaling, loss at 3 Mpps","131,072 flows",,,,0.0006 %,,80.98 %
+Packet rate and connections,"Flow scaling, loss at 3 Mpps","262,144 flows",,,,0.2667 %,,87.24 %
 Packet rate and connections,Concurrent states,Max,,,"262,144","303,104","262,144","16,384"
 Packet rate and connections,Latency,Idle (µs),,,103,3.61,126,3.62
 Packet rate and connections,Latency,Full load (µs),,,103,7.19,126,8.84
