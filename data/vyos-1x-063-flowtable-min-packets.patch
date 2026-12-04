@@ -2,7 +2,7 @@ diff --git a/data/templates/conntrack/sysctl.conf.j2 b/data/templates/conntrack/
 index 8d934db9c..5ff90fb70 100644
 --- a/data/templates/conntrack/sysctl.conf.j2
 +++ b/data/templates/conntrack/sysctl.conf.j2
-@@ -8,4 +8,4 @@
+@@ -8,4 +8,4 @@ net.ipv4.tcp_max_syn_backlog = {{ tcp.half_open_connections }}
  net.netfilter.nf_conntrack_tcp_loose = {{ '1' if tcp.loose is vyos_defined('enable') else '0' }}
  net.netfilter.nf_conntrack_tcp_max_retrans = {{ tcp.max_retrans }}
  net.netfilter.nf_conntrack_acct = {{ '1' if flow_accounting is vyos_defined else '0' }}
@@ -108,10 +108,18 @@ index 81c5a27b8..70246ecb0 100755
  
      if 'add_address_to_group' in rule_conf:
 diff --git a/src/conf_mode/firewall.py b/src/conf_mode/firewall.py
-index fd5c7ba42..f4a396bb6 100644
+index fd5c7ba42..fb54ecc42 100644
 --- a/src/conf_mode/firewall.py
 +++ b/src/conf_mode/firewall.py
-@@ -209,6 +209,18 @@ def get_config(config=None):
+@@ -55,6 +55,7 @@
+ 
+ sysctl_file = r'/run/sysctl/10-vyos-firewall.conf'
+ ask_offload_delay = '/sys/module/ask/parameters/offload_delay_ms'
++ask_offload_flood_rate = '/sys/module/ask/parameters/offload_flood_rate'
+ 
+ valid_groups = [
+     'address_group',
+@@ -209,6 +210,18 @@ def get_config(config=None):
  
      firewall['ask_auto_flowtable'] = get_ask_auto_flowtable(conf, firewall)
  
@@ -130,29 +138,34 @@ index fd5c7ba42..f4a396bb6 100644
      # G7 Track 0 (D8): snapshot Suricata, ethernet, and bridge state for
      # commit-time silent-bypass validation.
      firewall['_g7_suricata'] = conf.get_config_dict(
-@@ -929,6 +941,14 @@ def apply(firewall):
+@@ -929,6 +942,19 @@ def apply(firewall):
      if offload_delay is not None and os.path.exists(ask_offload_delay):
          write_file(ask_offload_delay, offload_delay)
-
+ 
 +    offload_min_pkts = firewall.get('ask_offload_min_packets', 0)
-+    if offload_min_pkts > 0 and (firewall.get('flowtable') or firewall.get('ask_auto_flowtable')):
++    packet_gate = offload_min_pkts > 0 and bool(firewall.get('flowtable') or firewall.get('ask_auto_flowtable'))
++    if packet_gate:
 +        if os.path.exists('/proc/sys/net/netfilter/nf_conntrack_acct'):
 +            write_file('/proc/sys/net/netfilter/nf_conntrack_acct', '1')
 +        # ask.ko ages a flow from conntrack creation, so the packet gate does not add a 1 s retry
 +        if os.path.exists('/proc/sys/net/netfilter/nf_conntrack_timestamp'):
 +            write_file('/proc/sys/net/netfilter/nf_conntrack_timestamp', '1')
++    # The packet gate keeps mice in software, so ask.ko's flood floor (500 ms above
++    # 1000 new connections/s) would only hold back a burst of real flows by ~1 s.
++    if os.path.exists(ask_offload_flood_rate):
++        write_file(ask_offload_flood_rate, '0' if packet_gate else '1000')
 +
      # F-192 (LS1046A, 2026-08-14): the DPAA1 netdev advertises NETIF_F_HW_TC
      # toggleable but defaults it OFF, and the standard `offload hw-tc-offload`
      # interface config does not apply it at runtime.  Switch the feature on
 diff --git a/src/conf_mode/system_conntrack.py b/src/conf_mode/system_conntrack.py
-index a639013c3..28ee895e3 100644
+index a639013c3..e8d5cb188 100644
 --- a/src/conf_mode/system_conntrack.py
 +++ b/src/conf_mode/system_conntrack.py
 @@ -235,6 +235,15 @@ def generate(conntrack):
      for family in conntrack['ask_auto_families']:
          conntrack[f'{family}_firewall_action'] = 'accept'
-
+ 
 +    # LS1046A ASK2: `ct packets >= N` before `flow add @FT` requires conntrack
 +    # packet accounting (nf_conntrack_acct=1) whenever a flowtable is active,
 +    # and timestamps (nf_conntrack_timestamp=1) so ask.ko ages flows from creation.
