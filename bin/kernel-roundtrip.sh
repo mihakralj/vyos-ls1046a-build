@@ -22,21 +22,29 @@
 #   bin/kernel-roundtrip.sh import  [kernel-source-dir]
 #   bin/kernel-roundtrip.sh export  [kernel-source-dir] [--force]
 #   bin/kernel-roundtrip.sh verify  [kernel-source-dir]
+#
+# kernel-source-dir defaults to $KERNEL_SRC, else work/linux-roundtrip (gitignored).
+# A missing tree is created as a depth-1 clone of tag v$KERNEL_VERSION, from
+# $KERNEL_GIT_CACHE (CI's ~/kernel-git-cache/linux, only read) when it has the
+# tag, else from kernel.org. verify bootstraps a missing canonical branch with
+# import first; delete the branch to rebuild it from the patch files.
 
 set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PATCH_DIR="$REPO_ROOT/kernel/common/patches/board"
 SERIES="$PATCH_DIR/series"
-# Resolve the kernel version from the project's single source of truth
-# (sync-kernel-version.sh → defaults.toml/versions.lock) unless overridden.
-# Never hardcode a stale version here — the pin moved 6.18.38 → 6.18.44 and
-# left this tool pointing at a nonexistent branch (2026-08-18).
+# The kernel version comes from the committed pin, versions.lock (kept in step
+# with upstream vyos-build by sync-versions-lock.yml), unless KERNEL_VERSION is
+# set. Not sync-kernel-version.sh: locally it prefers the gitignored vyos-build/
+# checkout, which goes stale between CI runs and then names an old kernel.
 if [ -z "${KERNEL_VERSION:-}" ]; then
-    _kv="$(bash "$REPO_ROOT/kernel/common/scripts/sync-kernel-version.sh" 2>/dev/null \
-            | sed -n 's/^KERNEL_VERSION=//p' | head -1)"
-    KERNEL_VERSION="${_kv:-6.18.44}"
+    KERNEL_VERSION="$(. "$REPO_ROOT/versions.lock" && echo "$KERNEL_VERSION")"
+    [ -n "$KERNEL_VERSION" ] || { echo "ERROR: no KERNEL_VERSION in versions.lock" >&2; exit 1; }
 fi
+KSRC_DEFAULT="${KERNEL_SRC:-$REPO_ROOT/work/linux-roundtrip}"
+KERNEL_GIT_CACHE="${KERNEL_GIT_CACHE:-$HOME/kernel-git-cache/linux}"
+KERNEL_GIT_URL="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
 KERNEL_BRANCH="vyos-${KERNEL_VERSION}-dpaa1"
 PATCH_NS_BLACKLIST="^000[13]-"  # protect vyos-build's own patches
 
@@ -49,6 +57,23 @@ QUILT_AUTHOR="${QUILT_AUTHOR:-VyOS LS1046A maintainers <ask20@vyos-ls1046a-build
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 warn() { echo "WARNING: $*" >&2; }
+
+# Make $1 a kernel git tree holding tag v$KERNEL_VERSION (depth-1 clone or fetch).
+ensure_tree() {
+    local ksrc="$1" tag="v$KERNEL_VERSION" src="$KERNEL_GIT_URL"
+    if git -C "$KERNEL_GIT_CACHE" rev-parse --verify --quiet "refs/tags/$tag" >/dev/null 2>&1; then
+        src="file://$KERNEL_GIT_CACHE"
+    fi
+    if [ ! -d "$ksrc/.git" ]; then
+        [ ! -e "$ksrc" ] || [ -z "$(ls -A "$ksrc")" ] || \
+            die "$ksrc exists but is not a git tree; pass another kernel-source-dir"
+        echo "### Cloning $tag (depth 1) from $src into $ksrc"
+        git clone -q --depth 1 --branch "$tag" "$src" "$ksrc" || die "clone of $tag failed"
+    elif ! git -C "$ksrc" rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
+        echo "### Fetching $tag (depth 1) from $src into $ksrc"
+        git -C "$ksrc" fetch -q --depth 1 "$src" "refs/tags/$tag:refs/tags/$tag" || die "fetch of $tag failed"
+    fi
+}
 
 # First commit of the patch range: after the files base commit when there is one.
 range_base() {
@@ -81,11 +106,8 @@ diff_body() {
 # ── import: bootstrap the canonical branch from patches ──────────────────
 
 cmd_import() {
-    local KSRC="${1:-/tmp/linux-stable}"
-    if [ ! -f "$KSRC/Makefile" ]; then
-        die "Kernel source not found at $KSRC. Clone linux-stable first:"
-        die "  git clone --depth=1 --branch v$KERNEL_VERSION https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git $KSRC"
-    fi
+    local KSRC="${1:-$KSRC_DEFAULT}"
+    ensure_tree "$KSRC"
     cd "$KSRC"
     git checkout -b "$KERNEL_BRANCH" "v$KERNEL_VERSION" 2>/dev/null || \
         die "Branch $KERNEL_BRANCH already exists — delete it first or use: git checkout $KERNEL_BRANCH"
@@ -123,7 +145,7 @@ PY
 # ── export: regenerate patches from the canonical branch ─────────────────
 
 cmd_export() {
-    local KSRC="${1:-/tmp/linux-stable}"
+    local KSRC="${1:-$KSRC_DEFAULT}"
     local FORCE=0
     [ "$2" = "--force" ] && FORCE=1
 
@@ -193,10 +215,16 @@ cmd_export() {
 # ── verify: non-destructive round-trip identity check ────────────────────
 
 cmd_verify() (
-    local KSRC="${1:-/tmp/linux-stable}"
+    local KSRC="${1:-$KSRC_DEFAULT}"
     local tmp
     tmp=$(mktemp -d) || die "Could not create a temporary export directory"
     trap 'rm -rf -- "$tmp"' EXIT
+
+    ensure_tree "$KSRC"
+    if ! git -C "$KSRC" rev-parse --verify --quiet "refs/heads/$KERNEL_BRANCH" >/dev/null; then
+        echo "### $KERNEL_BRANCH not in $KSRC: bootstrapping it from the patch files"
+        ( cmd_import "$KSRC" ) || die "import failed"
+    fi
 
     # Export the canonical branch without switching or modifying the worktree.
     cd "$KSRC"
@@ -211,7 +239,7 @@ cmd_verify() (
 
     local base; base=$(range_base "$branch_ref")
     git format-patch --zero-commit --no-signature --no-numbered \
-        --output-directory "$tmp" "$base..$branch_ref"
+        --output-directory "$tmp" "$base..$branch_ref" >/dev/null
 
     # Rename using Patch-Name trailers (matching export logic for comparison)
     shopt -s nullglob
