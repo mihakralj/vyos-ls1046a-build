@@ -791,18 +791,22 @@ managed = "in-band-status";
 	 * LS1046A Lynx 10G SerDes1 & SerDes2 CCSR blocks for the SGMII
 	 * CDR-lock watchdog (phy-fsl-lynx-10g-cdr). Do NOT attach `phys`
 	 * to ethernet@ nodes: mEMAC would invoke phy_power_off() on link
-	 * down and alter RCW lane configuration.
+	 * down and alter RCW lane configuration. fsl,lane-macs = <&mac lane>
+	 * names the MAC each SGMII lane carries (lanes A..D = 0..3), so the
+	 * watchdog can also reset a lane whose port has PHY link but no carrier.
 	 */
 	serdes1: serdes@1ea0000 {
 		compatible = "fsl,ls1046a-serdes1";
 		reg = <0x0 0x1ea0000 0x0 0x2000>;
 		big-endian;
+		fsl,lane-macs = <&enet5 0>, <&enet4 1>;	/* MAC6, MAC5 */
 	};
 
 	serdes2: serdes@1eb0000 {
 		compatible = "fsl,ls1046a-serdes2";
 		reg = <0x0 0x1eb0000 0x0 0x2000>;
 		big-endian;
+		fsl,lane-macs = <&enet1 1>;	/* MAC2 */
 	};
 
 	fsl,dpaa {

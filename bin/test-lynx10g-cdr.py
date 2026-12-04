@@ -241,7 +241,7 @@ static void test_confirmed_loss_relock_and_bit_preservation(void)
         lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 1, &st, &ev);
     assert(act == LYNX_10G_CDR_RELOCKED);
     assert(sd1.writes[1] == 2);
-    assert(sd1.write_log[0] == 0xaa211080U); /* ONLY BIT(22) cleared */
+    assert(sd1.write_log[0] == 0xaa011080U); /* ONLY RRST BIT(22) + TRST BIT(21) cleared (#53) */
     assert(sd1.write_log[1] == 0xaa611080U); /* exact original restored */
     /* Verify big-endian wire bytes in MMIO */
     assert(sd1.mmio[LYNX_10G_LNaGCR0(1) + 0] == 0xaa);
@@ -293,6 +293,95 @@ static void test_persistent_loss_backoff_and_passive_recovery(void)
     assert(lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 0, &st, &ev) == LYNX_10G_CDR_PASSIVE_RECOVERY);
     assert(sd1.writes[0] == writes_before);
     assert(st.backoff_ticks == 0 && st.backoff_remaining == 0);
+}
+
+static void test_lane_held_in_tx_reset_is_not_touched(void)
+{
+    struct mock_serdes sd1;
+    struct lynx_10g_lane_state st;
+    struct lynx_10g_cdr_event ev;
+    memset(&sd1, 0, sizeof(sd1));
+    memset(&st, 0, sizeof(st));
+
+    /* SGMII lane, RRST released but TRST (BIT(21)) held low by someone else:
+     * restoring GCR0 with the reset bits set would release that reset. */
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(0), 0xaa411080);
+    sd1.scripted_tcsr3[0][0] = 0x00000000;
+    sd1.scripted_tcsr3[0][1] = 0x00000000;
+    sd1.scripted_tcsr3_len[0] = 2;
+    assert(lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 0, &st, &ev) == LYNX_10G_CDR_NONE);
+    assert(sd1.writes[0] == 0);
+    assert(st.resets == 0);
+}
+
+static void test_link_stuck_reset_backoff_and_recovery(void)
+{
+    struct mock_serdes sd1;
+    struct lynx_10g_lane_state st;
+    unsigned int i, expect_backoff;
+    memset(&sd1, 0, sizeof(sd1));
+    memset(&st, 0, sizeof(st));
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(1), 0xaa611080);
+
+    /* Unknown (no MAC mapped / rtnl busy) and healthy ticks never write */
+    for (i = 0; i < 20; i++) {
+        assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_UNKNOWN) == LYNX_10G_CDR_NONE);
+        assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_OK) == LYNX_10G_CDR_NONE);
+    }
+    assert(sd1.writes[1] == 0);
+
+    /* A short stuck spell (normal link-up) below the threshold does nothing */
+    for (i = 0; i + 1 < LYNX_10G_LINK_STUCK_TICKS; i++)
+        assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_STUCK) == LYNX_10G_CDR_NONE);
+    assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_OK) == LYNX_10G_CDR_NONE);
+    assert(st.link_stuck_ticks == 0 && sd1.writes[1] == 0);
+
+    /* Stuck for the full threshold: one RX+TX lane reset */
+    for (i = 0; i + 1 < LYNX_10G_LINK_STUCK_TICKS; i++)
+        assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_STUCK) == LYNX_10G_CDR_NONE);
+    assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_STUCK) == LYNX_10G_LINK_RESET);
+    assert(sd1.writes[1] == 2);
+    assert(sd1.write_log[0] == 0xaa011080U && sd1.write_log[1] == 0xaa611080U);
+    assert(st.link_resets == 1 && st.link_backoff_ticks == LYNX_10G_LINK_STUCK_TICKS);
+    assert(!sd1.pending_gcr0_flush[1]);
+
+    /* Still stuck: wait out each backoff, then reset again with the backoff doubled, capped */
+    expect_backoff = LYNX_10G_LINK_STUCK_TICKS;
+    for (int round = 0; round < 12; round++) {
+        for (i = 0; i < expect_backoff; i++)
+            assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_STUCK) == LYNX_10G_CDR_BACKOFF);
+        assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_STUCK) == LYNX_10G_LINK_RESET);
+        expect_backoff = expect_backoff * 2U < LYNX_10G_LINK_MAX_BACKOFF_TICKS ?
+                         expect_backoff * 2U : LYNX_10G_LINK_MAX_BACKOFF_TICKS;
+        assert(st.link_backoff_ticks == expect_backoff);
+    }
+    assert(st.link_resets == 13 && st.link_backoff_ticks == LYNX_10G_LINK_MAX_BACKOFF_TICKS);
+
+    /* Carrier returns: report recovery once, clear state; the lane register is intact */
+    assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_OK) == LYNX_10G_LINK_RECOVERED);
+    assert(st.link_stuck_ticks == 0 && st.link_backoff_ticks == 0 && st.link_backoff_remaining == 0);
+    assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_OK) == LYNX_10G_CDR_NONE);
+    assert(mmio_get_be32(sd1.mmio, LYNX_10G_LNaGCR0(1)) == 0xaa611080U);
+    assert(sd1.writes[0] == 0 && sd1.writes[2] == 0 && sd1.writes[3] == 0);
+}
+
+static void test_link_stuck_never_touches_inactive_lane(void)
+{
+    struct mock_serdes sd1;
+    struct lynx_10g_lane_state st;
+    unsigned int i;
+    memset(&sd1, 0, sizeof(sd1));
+    memset(&st, 0, sizeof(st));
+    /* TRST held low by someone else, then an XFI lane: never written */
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(0), 0xaa411080);
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(2), 0x33651500);
+    for (i = 0; i < 4 * LYNX_10G_LINK_STUCK_TICKS; i++) {
+        assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 0, &st, LYNX_10G_LINK_STUCK) == LYNX_10G_CDR_NONE);
+    }
+    memset(&st, 0, sizeof(st));
+    for (i = 0; i < 4 * LYNX_10G_LINK_STUCK_TICKS; i++)
+        assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 2, &st, LYNX_10G_LINK_STUCK) == LYNX_10G_CDR_NONE);
+    assert(sd1.write_log_len == 0 && st.link_resets == 0);
 }
 
 static void test_race_guard_aborts_if_lane_reconfigured(void)
@@ -350,9 +439,12 @@ int main(void)
     test_transient_glitch_ignored();
     test_confirmed_loss_relock_and_bit_preservation();
     test_persistent_loss_backoff_and_passive_recovery();
+    test_lane_held_in_tx_reset_is_not_touched();
     test_race_guard_aborts_if_lane_reconfigured();
+    test_link_stuck_reset_backoff_and_recovery();
+    test_link_stuck_never_touches_inactive_lane();
     test_confirm_recovery_after_backoff_reports_passive_recovery();
-    printf("OK: all 7 Lynx 10G CDR C state-machine tests passed\n");
+    printf("OK: all 10 Lynx 10G CDR C state-machine tests passed\n");
     return 0;
 }
 """
