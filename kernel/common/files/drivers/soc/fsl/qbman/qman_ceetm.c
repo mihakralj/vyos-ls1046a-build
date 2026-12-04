@@ -252,16 +252,25 @@ int qman_ceetm_bps2tokenrate(u64 bps, struct qm_ceetm_rate *token_rate,
 	ret = qman_ceetm_get_prescaler(&pres);
 	if (ret)
 		return ret;
-	if (!qman_clk)
+	if (!pres || !qman_clk)
 		return -EINVAL;
 
 	/*
 	 *	N = (((bps*2^16)/PRES)*2^16)/QHz
 	 * Two 16-bit shifts (instead of one 32-bit) keep the math overflow-safe
-	 * for rates up to and beyond 10Gbps.
+	 * for rates up to and beyond 10Gbps.  Reject inputs that would overflow
+	 * either intermediate shift/rounding addition or the 11-bit CEETM whole
+	 * token-rate field (0x7ff, ~16.38 Gbit/s at 1 us update period;
+	 * we-are-mono/ASK A485).
 	 */
+	if (bps > ((U64_MAX - pres) >> 16))
+		return -ERANGE;
 	temp = ROUNDING((bps << 16), pres, rounding);
+	if (temp > ((U64_MAX - qman_clk) >> 16))
+		return -ERANGE;
 	temp = ROUNDING((temp << 16), qman_clk, rounding);
+	if ((temp >> 13) > 0x7ffULL)
+		return -ERANGE;
 	token_rate->whole = temp >> 13;
 	token_rate->fraction = temp & (((u64)1 << 13) - 1);
 	return 0;

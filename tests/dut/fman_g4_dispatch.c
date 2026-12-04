@@ -145,6 +145,7 @@ struct keygen_scheme {
 	bool gec_keep_ekfc;
 	bool custom_gec;
 	u32 gec[8];
+	bool miss_rss;
 };
 
 struct fman_keygen {
@@ -238,6 +239,18 @@ static int sync_count;
 static bool mock_wants_v6;
 static bool mock_primary_conflict;
 static u32 mock_miss_fqid = 0x200;
+static int mock_miss_rss_sid = -1;
+
+static int fman_pcd_kg_port_get_miss_rss_scheme(struct fman_pcd *pcd,
+						u8 hw_port_id, u8 *sid_out)
+{
+	(void)pcd;
+	(void)hw_port_id;
+	if (mock_miss_rss_sid < 0)
+		return -ENOENT;
+	*sid_out = (u8)mock_miss_rss_sid;
+	return 0;
+}
 
 static bool fman_pcd_port_wants_v6(struct fman_pcd *pcd, u8 id)
 {
@@ -482,6 +495,7 @@ static void reset_env(struct fman *fm, struct fman_keygen *kg,
 	mock_wants_v6 = false;
 	mock_primary_conflict = false;
 	mock_miss_fqid = 0x200;
+	mock_miss_rss_sid = -1;
 
 	fm->dev = (void *)1;
 	fm->hwp_regs = (void *)1;
@@ -689,6 +703,28 @@ int main(void)
 			       struct fman_pcd_ehash_table, node) != &primary_tbl);
 	fman_pcd_ehash_table_free(&pcd, list_last_entry(&pcd.fe_ehash_tables,
 							struct fman_pcd_ehash_table, node));
+
+#ifdef FMAN_F332
+	/* 10. F-332: when port has a live miss_rss scheme, G4 class node uses
+	 * EN_EHASH_MISS_ACTION_NIA (0b01) -> 0x00480100 | rss_sid, and
+	 * del_class_scheme refuses to delete a miss_rss scheme (-EINVAL). */
+	reset_env(&fm, &kg, &pcd, &fp, &primary_tbl);
+	kg.schemes[31].used = true;
+	kg.schemes[31].miss_rss = true;
+	kg.schemes[31].hw_port_id = 0x10;
+	mock_miss_rss_sid = 31;
+	cfg.hxs_slot = 11;
+	cfg.key_size = 46;
+	cfg.hash_mask = 0x3ff;
+	cfg.custom_gec = true;
+	cfg.gec[0] = 0x80F07B00;
+	assert(fman_pcd_fe_class_attach(&fm, 0x10, &cfg, &idx1) == 0);
+	assert(fp.classes[0].scheme_id == 30);
+	assert((mock_muram[(0x400 + 16) / 4 + 0] >> 24) == ((1U << 6) | 46));
+	assert(mock_muram[(0x400 + 16) / 4 + 3] == (0x00480100U | 31U));
+	assert(fman_pcd_kg_port_del_class_scheme(&pcd, 0x10, 31) == -EINVAL);
+	assert(fman_pcd_fe_class_detach(&fm, 0x10, idx1) == 0);
+#endif
 
 	printf("fman_g4_dispatch: all checks passed\n");
 	return 0;

@@ -13,9 +13,15 @@
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/workqueue.h>
 #include <net/genetlink.h>
 
 #include "include/ask_internal.h"
+
+/* Dedicated high-priority unbound workqueue for ASK2 control/teardown work so
+ * 4-core NAPI/softirq saturation cannot starve neighbor, FIB, FDB, bridge, or
+ * stats workers. Intentionally omits WQ_MEM_RECLAIM (workers take RTNL). */
+struct workqueue_struct *ask_ctrl_wq;
 
 static int __init ask_init(void)
 {
@@ -23,6 +29,13 @@ static int __init ask_init(void)
 
 	ask_pr_info("loading ASK %s — FMan PCD AC_CC + FE/eHash + dedicated-TX-FQ\n",
 		    ASK_DRV_VERSION_STR);
+
+	ask_ctrl_wq = alloc_workqueue("ask_ctrl_wq",
+				      WQ_UNBOUND | WQ_HIGHPRI, 0);
+	if (!ask_ctrl_wq) {
+		rc = -ENOMEM;
+		goto err_wq;
+	}
 
 	rc = ask_hw_init();
 	if (rc)
@@ -101,6 +114,9 @@ ask_stats_exit();
 err_stats:
 	ask_hw_exit();
 err_hw:
+	destroy_workqueue(ask_ctrl_wq);
+	ask_ctrl_wq = NULL;
+err_wq:
 	ask_pr_err("init failed: %d\n", rc);
 	return rc;
 }
@@ -117,10 +133,12 @@ static void __exit ask_exit(void)
 	ask_op_exit();
 	ask_bridge_exit();
 	ask_neigh_exit();
-ask_flow_exit();
-ask_stats_exit();
-ask_hw_exit();
-ask_pr_info("unloaded\n");
+	ask_flow_exit();
+	ask_stats_exit();
+	ask_hw_exit();
+	destroy_workqueue(ask_ctrl_wq);
+	ask_ctrl_wq = NULL;
+	ask_pr_info("unloaded\n");
 }
 
 module_init(ask_init);

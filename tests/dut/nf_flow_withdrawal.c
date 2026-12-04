@@ -324,6 +324,13 @@ static bool ask_offload_too_small(unsigned long cookie)
 	(void)cookie;
 	return false;
 }
+/* Conntrack timestamps off: the gate ages a flow from its first REPLACE only. */
+static bool ask_offload_ct_older_than(unsigned long cookie, unsigned int ms)
+{
+	(void)cookie;
+	(void)ms;
+	return false;
+}
 static void *xa_mk_value(unsigned long value)
 {
 	return (void *)((value << 1) | 1);

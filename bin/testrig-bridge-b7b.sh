@@ -11,12 +11,19 @@
 # Settings: DUT (ssh target, default vyos@192.168.1.155), GEN1/GEN2 (dell1/dell2),
 # NS (generator netns facing the DUT, default n106; empty = root namespace), IF (generator port).
 set -u
+. "$(dirname "$0")/testrig-env.sh"
+RUN_ON=${RUN_ON:-agent}
 FAILS=0
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
-DUTH=${DUT:-vyos@192.168.1.155}
-DUT="ssh -n $SSHO -i $HOME/.ssh/vyos_key $DUTH"
-D1="ssh -n $SSHO ${GEN1:-admin@192.168.1.112}"; D2="ssh -n $SSHO ${GEN2:-admin@192.168.1.113}"
-NS=${NS-n106}; IF=${IF:-enp1s0f1np1}; N=20; VID=30
+DUTH=${DUT:-${ASK2_DUT:-vyos@192.168.1.185}}
+DUT="ssh -n $SSHO ${RIG_SSHK:--i $HOME/.ssh/vyos_key} $DUTH"
+D1="ssh -n $SSHO $RIG_SSHK ${GEN1:-admin@192.168.1.112}"
+if [ "$RUN_ON" = dell2 ]; then
+  D2="bash -c"
+else
+  D2="ssh -n $SSHO $RIG_SSHK ${GEN2:-admin@192.168.1.113}"
+fi
+NS=${NS-}; IF=${IF:-${GEN_IF:-enp1s0f0np0}}; N=20; VID=30
 NX=""; [ -n "$NS" ] && NX="ip netns exec $NS"
 P=/sys/module/ask/parameters; PCD=/sys/kernel/debug/fman_pcd/0; BR=br-b7
 

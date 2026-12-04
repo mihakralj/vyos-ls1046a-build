@@ -114,6 +114,10 @@ def main():
     # active secondary class tables and detaches them before kg_port_disarm_fe.
     if "F-323" in pcd:
         compile_flags.append("-DFMAN_F323=1")
+    # F-332 (4-core RSS miss scheme & per-port TCP RSS punt): disarm fences
+    # active TCP RSS punt and tears down miss_rss after verify_fe_detached.
+    if "F-332" in kg and "F-332" in pcd:
+        compile_flags.append("-DFMAN_F332=1")
     with tempfile.TemporaryDirectory(prefix="fman-disarm-") as tmp:
         tmp = Path(tmp)
         (tmp / "disarm_body.h").write_text(disarm)

@@ -4,14 +4,92 @@
 #   (queue k -> CPU k), adaptive coalescing; per host: performance governor and C-states deeper than C1
 #   disabled to reduce wake-up latency. Runtime only and idempotent; a reboot or a
 #   driver reset can undo it, which is why the matrix drivers run it first.
-# Usage: bin/testrig-gen-tune.sh [check]    (check = report only, exit 1 on drift)
+# Usage: bin/testrig-gen-tune.sh [apply|check|globr|rss-check]
+#   apply      apply rings/coalescing/IRQ affinity/governor/C-states (default)
+#   check      report only, exit 1 on drift (set RSS_CHECK=1 to also run rss-check)
+#   globr      issue X710 global reset via i40e debugfs on both generators, restore networking, and apply
+#   rss-check  send a 2 s 1-flow untagged IPv4 UDP burst both ways and fail if >1 RX queue is hit
+#              (catches X710 GLQF_HASH_INSET RSS corruption left behind by DPDK/TRex)
 set -eu
 . "$(dirname "$0")/testrig-env.sh"
 MODE=${1:-apply}
-case $MODE in apply|check) ;; *) echo "Usage: $0 [apply|check]" >&2; exit 2 ;; esac
+case $MODE in apply|check|globr|rss-check) ;; *) echo "Usage: $0 [apply|check|globr|rss-check]" >&2; exit 2 ;; esac
 rig_require GEN1 GEN2
 ssh_opts=(-o BatchMode=yes -o ConnectTimeout=5)
 [ -z "$RIG_KEY" ] || ssh_opts+=(-i "$RIG_KEY")
+
+rss_check() {
+  local ns=${RIG_NS:-}
+  local iface=$GEN_IF
+  local nsx=""
+  if [ -n "$ns" ]; then
+    iface=$GEN_IF_NS
+    nsx="sudo ip netns exec $ns"
+  fi
+  rig_require RSS_G1_IP RSS_G2_IP
+  local g1_ip=$RSS_G1_IP g2_ip=$RSS_G2_IP port=${RSS_IPERF_PORT:-5201}
+  local bad=0 dir r0 r1 active dq
+  for dir in "g2_to_g1:$GEN1:-R" "g1_to_g2:$GEN2:"; do
+    IFS=: read -r label rx_host rev <<<"$dir"
+    r0=$(ssh "${ssh_opts[@]}" "$rx_host" "$nsx /usr/sbin/ethtool -S $iface" 2>/dev/null |
+         awk '/rx-[0-9]+\.packets:/{printf "%s ", $2}')
+    if [ -z "$r0" ]; then
+      echo "WARN rss-check ($label): no rx-N.packets counters on $rx_host:$iface (skipped)" >&2
+      continue
+    fi
+    ssh "${ssh_opts[@]}" "$GEN1" "$nsx timeout 10 iperf3 -c $g2_ip -B $g1_ip -p $port -u -b 500M -t 2 $rev >/dev/null 2>&1" || {
+      echo "ERROR rss-check ($label): 1-flow UDP probe failed ($g1_ip <-> $g2_ip:$port${ns:+ in $ns})" >&2
+      return 1
+    }
+    r1=$(ssh "${ssh_opts[@]}" "$rx_host" "$nsx /usr/sbin/ethtool -S $iface" 2>/dev/null |
+         awk '/rx-[0-9]+\.packets:/{printf "%s ", $2}')
+    read -r active dq < <(python3 -c '
+import sys
+a = [int(x) for x in sys.argv[1].split()]
+b = [int(x) for x in sys.argv[2].split()]
+d = [y - x for x, y in zip(a, b)]
+act = sum(1 for x in d if x > 1000)
+print(act, d)
+' "$r0" "$r1")
+    if [ "$active" -gt 1 ]; then
+      echo "FAIL rss-check ($label $rx_host:$iface${ns:+[$ns]}): single IPv4 UDP flow spread across $active RX queues $dq (dirty X710 GLQF_HASH_INSET — run bin/testrig-gen-tune.sh globr)" >&2
+      bad=1
+    else
+      echo "OK   rss-check ($label $rx_host:$iface${ns:+[$ns]}): active_queues=$active deltas=$dq"
+    fi
+  done
+  return "$bad"
+}
+
+if [ "$MODE" = globr ]; then
+  X710_PCI=${X710_PCI:-0000:01:00.0}
+  for g in "$GEN1" "$GEN2"; do
+    ssh "${ssh_opts[@]}" "$g" "sudo bash -s -- '$X710_PCI'" <<'EOG'
+set -euo pipefail
+pci=$1
+cmd="/sys/kernel/debug/i40e/$pci/command"
+[ -e "$cmd" ] || { echo "ERROR: $cmd not found" >&2; exit 1; }
+t_mark=$(dmesg | tail -n 1 | sed -n 's/^\[\s*\([0-9.]*\)\].*/\1/p')
+echo globr > "$cmd"
+sleep 4
+if ! dmesg | awk -v m="${t_mark:-0}" '/i40e.*(eeprom check failed|capability discovery failed)/{
+  ts = $0; sub(/^\[[ ]*/, "", ts); sub(/\].*/, "", ts)
+  if (ts + 0 > m + 0) { print; bad = 1 }
+} END{ exit bad+0 }'; then
+  echo "ERROR: i40e reported eeprom/capability -EIO after globr; reboot this host" >&2
+  exit 1
+fi
+nmcli con up lab-185-p1 >/dev/null 2>&1 || true
+nmcli con up lab-185-vlan >/dev/null 2>&1 || true
+[ -x /usr/local/sbin/lab-n106-setup ] && /usr/local/sbin/lab-n106-setup >/dev/null 2>&1 || true
+systemctl restart lab-n106-iperf3 lab-n106-iperf2 2>/dev/null || true
+EOG
+  done
+  MODE=apply
+elif [ "$MODE" = rss-check ]; then
+  rss_check
+  exit $?
+fi
 printf -v remote 'sudo bash -s -- %q %q %q %q' "$MODE" "$GEN_IF" "$GEN_IF_NS" "$VENDOR_NS"
 rc=0
 for g in "$GEN1" "$GEN2"; do
@@ -153,4 +231,7 @@ EOS
 ) || rc=1
   while IFS= read -r line; do printf '%s: %s\n' "$g" "$line"; done <<< "$out"
 done
+if [ "$rc" -eq 0 ] && [ "${RSS_CHECK:-0}" = 1 ]; then
+  rss_check || rc=1
+fi
 exit "$rc"

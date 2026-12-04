@@ -55,6 +55,12 @@ static void *xa_erase(struct xarray *xa, unsigned long i)
 #define xa_for_each(xa, idx, entry) \
 	for ((idx) = 0; (idx) < MAXI; (idx)++) if (((entry) = (xa)->s[idx]) != NULL)
 
+/* per-cause fallback counters (ask_stats.c, above the extracted part): ask_stats_init() zeroes them */
+typedef struct { long long counter; } atomic64_t;
+static void atomic64_set(atomic64_t *a, long long v) { a->counter = v; }
+#define ASK_FALLBACK_REASON_NR 8
+static atomic64_t ask_fallback_cnt[ASK_FALLBACK_REASON_NR];
+
 #include "ask_port_stats_body.h"
 
 static struct rtnl_link_stats64 get(int ifindex)
@@ -70,7 +76,9 @@ int main(void)
 {
 	struct rtnl_link_stats64 s;
 
+	ask_fallback_cnt[ASK_FALLBACK_REASON_NR - 1].counter = 5;
 	ask_stats_init();
+	assert(ask_fallback_cnt[ASK_FALLBACK_REASON_NR - 1].counter == 0);
 	ask_port_stats_add(0, 5, 5, 5, 5);		/* ifindex <= 0 ignored */
 	ask_port_stats_add(5, 0, 0, 0, 0);		/* nothing to add: no entry created */
 	assert(live_allocs == 0);

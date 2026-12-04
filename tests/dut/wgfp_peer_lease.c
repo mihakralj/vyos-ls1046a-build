@@ -206,6 +206,21 @@ static void wgfp_nf_unregister(void) {}
 static struct work_struct wgfp_eg_work;
 static void schedule_delayed_work(int *work, int delay) {}
 static void schedule_work(struct work_struct *work) { stop_work_pending = true; }
+/* WGFP control work runs on wgfp_wq() (63f84dd2); uninit frees the queue only after a clean stop */
+#define WQ_UNBOUND 0x2
+#define WQ_HIGHPRI 0x10
+struct workqueue_struct { int id; };
+static struct workqueue_struct ctrl_wq_storage, *wgfp_ctrl_wq;
+static int live_wqs;
+static struct workqueue_struct *alloc_workqueue(const char *name, unsigned int flags, int max_active)
+{
+	assert(flags == (WQ_UNBOUND | WQ_HIGHPRI) && !live_wqs++);
+	return &ctrl_wq_storage;
+}
+static void destroy_workqueue(struct workqueue_struct *wq) { assert(wq == &ctrl_wq_storage && live_wqs-- == 1); }
+static struct workqueue_struct *wgfp_wq(void) { return wgfp_ctrl_wq; }
+#define queue_work(wq, w) (assert((wq) == &ctrl_wq_storage), schedule_work(w))
+#define queue_delayed_work(wq, w, d) (assert((wq) == &ctrl_wq_storage), schedule_delayed_work(w, d))
 static void cancel_work_sync(struct work_struct *work)
 {
 	struct netdev_notifier_info event = { .dev = &devices[0] };
@@ -450,6 +465,7 @@ static void uninit_cannot_leave_late_notifier_work(void)
 	event_during_cancel = true;
 	wg_fastpath_uninit();
 	assert(!notifier_active && !stop_work_pending && !devices[0].references);
+	assert(!wgfp_ctrl_wq && !live_wqs);
 }
 
 struct contender {

@@ -96,6 +96,9 @@ struct ask_hw_ucode_version {
                               * e.g. "Microcode version 210.10.1 for LS1043 r1.0" */
 };
 
+struct workqueue_struct;
+extern struct workqueue_struct *ask_ctrl_wq;
+
 int  ask_hw_ucode_get_version(struct ask_hw_ucode_version *out);
 int  ask_hw_init(void);
 void ask_hw_set_ready(bool ready);

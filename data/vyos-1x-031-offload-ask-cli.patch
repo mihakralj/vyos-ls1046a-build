@@ -8,6 +8,10 @@ was first written; the ConfigError import hunk anchored on it and no
 longer matched. No other file's target region shifted meaningfully.
 Re-applied by hand against the current tree; no logic changed.
 
+v3: RPS is no longer forced on when ASK is engaged; offload.rps alone
+decides, as upstream. FMan miss RSS (F-332) spreads kernel-path traffic
+over all four CPUs, so the RPS hop only added latency.
+
 diff --git a/interface-definitions/interfaces_ethernet.xml.in b/interface-definitions/interfaces_ethernet.xml.in
 index b7df88fab..28d115638 100644
 --- a/interface-definitions/interfaces_ethernet.xml.in
@@ -82,10 +86,10 @@ index 8ab218dd8..97f56eb4c 100644
      def set_lro(self, state, warn=True):
          """
          Enable Large Receive offload. State can be either True or False.
-@@ -688,8 +721,19 @@ def update(self, config):
+@@ -688,6 +721,13 @@ def update(self, config):
              warn='lro' in offload_changed,
          )
- 
+
 +        # ASK offload - NXP LS1046A FMan FE-VM hardware forwarding.
 +        # Independent per-family selection: offload ipv4 / offload ipv6.
 +        # bit0=IPv4, bit1=IPv6; mask 0 disengages the port.
@@ -94,15 +98,8 @@ index 8ab218dd8..97f56eb4c 100644
 +        self.set_ask_offload(ask_mask)
 +
          # RPS - Receive Packet Steering
--        self.set_rps(dict_search('offload.rps', config) is not None)
-+        # ASK's IPv6/NAT/VLAN misses take the kernel RX softirq path; on this
-+        # 4-core board an unspread SW flow pins one ksoftirqd and starves
-+        # management. Force RPS on whenever ASK is engaged (spread across
-+        # CPUs 1-3), independent of the explicit offload.rps knob.
-+        self.set_rps(ask_mask != 0 or dict_search('offload.rps', config) is not None)
- 
-         # RFS - Receive Flow Steering
-         self.set_rfs(dict_search('offload.rfs', config) is not None)
+         self.set_rps(dict_search('offload.rps', config) is not None)
+
 diff --git a/src/conf_mode/interfaces_ethernet.py b/src/conf_mode/interfaces_ethernet.py
 index 7d42e3f77..8992d0602 100755
 --- a/src/conf_mode/interfaces_ethernet.py

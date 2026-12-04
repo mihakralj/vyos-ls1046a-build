@@ -3137,3 +3137,104 @@ def test_boot_pending_grace_and_timeout_syslog_dedup(tmp_path, monkeypatch):
     assert fan.configuration_status()['state'] == 'error'
     timeout_logs = [msg for _, msg in logs if 'reconciliation timed out' in msg]
     assert len(timeout_logs) == 1
+
+
+def test_missing_config_status_after_boot_ready_keeps_fan_control_active(tmp_path, monkeypatch):
+    fan, _, ctrl, writes = controller_fixture(tmp_path, monkeypatch, 'fan_pid_missing_status_post_boot_test')
+    ctrl.step()
+    assert fan.read_applied()['mode'] == 'normal'
+    assert fan.boot_marker().exists()
+
+    script = load_script(monkeypatch, ROOT / 'data/vyos-1x-files/src/conf_mode/system_hardware_fan.py',
+                         'fan_conf_missing_status_post_boot_test')
+    script.PENDING = fan.PENDING
+    desired = {'zone': {'memory': {'setpoint': '65'}}}
+
+    class FakeConfig:
+        def get_config_tree(self, effective=False):
+            return {}
+
+        def get_config_dict(self, path, effective=False, get_first_key=False):
+            return desired
+
+    script.Config = FakeConfig
+    # /tmp/vyos-config-status vanishes after boot was already approved and latched in /run.
+    monkeypatch.setattr(script, 'boot_configuration_complete', lambda: False)
+    monkeypatch.setattr(script, 'boot_configuration_success', lambda: False)
+
+    script.reconcile()
+    assert fan.verification_path().exists()
+    assert not fan.PENDING.exists()
+    assert ctrl.step()[0]['fan1'] < 255
+    assert fan.read_applied()['mode'] == 'normal'
+
+    # Subsequent config changes still reconcile cleanly while /tmp/vyos-config-status stays absent.
+    desired['zone']['memory']['setpoint'] = '60'
+    script.apply(desired)
+    assert fan.PENDING.exists()
+    script.reconcile()
+    assert fan.read_snapshot()['memory']['setpoint'] == 60
+    assert fan.verification_path().exists()
+    assert ctrl.step()[0]['fan1'] < 255
+    script.reconcile()
+    assert not fan.PENDING.exists()
+    assert writes[-1] < 255
+
+
+def test_symlink_boot_ready_marker_is_not_trusted_when_status_missing(tmp_path, monkeypatch):
+    fan, _ = modules(monkeypatch)
+    fan.STATE = tmp_path / 'state'
+    fan.PENDING = tmp_path / 'pending'
+    target = tmp_path / 'regular-file'
+    target.write_text('')
+    fan.boot_marker().symlink_to(target)
+
+    script = load_script(monkeypatch, ROOT / 'data/vyos-1x-files/src/conf_mode/system_hardware_fan.py',
+                         'fan_conf_symlink_boot_ready_test')
+    script.PENDING = fan.PENDING
+    monkeypatch.setattr(script, 'boot_configuration_complete', lambda: False)
+    monkeypatch.setattr(script, 'boot_configuration_success', lambda: False)
+
+    assert script.boot_approval() == 'unknown'
+    assert fan.PENDING.exists()
+    assert not fan.verification_path().exists()
+
+
+def test_reconcile_logs_boot_approval_rejection_once_per_transition(tmp_path, monkeypatch, capsys):
+    fan, _ = modules(monkeypatch)
+    fan.STATE = tmp_path / 'state'
+    fan.APPLIED = tmp_path / 'applied'
+    script = load_script(monkeypatch, ROOT / 'data/vyos-1x-files/src/conf_mode/system_hardware_fan.py',
+                         'fan_conf_approval_log_test')
+    script.PENDING = tmp_path / 'pending'
+    complete = [False]
+    monkeypatch.setattr(script, 'boot_configuration_complete', lambda: complete[0])
+    monkeypatch.setattr(script, 'boot_configuration_success', lambda: complete[0])
+
+    class FakeConfig:
+        def get_config_tree(self, effective=False):
+            return {}
+
+        def get_config_dict(self, path, effective=False, get_first_key=False):
+            return {}
+
+    script.Config = FakeConfig
+
+    # Repeated ticks while boot approval is missing emit only one diagnostic line.
+    script.reconcile()
+    script.reconcile()
+    lines = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
+    assert len(lines) == 1
+    assert 'boot' in lines[0].lower()
+
+    # After recovery, a later failure transition logs again once.
+    complete[0] = True
+    script.reconcile()
+    assert capsys.readouterr().err.strip() == ''
+
+    fan.mark_boot_failed()
+    script.reconcile()
+    script.reconcile()
+    lines = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
+    assert len(lines) == 1
+    assert 'fail' in lines[0].lower()

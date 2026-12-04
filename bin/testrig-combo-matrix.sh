@@ -78,11 +78,13 @@
 # Env overrides: DELL1, DELL2, DUT_HOST, DUT_KEY, DUT_TAIL, IPERF_PORT, ALLOW_VLAN_BIDIR
 
 set -u
+. "$(dirname "$0")/testrig-env.sh"
+RUN_ON=${RUN_ON:-agent}
 
-DELL1="${DELL1:-admin@192.168.1.112}"
-DELL2="${DELL2:-admin@192.168.1.113}"
-DUT_HOST="${DUT_HOST:-vyos@192.168.1.185}"
-DUT_KEY="${DUT_KEY:-$HOME/.ssh/vyos_key}"
+DELL1="${DELL1:-${GEN1:-admin@192.168.1.112}}"
+DELL2="${DELL2:-${GEN2:-admin@192.168.1.113}}"
+DUT_HOST="${DUT_HOST:-${ASK2_DUT:-vyos@192.168.1.185}}"
+DUT_KEY="${DUT_KEY:-${RIG_KEY:-$HOME/.ssh/vyos_key}}"
 IPERF_PORT="${IPERF_PORT:-5001}"
 # Last octet of the DUT's PINNED data-plane addresses (10.99.X.<tail>).
 # Fixed at 185 regardless of DUT_HOST — every DUT in this rig is configured
@@ -96,8 +98,14 @@ DURATION_DEFAULT=12
 STREAMS_DEFAULT=8
 OMIT_DEFAULT=2
 
-SSH1() { ssh -o BatchMode=yes -o ConnectTimeout=8 "$DELL1" "$@"; }
-SSH2() { ssh -o BatchMode=yes -o ConnectTimeout=8 "$DELL2" "$@"; }
+SSH1() { ssh -o BatchMode=yes -o ConnectTimeout=8 $RIG_SSHK "$DELL1" "$@"; }
+SSH2() {
+  if [ "$RUN_ON" = dell2 ]; then
+    bash -c "$*"
+  else
+    ssh -o BatchMode=yes -o ConnectTimeout=8 $RIG_SSHK "$DELL2" "$@"
+  fi
+}
 SSHD() { ssh -o BatchMode=yes -o ConnectTimeout=8 -i "$DUT_KEY" "$DUT_HOST" "$@"; }
 
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" >&2; }

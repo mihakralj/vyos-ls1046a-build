@@ -31,11 +31,13 @@ def test_rx_admission_requires_stack_observation_and_port(tmp_path):
     assert "DPAA_WGFP_MAX_CONTIG_MTU" in source
     assert "NETDEV_CHANGEMTU" in source
     start = source.index("#define WGFP_OBS_PER_CPU")
-    mid = source.index("\nstatic bool wgfp_ct_admitted", start)
+    wq = source.index("/* Dedicated high-priority unbound workqueue for WGFP", start)  # wgfp_wq() and the
+    resume = source.index("/* On by default: WireGuard offload follows", wq)          # outer-NAT check are mocked
+    mid = source.index("\nstatic bool wgfp_ct_admitted", resume)
     fstart = source.index("static bool wgfp_endpoint_is(")
     fend = source.index("\n/* ---- learning ---- */", fstart)
     (tmp_path / "wgfp_rx_admission_body.h").write_text(
-        source[start:mid] + "\n" + source[fstart:fend]
+        source[start:wq] + source[resume:mid] + "\n" + source[fstart:fend]
     )
     binary = tmp_path / "wgfp_rx_admission"
     subprocess.run(

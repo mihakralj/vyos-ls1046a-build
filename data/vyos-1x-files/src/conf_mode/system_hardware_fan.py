@@ -3,6 +3,7 @@
 import os
 import select
 import signal
+import stat
 import sys
 from pathlib import Path
 
@@ -21,6 +22,7 @@ PENDING = Path('/run/vyos-fan-pending')
 COMMIT_LOCK_BUSY = 'Configuration system locked by another commit in progress'
 RECONCILE_INTERVAL = 5.0
 RECONCILE_FAST_INTERVAL = 2.0
+_LAST_APPROVAL_NOTICE = None
 
 
 def get_config(config=None):
@@ -75,6 +77,22 @@ def explicit_boot_failure():
         return False
 
 
+def _boot_ready_latched():
+    try:
+        return stat.S_ISREG(boot_marker().lstat().st_mode)
+    except OSError:
+        return False
+
+
+def _log_approval_notice(message):
+    global _LAST_APPROVAL_NOTICE
+    if message == _LAST_APPROVAL_NOTICE:
+        return
+    _LAST_APPROVAL_NOTICE = message
+    if message is not None:
+        print(message, file=sys.stderr, flush=True)
+
+
 def boot_approval():
     try:
         boot_failure_marker().lstat()
@@ -93,6 +111,8 @@ def boot_approval():
         fail_closed()
         return 'unknown'
     if not complete:
+        if _boot_ready_latched():
+            return 'success'
         fail_closed()
         return 'unknown'
     if successful:
@@ -105,7 +125,15 @@ def boot_approval():
 
 
 def boot_approved():
-    return boot_approval() == 'success'
+    approval = boot_approval()
+    if approval == 'success':
+        _log_approval_notice(None)
+        return True
+    if approval == 'failed':
+        _log_approval_notice('Fan reconciliation held fail-safe: boot configuration failed')
+    else:
+        _log_approval_notice('Fan reconciliation held fail-safe: boot configuration status unavailable or incomplete')
+    return False
 
 
 def _refresh_steady_state():

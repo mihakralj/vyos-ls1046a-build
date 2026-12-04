@@ -232,6 +232,7 @@ struct ask_flow {
 	u64 fe_token;
 	u64 generation;
 	bool hw_backed;
+	int hw_fallback_rc;	/* why a software-fallback record has no FE entry */
 };
 struct ask_flow_table { int unused; };
 static struct ask_flow_table flush_table;
@@ -937,6 +938,9 @@ int main(int argc, char **argv)
 	assert(ask_flow_fe_owner_status(&flush_table, 5, 2, 50) == -ESTALE);
 	flush_flow.hw_backed = false;
 	assert(ask_flow_fe_owner_status(&flush_table, 5, 1, 50) == -EOPNOTSUPP);
+	flush_flow.hw_fallback_rc = -ENODEV;	/* the recorded fallback reason is reported */
+	assert(ask_flow_fe_owner_status(&flush_table, 5, 1, 50) == -ENODEV);
+	flush_flow.hw_fallback_rc = 0;
 	flush_flow.hw_backed = true;
 	flush_flow.fe_token = 0;
 	warnings = warning_count;

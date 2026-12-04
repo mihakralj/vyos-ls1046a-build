@@ -86,6 +86,8 @@ struct ask_flow_key {
 	u16 vlan_push_tci, vlan_push_tpid, pppoe_push_sid;
 	struct ask_pppoe_info pppoe_session;
 	u64 pppoe_session_epoch;
+	u32 ceetm_classid;
+	int oif_phys_ifindex;
 } __attribute__((packed));
 
 struct flow_offload_tuple {
@@ -113,6 +115,7 @@ struct fman_pcd_fe_flow_action {
 	u16 vlan_ingress_vid, vlan_push_tci, vlan_push_tpid, pppoe_sid;
 	u32 enq_off, tx_fqid;
 	u64 owner_token;
+	bool dscp_fq_map;
 };
 
 enum ask_hw_dir { ASK_HW_DIR_FWD };
@@ -259,6 +262,14 @@ static int ask_fe_flow_publish(struct fman *owner, u8 port, const u8 *key,
 	return 0;
 }
 
+/* G10 CEETM (4ec2fb73): a session device with a software qdisc stays in software;
+ * no CEETM egress here, so no DSCP map */
+static bool session_soft_qdisc;
+static bool ask_hw_dev_has_soft_qdisc(u32 ifindex) { return session_soft_qdisc && ifindex == (u32)session_dev.ifindex; }
+static bool is_vlan_dev(const struct net_device *dev) { (void)dev; return false; }
+static struct net_device *vlan_dev_real_dev(const struct net_device *dev) { return (struct net_device *)dev; }
+static bool dpaa_ceetm_classid_is_live(struct net_device *dev, u32 classid) { (void)dev; (void)classid; return false; }
+static bool dpaa_ceetm_dscp_map_active(struct net_device *dev) { (void)dev; return false; }
 #include "ask_pppoe_port_body.h"
 #include "ask_pppoe_cookie_body.h"
 #include "ask_pppoe_path_body.h"
@@ -450,6 +461,9 @@ static int test_live_path_validation(void)
 	path_live = false;
 	CHECK(!ask_pppoe_path_current(&key));
 	path_live = true;
+	session_soft_qdisc = true;
+	CHECK(!ask_pppoe_path_current(&key));
+	session_soft_qdisc = false;
 	live_path.path[0].encap.id++;
 	CHECK(!ask_pppoe_path_current(&key));
 	live_path.path[0].encap.id--;

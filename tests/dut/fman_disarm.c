@@ -17,6 +17,7 @@ typedef uint32_t u32;
 struct mutex { bool held; };
 struct keygen_scheme {
 	bool used;
+	bool miss_rss;
 	u8 hw_port_id;
 	unsigned int cc_base_offset, next_engine, match_vector, cc_bits_sel, ekfc;
 };
@@ -180,6 +181,27 @@ static int fman_pcd_fe_class_detach_port_locked(struct fman_pcd *pcd, u8 port)
 }
 #endif
 
+#ifdef FMAN_F332
+static bool mock_punt_has_rss;
+static int clear_calls;
+
+static void udelay(unsigned long usec) { (void)usec; }
+static int keygen_scheme_clear(struct fman_keygen *kg, u8 id)
+{
+	clear_calls++;
+	memset(&kg->schemes[id], 0, sizeof(kg->schemes[id]));
+	return 0;
+}
+static int fman_pcd_fe_begin_disarm_punt_fence(struct fman_pcd *pcd,
+					       unsigned int port_id)
+{
+	if (mock_punt_has_rss)
+		return -EBUSY;
+	clear_bit(port_id, pcd->fe_port_armed);
+	return 0;
+}
+#endif
+
 #include "disarm_body.h"
 
 static void reset(struct fman_keygen *kg, struct fman_port *port,
@@ -208,6 +230,10 @@ static void reset(struct fman_keygen *kg, struct fman_port *port,
 	setup_calls = bind_calls = lcv_calls = cc_calls = verify_calls = 0;
 	advanced_calls = table_calls = port_calls = released = disable_calls = 0;
 	steps = detach_step = sync_step = cc_step = sync_calls = 0;
+#ifdef FMAN_F332
+	mock_punt_has_rss = false;
+	clear_calls = 0;
+#endif
 }
 
 int main(void)
@@ -378,6 +404,25 @@ int main(void)
 	reset(&kg, &port, &fm, &pcd);
 	fman_pcd_fe_fault_arm(&pcd, 0x10, false);
 	assert(!disable_calls && !released && test_bit(0x10, pcd.fe_port_faulted));
+#ifdef FMAN_F332
+	/* F-332: disarm refused (-EBUSY) while per-port TCP RSS punt is active. */
+	reset(&kg, &port, &fm, &pcd);
+	mock_punt_has_rss = true;
+	failure = NONE;
+	assert(__fman_pcd_fe_arm_disengage(&pcd, 0x10) == -EBUSY);
+	assert(test_bit(0x10, pcd.fe_port_armed));
+	assert(!test_bit(0x10, pcd.fe_port_faulted));
+	assert(!setup_calls && !cc_calls && !released);
+
+	/* F-332: clean disarm tears down secondary miss_rss scheme slot 31. */
+	reset(&kg, &port, &fm, &pcd);
+	kg.schemes[31] = (struct keygen_scheme) {
+		.used = true, .miss_rss = true, .hw_port_id = 0x10,
+	};
+	failure = NONE;
+	assert(__fman_pcd_fe_arm_disengage(&pcd, 0x10) == 0);
+	assert(!kg.schemes[31].used && clear_calls == 1);
+#endif
 	#ifdef FMAN_F310
 	puts("FE disarm: F-310 detach -> SYNC -> RCCB 0; failed detach/SYNC keep RCCB");
 #endif
