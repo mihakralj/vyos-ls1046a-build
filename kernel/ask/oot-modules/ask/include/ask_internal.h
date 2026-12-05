@@ -946,6 +946,7 @@ u8  dir;
  */
 bool hw_backed;
 int hw_fallback_rc; /* -ENODEV / -EOPNOTSUPP when !hw_backed; immutable */
+u16 v6frag_slot; /* held IPv6 fragment-ID pair slot + 1, 0 = none (ask_flow.c); immutable */
 /*
  * T-M6-A3: the ownership generation this flow was published under. Set once
  * at insert, immutable, read under rcu_read_lock alongside hw_flow_id. A

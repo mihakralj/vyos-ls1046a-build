@@ -24,14 +24,14 @@ diff --git a/drivers/phy/freescale/Kconfig b/drivers/phy/freescale/Kconfig
 +
 +config PHY_FSL_LYNX_10G_CDR
 +	bool "Freescale LS1046A Lynx 10G SerDes SGMII CDR-lock watchdog"
-+	depends on OF && HAS_IOMEM
++	depends on OF && HAS_IOMEM && OF_MDIO=y
 +	depends on ARCH_LAYERSCAPE || COMPILE_TEST
 +	select GENERIC_PHY
 +	help
 +	  Monitors active SGMII lanes on NXP LS1046A Lynx 10G SerDes blocks
-+	  (SerDes1/SerDes2) and pulses LNaGCR0.RRST when LNaTCSR3.CDR_LCK
-+	  clears, preventing silent RX stalls on SGMII ports without altering
-+	  RCW lane protocols or touching PCIe/XFI lanes.
++	  and resets a lane (LNaGCR0 RRST and TRST) when its CDR loses lock or
++	  its port stays up with PHY link but no carrier, recovering silent
++	  SGMII RX stalls. PCIe and XFI lanes are never touched.
 diff --git a/drivers/phy/freescale/Makefile b/drivers/phy/freescale/Makefile
 --- a/drivers/phy/freescale/Makefile
 +++ b/drivers/phy/freescale/Makefile

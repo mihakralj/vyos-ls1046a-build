@@ -6,14 +6,22 @@
  * uptime (especially after warm reboots), an SGMII lane's RX CDR can lose
  * lock (LNaTCSR3.CDR_LCK clears, LNaRECR1 rails to 0x1F) and silently drop
  * RX frames indefinitely even while copper link remains up. Neither PHY
- * SGMII re-AN nor FMan PCS reset clears the SerDes RX CDR; pulsing active-low
- * LNaGCR0.RRST (BIT(22)) for >=50 ns restores CDR lock immediately (matching
- * NXP SDK phy-fsl-lynx-10g.c lynx_10g_cdr_lock_check()).
+ * SGMII re-AN nor FMan PCS reset clears the SerDes RX CDR. Pulsing active-low
+ * LNaGCR0.RRST (BIT(22)) and TRST (BIT(21)) together for >=50 ns, as NXP's
+ * phy-fsl-lynx-10g.c lynx_10g_lane_halt()/reset() do, restores CDR lock and
+ * makes the PHY resynchronise; RRST alone can relock the CDR and still leave
+ * the PHY's SGMII receiver down.
+ *
+ * The lane can also keep CDR lock while the PHY's SGMII receiver and the PCS
+ * autonegotiation have lost sync. For lanes named in the DT property
+ * "fsl,lane-macs" the watchdog therefore also resets a lane whose port has
+ * been up with PHY copper link but no MAC carrier for LYNX_10G_LINK_STUCK_TICKS
+ * polls, backing off while it stays stuck.
  *
  * This driver binds directly to the SerDes CCSR nodes (0x01EA0000 / 0x01EB0000)
  * without registering a generic PHY provider, so FMan mEMAC never calls
  * phy_power_off() or alters RCW lane configuration. Only active SGMII lanes
- * (PROTS==0x01, RRST==1, RX_PD==0) are monitored; PCIe, XFI, and powered-down
+ * (PROTS==0x01, RRST==TRST==1, RX_PD==0) are monitored; PCIe, XFI, and powered-down
  * lanes are never touched.
  */
 
@@ -25,8 +33,12 @@
 #include <linux/jiffies.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/netdevice.h>
 #include <linux/of.h>
+#include <linux/of_mdio.h>
+#include <linux/phy.h>
 #include <linux/platform_device.h>
+#include <linux/rtnetlink.h>
 #include <linux/sysfs.h>
 #include <linux/workqueue.h>
 
@@ -52,6 +64,8 @@ struct lynx_10g_cdr_priv {
 	struct mutex lock;
 	struct delayed_work cdr_work;
 	struct lynx_10g_lane_state lanes[LYNX_10G_NUM_LANES];
+	/* PHY node of the MAC on each lane, from "fsl,lane-macs" (may be NULL) */
+	struct device_node *lane_phy_np[LYNX_10G_NUM_LANES];
 };
 
 static u32 lynx_10g_mmio_read32(void *ctx, u32 off)
@@ -96,6 +110,42 @@ static unsigned int lynx_10g_poll_interval_ms(void)
 	return ms;
 }
 
+/*
+ * Sample whether the lane's port is up with copper link but no MAC carrier.
+ * rtnl keeps phydev->attached_dev stable (connect and disconnect run under
+ * it); if rtnl is busy this tick is skipped rather than waited for.
+ */
+static enum lynx_10g_link_state
+lynx_10g_lane_link_state(struct lynx_10g_cdr_priv *priv, unsigned int lane)
+{
+	enum lynx_10g_link_state ret = LYNX_10G_LINK_UNKNOWN;
+	struct phy_device *phydev;
+	struct net_device *ndev;
+	bool link;
+
+	if (!priv->lane_phy_np[lane])
+		return LYNX_10G_LINK_UNKNOWN;
+
+	phydev = of_phy_find_device(priv->lane_phy_np[lane]);
+	if (!phydev)
+		return LYNX_10G_LINK_UNKNOWN;
+
+	if (rtnl_trylock()) {
+		ndev = phydev->attached_dev;
+		if (ndev) {
+			mutex_lock(&phydev->lock);
+			link = phydev->link;
+			mutex_unlock(&phydev->lock);
+			ret = netif_running(ndev) && link && !netif_carrier_ok(ndev) ?
+			      LYNX_10G_LINK_STUCK : LYNX_10G_LINK_OK;
+		}
+		rtnl_unlock();
+	}
+	put_device(&phydev->mdio.dev);
+
+	return ret;
+}
+
 static void lynx_10g_cdr_work_fn(struct work_struct *work)
 {
 	struct lynx_10g_cdr_priv *priv =
@@ -114,11 +164,21 @@ static void lynx_10g_cdr_work_fn(struct work_struct *work)
 
 			act = lynx_10g_cdr_poll_lane(&lynx_10g_mmio_ops, priv,
 						     lane, st, &ev);
+			if (act == LYNX_10G_CDR_NONE ||
+			    act == LYNX_10G_CDR_PASSIVE_RECOVERY) {
+				if (act == LYNX_10G_CDR_NONE)
+					act = lynx_10g_link_poll_lane(&lynx_10g_mmio_ops,
+						priv, lane, st,
+						lynx_10g_lane_link_state(priv, lane));
+			} else {
+				/* give the CDR reset time before judging the link */
+				st->link_stuck_ticks = 0;
+			}
 			switch (act) {
 			case LYNX_10G_CDR_RELOCKED:
 				st->unlocked_logged = false;
 				dev_warn_ratelimited(priv->dev,
-					"lane %c: SGMII CDR lock lost (RECR1=0x%08x TCSR3=0x%08x), RRST pulse restored lock (TCSR3=0x%08x, total=%llu)\n",
+					"lane %c: SGMII CDR lock lost (RECR1=0x%08x TCSR3=0x%08x), lane reset restored lock (TCSR3=0x%08x, total=%llu)\n",
 					'A' + lane, ev.recr1_before,
 					ev.tcsr3_before, ev.tcsr3_after,
 					st->relock_ok);
@@ -127,7 +187,7 @@ static void lynx_10g_cdr_work_fn(struct work_struct *work)
 				if (!st->unlocked_logged) {
 					st->unlocked_logged = true;
 					dev_warn_ratelimited(priv->dev,
-						"lane %c: SGMII CDR lock lost (RECR1=0x%08x TCSR3=0x%08x), RRST pulse did not relock (TCSR3=0x%08x), backing off\n",
+						"lane %c: SGMII CDR lock lost (RECR1=0x%08x TCSR3=0x%08x), lane reset did not relock (TCSR3=0x%08x), backing off\n",
 						'A' + lane, ev.recr1_before,
 						ev.tcsr3_before,
 						ev.tcsr3_after);
@@ -140,6 +200,17 @@ static void lynx_10g_cdr_work_fn(struct work_struct *work)
 						"lane %c: SGMII CDR lock recovered passively (TCSR3=0x%08x)\n",
 						'A' + lane, ev.tcsr3_after);
 				}
+				break;
+			case LYNX_10G_LINK_RESET:
+				dev_warn_ratelimited(priv->dev,
+					"lane %c: port up with PHY link but no carrier for %us (CDR locked), lane reset (total=%llu, next in %us if still down)\n",
+					'A' + lane, LYNX_10G_LINK_STUCK_TICKS,
+					st->link_resets, st->link_backoff_ticks);
+				break;
+			case LYNX_10G_LINK_RECOVERED:
+				dev_info(priv->dev,
+					 "lane %c: carrier back after lane reset (total=%llu)\n",
+					 'A' + lane, st->link_resets);
 				break;
 			default:
 				break;
@@ -169,14 +240,16 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 		const struct lynx_10g_lane_state *st = &priv->lanes[lane];
 
 		len += sysfs_emit_at(buf, len,
-			"lane %c: mon=%u sgmii=%u gcr0=0x%08x recr1=0x%08x tcsr0=0x%08x tcsr1=0x%08x tcsr3=0x%08x cdr_lck=%u resets=%llu ok=%llu fail=%llu glitches=%llu backoff=%u\n",
+			"lane %c: mon=%u sgmii=%u gcr0=0x%08x recr1=0x%08x tcsr0=0x%08x tcsr1=0x%08x tcsr3=0x%08x cdr_lck=%u resets=%llu ok=%llu fail=%llu glitches=%llu backoff=%u mac=%u link_resets=%llu link_backoff=%u\n",
 			'A' + lane,
 			!!(priv->lane_mask & BIT(lane)),
 			lynx_10g_lane_is_active_sgmii(gcr0),
 			gcr0, recr1, tcsr0, tcsr1, tcsr3,
 			!!(tcsr3 & LYNX_10G_LNaTCSR3_CDR_LCK),
 			st->resets, st->relock_ok, st->relock_fail,
-			st->glitches, st->backoff_ticks);
+			st->glitches, st->backoff_ticks,
+			!!priv->lane_phy_np[lane], st->link_resets,
+			st->link_backoff_ticks);
 	}
 	mutex_unlock(&priv->lock);
 
@@ -198,6 +271,45 @@ static void lynx_10g_cdr_stop_work(void *data)
 	struct lynx_10g_cdr_priv *priv = data;
 
 	disable_delayed_work_sync(&priv->cdr_work);
+}
+
+static void lynx_10g_put_lane_phys(void *data)
+{
+	struct lynx_10g_cdr_priv *priv = data;
+	unsigned int lane;
+
+	for (lane = 0; lane < LYNX_10G_NUM_LANES; lane++)
+		of_node_put(priv->lane_phy_np[lane]);
+}
+
+/* "fsl,lane-macs" = <&mac lane>, ...: the MAC whose link each lane carries */
+static void lynx_10g_parse_lane_macs(struct lynx_10g_cdr_priv *priv)
+{
+	struct device_node *np = priv->dev->of_node;
+	struct of_phandle_args args;
+	unsigned int lane;
+	int i;
+
+	for (i = 0; !of_parse_phandle_with_fixed_args(np, "fsl,lane-macs", 1,
+						      i, &args); i++) {
+		lane = args.args[0];
+		if (lane >= LYNX_10G_NUM_LANES ||
+		    !(priv->lane_mask & BIT(lane)) || priv->lane_phy_np[lane]) {
+			dev_warn(priv->dev,
+				 "fsl,lane-macs: lane %u for %pOF is not a free active SGMII lane, ignored\n",
+				 lane, args.np);
+		} else {
+			priv->lane_phy_np[lane] =
+				of_parse_phandle(args.np, "phy-handle", 0);
+			if (priv->lane_phy_np[lane])
+				dev_info(priv->dev, "lane %c: link check for %pOF\n",
+					 'A' + lane, args.np);
+			else
+				dev_warn(priv->dev, "fsl,lane-macs: %pOF has no phy-handle\n",
+					 args.np);
+		}
+		of_node_put(args.np);
+	}
 }
 
 static int lynx_10g_cdr_probe(struct platform_device *pdev)
@@ -232,6 +344,12 @@ static int lynx_10g_cdr_probe(struct platform_device *pdev)
 
 	priv->lane_mask = lynx_10g_discover_sgmii_lanes(&lynx_10g_mmio_ops, priv);
 	platform_set_drvdata(pdev, priv);
+
+	/* Registered before stop_work so it runs after the work is stopped */
+	ret = devm_add_action_or_reset(dev, lynx_10g_put_lane_phys, priv);
+	if (ret)
+		return ret;
+	lynx_10g_parse_lane_macs(priv);
 
 	ret = devm_add_action_or_reset(dev, lynx_10g_cdr_stop_work, priv);
 	if (ret)

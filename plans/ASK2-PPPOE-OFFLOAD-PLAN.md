@@ -170,17 +170,9 @@ gates. Discovery and link control never move to hardware.
 
 ## Known IPv6 fragment-ID limitation
 
-The shared `v6_identification` counter can reuse IDs under concurrent FMan
-tasks. Multiple oversize flows sharing a source/destination can interleave
-fragments and corrupt receiver reassembly; the kernel may exhaust receiver
-fragment queues for 60 s after a flood. Historical two-flow unthrottled
-delivery was only 1.7%, despite a healthy DUT.
+The microcode takes every IPv6 fragment Identification from the shared `v6_identification` counter (frag-info block +24) without an atomic increment, so concurrent FMan tasks reuse IDs. Two oversize flows between one address pair then interleave duplicate-ID datagrams and corrupt receiver reassembly (historical two-flow unthrottled delivery 1.7%, receiver fragment queues exhausted for up to 60 s afterwards). A single flow is unaffected.
 
-Keep the limitation explicit and preserve `ask.ipv6_hw_frag=0` for correct
-RFC 8200 PMTUD. Re-test low-rate and concurrent traffic separately, allow
-receiver queues to drain, capture IDs and intact datagrams, and never infer
-correctness from throughput or a single flow. Any fix/policy change requires
-a distinct measured decision, not a silent default inversion.
+Containment (`ask_flow.c`, `ask_v6frag_*`, host test `tests/ask_v6frag_pair.py`): at most one non-TCP IPv6 flow direction carrying the MTU check is in hardware per egress (post-NAT) address pair. Further flows to that pair stay in software, where the kernel sends Packet Too Big; the refusal counts as an admission-gate fallback. TCP is exempt by operator decision, because parallel connections to one server would otherwise lose their offload; unclamped IPv6 TCP across a smaller-MTU egress therefore keeps the risk, and `adjust-mss clamp-mss-to-pmtu` on the PPPoE interface removes it. `ask.ipv6_hw_frag=0` remains the RFC 8200 opt-out. Silicon verification of the containment (two concurrent UDP flows to one pair, intact datagrams counted at the receiver) is open.
 
 ## Rig and measurement controls
 
