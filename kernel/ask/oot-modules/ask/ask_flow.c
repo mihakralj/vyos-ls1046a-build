@@ -52,6 +52,9 @@
 #include <linux/u64_stats_sync.h>
 #include <linux/ktime.h>
 #include <linux/errno.h>
+#include <linux/in.h>
+#include <linux/jhash.h>
+#include <linux/random.h>
 #include <linux/fsl/fman_pcd.h>
 
 #include "include/ask_internal.h"
@@ -291,6 +294,8 @@ struct ask_flow *f = container_of(head, struct ask_flow, rcu);
 kfree(f);
 }
 
+static void ask_v6frag_put(u16 slot);
+
 static void ask_flow_free_walker(void *ptr, void *arg)
 {
 struct ask_flow *f = ptr;
@@ -299,6 +304,7 @@ struct ask_flow_table *t = arg;
 atomic_dec(&t->num_flows);
 if (f->hw_backed)
 atomic_dec(&t->num_hw_backed);
+ask_v6frag_put(f->v6frag_slot);
 /*
  * rhashtable_free_and_destroy() iterates with no readers, so an
  * immediate kfree is also safe. Stay consistent with the runtime
@@ -396,6 +402,48 @@ u32 ask_flow_overflow_count(void)
 	return (u32)atomic_read(&ask_flow_overflow);
 }
 
+/*
+ * IPv6 fragment-ID containment. The 210 microcode takes every IPv6 fragment
+ * Identification from one shared counter without an atomic increment, so
+ * concurrent fragmenting flows emit duplicate IDs (measured: two UDP flows to
+ * one address pair, 1.7% of datagrams reassembled). Receivers reassemble on
+ * (src, dst, ID), so at most one non-TCP IPv6 flow direction carrying the MTU
+ * check may be in hardware per egress address pair; the next one stays in
+ * software, where the kernel sends Packet Too Big. TCP is exempt by operator
+ * decision: MSS clamping keeps it below the MTU, and parallel connections to
+ * one server keep their offload. Slots are a seeded hash of the pair, so a
+ * collision only keeps a flow in software.
+ */
+#define ASK_V6FRAG_SLOTS 4096
+static atomic_t ask_v6frag_pair[ASK_V6FRAG_SLOTS];
+static u32 ask_v6frag_seed __read_mostly;
+
+/* Slot + 1 for a flow subject to the limit, 0 otherwise. Process context. */
+static u16 ask_v6frag_slot(const struct ask_flow_key *key)
+{
+	u32 w[8];
+
+	if (key->l3_proto != ASK_FLOW_L3_IPV6 || !key->egress_mtu ||
+	    key->l4_proto == IPPROTO_TCP)
+		return 0;
+	get_random_once(&ask_v6frag_seed, sizeof(ask_v6frag_seed));
+	memcpy(w, (key->nat_flags & ASK_NATF_SNAT) ? key->nat_src_ip : key->src_ip, 16);
+	memcpy(w + 4, (key->nat_flags & ASK_NATF_DNAT) ? key->nat_dst_ip : key->dst_ip, 16);
+	return 1 + jhash2(w, 8, ask_v6frag_seed) % ASK_V6FRAG_SLOTS;
+}
+
+static bool ask_v6frag_get(u16 slot)
+{
+	return !slot || atomic_cmpxchg(&ask_v6frag_pair[slot - 1], 0, 1) == 0;
+}
+
+static void ask_v6frag_put(u16 slot)
+{
+	if (slot)
+		atomic_set(&ask_v6frag_pair[slot - 1], 0);
+}
+/* end ask_v6frag */
+
 static int ask_flow_insert_core(struct ask_flow_table *t,
     u64 cookie,
     const struct ask_flow_key *key,
@@ -410,6 +458,7 @@ int rc;
 u32 hw_id = 0;
 u64 fe_token = 0;
 bool hw_inserted = false;
+u16 v6frag;
 
 if (!t || !key || !out_hw_id)
 return -EINVAL;
@@ -521,12 +570,25 @@ u64_stats_init(&f->stats.syncp);
  * contract: -ENODEV/-EOPNOTSUPP become SW-only mirrors, -EAGAIN parks on the
  * pending queue, and -ENOSPC/-ENOMEM are hard "stay in kernel SW" failures.
  */
+v6frag = ask_v6frag_slot(key);
+if (!ask_v6frag_get(v6frag)) {
+v6frag = 0;
+rc = -EOPNOTSUPP;
+ask_fallback_inc(ASK_FALLBACK_ADMISSION_GATE);
+pr_info_ratelimited("ask: flow: cookie=0x%llx stays in software: another IPv6 flow to this address pair is hardware-fragmented (shared fragment ID)\n",
+    cookie);
+} else {
 rc = ask_hw_flow_preflight(key, oif, action_flags, dir);
 if (!rc)
 rc = ask_hw_flow_insert(key, oif, action_flags, dir, &hw_id);
 else
 pr_info_ratelimited("ask: flow: resource preflight cookie=0x%llx rc=%d — no HW mutation\n",
     cookie, rc);
+if (rc) {
+ask_v6frag_put(v6frag);
+v6frag = 0;
+}
+}
 if (rc == 0) {
 hw_inserted = true;
 pr_info_ratelimited("ask: flow: hw_insert OK cookie=0x%llx oif=%u hw_id=0x%08x\n",
@@ -594,6 +656,7 @@ pr_info_ratelimited("ask: flow: hw_insert=%d (SW-fallback) cookie=0x%llx oif=%u 
 	}
 f->hw_flow_id = hw_id;
 f->hw_backed  = hw_inserted;
+f->v6frag_slot = v6frag;
 f->generation = generation;
 
 /*
@@ -619,6 +682,7 @@ if (rm_rc && rm_rc != -ENODEV)
 ask_pr_warn("flow: stale-publish HW rollback (cookie=0x%llx gen=%llu) rc=%d\n",
     cookie, generation, rm_rc);
 }
+ask_v6frag_put(v6frag);
 kfree(f);
 pr_info_ratelimited("ask: flow: REPLACE cookie=0x%llx gen=%llu superseded before publish — not offloaded\n",
     cookie, generation);
@@ -648,6 +712,7 @@ if (rm_rc)
 ask_pr_warn("flow: hw_remove rollback (cookie=0x%llx hw_id=0x%08x) failed %d\n",
     cookie, hw_id, rm_rc);
 }
+ask_v6frag_put(v6frag);
 kfree(f);
 if (rc == -EEXIST)
 return -EEXIST;
@@ -725,6 +790,7 @@ u64 generation, bool honor_generation, u64 fe_token)
 struct ask_flow *f;
 u32 hw_id;
 bool hw_backed;
+u16 v6frag;
 int rc;
 
 if (!t)
@@ -773,6 +839,7 @@ return -ESTALE;
  */
 hw_id     = f->hw_flow_id;
 hw_backed = f->hw_backed;
+v6frag    = f->v6frag_slot;
 rc = rhashtable_remove_fast(&t->rht, &f->node, ask_flow_rht_params);
 rcu_read_unlock();
 
@@ -808,6 +875,7 @@ ask_pr_warn("flow: hw_remove(cookie=0x%llx hw_id=0x%08x) %d\n",
     cookie, hw_id, rm_rc);
 atomic_dec(&t->num_hw_backed);
 }
+ask_v6frag_put(v6frag);
 
 atomic_dec(&t->num_flows);
 if (f->fe_token)	/* F-315: before the grace period starts */

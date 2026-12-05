@@ -11,6 +11,7 @@
 
 typedef uint8_t u8;
 typedef uint32_t u32;
+typedef uint16_t u16;
 typedef uint64_t u64;
 typedef struct { int value; } atomic_t;
 static void atomic_dec(atomic_t *v) { v->value--; }
@@ -120,6 +121,7 @@ struct ask_flow {
 	u64 generation;
 	u32 hw_flow_id;
 	bool hw_backed;
+	u16 v6frag_slot;
 };
 struct rhashtable { struct ask_flow *slots[32]; };
 struct ask_flow_table {
@@ -162,6 +164,7 @@ static int rhashtable_remove_fast(struct rhashtable *table,
 	return -ENOENT;
 }
 static int ask_hw_flow_remove(u32 id) { removed_hw++; return 0; }
+static void ask_v6frag_put(u16 slot) { (void)slot; }
 static void ask_flow_free_rcu(struct rcu_head *head) { }
 static void call_rcu(struct rcu_head *head, void (*fn)(struct rcu_head *))
 {
