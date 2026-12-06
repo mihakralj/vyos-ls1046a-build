@@ -7,7 +7,7 @@
 >
 > This repository is an **independent, community-maintained build** of VyOS 1.5.x for the aarch64 [Mono Gateway Development Kit](https://docs.mono.si/gateway-development-kit/hardware-description).
 > * It is **not** endorsed, warranted, or commercially supported by Mono (`we-are-mono`).
-> * It implements **ASK2** (`ask.ko`), a modern in-tree FMan/QMan hardware offload rewrite (nftables flowtable) alongside VPP/AF_XDP rather than NXP's legacy ASK1/CDX stack.
+> * It implements **ASK2** (`ask.ko`, an out-of-tree kernel module paired with the in-kernel FMan PCD subsystem) for FMan/QMan hardware offload via nftables flowtables alongside VPP/AF_XDP, rather than NXP's legacy ASK1/CDX stack.
 > * If you are looking for Mono's official, vendor-maintained VyOS build using their standard `we-are-mono/ASK` board support package, see **[we-are-mono/vyos](https://github.com/we-are-mono/vyos)** instead.
 > * Please report issues with this build **only** in [this repository's issue tracker](https://github.com/mihakralj/vyos-ls1046a-build/issues) — do not file support requests with Mono or upstream VyOS (`vyos.dev`).
 >
@@ -30,7 +30,7 @@ The LS1046A SoC uses the Data Path Acceleration Architecture (DPAA1), which defi
 | Aspect | `mihakralj/vyos-ls1046a-build` (This Repo) | `we-are-mono/vyos` (Official Vendor Repo) |
 | ------ | ----------------------------------------- | ----------------------------------------- |
 | **Maintainer & Support** | Independent community R&D (best-effort, no SLA) | Maintained by Mono (`we-are-mono`) |
-| **HW Offload Engine** | **ASK2 (`ask.ko`)** — modern in-tree FMan/QMan rewrite (nftables flowtable) | **ASK1** — NXP legacy ASK / CDX flowtable stack |
+| **HW Offload Engine** | **ASK2** (`ask.ko` out-of-tree module + in-kernel FMan PCD; nftables flowtable) | **ASK1** — NXP legacy ASK / CDX flowtable stack |
 | **Dataplane Architecture** | Dual-dataplane: ASK2 HW offload + VPP (`AF_XDP` overlay) | Standard vendor BSP (`we-are-mono/ASK`) |
 | **Intended Audience** | Enthusiasts, homelabs, and DPAA1/VPP researchers | Users seeking Mono's official vendor-supported image |
 
@@ -59,9 +59,9 @@ The design specs and deep-dives behind the build. Start here to understand *how*
 | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [specs/dpaa1-afxdp-modernization-spec.md](specs/dpaa1-afxdp-modernization-spec.md) | **DPAA1 AF_XDP driver modernization** — the flavor-ops abstraction, XSK-backed BMan pools, per-CPU NAPI on dedicated QMan channels, the four FMan HW offloads (CC / HM / Policer / CEETM), and the per-milestone status tracker |
 | [plans/NETWORKING-DEEP-DIVE.md](plans/NETWORKING-DEEP-DIVE.md)                     | **DPAA1 networking internals** — FMan architecture, QBMan portal allocation, the three-driver split (`fsl_dpaa_mac` / `fsl_dpa` / `fsl_dpaa_eth`), and how packets flow before the CPU sees them                                |
-| [specs/dual-dataplane.md](specs/dual-dataplane.md)                                 | **Single-image dual-dataplane model** — one ISO ships every datapath; the silicon mode state machine (mainline/RSS ↔ ASK offload, with VPP as an AF_XDP overlay), runtime switching, and the reversibility contract             |
+| [plans/DUAL-DATAPLANE.md](plans/DUAL-DATAPLANE.md)                                 | **Single-image dual-dataplane model** — one ISO ships every datapath; the silicon mode state machine (mainline/RSS ↔ ASK offload, with VPP as an AF_XDP overlay), runtime switching, and the reversibility contract             |
 | [plans/ASK2-MASTER-PLAN.md](plans/ASK2-MASTER-PLAN.md)                             | **Understand work towards ASK2** — what ASK 1.x did right, what's changing in ASK2, and why                                                                                                                                     |
-| [specs/ask2-rewrite-spec.md](specs/ask2-rewrite-spec.md)                           | **ASK2 hardware accelerator** — the modern in-tree rewrite of the FMan/QMan offload engine: `ask.ko`, the PCD subsystem, and independent per-interface IPv4/IPv6 controls (`set interfaces ethernet eth offload ipv4 / ipv6`    |
+| [specs/ask2-rewrite-spec.md](specs/ask2-rewrite-spec.md)                           | **ASK2 hardware accelerator** — the FMan/QMan offload engine: out-of-tree `ask.ko`, the in-kernel FMan PCD subsystem, and independent per-interface IPv4/IPv6 controls (`set interfaces ethernet eth<n> offload ipv4 / ipv6`)       |
 | [specs/vpp-dpaa1-ls1046a-spec.md](specs/vpp-dpaa1-ls1046a-spec.md)                 | **VPP AF_XDP overlay** — kernel-bypass dataplane on the 10G SFP+ ports, thermal constraints, and the kernel↔VPP coexistence model                                                                                               |
 | [plans/PORTING.md](plans/PORTING.md)                                               | **Porting postmortem** — driver archaeology, the boot-flow rework, and what broke (and why) bringing mainline VyOS up on the LS1046A                                                                                            |
 
@@ -69,24 +69,45 @@ The design specs and deep-dives behind the build. Start here to understand *how*
 
 Built on demand via GitHub Actions (`workflow_dispatch` — trigger "VyOS LS1046A build (self-hosted)"; no schedule).
 
-| File                          | Description                                                                                                                                    |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `*-LS1046A-arm64.iso`         | **Hybrid ISO** — boot from USB (`dd if=...iso of=/dev/sdX bs=4M`) for live install, or `add system image <url>` to upgrade an installed system |
-| `*-LS1046A-arm64.iso.minisig` | ISO signature ([verify key](data/vyos-ls1046a.minisign.pub))                                                                                   |
-| `vyos-packages.tar`           | Built kernel + vyos-1x `.deb` packages                                                                                                         |
+| File                                      | Description                                                                                                                                    |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `*-LS1046A-arm64.iso`                     | **Hybrid ISO** — boot from USB (`dd if=...iso of=/dev/sdX bs=4M`) for live install, or `add system image <url>` to upgrade an installed system |
+| `*-LS1046A-arm64.iso.minisig`             | ISO minisign signature ([verify key](data/vyos-ls1046a.minisign.pub))                                                                          |
+| `*-LS1046A-arm64.iso.sha256`              | ISO SHA256 checksum sidecar                                                                                                                    |
+| `*-LS1046A-arm64.release-manifest.json`   | Pinned input revisions, key package versions, and post-ISO handler/module audit (signed with `.minisig`)                                       |
+| `*-LS1046A-arm64.{packages,modules}.txt`  | Exact installed package list, kernel module list, and `.dpkg-status` snapshot extracted from the ISO                                           |
+| `vyos-packages.tar`                       | Built kernel + vyos-1x `.deb` packages                                                                                                         |
+
+### Verifying a Release
+
+Every release ISO and its `.release-manifest.json` are signed with minisign public key ID **`982AD6F93125C828`** ([`data/vyos-ls1046a.minisign.pub`](data/vyos-ls1046a.minisign.pub)):
+
+```text
+RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL
+```
+
+On a clean machine, verify both the checksum and the signature before installing:
+
+```bash
+sha256sum -c vyos-<version>-LS1046A-arm64.iso.sha256
+minisign -Vm vyos-<version>-LS1046A-arm64.iso \
+  -P RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL
+minisign -Vm vyos-<version>-LS1046A-arm64.release-manifest.json \
+  -P RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL
+```
 
 ## What This Build Actually Delivers
 
 This is, as far as anyone can tell, the only VyOS build targeting bare-metal ARM64 networking hardware with HW offload and VPP. Some highlights from the wreckage:
 
 - **10G SFP+ with VPP kernel bypass.** AF_XDP on eth3/eth4 polls at 2.47M packets/sec. The stock kernel path grinds through ~3-5 Gbps on those same ports. Not a typo.
-- **CAAM hardware crypto & WireGuard fast path (WGFP).** IPsec AES-GCM offload via 3 Job Rings at ~2-3 Gbps encrypted throughput. WireGuard (ChaCha20-Poly1305) cannot use CAAM, so WGFP pairs DPAA1 zero-copy fast-path forwarding with multi-core ARM64 NEON SIMD to reach up to `4.77 Gbit/s` (`4.53-4.77 Gbit/s` across 1-4 IPv4/IPv6 tunnels).
+- **CAAM hardware crypto & WireGuard fast path (WGFP).** IPsec AES-GCM offload via 3 Job Rings at ~2-3 Gbps encrypted throughput. WireGuard (ChaCha20-Poly1305) cannot use CAAM, so WGFP pairs DPAA1 zero-copy fast-path forwarding with multi-core ARM64 NEON SIMD: on one tunnel, a single TCP stream reaches `1.32` Gbit/s up / `3.24` Gbit/s down, while 4 parallel streams saturate all four cores at `4.70` up / `4.77` down (`4.53-4.75` Gbit/s across 1-4 IPv4/IPv6 tunnels, best of 5; [benchmarks.md](benchmarks.md)).
 - **DPAA1 Frame Manager.** Five-port hardware packet engine handles parsing, core distribution, and buffer management before the CPU sees a single byte. Jumbo frames at 9578 MTU on RJ45. SFP+ ports cap at 3290 MTU under AF_XDP (DPAA1 XDP hard limit on `fsl_dpaa_mac`).
 - **PTP hardware timestamping.** Nanosecond precision via `ptp_qoriq` on `/dev/ptp0`.
 - **U-Boot direct boot.** `vyos.env` on the ext4 partition selects the active image. No GRUB, no OOM, no overhead. Image upgrades write the file automatically.
 - **~80s cold boot to login prompt.** Single boot, no kexec double-reboot. `CONFIG_DEBUG_PREEMPT` suppressed saves ~20s of cosmetic scheduler spam.
 - **HW-accelerated AF_XDP datapath.** The DPAA1 driver is modernized into a single shared kernel binary with `ndo_xsk_wakeup`, XSK-backed BMan pools, per-CPU NAPI on dedicated QMan channels, and FMan HW offloads (CC / HM / Policer / CEETM). The earlier DPDK DPAA PMD path was abandoned (RC#31: `dpaa_bus` probe globally disrupts kernel FMan interfaces); AF_XDP is the production kernel+VPP coexistence path. Design and milestone status: [specs/dpaa1-afxdp-modernization-spec.md](specs/dpaa1-afxdp-modernization-spec.md).
-- **FMan hardware routing offload (ASK2).** Routed IPv4 **and** IPv6 TCP/UDP unicast flows, NAT44/NAT66/PAT, 802.1Q VLAN pop/push/translate, PPPoE, L2 bridging/IRB, and CEETM hardware QoS (hierarchical shaping, DSCP/mark priority, WRED, WBFS, ingress policer) run in the Frame Manager and QMan — the CPU is bypassed for established flows while nftables conntrack stays authoritative. Enable per interface and per family: `set interfaces ethernet eth<n> offload ipv4` / `offload ipv6`. Measured up to `9.42 / 9.90 Gbit/s` unidirectional (`18.4 / 18.9 Gbit/s` bidirectional at MTU 1500 / 9000), `6.08 Mpps` at 64 B (`19.60 Gbit/s` L2 / `99.3%` of 20G wire speed at 1518 B), and lossless 3 Mpps hardware scaling up to `303,104` active flows (`benchmarks.md`). Unsupported traffic (ICMP, fragments, helpers, NAT46/NAT64, unresolved neighbours) falls back to software automatically. Design: [specs/ask2-rewrite-spec.md](specs/ask2-rewrite-spec.md); full results: [benchmarks.md](benchmarks.md).
+- **FMan hardware routing offload (ASK2).** Routed IPv4 **and** IPv6 TCP/UDP unicast flows, NAT44/NAT66/PAT, 802.1Q VLAN pop/push/translate, PPPoE, L2 bridging/IRB, and CEETM hardware QoS (hierarchical shaping, DSCP/mark priority, WRED, WBFS, ingress policer) run in the Frame Manager and QMan — the CPU is bypassed for established flows while nftables conntrack stays authoritative. Enable per interface and per family: `set interfaces ethernet eth<n> offload ipv4` / `offload ipv6`. Measured (best of 5 TCP / best of 3 TRex, [benchmarks.md](benchmarks.md)) up to `9.42 / 9.90 Gbit/s` unidirectional (`18.4 / 18.9 Gbit/s` bidirectional at MTU 1500 / 9000), `6.08 Mpps` at 64 B (`19.60 Gbit/s` L2 / `99.3%` of 20G wire speed at 1518 B), and 3 Mpps hardware scaling up to `303,104` active flows at `0.0044%` loss (`<= 0.01%` criterion). Unsupported traffic (ICMP, fragments, helpers, NAT46/NAT64, unresolved neighbours) falls back to software automatically. Design: [specs/ask2-rewrite-spec.md](specs/ask2-rewrite-spec.md); full results: [benchmarks.md](benchmarks.md).
 
 ## Why VyOS?
 

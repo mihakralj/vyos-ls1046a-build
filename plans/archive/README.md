@@ -26,7 +26,8 @@ For current state, see (in order of authority):
 ## File index
 
 | File | Topic | Why archived |
-|---|---|---|---|
+|---|---|---|
+| `ASK2-MASTER-PLAN-2026-12-06.md` | Exact pre-cleanup master snapshot (v2.45.0, commit `7c9f8d71`) | Closed Oct–Nov gate narratives (G1–G5b/G8/G10, T1–T6, F-266/A14 transit history, Nov 9 G4 probe table, superseded Oct 27 LCV design), resolved §5 defect rows, and the full R&D Edge Channel (§1.4/§4.11, moved to `plans/ASK2-EDGE-CHANNEL-PROPOSAL.md`) pruned from the live master v2.46.0 |
 | `ASK2-MASTER-PLAN-2026-10-15.md` | Exact pre-consolidation master snapshot | Completed baselines, silicon investigations, closed milestones/defects and archive map removed from the live task list; open rewrite tasks folded into master v2.32.0 |
 | `ASK2-MASTER-PLAN-2026-10-19.md` | Exact pre-cleanup master snapshot (v2.33.2 plus the T-M8-3 closure) | Closed-gate evidence: per-port disable, factory default on `.145`/`2149`, 23-cell regression battery, T-PARITY-10 same-session A/B, harness verdicts, bridge B6/B7a repeat and soak, PPPoE ASK2-side fragmentation, IPsec Tier 1 run, T-M8-3 counters/`get-flow`/KUnit; live master v2.34.0 keeps one-line pointers |
 | `ASK2-REWRITE-PLAN.md` | Full final rewrite review, including vendor records and old measurement protocol | Duplicate live task queue retired 2026-10-15; pending tasks now in master, current method/evidence in `plans/ASK2-VENDOR-PARITY.md` |

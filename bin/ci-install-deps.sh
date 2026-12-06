@@ -44,12 +44,11 @@ apt-get update -qq
 apt-get install -y \
   `# vyos-1x C/C++ link-time deps (libsystemd-dev pulled in by vyconf)` \
   libsystemd-dev libglib2.0-dev libip4tc-dev libipset-dev libnfnetlink-dev \
-  libnftnl-dev libnl-nf-3-dev libpopt-dev libpcap-dev libbpf-dev \
-  libreadline-dev liblua5.3-dev libpcre2-dev \
-  `# Toolchains used by sub-package builds (accel-ppp; ASK2 components` \
-  `# will declare their own additional deps here once they land per` \
-  `# specs/ask2-rewrite-spec.md).` \
-  bubblewrap clang llvm cmake byacc flex \
+  libnftnl-dev libnl-nf-3-dev libnl-genl-3-dev libpopt-dev libpcap-dev libbpf-dev \
+  libreadline-dev liblua5.3-dev libpcre2-dev libxtables-dev libsnmp-dev snmpd \
+  `# Toolchains used by sub-package builds (accel-ppp, jool, nat-rtsp, ipt-netflow;` \
+  `# ASK2 components declare their own deps here).` \
+  autoconf automake libtool pkg-config bubblewrap clang llvm cmake byacc flex \
   `# Protobuf path (vyconf .proto compilation)` \
   `# python3-cracklib: https://github.com/vyos/vyos-build/commit/e846e68f9f6457865f3e3af92adfe42933555c59` \
   `# protobuf-compiler: https://github.com/vyos/vyos-build/commit/0a6c197226400c4bbe210b435baaa716d4fb8377` \

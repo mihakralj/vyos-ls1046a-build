@@ -1,0 +1,528 @@
+#!/usr/bin/env python3
+"""Post-ISO manifest extractor, handler-to-backend auditor, and release gate.
+
+Implements Milestone 1 tasks T-OA-A4, T-OA-B1, T-OA-B2, T-OA-B4, and T-OA-B5:
+  1. Extracts installed dpkg status, kernel module list (loadable + builtin),
+     and shipped VyOS conf_mode handlers from a built ISO's squashfs (or from
+     an unpacked root directory for offline/unit testing).
+  2. Statically scans shipped VyOS conf_mode handlers via Python AST for
+     check_kmod / verify_kmod / load_kmod module names and verifies every
+     required module exists in the ISO (except explicitly documented non-LS1046A
+     hardware/architecture exclusions).
+  3. Asserts every required LS1046A package and kernel module is installed in
+     the ISO before publication.
+  4. Writes deterministic release-evidence files alongside the ISO:
+       <prefix>.packages.txt
+       <prefix>.dpkg-status
+       <prefix>.modules.txt
+       <prefix>.release-manifest.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+
+# Modules referenced in upstream VyOS conf_mode handlers that belong solely to
+# x86/non-LS1046A hardware or optional subsystems intentionally not shipped on
+# ARM64 Mono Gateway DK. Any module NOT in this map MUST exist in the ISO.
+EXCLUDED_HANDLER_KMODS: Dict[str, str] = {
+    "qat_c62x": "Intel QAT PCIe card (x86-only)",
+    "qat_dh895xcc": "Intel QAT PCIe card (x86-only)",
+    "qat_4xxx": "Intel QAT PCIe card (x86-only)",
+    "intel_qat": "Intel QAT PCIe card (x86-only)",
+    "mlx5_core": "Mellanox/NVIDIA ConnectX NIC (not on LS1046A)",
+    "igb": "Intel PCIe NIC (not on LS1046A)",
+    "ixgbe": "Intel PCIe NIC (not on LS1046A)",
+    "ixgbevf": "Intel PCIe NIC VF (not on LS1046A)",
+    "i40e": "Intel PCIe NIC (not on LS1046A)",
+    "ice": "Intel PCIe NIC (not on LS1046A)",
+    "iavf": "Intel PCIe NIC VF (not on LS1046A)",
+    "r8126": "Realtek PCIe NIC (not on LS1046A)",
+    "r8152": "Realtek USB NIC (not on LS1046A)",
+    "hv_vmbus": "Hyper-V virtual bus (x86 cloud VM)",
+    "vmw_pvscsi": "VMware virtual SCSI (x86 cloud VM)",
+    "virtio_net": "VirtIO NIC (VM-only, optional)",
+    "mac80211_hwsim": "Wi-Fi simulator (excluded per master plan §1.2)",
+    "cfg80211": "Wi-Fi stack (excluded per master plan §1.2)",
+}
+
+# Packages that MUST be installed (`Status: install ok installed`) in every
+# qualified LS1046A ISO. Prefix match is used for versioned packages (e.g.
+# linux-image-, ask-modules-).
+REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
+    "vyos-1x",
+    "accel-ppp-ng",
+    "jool",
+    "nat-rtsp",
+    "vyos-ipt-netflow",
+    "vpp",
+    "strongswan",
+    "frr",
+    "suricata",
+)
+
+REQUIRED_INSTALLED_PREFIXES: Tuple[str, ...] = (
+    "linux-image-",
+    "ask-modules-",
+)
+
+# Normalized kernel module names that MUST exist in /lib/modules/<kver>/
+# (loadable or builtin) in every qualified LS1046A ISO.
+REQUIRED_KMODS: Tuple[str, ...] = (
+    "ask",
+    "jool",
+    "jool_common",
+    "jool_siit",
+    "nf_conntrack_rtsp",
+    "nf_nat_rtsp",
+    "ipt_netflow",
+    "ipoe",
+    "vlan_mon",
+)
+
+# Relative paths (no leading slash) that MUST exist in the ISO rootfs.
+REQUIRED_ROOTFS_FILES: Tuple[str, ...] = (
+    "usr/local/bin/ask-ipfix-exporter",
+    "usr/bin/jool",
+    "usr/bin/jool_siit",
+    "usr/bin/joold",
+)
+
+KMOD_CALL_NAMES = {"check_kmod", "verify_kmod", "load_kmod"}
+
+
+def norm_kmod(name: str) -> str:
+    """Normalize a Linux kernel module name (strip path/ext, '-' -> '_', lowercase)."""
+    base = Path(name).name
+    for suffix in (".ko.xz", ".ko.zst", ".ko.gz", ".ko"):
+        if base.endswith(suffix):
+            base = base[: -len(suffix)]
+            break
+    return base.replace("-", "_").lower()
+
+
+def parse_dpkg_status(text: str) -> Dict[str, str]:
+    """Parse /var/lib/dpkg/status and return {package: version} for installed pkgs."""
+    installed: Dict[str, str] = {}
+    for stanza in re.split(r"\n\s*\n", text.strip()):
+        pkg = None
+        ver = None
+        status = None
+        for line in stanza.splitlines():
+            if line.startswith("Package:"):
+                pkg = line.split(":", 1)[1].strip()
+            elif line.startswith("Version:"):
+                ver = line.split(":", 1)[1].strip()
+            elif line.startswith("Status:"):
+                status = line.split(":", 1)[1].strip()
+        if pkg and ver and status and "installed" in status.split():
+            installed[pkg] = ver
+    return installed
+
+
+def _extract_string_literals(node: ast.AST) -> List[str]:
+    """Extract string literals from a Constant, List, Tuple, Set, or Dict values."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        out: List[str] = []
+        for elt in node.elts:
+            out.extend(_extract_string_literals(elt))
+        return out
+    return []
+
+
+def scan_handler_kmods(source: str, filename: str = "<handler>") -> Set[str]:
+    """Statically scan a Python VyOS conf_mode handler for required kmod names."""
+    found: Set[str] = set()
+    try:
+        tree = ast.parse(source, filename=filename)
+    except SyntaxError:
+        return found
+
+    # Track simple module-level constant lists/dicts of strings so patterns like
+    # `KMODS = ['jool']; check_kmod(KMODS)` are resolved too.
+    const_lists: Dict[str, List[str]] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            tgt = stmt.targets[0]
+            if isinstance(tgt, ast.Name):
+                vals = _extract_string_literals(stmt.value)
+                if vals:
+                    const_lists[tgt.id] = vals
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func_name = None
+        if isinstance(node.func, ast.Name):
+            func_name = node.func.id
+        elif isinstance(node.func, ast.Attribute):
+            func_name = node.func.attr
+        if func_name not in KMOD_CALL_NAMES:
+            continue
+        if not node.args:
+            continue
+        arg0 = node.args[0]
+        if isinstance(arg0, ast.Name) and arg0.id in const_lists:
+            for item in const_lists[arg0.id]:
+                found.add(norm_kmod(item))
+        else:
+            for item in _extract_string_literals(arg0):
+                found.add(norm_kmod(item))
+    return found
+
+
+def scan_handlers_dir(handlers_dir: Path) -> Dict[str, List[str]]:
+    """Scan all *.py handlers in a directory and return {kmod: [handler_names]}."""
+    kmod_to_handlers: Dict[str, List[str]] = {}
+    if not handlers_dir.is_dir():
+        return kmod_to_handlers
+    for py_file in sorted(handlers_dir.glob("*.py")):
+        try:
+            src = py_file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for kmod in sorted(scan_handler_kmods(src, str(py_file))):
+            kmod_to_handlers.setdefault(kmod, []).append(py_file.name)
+    return kmod_to_handlers
+
+
+def collect_modules_from_listing(
+    file_paths: Iterable[str],
+    modules_builtin_text: str = "",
+) -> Tuple[Optional[str], Set[str], List[str]]:
+    """Collect normalized module names and sorted raw paths from a rootfs listing."""
+    kver: Optional[str] = None
+    modules: Set[str] = set()
+    raw_paths: List[str] = []
+
+    mod_re = re.compile(r"^(?:usr/)?lib/modules/([^/]+)/(.+\.ko(?:\.(?:xz|zst|gz))?)$")
+    for raw in file_paths:
+        rel = raw.lstrip("./").lstrip("/")
+        m = mod_re.match(rel)
+        if m:
+            if kver is None:
+                kver = m.group(1)
+            raw_paths.append(rel)
+            modules.add(norm_kmod(rel))
+
+    for line in modules_builtin_text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        modules.add(norm_kmod(line))
+
+    raw_paths.sort()
+    return kver, modules, raw_paths
+
+
+def verify_rootfs_state(
+    installed_pkgs: Dict[str, str],
+    available_kmods: Set[str],
+    rootfs_files: Set[str],
+    handler_kmods: Dict[str, List[str]],
+    required_pkgs: Sequence[str] = REQUIRED_INSTALLED_PACKAGES,
+    required_prefixes: Sequence[str] = REQUIRED_INSTALLED_PREFIXES,
+    required_kmods: Sequence[str] = REQUIRED_KMODS,
+    required_files: Sequence[str] = REQUIRED_ROOTFS_FILES,
+) -> Tuple[List[str], Dict[str, object]]:
+    """Validate packages, required kmods, required files, and handler backends.
+
+    Returns `(errors, report)`. `errors` is empty on PASS.
+    """
+    errors: List[str] = []
+    norm_files = {p.lstrip("./").lstrip("/") for p in rootfs_files}
+
+    # 1. Required installed packages
+    for pkg in required_pkgs:
+        if pkg not in installed_pkgs:
+            errors.append(f"MISSING required installed package: {pkg}")
+
+    for prefix in required_prefixes:
+        matches = [p for p in installed_pkgs if p.startswith(prefix) and not p.endswith("-dbg")]
+        if not matches:
+            errors.append(f"MISSING required installed package matching prefix: {prefix}*")
+
+    # 2. Required kernel modules
+    for kmod in required_kmods:
+        nk = norm_kmod(kmod)
+        if nk not in available_kmods:
+            errors.append(f"MISSING required kernel module: {kmod}")
+
+    # 3. Required rootfs files/binaries
+    for rel in required_files:
+        norm_rel = rel.lstrip("./").lstrip("/")
+        if norm_rel not in norm_files:
+            errors.append(f"MISSING required rootfs binary/file: /{norm_rel}")
+
+    # 4. T-OA-A4 static handler-to-backend audit
+    excluded_hits: Dict[str, Dict[str, object]] = {}
+    missing_handler_kmods: Dict[str, List[str]] = {}
+    verified_handler_kmods: List[str] = []
+
+    for kmod, handlers in sorted(handler_kmods.items()):
+        if kmod in available_kmods:
+            verified_handler_kmods.append(kmod)
+        elif kmod in EXCLUDED_HANDLER_KMODS:
+            excluded_hits[kmod] = {
+                "handlers": handlers,
+                "reason": EXCLUDED_HANDLER_KMODS[kmod],
+            }
+        else:
+            missing_handler_kmods[kmod] = handlers
+            errors.append(
+                f"HANDLER BACKEND MISSING: kmod '{kmod}' required by "
+                f"{', '.join(handlers)} is absent from the ISO"
+            )
+
+    report: Dict[str, object] = {
+        "installed_package_count": len(installed_pkgs),
+        "available_kmod_count": len(available_kmods),
+        "handler_kmods_verified": verified_handler_kmods,
+        "handler_kmods_excluded": excluded_hits,
+        "handler_kmods_missing": missing_handler_kmods,
+        "error_count": len(errors),
+        "errors": errors,
+    }
+    return errors, report
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _git_cmd(repo: Path, *args: str) -> str:
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        return res.stdout.strip() if res.returncode == 0 else ""
+    except OSError:
+        return ""
+
+
+def _resolve_vyos1x_pin(workspace: Path) -> Dict[str, object]:
+    script = workspace / "bin/ci-setup-vyos1x.sh"
+    pin = ""
+    if script.is_file():
+        m = re.search(r"^VYOS1X_COMMIT=([0-9a-f]{40})$", script.read_text(), re.M)
+        if m:
+            pin = m.group(1)
+    info: Dict[str, object] = {"pinned_commit": pin}
+    v1x_repo = workspace / "vyos-build/scripts/package-build/vyos-1x/vyos-1x"
+    if pin and (v1x_repo / ".git").exists():
+        iso_date = _git_cmd(v1x_repo, "show", "-s", "--format=%cI", pin)
+        if iso_date:
+            info["commit_date"] = iso_date
+            try:
+                commit_dt = dt.datetime.fromisoformat(iso_date.replace("Z", "+00:00"))
+                age_days = (dt.datetime.now(dt.timezone.utc) - commit_dt).days
+                info["base_age_days"] = max(age_days, 0)
+            except ValueError:
+                pass
+    return info
+
+
+def extract_from_iso(iso_path: Path, work_dir: Path) -> Tuple[str, Set[str], str, Path]:
+    """Extract squashfs dpkg/status, file listing, modules.builtin, and handlers."""
+    sqfs = work_dir / "filesystem.squashfs"
+    subprocess.run(
+        [
+            "xorriso",
+            "-osirrox",
+            "on",
+            "-indev",
+            str(iso_path),
+            "-extract",
+            "/live/filesystem.squashfs",
+            str(sqfs),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    if not sqfs.is_file():
+        raise RuntimeError("Failed to extract /live/filesystem.squashfs from ISO")
+
+    # Full path listing inside squashfs
+    lc = subprocess.run(
+        ["unsquashfs", "-lc", str(sqfs)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    rootfs_files = {
+        line.strip().removeprefix("squashfs-root/").lstrip("/")
+        for line in lc.stdout.splitlines()
+        if line.strip() and line.strip() != "squashfs-root"
+    }
+
+    # Extract only the small files we need (dpkg status, modules.builtin, conf_mode/*.py)
+    extract_dir = work_dir / "extracted"
+    targets = ["var/lib/dpkg/status", "usr/libexec/vyos/conf_mode"]
+    for rel in rootfs_files:
+        if re.match(r"^(?:usr/)?lib/modules/[^/]+/modules\.builtin$", rel):
+            targets.append(rel)
+
+    subprocess.run(
+        ["unsquashfs", "-f", "-d", str(extract_dir), str(sqfs), *targets],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    dpkg_text = (extract_dir / "var/lib/dpkg/status").read_text(
+        encoding="utf-8", errors="replace"
+    )
+    builtin_text = ""
+    for rel in targets[2:]:
+        p = extract_dir / rel
+        if p.is_file():
+            builtin_text += p.read_text(encoding="utf-8", errors="replace") + "\n"
+    handlers_dir = extract_dir / "usr/libexec/vyos/conf_mode"
+    return dpkg_text, rootfs_files, builtin_text, handlers_dir
+
+
+def extract_from_rootfs_dir(rootfs_dir: Path) -> Tuple[str, Set[str], str, Path]:
+    """Read dpkg/status, file listing, modules.builtin, and handlers from a dir."""
+    dpkg_text = (rootfs_dir / "var/lib/dpkg/status").read_text(
+        encoding="utf-8", errors="replace"
+    )
+    rootfs_files: Set[str] = set()
+    builtin_text = ""
+    for root, _dirs, files in os.walk(rootfs_dir):
+        root_p = Path(root)
+        for name in files:
+            rel = str((root_p / name).relative_to(rootfs_dir))
+            rootfs_files.add(rel)
+            if re.match(r"^(?:usr/)?lib/modules/[^/]+/modules\.builtin$", rel):
+                builtin_text += (root_p / name).read_text(
+                    encoding="utf-8", errors="replace"
+                ) + "\n"
+    handlers_dir = rootfs_dir / "usr/libexec/vyos/conf_mode"
+    return dpkg_text, rootfs_files, builtin_text, handlers_dir
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    src = parser.add_mutually_exclusive_group(required=True)
+    src.add_argument("--iso", type=Path, help="Path to built hybrid ISO")
+    src.add_argument("--rootfs-dir", type=Path, help="Path to unpacked rootfs (for tests)")
+    parser.add_argument("--out-dir", type=Path, required=True, help="Output directory for manifest files")
+    parser.add_argument("--prefix", type=str, required=True, help="Output filename prefix (e.g. image_name)")
+    parser.add_argument("--workspace", type=Path, default=Path("."), help="Repo root for provenance metadata")
+    parser.add_argument("--build-version", type=str, default=os.environ.get("BUILD_VERSION", ""))
+    args = parser.parse_args(argv)
+
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    work_dir = Path(tempfile.mkdtemp(prefix="iso-verify."))
+    try:
+        if args.iso:
+            dpkg_text, rootfs_files, builtin_text, handlers_dir = extract_from_iso(args.iso, work_dir)
+        else:
+            dpkg_text, rootfs_files, builtin_text, handlers_dir = extract_from_rootfs_dir(args.rootfs_dir)
+
+        installed_pkgs = parse_dpkg_status(dpkg_text)
+        kver, available_kmods, raw_mod_paths = collect_modules_from_listing(
+            rootfs_files, builtin_text
+        )
+        handler_kmods = scan_handlers_dir(handlers_dir)
+        errors, audit_report = verify_rootfs_state(
+            installed_pkgs, available_kmods, rootfs_files, handler_kmods
+        )
+
+        # Write artifacts alongside the ISO (even on failure, for forensics)
+        (args.out_dir / f"{args.prefix}.dpkg-status").write_text(dpkg_text, encoding="utf-8")
+        (args.out_dir / f"{args.prefix}.packages.txt").write_text(
+            "\n".join(f"{k}={v}" for k, v in sorted(installed_pkgs.items())) + "\n",
+            encoding="utf-8",
+        )
+        (args.out_dir / f"{args.prefix}.modules.txt").write_text(
+            "\n".join(raw_mod_paths) + "\n",
+            encoding="utf-8",
+        )
+
+        key_pkgs = {
+            k: installed_pkgs.get(k)
+            for k in (
+                "vyos-1x",
+                "vpp",
+                "strongswan",
+                "frr",
+                "suricata",
+                "accel-ppp-ng",
+                "jool",
+                "nat-rtsp",
+                "vyos-ipt-netflow",
+            )
+        }
+        for pfx in REQUIRED_INSTALLED_PREFIXES:
+            for p, v in sorted(installed_pkgs.items()):
+                if p.startswith(pfx) and not p.endswith("-dbg"):
+                    key_pkgs[p] = v
+
+        vyos_build_repo = args.workspace / "vyos-build"
+        manifest: Dict[str, object] = {
+            "schema_version": 1,
+            "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "build_version": args.build_version,
+            "iso": {
+                "filename": args.iso.name if args.iso else None,
+                "size_bytes": args.iso.stat().st_size if args.iso and args.iso.is_file() else None,
+                "sha256": _sha256_file(args.iso) if args.iso and args.iso.is_file() else None,
+            },
+            "kernel_release": kver,
+            "revisions": {
+                "repo_commit": _git_cmd(args.workspace, "rev-parse", "HEAD"),
+                "repo_branch": _git_cmd(args.workspace, "rev-parse", "--abbrev-ref", "HEAD"),
+                "vyos_build_commit": _git_cmd(vyos_build_repo, "rev-parse", "HEAD"),
+                "vyos_1x": _resolve_vyos1x_pin(args.workspace),
+            },
+            "key_packages": key_pkgs,
+            "audit": audit_report,
+        }
+        manifest_path = args.out_dir / f"{args.prefix}.release-manifest.json"
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+        print(
+            f"### ISO manifest: {len(installed_pkgs)} packages, "
+            f"{len(raw_mod_paths)} loadable modules, "
+            f"{len(handler_kmods)} handler kmod refs (kver={kver})"
+        )
+        if errors:
+            for err in errors:
+                print(f"::error::{err}", file=sys.stderr)
+            print(
+                f"::error::FATAL: Post-ISO manifest/handler assertion FAILED ({len(errors)} error(s))",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"### T-OA-A4 / T-OA-B2 post-ISO manifest assertion PASSED -> {manifest_path.name}")
+        return 0
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

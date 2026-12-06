@@ -132,9 +132,10 @@ def test_timeout_is_never_replayed(monkeypatch):
 
 def test_runner_uses_flattened_paths_and_collects_by_default():
     argv, env = command("dut", {}, executable="python")
-    assert argv == ["python", "-m", "pytest", "-c", str(SUITE_ROOT / "pyproject.toml"),
+    assert argv == ["python", "-B", "-m", "pytest", "-c", str(SUITE_ROOT / "pyproject.toml"),
                     str(SUITE_ROOT), "--collect-only"]
     assert env["PYTHONPATH"] == str(SUITE_ROOT)
+    assert env["PYTHONDONTWRITEBYTECODE"] == "1"
 
 
 def test_runner_requires_explicit_execution():

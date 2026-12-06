@@ -106,6 +106,10 @@ export VYOS_PERSIST_CHROOT="${VYOS_PERSIST_CHROOT:-1}"
   --debian-security-mirror "$DEBIAN_SECURITY_MIRROR" \
   --version "$BUILD_VERSION" \
   --vyos-mirror "$VYOS_MIRROR" \
+  --custom-package accel-ppp-ng \
+  --custom-package jool \
+  --custom-package nat-rtsp \
+  --custom-package vyos-ipt-netflow \
   --custom-package vim-tiny \
   --custom-package tree \
   --custom-package btop \
@@ -311,10 +315,36 @@ else
   echo "fake sign" > "${IMAGE_ISO}.minisig"
 fi
 
-### ASK2 (rewrite-in-progress): the ci-verify-ask-iso.sh post-build
-### check was removed on the ask20 branch along with the ASK 1.x
-### userspace stack. A new verifier will be added once ASK2
-### components land per specs/ask2-rewrite-spec.md.
+# T-OA-B7: Generate SHA256 sidecar for clean-machine verification
+sha256sum "${IMAGE_ISO}" > "${IMAGE_ISO}.sha256"
+echo "### ISO SHA256: $(cat "${IMAGE_ISO}.sha256")"
+
+# T-OA-A4 / T-OA-B2: Post-ISO manifest extraction, handler-to-backend audit,
+# and required-package/module assertion. Fails before publication if incomplete.
+python3 "$GITHUB_WORKSPACE/bin/ci-verify-iso-manifest.py" \
+  --iso "${IMAGE_ISO}" \
+  --out-dir "." \
+  --prefix "${IMAGE_NAME}" \
+  --workspace "$GITHUB_WORKSPACE" \
+  --build-version "${BUILD_VERSION:-}"
+
+# T-OA-B7: Sign the release manifest alongside the ISO
+if [ -f "$MINISIGN_SECKEY_FILE" ]; then
+  "$GITHUB_WORKSPACE/bin/minisign" -s "$MINISIGN_SECKEY_FILE" -Sm "${IMAGE_NAME}.release-manifest.json"
+  "$GITHUB_WORKSPACE/bin/minisign" -Vm "${IMAGE_NAME}.release-manifest.json" \
+    -x "${IMAGE_NAME}.release-manifest.json.minisig" -p "$MINISIGN_PUBKEY_FILE"
+else
+  echo "fake sign" > "${IMAGE_NAME}.release-manifest.json.minisig"
+fi
 
 # Move all artifacts to workspace
-mv manifest.json "${IMAGE_ISO}" "${IMAGE_ISO}.minisig" "$GITHUB_WORKSPACE"
+mv manifest.json \
+  "${IMAGE_ISO}" \
+  "${IMAGE_ISO}.minisig" \
+  "${IMAGE_ISO}.sha256" \
+  "${IMAGE_NAME}.release-manifest.json" \
+  "${IMAGE_NAME}.release-manifest.json.minisig" \
+  "${IMAGE_NAME}.packages.txt" \
+  "${IMAGE_NAME}.modules.txt" \
+  "${IMAGE_NAME}.dpkg-status" \
+  "$GITHUB_WORKSPACE"

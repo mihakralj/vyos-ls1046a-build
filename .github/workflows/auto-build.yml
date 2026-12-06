@@ -227,14 +227,23 @@ jobs:
           REPO_OWNER: ${{ github.repository_owner }}
         run: bin/ci-set-version.sh
 
+      - name: Resolve pinned vyos-build commit
+        id: resolve_vyos_build_pin
+        run: |
+          . ./versions.lock
+          [ -n "${VYOS_BUILD_COMMIT:-}" ] || { echo "::error::VYOS_BUILD_COMMIT not set in versions.lock"; exit 1; }
+          echo "vyos_build_commit=${VYOS_BUILD_COMMIT}" >> "$GITHUB_OUTPUT"
+          echo "### Pinned vyos-build commit: ${VYOS_BUILD_COMMIT}"
+
       - name: Checkout vyos-build repo
         uses: actions/checkout@v6
         with:
           repository: vyos/vyos-build
           path: vyos-build
-          # Tracks upstream rolling. Since T9591 (2026-11-09) the kernel release is
-          # <kernel_version>-<kernel_revision>-vyos (6.18.62-1-vyos); our setup,
-          # cache key and dev scripts follow kernel_revision from defaults.toml.
+          ref: ${{ steps.resolve_vyos_build_pin.outputs.vyos_build_commit }}
+          # T-OA-B4: pinned to VYOS_BUILD_COMMIT from versions.lock for
+          # reproducible builds (was moving rolling HEAD). Update deliberately
+          # alongside data/vyos-build-*.patch verification.
           # vyos-build/build/ (chroot, live-build's own package cache,
           # .build/ stage markers) is gitignored — actions/checkout's
           # default clean:true runs `git clean -ffdx` on EVERY run, which
@@ -413,6 +422,12 @@ jobs:
             manifest.json
             ${{ steps.build_iso.outputs.image_iso }}
             ${{ steps.build_iso.outputs.image_iso }}.minisig
+            ${{ steps.build_iso.outputs.image_iso }}.sha256
+            ${{ steps.build_iso.outputs.image_name }}.release-manifest.json
+            ${{ steps.build_iso.outputs.image_name }}.release-manifest.json.minisig
+            ${{ steps.build_iso.outputs.image_name }}.packages.txt
+            ${{ steps.build_iso.outputs.image_name }}.modules.txt
+            ${{ steps.build_iso.outputs.image_name }}.dpkg-status
           retention-days: 15
           if-no-files-found: error
           compression-level: 0
@@ -437,12 +452,18 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+      - name: Resolve pinned vyos-build commit
+        id: publish_vyos_build_pin
+        run: |
+          . ./versions.lock
+          [ -n "${VYOS_BUILD_COMMIT:-}" ] || { echo "::error::VYOS_BUILD_COMMIT not set in versions.lock"; exit 1; }
+          echo "vyos_build_commit=${VYOS_BUILD_COMMIT}" >> "$GITHUB_OUTPUT"
       - name: Clone vyos-build repo
         uses: actions/checkout@v6
         with:
           repository: vyos/vyos-build
           path: vyos-build
-          ref: b541dd70eedd78455861af42cfd262e712a75803  # see the pin note above
+          ref: ${{ steps.publish_vyos_build_pin.outputs.vyos_build_commit }}
           fetch-depth: 0
       - name: Clone vyos-1x source code
         uses: actions/checkout@v6
@@ -778,6 +799,12 @@ jobs:
           files: |
             ${{ needs.build_iso.outputs.image_iso }}
             ${{ needs.build_iso.outputs.image_iso }}.minisig
+            ${{ needs.build_iso.outputs.image_iso }}.sha256
+            ${{ needs.build_iso.outputs.image_name }}.release-manifest.json
+            ${{ needs.build_iso.outputs.image_name }}.release-manifest.json.minisig
+            ${{ needs.build_iso.outputs.image_name }}.packages.txt
+            ${{ needs.build_iso.outputs.image_name }}.modules.txt
+            ${{ needs.build_iso.outputs.image_name }}.dpkg-status
 
       - uses: dev-drprasad/delete-older-releases@v0.3.4
         if: github.ref_name == 'main'
