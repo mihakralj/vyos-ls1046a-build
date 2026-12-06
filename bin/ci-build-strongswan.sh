@@ -186,7 +186,8 @@ for pkg in "${REQUIRED_PKGS[@]}"; do
   cp "$deb" "$STAGE/"
 done
 
-# Verify IKEv1 was NOT enabled (T-OA-B9 accounting for IKEv1 disabled by default)
+# Verify IKEv1 was NOT compiled in (T-OA-B9 accounting for strongSwan 6.1.0
+# IKEv1-disabled default) via exported ELF symbols in libcharon.so.*.
 CHARON_LIB_DEB="$STAGE/strongswan-libcharon_${STRONGSWAN_PKG_VER}_arm64.deb"
 mkdir -p "$WORK_DIR/check-charon"
 dpkg-deb -x "$CHARON_LIB_DEB" "$WORK_DIR/check-charon"
@@ -195,11 +196,16 @@ if [ -z "$LIBCHARON_SO" ]; then
   echo "::error::FATAL: libcharon.so.* missing from $CHARON_LIB_DEB" >&2
   exit 1
 fi
-if ! strings "$LIBCHARON_SO" | grep -qE 'IKEv1.*not supported'; then
-  echo "::error::FATAL: libcharon in $CHARON_LIB_DEB lacks strongSwan 6.1.0 IKEv1-disabled marker" >&2
+CHARON_SYMS="$(nm -D "$LIBCHARON_SO")"
+if ! printf '%s\n' "$CHARON_SYMS" | grep -q 'task_manager_v2_create'; then
+  echo "::error::FATAL: libcharon in $CHARON_LIB_DEB missing task_manager_v2_create" >&2
   exit 1
 fi
-echo "### Verified: libcharon built with strongSwan 6.1.0 IKEv1-disabled default"
+if printf '%s\n' "$CHARON_SYMS" | grep -qE 'task_manager_v1_create|keymat_v1_create'; then
+  echo "::error::FATAL: libcharon in $CHARON_LIB_DEB unexpectedly exports IKEv1 symbols" >&2
+  exit 1
+fi
+echo "### Verified: libcharon exports IKEv2 (task_manager_v2_create) and omits IKEv1 symbols"
 
 verify_bundle "$STAGE"
 
