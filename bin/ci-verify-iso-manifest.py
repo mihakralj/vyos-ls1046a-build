@@ -348,22 +348,32 @@ def _git_cmd(repo: Path, *args: str) -> str:
 def _resolve_vyos1x_pin(workspace: Path) -> Dict[str, object]:
     script = workspace / "bin/ci-setup-vyos1x.sh"
     pin = ""
+    pinned_date = ""
     if script.is_file():
-        m = re.search(r"^VYOS1X_COMMIT=([0-9a-f]{40})$", script.read_text(), re.M)
+        text = script.read_text()
+        m = re.search(r"^VYOS1X_COMMIT=([0-9a-f]{40})$", text, re.M)
         if m:
             pin = m.group(1)
+        dm = re.search(r"^VYOS1X_COMMIT_DATE=(\S+)$", text, re.M)
+        if dm:
+            pinned_date = dm.group(1)
     info: Dict[str, object] = {"pinned_commit": pin}
+    iso_date = ""
     v1x_repo = workspace / "vyos-build/scripts/package-build/vyos-1x/vyos-1x"
     if pin and (v1x_repo / ".git").exists():
         iso_date = _git_cmd(v1x_repo, "show", "-s", "--format=%cI", pin)
-        if iso_date:
-            info["commit_date"] = iso_date
-            try:
-                commit_dt = dt.datetime.fromisoformat(iso_date.replace("Z", "+00:00"))
-                age_days = (dt.datetime.now(dt.timezone.utc) - commit_dt).days
-                info["base_age_days"] = max(age_days, 0)
-            except ValueError:
-                pass
+    if not iso_date:
+        iso_date = pinned_date
+    if iso_date:
+        info["commit_date"] = iso_date
+        try:
+            commit_dt = dt.datetime.fromisoformat(iso_date.replace("Z", "+00:00"))
+            if commit_dt.tzinfo is None:
+                commit_dt = commit_dt.replace(tzinfo=dt.timezone.utc)
+            age_days = (dt.datetime.now(dt.timezone.utc) - commit_dt).days
+            info["base_age_days"] = max(age_days, 0)
+        except ValueError:
+            pass
     return info
 
 

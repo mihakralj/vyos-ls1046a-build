@@ -55,7 +55,8 @@ if [ -z "$KIMAGE_DEB" ]; then
   exit 1
 fi
 KVER="$(basename "$KIMAGE_DEB" | sed 's/^linux-image-//; s/_.*$//')"
-echo "### ci-build-oot-kmods: target KVER=${KVER}"
+export LOCALVERSION="-${KVER#*-}"
+echo "### ci-build-oot-kmods: target KVER=${KVER} (LOCALVERSION=${LOCALVERSION})"
 
 ### 2. Resolve working kernel build directory (prefer ask-kernel-snapshot)
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oot-kmods.XXXXXX")"

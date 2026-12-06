@@ -346,3 +346,32 @@ def test_readme_publishes_exact_minisign_key_and_verification():
     assert pubkey in readme
     assert "sha256sum -c" in readme
     assert "minisign -Vm" in readme
+
+
+def test_ci_review_invariants_strongswan_nose2_and_manifest_age():
+    # Fix #1: strongswan-charon conflicts with charon-systemd in packages.chroot
+    ss = (REPO_ROOT / "bin/ci-build-strongswan.sh").read_text(encoding="utf-8")
+    assert re.search(r"^\s+strongswan-charon\s*$", ss, re.M) is None
+    assert "sed -i '/ systemd-dev/d;" in ss
+    pick = (REPO_ROOT / "bin/ci-pick-packages.sh").read_text(encoding="utf-8")
+    assert "strongswan-charon" in pick
+    assert "rm -f packages/*.deb" in pick
+
+    # Fix #2 & #3: strongSwan build deps + python3-nose2 in Debian main block
+    deps = (REPO_ROOT / "bin/ci-install-deps.sh").read_text(encoding="utf-8")
+    for pkg in ("libcap-dev", "libgcrypt20-dev", "libssl-dev", "bison"):
+        assert pkg in deps, f"Missing {pkg} in ci-install-deps.sh"
+    v1x_deps = (REPO_ROOT / "bin/ci-install-vyos1x-deps.sh").read_text(encoding="utf-8")
+    main_block, vyos_block = v1x_deps.split("# VyOS-repo-only packages", 1)
+    assert "python3-nose2" in main_block and "python3-nose2" not in vyos_block
+
+    # Fix #4: _resolve_vyos1x_pin populates commit_date & base_age_days even without vyos-1x/.git
+    mod = _load_module("ci_verify_iso_manifest_age", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+    info = mod._resolve_vyos1x_pin(REPO_ROOT)
+    assert re.fullmatch(r"[0-9a-f]{40}", str(info.get("pinned_commit", "")))
+    assert info.get("commit_date"), "commit_date missing without vyos-1x/.git"
+    assert isinstance(info.get("base_age_days"), int) and info["base_age_days"] >= 0
+
+    # Fix #6: ci-build-oot-kmods.sh exports LOCALVERSION for standalone runs
+    oot = (REPO_ROOT / "bin/ci-build-oot-kmods.sh").read_text(encoding="utf-8")
+    assert 'export LOCALVERSION="-${KVER#*-}"' in oot

@@ -333,6 +333,8 @@ jobs:
           rm -rf "${CACHE_ROOT}/linux-kernel-cache/"* 2>/dev/null || true
           echo "### force_clean_caches=true — clearing vyos-1x cache: ${CACHE_ROOT}/vyos-1x-cache/"
           rm -rf "${CACHE_ROOT}/vyos-1x-cache/"* 2>/dev/null || true
+          echo "### force_clean_caches=true — clearing strongswan cache: ${CACHE_ROOT}/strongswan-cache/"
+          rm -rf "${CACHE_ROOT}/strongswan-cache/"* 2>/dev/null || true
           df -h / 2>/dev/null || true
           echo "### Caches cleared"
 

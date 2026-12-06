@@ -98,6 +98,10 @@ grep -F 'eatmydata' /usr/share/live/build/functions/wrapper.sh && echo "eatmydat
 # dev-build.sh invocations that don't go through that workflow.
 export VYOS_PERSIST_CHROOT="${VYOS_PERSIST_CHROOT:-1}"
 
+# Purge stale .deb files from prior persist-chroot runs before build-vyos-image
+# copies the current packages/*.deb into config/packages.chroot/.
+rm -f build/config/packages.chroot/*.deb data/live-build-config/packages.chroot/*.deb 2>/dev/null || true
+
 ./build-vyos-image \
   --architecture arm64 \
   --build-by "$BUILD_BY" \
