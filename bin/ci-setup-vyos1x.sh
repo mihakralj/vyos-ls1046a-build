@@ -144,8 +144,10 @@ disable=E0602,E0611,E1111,possibly-used-before-assignment,assigning-from-no-retu
 PYLINTRC
   # Upstream Makefile now passes --disable=all --enable=E,F,W0611
   # --disable=relative-beyond-top-level on the CLI, which overrides .pylintrc's
-  # disable= list. Append the pylint 3.x ignores to the CLI --disable list too.
-  sed -i 's|--disable=relative-beyond-top-level|--disable=relative-beyond-top-level,E0602,E0611,E1111,possibly-used-before-assignment,assigning-from-no-return|' Makefile
+  # disable= list, and expanded PYLINT_FILES to src/services/api/{graphql,rest}
+  # and python/vyos/xml_ref/ (which import runtime-only/trixie deps like
+  # ariadne, graphql, makefun, and pydantic v2 model_dump absent on bookworm).
+  sed -i 's|--disable=relative-beyond-top-level|--disable=relative-beyond-top-level,E0401,E0602,E0611,E1101,E1111,possibly-used-before-assignment,assigning-from-no-return|' Makefile
   patch_fail=0
   # Drop a .gitattributes that wires Mergiraf as the merge driver for
   # source-language files. git apply --3way only consults attributes in
