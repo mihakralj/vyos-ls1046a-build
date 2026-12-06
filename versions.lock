@@ -33,6 +33,12 @@ export KERNEL_VERSION KERNEL_SERIES KERNEL_REVISION
 : "${VYOS_BUILD_COMMIT:=22325421cc64772cae9f358593874641d4bffcf2}"
 export VYOS_BUILD_COMMIT
 
+# ── strongSwan (T-OA-B9 security update: 6.1.0 fixes CVE-2026-78123..78135) ──
+: "${STRONGSWAN_TAG:=debian/6.1.0-2}"
+: "${STRONGSWAN_COMMIT:=1dd7e0f9c3e2e2ba224c7707242fb876d41c2455}"
+: "${STRONGSWAN_PKG_VER:=6.1.0-2+vyos0}"
+export STRONGSWAN_TAG STRONGSWAN_COMMIT STRONGSWAN_PKG_VER
+
 # ── Cross-compile (skipped automatically when uname -m == aarch64) ─────
 : "${ARCH:=arm64}"
 export ARCH

@@ -83,7 +83,11 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         ("nat-rtsp", "0.0+5aeee02-vyos"),
         ("vyos-ipt-netflow", "2.6+6135551-vyos"),
         ("vpp", "25.10.0-65"),
-        ("strongswan", "6.0.7-1+vyos0"),
+        ("strongswan", "6.1.0-2+vyos0"),
+        ("strongswan-swanctl", "6.1.0-2+vyos0"),
+        ("charon-systemd", "6.1.0-2+vyos0"),
+        ("libstrongswan", "6.1.0-2+vyos0"),
+        ("python3-vici", "6.1.0-2+vyos0"),
         ("frr", "10.7.1-1"),
         ("suricata", "7.0.10-1"),
     ]
@@ -185,6 +189,37 @@ def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path):
     assert "jool" in errs
 
 
+def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path):
+    mod = _load_module("ci_verify_iso_manifest_ss", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+    rootfs = tmp_path / "rootfs"
+    out = tmp_path / "out"
+    _make_complete_rootfs(rootfs)
+
+    status_p = rootfs / "var/lib/dpkg/status"
+    status_p.write_text(status_p.read_text().replace("6.1.0-2+vyos0", "6.0.7-1+vyos0"))
+
+    rc = mod.main([
+        "--rootfs-dir", str(rootfs),
+        "--out-dir", str(out),
+        "--prefix", "vyos-old-ss",
+        "--workspace", str(REPO_ROOT),
+    ])
+    assert rc == 1
+    manifest = json.loads((out / "vyos-old-ss.release-manifest.json").read_text())
+    errs = "\n".join(manifest["audit"]["errors"])
+    assert "OUTDATED security-pinned package 'strongswan'" in errs
+    assert "6.0.7-1+vyos0" in errs
+
+
+def test_strongswan_610_pin_and_patches_present():
+    lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
+    assert 'STRONGSWAN_TAG:=debian/6.1.0-2' in lock
+    assert 'STRONGSWAN_COMMIT:=1dd7e0f9c3e2e2ba224c7707242fb876d41c2455' in lock
+    assert 'STRONGSWAN_PKG_VER:=6.1.0-2+vyos0' in lock
+    patches = sorted((REPO_ROOT / "data/strongswan-patches").glob("*.patch"))
+    assert len(patches) == 5
+
+
 # ── T-OA-B1: Required-package gate negative tests ────────────────────────────
 
 def _build_dummy_deb(dest: Path, pkg: str, ver: str = "1.0-1") -> Path:
@@ -215,6 +250,11 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
         "nat-rtsp": "nat-rtsp_0.0+5aeee02-vyos_arm64.deb",
         "vyos-ipt-netflow": "vyos-ipt-netflow_2.6+6135551-vyos_arm64.deb",
         "vyos-1x": "vyos-1x_1.5_arm64.deb",
+        "strongswan": "strongswan_6.1.0-2+vyos0_all.deb",
+        "strongswan-swanctl": "strongswan-swanctl_6.1.0-2+vyos0_arm64.deb",
+        "charon-systemd": "charon-systemd_6.1.0-2+vyos0_arm64.deb",
+        "libstrongswan": "libstrongswan_6.1.0-2+vyos0_arm64.deb",
+        "python3-vici": "python3-vici_6.1.0-2+vyos0_all.deb",
     }
     for label, fname in required.items():
         _build_dummy_deb(pkg_dir / fname, label)

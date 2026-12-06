@@ -70,9 +70,23 @@ REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
     "vyos-ipt-netflow",
     "vpp",
     "strongswan",
+    "strongswan-swanctl",
+    "charon-systemd",
+    "libstrongswan",
+    "python3-vici",
     "frr",
     "suricata",
 )
+
+# Minimum upstream version prefix required for security-pinned packages
+# (T-OA-B9: refuse silent apt fallback to strongSwan 6.0.7).
+REQUIRED_PACKAGE_VERSION_PREFIXES: Dict[str, str] = {
+    "strongswan": "6.1.0-",
+    "strongswan-swanctl": "6.1.0-",
+    "charon-systemd": "6.1.0-",
+    "libstrongswan": "6.1.0-",
+    "python3-vici": "6.1.0-",
+}
 
 REQUIRED_INSTALLED_PREFIXES: Tuple[str, ...] = (
     "linux-image-",
@@ -247,10 +261,18 @@ def verify_rootfs_state(
     errors: List[str] = []
     norm_files = {p.lstrip("./").lstrip("/") for p in rootfs_files}
 
-    # 1. Required installed packages
+    # 1. Required installed packages and security-pinned minimum versions
     for pkg in required_pkgs:
         if pkg not in installed_pkgs:
             errors.append(f"MISSING required installed package: {pkg}")
+
+    for pkg, min_prefix in REQUIRED_PACKAGE_VERSION_PREFIXES.items():
+        ver = installed_pkgs.get(pkg)
+        if ver is not None and not ver.startswith(min_prefix):
+            errors.append(
+                f"OUTDATED security-pinned package '{pkg}': installed '{ver}', "
+                f"expected prefix '{min_prefix}'"
+            )
 
     for prefix in required_prefixes:
         matches = [p for p in installed_pkgs if p.startswith(prefix) and not p.endswith("-dbg")]

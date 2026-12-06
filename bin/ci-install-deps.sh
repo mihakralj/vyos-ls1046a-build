@@ -46,9 +46,11 @@ apt-get install -y \
   libsystemd-dev libglib2.0-dev libip4tc-dev libipset-dev libnfnetlink-dev \
   libnftnl-dev libnl-nf-3-dev libnl-genl-3-dev libpopt-dev libpcap-dev libbpf-dev \
   libreadline-dev liblua5.3-dev libpcre2-dev libxtables-dev libsnmp-dev snmpd \
-  `# Toolchains used by sub-package builds (accel-ppp, jool, nat-rtsp, ipt-netflow;` \
-  `# ASK2 components declare their own deps here).` \
+  `# Toolchains used by sub-package builds (accel-ppp, jool, nat-rtsp, ipt-netflow,` \
+  `# strongswan 6.1.0; ASK2 components declare their own deps here).` \
   autoconf automake libtool pkg-config bubblewrap clang llvm cmake byacc flex \
+  dh-apparmor gperf libcurl4-openssl-dev libiptc-dev libpam0g-dev libtss2-dev \
+  libgmp-dev libkrb5-dev libsqlite3-dev libxml2-dev po-debconf \
   `# Protobuf path (vyconf .proto compilation)` \
   `# python3-cracklib: https://github.com/vyos/vyos-build/commit/e846e68f9f6457865f3e3af92adfe42933555c59` \
   `# protobuf-compiler: https://github.com/vyos/vyos-build/commit/0a6c197226400c4bbe210b435baaa716d4fb8377` \

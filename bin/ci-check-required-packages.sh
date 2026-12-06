@@ -22,6 +22,11 @@ REQUIRED_SPECS=(
   "nat-rtsp:nat-rtsp_*_arm64.deb"
   "vyos-ipt-netflow:vyos-ipt-netflow_*_arm64.deb"
   "vyos-1x:vyos-1x_*_arm64.deb"
+  "strongswan:strongswan_6.1.0-*_all.deb"
+  "strongswan-swanctl:strongswan-swanctl_6.1.0-*_arm64.deb"
+  "charon-systemd:charon-systemd_6.1.0-*_arm64.deb"
+  "libstrongswan:libstrongswan_6.1.0-*_arm64.deb"
+  "python3-vici:python3-vici_6.1.0-*_all.deb"
 )
 
 missing=0
