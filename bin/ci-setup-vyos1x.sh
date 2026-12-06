@@ -88,13 +88,17 @@ cp -a data/vyos-1x-files "$PATCH_STAGING/"
 # regenerated and checked against, so a build is reproducible and upstream
 # drift shows up in patch-rot-check.yml instead of a silent rebuild (the CI
 # cache key once held the literal word "rolling" and hid T3871 for days).
-# 2026-11-08: moved from 91bf0ef51 to 908f67c4f, past T3871 (c73faac7f,
-# slot-anchored interface mapping store): patch 027 now orders LS1046A FMan
-# ports in ifname_store.canonical_sort_key, 047 is gone, and our interface
-# migrations moved to 35-to-36/36-to-37 behind upstream's 34-to-35. Move the
-# pin only with the whole stack re-checked (git apply --3way, in order) and
-# a board install verified (eth0 must stay the management port).
-VYOS1X_COMMIT=908f67c4f5ed46a55aeee9744a913efecd06e358
+# 2026-12-06: moved from 908f67c4f to f307bdf31 (rolling HEAD, +175 commits):
+# upstream T9638 superseded 015 (lscpu --json on ARM64) and T9635 superseded
+# 060 (image_installer kdump auto default), both retired; upstream T6513 took
+# interfaces/35-to-36 so our ASK2 migrations moved to 36-to-37/37-to-38
+# (37-to-38 runs both 34-to-35 and 35-to-36 idempotently for upgrades from
+# older LS1046A configs); refreshed 010, 031 (moved ASK/VPP mutex read into
+# get_config for test_configd_inspect), and 059. Move the pin only with the
+# whole stack re-checked (git apply --3way, in order) and a board install
+# verified (eth0 must stay the management port).
+VYOS1X_COMMIT=f307bdf31965576ca0e775dcb071d8309063a7ae
+VYOS1X_COMMIT_DATE=2026-12-03T14:25:06+02:00
 cat > "$VYOS1X_BUILD/package.toml" <<'EOF'
 [[packages]]
 name = "vyos-1x"
@@ -138,6 +142,10 @@ ignore-patterns=.*\\.graphql$,.*\\.tmpl$
 [MESSAGES CONTROL]
 disable=E0602,E0611,E1111,possibly-used-before-assignment,assigning-from-no-return
 PYLINTRC
+  # Upstream Makefile now passes --disable=all --enable=E,F,W0611
+  # --disable=relative-beyond-top-level on the CLI, which overrides .pylintrc's
+  # disable= list. Append the pylint 3.x ignores to the CLI --disable list too.
+  sed -i 's|--disable=relative-beyond-top-level|--disable=relative-beyond-top-level,E0602,E0611,E1111,possibly-used-before-assignment,assigning-from-no-return|' Makefile
   patch_fail=0
   # Drop a .gitattributes that wires Mergiraf as the merge driver for
   # source-language files. git apply --3way only consults attributes in
