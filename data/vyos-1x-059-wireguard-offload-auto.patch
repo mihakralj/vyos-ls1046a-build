@@ -1,8 +1,9 @@
 diff --git a/src/conf_mode/interfaces_wireguard.py b/src/conf_mode/interfaces_wireguard.py
-index 8d7e7c45d..a470d66b0 100755
+index dd19f1b6..26999ed0 100644
 --- a/src/conf_mode/interfaces_wireguard.py
 +++ b/src/conf_mode/interfaces_wireguard.py
-@@ -58,4 +58,12 @@ def get_config(config=None):
+@@ -56,6 +56,14 @@ def get_config(config=None):
+     base = ['interfaces', 'wireguard']
      ifname, wireguard = get_interface_dict(conf, base)
  
 +    # LS1046A DPAA WireGuard fast path: implicit, there is no CLI leaf. The
@@ -15,7 +16,9 @@ index 8d7e7c45d..a470d66b0 100755
 +
      # Check if a port was changed
      tmp = is_node_changed(conf, base + [ifname, 'port'])
-@@ -174,7 +182,98 @@ def generate(wireguard):
+     if tmp: wireguard['port_changed'] = {}
+@@ -169,10 +177,101 @@ def generate(wireguard):
+     return None
  
  
 +WGFP_PARAM = '/sys/module/wireguard/parameters/wgfp_peer'
@@ -105,7 +108,8 @@ index 8d7e7c45d..a470d66b0 100755
 +
 +
  def apply(wireguard):
-     check_kmod('wireguard')
+     # verify_kmod() is called in verify(), so verify=False
+     check_kmod('wireguard', verify=False)
  
 +    if os.path.exists(WGFP_PARAM):
 +        cur = wgfp_status()
@@ -114,10 +118,13 @@ index 8d7e7c45d..a470d66b0 100755
 +
      wg = WireGuardIf(**wireguard)
  
-@@ -224,4 +323,6 @@ def apply(wireguard):
+     if 'deleted' in wireguard:
+@@ -220,6 +319,8 @@ def apply(wireguard):
+             domain_action = 'stop'
      call(f'systemctl {domain_action} vyos-domain-resolver.service')
  
 +    wgfp_bind(wireguard['wgfp_ifaces'])
 +
      # run the dependents
      call_dependents()
+ 

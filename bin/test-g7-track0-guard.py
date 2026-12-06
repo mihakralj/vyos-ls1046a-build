@@ -19,8 +19,12 @@ GUARD_SRC = ROOT / 'data/vyos-1x-files/python/vyos/ask_inspection_guard.py'
 SHOW_OFFLOAD_SRC = ROOT / 'data/vyos-1x-files/src/op_mode/show_offload.py'
 PATCH_062 = ROOT / 'data/vyos-1x-062-suricata-offload-bypass-guard.patch'
 ASK_CHECK = ROOT / 'board/scripts/ask-check'
-VYOS1X_REPO = Path('/mnt/builds/vyos-1x')
-PINNED_COMMIT = '908f67c4f5ed46a55aeee9744a913efecd06e358'
+VYOS1X_REPO = Path(os.environ.get('VYOS1X_REPO', '/mnt/builds/vyos-1x'))
+PINNED_COMMIT = re.search(
+    r'^VYOS1X_COMMIT=([0-9a-f]{40})$',
+    (ROOT / 'bin/ci-setup-vyos1x.sh').read_text(),
+    re.MULTILINE,
+).group(1)
 
 
 def load_guard_module():
@@ -326,7 +330,14 @@ def test_patch_stack_apply_and_syntax():
     ast.parse(SHOW_OFFLOAD_SRC.read_text(), filename=str(SHOW_OFFLOAD_SRC))
 
     if not VYOS1X_REPO.is_dir():
-        print('SKIP [3]: /mnt/builds/vyos-1x not present on host')
+        print(f'SKIP [3]: {VYOS1X_REPO} not present on host')
+        return
+    has_commit = subprocess.run(
+        ['git', '-C', str(VYOS1X_REPO), 'cat-file', '-e', f'{PINNED_COMMIT}^{{commit}}'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode == 0
+    if not has_commit:
+        print(f'SKIP [3]: {VYOS1X_REPO} does not contain pinned commit {PINNED_COMMIT[:10]}')
         return
 
     tmp = Path(tempfile.mkdtemp(prefix='vyos1x-g7-gate-'))

@@ -128,26 +128,38 @@ index 7d42e3f77..8992d0602 100755
          if not os.path.exists(f'/sys/class/net/{ethernet["ifname"]}/queues/rx-0/rps_cpus'):
              raise ConfigError('Interface does not support RPS!')
 diff --git a/src/conf_mode/vpp.py b/src/conf_mode/vpp.py
-index 95a8f9803..86a77e779 100755
 --- a/src/conf_mode/vpp.py
 +++ b/src/conf_mode/vpp.py
-@@ -579,6 +579,20 @@ def verify(config):
-     if 'settings' not in config:
-         raise ConfigError('"settings interface" is required but not set!')
+@@ -606,6 +606,20 @@
+         no_tag_node_value_mangle=True,
+     )
  
-+    # Reject a VPP interface that already carries ASK offload (per-port mutex).
-+    _conf = Config()
-+    for iface in config['settings'].get('interface', {}):
-+        iface_config = _conf.get_config_dict(
++    # Record VPP interfaces that already carry ASK offload (checked in verify()).
++    ask_offload_ifaces = []
++    for iface in config.get('settings', {}).get('interface', {}):
++        eth_cfg = conf.get_config_dict(
 +            ['interfaces', 'ethernet', iface],
 +            key_mangling=('-', '_'),
 +            get_first_key=True,
 +        )
-+        if iface_config and (dict_search('offload.ipv4', iface_config) is not None or
-+                             dict_search('offload.ipv6', iface_config) is not None):
-+            raise ConfigError(
-+                f'Interface {iface} cannot be assigned to VPP while configured for ASK offload!'
-+            )
++        if eth_cfg and (dict_search('offload.ipv4', eth_cfg) is not None or
++                        dict_search('offload.ipv6', eth_cfg) is not None):
++            ask_offload_ifaces.append(iface)
++    if ask_offload_ifaces:
++        config['ask_offload_ifaces'] = ask_offload_ifaces
++
+     # NAT dependency
+     if conf.exists(['vpp', 'nat', 'nat44']):
+         set_dependents('vpp_nat_nat44', conf)
+@@ -677,6 +691,12 @@
+     if 'settings' not in config:
+         raise ConfigError('"settings interface" is required but not set!')
+ 
++    # Reject a VPP interface that already carries ASK offload (per-port mutex).
++    for iface in config.get('ask_offload_ifaces', []):
++        raise ConfigError(
++            f'Interface {iface} cannot be assigned to VPP while configured for ASK offload!'
++        )
 +
      if 'interface' not in config['settings']:
          raise ConfigError('"settings interface" is required but not set!')

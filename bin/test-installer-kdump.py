@@ -3,14 +3,14 @@ import ast
 import json
 import re
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
 INSTALLER = 'src/op_mode/image_installer.py'
-PATCH = ROOT / 'data/vyos-1x-060-installer-kdump-auto.patch'
+KERNEL_UTILS = 'python/vyos/utils/kernel.py'
+SYSTEM_OPTION_XML = 'interface-definitions/system_option.xml.in'
 AUTO = '1G-8G:512M,8G-64G:768M,64G-:1G'
 
 
@@ -20,39 +20,76 @@ def git(repo, *args):
     ).stdout
 
 
-def load_function(source):
-    tree = ast.parse(source, filename=INSTALLER)
-    functions = [
-        node for node in tree.body
+def load_function(installer_source, kernel_source):
+    kernel_tree = ast.parse(kernel_source, filename=KERNEL_UTILS)
+    kernel_funcs = [
+        node for node in kernel_tree.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == 'get_kernel_cmdline_options'
+    ]
+    if len(kernel_funcs) != 1:
+        raise ValueError('expected exactly one get_kernel_cmdline_options function')
+
+    installer_tree = ast.parse(installer_source, filename=INSTALLER)
+    installer_funcs = [
+        node for node in installer_tree.body
         if isinstance(node, ast.FunctionDef)
         and node.name == 'get_cli_kernel_options'
     ]
-    if len(functions) != 1:
+    if len(installer_funcs) != 1:
         raise ValueError('expected exactly one get_cli_kernel_options function')
 
-    class ConfigTree:
-        def __init__(self, contents):
-            self.contents = contents
+    class ConfigSourceString:
+        def __init__(self, running_config_text, session_config_text):
+            self.data = json.loads(running_config_text)
 
-        def to_json(self):
-            return self.contents
+    class Config:
+        def __init__(self, config_source):
+            self.data = config_source.data
 
-    def dict_search(path, data):
-        for key in path.split('.'):
-            if not isinstance(data, dict) or key not in data:
-                return None
-            data = data[key]
-        return data
+        def _walk(self, path):
+            cur = self.data
+            for key in path:
+                if not isinstance(cur, dict) or key not in cur:
+                    return None, False
+                cur = cur[key]
+            return cur, True
+
+        def exists(self, path):
+            _, found = self._walk(path)
+            return found
+
+        def get_config_dict(self, path, key_mangling=None, get_first_key=False,
+                            with_recursive_defaults=False):
+            val, found = self._walk(path)
+            def mangle(obj):
+                if isinstance(obj, dict):
+                    out = {}
+                    for k, v in obj.items():
+                        nk = k.replace(key_mangling[0], key_mangling[1]) if key_mangling else k
+                        out[nk] = mangle(v)
+                    return out
+                return obj
+            res = mangle(val) if found and isinstance(val, dict) else {}
+            if with_recursive_defaults:
+                # Mirror system_option.xml.in <defaultValue>auto</defaultValue>
+                kdump = res.get('kdump')
+                if not isinstance(kdump, dict):
+                    kdump = {}
+                    res['kdump'] = kdump
+                kdump.setdefault('memory', 'auto')
+            return res
 
     namespace = {
-        'ConfigTree': ConfigTree,
+        'Config': Config,
+        'ConfigSourceString': ConfigSourceString,
         'read_file': lambda contents: contents,
-        'loads': json.loads,
-        'dict_search': dict_search,
         'KDUMP_DEFAULT_MEMORY_AUTO': AUTO,
     }
-    module = ast.fix_missing_locations(ast.Module(body=functions, type_ignores=[]))
-    exec(compile(module, INSTALLER, 'exec'), namespace)
+    kernel_mod = ast.fix_missing_locations(ast.Module(body=kernel_funcs, type_ignores=[]))
+    exec(compile(kernel_mod, KERNEL_UTILS, 'exec'), namespace)
+    installer_mod = ast.fix_missing_locations(ast.Module(body=installer_funcs, type_ignores=[]))
+    exec(compile(installer_mod, INSTALLER, 'exec'), namespace)
     return namespace['get_cli_kernel_options']
 
 
@@ -98,8 +135,8 @@ class KernelOptionsTests(unittest.TestCase):
         ])
 
 
-def run_suite(source):
-    KernelOptionsTests.function = staticmethod(load_function(source))
+def run_suite(installer_source, kernel_source):
+    KernelOptionsTests.function = staticmethod(load_function(installer_source, kernel_source))
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(KernelOptionsTests)
     return unittest.TextTestRunner(verbosity=2).run(suite)
 
@@ -127,26 +164,18 @@ def main():
     ]
     if len(assignments) != 1 or ast.literal_eval(assignments[0]) != AUTO:
         raise SystemExit('pinned kdump auto default does not match test expectation')
-    source = git(args.upstream_repo, 'show', f'{revision}:{INSTALLER}')
-    with tempfile.TemporaryDirectory(prefix='installer-kdump-test-') as directory:
-        repo = Path(directory)
-        target = repo / INSTALLER
-        target.parent.mkdir(parents=True)
-        target.write_bytes(source)
-        git(repo, 'init', '-q')
-        git(repo, 'add', INSTALLER)
-        print(f'Pinned upstream: {revision}', flush=True)
-        before = load_function(source.decode())
-        config = json.dumps({'system': {'option': {'kdump': {}}}})
-        if before(config) != []:
-            raise SystemExit('unpatched source no longer reproduces missing crashkernel')
-        print('Before patch: implicit kdump auto is missing (reproduced)', flush=True)
-        git(repo, 'apply', '--3way', '--whitespace=nowarn', '--check', str(PATCH))
-        git(repo, 'apply', '--3way', '--whitespace=nowarn', str(PATCH))
-        print('After patch:', flush=True)
-        after = run_suite(target.read_text())
-        if not after.wasSuccessful():
-            raise SystemExit('patched source failed the regression suite')
+
+    xml_text = git(args.upstream_repo, 'show', f'{revision}:{SYSTEM_OPTION_XML}').decode()
+    if not re.search(r'<node name="kdump">.*?<leafNode name="memory">.*?<defaultValue>auto</defaultValue>',
+                     xml_text, re.DOTALL):
+        raise SystemExit('system_option.xml.in no longer defaults kdump memory to auto')
+
+    installer_source = git(args.upstream_repo, 'show', f'{revision}:{INSTALLER}').decode()
+    kernel_source = git(args.upstream_repo, 'show', f'{revision}:{KERNEL_UTILS}').decode()
+    print(f'Pinned upstream: {revision} (T9635 native kdump auto)', flush=True)
+    result = run_suite(installer_source, kernel_source)
+    if not result.wasSuccessful():
+        raise SystemExit('pinned upstream source failed the kdump regression suite')
     print('installer kdump regression: OK')
 
 
