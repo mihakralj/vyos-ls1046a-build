@@ -26,6 +26,13 @@
 : "${KERNEL_REVISION:=1}"
 export KERNEL_VERSION KERNEL_SERIES KERNEL_REVISION
 
+# ── vyos-build (T-OA-B4 pinned input) ──────────────────────────────────
+# Pinned upstream vyos/vyos-build commit SHA so builds are reproducible
+# instead of following a moving rolling HEAD. Update deliberately after
+# checking data/vyos-build-*.patch and kernel_version compatibility.
+: "${VYOS_BUILD_COMMIT:=22325421cc64772cae9f358593874641d4bffcf2}"
+export VYOS_BUILD_COMMIT
+
 # ── Cross-compile (skipped automatically when uname -m == aarch64) ─────
 : "${ARCH:=arm64}"
 export ARCH

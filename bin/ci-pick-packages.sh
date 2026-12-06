@@ -95,6 +95,9 @@ fi
 echo "### ASK OOT validation OK: $ASK_MOD_PKGS ASK OOT module .deb(s) in packages/"
 find packages -name 'ask-modules-*.deb' -exec ls -lh {} \;
 
+### T-OA-B1: Enforce full required-package gate across all locally built .debs
+"${GITHUB_WORKSPACE:-..}/bin/ci-check-required-packages.sh" packages
+
 ### HOTFIX: Debian bookworm-backports is currently missing libhtp2 arm64 binary
 ### but suricata from bookworm-backports depends on it. We fetch it from snapshot.
 echo "### Fetching missing libhtp2 from snapshot.debian.org..."

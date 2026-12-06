@@ -141,8 +141,9 @@ for package in $packages; do
   #   linux-headers-<kver>_arm64.deb
   #   linux-libc-dev_<kver>_arm64.deb
   #   mono-gateway-dk.dtb              (mainline DTB — what default/vpp ship)
-  #   accel-ppp-ng_*_arm64.deb         (optional — only if the build produced
-  #                                     one; absence on hit is non-fatal)
+  #   accel-ppp-ng_*_arm64.deb         (required — missing .deb triggers a
+  #                                     cache miss / rebuild; build failure is
+  #                                     fatal)
   #
   # 14-day mtime GC matches the vyos-1x cache. .debs are 60-100MB each so the
   # cache footprint stays bounded (~3-4 keys retained ~= 1GB).
@@ -225,6 +226,7 @@ for package in $packages; do
       cat "$GITHUB_WORKSPACE/bin/ci-stage-kernel.sh" 2>/dev/null
       cat "$GITHUB_WORKSPACE/bin/ci-setup-vyos-build.sh" 2>/dev/null
       cat "$GITHUB_WORKSPACE/bin/ci-build-accel-ppp.sh" 2>/dev/null
+      cat "$GITHUB_WORKSPACE/bin/ci-build-oot-kmods.sh" 2>/dev/null
       cat "$GITHUB_WORKSPACE/bin/ci-compile-mono-dtb.sh" 2>/dev/null
       find "$GITHUB_WORKSPACE/board/dtb" -type f -print0 2>/dev/null | sort -z | xargs -0 cat 2>/dev/null
       # ASK2 OOT module sources (ask.ko) are built unconditionally in every
@@ -252,7 +254,11 @@ for package in $packages; do
       KERNEL_CACHE_KEY="linux-kernel_${KVER}_${KERNEL_HASH}"
       KERNEL_CACHE_HIT_DIR="$KERNEL_CACHE_ROOT/$KERNEL_CACHE_KEY"
       if [ -d "$KERNEL_CACHE_HIT_DIR" ] && \
-         ls "$KERNEL_CACHE_HIT_DIR"/linux-image-*_arm64.deb >/dev/null 2>&1; then
+         ls "$KERNEL_CACHE_HIT_DIR"/linux-image-*_arm64.deb >/dev/null 2>&1 && \
+         ls "$KERNEL_CACHE_HIT_DIR"/accel-ppp-ng_*_arm64.deb >/dev/null 2>&1 && \
+         ls "$KERNEL_CACHE_HIT_DIR"/jool_*_arm64.deb >/dev/null 2>&1 && \
+         ls "$KERNEL_CACHE_HIT_DIR"/nat-rtsp_*_arm64.deb >/dev/null 2>&1 && \
+         ls "$KERNEL_CACHE_HIT_DIR"/vyos-ipt-netflow_*_arm64.deb >/dev/null 2>&1; then
         if cache_debs_intact "$KERNEL_CACHE_HIT_DIR"/*.deb; then
           echo "### linux-kernel cache HIT (key=$KERNEL_CACHE_KEY)"
           # Replay .debs into package-build/linux-kernel/ (current cwd)
@@ -735,8 +741,12 @@ for package in $packages; do
       echo "FATAL: refusing to ship without a board DTB"
       exit 1
     fi
-    echo "### accel-ppp-ng .debs (replayed from cache, if any):"
-    ls -lh accel-ppp*.deb 2>/dev/null || echo "  (none in cache)"
+    echo "### accel-ppp-ng .debs (replayed from cache):"
+    ls -lh accel-ppp-ng_*_arm64.deb 2>/dev/null || { echo "::error::FATAL: cache HIT but no accel-ppp-ng_*_arm64.deb in cached bundle" >&2; exit 1; }
+    echo "### Stock-VyOS OOT kmod .debs (replayed from cache):"
+    for oot_glob in "jool_*_arm64.deb" "nat-rtsp_*_arm64.deb" "vyos-ipt-netflow_*_arm64.deb"; do
+      ls -lh $oot_glob 2>/dev/null || { echo "::error::FATAL: cache HIT but no ${oot_glob} in cached bundle" >&2; exit 1; }
+    done
     echo "### ASK2 ask-modules .deb (replayed from cache):"
     ls -lh ask-modules-*.deb 2>/dev/null || { echo "FATAL: cache HIT but no ask-modules-*.deb in cached bundle"; echo "FATAL: rm -rf '$KERNEL_CACHE_HIT_DIR' and rebuild to repopulate"; exit 1; }
   elif [ "$package" == "linux-kernel" ]; then
@@ -931,10 +941,30 @@ for package in $packages; do
         fi
       fi
       echo "### Building accel-ppp-ng ARM64 packages"
-      "$GITHUB_WORKSPACE/bin/ci-build-accel-ppp.sh" "$KSRC_ABS_ACCEL" "$(pwd)" || \
-        echo "::warning::accel-ppp-ng build failed (non-fatal) — PPPoE/L2TP will be unavailable"
+      if ! "$GITHUB_WORKSPACE/bin/ci-build-accel-ppp.sh" "$KSRC_ABS_ACCEL" "$(pwd)"; then
+        echo "::error::FATAL: accel-ppp-ng build failed — refusing to ship ISO without PPPoE/L2TP" >&2
+        exit 1
+      fi
       echo "### accel-ppp-ng .debs in package dir:"
-      ls -lh accel-ppp*.deb 2>/dev/null || echo "  (none produced)"
+      ls -lh accel-ppp-ng_*_arm64.deb 2>/dev/null || { echo "::error::FATAL: no accel-ppp-ng_*_arm64.deb produced" >&2; exit 1; }
+    else
+      echo "::error::FATAL: cannot build accel-ppp-ng (KSRC='$KSRC', builder='$GITHUB_WORKSPACE/bin/ci-build-accel-ppp.sh')" >&2
+      exit 1
+    fi
+
+    ### Build stock-VyOS OOT kernel modules (jool, nat-rtsp, vyos-ipt-netflow)
+    # T-OA-A1..A3: signed with ask-persistent-keys and SKID/serial-verified
+    # against vmlinuz's embedded certificate.
+    if [ -n "$KSRC" ] && [ -x "$GITHUB_WORKSPACE/bin/ci-build-oot-kmods.sh" ]; then
+      KSRC_ABS_OOT="$(cd "$KSRC" && pwd)"
+      echo "### Building stock-VyOS OOT kmods (jool, nat-rtsp, vyos-ipt-netflow)"
+      if ! "$GITHUB_WORKSPACE/bin/ci-build-oot-kmods.sh" "$KSRC_ABS_OOT" "$(pwd)" "$(pwd)/patches"; then
+        echo "::error::FATAL: stock-VyOS OOT kmod build (jool/nat-rtsp/vyos-ipt-netflow) failed" >&2
+        exit 1
+      fi
+    else
+      echo "::error::FATAL: cannot build stock-VyOS OOT kmods (KSRC='$KSRC', builder='$GITHUB_WORKSPACE/bin/ci-build-oot-kmods.sh')" >&2
+      exit 1
     fi
 
     ### Populate linux-kernel cache after a successful build (cache miss path)
@@ -960,7 +990,7 @@ for package in $packages; do
       rm -rf "$KERNEL_CACHE_STAGE" "$KERNEL_CACHE_NEW_DIR"
       mkdir -p "$KERNEL_CACHE_STAGE"
       cached_count=0
-      for built in linux-image-*_arm64.deb linux-headers-*_arm64.deb linux-libc-dev_*_arm64.deb accel-ppp-ng_*_arm64.deb ask-modules-*_arm64.deb; do
+      for built in linux-image-*_arm64.deb linux-headers-*_arm64.deb linux-libc-dev_*_arm64.deb accel-ppp-ng_*_arm64.deb jool_*_arm64.deb nat-rtsp_*_arm64.deb vyos-ipt-netflow_*_arm64.deb ask-modules-*_arm64.deb; do
         [ -f "$built" ] || continue
         case "$built" in *-dbg*) continue ;; esac
         cp "$built" "$KERNEL_CACHE_STAGE/$(basename "$built")"

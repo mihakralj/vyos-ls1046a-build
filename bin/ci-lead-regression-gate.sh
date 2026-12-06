@@ -1,0 +1,63 @@
+#!/bin/bash
+# ci-lead-regression-gate.sh — T-OA-G1 host-side lead regression gate.
+#
+# Runs the fast, deterministic host checks protecting ASK2's lead features
+# and Milestone 1 release-contract invariants:
+#   - Kernel fixup gate (bin/test-fixups.sh)
+#   - G7 Track 0 Suricata/NFQUEUE guard (vyos-1x-062)
+#   - G10 CEETM QoS VyOS CLI rendering (vyos-1x-061)
+#   - Installer U-Boot / kdump / SGMII CDR host tests
+#   - Milestone 1 gates (T-OA-A3/A4/B1/B2/B3/B4/B6/B7) & fan/harness tests
+#   - Shell syntax (bash -n) and Python syntax (py_compile) across CI & scripts
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+echo "=== [1/6] Kernel fixup gate ==="
+python3 bin/test-fixups.sh
+
+echo "=== [2/6] Lead feature host tests (G7 Track 0, G10 QoS CLI, SGMII CDR) ==="
+python3 bin/test-g7-track0-guard.py
+python3 bin/test-g10-vyos-cli.py
+python3 bin/test-lynx10g-cdr.py
+
+echo "=== [3/6] Static checks on auto-flowtable (058) and NetFlow warning (064) ==="
+grep -q 'VYOS_FLOWTABLE_ASK_AUTO' data/vyos-1x-058-offload-auto-flowtable.patch
+grep -q 'priority 10' data/vyos-1x-058-offload-auto-flowtable.patch
+grep -q '21' data/vyos-1x-058-offload-auto-flowtable.patch
+grep -q '5060' data/vyos-1x-058-offload-auto-flowtable.patch
+grep -q '1723' data/vyos-1x-058-offload-auto-flowtable.patch
+grep -q 'format_netflow_offload_warning' data/vyos-1x-064-netflow-offload-warning.patch
+
+echo "=== [4/6] Python syntax check on CI & board tooling ==="
+python3 -m py_compile \
+  bin/ci-verify-iso-manifest.py \
+  bin/qualify-iso.py \
+  board/scripts/ask-ipfix-exporter.py \
+  data/vyos-1x-files/python/vyos/ask_inspection_guard.py
+
+echo "=== [5/6] Shell syntax check on CI pipeline scripts ==="
+for sh in \
+  bin/ci-install-deps.sh \
+  bin/ci-setup-vyos1x.sh \
+  bin/ci-build-packages.sh \
+  bin/ci-build-accel-ppp.sh \
+  bin/ci-build-oot-kmods.sh \
+  bin/ci-check-required-packages.sh \
+  bin/ci-pick-packages.sh \
+  bin/ci-build-iso.sh \
+  bin/ci-lead-regression-gate.sh; do
+  bash -n "$sh"
+done
+
+echo "=== [6/6] Host pytest suite (Milestone 1 gates, fan config, harness) ==="
+pytest -p pytester -q --noconftest \
+  tests/test_milestone1_gates.py \
+  tests/fan_configuration.py \
+  tests/show_hardware_fan.py
+pytest -p pytester -q --noconftest \
+  tests/_harness_tests.py \
+  -k "not test_dhcp_options_preserve_authoritative_isolated_server"
+
+echo "=== T-OA-G1 host lead regression gate PASSED ==="

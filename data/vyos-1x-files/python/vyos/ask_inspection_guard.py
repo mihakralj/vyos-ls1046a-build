@@ -360,3 +360,51 @@ def describe_inspection_bypass_status(suricata, ethernet=None, firewall=None, br
             )
 
     return lines
+
+
+def find_netflow_offload_conflicts(flow_config, ethernet=None, firewall=None, bridges=None):
+    """Return list of `(netflow_if, offload_if, sources)` where software
+    `system flow-accounting netflow` watches an interface with ASK2 hardware
+    offload or an active flowtable (T-OA-A3)."""
+    if not flow_config or not isinstance(flow_config, dict):
+        return []
+    nf_ifaces = _normalize_list((flow_config.get('netflow') or {}).get('interface'))
+    if not nf_ifaces:
+        return []
+    hw_sources, ft_by_fam = get_offloaded_ifaces(ethernet, firewall)
+    all_sources = {}
+    for ifname, srcs in hw_sources.items():
+        all_sources.setdefault(ifname, []).extend(srcs)
+    for fam in ('ipv4', 'ipv6'):
+        for ifname, srcs in ft_by_fam[fam].items():
+            for s in srcs:
+                if s not in all_sources.setdefault(ifname, []):
+                    all_sources[ifname].append(s)
+
+    conflicts = []
+    for nf_if in sorted(set(nf_ifaces)):
+        nf_cov = resolve_base_ifaces(nf_if, bridges)
+        for off_if, sources in sorted(all_sources.items()):
+            if nf_cov & resolve_base_ifaces(off_if, bridges):
+                conflicts.append((nf_if, off_if, list(sources)))
+    return conflicts
+
+
+def format_netflow_offload_warning(flow_config, ethernet=None, firewall=None, bridges=None):
+    """Return a commit-time warning string if `system flow-accounting netflow`
+    watches an offloaded interface (hardware-offloaded packets bypass iptables
+    and are invisible to `ipt_NETFLOW`), else None."""
+    conflicts = find_netflow_offload_conflicts(flow_config, ethernet, firewall, bridges)
+    if not conflicts:
+        return None
+    details = '; '.join(
+        f'{nf_if} <-> {off_if} ({", ".join(sources)})'
+        for nf_if, off_if, sources in conflicts
+    )
+    return (
+        f'system flow-accounting netflow watches interface(s) with active '
+        f'ASK2 hardware offload / flowtable: {details}. Established offloaded '
+        f'flows bypass iptables and will NOT be seen by ipt_NETFLOW; use '
+        f'ask-ipfix-exporter for hardware-offloaded flow accounting, or '
+        f'disable offload on those interface(s).'
+    )
