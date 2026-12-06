@@ -1068,6 +1068,13 @@ done
 # dormant until `set service https api mcp ...` is explicitly configured.
 "$GITHUB_WORKSPACE/bin/ci-build-http-api-tools.sh"
 
+### strongSwan 6.1.0 + python3-vici (T-OA-B9 security update)
+# Builds debian/6.1.0-2 + VyOS DMVPN/VICI/ML-KEM patches (IKEv1 disabled by
+# default) into scripts/package-build/strongswan/ so ci-pick-packages.sh sweeps
+# them into vyos-build/packages/ ahead of the upstream 6.0.7-1+vyos0 apt repo.
+"$GITHUB_WORKSPACE/bin/ci-build-strongswan.sh" \
+  "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
+
 ### ASK2 (rewrite-in-progress): the legacy ASK-consume mode userspace
 ### rebuild block was removed on the ask20 branch along with
 ### ci-consume-ask-kernel.sh and ci-build-ask-userspace.sh. The ASK2
