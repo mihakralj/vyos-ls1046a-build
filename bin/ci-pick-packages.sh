@@ -32,6 +32,7 @@ ignore_packages=(
   sflowovsd.deb
   snmptrapd
   sstp-client
+  strongswan-charon
   strongswan-nm
   strongswan-pki
   tkmib
@@ -43,6 +44,8 @@ ignore_packages=(
 )
 
 mkdir -p packages
+# Purge stale .deb files from prior runs (auto-build.yml uses clean: false).
+rm -f packages/*.deb
 
 for deb_file in $deb_files; do
   if [[ " ${ignore_packages[@]} " =~ " $(basename "$deb_file" | cut -d_ -f1) " ]]; then

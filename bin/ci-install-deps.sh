@@ -48,8 +48,9 @@ apt-get install -y \
   libreadline-dev liblua5.3-dev libpcre2-dev libxtables-dev libsnmp-dev snmpd \
   `# Toolchains used by sub-package builds (accel-ppp, jool, nat-rtsp, ipt-netflow,` \
   `# strongswan 6.1.0; ASK2 components declare their own deps here).` \
-  autoconf automake libtool pkg-config bubblewrap clang llvm cmake byacc flex \
-  dh-apparmor gperf libcurl4-openssl-dev libiptc-dev libpam0g-dev libtss2-dev \
+  autoconf automake libtool pkg-config bubblewrap clang llvm cmake bison byacc flex \
+  dh-apparmor gperf libcap-dev libcurl4-openssl-dev libgcrypt20-dev libiptc-dev \
+  libpam0g-dev libssl-dev libtss2-dev \
   libgmp-dev libkrb5-dev libsqlite3-dev libxml2-dev po-debconf \
   `# Protobuf path (vyconf .proto compilation)` \
   `# python3-cracklib: https://github.com/vyos/vyos-build/commit/e846e68f9f6457865f3e3af92adfe42933555c59` \

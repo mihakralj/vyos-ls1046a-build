@@ -31,12 +31,13 @@ STRONGSWAN_PKG_VER="${STRONGSWAN_PKG_VER:-6.1.0-2+vyos0}"
 PATCH_DIR="$WORKSPACE/data/strongswan-patches"
 NPROC="$(nproc)"
 
-# Required .deb package names produced by this build (consumed by vyos-1x + ISO)
+# Required .deb package names produced by this build (consumed by vyos-1x + ISO).
+# Note: strongswan-charon is intentionally excluded — Debian's charon-systemd
+# declares `Conflicts: strongswan-charon` and VyOS runs charon-systemd + swanctl.
 REQUIRED_PKGS=(
   strongswan
   strongswan-swanctl
   strongswan-libcharon
-  strongswan-charon
   strongswan-starter
   charon-systemd
   libstrongswan
@@ -123,9 +124,9 @@ echo "### Verified strongSwan source SHA=${ACTUAL_SHA}"
 
 ### 3. Adapt debian/control for Debian 12 bookworm & apply VyOS patches
 # Debian 12 ships systemd.pc in `systemd` (systemd-dev was split out in trixie).
-# Also remove libldap2-dev and libnm-dev from Build-Depends since patch 0004
-# disables both ldap and nm.
-sed -i '/systemd-dev/d; /libldap2-dev/d; /libnm-dev/d' "$SRC/debian/control"
+# Match leading whitespace so libsystemd-dev is preserved. Also remove
+# libldap2-dev and libnm-dev from Build-Depends since patch 0004 disables both.
+sed -i '/ systemd-dev/d; /libldap2-dev/d; /libnm-dev/d' "$SRC/debian/control"
 
 for p in "$PATCH_DIR"/*.patch; do
   [ -f "$p" ] || continue
@@ -190,9 +191,15 @@ CHARON_LIB_DEB="$STAGE/strongswan-libcharon_${STRONGSWAN_PKG_VER}_arm64.deb"
 mkdir -p "$WORK_DIR/check-charon"
 dpkg-deb -x "$CHARON_LIB_DEB" "$WORK_DIR/check-charon"
 LIBCHARON_SO="$(find "$WORK_DIR/check-charon" -name 'libcharon.so.*' -type f | head -1)"
-if [ -n "$LIBCHARON_SO" ] && strings "$LIBCHARON_SO" | grep -E 'IKEv1.*not supported' >/dev/null; then
-  echo "### Verified: libcharon built with strongSwan 6.1.0 IKEv1-disabled default"
+if [ -z "$LIBCHARON_SO" ]; then
+  echo "::error::FATAL: libcharon.so.* missing from $CHARON_LIB_DEB" >&2
+  exit 1
 fi
+if ! strings "$LIBCHARON_SO" | grep -qE 'IKEv1.*not supported'; then
+  echo "::error::FATAL: libcharon in $CHARON_LIB_DEB lacks strongSwan 6.1.0 IKEv1-disabled marker" >&2
+  exit 1
+fi
+echo "### Verified: libcharon built with strongSwan 6.1.0 IKEv1-disabled default"
 
 verify_bundle "$STAGE"
 

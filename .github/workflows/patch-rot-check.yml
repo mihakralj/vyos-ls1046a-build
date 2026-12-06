@@ -91,7 +91,10 @@ jobs:
       - name: Check vyos-build patches against pinned commit (hard gate, mirrors auto-build.yml)
         run: |
           pin=$(sed -n 's/^: "\${VYOS_BUILD_COMMIT:=\([0-9a-f]\{40\}\)}".*/\1/p' target/versions.lock)
-          [ -n "$pin" ] || { echo "::error::VYOS_BUILD_COMMIT not found in versions.lock"; exit 1; }
+          if [ -z "$pin" ]; then
+            echo "::warning::VYOS_BUILD_COMMIT not yet pinned on ${{ matrix.branch }} — falling back to rolling"
+            pin=rolling
+          fi
           bash .github/scripts/patch-rot-probe.sh \
             https://github.com/vyos/vyos-build.git "$pin" vyos-build-pinned-probe 'target/data/vyos-build-*.patch'
 
@@ -148,11 +151,13 @@ jobs:
         run: |
           set -eo pipefail
           . target/versions.lock
-          BASE_TAG="v${KERNEL_VERSION}"
+          # torvalds/linux.git carries mainline series tags (v6.18), not
+          # linux-stable point-release tags (v6.18.65).
+          BASE_TAG="v${KERNEL_SERIES}"
           echo "### T-OA-B9 upstream radar: checking churn since ${BASE_TAG} on ASK2-critical paths"
           git clone --filter=blob:none --no-checkout --branch master \
             https://github.com/torvalds/linux.git linux-radar
-          git -C linux-radar fetch --tags --depth=1 origin "refs/tags/${BASE_TAG}:refs/tags/${BASE_TAG}" 2>/dev/null || true
+          git -C linux-radar fetch --tags origin "refs/tags/${BASE_TAG}:refs/tags/${BASE_TAG}" 2>/dev/null || true
           WATCH_PATHS=(
             net/xdp
             net/netfilter/nf_flow_table_ip.c
