@@ -133,9 +133,10 @@
     "F_333.py": "dpaa_sys.h + qman.c + bman.c: pin QMan and BMan portal IRQs with IRQF_NOBALANCING and drop the irq_can_set_affinity() guard in dpaa_sys.h so irqbalance cannot migrate CPU-pinned QBMan portals across cores (A434 parity), and promote qman_portal_wq to WQ_HIGHPRI | WQ_MEM_RECLAIM (max_active=1) so MR/ERN/congestion recovery cannot starve under 4-core NAPI saturation. Host check: tests/test_qbman_irq_nobalancing.py.",
     "F_334.py": "fman_pcd.c: upgrade F-266 shared control-punt soft parser image (30 -> 34 words at parser byte 0x40..0xc7, IPv6 label 0x047 -> 0x04b, compiled from specs/reference/ask2-sp/ctl_punt.xml with NXP fmc --sp_only -t 0x20) to also punt IPv4 frames with IP options (ipv4.hlen != 5) and IPv6 frames with Hop-by-Hop extension headers (ipv6.nexthdr == 0) to the kernel stack (A473 parity). After F-266. Host check: tests/test_ctl_punt_ip_opts.py.",
     "F_335.py": "dpaa_eth.c: delegate dpaa_wgfp_fd_release() to dpaa_fd_release() with a zero-address FD guard so scatter-gather (qm_fd_sg) frames arriving on WGFP RX sinks or RX ERN callbacks release all SGT data fragment buffers back to BMan instead of leaking them. Host check: tests/test_wgfp_sg_release.py.",
-    "F_336.py": "qman.c: QMan portal DQRR interrupt period (ITPR) default QMAN_PIRQ_IPERIOD 100 -> 40 us (SDK and vendor OpenWrt keep 100); cuts kernel-path per-hop latency (CPS p99 at 12k 0.91 -> 0.81 ms on .185). ethtool -C rx-usecs still overrides. Host check: tests/test_qman_irq_period.py."
+    "F_336.py": "qman.c: QMan portal DQRR interrupt period (ITPR) default QMAN_PIRQ_IPERIOD 100 -> 40 us (SDK and vendor OpenWrt keep 100); cuts kernel-path per-hop latency (CPS p99 at 12k 0.91 -> 0.81 ms on .185). ethtool -C rx-usecs still overrides. Host check: tests/test_qman_irq_period.py.",
+    "F_337.py": "qman.c (diagnostic, IPsec FMan-global wedge): read-only EQCR full-ring stall instrumentation in update_eqcr_ci(), shared by all three enqueue variants. Per CPU: failed enqueue attempts, stall episodes, duration histogram, max, and the last 32 episodes with this portal's EQCR PI/CI, FMQM_GS, QMAN_IDLE_STAT and other open episodes at start; /sys/kernel/debug/qman_eqcr_stall. No enqueue behaviour change. Host check: tests/test_qman_eqcr_stall.py."
   },
-  "count": 124,
+  "count": 125,
   "count_note": "Total *.py in bin/kernel-fixups/ (active + mutate.py helper). test-fixups.sh check[5] asserts this equals the file count on disk.",
   "dormant": {},
   "removed_dead": [
