@@ -6123,27 +6123,44 @@ static bool ask_stats_scan_fresh(struct ask_flow *f, u64 *packets, u64 *bytes)
 	return true;
 }
 
+/*
+ * A pass over 262,144 records takes 27-63 ms. Run in one go on the nice -20
+ * ask_ctrl_wq worker, the fair scheduler kept a nice -20 task waiting up to
+ * 112 ms behind it although it called cond_resched() every chunk (A448
+ * follow-up, DUT1 131,072 flows). So one run does at most ASK_STATS_SCAN_SLICE
+ * chunks (~1-2 ms) and requeues itself a jiffy later; the cursor carries over,
+ * and fman_pcd_fe_stats_scan() re-checks it against the tables on every resume.
+ * The work item never runs concurrently with itself, so a static cursor is safe.
+ */
+#define ASK_STATS_SCAN_SLICE	32	/* chunks per run */
+static u32 ask_stats_scan_cursor;
+
 static void ask_stats_scan_fn(struct work_struct *w)
 {
 	struct ask_flow_table *t = ask_flow_default_table();
 	struct fman *fm = ask_hw_get_fman();
-	u32 cursor = 0;
-	int rc;
+	unsigned long next = ASK_STATS_SCAN_PERIOD;
+	int rc, n = 0;
 
 	if (t && fm && atomic_read(&t->num_hw_backed)) {
 		do {
 			/* one RCU section per chunk, not per record */
 			rcu_read_lock();
 			rc = fman_pcd_fe_stats_scan(fm, FMAN_PCD_FE_OWNER_ASK,
-						    &cursor, ASK_STATS_SCAN_BUDGET,
+						    &ask_stats_scan_cursor,
+						    ASK_STATS_SCAN_BUDGET,
 						    ask_stats_scan_record, t);
 			rcu_read_unlock();
 			cond_resched();
-		} while (rc == 0 && !READ_ONCE(ask_stats_scan_stopped));
+		} while (rc == 0 && ++n < ASK_STATS_SCAN_SLICE &&
+			 !READ_ONCE(ask_stats_scan_stopped));
+		if (rc == 0)
+			next = 1;	/* pass not finished: next slice */
+	} else {
+		ask_stats_scan_cursor = 0;
 	}
 	if (!READ_ONCE(ask_stats_scan_stopped))
-		queue_delayed_work(ask_ctrl_wq, &ask_stats_scan_work,
-				   ASK_STATS_SCAN_PERIOD);
+		queue_delayed_work(ask_ctrl_wq, &ask_stats_scan_work, next);
 }
 
 /*
@@ -7897,7 +7914,8 @@ int ask_flow_offload_init(void)
 	queue_delayed_work(ask_ctrl_wq, &ask_flow_pending_poll_work,
 			   msecs_to_jiffies(ASK_FLOW_PENDING_POLL_INTERVAL_MS));
 
-	/* F-315: batched hardware stats, once a second while flows are offloaded. */
+	/* F-315: batched hardware stats, a pass every 3 s while flows are offloaded. */
+	ask_stats_scan_cursor = 0;
 	WRITE_ONCE(ask_stats_scan_stopped, false);
 	queue_delayed_work(ask_ctrl_wq, &ask_stats_scan_work, HZ);
 
