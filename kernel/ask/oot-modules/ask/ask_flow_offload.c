@@ -713,7 +713,6 @@ enum ask_g3_subsys {
 
 static int ask_policy_epoch_snapshot(u64 *epoch_out);
 static bool ask_policy_epoch_is_current(u64 epoch);
-static void ask_policy_bump_epoch(void);
 static u64 ask_policy_mark_g3_dirty(enum ask_g3_subsys subsys);
 static void ask_policy_mark_g3_settled(enum ask_g3_subsys subsys, u64 epoch);
 static void ask_policy_note_unresolved(u32 count, bool identity_lost);
@@ -6945,13 +6944,6 @@ static void ask_policy_bump_epoch_locked(void)
 		ask_policy_epoch_exhausted = true;
 	else
 		ask_policy_epoch++;
-}
-
-static void ask_policy_bump_epoch(void)
-{
-	spin_lock_bh(&ask_policy_lock);
-	ask_policy_bump_epoch_locked();
-	spin_unlock_bh(&ask_policy_lock);
 }
 
 static u64 ask_policy_mark_g3_dirty(enum ask_g3_subsys subsys)
