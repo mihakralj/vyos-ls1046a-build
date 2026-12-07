@@ -21,7 +21,7 @@ on:
         type: string
         required: true
       build_version:
-        description: 'Release/build version string (e.g., 2026.08.16-0240-rolling)'
+        description: 'Release/build version string (e.g., 2026.08.16-0240-frontier)'
         type: string
         required: false
         default: 'unknown'
@@ -31,10 +31,10 @@ on:
         required: false
         default: 'main'
       release_type:
-        description: 'Release type (e.g., Rolling)'
+        description: 'Release type (e.g., Frontier)'
         type: string
         required: false
-        default: 'Rolling'
+        default: 'Frontier'
       image_iso:
         description: 'GitHub release ISO asset filename from build_iso.outputs.image_iso'
         type: string
@@ -46,7 +46,7 @@ on:
         required: false
         default: ''
       release_tag:
-        description: 'GitHub release tag (e.g. nxp-ask or 2026.08.16-0240-rolling)'
+        description: 'GitHub release tag (e.g. nxp-ask or 2026.08.16-0240-frontier)'
         type: string
         required: false
         default: ''
