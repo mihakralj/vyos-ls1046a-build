@@ -201,6 +201,24 @@ find vyos-build -name '*.py' -exec \
 # and the first boot on LS1046A hardware is blind — ttyAMA0 is a PL011
 # which does not exist on this SoC (the UART is a Synopsys 8250 at
 # 0x21c0500, exposed as ttyS0).
+### T-FR-C1/C2: versions.lock is the only kernel pin. Write it into the
+# pinned vyos-build defaults.toml so build-vyos-image and
+# bin/ci-build-packages.sh build the kernel sync-kernel-version.sh resolved;
+# a missing file or field fails the build instead of using upstream's value.
+KPIN=$(bash kernel/common/scripts/sync-kernel-version.sh)
+KPIN_VER=$(sed -n 's/^KERNEL_VERSION=//p' <<<"$KPIN")
+KPIN_REV=$(sed -n 's/^KERNEL_REVISION=//p' <<<"$KPIN")
+[ -n "$KPIN_VER" ] && [ -n "$KPIN_REV" ] || { echo "::error::kernel pin did not resolve: $KPIN"; exit 1; }
+for f in kernel_version kernel_revision; do
+  grep -q "^${f}[[:space:]]*=" vyos-build/data/defaults.toml || {
+    echo "::error::vyos-build/data/defaults.toml has no ${f}"; exit 1; }
+done
+sed -i \
+  -e "s/^kernel_version[[:space:]]*=.*/kernel_version = \"${KPIN_VER}\"/" \
+  -e "s/^kernel_revision[[:space:]]*=.*/kernel_revision = \"${KPIN_REV}\"/" \
+  vyos-build/data/defaults.toml
+echo "### defaults.toml kernel pin: $(sed -n 's/^SOURCE=//p' <<<"$KPIN")"
+grep -E '^kernel_(version|revision)[[:space:]]*=' vyos-build/data/defaults.toml
 if [ -f vyos-build/data/defaults.toml ]; then
   sed -i \
     -e 's/^\(\s*console_type\s*=\s*\)"ttyAMA"/\1"ttyS"/' \

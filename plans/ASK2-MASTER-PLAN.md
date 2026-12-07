@@ -192,10 +192,9 @@ Findings that shape §4.10:
 1. **Upstream VyOS has not moved.** `vyos-build` `rolling` still pins kernel
    6.18.65 and `debian_distribution = "bookworm"` (Dockerfile
    `bookworm-slim`), and builds VPP from `stable/2510`. Every port below is ours;
-   there is no upstream VyOS CI to lean on. Our daily `sync-versions-lock.yml`
-   copies that 6.18 pin into `versions.lock` on `main` and `dpaa1`, and
-   `defaults.toml` outranks the pin, so a Frontier kernel pin would be reverted
-   until T-FR-C2 lands.
+   there is no upstream VyOS CI to lean on. `versions.lock` is the only kernel
+   pin (T-FR-C2): CI writes it into the pinned vyos-build `defaults.toml`, and
+   the daily `sync-versions-lock.yml` only reports upstream drift.
 2. **Kernel patch replay (seven common fixes: `130 135 140 145 150 155 165`,
    applied in order with `git apply --3way` to the six upstream files they
    touch).** 6.18.65: 7 of 7. 7.3.8: 6 of 7; fix `155` (direct dst and revoke)
@@ -737,8 +736,8 @@ the current owners and gates are below.
 1. **One authoritative pin set.** `versions.lock` names all resolved inputs by
    immutable revision. `sync-versions-lock.yml`, `defaults.toml`, package
    builders and CI must not silently overwrite or resolve a different kernel
-   pin. The daily upstream sync currently writes Linux 6.18.65 on `main` and
-   `dpaa1`; C2 must replace that behavior before changing the Frontier pin.
+   pin. The kernel pin meets this (T-FR-C2); the other inputs still have to
+   move into the lock (T-FR-C1).
 2. **One variable per board run.** Build several candidates in CI if useful,
    but each DUT step changes only one layer from the last passing combination.
    Keep the last good revision and manifest per layer for bisection.
@@ -785,7 +784,7 @@ Frontier release claim.
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
 | T-FR-C1 | **Single Frontier pin contract.** Make `versions.lock` the sole pin set for kernel, VPP, FRR, strongSwan, libbpf, xdp-tools, iproute2, nftables and `vyos-1x`; record every resolved revision in the release manifest. No edge lock or parallel stable pin. | Two builds from the same lock produce the same package manifest; negative test proves no hidden pin source | none |
-| T-FR-C2 | **One resolver and deliberate upstream sync.** Replace competing `defaults.toml`, `sync-kernel-version.sh`, package-builder and DTB fallbacks with one authoritative resolver; accept `-rcN`, verify source commit/hash and stop the daily sync from reverting a Frontier kernel pin. | Every consumer resolves the same kernel revision; disagreement fails; stable and `-rcN` pins resolve reproducibly | C1 |
+| T-FR-C2 | **One resolver and deliberate upstream sync.** Status: kernel pin done. `sync-kernel-version.sh` resolves env, then `versions.lock`, never a vyos-build `defaults.toml`; `bin/ci-setup-vyos-build.sh` writes the pin into the pinned vyos-build `defaults.toml` (fails if a field is missing), so `build-vyos-image` and `bin/ci-build-packages.sh` agree; `sync-versions-lock.yml` only reports drift (`--fetch --check`, read-only). Open: `-rcN` pins, source commit/hash verification. Replace competing `defaults.toml`, `sync-kernel-version.sh`, package-builder and DTB fallbacks with one authoritative resolver; accept `-rcN`, verify source commit/hash and stop the daily sync from reverting a Frontier kernel pin. | Every consumer resolves the same kernel revision; disagreement fails; stable and `-rcN` pins resolve reproducibly | C1 |
 | T-FR-C3 | **Fail-closed kernel patching.** Make any partial patch failure fatal and verify configured Kconfig symbols survive `olddefconfig`. | A forced reject and dropped-symbol test each fail with the responsible patch/symbol named | C1 |
 | T-FR-C4 | **Upstream radar and patch replay.** Extend the weekly report to replay every kernel patch group and fixup, all 37 VPP patches against `stable/2610` and `master`, and VyOS patches against rolling; watch the affected flowtable, XDP, DPAA, FMan, QBMan, CAAM, WireGuard and arm64 SIMD paths. | Weekly per-patch report names rejects and watched-file changes; an intentional conflict is caught | C1 |
 | T-FR-C5 | **Frontier debug flavor.** Compose KUnit/lockdep and KASAN; evaluate KFENCE, UBSAN bounds, `DEBUG_ATOMIC_SLEEP`, SLUB debug and kmemleak. Correctness only, never for performance claims. | S0 and S1 run with no untriaged report; each report is classified | C3, K1 |
