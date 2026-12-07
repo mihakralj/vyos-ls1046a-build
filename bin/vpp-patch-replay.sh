@@ -19,7 +19,11 @@ for p in "$P"/patches/vpp/*.patch; do
         ok=$((ok + 1))
     else
         rej+=("$(basename "$p")")
+        # Leave no am session or conflict behind, or every later patch fails too.
         git -C "$V" am --abort >/dev/null 2>&1 || true
+        rm -rf "$V/.git/rebase-apply"
+        git -C "$V" reset -q --hard
+        git -C "$V" clean -fdq
     fi
 done
 echo "vpp-patch-replay $REF: applied=$ok rejected=${#rej[@]} [${rej[*]}]"
