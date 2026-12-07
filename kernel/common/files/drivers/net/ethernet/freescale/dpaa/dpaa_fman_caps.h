@@ -215,7 +215,7 @@ struct fman_cc_static_tree {
  *   Parser \u2192 CC \u2192 HM \u2192 QMan
  *
  * Gated on FMAN_CAP_HM_NODES which lights up automatically on ucode
- * 210+ silicon (verified on Mono Gateway DK 2026-05-28 — "Microcode
+ * 210+ silicon (verified on LS1046A board 2026-05-28 — "Microcode
  * version 210.10.1 for LS1043 r1.0" advertises HM_NODES per the
  * dpaa_fman_caps_from_id() string parser).
  *
@@ -498,7 +498,7 @@ int dpaa_get_tx_fqid(struct net_device *dev, u32 queue, u32 *fqid);
  * for ASK2 flowtable bridge and vyos-1x firewall policer offload.
  *
  * Gated on FMAN_CAP_POLICER_TRTCM which lights up automatically on
- * ucode 210+ silicon (verified on Mono Gateway DK 2026-05-28 -- the
+ * ucode 210+ silicon (verified on LS1046A board 2026-05-28 -- the
  * standard 210.10.1 QEF blob advertises POLICER_TRTCM per the
  * dpaa_fman_caps_from_id() string parser).
  *

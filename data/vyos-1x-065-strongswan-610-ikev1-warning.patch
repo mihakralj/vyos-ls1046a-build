@@ -1,0 +1,37 @@
+diff --git a/src/conf_mode/vpn_ipsec.py b/src/conf_mode/vpn_ipsec.py
+index eba74a2..986b560 100644
+--- a/src/conf_mode/vpn_ipsec.py
++++ b/src/conf_mode/vpn_ipsec.py
+@@ -322,22 +322,21 @@ def verify(ipsec):
+                 used_ike_groups.add(peer_conf['ike_group'])
+ 
+         for ike_name, ike_config in ipsec['ike_group'].items():
+-            # T9320: warn about the upcoming IKEv1 removal in StrongSwan.
++            # T-OA-B9 / strongSwan 6.1.0: IKEv1 is disabled by default in
++            # strongSwan 6.1.0. Warn loudly on explicit ikev1 (tunnel will not
++            # establish) without failing boot for unrelated IKEv2 peers.
+             key_exchange = ike_config.get('key_exchange')
+             if key_exchange == 'ikev1':
+-                # Explicit IKEv1: the connection will stop working once
+-                # StrongSwan removes IKEv1 support.
+-                DeprecationWarning(
+-                    f'IKE group "{ike_name}" uses deprecated IKEv1, which will be '
+-                    'removed in the future. Please migrate this configuration to IKEv2.'
++                Warning(
++                    f'IKE group "{ike_name}" configures IKEv1, which is disabled '
++                    'in strongSwan 6.1.0. This connection will not establish; '
++                    'migrate key-exchange to ikev2.'
+                 )
+             elif key_exchange is None and ike_name in used_ike_groups:
+-                # T9320: without an explicit key-exchange the group still
+-                # accepts incoming IKEv1 connections when acting as a responder.
+                 DeprecationWarning(
+-                    f'IKE group "{ike_name}" has no key-exchange set and will still '
+-                    'accept incoming deprecated IKEv1 connections. IKEv1 will be '
+-                    'removed in the future; please set key-exchange to IKEv2.'
++                    f'IKE group "{ike_name}" has no key-exchange set. strongSwan '
++                    '6.1.0 disables IKEv1 by default and negotiates IKEv2 only; '
++                    'set key-exchange to ikev2 explicitly.'
+                 )
+             for proposal, proposal_config in ike_config.get('proposal', {}).items():
+                 if 'encryption' in proposal_config and 'prf' not in proposal_config:

@@ -1,7 +1,7 @@
 # Hardware-offload test catalogue and regression plan
 
 2026-10-26. This plan lists every test that shows a hardware-offload capability
-working on the Mono Gateway (LS1046A). It covers three stacks:
+working on the LS1046A board (LS1046A). It covers three stacks:
 
 | Label | Stack | Fast path | Board(s) |
 |---|---|---|---|

@@ -20,7 +20,7 @@ moved from `kernel/flavors/ask/` to `kernel/ask/` at the same time. `ask.ko`
 ships in every image, dormant until
 `set interfaces ethernet eth<n> offload ipv4|ipv6` engages it per-interface at
 runtime. The 210-series FMan microcode (loaded by U-Boot from SPI flash on
-every shipped Mono Gateway) is unchanged — ASK2 sits on top of it without
+every shipped LS1046A board) is unchanged — ASK2 sits on top of it without
 touching the binary.
 
 ## What actually lives here

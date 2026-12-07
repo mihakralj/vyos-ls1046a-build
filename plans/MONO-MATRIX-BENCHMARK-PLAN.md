@@ -1,6 +1,6 @@
-# Mono Gateway Performance Matrix — VyOS Benchmark Plan
+# LS1046A board Performance Matrix — VyOS Benchmark Plan
 
-Companion plan for populating the VyOS columns (`VyOS CPU path` and `VyOS HW offload (ASK2)`) of the public [Mono Gateway Performance Matrix](https://mono-opnsense.sincevic20.com/performance/).
+Companion plan for populating the VyOS columns (`VyOS CPU path` and `VyOS HW offload (ASK2)`) of the public [LS1046A board Performance Matrix](https://mono-opnsense.sincevic20.com/performance/).
 
 ## 1. Local CSV Files & Current Coverage
 

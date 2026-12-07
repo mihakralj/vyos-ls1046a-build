@@ -1,4 +1,4 @@
-# Hardware Overview: Mono Gateway Development Kit
+# Hardware Overview: LS1046A board
 
 The primary source of truth for the physical hardware is the [Mono development kit - hardware description](https://docs.mono.si/gateway-development-kit/hardware-description). This documentation builds on this foundation, and addresses the quirks.
 
@@ -21,7 +21,7 @@ The primary source of truth for the physical hardware is the [Mono development k
 
 >**\*WARNING:** The two m.2 E-key slots have different presented interfaces and pinouts. Compatibility with user-supplied m.2 E-key hardware is not guaranteed, and incorrect use may result in hardware damage. Check the datasheet for your intended m.2 E-key device to establish interface requirements and pin-compatibility. For a list of the tested m.2 devices, and full socket pin-assignments see - [Mono hardware description](https://docs.mono.si/gateway-development-kit/hardware-description#supported-cards)
 
-The Mono Gateway Development Kit is an extremely versatile device, and its design enables user-recovery in an abnormally wide range of scenarios. Even if rendered *'bricked'* and unbootable, the device still may be recovered via a (separate) JTAG hardware debugger probe ([e.g. TC2050](https://www.tag-connect.com/product/tc2050-idc-050-all)).
+The LS1046A board is an extremely versatile device, and its design enables user-recovery in an abnormally wide range of scenarios. Even if rendered *'bricked'* and unbootable, the device still may be recovered via a (separate) JTAG hardware debugger probe ([e.g. TC2050](https://www.tag-connect.com/product/tc2050-idc-050-all)).
 
 ---
 # 2. Boot chain
@@ -137,9 +137,9 @@ For the curious, a full annotated boot sequence from earlier development can be 
 ---
 # 3. Network Port Layout
 
-The port layout on the Mono Gateway can be very confusing due to a hardware quirk that breaks the expected mapping between physical ports, and their logical named order. 
+The port layout on the LS1046A board can be very confusing due to a hardware quirk that breaks the expected mapping between physical ports, and their logical named order. 
 
-The initial (as shipped) Mono Gateway Development Kit firmware applies a cosmetic fix for this (using a `udev` rule at boot-time). However, as [§3.1.1](HARDWARE.md#311-reversion) notes, all subsequent firmware releases ([2026-03-28+](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-03-28--remove-fman-ethernet-alias-ordering-patch-and-dt-aliases)) now revert this for consistency between installed *'Recovery Linux'* environments and the main (eMMC installed) OS, e.g. VyOS.
+The initial (as shipped) LS1046A board firmware applies a cosmetic fix for this (using a `udev` rule at boot-time). However, as [§3.1.1](HARDWARE.md#311-reversion) notes, all subsequent firmware releases ([2026-03-28+](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-03-28--remove-fman-ethernet-alias-ordering-patch-and-dt-aliases)) now revert this for consistency between installed *'Recovery Linux'* environments and the main (eMMC installed) OS, e.g. VyOS.
 
 **Root cause** - The hardware network devices are enumerated out of step with their physical presentation, as 1,2,0,3,4, whereas one might more routinely expect 0,1,2,3,4. This is an entirely cosmetic issue, but it remains a source of persistent confusion amongst new users updating from the initial stock firmware.
 
@@ -275,7 +275,7 @@ In addition to the headline specification outlined in §1, many further HW desig
 ### 4.2.2 Role of the Reset Code Word (RCW)
 \<Purpose, impact on SoC I/O\>
 
-### 4.2.3 SERDES configuration in Mono Gateway Development Kit
+### 4.2.3 SERDES configuration in LS1046A board
 \<Map SerDes lanes to devices/functions\>
 
 ## 4.3 Known limitations + workarounds

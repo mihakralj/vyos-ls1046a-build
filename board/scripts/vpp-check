@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vpp-check — VPP AF_XDP Zero-Copy status probe for LS1046A Mono Gateway DK
+# vpp-check — VPP AF_XDP Zero-Copy status probe for LS1046A board
 #
 # Usage:   vpp-check
 #

@@ -23,6 +23,7 @@ patched files, and exercises:
 from pathlib import Path
 import ast
 import importlib.util
+import os
 import re
 import shutil
 import subprocess
@@ -31,7 +32,7 @@ import tempfile
 import types
 
 ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM_REPO = Path("/mnt/builds/vyos-1x")
+UPSTREAM_REPO = Path(os.environ.get("VYOS1X_REPO", "/mnt/builds/vyos-1x"))
 
 
 def pinned_commit() -> str:

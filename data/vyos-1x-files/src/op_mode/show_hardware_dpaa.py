@@ -238,7 +238,7 @@ def get_muram_info():
 
 def show_dpaa(raw: bool = False, ports_only: bool = False, fman_only: bool = False):
     if not _is_ls1046a():
-        print('This platform is not the NXP LS1046A Mono Gateway DK; '
+        print('This platform is not the NXP LS1046A board; '
               'no DPAA1 hardware complex to report.')
         return 2
 

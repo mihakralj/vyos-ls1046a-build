@@ -1,4 +1,4 @@
-# Install VyOS on Mono Gateway without USB (console-only)
+# Install VyOS on LS1046A board without USB (console-only)
 
 > **STATUS: EXPERIMENTAL; RECOVERY DOWNLOAD AND EMMC WRITE VERIFIED.**
 > This guide is published so testers can try it and report back. Every step ends with a **checkpoint**: if the output does not match, stop and file a report (template at the bottom) instead of improvising.
@@ -7,7 +7,7 @@
 
 ## Overview
 
-This installs the published VyOS LS1046A ISO onto a Mono Gateway that currently runs OPNsense/OpenWrt, using **only the serial console and the ability to power-cycle the board**. No USB stick, no DIP switch changes, no PC-side imaging.
+This installs the published VyOS LS1046A ISO onto a LS1046A board that currently runs OPNsense/OpenWrt, using **only the serial console and the ability to power-cycle the board**. No USB stick, no DIP switch changes, no PC-side imaging.
 
 | You need | Why |
 |----------|-----|
@@ -345,7 +345,7 @@ Please open an issue (or post in the Discord thread) with this filled in. A fail
 
 - VyOS version (from Step 1):
 - Previous OS on eMMC: OPNsense/OpenWrt <name and version> / other:
-- Board: Mono Gateway DK / other:
+- Board: LS1046A board / other:
 - NOR boot evidence (known DIP position or startup boot-source indication):
 - `printenv bootcmd` output (Gate 0):
 - Network port used in recovery (eth0/1/2), DHCP or static:

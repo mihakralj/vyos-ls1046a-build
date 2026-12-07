@@ -1,30 +1,53 @@
 # versions.lock — pinned inputs for the consumer build pipeline.
 #
-# Kept in sync with upstream vyos/vyos-build rolling/data/defaults.toml by:
-#   - .github/workflows/auto-build.yml (main publish job)
-#   - .github/workflows/sync-versions-lock.yml (daily sync on main and dpaa1)
+# This file is the only kernel pin (T-FR-C1/C2). Every build uses it:
+# bin/ci-setup-vyos-build.sh writes KERNEL_VERSION/KERNEL_REVISION into the
+# pinned vyos-build data/defaults.toml, so no consumer reads upstream's value.
+# .github/workflows/sync-versions-lock.yml only reports upstream drift daily;
+# bump deliberately with:
+#     bash kernel/common/scripts/sync-kernel-version.sh --fetch --update
+# The main publish job (auto-build.yml) writes back the kernel it built.
 #
 # Sourced by kernel/common/scripts/*. Each variable uses `: "${VAR:=...}"` so
 # an env-var override (e.g. `KERNEL_VERSION=6.18.64 bash …`) wins over the
 # default.
-#
-# Override hierarchy (highest precedence first):
-#   1. KERNEL_VERSION env var
-#   2. --fetch / SYNC_FETCH_UPSTREAM=1  ← live vyos/vyos-build rolling/data/defaults.toml
-#   3. vyos-build/data/defaults.toml `kernel_version`  ← AUTO-TRACKED
-#      (resolved by kernel/common/scripts/sync-kernel-version.sh)
-#   4. The pin below
-#
-# To re-sync this file manually against live upstream vyos-build, run:
-#     bash kernel/common/scripts/sync-kernel-version.sh --fetch --update
 
 # ── Kernel ─────────────────────────────────────────────────────────────
-# Persistent pin synchronized with upstream vyos/vyos-build data/defaults.toml.
 : "${KERNEL_VERSION:=6.18.65}"
 : "${KERNEL_SERIES:=6.18}"
 # VyOS internal revision (vyos-build T9591): release = <version>-<revision>-vyos.
 : "${KERNEL_REVISION:=1}"
 export KERNEL_VERSION KERNEL_SERIES KERNEL_REVISION
+# Next Frontier ladder step (T-FR-K1): the weekly patch-rot check replays the
+# stack on the newest stable tag of this series (advisory).
+: "${FRONTIER_KERNEL_SERIES:=7.3}"
+export FRONTIER_KERNEL_SERIES
+
+# ── vyos-build (T-OA-B4 pinned input) ──────────────────────────────────
+# Pinned upstream vyos/vyos-build commit SHA so builds are reproducible
+# instead of following a moving rolling HEAD. Update deliberately after
+# checking data/vyos-build-*.patch and kernel_version compatibility.
+: "${VYOS_BUILD_COMMIT:=22325421cc64772cae9f358593874641d4bffcf2}"
+export VYOS_BUILD_COMMIT
+
+# ── strongSwan (T-OA-B9 security update: 6.1.0 fixes CVE-2026-78123..78135) ──
+: "${STRONGSWAN_TAG:=debian/6.1.0-2}"
+: "${STRONGSWAN_COMMIT:=1dd7e0f9c3e2e2ba224c7707242fb876d41c2455}"
+: "${STRONGSWAN_PKG_VER:=6.1.0-2+vyos0}"
+export STRONGSWAN_TAG STRONGSWAN_COMMIT STRONGSWAN_PKG_VER
+
+# ── OpenSSH (T-FR-PQ4: mlkem768x25519-sha256, built on bookworm) ─────────
+# Debian unstable packaging commit (salsa ssh-team/openssh master).
+: "${OPENSSH_COMMIT:=9445cf858d795b70cc8289d816f0f0e4d5cef06d}"
+: "${OPENSSH_DEB_VER:=1:10.6p2-1}"
+: "${OPENSSH_PKG_VER:=1:10.6p2-1+vyos0}"
+export OPENSSH_COMMIT OPENSSH_DEB_VER OPENSSH_PKG_VER
+
+# ── wireguard-tools (T-FR-N1: current release on bookworm) ──────────────
+: "${WIREGUARD_TOOLS_TAG:=debian/1.0.20260223-2}"
+: "${WIREGUARD_TOOLS_COMMIT:=6d5a599288e7b3cd732d7984e0ccee1cf0e4433c}"
+: "${WIREGUARD_TOOLS_PKG_VER:=1.0.20260223-2+vyos0}"
+export WIREGUARD_TOOLS_TAG WIREGUARD_TOOLS_COMMIT WIREGUARD_TOOLS_PKG_VER
 
 # ── Cross-compile (skipped automatically when uname -m == aarch64) ─────
 : "${ARCH:=arm64}"

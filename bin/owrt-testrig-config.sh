@@ -1,5 +1,5 @@
 #!/bin/sh
-# Put an OpenWrt NXP-ASK DUT (Mono Gateway LS1046A) into the bin/testrig-* data-path layout.
+# Put an OpenWrt NXP-ASK DUT (LS1046A board LS1046A) into the bin/testrig-* data-path layout.
 # Run on the DUT as root (POSIX sh), or from a workstation:
 #   ssh root@192.168.1.70 'sh -s' < bin/owrt-testrig-config.sh
 # Prerequisite: bin/owrt-strip-network.sh already ran (eth0 = DHCP mgmt, nothing else).

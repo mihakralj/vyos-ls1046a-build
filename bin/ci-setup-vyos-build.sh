@@ -142,6 +142,35 @@ else
   echo "### build-vyos-image vyos-1x checkout fallback already present (or file missing) — skipping"
 fi
 
+### build-vyos-image: stamp the release train as `frontier`.
+#
+# defaults.toml sets release_train = "rolling", which build-vyos-image writes
+# into version.json (`show version`, "Release train") and os-release. It is
+# also the APT suite the VyOS repository pin matches (`Pin: release n=`), so
+# the config value must stay `rolling`; only the displayed stamp changes.
+# Count-gated and idempotent via the sentinel.
+if [ -f "$BVI" ] && ! grep -q 'LS1046A-frontier-train' "$BVI"; then
+  python3 - "$BVI" <<'PYTRAIN'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+reps = [
+    ("'release_train': build_config['release_train'],",
+     "'release_train': 'frontier',  # LS1046A-frontier-train", 1),
+    ("({build_config['release_train']})", "(frontier)", 2),
+]
+for old, new, want in reps:
+    if s.count(old) != want:
+        sys.stderr.write(f'FATAL: expected {want} x {old!r}, found {s.count(old)}\n')
+        sys.exit(1)
+    s = s.replace(old, new)
+open(path, 'w').write(s)
+print('### Patched build-vyos-image release train stamp to frontier')
+PYTRAIN
+else
+  echo "### build-vyos-image frontier train stamp already present (or file missing) — skipping"
+fi
+
 ### Remove --uefi-secure-boot from grub-install
 # U-Boot boots via booti (not bootefi) so no EFI runtime is present.
 # grub-install --uefi-secure-boot calls efibootmgr which fails with exit 1
@@ -172,6 +201,24 @@ find vyos-build -name '*.py' -exec \
 # and the first boot on LS1046A hardware is blind — ttyAMA0 is a PL011
 # which does not exist on this SoC (the UART is a Synopsys 8250 at
 # 0x21c0500, exposed as ttyS0).
+### T-FR-C1/C2: versions.lock is the only kernel pin. Write it into the
+# pinned vyos-build defaults.toml so build-vyos-image and
+# bin/ci-build-packages.sh build the kernel sync-kernel-version.sh resolved;
+# a missing file or field fails the build instead of using upstream's value.
+KPIN=$(bash kernel/common/scripts/sync-kernel-version.sh)
+KPIN_VER=$(sed -n 's/^KERNEL_VERSION=//p' <<<"$KPIN")
+KPIN_REV=$(sed -n 's/^KERNEL_REVISION=//p' <<<"$KPIN")
+[ -n "$KPIN_VER" ] && [ -n "$KPIN_REV" ] || { echo "::error::kernel pin did not resolve: $KPIN"; exit 1; }
+for f in kernel_version kernel_revision; do
+  grep -q "^${f}[[:space:]]*=" vyos-build/data/defaults.toml || {
+    echo "::error::vyos-build/data/defaults.toml has no ${f}"; exit 1; }
+done
+sed -i \
+  -e "s/^kernel_version[[:space:]]*=.*/kernel_version = \"${KPIN_VER}\"/" \
+  -e "s/^kernel_revision[[:space:]]*=.*/kernel_revision = \"${KPIN_REV}\"/" \
+  vyos-build/data/defaults.toml
+echo "### defaults.toml kernel pin: $(sed -n 's/^SOURCE=//p' <<<"$KPIN")"
+grep -E '^kernel_(version|revision)[[:space:]]*=' vyos-build/data/defaults.toml
 if [ -f vyos-build/data/defaults.toml ]; then
   sed -i \
     -e 's/^\(\s*console_type\s*=\s*\)"ttyAMA"/\1"ttyS"/' \
@@ -472,7 +519,7 @@ cp board/scripts/99-dpaa1-offloads.rules "$CHROOT/etc/udev/rules.d/99-dpaa1-offl
 cp board/scripts/99-nf-flowtable-wq.rules "$CHROOT/etc/udev/rules.d/99-nf-flowtable-wq.rules"
 cp board/scripts/99-ls1046a-cpufreq.rules "$CHROOT/etc/udev/rules.d/99-ls1046a-cpufreq.rules"
 
-### Board-level power-off GPIO hook (Mono Gateway DK).
+### Board-level power-off GPIO hook (LS1046A board).
 ###
 ### LS1046A has no working PSCI/ACPI poweroff and the on-board PMIC is
 ### gated by gpiochip2 line 21 (global sysfs number 597). systemd-shutdown
@@ -716,7 +763,7 @@ exec /usr/libexec/vyos/mcp-stdio-endpoint.py "$@"
 MCPWRAP
 chmod +x "$CHROOT/usr/local/bin/vyos-mcp"
 
-### Mono Gateway DK LP5812 status LED control: `led` (Python 3) supports
+### LS1046A board LP5812 status LED control: `led` (Python 3) supports
 ### three input forms — palette index, four decimals R G B W, and 8-digit
 ### hex RRGGBBWW. Auto-creates /config/led.json with a 32-entry default
 ### palette on first run; the palette persists across reboots via the

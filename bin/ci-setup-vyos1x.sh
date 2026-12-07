@@ -88,13 +88,17 @@ cp -a data/vyos-1x-files "$PATCH_STAGING/"
 # regenerated and checked against, so a build is reproducible and upstream
 # drift shows up in patch-rot-check.yml instead of a silent rebuild (the CI
 # cache key once held the literal word "rolling" and hid T3871 for days).
-# 2026-11-08: moved from 91bf0ef51 to 908f67c4f, past T3871 (c73faac7f,
-# slot-anchored interface mapping store): patch 027 now orders LS1046A FMan
-# ports in ifname_store.canonical_sort_key, 047 is gone, and our interface
-# migrations moved to 35-to-36/36-to-37 behind upstream's 34-to-35. Move the
-# pin only with the whole stack re-checked (git apply --3way, in order) and
-# a board install verified (eth0 must stay the management port).
-VYOS1X_COMMIT=908f67c4f5ed46a55aeee9744a913efecd06e358
+# 2026-12-06: moved from 908f67c4f to f307bdf31 (rolling HEAD, +175 commits):
+# upstream T9638 superseded 015 (lscpu --json on ARM64) and T9635 superseded
+# 060 (image_installer kdump auto default), both retired; upstream T6513 took
+# interfaces/35-to-36 so our ASK2 migrations moved to 36-to-37/37-to-38
+# (37-to-38 runs both 34-to-35 and 35-to-36 idempotently for upgrades from
+# older LS1046A configs); refreshed 010, 031 (moved ASK/VPP mutex read into
+# get_config for test_configd_inspect), and 059. Move the pin only with the
+# whole stack re-checked (git apply --3way, in order) and a board install
+# verified (eth0 must stay the management port).
+VYOS1X_COMMIT=f307bdf31965576ca0e775dcb071d8309063a7ae
+VYOS1X_COMMIT_DATE=2026-12-03T14:25:06+02:00
 cat > "$VYOS1X_BUILD/package.toml" <<'EOF'
 [[packages]]
 name = "vyos-1x"
@@ -105,16 +109,13 @@ pre_build_hook = '''
   rm -f /tmp/xml_cache.json || sudo rm -f /tmp/xml_cache.json || true
   cp ../ls1046a-patches/reftree.cache data/reftree.cache
   sed -i 's/all: clean copyright/all: clean/' Makefile
-  # Remove packages not available for ARM64 from dependencies, plus sub-packages
-  # that ci-build-packages.sh intentionally does NOT build (jool, nat-rtsp, qat,
-  # mlnx, realtek-r8126, realtek-r8152, ipt-netflow, igb, ixgbe, ixgbevf —
-  # see bin/ci-build-packages.sh for the rationale).  Stripping at sed-time
-  # (pre-patch) keeps debian/control's blob SHA stable for any later git apply
-  # --3way calls that depend on the upstream blob hash.
-  sed -i '/accel-ppp-ng/d' debian/control
+  # Remove x86/non-LS1046A NIC and QAT sub-packages that ci-build-packages.sh
+  # intentionally does NOT build. accel-ppp-ng, jool (nat64), nat-rtsp (rtsp),
+  # and vyos-ipt-netflow ARE built and shipped for LS1046A (Milestone 1:
+  # T-OA-A1..A3, T-OA-B1), so keep their debian/control dependencies intact.
   # Strip whole "# For X" / "# End X" guard blocks so the leading comment and
   # the trailing comment go away together with the body.
-  for blk in nat64 'system conntrack modules rtsp' 'qat' 'mellanox' 'realtek-r8126' 'realtek-r8152' 'ipt-netflow' 'intel-igb' 'intel-ixgbe' 'intel-ixgbevf'; do
+  for blk in 'qat' 'mellanox' 'realtek-r8126' 'realtek-r8152' 'intel-igb' 'intel-ixgbe' 'intel-ixgbevf'; do
     sed -i "/^# For \"${blk}\"$/,/^# End \"${blk}\"$/d" debian/control
   done
   # Relax pylint --errors-only to ignore checks added in pylint 3.x that
@@ -141,6 +142,12 @@ ignore-patterns=.*\\.graphql$,.*\\.tmpl$
 [MESSAGES CONTROL]
 disable=E0602,E0611,E1111,possibly-used-before-assignment,assigning-from-no-return
 PYLINTRC
+  # Upstream Makefile now passes --disable=all --enable=E,F,W0611
+  # --disable=relative-beyond-top-level on the CLI, which overrides .pylintrc's
+  # disable= list, and expanded PYLINT_FILES to src/services/api/{graphql,rest}
+  # and python/vyos/xml_ref/ (which import runtime-only/trixie deps like
+  # ariadne, graphql, makefun, and pydantic v2 model_dump absent on bookworm).
+  sed -i 's|--disable=relative-beyond-top-level|--disable=relative-beyond-top-level,E0401,E0602,E0611,E1101,E1111,possibly-used-before-assignment,assigning-from-no-return|' Makefile
   patch_fail=0
   # Drop a .gitattributes that wires Mergiraf as the merge driver for
   # source-language files. git apply --3way only consults attributes in
@@ -186,25 +193,14 @@ GITATTR
     echo "::error::legacy DPAA PMD unbind path is still present in vpp.py" >&2
     patch_fail=1
   fi
-  # Neuter the upstream Makefile `test:` target's nose2 invocation.
-  # debian/rules:51 (override_dh_auto_build) runs `make test`, which on
-  # the vyos-1x trunk Makefile (line 106) is
-  #     PYTHONPATH=python/ python3 -m nose2 -v
-  # That suite includes tests/test_utils_network.py::test_check_port_availability
-  # which probes 127.0.0.1:8080. On our self-hosted Cobalt 100 runner port
-  # 8080 is intermittently bound (leftover lighttpd / accel-ppp-ng API from
-  # prior builds) so the assertion `assertTrue(check_port_availability(...))`
-  # fails, dpkg-buildpackage exits 2, build.py logs
-  # "Failed to build package vyos-1x: ... ignoring", NO .deb is produced,
-  # and live-build chroot_install silently substitutes the unpatched
-  # upstream vyos-1x from the VyOS apt repo. Result: ISO ships without
-  # LS1046A patches → `add system image` writes a boot dir with no
-  # mono-gw.dtb → unbootable installs requiring U-Boot recovery.
-  # Diagnosed from CI run 26142046765 (2026-05-20). Keep the python3 -m
-  # compileall syntax check on the prior recipe line — that one never
-  # flakes and is a genuine safety net.
-  sed -i 's|^\tPYTHONPATH=python/ python3 -m nose2.*|\ttrue|' Makefile
-  echo "### VERIFY: Makefile test target after neuter:"
+  # T-OA-B3: Run the upstream vyos-1x nose2 unit-test suite inside an isolated
+  # network namespace (`unshare --net`) so tests/test_utils_network.py's
+  # 127.0.0.1:8080 availability probe can never collide with host services on
+  # the persistent self-hosted runner (CI run 26142046765). Any real unit-test
+  # failure fails dpkg-buildpackage and aborts the build (ci-build-packages.sh
+  # refuses to continue without a freshly packaged vyos-1x .deb).
+  sed -i 's|^\tPYTHONPATH=python/ python3 -m nose2.*|\tunshare --net bash -ec "ip link set lo up \&\& PYTHONPATH=python/ python3 -m nose2 -v"|' Makefile
+  echo "### VERIFY: Makefile test target (isolated netns nose2):"
   grep -A2 '^test:' Makefile | head -4
   # NOTE: a trailing `[ X ] && cmd && exit 1` chain returns 1 when the test
   # is FALSE (patch_fail=0), and as the LAST statement in the hook that 1

@@ -97,7 +97,7 @@ def main():
         print(f'fan-pid-failsafe: cannot read board compatibility: {error}', file=sys.stderr, flush=True)
         return 1
     if b'mono,gateway-dk' not in board:
-        print('fan-pid-failsafe: not a Mono Gateway DK, skipping', file=sys.stderr, flush=True)
+        print('fan-pid-failsafe: not a LS1046A board, skipping', file=sys.stderr, flush=True)
         return 0
 
     pending = set(DUTY_REGISTERS)

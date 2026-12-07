@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # xsk-zc-check — print the DPAA1 AF_XDP true-zero-copy RX gate-counter suite
-# for the LS1046A Mono Gateway DK, with sub-increment-4 entry-gate verdict.
+# for the LS1046A board, with sub-increment-4 entry-gate verdict.
 #
 # Usage:   xsk-zc-check [if0 if1 ...]      (default: eth3 eth4 — the SFP+ ports)
 #

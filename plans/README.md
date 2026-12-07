@@ -9,11 +9,12 @@ Last consolidated: 2026-10-15. Completed ASK2 work and old result tables are
 archived; the master plan is the only task queue. Full feature parity is
 still open, independently of routed/NAT/VLAN throughput parity.
 
-## ASK2 hardware offload
+## ASK2 backend and Frontier hardware offload
 
 | Document | Owns |
 |---|---|
-| [`ASK2-MASTER-PLAN.md`](ASK2-MASTER-PLAN.md) | **The authoritative task list:** missing vendor features, dependencies, acceptance, consolidation and defects. Absorbs the rewrite plan's pending work. Start here. |
+| [`ASK2-MASTER-PLAN.md`](ASK2-MASTER-PLAN.md) | **The authoritative VyOS Frontier task list:** one R&D build line, current kernel/package porting, ASK2 capability work, candidate hardware backends, VyView, dependencies, qualification and defects. Start here. |
+| VyView (planned) | Read-only integrated GUI for Frontier operational state and feature visibility; the master plan §4.10 U owns the design and delivery gates. |
 | [`ASK2-PRIORITIZED-TASKS.md`](ASK2-PRIORITIZED-TASKS.md) | Ordered P0–P10 view of the master plan with status, gates and rig constraints (snapshot 2026-10-21; subordinate to the master plan). |
 | [`ASK2-VENDOR-PARITY.md`](ASK2-VENDOR-PARITY.md) | Current comparison scope, paired 10×10 method, evidence still required and verdict contract. Old single-run and A6 tables are archived, not current acceptance. |
 | [`ASK2-VENDOR-ASK-REVIEW.md`](ASK2-VENDOR-ASK-REVIEW.md) | Review of vendor ASK mono-1.2.2 (CMM retired, flowtable adapter) and the recommendations R1–R14 it implies for ASK2. Accepted items move into the master plan. |

@@ -1,5 +1,5 @@
 /* fmtrace.c -- kprobe-based execution tracer for the vendor FMan PCD
- * built-in kernel functions on .116 (real NXP OpenWrt/Mono gateway-dk
+ * built-in kernel functions on .116 (real NXP OpenWrt/LS1046A board-dk
  * board). Read-only observation only: kprobes/kretprobes + bounded
  * copy_from_kernel_nofault() reads, never writes anything, never
  * modifies control flow (all handlers return 0 / do nothing to regs).

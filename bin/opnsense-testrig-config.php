@@ -1,5 +1,5 @@
 <?php
-// Put an OPNsense NXP-ASK DUT (Mono Gateway LS1046A) into the bin/testrig-* data-path layout.
+// Put an OPNsense NXP-ASK DUT (LS1046A board LS1046A) into the bin/testrig-* data-path layout.
 // Run on the DUT as root:  php /tmp/opnsense-testrig-config.php /path/to/authorized_key.pub  &&  reboot
 // Edits /conf/config.xml directly (backup: /conf/config.xml.pre-testrig). Idempotent.
 //

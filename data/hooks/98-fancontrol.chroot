@@ -3,7 +3,7 @@
 #
 # fan-pid (data/scripts/fan-pid → /usr/local/bin/fan-pid) is a self-contained
 # Python 3 multi-zone PID controller for the EMC2305 PWM fan on the LS1046A
-# Mono Gateway DK. It replaces lm-sensors `fancontrol` because:
+# LS1046A board. It replaces lm-sensors `fancontrol` because:
 #   - fancontrol drives a single linear curve from one thermal zone, ignoring
 #     the four other LS1046A thermal zones (ddr, serdes, fman, sec)
 #   - PID + max-policy combine yields lower acoustic noise band crossings

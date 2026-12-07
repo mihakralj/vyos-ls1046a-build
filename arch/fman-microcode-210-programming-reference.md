@@ -2,7 +2,7 @@
 
 **Version 2.0.0 · 2026-08-06 · HADS 1.0.0**
 
-**Board:** NXP LS1046A Mono Gateway DK (FMan v3, DPAA1)
+**Board:** NXP LS1046A board (FMan v3, DPAA1)
 **Microcode:** QEF 210.10.1 ("Microcode version 210.10.1 for LS1043 r1.0"), `caps=0x17`
 **Blob:** 51652 bytes, 12851 code words, SPI `mtd3` @ `0x400000`, DT node `/soc/fman@1a00000/fman-firmware/fsl,firmware`
 

@@ -1,4 +1,4 @@
-# CLI Commands & Bundled Tools — Mono Gateway DK (LS1046A)
+# CLI Commands & Bundled Tools — LS1046A board (LS1046A)
 
 Everything this build adds on top of stock VyOS: new configuration commands,
 operational (`show`) commands, shell diagnostics, and third-party tools baked

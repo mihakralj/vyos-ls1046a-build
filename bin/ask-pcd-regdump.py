@@ -11,7 +11,7 @@
 # canonical struct layout, so the offsets are by construction the
 # offsets that the in-tree FMan driver writes to.
 #
-# Target: live LS1046A Mono Gateway DK, FLAVOR=ask, /dev/mem unrestricted
+# Target: live LS1046A board, FLAVOR=ask, /dev/mem unrestricted
 # (CONFIG_STRICT_DEVMEM is not set — verified 2026-05-19 via /proc/config.gz).
 #
 

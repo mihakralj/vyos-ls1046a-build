@@ -1,7 +1,10 @@
-name: Sync versions.lock with upstream vyos-build
+name: Report upstream kernel drift vs versions.lock
 
-# Keeps versions.lock synchronized with upstream vyos/vyos-build
-# rolling/data/defaults.toml on main and dpaa1 between CI releases.
+# versions.lock is the only kernel pin (T-FR-C1/C2), so a Frontier pin must not
+# be reverted behind anyone's back. This job only reports when upstream
+# vyos/vyos-build rolling/data/defaults.toml moves away from the pin on main
+# and dpaa1; bump the pin deliberately with
+#   bash kernel/common/scripts/sync-kernel-version.sh --fetch --update
 # Runs on ubuntu-latest (no self-hosted ARM64 VM wake-up or cost).
 # A push triggers nothing: CI builds run only on explicit workflow_dispatch.
 
@@ -11,36 +14,29 @@ on:
   workflow_dispatch:
 
 jobs:
-  sync:
+  report:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         branch: [main, dpaa1]
-    concurrency:
-      group: sync-versions-lock-${{ matrix.branch }}
-      cancel-in-progress: false
-    name: "sync (${{ matrix.branch }})"
+    name: "drift (${{ matrix.branch }})"
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ matrix.branch }}
           fetch-depth: 1
 
-      - name: Sync versions.lock from upstream vyos-build
-        id: sync
+      - name: Compare versions.lock with upstream vyos-build
         run: |
-          set -euo pipefail
-          bash kernel/common/scripts/sync-kernel-version.sh --fetch --update
-          . versions.lock
-          echo "kernel_release=${KERNEL_VERSION}-${KERNEL_REVISION}" >> "$GITHUB_OUTPUT"
-
-      - name: Commit updated versions.lock
-        uses: stefanzweifel/git-auto-commit-action@v7
-        with:
-          branch: ${{ matrix.branch }}
-          commit_message: "chore: sync versions.lock to upstream kernel ${{ steps.sync.outputs.kernel_release }}"
-          commit_author: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
-          file_pattern: 'versions.lock'
+          set -uo pipefail
+          out=$(bash kernel/common/scripts/sync-kernel-version.sh --fetch --check 2>&1); rc=$?
+          echo "$out"
+          echo "### ${{ matrix.branch }}: $out" >> "$GITHUB_STEP_SUMMARY"
+          case $rc in
+            0) ;;
+            1) echo "::warning title=Kernel pin drift (${{ matrix.branch }})::${out%%$'\n'*}" ;;
+            *) echo "::error::sync-kernel-version.sh failed (rc=$rc)"; exit "$rc" ;;
+          esac

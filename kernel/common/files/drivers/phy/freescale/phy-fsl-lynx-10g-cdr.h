@@ -3,7 +3,7 @@
  * LS1046A Lynx 10G SerDes SGMII CDR-lock recovery state machine.
  *
  * Register layout (LS1046A Reference Manual, Rev 3, Ch. 31, verified on
- * live Mono Gateway DK silicon):
+ * live LS1046A board silicon):
  *   SerDes1 CCSR: 0x01EA0000 (size 0x2000, big-endian 32-bit)
  *   SerDes2 CCSR: 0x01EB0000 (size 0x2000, big-endian 32-bit)
  *   Per-lane block (lanes A..D = 0..3): offset 0x800 + lane * 0x40
