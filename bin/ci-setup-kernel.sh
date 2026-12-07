@@ -3222,9 +3222,6 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # F-336: QMan portal DQRR interrupt period 100 -> 40 us (kernel-path latency).
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_336.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_qman_irq_period.py" "$(pwd)" 2>&1
-    # F-337: EQCR full-ring stall instrumentation (IPsec wedge diagnostic, read-only).
-    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_337.py" 2>&1
-    python3 "${GITHUB_WORKSPACE}/tests/test_qman_eqcr_stall.py" "$(pwd)" 2>&1
     # F-338: arm64 cleans zeroed QMan FQD/PFDR memory to PoC (IPsec FMan-global wedge root cause).
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_338.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_qman_privmem_clean.py" "$(pwd)" 2>&1
