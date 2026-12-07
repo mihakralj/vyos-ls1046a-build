@@ -115,6 +115,7 @@ jobs:
       - name: Fetch pinned vyos-build kernel patches
         run: |
           set -euo pipefail
+          [ -x target/bin/kernel-replay.sh ] || { echo "::notice::no bin/kernel-replay.sh on ${{ matrix.branch }}"; exit 0; }
           . target/versions.lock
           git clone -q --filter=blob:none --no-checkout https://github.com/vyos/vyos-build.git vb-pin
           git -C vb-pin checkout -q "$VYOS_BUILD_COMMIT" -- scripts/package-build/linux-kernel/patches
