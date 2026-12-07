@@ -142,6 +142,35 @@ else
   echo "### build-vyos-image vyos-1x checkout fallback already present (or file missing) — skipping"
 fi
 
+### build-vyos-image: stamp the release train as `frontier`.
+#
+# defaults.toml sets release_train = "rolling", which build-vyos-image writes
+# into version.json (`show version`, "Release train") and os-release. It is
+# also the APT suite the VyOS repository pin matches (`Pin: release n=`), so
+# the config value must stay `rolling`; only the displayed stamp changes.
+# Count-gated and idempotent via the sentinel.
+if [ -f "$BVI" ] && ! grep -q 'LS1046A-frontier-train' "$BVI"; then
+  python3 - "$BVI" <<'PYTRAIN'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+reps = [
+    ("'release_train': build_config['release_train'],",
+     "'release_train': 'frontier',  # LS1046A-frontier-train", 1),
+    ("({build_config['release_train']})", "(frontier)", 2),
+]
+for old, new, want in reps:
+    if s.count(old) != want:
+        sys.stderr.write(f'FATAL: expected {want} x {old!r}, found {s.count(old)}\n')
+        sys.exit(1)
+    s = s.replace(old, new)
+open(path, 'w').write(s)
+print('### Patched build-vyos-image release train stamp to frontier')
+PYTRAIN
+else
+  echo "### build-vyos-image frontier train stamp already present (or file missing) — skipping"
+fi
+
 ### Remove --uefi-secure-boot from grub-install
 # U-Boot boots via booti (not bootefi) so no EFI runtime is present.
 # grub-install --uefi-secure-boot calls efibootmgr which fails with exit 1
