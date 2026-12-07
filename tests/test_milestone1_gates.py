@@ -158,6 +158,9 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path):
     manifest = json.loads((out / "vyos-test-LS1046A-arm64.release-manifest.json").read_text())
     assert manifest["kernel_release"] == "6.18.65-1-vyos"
     assert manifest["audit"]["error_count"] == 0
+    # T-FR-C1/C6: every Frontier userland layer is recorded, even when absent
+    for layer in ("openssh-server", "wireguard-tools", "nftables", "iproute2", "libbpf1", "libxdp1"):
+        assert layer in manifest["key_packages"]
     assert "jool" in manifest["audit"]["handler_kmods_verified"]
     assert "qat_4xxx" in manifest["audit"]["handler_kmods_excluded"]
     assert (out / "vyos-test-LS1046A-arm64.packages.txt").is_file()
