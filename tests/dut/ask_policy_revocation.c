@@ -268,6 +268,14 @@ static int ask_flow_policy_sweep_hw(bool *identity_lost)
 }
 
 #include "ask_policy_state_body.h"
+
+/* Harness-only: the module bumps the epoch under its own callers' locks. */
+static void ask_policy_bump_epoch(void)
+{
+	spin_lock_bh(&ask_policy_lock);
+	ask_policy_bump_epoch_locked();
+	spin_unlock_bh(&ask_policy_lock);
+}
 #include "ask_sw_match_body.h"
 
 /* Mocks to drive real ask_neigh_republish() post-install policy/neigh races. */
