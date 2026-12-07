@@ -843,7 +843,7 @@ jobs:
       status: ${{ (((github.ref_name == 'main' || startsWith(github.ref_name, 'nxp-sdk')) && needs.build_iso.result == 'success' && needs.publish.result == 'success') || (!startsWith(github.ref_name, 'nxp-sdk') && github.ref_name != 'main' && needs.build_iso.result == 'success')) && 'success' || 'failure' }}
       build_version: ${{ needs.build_iso.outputs.build_version }}
       build_branch: ${{ github.ref_name }}
-      release_type: 'Rolling'
+      release_type: 'Frontier'
       image_iso: ${{ needs.build_iso.outputs.image_iso }}
       release_highlights_b64: ${{ needs.publish.outputs.release_highlights_b64 }}
       release_tag: ${{ startsWith(github.ref_name, 'nxp-sdk') && 'nxp-ask' || needs.build_iso.outputs.build_version }}

@@ -39,7 +39,7 @@ on:
       release_type:
         description: 'Release type'
         type: string
-        default: Rolling
+        default: Frontier
         required: true
       image_iso:
         description: 'Published ISO asset filename (with .iso)'
