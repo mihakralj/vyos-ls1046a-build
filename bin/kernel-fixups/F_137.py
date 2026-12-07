@@ -17,7 +17,7 @@ singletons, enq, hash) which fits comfortably in 84 KiB.
 Must run AFTER F-136 (warm chain) and AFTER 0123 (fe_port_set).
 
 Disposition: fold into 0123
-Upstream-Status: Inappropriate [LS1046A Mono Gateway DK FE-VM]
+Upstream-Status: Inappropriate [LS1046A board FE-VM]
 Risk-Tier: B (changes allocator for per-port pools, needs fman_muram handle)
 """
 

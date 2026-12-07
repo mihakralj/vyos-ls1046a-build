@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-fan-pid — multi-zone PID EMC2305 fan controller for the LS1046A Mono Gateway DK.
+fan-pid — multi-zone PID EMC2305 fan controller for the LS1046A board.
 
 Drives the EMC2305 PWM from the hottest of eight temperature zones: the SoC's
 five TMU thermal zones (ddr, serdes, fman, cluster, sec) plus three board-level
@@ -1491,7 +1491,7 @@ def main() -> int:
     except OSError:
         compat = []
     if b'mono,gateway-dk' not in compat:
-        syslog.syslog(syslog.LOG_INFO, "fan-pid: not Mono Gateway DK, exiting")
+        syslog.syslog(syslog.LOG_INFO, "fan-pid: not LS1046A board, exiting")
         return 0
 
     try:

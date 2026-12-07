@@ -1,4 +1,4 @@
-# Install Guide — VyOS on Mono Gateway DK (LS1046A)
+# Install Guide — VyOS on LS1046A board (LS1046A)
 
 ## Overview
 
@@ -22,7 +22,7 @@ Review the [open issues](https://github.com/mihakralj/vyos-ls1046a-build/issues)
 ## Requirements
 
 - USB flash drive ≥ 2 GB
-- Serial console access: USB-to-serial adapter, **115200 8N1**, connected to the Mono Gateway's RJ45 console port
+- Serial console access: USB-to-serial adapter, **115200 8N1**, connected to the LS1046A board's RJ45 console port
 - Linux, macOS, or Windows host
 
 ---
@@ -74,7 +74,7 @@ sudo dd if=vyos-*-LS1046A-arm64.iso of=/dev/rdiskN bs=4m
 Before you begin: Ensure the boot dip-switch on the PCB is set to NOR.
 
 1. Boot from NOR
-2. Insert the USB drive into the Mono Gateway
+2. Insert the USB drive into the LS1046A board
 3. Connect serial console (115200 8N1)
 4. Power on and **press any key** during the U-Boot countdown to stop autoboot
 
@@ -151,7 +151,7 @@ After the upgrade completes, `/boot/vyos.env` is automatically updated to the ne
 
 ## eMMC Partition Layout
 
-After `install image`, the Mono Gateway eMMC (`mmcblk0`) has:
+After `install image`, the LS1046A board eMMC (`mmcblk0`) has:
 
 | Partition    | U-Boot ref    | Type                 | Contents                                                     |
 | ------------ | ------------- | -------------------- | ------------------------------------------------------------ |

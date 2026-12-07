@@ -1,0 +1,50 @@
+diff --git a/debian/libstrongswan-extra-plugins.install b/debian/libstrongswan-extra-plugins.install
+index a6146fa..4ee7f07 100644
+--- a/debian/libstrongswan-extra-plugins.install
++++ b/debian/libstrongswan-extra-plugins.install
+@@ -14,6 +14,7 @@ usr/lib/ipsec/plugins/libstrongswan-hmac.so
+ usr/lib/ipsec/plugins/libstrongswan-kdf.so
+ usr/lib/ipsec/plugins/libstrongswan-md5.so
+ usr/lib/ipsec/plugins/libstrongswan-mgf1.so
++usr/lib/ipsec/plugins/libstrongswan-ml.so
+ usr/lib/ipsec/plugins/libstrongswan-pgp.so
+ usr/lib/ipsec/plugins/libstrongswan-pkcs11.so
+ usr/lib/ipsec/plugins/libstrongswan-pkcs12.so
+@@ -37,6 +38,7 @@ usr/share/strongswan/templates/config/plugins/hmac.conf
+ usr/share/strongswan/templates/config/plugins/kdf.conf
+ usr/share/strongswan/templates/config/plugins/md5.conf
+ usr/share/strongswan/templates/config/plugins/mgf1.conf
++usr/share/strongswan/templates/config/plugins/ml.conf
+ usr/share/strongswan/templates/config/plugins/pgp.conf
+ usr/share/strongswan/templates/config/plugins/pkcs11.conf
+ usr/share/strongswan/templates/config/plugins/pkcs12.conf
+@@ -60,6 +62,7 @@ etc/strongswan.d/charon/hmac.conf
+ etc/strongswan.d/charon/kdf.conf
+ etc/strongswan.d/charon/md5.conf
+ etc/strongswan.d/charon/mgf1.conf
++etc/strongswan.d/charon/ml.conf
+ etc/strongswan.d/charon/pgp.conf
+ etc/strongswan.d/charon/pkcs11.conf
+ etc/strongswan.d/charon/pkcs12.conf
+@@ -83,6 +86,7 @@ etc/strongswan.d/charon-cmd/hmac.conf
+ etc/strongswan.d/charon-cmd/kdf.conf
+ etc/strongswan.d/charon-cmd/md5.conf
+ etc/strongswan.d/charon-cmd/mgf1.conf
++etc/strongswan.d/charon-cmd/ml.conf
+ etc/strongswan.d/charon-cmd/pkcs11.conf
+ etc/strongswan.d/charon-cmd/pkcs12.conf
+ etc/strongswan.d/charon-cmd/rc2.conf
+diff --git a/debian/rules b/debian/rules
+index 7934345..46eb850 100755
+--- a/debian/rules
++++ b/debian/rules
+@@ -9,7 +9,8 @@ CONFIGUREARGS_VYOS := --disable-warnings \
+ 		--disable-mediation \
+ 		--disable-mysql \
+ 		--disable-sqlite \
+-		--disable-sql
++		--disable-sql \
++		--enable-ml
+ 
+ CONFIGUREARGS := --libdir=/usr/lib --libexecdir=/usr/lib \
+ 		--enable-addrblock \

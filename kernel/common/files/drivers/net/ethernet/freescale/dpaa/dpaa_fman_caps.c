@@ -50,7 +50,7 @@ MODULE_PARM_DESC(force,
  "Default 0 = no PCD offload (mainline ucode 106 behaviour).");
 
 /* Cached after first successful DT probe so subsequent dpaa_eth_probe()
- * calls (one per netdev, 5x on Mono Gateway DK) don't re-walk the DT
+ * calls (one per netdev, 5x on LS1046A board) don't re-walk the DT
  * for the same firmware blob. -1 = not yet probed; >=0 = cached bitmask.
  */
 static int dpaa_fman_caps_cached = -1;
@@ -64,7 +64,7 @@ static int dpaa_fman_caps_cached = -1;
  * with a NUL terminator. We only need <maj> here:
  *   maj >= 210: PCD primitives are present (CC, HM, POL, PARSER)
  *               but NOT host-command dispatch (per PR13 hardware probe
- *               on Mono Gateway DK 2026-05-13 — the standard 210.10.1
+ *               on LS1046A board 2026-05-13 — the standard 210.10.1
  *               QEF ucode does not implement the HC doorbell).
  *   maj == 106 (or anything < 210): no PCD primitives.
  *
@@ -104,7 +104,7 @@ static u32 dpaa_fman_caps_from_id(const char *id, size_t id_len)
  *   byte  7     version (==1 today)
  *   bytes 8..69 id[62]  NUL-terminated ASCII version string
  *
- * On Mono Gateway DK with U-Boot loading from SPI mtd4, this property
+ * On LS1046A board with U-Boot loading from SPI mtd4, this property
  * is at /soc/fman@1a00000/fman-firmware/fsl,firmware and the id reads
  * exactly "Microcode version 210.10.1 for LS1043 r1.0".
  *
@@ -260,7 +260,7 @@ hw->hm_handle = k->hm_handle;
  * Productive static CC-tree install (spec sec 5.4).  Gates on
  * FMAN_CAP_CC_EXACT_MATCH (BIT0) BEFORE touching MURAM per spec sec 3.5;
  * on a board without it (mainline ucode 106) returns -ENOTSUPP so the
- * flavor layer fails soft.  On the Mono Gateway DK the 210.10.1 QEF blob
+ * flavor layer fails soft.  On the LS1046A board the 210.10.1 QEF blob
  * lights CC up (caps = 0x17), so this path is live there.
  *
  * Translates the host-endian static tree into the neutral fman-side
@@ -558,7 +558,7 @@ hw->pbs_bytes = prof->pbs_bytes;
  * Productive policer install (spec sec 5.6).  Gates on
  * FMAN_CAP_POLICER_TRTCM BEFORE touching MURAM per spec sec 3.5; on a
  * board without it (mainline ucode 106) returns -ENOTSUPP so the flavor
- * layer fails soft.  On the Mono Gateway DK the 210.10.1 QEF blob lights
+ * layer fails soft.  On the LS1046A board the 210.10.1 QEF blob lights
  * the policer up (caps = 0x17), so this path is live there.  Validates
  * the rate/burst inputs (cir_bps == 0 -> -EINVAL; a trTCM profile whose
  * pir_bps < cir_bps -> -ERANGE), translates the host-endian profile into

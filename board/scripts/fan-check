@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fan-check — print full thermal + fan status for the LS1046A Mono Gateway DK.
+# fan-check — print full thermal + fan status for the LS1046A board.
 #
 # Usage:   fan-check
 #
@@ -24,7 +24,7 @@
 # Exit codes:
 #   0 — fan-pid running and all zones below crit_temp
 #   1 — fan-pid not running, or any zone >= crit_temp, or no EMC2305 found
-#   2 — board is not LS1046A Mono Gateway DK (sysfs paths absent)
+#   2 — board is not LS1046A board (sysfs paths absent)
 
 set -u
 

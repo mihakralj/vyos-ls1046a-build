@@ -95,7 +95,8 @@ def preflight_apply(parameter, events):
     patch = PATCH.read_text()
     apply = patch.index("\n def apply(wireguard):")
     start = patch.index("+    if os.path.exists(WGFP_PARAM):", apply)
-    end = patch.index("\n@@", start)
+    wg_line = patch.index("\n     wg = WireGuardIf(**wireguard)", start)
+    end = patch.index("\n", wg_line + 1)
     source = "def apply(wireguard):\n" + "\n".join(
         line[1:] for line in patch[start:end].splitlines()
         if line.startswith((" ", "+"))

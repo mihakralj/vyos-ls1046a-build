@@ -6077,7 +6077,7 @@ static int ask_flow_offload_destroy(struct flow_cls_offload *f)
  * F-315: batched hardware stats. nf_flowtable polls every offloaded flow once
  * 10 % of its timeout has passed (every 3 s at 30 s; ~44k polls/s at 131,072
  * flows), and each poll used to hash the key, take fe_stats_lock and walk the
- * bucket in DMA memory. Instead, one pass a second reads every ASK record's
+ * bucket in DMA memory. Instead, one pass every ASK_STATS_SCAN_PERIOD reads every ASK record's
  * counters (fman_pcd_fe_stats_scan, read-only, under fe_stats_lock, at most
  * ASK_STATS_SCAN_BUDGET records per hold) into its flow through the fe_token
  * index, and the poll answers from that cache while it is fresh
@@ -6123,27 +6123,59 @@ static bool ask_stats_scan_fresh(struct ask_flow *f, u64 *packets, u64 *bytes)
 	return true;
 }
 
+/*
+ * A record costs 1-3 us under 3 Mpps (DMA-memory miss plus the fe_token
+ * lookup; softirq is <10 % of that), so a pass over 262,144 records is ~0.5 s
+ * of CPU. The ask_ctrl_wq worker is nice -20 in the root cgroup, while every
+ * systemd service and login session competes at the root with its cgroup's
+ * weight (cpu.weight 100, about nice 0) whatever its own nice value
+ * (FAIR_GROUP_SCHED), so the worker gets ~99 % of a CPU while it is runnable
+ * and cond_resched() does not yield to them. Scanned in one go it held a CPU
+ * up to 112 ms, and in 32-chunk slices 9-25 ms (A448, DUT1 131,072 flows).
+ * So one run scans until the jiffy turns over (at most one jiffy plus one
+ * chunk) and requeues itself a jiffy later; the cursor carries over, and
+ * fman_pcd_fe_stats_scan() re-checks it against the tables on every resume.
+ * The period counts from the start of a pass, so a record is refreshed every
+ * ASK_STATS_SCAN_PERIOD as long as a pass takes less than that. The work item
+ * never runs concurrently with itself, so static cursor state is safe.
+ */
+static u32 ask_stats_scan_cursor;
+static unsigned long ask_stats_scan_pass_start;
+
 static void ask_stats_scan_fn(struct work_struct *w)
 {
 	struct ask_flow_table *t = ask_flow_default_table();
 	struct fman *fm = ask_hw_get_fman();
-	u32 cursor = 0;
+	unsigned long next = ASK_STATS_SCAN_PERIOD, start = jiffies;
 	int rc;
 
 	if (t && fm && atomic_read(&t->num_hw_backed)) {
+		if (!ask_stats_scan_cursor)
+			ask_stats_scan_pass_start = start;
 		do {
 			/* one RCU section per chunk, not per record */
 			rcu_read_lock();
 			rc = fman_pcd_fe_stats_scan(fm, FMAN_PCD_FE_OWNER_ASK,
-						    &cursor, ASK_STATS_SCAN_BUDGET,
+						    &ask_stats_scan_cursor,
+						    ASK_STATS_SCAN_BUDGET,
 						    ask_stats_scan_record, t);
 			rcu_read_unlock();
 			cond_resched();
-		} while (rc == 0 && !READ_ONCE(ask_stats_scan_stopped));
+		} while (rc == 0 && jiffies == start &&
+			 !READ_ONCE(ask_stats_scan_stopped));
+		if (rc == 0) {
+			next = 1;	/* pass not finished: next slice */
+		} else if (rc > 0) {
+			long left = (long)(ask_stats_scan_pass_start +
+					   ASK_STATS_SCAN_PERIOD - jiffies);
+
+			next = left > 0 ? left : 1;
+		}
+	} else {
+		ask_stats_scan_cursor = 0;
 	}
 	if (!READ_ONCE(ask_stats_scan_stopped))
-		queue_delayed_work(ask_ctrl_wq, &ask_stats_scan_work,
-				   ASK_STATS_SCAN_PERIOD);
+		queue_delayed_work(ask_ctrl_wq, &ask_stats_scan_work, next);
 }
 
 /*
@@ -7897,7 +7929,8 @@ int ask_flow_offload_init(void)
 	queue_delayed_work(ask_ctrl_wq, &ask_flow_pending_poll_work,
 			   msecs_to_jiffies(ASK_FLOW_PENDING_POLL_INTERVAL_MS));
 
-	/* F-315: batched hardware stats, once a second while flows are offloaded. */
+	/* F-315: batched hardware stats, a pass every 3 s while flows are offloaded. */
+	ask_stats_scan_cursor = 0;
 	WRITE_ONCE(ask_stats_scan_stopped, false);
 	queue_delayed_work(ask_ctrl_wq, &ask_stats_scan_work, HZ);
 

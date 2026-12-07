@@ -54,7 +54,7 @@ back to software forwarding must never be reported as a hardware result.
 |---|---|---|
 | Generator 1 (`gen1`; older script comments say `dell1`) | x86 PC, Intel X710 dual 10G SFP+ | Linux, iperf3 ≥ 3.16 (zero-copy `-Z`), kernel `pktgen`, ethtool |
 | Generator 2 (`gen2`; older script comments say `dell2`) | Same as gen1 | Same; also runs the test controller |
-| DUT | Mono Gateway DK (LS1046A, 4× A72) | eth3 and eth4 are the two 10G SFP+ cages |
+| DUT | LS1046A board (LS1046A, 4× A72) | eth3 and eth4 are the two 10G SFP+ cages |
 | Cabling | 10G DAC | gen1 ↔ DUT eth3, gen2 ↔ DUT eth4; optional direct gen1 ↔ gen2 link for WireGuard ceiling checks |
 | Management | Separate 1G network | DUT eth0 and both generators; never in the measured path |
 

@@ -89,7 +89,7 @@ _source: vyos-mcp @ 192.168.1.185 · live_
 
 | Field | Value |
 |---|---|
-| Model | Mono Gateway Development Kit (LS1046A) |
+| Model | LS1046A board (LS1046A) |
 | Firmware | VyOS rolling 2026.08.22-0031 |
 | Kernel | Linux 6.18.44-vyos |
 | CPU / Memory | 4×A72 · 41% of 8 GB ECC |

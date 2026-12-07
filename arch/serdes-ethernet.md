@@ -99,7 +99,7 @@ Features: 8 exact-match MAC addrs + 64-bin multicast hash; promiscuous; 802.3x P
 EEE (802.3az) on 10G; VLAN single+double-tag detect; full RMON/MIB-II stats; magic-packet WoL.
 
 - **10G path** (`IFMODE=00`) is used for XFI **and** SGMII/2.5G via SerDes.
-- **RGMII** (`IFMODE=10`,`RG=1`) needs a 125 MHz `RGMII_CLKREF125` input (FMan MAC3/MAC4 only; unused on Mono Gateway DK).
+- **RGMII** (`IFMODE=10`,`RG=1`) needs a 125 MHz `RGMII_CLKREF125` input (FMan MAC3/MAC4 only; unused on LS1046A board).
 - **MDIO:** each MAC has an **internal** MDIO (on-chip PCS — Clause 22 for SGMII) and **external** MDIO
   (off-chip PHY). XFI/KR PCS uses **Clause 45** (`ENC45=1`). `MDIO_CLK_DIV` default 40 (ratio 81), max
   internal MDC 10 MHz — **don't change for internal MDIO**.
@@ -115,7 +115,7 @@ available.
 
 ---
 
-## 4. Board port map (Mono Gateway DK)
+## 4. Board port map (LS1046A board)
 
 Reconciling silicon MACs → Linux netdevs (ASK2 spec §2.3). The SoC has 8 mEMACs wired on the board to
 5 front ports; the two **offline ports** are FMan OH ports (no MAC — see [`fman.md`](fman.md)):

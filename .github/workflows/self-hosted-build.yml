@@ -15,7 +15,7 @@ on:
         description: 'Builder identifier (auto: mihakralj@users.noreply.github.com)'
         default: ''
       build_version:
-        description: 'Version number (auto: YYYY.MM.DD-HHMM-rolling)'
+        description: 'Version number (auto: YYYY.MM.DD-HHMM-frontier)'
         default: ''
       force_clean_caches:
         description: 'Wipe kernel/vyos-1x build caches before building (debug only, default false)'

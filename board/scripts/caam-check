@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # caam-check — print full CAAM (Cryptographic Acceleration and Assurance
-# Module) status for the LS1046A Mono Gateway DK.
+# Module) status for the LS1046A board.
 #
 # Usage:   caam-check
 #

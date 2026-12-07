@@ -32,8 +32,10 @@ ignore_packages=(
   sflowovsd.deb
   snmptrapd
   sstp-client
+  strongswan-charon
   strongswan-nm
   strongswan-pki
+  strongswan-starter
   tkmib
   waagent
   wide-dhcpv6-relay
@@ -43,6 +45,8 @@ ignore_packages=(
 )
 
 mkdir -p packages
+# Purge stale .deb files from prior runs (auto-build.yml uses clean: false).
+rm -f packages/*.deb
 
 for deb_file in $deb_files; do
   if [[ " ${ignore_packages[@]} " =~ " $(basename "$deb_file" | cut -d_ -f1) " ]]; then
@@ -94,6 +98,9 @@ if [ "$ASK_MOD_PKGS" -eq 0 ]; then
 fi
 echo "### ASK OOT validation OK: $ASK_MOD_PKGS ASK OOT module .deb(s) in packages/"
 find packages -name 'ask-modules-*.deb' -exec ls -lh {} \;
+
+### T-OA-B1: Enforce full required-package gate across all locally built .debs
+"${GITHUB_WORKSPACE:-..}/bin/ci-check-required-packages.sh" packages
 
 ### HOTFIX: Debian bookworm-backports is currently missing libhtp2 arm64 binary
 ### but suricata from bookworm-backports depends on it. We fetch it from snapshot.

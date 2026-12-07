@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # sync-kernel-version.sh — resolve KERNEL_VERSION / KERNEL_SERIES / KERNEL_REVISION
-# from upstream vyos-build (local checkout or live GitHub rolling) and keep
-# versions.lock in sync.
+# from versions.lock, the only kernel pin (T-FR-C1/C2), and compare or update
+# it against live upstream vyos-build rolling on request.
 #
 # Source this from any pipeline script that needs the current upstream pin:
 #   . kernel/common/scripts/sync-kernel-version.sh
@@ -17,14 +17,14 @@
 # Override hierarchy (highest precedence first):
 #   1. KERNEL_VERSION already set in env        → respected, no override
 #   2. --fetch / SYNC_FETCH_UPSTREAM=1          → live vyos/vyos-build rolling/data/defaults.toml
-#   3. VYOS_BUILD_DEFAULTS / vyos-build/data/defaults.toml → authoritative when present
-#   4. versions.lock pin                        → fallback when vyos-build/ is missing
+#   3. versions.lock pin                        → what every build uses
+# A vyos-build checkout's data/defaults.toml is never a source: CI writes the
+# resolved pin into it (bin/ci-setup-vyos-build.sh) so its consumers agree.
 
 set -euo pipefail
 
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _REPO_ROOT="$(cd "$_SCRIPT_DIR/../../.." && pwd)"
-_DEFAULTS_TOML="${VYOS_BUILD_DEFAULTS:-$_REPO_ROOT/vyos-build/data/defaults.toml}"
 _VERSIONS_LOCK="${VERSIONS_LOCK:-$_REPO_ROOT/versions.lock}"
 _UPSTREAM_URL="${VYOS_UPSTREAM_DEFAULTS_URL:-https://raw.githubusercontent.com/vyos/vyos-build/rolling/data/defaults.toml}"
 
@@ -84,15 +84,11 @@ _valid_krev() {
 # ── Resolve the authoritative value ───────────────────────────────────
 _UPSTREAM_KVER=""
 _TOML_KREV=""
-_ACTIVE_TOML=""
 _FETCHED_TMP=""
 
 if [[ -n "${KERNEL_VERSION:-}" ]]; then
     _UPSTREAM_KVER="$KERNEL_VERSION"
     _SOURCE="env"
-    if [[ -f "$_DEFAULTS_TOML" ]]; then
-        _ACTIVE_TOML="$_DEFAULTS_TOML"
-    fi
 elif [[ "$_FETCH_UPSTREAM" == "1" ]]; then
     _FETCHED_TMP="$(mktemp)"
     if ! curl -fsSL --max-time 15 "$_UPSTREAM_URL" -o "$_FETCHED_TMP"; then
@@ -112,15 +108,11 @@ elif [[ "$_FETCH_UPSTREAM" == "1" ]]; then
         return 1 2>/dev/null || exit 1
     fi
     _SOURCE="upstream ($_UPSTREAM_URL)"
-elif _UPSTREAM_KVER="$(_extract_toml_field kernel_version "$_DEFAULTS_TOML" 2>/dev/null || true)" && [[ -n "$_UPSTREAM_KVER" ]]; then
-    _ACTIVE_TOML="$_DEFAULTS_TOML"
-    _TOML_KREV="$(_extract_toml_field kernel_revision "$_ACTIVE_TOML" 2>/dev/null || true)"
-    _SOURCE="vyos-build/data/defaults.toml"
 elif _UPSTREAM_KVER="$(_extract_lock_field KERNEL_VERSION "$_VERSIONS_LOCK" 2>/dev/null || true)" && [[ -n "$_UPSTREAM_KVER" ]]; then
-    _SOURCE="versions.lock (vyos-build checkout missing)"
+    _SOURCE="versions.lock"
 else
     echo "sync-kernel-version: ERROR — could not determine KERNEL_VERSION" >&2
-    echo "  tried env KERNEL_VERSION, $_DEFAULTS_TOML, $_VERSIONS_LOCK" >&2
+    echo "  tried env KERNEL_VERSION and $_VERSIONS_LOCK" >&2
     return 1 2>/dev/null || exit 1
 fi
 
@@ -138,13 +130,9 @@ export KERNEL_SERIES="$_UPSTREAM_SERIES"
 
 # VyOS internal kernel revision (vyos-build T9591): the release string is
 # <kernel_version>-<kernel_revision>-vyos, e.g. 6.18.64-1-vyos.
-# Same precedence as the version: env, active TOML source, versions.lock, then 1.
+# Same precedence as the version: env, fetched upstream, versions.lock, then 1.
 if [[ -z "${KERNEL_REVISION:-}" ]]; then
-    if [[ -n "$_TOML_KREV" ]]; then
-        KERNEL_REVISION="$_TOML_KREV"
-    elif [[ -n "$_ACTIVE_TOML" ]]; then
-        KERNEL_REVISION="$(_extract_toml_field kernel_revision "$_ACTIVE_TOML" 2>/dev/null || true)"
-    fi
+    KERNEL_REVISION="$_TOML_KREV"
     [[ -n "${KERNEL_REVISION:-}" ]] || KERNEL_REVISION="$(_extract_lock_field KERNEL_REVISION "$_VERSIONS_LOCK" 2>/dev/null || true)"
     KERNEL_REVISION="${KERNEL_REVISION:-1}"
 fi

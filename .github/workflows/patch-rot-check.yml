@@ -88,45 +88,101 @@ jobs:
           bash .github/scripts/patch-rot-probe.sh \
             https://github.com/vyos/vyos-1x.git rolling vyos-1x-rolling-probe 'target/data/vyos-1x-*.patch' target/data/vyos-1x-files
 
-      - name: Check vyos-build patches (cumulative, mirrors ci-setup-vyos-build.sh)
+      - name: Check vyos-build patches against pinned commit (hard gate, mirrors auto-build.yml)
+        run: |
+          pin=$(sed -n 's/^: "\${VYOS_BUILD_COMMIT:=\([0-9a-f]\{40\}\)}".*/\1/p' target/versions.lock)
+          if [ -z "$pin" ]; then
+            echo "::warning::VYOS_BUILD_COMMIT not yet pinned on ${{ matrix.branch }} — falling back to rolling"
+            pin=rolling
+          fi
+          bash .github/scripts/patch-rot-probe.sh \
+            https://github.com/vyos/vyos-build.git "$pin" vyos-build-pinned-probe 'target/data/vyos-build-*.patch'
+
+      - name: Check vyos-build patches against rolling (advisory, next pin move)
+        continue-on-error: true
         run: |
           bash .github/scripts/patch-rot-probe.sh \
-            https://github.com/vyos/vyos-build.git rolling vyos-build-probe 'target/data/vyos-build-*.patch'
+            https://github.com/vyos/vyos-build.git rolling vyos-build-rolling-probe 'target/data/vyos-build-*.patch'
 
-      # Kernel patches stay WARN-ONLY. Unlike the data/ patches these are
-      # probed independently against a pristine tree, which is a known
-      # false-failure mode for the stacked board series (see
-      # plans/TA-2026-07-18-002-patch-architecture.md and patch-health.sh's
-      # stack-apply mode). Promoting this to a hard gate would mean permanent
-      # red. patch-health.sh remains the authoritative kernel-patch gate.
-      - name: Check kernel patches against pinned tag (advisory)
+      - name: Check kernel fixup gate (hard gate)
+        run: |
+          (cd target && python3 bin/test-fixups.sh)
+
+      # T-FR-C4: replay the real kernel stack. bin/kernel-replay.sh stages what
+      # bin/ci-setup-kernel.sh stages and runs the same REPLACEMENT block the
+      # build runs (git apply --3way loop + every count-gated fixup), so a
+      # stacked board series no longer fails falsely the way per-patch probes did.
+      - name: Fetch pinned vyos-build kernel patches
+        run: |
+          set -euo pipefail
+          [ -x target/bin/kernel-replay.sh ] || { echo "::notice::no bin/kernel-replay.sh on ${{ matrix.branch }}"; exit 0; }
+          . target/versions.lock
+          git clone -q --filter=blob:none --no-checkout https://github.com/vyos/vyos-build.git vb-pin
+          git -C vb-pin checkout -q "$VYOS_BUILD_COMMIT" -- scripts/package-build/linux-kernel/patches
+
+      - name: Replay kernel patches and fixups on the pinned kernel (hard gate)
+        run: |
+          set -euo pipefail
+          [ -x target/bin/kernel-replay.sh ] || { echo "::notice::no bin/kernel-replay.sh on ${{ matrix.branch }}"; exit 0; }
+          . target/versions.lock
+          VYOS_BUILD="$PWD/vb-pin" target/bin/kernel-replay.sh "$KERNEL_VERSION" replay-pin | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Replay kernel patches on the newest Frontier stable kernel (advisory)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          [ -x target/bin/kernel-replay.sh ] || exit 0
+          . target/versions.lock
+          kver=$(git ls-remote --tags https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git \
+              "refs/tags/v${FRONTIER_KERNEL_SERIES}.*" | grep -v '\^{}' | sed 's#.*/v##' | sort -V | tail -1)
+          [ -n "$kver" ] || { echo "::warning::no v${FRONTIER_KERNEL_SERIES}.x stable tag"; exit 1; }
+          VYOS_BUILD="$PWD/vb-pin" target/bin/kernel-replay.sh "$kver" replay-frontier | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Replay VyOS VPP patches on stable/2510, stable/2610 and master (advisory)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          [ -x target/bin/vpp-patch-replay.sh ] || exit 0
+          rc=0
+          for ref in stable/2510 stable/2610 master; do
+            target/bin/vpp-patch-replay.sh "$ref" vpp-replay | tee -a "$GITHUB_STEP_SUMMARY" || rc=1
+          done
+          exit "$rc"
+
+      - name: Upstream kernel watch-list radar (T-OA-B9 / T-EDGE-C4, advisory)
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
           set -eo pipefail
-          git clone --branch rolling --depth 1 \
-              https://github.com/vyos/vyos-build.git vyos-build
-          # sync-kernel-version.sh resolves vyos-build/data/defaults.toml
-          # relative to ITS OWN repo root (target/), so point it explicitly at
-          # the clone above rather than letting it fall back to versions.lock.
-          export VYOS_BUILD_DEFAULTS="$PWD/vyos-build/data/defaults.toml"
-          KERNEL_VERSION=$(bash -c '. target/kernel/common/scripts/sync-kernel-version.sh >/dev/null && echo $KERNEL_VERSION')
-          KERNEL_TAG="v${KERNEL_VERSION}"
-          echo "::notice::Probing kernel patches against $KERNEL_TAG"
-          git clone --branch "$KERNEL_TAG" --depth 1 \
-              https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git linux-src
-          cd linux-src
-          rc=0
-          for bucket in \
-              ../target/kernel/common/patches/vyos \
-              ../target/kernel/common/patches/board \
-              ../target/kernel/common/patches/fixes; do
-              [ -d "$bucket" ] || continue
-              for p in "$bucket"/*.patch; do
-                  [ -f "$p" ] || continue
-                  if ! git apply --3way --check --whitespace=nowarn "$p" 2>&1; then
-                      echo "::warning file=$p::Patch will not apply cleanly against $KERNEL_TAG"
-                      rc=1
-                  fi
-              done
+          . target/versions.lock
+          # torvalds/linux.git carries mainline series tags (v6.18), not
+          # linux-stable point-release tags (v6.18.65).
+          BASE_TAG="v${KERNEL_SERIES}"
+          echo "### T-OA-B9 upstream radar: checking churn since ${BASE_TAG} on ASK2-critical paths"
+          git clone --filter=blob:none --no-checkout --branch master \
+            https://github.com/torvalds/linux.git linux-radar
+          git -C linux-radar fetch --tags origin "refs/tags/${BASE_TAG}:refs/tags/${BASE_TAG}" 2>/dev/null || true
+          WATCH_PATHS=(
+            net/xdp
+            net/netfilter/nf_flow_table_ip.c
+            net/netfilter/nf_flow_table_core.c
+            net/netfilter/nf_flow_table_offload.c
+            include/net/netfilter/nf_flow_table.h
+            drivers/net/phy/phylink.c
+            drivers/net/wireguard
+            drivers/crypto/caam
+            drivers/net/ethernet/freescale/fman
+            drivers/net/ethernet/freescale/dpaa
+            drivers/soc/fsl/qbman
+            drivers/net/pcs/pcs-lynx.c
+            drivers/net/phy/mxl-gpy.c
+            arch/arm64/include/asm/simd.h
+            lib/crypto/arm64
+          )
+          for wp in "${WATCH_PATHS[@]}"; do
+            cnt=$(git -C linux-radar rev-list --count "${BASE_TAG}..HEAD" -- "$wp" 2>/dev/null || echo "?")
+            printf '  %-45s %s commit(s) since %s\n' "$wp" "$cnt" "$BASE_TAG"
           done
-          exit $rc
+          rm -rf linux-radar

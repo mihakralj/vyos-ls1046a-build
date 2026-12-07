@@ -1,4 +1,4 @@
-# Hardware Control & Diagnostics in VyOS for Mono Gateway Development Kit
+# Hardware Control & Diagnostics in VyOS for LS1046A board
 
 Additional included helper scripts provide diagnostic status checks, and enable the direct control and customisation of the HW (LED, CPU-Fan). This document provides both an overview of these scripts, and examples of more advanced usage.
 
@@ -65,7 +65,7 @@ fan-check >/dev/null || logger -p user.err "fan-check failed rc=$?"
 
 # 2. The `led` command (helper)
 
->**NOTE:** By default, the stock LED behaviour of the Mono Gateway Development Kit is **not** modified. The helper enables both static user-set, or programmatic control of the LED in response to user-defined triggers, e.g. indicating traffic throughput.
+>**NOTE:** By default, the stock LED behaviour of the LS1046A board is **not** modified. The helper enables both static user-set, or programmatic control of the LED in response to user-defined triggers, e.g. indicating traffic throughput.
 
 Every ISO installs [board/scripts/led.py](board/scripts/led.py) as **`/usr/local/bin/led`** a flag-free, Python-stdlib-only CLI that treats the four LP5812 channels as one logical RGBW indicator. Every colour change **fades** from the current state to the target (linear interpolation in raw 8-bit PWM space, 50 ms total), and the helper forces `trigger=none` before writing, so it always works regardless of what trigger was active. Reads work as user `vyos`, but writes require `sudo`.
 
@@ -298,7 +298,7 @@ e.g: To use the link-state of eth0 as a trigger for a solid active/on green LED 
 ```bash
 cat >/etc/systemd/system/mono-leds.service <<'EOF'
 [Unit]
-Description=Mono Gateway front-panel LEDs
+Description=LS1046A board front-panel LEDs
 After=multi-user.target
 
 [Service]

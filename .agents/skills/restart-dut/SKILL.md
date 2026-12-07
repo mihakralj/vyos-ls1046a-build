@@ -1,6 +1,6 @@
 ---
 name: restart-dut
-description: Hard power-cycle the VyOS DUT (Mono Gateway LS1046A board) via the smart-plug HTTP API, then watch the serial console until the board boots and reaches an active login/prompt. Triggers on "restart dut", "power cycle dut", "reboot the board (hard)", "power cycle the board", "cold boot dut", or any request to physically power-cycle the device under test.
+description: Hard power-cycle the VyOS DUT (LS1046A board LS1046A board) via the smart-plug HTTP API, then watch the serial console until the board boots and reaches an active login/prompt. Triggers on "restart dut", "power cycle dut", "reboot the board (hard)", "power cycle the board", "cold boot dut", or any request to physically power-cycle the device under test.
 ---
 
 # restart-dut

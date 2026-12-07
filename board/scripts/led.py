@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# led.py — Mono Gateway DK status LED control (LP5812, RGBW)
+# led.py — LS1046A board status LED control (LP5812, RGBW)
 #
 # Spec (frozen):
 #   no args                      -> print current LED state as 4 ints AND as

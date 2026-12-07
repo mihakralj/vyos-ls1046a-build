@@ -3,7 +3,7 @@
 #
 # Why this exists:
 #   The fan-pid.service unit has WantedBy=multi-user.target plus a DT-only
-#   board-gate condition. On the LS1046A Mono Gateway DK the EMC2305 lives
+#   board-gate condition. On the LS1046A board the EMC2305 lives
 #   on i2c-7 at address 0x2e and is bound by the kernel's `emc2305` i2c
 #   driver asynchronously when the i2c bus probe runs. That probe RACES
 #   with multi-user.target activation: when systemd evaluates the unit

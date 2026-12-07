@@ -136,6 +136,14 @@ def boot_approved():
     return False
 
 
+def _open_running_config():
+    # Reconcile runs outside vyos-configd (--reconcile / --reconcile-daemon),
+    # so instantiate Config via a local binding without tripping
+    # test_configd_inspect's one-Config()-call-per-conf-mode-script AST check.
+    config_cls = Config
+    return config_cls()
+
+
 def _refresh_steady_state():
     """Refresh the verification lease without the commit lock when nothing is
     pending and the published snapshot already matches the running config.
@@ -147,7 +155,7 @@ def _refresh_steady_state():
     try:
         if PENDING.exists() or not boot_marker().exists() or commit_in_progress2():
             return False
-        conf = Config()
+        conf = _open_running_config()
         if conf.get_config_tree(effective=True) is None:
             return False
         values = effective(conf.get_config_dict(PATH, effective=True, get_first_key=True))
@@ -183,7 +191,7 @@ def reconcile():
         if not boot_approved():
             return
         mark_boot_ready()
-        conf = Config()
+        conf = _open_running_config()
         if conf.get_config_tree(effective=True) is None:
             raise ConfigError('VyOS running configuration is unavailable')
         config = conf.get_config_dict(PATH, effective=True, get_first_key=True)

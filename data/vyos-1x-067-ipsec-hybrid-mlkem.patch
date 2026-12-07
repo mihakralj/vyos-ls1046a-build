@@ -1,0 +1,78 @@
+diff --git a/interface-definitions/include/vpn-ipsec-additional-key-exchange.xml.i b/interface-definitions/include/vpn-ipsec-additional-key-exchange.xml.i
+new file mode 100644
+index 0000000..9dce348
+--- /dev/null
++++ b/interface-definitions/include/vpn-ipsec-additional-key-exchange.xml.i
+@@ -0,0 +1,25 @@
++<!-- include start from vpn-ipsec-additional-key-exchange.xml.i -->
++<leafNode name="additional-key-exchange">
++  <properties>
++    <help>Additional post-quantum key exchange (hybrid with the classical group)</help>
++    <completionHelp>
++      <list>mlkem512 mlkem768 mlkem1024</list>
++    </completionHelp>
++    <valueHelp>
++      <format>mlkem512</format>
++      <description>ML-KEM-512 hybrid key exchange</description>
++    </valueHelp>
++    <valueHelp>
++      <format>mlkem768</format>
++      <description>ML-KEM-768 hybrid key exchange</description>
++    </valueHelp>
++    <valueHelp>
++      <format>mlkem1024</format>
++      <description>ML-KEM-1024 hybrid key exchange</description>
++    </valueHelp>
++    <constraint>
++      <regex>(mlkem512|mlkem768|mlkem1024)</regex>
++    </constraint>
++  </properties>
++</leafNode>
++<!-- include end -->
+diff --git a/interface-definitions/vpn_ipsec.xml.in b/interface-definitions/vpn_ipsec.xml.in
+index a62aec7..491cfcc 100644
+--- a/interface-definitions/vpn_ipsec.xml.in
++++ b/interface-definitions/vpn_ipsec.xml.in
+@@ -307,6 +307,7 @@
+                   #include <include/vpn-ipsec-encryption.xml.i>
+                   #include <include/vpn-ipsec-hash.xml.i>
+                   #include <include/vpn-ipsec-esn.xml.i>
++                  #include <include/vpn-ipsec-additional-key-exchange.xml.i>
+                 </children>
+               </tagNode>
+             </children>
+@@ -470,6 +471,7 @@
+                   </valueHelp>
+                 </properties>
+                 <children>
++                  #include <include/vpn-ipsec-additional-key-exchange.xml.i>
+                   <leafNode name="dh-group">
+                     <properties>
+                       <help>dh-grouphelp</help>
+diff --git a/python/vyos/template.py b/python/vyos/template.py
+index d864d22..213aeb2 100755
+--- a/python/vyos/template.py
++++ b/python/vyos/template.py
+@@ -556,6 +556,7 @@ def _get_esp_ike_cipher(group_config, ike_group=None, esn=True):
+             tmp = '{encryption}-{hash}'.format(**proposal)
+             if 'prf' in proposal:
+                 tmp += '-' + proposal['prf']
++            has_ke = True
+             if 'dh_group' in proposal:
+                 tmp += '-' + pfs_lut[ 'dh-group' +  proposal['dh_group'] ]
+             elif 'pfs' in group_config and group_config['pfs'] != 'disable':
+@@ -563,6 +564,14 @@ def _get_esp_ike_cipher(group_config, ike_group=None, esn=True):
+                 if group_config['pfs'] == 'enable':
+                     group = get_first_ike_dh_group(ike_group)
+                 tmp += '-' + pfs_lut[group]
++            else:
++                has_ke = False
++
++            # Hybrid post-quantum key exchange (RFC 9370): strongSwan adds the
++            # ML-KEM exchange as ke1 on top of the classical group, so it is
++            # only valid when a classical group is present.
++            if has_ke and 'additional_key_exchange' in proposal:
++                tmp += '-ke1_' + proposal['additional_key_exchange']
+ 
+             # ESP/CHILD_SA only. For 'optional' and 'disabled' we need two
+             # values as a proposal without '-esn'/'-noesn' is incompatible

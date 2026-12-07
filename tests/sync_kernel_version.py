@@ -70,9 +70,15 @@ def _run_sync(repo, *args, env_extra=None):
     )
 
 
+def _upstream(tmp_path, ver, rev):
+    up = tmp_path / "upstream-defaults.toml"
+    up.write_text(f'kernel_version = "{ver}"\nkernel_revision = "{rev}"\n')
+    return {"VYOS_UPSTREAM_DEFAULTS_URL": up.as_uri()}
+
+
 def test_update_rewrites_version_series_and_revision(tmp_path):
-    repo = _make_fake_repo(tmp_path, lock_ver="6.18.62", lock_rev="1", toml_ver="6.19.2", toml_rev="3")
-    res = _run_sync(repo, "--update")
+    repo = _make_fake_repo(tmp_path, lock_ver="6.18.62", lock_rev="1")
+    res = _run_sync(repo, "--fetch", "--update", env_extra=_upstream(tmp_path, "6.19.2", "3"))
     assert res.returncode == 0, res.stderr
     lock_text = (repo / "versions.lock").read_text()
     assert ': "${KERNEL_VERSION:=6.19.2}"' in lock_text
@@ -81,13 +87,14 @@ def test_update_rewrites_version_series_and_revision(tmp_path):
 
 
 def test_check_fails_on_revision_only_mismatch_and_update_fixes_it(tmp_path):
-    repo = _make_fake_repo(tmp_path, lock_ver="6.18.64", lock_rev="1", toml_ver="6.18.64", toml_rev="2")
-    chk = _run_sync(repo, "--check")
+    repo = _make_fake_repo(tmp_path, lock_ver="6.18.64", lock_rev="1")
+    up = _upstream(tmp_path, "6.18.64", "2")
+    chk = _run_sync(repo, "--fetch", "--check", env_extra=up)
     assert chk.returncode == 1, f"expected mismatch exit 1, got {chk.returncode}: {chk.stdout}"
-    upd = _run_sync(repo, "--update")
+    upd = _run_sync(repo, "--fetch", "--update", env_extra=up)
     assert upd.returncode == 0, upd.stderr
     assert ': "${KERNEL_REVISION:=2}"' in (repo / "versions.lock").read_text()
-    chk2 = _run_sync(repo, "--check")
+    chk2 = _run_sync(repo, "--fetch", "--check", env_extra=up)
     assert chk2.returncode == 0, chk2.stdout + chk2.stderr
 
 
@@ -187,7 +194,7 @@ def test_auto_build_syncs_versions_lock_on_main_release():
     assert "workflow_dispatch" not in on_block
 
 
-def test_scheduled_sync_workflow_keeps_main_and_dpaa1_in_sync():
+def test_scheduled_sync_workflow_reports_drift_without_rewriting_pin():
     assert SYNC_WORKFLOW_YML.exists(), "missing scheduled sync-versions-lock.yml workflow"
     wf = yaml.safe_load(SYNC_WORKFLOW_YML.read_text())
     on_block = wf.get("on") or wf.get(True)
@@ -199,12 +206,33 @@ def test_scheduled_sync_workflow_keeps_main_and_dpaa1_in_sync():
     branches = sync_job["strategy"]["matrix"]["branch"]
     assert set(branches) >= {"main", "dpaa1"}
     steps_text = "\n".join(str(s.get("run", "")) + str(s.get("with", "")) for s in sync_job["steps"])
-    assert "sync-kernel-version.sh" in steps_text
-    assert "--fetch" in steps_text
-    assert "--update" in steps_text
-    assert "versions.lock" in steps_text
+    assert "sync-kernel-version.sh --fetch --check" in steps_text
+    # T-FR-C2: the daily job must never revert a Frontier pin
+    assert "--update" not in steps_text
+    assert not any("auto-commit" in str(s.get("uses", "")) for s in sync_job["steps"])
+    assert sync_job["permissions"]["contents"] == "read"
+
+
+def test_ci_setup_writes_versions_lock_pin_into_vyos_build_defaults():
+    text = (ROOT / "bin/ci-setup-vyos-build.sh").read_text()
+    assert "bash kernel/common/scripts/sync-kernel-version.sh)" in text
+    assert 's/^kernel_version[[:space:]]*=.*/kernel_version = \\"${KPIN_VER}\\"/' in text
+    assert 's/^kernel_revision[[:space:]]*=.*/kernel_revision = \\"${KPIN_REV}\\"/' in text
 
 
 def test_dev_build_uses_sync_kernel_version():
     text = DEV_BUILD_SCRIPT.read_text()
     assert "sync-kernel-version.sh" in text
+
+
+def test_versions_lock_wins_over_local_vyos_build_defaults(tmp_path):
+    # T-FR-C1/C2: versions.lock is the only kernel pin; a vyos-build checkout's
+    # defaults.toml (pinned commit or stale local tree) must not override it.
+    repo = _make_fake_repo(tmp_path, lock_ver="7.3.8", lock_rev="1", toml_ver="6.18.65", toml_rev="1")
+    res = _run_sync(repo)
+    assert res.returncode == 0, res.stderr
+    assert "KERNEL_VERSION=7.3.8\n" in res.stdout
+    assert "KERNEL_SERIES=7.3\n" in res.stdout
+    upd = _run_sync(repo, "--update")
+    assert upd.returncode == 0, upd.stderr
+    assert ': "${KERNEL_VERSION:=7.3.8}"' in (repo / "versions.lock").read_text()

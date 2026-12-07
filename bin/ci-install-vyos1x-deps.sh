@@ -55,7 +55,7 @@ apt-get install -y --no-install-recommends \
   python3-voluptuous python3-lxml python3-xmltodict python3-coverage \
   python3-netaddr python3-netifaces python3-paramiko python3-passlib \
   python3-psutil python3-tabulate python3-zmq python3-fastapi \
-  python3-jmespath python3-pyhumps
+  python3-jmespath python3-pyhumps python3-nose2
 
 # VyOS-repo-only packages. These live in the VyOS dev repo (when present) and
 # are NOT in Debian bookworm main. Do not fail the build if they are
@@ -63,5 +63,5 @@ apt-get install -y --no-install-recommends \
 # build (pylint is told to ignore it), and the ISO's runtime versions come
 # from the vyos-1x package build / live-build chroot, not this host step.
 apt-get install -y --no-install-recommends \
-  python3-vici python3-certbot-nginx python3-hurry.filesize python3-nose2 \
+  python3-vici python3-certbot-nginx python3-hurry.filesize \
   || echo "### VyOS-repo-only deps unavailable (expected without vyos-dev repo) — continuing"

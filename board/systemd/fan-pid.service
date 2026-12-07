@@ -1,5 +1,5 @@
 [Unit]
-Description=PID-based EMC2305 fan controller for LS1046A Mono Gateway DK
+Description=PID-based EMC2305 fan controller for LS1046A board
 Documentation=file:///usr/local/bin/fan-pid
 # Run after sysfs/hwmon devices exist; we keep DefaultDependencies=yes so
 # multi-user.target's WantedBy= symlink actually pulls us in at boot.
@@ -8,7 +8,7 @@ Documentation=file:///usr/local/bin/fan-pid
 After=sysinit.target systemd-modules-load.service
 Wants=vyos-fan-reconcile.service
 Conflicts=fancontrol.service
-# Board gate: only Mono Gateway DK has the EMC2305 + LS1046A thermal zones.
+# Board gate: only LS1046A board has the EMC2305 + LS1046A thermal zones.
 # We gate ONLY on /proc/device-tree/compatible (a stable DT-only path that
 # only LS1046A-class boards expose). The previous gate also required
 # `ConditionPathExistsGlob=/sys/bus/i2c/drivers/emc2305/*-002e` — that path

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0
 #
 # verify-106-offload.sh — Hardware-offload verification harness for
-# Mono Gateway .106 (NXP ASK 1.x SDK stack: cdx.ko/fci.ko/auto_bridge.ko,
+# LS1046A board .106 (NXP ASK 1.x SDK stack: cdx.ko/fci.ko/auto_bridge.ko,
 # cmm, dpa_app).
 #
 # Purpose

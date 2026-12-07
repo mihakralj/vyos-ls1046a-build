@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # kdump-arm.sh — arm kdump on a VyOS LS1046A DUT for one boot, so a hang or crash leaves a dump.
 #
-# Why: ramoops does not survive a reset on the Mono Gateway DK (firmware rewrites DDR), and the
+# Why: ramoops does not survive a reset on the LS1046A board (firmware rewrites DDR), and the
 # serial console shows nothing at a hard freeze, so kdump is the only crash record. The capture
 # kernel must not probe the crashed DPAA hardware (it dies silently before root), so it boots with
 # a copy of the live device tree in which QMan, BMan, their portals, FMan and fsl,dpaa are disabled.

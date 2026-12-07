@@ -1,4 +1,4 @@
-# boot.cmd — U-Boot script for VyOS USB live boot on Mono Gateway
+# boot.cmd — U-Boot script for VyOS USB live boot on LS1046A board
 #
 # U-Boot loads and executes boot.scr from USB before anything else.
 # This script ONLY boots the USB live image. It does NOT modify

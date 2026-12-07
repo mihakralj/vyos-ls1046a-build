@@ -47,7 +47,13 @@ class PackageBuild:
         (workspace / "data/vyos-1x-001-test.patch").write_bytes(b"patch\n")
         (self.bin / "ci-setup-vyos1x.sh").write_bytes(b"setup\n")
         (self.bin / "common.sh").write_text(":\n")
-        for name in ("apt-get", "ci-build-http-api-tools.sh"):
+        for name in (
+            "apt-get",
+            "ci-build-http-api-tools.sh",
+            "ci-build-strongswan.sh",
+            "ci-build-openssh.sh",
+            "ci-build-wireguard-tools.sh",
+        ):
             path = self.bin / name
             path.write_text("#!/bin/sh\nexit 0\n")
             path.chmod(0o755)

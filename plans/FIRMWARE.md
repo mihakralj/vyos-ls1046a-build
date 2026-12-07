@@ -1,4 +1,4 @@
-# Mono Gateway DK — Firmware Update Guide
+# LS1046A board — Firmware Update Guide
 **Version 1.0.0** · 2026-06-09 · HADS 1.0.0
 
 ---
@@ -14,7 +14,7 @@ Read `[NOTE]` only if additional context is needed.
 ## 1. SCOPE
 
 **[SPEC]**
-- Covers updating NXP LS1046A Mono Gateway DK factory firmware (SPI NOR + eMMC).
+- Covers updating NXP LS1046A board factory firmware (SPI NOR + eMMC).
 - If the board already boots to a U-Boot prompt, skip to `INSTALL.md`.
 
 **[NOTE]**
@@ -62,7 +62,7 @@ Re-flash after VyOS install (data survival):
 **[SPEC]**
 - Serial console: USB-to-UART adapter, 115200 8N1 (J6 header)
 - USB-A storage: ≥ 1 GB, FAT32, firmware files at root
-- Firmware files: `firmware-nor.bin` + `firmware-emmc.bin` (from Mono Gateway support)
+- Firmware files: `firmware-nor.bin` + `firmware-emmc.bin` (from LS1046A board support)
 
 ---
 

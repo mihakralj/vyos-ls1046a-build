@@ -1,7 +1,7 @@
 # HW-Offloading on the NXP LS1046A SoC
 ### TL;DR: A DPAA1 driver and ASK are both required for HW-offloading in the LS1064A SoC. Different versions exist with different functionality. Both are being rebuilt for use with VyOS on Kernel 6.18
 
-Achieving wire-speed throughput on the Mono Gateway Development Kit requires utilising the HW-offloading capabilities of the LS1046A SoC, specifically it's I/O ASIC. Here we provide an overview of what this is, how it works, and why rebuilding parts of the SW machinery as 'ASK2' for use modern Kernels (6.18+), as used in VyOS 'Rolling', is now essential.
+Achieving wire-speed throughput on the LS1046A board requires utilising the HW-offloading capabilities of the LS1046A SoC, specifically it's I/O ASIC. Here we provide an overview of what this is, how it works, and why rebuilding parts of the SW machinery as 'ASK2' for use modern Kernels (6.18+), as used in VyOS 'Rolling', is now essential.
 
 If you want a deep-dive on this topic - see [arch/README.md](arch/README.md)
 
@@ -78,7 +78,7 @@ flowchart TB
   style C3 fill:#963,stroke:#333,color:#fff
   style ASIC fill:#aaa,stroke:#333,color:#111
 ```
-A visual overview of DPAA1 of the LS1064A SoC in the Mono Gateway development kit. 
+A visual overview of DPAA1 of the LS1064A SoC in the LS1046A board development kit. 
 
 >**NOTE:** The I/O ASIC sits between the Physical network port PHYs (bottom) and the CPU (top). If the HW-offloading does it's job well, packets enter and leave the device without ever needing to touch the CPU. That is what HW-Offloading means. It leaves the CPU 'free' to do other work.
 
@@ -124,24 +124,24 @@ The mainline DPAA1 driver is built to leverage the Coarse Classifier functions o
 
 ## 2.2 Faster, but old: NXP DPAA1 (NXP ASK)
 
-The ASIC within the SoC LS1046A is capable of far greater performance when using an alternative (out-of tree) NXP DPAA1 ASK driver and the proprietary (closed-source) `210.10.1` NXP-signed microcode blob that also ships with the Mono Gateway Development Kit. Critically, this microcode version enables a fine-grain PCD (Parse-Classify-Distribute) classifier along with a wide range of other HW accelerator functions. This makes HW-offloading both far more capable, and more performant.
+The ASIC within the SoC LS1046A is capable of far greater performance when using an alternative (out-of tree) NXP DPAA1 ASK driver and the proprietary (closed-source) `210.10.1` NXP-signed microcode blob that also ships with the LS1046A board. Critically, this microcode version enables a fine-grain PCD (Parse-Classify-Distribute) classifier along with a wide range of other HW accelerator functions. This makes HW-offloading both far more capable, and more performant.
 
 ### 2.2.1 Limitations
 
 The NXP provided DPAA1 driver and ASK, are based on the NXP lf-5.4x LTS Kernel branch. The Kernel 5.4 was released in Nov 2019, and reached End of Life (EoL) in December 2025. It is no longer supported. It is faster, but it still lacks the optimisations and improvements common to modern high-speed networking.
 
-During the development of the Mono Gateway Development Kit, Mono purchased NXP ASK, and with permission, [released the ASK source](https://github.com/we-are-mono/ASK) under GPL v2.0, but the onboard `210.10.1` microcode remains proprietary. This is why [Mono firmware](https://firmware.mono.si/) sits behind authentication.
+During the development of the LS1046A board, Mono purchased NXP ASK, and with permission, [released the ASK source](https://github.com/we-are-mono/ASK) under GPL v2.0, but the onboard `210.10.1` microcode remains proprietary. This is why [Mono firmware](https://firmware.mono.si/) sits behind authentication.
 
 ### 2.2.2 Forward-ports
 
-Mono presented their solution to the (EoL) lf-5.4 kernel [in a video](https://www.youtube.com/watch?v=xRvi3k8XV8E), discussing using supervised AI to port the aging Kernel lf-5.4 NXP DPAA1+ASK code forward to the newer NXP lf-6.12.49 Kernel branch. This is what Mono then shipped in the default [OpenWRT build](https://github.com/we-are-mono/OpenWRT-ASK) installed on the Mono Gateway Development Kits.
+Mono presented their solution to the (EoL) lf-5.4 kernel [in a video](https://www.youtube.com/watch?v=xRvi3k8XV8E), discussing using supervised AI to port the aging Kernel lf-5.4 NXP DPAA1+ASK code forward to the newer NXP lf-6.12.49 Kernel branch. This is what Mono then shipped in the default [OpenWRT build](https://github.com/we-are-mono/OpenWRT-ASK) installed on the LS1046A boards.
 
 Subsequent official [OPNsense builds](https://opnsense.mono.si/) utilised a similar repeat forward-port process of the full NXP lf-5.4 SDK patches + ASK user-space components over to FreeBSD, on which OPNsense is based, along with a Linux-compatibility shim.
 
 ---
 # 3. Modernising DPAA1 & ASK for VyOS
 
-The creation of an initial VyOS build for Mono Gateway Development Kits is described in [STARTING-GATE.md](STARTING-GATE.md), and leveraged the VyOS 1.5.x 'Rolling' release sources built for the Kernel 6.6 LTS branch. As porting from lf-5.4 LTS to lf-6.12.49 had been proven by Mono, porting from lf-5.4 to 6.6 LTS for VyOS 'Rolling' for a proof of concept build, proved achievable. Getting this to boot still proved challenging as [STARTING-GATE.md](STARTING-GATE.md) outlines
+The creation of an initial VyOS build for LS1046A boards is described in [STARTING-GATE.md](STARTING-GATE.md), and leveraged the VyOS 1.5.x 'Rolling' release sources built for the Kernel 6.6 LTS branch. As porting from lf-5.4 LTS to lf-6.12.49 had been proven by Mono, porting from lf-5.4 to 6.6 LTS for VyOS 'Rolling' for a proof of concept build, proved achievable. Getting this to boot still proved challenging as [STARTING-GATE.md](STARTING-GATE.md) outlines
 
 VyOS 'Rolling' was subsequently rebased from Kernel `6.6.137 LTS` to the near-experimental `6.18 Mainline`, representing a significant shift in the underlying kernel structures and primitives. What was portable from `5.4`, or `6.6` to `6.12`, fundamentally breaks if porting to mainline `6.18`. Too much has changed, and a new approach is now required. 
 

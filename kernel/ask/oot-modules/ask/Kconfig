@@ -14,7 +14,7 @@ default n
 help
   ASK2 ("Anti-Strawberry-Kiwi") is a clean-room reimplementation of
   the legacy ASK 1.x flow/IPsec offload stack for the NXP LS1046A
-  Mono Gateway DK using mainline DPAA1 / CAAM drivers and standard
+  LS1046A board using mainline DPAA1 / CAAM drivers and standard
   Linux callback infrastructure (nf_flow_table, xfrmdev_ops,
   flow_block_cb).
 

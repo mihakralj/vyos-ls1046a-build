@@ -18,7 +18,7 @@
 #
 # op-mode: show hardware fan
 #
-# Thermal zone and cooling fan status for the NXP LS1046A Mono Gateway DK.
+# Thermal zone and cooling fan status for the NXP LS1046A board.
 #
 # Op-mode layer over the same data /usr/local/bin/fan-check reads:
 #   - the five SoC thermal zones from /sys/class/thermal
@@ -384,7 +384,7 @@ def show_fans(hwmon, fans):
 
 def show(raw: bool):
     if not _is_ls1046a():
-        print('This platform is not the NXP LS1046A Mono Gateway DK; '
+        print('This platform is not the NXP LS1046A board; '
               'no fan controller to report.')
         return 0
 

@@ -1,6 +1,6 @@
-# How-to: Update firmware of the Mono Gateway Development Kit
+# How-to: Update firmware of the LS1046A board
 
-The primary source of truth for the Mono firmware is the [Mono gateway development kit - flashing-firmware](https://docs.mono.si/gateway-development-kit/flashing-firmware). This documentation builds on this foundation, and addresses the quirks.
+The primary source of truth for the Mono firmware is the [LS1046A board development kit - flashing-firmware](https://docs.mono.si/gateway-development-kit/flashing-firmware). This documentation builds on this foundation, and addresses the quirks.
 
 \*\*\* WARNING: ONLY UPDATE THE FIRMWARE ON ONE STORAGE DEVICE AT A TIME \*\*\*
 
@@ -12,7 +12,7 @@ The primary source of truth for the Mono firmware is the [Mono gateway developme
 
 # 1. Overview
 
-Updating the firmware of your Mono Gateway Development Kit is ***not*** essential.
+Updating the firmware of your LS1046A board is ***not*** essential.
 
 However, updating your firmware provides the significant benefits of Mono's continued firmware development. This includes: useful helper tools, functionality, bug-fixes, polish, and suppresses the verbose `INFO` logging seen at boot on the shipped firmware. For highlights, see: [§1.1](#11-Major-firmware-changes) 
 
@@ -95,7 +95,7 @@ Firmware is not monolithic, and it is helpful to understanding both what is 'in'
 
 ### 2.2.2 Board serial number
 
-Serial numbers for Mono Gateway Development Kits units of the form `MT-R01A-0326-0XXXX` where `XXXX` indicates position in the initial 1000 units.
+Serial numbers for LS1046A boards units of the form `MT-R01A-0326-0XXXX` where `XXXX` indicates position in the initial 1000 units.
 
 The serial number can be pulled from EEPROM using the following python snippet:
 
@@ -167,7 +167,7 @@ nslookup google.com		# Check DNS resolution works
 
 ## 2.4 Firmware update requirements
 
-There are four\* main methods to update the firmware of the Mono Gateway Development Kit:
+There are four\* main methods to update the firmware of the LS1046A board:
 
 This section will cover pre-requisites and requirements for each method. 
 
@@ -247,7 +247,7 @@ In short, the `dd` command skips reading and writing to the first offset positio
 
 >**NOTE:** **When available - this is the recommended option.**
 
-By default, Mono Gateway Development Kit firmware updates are performed using the `firmware` helper application. This downloads, authenticates and verifies the firmware files prior to applying the firmware update. 
+By default, LS1046A board firmware updates are performed using the `firmware` helper application. This downloads, authenticates and verifies the firmware files prior to applying the firmware update. 
 
 No further preparation required - Move onto [§3](#3-the-firmware-update-process) to update your firmware.
 
@@ -268,7 +268,7 @@ Mono firmware can be obtained from [firmware.mono.si](https://firmware.mono.si/)
 >**NOTE:** On the 'as-shipped' shipped firmware, known bugs will frustrate the use of USB drives. 
 
 **USB drive:**
-Move the firmware files onto a FAT32 formatted USB stick, either in the drive root or 'firmware/' folder. Insert the prepared USB drive into the middle USB-C slot on the Mono Gateway Development kit. For a visual reference, see: [Mono's Port Description](https://docs.mono.si/gateway-development-kit/hardware-description#port-description)
+Move the firmware files onto a FAT32 formatted USB stick, either in the drive root or 'firmware/' folder. Insert the prepared USB drive into the middle USB-C slot on the LS1046A board Development kit. For a visual reference, see: [Mono's Port Description](https://docs.mono.si/gateway-development-kit/hardware-description#port-description)
 
 >**NOTE:** The USB data port is USB-C. A USB-A to USB-C adaptor may be required.
 
@@ -336,11 +336,11 @@ Ensure you have all the information you will need to complete this process.
 
 ---
 
->**STEP #6** Connect a network cable from your existing router to the Mono Gateway
+>**STEP #6** Connect a network cable from your existing router to the LS1046A board
 
 ---
 
->**STEP #7** Using the commands outlined in [§2.4.2](#242-legacy-update-requirements) enable the interface you have used to connect the Mono Gateway development kit, define an IP address, and default route.
+>**STEP #7** Using the commands outlined in [§2.4.2](#242-legacy-update-requirements) enable the interface you have used to connect the LS1046A board development kit, define an IP address, and default route.
 
 ```bash
 # EXAMPLE: To config up eth1, with an IP of 10.0.0.200 with the 10.0.0.0/24 network, with your (existing router) at 10.0.0.1:
@@ -469,11 +469,11 @@ Ensure you have all the information you will need to complete the process.
 
 ---
 
->**STEP #6** Connect a network cable from your existing router to the Mono Gateway
+>**STEP #6** Connect a network cable from your existing router to the LS1046A board
 
 ---
 
->**STEP #7** Using the commands outlined in 2.3.2 enable the interface you have used to connect the Mono Gateway development kit, define an IP address, and default route.
+>**STEP #7** Using the commands outlined in 2.3.2 enable the interface you have used to connect the LS1046A board development kit, define an IP address, and default route.
 
 ```bash
 # EXAMPLE: To config up eth1, with an IP of 10.0.0.200 with the 10.0.0.0/24 network, with your (existing router) at 10.0.0.1:

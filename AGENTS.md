@@ -1,6 +1,6 @@
 # AGENTS.md
 
-VyOS image build for the NXP LS1046A Mono Gateway DK: kernel, vyos-1x patches, board scripts, the ISO, and the ASK2 offload stack (`ask.ko` plus the in-kernel FMan PCD subsystem). One ISO; the dataplane is chosen at runtime, per interface. `dpaa1` is the development and CI branch, `main` is the release branch.
+VyOS Frontier is this repository's single R&D build line: newest practical Linux and networking packages, VyOS integration, the ISO, and hardware-specific backends. ASK2 (`ask.ko` plus the in-kernel FMan PCD subsystem) is the LS1046A reference backend, not a platform limit. One image; dataplane is chosen at runtime per interface. `dpaa1` is the development/CI branch and `main` is the publishing branch.
 
 This file holds the rules every task needs. Area rules live in nested AGENTS.md files (see Project map). Read the one for the directory you are about to edit.
 
@@ -96,7 +96,7 @@ The qdrant MCP is the persistent memory for diagnoses, root causes, failed attem
 
 ## Project map
 
-- ASK2: `plans/ASK2-MASTER-PLAN.md` is the authoritative execution plan and live TODO. Architecture: `specs/ask2-rewrite-spec.md`. Dataplane state machine: `plans/DUAL-DATAPLANE.md`.
+- Frontier: `plans/ASK2-MASTER-PLAN.md` is the authoritative execution plan and live TODO. ASK2 architecture: `specs/ask2-rewrite-spec.md`. Dataplane state machine: `plans/DUAL-DATAPLANE.md`.
 - Silicon: `arch/fman-microcode-210-programming-reference.md`, `specs/fman-keygen-flow-key-spec.md`.
 - Patch architecture: `plans/TA-2026-07-18-002-patch-architecture.md`. Dev loop: `plans/DEV-LOOP.md`. VPP: `plans/VPP.md`.
 - Humans' docs: `README.md`, `INSTALL.md`, `PORTING.md`, `UBOOT.md`.

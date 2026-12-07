@@ -1,6 +1,6 @@
-# Mono Gateway DK — Status LED control
+# LS1046A board — Status LED control
 
-The Mono Gateway DK has one logical RGBW status LED driven by an LP5812
+The LS1046A board has one logical RGBW status LED driven by an LP5812
 on `i²c-15` addr `0x6c`, exposed by the kernel `leds` class as four sysfs
 channels:
 
@@ -495,7 +495,7 @@ each LED's trigger to `none` (no-op). Safe to restart at any time.
 
 ```ini
 [Unit]
-Description=Mono Gateway status LED daemon
+Description=LS1046A board status LED daemon
 After=systemd-tmpfiles-setup.service network-pre.target
 Wants=systemd-tmpfiles-setup.service
 ConditionPathExists=/sys/class/leds/status:red

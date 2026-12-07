@@ -13,8 +13,13 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parent.parent
-PIN = '908f67c4f5ed46a55aeee9744a913efecd06e358'
+PIN = re.search(
+    r'^VYOS1X_COMMIT=([0-9a-f]{40})$',
+    (ROOT / 'bin/ci-setup-vyos1x.sh').read_text(),
+    re.MULTILINE,
+).group(1)
 INSTALLER = 'src/op_mode/image_installer.py'
+KERNEL_UTILS = 'python/vyos/utils/kernel.py'
 GRUB = 'python/vyos/system/grub.py'
 PATCHES = (
     'data/vyos-1x-006-install-image-reserve-gap.patch',
@@ -22,7 +27,6 @@ PATCHES = (
     'data/vyos-1x-011-vyos-env-boot.patch',
     'data/vyos-1x-028-add-image-uboot-env.patch',
     'data/vyos-1x-048-restore-hide-usb-live-media.patch',
-    'data/vyos-1x-060-installer-kdump-auto.patch',
 )
 OPTIONS = 'quiet crashkernel=512M'
 
@@ -68,7 +72,8 @@ def patched_source(upstream, patch_ref):
                     f'{error.stderr.decode(errors="replace")}'
                 ) from error
         return ((clone / INSTALLER).read_text(), (clone / GRUB).read_text(),
-                (clone / 'python/vyos/defaults.py').read_text())
+                (clone / 'python/vyos/defaults.py').read_text(),
+                (clone / KERNEL_UTILS).read_text())
 
 
 def load_add_image(source, namespace):
@@ -286,23 +291,49 @@ class GrubEnvironmentTests(unittest.TestCase):
     source = ''
     installer_source = ''
     defaults_source = ''
+    kernel_source = ''
 
     def test_real_grub_options_reach_uboot_helpers(self):
         config = {'system': {'option': {'kernel': {'quiet': None}, 'kdump': {}}}}
 
-        class ConfigTree:
-            def __init__(self, contents):
-                self.contents = contents
+        class ConfigSourceString:
+            def __init__(self, running_config_text, session_config_text):
+                self.data = json.loads(running_config_text)
 
-            def to_json(self):
-                return self.contents
+        class Config:
+            def __init__(self, config_source):
+                self.data = config_source.data
 
-        def dict_search(path, data):
-            for key in path.split('.'):
-                if not isinstance(data, dict) or key not in data:
-                    return None
-                data = data[key]
-            return data
+            def _walk(self, path):
+                cur = self.data
+                for key in path:
+                    if not isinstance(cur, dict) or key not in cur:
+                        return None, False
+                    cur = cur[key]
+                return cur, True
+
+            def exists(self, path):
+                return self._walk(path)[1]
+
+            def get_config_dict(self, path, key_mangling=None, get_first_key=False,
+                                with_recursive_defaults=False):
+                val, found = self._walk(path)
+                def mangle(obj):
+                    if isinstance(obj, dict):
+                        out = {}
+                        for k, v in obj.items():
+                            nk = k.replace(key_mangling[0], key_mangling[1]) if key_mangling else k
+                            out[nk] = mangle(v)
+                        return out
+                    return obj
+                res = mangle(val) if found and isinstance(val, dict) else {}
+                if with_recursive_defaults:
+                    kdump = res.get('kdump')
+                    if not isinstance(kdump, dict):
+                        kdump = {}
+                        res['kdump'] = kdump
+                    kdump.setdefault('memory', 'auto')
+                return res
 
         assignments = [
             node.value for node in ast.parse(self.defaults_source).body
@@ -313,18 +344,24 @@ class GrubEnvironmentTests(unittest.TestCase):
         ]
         self.assertEqual(len(assignments), 1)
         auto = ast.literal_eval(assignments[0])
+        kernel = ast.parse(self.kernel_source, filename=KERNEL_UTILS)
+        kernel_funcs = [node for node in kernel.body
+                        if isinstance(node, ast.FunctionDef)
+                        and node.name == 'get_kernel_cmdline_options']
+        self.assertEqual(len(kernel_funcs), 1)
         installer = ast.parse(self.installer_source, filename=INSTALLER)
         functions = [node for node in installer.body
                      if isinstance(node, ast.FunctionDef)
                      and node.name == 'get_cli_kernel_options']
         self.assertEqual(len(functions), 1)
         config_namespace = {
-            'ConfigTree': ConfigTree,
+            'Config': Config,
+            'ConfigSourceString': ConfigSourceString,
             'read_file': lambda _: json.dumps(config),
-            'loads': json.loads,
-            'dict_search': dict_search,
             'KDUMP_DEFAULT_MEMORY_AUTO': auto,
         }
+        kernel_module = ast.fix_missing_locations(ast.Module(body=kernel_funcs, type_ignores=[]))
+        exec(compile(kernel_module, KERNEL_UTILS, 'exec'), config_namespace)
         config_module = ast.fix_missing_locations(ast.Module(body=functions, type_ignores=[]))
         exec(compile(config_module, INSTALLER, 'exec'), config_namespace)
         options = ' '.join(config_namespace['get_cli_kernel_options']('config.boot'))
@@ -376,13 +413,14 @@ def main():
     parser.add_argument('upstream_repo', type=Path)
     parser.add_argument('--patch-ref')
     args = parser.parse_args()
-    installer_source, grub_source, defaults_source = patched_source(
+    installer_source, grub_source, defaults_source, kernel_source = patched_source(
         args.upstream_repo, args.patch_ref
     )
     InstallerOrderingTests.source = installer_source
     GrubEnvironmentTests.source = grub_source
     GrubEnvironmentTests.installer_source = installer_source
     GrubEnvironmentTests.defaults_source = defaults_source
+    GrubEnvironmentTests.kernel_source = kernel_source
     print(f'Pinned upstream: {PIN}; 028: {args.patch_ref or "worktree"}', flush=True)
     suite = unittest.TestSuite([
         unittest.defaultTestLoader.loadTestsFromTestCase(InstallerOrderingTests),

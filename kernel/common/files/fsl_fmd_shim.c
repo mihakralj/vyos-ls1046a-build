@@ -15,7 +15,7 @@
  * and fsl_dpa drivers are unaffected (they use MAC registers at offset
  * 0xE0000+, while this module targets KeyGen at offset 0x80000).
  *
- * Copyright (C) 2026 Mono Gateway Project
+ * Copyright (C) 2026 LS1046A Project
  */
 
 #include <linux/module.h>
@@ -382,5 +382,5 @@ module_init(fmd_shim_init);
 module_exit(fmd_shim_exit);
 
 MODULE_LICENSE("GPL");
-MODULE_AUTHOR("Mono Gateway Project");
+MODULE_AUTHOR("LS1046A Project");
 MODULE_DESCRIPTION("FMD Shim -- minimal FMan chardev for DPDK fmlib RSS");

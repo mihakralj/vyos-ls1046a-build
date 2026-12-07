@@ -4,8 +4,8 @@ index bf518b1d7fdf0e25e2ee06a63feb1328b5d8fdf5..c214f07bbe1ae43460d0c15ce522a161
 +++ b/interface-definitions/include/version/interfaces-version.xml.i
 @@ -1,3 +1,3 @@
  <!-- include start from include/version/interfaces-version.xml.i -->
--<syntaxVersion component='interfaces' version='36'></syntaxVersion>
-+<syntaxVersion component='interfaces' version='37'></syntaxVersion>
+-<syntaxVersion component='interfaces' version='37'></syntaxVersion>
++<syntaxVersion component='interfaces' version='38'></syntaxVersion>
  <!-- include end -->
 diff --git a/interface-definitions/interfaces_ethernet.xml.in b/interface-definitions/interfaces_ethernet.xml.in
 index 604b722493ab565db4c56f0ac78ce81f487aff06..9a8c9d1e262a8a2551a2cb05d5395cd04f940b4d 100644

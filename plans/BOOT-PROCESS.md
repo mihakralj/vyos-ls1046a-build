@@ -1,4 +1,4 @@
-# Boot Process & U-Boot Reference — VyOS LS1046A (Mono Gateway DK)
+# Boot Process & U-Boot Reference — VyOS LS1046A (LS1046A board)
 **Version 1.1.0** · 2026-07-22 · HADS 1.0.0
 
 ---
@@ -14,7 +14,7 @@ Read `[NOTE]` only if additional context is needed.
 ## 1. OVERVIEW & SEAMLESS BOOT ARCHITECTURE
 
 **[SPEC]**
-- Authoritative specification for U-Boot configuration, hardware memory map, clock tree, interface mapping, and boot sequence for the NXP LS1046A (Mono Gateway Development Kit).
+- Authoritative specification for U-Boot configuration, hardware memory map, clock tree, interface mapping, and boot sequence for the NXP LS1046A (LS1046A board).
 - Supersedes `plans/archive/UBOOT.md` (archived). For low-level kernel driver architecture, see `NETWORKING-DEEP-DIVE.md` and `PORTING.md`. For initial board setup, see `INSTALL.md`.
 - Two primary boot paths share the same static U-Boot environment:
 
@@ -407,7 +407,7 @@ The device tree blob `mono-gw.dtb` must be present in two locations:
 ## 11. U-BOOT BUILD REFERENCE & FACTORY BOOT
 
 **[SPEC]**
-Target U-Boot build output on Mono Gateway DK:
+Target U-Boot build output on LS1046A board:
 ```
 U-Boot 2025.04-g9f13d11658f6 (Feb 06 2026 - 09:41:56 +0000)
 aarch64-oe-linux-gcc (GCC) 14.3.0

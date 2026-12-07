@@ -12,7 +12,7 @@ Historical design and forensic documents preserved for bisect/audit purposes. Th
 
 For current state, see (in order of authority):
 
-- `plans/ASK2-MASTER-PLAN.md` — **The authoritative ASK2 execution plan.**
+- `plans/ASK2-MASTER-PLAN.md` — **The authoritative VyOS Frontier execution plan.**
   Missing-feature inventory, ordered remaining tasks, contracts, acceptance,
   defects and document ownership. Archived milestones are evidence, not
   current task queues. `plans/ASK2-VENDOR-PARITY.md` owns current comparison
@@ -26,7 +26,10 @@ For current state, see (in order of authority):
 ## File index
 
 | File | Topic | Why archived |
-|---|---|---|---|
+|---|---|---|
+| `ASK2-MASTER-PLAN-2026-12-06.md` | Exact pre-cleanup master snapshot (v2.45.0, commit `7c9f8d71`) | Closed Oct–Nov gate narratives (G1–G5b/G8/G10, T1–T6, F-266/A14 transit history, Nov 9 G4 probe table, superseded Oct 27 LCV design), resolved §5 defect rows, and the full R&D Edge Channel (§1.4/§4.11, extracted into the proposal now archived below) pruned from the live master v2.46.0 |
+| `ASK2-MASTER-PLAN-2026-12-06-v2.46.0.md` | Exact pre-rewrite Frontier predecessor (commit `deb4ceef`) | Preserves the v2.46.0 release-line plan, its milestone structure and cross-references before the project became Frontier; superseded by `plans/ASK2-MASTER-PLAN.md` v3.0.0 |
+| `ASK2-EDGE-CHANNEL-PROPOSAL.md` | Historical R&D edge-channel proposal and 2026-12-06 static porting analysis | Folded into `plans/ASK2-MASTER-PLAN.md` §1.4 and §4.10; task IDs map from `T-EDGE-*` to `T-FR-*`; proposal retired when the whole build became Frontier |
 | `ASK2-MASTER-PLAN-2026-10-15.md` | Exact pre-consolidation master snapshot | Completed baselines, silicon investigations, closed milestones/defects and archive map removed from the live task list; open rewrite tasks folded into master v2.32.0 |
 | `ASK2-MASTER-PLAN-2026-10-19.md` | Exact pre-cleanup master snapshot (v2.33.2 plus the T-M8-3 closure) | Closed-gate evidence: per-port disable, factory default on `.145`/`2149`, 23-cell regression battery, T-PARITY-10 same-session A/B, harness verdicts, bridge B6/B7a repeat and soak, PPPoE ASK2-side fragmentation, IPsec Tier 1 run, T-M8-3 counters/`get-flow`/KUnit; live master v2.34.0 keeps one-line pointers |
 | `ASK2-REWRITE-PLAN.md` | Full final rewrite review, including vendor records and old measurement protocol | Duplicate live task queue retired 2026-10-15; pending tasks now in master, current method/evidence in `plans/ASK2-VENDOR-PARITY.md` |
@@ -108,6 +111,6 @@ Archived 2026-09-05 as part of a full `/arch`, `/decomp`, `/plans`, `/specs` doc
 
 ## Maintenance rules (carried over from the archived ASK-PLANS hub)
 
-- When an active ASK2 plan is **archived**, add its row to the index above with rationale, and verify the superseded-document register (`plans/ASK2-MASTER-PLAN.md` §8) maps its content forward — in the same change.
-- New ASK2 planning content goes **into the master plan** (`plans/ASK2-MASTER-PLAN.md`), not into new plan documents.
+- When an active Frontier plan is **archived**, add its row to the index above with rationale, and verify the superseded-document register (`plans/ASK2-MASTER-PLAN.md` §8) maps its content forward — in the same change.
+- New Frontier planning content goes **into the master plan** (`plans/ASK2-MASTER-PLAN.md`), not into new plan documents.
 - This index lists archives; it does **not** carry architecture. Architectural facts belong in `specs/` and `arch/` per the `AGENTS.md` spec/implementation layering rule.

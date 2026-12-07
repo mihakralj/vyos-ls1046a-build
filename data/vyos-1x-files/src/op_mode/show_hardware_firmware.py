@@ -19,7 +19,7 @@
 # op-mode: show hardware firmware
 #
 # Boot firmware, TF-A, U-Boot, FMan microcode, and recovery OS firmware
-# inventory for the NXP LS1046A Mono Gateway DK.
+# inventory for the NXP LS1046A board.
 #
 # Reports both QSPI NOR flash (active boot medium) and eMMC on-flash
 # firmware copies (inactive / backup medium).
@@ -302,7 +302,7 @@ def fw_env_ok():
 # Renderers.
 # ---------------------------------------------------------------------------
 def render_identity():
-    model = _read_text(DT_MODEL) or 'Mono Gateway Development Kit'
+    model = _read_text(DT_MODEL) or 'LS1046A board'
     fam = _read_text(f'{SOC0}/family') or 'QorIQ LS1046AE'
     rev = _read_text(f'{SOC0}/revision') or '1.0'
     svr_raw = _read_text(f'{SOC0}/soc_id') or ''
@@ -401,8 +401,8 @@ def render_dual_store_firmware(root: bool):
     emmc_ucode_disp = f'"{emmc_qef["id"]}" ({emmc_qef["length"]} B)' if emmc_qef else ('SKIP - not root' if not root else '-')
     rows.append(['FMan microcode', nor_ucode_disp, emmc_ucode_disp])
 
-    nor_rec_disp = f'Mono Gateway Firmware v{nor_rec_ver}' if nor_rec_ver else ('SKIP - not root' if not root else '-')
-    emmc_rec_disp = f'Mono Gateway Firmware v{emmc_rec_ver}' if emmc_rec_ver else ('SKIP - not root' if not root else '-')
+    nor_rec_disp = f'LS1046A board firmware v{nor_rec_ver}' if nor_rec_ver else ('SKIP - not root' if not root else '-')
+    emmc_rec_disp = f'LS1046A board firmware v{emmc_rec_ver}' if emmc_rec_ver else ('SKIP - not root' if not root else '-')
     rows.append(['Recovery OS', nor_rec_disp, emmc_rec_disp])
 
     render_table(rows, ['Component', 'NOR Flash (Active)', 'eMMC (Inactive / Backup)'], [15, 33, 33])
@@ -521,7 +521,7 @@ def render_microcode(flash_ucode):
 
 def show(raw: bool):
     if not _is_ls1046a():
-        print('This platform is not the NXP LS1046A Mono Gateway DK; '
+        print('This platform is not the NXP LS1046A board; '
               'no boot firmware to report.')
         return 2
 
