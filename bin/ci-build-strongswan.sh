@@ -34,11 +34,12 @@ NPROC="$(nproc)"
 # Required .deb package names produced by this build (consumed by vyos-1x + ISO).
 # Note: strongswan-charon is intentionally excluded — Debian's charon-systemd
 # declares `Conflicts: strongswan-charon` and VyOS runs charon-systemd + swanctl.
+# strongswan-starter is excluded too: its unit runs /usr/lib/ipsec/charon from
+# strongswan-charon and fails at boot; swanctl satisfies the strongswan metapackage.
 REQUIRED_PKGS=(
   strongswan
   strongswan-swanctl
   strongswan-libcharon
-  strongswan-starter
   charon-systemd
   libstrongswan
   libstrongswan-standard-plugins

@@ -394,6 +394,15 @@ def test_readme_publishes_exact_minisign_key_and_verification():
     assert "minisign -Vm" in readme
 
 
+def test_strongswan_starter_not_shipped():
+    # strongswan-starter's unit runs /usr/lib/ipsec/charon, which ships in the excluded strongswan-charon;
+    # VyOS runs charon-systemd + swanctl, so the starter only adds a unit that fails at boot.
+    ss = (REPO_ROOT / "bin/ci-build-strongswan.sh").read_text(encoding="utf-8")
+    assert re.search(r"^\s+strongswan-starter\s*$", ss, re.M) is None
+    pick = (REPO_ROOT / "bin/ci-pick-packages.sh").read_text(encoding="utf-8")
+    assert re.search(r"^\s+strongswan-starter\s*$", pick, re.M)
+
+
 def test_ci_review_invariants_strongswan_nose2_and_manifest_age():
     # Fix #1: strongswan-charon conflicts with charon-systemd in packages.chroot
     ss = (REPO_ROOT / "bin/ci-build-strongswan.sh").read_text(encoding="utf-8")
