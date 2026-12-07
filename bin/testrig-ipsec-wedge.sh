@@ -4,17 +4,19 @@
 # A Linux xfrm tunnel (AES-GCM, CAAM-JR) between the DUT's eth4 and dell2; dell1 sends through it:
 #   dell1 10.99.1.112 --eth3--> DUT (encrypt) --ESP--> eth4 --> dell2 10.99.2.113 (decrypt) -> 10.99.201.113 (lo)
 #   v6:   fd99:1::112                         fd99:2::185 <-> fd99:2::113                   -> fd99:201::113
-# Variants (MODE): plain   IPv4 ESP, route mtu 1380        (control: passed 24 runs on 2026-12-01)
+# Variants (MODE): plain   IPv4 ESP, route mtu 1380        (control: passed 24 runs, then wedged on rep 1)
 #                  natt    IPv4 ESP in UDP 4500, mtu 1380  (wedged 2/2)
 #                  frag    IPv4 ESP, no mtu clamp: ESP is IP-fragmented (wedged on rep 3)
 #                  v6      IPv6 inner and outer ESP, mtu 1380 (wedged 1/1)
 # Each rep runs iperf3 dell1 -> dell2 (DIR=up, -R for down, --bidir for bidir) and then checks the DUT over SSH.
 # The serial console is logged for the whole run. On a wedge it logs in on the console, collects state (dmesg, IRQ and
-# softirq deltas, ethtool -S, sysrq-l CPU backtraces, sysrq-w blocked tasks) and stops; it never power-cycles.
+# softirq deltas, BMan hardware pool levels, ethtool -S, sysrq-l CPU backtraces, sysrq-w blocked tasks) and stops; it
+# never power-cycles.
 #
 # Usage: bin/testrig-ipsec-wedge.sh setup|run|teardown
 # Env:   MODE=plain|natt|frag|v6  REPS=10  DUR=20  STREAMS=4  DIR=up|down|bidir  DISENGAGE=1 (disengage ASK2 on
 #        eth3/eth4 for the run, as in the original report; re-engaged by teardown)  SER_HOST, SER_PORT (serial relay)
+#        IPERF_EXTRA (extra iperf3 client flags, e.g. "-b 250M" per stream)
 #        Hosts and key from bin/testrig-env.sh (DUT, GEN1, GEN2, RIG_KEY, SER_HOST); OUT directory for the logs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -58,8 +60,9 @@ setup(){
   local k1 k2
   k1=0x$(openssl rand -hex 20) k2=0x$(openssl rand -hex 20)
   if [ "$DISENGAGE" = 1 ]; then d 'sudo vyos-offload-ask --port 0x10 disengage; sudo vyos-offload-ask --port 0x11 disengage' >/dev/null; fi
-  d "$(xfrm_side x $L $R $LNET $RNET 0x7701 0x7702 $k1 $k2 1) && sudo $IP route replace $RNET via $R dev eth4 $MTU"
-  g2 "$(xfrm_side x $R $L $RNET $LNET 0x7702 0x7701 $k2 $k1 0) && sudo $IP addr replace $RIN dev lo && sudo $IP route replace $LNET via $L"
+  # a wedged run never tears down, so clear what an earlier run left on the peer (and the DUT) first
+  d "$(pol_del $L $R $LNET $RNET) sudo ip xfrm state deleteall reqid 77; $(xfrm_side x $L $R $LNET $RNET 0x7701 0x7702 $k1 $k2 1) && sudo $IP route replace $RNET via $R dev eth4 $MTU"
+  g2 "$(pol_del $R $L $RNET $LNET) sudo ip xfrm state deleteall reqid 77; $(xfrm_side x $R $L $RNET $LNET 0x7702 0x7701 $k2 $k1 0) && sudo $IP addr replace $RIN dev lo && sudo $IP route replace $LNET via $L"
   g1 "sudo $IP route replace $RNET via $DUT3"
   if [ "$MODE" = natt ]; then d "$NATT_SOCK"; g2 "$NATT_SOCK"; fi
   g2 "pkill -f '^iperf3 -s -p 5277' ; iperf3 -s -p 5277 -B $RIN -D"
@@ -94,8 +97,9 @@ if mode == 'log':
 send(''); b = rd(b'$ ', 5)
 if b'login:' in b:
     send('vyos'); rd(b'assword:', 6); send('vyos'); rd(b'$ ', 20)
-cmds = ['uptime; cat /proc/loadavg', 'cat /proc/softirqs | head -12; cat /proc/interrupts | grep -iE "qman|bman|caam|jr|fman|eth" ',
-        'sleep 5; cat /proc/softirqs | head -12; cat /proc/interrupts | grep -iE "qman|bman|caam|jr|fman|eth" ',
+BM = 'for i in eth0 eth3 eth4; do printf "%s " $i; sudo python3 /tmp/bman-pool-count.py $i; done'
+cmds = ['uptime; cat /proc/loadavg', BM, 'cat /proc/softirqs | head -12; cat /proc/interrupts | grep -iE "qman|bman|caam|jr|fman|eth" ',
+        'sleep 5; cat /proc/softirqs | head -12; cat /proc/interrupts | grep -iE "qman|bman|caam|jr|fman|eth" ', BM,
         'ip -br link; ip -s link show eth0 | sed -n 3,6p; ip -s link show eth4 | sed -n 3,6p',
         'sudo ethtool -S eth0 | grep -vE ": 0$" | head -60', 'sudo ethtool -S eth4 | grep -vE ": 0$" | head -60',
         'sudo ip -s xfrm state | head -40', 'cat /proc/net/xfrm_stat | grep -v " 0$"',
@@ -108,19 +112,22 @@ PY
 
 run(){
   mkdir -p "$OUT"; echo "OUT=$OUT MODE=$MODE DIR=$DIR REPS=$REPS DUR=$DUR STREAMS=$STREAMS DISENGAGE=$DISENGAGE"
-  d 'uname -r; cat /proc/sys/kernel/random/boot_id; cut -d. -f1 /proc/uptime' > "$OUT/dut-before.txt"
-  serial log "$OUT/console.log" & local slog=$!
-  trap 'kill $slog 2>/dev/null || true' EXIT
+  scp -q -o BatchMode=yes -o IdentitiesOnly=yes ${RIG_KEY:+-i "$RIG_KEY"} bin/bman-pool-count.py "$DUT:/tmp/"
+  d 'uname -r; cat /proc/sys/kernel/random/boot_id; cut -d. -f1 /proc/uptime; for i in eth0 eth3 eth4; do printf "%s " $i; sudo python3 /tmp/bman-pool-count.py $i; done' > "$OUT/dut-before.txt"
+  serial log "$OUT/console.log" & slog=$!   # global: the EXIT trap runs after run() returns
+  # $slog is the subshell running the function; python is its child
+  stoplog(){ pkill -P "$slog" 2>/dev/null; kill "$slog" 2>/dev/null; true; }
+  trap stoplog EXIT
   setup | tee "$OUT/setup.txt"
-  local i r flag=""; case $DIR in down) flag=-R ;; bidir) flag=--bidir ;; esac
+  local i r flag=${IPERF_EXTRA:-}; case $DIR in down) flag+=" -R" ;; bidir) flag+=" --bidir" ;; esac
   for i in $(seq 1 "$REPS"); do
     r=$(g1 "timeout $((DUR + 20)) iperf3 -c $RIN -p 5277 -P $STREAMS -t $DUR $flag -f g 2>&1 | grep -E 'SUM.*(receiver|sender)|error' | tail -2 | tr -s ' ' | tr '\n' ' '" || true)
     if d true 2>/dev/null || { sleep 15; d true 2>/dev/null; }; then
       echo "rep $i $(date -u +%T) ok ${r:-no-result}"; continue
     fi
     echo "WEDGE rep $i $(date -u +%T) last=${r:-none}: collecting over serial"
-    kill $slog 2>/dev/null || true; sleep 1
-    timeout 600 serial collect "$OUT/wedge-collect.log" || true
+    stoplog; sleep 1
+    serial collect "$OUT/wedge-collect.log" || true   # each command waits at most 90 s
     echo "collected $(wc -l < "$OUT/wedge-collect.log") lines -> $OUT/wedge-collect.log; DUT left wedged (cold power-cycle is the operator's step)"
     exit 1
   done
