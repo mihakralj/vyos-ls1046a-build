@@ -52,7 +52,18 @@ esac
 """
     )
     make.chmod(0o755)
+    # Our fragments are merged before this block in the real build; seed them
+    # so check-kconfig-intent.py sees what merge_config.sh would have left.
+    safeguards = ("CONFIG_OF_OVERLAY", "CONFIG_FSL_FMAN", "CONFIG_FSL_DPAA", "CONFIG_FSL_DPAA_ETH")
+    fragments = [
+        line
+        for frag in sorted((SETUP.parents[1] / "kernel/common/kernel-config").glob("*.config"))
+        for line in frag.read_text().splitlines()
+        if line.startswith(("CONFIG_", "# CONFIG_"))
+        and not any(line.startswith((s + "=", "# " + s + " ")) for s in safeguards)
+    ]
     (tmp_path / ".config").write_text(
+        "\n".join(fragments) + "\n"
         "CONFIG_OF_OVERLAY=y\nCONFIG_FSL_FMAN=m\n"
         "# CONFIG_FSL_DPAA is not set\nCONFIG_FSL_DPAA_ETH=m\n"
     )

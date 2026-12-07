@@ -994,8 +994,8 @@ rm -f /tmp/kernel-inject.sh
 # VyOS config/*.config snippets are merged onto our LS1046A defconfig
 # additions via `scripts/kconfig/merge_config.sh` (T8506, upstream
 # vyos-build 2026-05). For symbols also set by VyOS snippets, the
-# VyOS value wins (later in the merge order) — e.g. USB_STORAGE=m
-# (VyOS) overrides our USB_STORAGE=y. This block injects scripts/config
+# VyOS value wins (later in the merge order) — e.g. VFAT_FS. This block
+# injects scripts/config
 # --set-val overrides AFTER merge_config.sh has produced .config to force
 # the LS1046A-required values back in.
 #
@@ -1012,7 +1012,6 @@ cat > /tmp/ls1046a-post-defconfig.sh << 'LS1046A_POSTDEFCONFIG_EOF'
 # LS1046A: Force built-in configs that VyOS snippets may have overridden
 echo "I: LS1046A — Forcing built-in kernel configs after vyos_defconfig"
 scripts/config --enable CONFIG_DEVTMPFS_MOUNT
-scripts/config --set-val CONFIG_USB_STORAGE y
 scripts/config --set-val CONFIG_VFAT_FS y
 scripts/config --set-val CONFIG_FAT_FS y
 scripts/config --set-val CONFIG_NLS_CODEPAGE_437 y
@@ -1060,12 +1059,8 @@ scripts/config --set-val CONFIG_LEDS_GPIO y
 scripts/config --set-val CONFIG_LEDS_LP5812 y
 scripts/config --set-val CONFIG_LEDS_TRIGGERS y
 scripts/config --set-val CONFIG_LEDS_TRIGGER_NETDEV y
-# KVM, NFS, VFIO, CMA, thermal (match dev kernel)
+# KVM, VFIO, CMA, thermal (match dev kernel)
 scripts/config --set-val CONFIG_KVM y
-scripts/config --set-val CONFIG_NFS_FS y
-scripts/config --set-val CONFIG_NFS_V4 y
-scripts/config --set-val CONFIG_NFS_V4_1 y
-scripts/config --set-val CONFIG_SUNRPC y
 # VFIO must build as a module: vpp.py's `apply()` modprobe/modprobe-r cycles
 # vfio + vfio_iommu_type1 on every `set vpp` / `delete vpp` commit so DPDK-bound
 # NICs release the IOMMU group. A built-in VFIO (=y, as this used to force)
@@ -1077,7 +1072,6 @@ scripts/config --set-val CONFIG_VFIO_IOMMU_TYPE1 m
 scripts/config --set-val CONFIG_CMA y
 scripts/config --set-val CONFIG_DMA_CMA y
 scripts/config --set-val CONFIG_CMA_SIZE_MBYTES 32
-scripts/config --enable CONFIG_THERMAL_GOV_POWER_ALLOCATOR
 scripts/config --disable CONFIG_THERMAL_GOV_FAIR_SHARE
 scripts/config --disable CONFIG_THERMAL_GOV_BANG_BANG
 scripts/config --disable CONFIG_CPU_IDLE_GOV_LADDER
@@ -1122,6 +1116,9 @@ if [ "${KASAN:-false}" = "true" ]; then
 fi
 
 bash "${GITHUB_WORKSPACE:?}/kernel/common/scripts/check-fman-config.sh" .config
+# T-FR-C3: every symbol our fragments and this block request must survive
+# olddefconfig; a dropped one fails the build and is named.
+python3 "${GITHUB_WORKSPACE:?}/kernel/common/scripts/check-kconfig-intent.py" .config "${GITHUB_WORKSPACE:?}"
 
 LS1046A_POSTDEFCONFIG_EOF
 
@@ -1354,13 +1351,11 @@ for patch in $(find "${PATCH_DIR}" -maxdepth 1 -type f -name '*.patch' | sort); 
 done
 
 if [ "$PATCH_FAIL" -ne 0 ]; then
-    # BOOTSTRAP: when the git cache is fresh/shallow, some patches may fail
-    # even with the patch -p1 fallback.  Allow the build to continue so the
-    # cache accumulates blobs for the patches that DID apply; the next build
-    # will use --3way which can merge the remaining patches.
-    echo "::warning::$PATCH_FAIL kernel patch(es) failed to apply:$PATCH_FAIL_LIST" >&2
-    echo "::warning::Continuing build with partially-patched kernel (bootstrap mode — next build will use --3way)." >&2
-    echo "::warning::Failed patches:$PATCH_FAIL_LIST" >&2
+    # T-FR-C3: fail closed. A patch that neither git apply --3way nor the
+    # patch -p1 fallback could apply (a .rej was left) is a real reject;
+    # building on would ship a partially patched kernel.
+    echo "::error::$PATCH_FAIL kernel patch(es) failed to apply:$PATCH_FAIL_LIST" >&2
+    exit 1
 fi
 
 if [ "$PATCH_FALLBACK_COUNT" -ne 0 ]; then
