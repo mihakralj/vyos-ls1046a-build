@@ -1,8 +1,8 @@
 # ASK2 R&D Edge Channel Proposal (Deferred)
 
-**Status:** Deferred opt-in research proposal (extracted from `plans/ASK2-MASTER-PLAN.md` v2.45.0 on 2026-12-06; full pre-split snapshot preserved at [`archive/ASK2-MASTER-PLAN-2026-12-06.md`](archive/ASK2-MASTER-PLAN-2026-12-06.md)).
+**Status:** Historical opt-in research proposal (extracted from `plans/ASK2-MASTER-PLAN.md` v2.45.0 on 2026-12-06; full pre-split snapshot preserved at [`ASK2-MASTER-PLAN-2026-12-06.md`](ASK2-MASTER-PLAN-2026-12-06.md)).
 
-**Release-line boundary:** The active release line stays on Linux `6.18.65`, VPP `25.10`, and Debian 12 (`bookworm`), tracked in [`ASK2-MASTER-PLAN.md`](ASK2-MASTER-PLAN.md). Two lightweight items from this proposal remain active on the release line because they directly protect 6.18:
+**Historical release-line boundary at extraction:** The release line then stayed on Linux `6.18.65`, VPP `25.10`, and Debian 12 (`bookworm`), tracked in the [current master plan](../ASK2-MASTER-PLAN.md). Two lightweight items from this proposal remained active there because they directly protected 6.18:
 
 1. **strongSwan `6.0.7` vs `6.1.0` CVE assessment** (tracked in `ASK2-MASTER-PLAN.md` §5 and Workstream B).
 2. **Weekly advisory upstream patch-rot radar (`T-EDGE-C4`)** extending `.github/workflows/patch-rot-check.yml`.
