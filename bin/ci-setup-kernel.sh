@@ -299,7 +299,7 @@ fi
 # struct qe_firmware id field at bytes 8..69). Parses the "Microcode
 # version <maj>.<min>.<rev> ..." string and lights up
 # FMAN_CAP_CC_EXACT_MATCH | FMAN_CAP_HM_NODES | FMAN_CAP_POLICER_TRTCM
-# | FMAN_CAP_PARSER_SOFTSEQ when major >= 210 (verified on Mono Gateway
+# | FMAN_CAP_PARSER_SOFTSEQ when major >= 210 (verified on LS1046A board
 # DK 2026-05-28: u-boot loads 210.10.1 from SPI mtd4). HC_DISPATCH stays
 # off per PR13 finding -- the stock 210.10.1 QEF blob does not implement
 # the HC doorbell. force= still wins as operator override. Caps are
@@ -962,7 +962,7 @@ if [ -d "${CWD}/lp5812" ]; then
 		default y
 		help
 		  TI LP5812 12-channel I2C LED controller with per-LED
-		  analog and PWM dimming. Used on Mono Gateway DK for
+		  analog and PWM dimming. Used on LS1046A board for
 		  4 status indicator LEDs (white/blue/green/red).
 	KEOF
   echo 'obj-$(CONFIG_LEDS_LP5812) += leds-lp5812.o' > "$LP5812_DIR/Makefile"

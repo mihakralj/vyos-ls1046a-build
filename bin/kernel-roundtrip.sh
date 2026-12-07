@@ -11,7 +11,7 @@
 #
 # Patch identity is carried in commit trailers:
 #   Patch-Name: 0158-fman-pcd-fqid-resolution-compose.patch
-#   Upstream-Status: Inappropriate [LS1046A Mono Gateway DK]
+#   Upstream-Status: Inappropriate [LS1046A board]
 #   Risk-Tier: A
 #
 # The exporter renames format-patch output using Patch-Name trailers and

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Update specific cells in a Mono Gateway performance CSV while preserving
+"""Update specific cells in a LS1046A board performance CSV while preserving
 exact UTF-8 BOM + CRLF + upstream row schema.
 
 Usage:

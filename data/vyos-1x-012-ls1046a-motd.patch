@@ -13,7 +13,7 @@ index 0d52092..e396e48 100644
 +++ b/data/templates/login/default_motd.j2
 @@ -1,4 +1,4 @@
 -Welcome to VyOS!
-+Welcome to VyOS (NXP LS1046A — Mono Gateway DK)
++Welcome to VyOS (NXP LS1046A — LS1046A board)
  
     ┌── ┐
     . VyOS {{ version_data.version }}

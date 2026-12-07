@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""monoledd — load-driven status LED daemon for the LS1046A Mono Gateway DK.
+"""monoledd — load-driven status LED daemon for the LS1046A board.
 
 Drives the LP5812 RGBW status LED to communicate router load at a glance
 using the same 32-step ramp as the manual `led` tool (green -> yellow ->

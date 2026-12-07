@@ -1,12 +1,12 @@
 [Unit]
-Description=Load-driven status LED daemon for LS1046A Mono Gateway DK
+Description=Load-driven status LED daemon for LS1046A board
 Documentation=file:///usr/local/bin/monoledd
 # Run after sysfs/leds devices exist. The LP5812 status LED is DT-driven and
 # stable across boots (unlike hwmon numbering), but its i2c-15 probe can land
 # slightly after multi-user.target, so the daemon itself does a bounded wait
 # for the sysfs nodes at startup and systemd retries via Restart=on-failure.
 After=sysinit.target systemd-modules-load.service
-# Board gate: only Mono Gateway DK has the LP5812 status LED.
+# Board gate: only LS1046A board has the LP5812 status LED.
 ConditionPathExists=/proc/device-tree/compatible
 
 [Service]

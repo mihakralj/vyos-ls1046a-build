@@ -169,7 +169,7 @@ ethernet@f0000 {
 
 **Critical DTS details:**
 - The 10G MAC nodes must use `phy-connection-type = "xgmii"`, not `"10gbase-r"`. In kernel 6.6's `fman_memac.c`, the PCS assignment fallback path checks `phy_if == PHY_INTERFACE_MODE_XGMII` to assign PCS to `xfi_pcs`. Using `"10gbase-r"` directly causes the PCS to be misassigned to `sgmii_pcs`, resulting in a NULL `xfi_pcs` and broken 10GBASE-R link detection. The kernel converts XGMII to 10GBASER after PCS assignment. This is not documented anywhere. Finding it required reading `fman_memac.c` line by line.
-- The `tx-disable-gpios` must use `GPIO_ACTIVE_LOW`. The Mono Gateway board has a hardware inverter between GPIO2 pins and the SFP cage TX_DISABLE lines. With `GPIO_ACTIVE_HIGH`, the kernel's logical "deassert TX_DISABLE" (GPIO LOW) actually asserts the physical TX_DISABLE via the inverter, keeping the laser OFF. Discovered by observing that `los` dropped (signal detected) only when the kernel *asserted* TX_DISABLE. The polarity was backwards. Hardware inverters, they're everywhere.
+- The `tx-disable-gpios` must use `GPIO_ACTIVE_LOW`. The LS1046A board has a hardware inverter between GPIO2 pins and the SFP cage TX_DISABLE lines. With `GPIO_ACTIVE_HIGH`, the kernel's logical "deassert TX_DISABLE" (GPIO LOW) actually asserts the physical TX_DISABLE via the inverter, keeping the laser OFF. Discovered by observing that `los` dropped (signal detected) only when the kernel *asserted* TX_DISABLE. The polarity was backwards. Hardware inverters, they're everywhere.
 
 #### SFP+ Module Compatibility
 
@@ -183,7 +183,7 @@ The `fman_memac.c` driver's `memac_supports()` function only accepts `PHY_INTERF
 
 SFP-10G-T modules with rollball PHY (e.g., RTL8261) contain an internal rate-adapting bridge between the 10GBASE-R host interface and the NBASE-T copper interface. The host side always runs at 10G; the copper side negotiates the best available speed with the link partner. This rate adaptation is transparent to the kernel.
 
-Verified on the Mono Gateway with a generic OEM SFP-10G-T module connected to a 1G switch port:
+Verified on the LS1046A board with a generic OEM SFP-10G-T module connected to a 1G switch port:
 
 ```
 $ ethtool eth3
@@ -253,9 +253,9 @@ Five components make `install image` → reboot → `add system image` → reboo
 CPU:        4x ARM Cortex-A72 (ARMv8-A), 1.8 GHz
 L1 cache:   32 KB I + 32 KB D per core
 L2 cache:   1 MB shared
-DRAM:       8 GB DDR4-2100 ECC (Mono Gateway DK)
+DRAM:       8 GB DDR4-2100 ECC (LS1046A board)
 SoC class:  QorIQ Layerscape (fsl,ls1046a)
-DT model:   Mono Gateway Development Kit (mono,gateway-dk)
+DT model:   LS1046A board (mono,gateway-dk)
 ```
 
 ---
@@ -472,7 +472,7 @@ Key DT properties:
 
 ```
 compatible: "mono,gateway-dk", "fsl,ls1046a"
-model:      "Mono Gateway Development Kit"
+model:      "LS1046A board"
 serial:     uart8250, mmio, 0x21c0500, 115200
 ```
 
@@ -584,7 +584,7 @@ The INA234 patch (`4002-`) was previously numbered in `0002-` series but was ren
 Complete list of config options appended to `vyos_defconfig` (source of truth: `printf` block in `.github/workflows/auto-build.yml`):
 
 ```text
-# === LS1046A / NXP Layerscape DPAA1 (Mono Gateway DK) ===
+# === LS1046A / NXP Layerscape DPAA1 (LS1046A board) ===
 CONFIG_DEVTMPFS_MOUNT=y         # auto-mount /dev before init
 CONFIG_FSL_FMAN=y               # Frame Manager (packet processing) — MUST be =y
 CONFIG_FSL_DPAA=y               # DPAA1 framework — MUST be =y
@@ -667,7 +667,7 @@ CONFIG_NLS_UTF8=y               # FAT UTF-8
 - [archive/UBOOT.md](archive/UBOOT.md) -- (archived) former U-Boot reference, consolidated into BOOT-PROCESS.md
 - [README.md](../README.md) -- project overview
 - [../specs/dpaa1-afxdp-modernization-spec.md](../specs/dpaa1-afxdp-modernization-spec.md) -- DPAA1 HW-accelerated AF_XDP driver modernization: design, milestone tracker, FMan offload (CC/HM/Policer/CEETM) status (supersedes the abandoned DPDK PMD / USDPAA chardev path, removed per RC#31)
-- [Mono Gateway Getting Started](https://github.com/we-are-mono/meta-mono/blob/master/gateway-development-kit/getting-started.md) -- factory setup, serial console, Recovery Linux
-- [Mono Gateway Hardware Description](https://github.com/we-are-mono/meta-mono/blob/master/gateway-development-kit/hardware-description.md) -- port pinouts, GPIO, M.2, fan headers
+- [LS1046A board Getting Started](https://github.com/we-are-mono/meta-mono/blob/master/gateway-development-kit/getting-started.md) -- factory setup, serial console, Recovery Linux
+- [LS1046A board Hardware Description](https://github.com/we-are-mono/meta-mono/blob/master/gateway-development-kit/hardware-description.md) -- port pinouts, GPIO, M.2, fan headers
 - [nix repo (Mono NixOS build)](https://github.com/nicator-company/nix) -- official DTS source, kernel patches (FMan ethernet-alias ordering, INA234 hwmon), defconfig
 - [OpenWRT-ASK (Mono OpenWrt fork)](https://github.com/nicator-company/OpenWRT-ASK) -- NXP SDK DPAA driver, SDK DTS overlays, upgrade scripts

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-VyOS image build for the NXP LS1046A Mono Gateway DK: kernel, vyos-1x patches, board scripts, the ISO, and the ASK2 offload stack (`ask.ko` plus the in-kernel FMan PCD subsystem). One ISO; the dataplane is chosen at runtime, per interface. `dpaa1` is the development and CI branch, `main` is the release branch.
+VyOS image build for the NXP LS1046A board: kernel, vyos-1x patches, board scripts, the ISO, and the ASK2 offload stack (`ask.ko` plus the in-kernel FMan PCD subsystem). One ISO; the dataplane is chosen at runtime, per interface. `dpaa1` is the development and CI branch, `main` is the release branch.
 
 This file holds the rules every task needs. Area rules live in nested AGENTS.md files (see Project map). Read the one for the directory you are about to edit.
 

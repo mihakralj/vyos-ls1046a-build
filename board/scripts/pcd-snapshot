@@ -92,7 +92,7 @@ NUM_SCHEMES = 32
 BMI_CFG_WORDS = 0x20           # 32 words (0x00..0x7c)
 BMI_RFPNE = 0x28               # next-engine (RSS-KeyGen at S0 / PRE_CC at S1)
 BMI_RCCB = 0x34                # CC-root MURAM base
-# RX BMI port ids on the Mono Gateway: 6x1G (0x08..0x0d) + 2x10G (0x10,0x11).
+# RX BMI port ids on the LS1046A board: 6x1G (0x08..0x0d) + 2x10G (0x10,0x11).
 RX_PORT_IDS = [0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x10, 0x11]
 
 # Parser HWP per-port LCV window (T-M6-1 Phase 3 reversibility, F-205).

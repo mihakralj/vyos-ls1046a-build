@@ -1,6 +1,6 @@
 # DPAA1 / LS1046A Hardware Architecture Reference
 
-**Status:** Reference material (silicon ground truth) · **Board:** NXP LS1046A — Mono Gateway Development Kit · **DPAA version:** DPAA1, FMan v3
+**Status:** Reference material (silicon ground truth) · **Board:** NXP LS1046A — LS1046A board · **DPAA version:** DPAA1, FMan v3
 
 This directory is the **in-repo, distilled silicon reference** for the NXP LS1046A Data Path
 Acceleration Architecture (DPAA1). It exists because the authoritative sources — the LS1046A

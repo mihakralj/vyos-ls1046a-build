@@ -1,6 +1,6 @@
-# Mono Gateway: VyOS Router Configuration with ASK2
+# LS1046A board: VyOS Router Configuration with ASK2
 
-This guide configures the Mono Gateway Development Kit with this repository's LS1046A VyOS image. It builds a stateful home router with a WAN zone and a LAN zone that includes the management network, then shows how to check that eligible traffic uses the board's ASK2/FMan hardware offload. It assumes basic terminal and IP-networking knowledge, but not prior VyOS experience.
+This guide configures the LS1046A board with this repository's LS1046A VyOS image. It builds a stateful home router with a WAN zone and a LAN zone that includes the management network, then shows how to check that eligible traffic uses the board's ASK2/FMan hardware offload. It assumes basic terminal and IP-networking knowledge, but not prior VyOS experience.
 
 The commands are written for this repository's single-image build, starting from a **freshly installed board running the factory configuration shipped in the ISO**. Chapter 1 lists exactly what that starting point contains.
 
@@ -98,7 +98,7 @@ To confirm the starting point, run `show version`, `show configuration commands`
 
 ### Choose your WAN and LAN ports
 
-| VyOS interface | Mono Gateway port |
+| VyOS interface | LS1046A board port |
 |---|---|
 | `eth0` | Left RJ45 |
 | `eth1` | Center RJ45 |
@@ -126,7 +126,7 @@ All three plans assume an Ethernet WAN that obtains IPv4 addressing and a defaul
 flowchart TB
     inet(("Internet"))
     modem["ISP modem / ONT<br/>(bridge mode if possible)"]
-    subgraph router["Mono Gateway · VyOS + ASK2"]
+    subgraph router["LS1046A board · VyOS + ASK2"]
         direction TB
         wan["eth4 · zone WAN<br/>address via DHCP from ISP"]
         local["zone LOCAL<br/>the router itself"]
@@ -2047,7 +2047,7 @@ For automatic off-box history on every commit, see `set system config-management
 
 ### Upgrades
 
-VyOS keeps multiple images side by side, which can help recover from an upgrade. Configuration migrations and other changes are not necessarily backward-compatible, so keep a separate backup and test the recovery procedure. Keep serial access and follow [INSTALL.md](./INSTALL.md) for the Mono Gateway upgrade and recovery procedure. Use the LS1046A ISO and its matching signature sidecar.
+VyOS keeps multiple images side by side, which can help recover from an upgrade. Configuration migrations and other changes are not necessarily backward-compatible, so keep a separate backup and test the recovery procedure. Keep serial access and follow [INSTALL.md](./INSTALL.md) for the LS1046A board upgrade and recovery procedure. Use the LS1046A ISO and its matching signature sidecar.
 
 ```text
 add system image <url-or-path-to-new-image>

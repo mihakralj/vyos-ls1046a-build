@@ -32,7 +32,7 @@ Read `[NOTE]` only if additional context is needed.
 - Reduces dev-test iteration cycle from ~60–90 min (full ISO build + flash) down to ~3 min for kernel changes and ~10–30 s for DTB or config changes.
 - Development host: Cobalt 100 Azure ARM64 VM (`arm64-runner`, Debian 12, native aarch64, 32 cores, 125 GB RAM).
 - Relay host: LXC 200 (`vyos-builder`, 192.168.1.137) serving TFTP/HTTP files on the local network.
-- Target device: Mono Gateway DK (NXP LS1046A, 4× Cortex-A72, 8 GB DDR4).
+- Target device: LS1046A board (NXP LS1046A, 4× Cortex-A72, 8 GB DDR4).
 
 ```mermaid
 flowchart TD
@@ -48,7 +48,7 @@ flowchart TD
         HTTP["Python http.server (:8080)\nfilesystem.squashfs"]
     end
 
-    subgraph DUT["Mono Gateway LS1046A (DUT)"]
+    subgraph DUT["LS1046A board LS1046A (DUT)"]
         UBOOT["U-Boot 2025.04\n`dev_boot` / `dev_boot_live`"]
         KERNEL["VyOS 6.18 Kernel\neth0 MGMT (192.168.1.190)"]
     end

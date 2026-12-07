@@ -1,11 +1,11 @@
 [![VyOS LS1046A build](https://github.com/mihakralj/vyos-ls1046a-build/actions/workflows/self-hosted-build.yml/badge.svg)](https://github.com/mihakralj/vyos-ls1046a-build/actions/workflows/self-hosted-build.yml)
 
-# VyOS for Mono Gateway Development Kit (NXP LS1046A)
+# VyOS for LS1046A board (NXP LS1046A)
 
 > [!IMPORTANT]
 > **Independent Community Project — Not Affiliated With or Supported by Mono**
 >
-> This repository is an **independent, community-maintained build** of VyOS 1.5.x for the aarch64 [Mono Gateway Development Kit](https://docs.mono.si/gateway-development-kit/hardware-description).
+> This repository is an **independent, community-maintained build** of VyOS 1.5.x for the aarch64 LS1046A board.
 > * It is **not** endorsed, warranted, or commercially supported by Mono (`we-are-mono`).
 > * It implements **ASK2** (`ask.ko`, an out-of-tree kernel module paired with the in-kernel FMan PCD subsystem) for FMan/QMan hardware offload via nftables flowtables alongside VPP/AF_XDP, rather than NXP's legacy ASK1/CDX stack.
 > * If you are looking for Mono's official, vendor-maintained VyOS build using their standard `we-are-mono/ASK` board support package, see **[we-are-mono/vyos](https://github.com/we-are-mono/vyos)** instead.
@@ -13,11 +13,11 @@
 >
 > **Community & Discussion:** Join the **[VyOS on LS1046A Discord Server](https://discord.gg/TmS6anVKX)** for build discussions, benchmarks, and development updates.
 
-This repo builds VyOS for the aarch64 [Mono Gateway Development Kit](https://docs.mono.si/gateway-development-kit/hardware-description) based on latest [VyOS 1.5.x. 'rolling' release](https://vyos.net/get/nightly-builds/).
+This repo builds VyOS for the aarch64 LS1046A board based on the newest upstream [VyOS rolling sources](https://vyos.net/get/nightly-builds/), shipped as the Frontier release.
 
 **This is the first and only VyOS build for bare-metal aarch64 networking hardware targeting support for both ASIC HW-offload *and* VPP.**
 
-**The hardware earns the effort.** The Mono Gateway Development Kit is built around the [NXP LS1046A](https://www.nxp.com/docs/en/data-sheet/LS1046A.pdf) SoC - four Cortex-A72 cores at 1.6 GHz, with a hardware ASIC alongside which chews through packets before the CPU even notices they've arrived. The Mono Gateway Development Kit further adds 8 GB of ECC DDR4, three RJ45 ports, and two SFP+ cages - an ideal package for HW-offloaded, wire-speed networking on aarch64.
+**The hardware earns the effort.** The LS1046A board is built around the [NXP LS1046A](https://www.nxp.com/docs/en/data-sheet/LS1046A.pdf) SoC - four Cortex-A72 cores at 1.6 GHz, with a hardware ASIC alongside which chews through packets before the CPU even notices they've arrived. The LS1046A board further adds 8 GB of ECC DDR4, three RJ45 ports, and two SFP+ cages - an ideal package for HW-offloaded, wire-speed networking on aarch64.
 
 **Nothing in this class exists for use as a home router,** and that gap is an opportunity. Historically, NXP sold the LS1046A SoC to telecoms carriers and switch vendors, alongside a generalised [Application Solutions Kit (ASK)](https://www.nxp.com/design/design-center/software/embedded-software/software-for-industrial-networking/gateway-ask:VORTIQA-ASK) to control the HW-offload network accelerator functions. In developing the Gateway Development Kit, Mono purchased and with permission, [released the ASK source](https://github.com/we-are-mono/ASK) under GPL v2.0. 
 
@@ -39,7 +39,7 @@ The LS1046A SoC uses the Data Path Acceleration Architecture (DPAA1), which defi
 | **I want to...**                                   | **Go to...**                                                                                                                                                      |
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Discuss builds, benchmarks & development**       | **[Discord Server](https://discord.gg/TmS6anVKX)**: Community chat (`VyOS on LS1046A`)                                                                            |
-| **Use VyOS** on the Mono Gateway                   | **[INSTALL.md](INSTALL.md)**: Start here                                                                                                                          |
+| **Use VyOS** on the LS1046A board                   | **[INSTALL.md](INSTALL.md)**: Start here                                                                                                                          |
 | **Understand the HW**                              | [HARDWARE.md](HARDWARE.md): Physical HW, boot-chain and known quirks                                                                                              |
 | **Update the Firmware**                            | [FIRMWARE.md](FIRMWARE.md): A *'how-to'* guide                                                                                                                    |
 | **Control HW & diagnose issues**                   | [HWCTL.md](HWCTL.md):  Control the main LEDs with `led` & diagnose issues with the seven built-in `*-check` scripts                                               |

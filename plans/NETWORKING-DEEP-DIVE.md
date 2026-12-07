@@ -187,7 +187,7 @@ graph LR
     LCP3 & LCP4 <--> STACK
 ```
 
-### 3.2 Performance Metrics on Mono Gateway
+### 3.2 Performance Metrics on LS1046A board
 
 **[SPEC]**
 

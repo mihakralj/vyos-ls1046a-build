@@ -1,7 +1,7 @@
 #!/bin/sh
 # /lib/systemd/system-shutdown/ls1046a-poweroff
 #
-# Asserts the Mono Gateway DK board-level power-off GPIO at the very end of
+# Asserts the LS1046A board-level power-off GPIO at the very end of
 # the shutdown sequence so the chassis actually drops power instead of
 # parking the SoC in a halted-but-energised state.
 #
@@ -15,7 +15,7 @@
 #
 # GPIO map (per HWCTL.md / AGENTS.md):
 #   gpiochip2 base = 576, line 21 -> global sysfs number 597
-#   Asserting line 21 HIGH on gpiochip2 cuts board power on Mono Gateway DK
+#   Asserting line 21 HIGH on gpiochip2 cuts board power on LS1046A board
 #   (verified 2026-05-17 from a running VyOS shell).
 #
 # Board-gated against /proc/device-tree/compatible so the same script is a

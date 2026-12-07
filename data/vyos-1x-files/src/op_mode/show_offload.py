@@ -49,7 +49,7 @@ YNL = '/usr/local/bin/ynl'
 SPEC_FAMILY = 'ask'
 FE_PORT = '/sys/kernel/debug/fman_pcd/0/fe_port'
 
-# Board-fixed physical map for the LS1046A Mono Gateway DK (AGENTS.md port
+# Board-fixed physical map for the LS1046A board (AGENTS.md port
 # order rule): interface name -> FMan hardware port id. This is the same
 # static mapping ask.ko engages against; there is no per-port family read-back
 # op in the genl family, so configured families come from the running config

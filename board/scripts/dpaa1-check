@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dpaa1-check — full DPAA1 (Data Path Acceleration Architecture, gen 1)
-# networking status for the LS1046A Mono Gateway DK.
+# networking status for the LS1046A board.
 #
 # Usage:   dpaa1-check
 #
@@ -206,7 +206,7 @@ else
     warn "no fman-firmware DT blob — FMan running stock ROM ucode (PCD limited)"
 fi
 
-# 3c. BMI ports bound to fsl-fman-port. The Mono Gateway DK DTS enables
+# 3c. BMI ports bound to fsl-fman-port. The LS1046A board DTS enables
 # RX+TX BMI ports for 6 1G MACs + 2 10G MACs = 16 port devices (a known-good
 # boot binds exactly 16). Fewer means part of the RX/TX datapath is missing.
 NPORTS=$(count_bound /sys/bus/platform/drivers/fsl-fman-port)

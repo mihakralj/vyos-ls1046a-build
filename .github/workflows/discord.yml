@@ -92,9 +92,10 @@ jobs:
 
           BUILD_HUMAN=$(date -u +"%B %-d, %Y %-I:%M %p UTC")
 
-          # Display version drops the trailing channel suffix (e.g. "-rolling"),
+          # Display version drops the trailing channel suffix (e.g. "-frontier"),
           # which is surfaced separately as the release type.
           DISPLAY_VERSION="${BUILD_VERSION}"
+          DISPLAY_VERSION="${DISPLAY_VERSION%-frontier}"
           DISPLAY_VERSION="${DISPLAY_VERSION%-rolling}"
           DISPLAY_VERSION="${DISPLAY_VERSION%-lts}"
           DISPLAY_VERSION="${DISPLAY_VERSION%-stream}"

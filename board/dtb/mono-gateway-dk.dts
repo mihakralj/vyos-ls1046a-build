@@ -15,7 +15,7 @@
 #include "fsl-ls1046a.dtsi"
 
 / {
-	model = "Mono Gateway Development Kit";
+	model = "LS1046A board";
 	compatible = "mono,gateway-dk", "fsl,ls1046a";
 
 	aliases {

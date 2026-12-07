@@ -1,6 +1,6 @@
 # VyOS LS1046A (ASK2) Benchmarks
 
-These are the measured results for **VyOS on the NXP LS1046A Mono Gateway DK** with **ASK2**, the hardware offload dataplane. ASK2 hands established connections to the Frame Manager (FMan) and Queue Manager (QMan) in the LS1046A, so packets are forwarded by dedicated silicon instead of the four Cortex-A72 cores. The CPU still sees the first packets of every connection, keeps the firewall and conntrack state, and decides what gets offloaded.
+These are the measured results for **VyOS on the NXP LS1046A board** with **ASK2**, the hardware offload dataplane. ASK2 hands established connections to the Frame Manager (FMan) and Queue Manager (QMan) in the LS1046A, so packets are forwarded by dedicated silicon instead of the four Cortex-A72 cores. The CPU still sees the first packets of every connection, keeps the firewall and conntrack state, and decides what gets offloaded.
 
 The raw numbers live in [`benchmarks/mono-gateway-performance.csv`](benchmarks/mono-gateway-performance.csv) (column `VyOS HW offload (ASK2)`); this page explains them.
 

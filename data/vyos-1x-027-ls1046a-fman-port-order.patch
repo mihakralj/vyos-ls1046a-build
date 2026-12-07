@@ -25,7 +25,7 @@ index b527c7348..080f6e3f5 100644
      return int(m.group(1)) if m else _LABEL_UNKNOWN
  
  
-+# NXP LS1046A (Mono Gateway DK): FMan MAC device-tree node -> front-panel
++# NXP LS1046A (LS1046A board): FMan MAC device-tree node -> front-panel
 +# position. eth0/eth1/eth2 = left/center/right RJ45, eth3/eth4 = left/right SFP+.
 +_LS1046A_FMAN_PORTS = {
 +    'ethernet@e8000': 0,  # FMan MAC5,  left RJ45

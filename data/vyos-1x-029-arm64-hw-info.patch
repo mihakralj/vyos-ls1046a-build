@@ -39,7 +39,7 @@ index 50359ddf6..35bb03624 100644
 +            version_data['hardware_serial'] = read_file(subsystem + '/product_serial','Unknown')
 +            version_data['hardware_uuid'] = read_file(subsystem + '/product_uuid', 'Unknown')
 +        else:
-+            # ARM64 boards (e.g. LS1046A Mono Gateway DK) have no DMI/SMBIOS
++            # ARM64 boards (e.g. LS1046A board) have no DMI/SMBIOS
 +            # tables. Fall back to devicetree + board-ID EEPROM + lowest MAC.
 +            version_data['hardware_vendor'] = 'Mono'
 +            version_data['hardware_model'] = _arm64_dt_model()
@@ -54,7 +54,7 @@ index 50359ddf6..35bb03624 100644
 +
 +def _arm64_board_serial():
 +    """
-+    Read the board serial number from the Mono Gateway DK board-ID EEPROM.
++    Read the board serial number from the LS1046A board-ID EEPROM.
 +
 +    The serial is stored as a NUL-terminated ASCII string at offset 0x0028
 +    of the EEPROM at I2C address 0x50 on /dev/i2c-3. I2C_SLAVE_FORCE (not

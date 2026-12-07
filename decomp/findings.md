@@ -324,7 +324,7 @@ The verified Phase-5 installation superseded earlier unverified assumptions abou
 ## 2026-07-13 — Canonical blob fingerprint (RSR 10.3.0.B1)
 
 - Official NXP RSR images carry the identical blob at offset `0x900000` (rdb QSPI firmware.bin, sdboot sdcard.img, secure firmware.bin — all three byte-identical). Extraction: `dd if=firmware.bin bs=1 skip=$((0x900000)) count=51652`.
-- Establishes provenance: the Mono Gateway's factory microcode *is* the RSR blob; no board-specific variant exists.
+- Establishes provenance: the LS1046A board's factory microcode *is* the RSR blob; no board-specific variant exists.
 
 ## 2026-07-11/12 — Boundary of knowability; observability-first decision
 
