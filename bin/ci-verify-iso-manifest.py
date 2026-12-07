@@ -74,6 +74,10 @@ REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
     "charon-systemd",
     "libstrongswan",
     "python3-vici",
+    "openssh-client",
+    "openssh-server",
+    "openssh-sftp-server",
+    "wireguard-tools",
     "frr",
     "suricata",
 )
@@ -86,6 +90,11 @@ REQUIRED_PACKAGE_VERSION_PREFIXES: Dict[str, str] = {
     "charon-systemd": "6.1.0-",
     "libstrongswan": "6.1.0-",
     "python3-vici": "6.1.0-",
+    # T-FR-PQ4: refuse a silent fallback to bookworm's OpenSSH 9.2 (no ML-KEM).
+    "openssh-client": "1:10.6p2-",
+    "openssh-server": "1:10.6p2-",
+    "openssh-sftp-server": "1:10.6p2-",
+    "wireguard-tools": "1.0.20260223-",
 }
 
 REQUIRED_INSTALLED_PREFIXES: Tuple[str, ...] = (

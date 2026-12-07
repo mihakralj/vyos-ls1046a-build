@@ -88,6 +88,10 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         ("charon-systemd", "6.1.0-2+vyos0"),
         ("libstrongswan", "6.1.0-2+vyos0"),
         ("python3-vici", "6.1.0-2+vyos0"),
+        ("openssh-client", "1:10.6p2-1+vyos0"),
+        ("openssh-server", "1:10.6p2-1+vyos0"),
+        ("openssh-sftp-server", "1:10.6p2-1+vyos0"),
+        ("wireguard-tools", "1.0.20260223-2+vyos0"),
         ("frr", "10.7.1-1"),
         ("suricata", "7.0.10-1"),
     ]
@@ -220,6 +224,43 @@ def test_strongswan_610_pin_and_patches_present():
     assert len(patches) == 5
 
 
+def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path):
+    mod = _load_module("ci_verify_iso_manifest_ssh", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+    rootfs = tmp_path / "rootfs"
+    out = tmp_path / "out"
+    _make_complete_rootfs(rootfs)
+
+    status_p = rootfs / "var/lib/dpkg/status"
+    status_p.write_text(status_p.read_text().replace("1:10.6p2-1+vyos0", "1:9.2p1-2+deb12u10"))
+
+    rc = mod.main([
+        "--rootfs-dir", str(rootfs),
+        "--out-dir", str(out),
+        "--prefix", "vyos-old-ssh",
+        "--workspace", str(REPO_ROOT),
+    ])
+    assert rc == 1
+    manifest = json.loads((out / "vyos-old-ssh.release-manifest.json").read_text())
+    errs = "\n".join(manifest["audit"]["errors"])
+    assert "OUTDATED security-pinned package 'openssh-server'" in errs
+
+
+def test_openssh_pin_and_pq_kex_patch_present():
+    lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
+    assert 'OPENSSH_PKG_VER:=1:10.6p2-1+vyos0' in lock
+    assert 'OPENSSH_COMMIT:=9445cf858d795b70cc8289d816f0f0e4d5cef06d' in lock
+    patch = (REPO_ROOT / "data/vyos-1x-066-ssh-pq-kex.patch").read_text(encoding="utf-8")
+    assert "WIREGUARD_TOOLS_PKG_VER:=1.0.20260223-2+vyos0" in lock
+    assert "mlkem768x25519-sha256" in patch
+    assert "sntrup761x25519-sha512@openssh.com" in patch
+
+
+def test_ipsec_hybrid_mlkem_patch_present():
+    patch = (REPO_ROOT / "data/vyos-1x-067-ipsec-hybrid-mlkem.patch").read_text(encoding="utf-8")
+    assert "additional-key-exchange" in patch
+    assert "'-ke1_'" in patch
+
+
 # ── T-OA-B1: Required-package gate negative tests ────────────────────────────
 
 def _build_dummy_deb(dest: Path, pkg: str, ver: str = "1.0-1") -> Path:
@@ -255,6 +296,11 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
         "charon-systemd": "charon-systemd_6.1.0-2+vyos0_arm64.deb",
         "libstrongswan": "libstrongswan_6.1.0-2+vyos0_arm64.deb",
         "python3-vici": "python3-vici_6.1.0-2+vyos0_all.deb",
+        "openssh-common": "openssh-common_10.6p2-1+vyos0_arm64.deb",
+        "openssh-client": "openssh-client_10.6p2-1+vyos0_arm64.deb",
+        "openssh-server": "openssh-server_10.6p2-1+vyos0_arm64.deb",
+        "openssh-sftp-server": "openssh-sftp-server_10.6p2-1+vyos0_arm64.deb",
+        "wireguard-tools": "wireguard-tools_1.0.20260223-2+vyos0_arm64.deb",
     }
     for label, fname in required.items():
         _build_dummy_deb(pkg_dir / fname, label)

@@ -1075,6 +1075,17 @@ done
 "$GITHUB_WORKSPACE/bin/ci-build-strongswan.sh" \
   "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
 
+### OpenSSH 10.x (T-FR-PQ4: mlkem768x25519-sha256 hybrid key exchange)
+# Builds the pinned Debian packaging for bookworm into the strongswan package
+# directory so ci-pick-packages.sh sweeps it into vyos-build/packages/ ahead
+# of the bookworm 9.2p1 packages.
+"$GITHUB_WORKSPACE/bin/ci-build-openssh.sh" \
+  "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
+
+### wireguard-tools (T-FR-N1): current upstream release for bookworm.
+"$GITHUB_WORKSPACE/bin/ci-build-wireguard-tools.sh" \
+  "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
+
 ### ASK2 (rewrite-in-progress): the legacy ASK-consume mode userspace
 ### rebuild block was removed on the ask20 branch along with
 ### ci-consume-ask-kernel.sh and ci-build-ask-userspace.sh. The ASK2

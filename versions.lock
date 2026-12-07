@@ -39,6 +39,19 @@ export VYOS_BUILD_COMMIT
 : "${STRONGSWAN_PKG_VER:=6.1.0-2+vyos0}"
 export STRONGSWAN_TAG STRONGSWAN_COMMIT STRONGSWAN_PKG_VER
 
+# ── OpenSSH (T-FR-PQ4: mlkem768x25519-sha256, built on bookworm) ─────────
+# Debian unstable packaging commit (salsa ssh-team/openssh master).
+: "${OPENSSH_COMMIT:=9445cf858d795b70cc8289d816f0f0e4d5cef06d}"
+: "${OPENSSH_DEB_VER:=1:10.6p2-1}"
+: "${OPENSSH_PKG_VER:=1:10.6p2-1+vyos0}"
+export OPENSSH_COMMIT OPENSSH_DEB_VER OPENSSH_PKG_VER
+
+# ── wireguard-tools (T-FR-N1: current release on bookworm) ──────────────
+: "${WIREGUARD_TOOLS_TAG:=debian/1.0.20260223-2}"
+: "${WIREGUARD_TOOLS_COMMIT:=6d5a599288e7b3cd732d7984e0ccee1cf0e4433c}"
+: "${WIREGUARD_TOOLS_PKG_VER:=1.0.20260223-2+vyos0}"
+export WIREGUARD_TOOLS_TAG WIREGUARD_TOOLS_COMMIT WIREGUARD_TOOLS_PKG_VER
+
 # ── Cross-compile (skipped automatically when uname -m == aarch64) ─────
 : "${ARCH:=arm64}"
 export ARCH

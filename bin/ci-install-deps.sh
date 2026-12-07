@@ -52,6 +52,9 @@ apt-get install -y \
   dh-apparmor gperf libcap-dev libcurl4-openssl-dev libgcrypt20-dev libiptc-dev \
   libpam0g-dev libssl-dev libtss2-dev \
   libgmp-dev libkrb5-dev libsqlite3-dev libxml2-dev po-debconf \
+  `# OpenSSH 10.x bookworm build (bin/ci-build-openssh.sh)` \
+  dh-exec dh-runit libaudit-dev libedit-dev libfido2-dev libselinux1-dev \
+  libwrap0-dev \
   `# Protobuf path (vyconf .proto compilation)` \
   `# python3-cracklib: https://github.com/vyos/vyos-build/commit/e846e68f9f6457865f3e3af92adfe42933555c59` \
   `# protobuf-compiler: https://github.com/vyos/vyos-build/commit/0a6c197226400c4bbe210b435baaa716d4fb8377` \
