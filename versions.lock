@@ -18,6 +18,10 @@
 # VyOS internal revision (vyos-build T9591): release = <version>-<revision>-vyos.
 : "${KERNEL_REVISION:=1}"
 export KERNEL_VERSION KERNEL_SERIES KERNEL_REVISION
+# Next Frontier ladder step (T-FR-K1): the weekly patch-rot check replays the
+# stack on the newest stable tag of this series (advisory).
+: "${FRONTIER_KERNEL_SERIES:=7.3}"
+export FRONTIER_KERNEL_SERIES
 
 # ── vyos-build (T-OA-B4 pinned input) ──────────────────────────────────
 # Pinned upstream vyos/vyos-build commit SHA so builds are reproducible

@@ -108,45 +108,50 @@ jobs:
         run: |
           (cd target && python3 bin/test-fixups.sh)
 
-      # Kernel patches stay WARN-ONLY. Unlike the data/ patches these are
-      # probed independently against a pristine tree, which is a known
-      # false-failure mode for the stacked board series (see
-      # plans/TA-2026-07-18-002-patch-architecture.md and patch-health.sh's
-      # stack-apply mode). Promoting this to a hard gate would mean permanent
-      # red. patch-health.sh remains the authoritative kernel-patch gate.
-      - name: Check kernel patches against pinned tag (advisory)
+      # T-FR-C4: replay the real kernel stack. bin/kernel-replay.sh stages what
+      # bin/ci-setup-kernel.sh stages and runs the same REPLACEMENT block the
+      # build runs (git apply --3way loop + every count-gated fixup), so a
+      # stacked board series no longer fails falsely the way per-patch probes did.
+      - name: Fetch pinned vyos-build kernel patches
+        run: |
+          set -euo pipefail
+          . target/versions.lock
+          git clone -q --filter=blob:none --no-checkout https://github.com/vyos/vyos-build.git vb-pin
+          git -C vb-pin checkout -q "$VYOS_BUILD_COMMIT" -- scripts/package-build/linux-kernel/patches
+
+      - name: Replay kernel patches and fixups on the pinned kernel (hard gate)
+        run: |
+          set -euo pipefail
+          [ -x target/bin/kernel-replay.sh ] || { echo "::notice::no bin/kernel-replay.sh on ${{ matrix.branch }}"; exit 0; }
+          . target/versions.lock
+          VYOS_BUILD="$PWD/vb-pin" target/bin/kernel-replay.sh "$KERNEL_VERSION" replay-pin | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Replay kernel patches on the newest Frontier stable kernel (advisory)
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
-          set -eo pipefail
-          git clone --branch rolling --depth 1 \
-              https://github.com/vyos/vyos-build.git vyos-build
-          # sync-kernel-version.sh resolves vyos-build/data/defaults.toml
-          # relative to ITS OWN repo root (target/), so point it explicitly at
-          # the clone above rather than letting it fall back to versions.lock.
-          export VYOS_BUILD_DEFAULTS="$PWD/vyos-build/data/defaults.toml"
-          KERNEL_VERSION=$(bash -c '. target/kernel/common/scripts/sync-kernel-version.sh >/dev/null && echo $KERNEL_VERSION')
-          KERNEL_TAG="v${KERNEL_VERSION}"
-          echo "::notice::Probing kernel patches against $KERNEL_TAG"
-          git clone --branch "$KERNEL_TAG" --depth 1 \
-              https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git linux-src
-          cd linux-src
+          set -euo pipefail
+          [ -x target/bin/kernel-replay.sh ] || exit 0
+          . target/versions.lock
+          kver=$(git ls-remote --tags https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git \
+              "refs/tags/v${FRONTIER_KERNEL_SERIES}.*" | grep -v '\^{}' | sed 's#.*/v##' | sort -V | tail -1)
+          [ -n "$kver" ] || { echo "::warning::no v${FRONTIER_KERNEL_SERIES}.x stable tag"; exit 1; }
+          VYOS_BUILD="$PWD/vb-pin" target/bin/kernel-replay.sh "$kver" replay-frontier | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Replay VyOS VPP patches on stable/2510, stable/2610 and master (advisory)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          [ -x target/bin/vpp-patch-replay.sh ] || exit 0
           rc=0
-          for bucket in \
-              ../target/kernel/common/patches/vyos \
-              ../target/kernel/common/patches/board \
-              ../target/kernel/common/patches/fixes; do
-              [ -d "$bucket" ] || continue
-              for p in "$bucket"/*.patch; do
-                  [ -f "$p" ] || continue
-                  if ! git apply --3way --check --whitespace=nowarn "$p" 2>&1; then
-                      echo "::warning file=$p::Patch will not apply cleanly against $KERNEL_TAG"
-                      rc=1
-                  fi
-              done
+          for ref in stable/2510 stable/2610 master; do
+            target/bin/vpp-patch-replay.sh "$ref" vpp-replay | tee -a "$GITHUB_STEP_SUMMARY" || rc=1
           done
-          exit $rc
+          exit "$rc"
 
       - name: Upstream kernel watch-list radar (T-OA-B9 / T-EDGE-C4, advisory)
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
           set -eo pipefail
