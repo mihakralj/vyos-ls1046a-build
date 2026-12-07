@@ -15,7 +15,7 @@ Read `[NOTE]` only if additional context is needed.
 
 **[SPEC]**
 - All notable changes to the VyOS LS1046A build.
-- Forked from `huihuimoe/vyos-arm64-build` (https://github.com/huihuimoe/vyos-arm64-build), specialized for the Mono Gateway Development Kit (NXP LS1046A).
+- Forked from `huihuimoe/vyos-arm64-build` (https://github.com/huihuimoe/vyos-arm64-build), specialized for the LS1046A board (NXP LS1046A).
 - This document is version history; entries below are preserved in chronological (newest-first) order — each is a factual `[SPEC]`-class record of what changed in that release.
 
 **[NOTE]**

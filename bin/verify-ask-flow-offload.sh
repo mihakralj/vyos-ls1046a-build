@@ -14,7 +14,7 @@
 # silicon fast path is wired end-to-end and that an offloaded flow
 # costs measurably less CPU than the kernel-software fast path.
 #
-# Topology (Mono Gateway DK — rebuilt 2026-05-19, pure L3 no-NAT):
+# Topology (LS1046A board — rebuilt 2026-05-19, pure L3 no-NAT):
 #
 #   ┌──────────────┐  10.99.1.0/30  ┌─────────────────────┐  10.11.1.0/30  ┌──────────────┐
 #   │ traffic gen  │ -------------> │ eth3 (DUT) eth4     │ -------------> │ traffic sink │

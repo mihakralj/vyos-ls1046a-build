@@ -14,8 +14,8 @@ name: Discord resend (manual)
 #   HIGHLIGHTS_B64=$(base64 -w0 highlights.md)
 #   gh workflow run discord-resend.yml --ref main \
 #     -f status=success \
-#     -f build_version=2026.08.26-1454-rolling \
-#     -f image_iso=vyos-2026.08.26-1454-rolling-LS1046A-arm64.iso \
+#     -f build_version=2026.08.26-1454-frontier \
+#     -f image_iso=vyos-2026.08.26-1454-frontier-LS1046A-arm64.iso \
 #     -f release_highlights_b64="$HIGHLIGHTS_B64"
 
 on:
@@ -28,7 +28,7 @@ on:
         default: success
         required: true
       build_version:
-        description: 'Published release/build version (e.g. 2026.08.26-1454-rolling)'
+        description: 'Published release/build version (e.g. 2026.08.26-1454-frontier)'
         type: string
         required: true
       build_branch:

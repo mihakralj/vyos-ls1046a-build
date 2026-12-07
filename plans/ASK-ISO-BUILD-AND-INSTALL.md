@@ -78,7 +78,7 @@ flowchart LR
     A[Cobalt 100 ARM64 VM<br/>native build host] -->|bin/dev-build.sh iso| B[bin/local-build.sh<br/>= same CI chain]
     B --> C[vyos-*-LS1046A-arm64.iso<br/>~300–400 MB]
     C -->|rsync over ssh| D[LXC 200 / 192.168.1.137<br/>/srv/tftp/iso/]
-    D -->|HTTP :8080| E[Mono Gateway board<br/>192.168.1.190<br/>add system image]
+    D -->|HTTP :8080| E[LS1046A board<br/>192.168.1.190<br/>add system image]
     E --> F[eMMC mmcblk0p3<br/>new /boot/&lt;image&gt;/]
 ```
 

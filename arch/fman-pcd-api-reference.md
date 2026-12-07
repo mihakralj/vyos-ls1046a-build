@@ -54,7 +54,7 @@ Companion docs: `arch/fman-microcode-210-programming-reference.md` (register/MUR
 | `BIT(3)` | `FMAN_CAP_HC_DISPATCH` | Host-Command doorbell — **CLEAR on the shipping 210.10.1 QEF** |
 | `BIT(4)` | `FMAN_CAP_PARSER_SOFTSEQ` | Soft-parser sequences |
 
-**[SPEC]** The Mono Gateway DK reports `caps = 0x17` (`CC | HM | POLICER | PARSER_SOFTSEQ`, HC clear). With no QEF injected the board reports `caps = 0x00` and degrades gracefully to mainline KG-RSS only — every offload wrapper returns `-ENOTSUPP` and the datapath stays fully functional (independent-mode RX/TX).
+**[SPEC]** The LS1046A board reports `caps = 0x17` (`CC | HM | POLICER | PARSER_SOFTSEQ`, HC clear). With no QEF injected the board reports `caps = 0x00` and degrades gracefully to mainline KG-RSS only — every offload wrapper returns `-ENOTSUPP` and the datapath stays fully functional (independent-mode RX/TX).
 
 **[SPEC]** Reserved capability-bit placeholders for the four present-unconsumed 210.10.1 silicon functions (spec `dpaa1-afxdp-modernization-spec.md` §3.5): `BIT(5)` `FMAN_CAP_CC_HASH_TABLE`, `BIT(6)` `FMAN_CAP_IP_REASSEMBLY`, `BIT(7)` `FMAN_CAP_IP_FRAGMENTATION`, `BIT(8)` `FMAN_CAP_FRAME_REPLICATOR`. A patch that consumes one of these functions MUST claim its placeholder bit and gate on it — never overload an existing bit.
 

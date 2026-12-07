@@ -1,4 +1,4 @@
-# VyOS + VPP on the LS1046A Mono Gateway (single-image AF_XDP dataplane)
+# VyOS + VPP on the LS1046A board (single-image AF_XDP dataplane)
 **Version 1.1.0** · 2026-08-01 · HADS 1.0.0
 
 ---

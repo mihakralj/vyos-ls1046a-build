@@ -1,6 +1,6 @@
  #!/usr/bin/env bash
 # sfp-quirk-info — print a paste-ready SFP_QUIRK_F line for every inserted
-# SFP/SFP+ module on this LS1046A Mono Gateway (or any Linux box with
+# SFP/SFP+ module on this LS1046A board (or any Linux box with
 # `ethtool -m` support).
 #
 # Usage:   sudo sfp-quirk-info

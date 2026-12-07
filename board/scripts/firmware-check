@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # firmware-check — print the full boot-firmware / microcode inventory of the
-# LS1046A Mono Gateway DK.
+# LS1046A board.
 #
 # Usage:   sudo firmware-check        (unprivileged run skips flash reads)
 #
@@ -229,7 +229,7 @@ sys.exit(1)
 # ---------------------------------------------------------------------------
 hdr "1) Board & SoC identity"
 
-model="Mono Gateway Development Kit"
+model="LS1046A board"
 [ -f /proc/device-tree/model ] && model=$(tr -d '\0' < /proc/device-tree/model)
 fam=$(cat /sys/devices/soc0/family 2>/dev/null || echo "QorIQ LS1046A")
 rev=$(cat /sys/devices/soc0/revision 2>/dev/null || echo "1.0")
@@ -320,7 +320,7 @@ if [ "$IS_ROOT" = "1" ]; then
     fi
 
     if [ -n "$NOR_REC_VER" ]; then
-        ok "NOR (active): Mono Gateway Firmware v$NOR_REC_VER"
+        ok "NOR (active): LS1046A board firmware v$NOR_REC_VER"
     elif legacy_fit_probe; then
         ok "NOR (active): legacy FIT recovery \"$LEGACY_FIT_DESC\" at kernel_addr $LEGACY_FIT_LOC"
         note "older Mono firmware layout: no version string; DTB is inside the FIT"
@@ -331,9 +331,9 @@ if [ "$IS_ROOT" = "1" ]; then
 
     if [ -n "$EMMC_REC_VER" ]; then
         if [ "$EMMC_REC_VER" = "$NOR_REC_VER" ]; then
-            ok "eMMC (inactive): Mono Gateway Firmware v$EMMC_REC_VER (matches NOR)"
+            ok "eMMC (inactive): LS1046A board firmware v$EMMC_REC_VER (matches NOR)"
         else
-            warn "eMMC (inactive): Mono Gateway Firmware v$EMMC_REC_VER (differs from NOR)"
+            warn "eMMC (inactive): LS1046A board firmware v$EMMC_REC_VER (differs from NOR)"
         fi
     else
         warn "eMMC (inactive): recovery OS not found on /dev/mmcblk0"
@@ -363,7 +363,7 @@ if [ "$IS_ROOT" = "1" ] && [ -e /dev/mmcblk0 ]; then
     fi
     rm -f "$emmc_tmp"
 
-    [ -n "$EMMC_REC_VER" ] && ok "eMMC Recovery OS: Mono Gateway Firmware v$EMMC_REC_VER"
+    [ -n "$EMMC_REC_VER" ] && ok "eMMC Recovery OS: LS1046A board firmware v$EMMC_REC_VER"
 elif [ "$IS_ROOT" != "1" ]; then
     skip "eMMC firmware inspection skipped (not root)"
 else

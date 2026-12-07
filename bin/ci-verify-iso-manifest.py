@@ -37,7 +37,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 # Modules referenced in upstream VyOS conf_mode handlers that belong solely to
 # x86/non-LS1046A hardware or optional subsystems intentionally not shipped on
-# ARM64 Mono Gateway DK. Any module NOT in this map MUST exist in the ISO.
+# ARM64 LS1046A board. Any module NOT in this map MUST exist in the ISO.
 EXCLUDED_HANDLER_KMODS: Dict[str, str] = {
     "qat_c62x": "Intel QAT PCIe card (x86-only)",
     "qat_dh895xcc": "Intel QAT PCIe card (x86-only)",

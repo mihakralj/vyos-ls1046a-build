@@ -158,7 +158,7 @@ def get_hwrng_info():
 
 def show_crypto(raw: bool = False, show_all: bool = False):
     if not _is_ls1046a():
-        print('This platform is not the NXP LS1046A Mono Gateway DK; '
+        print('This platform is not the NXP LS1046A board; '
               'no CAAM crypto engine to report.')
         return 2
 

@@ -5,7 +5,7 @@ description: Dispatch (or locate) a VyOS LS1046A CI build, retrieve the latest I
 
 # build-image
 
-Drives the **only** CI build path for this repo end-to-end: from triggering (or finding) a GitHub Actions run, through pulling the produced ISO artifact, to publishing it on the lxc200 HTTP relay so an operator can install it on the LS1046A Mono Gateway DK with a single `add system image <url>` command.
+Drives the **only** CI build path for this repo end-to-end: from triggering (or finding) a GitHub Actions run, through pulling the produced ISO artifact, to publishing it on the lxc200 HTTP relay so an operator can install it on the LS1046A board with a single `add system image <url>` command.
 
 This skill encodes the **"ISO deployment invariant"** from `AGENTS.md`. Read that rule before deviating — the rsync flags, the `latest.iso` symlink (plus the back-compat `latest-{default,vpp,ask}.iso` aliases), and the canonical install URL are load-bearing.
 

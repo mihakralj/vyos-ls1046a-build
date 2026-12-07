@@ -21,7 +21,7 @@
  * What this file does NOT deliver
  * -------------------------------
  * The dynamic add_key/remove_key lifecycle is intentionally absent here.  On
- * the Mono Gateway DK the loaded 210.10.1 QEF blob does NOT implement the
+ * the LS1046A board the loaded 210.10.1 QEF blob does NOT implement the
  * Host Command doorbell (FMAN_CAP_HC_DISPATCH stays clear; board reports
  * caps = 0x17), so the dpaa-side fman_cc_tree_add_key()/remove_key() remain
  * -ENOTSUPP.  Only the static install path is productive.  See spec sec 3.5

@@ -177,7 +177,7 @@ flowchart LR
   managers — these are the FBPR/FQD/PFDR backing stores from [`bman.md`](bman.md)/[`qman-ceetm.md`](qman-ceetm.md).
 - **RNG4 instantiation** at CAAM probe is mandatory or crypto self-tests fail ([`sec-caam.md`](sec-caam.md) §4).
 
-Board identity (Mono Gateway DK / RDB lineage): SoC `0x8707_0010`, default RCW dir
+Board identity (LS1046A board / RDB lineage): SoC `0x8707_0010`, default RCW dir
 `RR_FFPPPN_1133_5559`, console `earlycon=uart8250,mmio,0x21c0500`. Netdev map in
 [`serdes-ethernet.md`](serdes-ethernet.md) §4.
 
@@ -238,7 +238,7 @@ set interfaces ethernet eth<n> offload ask
 This engages `ask.ko` + kernel `fman_pcd` + netfilter flowtable on the specified interface. ASK and
 VPP are **mutually exclusive per interface** — one port cannot be both, but other ports are free.
 
-**[SPEC]** Claimed throughput (Mono Gateway DK, 10G SFP+):
+**[SPEC]** Claimed throughput (LS1046A board, 10G SFP+):
 - **CC pass-through (M2):** 7.37 Gbps @ 0.16% loss — real pass-through, no false positive (but
   pass-through is MISS→kernel delivery, **not** hardware offload).
 - **"CC-tree + nf_flowtable" (M5):** 10.259 Gbps @ 0.16% loss — **mechanism unresolved**: most

@@ -181,7 +181,7 @@ cmd_kernel() {
 }
 
 _rebuild_dtb() {
-    hdr "Compiling Mono Gateway DTB"
+    hdr "Compiling LS1046A board DTB"
     bash bin/ci-compile-mono-dtb.sh
     [ -f board/dtb/mono-gw.dtb ] || die "ci-compile-mono-dtb.sh produced no DTB"
     cp board/dtb/mono-gw.dtb "$TFTP_STAGE/mono-gw.dtb"

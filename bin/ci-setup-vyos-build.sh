@@ -472,7 +472,7 @@ cp board/scripts/99-dpaa1-offloads.rules "$CHROOT/etc/udev/rules.d/99-dpaa1-offl
 cp board/scripts/99-nf-flowtable-wq.rules "$CHROOT/etc/udev/rules.d/99-nf-flowtable-wq.rules"
 cp board/scripts/99-ls1046a-cpufreq.rules "$CHROOT/etc/udev/rules.d/99-ls1046a-cpufreq.rules"
 
-### Board-level power-off GPIO hook (Mono Gateway DK).
+### Board-level power-off GPIO hook (LS1046A board).
 ###
 ### LS1046A has no working PSCI/ACPI poweroff and the on-board PMIC is
 ### gated by gpiochip2 line 21 (global sysfs number 597). systemd-shutdown
@@ -716,7 +716,7 @@ exec /usr/libexec/vyos/mcp-stdio-endpoint.py "$@"
 MCPWRAP
 chmod +x "$CHROOT/usr/local/bin/vyos-mcp"
 
-### Mono Gateway DK LP5812 status LED control: `led` (Python 3) supports
+### LS1046A board LP5812 status LED control: `led` (Python 3) supports
 ### three input forms — palette index, four decimals R G B W, and 8-digit
 ### hex RRGGBBWW. Auto-creates /config/led.json with a 32-entry default
 ### palette on first run; the palette persists across reboots via the

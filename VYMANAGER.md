@@ -1,6 +1,6 @@
 # Using VyManager SDN controller & web GUI
 
-The primary source of truth for [VyManager](https://github.com/Community-VyProjects/VyManager) is the linked GitHub repo. This section provides a quick overview, and focuses on the specifics of use with the Mono Gateway Development kit.
+The primary source of truth for [VyManager](https://github.com/Community-VyProjects/VyManager) is the linked GitHub repo. This section provides a quick overview, and focuses on the specifics of use with the LS1046A board Development kit.
 
 ---
 
@@ -28,7 +28,7 @@ A more complete view of the tech stack used, see: [VyManager](https://github.com
 
 ### 2.2 VyManager hosting
 
-The [VyManager](https://github.com/Community-VyProjects/VyManager) project provides a [Quick Start](https://github.com/Community-VyProjects/VyManager#quick-start) guide targeting [x86](https://en.wikipedia.org/wiki/X86) hosted [Docker](https://en.wikipedia.org/wiki/Docker_(software)) using `docker compose`. Other containerised environments like [Podman](https://en.wikipedia.org/wiki/Podman), via `podman-compose`, provide more modern alternative, utilising the same build artifacts. Alternative aarch64 hosting is also viable, and presents the option to deploy directly onto the Mono Gateway Development Kit, if desired.
+The [VyManager](https://github.com/Community-VyProjects/VyManager) project provides a [Quick Start](https://github.com/Community-VyProjects/VyManager#quick-start) guide targeting [x86](https://en.wikipedia.org/wiki/X86) hosted [Docker](https://en.wikipedia.org/wiki/Docker_(software)) using `docker compose`. Other containerised environments like [Podman](https://en.wikipedia.org/wiki/Podman), via `podman-compose`, provide more modern alternative, utilising the same build artifacts. Alternative aarch64 hosting is also viable, and presents the option to deploy directly onto the LS1046A board, if desired.
 
 >**NOTE:** Pay close attention to the flagged [Security Considerations](https://github.com/Community-VyProjects/VyManager#security-considerations). VyManager is a privileged management interface, and should always be isolated and secured appropriately. The use of [rootless Podman configurations](https://developers.redhat.com/blog/2020/09/25/rootless-containers-with-podman-the-basics) should also be strongly preferred to rootful (run as root) container execution, e.g. with Docker.
 
@@ -36,7 +36,7 @@ The [VyManager](https://github.com/Community-VyProjects/VyManager) project provi
 
 1. Deployment via Podman onto generic [x86](https://en.wikipedia.org/wiki/X86) [COTS](https://en.wikipedia.org/wiki/Commercial_off-the-shelf) hardware
 
-2. Deployment via VyOS CLI, with Podman, onto the [aarch64](https://en.wikipedia.org/wiki/AArch64) Mono Gateway Development Kit
+2. Deployment via VyOS CLI, with Podman, onto the [aarch64](https://en.wikipedia.org/wiki/AArch64) LS1046A board
 
 ---
 
@@ -300,7 +300,7 @@ commit;save;exit
 - Container images use the aarch64 architecture
 - Container definition uses the VyOS CLI's declarative syntax, not a `docker-compose.yml` file.
 
-This section provides a guide to deployment of VyManager, directly onto the Mono Gateway Developer Kit, for the sole purpose of administering a VyOS instance on this hardware.
+This section provides a guide to deployment of VyManager, directly onto the LS1046A board Developer Kit, for the sole purpose of administering a VyOS instance on this hardware.
 
 1) Ensure you have enabled the VyOS API in §3.1 
 

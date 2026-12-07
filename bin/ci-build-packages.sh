@@ -719,7 +719,7 @@ for package in $packages; do
     fi
   fi
 
-  ### Build Mono Gateway DTB from kernel source (before cleanup)
+  ### Build LS1046A board DTB from kernel source (before cleanup)
   if [ "$package" == "linux-kernel" ] && [ "$SKIP_KERNEL_BUILD" -eq 1 ]; then
     ### Cache-hit DTB replay — kernel source tree does not exist, so we
     ### restore the DTB straight from the cache directory into the

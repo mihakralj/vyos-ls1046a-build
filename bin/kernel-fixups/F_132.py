@@ -15,7 +15,7 @@ Uses literal 256 instead of CC_CTRL_PARAMS_PAGE_SZ because that #define
 is in fman_pcd_cc.c (not a header) and is not visible from fman_pcd.c.
 
 Disposition: fold into F-129 teardown
-Upstream-Status: Inappropriate [LS1046A Mono Gateway DK FE-VM]
+Upstream-Status: Inappropriate [LS1046A board FE-VM]
 Risk-Tier: A (frees small persistent allocations, idempotent)
 """
 
