@@ -516,6 +516,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "jool",
                 "nat-rtsp",
                 "vyos-ipt-netflow",
+                # T-FR-C1: every Frontier userland layer is recorded per image
+                "openssh-server",
+                "wireguard-tools",
+                "nftables",
+                "libnftnl11",
+                "conntrack",
+                "iproute2",
+                "libbpf1",
+                "libxdp1",
             )
         }
         for pfx in REQUIRED_INSTALLED_PREFIXES:
