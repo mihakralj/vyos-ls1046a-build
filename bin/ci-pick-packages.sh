@@ -35,6 +35,7 @@ ignore_packages=(
   strongswan-charon
   strongswan-nm
   strongswan-pki
+  strongswan-starter
   tkmib
   waagent
   wide-dhcpv6-relay
