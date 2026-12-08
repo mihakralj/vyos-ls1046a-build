@@ -1,37 +1,38 @@
 From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
-Subject: [PATCH] phy: freescale: wire LS1046A Lynx 10G SerDes SGMII CDR watchdog
+Subject: [PATCH] phy: freescale: wire LS1046A Lynx 10G SerDes SGMII/XFI watchdog
 
 Register CONFIG_PHY_FSL_LYNX_10G_CDR (phy-fsl-lynx-10g-cdr.c, staged from
 kernel/common/files/drivers/phy/freescale/) in drivers/phy/freescale Kconfig
 and Makefile.
 
-The watchdog monitors active SGMII lanes on LS1046A SerDes1/SerDes2 and
-pulses LNaGCR0.RRST (BIT(22)) on confirmed LNaTCSR3.CDR_LCK loss, matching
-NXP SDK phy-fsl-lynx-10g.c lynx_10g_cdr_lock_check().
+The watchdog monitors active SGMII and XFI lanes on LS1046A SerDes1/SerDes2
+and pulses LNaGCR0.RRST|TRST on SGMII CDR unlock, SGMII/XFI link-stuck wedges,
+and SGMII/XFI carrier micro-flap storms.
 
 ---
- drivers/phy/freescale/Kconfig  | 11 +++++++++++
+ drivers/phy/freescale/Kconfig  | 12 ++++++++++++
  drivers/phy/freescale/Makefile |  1 +
- 2 files changed, 12 insertions(+)
+ 2 files changed, 13 insertions(+)
 
 diff --git a/drivers/phy/freescale/Kconfig b/drivers/phy/freescale/Kconfig
 --- a/drivers/phy/freescale/Kconfig
 +++ b/drivers/phy/freescale/Kconfig
-@@ -61,3 +61,14 @@ config PHY_FSL_LYNX_28G
+@@ -61,3 +61,15 @@ config PHY_FSL_LYNX_28G
  	  found on NXP's Layerscape platforms such as LX2160A.
  	  Used to change the protocol running on SerDes lanes at runtime.
  	  Only useful for a restricted set of Ethernet protocols.
 +
 +config PHY_FSL_LYNX_10G_CDR
-+	bool "Freescale LS1046A Lynx 10G SerDes SGMII CDR-lock watchdog"
-+	depends on OF && HAS_IOMEM && OF_MDIO=y
++	bool "Freescale LS1046A Lynx 10G SerDes SGMII/XFI CDR and link watchdog"
++	depends on OF && HAS_IOMEM && NET=y && OF_MDIO=y
 +	depends on ARCH_LAYERSCAPE || COMPILE_TEST
 +	select GENERIC_PHY
 +	help
-+	  Monitors active SGMII lanes on NXP LS1046A Lynx 10G SerDes blocks
-+	  and resets a lane (LNaGCR0 RRST and TRST) when its CDR loses lock or
-+	  its port stays up with PHY link but no carrier, recovering silent
-+	  SGMII RX stalls. PCIe and XFI lanes are never touched.
++	  Monitors active SGMII and mapped XFI lanes on NXP LS1046A Lynx 10G
++	  SerDes blocks and resets a lane (LNaGCR0 RRST and TRST) on SGMII CDR
++	  unlock, persistent link-stuck wedges, or PCS micro-flap storms while
++	  leaving empty SFP+ cages, disabled peers, VPP ports, and PCIe lanes
++	  untouched.
 diff --git a/drivers/phy/freescale/Makefile b/drivers/phy/freescale/Makefile
 --- a/drivers/phy/freescale/Makefile
 +++ b/drivers/phy/freescale/Makefile

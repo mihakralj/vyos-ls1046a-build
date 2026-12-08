@@ -799,7 +799,7 @@ managed = "in-band-status";
 		compatible = "fsl,ls1046a-serdes1";
 		reg = <0x0 0x1ea0000 0x0 0x2000>;
 		big-endian;
-		fsl,lane-macs = <&enet5 0>, <&enet4 1>;	/* MAC6, MAC5 */
+		fsl,lane-macs = <&enet5 0>, <&enet4 1>, <&enet7 2>, <&enet6 3>;	/* MAC6, MAC5, MAC10, MAC9 */
 	};
 
 	serdes2: serdes@1eb0000 {
