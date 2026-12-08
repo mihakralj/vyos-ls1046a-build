@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""Host behavioral and wiring test for the LS1046A Lynx 10G SerDes SGMII
-CDR-lock recovery watchdog (issue #53).
+"""Host behavioral and wiring test for the LS1046A Lynx 10G SerDes SGMII & XFI
+CDR/link recovery watchdog (issues #53 and #54).
 
 Verifies:
-  1. New kernel driver + shared state-machine header exist under
+  1. Kernel driver + shared state-machine header exist under
      kernel/common/files/drivers/phy/freescale/.
   2. Patch 160-ls1046a-lynx-10g-cdr.patch exists and is staged in
      bin/ci-setup-kernel.sh.
   3. CONFIG_PHY_FSL_LYNX_10G_CDR=y is enabled in 08-dpaa1.config.
-  4. board/dtb/mono-gateway-dk.dts defines serdes@1ea0000 (serdes1) and
-     serdes@1eb0000 (serdes2) without attaching `phys` to ethernet@ nodes.
+  4. board/dtb/mono-gateway-dk.dts defines serdes@1ea0000 (serdes1, mapping
+     SGMII lanes A/B and XFI lanes C/D) and serdes@1eb0000 (serdes2, lane B)
+     without attaching `phys` to ethernet@ nodes.
   5. arch/serdes-ethernet.md records eth2/mac2 on SerDes2 Lane B SGMII.
-  6. Compiles the exact C CDR state-machine header with gcc -Wall -Wextra
+  6. Compiles the exact C CDR/link state-machine header with gcc -Wall -Wextra
      -Werror against a mock big-endian MMIO register bank and verifies all
      silicon safety invariants (lane filtering, transient glitch filter,
-     RRST bit preservation, big-endian byte layout, backoff, race guard,
-     and strict isolation of PCIe/XFI/OFF lanes).
+     RRST|TRST bit preservation, big-endian byte layout, backoff, race guard,
+     XFI CDR_LCK==1 wedge recovery vs empty-cage CDR_LCK==0 immunity, carrier
+     micro-flap storm recovery + exponential backoff, and strict isolation of
+     PCIe/OFF lanes).
 """
 
 from pathlib import Path
@@ -55,7 +58,7 @@ typedef uint8_t  u8;
 struct mock_serdes {
     uint8_t mmio[0x2000];
     int writes[LYNX_10G_NUM_LANES];
-    u32 write_log[32];
+    u32 write_log[64];
     int write_log_len;
     int sleep_us_total;
     int tcsr3_reads[LYNX_10G_NUM_LANES];
@@ -119,7 +122,7 @@ static void mock_write32(void *ctx, u32 off, u32 val)
     assert(!m->pending_gcr0_flush[lane]);
     m->pending_gcr0_flush[lane] = true;
     m->writes[lane]++;
-    if (m->write_log_len < 32)
+    if (m->write_log_len < 64)
         m->write_log[m->write_log_len++] = val;
     mmio_put_be32(m->mmio, off, val);
 }
@@ -158,6 +161,7 @@ static void test_lane_discovery_real_dut1(void)
     mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(2), 0x33651500);
     mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(3), 0x33651500);
     assert(lynx_10g_discover_sgmii_lanes(&mock_ops, &sd1) == 0x03U);
+    assert(lynx_10g_discover_xfi_lanes(&mock_ops, &sd1) == 0x0cU);
 
     /* Real DUT1 SerDes2 register dump (big-endian):
      *   Lane 0 (A, PCIe 3.0):   0x11650000
@@ -172,6 +176,7 @@ static void test_lane_discovery_real_dut1(void)
     mmio_put_be32(sd2.mmio, LYNX_10G_LNaGCR0(2), 0x111d0000);
     mmio_put_be32(sd2.mmio, LYNX_10G_LNaGCR0(3), 0x11650000);
     assert(lynx_10g_discover_sgmii_lanes(&mock_ops, &sd2) == 0x02U);
+    assert(lynx_10g_discover_xfi_lanes(&mock_ops, &sd2) == 0x00U);
 }
 
 static void test_steady_locked_and_isolation(void)
@@ -303,8 +308,6 @@ static void test_lane_held_in_tx_reset_is_not_touched(void)
     memset(&sd1, 0, sizeof(sd1));
     memset(&st, 0, sizeof(st));
 
-    /* SGMII lane, RRST released but TRST (BIT(21)) held low by someone else:
-     * restoring GCR0 with the reset bits set would release that reset. */
     mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(0), 0xaa411080);
     sd1.scripted_tcsr3[0][0] = 0x00000000;
     sd1.scripted_tcsr3[0][1] = 0x00000000;
@@ -323,9 +326,10 @@ static void test_link_stuck_reset_backoff_and_recovery(void)
     memset(&st, 0, sizeof(st));
     mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(1), 0xaa611080);
 
-    /* Unknown (no MAC mapped / rtnl busy) and healthy ticks never write */
+    /* Unknown, no-signal, and healthy ticks never write */
     for (i = 0; i < 20; i++) {
         assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_UNKNOWN) == LYNX_10G_CDR_NONE);
+        assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_NO_SIGNAL) == LYNX_10G_CDR_NONE);
         assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_OK) == LYNX_10G_CDR_NONE);
     }
     assert(sd1.writes[1] == 0);
@@ -372,9 +376,10 @@ static void test_link_stuck_never_touches_inactive_lane(void)
     unsigned int i;
     memset(&sd1, 0, sizeof(sd1));
     memset(&st, 0, sizeof(st));
-    /* TRST held low by someone else, then an XFI lane: never written */
+    /* TRST held low by someone else, and an empty/unlocked XFI lane (CDR_LCK==0): never written */
     mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(0), 0xaa411080);
     mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(2), 0x33651500);
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaTCSR3(2), 0x00000000);
     for (i = 0; i < 4 * LYNX_10G_LINK_STUCK_TICKS; i++) {
         assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 0, &st, LYNX_10G_LINK_STUCK) == LYNX_10G_CDR_NONE);
     }
@@ -382,6 +387,129 @@ static void test_link_stuck_never_touches_inactive_lane(void)
     for (i = 0; i < 4 * LYNX_10G_LINK_STUCK_TICKS; i++)
         assert(lynx_10g_link_poll_lane(&mock_ops, &sd1, 2, &st, LYNX_10G_LINK_STUCK) == LYNX_10G_CDR_NONE);
     assert(sd1.write_log_len == 0 && st.link_resets == 0);
+}
+
+static void test_xfi_wedge_reset_and_empty_cage_isolation(void)
+{
+    struct mock_serdes sd1;
+    struct lynx_10g_lane_state st_c, st_d;
+    struct lynx_10g_cdr_event ev;
+    unsigned int i;
+    memset(&sd1, 0, sizeof(sd1));
+    memset(&st_c, 0, sizeof(st_c));
+    memset(&st_d, 0, sizeof(st_d));
+
+    /* Lane C = empty SFP+ cage (CDR_LCK==0), Lane D = DAC wedged (CDR_LCK==1, BLOCK_LOCK==0) */
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(2), 0x33651500);
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaTCSR3(2), 0x00000000);
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(3), 0x33651500);
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaTCSR3(3), 0x08000000);
+
+    /* CDR unlock poll must NEVER touch XFI even when CDR_LCK==0 */
+    for (i = 0; i < 10; i++)
+        assert(lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 2, &st_c, &ev) == LYNX_10G_CDR_NONE);
+    assert(sd1.writes[2] == 0);
+
+    /* Wedged XFI Lane D (CDR_LCK==1, no carrier for 5s): pulses 0x33051500 -> 0x33651500 */
+    for (i = 0; i + 1 < LYNX_10G_LINK_STUCK_TICKS; i++)
+        assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, &st_d, LYNX_10G_LINK_STUCK, 0) == LYNX_10G_CDR_NONE);
+    assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, &st_d, LYNX_10G_LINK_STUCK, 0) == LYNX_10G_LINK_RESET);
+    assert(sd1.writes[3] == 2 && sd1.writes[2] == 0);
+    assert(sd1.write_log[0] == 0x33051500U && sd1.write_log[1] == 0x33651500U);
+    assert(sd1.mmio[LYNX_10G_LNaGCR0(3) + 0] == 0x33);
+    assert(sd1.mmio[LYNX_10G_LNaGCR0(3) + 1] == 0x65);
+    assert(sd1.mmio[LYNX_10G_LNaGCR0(3) + 2] == 0x15);
+    assert(sd1.mmio[LYNX_10G_LNaGCR0(3) + 3] == 0x00);
+    assert(st_d.link_resets == 1 && st_d.link_flaps == 0);
+
+    /* If remote peer is disabled right after reset (NO_SIGNAL), clear state without false RECOVERED */
+    assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, &st_d, LYNX_10G_LINK_NO_SIGNAL, 1) == LYNX_10G_CDR_NONE);
+    assert(st_d.link_backoff_ticks == 0 && st_d.link_stuck_ticks == 0);
+    assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, &st_d, LYNX_10G_LINK_OK, 1) == LYNX_10G_CDR_NONE);
+}
+
+static void test_carrier_flap_storm_reset_settle_and_recovery(void)
+{
+    struct mock_serdes sd1;
+    struct lynx_10g_lane_state st;
+    unsigned int i;
+    memset(&sd1, 0, sizeof(sd1));
+    memset(&st, 0, sizeof(st));
+
+    /* Active XFI Lane D with CDR_LCK==1 experiencing ~60 us PCS latch-low micro-flaps */
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(3), 0x33651500);
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaTCSR3(3), 0x08000000);
+
+    /* Seed baseline at carrier_downs = 100 */
+    assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, &st, LYNX_10G_LINK_OK, 100) == LYNX_10G_CDR_NONE);
+    assert(st.flap_seeded && st.flap_base_downs == 100);
+
+    /* 2 isolated flaps across a full 120s window (< threshold 3) must NOT reset */
+    for (i = 0; i < LYNX_10G_LINK_FLAP_WINDOW_TICKS; i++) {
+        u32 downs = (i < 40) ? 100U : (i < 90 ? 101U : 102U);
+        assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, &st, LYNX_10G_LINK_OK, downs) == LYNX_10G_CDR_NONE);
+    }
+    assert(sd1.writes[3] == 0 && st.flap_base_downs == 102 && st.flap_window_ticks == 0);
+
+    /* Now 3 micro-flaps within 30s (102 -> 105): triggers immediate RRST|TRST flap reset */
+    for (i = 0; i < 10; i++)
+        assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, &st, LYNX_10G_LINK_OK, 103) == LYNX_10G_CDR_NONE);
+    for (i = 0; i < 10; i++)
+        assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, &st, LYNX_10G_LINK_OK, 104) == LYNX_10G_CDR_NONE);
+    assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, &st, LYNX_10G_LINK_OK, 105) == LYNX_10G_LINK_FLAP_RESET);
+    assert(sd1.writes[3] == 2);
+    assert(st.link_resets == 1 && st.link_flaps == 1);
+    assert(st.flap_last_downs == 3 && st.flap_last_window == 21);
+    assert(st.flap_backoff_ticks == LYNX_10G_LINK_FLAP_INIT_BACKOFF_TICKS);
+
+    /* Reset pulse itself caused 1 carrier bounce (105 -> 106): wait cooldown + settle + seed + 120s clean */
+    for (i = 0; i < LYNX_10G_LINK_FLAP_INIT_BACKOFF_TICKS; i++)
+        assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, &st, LYNX_10G_LINK_OK, 106) == LYNX_10G_CDR_BACKOFF);
+    for (i = 0; i < LYNX_10G_LINK_FLAP_SETTLE_TICKS; i++)
+        assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, &st, LYNX_10G_LINK_OK, 106) == LYNX_10G_CDR_NONE);
+    /* Seed tick */
+    assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, &st, LYNX_10G_LINK_OK, 106) == LYNX_10G_CDR_NONE);
+    assert(st.flap_seeded && st.flap_base_downs == 106);
+
+    /* 119 clean ticks, then 120th clean tick reports FLAP_RECOVERED and clears backoff */
+    for (i = 0; i + 1 < LYNX_10G_LINK_FLAP_WINDOW_TICKS; i++)
+        assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, &st, LYNX_10G_LINK_OK, 106) == LYNX_10G_CDR_NONE);
+    assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, &st, LYNX_10G_LINK_OK, 106) == LYNX_10G_LINK_FLAP_RECOVERED);
+    assert(st.flap_backoff_ticks == 0 && sd1.writes[3] == 2);
+}
+
+static void test_carrier_flap_persistent_bad_cable_exponential_backoff(void)
+{
+    struct mock_serdes sd1;
+    struct lynx_10g_lane_state st;
+    unsigned int i, expect_cd = LYNX_10G_LINK_FLAP_INIT_BACKOFF_TICKS;
+    u32 downs = 0;
+    memset(&sd1, 0, sizeof(sd1));
+    memset(&st, 0, sizeof(st));
+
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(1), 0xaa611080);
+
+    for (int round = 0; round < 6; round++) {
+        /* Seed tick */
+        assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_OK, downs) == LYNX_10G_CDR_NONE);
+        downs += LYNX_10G_LINK_FLAP_THRESHOLD;
+        assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_OK, downs) == LYNX_10G_LINK_FLAP_RESET);
+        assert(st.flap_backoff_ticks == expect_cd);
+
+        /* Cooldown + settle ticks never reset even while downs keeps rising */
+        for (i = 0; i < expect_cd; i++) {
+            downs++;
+            assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_OK, downs) == LYNX_10G_CDR_BACKOFF);
+        }
+        for (i = 0; i < LYNX_10G_LINK_FLAP_SETTLE_TICKS; i++) {
+            downs++;
+            assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 1, &st, LYNX_10G_LINK_OK, downs) == LYNX_10G_CDR_NONE);
+        }
+        expect_cd = expect_cd * 2U < LYNX_10G_LINK_MAX_BACKOFF_TICKS ?
+                    expect_cd * 2U : LYNX_10G_LINK_MAX_BACKOFF_TICKS;
+    }
+    assert(st.link_flaps == 6 && st.link_resets == 6);
+    assert(st.flap_backoff_ticks == LYNX_10G_LINK_MAX_BACKOFF_TICKS);
 }
 
 static void test_race_guard_aborts_if_lane_reconfigured(void)
@@ -394,7 +522,6 @@ static void test_race_guard_aborts_if_lane_reconfigured(void)
 
     mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(0), 0xaa611080);
     mmio_put_be32(sd1.mmio, LYNX_10G_LNaTCSR3(0), 0x00000000);
-    /* Simulate firmware or another entity setting RX_PD=1 during confirm sleep */
     sd1.mutate_gcr0_on_confirm = true;
     sd1.mutate_lane = 0;
     sd1.mutated_gcr0_val = 0xaa611080U | LYNX_10G_LNaGCR0_RX_PD;
@@ -415,12 +542,9 @@ static void test_confirm_recovery_after_backoff_reports_passive_recovery(void)
     mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(0), 0xaa611080);
     mmio_put_be32(sd1.mmio, LYNX_10G_LNaTCSR3(0), 0x00000000);
 
-    /* Fail once -> enters backoff (ticks=1, remaining=1) */
     assert(lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 0, &st, &ev) == LYNX_10G_CDR_RELOCK_FAILED);
     assert(st.backoff_ticks == 1);
-    /* Consume backoff tick */
     assert(lynx_10g_cdr_poll_lane(&mock_ops, &sd1, 0, &st, &ev) == LYNX_10G_CDR_BACKOFF);
-    /* Retry tick: 1st read unlocked, confirm read locked -> must return PASSIVE_RECOVERY */
     sd1.tcsr3_reads[0] = 0;
     sd1.scripted_tcsr3[0][0] = 0x00000000;
     sd1.scripted_tcsr3[0][1] = 0x08000000;
@@ -443,8 +567,11 @@ int main(void)
     test_race_guard_aborts_if_lane_reconfigured();
     test_link_stuck_reset_backoff_and_recovery();
     test_link_stuck_never_touches_inactive_lane();
+    test_xfi_wedge_reset_and_empty_cage_isolation();
+    test_carrier_flap_storm_reset_settle_and_recovery();
+    test_carrier_flap_persistent_bad_cable_exponential_backoff();
     test_confirm_recovery_after_backoff_reports_passive_recovery();
-    printf("OK: all 10 Lynx 10G CDR C state-machine tests passed\n");
+    printf("OK: all 13 Lynx 10G CDR/XFI C state-machine tests passed\n");
     return 0;
 }
 """
@@ -474,6 +601,8 @@ def main() -> int:
         "serdes@1ea0000",
         "fsl,ls1046a-serdes1",
         "reg = <0x0 0x1ea0000 0x0 0x2000>;",
+        "<&enet7 2>",
+        "<&enet6 3>",
         "serdes@1eb0000",
         "fsl,ls1046a-serdes2",
         "reg = <0x0 0x1eb0000 0x0 0x2000>;",
@@ -518,7 +647,7 @@ def main() -> int:
             print(f"  - {f}")
         return 1
 
-    print("PASS: Lynx 10G SerDes CDR-lock watchdog wiring, DTS, docs, and C behavioral tests")
+    print("PASS: Lynx 10G SerDes CDR/XFI watchdog wiring, DTS, docs, and C behavioral tests")
     return 0
 
 
