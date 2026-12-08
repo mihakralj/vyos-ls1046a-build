@@ -19,9 +19,16 @@
 #include "include/ask_internal.h"
 
 /* Dedicated high-priority unbound workqueue for ASK2 control/teardown work so
- * 4-core NAPI/softirq saturation cannot starve neighbor, FIB, FDB, bridge, or
- * stats workers. Intentionally omits WQ_MEM_RECLAIM (workers take RTNL). */
+ * 4-core NAPI/softirq saturation cannot starve the bridge, stats, pending-poll,
+ * qdisc or align workers. Intentionally omits WQ_MEM_RECLAIM (workers take
+ * RTNL); so does ask_walk_wq. */
 struct workqueue_struct *ask_ctrl_wq;
+/* Nice-0 unbound workqueue for the work items that walk the whole flow table
+ * (neighbour repair and the dev/FDB/FIB/PPPoE flushes). On ask_ctrl_wq a
+ * nice -20 worker in the root cgroup takes ~99 % of a CPU against nice-0
+ * sessions under FAIR_GROUP_SCHED, so a long walk there starves latency-
+ * sensitive tasks even with yield points (A448). */
+struct workqueue_struct *ask_walk_wq;
 
 static int __init ask_init(void)
 {
@@ -35,6 +42,11 @@ static int __init ask_init(void)
 	if (!ask_ctrl_wq) {
 		rc = -ENOMEM;
 		goto err_wq;
+	}
+	ask_walk_wq = alloc_workqueue("ask_walk_wq", WQ_UNBOUND, 0);
+	if (!ask_walk_wq) {
+		rc = -ENOMEM;
+		goto err_walk_wq;
 	}
 
 	rc = ask_hw_init();
@@ -114,6 +126,9 @@ ask_stats_exit();
 err_stats:
 	ask_hw_exit();
 err_hw:
+	destroy_workqueue(ask_walk_wq);
+	ask_walk_wq = NULL;
+err_walk_wq:
 	destroy_workqueue(ask_ctrl_wq);
 	ask_ctrl_wq = NULL;
 err_wq:
@@ -136,6 +151,8 @@ static void __exit ask_exit(void)
 	ask_flow_exit();
 	ask_stats_exit();
 	ask_hw_exit();
+	destroy_workqueue(ask_walk_wq);
+	ask_walk_wq = NULL;
 	destroy_workqueue(ask_ctrl_wq);
 	ask_ctrl_wq = NULL;
 	ask_pr_info("unloaded\n");
