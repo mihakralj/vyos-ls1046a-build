@@ -32,7 +32,8 @@ jobs:
       - name: Compare versions.lock with upstream vyos-build
         run: |
           set -uo pipefail
-          out=$(bash kernel/common/scripts/sync-kernel-version.sh --fetch --check 2>&1); rc=$?
+          # The runner shell is bash -e: capture rc with || so drift (rc 1) reaches the warning.
+          rc=0; out=$(bash kernel/common/scripts/sync-kernel-version.sh --fetch --check 2>&1) || rc=$?
           echo "$out"
           echo "### ${{ matrix.branch }}: $out" >> "$GITHUB_STEP_SUMMARY"
           case $rc in
