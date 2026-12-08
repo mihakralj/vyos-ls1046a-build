@@ -378,25 +378,30 @@ static void ask_hw_set_ready(bool ready) { hw_ready = ready; }
 static bool align_running;
 static void ask_align_start(void) { assert(!align_running); align_running = true; }
 static void ask_align_stop(void) { align_running = false; }
-/* ask_ctrl_wq (63f84dd2): allocated first in ask_init(), destroyed on every unwind and in ask_exit() */
+/* ask_ctrl_wq (63f84dd2) then ask_walk_wq (A448): allocated first in ask_init(),
+ * destroyed on every unwind and in ask_exit() */
 #define WQ_UNBOUND 0x2
 #define WQ_HIGHPRI 0x10
-struct workqueue_struct { int flags; };
-static struct workqueue_struct the_wq, *ask_ctrl_wq;
+struct workqueue_struct { int flags; bool live; };
+static struct workqueue_struct the_wqs[2], *ask_ctrl_wq, *ask_walk_wq;
 static int live_wqs;
 static bool fail_wq;
+static int fail_wq_at = -1;
 static struct workqueue_struct *alloc_workqueue(const char *name, unsigned int flags, int max_active)
 {
 	(void)name; (void)max_active;
-	if (fail_wq)
+	if (fail_wq || live_wqs == fail_wq_at)
 		return NULL;
-	assert(!live_wqs++);
-	the_wq.flags = flags;
-	return &the_wq;
+	assert(live_wqs < 2 && !the_wqs[live_wqs].live);
+	the_wqs[live_wqs].flags = flags;
+	the_wqs[live_wqs].live = true;
+	return &the_wqs[live_wqs++];
 }
 static void destroy_workqueue(struct workqueue_struct *wq)
 {
-	assert(wq == &the_wq && live_wqs-- == 1);
+	assert(wq && wq->live && live_wqs > 0);
+	wq->live = false;
+	live_wqs--;
 }
 #include "ask_main_body.h"
 
@@ -502,7 +507,7 @@ int main(int argc, char **argv)
 			memset(exit_calls, 0, sizeof(exit_calls));
 			fail_init = failure;
 			assert(ask_init() == -EIO && !hw_ready && !align_running);
-			assert(!live_wqs && !ask_ctrl_wq);
+			assert(!live_wqs && !ask_ctrl_wq && !ask_walk_wq);
 			/* No callback registration before all fallible setup passes. */
 			assert(init_calls[REGISTER] == (failure == REGISTER));
 			for (int i = 0; i < failure; i++)
@@ -516,10 +521,16 @@ int main(int argc, char **argv)
 		for (int i = 0; i <= REGISTER; i++)
 			assert(!init_calls[i]);
 		fail_wq = false;
+		fail_wq_at = 1;
+		assert(ask_init() == -ENOMEM && !live_wqs && !ask_ctrl_wq);
+		for (int i = 0; i <= REGISTER; i++)
+			assert(!init_calls[i]);
+		fail_wq_at = -1;
 		assert(!ask_init() && hw_ready && align_running);
-		assert(live_wqs == 1 && the_wq.flags == (WQ_UNBOUND | WQ_HIGHPRI));
+		assert(live_wqs == 2 && ask_ctrl_wq == &the_wqs[0] && ask_walk_wq == &the_wqs[1]);
+		assert(the_wqs[0].flags == (WQ_UNBOUND | WQ_HIGHPRI) && the_wqs[1].flags == WQ_UNBOUND);
 		ask_exit();
-		assert(!hw_ready && !align_running && !live_wqs && !ask_ctrl_wq);
+		assert(!hw_ready && !align_running && !live_wqs && !ask_ctrl_wq && !ask_walk_wq);
 	} else {
 		abort();
 	}
