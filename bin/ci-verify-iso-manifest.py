@@ -80,6 +80,7 @@ REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
     "wireguard-tools",
     "frr",
     "suricata",
+    "vyos-http-api-tools",
 )
 
 # Minimum upstream version prefix required for security-pinned packages
@@ -95,6 +96,14 @@ REQUIRED_PACKAGE_VERSION_PREFIXES: Dict[str, str] = {
     "openssh-server": "1:10.6p2-",
     "openssh-sftp-server": "1:10.6p2-",
     "wireguard-tools": "1.0.20260223-",
+}
+
+# Locally rebuilt packages whose version must carry our marker: the stock
+# package of the same name installs fine but lacks what the image needs.
+# vyos-http-api-tools +mcp carries the MCP SDK that `service https api mcp`
+# imports; stock 2.x crash-loops vyos-http-api.
+REQUIRED_PACKAGE_VERSION_MARKERS: Dict[str, str] = {
+    "vyos-http-api-tools": "+mcp",
 }
 
 REQUIRED_INSTALLED_PREFIXES: Tuple[str, ...] = (
@@ -281,6 +290,14 @@ def verify_rootfs_state(
             errors.append(
                 f"OUTDATED security-pinned package '{pkg}': installed '{ver}', "
                 f"expected prefix '{min_prefix}'"
+            )
+
+    for pkg, marker in REQUIRED_PACKAGE_VERSION_MARKERS.items():
+        ver = installed_pkgs.get(pkg)
+        if ver is not None and marker not in ver:
+            errors.append(
+                f"STOCK package '{pkg}' installed '{ver}', expected the local "
+                f"'{marker}' rebuild"
             )
 
     for prefix in required_prefixes:
