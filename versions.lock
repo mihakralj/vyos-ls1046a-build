@@ -13,7 +13,7 @@
 # default.
 
 # ── Kernel ─────────────────────────────────────────────────────────────
-: "${KERNEL_VERSION:=6.18.65}"
+: "${KERNEL_VERSION:=6.18.67}"
 : "${KERNEL_SERIES:=6.18}"
 # VyOS internal revision (vyos-build T9591): release = <version>-<revision>-vyos.
 : "${KERNEL_REVISION:=1}"
