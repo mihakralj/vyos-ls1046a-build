@@ -3,9 +3,9 @@
 #
 # Called from: ci-build-packages.sh (after the package loop; standalone-safe).
 # Produces:    vyos-http-api-tools_<ver>+mcp1_arm64.deb staged into
-#              vyos-build/data/live-build-config/packages.chroot/ so live-build
-#              dpkg-installs it BEFORE apt's resolve pass — the higher version
-#              (2.6+mcp1 > 2.6) then wins over packages.vyos.net's stock 2.6.
+#              vyos-build/scripts/package-build/http-api-tools/; ci-pick-packages.sh
+#              moves it to packages/, build-vyos-image into packages.chroot/,
+#              and the higher version (2.9+mcp1 > 2.9) wins over the stock one.
 #
 # WHY THIS EXISTS
 # ---------------
@@ -38,7 +38,12 @@ set -xo pipefail
 # importing a missing module at runtime).
 
 WORKSPACE="${GITHUB_WORKSPACE:-$(pwd)}"
-DEST_CHROOT="$WORKSPACE/vyos-build/data/live-build-config/packages.chroot"
+# Staged under scripts/package-build/ like the other local rebuilds, so
+# ci-pick-packages.sh sweeps it into packages/ and build-vyos-image copies it
+# into config/packages.chroot/. ci-build-iso.sh purges
+# data/live-build-config/packages.chroot/*.deb right before the image build,
+# which silently dropped a .deb staged there.
+DEST_CHROOT="$WORKSPACE/vyos-build/scripts/package-build/http-api-tools"
 
 # Pin the exact SDK version the fork was developed against. Pinning it in
 # requirements.in BEFORE pip-compile forces the resolver down the 1.8.1
@@ -119,6 +124,8 @@ fi
 
 ### Collect the newest produced .deb (dpkg-buildpackage writes to $SRC/..)
 mkdir -p "$DEST_CHROOT"
+# One version only: ci-pick-packages.sh sweeps every .deb under package-build/.
+rm -f "$DEST_CHROOT"/*.deb
 built=$(find "$WORKSPACE" -maxdepth 1 -name 'vyos-http-api-tools_*_arm64.deb' \
         -printf '%T@ %p\n' 2>/dev/null | sort -nr | awk 'NR==1 {print $2}')
 if [ -z "$built" ] || [ ! -f "$built" ]; then

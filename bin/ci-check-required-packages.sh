@@ -32,6 +32,7 @@ REQUIRED_SPECS=(
   "openssh-client:openssh-client_10.6p2-*_arm64.deb"
   "openssh-server:openssh-server_10.6p2-*_arm64.deb"
   "openssh-sftp-server:openssh-sftp-server_10.6p2-*_arm64.deb"
+  "vyos-http-api-tools:vyos-http-api-tools_*+mcp*_arm64.deb"
 )
 
 missing=0

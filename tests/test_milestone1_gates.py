@@ -94,6 +94,7 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         ("wireguard-tools", "1.0.20260223-2+vyos0"),
         ("frr", "10.7.1-1"),
         ("suricata", "7.0.10-1"),
+        ("vyos-http-api-tools", "2.9+mcp1"),
     ]
     stanzas = [
         f"Package: {p}\nStatus: install ok installed\nVersion: {v}\n"
@@ -218,6 +219,29 @@ def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path):
     assert "6.0.7-1+vyos0" in errs
 
 
+def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path):
+    # e951157b purged the staged +mcp .deb, so images shipped stock 2.9 and
+    # `service https api mcp` crash-looped vyos-http-api (No module named 'mcp').
+    mod = _load_module("ci_verify_iso_manifest_mcp", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+    rootfs = tmp_path / "rootfs"
+    out = tmp_path / "out"
+    _make_complete_rootfs(rootfs)
+
+    status_p = rootfs / "var/lib/dpkg/status"
+    status_p.write_text(status_p.read_text().replace("2.9+mcp1", "2.9"))
+
+    rc = mod.main([
+        "--rootfs-dir", str(rootfs),
+        "--out-dir", str(out),
+        "--prefix", "vyos-no-mcp",
+        "--workspace", str(REPO_ROOT),
+    ])
+    assert rc == 1
+    manifest = json.loads((out / "vyos-no-mcp.release-manifest.json").read_text())
+    errs = "\n".join(manifest["audit"]["errors"])
+    assert "'vyos-http-api-tools'" in errs and "+mcp" in errs
+
+
 def test_strongswan_610_pin_and_patches_present():
     lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
     assert 'STRONGSWAN_TAG:=debian/6.1.0-2' in lock
@@ -304,6 +328,7 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
         "openssh-server": "openssh-server_10.6p2-1+vyos0_arm64.deb",
         "openssh-sftp-server": "openssh-sftp-server_10.6p2-1+vyos0_arm64.deb",
         "wireguard-tools": "wireguard-tools_1.0.20260223-2+vyos0_arm64.deb",
+        "vyos-http-api-tools": "vyos-http-api-tools_2.9+mcp1_arm64.deb",
     }
     for label, fname in required.items():
         _build_dummy_deb(pkg_dir / fname, label)
