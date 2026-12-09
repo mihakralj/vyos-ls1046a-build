@@ -13,7 +13,7 @@ decides, as upstream. FMan miss RSS (F-332) spreads kernel-path traffic
 over all four CPUs, so the RPS hop only added latency.
 
 diff --git a/interface-definitions/interfaces_ethernet.xml.in b/interface-definitions/interfaces_ethernet.xml.in
-index b7df88fab..28d115638 100644
+index a0d311bee..0706424b1 100644
 --- a/interface-definitions/interfaces_ethernet.xml.in
 +++ b/interface-definitions/interfaces_ethernet.xml.in
 @@ -101,6 +101,18 @@
@@ -36,7 +36,7 @@ index b7df88fab..28d115638 100644
                  <properties>
                    <help>Enable Large Receive Offload</help>
 diff --git a/python/vyos/ifconfig/ethernet.py b/python/vyos/ifconfig/ethernet.py
-index 8ab218dd8..97f56eb4c 100644
+index 8a9d15d53..0b542f3b4 100644
 --- a/python/vyos/ifconfig/ethernet.py
 +++ b/python/vyos/ifconfig/ethernet.py
 @@ -17,6 +17,10 @@
@@ -49,8 +49,19 @@ index 8ab218dd8..97f56eb4c 100644
 +from vyos.base import ConfigError
  from vyos.base import Warning
  from vyos.ethtool import Ethtool
- from vyos.ifconfig.interface import Interface
-@@ -333,6 +337,35 @@ def set_hw_tc_offload(self, state, warn=True):
+ from vyos.ifconfig.ifname_store import permanent_mac
+@@ -114,6 +118,10 @@ def get_bond_member_allowed_options() -> list:
+             'mirror.ingress',
+             'offload.gro',
+             'offload.gso',
++            # ASK engage is per physical port; a flow through the bond has
++            # no DPAA ingress/egress and stays in software
++            'offload.ipv4',
++            'offload.ipv6',
+             'offload.lro',
+             'offload.rfs',
+             'offload.rps',
+@@ -362,6 +370,35 @@ def set_hw_tc_offload(self, state, warn=True):
              'hw-tc-offload', 'hw-tc-offload', state, enabled, fixed, warn
          )
  
@@ -86,10 +97,10 @@ index 8ab218dd8..97f56eb4c 100644
      def set_lro(self, state, warn=True):
          """
          Enable Large Receive offload. State can be either True or False.
-@@ -688,6 +721,13 @@ def update(self, config):
+@@ -717,6 +754,13 @@ def update(self, config):
              warn='lro' in offload_changed,
          )
-
+ 
 +        # ASK offload - NXP LS1046A FMan FE-VM hardware forwarding.
 +        # Independent per-family selection: offload ipv4 / offload ipv6.
 +        # bit0=IPv4, bit1=IPv6; mask 0 disengages the port.
@@ -99,12 +110,12 @@ index 8ab218dd8..97f56eb4c 100644
 +
          # RPS - Receive Packet Steering
          self.set_rps(dict_search('offload.rps', config) is not None)
-
+ 
 diff --git a/src/conf_mode/interfaces_ethernet.py b/src/conf_mode/interfaces_ethernet.py
-index 7d42e3f77..8992d0602 100755
+index c7f12acf5..ce5050119 100644
 --- a/src/conf_mode/interfaces_ethernet.py
 +++ b/src/conf_mode/interfaces_ethernet.py
-@@ -302,6 +302,22 @@ def verify_offload(ethernet: dict, ethtool: Ethtool):
+@@ -397,6 +397,22 @@ def verify_offload(ethernet: dict, ethtool: Ethtool):
      :param ethtool: Ethernet object
      :type ethtool: Ethtool
      """
@@ -128,9 +139,10 @@ index 7d42e3f77..8992d0602 100755
          if not os.path.exists(f'/sys/class/net/{ethernet["ifname"]}/queues/rx-0/rps_cpus'):
              raise ConfigError('Interface does not support RPS!')
 diff --git a/src/conf_mode/vpp.py b/src/conf_mode/vpp.py
+index bc0713aa9..512bfd1ac 100644
 --- a/src/conf_mode/vpp.py
 +++ b/src/conf_mode/vpp.py
-@@ -606,6 +606,20 @@
+@@ -606,6 +606,20 @@ def get_config(config=None):
          no_tag_node_value_mangle=True,
      )
  
@@ -151,7 +163,7 @@ diff --git a/src/conf_mode/vpp.py b/src/conf_mode/vpp.py
      # NAT dependency
      if conf.exists(['vpp', 'nat', 'nat44']):
          set_dependents('vpp_nat_nat44', conf)
-@@ -677,6 +691,12 @@
+@@ -677,6 +691,12 @@ def verify(config):
      if 'settings' not in config:
          raise ConfigError('"settings interface" is required but not set!')
  
