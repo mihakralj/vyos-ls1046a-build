@@ -1,0 +1,82 @@
+diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+index b48ec39da..6780adc77 100644
+--- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
++++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+@@ -3325,9 +3325,6 @@ if (cleaned < budget) {
+ 
+ 		if (portal)
+ 			qman_p_irqsource_add(portal, QM_PIRQ_DQRI);
+-	} else if (np->down && portal) {
+-		WRITE_ONCE(np->p, NULL);
+-		qman_p_irqsource_add(portal, QM_PIRQ_DQRI);
+ 	}
+ 
+ 	/* M3-3 step 4 (patch 0084) / step 7 sub-increment 5 (0103c):
+@@ -3946,6 +3943,33 @@ static const struct dpaa_fq_cbs dpaa_fq_cbs = {
+ 	.egress_ern = { .cb = { .ern = egress_ern } }
+ };
+ 
++/* Runs on the portal's CPU after napi_disable(). A poll that used its whole
++ * budget keeps the portal masked for its next run, and the core ends a NAPI
++ * being disabled without one. Every port on this CPU shares the portal, so
++ * give it back.
++ */
++static void dpaa_napi_release_portal(void *info)
++{
++	struct dpaa_napi_portal *np = info;
++	struct qman_portal *portal = np->p;
++
++	if (portal) {
++		np->p = NULL;
++		qman_p_irqsource_add(portal, QM_PIRQ_DQRI);
++	}
++}
++
++/* Runs on the portal's CPU after napi_enable(): a portal interrupt that found
++ * the NAPI disabled masked the portal but could not schedule the poll.
++ */
++static void dpaa_napi_resume_portal(void *info)
++{
++	struct dpaa_napi_portal *np = info;
++
++	if (np->p)
++		napi_schedule_irqoff(&np->napi);
++}
++
+ static void dpaa_eth_napi_enable(struct dpaa_priv *priv)
+ {
+ 	struct dpaa_percpu_priv *percpu_priv;
+@@ -3954,8 +3978,9 @@ static void dpaa_eth_napi_enable(struct dpaa_priv *priv)
+ 	for_each_online_cpu(i) {
+ 		percpu_priv = per_cpu_ptr(priv->percpu_priv, i);
+ 
+-		percpu_priv->np.down = false;
+ 		napi_enable(&percpu_priv->np.napi);
++		smp_call_function_single(i, dpaa_napi_resume_portal,
++					 &percpu_priv->np, 1);
+ 	}
+ }
+ 
+@@ -3967,8 +3992,9 @@ static void dpaa_eth_napi_disable(struct dpaa_priv *priv)
+ 	for_each_online_cpu(i) {
+ 		percpu_priv = per_cpu_ptr(priv->percpu_priv, i);
+ 
+-		percpu_priv->np.down = true;
+ 		napi_disable(&percpu_priv->np.napi);
++		smp_call_function_single(i, dpaa_napi_release_portal,
++					 &percpu_priv->np, 1);
+ 	}
+ }
+ 
+diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
+index f2af0c101..5451d6a4e 100644
+--- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
++++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
+@@ -108,7 +108,6 @@ struct dpaa_ern_cnt {
+ struct dpaa_napi_portal {
+ 	struct napi_struct napi;
+ 	struct qman_portal *p;
+-	bool down;
+ 	int xdp_act;
+ };
+ 
