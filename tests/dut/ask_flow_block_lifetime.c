@@ -77,7 +77,10 @@ static void spin_unlock(int *lock) { assert(*lock); *lock = 0; }
 enum tc_setup_type { TC_SETUP_CLSFLOWER, TC_SETUP_BLOCK, TC_SETUP_FT };
 enum { FLOW_BLOCK_BIND, FLOW_BLOCK_UNBIND };
 enum { FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS = 1 };
-struct net_device { int ifindex; };
+#define IS_ENABLED(option) (option)
+#define CONFIG_CFG80211 1
+struct wireless_dev;
+struct net_device { int ifindex; struct wireless_dev *ieee80211_ptr; };
 typedef int netdevice_tracker;
 static int netdev_refs;
 static void netdev_hold(struct net_device *dev, netdevice_tracker *t, int gfp)
@@ -304,6 +307,7 @@ static void apply_callbacks(struct flow_block_offload *bo)
 		}
 	}
 }
+static enum tc_setup_type indirect_type = TC_SETUP_FT;
 static int setup(struct flow_block *block, struct net_device *dev,
 		 bool indirect, int command)
 {
@@ -316,7 +320,7 @@ static int setup(struct flow_block *block, struct net_device *dev,
 
 	init_list(&bo.cb_list);
 	if (indirect)
-		rc = ask_flow_indr_setup_cb(dev, &sch, NULL, TC_SETUP_FT, &bo,
+		rc = ask_flow_indr_setup_cb(dev, &sch, NULL, indirect_type, &bo,
 					    block, table_cleanup);
 	else
 		rc = ask_flow_offload_setup_tc(dev, &bo);
@@ -476,6 +480,24 @@ int main(int argc, char **argv)
 		assert(withdraws == 1);
 		unregister_provider();
 		assert(!cleanup_calls);
+	} else if (!strcmp(argv[1], "wireless-indirect")) {
+		/* mac80211 swaps netdev_ops on an iftype change, so an indirect BIND
+		 * can be followed by an UNBIND that goes to ndo_setup_tc and never
+		 * reaches ask: decline the bind, take no netdev reference. */
+		struct net_device w = { .ifindex = 3,
+			.ieee80211_ptr = (struct wireless_dev *)&w };
+
+		/* tc ingress (the reported path) and flowtable binds alike */
+		indirect_type = TC_SETUP_BLOCK;
+		assert(setup(&first, &w, true, FLOW_BLOCK_BIND) == -EOPNOTSUPP);
+		indirect_type = TC_SETUP_FT;
+		assert(setup(&first, &w, true, FLOW_BLOCK_BIND) == -EOPNOTSUPP);
+		assert(!netdev_refs && !priv_allocs && list_empty(&first.cb_list));
+		/* the same bind on a wired port is still accepted */
+		indirect_type = TC_SETUP_BLOCK;
+		assert(!setup(&first, &a, true, FLOW_BLOCK_BIND));
+		assert(!setup(&first, &a, true, FLOW_BLOCK_UNBIND));
+		indirect_type = TC_SETUP_FT;
 	} else if (!strcmp(argv[1], "provider-cleanup")) {
 		assert(!setup(&first, &a, true, FLOW_BLOCK_BIND));
 		assert(!setup(&second, &b, true, FLOW_BLOCK_BIND));
