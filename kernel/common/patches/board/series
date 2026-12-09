@@ -522,3 +522,9 @@
 # re-enter the DQRR walk and process entries twice.
 # Upstream-Status: Inappropriate | Risk-Tier: B
 4027-dpaa-poll-portal-ownership.patch
+
+# dpaa_eth: a port going down right after a full-budget poll left the QMan
+# portal interrupt masked, which stalls every port on that CPU. Release the
+# portal once the NAPI is disabled; replaces the racy np->down test.
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4028-dpaa-release-portal-on-napi-disable.patch

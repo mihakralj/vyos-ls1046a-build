@@ -180,7 +180,12 @@ P2 board results (DUT2, cold boot, image `2026.11.12-0306-rolling`, patch 4023 l
 ### P3: wakeup and refill (D7)
 
 - **Status: implemented, board gate open.** Tx wakeups went to the owner CPU first; Rx wakeups kept running on VPP's CPU, which then walked the owner's QMan portal alongside it and double-freed a confirmed skb (reproduced on DUT2 with ftrace, cold boot, 6.18.65). Both now use the IPI, and patch 4027 makes `np->p` mean portal ownership: a poll that no portal interrupt scheduled neither walks nor unmasks the portal. Never enable threaded NAPI on these ports, because a portal must be polled on its own CPU.
-- **Found in review, older than this fix, still open:** `empty_retired_fq()` in `drivers/crypto/caam/qi.c` walks the portal with its interrupt unmasked, so retiring a non-empty CAAM queue (IPsec teardown under load) can process an entry twice. An interrupt for a NAPI that `ndo_stop` is disabling can leave the portal interrupt masked.
+- **Port stop, implemented, not board-tested:** a port stopped right after a full-budget poll could leave the shared portal interrupt masked, which stalls every port on that CPU. Patch 4028 releases the portal after `napi_disable()` and drops the racy `np->down` test (`tests/dpaa_napi_stop.py`).
+- **Still open, source review only:**
+  - A frame of a stopped port that outlives the 200 ms settle in `dpaa_stop()` masks the portal again, and nothing can poll it. With 4028 it recovers when that port next comes up; before, it did not. Closing it means either consuming a stopped port's entries in the callback or a per-CPU NAPI that is never disabled.
+  - `rx_default_dqrr()` records `xdp_act` on the frame's port, but `dpaa_eth_poll()` tests the port that was scheduled, so a redirect handled by another port's poll may not be flushed.
+  - CPU hotplug moves the portal interrupt to another CPU, which breaks the per-CPU ownership.
+- **Not a defect for IPsec:** `empty_retired_fq()` in `drivers/crypto/caam/qi.c` is unsafe on a non-empty request queue (unmasked walk, no `cb.dqrr`), but SA teardown cannot reach it: xfrm holds the state until every request has completed, and ESP sets the key before any traffic. An unbind of the `caam` driver could.
 - Route RX and TX wakeups to `qmap[q].cpu`. The candidate mechanism is an IPI per band, kept only if a review confirms it is safe against the portal IRQ handler. Seed the pool on the first wakeup after attach.
 - Confirm VPP's behaviour against upstream `src/plugins/af_xdp/input.c` and `output.c`. VPP refills when at least 16 slots are free and calls `recvmsg(MSG_DONTWAIT)` only when `NEED_WAKEUP` is set. VyOS sets `no_syscall_lock` for DPAA1 (`data/vyos-1x-010-vpp-platform-bus.patch`), which changes the `trylock` path.
 - **Gate.** Pass criteria:
