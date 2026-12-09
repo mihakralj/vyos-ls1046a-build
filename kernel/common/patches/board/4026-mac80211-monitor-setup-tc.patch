@@ -1,0 +1,36 @@
+diff --git a/net/mac80211/iface.c b/net/mac80211/iface.c
+index bdbf41def..a4787f844 100644
+--- a/net/mac80211/iface.c
++++ b/net/mac80211/iface.c
+@@ -967,6 +967,23 @@ static u16 ieee80211_monitor_select_queue(struct net_device *dev,
+ 	return ieee80211_select_queue_80211(sdata, skb, hdr);
+ }
+ 
++/*
++ * A monitor vif offloads nothing, but it still needs an ndo_setup_tc. The
++ * tc core (tcf_block_offload_cmd) and the flowtable core pick between the
++ * driver hook and the indirect-offload path by whether ndo_setup_tc exists.
++ * mac80211 swaps netdev_ops on an iftype change, and the data ops have the
++ * hook, so without it here a block bound while the vif was a monitor goes
++ * through the indirect path and is unbound through the driver hook. The
++ * indirect provider never sees that UNBIND, so its state (and any netdev
++ * reference it holds) leaks, and so does the core's flow_indir_dev_info
++ * entry. Not ieee80211_netdev_setup_tc: drivers do not expect monitor vifs.
++ */
++static int ieee80211_monitor_setup_tc(struct net_device *dev,
++				      enum tc_setup_type type, void *type_data)
++{
++	return -EOPNOTSUPP;
++}
++
+ static const struct net_device_ops ieee80211_monitorif_ops = {
+ 	.ndo_open		= ieee80211_open,
+ 	.ndo_stop		= ieee80211_stop,
+@@ -975,6 +992,7 @@ static const struct net_device_ops ieee80211_monitorif_ops = {
+ 	.ndo_set_rx_mode	= ieee80211_set_multicast_list,
+ 	.ndo_set_mac_address 	= ieee80211_change_mac,
+ 	.ndo_select_queue	= ieee80211_monitor_select_queue,
++	.ndo_setup_tc		= ieee80211_monitor_setup_tc,
+ };
+ 
+ static int ieee80211_netdev_fill_forward_path(struct net_device_path_ctx *ctx,
