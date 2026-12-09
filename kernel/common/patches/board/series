@@ -517,3 +517,8 @@
 # leaked, and unregister_netdevice waited forever on wlan0.
 # Upstream-Status: Pending | Risk-Tier: B
 4026-mac80211-monitor-setup-tc.patch
+# dpaa_eth: a poll that only an XSK wakeup scheduled leaves the QMan portal
+# alone. It ran with the portal interrupt unmasked, so the interrupt could
+# re-enter the DQRR walk and process entries twice.
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4027-dpaa-poll-portal-ownership.patch

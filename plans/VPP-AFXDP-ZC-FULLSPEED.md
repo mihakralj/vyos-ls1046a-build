@@ -179,6 +179,8 @@ P2 board results (DUT2, cold boot, image `2026.11.12-0306-rolling`, patch 4023 l
 
 ### P3: wakeup and refill (D7)
 
+- **Status: implemented, board gate open.** Tx wakeups went to the owner CPU first; Rx wakeups kept running on VPP's CPU, which then walked the owner's QMan portal alongside it and double-freed a confirmed skb (reproduced on DUT2 with ftrace, cold boot, 6.18.65). Both now use the IPI, and patch 4027 makes `np->p` mean portal ownership: a poll that no portal interrupt scheduled neither walks nor unmasks the portal. Never enable threaded NAPI on these ports, because a portal must be polled on its own CPU.
+- **Found in review, older than this fix, still open:** `empty_retired_fq()` in `drivers/crypto/caam/qi.c` walks the portal with its interrupt unmasked, so retiring a non-empty CAAM queue (IPsec teardown under load) can process an entry twice. An interrupt for a NAPI that `ndo_stop` is disabling can leave the portal interrupt masked.
 - Route RX and TX wakeups to `qmap[q].cpu`. The candidate mechanism is an IPI per band, kept only if a review confirms it is safe against the portal IRQ handler. Seed the pool on the first wakeup after attach.
 - Confirm VPP's behaviour against upstream `src/plugins/af_xdp/input.c` and `output.c`. VPP refills when at least 16 slots are free and calls `recvmsg(MSG_DONTWAIT)` only when `NEED_WAKEUP` is set. VyOS sets `no_syscall_lock` for DPAA1 (`data/vyos-1x-010-vpp-platform-bus.patch`), which changes the `trylock` path.
 - **Gate.** Pass criteria:
