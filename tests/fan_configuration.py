@@ -736,11 +736,26 @@ def test_steady_state_reconcile_never_takes_commit_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(fan, 'clock_now', lambda: before + 1.0)
     script.reconcile()
     assert json.loads(fan.verification_path().read_text())['updated'] == before + 1.0
-    # A commit racing the lock-free read defers to the locked path, which yields to it.
-    monkeypatch.setattr(script, 'commit_in_progress2', lambda: True)
-    monkeypatch.setattr(script, 'acquire_commit_lock_file', lambda: (None, script.COMMIT_LOCK_BUSY))
+    # Back-to-back commits longer than the lease: renewing it must still not take the lock,
+    # or the next commit of the burst is rejected and the fans go to full speed.
+    monkeypatch.setattr(script, 'commit_in_progress2', lambda: True, raising=False)
+    late = before + fan.VERIFICATION_MAX_AGE + 5.0
+    monkeypatch.setattr(fan, 'clock_now', lambda: late)
+    publish_test_ack(fan, fan.read_snapshot())
     script.reconcile()
-    assert fan.verification_path().exists() and not script.PENDING.exists()
+    assert json.loads(fan.verification_path().read_text())['updated'] == late
+    assert not script.PENDING.exists()
+
+    # A lease for another snapshot is never renewed lock-free, however fresh it is.
+    good = fan.verification_path().read_text()
+    fan.verification_path().write_text(json.dumps({**json.loads(good), 'sha256': '0' * 64}))
+    deferred = []
+    monkeypatch.setattr(script, 'acquire_commit_lock_file',
+                        lambda: (deferred.append(True), (None, script.COMMIT_LOCK_BUSY))[1])
+    script.reconcile()
+    assert deferred == [True]
+    assert json.loads(fan.verification_path().read_text())['sha256'] == '0' * 64
+    fan.verification_path().write_text(good)
 
     # Fast fan commit creating PENDING between Config() read and write_verification()
     # must defer to the locked path instead of extending the stale verification lease.
@@ -750,7 +765,6 @@ def test_steady_state_reconcile_never_takes_commit_lock(tmp_path, monkeypatch):
             script.PENDING.write_text(str(fan.clock_now()))
             return super().get_config_dict(path, effective=effective, get_first_key=get_first_key)
 
-    monkeypatch.setattr(script, 'commit_in_progress2', lambda: False)
     script.Config = RacingConfig
     monkeypatch.setattr(script, 'acquire_commit_lock_file',
                         lambda: (locked_calls.append(True), (None, script.COMMIT_LOCK_BUSY))[1])
@@ -758,16 +772,12 @@ def test_steady_state_reconcile_never_takes_commit_lock(tmp_path, monkeypatch):
     assert locked_calls == [True]
     script.PENDING.unlink(missing_ok=True)
 
-    # Second commit_in_progress2() raising OSError must defer to locked path (not bypass fail_closed).
-    script.Config = FakeConfig
-    calls = iter([False, OSError('lock probe failed')])
-    def flaky_probe():
-        val = next(calls)
-        if isinstance(val, Exception):
-            raise val
-        return val
+    # A failed lock-free read must defer to the locked path (not bypass fail_closed).
+    class UnreadableConfig(FakeConfig):
+        def get_config_tree(self, effective=False):
+            raise OSError('config read failed')
 
-    monkeypatch.setattr(script, 'commit_in_progress2', flaky_probe)
+    script.Config = UnreadableConfig
     monkeypatch.setattr(script, 'acquire_commit_lock_file',
                         lambda: (_ for _ in ()).throw(OSError('lock broken')))
     with pytest.raises(OSError, match='lock broken'):
@@ -3020,7 +3030,6 @@ def test_pinned_commit_lock_blocks_reconcile_and_covers_publication(tmp_path, mo
     script.PENDING = tmp_path / 'pending'
     script.acquire_commit_lock_file = lock_api.acquire_commit_lock_file
     script.release_commit_lock_file = lock_api.release_commit_lock_file
-    script.commit_in_progress2 = lock_api.commit_in_progress2
     context = multiprocessing.get_context('fork')
 
     def check_lock_is_held():
