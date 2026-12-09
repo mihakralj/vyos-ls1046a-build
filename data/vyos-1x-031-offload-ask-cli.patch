@@ -12,6 +12,10 @@ v3: RPS is no longer forced on when ASK is engaged; offload.rps alone
 decides, as upstream. FMan miss RSS (F-332) spreads kernel-path traffic
 over all four CPUs, so the RPS hop only added latency.
 
+v4: the ASK/VPP mutex in vpp.py ran after iface_filter_eth() had removed
+'offload' from the proposed config, so it never fired. Record the state
+before the filter, and also refuse members of a hardware flowtable.
+
 diff --git a/interface-definitions/interfaces_ethernet.xml.in b/interface-definitions/interfaces_ethernet.xml.in
 index a0d311bee..0706424b1 100644
 --- a/interface-definitions/interfaces_ethernet.xml.in
@@ -139,40 +143,55 @@ index c7f12acf5..ce5050119 100644
          if not os.path.exists(f'/sys/class/net/{ethernet["ifname"]}/queues/rx-0/rps_cpus'):
              raise ConfigError('Interface does not support RPS!')
 diff --git a/src/conf_mode/vpp.py b/src/conf_mode/vpp.py
-index bc0713aa9..512bfd1ac 100644
+index bc0713aa9..71746753d 100644
 --- a/src/conf_mode/vpp.py
 +++ b/src/conf_mode/vpp.py
-@@ -606,6 +606,20 @@ def get_config(config=None):
-         no_tag_node_value_mangle=True,
-     )
- 
-+    # Record VPP interfaces that already carry ASK offload (checked in verify()).
-+    ask_offload_ifaces = []
-+    for iface in config.get('settings', {}).get('interface', {}):
-+        eth_cfg = conf.get_config_dict(
-+            ['interfaces', 'ethernet', iface],
-+            key_mangling=('-', '_'),
-+            get_first_key=True,
-+        )
-+        if eth_cfg and (dict_search('offload.ipv4', eth_cfg) is not None or
-+                        dict_search('offload.ipv6', eth_cfg) is not None):
-+            ask_offload_ifaces.append(iface)
-+    if ask_offload_ifaces:
-+        config['ask_offload_ifaces'] = ask_offload_ifaces
-+
-     # NAT dependency
-     if conf.exists(['vpp', 'nat', 'nat44']):
-         set_dependents('vpp_nat_nat44', conf)
-@@ -677,6 +691,12 @@ def verify(config):
-     if 'settings' not in config:
-         raise ConfigError('"settings interface" is required but not set!')
- 
-+    # Reject a VPP interface that already carries ASK offload (per-port mutex).
-+    for iface in config.get('ask_offload_ifaces', []):
-+        raise ConfigError(
-+            f'Interface {iface} cannot be assigned to VPP while configured for ASK offload!'
-+        )
-+
+@@ -504,6 +504,28 @@ def get_config(config=None):
+                             'tx_queue_size': '4096',
+                             'num_rx_queues': '1',
+                         }
++                # ASK and VPP cannot share a port. Record it here for verify():
++                # the filter below drops 'offload' from the proposed config. The
++                # running config counts too, ASK has to release the port first.
++                iface_config['ask_offload'] = any(
++                    conf.exists(['interfaces', 'ethernet', iface, 'offload', family])
++                    or conf.exists_effective(
++                        ['interfaces', 'ethernet', iface, 'offload', family]
++                    )
++                    for family in ('ipv4', 'ipv6')
++                )
++                iface_config['hw_flowtables'] = [
++                    table
++                    for table in conf.list_nodes(['firewall', 'flowtable'])
++                    if conf.return_value(['firewall', 'flowtable', table, 'offload'])
++                    == 'hardware'
++                    and any(
++                        member.split('.')[0] == iface
++                        for member in conf.return_values(
++                            ['firewall', 'flowtable', table, 'interface']
++                        )
++                    )
++                ]
+                 # filter unsupported config nodes
+                 iface_filter_eth(conf, iface)
+                 set_dependents('ethernet', conf, iface)
+@@ -680,6 +702,19 @@ def verify(config):
      if 'interface' not in config['settings']:
          raise ConfigError('"settings interface" is required but not set!')
  
++    # Refuse before VPP takes the port: both cases fail only after it has started.
++    for iface, iface_config in config['settings']['interface'].items():
++        if iface_config.get('ask_offload'):
++            raise ConfigError(
++                f'Interface {iface} cannot be assigned to VPP while configured for ASK offload! '
++                f'Delete "interfaces ethernet {iface} offload ipv4" and "ipv6" and commit first.'
++            )
++        if iface_config.get('hw_flowtables'):
++            raise ConfigError(
++                f'Interface {iface} cannot be assigned to VPP while it or its VLAN is in '
++                f'hardware flowtable {", ".join(iface_config["hw_flowtables"])}!'
++            )
++
+     ipoe_ifaces = list(
+         {
+             iface
