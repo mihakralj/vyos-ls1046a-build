@@ -200,6 +200,7 @@ with "MCP is not enabled" until `api mcp` is configured).
 | `show hardware dpaa` / `… ports` / `… fman` / `… raw` | DPAA1 complex, MEMAC↔interface map, FMan + MURAM, JSON. |
 | `show hardware crypto` / `… all` / `… raw` | CAAM SEC 5.4 status, all registered algorithms, JSON. |
 | `show hardware fan` | Thermal zones and EMC2305 fan controller. |
+| `show hardware led` | Status LED mode and current color. The configured value is under `show system hardware` in configuration mode; there is no operational `show system hardware`. |
 | `show hardware firmware` | Boot firmware and FMan microcode inventory. |
 | `show interfaces ethernet eth<n> physical offload` | ethtool offload feature state (LRO/TSO hidden). |
 | `show cpu` / `show hardware` | ARM64-aware CPU and hardware info (`015`, `029`). |
