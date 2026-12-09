@@ -7568,6 +7568,17 @@ static int ask_flow_indr_setup_cb(struct net_device *dev, struct Qdisc *sch,
 {
 	if (!dev)
 		return -EOPNOTSUPP;
+#if IS_ENABLED(CONFIG_CFG80211)
+	/*
+	 * mac80211 swaps netdev_ops on an iftype change: a monitor vif has no
+	 * ndo_setup_tc, so its BIND arrives here, but the UNBIND after the
+	 * change goes to ieee80211_netdev_setup_tc and never reaches ask.
+	 * The priv and its netdev_hold would leak and unregister_netdevice
+	 * waits forever. ASK offloads no Wi-Fi port, so decline the bind.
+	 */
+	if (dev->ieee80211_ptr)
+		return -EOPNOTSUPP;
+#endif
 
 	switch (type) {
 	case TC_SETUP_BLOCK:
