@@ -718,6 +718,9 @@ u8     nat_flags; /* ASK_NATF_* bits from <uapi/linux/ask/ask.h> */
 	/* G10 Phase 2: conntrack mark / HTB classid for CEETM multi-class egress
 	 * steering; software-only metadata, never serialized into the FE key. */
 	u32    ceetm_classid;
+	/* The IPsec SA this flow goes through, 0: none. Software-only. A record for
+	 * such a flow must never name the port's own queue: that sends cleartext. */
+	u64    xfrm_id;
 } __packed;
 
 /*
@@ -1336,6 +1339,13 @@ struct xfrm_state;
 struct caam_esp_params;
 int  ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p);
 void ask_xfrm_attach(void);
+struct flow_offload_tuple;
+int  ask_xfrm_flow(const struct flow_offload_tuple *t,
+		   const struct flow_offload_tuple *other, u64 *id);
+bool ask_xfrm_id_live(u64 id);
+int  ask_xfrm_flow_fqid(u64 id, u8 in_port, u32 *fqid);
+int  ask_flow_xfrm_flush(void);
+int  ask_hw_ipsec_tx_fqid(struct net_device *dev, u32 *fqid);
 
 /* ------------------------------------------------------------------------- */
 /* ask_caam.c — CAAM QI descriptor sharing                                    */

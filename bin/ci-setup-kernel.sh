@@ -862,6 +862,16 @@ else
     echo "ERROR: $NF_FLOW_WALK_PATCH missing"; exit 1
 fi
 
+# T-OA-C2: flows through an IPsec SA that ASK runs on the SEC reach ASK, which
+# steers them past the CPUs (ask.ipsec_steer). Applies after 150; needs board 4034.
+NF_FLOW_IPSEC_PATCH="$COMMON_FIXES_DIR/170-nf-flow-offload-ipsec-routes.patch"
+if [ -f "$NF_FLOW_IPSEC_PATCH" ]; then
+    echo "### Staging $(basename "$NF_FLOW_IPSEC_PATCH") (flowtable rules for offloaded IPsec routes)"
+    cp "$NF_FLOW_IPSEC_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $NF_FLOW_IPSEC_PATCH missing"; exit 1
+fi
+
 # Issue #53: LS1046A Lynx 10G SerDes SGMII CDR-lock recovery watchdog.
 # Wires kernel/common/files/drivers/phy/freescale/phy-fsl-lynx-10g-cdr.c into
 # drivers/phy/freescale/{Kconfig,Makefile}.

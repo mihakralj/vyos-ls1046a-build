@@ -176,7 +176,9 @@ struct ask_flow_key {
 	u8 nat_flags;
 	u8 vlan_edit_flags;
 	u16 egress_mtu;
+	u64 xfrm_id;
 };
+static bool ask_xfrm_id_live(u64 id) { return true; }
 static void ask_fe_build_key_dual(const struct ask_flow_key *key,
 				  u8 k[ASK_FE_KEY_SIZE_DUAL])
 {

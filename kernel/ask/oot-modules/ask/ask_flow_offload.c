@@ -75,6 +75,7 @@
 #include <net/ip6_fib.h>
 #include <net/net_namespace.h>
 #include <net/netfilter/nf_flow_table.h>
+#include <net/xfrm.h>
 #include <uapi/linux/ask/ask.h>
 #include "include/ask_internal.h"
 #include "include/ask_neigh_compat.h"
@@ -2674,6 +2675,10 @@ static __be32 ask_z11_other_src_v4(unsigned long cookie, int *out_dir,
 	    t->l3proto == NFPROTO_IPV4)
 		return rt_nexthop((const struct rtable *)t->dst_cache,
 				  other->src_v4.s_addr);
+	/* ask_xfrm_flow() has checked it. The packets go to the tunnel's peer. */
+	if (t->xmit_type == FLOW_OFFLOAD_XMIT_XFRM)
+		return rt_nexthop((const struct rtable *)xfrm_dst_path(t->dst_cache),
+				  dst_xfrm(t->dst_cache)->id.daddr.a4);
 
 	/*
 	 * Hardware flowtables use FLOW_OFFLOAD_XMIT_DIRECT and discard the
@@ -3402,6 +3407,15 @@ static int ask_fe_flow_insert(const struct ask_flow_key *key,
 		ask_hw_flow_publish_end(guard);
 		return -ENODEV;
 	}
+	if (key->xfrm_id) {
+		/* The lifecycle lock keeps the SA until its flows are flushed. */
+		rc = (action.tx_fqid & 0x00F00000U) == 0x00F00000U ? -EOPNOTSUPP :
+		     ask_xfrm_flow_fqid(key->xfrm_id, key->port_id, &action.tx_fqid);
+		if (rc) {
+			ask_hw_flow_publish_end(guard);
+			return rc;
+		}
+	}
 	/* F-323: re-validate G4 class binding in both directions under h->lock
 	 * (closes engage/disengage/pending/neigh-rebuild races). */
 	if (key->l4_proto == IPPROTO_UDP) {
@@ -3749,7 +3763,7 @@ int ask_flow_cookie_pppoe(unsigned long cookie, struct ask_pppoe_info *pi)
 	if (!o->encap_num && ask_tuple_pppoe_encap(t, &pi->sid, &pi->vid)) {
 		pi->ifindex = t->iifidx;
 		if (o->xmit_type == FLOW_OFFLOAD_XMIT_DIRECT &&
-		    (!ask_tuple_hw_ifindex(o) || ask_tuple_hw_ifindex(o) == pi->ifindex)) {
+		    (!ask_tuple_hw_ifindex(o) || ask_tuple_hw_ifindex(o) == (u32)pi->ifindex)) {
 			pi->session_ifindex = ask_tuple_pppoe_ifindex(o);
 			ether_addr_copy(pi->peer_mac, o->out.h_dest);
 			ether_addr_copy(pi->src_mac, o->out.h_source);
@@ -3836,6 +3850,22 @@ static u16 ask_flow_cookie_mtu(unsigned long cookie)
 	if (t->dir >= FLOW_OFFLOAD_DIR_MAX)
 		return 0;
 	return t->mtu;
+}
+
+/* See ask_xfrm_flow(). */
+static int ask_flow_cookie_xfrm(unsigned long cookie, u64 *id)
+{
+	const struct flow_offload_tuple *t;
+	const struct flow_offload *flow;
+
+	if (!cookie || !virt_addr_valid((void *)cookie))
+		return 0;
+	t = (const struct flow_offload_tuple *)cookie;
+	if (t->dir >= FLOW_OFFLOAD_DIR_MAX)
+		return 0;
+	flow = container_of(container_of(t, struct flow_offload_tuple_rhash, tuple),
+			    struct flow_offload, tuplehash[t->dir]);
+	return ask_xfrm_flow(t, &flow->tuplehash[!t->dir].tuple, id);
 }
 
 /* G10 Phase 2: read conntrack mark for symmetric SW/HW CEETM class steering. */
@@ -4023,6 +4053,24 @@ static int ask_vlan_collect(struct ask_flow *f, void *arg)
 	    !(f->key.vlan_edit_flags & (ASK_VLANF_POP | ASK_VLANF_PUSH)))
 		return 0;
 	return ask_collect_flush_victim(f, arg);
+}
+
+static int ask_xfrm_collect(struct ask_flow *f, void *arg)
+{
+	if (!f->key.xfrm_id || ask_xfrm_id_live(f->key.xfrm_id))
+		return 0;
+	return ask_collect_flush_victim(f, arg);
+}
+
+/* 0: no hardware record sends to a deleted SA any more, nor will one. */
+int ask_flow_xfrm_flush(void)
+{
+	int rc;
+
+	mutex_lock(&ask_flow_lifecycle_lock);
+	rc = __ask_flow_flush_matching(ask_xfrm_collect, "IPsec SA deleted", true, NULL);
+	mutex_unlock(&ask_flow_lifecycle_lock);
+	return rc;
 }
 
 static int __ask_flow_capability_flush(int (*collect)(struct ask_flow *, void *),
@@ -4949,6 +4997,11 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 	}
 	key.family_policy_seq = family_policy_seq;
 	is_v6 = (key.l3_proto == ASK_FLOW_L3_IPV6);
+	rc = ask_flow_cookie_xfrm(f->cookie, &key.xfrm_id);
+	if (rc) {
+		ask_fallback_inc(ASK_FALLBACK_UNSUPPORTED_ACTION);
+		return rc;
+	}
 	if (pppoe > 0) {
 		key.pppoe_session = pppoe_info;
 		key.pppoe_session_epoch = pppoe_session_epoch;
@@ -5098,6 +5151,12 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 		pr_info_ratelimited("ask: flow_offload: REPLACE early-return (parse_action=%d) cookie=0x%lx\n",
 				    rc, f->cookie);
 		return rc;
+	}
+
+	/* NAT can change which policy applies, and the SEC copies 14 bytes of Ethernet. */
+	if (key.xfrm_id && (key.nat_flags || pppoe || key.vlan_edit_flags & ~ASK_VLANF_POP)) {
+		ask_fallback_inc(ASK_FALLBACK_UNSUPPORTED_ACTION);
+		return -EOPNOTSUPP;
 	}
 
 	/*
@@ -5392,6 +5451,10 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 			oif = owner->ifindex;
 			dev_put(owner);
 		}
+	}
+	if (key.xfrm_id && (!egress_dev || is_vlan_dev(egress_dev))) {
+		ask_fallback_inc(ASK_FALLBACK_UNSUPPORTED_ACTION);
+		return -EOPNOTSUPP;
 	}
 
 	/*

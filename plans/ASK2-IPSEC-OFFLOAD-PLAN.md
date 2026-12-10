@@ -265,6 +265,17 @@ Not worth pursuing: dividing the packets of one SA between SEC and the CPU. Both
 11. **Cause found 2026-12-10 (§2e).** Valid packets in BMan buffers and checked queue retirement passed with the test module (§2f). The enable fix and the packed PDB struct are on `dpaa1`. Next, on an image that has them: a test with the parser on, distinct default and error queues, and a clean `pcd-snapshot` after teardown, on a cold boot. Then repeat the CC and KeyGen tests of `0189`–`0191`, which never received a frame.
 12. Define a typed ESP match/key (destination IP + SPI, direction/family and required isolation) and class-specific ehash record. Cross-check the vendor, Qdrant and current silicon specs before choosing the extraction and FE→SEC action. Resolve multi-table dispatch for coexistence; reject unsupported cases before publication.
 13. Prove the owned loop: FMan/OH → CAAM request → CAAM response → resolved egress TX FQ or required post-decrypt classification. Audit the QI-share callback/FQ contract before wiring; names in the historical draft are not proof of the correct direction. No CC lookup is assumed. Each handoff needs bounded resources, readback, inverse and software fallback.
+    **Outbound steering is written (`ask.ipsec_steer=1` on top of `ask.ipsec=1`, both off by default), host-tested only:**
+
+    - **Path:** the LAN port's flow record decrements the TTL, writes the MAC addresses for the tunnel's next hop and enqueues to the SA's second queue into SEC (same descriptor as the CPUs' queue). SEC copies the 14 bytes of Ethernet, encrypts into a buffer of a pool of its own and enqueues to one queue per egress port into O/H port `0x05`. That queue has context A `0xa000000200000000` and the egress port's no-confirm Tx queue in context B. The O/H port has a flow table of its own (`F-339`), empty for now: the SEC error check for `A1` = 2 is done by the classifier microcode (inferred from the vendor's documents).
+    - **What is steered:** IPv4 flows without NAT through one policy-based tunnel SA, from a port that is untagged or whose VLAN tag is removed, to an untagged port with an MTU up to 1906, without CEETM or a software qdisc. VTI traffic stays on the CPU path: its route has no transform when the flowtable sees it. SAs with a byte or packet limit are not steered either, because XFRM does not count steered packets; for the same reason the SA's counters show only what the CPUs sent.
+    - **Never in the clear:** the SA's ID is part of the flow's key, and `ask_fe_flow_insert()`, which every record passes, replaces the port's queue with the SA's or fails. The flow's opposite direction, cleartext from the tunnel's port, is always refused. Netfilter patch `170` offers IPsec routes only for SAs of a driver with `XFRM_DEV_OFFLOAD_FLAG_CPU`.
+    - **ICIDs** are read and compared before anything is steered: on DUT2 the Rx ports in use and all CPU portals have `0x3f`, O/H ports have 0.
+    - **An SA is deleted** after its flow records are gone; if they cannot be removed, the SA is kept.
+
+    **To prove on a cold boot, in this order:** a frame with a SEC error (empty pool) is dropped at the O/H port and its buffer returns; a good frame leaves through context B; then one flow, rekey, MAC change, fragments of packets without DF, and load. `ipsec_steer_errors` counts frames that reached a CPU from the O/H port.
+
+    **Inbound follows** when a hit in an O/H port's table is proven: ESP class record on the WAN port, the SA's queue into SEC, then the O/H port's table with misses to a CPU queue of that SA.
 14. **Gate.** Single SA, unidirectional, fixed 5-tuple-equivalent (dest IP + SPI), on a sacrificial port — same de-risk discipline as `plans/archive/ASK2-VLAN-REARCH.md` §"De-risk experiments before R4": prove the mechanism on a throwaway port before touching a production port's KG scheme.
 
 ### 3c. Phase 3 — production gate and CLI
@@ -278,6 +289,8 @@ Not worth pursuing: dividing the packets of one SA between SEC and the CPU. Both
 - Multi-table ESP/routed/L2 precedence, miss delivery and independent SA/flow lifetime on one port. The current single-profile design does not provide this.
 - Post-decrypt reclassification versus direct resolved TX disposition, including inbound policy/firewall enforcement and owned resources. Do not encode either as a presumed second CC lookup.
 - IPv6 ESP (`esp6`) scope and timing relative to the IPv4-only Tier 2 first landing, matching how IPv6 trailed IPv4 for every other ASK2 capability.
+
+- A one-way policy (only one direction encrypted): the flowtable finds the opposite direction's route without a policy lookup, so ASK could forward that direction in the clear. Seen by the vendor, found here in the source only, and independent of `ask.ipsec`. Normal two-way tunnels are not affected: `nft_flow_offload` skips decrypted packets, so the flow is always created by an outbound packet, whose route has the transform. Fix: a policy lookup in ASK's flow insert.
 
 ## 5. Provenance
 

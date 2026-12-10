@@ -2,16 +2,26 @@
 /*
  * ASK2 - XFRM packet offload. XFRM is the only source of SAs. The SEC does the
  * crypto, the sequence numbers and the replay window; XFRM does the rest for
- * every packet (XFRM_DEV_OFFLOAD_FLAG_CPU). FMan does not feed the SEC yet.
+ * every packet (XFRM_DEV_OFFLOAD_FLAG_CPU). With ipsec_steer, FMan also sends the
+ * packets of outbound IPv4 flows to the SEC, and no CPU sees them.
  */
 
+#include <linux/delay.h>
+#include <linux/dma-mapping.h>
+#include <linux/fsl/fman_pcd.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/rtnetlink.h>
+#include <net/netfilter/nf_flow_table.h>
+#include <net/route.h>
 #include <net/xfrm.h>
+#include <soc/fsl/bman.h>
 #include <soc/fsl/caam_esp.h>
+#include <soc/fsl/qman.h>
 #include "include/ask_internal.h"
+
+struct device *fman_get_dev(struct fman *fman);
 
 /*
  * Fill in the SEC's parameters for @x, or refuse it. XFRM does not process the
@@ -82,16 +92,281 @@ struct ask_xfrm_sa {
 	struct work_struct work;
 	struct caam_esp_sa *sec;
 	const struct xfrm_state *x;	/* valid while on the list */
+	u64 id;				/* names the SA in a flow's key, never reused */
 };
 
 static LIST_HEAD(ask_xfrm_sas);
 static DEFINE_SPINLOCK(ask_xfrm_lock);
 
+/*
+ * Steering, outbound: the Rx port's flow record puts the peer's MAC addresses on the
+ * packet and enqueues it to the SA's queue into the SEC. The SEC writes the ESP
+ * packet into a buffer of steer.pool and enqueues it to the egress port's queue into
+ * an O/H port. That port's classifier drops what the SEC marked as failed (A1 = 2)
+ * and sends the rest to the queue in context B, the egress port's.
+ *
+ * Nothing here is ever freed: hardware can hold it at any time. The queue into the
+ * O/H port has no limit of its own, as nobody would free a buffer the SEC could not
+ * enqueue. The pool is the limit: when it is empty, the SEC fails frames.
+ */
+#define STEER_OH_PORT	0x05
+#define STEER_BUF_SIZE	2048
+#define STEER_BUFS	2048
+#define STEER_CTX_A	0xa000000200000000ULL	/* DPAA RM table 5-20: OVFQ, A1V, A1 = 2 */
+
+static bool ask_ipsec_steer;
+module_param_named(ipsec_steer, ask_ipsec_steer, bool, 0444);
+MODULE_PARM_DESC(ipsec_steer, "With ipsec: outbound IPv4 flows bypass the CPUs (test only)");
+
+static unsigned long ask_steer_errors;
+module_param_named(ipsec_steer_errors, ask_steer_errors, ulong, 0444);
+MODULE_PARM_DESC(ipsec_steer_errors, "Frames from the SEC that were not sent and reached a CPU");
+
+static DEFINE_MUTEX(steer_lock);
+static struct {
+	struct bman_pool *pool;
+	unsigned int bufs;
+	struct qman_fq errors;		/* to a CPU */
+	u32 channel;			/* of the O/H port, 0: not running */
+	int icid;			/* of all CPU portals */
+	struct {
+		struct qman_fq fq;
+		u32 tx_fqid;
+	} egress[0x12];			/* by the port's Rx hardware ID */
+} steer;
+
+static enum qman_cb_dqrr_result ask_steer_error(struct qman_portal *portal, struct qman_fq *fq,
+						const struct qm_dqrr_entry *dq, bool sched_napi)
+{
+	const struct qm_fd *fd = &dq->fd;
+	struct bm_buffer buf = {};
+
+	WRITE_ONCE(ask_steer_errors, ask_steer_errors + 1);	/* one portal */
+	pr_warn_ratelimited("ask: IPsec: frame not sent, status 0x%08x bpid %u length %u\n",
+			    be32_to_cpu(fd->status), fd->bpid, qm_fd_get_length(fd));
+	if (qm_fd_addr(fd) && fd->bpid == bman_get_bpid(steer.pool) &&
+	    qm_fd_get_format(fd) == qm_fd_contig) {
+		bm_buffer_set64(&buf, qm_fd_addr(fd));
+		bm_buffer_set_bpid(&buf, fd->bpid);
+		while (bman_release(steer.pool, &buf, 1))
+			cpu_relax();
+	}
+	return qman_cb_dqrr_consume;
+}
+
+static int ask_steer_fq(struct qman_fq *fq, u32 flags, u16 channel, u64 ctx_a, u32 ctx_b)
+{
+	struct qm_mcc_initfq opts = {};
+	int ret;
+
+	ret = qman_create_fq(0, QMAN_FQ_FLAG_DYNAMIC_FQID | QMAN_FQ_FLAG_NO_ENQUEUE | flags, fq);
+	if (ret)
+		return ret;
+	opts.we_mask = cpu_to_be16(QM_INITFQ_WE_FQCTRL | QM_INITFQ_WE_DESTWQ |
+				   QM_INITFQ_WE_CONTEXTA | QM_INITFQ_WE_CONTEXTB);
+	opts.fqd.fq_ctrl = cpu_to_be16(QM_FQCTRL_PREFERINCACHE);
+	qm_fqd_set_destwq(&opts.fqd, channel, 3);
+	qm_fqd_context_a_set64(&opts.fqd, ctx_a);
+	opts.fqd.context_b = cpu_to_be32(ctx_b);
+	ret = qman_init_fq(fq, QMAN_INITFQ_FLAG_SCHED, &opts);
+	if (ret) {
+		qman_destroy_fq(fq);
+		fq->fqid = 0;
+	}
+	return ret;
+}
+
+/* Each step is done once; a later SA continues after a failed one. */
+static int ask_steer_start(void)
+{
+	struct fman *fm = ask_hw_get_fman();
+	int cpu, ret, icid = -1;
+
+	if (steer.channel)
+		return 0;
+	if (!fm)
+		return -ENODEV;
+	for_each_cpu(cpu, qman_affine_cpus()) {
+		ret = qman_portal_icid(qman_affine_channel(cpu));
+		if (ret < 0)
+			return ret;
+		if (icid >= 0 && ret != icid)
+			return -EXDEV;
+		icid = ret;
+	}
+	steer.icid = icid;
+	if (!steer.pool)
+		steer.pool = bman_new_pool();
+	if (!steer.pool)
+		return -ENOMEM;
+	while (steer.bufs < STEER_BUFS) {
+		struct device *dev = fman_get_dev(fm);
+		struct bm_buffer buf = {};
+		struct page *page;
+		dma_addr_t dma;
+		int i;
+
+		page = alloc_page(GFP_KERNEL);
+		if (!page)
+			return -ENOMEM;
+		dma = dma_map_page(dev, page, 0, PAGE_SIZE, DMA_BIDIRECTIONAL);
+		if (dma_mapping_error(dev, dma)) {
+			__free_page(page);
+			return -ENOMEM;
+		}
+		for (i = 0; i < PAGE_SIZE / STEER_BUF_SIZE; i++) {
+			bm_buffer_set64(&buf, dma + i * STEER_BUF_SIZE);
+			bm_buffer_set_bpid(&buf, bman_get_bpid(steer.pool));
+			while (bman_release(steer.pool, &buf, 1))
+				cpu_relax();
+			steer.bufs++;
+		}
+	}
+	if (!steer.errors.fqid) {
+		steer.errors.cb.dqrr = ask_steer_error;
+		ret = ask_steer_fq(&steer.errors, 0,
+				   qman_affine_channel(cpumask_first(qman_affine_cpus())), 0, 0);
+		if (ret)
+			return ret;
+	}
+	ret = fman_pcd_fe_oh_start(fm, STEER_OH_PORT, steer.errors.fqid, &steer.channel);
+	if (ret) {
+		steer.channel = 0;
+		return ret;
+	}
+	ask_pr_info("IPsec: O/H port 0x%02x checks the SEC's output, errors to FQ 0x%x\n",
+		    STEER_OH_PORT, steer.errors.fqid);
+	return 0;
+}
+
+/* Give an outbound SA on @dev a queue for FMan. */
+static int ask_steer_params(const struct xfrm_state *x, struct net_device *dev, u8 port,
+			    struct caam_esp_params *p)
+{
+	u32 tx_fqid;
+	int ret;
+
+	/* XFRM does not count steered packets, so it could not keep such a limit. */
+	if (x->lft.soft_byte_limit != XFRM_INF || x->lft.hard_byte_limit != XFRM_INF ||
+	    x->lft.soft_packet_limit != XFRM_INF || x->lft.hard_packet_limit != XFRM_INF)
+		return -EOPNOTSUPP;
+	if (port >= ARRAY_SIZE(steer.egress))
+		return -EINVAL;
+	ret = ask_hw_ipsec_tx_fqid(dev, &tx_fqid);
+	if (ret)
+		return ret;
+	mutex_lock(&steer_lock);
+	ret = ask_steer_start();
+	if (!ret && !steer.egress[port].fq.fqid) {
+		ret = ask_steer_fq(&steer.egress[port].fq, QMAN_FQ_FLAG_TO_DCPORTAL,
+				   steer.channel, STEER_CTX_A, tx_fqid);
+		steer.egress[port].tx_fqid = tx_fqid;
+	}
+	if (!ret && steer.egress[port].tx_fqid != tx_fqid)
+		ret = -EBUSY;
+	if (!ret) {
+		p->out_fqid = steer.egress[port].fq.fqid;
+		p->bpid = bman_get_bpid(steer.pool);
+		p->buf_size = STEER_BUF_SIZE;
+	}
+	mutex_unlock(&steer_lock);
+	return ret;
+}
+
+/*
+ * One direction of a flow the flowtable offers. 0 with *id: through that SA. 0 without:
+ * no IPsec. Otherwise it must stay in software. The caller keeps the flow.
+ */
+int ask_xfrm_flow(const struct flow_offload_tuple *t, const struct flow_offload_tuple *other,
+		  u64 *id)
+{
+	const struct ask_xfrm_sa *sa;
+	const struct xfrm_state *x;
+	const struct rtable *rt;
+	int ret = -EOPNOTSUPP;
+
+	*id = 0;
+	/* The way back: cleartext from the tunnel's port, which no policy has checked. */
+	if (t->xmit_type != FLOW_OFFLOAD_XMIT_XFRM)
+		return other->xmit_type == FLOW_OFFLOAD_XMIT_XFRM ? -EOPNOTSUPP : 0;
+	if (!ask_ipsec_steer || t->l3proto != NFPROTO_IPV4 || !t->dst_cache)
+		return -EOPNOTSUPP;
+	x = dst_xfrm(t->dst_cache);
+	if (!x || xfrm_dst_child(t->dst_cache)->xfrm || x->xso.type != XFRM_DEV_OFFLOAD_PACKET ||
+	    x->xso.dir != XFRM_DEV_OFFLOAD_OUT)
+		return -EOPNOTSUPP;
+	rt = (const struct rtable *)xfrm_dst_path(t->dst_cache);
+	if (rt->rt_gw_family == AF_INET6)
+		return -EOPNOTSUPP;
+	rcu_read_lock();
+	sa = (void *)READ_ONCE(x->xso.offload_handle);
+	if (sa && caam_esp_sa_fqid(sa->sec) && x->xso.dev &&
+	    x->xso.dev == rt->dst.dev && x->xso.dev->ifindex == other->iifidx &&
+	    x->xso.dev->mtu + ETH_HLEN <= STEER_BUF_SIZE - CAAM_ESP_HEADROOM) {
+		*id = sa->id;
+		ret = 0;
+	}
+	rcu_read_unlock();
+	return ret;
+}
+
+/* Caller holds ask_xfrm_lock. */
+static struct ask_xfrm_sa *ask_xfrm_find(u64 id)
+{
+	struct ask_xfrm_sa *sa;
+
+	list_for_each_entry(sa, &ask_xfrm_sas, list)
+		if (sa->id == id)
+			return sa;
+	return NULL;
+}
+
+bool ask_xfrm_id_live(u64 id)
+{
+	bool live;
+
+	spin_lock_bh(&ask_xfrm_lock);
+	live = ask_xfrm_find(id);
+	spin_unlock_bh(&ask_xfrm_lock);
+	return live;
+}
+
+/*
+ * The SA's queue for frames from @in_port. Fails for a deleted SA. The caller holds the
+ * flow lifecycle lock until its record is in the table that ask_flow_xfrm_flush() walks.
+ */
+int ask_xfrm_flow_fqid(u64 id, u8 in_port, u32 *fqid)
+{
+	struct ask_xfrm_sa *sa;
+	int ret = -EOPNOTSUPP;
+
+	/* With another ICID the SEC could send a sequence number twice, see caam_esp.h. */
+	if (fman_pcd_port_icid(ask_hw_get_fman(), in_port) != steer.icid)
+		return ret;
+	spin_lock_bh(&ask_xfrm_lock);
+	sa = ask_xfrm_find(id);
+	if (sa && caam_esp_sa_fqid(sa->sec)) {
+		*fqid = caam_esp_sa_fqid(sa->sec);
+		ret = 0;
+	}
+	spin_unlock_bh(&ask_xfrm_lock);
+	return ret;
+}
+
 static void ask_xfrm_sa_release(struct work_struct *work)
 {
 	struct ask_xfrm_sa *sa = container_of(work, struct ask_xfrm_sa, work);
+	int i, ret = 0;
 
-	synchronize_net();	/* ask_xfrm_output() and _input() */
+	synchronize_net();	/* ask_xfrm_output(), _input() and _flow() */
+	if (caam_esp_sa_fqid(sa->sec)) {
+		for (i = 0; (ret = ask_flow_xfrm_flush()) && i < 10; i++)
+			msleep(1000);
+		if (ret) {
+			ask_pr_warn("IPsec: flows of a deleted SA remain (%d), keeping the SA\n", ret);
+			return;
+		}
+	}
 	caam_esp_sa_destroy(sa->sec);	/* reports and keeps what it cannot stop */
 	kfree(sa);
 }
@@ -99,6 +374,7 @@ static void ask_xfrm_sa_release(struct work_struct *work)
 static int ask_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 			      struct netlink_ext_ack *extack)
 {
+	static atomic64_t last_id;
 	struct caam_esp_params p;
 	struct ask_xfrm_sa *sa;
 	int ret;
@@ -116,9 +392,16 @@ static int ask_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 		NL_SET_ERR_MSG(extack, "ask: the SEC cannot run this kind of SA");
 		return ret;
 	}
+	if (p.encap && ask_ipsec_steer) {
+		ret = ask_steer_params(x, dev, port, &p);
+		if (ret)
+			ask_pr_info("IPsec: SA 0x%08x is not steered (%d), CPUs handle its packets\n",
+				    be32_to_cpu(x->id.spi), ret);
+	}
 	sa = kzalloc(sizeof(*sa), GFP_KERNEL);
 	if (!sa)
 		return -ENOMEM;
+	sa->id = atomic64_inc_return(&last_id);
 	sa->sec = caam_esp_sa_create(&p);
 	if (IS_ERR(sa->sec)) {
 		ret = PTR_ERR(sa->sec);
