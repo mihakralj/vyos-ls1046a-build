@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <maintainers@vyos.net>
+Date: Thu, 10 Dec 2026 10:48:17 +0000
+Subject: [PATCH] build: wait for interface definitions before unit tests
+
+The config-tree tests load libvyosconfig and the generated XML cache. Depend on interface_definitions so make -j cannot start tests before these inputs are built.
+---
+ Makefile | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Makefile b/Makefile
+index eac0887..9ddd772 100644
+--- a/Makefile
++++ b/Makefile
+@@ -106,7 +106,7 @@ clean:
+ 	$(MAKE) -C src/ocaml clean
+ 
+ .PHONY: test
+-test: generate-configd-include-json
++test: interface_definitions generate-configd-include-json
+ 	set -e; python3 -m compileall -q -x '/vmware-tools/scripts/' .
+ 	PYTHONPATH=python/ python3 -m nose2 -v
+ 
