@@ -15,6 +15,13 @@
 
 This repo builds VyOS for the aarch64 LS1046A board based on the newest upstream [VyOS rolling sources](https://vyos.net/get/nightly-builds/), shipped as the Frontier release.
 
+The `trixie` branch builds the config backend natively from the moving
+`c-po/vyatta-cfg@move-to-overlayfs` migration branch
+([vyos/vyatta-cfg#155](https://github.com/vyos/vyatta-cfg/pull/155)).
+Its overlayfs sessions replace the Bookworm-only unionfs-fuse, Boost 1.74 and
+libapt dependencies. CI requires both rebuilt packages in the staged repository
+and verifies that their exact versions are installed in the ISO.
+
 **This is the first and only VyOS build for bare-metal aarch64 networking hardware targeting support for both ASIC HW-offload *and* VPP.**
 
 **The hardware earns the effort.** The LS1046A board is built around the [NXP LS1046A](https://www.nxp.com/docs/en/data-sheet/LS1046A.pdf) SoC - four Cortex-A72 cores at 1.6 GHz, with a hardware ASIC alongside which chews through packets before the CPU even notices they've arrived. The LS1046A board further adds 8 GB of ECC DDR4, three RJ45 ports, and two SFP+ cages - an ideal package for HW-offloaded, wire-speed networking on aarch64.

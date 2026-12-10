@@ -22,6 +22,8 @@ REQUIRED_SPECS=(
   "nat-rtsp:nat-rtsp_*_arm64.deb"
   "vyos-ipt-netflow:vyos-ipt-netflow_*_arm64.deb"
   "vyos-1x:vyos-1x_*_arm64.deb"
+  "vyatta-cfg:vyatta-cfg_*_arm64.deb"
+  "libvyatta-cfg1:libvyatta-cfg1_*_arm64.deb"
   "strongswan:strongswan_*_all.deb"
   "strongswan-swanctl:strongswan-swanctl_*_arm64.deb"
   "charon-systemd:charon-systemd_*_arm64.deb"

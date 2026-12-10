@@ -64,6 +64,8 @@ EXCLUDED_HANDLER_KMODS: Dict[str, str] = {
 # linux-image-, ask-modules-).
 REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
     "vyos-1x",
+    "vyatta-cfg",
+    "libvyatta-cfg1",
     "accel-ppp-ng",
     "jool",
     "nat-rtsp",
@@ -85,6 +87,8 @@ REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
 
 # Reject apt fallback from the locally built packages without pinning releases.
 REQUIRED_STAGED_PACKAGES: Tuple[str, ...] = (
+    "vyatta-cfg",
+    "libvyatta-cfg1",
     "strongswan",
     "strongswan-swanctl",
     "charon-systemd",

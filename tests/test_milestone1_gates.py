@@ -73,6 +73,8 @@ def test_netflow_warning_fires_on_bridge_member_and_stays_silent_when_clean():
 # ── T-OA-A4 & T-OA-B2: Post-ISO manifest & handler-to-backend auditor ────────
 
 STAGED_VERSIONS = {
+    "vyatta-cfg": "0.103.0+vyos1",
+    "libvyatta-cfg1": "0.103.0+vyos1",
     "strongswan": "6.2.0-2+vyos0",
     "strongswan-swanctl": "6.2.0-2+vyos0",
     "charon-systemd": "6.2.0-2+vyos0",
@@ -327,6 +329,8 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
         "nat-rtsp": "nat-rtsp_0.0+5aeee02-vyos_arm64.deb",
         "vyos-ipt-netflow": "vyos-ipt-netflow_2.6+6135551-vyos_arm64.deb",
         "vyos-1x": "vyos-1x_1.5_arm64.deb",
+        "vyatta-cfg": "vyatta-cfg_0.103.0+vyos1_arm64.deb",
+        "libvyatta-cfg1": "libvyatta-cfg1_0.103.0+vyos1_arm64.deb",
         "strongswan": "strongswan_6.2.0-2+vyos0_all.deb",
         "strongswan-swanctl": "strongswan-swanctl_6.2.0-2+vyos0_arm64.deb",
         "charon-systemd": "charon-systemd_6.2.0-2+vyos0_arm64.deb",
