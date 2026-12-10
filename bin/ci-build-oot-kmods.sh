@@ -152,7 +152,8 @@ sign_and_verify_ko() {
   fi
   echo "###   signed+verified $(basename "$ko") (vermagic=$vm, sig_key=$sig_key)"
   if [ "$COMPRESS_XZ" -eq 1 ]; then
-    xz -f "$ko"
+    # The kernel's xz decoder rejects CRC64 streams (status 6); match the kernel's own options.
+    xz -f --check=crc32 --lzma2=dict=1MiB "$ko"
   fi
 }
 
