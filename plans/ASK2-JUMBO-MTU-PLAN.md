@@ -250,4 +250,4 @@ Option B was adopted, but its selected observations do not close the outstanding
 
 ## 7. Out of scope
 
-AF_XDP/VPP MTU (3290), IPv6 egress MTU handling in `ask.ko`, the F-262 PPPoE MTU-shrink case, and the DPAA2 driver.
+AF_XDP/VPP MTU (1766 with default VPP buffers), IPv6 egress MTU handling in `ask.ko`, the F-262 PPPoE MTU-shrink case, and the DPAA2 driver.

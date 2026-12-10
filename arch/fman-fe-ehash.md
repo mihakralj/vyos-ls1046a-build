@@ -1,25 +1,8 @@
-# FMan Frame-Engine (FE) Objects & External Hash — FE-VM ehash characterization (UN-RETIRED 2026-08-05)
+# FMan Frame-Engine (FE) Objects & External Hash — FE-VM ehash characterization
 
 **Version 2.1.0 · HADS 1.0.0**
 
-> **⚠ UN-RETIRED (2026-08-05) — the "RETIRED" framing below is corrected, not deleted; read this note first.** The banner immediately below (v2.0.0, 2026-08-01) asserted the vendor's real shipping architecture is CC-tree + SW flowtable, and that FE-VM ehash is "not the vendor architecture." That claim was based on the lf-6.6.y/lf-5.4 **SDK archives**, whose FE-VM programming core (`FmPcdCcBuildFE`, `get_indexed_hash_bucket`) is a documented stub (§ Provenance caveat below). Reading the **genuine deployed vendor driver** instead (`kernel/flavors/ask/sources/cdx/cdx-5.03.1/cdx_ehash.c`, nxp-sdk branch, from board `.106`'s actual running image) shows the opposite: `cmm`'s connection-tracker inserts every accelerated flow via `insert_entry_in_classif_table()` → `fill_key_info()` → `ExternalHashTableAddKey()` — i.e. the vendor's real production classification mechanism **is** external-hash (this document's Path 1), not CC-tree-only. Full reconciliation: `specs/fman-keygen-flow-key-spec.md` §1.2a. Concrete fix applied from this finding: **F-163** (2026-08-05) — this branch's own ehash key builders (`ask_fe_build_key()`/`_v6()`, `kernel/ask/oot-modules/ask/ask_flow_offload.c`) were missing the leading port-ID byte the real vendor key format always carries (`union dpa_key`, `cdx_common.h`); fixed using KeyGen's existing `KG_SCH_KN_PORT_ID` EKFC field (§4.1 of the keygen spec).
->
-> **What is NOT yet re-established:** F-156/F-157/F-158's byte-perfect scaffold still never observed the CC engine dispatch a frame into the FE-VM on THIS branch's silicon — that specific negative result stands; only the *architectural* verdict ("ehash isn't vendor architecture, don't bother") is retracted. Getting a genuine hardware HIT still requires wiring FE_ENTER as the live CC root AD (§2.1/§8.3) instead of the CONT_LOOKUP pass-through scaffold `fman_pcd_fe_engage()` currently arms — not yet attempted with the corrected key format.
->
-> The original v2.0.0 banner is preserved below for historical context; treat its "dead end" / "not vendor architecture" language as superseded by this note wherever the two conflict.
-
-> **[SUPERSEDED — see un-retirement note above] ⚠ RETIRED / EXPERIMENTAL — NOT THE SHIPPING DATAPATH.** The FE-VM ehash HIT path documented here is a **dead end** that never worked as a production forwarding plane. After F-156/F-157/F-158 the scaffold is PROVEN byte-perfect (H1 mask CLOSED, H2 padding CLOSED) yet the CC engine STILL does not dispatch matching frames to the FE-VM. The per-frame DDR hash lookup (~50–100 ns → ~1.5 Gbps ceiling), per-frame ALLOCATE/DEALLOCATE churn, and non-vendor-architecture design make it unsuitable for line-rate forwarding. It is retained here as **diagnostic tooling** (the fe_scaffold oracle proved the CC-match stage is not a production path) and as a record of the experimental mechanism that was fully characterized.
->
-> **The SHIPPING HW-offload architecture is CC-TREE + kernel SW flowtable + manip-chain forwarding:**
-> - CC pass-through M2: 7.37 Gbps @ 0.16% CPU
-> - CC-tree + SW flowtable M5: 10.259 Gbps @ 0.16% CPU
-> - NXP cdx.ko: 8.58 Gbps via opcode/manip chain
-> - Linux flow-offload model: TCAM-style classifier for top-N + kernel flowtable for tail
-> - CC-tree scales: 32-key software caps vs 255 hardware keys/node, 64 KiB MURAM → ~8 nodes → ~2000+ flows
->
-> The ONLY real HIT was RCCB→FE_ENTER direct (2026-07-04, keysize=8 ICMP, ping 5/5) — a CC-bypassing topology, a cross-check that the FE-VM CAN work when CC match is bypassed, NOT the shipping topology.
->
-> The fe_scaffold oracle (F-158), dedicated TX FQ 0x2b9 (QMan ch 0x801 = eth4 TX), and the F-156/F-157/F-158 fixups are valuable DIAGNOSTIC tooling (they proved the CC-match stage is not a production path) but not the shipping datapath.
+> **Current status (2026-12-10).** The external-hash path (FE opcode VM, "ehash", "Fork-B" in older text) is the shipping offload mechanism and forwards flows in hardware. The CC-tree model ("top-N flows plus software tail") was never shipped and is retired. The current contract is in [`DUAL-DATAPLANE.md`](../plans/DUAL-DATAPLANE.md) §1 and measured results are in [`benchmarks.md`](../benchmarks.md). Passages below that call ehash retired, experimental or without a confirmed hit, or CC-tree the shipping path, date from August 2026 and are superseded. Register layouts, offsets and keys are not affected.
 
 ## AI READING INSTRUCTION
 

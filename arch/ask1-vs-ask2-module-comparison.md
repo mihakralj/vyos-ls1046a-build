@@ -32,7 +32,7 @@ and the XML config set (`cdx_pcd.xml`, `cdx_cfg.xml`, `cdx_sp.xml`,
 (board patches 0092–0169, `CONFIG_FSL_FMAN_PCD=y`) plus the VyOS CLI
 patches (`data/vyos-1x-031-offload-ask-cli.patch`,
 `data/vyos-1x-033-op-mode-ask-flows.patch`), engaged per interface via
-`set interfaces ethernet eth<n> offload ask`.
+`set interfaces ethernet eth<n> offload ipv4` and `offload ipv6`.
 
 **[NOTE]** Provenance discipline (spec v1.1 onward): ASK 1.x and the NXP
 SDK are used as silicon-behaviour cross-references only. ASK2 copies no

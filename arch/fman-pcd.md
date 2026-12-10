@@ -4,52 +4,7 @@
 
 ## AI READING INSTRUCTION
 
-> **⚠ CRITICAL CORRECTION (2026-08-04) — read this before trusting anything below about "shipping."**
-> This document (and `plans/ASK2-MASTER-PLAN.md`) describes the **CC-tree + kernel SW flowtable +
-> manip-chain** path as the shipping HW-offload mechanism, based on a 2026-08-01 architectural decision
-> to retire FE-VM ehash and fall back to CC-tree. **That decision was never implemented in code.**
-> Commit `dd364494` (CR-007, 2026-07-27 — four days *before* the 2026-08-01 rewrite) already deleted
-> CC-tree's flow-insert plumbing from `ask.ko` (`struct ask_hw_cc_slot`, the shadow array, and all
-> callers of `fman_pcd_cc_node_add_key()`). `ask.ko`'s only currently-wired insert path
-> (`ask_fe_flow_insert()` → `fman_pcd_fe_flow_add()` → `fman_pcd_ehash_add_key()`, confirmed by reading
-> patch `0153-fman-pcd-fe-engage-api.patch`) drives **FE-VM ehash (Fork-B)** — the mechanism this
-> document calls "retired" and proven (F-156/F-157/F-158) to **never dispatch a HIT** on this silicon.
-> Net effect: **as of current HEAD, `ask.ko` has no working hardware-classification insert path at
-> all** — CC-tree is gone, and the only path left in place is the one already proven broken. Every
-> claim below of the form "CC-tree is the shipping/production path" describes the *intended*
-> architecture from the 2026-08-01 decision, not the code that currently exists. Restoring CC-tree
-> requires reimplementing the ~120 lines CR-007 removed (recoverable from `git show dd364494`) and
-> rewiring `ask_flow_offload.c`'s REPLACE handler to call it — this is a real implementation task, not
-> a config or constant change. Full evidence trail: qdrant `agent_memory` collection, entries tagged
-> `ask2-code-review` / `M5-mechanism-resolved` / `T-M6-5-premise-invalid`, dated 2026-08-04.
->
-> **Retraction on the M5 point (2026-08-04, later same day):** this banner previously claimed M5 was
-> unaffected because `ask_fe_flow_insert()` "didn't exist until 2026-07-26" — that was a git-history
-> artifact (the source moved path in a later refactor; a path-filtered pickaxe search doesn't follow
-> renames, so the function looked newly-introduced when it had existed since well before, under
-> `kernel/flavors/ask/oot-modules/ask/`). Reading the actual M5-era commit (`9ad356a7`, 2026-07-24)
-> shows `ask_fe_flow_insert()` already existed and already ran on every REPLACE, and `ask_hw_flow_insert()`'s
-> own contemporaneous comment states the CC-tree shadow array was *already* software-only bookkeeping
-> ("replaced by Fork-B FE-VM ehash path") — CC-tree's hardware write was already dead before M5. **M5's
-> mechanism is therefore uncertain, not confirmed CC-tree.** The likelier explanation is pure kernel
-> software forwarding (`nf_flowtable`), since neither CC-tree (never hardware-written) nor ehash (F-141
-> shows it broken both before and after 07-24) produced a working HIT at M5 time. This means the project
-> may never have silicon-confirmed a genuine hardware-classified HIT at production throughput at any
-> point. Evidence: qdrant tag `no-confirmed-hw-hit-ever`.
-
-> **Addendum (2026-08-05) — the "retired" verdict itself is now partially refuted.** F-163 (commit
-> `f212c701`) found the genuine deployed vendor `cdx.ko` driver classifies production flows via
-> external-hash (`insert_entry_in_classif_table()` → `fill_key_info()` → `ExternalHashTableAddKey()`)
-> — so Fork-B **is** the vendor architecture, and its key builder was missing the leading PORT_ID
-> byte (`union dpa_key`, 14 B total); fixed (`EKFC 0x801C0006`). The F-163 live test was byte-correct
-> but still MISSed — and F-165 (commit `e4f23948`) then showed that test never exercised the ehash
-> chain (F-091's scaffold overwrote the caller's `fe_enter_off`; live `fmbm_rccb` read proved it).
-> So "proven to never dispatch a HIT" overstates the evidence: the corrected chain has never been
-> genuinely tested. Meanwhile the CC-tree track also has no HIT: `cc_test` froze within 17–30 frames
-> across five vendor-verified register fixes (F-159–F-162) while `.106`'s vendor stack survived 400+
-> — `cc_test`'s architecture is the problem. **Neither path has a confirmed hardware HIT on this
-> branch; both are under active rework.** Byte-level oracle path forward:
-> `plans/archive/NXP-106-DEEP-DIVE-PLAN.md` Phases A/C.
+> **Current status (2026-12-10).** The external-hash path (FE opcode VM, "ehash", "Fork-B" in older text) is the shipping offload mechanism and forwards flows in hardware. The CC-tree model ("top-N flows plus software tail") was never shipped and is retired. The current contract is in [`DUAL-DATAPLANE.md`](../plans/DUAL-DATAPLANE.md) §1 and measured results are in [`benchmarks.md`](../benchmarks.md). Passages below that call ehash retired, experimental or without a confirmed hit, or CC-tree the shipping path, date from August 2026 and are superseded. Register layouts, offsets and keys are not affected.
 
 This is the PCD pipeline ARCHITECTURE doc. Historically (through 2026-07-24/M5) the **CC-tree + kernel
 SW flowtable + manip-chain** forward path was the shipping HW-offload mechanism; per the correction

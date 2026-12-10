@@ -4,12 +4,9 @@ Companion plan for populating the VyOS columns (`VyOS CPU path` and `VyOS HW off
 
 ## 1. Local CSV Files & Current Coverage
 
-- **Upstream baseline (untouched):** [`benchmarks/mono-gateway-performance-upstream.csv`](../benchmarks/mono-gateway-performance-upstream.csv) — verbatim copy fetched from `https://mono-opnsense.sincevic20.com/performance/mono-gateway-performance.csv` (236 data rows, UTF-8 BOM, CRLF).
-- **VyOS working copy (ready for `Load CSV`):** [`benchmarks/mono-gateway-performance-vyos.csv`](../benchmarks/mono-gateway-performance-vyos.csv) — exact same schema, all OPNsense/OpenWRT/existing VyOS CPU cells preserved, and **67/236 VyOS HW (ASK2) cells** populated from verified measurements ([`benchmarks.md`](../benchmarks.md), `2026.11.27`, `Linux 6.18.65-1-vyos`, plus P6 multi-tunnel WG):
-  - **34 newly filled** ASK2 cells (`NAT66`, `Port forward`, `PPPoE IPv6`, `NAT + PPPoE + VLAN`, `WireGuard + NAT + PPPoE + VLAN`, `VLAN translate`, `Routed IPv6 VLAN-to-VLAN`, `WireGuard over IPv6 1T`, `Bridge IPv4`, `Bridge IPv6`, `64B NDR`, `64B unpaced`, `1518B Mpps`, `Concurrent states Max`, `WG IPv4 2T/4T Both`).
-  - **25 refreshed** ASK2 cells (Jumbo 9k `15.5 → 18.8` / `16.8`, `64B` `4.71/6.06 → 4.95/6.08`, `512B` `3.06 → 3.68/3.73`, `WG 1T` aligned to shipping WGFP-v2 `4.70/4.73/4.60`, `WG 2T/4T` replaced stale `4/2` placeholders with P6 `4.29/2.22/3.10` and `4.37/3.83/3.88`, plus minor 1500 B updates to match one coherent `6.18.65-1-vyos` build).
-  - **8 unchanged** ASK2 cells.
-- **Current coverage:** `VyOS CPU path` = **57 / 236**, `VyOS HW offload (ASK2)` = **67 / 236**.
+- **One file:** [`benchmarks/mono-gateway-performance.csv`](../benchmarks/mono-gateway-performance.csv) holds the OPNsense, VyOS and OpenWrt columns (UTF-8 BOM, CRLF). Change cells with `bin/mono-csv-update.py`. It replaced the separate upstream, VyOS and OpenWrt files in `26454dc0`.
+- **Coverage (2026-12-10):** 295 rows. `VyOS CPU path` has 192 values, `VyOS HW offload (ASK2)` has 217.
+- The last full refresh was measured on `2026.12.02-2255-rolling` (Linux `6.18.65-1-vyos`). The waves in §3 are the runbook used to fill the rows; check the file for what is still empty.
 
 ### Notable Row Semantics & Discrepancies
 - **`WireGuard IPv4, 1 tunnel`:** Upstream had `5.32 / 5.20 / 5.13` from an earlier build; updated to the verified shipping WGFP-v2 numbers (`4.70 / 4.73 / 4.60`) from `benchmarks.md`.
@@ -144,6 +141,6 @@ flowchart LR
 
 After each completed wave:
 1. Record raw logs and CSVs on `dell2:~/testrig/out/mono-matrix-wave<N>/`.
-2. Update `benchmarks/mono-gateway-performance-vyos.csv` (preserving UTF-8 BOM, CRLF, and exact `Group,Category,Flow` keys).
-3. Verify schema parity against `benchmarks/mono-gateway-performance-upstream.csv` (236 rows, 0 edits to OPNsense/OpenWRT columns).
-4. Load `benchmarks/mono-gateway-performance-vyos.csv` into `https://mono-opnsense.sincevic20.com/performance/` via **Load CSV** to visually verify every cell before sending it back.
+2. Update `benchmarks/mono-gateway-performance.csv` with `bin/mono-csv-update.py` (preserving UTF-8 BOM, CRLF, and exact `Group,Category,Flow` keys).
+3. Check with `git diff` that only VyOS cells changed.
+4. Load `benchmarks/mono-gateway-performance.csv` into `https://mono-opnsense.sincevic20.com/performance/` via **Load CSV** to visually verify every cell before sending it back.

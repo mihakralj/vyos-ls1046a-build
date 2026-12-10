@@ -1,245 +1,105 @@
-# VyOS + VPP on the LS1046A board (single-image AF_XDP dataplane)
-**Version 1.1.0** · 2026-08-01 · HADS 1.0.0
+# VPP on the LS1046A board
 
----
+How VPP works in this image, how to configure it and what limits it. Open work and defect history: [`VPP-AFXDP-ZC-FULLSPEED.md`](VPP-AFXDP-ZC-FULLSPEED.md). The rules for switching a port between the kernel, ASK and VPP: [`DUAL-DATAPLANE.md`](DUAL-DATAPLANE.md).
 
-## AI READING INSTRUCTION
+**Use an image from `2026.12.10-0229-frontier` on.** Earlier images, including the published `2026.12.07-2151-frontier`, contain two faults that can crash the kernel while VPP owns a port.
 
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
+## Overview
 
----
+VPP ships in every image and is off until you configure it. It takes over only the ports you assign to it. All other ports stay with the kernel, and can use ASK offload.
 
-## 1. STATUS & SCOPE
-
-**[SPEC]**
-- Current-state reference for the single-image AF_XDP dataplane (no build flavor — flavor split retired 2026-06-14).
-- Mainline Linux 6.18.x (pinned via `vyos-build/data/defaults.toml` `kernel_version = "6.18.31"`), VPP from upstream VyOS arm64 packages, AF_XDP datapath on DPAA1 FMan via the in-tree `fsl_dpa` driver.
-- Status: plumbed and shipping in CI; not benchmarked on hardware after the patch-022 AF_XDP cutover.
-
----
-
-## 2. WHAT THIS MODE IS
-
-**[SPEC]**
 ```mermaid
 flowchart LR
-    subgraph CTRL["VyOS control plane (kernel)"]
-        e3["e3 (left RJ45) — DHCP MGMT"]
-        lcp["lcp-e2/e4/e5/e6 tap mirrors"]
+    subgraph K["Kernel"]
+        e0["eth0: management"]
+        tap["eth3, eth4: LCP taps that VyOS configures"]
     end
-    subgraph VPP["VPP dataplane (AF_XDP)"]
-        v2["af_xdp-e2"]
-        v4["af_xdp-e4"]
-        v5["af_xdp-e5 (SFP+)"]
-        v6["af_xdp-e6 (SFP+)"]
+    subgraph V["VPP"]
+        x["eth3, eth4: AF_XDP zero-copy"]
     end
-    subgraph HW["DPAA1 / FMan v3"]
-        m["fsl_dpaa_mac (PHYLINK)"]
-        d["fsl_dpa netdevs"]
+    subgraph D["fsl_dpa driver"]
+        d["defunct_eth3, defunct_eth4: the real ports"]
     end
-    e3 --> d
-    lcp <--> VPP
-    VPP --> d
-    d --> m
+    x <--> d
+    tap <--> x
 ```
 
-**[SPEC]**
-- The kernel keeps every interface bound to `fsl_dpa` — there is no DPAA unbind/rebind. VPP opens AF_XDP sockets on top of the live kernel netdev. Patch `vyos-1x-022` removes the legacy `_dpaa_unbind_ifaces()` path entirely.
-- `fsl_dpa` is routed to AF_XDP, not DPDK (see `data/vyos-1x-022-vpp-af-xdp-no-dpaa-rebind.patch`).
-- LCP (Linux Control Plane) creates tap mirrors. After VPP starts, the original kernel netdevs are renamed `defunct_e2`, `defunct_e4`, … and `e2`, `e4`, … become the tap interfaces VyOS configures.
+- VPP opens AF_XDP sockets on the kernel's network device. The driver stays bound, so no port is detached from the kernel.
+- While VPP owns `eth3`, the real port is named `defunct_eth3`. `eth3` is then a tap that carries the addresses and routes of the VyOS configuration into VPP.
+- The DPDK driver for DPAA1 is not used. Its bus probe reinitialises buffer pools and queues that the kernel ports need.
 
----
+## Configuration
 
-## 3. INTERFACE NAMING
-
-**[SPEC]**
-- LS1046A FMan MACs probe in DT unit-address order, not physical-port order. Combined with `vyos_net_name` hw-id matching on installed systems, the visible names on the VPP-enabled system are `e2..e6`, not `eth0..eth4`.
-
-| Visible name | Physical port      | Role on vpp ISO            |
-|--------------|--------------------|----------------------------|
-| `e3`         | left RJ45          | DHCP management (kernel)   |
-| `e2`         | center RJ45        | VPP AF_XDP                 |
-| `e4`         | right RJ45         | VPP AF_XDP                 |
-| `e5`         | left SFP+ (10G)    | VPP AF_XDP                 |
-| `e6`         | right SFP+ (10G)   | VPP AF_XDP                 |
-
-- Source of truth: `board/vyos-config/config.boot.vpp`.
-
----
-
-## 4. BAKED-IN DEFAULTS (VPP ON by default when configured)
-
-**[SPEC]**
-- When VPP mode is active, the effective configuration diverges from the baseline `config.boot.default`: the VPP-specific config template (`config.boot.vpp`) is referenced here.
+VPP needs isolated CPUs and hugepages. Both take effect after a reboot:
 
 ```
-system {
-    option {
-        kernel {
-            memory {
-                hugepage-count 512        # 512 × 2M = 1024 MiB
-                hugepage-size 2M
-            }
-        }
-        performance network-latency
-        reboot-on-panic
-    }
-}
-vpp {
-    settings {
-        allow-unsupported-nics            # required for fsl_dpa (no PCI ID)
-        interface e2 { }
-        interface e4 { }
-        interface e5 { }
-        interface e6 { }
-        poll-sleep-usec 100               # thermal-mandatory; see below
-        resource-allocation {
-            cpu-cores 1                   # main thread only, no workers
-            memory { main-heap-size 256M }
-        }
-    }
-}
+set system option kernel cpu isolate-cpus 3
+set system option kernel memory hugepage-size 2M hugepage-count 512
 ```
 
-- Hugepages are pre-allocated in U-Boot bootargs (no `set vpp` first-commit kexec dance).
+Then assign the ports. A port must not have `offload ipv4` or `offload ipv6`, and must not be a member of a hardware flowtable. Remove those in an earlier commit; otherwise VyOS refuses the VPP commit.
 
----
-
-## 5. THE PATCHES THAT MAKE IT WORK
-
-**[SPEC]**
-
-| Patch | What it does |
-|-------|--------------|
-| `data/vyos-1x-010-vpp-platform-bus.patch` | Adds `fsl_dpa` to `SUPPORTED_DRIVERS` and `not_pci_drv`; enables `af_xdp_plugin`; lowers minimums to 2 CPUs / 256 MiB heap so ARM64 SoCs pass `verify_*`. |
-| `data/vyos-1x-022-vpp-af-xdp-no-dpaa-rebind.patch` | Removes `_dpaa_find_platform_dev` / `_dpaa_unbind_ifaces` and the apply()-time unbind. Comment on `fsl_dpa` becomes `(platform bus, AF_XDP)`. |
-
-**[NOTE]**
-Patch 010 still ships some DPDK template branches in `startup.conf.j2`; in the single image those branches are dead code because every `fsl_dpa` interface routes to AF_XDP. Cleaning that up is a follow-up — it doesn't affect behaviour.
-
----
-
-## 6. KERNEL PIECES (ALREADY IN `kernel/common/`)
-
-**[SPEC]**
-- VPP needs `BPF_SYSCALL`, `BPF_JIT`, `XDP_SOCKETS`, `XDP_SOCKETS_DIAG`, `HUGETLBFS`, `FSL_FMAN`, `FSL_DPAA_ETH` — all already on in the default arm64 kernel config.
-- The legacy `kernel/flavors/vpp/kernel-config/00-vpp-af-xdp.config` was only ever a documentation stub — every symbol it set (BPF_SYSCALL, BPF_JIT, XDP_SOCKETS, HUGETLBFS, HUGETLB_PAGE, FSL_FMAN, FSL_DPAA_ETH) already comes from `vyos_defconfig` or `kernel/common/kernel-config/`, and it was never collected by the build. Deleted 2026-07-26 with the rest of the flavor tree. The single exception, `XDP_SOCKETS_DIAG` (diagnostics only, `ss --xdp`), has therefore never been enabled in any shipped image.
-
-**DPAA1 runs AF_XDP in zero-copy mode only**
-- Each hashed RX queue registers its FQID as the XDP queue index, as upstream does. No socket can bind to that index, so a frame in a kernel buffer goes to the network stack. Zero-copy registers its own queue 0.
-- Do not register the hashed queues as queue 0. They run on four CPUs and would feed one copy-mode socket without a lock, which corrupts its flush list and panics the kernel.
-- `vpp.py` requests zero-copy explicitly. VPP's default mode falls back to copy mode without an error when the kernel refuses zero-copy, for example because the port MTU does not fit the VPP buffer. The commit now fails and the ports return to the kernel.
-- Leave the MTU of the `defunct_*` port at the configured value. Raising it makes the next VPP start lose zero-copy.
-
----
-
-## 7. THERMAL — NOT OPTIONAL
-
-**[SPEC]**
-- `cpu-cores 1` (main thread only). VPP worker threads are not enabled by default. AF_XDP on DPAA1 does not support adaptive rx-mode (`set interface rx-mode` returns "unable to set"), so avoiding workers is the only way to keep heat down.
-- The fan is driven by `board/scripts/fan-pid` — a Python multi-zone PI controller installed at `/usr/local/bin/fan-pid` (`fan-pid.service`).
-- The lm-sensors `fancontrol` package is NOT installed; `fancontrol.service` is defensively masked by `data/hooks/98-fancontrol.chroot` so two PWM writers can never race.
-- Use `fan-check` (`/usr/local/bin/fan-check`) for status; let `fan-pid` own the PWM.
-
-**[BUG] Passively-cooled board thermal-reboots without `poll-sleep-usec 100`**
-- Symptom: hardware-protection reboot ~30 min into operation.
-- Cause: unthrottled polling drives `thermal_zone0` (DDR) and `thermal_zone3` (core-cluster) past 87 °C on a passively-cooled board.
-- Fix: `poll-sleep-usec 100` is mandatory in the VPP settings.
-
-**[BUG] EMC2305 sysfs PWM writes silently revert (kernel 6.18)**
-- Symptom: writing `0 < N < 255` to `/sys/class/hwmon/hwmonN/pwm1` appears to succeed for ~1 s then reverts to 255; only `0` or `255` reach the chip.
-- Cause: the kernel 6.18 `emc2305` sysfs PWM driver is broken.
-- Fix: `fan-pid` writes EMC2305 register 0x30 directly over `/dev/i2c-7`; do NOT `echo 51 > /sys/class/hwmon/hwmonN/pwm1`.
-
----
-
-## 8. HOW IT'S BUILT
-
-**[SPEC]**
-VPP ships in the single image; its bits flow through the standard CI pipeline:
-1. `bin/ci-setup-kernel.sh` — mainline 6.18.x kernel, no VPP-specific patches.
-2. `bin/ci-setup-vyos1x.sh` — applies every `data/vyos-1x-*.patch` (010 + 022 + the rest).
-3. `bin/ci-setup-vyos-build.sh` — stages `/usr/share/vpp/xdp_redirect.o` into the chroot (VPP is present but dormant until `set vpp settings`).
-4. `bin/ci-build-packages.sh` — builds vyos-1x .deb, kernel .deb, accel-ppp-ng .deb.
-5. `bin/ci-build-iso.sh` — produces the single `vyos-<v>-LS1046A-arm64.iso`.
-6. `bin/ci-verify-vpp-iso.sh` — fails the build if the staged chroot is missing required VPP bits.
-
-**[SPEC]**
-Dispatch a release build with:
-```bash
-gh workflow run "VyOS LS1046A build (self-hosted)" --ref main
+```
+set vpp settings allow-unsupported-nics
+set vpp settings interface eth3
+set vpp settings interface eth4
+set vpp settings poll-sleep-usec 100
+set vpp settings resource-allocation cpu-cores 1
+set vpp settings resource-allocation memory main-heap-size 256M
 ```
 
----
+- `allow-unsupported-nics` is required because the ports are not PCI devices.
+- `poll-sleep-usec 100` is required on a board without active cooling. Without the pause, constant polling heated the board past 87 °C and the hardware protection rebooted it after about 30 minutes.
+- Use `cpu-cores 1`. Zero-copy has one queue per port, so more workers do not help yet (P6 in the zero-copy plan).
 
-## 9. KNOWN ISSUES (TODAY)
+To return the ports to the kernel, delete `vpp` and commit. No reboot is needed.
 
-**[SPEC]**
-- No hardware throughput numbers for the post-022 AF_XDP path. Last published figure under the patch-010-only build was ~3.5 Gbps on a single 10G SFP+ link (kernel-bound). Re-benchmark on a current single-image ISO.
-- DPAA1 jumbo frames + VPP are incompatible: a frame must fit one VPP buffer (`max frame 1792` in the kernel log with the default buffer size). Kernel-only ports retain full 9578 jumbo.
+The image also contains an example, `/opt/vyatta/etc/config.boot.vpp`. It uses the interface names `e2` to `e6`, which do not match the names `eth0` to `eth4` of an installed system, so do not load it unchanged.
 
-**[BUG] DPDK DPAA1 PMD corrupts kernel-owned interfaces**
-- Symptom: kernel-owned interfaces are corrupted when the DPDK DPAA1 PMD path is used.
-- Cause: the mixed-mode `dpaa_bus` probe initializes BMan pools and QMan FQs globally (RC#31, confirmed 2026-04-03 / 2026-03-29).
-- Fix: do not use the DPDK DPAA1 PMD; AF_XDP is the only viable mixed kernel + VPP datapath on this SoC. The historical NXP-fork stack (`lf-6.6.*` kernel + NXP DPDK + NXP VPP + fmlib + fmc) was deleted 2026-04-28; mainline 6.18.x is used now.
+## Limits
 
----
+- **MTU 1766.** A received frame must fit in one VPP buffer. With the default buffer size the kernel log shows `max frame 1792`. VyOS does not check this yet: a larger MTU set in the same commit as VPP is accepted, and large frames are then lost. Keep jumbo frames on kernel ports.
+- **Zero-copy only.** `vpp.py` requests zero-copy. If the kernel refuses it, the commit fails and VyOS restores the previous VPP configuration. Copy mode is not safe on these ports, because four CPUs would feed one socket without a lock.
+- **Do not raise the MTU of a `defunct_*` port.** The kernel then refuses zero-copy at the next VPP start.
+- **Assign both ports of a path to VPP.** If only one is in VPP, traffic crosses the tap and reaches only 1.0 to 2.3 Gbit/s TCP.
+- **No hardware flow offload.** VPP forwards on the CPU. A port is either in VPP or in ASK.
 
-## 10. DAY-1 VERIFICATION ON THE BOARD
+## Measured
 
-**[SPEC]**
-After installing the single-image ISO, configuring VPP (`set vpp settings …`), and rebooting:
-```bash
-# VPP service up
+Image `2026.12.10-0229-frontier`, VPP 25.10, cold boot, `eth3` and `eth4` in VPP, MTU 1500, 10 s iperf3 runs, 3 repetitions:
+
+```
+TCP streams   Forward          Reverse
+1             5.4 to 6.5       6.5 to 9.3 Gbit/s
+4             6.9 to 9.3       6.9 to 9.3 Gbit/s
+```
+
+100 cycles of ASK, kernel, VPP, kernel and ASK under traffic left hardware memory unchanged and caused no kernel errors. 20 of 1000 pings through VPP were lost. Packet rates with small frames have not been measured.
+
+## Checks
+
+```
+vpp-check                                              # posture, service and zero-copy state
 systemctl is-active vpp
-sudo vppctl show version
-
-# AF_XDP interfaces present
-sudo vppctl show interface | grep af_xdp-
-sudo vppctl show interface addr
-
-# LCP tap mirrors created
+sudo vppctl show interface
 sudo vppctl show lcp
-ip -br link show | grep -E '(^|defunct_)e[2-6]'
-
-# MTUs sane (defunct and taps both at the configured MTU)
-for i in e2 e4 e5 e6; do ip link show "$i"; ip link show "defunct_$i"; done
-
-# Thermal headroom
+sudo ethtool -S defunct_eth3 | grep xsk_zc_rx_redirect # rises with received traffic
+sudo dmesg | grep 'RX port on XSK'                     # buffer size and max frame
 fan-check
-for z in /sys/class/thermal/thermal_zone*/temp; do echo "$z: $(($(cat $z)/1000))°C"; done
 ```
 
-**[BUG] Missing `af_xdp-*` interface after boot**
-- Symptom: an `af_xdp-*` interface is absent from `show interface`.
-- Cause: the zero-copy bind failed — almost always an MTU that does not fit the VPP buffer, or a hugepage shortage.
-- Fix: check `journalctl -u vpp.service` for `xsk_socket__create` failures; correct the MTU or hugepage allocation.
+If a commit that assigns a port fails, check the port's MTU and the number of free hugepages first, then `journalctl -u vpp`.
 
----
+## Where it is implemented
 
-## 11. ROADMAP
+```
+data/vyos-1x-010-vpp-platform-bus.patch               accepts the fsl_dpa driver, enables the af_xdp plugin
+data/vyos-1x-022-vpp-af-xdp-no-dpaa-rebind.patch      keeps the kernel driver bound
+data/vyos-1x-030-vpp-arm64-resource-defaults.patch    resource defaults for this SoC
+data/vyos-1x-031-offload-ask-cli.patch                refuses ASK and VPP on one port
+data/vyos-1x-032-afxdp-bpf-prog.patch                 BPF program and explicit zero-copy mode
+kernel/common/files/drivers/net/ethernet/freescale/dpaa/af_xdp_pool/   zero-copy pool
+kernel/common/patches/board/4023, 4024, 4027-4029     receive, transmit and portal fixes
+```
 
-**[SPEC]**
-Order of work, smallest first:
-1. Boot a vpp ISO on hardware; capture `show interface` / `show runtime` / `fan-check` / thermal-zone temps under idle and under iperf3 load. Record real throughput per direction on a single 10G SFP+ link, then on both.
-2. Strip the dead DPDK branches out of patch 010's `startup.conf.j2` block now that 022 makes them unreachable on the VPP dataplane path.
-3. Enable a single VPP worker thread (`cpu-cores 2`, worker on core 1) once fan-pid is validated under sustained 10G load, and re-benchmark.
-4. CAAM crypto via VPP — load `crypto_native` / `crypto_openssl` plugins and benchmark IPsec AES-GCM through the in-kernel CAAM driver (`/dev/crypto` or AF_ALG path). CAAM is already enabled.
-5. L3 forwarding + NAT44 via VPP, with FRR on the control plane talking over the LCP taps.
-
-**[SPEC]**
-- Hardware-level FMan offload (parse/classify/policer steering into per-worker FQs) is NOT in scope for VPP — it requires either NXP's USDPAA path (deleted) or a from-scratch native VPP DPAA1 plugin (`specs/vpp-dpaa1-ls1046a-spec.md`, v0.6 draft, ~12 kLOC). The production path is AF_XDP.
-
-**[NOTE] ASK offload architecture (2026-08-01, updated 2026-08-05):** The ASK S1 offload (separate from VPP S2) was declared as CC-tree classification + kernel SW flowtable (`nf_flowtable`) + manip-chain forwarding, with the FE-VM ehash path retired. **2026-08-05: that framing is under re-litigation** — ehash is un-retired (F-163: the deployed vendor `cdx.ko` classifies via external-hash; key fixed to the 14-byte PORT_ID format), CC-tree was never wired in `ask.ko` (CR-007) and its `cc_test` harness is broken (F-159–F-162), and neither path has a confirmed hardware HIT (`plans/archive/ASK2-MASTER-PLAN-2026-10-15.md` §1.1 dispatch-path caveats). Claimed ASK throughput: M2 CC pass-through 7.37 Gbps @ 0.16% (real, but pass-through ≠ offload), M5 10.259 Gbps @ 0.16% (mechanism unresolved — most likely kernel `nf_flowtable`), NXP cdx.ko 8.58 Gbps. VPP AF_XDP numbers are separate and not yet benchmarked on current hardware.
-
----
-
-## 12. SEE ALSO
-
-**[SPEC]**
-- `AGENTS.md` — authoritative day-to-day reference (interface naming, MTU rules, thermal, kexec, patch discipline).
-- `specs/vpp-dpaa1-ls1046a-spec.md` — the hardware-offload native plugin design, not built.
-- `plans/archive/MULTI-FLAVOR-RELEASE.md` — **RETIRED 2026-06-14** — historical multi-flavor release plan; single-image model supersedes.
-- `plans/NETWORKING-DEEP-DIVE.md` — DPAA1 / FMan / QBMan architecture background.
+VPP itself comes from the VyOS package feed and is not pinned in `versions.lock` (T-FR-C1). The patches for VPP 26.10 are rebased but not built into an image (T-FR-V1).
