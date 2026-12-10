@@ -109,6 +109,8 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         *STAGED_VERSIONS.items(),
         ("frr", "10.7.1-1"),
         ("suricata", "7.0.10-1"),
+        *((p, "1") for p in ("e2fsprogs", "util-linux-extra", "wtmpdb", "libpam-wtmpdb",
+                             "lastlog2", "libpam-lastlog2")),
     ]
     stanzas = [
         f"Package: {p}\nStatus: install ok installed\nVersion: {v}\n"
