@@ -379,6 +379,26 @@ def verify_rootfs_state(
     return errors, report
 
 
+def read_feed_pins(workspace: Path) -> Dict[str, str]:
+    """Return FEED_PACKAGE_PINS of versions.lock as {package: version}."""
+    text = (workspace / "versions.lock").read_text(encoding="utf-8")
+    m = re.search(r'^: "\$\{FEED_PACKAGE_PINS:=([^}]*)\}"', text, re.M)
+    pins = dict(line.split("=", 1) for line in m.group(1).split()) if m else {}
+    if not pins:
+        sys.exit("::error::FEED_PACKAGE_PINS missing from versions.lock")
+    return pins
+
+
+def check_feed_pins(installed_pkgs: Dict[str, str], pins: Dict[str, str]) -> List[str]:
+    """TX-1: packages from the VyOS repository must have exactly the version in versions.lock."""
+    return [
+        f"FEED package '{pkg}' is '{installed_pkgs.get(pkg)}', versions.lock has "
+        f"'{want}'. Review the change, then update FEED_PACKAGE_PINS"
+        for pkg, want in pins.items()
+        if installed_pkgs.get(pkg) != want
+    ]
+
+
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -535,6 +555,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         errors, audit_report = verify_rootfs_state(
             installed_pkgs, available_kmods, rootfs_files, handler_kmods, staged_versions
         )
+        errors += check_feed_pins(installed_pkgs, read_feed_pins(args.workspace))
+        audit_report["error_count"] = len(errors)
         # Write artifacts alongside the ISO (even on failure, for forensics)
         (args.out_dir / f"{args.prefix}.dpkg-status").write_text(dpkg_text, encoding="utf-8")
         (args.out_dir / f"{args.prefix}.packages.txt").write_text(
