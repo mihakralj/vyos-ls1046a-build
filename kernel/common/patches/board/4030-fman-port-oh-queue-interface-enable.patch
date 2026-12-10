@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Miha Kralj <miha.kralj@outlook.com>
+Date: Thu, 10 Dec 2026 07:59:02 +0000
+Subject: [PATCH] fman: enable the queue interface of an offline port
+
+fman_port_oh_enable() set only FMBM_OCFG[EN]. The port dequeues only with
+FMQM_PnC[EN] set too, so no frame ever left its input queue. Let
+fman_port_enable() and fman_port_disable() handle O/H ports and call them,
+which also gives the stop path its busy waits. Convert the big-endian frame
+and byte counts in the test dump: one waiting frame read as zero.
+
+Patch-Name: 4030-fman-port-oh-queue-interface-enable.patch
+Upstream-Status: Inappropriate
+Risk-Tier: B
+---
+ .../net/ethernet/freescale/fman/fman_port.c   | 19 +++++++++++++++----
+ 1 file changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
+index 72de37cc9..156e8b616 100644
+--- a/drivers/net/ethernet/freescale/fman/fman_port.c
++++ b/drivers/net/ethernet/freescale/fman/fman_port.c
+@@ -794,9 +794,10 @@ int fman_port_oh_enable(struct fman_port *port, bool enable)
+ 	if (!port || port->port_type != FMAN_PORT_TYPE_OH)
+ 		return -EINVAL;
+ 
+-	iowrite32be(enable ? BMI_PORT_CFG_EN : 0,
+-		    &port->bmi_regs->oh.fmbm_ocfg);
+-	return 0;
++	/* Both FMBM_OCFG[EN] and FMQM_PnC[EN]: without the second the port
++	 * never dequeues.
++	 */
++	return enable ? fman_port_enable(port) : fman_port_disable(port);
+ }
+ EXPORT_SYMBOL_GPL(fman_port_oh_enable);
+ 
+@@ -2594,6 +2595,11 @@ int fman_port_disable(struct fman_port *port)
+ 		bmi_status_reg = &port->bmi_regs->tx.fmbm_tst;
+ 		rx_port = false;
+ 		break;
++	case FMAN_PORT_TYPE_OH:
++		bmi_cfg_reg = &port->bmi_regs->oh.fmbm_ocfg;
++		bmi_status_reg = &port->bmi_regs->oh.fmbm_ost;
++		rx_port = false;
++		break;
+ 	default:
+ 		return -EINVAL;
+ 	}
+@@ -2668,6 +2674,10 @@ int fman_port_enable(struct fman_port *port)
+ 		bmi_cfg_reg = &port->bmi_regs->tx.fmbm_tcfg;
+ 		rx_port = false;
+ 		break;
++	case FMAN_PORT_TYPE_OH:
++		bmi_cfg_reg = &port->bmi_regs->oh.fmbm_ocfg;
++		rx_port = false;
++		break;
+ 	default:
+ 		return -EINVAL;
+ 	}
+@@ -3422,7 +3432,8 @@ static void fman_port_oh_test_dump_fq_np(const char *label, struct qman_fq *fq)
+ 		return;
+ 	}
+ 	pr_info("fman_port: oh_test dump: %s fqid=0x%x state=0x%x frm_cnt=%u byte_cnt=%u\n",
+-		label, qman_fq_fqid(fq), np.state, np.frm_cnt & 0xffffffU, np.byte_cnt);
++		label, qman_fq_fqid(fq), np.state, be32_to_cpu((__force __be32)np.frm_cnt) & 0xffffffU,
++		be32_to_cpu((__force __be32)np.byte_cnt));
+ }
+ 
+ static ssize_t fman_port_oh_test_dump(u8 port_id)

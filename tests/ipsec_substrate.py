@@ -1,0 +1,248 @@
+"""Host regression tests for the parts FMan -> SEC -> FMan is built on (T-OA-C2)."""
+
+from pathlib import Path
+import os
+import re
+import subprocess
+
+import pytest
+
+
+pytestmark = pytest.mark.host
+ROOT = Path(__file__).resolve().parents[1]
+TREE = Path(os.environ.get("KERNEL_TREE", ROOT / "work/linux-roundtrip"))
+PORT = TREE / "drivers/net/ethernet/freescale/fman/fman_port.c"
+PDB = TREE / "drivers/crypto/caam/pdb.h"
+ESP = ROOT / "kernel/common/files/drivers/crypto/caam/esp_sa.c"
+
+PORT_HARNESS = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <errno.h>
+typedef uint32_t u32;
+#define __iomem
+#define EXPORT_SYMBOL(x)
+#define EXPORT_SYMBOL_GPL(x)
+#define dev_dbg(...) ((void)0)
+#define dev_warn_ratelimited(...) ((void)0)
+#define udelay(x) ((void)0)
+#define ioread32be(p) (*(p))
+#define iowrite32be(v, p) (*(p) = (v))
+#define is_init_done(cfg) (!(cfg))
+#define QMI_PORT_CFG_EN 0x80000000u
+#define QMI_PORT_STATUS_DEQ_FD_BSY 0x20000000u
+#define BMI_PORT_CFG_EN 0x80000000u
+#define BMI_PORT_STATUS_BSY 0x80000000u
+enum { FMAN_PORT_TYPE_TX, FMAN_PORT_TYPE_RX, FMAN_PORT_TYPE_OH };
+struct bmi { struct { u32 fmbm_rcfg, fmbm_rst; } rx; struct { u32 fmbm_tcfg, fmbm_tst; } tx;
+	     struct { u32 fmbm_ocfg, fmbm_ost; } oh; };
+struct qmi { u32 fmqm_pnc, fmqm_pns; };
+struct fman_port { void *dev, *cfg; int port_type, port_id; struct bmi *bmi_regs; struct qmi *qmi_regs; };
+int fman_port_disable(struct fman_port *port);
+int fman_port_enable(struct fman_port *port);
+#include "driver.h"
+int main(void)
+{
+	struct bmi b = { 0 };
+	struct qmi q = { .fmqm_pnc = 0x10000000 };
+	struct fman_port p = { .port_type = FMAN_PORT_TYPE_OH, .bmi_regs = &b, .qmi_regs = &q };
+
+	assert(!fman_port_oh_enable(&p, true));
+	assert(b.oh.fmbm_ocfg & BMI_PORT_CFG_EN);
+	assert(q.fmqm_pnc == 0x90000000);	/* without EN here the port never dequeues */
+	assert(!b.rx.fmbm_rcfg && !b.tx.fmbm_tcfg);
+	assert(!fman_port_oh_enable(&p, false));
+	assert(!(b.oh.fmbm_ocfg & BMI_PORT_CFG_EN) && q.fmqm_pnc == 0x10000000);
+	p.port_type = FMAN_PORT_TYPE_TX;
+	assert(fman_port_oh_enable(&p, true) == -EINVAL && !b.tx.fmbm_tcfg);
+	return 0;
+}
+"""
+
+PDB_HARNESS = r"""
+#include <stddef.h>
+#include <stdint.h>
+typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64; typedef u32 __be32;
+#define __packed __attribute__((packed))
+#define __aligned(x) __attribute__((aligned(x)))
+#include "structs.h"
+#define AT(field, word) _Static_assert(offsetof(struct ipsec_encap_pdb, field) == 4 * (word), #field)
+/* SEC reference manual, tables 9-15 and 9-32 */
+AT(options, 0); AT(seq_num_ext_hi, 1); AT(seq_num, 2); AT(gcm.salt, 3); AT(gcm.iv, 5); AT(cbc, 3);
+AT(spi, 7); AT(ip_hdr_len, 8); AT(ip_hdr, 9);
+_Static_assert(sizeof(struct ipsec_encap_pdb) == 36, "size");
+/* table 9-20 */
+_Static_assert(offsetof(struct ipsec_decap_pdb, seq_num) == 16, "decap seq_num");
+_Static_assert(sizeof(struct ipsec_decap_pdb) == 36, "decap size");
+int main(void) { return 0; }
+"""
+
+
+def build_and_run(tmp_path, harness):
+    (tmp_path / "t.c").write_text(harness)
+    made = subprocess.run(["cc", "-std=gnu11", "-Wall", "-Werror", f"-I{tmp_path}", str(tmp_path / "t.c"),
+                           "-o", str(tmp_path / "t")], capture_output=True, text=True)
+    assert made.returncode == 0, made.stderr
+    ran = subprocess.run([str(tmp_path / "t")], capture_output=True, text=True)
+    assert ran.returncode == 0, ran.stderr
+
+
+def need(path):
+    if not path.exists():
+        pytest.skip("no patched kernel tree; set KERNEL_TREE")
+    return path.read_text()
+
+
+def test_offline_port_enable_also_enables_its_queue_interface(tmp_path):
+    functions = re.findall(r"^int (?:fman_port_(?:oh_enable|enable|disable))\([^;{]*\)\n\{.*?^\}\n",
+                           need(PORT), re.M | re.S)
+    assert len(functions) == 3
+    (tmp_path / "driver.h").write_text("\n".join(functions))
+    build_and_run(tmp_path, PORT_HARNESS)
+
+
+def test_esp_pdb_matches_the_sec_manual(tmp_path):
+    structs = re.findall(r"^struct ipsec_(?:en|de)cap_\w+ \{.*?^\}[^;]*;\n", need(PDB), re.M | re.S)
+    assert len(structs) == 10
+    (tmp_path / "structs.h").write_text("\n".join(structs))
+    build_and_run(tmp_path, PDB_HARNESS)
+
+
+# Kernel names that the CAAM descriptor headers and esp_sa.c's builder need. The SEC is big-endian here.
+ESP_SHIM = r"""
+#include <arpa/inet.h>
+#include <assert.h>
+#include <endian.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <netinet/in.h>
+typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64; typedef int32_t s32;
+typedef u32 __be32; typedef u16 __be16; typedef u64 dma_addr_t; typedef u32 __le32; typedef u64 __le64; typedef u64 __be64;
+#define __packed __attribute__((packed))
+#define __aligned(x) __attribute__((aligned(x)))
+#define __iomem
+#define BIT(n) (1u << (n))
+#define GENMASK(h, l) (((~0u) << (l)) & (~0u >> (31 - (h))))
+#define U32_MAX 0xffffffffu
+#define IPDEFTTL 64
+#define min(a, b) ((a) < (b) ? (a) : (b))
+#define ALIGN(x, a) (((x) + (a) - 1) & ~((a) - 1))
+#define upper_32_bits(n) ((u32)((u64)(n) >> 32))
+#define lower_32_bits(n) ((u32)(n))
+#define be32_to_cpu be32toh
+#define cpu_to_caam32(x) ((u32)htobe32((u32)(x)))
+#define caam32_to_cpu(x) ((u32)be32toh(x))
+#define cpu_to_caam64(x) ((u64)htobe64(x))
+#define pr_debug(...) ((void)0)
+#define cpu_to_caam_dma cpu_to_caam64
+#define cpu_to_be32 htobe32
+#define IS_ENABLED(x) 0
+#define PRINT_POS
+static bool caam_little_end; static size_t caam_ptr_sz = 8;
+struct iphdr { u8 ihl:4, version:4; u8 tos; u16 tot_len, id, frag_off; u8 ttl, protocol; u16 check; u32 saddr, daddr; };
+static u16 ip_fast_csum(const void *d, unsigned int ihl)
+{ const u16 *w = d; u32 s = 0; for (unsigned int i = 0; i < ihl * 2; i++) s += w[i];
+  s = (s & 0xffff) + (s >> 16); return ~(s + (s >> 16)); }
+struct caam_esp_params { bool encap; const u8 *key; unsigned int key_len; __be32 spi, saddr, daddr; bool copy_df;
+  u32 last_seq; unsigned int replay_window; u32 out_fqid; u8 bpid; u16 buf_size; };
+#define CAAM_ESP_HEADROOM 128
+"""
+
+ESP_HARNESS = r"""
+#define W(i) be32toh(d[i])
+static int find(const u32 *d, u32 mask, u32 value, int from)
+{ for (int i = from; i < (int)(W(0) & 0x7f); i++) if ((W(i) & mask) == value) return i; return -1; }
+static void common(const u32 *d, int pdb_words, int key_words, u32 op)
+{
+	int at = 1 + pdb_words, n = W(0) & 0x7f;
+
+	assert((W(0) & 0x700) == HDR_SHARE_SERIAL);
+	assert(!(W(0) & HDR_SAVECTX));			/* GCM state must not reach the next packet */
+	assert(((W(0) >> HDR_START_IDX_SHIFT) & 0x3f) == at);
+	assert((W(at) & 0xff) == 2 + key_words);	/* the key is skipped when already loaded */
+	assert(W(at + 1) == (CMD_KEY | CLASS_1 | KEY_IMM | KEY_DEST_CLASS_REG | key_words * 4));
+	assert(W(at + 2) == 0x00010203);
+	at += 2 + key_words;
+	assert(W(at) == (CMD_OPERATION | op | 0x00110000 | 0x1400));
+	/* Every job stores the whole PDB back, after the protocol. */
+	assert(W(at + 2) == (CMD_STORE | LDST_CLASS_DECO | LDST_SRCDST_WORD_DESCBUF_SHARED | 1 << LDST_OFFSET_SHIFT | pdb_words));
+	assert(at + 4 == n && n <= 50);			/* the queue interface adds up to 13 words of its own */
+}
+int main(void)
+{
+	u8 key[36]; u32 d[64];
+	struct caam_esp_params p = { .encap = true, .key = key, .spi = htobe32(0x1000), .saddr = inet_addr("192.0.2.1"),
+		.daddr = inet_addr("192.0.2.2"), .out_fqid = 1, .buf_size = 2048 };
+
+	for (int i = 0; i < 36; i++) key[i] = i;
+	for (p.key_len = 20; p.key_len <= 36; p.key_len += 8) {
+		u32 salt = be32toh(*(u32 *)(key + p.key_len - 4));
+
+		memset(d, 0xff, sizeof(d));
+		p.encap = true; p.last_seq = 0; p.replay_window = 0; p.copy_df = false;
+		assert(!esp_check(&p));
+		esp_build_encap(d, &p, 0x1122334455660000ull);
+		common(d, 14, (p.key_len - 4) / 4, OP_TYPE_ENCAP_PROTOCOL);
+		assert(W(1) == 0x0004000c && !W(2) && W(3) == 1);	/* IPv4 inside, header from PDB; first number is 1 */
+		assert(W(4) == salt && !W(5) && W(6) == 0x11223344 && W(7) == 0x55660000);
+		assert(W(8) == 0x1000 && W(9) == 20);
+		assert(W(10) == 0x45000014 && !W(11) && W(12) >> 16 == 0x4032 && W(13) == 0xc0000201 && W(14) == 0xc0000202);
+		assert(!ip_fast_csum(d + 10, 5));
+		p.copy_df = true; p.last_seq = 41;
+		esp_build_encap(d, &p, 0);
+		assert(W(1) == 0x4004000c && W(3) == 42);
+
+		p.encap = false; p.last_seq = 0;
+		for (int i = 0; i < 4; i++) {
+			p.replay_window = (int[]){ 0, 32, 64, 128 }[i];
+			assert(!esp_check(&p));
+			esp_build_decap(d, &p);
+			common(d, 9, (p.key_len - 4) / 4, OP_TYPE_DECAP_PROTOCOL);
+			assert(W(1) == (0x00140000 | (u32[]){ 0, 0x40, 0xc0, 0x80 }[i]) && W(2) == salt);
+			for (int w = 3; w <= 9; w++) assert(!W(w));
+		}
+	}
+	p.key_len = 36;
+	p.replay_window = 33; assert(esp_check(&p) == -EOPNOTSUPP);
+	p.replay_window = 64; p.last_seq = 1; assert(esp_check(&p) == -EOPNOTSUPP);
+	p.encap = true; p.last_seq = 0xfffffffd; assert(!esp_check(&p));
+	p.last_seq = 0xfffffffe; assert(esp_check(&p) == -EOVERFLOW);
+	p.last_seq = 0; p.key_len = 32; assert(esp_check(&p) == -EOPNOTSUPP);
+	p.key_len = 20; p.out_fqid = 0; assert(esp_check(&p) == -EINVAL);
+	return 0;
+}
+"""
+
+
+def esp_harness(tmp_path, source):
+    need(PDB)
+    caam = PDB.parent
+    for name in ("desc.h", "desc_constr.h", "pdb.h"):
+        (tmp_path / name).write_text((caam / name).read_text())
+    for name in ("regs.h", "compat.h"):
+        (tmp_path / name).write_text("")
+    defines = re.search(r"^#define ESP_PCLID_TUNNEL.*?(?=^struct esp_hwdesc)", source, re.M | re.S).group()
+    builder = re.search(r"/\* esp_build_begin.*?/\* esp_build_end \*/", source, re.S).group()
+    return (ESP_SHIM + '#pragma GCC diagnostic ignored "-Wunused-function"\n#include "desc.h"\n'
+            '#include "desc_constr.h"\n#include "pdb.h"\n' + defines + builder + ESP_HARNESS)
+
+
+def test_esp_descriptors_match_what_ran_on_silicon(tmp_path):
+    build_and_run(tmp_path, esp_harness(tmp_path, ESP.read_text()))
+
+
+@pytest.mark.parametrize("old, new", [
+    ("HDR_SHARE_SERIAL, pdb_len", "HDR_SHARE_SERIAL | HDR_SAVECTX, pdb_len"),
+    ("p->last_seq + 1", "p->last_seq"),
+    ("pdb_len / CAAM_CMD_SZ,", "4,"),
+])
+def test_the_descriptor_test_notices_known_mistakes(tmp_path, old, new):
+    source = ESP.read_text()
+    assert source.count(old) == 1
+    with pytest.raises(AssertionError, match=r"main: Assertion|common: Assertion"):
+        build_and_run(tmp_path, esp_harness(tmp_path, source.replace(old, new)))

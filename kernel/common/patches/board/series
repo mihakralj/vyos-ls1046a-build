@@ -531,3 +531,18 @@
 # queues that target again. Flush at the redirect.
 # Upstream-Status: Inappropriate | Risk-Tier: B
 4029-dpaa-flush-xdp-redirect-per-frame.patch
+
+# fman_port: fman_port_oh_enable() also sets FMQM_PnC[EN]. Without it an O/H
+# port never dequeues, so FMan -> SEC -> FMan cannot work (T-OA-C2).
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4030-fman-port-oh-queue-interface-enable.patch
+
+# caam: pack struct ipsec_encap_pdb. Its 64-bit IV added a hole that the SEC
+# refuses as an invalid PDB.
+# Upstream-Status: Pending | Risk-Tier: B
+4031-caam-pack-ipsec-encap-pdb.patch
+
+# caam: build esp_sa.c (kernel/common/files), ESP tunnel SAs run entirely by the
+# SEC (T-OA-C2). No caller yet.
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4032-caam-esp-sa.patch
