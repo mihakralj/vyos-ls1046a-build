@@ -77,10 +77,6 @@ goto err_flow;
 	if (rc)
 		goto err_caam;
 
-	rc = ask_xfrm_init();
-	if (rc)
-		goto err_xfrm;
-
 	rc = ask_flow_offload_init();
 	if (rc)
 		goto err_offload;
@@ -100,6 +96,7 @@ goto err_flow;
 
 	ask_align_start();
 	ask_hw_set_ready(true);
+	ask_xfrm_attach();	/* last: the module then stays loaded */
 	ask_pr_info("ready (genl family registered, flow_offload + hw + genl active)\n");
 	return 0;
 
@@ -110,8 +107,6 @@ err_genl:
 err_debugfs:
 	ask_flow_offload_exit();
 err_offload:
-	ask_xfrm_exit();
-err_xfrm:
 	ask_caam_exit();
 err_caam:
 	ask_op_exit();
@@ -143,7 +138,6 @@ static void __exit ask_exit(void)
 	ask_genl_unregister();
 	ask_debugfs_exit();
 	ask_flow_offload_exit();
-	ask_xfrm_exit();
 	ask_caam_exit();
 	ask_op_exit();
 	ask_bridge_exit();

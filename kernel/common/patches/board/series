@@ -546,3 +546,13 @@
 # SEC (T-OA-C2). No caller yet.
 # Upstream-Status: Inappropriate | Risk-Tier: B
 4032-caam-esp-sa.patch
+
+# caam/qi: a response queue for callers with their own request queue, so that
+# esp_sa.c can take packets from a CPU (T-OA-C2).
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4033-caam-qi-own-request-queue.patch
+
+# xfrm: packet offload for a device that only does the crypto. XFRM keeps routes,
+# policies and lifetimes, and never takes over the device's sequence numbers.
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4034-xfrm-packet-offload-crypto-only-device.patch

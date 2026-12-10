@@ -11,6 +11,7 @@
 #include <soc/fsl/qman.h>
 
 struct caam_esp_sa;
+struct sk_buff;
 
 struct caam_esp_params {
 	bool encap;
@@ -26,6 +27,7 @@ struct caam_esp_params {
 	bool copy_df;		/* encap: the outer DF bit follows the inner one */
 	u32 last_seq;		/* encap: last number sent, 0 for a new SA */
 	unsigned int replay_window;	/* decap: 0, 32, 64 or 128 */
+	/* For frames FMan sends to the SA. 0: only caam_esp_output() and _input(). */
 	u32 out_fqid;		/* results, failed ones too: check fd->status */
 	u8 bpid;		/* output buffers; input buffers return to theirs */
 	u16 buf_size;
@@ -50,5 +52,13 @@ u32 caam_esp_sa_seq(const struct caam_esp_sa *sa);
  * it is then kept for good, and out_fqid and the pool must be kept as well.
  */
 int caam_esp_sa_destroy(struct caam_esp_sa *sa);
+
+/*
+ * The input and output functions of an XFRM type, for an SA without out_fqid.
+ * -EINPROGRESS: the skb comes back through xfrm_output_resume() or
+ * xfrm_input_resume() in softirq context. Otherwise the caller still owns it.
+ */
+int caam_esp_output(struct caam_esp_sa *sa, struct sk_buff *skb);
+int caam_esp_input(struct caam_esp_sa *sa, struct sk_buff *skb);
 
 #endif

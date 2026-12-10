@@ -12,9 +12,13 @@
 #include "jr.h"
 #include "key_gen.h"
 #include "pdb.h"
+#include "qi.h"
+#include "sg_sw_qm.h"
 #include <linux/dma-mapping.h>
 #include <linux/ip.h>
+#include <net/esp.h>
 #include <net/ip.h>
+#include <net/xfrm.h>
 #include <soc/fsl/caam_esp.h>
 
 #define ESP_PCLID_TUNNEL	(0x11 << OP_PCLID_SHIFT)	/* PROTID 11h */
@@ -42,6 +46,18 @@ struct caam_esp_sa {
 	struct esp_hwdesc *hw;		/* coherent; holds the key */
 	dma_addr_t hw_dma;
 	bool encap;
+	u8 iv_len, block_len, icv_len;
+	struct caam_drv_ctx qi;		/* for caam_qi_enqueue(): counts jobs from CPUs */
+};
+
+/* One packet from a CPU. The QI driver finds it by its address. */
+struct esp_job {
+	struct caam_drv_req req;
+	struct sk_buff *skb;
+	dma_addr_t dma;
+	unsigned int dma_len, out_len;
+	u8 iv_len;
+	struct iphdr iph;		/* encap: the outer header XFRM built */
 };
 
 /* esp_build_begin: tests/ipsec_substrate.py compiles the code up to esp_build_end */
@@ -223,7 +239,7 @@ static void esp_build_decap(u32 *desc, const struct caam_esp_params *p, const st
 
 static int esp_check(const struct caam_esp_params *p)
 {
-	if (!p->out_fqid || p->buf_size <= CAAM_ESP_HEADROOM || p->buf_size & 1)
+	if (p->out_fqid && (p->buf_size <= CAAM_ESP_HEADROOM || p->buf_size & 1))
 		return -EINVAL;
 	/* The SEC never sends the all-ones number (RM table 9-2). */
 	if (p->encap)
@@ -277,6 +293,7 @@ struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p)
 	struct qm_mcc_initfq opts = {};
 	struct caam_esp_sa *sa;
 	struct esp_suite suite;
+	u32 out_fqid;
 	int ret;
 
 	ret = esp_check(p) ?: esp_find_suite(p, &suite);
@@ -298,6 +315,12 @@ struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p)
 		goto err;
 	}
 	sa->encap = p->encap;
+	sa->icv_len = p->icv_len;
+	sa->iv_len = suite.cipher->proto == OP_PCL_IPSEC_AES_CBC ? 16 : 8;
+	sa->block_len = suite.cipher->salt_len ? 4 : sa->iv_len;
+	sa->qi.req_fq = &sa->fq;
+	sa->qi.qidev = sa->jrdev->parent;
+	refcount_set(&sa->qi.refcnt, 1);
 	sa->hw = dma_alloc_coherent(sa->jrdev->parent, sizeof(*sa->hw), &sa->hw_dma, GFP_KERNEL);
 	if (!sa->hw) {
 		ret = -ENOMEM;
@@ -313,14 +336,20 @@ struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p)
 	else
 		esp_build_decap(sa->hw->desc, p, &suite);
 	sa->hw->prehdr[0] = cpu_to_caam32(desc_len(sa->hw->desc));
-	sa->hw->prehdr[1] = cpu_to_caam32((CAAM_ESP_HEADROOM / 64) << PREHDR_OFFSET_SHIFT |
-					  PREHDR_ABS | PREHDR_ADDBUF |
-					  p->bpid << PREHDR_BPID_SHIFT | p->buf_size);
+	if (p->out_fqid)
+		sa->hw->prehdr[1] = cpu_to_caam32((CAAM_ESP_HEADROOM / 64) << PREHDR_OFFSET_SHIFT |
+						  PREHDR_ABS | PREHDR_ADDBUF |
+						  p->bpid << PREHDR_BPID_SHIFT | p->buf_size);
+	else
+		sa->hw->prehdr[1] = cpu_to_caam32(PREHDR_ABS);	/* no buffers from BMan */
 	dma_wmb();	/* the descriptor before the queue that points at it */
 
+	out_fqid = p->out_fqid;
 	sa->fq.cb.ern = p->ern;
+	if (!out_fqid)
+		out_fqid = caam_qi_rsp_fqid(&sa->fq.cb.ern);
 	ret = qman_create_fq(0, QMAN_FQ_FLAG_DYNAMIC_FQID | QMAN_FQ_FLAG_TO_DCPORTAL |
-			     (p->ern ? 0 : QMAN_FQ_FLAG_NO_ENQUEUE), &sa->fq);
+			     (sa->fq.cb.ern ? 0 : QMAN_FQ_FLAG_NO_ENQUEUE), &sa->fq);
 	if (ret)
 		goto err;
 	opts.we_mask = cpu_to_be16(QM_INITFQ_WE_FQCTRL | QM_INITFQ_WE_DESTWQ | QM_INITFQ_WE_TDTHRESH |
@@ -329,7 +358,7 @@ struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p)
 	qm_fqd_set_destwq(&opts.fqd, qm_channel_caam, 2);
 	qm_fqd_set_taildrop(&opts.fqd, ESP_TAILDROP, 1);
 	qm_fqd_context_a_set64(&opts.fqd, sa->hw_dma);
-	opts.fqd.context_b = cpu_to_be32(p->out_fqid);
+	opts.fqd.context_b = cpu_to_be32(out_fqid);
 	ret = qman_init_fq(&sa->fq, QMAN_INITFQ_FLAG_SCHED, &opts);
 	if (ret) {
 		qman_destroy_fq(&sa->fq);
@@ -415,11 +444,25 @@ static int esp_wait_sec_done(struct device *ctrldev)
 	return 0;
 }
 
+/* Every job from a CPU comes back once, rejected ones too. */
+static int esp_wait_jobs(struct caam_esp_sa *sa)
+{
+	int i;
+
+	for (i = 0; refcount_read(&sa->qi.refcnt) > 1; i++) {
+		if (i == 1000)
+			return -ETIMEDOUT;
+		usleep_range(1000, 2000);
+	}
+	synchronize_net();	/* the QI driver drops the count before its last use */
+	return 0;
+}
+
 int caam_esp_sa_destroy(struct caam_esp_sa *sa)
 {
 	int ret;
 
-	ret = esp_stop_fq(&sa->fq);
+	ret = esp_wait_jobs(sa) ?: esp_stop_fq(&sa->fq);
 	if (!ret)
 		ret = esp_wait_sec_done(sa->jrdev->parent);
 	if (ret) {
@@ -432,3 +475,149 @@ int caam_esp_sa_destroy(struct caam_esp_sa *sa)
 	return 0;
 }
 EXPORT_SYMBOL_GPL(caam_esp_sa_destroy);
+
+static struct sk_buff *esp_job_done(struct caam_drv_req *req, struct esp_job *copy)
+{
+	struct esp_job *job = container_of(req, struct esp_job, req);
+
+	*copy = *job;
+	dma_unmap_single(req->drv_ctx->qidev, job->dma, job->dma_len, DMA_BIDIRECTIONAL);
+	qi_cache_free(job);
+	return copy->skb;
+}
+
+static void esp_output_job_done(struct caam_drv_req *req, u32 status)
+{
+	struct esp_job job;
+	struct sk_buff *skb = esp_job_done(req, &job);
+	int hlen = -skb_network_offset(skb);
+
+	if (!status && ntohs(ip_hdr(skb)->tot_len) == job.out_len) {
+		*ip_hdr(skb) = job.iph;
+		__skb_put(skb, job.out_len - hlen - skb->len);
+		__skb_push(skb, hlen);
+	} else {
+		status = status ?: 1;
+	}
+	local_bh_disable();	/* a rejected job comes from a work item */
+	xfrm_output_resume(skb_to_full_sk(skb), skb, status ? -EIO : 0);
+	local_bh_enable();
+}
+
+/* The length of the IPv4 packet at @data, 0 if it is none. */
+static unsigned int esp_inner_len(const u8 *data, unsigned int room)
+{
+	const struct iphdr *ip = (const void *)data;
+	unsigned int len;
+
+	if (room < sizeof(*ip) || ip->version != 4 || ip->ihl < 5)
+		return 0;
+	len = ntohs(ip->tot_len);
+	return len < ip->ihl * 4 || len > room ? 0 : len;
+}
+
+static void esp_input_job_done(struct caam_drv_req *req, u32 status)
+{
+	struct esp_job job;
+	struct sk_buff *skb = esp_job_done(req, &job);
+	int nexthdr = IPPROTO_IPIP;
+	unsigned int len;
+
+	if (!status) {
+		__skb_pull(skb, sizeof(struct ip_esp_hdr) + job.iv_len);
+		len = esp_inner_len(skb->data, job.out_len);
+		if (len) {
+			__skb_trim(skb, len);
+			skb_reset_transport_header(skb);
+			skb->ip_summed = CHECKSUM_NONE;
+		} else {
+			nexthdr = -EINVAL;
+		}
+	} else if ((status & JRSTA_SSRC_MASK) == JRSTA_SSRC_CCB_ERROR &&
+		   (status & JRSTA_CCBERR_ERRID_MASK) == JRSTA_CCBERR_ERRID_ICVCHK) {
+		nexthdr = -EBADMSG;
+	} else {
+		nexthdr = -EINVAL;
+	}
+	local_bh_disable();
+	xfrm_input_resume(skb, nexthdr);
+	local_bh_enable();
+}
+
+/*
+ * In place: the output starts before the input or at its ciphertext, so the SEC
+ * writes only where it has already read. A compound frame with both buffers
+ * comes back as it is, for failed jobs too.
+ */
+static int esp_submit(struct caam_esp_sa *sa, struct esp_job *job, u8 *in, unsigned int in_len,
+		      u8 *out)
+{
+	u8 *start = min(in, out), *end = max(in + in_len, out + job->out_len);
+	int ret;
+
+	job->dma_len = end - start;
+	job->dma = dma_map_single(sa->qi.qidev, start, job->dma_len, DMA_BIDIRECTIONAL);
+	if (dma_mapping_error(sa->qi.qidev, job->dma)) {
+		ret = -ENOMEM;
+		goto err;
+	}
+	dma_to_qm_sg_one(&job->req.fd_sgt[0], job->dma + (out - start), job->out_len, 0);
+	dma_to_qm_sg_one_last(&job->req.fd_sgt[1], job->dma + (in - start), in_len, 0);
+	job->req.drv_ctx = &sa->qi;
+	ret = caam_qi_enqueue(sa->qi.qidev, &job->req);
+	if (!ret)
+		return -EINPROGRESS;
+	dma_unmap_single(sa->qi.qidev, job->dma, job->dma_len, DMA_BIDIRECTIONAL);
+err:
+	qi_cache_free(job);
+	return ret;
+}
+
+int caam_esp_output(struct caam_esp_sa *sa, struct sk_buff *skb)
+{
+	unsigned int hlen = sizeof(struct iphdr) + sizeof(struct ip_esp_hdr) + sa->iv_len;
+	unsigned int tail = ALIGN(skb->len + 2, sa->block_len) - skb->len + sa->icv_len;
+	struct esp_job *job;
+
+	if (skb_network_offset(skb) != -(int)hlen)
+		return -EINVAL;
+	if (skb_linearize_cow(skb) ||
+	    (skb_tailroom(skb) < tail && pskb_expand_head(skb, 0, tail, GFP_ATOMIC)))
+		return -ENOMEM;
+	/* The SEC writes "IPv4 inside" for whatever it is given. */
+	if (esp_inner_len(skb->data, skb->len) != skb->len)
+		return -EINVAL;
+	job = qi_cache_alloc(GFP_ATOMIC);
+	if (!job)
+		return -ENOMEM;
+	*skb_mac_header(skb) = IPPROTO_ESP;	/* XFRM points it at the protocol field */
+	job->skb = skb;
+	job->iph = *ip_hdr(skb);
+	job->out_len = hlen + skb->len + tail;
+	job->req.cbk = esp_output_job_done;
+	return esp_submit(sa, job, skb->data, skb->len, skb->data - hlen);
+}
+EXPORT_SYMBOL_GPL(caam_esp_output);
+
+int caam_esp_input(struct caam_esp_sa *sa, struct sk_buff *skb)
+{
+	unsigned int hlen = sizeof(struct ip_esp_hdr) + sa->iv_len;
+	struct esp_job *job;
+
+	/* The SA's descriptor skips an outer header without options. */
+	if (skb_network_offset(skb) != -(int)sizeof(struct iphdr) ||
+	    skb->len < hlen + sizeof(struct iphdr) + 2 + sa->icv_len)
+		return -EINVAL;
+	if (skb_linearize_cow(skb))
+		return -ENOMEM;
+	job = qi_cache_alloc(GFP_ATOMIC);
+	if (!job)
+		return -ENOMEM;
+	job->skb = skb;
+	job->iv_len = sa->iv_len;
+	job->out_len = skb->len - hlen - sa->icv_len;
+	job->req.cbk = esp_input_job_done;
+	return esp_submit(sa, job, skb_network_header(skb), skb->len + sizeof(struct iphdr),
+			  skb->data + hlen);
+}
+EXPORT_SYMBOL_GPL(caam_esp_input);
