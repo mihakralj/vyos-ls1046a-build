@@ -34,14 +34,14 @@ set interfaces ethernet eth<n> offload ipv6
 | Meaning | Engages FMan hardware forwarding on that port for the given IP family. Each family is independent. |
 | Ports | `eth0`–`eth4` (eth0 is management by convention; avoid it). |
 | Automatic parts | VLAN, NAT44/NAT66/PAT, PPPoE (on the PPPoE source port) and bridge offload follow an engaged port. There are **no** `offload vlan` / `offload pppoe` leaves (removed by patch `054`), and no `ask` keyword. |
-| Side effects | Forces RPS on the port and enables `hw-tc-offload`. |
+| Side effects | Enables `hw-tc-offload`. RPS stays off unless `offload rps` is set. |
 | Validation | Commit fails if the helper `/usr/local/bin/vyos-offload-ask` is missing/errors, or if a configured MTU is outside **1280–9000**. This is an admission range, not validation of every MTU and traffic combination. |
 
 The ISO's factory default config (`board/vyos-config/config.boot.dhcp`, installed as
 `/opt/vyatta/etc/config.boot.default`) ships with `offload ipv4` and `offload ipv6`
 on eth1–eth4 (not eth0, the management port), plus the hardware flowtable `FT`
-over eth1–eth4, IPv4 and IPv6 forward rule 10 `action offload`, and
-`hardware-offload-delay 500` shown below. Delete them to boot without hardware offload.
+over eth1–eth4, and IPv4 and IPv6 forward rule 10 `action offload`. Delete them to
+boot without hardware offload.
 
 Engaging a port is enough for routed flows (patch `058`, G1). Every engaged
 port that no user `firewall flowtable` lists joins the generated hardware
@@ -54,7 +54,7 @@ UDP 5060 (SIP), matched on the original destination port. Deleting the `offload`
 leaves removes the port from the generated flowtable. A user flowtable always
 wins: a port it lists is never in the generated one (a device can be in only one
 flowtable per table, and unbinding a hardware flowtable disengages the ASK port).
-The `hardware-offload-delay` global option applies to both. Bridged traffic uses
+The global options `hardware-offload-min-packets` and `hardware-offload-delay` apply to both. Bridged traffic uses
 static FDB entries instead (see "Bridge offload" below).
 
 #### Flow learning: explicit hardware flowtable (optional)
@@ -70,12 +70,12 @@ set firewall ipv4 forward filter rule 10 action offload
 set firewall ipv4 forward filter rule 10 offload-target FT
 set firewall ipv4 forward filter rule 10 state established
 set firewall ipv4 forward filter rule 10 state related
-set firewall global-options hardware-offload-delay 500
 ```
 
 * `action offload` is non-terminal: an earlier `accept` rule matching established
   traffic in the same chain shadows it (commit warns for global state-policy accepts, patch `038`).
-* `hardware-offload-delay` (patch `055`): minimum flow age in ms, `0–60000`, default `0` (offload at once). It writes `/sys/module/ask/parameters/offload_delay_ms`.
+* `set firewall global-options hardware-offload-min-packets <0-10000>` (patch `063`): a flow is offloaded after this many packets, default `16`, so short connections stay in software. `0` turns the limit off. The rules in `nft list ruleset` show it as `ct packets >= 16`.
+* `set firewall global-options hardware-offload-delay <0-60000>` (patch `055`): minimum flow age in ms, default `0` (no extra wait). It writes `/sys/module/ask/parameters/offload_delay_ms`.
 * Flowtable MTU guard (`037`) checks the live physical-interface MTU against 1280–9000 when readable; VLAN sub-interfaces are handled when the parent is listed (`043`).
 * Add the same flowtable rule for `ipv6` for IPv6 flows.
 
