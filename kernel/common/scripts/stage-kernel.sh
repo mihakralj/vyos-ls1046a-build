@@ -16,7 +16,7 @@
 #   1. Ensure kernel source extracted at $WORK_DIR/linux-$KVER (uses fetch-kernel.sh)
 #   2. Apply patches in plan §3.4 order:
 #        common/vyos → common/board → common/fixes
-#   3. Stage kernel/common/files/ artefacts (lp5812 driver source, fsl_fmd_shim.c)
+#   3. Stage kernel/common/files/ artefacts (fsl_fmd_shim.c)
 #      under their target paths in the kernel tree (matches legacy ci-setup-kernel.sh
 #      injection block, but done here at staging time — not at build time).
 #   5. Run inline Python patchers from kernel/common/files/inject/ against
@@ -181,28 +181,7 @@ for p in "${PATCHES[@]}"; do
     fi
 done
 
-# ── Inject driver source files (LP5812, FMD shim) ─────────────────────
-if [[ -d "$FILES_DIR/lp5812" ]]; then
-    info "injecting LP5812 LED driver source…"
-    LP_DST="$KSRC/drivers/leds/lp5812"
-    mkdir -p "$LP_DST"
-    cp -f "$FILES_DIR/lp5812/leds-lp5812.c" "$LP_DST/"
-    cp -f "$FILES_DIR/lp5812/leds-lp5812.h" "$LP_DST/"
-    # Minimal Kconfig+Makefile for the new dir (the 095 patch wires the parent
-    # Kconfig+Makefile entries; this provides the leaf files).
-    cat > "$LP_DST/Kconfig" <<'KEOF'
-config LEDS_LP5812
-	tristate "LED Support for TI LP5812 I2C LED controller"
-	depends on LEDS_CLASS && I2C && LEDS_CLASS_MULTICOLOR
-	help
-	  TI LP5812 12-channel I2C LED controller with per-LED
-	  analog and PWM dimming.
-KEOF
-    cat > "$LP_DST/Makefile" <<'MEOF'
-obj-$(CONFIG_LEDS_LP5812) += leds-lp5812.o
-MEOF
-fi
-
+# ── Inject driver source files (FMD shim) ─────────────────────
 if [[ -f "$FILES_DIR/fsl_fmd_shim.c" ]]; then
     info "injecting FMD shim chardev…"
     FMD_DST="$KSRC/drivers/soc/fsl/fmd_shim"
