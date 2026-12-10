@@ -15,6 +15,7 @@
 #include "qi.h"
 #include "sg_sw_qm.h"
 #include <linux/dma-mapping.h>
+#include <linux/if_ether.h>
 #include <linux/ip.h>
 #include <linux/ipv6.h>
 #include <net/esp.h>
@@ -26,6 +27,7 @@
 #define ESP_OIHI_FROM_PDB	0x0c				/* RM table 9-17 */
 #define ESP_DPOVRD		BIT(31)				/* RM table 9-26 */
 #define ESP_DPOVRD_HDRLEN_SHIFT	16
+#define ESP_MATH0_BYTES		(LDST_CLASS_DECO | 0x38 << LDST_SRCDST_SHIFT)	/* RM table 7-18 */
 #define ESP_CSTA_IDLE		BIT(1)
 #define ESP_TAILDROP		(512 * 1024)	/* bytes waiting for one SA */
 
@@ -44,7 +46,9 @@ struct esp_hwdesc {
 } __aligned(64);
 
 struct caam_esp_sa {
-	struct qman_fq fq;
+	struct qman_fq fq;		/* from CPUs */
+	struct qman_fq fman_fq;
+	bool eth;			/* has fman_fq: all its frames start with Ethernet */
 	struct device *jrdev;
 	struct esp_hwdesc *hw;		/* coherent; holds the key */
 	dma_addr_t hw_dma;
@@ -156,6 +160,11 @@ static void esp_build_tail(u32 *desc, const struct caam_esp_params *p, const str
 	}
 	append_key_as_imm(desc, p->key, s->key_len, s->key_len, CLASS_1 | KEY_DEST_CLASS_REG);
 	set_jump_tgt_here(desc, skip);
+	if (p->out_fqid) {	/* copy the Ethernet header, the protocol starts behind it */
+		append_seq_load(desc, ETH_HLEN, ESP_MATH0_BYTES);
+		append_move(desc, MOVE_SRC_MATH0 | MOVE_DEST_OUTFIFO | MOVE_WAITCOMP | ETH_HLEN);
+		append_seq_fifo_store(desc, FIFOST_TYPE_MESSAGE_DATA, ETH_HLEN);
+	}
 	append_operation(desc, optype | ESP_PCLID_TUNNEL | proto);
 	append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
 	append_store(desc, 0, pdb_len / CAAM_CMD_SZ,
@@ -242,7 +251,7 @@ static void esp_build_decap(u32 *desc, const struct caam_esp_params *p, const st
 
 static int esp_check(const struct caam_esp_params *p)
 {
-	if (p->out_fqid && (p->buf_size <= CAAM_ESP_HEADROOM || p->buf_size & 1))
+	if (p->out_fqid && (!p->encap || p->buf_size <= CAAM_ESP_HEADROOM || p->buf_size & 1))
 		return -EINVAL;
 	/* The SEC never sends the all-ones number (RM table 9-2). */
 	if (p->encap)
@@ -290,13 +299,35 @@ static int esp_split_key(struct caam_esp_sa *sa, const struct caam_esp_params *p
 	return ret;
 }
 
+static int esp_create_fq(struct caam_esp_sa *sa, struct qman_fq *fq, u32 flags, u32 out_fqid)
+{
+	struct qm_mcc_initfq opts = {};
+	int ret;
+
+	ret = qman_create_fq(0, QMAN_FQ_FLAG_DYNAMIC_FQID | QMAN_FQ_FLAG_TO_DCPORTAL | flags, fq);
+	if (ret)
+		return ret;
+	opts.we_mask = cpu_to_be16(QM_INITFQ_WE_FQCTRL | QM_INITFQ_WE_DESTWQ | QM_INITFQ_WE_TDTHRESH |
+				   QM_INITFQ_WE_CONTEXTA | QM_INITFQ_WE_CONTEXTB);
+	opts.fqd.fq_ctrl = cpu_to_be16(QM_FQCTRL_CPCSTASH | QM_FQCTRL_TDE);
+	qm_fqd_set_destwq(&opts.fqd, qm_channel_caam, 2);
+	qm_fqd_set_taildrop(&opts.fqd, ESP_TAILDROP, 1);
+	qm_fqd_context_a_set64(&opts.fqd, sa->hw_dma);
+	opts.fqd.context_b = cpu_to_be32(out_fqid);
+	ret = qman_init_fq(fq, QMAN_INITFQ_FLAG_SCHED, &opts);
+	if (ret)
+		qman_destroy_fq(fq);
+	return ret;
+}
+
+static int esp_stop_fq(struct qman_fq *fq);
+
 struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p)
 {
 	struct caam_drv_private *ctrlpriv;
-	struct qm_mcc_initfq opts = {};
 	struct caam_esp_sa *sa;
 	struct esp_suite suite;
-	u32 out_fqid;
+	u32 rsp_fqid;
 	int ret;
 
 	ret = esp_check(p) ?: esp_find_suite(p, &suite);
@@ -318,6 +349,7 @@ struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p)
 		goto err;
 	}
 	sa->encap = p->encap;
+	sa->eth = p->out_fqid;
 	sa->icv_len = p->icv_len;
 	sa->iv_len = suite.cipher->proto == OP_PCL_IPSEC_AES_CBC ? 16 : 8;
 	sa->block_len = suite.cipher->salt_len ? 4 : sa->iv_len;
@@ -339,7 +371,7 @@ struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p)
 	else
 		esp_build_decap(sa->hw->desc, p, &suite);
 	sa->hw->prehdr[0] = cpu_to_caam32(desc_len(sa->hw->desc));
-	if (p->out_fqid)
+	if (p->out_fqid)	/* not used for a CPU's frames, which bring both buffers */
 		sa->hw->prehdr[1] = cpu_to_caam32((CAAM_ESP_HEADROOM / 64) << PREHDR_OFFSET_SHIFT |
 						  PREHDR_ABS | PREHDR_ADDBUF |
 						  p->bpid << PREHDR_BPID_SHIFT | p->buf_size);
@@ -347,25 +379,18 @@ struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p)
 		sa->hw->prehdr[1] = cpu_to_caam32(PREHDR_ABS);	/* no buffers from BMan */
 	dma_wmb();	/* the descriptor before the queue that points at it */
 
-	out_fqid = p->out_fqid;
-	sa->fq.cb.ern = p->ern;
-	if (!out_fqid)
-		out_fqid = caam_qi_rsp_fqid(&sa->fq.cb.ern);
-	ret = qman_create_fq(0, QMAN_FQ_FLAG_DYNAMIC_FQID | QMAN_FQ_FLAG_TO_DCPORTAL |
-			     (sa->fq.cb.ern ? 0 : QMAN_FQ_FLAG_NO_ENQUEUE), &sa->fq);
+	rsp_fqid = caam_qi_rsp_fqid(&sa->fq.cb.ern);
+	ret = esp_create_fq(sa, &sa->fq, 0, rsp_fqid);
 	if (ret)
 		goto err;
-	opts.we_mask = cpu_to_be16(QM_INITFQ_WE_FQCTRL | QM_INITFQ_WE_DESTWQ | QM_INITFQ_WE_TDTHRESH |
-				   QM_INITFQ_WE_CONTEXTA | QM_INITFQ_WE_CONTEXTB);
-	opts.fqd.fq_ctrl = cpu_to_be16(QM_FQCTRL_CPCSTASH | QM_FQCTRL_TDE);
-	qm_fqd_set_destwq(&opts.fqd, qm_channel_caam, 2);
-	qm_fqd_set_taildrop(&opts.fqd, ESP_TAILDROP, 1);
-	qm_fqd_context_a_set64(&opts.fqd, sa->hw_dma);
-	opts.fqd.context_b = cpu_to_be32(out_fqid);
-	ret = qman_init_fq(&sa->fq, QMAN_INITFQ_FLAG_SCHED, &opts);
-	if (ret) {
-		qman_destroy_fq(&sa->fq);
-		goto err;
+	if (sa->eth) {
+		ret = esp_create_fq(sa, &sa->fman_fq, QMAN_FQ_FLAG_NO_ENQUEUE, p->out_fqid);
+		if (ret) {
+			if (esp_stop_fq(&sa->fq))	/* unused, but then QMan still has it */
+				return ERR_PTR(ret);
+			qman_destroy_fq(&sa->fq);
+			goto err;
+		}
 	}
 	return sa;
 
@@ -375,11 +400,11 @@ err:
 }
 EXPORT_SYMBOL_GPL(caam_esp_sa_create);
 
-struct qman_fq *caam_esp_sa_fq(struct caam_esp_sa *sa)
+u32 caam_esp_sa_fqid(const struct caam_esp_sa *sa)
 {
-	return &sa->fq;
+	return sa->eth ? sa->fman_fq.fqid : 0;
 }
-EXPORT_SYMBOL_GPL(caam_esp_sa_fq);
+EXPORT_SYMBOL_GPL(caam_esp_sa_fqid);
 
 u32 caam_esp_sa_seq(const struct caam_esp_sa *sa)
 {
@@ -466,6 +491,8 @@ int caam_esp_sa_destroy(struct caam_esp_sa *sa)
 	int ret;
 
 	ret = esp_wait_jobs(sa) ?: esp_stop_fq(&sa->fq);
+	if (!ret && sa->eth)
+		ret = esp_stop_fq(&sa->fman_fq);
 	if (!ret)
 		ret = esp_wait_sec_done(sa->jrdev->parent);
 	if (ret) {
@@ -474,6 +501,8 @@ int caam_esp_sa_destroy(struct caam_esp_sa *sa)
 		return ret;
 	}
 	qman_destroy_fq(&sa->fq);
+	if (sa->eth)
+		qman_destroy_fq(&sa->fman_fq);
 	esp_free(sa);
 	return 0;
 }
@@ -563,13 +592,21 @@ static void esp_input_job_done(struct caam_drv_req *req, u32 status)
 /*
  * In place: the output starts before the input or at its ciphertext, so the SEC
  * writes only where it has already read. A compound frame with both buffers
- * comes back as it is, for failed jobs too.
+ * comes back as it is, for failed jobs too. The Ethernet header an SA with a
+ * queue for FMan expects is headroom here, whatever it contains.
  */
 static int esp_submit(struct caam_esp_sa *sa, struct esp_job *job, u8 *in, unsigned int in_len,
 		      u8 *out, u32 cmd)
 {
-	u8 *start = min(in, out), *end = max(in + in_len, out + job->out_len);
+	unsigned int eth = sa->eth ? ETH_HLEN : 0, out_len = job->out_len + eth;
+	u8 *start, *end;
 	int ret;
+
+	in -= eth;
+	in_len += eth;
+	out -= eth;
+	start = min(in, out);
+	end = max(in + in_len, out + out_len);
 
 	job->dma_len = end - start;
 	job->dma = dma_map_single(sa->qi.qidev, start, job->dma_len, DMA_BIDIRECTIONAL);
@@ -577,7 +614,7 @@ static int esp_submit(struct caam_esp_sa *sa, struct esp_job *job, u8 *in, unsig
 		ret = -ENOMEM;
 		goto err;
 	}
-	dma_to_qm_sg_one(&job->req.fd_sgt[0], job->dma + (out - start), job->out_len, 0);
+	dma_to_qm_sg_one(&job->req.fd_sgt[0], job->dma + (out - start), out_len, 0);
 	dma_to_qm_sg_one_last(&job->req.fd_sgt[1], job->dma + (in - start), in_len, 0);
 	job->req.drv_ctx = &sa->qi;
 	ret = caam_qi_enqueue_cmd(sa->qi.qidev, &job->req, cmd);
@@ -593,6 +630,7 @@ int caam_esp_output(struct caam_esp_sa *sa, struct sk_buff *skb)
 {
 	unsigned int hlen = sizeof(struct iphdr) + sizeof(struct ip_esp_hdr) + sa->iv_len;
 	unsigned int tail = ALIGN(skb->len + 2, sa->block_len) - skb->len + sa->icv_len;
+	unsigned int head = hlen + (sa->eth ? ETH_HLEN : 0);
 	struct esp_job *job;
 	u32 cmd = 0;
 	u8 inner;
@@ -600,7 +638,8 @@ int caam_esp_output(struct caam_esp_sa *sa, struct sk_buff *skb)
 	if (skb_network_offset(skb) != -(int)hlen)
 		return -EINVAL;
 	if (skb_linearize_cow(skb) ||
-	    (skb_tailroom(skb) < tail && pskb_expand_head(skb, 0, tail, GFP_ATOMIC)))
+	    ((skb_headroom(skb) < head || skb_tailroom(skb) < tail) &&
+	     pskb_expand_head(skb, SKB_DATA_ALIGN(ETH_HLEN), tail, GFP_ATOMIC)))
 		return -ENOMEM;
 	if (esp_inner_len(skb->data, skb->len, &inner) != skb->len)
 		return -EINVAL;

@@ -131,6 +131,7 @@ typedef u32 __be32; typedef u16 __be16; typedef u64 dma_addr_t; typedef u32 __le
 #define GENMASK(h, l) (((~0u) << (l)) & (~0u >> (31 - (h))))
 #define U32_MAX 0xffffffffu
 #define IPDEFTTL 64
+#define ETH_HLEN 14
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define min(a, b) ((a) < (b) ? (a) : (b))
 #define ALIGN(x, a) (((x) + (a) - 1) & ~((a) - 1))
@@ -159,7 +160,7 @@ struct caam_esp_params { bool encap; const char *cipher; const u8 *key; unsigned
 ESP_HARNESS = r"""
 #define W(i) be32toh(d[i])
 #define AUTH_DMA 0x812345670ull
-static void common(const u32 *d, int pdb_words, int key_words, bool hmac, int split_len, u32 op)
+static void common(const u32 *d, int pdb_words, int key_words, bool hmac, int split_len, u32 op, bool eth)
 {
 	int at = 1 + pdb_words, n = W(0) & 0x7f, skip = 2 + key_words + (hmac ? 3 : 0);
 
@@ -174,6 +175,12 @@ static void common(const u32 *d, int pdb_words, int key_words, bool hmac, int sp
 	at += skip;
 	assert(W(at - key_words - 1) == (CMD_KEY | CLASS_1 | KEY_IMM | KEY_DEST_CLASS_REG | key_words * 4));
 	assert(W(at - key_words) == 0x00010203);
+	if (eth) {	/* RM tables 7-18, 7-30 and 7-47: 14 bytes to Math 0, on to the output FIFO, to the output */
+		assert(W(at) == (0x18000000u | 3u << 25 | 0x38 << 16 | 14));
+		assert(W(at + 1) == (0x78000000 | 1 << 24 | 4 << 20 | 2 << 16 | 14));
+		assert(W(at + 2) == (0x68000000 | 0x30 << 16 | 14));
+		at += 3;
+	}
 	assert(W(at) == (CMD_OPERATION | 0x00110000 | op));
 	/* Every job stores the whole PDB back, after the protocol. */
 	assert(W(at + 2) == (CMD_STORE | LDST_CLASS_DECO | LDST_SRCDST_WORD_DESCBUF_SHARED | 1 << LDST_OFFSET_SHIFT | pdb_words));
@@ -194,10 +201,11 @@ int main(void)
 {
 	u8 key[36]; u32 d[64]; struct esp_suite s;
 	struct caam_esp_params good, p = { .key = key, .auth_key = key, .auth_key_len = 16, .spi = htobe32(0x1000),
-		.saddr = inet_addr("192.0.2.1"), .daddr = inet_addr("192.0.2.2"), .out_fqid = 1, .buf_size = 2048 };
+		.saddr = inet_addr("192.0.2.1"), .daddr = inet_addr("192.0.2.2"), .buf_size = 2048 };
 
 	for (int i = 0; i < 36; i++) key[i] = i;
 	for (unsigned int n = 0; n < ARRAY_SIZE(suites); n++)
+	for (int eth = 0; eth < 2; eth++)
 	for (int aes = 16; aes <= 32; aes += 8) {
 		const bool ctr = suites[n].salt;
 		u32 salt = 0;
@@ -216,10 +224,10 @@ int main(void)
 		for (int i = 0; i < suites[n].salt; i++) salt = salt << 8 | (aes + i);
 
 		memset(d, 0xff, sizeof(d));
-		p.encap = true; p.last_seq = 0; p.replay_window = 0; p.copy_df = false;
+		p.encap = true; p.last_seq = 0; p.replay_window = 0; p.copy_df = false; p.out_fqid = eth;
 		assert(!esp_check(&p));
 		esp_build_encap(d, &p, &s, 0x1122334455660000ull);
-		common(d, 14, aes / 4, s.auth, suites[n].split, OP_TYPE_ENCAP_PROTOCOL | suites[n].proto);
+		common(d, 14, aes / 4, s.auth, suites[n].split, OP_TYPE_ENCAP_PROTOCOL | suites[n].proto, eth);
 		/* IPv4 inside, header from the PDB, random IVs for CBC alone; the first number is 1 */
 		assert(W(1) == (ctr ? 0x0004000c : 0x0004002c) && !W(2) && W(3) == 1);
 		assert(W(4) == salt && W(5) == suites[n].opt);
@@ -231,12 +239,12 @@ int main(void)
 		esp_build_encap(d, &p, &s, 0);
 		assert(W(1) == (ctr ? 0x4004000c : 0x4004002c) && W(3) == 42);
 
-		p.encap = false; p.last_seq = 0;
+		p.encap = false; p.last_seq = 0; p.out_fqid = 0;
 		for (int i = 0; i < 4; i++) {
 			p.replay_window = (int[]){ 0, 32, 64, 128 }[i];
 			assert(!esp_check(&p));
 			esp_build_decap(d, &p, &s);
-			common(d, 9, aes / 4, s.auth, suites[n].split, OP_TYPE_DECAP_PROTOCOL | suites[n].proto);
+			common(d, 9, aes / 4, s.auth, suites[n].split, OP_TYPE_DECAP_PROTOCOL | suites[n].proto, false);
 			assert(W(1) == (0x00140000 | (u32[]){ 0, 0x40, 0xc0, 0x80 }[i]));
 			assert(W(2) == salt && W(3) == suites[n].opt);
 			for (int w = 4; w <= 9; w++) assert(!W(w));
@@ -246,9 +254,10 @@ int main(void)
 	p.replay_window = 64; p.last_seq = 1; assert(esp_check(&p) == -EOPNOTSUPP);
 	p.encap = true; p.last_seq = 0xfffffffd; assert(!esp_check(&p));
 	p.last_seq = 0xfffffffe; assert(esp_check(&p) == -EOVERFLOW);
-	p.last_seq = 0; p.buf_size = 128; assert(esp_check(&p) == -EINVAL);
+	p.last_seq = 0; p.out_fqid = 1; p.buf_size = 128; assert(esp_check(&p) == -EINVAL);
 	p.out_fqid = 0; assert(!esp_check(&p));		/* packets from CPUs bring their own buffers */
-	p.out_fqid = 1; p.buf_size = 2048;
+	p.out_fqid = 1; p.buf_size = 2048; assert(!esp_check(&p));
+	p.encap = false; p.replay_window = 0; assert(esp_check(&p) == -EINVAL);	/* FMan feeds only outbound SAs */
 
 #define REFUSE(change) do { p = good; p.change; assert(esp_find_suite(&p, &s) == -EOPNOTSUPP); } while (0)
 	p.cipher = "cbc(aes)"; p.key_len = 16; p.auth = "hmac(sha256)"; p.icv_len = 16; p.auth_key_len = 64; good = p;
@@ -306,6 +315,7 @@ typedef unsigned int gfp_t;
 #define max(a, b) ((a) > (b) ? (a) : (b))
 #define DMA_BIDIRECTIONAL 0
 #define CHECKSUM_NONE 0
+#define SKB_DATA_ALIGN(x) ALIGN(x, 64)
 #define JRSTA_SSRC_MASK 0xf0000000
 #define JRSTA_SSRC_CCB_ERROR 0x20000000
 #define JRSTA_CCBERR_ERRID_MASK 0xff
@@ -317,6 +327,7 @@ static int skb_network_offset(const struct sk_buff *s) { return s->net - s->data
 static u8 *skb_network_header(const struct sk_buff *s) { return s->net; }
 static u8 *skb_mac_header(const struct sk_buff *s) { return s->mac; }
 static struct iphdr *ip_hdr(const struct sk_buff *s) { return (void *)s->net; }
+static int skb_headroom(const struct sk_buff *s) { return s->data - s->head; }
 static int skb_tailroom(const struct sk_buff *s) { return s->end - s->data - s->len; }
 static void __skb_put(struct sk_buff *s, unsigned int n) { s->len += n; assert(s->data + s->len <= s->end); }
 static void __skb_push(struct sk_buff *s, unsigned int n) { s->data -= n; s->len += n; assert(s->data >= s->head); }
@@ -324,7 +335,8 @@ static void __skb_pull(struct sk_buff *s, unsigned int n) { assert(n <= s->len);
 static void __skb_trim(struct sk_buff *s, unsigned int n) { assert(n <= s->len); s->len = n; }
 static void skb_reset_transport_header(struct sk_buff *s) { s->trans = s->data; }
 static int skb_linearize_cow(struct sk_buff *s) { (void)s; return 0; }
-static int pskb_expand_head(struct sk_buff *s, int h, int t, gfp_t g) { (void)s; (void)h; (void)t; (void)g; return -ENOMEM; }
+static int expanded;
+static int pskb_expand_head(struct sk_buff *s, int h, int t, gfp_t g) { (void)t; (void)g; expanded++; assert(h >= 14); s->head -= 14; return 0; }
 static void *skb_to_full_sk(struct sk_buff *s) { (void)s; return NULL; }
 static void local_bh_disable(void) {} static void local_bh_enable(void) {}
 struct qm_sg_entry { u64 a; u32 len; bool last; };
@@ -332,7 +344,7 @@ static void dma_to_qm_sg_one(struct qm_sg_entry *e, u64 a, u32 l, u16 o) { *e = 
 static void dma_to_qm_sg_one_last(struct qm_sg_entry *e, u64 a, u32 l, u16 o) { *e = (struct qm_sg_entry){ a + o, l, true }; }
 struct device; struct caam_drv_req; struct caam_drv_ctx { struct device *qidev; };
 struct caam_drv_req { struct qm_sg_entry fd_sgt[2]; struct caam_drv_ctx *drv_ctx; void (*cbk)(struct caam_drv_req *, u32); };
-struct caam_esp_sa { u8 iv_len, block_len, icv_len; struct caam_drv_ctx qi; };
+struct caam_esp_sa { bool eth; u8 iv_len, block_len, icv_len; struct caam_drv_ctx qi; };
 static int jobs, mapped, fail_enqueue;
 static void *qi_cache_alloc(gfp_t g) { (void)g; jobs++; return malloc(768); }
 static void qi_cache_free(void *p) { jobs--; free(p); }
@@ -357,6 +369,11 @@ static int caam_qi_enqueue_cmd(struct device *d, struct caam_drv_req *req, u32 c
 	assert(!req->fd_sgt[0].last && req->fd_sgt[1].last);
 	if (fail_enqueue)
 		return -EAGAIN;
+	if (sa.eth) {	/* copied before the rest of the output is written */
+		assert(encrypting && out + 28 + sa.iv_len == in);
+		memmove(out, in, 14);
+		out += 14; in += 14; out_len -= 14; in_len -= 14;
+	}
 	if (encrypting) {
 		pad = -(in_len + 2) & (sa.block_len - 1);
 		assert(out_len == 28u + sa.iv_len + in_len + pad + 2 + sa.icv_len);
@@ -389,6 +406,7 @@ int main(void)
 	static const u8 kinds[][3] = { { 8, 4, 16 }, { 8, 4, 8 }, { 16, 16, 12 }, { 16, 16, 32 }, { 8, 8, 12 } };
 	static u8 room[2048], orig[1500];
 
+	for (unsigned int eth = 0; eth < 2; eth++)
 	for (unsigned int v6 = 0; v6 < 2; v6++)
 	for (unsigned int k = 0; k < ARRAY_SIZE(kinds); k++)
 	for (unsigned int len = v6 ? 40 : 20; len <= 1400; len++) {
@@ -407,11 +425,13 @@ int main(void)
 		s.net = s.head; s.data = s.net + hlen; s.mac = s.net + 9; s.len = len; s.end = s.data + len + tail;
 		memcpy(s.net, &outer, 20);
 		memcpy(s.data, orig, len);
-		encrypting = true; sec_status = 0;
+		encrypting = true; sec_status = 0; sa.eth = eth; expanded = 0;
 		assert(caam_esp_output(&sa, &s) == -EINPROGRESS && out_skb == &s && !result);
 		outer.protocol = 50;
 		assert(s.data == s.net && s.len == hlen + len + tail && !memcmp(s.net, &outer, 20));	/* XFRM's header is back */
-		for (int i = 0; i < 64; i++) assert(room[i] == 0xa5 && s.end[i] == 0xa5);
+		assert(expanded == eth);				/* XFRM's room does not include those 14 bytes */
+		for (int i = 0; i < 64; i++) assert((room[i] == 0xa5 || (eth && i >= 50)) && s.end[i] == 0xa5);
+		memset(room, 0xa5, 64); sa.eth = false;
 
 		ip_hdr(&s)->tot_len = htons(s.len);			/* ip_local_out(), ip_rcv() */
 		outer = *ip_hdr(&s);
