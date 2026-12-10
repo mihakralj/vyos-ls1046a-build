@@ -28,6 +28,8 @@ REQUIRED_SPECS=(
   "libstrongswan:libstrongswan_6.1.0-*_arm64.deb"
   "python3-vici:python3-vici_6.1.0-*_all.deb"
   "wireguard-tools:wireguard-tools_1.0.20260223-*_arm64.deb"
+  "squid:squid_7.8-*_arm64.deb"
+  "squid-common:squid-common_7.8-*_all.deb"
   "openssh-common:openssh-common_10.6p2-*_arm64.deb"
   "openssh-client:openssh-client_10.6p2-*_arm64.deb"
   "openssh-server:openssh-server_10.6p2-*_arm64.deb"

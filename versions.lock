@@ -49,6 +49,12 @@ export OPENSSH_COMMIT OPENSSH_DEB_VER OPENSSH_PKG_VER
 : "${WIREGUARD_TOOLS_PKG_VER:=1.0.20260223-2+vyos0}"
 export WIREGUARD_TOOLS_TAG WIREGUARD_TOOLS_COMMIT WIREGUARD_TOOLS_PKG_VER
 
+# squid debian/7.8-1, with debian/control of debian/7.6-2
+: "${SQUID_COMMIT:=d921a79acc28a735bb687586f01c1735217ca8bc}"
+: "${SQUID_CONTROL_COMMIT:=79b531de645399aae46a75d1f214717f407501ca}"
+: "${SQUID_PKG_VER:=7.8-1+vyos0}"
+export SQUID_COMMIT SQUID_CONTROL_COMMIT SQUID_PKG_VER
+
 # ── Packages taken from the VyOS and Debian feeds (T-FR-C1) ─────────────
 # The VyOS feed keeps only its newest build, so an apt pin could not bring an
 # older one back. bin/ci-verify-iso-manifest.py stops the build when the image

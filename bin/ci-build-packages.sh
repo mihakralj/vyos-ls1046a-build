@@ -1086,6 +1086,10 @@ done
 "$GITHUB_WORKSPACE/bin/ci-build-wireguard-tools.sh" \
   "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
 
+### squid 7.8: security fixes that VyOS's 7.6 lacks.
+"$GITHUB_WORKSPACE/bin/ci-build-squid.sh" \
+  "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
+
 ### ASK2 (rewrite-in-progress): the legacy ASK-consume mode userspace
 ### rebuild block was removed on the ask20 branch along with
 ### ci-consume-ask-kernel.sh and ci-build-ask-userspace.sh. The ASK2

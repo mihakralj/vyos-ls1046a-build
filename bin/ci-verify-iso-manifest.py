@@ -78,6 +78,8 @@ REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
     "openssh-server",
     "openssh-sftp-server",
     "wireguard-tools",
+    "squid",
+    "squid-common",
     "frr",
     "suricata",
     "vyos-http-api-tools",
@@ -96,6 +98,8 @@ REQUIRED_PACKAGE_VERSION_PREFIXES: Dict[str, str] = {
     "openssh-server": "1:10.6p2-",
     "openssh-sftp-server": "1:10.6p2-",
     "wireguard-tools": "1.0.20260223-",
+    "squid": "7.8-",
+    "squid-common": "7.8-",
 }
 
 # Locally rebuilt packages whose version must carry our marker: the stock

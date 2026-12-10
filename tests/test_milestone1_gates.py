@@ -91,6 +91,8 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         ("openssh-server", "1:10.6p2-1+vyos0"),
         ("openssh-sftp-server", "1:10.6p2-1+vyos0"),
         ("wireguard-tools", "1.0.20260223-2+vyos0"),
+        ("squid", "7.8-1+vyos0"),
+        ("squid-common", "7.8-1+vyos0"),
         ("suricata", "7.0.10-1"),
         ("vyos-http-api-tools", "2.9+mcp1"),
     ]
@@ -351,6 +353,8 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
         "openssh-server": "openssh-server_10.6p2-1+vyos0_arm64.deb",
         "openssh-sftp-server": "openssh-sftp-server_10.6p2-1+vyos0_arm64.deb",
         "wireguard-tools": "wireguard-tools_1.0.20260223-2+vyos0_arm64.deb",
+        "squid": "squid_7.8-1+vyos0_arm64.deb",
+        "squid-common": "squid-common_7.8-1+vyos0_all.deb",
         "vyos-http-api-tools": "vyos-http-api-tools_2.9+mcp1_arm64.deb",
     }
     for label, fname in required.items():
