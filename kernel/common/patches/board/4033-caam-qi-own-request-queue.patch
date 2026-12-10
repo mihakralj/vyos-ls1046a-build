@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Miha Kralj <miha.kralj@outlook.com>
+Date: Thu, 10 Dec 2026 08:51:38 +0000
+Subject: [PATCH] crypto: caam/qi - let a caller use its own request queue
+
+caam_qi_rsp_fqid() returns a per-CPU response queue and the rejection callback,
+so esp_sa.c can send packets from a CPU to an SA's queue through
+caam_qi_enqueue() and get them back like any other request.
+
+Patch-Name: 4033-caam-qi-own-request-queue.patch
+Upstream-Status: Inappropriate
+Risk-Tier: B
+---
+ drivers/crypto/caam/qi.c | 11 +++++++++++
+ drivers/crypto/caam/qi.h | 10 ++++++++++
+ 2 files changed, 21 insertions(+)
+
+diff --git a/drivers/crypto/caam/qi.c b/drivers/crypto/caam/qi.c
+index da5388c9a..8bacc1a75 100644
+--- a/drivers/crypto/caam/qi.c
++++ b/drivers/crypto/caam/qi.c
+@@ -324,6 +324,17 @@ static int empty_caam_fq(struct qman_fq *fq, struct caam_drv_ctx *drv_ctx)
+ 	return 0;
+ }
+ 
++u32 caam_qi_rsp_fqid(qman_cb_mr *ern)
++{
++	static atomic_t next;
++	const cpumask_t *cpus = qman_affine_cpus();
++	unsigned int n = (unsigned int)atomic_inc_return(&next) % cpumask_weight(cpus);
++
++	*ern = caam_fq_ern_cb;
++	return qman_fq_fqid(per_cpu(pcpu_qipriv.rsp_fq, cpumask_nth(n, cpus)));
++}
++EXPORT_SYMBOL_GPL(caam_qi_rsp_fqid);
++
+ int caam_drv_ctx_update(struct caam_drv_ctx *drv_ctx, u32 *sh_desc)
+ {
+ 	int ret;
+diff --git a/drivers/crypto/caam/qi.h b/drivers/crypto/caam/qi.h
+index 68b146162..66fdfa3b7 100644
+--- a/drivers/crypto/caam/qi.h
++++ b/drivers/crypto/caam/qi.h
+@@ -162,6 +162,16 @@ void caam_drv_ctx_rel(struct caam_drv_ctx *drv_ctx);
+ 
+ int caam_qi_init(struct platform_device *pdev);
+ 
++/**
++ * caam_qi_rsp_fqid - Response queue for a caller that sets up its own request queue
++ *
++ * The caller fills a struct caam_drv_ctx with req_fq, qidev and a refcnt of 1,
++ * and uses caam_qi_enqueue(). Each call returns the next CPU's queue.
++ *
++ * @ern: receives the callback that the request queue must use for rejections
++ */
++u32 caam_qi_rsp_fqid(qman_cb_mr *ern);
++
+ /**
+  * qi_cache_alloc - Allocate buffers from CAAM-QI cache
+  *

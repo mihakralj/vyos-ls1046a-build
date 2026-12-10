@@ -246,7 +246,9 @@ int main(void)
 	p.replay_window = 64; p.last_seq = 1; assert(esp_check(&p) == -EOPNOTSUPP);
 	p.encap = true; p.last_seq = 0xfffffffd; assert(!esp_check(&p));
 	p.last_seq = 0xfffffffe; assert(esp_check(&p) == -EOVERFLOW);
-	p.last_seq = 0; p.out_fqid = 0; assert(esp_check(&p) == -EINVAL);
+	p.last_seq = 0; p.buf_size = 128; assert(esp_check(&p) == -EINVAL);
+	p.out_fqid = 0; assert(!esp_check(&p));		/* packets from CPUs bring their own buffers */
+	p.out_fqid = 1; p.buf_size = 2048;
 
 #define REFUSE(change) do { p = good; p.change; assert(esp_find_suite(&p, &s) == -EOPNOTSUPP); } while (0)
 	p.cipher = "cbc(aes)"; p.key_len = 16; p.auth = "hmac(sha256)"; p.icv_len = 16; p.auth_key_len = 64; good = p;
@@ -293,6 +295,189 @@ def test_the_descriptor_test_notices_known_mistakes(tmp_path, old, new):
     assert source.count(old) == 1
     with pytest.raises(AssertionError, match=r"main: Assertion|common: Assertion"):
         build_and_run(tmp_path, esp_harness(tmp_path, source.replace(old, new)))
+
+
+JOB_SHIM = r"""
+#include <stdlib.h>
+typedef unsigned int gfp_t;
+#define EXPORT_SYMBOL_GPL(x)
+#define GFP_ATOMIC 0
+#define container_of(p, t, m) ((t *)((char *)(p) - offsetof(t, m)))
+#define max(a, b) ((a) > (b) ? (a) : (b))
+#define DMA_BIDIRECTIONAL 0
+#define CHECKSUM_NONE 0
+#define JRSTA_SSRC_MASK 0xf0000000
+#define JRSTA_SSRC_CCB_ERROR 0x20000000
+#define JRSTA_CCBERR_ERRID_MASK 0xff
+#define JRSTA_CCBERR_ERRID_ICVCHK 0x0a
+struct ip_esp_hdr { u32 spi, seq_no; };
+struct sk_buff { u8 *head, *data, *end, *net, *mac, *trans; unsigned int len; int ip_summed; };
+static int skb_network_offset(const struct sk_buff *s) { return s->net - s->data; }
+static u8 *skb_network_header(const struct sk_buff *s) { return s->net; }
+static u8 *skb_mac_header(const struct sk_buff *s) { return s->mac; }
+static struct iphdr *ip_hdr(const struct sk_buff *s) { return (void *)s->net; }
+static int skb_tailroom(const struct sk_buff *s) { return s->end - s->data - s->len; }
+static void __skb_put(struct sk_buff *s, unsigned int n) { s->len += n; assert(s->data + s->len <= s->end); }
+static void __skb_push(struct sk_buff *s, unsigned int n) { s->data -= n; s->len += n; assert(s->data >= s->head); }
+static void __skb_pull(struct sk_buff *s, unsigned int n) { assert(n <= s->len); s->data += n; s->len -= n; }
+static void __skb_trim(struct sk_buff *s, unsigned int n) { assert(n <= s->len); s->len = n; }
+static void skb_reset_transport_header(struct sk_buff *s) { s->trans = s->data; }
+static int skb_linearize_cow(struct sk_buff *s) { (void)s; return 0; }
+static int pskb_expand_head(struct sk_buff *s, int h, int t, gfp_t g) { (void)s; (void)h; (void)t; (void)g; return -ENOMEM; }
+static void *skb_to_full_sk(struct sk_buff *s) { (void)s; return NULL; }
+static void local_bh_disable(void) {} static void local_bh_enable(void) {}
+struct qm_sg_entry { u64 a; u32 len; bool last; };
+static void dma_to_qm_sg_one(struct qm_sg_entry *e, u64 a, u32 l, u16 o) { *e = (struct qm_sg_entry){ a + o, l, false }; }
+static void dma_to_qm_sg_one_last(struct qm_sg_entry *e, u64 a, u32 l, u16 o) { *e = (struct qm_sg_entry){ a + o, l, true }; }
+struct device; struct caam_drv_req; struct caam_drv_ctx { struct device *qidev; };
+struct caam_drv_req { struct qm_sg_entry fd_sgt[2]; struct caam_drv_ctx *drv_ctx; void (*cbk)(struct caam_drv_req *, u32); };
+struct caam_esp_sa { u8 iv_len, block_len, icv_len; struct caam_drv_ctx qi; };
+static int jobs, mapped, fail_enqueue;
+static void *qi_cache_alloc(gfp_t g) { (void)g; jobs++; return malloc(768); }
+static void qi_cache_free(void *p) { jobs--; free(p); }
+static u64 dma_map_single(struct device *d, void *p, size_t n, int dir) { (void)d; (void)dir; mapped += n; return (uintptr_t)p; }
+static void dma_unmap_single(struct device *d, u64 a, size_t n, int dir) { (void)d; (void)a; (void)dir; mapped -= n; }
+static bool dma_mapping_error(struct device *d, u64 a) { (void)d; return !a; }
+static struct sk_buff *out_skb, *in_skb; static int result;
+static void xfrm_output_resume(void *sk, struct sk_buff *s, int err) { (void)sk; out_skb = s; result = err; }
+static void xfrm_input_resume(struct sk_buff *s, int nh) { in_skb = s; result = nh; }
+static int caam_qi_enqueue(struct device *d, struct caam_drv_req *req);
+"""
+
+JOB_HARNESS = r"""
+static u32 sec_status; static struct caam_esp_sa sa; static bool encrypting;
+/* A SEC that xors, byte by byte in stream order, as the real one works in place. */
+static int caam_qi_enqueue(struct device *d, struct caam_drv_req *req)
+{
+	u8 *out = (u8 *)(uintptr_t)req->fd_sgt[0].a, *in = (u8 *)(uintptr_t)req->fd_sgt[1].a;
+	unsigned int out_len = req->fd_sgt[0].len, in_len = req->fd_sgt[1].len, n = 0, pad, i;
+
+	(void)d;
+	assert(!req->fd_sgt[0].last && req->fd_sgt[1].last);
+	if (fail_enqueue)
+		return -EAGAIN;
+	if (encrypting) {
+		pad = -(in_len + 2) & (sa.block_len - 1);
+		assert(out_len == 28u + sa.iv_len + in_len + pad + 2 + sa.icv_len);
+		memset(out, 0xee, 28 + sa.iv_len);		/* its own idea of the outer header */
+		*(u16 *)(out + 2) = htobe16(out_len);
+		for (n = 28 + sa.iv_len, i = 0; i < in_len; i++)
+			out[n++] = in[i] ^ 0x5a;
+		for (i = 1; i <= pad; i++)
+			out[n++] = i ^ 0x5a;
+		out[n++] = pad ^ 0x5a;
+		out[n++] = 4 ^ 0x5a;
+		memset(out + n, 0xcc, sa.icv_len);
+	} else {
+		assert(in[0] == 0x45 && in_len == ntohs(((struct iphdr *)in)->tot_len));
+		assert(out == in + 28 + sa.iv_len && out + out_len <= in + in_len);
+		in += 28 + sa.iv_len;
+		in_len -= 28 + sa.iv_len + sa.icv_len;
+		assert(out_len >= in_len - 2);
+		in_len -= 2 + (in[in_len - 2] ^ 0x5a);
+		for (i = 0; i < in_len; i++)
+			out[i] = in[i] ^ 0x5a;
+	}
+	req->cbk(req, sec_status);
+	return 0;
+}
+int main(void)
+{
+	static const u8 kinds[][3] = { { 8, 4, 16 }, { 8, 4, 8 }, { 16, 16, 12 }, { 16, 16, 32 }, { 8, 8, 12 } };
+	static u8 room[2048], orig[1500];
+
+	for (unsigned int k = 0; k < ARRAY_SIZE(kinds); k++)
+	for (unsigned int len = 20; len <= 1400; len++) {
+		unsigned int hlen = 28 + kinds[k][0], tail;
+		struct sk_buff s = { .head = room + 64 };
+		struct iphdr *ip = (void *)orig, outer = { .version = 4, .ihl = 5, .tos = 0x2e, .ttl = 33, .id = 77 };
+
+		sa.iv_len = kinds[k][0]; sa.block_len = kinds[k][1]; sa.icv_len = kinds[k][2];
+		for (unsigned int i = 0; i < len; i++) orig[i] = i * 7 + len;
+		ip->version = 4; ip->ihl = 5; ip->tot_len = htons(len);
+		tail = (-(len + 2) & (sa.block_len - 1)) + 2 + sa.icv_len;
+		memset(room, 0xa5, sizeof(room));
+		/* exactly the room XFRM reserves: a byte more overwrites a guard byte */
+		s.net = s.head; s.data = s.net + hlen; s.mac = s.net + 9; s.len = len; s.end = s.data + len + tail;
+		memcpy(s.net, &outer, 20);
+		memcpy(s.data, orig, len);
+		encrypting = true; sec_status = 0;
+		assert(caam_esp_output(&sa, &s) == -EINPROGRESS && out_skb == &s && !result);
+		outer.protocol = 50;
+		assert(s.data == s.net && s.len == hlen + len + tail && !memcmp(s.net, &outer, 20));	/* XFRM's header is back */
+		for (int i = 0; i < 64; i++) assert(room[i] == 0xa5 && s.end[i] == 0xa5);
+
+		ip_hdr(&s)->tot_len = htons(s.len);			/* ip_local_out(), ip_rcv() */
+		outer = *ip_hdr(&s);
+		__skb_pull(&s, 20);
+		encrypting = false;
+		assert(caam_esp_input(&sa, &s) == -EINPROGRESS && in_skb == &s && result == 4);
+		assert(s.len == len && s.trans == s.data && !memcmp(s.data, orig, len) && !memcmp(s.net, &outer, 20));
+		for (int i = 0; i < 64; i++) assert(room[i] == 0xa5 && s.end[i] == 0xa5);
+		assert(!jobs && !mapped);
+	}
+	{
+		struct sk_buff s = { .head = room, .end = room + 2048, .net = room + 100, .data = room + 136, .mac = room + 109, .len = 100 }, t;
+		struct iphdr *ip = (void *)s.data;
+
+		sa.iv_len = 8; sa.block_len = 4; sa.icv_len = 16; encrypting = true;
+		memset(room, 0, sizeof(room));
+		ip->version = 4; ip->ihl = 5; ip->tot_len = htons(100);
+		t = s; sec_status = 0x50000008; assert(caam_esp_output(&sa, &t) == -EINPROGRESS && result == -EIO);
+		memset(room, 0, sizeof(room)); sec_status = 0;
+		ip->version = 6; ip->ihl = 5; ip->tot_len = htons(100); t = s; assert(caam_esp_output(&sa, &t) == -EINVAL);
+		ip->version = 4; ip->tot_len = htons(99); t = s; assert(caam_esp_output(&sa, &t) == -EINVAL);
+		ip->tot_len = htons(100); t = s; t.net++; assert(caam_esp_output(&sa, &t) == -EINVAL);
+		fail_enqueue = 1; t = s; assert(caam_esp_output(&sa, &t) == -EAGAIN); fail_enqueue = 0;
+		t = s; t.net = t.data - 24; assert(caam_esp_input(&sa, &t) == -EINVAL);		/* IP options */
+		t = s; t.net = t.data - 20; t.len = 53; assert(caam_esp_input(&sa, &t) == -EINVAL);	/* too short */
+		assert(!jobs && !mapped);
+	}
+	{	/* what the SEC hands back for a forged, replayed or non-IPv4 packet */
+		struct esp_job *job; struct sk_buff s = { .head = room, .data = room + 100, .net = room + 80, .end = room + 2048, .len = 200 };
+		static const struct { u32 status; int want; } bad[] = { { 0x2000000a, -EBADMSG }, { 0x40000084, -EINVAL }, { 0x40000083, -EINVAL }, { 0, -EINVAL } };
+
+		memset(room, 0, sizeof(room));
+		for (unsigned int i = 0; i < ARRAY_SIZE(bad); i++) {
+			job = qi_cache_alloc(0); memset(job, 0, sizeof(*job)); job->skb = &s; job->req.drv_ctx = &sa.qi; job->out_len = 160; job->iv_len = 8;
+			esp_input_job_done(&job->req, bad[i].status);
+			assert(result == bad[i].want && in_skb == &s);
+		}
+		/* an authenticated packet whose IP header claims more than was decrypted */
+		s.data = room + 100; s.len = 200;
+		((struct iphdr *)(s.data + 16))->version = 4; ((struct iphdr *)(s.data + 16))->ihl = 5;
+		((struct iphdr *)(s.data + 16))->tot_len = htons(161);
+		job = qi_cache_alloc(0); memset(job, 0, sizeof(*job)); job->skb = &s; job->req.drv_ctx = &sa.qi; job->out_len = 160; job->iv_len = 8;
+		esp_input_job_done(&job->req, 0);
+		assert(result == -EINVAL);
+	}
+	return 0;
+}
+"""
+
+
+def job_harness(source):
+    struct = re.search(r"^struct esp_job \{.*?^};\n", source, re.M | re.S).group()
+    code = source[source.index("static struct sk_buff *esp_job_done("):]
+    quiet = "".join(f'#pragma GCC diagnostic ignored "-Wunused-{x}"\n' for x in ("function", "variable"))
+    return quiet + ESP_SHIM + JOB_SHIM + struct + code + JOB_HARNESS
+
+
+def test_packets_from_a_cpu_stay_inside_their_buffer(tmp_path):
+    build_and_run(tmp_path, job_harness(ESP.read_text()))
+
+
+@pytest.mark.parametrize("old,new", [
+    ("*ip_hdr(skb) = job.iph;", ";"),
+    ("ALIGN(skb->len + 2, sa->block_len)", "ALIGN(skb->len + 1, sa->block_len)"),
+    ("len > room ? 0 : len", "0 ? 0 : len"),
+    ("job->out_len = skb->len - hlen - sa->icv_len;", "job->out_len = skb->len;"),
+])
+def test_the_packet_test_notices_known_mistakes(tmp_path, old, new):
+    source = ESP.read_text()
+    assert source.count(old) == 1
+    with pytest.raises(AssertionError, match="Assertion"):
+        build_and_run(tmp_path, job_harness(source.replace(old, new)))
 
 
 XFRM_HARNESS = r"""

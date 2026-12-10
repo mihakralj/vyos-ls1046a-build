@@ -1335,8 +1335,7 @@ bool ask_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 struct xfrm_state;
 struct caam_esp_params;
 int  ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p);
-int  ask_xfrm_init(void);
-void ask_xfrm_exit(void);
+void ask_xfrm_attach(void);
 
 /* ------------------------------------------------------------------------- */
 /* ask_caam.c — CAAM QI descriptor sharing                                    */
