@@ -1,5 +1,5 @@
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index 6780adc77..f09c084ff 100644
+index 5eb293e0c..dd1971b39 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 @@ -3267,8 +3267,6 @@ static int dpaa_eth_poll(struct napi_struct *napi, int budget)
@@ -50,7 +50,7 @@ index 6780adc77..f09c084ff 100644
  
  	if (unlikely(dpaa_eth_napi_schedule(percpu_priv, portal, sched_napi)))
  		return qman_cb_dqrr_stop;
-@@ -3804,7 +3803,6 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
+@@ -3812,7 +3811,6 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
  	if (likely(fd_format == qm_fd_contig)) {
  		xdp_act = dpaa_run_xdp(priv, (struct qm_fd *)fd, vaddr,
  				       dpaa_fq, &xdp_meta_len);

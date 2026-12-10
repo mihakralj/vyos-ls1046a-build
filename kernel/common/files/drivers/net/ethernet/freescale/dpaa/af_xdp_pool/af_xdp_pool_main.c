@@ -571,7 +571,8 @@ static bool af_xdp_pool_rx_hook(struct dpaa_priv *priv,
 		 * frame_sz, which a full-size frame at this headroom overruns.
 		 */
 		pcpu = this_cpu_ptr(priv->percpu_priv);
-		skb = napi_alloc_skb(&pcpu->np.napi, len);
+		if (netif_running(priv->net_dev))
+			skb = napi_alloc_skb(&pcpu->np.napi, len);
 		if (skb) {
 			skb_put_data(skb, xdp->data, len);
 			xsk_buff_free(xdp);
@@ -1152,6 +1153,10 @@ static void af_xdp_pool_napi_tx_zc(struct dpaa_priv *priv)
 	u16 q;
 
 	if (!priv)
+		return;
+
+	/* A stopped Tx port never confirms, which would hold up detach. */
+	if (!netif_running(priv->net_dev))
 		return;
 
 	port = smp_load_acquire(&priv->xsk_port);

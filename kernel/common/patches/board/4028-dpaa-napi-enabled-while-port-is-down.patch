@@ -1,0 +1,176 @@
+diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+index b48ec39da..5eb293e0c 100644
+--- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
++++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+@@ -3325,9 +3325,6 @@ if (cleaned < budget) {
+ 
+ 		if (portal)
+ 			qman_p_irqsource_add(portal, QM_PIRQ_DQRI);
+-	} else if (np->down && portal) {
+-		WRITE_ONCE(np->p, NULL);
+-		qman_p_irqsource_add(portal, QM_PIRQ_DQRI);
+ 	}
+ 
+ 	/* M3-3 step 4 (patch 0084) / step 7 sub-increment 5 (0103c):
+@@ -3752,6 +3749,14 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
+ 	if (unlikely(dpaa_eth_napi_schedule(percpu_priv, portal, sched_napi)))
+ 		return qman_cb_dqrr_stop;
+ 
++	/* The NAPI also runs while the port is down, see dpaa_napi_add() */
++	if (unlikely(!netif_running(net_dev))) {
++		percpu_stats->rx_dropped++;
++		if (addr)
++			dpaa_fd_release(net_dev, fd);
++		return qman_cb_dqrr_consume;
++	}
++
+ 	/* Make sure we didn't run out of buffers */
+ 	if (unlikely(dpaa_eth_refill_bpools(priv))) {
+ 		/* Unable to refill the buffer pool due to insufficient
+@@ -3946,32 +3951,6 @@ static const struct dpaa_fq_cbs dpaa_fq_cbs = {
+ 	.egress_ern = { .cb = { .ern = egress_ern } }
+ };
+ 
+-static void dpaa_eth_napi_enable(struct dpaa_priv *priv)
+-{
+-	struct dpaa_percpu_priv *percpu_priv;
+-	int i;
+-
+-	for_each_online_cpu(i) {
+-		percpu_priv = per_cpu_ptr(priv->percpu_priv, i);
+-
+-		percpu_priv->np.down = false;
+-		napi_enable(&percpu_priv->np.napi);
+-	}
+-}
+-
+-static void dpaa_eth_napi_disable(struct dpaa_priv *priv)
+-{
+-	struct dpaa_percpu_priv *percpu_priv;
+-	int i;
+-
+-	for_each_online_cpu(i) {
+-		percpu_priv = per_cpu_ptr(priv->percpu_priv, i);
+-
+-		percpu_priv->np.down = true;
+-		napi_disable(&percpu_priv->np.napi);
+-	}
+-}
+-
+ /* Bound what the MAC admits by the MTU (two VLAN tags of slack, 1500 floor for
+  * PPPoE/VLAN ingress). Frames longer than one RX buffer arrive as multi-buffer
+  * scatter-gather FDs (sg_fd_to_skb()), so the buffer size is not a bound; the
+@@ -3998,7 +3977,6 @@ static int dpaa_open(struct net_device *net_dev)
+ 
+ 	priv = netdev_priv(net_dev);
+ 	mac_dev = priv->mac_dev;
+-	dpaa_eth_napi_enable(priv);
+ 
+ 	err = dpaa_apply_max_frame(priv, net_dev->mtu);
+ 	if (err)
+@@ -4032,21 +4010,6 @@ static int dpaa_open(struct net_device *net_dev)
+ 	phylink_disconnect_phy(mac_dev->phylink);
+ 
+ phy_init_failed:
+-	dpaa_eth_napi_disable(priv);
+-
+-	return err;
+-}
+-
+-static int dpaa_eth_stop(struct net_device *net_dev)
+-{
+-	struct dpaa_priv *priv;
+-	int err;
+-
+-	err = dpaa_stop(net_dev);
+-
+-	priv = netdev_priv(net_dev);
+-	dpaa_eth_napi_disable(priv);
+-
+ 	return err;
+ }
+ 
+@@ -4096,8 +4059,6 @@ static int dpaa_setup_xdp(struct net_device *net_dev, struct netdev_bpf *bpf)
+ {
+ 	struct dpaa_priv *priv = netdev_priv(net_dev);
+ 	struct bpf_prog *old_prog;
+-	int err;
+-	bool up;
+ 
+ 	/* S/G fragments are not supported in XDP-mode */
+ 	if (bpf->prog && !xdp_validate_mtu(priv, net_dev->mtu)) {
+@@ -4105,23 +4066,13 @@ static int dpaa_setup_xdp(struct net_device *net_dev, struct netdev_bpf *bpf)
+ 		return -EINVAL;
+ 	}
+ 
+-	up = netif_running(net_dev);
+-
+-	if (up)
+-		dpaa_eth_stop(net_dev);
+-
++	/* No port restart: the poll runs the program with BHs off, and the final
++	 * put frees it after an RCU grace period.
++	 */
+ 	old_prog = xchg(&priv->xdp_prog, bpf->prog);
+ 	if (old_prog)
+ 		bpf_prog_put(old_prog);
+ 
+-	if (up) {
+-		err = dpaa_open(net_dev);
+-		if (err) {
+-			NL_SET_ERR_MSG_MOD(bpf->extack, "dpaa_open() failed");
+-			return err;
+-		}
+-	}
+-
+ 	return 0;
+ }
+ 
+@@ -4385,7 +4336,7 @@ return 0;
+ static const struct net_device_ops dpaa_ops = {
+ 	.ndo_open = dpaa_open,
+ 	.ndo_start_xmit = dpaa_start_xmit,
+-	.ndo_stop = dpaa_eth_stop,
++	.ndo_stop = dpaa_stop,
+ 	.ndo_tx_timeout = dpaa_tx_timeout,
+ 	.ndo_get_stats64 = dpaa_get_stats64,
+ 	.ndo_set_mac_address = dpaa_set_mac_address,
+@@ -4405,6 +4356,10 @@ static const struct net_device_ops dpaa_ops = {
+ #endif
+ };
+ 
++/* Enabled for the life of the netdev, not from open to stop. The QMan portal
++ * is shared: a late frame for a port whose NAPI is disabled would stay at the
++ * head of the DQRR with the portal masked and stall every port on that CPU.
++ */
+ static int dpaa_napi_add(struct net_device *net_dev)
+ {
+ 	struct dpaa_priv *priv = netdev_priv(net_dev);
+@@ -4415,6 +4370,7 @@ static int dpaa_napi_add(struct net_device *net_dev)
+ 		percpu_priv = per_cpu_ptr(priv->percpu_priv, cpu);
+ 
+ 		netif_napi_add(net_dev, &percpu_priv->np.napi, dpaa_eth_poll);
++		napi_enable(&percpu_priv->np.napi);
+ 	}
+ 
+ 	return 0;
+@@ -4429,6 +4385,7 @@ static void dpaa_napi_del(struct net_device *net_dev)
+ 	for_each_possible_cpu(cpu) {
+ 		percpu_priv = per_cpu_ptr(priv->percpu_priv, cpu);
+ 
++		napi_disable(&percpu_priv->np.napi);
+ 		__netif_napi_del(&percpu_priv->np.napi);
+ 	}
+ 	synchronize_net();
+diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
+index f2af0c101..5451d6a4e 100644
+--- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
++++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
+@@ -108,7 +108,6 @@ struct dpaa_ern_cnt {
+ struct dpaa_napi_portal {
+ 	struct napi_struct napi;
+ 	struct qman_portal *p;
+-	bool down;
+ 	int xdp_act;
+ };
+ 
