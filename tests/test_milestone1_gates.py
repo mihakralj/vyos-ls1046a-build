@@ -85,6 +85,9 @@ STAGED_VERSIONS = {
     "openssh-sftp-server": "1:10.6p2-1+vyos0",
     "wireguard-tools": "1.0.20260223-2+vyos0",
     "vyos-http-api-tools": "2.9+mcp1",
+    "squid": "7.8-1",
+    "squid-common": "7.8-1",
+    "haproxy": "3.4.9-1",
 }
 
 
@@ -110,7 +113,7 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         ("frr", "10.7.1-1"),
         ("suricata", "7.0.10-1"),
         *((p, "1") for p in ("e2fsprogs", "util-linux-extra", "wtmpdb", "libpam-wtmpdb",
-                             "lastlog2", "libpam-lastlog2")),
+                             "lastlog2", "libpam-lastlog2", "openssl-provider-fips")),
     ]
     stanzas = [
         f"Package: {p}\nStatus: install ok installed\nVersion: {v}\n"
@@ -344,6 +347,9 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
         "openssh-sftp-server": "openssh-sftp-server_10.6p2-1+vyos0_arm64.deb",
         "wireguard-tools": "wireguard-tools_1.0.20260223-2+vyos0_arm64.deb",
         "vyos-http-api-tools": "vyos-http-api-tools_2.9+mcp1_arm64.deb",
+        "squid": "squid_7.8-1_arm64.deb",
+        "squid-common": "squid-common_7.8-1_all.deb",
+        "haproxy": "haproxy_3.4.9-1_arm64.deb",
     }
     for label, fname in required.items():
         _build_dummy_deb(pkg_dir / fname, label)

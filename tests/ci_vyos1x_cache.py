@@ -54,6 +54,7 @@ class PackageBuild:
             "ci-build-openssh.sh",
             "ci-build-wireguard-tools.sh",
             "ci-build-vyatta-cfg.sh",
+            "ci-build-debian-testing.sh",
         ):
             path = self.bin / name
             path.write_text("#!/bin/sh\nexit 0\n")
