@@ -785,6 +785,50 @@ def test_steady_state_reconcile_never_takes_commit_lock(tmp_path, monkeypatch):
     assert not fan.verification_path().exists() and script.PENDING.exists()
 
 
+def test_broken_fan_does_not_hold_the_commit_lock(tmp_path, monkeypatch):
+    fan, daemon, ctrl, _ = controller_fixture(tmp_path, monkeypatch, 'fan_pid_broken_fan_lock_test')
+    clock = [1000.0]
+    monkeypatch.setattr(fan, 'clock_now', lambda: clock[0])
+    monkeypatch.setattr(daemon, 'clock_now', lambda: clock[0])
+    monkeypatch.setattr(daemon.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(daemon, 'i2c_read_byte', lambda *args: 255)
+    fan.write_verification(fan.read_snapshot())
+    script = load_script(monkeypatch, ROOT / 'data/vyos-1x-files/src/conf_mode/system_hardware_fan.py',
+                         'fan_conf_broken_fan_lock_test')
+    script.PENDING = fan.PENDING
+
+    class FakeConfig:
+        def get_config_tree(self, effective=False):
+            return {}
+
+        def get_config_dict(self, path, effective=False, get_first_key=False):
+            return {}
+
+    script.Config = FakeConfig
+    locks = []
+    monkeypatch.setattr(script, 'acquire_commit_lock_file', lambda: (locks.append(clock[0]), (object(), ''))[1])
+
+    def tick():
+        clock[0] += 2
+        pwm = ctrl.step()[0]['fan1']
+        script.reconcile()
+        return pwm
+
+    tick()
+    assert tick() < 255 and locks == []
+    # No acknowledgement comes from a controller with a dead fan. One locked pass records
+    # PENDING; holding the lock every 2 s after that would reject operator commits.
+    monkeypatch.setattr(daemon, 'fan_rpm', lambda *args: 0)
+    assert {tick() for _ in range(60)} == {255}
+    assert len(locks) == 1 and script.PENDING.exists()
+    fan.read_verification(fan.read_snapshot())
+    # The repaired fan is acknowledged, and the lock is taken once more to clear PENDING.
+    monkeypatch.setattr(daemon, 'fan_rpm', lambda *args: 1000)
+    for _ in range(30):
+        pwm = tick()
+    assert pwm < 255 and not script.PENDING.exists() and len(locks) == 2
+
+
 def test_reconcile_waits_for_boot_lock_and_retries_failure(tmp_path, monkeypatch):
     fan, _ = modules(monkeypatch)
     fan.STATE = tmp_path / 'state'
