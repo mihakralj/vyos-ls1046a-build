@@ -27,15 +27,14 @@ for source in "$RUNNER_WORKSPACE" "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
   }
   target="$ROOT$source"
   mkdir -p "$target"
-  if mountpoint -q "$target"; then
-    mounted_source="$(findmnt -rn -o SOURCE --target "$target")"
-    if [[ "$mounted_source" != "$source" ]]; then
-      umount "$target"
-      mount --bind "$source" "$target"
-    fi
-  else
-    mount --bind "$source" "$target"
+  # A parent bind may already expose this path; do not stack redundant mounts.
+  if [[ "$source" -ef "$target" ]]; then
+    continue
   fi
+  if mountpoint -q "$target"; then
+    umount --recursive "$target"
+  fi
+  mount --bind "$source" "$target"
 done
 
 echo "### Trixie chroot prepared at $ROOT"

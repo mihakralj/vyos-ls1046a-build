@@ -435,7 +435,7 @@ def test_native_trixie_build_host_and_apt_policy():
     workflow = (REPO_ROOT / ".github/workflows/auto-build.yml").read_text(encoding="utf-8")
     assert "DEBIAN_DIST: trixie" in workflow
     assert "bash bin/ci-check-build-distro.sh" in workflow
-    assert "chroot /mnt/builds/trixie-work/builder" in workflow
+    assert "sudo -E bash bin/ci-run-trixie-step.sh {0}" in workflow
     assert "bash bin/ci-prepare-trixie-chroot.sh" in workflow
 
     checker = (REPO_ROOT / "bin/ci-check-build-distro.sh").read_text(encoding="utf-8")
