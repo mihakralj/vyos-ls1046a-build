@@ -1,7 +1,7 @@
 # ASK2 source tree — `kernel/ask/`
 
-**Status:** shipping. `ask.ko` is built into **every** image and reaches
-10.259 Gbps line rate at 0.16% CPU on silicon. Execution plan:
+**Status:** shipping. `ask.ko` is built into **every** image. Measured results:
+[`benchmarks.md`](../../benchmarks.md). Execution plan:
 [`plans/ASK2-MASTER-PLAN.md`](../../plans/ASK2-MASTER-PLAN.md).
 Architecture index:
 [`specs/ask2-rewrite-spec.md`](../../specs/ask2-rewrite-spec.md).
@@ -47,8 +47,9 @@ kernel/ask/
 │   ├── ask_flow.c             # flow table (rhashtable)
 │   ├── ask_flow_offload.c     # nf_flow_table / TC_SETUP_FT backend
 │   ├── ask_neigh.c            # arp_tbl + nd_tbl netevent notifier
-│   ├── ask_bridge.c           # switchdev (stub — T-M6-2)
+│   ├── ask_bridge.c           # bridge and IRB offload
 │   ├── ask_xfrm.c             # xfrmdev_ops IPsec (stub — T-M6-4)
+│   ├── ask_align.c ask_vlan_cc.c
 │   ├── ask_caam.c ask_op.c ask_stats.c ask_debugfs.c
 │   ├── ask_trace.h
 │   ├── include/               # ask_internal.h, ask_fman_caps.h,

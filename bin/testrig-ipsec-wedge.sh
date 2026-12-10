@@ -17,6 +17,7 @@
 # Env:   MODE=plain|natt|frag|v6  REPS=10  DUR=20  STREAMS=4  DIR=up|down|bidir  DISENGAGE=1 (disengage ASK2 on
 #        eth3/eth4 for the run, as in the original report; re-engaged by teardown)  SER_HOST, SER_PORT (serial relay)
 #        IPERF_EXTRA (extra iperf3 client flags, e.g. "-b 250M" per stream)
+#        RIG_NS (generator network namespace that faces the DUT, e.g. $VENDOR_NS; empty = root namespace)
 #        Hosts and key from bin/testrig-env.sh (DUT, GEN1, GEN2, RIG_KEY, SER_HOST); OUT directory for the logs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,8 +28,10 @@ SER_HOST=${SER_HOST:?set SER_HOST (serial relay)} SER_PORT=${SER_PORT:?set SER_P
 OUT=${OUT:-$RIG_OUT/ipsec-wedge-$MODE-$(date -u +%Y%m%d-%H%M%S)}
 SSHO=(-n -o BatchMode=yes -o ConnectTimeout=8 -o IdentitiesOnly=yes ${RIG_KEY:+-i "$RIG_KEY"})
 d(){ ssh "${SSHO[@]}" "$DUT" "$@"; }
-g1(){ ssh "${SSHO[@]}" "$GEN1" "$@"; }
-g2(){ ssh "${SSHO[@]}" "$GEN2" "$@"; }
+# RIG_NS set: the generators' commands run as root inside that network namespace
+gen(){ local h=$1; shift; if [ -n "${RIG_NS:-}" ]; then ssh "${SSHO[@]}" "$h" "sudo ip netns exec $RIG_NS bash -c ${*@Q}"; else ssh "${SSHO[@]}" "$h" "$@"; fi; }
+g1(){ gen "$GEN1" "$*"; }
+g2(){ gen "$GEN2" "$*"; }
 
 if [ "$MODE" = v6 ]; then
   L=fd99:2::185 R=fd99:2::113 LNET=fd99:1::/64 RNET=fd99:201::/64 RIN=fd99:201::113 DUT3=fd99:1::185 IP="ip -6" PING="ping -6"
@@ -121,7 +124,7 @@ run(){
   setup | tee "$OUT/setup.txt"
   local i r flag=${IPERF_EXTRA:-}; case $DIR in down) flag+=" -R" ;; bidir) flag+=" --bidir" ;; esac
   for i in $(seq 1 "$REPS"); do
-    r=$(g1 "timeout $((DUR + 20)) iperf3 -c $RIN -p 5277 -P $STREAMS -t $DUR $flag -f g 2>&1 | grep -E 'SUM.*(receiver|sender)|error' | tail -2 | tr -s ' ' | tr '\n' ' '" || true)
+    r=$(g1 "timeout $((DUR + 20)) iperf3 -c $RIN -p 5277 -P $STREAMS -t $DUR $flag -f g 2>&1 | grep -E '(receiver|sender)|error' | tail -2 | tr -s ' ' | tr '\n' ' '" || true)
     if d true 2>/dev/null || { sleep 15; d true 2>/dev/null; }; then
       echo "rep $i $(date -u +%T) ok ${r:-no-result}"; continue
     fi

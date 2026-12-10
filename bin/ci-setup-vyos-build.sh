@@ -530,14 +530,6 @@ mkdir -p "$CHROOT/lib/systemd/system-shutdown"
 cp board/scripts/ls1046a-poweroff "$CHROOT/lib/systemd/system-shutdown/ls1046a-poweroff"
 chmod +x "$CHROOT/lib/systemd/system-shutdown/ls1046a-poweroff"
 
-### VPP/DPAA1 post-start: fix defunct interface MTU for AF_XDP TX
-mkdir -p "$CHROOT/etc/systemd/system/vpp.service.d"
-rm -f "$CHROOT/usr/local/bin/vpp-dpaa-rebind" \
-  "$CHROOT/etc/systemd/system/vpp.service.d/dpaa-rebind.conf"
-cp board/scripts/vpp-post-start.sh "$CHROOT/usr/local/bin/vpp-post-start.sh"
-chmod +x "$CHROOT/usr/local/bin/vpp-post-start.sh"
-cp board/systemd/vpp-post-start.conf "$CHROOT/etc/systemd/system/vpp.service.d/post-start.conf"
-
 ### Chroot hooks (from extracted data files)
 # 95: set /etc/hostname=vyos + force vyos user password BEFORE live-config runs
 cp data/hooks/95-vyos-hostname.chroot "$HOOKS/95-vyos-hostname.chroot"

@@ -1,0 +1,262 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Miha Kralj <miha.kralj@outlook.com>
+Date: Thu, 10 Dec 2026 08:51:38 +0000
+Subject: [PATCH] xfrm: packet offload for a device that only does the crypto
+
+The SEC owns an offloaded SA's sequence numbers and replay window, so packets
+that reach a CPU must go through it too. It knows nothing of routes, policies
+or lifetimes. A driver sets XFRM_DEV_OFFLOAD_FLAG_CPU for that: packets then take
+the normal XFRM path, with two new xfrmdev_ops in place of the type's input and
+output functions.
+
+- Plaintext never reaches a device queue.
+- A policy with the flag is checked in software. Without it, XFRM accepts a
+  plaintext packet for an offloaded policy, as "already checked by hardware".
+- The flag outlives the offload type, which a port going down resets: software
+  crypto must not take over sequence numbers the device has used.
+
+- An inbound SA with an interface ID (VTI) is allowed for a driver with the new
+  input op: XFRM finds the interface and checks its policies as without offload.
+
+Nothing changes for drivers that do not set the flag.
+
+Patch-Name: 4034-xfrm-packet-offload-crypto-only-device.patch
+Upstream-Status: Inappropriate
+Risk-Tier: B
+---
+ include/linux/netdevice.h |  5 +++++
+ include/net/xfrm.h        | 26 ++++++++++++++++++++++++++
+ net/xfrm/xfrm_device.c    | 39 ++++++++++++++++++++++++++++++++++-----
+ net/xfrm/xfrm_input.c     |  5 ++++-
+ net/xfrm/xfrm_output.c    | 13 ++++++++-----
+ net/xfrm/xfrm_policy.c    |  4 ++--
+ 6 files changed, 79 insertions(+), 13 deletions(-)
+
+diff --git a/include/linux/netdevice.h b/include/linux/netdevice.h
+index d367760b9..db9e40e91 100644
+--- a/include/linux/netdevice.h
++++ b/include/linux/netdevice.h
+@@ -1036,6 +1036,11 @@ struct xfrmdev_ops {
+ 	int	(*xdo_dev_policy_add) (struct xfrm_policy *x, struct netlink_ext_ack *extack);
+ 	void	(*xdo_dev_policy_delete) (struct xfrm_policy *x);
+ 	void	(*xdo_dev_policy_free) (struct xfrm_policy *x);
++	/* Packet offload with XFRM_DEV_OFFLOAD_FLAG_CPU: in place of the type's
++	 * functions, with the same contract.
++	 */
++	int	(*xdo_dev_packet_output)(struct xfrm_state *x, struct sk_buff *skb);
++	int	(*xdo_dev_packet_input)(struct xfrm_state *x, struct sk_buff *skb);
+ };
+ #endif
+ 
+diff --git a/include/net/xfrm.h b/include/net/xfrm.h
+index 7479fe2ca..c53a32a2b 100644
+--- a/include/net/xfrm.h
++++ b/include/net/xfrm.h
+@@ -144,6 +144,13 @@ enum {
+ 
+ enum {
+ 	XFRM_DEV_OFFLOAD_FLAG_ACQ = 1,
++	/* Set by a driver whose device does the crypto, the sequence numbers
++	 * and the replay window, and nothing else. Packets that reach a CPU
++	 * take the normal XFRM path around it, and XFRM checks the policies.
++	 * Never cleared, unlike the type and the device: software crypto would
++	 * repeat sequence numbers that the device has used.
++	 */
++	XFRM_DEV_OFFLOAD_FLAG_CPU = 2,
+ };
+ 
+ struct xfrm_dev_offload {
+@@ -167,6 +174,13 @@ struct xfrm_dev_offload {
+ 	u8			flags : 2;
+ };
+ 
++/* Packet offload that takes packets out of the XFRM path */
++static inline bool xfrm_dev_offload_bypass(const struct xfrm_dev_offload *xso)
++{
++	return xso->type == XFRM_DEV_OFFLOAD_PACKET &&
++	       !(xso->flags & XFRM_DEV_OFFLOAD_FLAG_CPU);
++}
++
+ struct xfrm_mode {
+ 	u8 encap;
+ 	u8 family;
+@@ -2099,6 +2113,8 @@ int xfrm_dev_policy_add(struct net *net, struct xfrm_policy *xp,
+ 			struct xfrm_user_offload *xuo, u8 dir,
+ 			struct netlink_ext_ack *extack);
+ bool xfrm_dev_offload_ok(struct sk_buff *skb, struct xfrm_state *x);
++int xfrm_dev_packet_output(struct xfrm_state *x, struct sk_buff *skb);
++int xfrm_dev_packet_input(struct xfrm_state *x, struct sk_buff *skb);
+ void xfrm_dev_state_delete(struct xfrm_state *x);
+ void xfrm_dev_state_free(struct xfrm_state *x);
+ 
+@@ -2197,6 +2213,16 @@ static inline bool xfrm_dev_offload_ok(struct sk_buff *skb, struct xfrm_state *x
+ 	return false;
+ }
+ 
++static inline int xfrm_dev_packet_output(struct xfrm_state *x, struct sk_buff *skb)
++{
++	return -EOPNOTSUPP;
++}
++
++static inline int xfrm_dev_packet_input(struct xfrm_state *x, struct sk_buff *skb)
++{
++	return -EOPNOTSUPP;
++}
++
+ static inline void xfrm_dev_state_advance_esn(struct xfrm_state *x)
+ {
+ }
+diff --git a/net/xfrm/xfrm_device.c b/net/xfrm/xfrm_device.c
+index 4719aba33..f00adda8e 100644
+--- a/net/xfrm/xfrm_device.c
++++ b/net/xfrm/xfrm_device.c
+@@ -260,11 +260,6 @@ int xfrm_dev_state_add(struct net *net, struct xfrm_state *x,
+ 		return -EINVAL;
+ 	}
+ 
+-	if (xuo->flags & XFRM_OFFLOAD_INBOUND && x->if_id) {
+-		NL_SET_ERR_MSG(extack, "XFRM if_id is not supported in RX path");
+-		return -EINVAL;
+-	}
+-
+ 	is_packet_offload = xuo->flags & XFRM_OFFLOAD_PACKET;
+ 
+ 	/* We don't yet support TFC padding. */
+@@ -306,6 +301,14 @@ int xfrm_dev_state_add(struct net *net, struct xfrm_state *x,
+ 		return (is_packet_offload) ? -EINVAL : 0;
+ 	}
+ 
++	/* With xdo_dev_packet_input, XFRM finds the interface itself. */
++	if (xuo->flags & XFRM_OFFLOAD_INBOUND && x->if_id &&
++	    !dev->xfrmdev_ops->xdo_dev_packet_input) {
++		NL_SET_ERR_MSG(extack, "XFRM if_id is not supported in RX path");
++		dev_put(dev);
++		return -EINVAL;
++	}
++
+ 	if (!is_packet_offload && x->props.flags & XFRM_STATE_ESN &&
+ 	    !dev->xfrmdev_ops->xdo_dev_state_advance_esn) {
+ 		NL_SET_ERR_MSG(extack, "Device doesn't support offload with ESN");
+@@ -416,6 +419,32 @@ int xfrm_dev_policy_add(struct net *net, struct xfrm_policy *xp,
+ }
+ EXPORT_SYMBOL_GPL(xfrm_dev_policy_add);
+ 
++int xfrm_dev_packet_output(struct xfrm_state *x, struct sk_buff *skb)
++{
++	struct net_device *dev;
++	int err = -ENODEV;
++
++	rcu_read_lock();
++	dev = READ_ONCE(x->xso.dev);
++	if (dev)
++		err = dev->xfrmdev_ops->xdo_dev_packet_output(x, skb);
++	rcu_read_unlock();
++	return err;
++}
++
++int xfrm_dev_packet_input(struct xfrm_state *x, struct sk_buff *skb)
++{
++	struct net_device *dev;
++	int err = -ENODEV;
++
++	rcu_read_lock();
++	dev = READ_ONCE(x->xso.dev);
++	if (dev)
++		err = dev->xfrmdev_ops->xdo_dev_packet_input(x, skb);
++	rcu_read_unlock();
++	return err;
++}
++
+ bool xfrm_dev_offload_ok(struct sk_buff *skb, struct xfrm_state *x)
+ {
+ 	int mtu;
+diff --git a/net/xfrm/xfrm_input.c b/net/xfrm/xfrm_input.c
+index 58c153af6..495b2f825 100644
+--- a/net/xfrm/xfrm_input.c
++++ b/net/xfrm/xfrm_input.c
+@@ -660,7 +660,10 @@ int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
+ 			spin_unlock(&x->lock);
+ 			dev_hold(dev);
+ 
+-			nexthdr = x->type->input(x, skb);
++			if (x->xso.flags & XFRM_DEV_OFFLOAD_FLAG_CPU)
++				nexthdr = xfrm_dev_packet_input(x, skb);
++			else
++				nexthdr = x->type->input(x, skb);
+ 			if (nexthdr == -EINPROGRESS) {
+ 				if (async)
+ 					dev_put(dev);
+diff --git a/net/xfrm/xfrm_output.c b/net/xfrm/xfrm_output.c
+index 433ce19c2..610ff3081 100644
+--- a/net/xfrm/xfrm_output.c
++++ b/net/xfrm/xfrm_output.c
+@@ -503,7 +503,7 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
+ 	struct xfrm_state *x = dst->xfrm;
+ 	struct net *net = xs_net(x);
+ 
+-	if (err <= 0 || x->xso.type == XFRM_DEV_OFFLOAD_PACKET)
++	if (err <= 0 || xfrm_dev_offload_bypass(&x->xso))
+ 		goto resume;
+ 
+ 	do {
+@@ -560,7 +560,10 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
+ 			/* Inner headers are invalid now. */
+ 			skb->encapsulation = 0;
+ 
+-			err = x->type->output(x, skb);
++			if (x->xso.flags & XFRM_DEV_OFFLOAD_FLAG_CPU)
++				err = xfrm_dev_packet_output(x, skb);
++			else
++				err = x->type->output(x, skb);
+ 			if (err == -EINPROGRESS)
+ 				goto out;
+ 		}
+@@ -753,7 +756,7 @@ int xfrm_output(struct sock *sk, struct sk_buff *skb)
+ 	int family;
+ 	int err;
+ 
+-	family = (x->xso.type != XFRM_DEV_OFFLOAD_PACKET) ? x->outer_mode.family
++	family = !xfrm_dev_offload_bypass(&x->xso) ? x->outer_mode.family
+ 		: skb_dst(skb)->ops->family;
+ 
+ 	switch (family) {
+@@ -768,7 +771,7 @@ int xfrm_output(struct sock *sk, struct sk_buff *skb)
+ 		break;
+ 	}
+ 
+-	if (x->xso.type == XFRM_DEV_OFFLOAD_PACKET) {
++	if (xfrm_dev_offload_bypass(&x->xso)) {
+ 		if (!xfrm_dev_offload_ok(skb, x)) {
+ 			XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTERROR);
+ 			kfree_skb(skb);
+@@ -791,7 +794,7 @@ int xfrm_output(struct sock *sk, struct sk_buff *skb)
+ 
+ 	secpath_reset(skb);
+ 
+-	if (xfrm_dev_offload_ok(skb, x)) {
++	if (!(x->xso.flags & XFRM_DEV_OFFLOAD_FLAG_CPU) && xfrm_dev_offload_ok(skb, x)) {
+ 		struct sec_path *sp;
+ 
+ 		sp = secpath_set(skb);
+diff --git a/net/xfrm/xfrm_policy.c b/net/xfrm/xfrm_policy.c
+index b737139b3..400a53e89 100644
+--- a/net/xfrm/xfrm_policy.c
++++ b/net/xfrm/xfrm_policy.c
+@@ -2733,7 +2733,7 @@ static struct dst_entry *xfrm_bundle_create(struct xfrm_policy *policy,
+ 			if (xfrm[i]->props.smark.v || xfrm[i]->props.smark.m)
+ 				mark = xfrm_smark_get(fl->flowi_mark, xfrm[i]);
+ 
+-			if (xfrm[i]->xso.type != XFRM_DEV_OFFLOAD_PACKET)
++			if (!xfrm_dev_offload_bypass(&xfrm[i]->xso))
+ 				family = xfrm[i]->props.family;
+ 
+ 			oif = fl->flowi_oif ? : fl->flowi_l3mdev;
+@@ -3839,7 +3839,7 @@ int __xfrm_policy_check(struct sock *sk, int dir, struct sk_buff *skb,
+ 			tpp = stp;
+ 		}
+ 
+-		if (pol->xdo.type == XFRM_DEV_OFFLOAD_PACKET && sp == &dummy)
++		if (xfrm_dev_offload_bypass(&pol->xdo) && sp == &dummy)
+ 			/* This policy template was already checked by HW
+ 			 * and secpath was removed in __xfrm_policy_check2.
+ 			 */

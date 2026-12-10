@@ -5,9 +5,7 @@ Live planning, operational and reference documents. Retired documents live in
 what replaced it. `plans/` holds live documents only. New ASK2 planning goes
 into the master plan, not into new plan files.
 
-Last consolidated: 2026-10-15. Completed ASK2 work and old result tables are
-archived; the master plan is the only task queue. Full feature parity is
-still open, independently of routed/NAT/VLAN throughput parity.
+Last consolidated: 2026-12-10. Completed ASK2 work and old result tables are archived; the master plan is the only task queue. Open ASK2 capabilities are listed in its §1.2. `frontier-scorecard.jsonl` records each board gate per image.
 
 ## ASK2 backend and Frontier hardware offload
 
@@ -15,7 +13,6 @@ still open, independently of routed/NAT/VLAN throughput parity.
 |---|---|
 | [`ASK2-MASTER-PLAN.md`](ASK2-MASTER-PLAN.md) | **The authoritative VyOS Frontier task list:** one R&D build line, current kernel/package porting, ASK2 capability work, candidate hardware backends, VyView, dependencies, qualification and defects. Start here. |
 | VyView (planned) | Read-only integrated GUI for Frontier operational state and feature visibility; the master plan §4.10 U owns the design and delivery gates. |
-| [`ASK2-PRIORITIZED-TASKS.md`](ASK2-PRIORITIZED-TASKS.md) | Ordered P0–P10 view of the master plan with status, gates and rig constraints (snapshot 2026-10-21; subordinate to the master plan). |
 | [`ASK2-VENDOR-PARITY.md`](ASK2-VENDOR-PARITY.md) | Current comparison scope, paired 10×10 method, evidence still required and verdict contract. Old single-run and A6 tables are archived, not current acceptance. |
 | [`ASK2-VENDOR-ASK-REVIEW.md`](ASK2-VENDOR-ASK-REVIEW.md) | Review of vendor ASK mono-1.2.2 (CMM retired, flowtable adapter) and the recommendations R1–R14 it implies for ASK2. Accepted items move into the master plan. |
 | [`DUAL-DATAPLANE.md`](DUAL-DATAPLANE.md) | Binding runtime contract: S0/S1/S2 state machine, `offload ipv4\|ipv6` CLI, ASK↔VPP mutex, teardown checklist, open contract obligations. History in `archive/`. |
@@ -32,8 +29,8 @@ still open, independently of routed/NAT/VLAN throughput parity.
 
 | Document | Owns |
 |---|---|
-| [`VPP.md`](VPP.md) | Single-image VPP / AF_XDP dataplane: current state and configuration. |
-| [`VPP-AFXDP-ZC-FULLSPEED.md`](VPP-AFXDP-ZC-FULLSPEED.md) | AF_XDP zero-copy full-speed plan (open; current task IDs in master §4.5). |
+| [`VPP.md`](VPP.md) | VPP on this board: configuration, limits, measured results and checks. |
+| [`VPP-AFXDP-ZC-FULLSPEED.md`](VPP-AFXDP-ZC-FULLSPEED.md) | AF_XDP zero-copy plan: P2 to P4 passed on the board, P5 to P7 open (master §4.5). |
 
 ## Build, patches, operations
 

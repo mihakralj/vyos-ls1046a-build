@@ -82,6 +82,7 @@ STAGED_VERSIONS = {
     "openssh-server": "1:10.6p2-1+vyos0",
     "openssh-sftp-server": "1:10.6p2-1+vyos0",
     "wireguard-tools": "1.0.20260223-2+vyos0",
+    "vyos-http-api-tools": "2.9+mcp1",
 }
 
 
@@ -230,6 +231,27 @@ def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path, iso_manif
     assert "6.0.7-1+vyos0" in errs
 
 
+def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path, iso_manifest_module):
+    mod = iso_manifest_module
+    rootfs = tmp_path / "rootfs"
+    out = tmp_path / "out"
+    _make_complete_rootfs(rootfs)
+
+    status_p = rootfs / "var/lib/dpkg/status"
+    status_p.write_text(status_p.read_text().replace("2.9+mcp1", "2.9"))
+
+    rc = mod.main([
+        "--rootfs-dir", str(rootfs),
+        "--out-dir", str(out),
+        "--prefix", "vyos-no-mcp",
+        "--workspace", str(REPO_ROOT),
+    ])
+    assert rc == 1
+    manifest = json.loads((out / "vyos-no-mcp.release-manifest.json").read_text())
+    errs = "\n".join(manifest["audit"]["errors"])
+    assert "STOCK package 'vyos-http-api-tools'" in errs and "+mcp" in errs
+
+
 def test_strongswan_resolved_unpinned_and_patches_present():
     lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
     assert "_vl_latest_debian_tag https://salsa.debian.org/debian/strongswan.git" in lock
@@ -315,6 +337,7 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
         "openssh-server": "openssh-server_10.6p2-1+vyos0_arm64.deb",
         "openssh-sftp-server": "openssh-sftp-server_10.6p2-1+vyos0_arm64.deb",
         "wireguard-tools": "wireguard-tools_1.0.20260223-2+vyos0_arm64.deb",
+        "vyos-http-api-tools": "vyos-http-api-tools_2.9+mcp1_arm64.deb",
     }
     for label, fname in required.items():
         _build_dummy_deb(pkg_dir / fname, label)

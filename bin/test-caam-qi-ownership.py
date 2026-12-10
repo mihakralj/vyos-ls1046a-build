@@ -27,11 +27,17 @@ def function(source, prefix):
 def run(kernel, sanitize, check_pending, check_release, check_eqcr, check_crypto,
         check_init):
     source = (kernel / "drivers/crypto/caam/qi.c").read_text()
+    has_enqueue_cmd = "int caam_qi_enqueue_cmd(" in source
+    enqueue_impl = function(
+        source, "int caam_qi_enqueue_cmd" if has_enqueue_cmd else "int caam_qi_enqueue"
+    )
     prefixes = [
         "static int kill_fq",
-        "int caam_qi_enqueue",
         "static int empty_caam_fq",
     ]
+    if has_enqueue_cmd:
+        prefixes.append("int caam_qi_enqueue_cmd")
+    prefixes.append("int caam_qi_enqueue")
     if "int caam_drv_ctx_rel_checked(" in source:
         prefixes.append("int caam_drv_ctx_rel_checked")
     prefixes.append("void caam_drv_ctx_rel")
@@ -62,8 +68,7 @@ def run(kernel, sanitize, check_pending, check_release, check_eqcr, check_crypto
             subprocess.run([str(binary)], check=True, timeout=30)
             return
         if check_crypto:
-            enqueue = function(source, "int caam_qi_enqueue")
-            if "if (ret == -EBUSY)\n\t\tret = -EAGAIN;" not in enqueue:
+            if "if (ret == -EBUSY)\n\t\tret = -EAGAIN;" not in enqueue_impl:
                 raise ValueError("CAAM synchronous full-ring return changed")
             alg = (kernel / "drivers/crypto/caam/caamalg_qi.c").read_text()
             crypto = (kernel / "include/linux/crypto.h").read_text()
@@ -83,8 +88,10 @@ def run(kernel, sanitize, check_pending, check_release, check_eqcr, check_crypto
             )
             subprocess.run([str(binary)], check=True, timeout=30)
             return
-        if "qman_enqueue_fqid(" in function(source, "int caam_qi_enqueue"):
+        if "qman_enqueue_fqid(" in enqueue_impl:
             flags.append("-DTEST_CAAM_FQID")
+        if has_enqueue_cmd:
+            flags.append("-DTEST_CAAM_ENQUEUE_CMD")
         if check_eqcr:
             qman = (kernel / "drivers/soc/fsl/qbman/qman.c").read_text()
             qman_body = "\n".join(

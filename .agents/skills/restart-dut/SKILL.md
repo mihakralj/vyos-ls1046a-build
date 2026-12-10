@@ -21,9 +21,9 @@ the equivalent of pulling and re-inserting the plug.
 | **Smart-plug host** | `192.168.1.187` (Hubitat Maker API) |
 | **App ID** | `15` |
 | **Device ID** | `10` (DUT power outlet) |
-| **Access token** | `77840586-be2b-4665-b184-3d82304b6804` |
-| **OFF URL** | `http://192.168.1.187/apps/api/15/devices/10/off?access_token=77840586-be2b-4665-b184-3d82304b6804` |
-| **ON URL** | `http://192.168.1.187/apps/api/15/devices/10/on?access_token=77840586-be2b-4665-b184-3d82304b6804` |
+| **Access token** | `HUBITAT_TOKEN` in `.agents/local.md` (gitignored) |
+| **OFF URL** | `http://192.168.1.187/apps/api/15/devices/10/off?access_token=$HUBITAT_TOKEN` |
+| **ON URL** | `http://192.168.1.187/apps/api/15/devices/10/on?access_token=$HUBITAT_TOKEN` |
 | **Serial relay** | `192.168.1.16:5555` (raw TCP, 115200 8N1) — via TcpSocketMCP |
 | **DUT op-mode prompt** | `vyos@vyos:~$ ` |
 | **DUT login prompt** | `vyos login:` |
@@ -31,6 +31,7 @@ the equivalent of pulling and re-inserting the plug.
 ## Prerequisites
 
 - Network reachability to the Hubitat hub at `192.168.1.187`.
+- The plug token, loaded from the gitignored bench notes: `HUBITAT_TOKEN=$(sed -n 's/^- HUBITAT_TOKEN="\([^"]*\)".*/\1/p' .agents/local.md)`.
 - The **TcpSocketMCP** MCP server loaded (`tcp_connect` / `tcp_send` /
   `tcp_read_buffer` / `tcp_clear_buffer` / `tcp_disconnect` tools). If those
   tools are unavailable, the MCP server has not loaded — restart the Kilo
@@ -60,7 +61,7 @@ reflects the board clock, which steps after NTP). DUT `.106` is device ID 7.
 Send the OFF request with `curl`:
 
 ```bash
-curl -fsS --max-time 10 "http://192.168.1.187/apps/api/15/devices/10/off?access_token=77840586-be2b-4665-b184-3d82304b6804"
+curl -fsS --max-time 10 "http://192.168.1.187/apps/api/15/devices/10/off?access_token=$HUBITAT_TOKEN"
 ```
 
 A Hubitat success response is typically `{}` or a small JSON body with HTTP
@@ -78,7 +79,7 @@ This drains residual power so the cold boot is clean. Do not shorten this.
 ### Step 3 — Power ON
 
 ```bash
-curl -fsS --max-time 10 "http://192.168.1.187/apps/api/15/devices/10/on?access_token=77840586-be2b-4665-b184-3d82304b6804"
+curl -fsS --max-time 10 "http://192.168.1.187/apps/api/15/devices/10/on?access_token=$HUBITAT_TOKEN"
 ```
 
 Confirm HTTP 200. The board's power rail is now live and U-Boot will start.
@@ -142,7 +143,7 @@ The two HTTP calls plus the wait can be issued in a single bash invocation;
 the serial monitoring still uses the MCP tools afterward:
 
 ```bash
-TOKEN="77840586-be2b-4665-b184-3d82304b6804"
+TOKEN="$HUBITAT_TOKEN"
 BASE="http://192.168.1.187/apps/api/15/devices/10"
 curl -fsS --max-time 10 "$BASE/off?access_token=$TOKEN" && echo "OFF ok"
 sleep 3

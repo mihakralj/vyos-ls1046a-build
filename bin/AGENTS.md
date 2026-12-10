@@ -9,7 +9,7 @@ bin/dev-build.sh kernel
 bin/dev-build.sh dtb
 bin/dev-build.sh iso-live
 bin/test-fixups.sh
-bin/mutate.py --check --expected=1 'pattern' 'replacement' path/to/file.c
+bin/kernel-fixups/mutate.py --check path/to/file.c 'old' 'new' 1 label
 bin/kernel-roundtrip.sh verify
 bin/kernel-roundtrip.sh export
 ```
@@ -25,7 +25,7 @@ bin/kernel-roundtrip.sh export
 
 - No automation may run `add system image` or `install image` on the DUT. Deployment is the operator's action.
 - Do not reintroduce a stale `latest-<flavor>.iso` alias in place of the single canonical `latest.iso`.
-- Keep `bin/mutate.py` as the canonical mutation helper; do not drift to raw shell `sed` on kernel C.
+- Keep `bin/kernel-fixups/mutate.py` as the canonical mutation helper; do not drift to raw shell `sed` on kernel C.
 - If a build log shows a missing `vyos-1x` deb, treat that as a stop condition, not a warning.
 
 ## References

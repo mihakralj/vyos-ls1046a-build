@@ -714,7 +714,6 @@ enum ask_g3_subsys {
 
 static int ask_policy_epoch_snapshot(u64 *epoch_out);
 static bool ask_policy_epoch_is_current(u64 epoch);
-static void ask_policy_bump_epoch(void);
 static u64 ask_policy_mark_g3_dirty(enum ask_g3_subsys subsys);
 static void ask_policy_mark_g3_settled(enum ask_g3_subsys subsys, u64 epoch);
 static void ask_policy_note_unresolved(u32 count, bool identity_lost);
@@ -1574,8 +1573,12 @@ bool ask_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 	ctx.incomplete   = false;
 	INIT_LIST_HEAD(&ctx.fixups);
 
-	if (ask_flow_walk(t, ask_neigh_mac_collect, &ctx))
+	/* The lock keeps every unlink out while the walk pauses (A448). */
+	mutex_lock(&ask_flow_lifecycle_lock);
+	if (ask_flow_walk_resched(t, ask_neigh_mac_collect, &ctx,
+				  &ask_flow_lifecycle_lock))
 		complete = false;
+	mutex_unlock(&ask_flow_lifecycle_lock);
 	if (!ctx.matched) {
 		if (ctx.incomplete)
 			ask_flow_revoke_neigh_sw(dev->ifindex, l3_proto, dst_ip,
@@ -1678,6 +1681,7 @@ neigh_next:
 		mutex_unlock(&ask_flow_lifecycle_lock);
 		list_del(&fx->node);
 		kfree(fx);
+		cond_resched();
 	}
 	if (need_sw_revoke || ctx.incomplete)
 		ask_flow_revoke_neigh_sw(dev->ifindex, l3_proto, dst_ip,
@@ -3923,9 +3927,15 @@ static int __ask_flow_flush_matching_status(int (*collect)(struct ask_flow *, vo
 		*walk_rc_out = 0;
 	if (!t)
 		return 0;
+	/* The lock keeps every unlink out while the walk pauses (A448). */
 	if (lifecycle_locked)
 		lockdep_assert_held(&ask_flow_lifecycle_lock);
-	rc = ask_flow_walk(t, collect, &victims);
+	else
+		mutex_lock(&ask_flow_lifecycle_lock);
+	rc = ask_flow_walk_resched(t, collect, &victims,
+				   &ask_flow_lifecycle_lock);
+	if (!lifecycle_locked)
+		mutex_unlock(&ask_flow_lifecycle_lock);
 	if (walk_rc_out)
 		*walk_rc_out = rc;
 	if (rc) {
@@ -3991,6 +4001,7 @@ next:
 free_victim:
 		list_del(&v->node);
 		kfree(v);
+		cond_resched();
 	}
 	if (n)
 		pr_info("ask: flow_offload: %s, removed %u flow(s)\n",
@@ -4148,7 +4159,7 @@ void ask_flow_pppoe_flush(void)
 		} else {
 			ask_pppoe_session_epoch++;
 		}
-		queue_work(ask_ctrl_wq, &ask_pppoe_flush_work);
+		queue_work(ask_walk_wq, &ask_pppoe_flush_work);
 	}
 	spin_unlock_bh(&ask_flow_pending_lock);
 	if (exhausted)
@@ -4403,7 +4414,7 @@ static void ask_devchg_flush_fn(struct work_struct *w)
 			for (i = 0; i < ask_devchg_snap_n; i++)
 				ask_devchg_queue_locked(ask_devchg_snap[i]);
 		if (ask_devchg_live)
-			queue_delayed_work(ask_ctrl_wq, &ask_devchg_flush_work,
+			queue_delayed_work(ask_walk_wq, &ask_devchg_flush_work,
 					   msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
 		spin_unlock_bh(&ask_devchg_lock);
 	} else if (rc) {
@@ -4425,7 +4436,7 @@ static void ask_devchg_queue(int ifindex)
 	}
 	ask_devchg_queue_locked(ifindex);
 	ask_devchg_g3_epoch = ask_policy_mark_g3_dirty(ASK_G3_DEV);
-	queue_delayed_work(ask_ctrl_wq, &ask_devchg_flush_work, 0);
+	queue_delayed_work(ask_walk_wq, &ask_devchg_flush_work, 0);
 	spin_unlock_bh(&ask_devchg_lock);
 }
 
@@ -4524,7 +4535,7 @@ static void ask_fdbchg_flush_fn(struct work_struct *w)
 			for (i = 0; i < ask_fdbchg_snap_n; i++)
 				ask_fdbchg_requeue_locked(&ask_fdbchg_snap[i]);
 		if (ask_fdb_live)
-			queue_delayed_work(ask_ctrl_wq, &ask_fdbchg_flush_work,
+			queue_delayed_work(ask_walk_wq, &ask_fdbchg_flush_work,
 					   msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
 		spin_unlock_bh(&ask_fdbchg_lock);
 	} else if (rc) {
@@ -4564,7 +4575,7 @@ void ask_flow_fdb_change(const u8 *addr, int ifindex)
 		ask_fdbchg_all = true;
 	}
 	ask_fdbchg_g3_epoch = ask_policy_mark_g3_dirty(ASK_G3_FDB);
-	queue_delayed_work(ask_ctrl_wq, &ask_fdbchg_flush_work, 0);
+	queue_delayed_work(ask_walk_wq, &ask_fdbchg_flush_work, 0);
 	spin_unlock_bh(&ask_fdbchg_lock);
 }
 
@@ -4684,7 +4695,7 @@ static void ask_fibchg_flush_fn(struct work_struct *w)
 			for (i = 0; i < ask_fibchg_snap_n; i++)
 				ask_fibchg_queue_pfx_locked(&ask_fibchg_snap[i]);
 		if (READ_ONCE(ask_fib_live))
-			queue_delayed_work(ask_ctrl_wq, &ask_fibchg_flush_work,
+			queue_delayed_work(ask_walk_wq, &ask_fibchg_flush_work,
 					   msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
 		spin_unlock_bh(&ask_fibchg_lock);
 	} else if (rc) {
@@ -4716,7 +4727,7 @@ static void ask_fibchg_queue(u8 l3, const void *addr, unsigned int alen,
 	else
 		ask_fibchg_queue_pfx_locked(&p);
 	ask_fibchg_g3_epoch = ask_policy_mark_g3_dirty(ASK_G3_FIB);
-	queue_delayed_work(ask_ctrl_wq, &ask_fibchg_flush_work,
+	queue_delayed_work(ask_walk_wq, &ask_fibchg_flush_work,
 			   msecs_to_jiffies(ASK_FIBCHG_DELAY_MS));
 	spin_unlock_bh(&ask_fibchg_lock);
 }
@@ -6995,13 +7006,6 @@ static void ask_policy_bump_epoch_locked(void)
 		ask_policy_epoch++;
 }
 
-static void ask_policy_bump_epoch(void)
-{
-	spin_lock_bh(&ask_policy_lock);
-	ask_policy_bump_epoch_locked();
-	spin_unlock_bh(&ask_policy_lock);
-}
-
 static u64 ask_policy_mark_g3_dirty(enum ask_g3_subsys subsys)
 {
 	u64 ep = 0;
@@ -7612,6 +7616,17 @@ static int ask_flow_indr_setup_cb(struct net_device *dev, struct Qdisc *sch,
 {
 	if (!dev)
 		return -EOPNOTSUPP;
+#if IS_ENABLED(CONFIG_CFG80211)
+	/*
+	 * mac80211 swaps netdev_ops on an iftype change: a monitor vif has no
+	 * ndo_setup_tc, so its BIND arrives here, but the UNBIND after the
+	 * change goes to ieee80211_netdev_setup_tc and never reaches ask.
+	 * The priv and its netdev_hold would leak and unregister_netdevice
+	 * waits forever. ASK offloads no Wi-Fi port, so decline the bind.
+	 */
+	if (dev->ieee80211_ptr)
+		return -EOPNOTSUPP;
+#endif
 
 	switch (type) {
 	case TC_SETUP_BLOCK:
