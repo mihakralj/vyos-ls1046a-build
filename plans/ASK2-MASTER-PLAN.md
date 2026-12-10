@@ -123,7 +123,7 @@ benchmark.
 
 | Area | Status / remaining gap | Owner / gate |
 |---|---|---|
-| IPsec ESP | **OPEN:** Full FMan→CAAM→FMan (Tier 2) or `dpaa_steer`→CAAM QI (Tier 1.5) path absent; SA lifecycle, v4/v6 tunnel mode, supported suites, NAT-T, ESN/anti-replay, rekey/expiry, encrypted fragmentation, SEC rate control, and VyOS strongSwan `hw_offload` integration | T-M6-4 / G9 / T-OA-C2; IPsec plan |
+| IPsec ESP | **OPEN:** No fast path yet; the recommended one is `dpaa_steer` with AES on the CPU (IPsec plan §2b); SA lifecycle, v4/v6 tunnel mode, supported suites, NAT-T, ESN/anti-replay, rekey/expiry, encrypted fragmentation, and rate control | T-M6-4 / G9 / T-OA-C2; IPsec plan |
 | Multicast | **OPEN:** IPv4/IPv6 routed multicast and MDB-owned replication absent | T-M6-MC / G6 |
 | Bridge | **OPEN TAIL:** B7b access↔trunk (`1e845e2d`), G5b mixed-profile IRB (`F-324`) and `F-325` closed on silicon. Remaining: PPPoE-session bridging, B7b paired parity/capacity, and QinQ | T-M6-2; bridge plan |
 | Multi-table dispatch | **OPEN CONSUMER:** Kernel G4 (`F-323`) and G5b ETH-HXS coexistence (`F-324`) closed on `.185` (byte-exact `pcd-snapshot` S1→S0, 0 extra MURAM). Remaining: G9 ESP class consumer and full routed+VLAN+PPPoE+bridge soak | T-M6-DISPATCH / G4 |
@@ -134,8 +134,9 @@ benchmark.
 | Parser safety | **MOSTLY CLOSED:** F-266 TCP FIN/RST + NAT44 FIN, A14 TTL/hlim 0/1, and `F-334` IPv4 options / IPv6 Hop-by-Hop punts closed. Remaining: IKE/NAT-T control separation for G9 | T-M6-SP3 |
 | Fragments | **OPEN POLICY GATE:** Generic fragment-flow acceleration absent; MTU-shrink fragmentation does not implement reassembly | T-M6-FR (software policy gate, not an assumed vendor gap) |
 
-IPsec suite breadth is not a promise to enable unsafe algorithms. Preserve the
-CAAM A24a GCM refusal until independently resolved. IPsec transport mode, IP
+IPsec suite breadth is not a promise to enable unsafe algorithms. In
+SEC's IPsec protocol path, GCM stays refused until the corrected descriptor
+passes here (A24a, IPsec plan §2b). IPsec transport mode, IP
 reassembly, NAT46/64 and GRE-over-IPv6 are not established vendor hardware
 capabilities on this board. Wi-Fi, RTP/VoIP/socket 3-tuple acceleration
 are excluded. MACVLAN/ICC/packet capture have no vendor `cdx` handler and are
@@ -297,9 +298,10 @@ programming recipes. Resolve contradictions before touching code.
   HW withdrawal (blocking re-enable with `-EBUSY` until settled).
 - Per-flow MURAM allocation is zero in the production ehash path. Do not
   revive archived allocators or CC-tree scale-out without a measured need.
-- IPsec starts AES-CBC-SHA256; AES-CTR-SHA256 is a later suite. GCM remains
-  refused for CAAM A24a until independently resolved. XFRM owns
-  keys/lifetimes; no secrets in diagnostics.
+- IPsec: XFRM owns keys, sequence numbers and lifetimes; no secrets in
+  diagnostics. A fast path on the CPU starts with AES-GCM. SEC's IPsec
+  protocol path starts with AES-CBC-SHA256 and refuses GCM until the
+  corrected descriptor passes here (A24a, IPsec plan §2b).
 
 ### 2.1 Frontier platform principles
 
@@ -335,13 +337,13 @@ ladder); CI may build several in parallel.
 
 | Priority | Work | Current status & exit / dependency |
 |---|---|---|
-| 1 | **Security currency and Frontier guardrails** (§4.10 C1–C4, N2; §4.11 B9) | **Mostly done.** strongSwan `6.1.0-2+vyos0`, OpenSSH 10.6p2 and the hybrid post-quantum key exchanges are in the published snapshot. The kernel has one pin (C2), kernel patching and Kconfig checks fail closed (C3) and the weekly radar replays the stack on 7.x (C4). Remaining: the DMVPN board check (N2) and pins for VPP, FRR and the userland tools (C1). |
+| 1 | **Security currency and Frontier guardrails** (§4.10 C1–C4, N2; §4.11 B9) | **Mostly done.** strongSwan `6.1.0-2+vyos0`, OpenSSH 10.6p2 and the hybrid post-quantum key exchanges are in the published snapshot. The kernel has one pin (C2), kernel patching and Kconfig checks fail closed (C3) and the weekly radar replays the stack on 7.x (C4). VPP, FRR and the userland tools are pinned (C1). Remaining: the DMVPN board check (N2). |
 | 2 | **Step-0 baseline and quality floor** (§4.11 A, B, D1–D3, D5, F2, F3, G1; §4.10 Q1, Q2) | **Active, on candidate `2026.12.10-0229-frontier`.** Passed: A1–A3, D1 reboot cycles, D2 upgrade and rollback (all on `2026.12.08-1039-frontier`) and D3 with VPP (on the candidate). Running: the 48 h soak for D1 and D5 on DUT1 and the A5 smoke tests on DUT2. Then: offload-quick, G1 and the B6 record on DUT2, the fresh USB install (D2, operator), and link with a copper ASF-10G-T module (external tester). Exit: merge to `main` and the first qualified Frontier snapshot, which becomes the rollback target. |
 | 3 | **Kernel 7.x on the reference board** (§4.10 K1–K5, C5; ladder step 1) | **On hold on `dpaa1`.** The `trixie` branch carries the Linux 7.x and Debian 13 work; do not start K1–K6 or B1 here. Exit: Frontier exit criteria 1–3 and 6 (§4.10). |
 | 4 | **Open safety tails, re-tested on the Frontier kernel** (§3.1.1, §5, §4.10 Q3, §4.11 D4) | Remaining: G3 request-to-containment leakage measurement, failed-delete fault test and restart persistence (§3.1.1); 2-flow silicon check of `8fd38128`; the 1-in-57 WGFP spread+P6 FMan wedge, checked first against the `F-338` root cause (the IPsec DPAA wedge is closed, T-OA-D4). Reproduce open ones on 7.3.x, because upstream changes may move them. |
-| 5 | **Userland, VPP and the next kernel** (§4.10 N1, N3–N5, V1–V4, K6, B1; ladder steps 2–6) | Tool bumps one package per build; VPP 26.10 package build (patches rebased, T-FR-V1) and `af_xdp` re-audit; FRR 10.8 once tagged; netfilter userland and out-of-tree modules on 7.x; weekly `vyos-1x` refresh; 7.x and Debian 13 on the `trixie` branch; post-quantum PQ1–PQ3 early, PQ4–PQ8 per §4.10. |
-| 6 | **ASK2 capability research** (§1.2, §4.6, §4.8, §4.10 K7, §4.11 C1–C3) | Inline IPsec G9 (Tier 1.5 `dpaa_steer`+CAAM QI or Tier 2 FMan→CAAM→FMan, plus strongSwan `hw_offload`) after the D4 wedge; G6 multicast, G11 tunnels, G12 QinQ/DSCP→PCP, PPPoE relay, T-M6-FR; upstream-feature spikes (flowtable tunnel descriptors, `XFRM_MSG_MIGRATE_STATE`, AF_XDP busy-poll); the `dpaa_steer` substrate and the other §4.8 generalizations; existing-path tails (PPPoE A8, T-M6-A4 fault injection, bridge B2/B7b, §4.2 five-port hardening, T3871 fresh-USB install, `ASK2-JUMBO-MTU-PLAN.md`). |
-| 7 | **VPP zero-copy on 26.10** (§4.5; §4.11 E1–E3) | P2 (`4023`) and P4 (`4024`) verified on DUT2 against VPP 25.10. P5 per-NAPI batched flush, the P6 multi-worker decision (where `soft-rss`, T-FR-V4, is an input) and P7 continue on VPP 26.10 after T-FR-V3 re-audits the rewritten `af_xdp` plugin, so the work is not done twice. |
+| 5 | **Userland, VPP and the next kernel** (§4.10 N1, N3–N5, V1–V4, K6, B1; ladder steps 2–6) | Tool bumps one package per build; VPP 26.10 package build (patches rebased, T-FR-V1) and the `af_xdp` board gates (source review done, T-FR-V3); FRR 10.8 once tagged; netfilter userland and out-of-tree modules on 7.x; weekly `vyos-1x` refresh; 7.x and Debian 13 on the `trixie` branch; post-quantum PQ1–PQ3 early, PQ4–PQ8 per §4.10. |
+| 6 | **ASK2 capability research** (§1.2, §4.6, §4.8, §4.10 K7, §4.11 C1–C3) | IPsec fast path G9 (recommended: `dpaa_steer` with AES on the CPU; provider measurements first, T-OA-C2); G6 multicast, G11 tunnels, G12 QinQ/DSCP→PCP, PPPoE relay, T-M6-FR; upstream-feature spikes (flowtable tunnel descriptors, `XFRM_MSG_MIGRATE_STATE`, AF_XDP busy-poll); the `dpaa_steer` substrate and the other §4.8 generalizations; existing-path tails (PPPoE A8, T-M6-A4 fault injection, bridge B2/B7b, §4.2 five-port hardening, T3871 fresh-USB install, `ASK2-JUMBO-MTU-PLAN.md`). |
+| 7 | **VPP zero-copy on 26.10** (§4.5; §4.11 E1–E3) | P2 (`4023`) and P4 (`4024`) verified on DUT2 against VPP 25.10. P5 per-NAPI batched flush, the P6 multi-worker decision (where `soft-rss`, T-FR-V4, is an input) and P7 continue on VPP 26.10 after the T-FR-V3 board gates pass (its source review is done), so the work is not done twice. |
 | 8 | **VyView and more platforms** (§4.10 U, P) | VyView needs no board time for its first step and runs in parallel from now: architecture and read-only contract (U1), then the dataplane view (U2); every later feature lands with its view. Platform work starts with board-support layering (P1) and the backend contract (P2); each candidate board starts only when the operator provides hardware. |
 | 9 | **Consolidation** (§4.3, §4.7) | Phase 2 source cleanup (`ask_vlan_cc.c` residual shims, fixup folding, boot key selftest `-EPROTO`), remaining `ASK2-FLOW-SCALING-PLAN.md` fast-admission work, optional G7 Track 1/2 Suricata shunting (after the §3.1.1 contract) and optional G10 Phase 4b (`QM_EXPT_RATE`). Fold fixups before the 7.x rebase where that shrinks the port. |
 
@@ -372,7 +374,7 @@ flowchart TD
 | G6 | Multicast (IPv4/IPv6 routed MFC + MDB-owned replication) | **OPEN** | Per-stream learning, separate table/ageing, MAC `01:00:5e`/`33:33`, join/leave/retire + replication count (`T-M6-MC`) |
 | G7 | Suricata inspection guard (Track 0) & optional flow shunting (Track 1/2) | **Track 0 CLOSED** (`vyos-1x-062`, live `A1–A3`/`B1–B3` PASS) | Track 1/2 disabled until E1 + explicit approval/revocation contract (`ASK2-SURICATA-OFFLOAD-PLAN.md`) |
 | G8 | R9 admission budget (`ask.max_flows` default `262144`) | **CLOSED** (`2026-11-25`, 0 evictions on overflow) | Kept under `T-OA-G2` scaling gate |
-| G9 | Inline IPsec ESP (AES-CBC-SHA256 first; GCM refused for CAAM A24a) | **OPEN** (IPsec DPAA wedge cleared by `F-338`, T-OA-D4) | Tier 1.5 (`dpaa_steer`+CAAM QI) vs Tier 2 (`FMan→CAAM→FMan`) + strongSwan `hw_offload` (`T-OA-C2`, `ASK2-IPSEC-OFFLOAD-PLAN.md`) |
+| G9 | IPsec ESP fast path (AES-GCM first) | **OPEN** (IPsec DPAA wedge cleared by `F-338`, T-OA-D4) | Recommended: `dpaa_steer` with AES on the CPU, because SEC stays near 2.5 Gbit/s in the vendor's full offload and one core does AES-GCM at 4.4. Measurements first (`T-OA-C2`, `ASK2-IPSEC-OFFLOAD-PLAN.md` §2b, §2c) |
 | G10 | CEETM QoS Phases 0–3, 4a+A460, A458, 5a WRED, 5b WBFS, 11-bit rate bounds (`63f84dd2`) + VyOS CLI (`vyos-1x-061` + `25351a66`) | **CLOSED** on `.185` | Optional deferred: Phase 4b (`QM_EXPT_RATE` / `PREEMPT_POLICE_PKT`); kept under `T-OA-G1`/`G2` |
 | G11 | Tunnels 6in4 and 4in6 | **OPEN** (conditional on `T-OA-C1`) | Encap/decap wire bytes, TTL/hlim, route/neigh, fallback (`T-M6-SP5`) |
 | G12 | QinQ / 802.1ad and DSCP→PCP | **OPEN** (conditional on `T-OA-C1`) | Stacked-tag wire capture + HW hit; routed PCP≠0 fallback proof (`T-M6-VLAN2`) |
@@ -525,7 +527,7 @@ Open:
 - **P6:** multi-worker decision (D9).
 - **P7 / T-M4-5a/4g:** cold-boot CI ISO gate.
 
-Tracked as `T-OA-E1`–`E3` in §4.11. These results are for VPP 25.10; P5–P7 continue on VPP 26.10 after `T-FR-V3` re-audits the rewritten `af_xdp` plugin and repeats the P2 to P4 gates.
+Tracked as `T-OA-E1`–`E3` in §4.11. These results are for VPP 25.10; the source review of the rewritten `af_xdp` plugin is done (`T-FR-V3`), and P5–P7 continue on VPP 26.10 after the P2 to P4 gates are repeated there.
 
 ### 4.6 Feature implementation and acceptance
 
@@ -568,15 +570,15 @@ Detailed bridge, PPPoE and IPsec runbooks are subordinate to this plan.
   IPv4 options / IPv6 Hop-by-Hop punts are closed.)
 - **T-M6-SP4 / A8:** PPPoE 10,000 session cycles, pool exhaustion, soak, relay
   and paired parity (`ASK2-PPPOE-OFFLOAD-PLAN.md`).
-- **T-M6-4 / IP1 / IP2 / A9:** build XFRM-owned inline ESP (Tier 1.5
-  `dpaa_steer`→CAAM QI or Tier 2 `ehash→OH/SEC→TX`) with AES-CBC-SHA256 first
-  (CAAM A24a GCM refusal stays until independently resolved). Remaining Tier 1
-  measurements: routed gateway forwarding, IPv6 ESP, and SEC QoS register
-  decode (`ASK2-IPSEC-OFFLOAD-PLAN.md`). Add/delete/update/lifetime/rekey,
+- **T-M6-4 / IP1 / IP2 / A9:** build an XFRM-owned ESP fast path;
+  recommended: `dpaa_steer` with AES on the CPU, AES-GCM first
+  (`ASK2-IPSEC-OFFLOAD-PLAN.md` §2b). Remaining Tier 1 measurements: the
+  provider comparison on routed traffic (§2c there), IPv6 ESP, and SEC QoS
+  register decode. Add/delete/update/lifetime/rekey,
   tunnel v4/v6, inbound/outbound, ESN, anti-replay, NAT-T, PMTU/fragments,
   peer interoperability, bad-auth/replay, reboot and disable fallback all gate
-  `NETIF_F_HW_ESP`, advertised LAST. VyOS strongSwan `hw_offload` integration
-  and SW fallback are `T-OA-C2` (§4.11).
+  it. Only the FMan→SEC→FMan variant advertises `NETIF_F_HW_ESP`, last, and
+  uses strongSwan `hw_offload`. Task: `T-OA-C2` (§4.11).
 - **T-M6-2 / A7:** current-image bridge B2/capacity (needs debugfs image),
   B7b paired parity and PPPoE-session bridging (`ASK2-BRIDGE-OFFLOAD-PLAN.md`).
 - **T-M6-DISPATCH:** G4 kernel (`F-323`) and G5b ETH-HXS (`F-324`) closed on
@@ -659,14 +661,12 @@ and gate):
 1. **Shared steer-to-consumer substrate (`dpaa_steer`).** Generalize
    `dpaa_wgfp.c` (per-CPU WQ6 sink FQ with 512 KiB tail drop, zero-skb drain,
    no-confirm TX FQ table, flow learning/aging/revocation) into a multi-consumer
-   layer in `fsl_dpa` for WireGuard TX/RX, IPsec Tier 1.5, and inline IPS.
+   layer in `fsl_dpa` for WireGuard TX/RX, IPsec, and inline IPS.
    Gate: WireGuard unchanged + two concurrent consumers with zero cross-delivery.
-2. **IPsec Tier 1.5: sink → CAAM QI → egress.** Uses `dpaa_steer` + CAAM QI
-   (patch `0134` `caam_qi_ext_consumer_register()`, unexercised so far) with
-   response FQ to a second sink and egress table — no O/H port or FMan header
-   manipulation required. Needs independent CAAM, buffer-ownership, ordering
-   and lifecycle proof, plus CAAM A24a GCM resolution for AES-GCM suites.
-   Owner: `ASK2-IPSEC-OFFLOAD-PLAN.md` (sequenced between Tier 1 and Tier 2).
+2. **IPsec on `dpaa_steer`.** The sink builds the ESP packet and encrypts it
+   with the CPU's AES instructions, then transmits as WireGuard does. CAAM QI
+   in the middle is not recommended: SEC limits it to about 2.5 Gbit/s and
+   the CPU still handles each packet. Owner: `ASK2-IPSEC-OFFLOAD-PLAN.md` §2b.
 3. **Zero-copy sink-to-stack hand-off.** Build skbs directly on DPAA buffers
    (as `contig_fd_to_skb()` does) to remove the ~1.5 KB copy on punts and
    WGFP P3 RX. Gate: `testrig-wgfp-soak.sh soak` flat BMan pools + P3 `down`
@@ -783,7 +783,7 @@ Frontier release claim.
 |---|---|---|---|
 | T-FR-K1 | **7.3.x port inventory.** Status: stacked replay on 7.3.8 (`bin/kernel-replay.sh`) rejects 4 of 122 patches: vyos-build `0001-linkstate-ip-device-attribute`, `120-perf-libperf-asm-headers-srctree`, `155-nf-flow-offload-direct-dst-and-revoke`, `4015-wireguard-dpaa-fastpath-lab`; 8 more apply only via fallback; fixups not reached. The same replay on 6.18.65 passes (1 fallback). Replay board `series`, common patches and every `bin/kernel-fixups/F_*.py`; compare resolved `.config`; compile the kernel/DTB and modules that are not blocked by known ASK2 API changes. Classify each rejection and record the `ask.ko` compile blockers without treating them as successful build results. | Complete replay and blocker report; no unclassified patch reject or config drop; known blockers assigned to K2/K5 | C2–C4 |
 | T-FR-K2 | **Flowtable and revocation port.** Port fixes `140`–`165` and `ask_flow_offload.c`. Redesign physical-versus-logical interface lookup where `out.hw_ifidx` disappeared; do not rename the member. Preserve admission fences, NAT-preserving revocation and deferred lifetime; classify each rejected `155` hunk and verify `tun_num` policy. Update netns-scoped withdrawal tests. Independent review of ownership/lifetime changes is required. | Host revocation/withdrawal tests pass; independent review; board G3/global flush and T2 disengage gates match 6.18 behavior | K1 |
-| T-FR-K3 | **Build and S0 bring-up on 7.3.x.** After K2/K5, build the complete Image, DTB, modules and `ask.ko` against that tree's `Module.symvers`; verify signing, then boot from eMMC/USB. Check all five ports, SGMII reset/watchdog, `fsl,lane-macs` and CAAM self-tests with A24a GCM refusal intact; review upstream changes touching ASK2/board-patched files. | Zero partial patches/config drops; complete signed build; declared cold and warm cycles link all five ports; clean `dmesg`; review records overlapping upstream changes | K1, K2, K5 |
+| T-FR-K3 | **Build and S0 bring-up on 7.3.x.** After K2/K5, build the complete Image, DTB, modules and `ask.ko` against that tree's `Module.symvers`; verify signing, then boot from eMMC/USB. Check all five ports, SGMII reset/watchdog, `fsl,lane-macs` and CAAM self-tests; review upstream changes touching ASK2/board-patched files. | Zero partial patches/config drops; complete signed build; declared cold and warm cycles link all five ports; clean `dmesg`; review records overlapping upstream changes | K1, K2, K5 |
 | T-FR-K4 | **S1 qualification on 7.3.x.** `ask-check`, quick offload matrix, A14 v4/v6, 100-cycle port loop, PPPoE mix/kill, bridge and QoS; WGFP 600 s soak; AF_XDP P2/P4; paired performance against prior snapshot with Q2 thresholds. | Existing pass criteria; no regression beyond baseline variance; MURAM/FQ/BMan flat; zero kernel errors; WGFP drift exact; AF_XDP gates pass | K2, K3, K5 |
 | T-FR-K5 | **WGFP and AF_XDP source port.** Port `fastpath.c` to the arm64 NEON API with explicit state or `scoped_ksimd()` on every exit; sync private assembly prototypes; audit the DPAA AF_XDP pool against 7.3/7.4 XSK API and re-check related fixup counts. | API updates and XSK audit are complete, with host/static checks; board soak and P2/P4 are part of K4 | K1 |
 | T-FR-K6 | **7.4 candidate cadence.** After K4, replay and build each selected 7.4-rcN within seven days; board-smoke every second candidate or immediately after a watched-file change; then track current stable 7.x.y. | Each candidate has replay/build result and scorecard record; Frontier exit criteria hold | K4, C4 |
@@ -959,7 +959,7 @@ flowchart TD
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
 | T-OA-C1 | **Vendor-reference capability map.** Map vendor ASK `mono-1.7.2` capabilities (`docs/flowtable/README.md` and per-feature docs) to §1.2 or an evidenced non-goal (transit ESP, GRE, IPIP, 6in4, stacked VLAN, multicast limits, PPPoE session bridging/relay, fragment flows). This is a scope reference, not a parity commitment. | Useful mapping and evidence in `ASK2-VENDOR-PARITY.md`; no feature is required solely to match the vendor | none |
-| T-OA-C2 | **Inline IPsec in VyOS (G9 / Tier 1.5 + strongSwan integration).** Replace the `-EOPNOTSUPP` stub in `ask_xfrm_state_add()` (`kernel/ask/oot-modules/ask/ask_xfrm.c`) using either Tier 1.5 (`dpaa_steer` → CAAM QI `caam_qi_ext_consumer_register()`, §4.8 item 2) or Tier 2 (`FMan→CAAM→FMan`, G9) — record the architectural choice before coding. Add VyOS `hw_offload` swanctl template generation for eligible CHILD_SAs only. **Explicitly account for CAAM A24a:** AES-GCM remains refused in hardware (software fallback) until A24a is independently resolved, so initial HW offload covers tunnel-mode AES-CBC-SHA256 only | T-M6-4 gates pass; strongSwan negotiates `hw_offload`; ineligible/GCM SAs fall back cleanly to SW; peer interop; paired throughput vs `.106` and `F1`; `test_ipsec_offload_available` in `tests/ask2_offload.py` passes with xfail removed | D4 |
+| T-OA-C2 | **IPsec fast path and the choice of crypto provider (G9).** The options, the recommendation and the reasons are in `ASK2-IPSEC-OFFLOAD-PLAN.md` §2b: steer ESP flows to the CPU fast path that WireGuard uses and encrypt with the CPU's AES instructions. First run `bin/testrig-ipsec-crypto.sh` on a free DUT (§2c); it can also yield a faster setting without new code. Then build `dpaa_steer` (§4.8 item 1) and ESP on it, after the merge to `main`. OpenVPN DCO and MACsec use the same kernel drivers and get one run each before their default changes (§2d) | Provider comparison recorded; choice confirmed or reopened. For the fast path: peer interoperability, ESN and anti-replay, rekey and expiry, NAT-T, PMTU and fragments, IPv4 and IPv6, no repeated sequence number under load, clean fallback to software, paired throughput; `test_ipsec_offload_available` rewritten for this path | D4 |
 | T-OA-C3 | **Select ASK2 capability research.** Use the §1.2 gap list and C1 map to select valuable R&D targets; execute selected T-M6 work in §3.1 order through the §4.6.5 acceptance contract. Gaps may remain open without blocking Frontier qualification. | Each selected target passes §4.6.5 or is closed with an evidenced no-go; no blanket vendor-parity gate | C1 |
 
 #### Workstream D: reliability and lifecycle
