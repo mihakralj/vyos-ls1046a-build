@@ -116,7 +116,7 @@ jobs:
     # "bin/ci-…sh: line N: : No such file or directory".
     defaults:
       run:
-        shell: 'sudo -E chroot /mnt/builds/trixie-work/builder /bin/bash --noprofile --norc -e -o pipefail {0}'
+        shell: 'sudo -E bash bin/ci-run-trixie-step.sh {0}'
     outputs:
       BUILD_BY: ${{ steps.set_env_variables.outputs.BUILD_BY }}
       build_version: ${{ steps.set_env_variables.outputs.build_version }}
@@ -168,7 +168,7 @@ jobs:
           for p in "$RUNNER_TEMP" "$GITHUB_WORKSPACE" "$RUNNER_WORKSPACE"; do
             [ -n "$p" ] || continue
             target="/mnt/builds/trixie-work/builder$p"
-            if mountpoint -q "$target"; then sudo umount "$target"; fi
+            if mountpoint -q "$target"; then sudo umount --recursive "$target"; fi
           done
           # live-build mount --bind's proc/sys/dev into the chroot.
           # If a previous build fails mid-way, these mounts survive
