@@ -210,6 +210,45 @@ Every frame arrived with status 0, and all buffers came back after every run. En
 - **Open question that could simplify the outbound path:** SEC can write bytes in front of the outer IP header from the PDB (`AOIPHO`), enough for an Ethernet header. Its output could then go straight to a port's transmit queue without an O/H port. To be tested first: what a transmit port does with a frame on which SEC reports an error, since the status field is the command field there.
 - **Descriptor settings that worked:** `HDR_SHARE_SERIAL` without `SAVECTX`, a STORE of the PDB after each job, next header 4 in the PDB, first sequence number 1, IV counted up from the PDB; preheader with `ABS` and `ADDBUF` set (one output buffer), offset 128.
 
+## 2g. Parity with the vendor's IPsec offload, and where to go further (source review, 2026-12-10)
+
+"NXP" is the original `cdx-5.03.1` (`origin/mono-patched` in the vendor repository), "vendor" its current rewrite (`origin/master`, `b811bedc`). "Planned" means no code here yet.
+
+```text
+Feature                   NXP original                  Vendor today                ASK2
+AES-GCM                   ICV 8/12/16, bad ICVs at load  ICV 8/12/16, fixed          ICV 16 in the engine
+AES-CBC, CTR + HMAC       yes                           yes                         CBC planned next
+AES-CCM                   yes                           yes                         not planned
+GMAC                      offered, wrong ICV            refused                     refused
+Transport mode, IPv6      yes                           yes                         planned
+NAT-T over IPv4           yes                           yes                         planned
+ESN                       yes                           yes                         planned
+Replay window             none or 64                    none, 32, 64, 128           none, 32, 64, 128
+Inbound XFRM interface    not checked                   refused                     refused by the kernel
+SA source                 CMM daemon and own netlink    xfrmdev_ops                 xfrmdev_ops, planned
+Queues into SEC bounded   no, by default                yes, all SAs share a bound  yes, one bound per SA
+Forged cross-SA traffic   possible (A280)               closed, private VLAN tag    must be closed first
+```
+
+**Rates cannot be compared directly yet.** The vendor measured 2.29 to 2.55 Gbit/s encrypting and up to 2.72 decrypting through real ports, limited by its test host's software ESP, and about 2.4 Gbit/s on one SA offered 10 Gbit/s. Our 2.8 on one SA and about 8 on three or more (§2f) are bursts in a bench module. Both use the same SEC with `SERIAL` sharing, so one SA should end near the same rate.
+
+**Rules taken from the vendor's defects:**
+
+- **A child SA is offloaded whole or not at all.** strongSwan's `auto` retries each SA and policy separately. `xfrm_state_find()` never pairs an offloaded policy with a software SA, so a tunnel would be up and send nothing. Refuse an outbound policy whose SA is not offloaded (A233). With ESN, `auto`'s second try (crypto offload) fails in the kernel and the child SA fails.
+- **Check the ICID before arming.** FMan ports, O/H ports and CPU portals must give SEC the same ICID, or two jobs of one SA take the same sequence number; under GCM that repeats a nonce. If they differ, IPsec stays in software (A199).
+- **Ask XFRM policy for every forwarded flow.** A flow's cached route does not show the transform; the vendor forwarded 59 packets in the clear before it looked the policy up.
+- **Bound every queue that can hold a SEC output buffer**, the CPU's and a paused port's included. An empty pool stops every SA (A333, A335).
+- **Program the outer MTU**, or full-size frames silently take the CPU path (0.07 instead of 2.54 Gbit/s).
+
+**Where ASK2 can go further, in order of value:**
+
+1. **XFRM interfaces (VyOS `vti`) in both directions.** The vendor and mainline refuse an inbound SA with an `if_id` (`xfrm_dev_state_add()`). It needs a small kernel change, and a decrypted flow may only match under the SA, interface and policies that admitted it. This is the most useful gain for VyOS, where route-based VPNs use `vti`.
+2. **More than one SA per tunnel (RFC 9611).** strongSwan 6.1.0 (`per_cpu_sas`) and the kernel (`XFRMA_SA_PCPU`) support it. With flows spread over three SAs, one tunnel could use all three DECOs: up to about 8 Gbit/s one way, or 4.2 each way, in place of 2.8. The peer must support it, and a single flow stays at one SA's rate. Children with separate subnets do the same with any peer.
+3. **No O/H port after encryption** (`AOIPHO`, §2f). Fewer steps and one shared resource less; the O/H ports cost only about 1 % in the bench, so this is for simplicity and not for speed.
+4. **A bound per SA** in place of one for all, so that one flooded tunnel does not get the others' frames refused. Many SAs together then need a limit too.
+
+Not worth pursuing: other sharing modes for one SA. `NEVER` and `ALWAYS` allow no state between jobs, so sequence numbers repeat, and the vendor measured `WAIT` at about 0.87 Gbit/s.
+
 ## 3. Tier 2 (variant C) — the T-M6-4 fast path (FMan → CAAM → FMan, zero CPU touch)
 
 ### 3a. Phase 1 — land the XFRM/CAAM stubs for real (still no O/H port)
