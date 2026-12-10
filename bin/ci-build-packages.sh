@@ -220,7 +220,9 @@ for package in $packages; do
       # ci-setup-kernel.sh's *invocation* of F_115.py was hashed, not
       # F_115.py itself). Hash the whole directory so ANY fixup edit busts
       # the cache.
-      find "$GITHUB_WORKSPACE/bin/kernel-fixups"           -type f -print0 2>/dev/null | sort -z | xargs -0 cat 2>/dev/null
+      # Tracked files only: __pycache__ and the previous run's ASK objects
+      # changed the key on every run, so the kernel never came from cache.
+      git -C "$GITHUB_WORKSPACE" ls-files -z -- bin/kernel-fixups | (cd "$GITHUB_WORKSPACE" && xargs -0 -r cat)
       cat "$GITHUB_WORKSPACE/bin/ci-setup-kernel.sh" 2>/dev/null
       cat "$GITHUB_WORKSPACE/bin/ci-stage-kernel.sh" 2>/dev/null
       cat "$GITHUB_WORKSPACE/bin/ci-setup-vyos-build.sh" 2>/dev/null
@@ -235,7 +237,7 @@ for package in $packages; do
       # MUST bust the kernel cache, otherwise a stale ask-modules-*.deb would
       # be replayed on a hit (cf. the kernel/common staleness trap, run
       # 26488626587). Hashing this script itself also covers the OOT build env.
-      find "$GITHUB_WORKSPACE/kernel/ask/oot-modules" -type f -print0 2>/dev/null | sort -z | xargs -0 cat 2>/dev/null
+      git -C "$GITHUB_WORKSPACE" ls-files -z -- kernel/ask/oot-modules | (cd "$GITHUB_WORKSPACE" && xargs -0 -r cat)
       cat "$GITHUB_WORKSPACE/bin/ci-build-packages.sh" 2>/dev/null
       # F-217: fold the persistent module-signing key's cert into the hash. The
       # kernel embeds this key's cert (CONFIG_MODULE_SIG_KEY) and ask.ko is
