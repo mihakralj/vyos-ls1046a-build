@@ -13,6 +13,8 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
 
+#define KERNEL_VERSION(a, b, c) (((a) << 16) | ((b) << 8) | (c))
+#define LINUX_VERSION_CODE KERNEL_VERSION(7, 4, 0)
 #define ETH_ALEN 6
 #define ETH_P_IP 0x0800
 #define ETH_P_IPV6 0x86dd
@@ -48,11 +50,24 @@ typedef uint64_t u64;
 #define ask_pr_warn(...) ((void)0)
 #define ask_pr_dbg(...) ((void)0)
 
+static int init_net;
+
 struct net_device {
+	const int *net;
 	int ifindex, type, reg_state;
 	u8 port;
 	bool running;
 	u8 dev_addr[ETH_ALEN] __aligned(2);
+};
+
+struct dst_entry {
+	const struct net_device *dev;
+};
+
+struct net_device_path_ctx {
+	const struct net_device *dev;
+	u8 daddr[ETH_ALEN];
+	u16 ether_type;
 };
 
 enum net_device_path_type {
@@ -87,6 +102,7 @@ struct ask_flow_key {
 	struct ask_pppoe_info pppoe_session;
 	u64 pppoe_session_epoch;
 	u32 ceetm_classid;
+	u64 xfrm_id;
 	int oif_phys_ifindex;
 } __attribute__((packed));
 
@@ -94,8 +110,9 @@ struct flow_offload_tuple {
 	int dir, iifidx, xmit_type;
 	u8 encap_num, in_vlan_ingress;
 	struct { u16 proto, id; } encap[NF_FLOW_TABLE_ENCAP_MAX];
+	const struct dst_entry *dst_cache;
 	struct {
-		int ifidx, hw_ifidx;
+		u32 ifidx;
 		u8 h_dest[ETH_ALEN] __aligned(2);
 		u8 h_source[ETH_ALEN] __aligned(2);
 	} out;
@@ -125,9 +142,11 @@ struct ask_flow { u64 fe_token; bool hw_backed; };
 static const u8 source_mac[ETH_ALEN] __aligned(2) = { 2, 0, 0, 0, 0, 7 };
 static const u8 peer_mac[ETH_ALEN] __aligned(2) = { 2, 0, 0, 0, 0, 9 };
 static struct net_device session_dev = {
+	.net = &init_net,
 	.ifindex = 12, .type = ARPHRD_PPP, .reg_state = NETREG_REGISTERED,
 	.running = true,
 };
+static const struct dst_entry session_dst = { .dev = &session_dev };
 static struct net_device physical_dev = {
 	.ifindex = 7, .port = 0x11, .reg_state = NETREG_REGISTERED,
 	.running = true, .dev_addr = { 2, 0, 0, 0, 0, 7 },
@@ -147,7 +166,7 @@ static bool ask_vlan_push_only = true, sw_live, model_error;
 static u8 session_family = ASK_FAM_V4;
 static u64 session_epoch = 4;
 static unsigned int publications, withdrawals, dev_refs, rcu_depth;
-static int init_net, ask_flow_lifecycle_lock;
+static int ask_flow_lifecycle_lock;
 static struct fman fm;
 static struct ask_hw_pcd hardware;
 static struct ask_flow current_flow;
@@ -173,6 +192,15 @@ static bool is_zero_ether_addr(const u8 *addr)
 static void rcu_read_lock(void) { rcu_depth++; }
 static void rcu_read_unlock(void) { rcu_depth--; }
 static bool netif_running(const struct net_device *dev) { return dev->running; }
+static const int *dev_net(const struct net_device *dev) { return dev->net; }
+static bool net_eq(const int *a, const int *b) { return a == b; }
+
+static const struct net_device *dst_dev_rcu(const struct dst_entry *dst)
+{
+	if (!rcu_depth)
+		model_error = true;
+	return dst->dev;
+}
 
 static struct net_device *dev_get_by_index_rcu(void *net, int ifindex)
 {
@@ -191,15 +219,28 @@ static struct net_device *dev_get_by_index(void *net, int ifindex)
 
 static void dev_put(struct net_device *dev) { dev_refs--; }
 
-static int dev_fill_forward_path(const struct net_device *dev, const u8 *daddr,
+static int dev_fill_forward_path(struct net_device_path_ctx *ctx,
 				 struct net_device_path_stack *stack)
 {
-	if (!rcu_depth || dev != &session_dev || !is_zero_ether_addr(daddr))
+	if (!rcu_depth || ctx->dev != &session_dev ||
+	    !is_zero_ether_addr(ctx->daddr) ||
+	    (ctx->ether_type != htons(ETH_P_IP) &&
+	     ctx->ether_type != htons(ETH_P_IPV6)))
 		model_error = true;
 	if (!path_live)
 		return -ENODEV;
 	*stack = live_path;
+	dev_refs += stack->num_paths;
 	return 0;
+}
+
+static void dev_fill_forward_path_release(struct net_device_path_stack *stack)
+{
+	if (!rcu_depth || dev_refs < (unsigned int)stack->num_paths) {
+		model_error = true;
+		return;
+	}
+	dev_refs -= stack->num_paths;
 }
 
 static bool ask_pppoe_session_is_current(u64 epoch)
@@ -266,6 +307,7 @@ static int ask_fe_flow_publish(struct fman *owner, u8 port, const u8 *key,
  * no CEETM egress here, so no DSCP map */
 static bool session_soft_qdisc;
 static bool ask_hw_dev_has_soft_qdisc(u32 ifindex) { return session_soft_qdisc && ifindex == (u32)session_dev.ifindex; }
+static int ask_xfrm_flow_fqid(u64 id, u8 in_port, u32 *fqid) { return -EOPNOTSUPP; }	/* no IPsec here */
 static bool is_vlan_dev(const struct net_device *dev) { (void)dev; return false; }
 static struct net_device *vlan_dev_real_dev(const struct net_device *dev) { return (struct net_device *)dev; }
 static bool dpaa_ceetm_classid_is_live(struct net_device *dev, u32 classid) { (void)dev; (void)classid; return false; }
@@ -386,8 +428,8 @@ static void make_flow(struct flow_offload *flow, bool tagged)
 	out->dir = 0;
 	in->dir = 1;
 	out->xmit_type = FLOW_OFFLOAD_XMIT_DIRECT;
-	out->out.ifidx = session_dev.ifindex;
-	out->out.hw_ifidx = physical_dev.ifindex;
+	out->dst_cache = &session_dst;
+	out->out.ifidx = physical_dev.ifindex;
 	ether_addr_copy(out->out.h_dest, peer_mac);
 	ether_addr_copy(out->out.h_source, source_mac);
 	in->iifidx = physical_dev.ifindex;
@@ -425,9 +467,17 @@ static int test_cookie_and_snapshot(void)
 	key.pppoe_session = decap;
 	CHECK(!ask_pppoe_path_current(&key));
 	flow.tuplehash[0].tuple.xmit_type = FLOW_OFFLOAD_XMIT_DIRECT;
-	flow.tuplehash[0].tuple.out.hw_ifidx = other_dev.ifindex;
+	flow.tuplehash[0].tuple.out.ifidx = other_dev.ifindex;
 	CHECK(ask_flow_cookie_pppoe((unsigned long)&flow.tuplehash[1].tuple,
 				    &decap) == ASK_PPPOE_DECAP);
+	key.pppoe_session = decap;
+	CHECK(!ask_pppoe_path_current(&key));
+
+	flow.tuplehash[0].tuple.out.ifidx = physical_dev.ifindex;
+	flow.tuplehash[0].tuple.dst_cache = NULL;
+	CHECK(ask_flow_cookie_pppoe((unsigned long)&flow.tuplehash[1].tuple,
+				    &decap) == ASK_PPPOE_DECAP);
+	CHECK(!decap.session_ifindex);
 	key.pppoe_session = decap;
 	CHECK(!ask_pppoe_path_current(&key));
 

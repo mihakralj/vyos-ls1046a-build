@@ -62,6 +62,7 @@ struct ask_flow_key {
 	u16 vlan_push_tci, vlan_push_tpid, pppoe_push_sid;
 	u64 family_policy_seq;
 	u32 ceetm_classid;
+	u64 xfrm_id;
 	int oif_phys_ifindex;
 };
 struct fman_pcd_fe_flow_action {
@@ -236,6 +237,7 @@ static bool ask_hw_tx_fqid_live_locked(struct ask_hw_pcd *guard, u32 tx_fqid)
 #define rcu_read_lock() do { } while (0)
 #define rcu_read_unlock() do { } while (0)
 static struct net_device *dev_get_by_index_rcu(int *net, int ifindex) { (void)net; (void)ifindex; return NULL; }
+static int ask_xfrm_flow_fqid(u64 id, u8 in_port, u32 *fqid) { assert(0); return -EOPNOTSUPP; }	/* no IPsec here */
 static bool is_vlan_dev(const struct net_device *dev) { (void)dev; return false; }
 static struct net_device *vlan_dev_real_dev(const struct net_device *dev) { return (struct net_device *)dev; }
 static bool dpaa_ceetm_classid_is_live(struct net_device *dev, u32 classid) { (void)dev; (void)classid; return false; }
