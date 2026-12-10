@@ -47,7 +47,6 @@
 #include <linux/udp.h>
 #include <linux/unaligned.h>
 #include <linux/version.h>
-#include <asm/fpu.h>
 #include <net/checksum.h>
 #include <net/ip.h>
 #include <net/ipv6.h>
@@ -279,7 +278,7 @@ static void wgfp_apply_nat(u8 *l3, u32 ip_len, u8 family, u8 proto,
 
 /*
  * One NEON section a packet (fold mode 2).  The library, and modes 0 and 1,
- * enter kernel_fpu_begin()/end() once per ChaCha call and once per Poly1305
+ * enter kernel_neon_begin()/end() once per ChaCha call and once per Poly1305
  * update: three or four sections a full-size packet, 4.3-4.8% of a packet in
  * the profiles.  Here ChaCha and Poly1305 run in one section, calling the
  * lib/crypto/arm64 routines directly; packets up to wgfp_neon_min bytes
@@ -487,6 +486,7 @@ static void wgfp_seal_one_dst_nat(u8 *dst, const u8 *src, u32 ip_len, u32 plain,
 	}
 
 	{
+		struct user_fpsimd_state __uninitialized fpsimd;
 		u32 tail_wipe = 0;
 
 		if (likely(scratch_b0)) {
@@ -510,7 +510,7 @@ static void wgfp_seal_one_dst_nat(u8 *dst, const u8 *src, u32 ip_len, u32 plain,
 						       nat);
 			}
 
-			kernel_fpu_begin();
+			kernel_neon_begin(&fpsimd);
 			wgfp_chacha_neon(&st, b0, b0, CHACHA_BLOCK_SIZE + head);
 			memcpy(head_buf, b0, POLY1305_KEY_SIZE);
 			memzero_explicit(b0, CHACHA_BLOCK_SIZE);
@@ -536,7 +536,7 @@ static void wgfp_seal_one_dst_nat(u8 *dst, const u8 *src, u32 ip_len, u32 plain,
 						       nat);
 			}
 
-			kernel_fpu_begin();
+			kernel_neon_begin(&fpsimd);
 			wgfp_chacha_neon(&st, head_buf, head_buf,
 					 CHACHA_BLOCK_SIZE + head);
 			memcpy(dst, head_buf + CHACHA_BLOCK_SIZE, head);
@@ -577,7 +577,7 @@ static void wgfp_seal_one_dst_nat(u8 *dst, const u8 *src, u32 ip_len, u32 plain,
 			}
 		}
 		wgfp_mac(head_buf, dst, plain, true, dst + plain);
-		kernel_fpu_end();
+		kernel_neon_end(&fpsimd);
 		chacha_zeroize_state(&st);
 		memzero_explicit(head_buf, scratch_b0 ? POLY1305_KEY_SIZE :
 					   CHACHA_BLOCK_SIZE);
@@ -618,8 +618,10 @@ static bool wgfp_open_one_dst(u8 *dst, const u8 *src, size_t n, u64 nonce,
 		if (ok)
 			wgfp_chacha_gen(&st, dst, src, n);
 	} else {
+		struct user_fpsimd_state __uninitialized fpsimd;
+
 		memset(buf, 0, CHACHA_BLOCK_SIZE);
-		kernel_fpu_begin();
+		kernel_neon_begin(&fpsimd);
 		if (wgfp_open_foldable(n)) {
 			head = min_t(size_t, n, ALIGN(n % (5 * CHACHA_BLOCK_SIZE),
 						      CHACHA_BLOCK_SIZE));
@@ -636,7 +638,7 @@ static bool wgfp_open_one_dst(u8 *dst, const u8 *src, size_t n, u64 nonce,
 				wgfp_chacha_neon(&st, dst + head, src + head, n - head);
 			memcpy(dst, buf + CHACHA_BLOCK_SIZE, head);
 		}
-		kernel_fpu_end();
+		kernel_neon_end(&fpsimd);
 	}
 	chacha_zeroize_state(&st);
 	memzero_explicit(buf, CHACHA_BLOCK_SIZE + head);
