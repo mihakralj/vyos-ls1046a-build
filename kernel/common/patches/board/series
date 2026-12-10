@@ -528,3 +528,9 @@
 # portal once the NAPI is disabled; replaces the racy np->down test.
 # Upstream-Status: Inappropriate | Risk-Tier: B
 4028-dpaa-release-portal-on-napi-disable.patch
+
+# dpaa_eth: an XDP redirect was flushed only if the polling port was also the
+# receiving one. The portal is shared, and after one miss the core never
+# queues that target again. Flush at the redirect.
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4029-dpaa-flush-xdp-redirect-per-frame.patch
