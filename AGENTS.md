@@ -12,7 +12,7 @@ bin/dev-build.sh dtb          # DTB only (~10 s)
 bin/dev-build.sh iso-live     # full live-boot artefacts to the TFTP relay
 ssh vyos sudo reboot          # board picks up the new TFTP artefacts on next dev_boot
 bin/test-fixups.sh            # fixup gate: execution, count assertions, manifest accuracy, no zombies
-bin/mutate.py --check --expected=1 'pattern' 'replacement' path/to/file.c   # dry-run one fixup
+bin/kernel-fixups/mutate.py --check path/to/file.c 'old' 'new' 1 label   # dry-run one fixup
 bin/kernel-roundtrip.sh verify    # exported patches match the canonical tree
 bin/kernel-roundtrip.sh export    # regenerate patches from the canonical branch
 gh workflow run "VyOS LS1046A build (self-hosted)" --ref dpaa1   # full ISO in CI (use main for a release)

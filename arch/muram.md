@@ -2,15 +2,7 @@
 
 **Version 2.1 · HADS 1.0.0**
 
-> **[NOTE — status correction (2026-08-05)]** This doc's "retired FE-VM ehash" framing (§5 and
-> elsewhere) predates F-163's un-retirement finding: the genuine deployed vendor `cdx.ko` driver's
-> production classification path **is** external-hash (`ExternalHashTableAddKey()`, `cdx_ehash.c`),
-> so "retired / historical reference only" is no longer accurate as an architecture verdict — the
-> FE-VM ehash DDR path is **un-retired and under active re-validation** (14-byte PORT_ID-prefixed
-> key, EKFC `0x801C0006`, F-163; test-methodology fix F-165). What remains true and load-bearing
-> here: the MURAM budget arithmetic, the vendor MURAM-exhaustion history, and the fact that no HIT
-> is confirmed on *this branch's* silicon yet via either path. See `arch/fman-fe-ehash.md`
-> (un-retirement banner) and `plans/archive/ASK2-MASTER-PLAN-2026-10-15.md` §1.1 dispatch-path caveats.
+> **Current status (2026-12-10).** The external-hash path (FE opcode VM, "ehash", "Fork-B" in older text) is the shipping offload mechanism and forwards flows in hardware. The CC-tree model ("top-N flows plus software tail") was never shipped and is retired. The current contract is in [`DUAL-DATAPLANE.md`](../plans/DUAL-DATAPLANE.md) §1 and measured results are in [`benchmarks.md`](../benchmarks.md). Passages below that call ehash retired, experimental or without a confirmed hit, or CC-tree the shipping path, date from August 2026 and are superseded. Register layouts, offsets and keys are not affected.
 
 **Source:** LS1046A DPAA RM §5.3.13 (p.481), §5.5 (BMI), §5.12 (CC); ASK2 spec §13.3 & §16 (Risk #13);
 patch `0126-fman-pcd-muram-genpool.patch`; `fman-pcd-api-reference.md` §16.4 (throughput).
@@ -24,10 +16,7 @@ all FMan modules.
 
 ## AI READING INSTRUCTION
 
-**[SPEC]** This document defines the MURAM allocation model for the **intended** HW-offload path
-(CC-tree match tables + manip chain + gen_pool arena) and documents the **FE-VM ehash DDR** path
-(un-retired 2026-08-05 — see the status correction above). Neither dispatch path has a confirmed
-hardware HIT on this branch as of 2026-08-05; the allocation model is real and in use regardless.
+**[SPEC]** This document defines the MURAM allocation model (gen_pool arena, match tables, manip chain). Flow records and hash buckets of the shipping ehash path are in DDR and use no MURAM per flow.
 
 ```mermaid
 flowchart TB
@@ -206,8 +195,8 @@ reference for the path.
 |---|---|
 | 384 KB total, FIFO/CC split | hard ceiling on offload capacity |
 | 64 KiB gen_pool → **~8 CC nodes → ~2 000+ flows** | HW flow table = cache; `ask.ko` must age/evict |
-| CC-tree: zero per-frame DDR | on-chip MURAM path — **no confirmed HIT on this branch** (`cc_test` architecture broken, F-159–F-162) |
-| FE-VM ehash: DDR-per-frame lookup, ~1.5 Gbps ceiling claim **unmeasured** | un-retired (F-163, vendor production path); no confirmed HIT yet (F-165 retest pending); see §5 |
+| CC-tree: zero per-frame DDR | on-chip MURAM path; retired, not used by `ask.ko` |
+| FE-VM ehash: DDR lookup per frame | shipping path; up to 6.08 Mpps at 64 B and 9.42 Gbit/s TCP per direction measured, so the former 1.5 Gbps ceiling claim is wrong |
 | Manip chain ≤1 KiB; Risk #13 frag | `fman_pcd_manip.c` must instrument gen_pool + pool chains + fail soft |
 | FIFO vs CC zero-sum | jumbo-frame support directly cuts flow capacity — a tuning knob |
 | Policer/parser RAM separate | rate-limiting & parsing don't eat the flow budget |

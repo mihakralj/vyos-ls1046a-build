@@ -17,6 +17,6 @@ What breaks when you drop a generic VyOS ARM64 ISO onto NXP/Layerscape silicon, 
 | 10  | Live mode false positive | `is_live_boot()` needs `BOOT_IMAGE=` (GRUB-only)  | Patch 009: `vyos-union=/boot/` fallback                                      |
 | 11  | kexec breaks HW init     | `ln -sf /dev/null` broken by live-build           | Chroot hook + SysV script removal                                            |
 | 12  | No QSPI flash access     | `CONFIG_SPI_FSL_QSPI` not set                     | `=y` + DTS partition map                                                     |
-| 13  | VPP capped at 3290 MTU   | AF_XDP max frame ~3304 bytes on DPAA1             | Split-plane: VPP on SFP+ (no jumbo), kernel on RJ45 (full 9578 MTU)          |
+| 13  | VPP has no jumbo frames  | A frame must fit in one VPP buffer                | MTU up to 1766 on VPP ports; jumbo frames on kernel ports (up to 9578)       |
 
 For a full post-mortem with driver archaeology and DPAA1 architecture deep-dives, see: [plans/PORTING.md](plans/PORTING.md).

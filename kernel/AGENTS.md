@@ -6,7 +6,7 @@ Kernel work is a patch stack, not a one-off edit. Treat the canonical branch and
 
 - Run `bin/test-fixups.sh` before a kernel fixup or patch change.
 - Run `bin/kernel-roundtrip.sh verify` after patch edits that touch canonical kernel state.
-- Use `bin/mutate.py --check --expected=N ...` for a dry-run count-gated change.
+- Use `bin/kernel-fixups/mutate.py --check <file> <old> <new> <count> <label>` for a dry-run count-gated change.
 - `git apply --3way --check` is required for any patch that must apply cleanly.
 
 ## Build invariants
