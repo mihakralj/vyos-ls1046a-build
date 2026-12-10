@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Miha Kralj <miha.kralj@outlook.com>
+Date: Thu, 10 Dec 2026 15:30:00 +0000
+Subject: [PATCH] dns: start PowerDNS Recursor 5
+
+Version 5.4 only reads the old settings format with --enable-old-settings
+and no longer ships rootkeys.lua, so `service dns forwarding` did not start.
+---
+diff --git a/data/templates/dns-forwarding/override.conf.j2 b/data/templates/dns-forwarding/override.conf.j2
+index 9d81a2977..f3017d33e 100644
+--- a/data/templates/dns-forwarding/override.conf.j2
++++ b/data/templates/dns-forwarding/override.conf.j2
+@@ -5,4 +5,4 @@ After=vyos-router.service
+ [Service]
+ RuntimeDirectoryPreserve=yes
+ ExecStart=
+-ExecStart=/usr/sbin/pdns_recursor --daemon=no --write-pid=no --disable-syslog --log-timestamp=no --config-dir={{ config_dir }}
++ExecStart=/usr/sbin/pdns_recursor --daemon=no --write-pid=no --disable-syslog --log-timestamp=no --enable-old-settings --config-dir={{ config_dir }}
+diff --git a/data/templates/dns-forwarding/recursor.conf.lua.j2 b/data/templates/dns-forwarding/recursor.conf.lua.j2
+index 622283ad8..9f9b044a9 100644
+--- a/data/templates/dns-forwarding/recursor.conf.lua.j2
++++ b/data/templates/dns-forwarding/recursor.conf.lua.j2
+@@ -2,7 +2,7 @@
+ -- Do not edit, your changes will get overwritten --
+ 
+ -- Load DNSSEC root keys from dns-root-data package.
+-dofile("/usr/share/pdns-recursor/lua-config/rootkeys.lua")
++readTrustAnchorsFromFile("/usr/share/dns/root.key")
+ 
+ -- Load lua from vyos-hostsd --
+ dofile("{{ config_dir }}/recursor.vyos-hostsd.conf.lua")
