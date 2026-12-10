@@ -1,0 +1,68 @@
+Subject: [PATCH] ssh: leave DSA algorithms out of sshd_config
+
+OpenSSH 10 no longer knows ssh-dss. With ssh-dss in pubkey-accepted-algorithm
+or hostkey-algorithm sshd refused its configuration, the commit failed and an
+upgraded router could lose SSH. Both lists are now written without the DSA
+algorithms, with a deprecation warning at commit time.
+
+---
+diff --git a/smoketest/scripts/cli/test_service_ssh.py b/smoketest/scripts/cli/test_service_ssh.py
+index dad7bbe2c..21da4bd9e 100755
+--- a/smoketest/scripts/cli/test_service_ssh.py
++++ b/smoketest/scripts/cli/test_service_ssh.py
+@@ -407,7 +407,6 @@ def test_ssh_pubkey_accepted_algorithm(self):
+             'ecdsa-sha2-nistp256',
+             'ecdsa-sha2-nistp384',
+             'ecdsa-sha2-nistp521',
+-            'ssh-dss',
+             'ssh-rsa',
+             'rsa-sha2-256',
+             'rsa-sha2-512',
+@@ -423,6 +422,13 @@ def test_ssh_pubkey_accepted_algorithm(self):
+         tmp_sshd_conf = read_file(SSHD_CONF)
+         self.assertIn(expected, tmp_sshd_conf)
+ 
++        # DSA is gone from OpenSSH 10: it is left out and sshd keeps running
++        self.cli_set(base_path + ['pubkey-accepted-algorithm', 'ssh-dss'])
++        self.cli_commit()
++        self.assertIn(expected, read_file(SSHD_CONF))
++        self.assertNotIn('ssh-dss', read_file(SSHD_CONF))
++        self.assertTrue(process_named_running(PROCESS_NAME))
++
+     def test_ssh_trusted_user_ca(self):
+         ca_cert_name = 'test_ca'
+         public_key_type = 'ssh-rsa'
+diff --git a/src/conf_mode/service_ssh.py b/src/conf_mode/service_ssh.py
+index 8ee278253..e333494b6 100644
+--- a/src/conf_mode/service_ssh.py
++++ b/src/conf_mode/service_ssh.py
+@@ -115,9 +115,10 @@ def verify(ssh):
+     if 'trusted_user_ca' in ssh:
+         verify_pki_openssh_key(ssh, ssh['trusted_user_ca'])
+ 
+-    if 'hostkey_algorithm' in ssh:
+-        tmp = [algo for algo in ssh['hostkey_algorithm'] if algo in deprecated_algos]
+-        if tmp: DeprecationWarning(f'{SSH_DSA_DEPRECATION_WARNING} {", ".join(tmp)}')
++    for key in ('hostkey_algorithm', 'pubkey_accepted_algorithm'):
++        tmp = [algo for algo in ssh.get(key, []) if algo in deprecated_algos]
++        if tmp: DeprecationWarning(f'{SSH_DSA_DEPRECATION_WARNING} {", ".join(tmp)} '
++                                   'is left out of the SSH configuration.')
+ 
+     if 'key_exchange' in ssh and not any(
+             algo in pq_kex_algos for algo in ssh['key_exchange']):
+@@ -160,7 +161,14 @@ def generate(ssh):
+         if os.path.exists(trusted_user_ca):
+             os.unlink(trusted_user_ca)
+ 
+-    render(config_file, 'ssh/sshd_config.j2', ssh)
++    # OpenSSH 10 refuses to start with a DSA algorithm in its configuration
++    sshd = deepcopy(ssh)
++    for key in ('hostkey_algorithm', 'pubkey_accepted_algorithm'):
++        if key in sshd:
++            sshd[key] = [algo for algo in sshd[key] if algo not in deprecated_algos]
++            if not sshd[key]:
++                del sshd[key]
++    render(config_file, 'ssh/sshd_config.j2', sshd)
+ 
+     # Generate MOTD informing the user(s) for possible deprecated SSH hostkey-algorithm
+     tmp = deepcopy(ssh)
