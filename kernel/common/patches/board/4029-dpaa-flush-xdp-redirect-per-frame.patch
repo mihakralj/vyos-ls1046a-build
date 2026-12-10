@@ -1,0 +1,72 @@
+diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+index 6780adc77..f09c084ff 100644
+--- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
++++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+@@ -3267,8 +3267,6 @@ static int dpaa_eth_poll(struct napi_struct *napi, int budget)
+ 	struct qman_portal *portal;
+ 	int cleaned;
+ 
+-	np->xdp_act = 0;
+-
+ 	/* A portal's DQRR may only be walked with its interrupt masked, on its
+ 	 * own CPU. np->p is set by the portal interrupt after masking and is
+ 	 * cleared before unmasking, so it is NULL in a poll that only an XSK
+@@ -3278,9 +3276,6 @@ static int dpaa_eth_poll(struct napi_struct *napi, int budget)
+ 	portal = READ_ONCE(np->p);
+ 	cleaned = portal ? qman_p_poll_dqrr(portal, budget) : 0;
+ 
+-	if (np->xdp_act & XDP_REDIRECT)
+-		xdp_do_flush();
+-
+ 	/* Flavor Tx drain and confirmation completion run on every poll, not
+ 	 * only when the poll ends early: a saturated Rx path would otherwise
+ 	 * starve XSK Tx.
+@@ -3598,6 +3593,12 @@ static u32 dpaa_run_xdp(struct dpaa_priv *priv, struct qm_fd *fd, void *vaddr,
+ 		break;
+ 	}
+ 
++	/* Per frame: whoever polls the shared portal runs this, be it another
++	 * port, CAAM or WGFP, and they do not flush for us.
++	 */
++	if (xdp_act == XDP_REDIRECT)
++		xdp_do_flush();
++
+ 	return xdp_act;
+ }
+ 
+@@ -3613,7 +3614,6 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
+ 	struct dpaa_percpu_priv *percpu_priv;
+ 	const struct qm_fd *fd = &dq->fd;
+ 	dma_addr_t addr = qm_fd_addr(fd);
+-	struct dpaa_napi_portal *np;
+ 	enum qm_fd_format fd_format;
+ 	struct net_device *net_dev;
+ 	u32 fd_status, hash_offset;
+@@ -3744,7 +3744,6 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
+ 
+ 	percpu_priv = this_cpu_ptr(priv->percpu_priv);
+ 	percpu_stats = &percpu_priv->stats;
+-	np = &percpu_priv->np;
+ 
+ 	if (unlikely(dpaa_eth_napi_schedule(percpu_priv, portal, sched_napi)))
+ 		return qman_cb_dqrr_stop;
+@@ -3804,7 +3803,6 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
+ 	if (likely(fd_format == qm_fd_contig)) {
+ 		xdp_act = dpaa_run_xdp(priv, (struct qm_fd *)fd, vaddr,
+ 				       dpaa_fq, &xdp_meta_len);
+-		np->xdp_act |= xdp_act;
+ 		if (xdp_act != XDP_PASS) {
+ 			percpu_stats->rx_packets++;
+ 			percpu_stats->rx_bytes += qm_fd_get_length(fd);
+diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
+index 5451d6a4e..cbf3b6be7 100644
+--- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
++++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
+@@ -108,7 +108,6 @@ struct dpaa_ern_cnt {
+ struct dpaa_napi_portal {
+ 	struct napi_struct napi;
+ 	struct qman_portal *p;
+-	int xdp_act;
+ };
+ 
+ struct dpaa_percpu_priv {

@@ -15,10 +15,8 @@
 #define rcu_read_lock() do { } while (0)
 #define rcu_read_unlock() do { } while (0)
 #define rcu_dereference(x) (x)
-#define xdp_do_flush() do { } while (0)
 #define for_each_online_cpu(i) for ((i) = 0; (i) < 1; (i)++)
 #define per_cpu_ptr(p, i) ((p) + (i))
-#define XDP_REDIRECT 4
 #define QM_PIRQ_DQRI 1
 
 struct napi_struct { bool sched, disabled; };
@@ -29,7 +27,6 @@ struct dpaa_napi_portal {
 	struct napi_struct napi;
 	struct qman_portal *p;
 	bool down;
-	int xdp_act;
 };
 struct dpaa_percpu_priv { struct net_device *net_dev; struct dpaa_napi_portal np; };
 struct dpaa_qmgmt_ops {
