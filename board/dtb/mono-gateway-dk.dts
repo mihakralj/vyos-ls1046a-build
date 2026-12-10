@@ -468,9 +468,13 @@ status = "disabled";
 			#size-cells = <0>;
 			reg = <3>;
 
-			lp5810@6c {
+			/*
+			 * 0x6c on the bus. The kernel's driver wants the chip address without
+			 * its two low bits, which select register bits 8 and 9: 0x6c >> 2.
+			 */
+			led-controller@1b {
 				compatible = "ti,lp5812";
-				reg = <0x6c>;
+				reg = <0x1b>;
 				#address-cells = <1>;
 				#size-cells = <0>;
 

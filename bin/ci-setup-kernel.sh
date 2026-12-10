@@ -768,10 +768,6 @@ echo "### Board patch staging-completeness guard: OK"
 #   - kernel/common/patches/vyos/{001,003}-* are byte-identical duplicates
 #     of vyos-build's upstream `0001-*`/`0003-*` patches (which the
 #     cleanup glob already preserves) and re-applying them fails.
-#   - kernel/common/patches/fixes/095-leds-lp5812-register.patch wires
-#     LP5812 Kconfig/Makefile via a unified diff, but the inject block
-#     below already does the same thing via heredoc echoes — applying
-#     both produces a conflict / duplicate hunks.
 COMMON_FIXES_DIR=kernel/common/patches/fixes
 
 # Stage PR14o diagnostic patch:
@@ -896,15 +892,13 @@ fi
 # ASK2's kernel surface is now entirely: kernel/common/patches/board/ (in-tree)
 # plus kernel/ask/oot-modules/ask/ (ask.ko, out-of-tree).
 
-# Stage FMD Shim + LP5812 + FMan PCD assert/test source from common files layout.
-# Source of truth: kernel/common/files/{fsl_fmd_shim.c,lp5812/,fman-pcd-fe-static-asserts.h,fman_pcd_fe_test.c}.
+# Stage FMD Shim + FMan PCD assert/test source from common files layout.
+# Source of truth: kernel/common/files/{fsl_fmd_shim.c,fman-pcd-fe-static-asserts.h,fman_pcd_fe_test.c}.
 FILES_DIR=kernel/common/files
 [ -f "$FILES_DIR/fsl_fmd_shim.c" ] || { echo "ERROR: $FILES_DIR/fsl_fmd_shim.c missing"; exit 1; }
-[ -d "$FILES_DIR/lp5812" ]         || { echo "ERROR: $FILES_DIR/lp5812 missing"; exit 1; }
 [ -f "$FILES_DIR/fman-pcd-fe-static-asserts.h" ] || { echo "ERROR: $FILES_DIR/fman-pcd-fe-static-asserts.h missing"; exit 1; }
 [ -f "$FILES_DIR/fman_pcd_fe_test.c" ]           || { echo "ERROR: $FILES_DIR/fman_pcd_fe_test.c missing"; exit 1; }
 cp "$FILES_DIR/fsl_fmd_shim.c" "$KERNEL_BUILD/"
-cp -r "$FILES_DIR/lp5812"      "$KERNEL_BUILD/"
 cp "$FILES_DIR/fman-pcd-fe-static-asserts.h" "$KERNEL_BUILD/"
 cp "$FILES_DIR/fman_pcd_fe_test.c"           "$KERNEL_BUILD/"
 
@@ -948,38 +942,6 @@ if [ -f "${CWD}/fsl_fmd_shim.c" ]; then
     echo 'obj-$(CONFIG_FSL_FMD_SHIM) += fmd_shim/' >> drivers/soc/fsl/Makefile
   fi
   echo "FMD Shim: injected into $FMD_DIR"
-fi
-
-# LP5812: inject TI LP5812 I2C LED controller driver (out-of-tree, not in mainline 6.6)
-if [ -d "${CWD}/lp5812" ]; then
-  LP5812_DIR=drivers/leds/lp5812
-  mkdir -p "$LP5812_DIR"
-  cp "${CWD}/lp5812/leds-lp5812.c" "$LP5812_DIR/"
-  cp "${CWD}/lp5812/leds-lp5812.h" "$LP5812_DIR/"
-  cat > "$LP5812_DIR/Kconfig" <<-KEOF
-	config LEDS_LP5812
-		bool "LED Support for TI LP5812 I2C LED controller"
-		depends on LEDS_CLASS && I2C && LEDS_CLASS_MULTICOLOR
-		default y
-		help
-		  TI LP5812 12-channel I2C LED controller with per-LED
-		  analog and PWM dimming. Used on LS1046A board for
-		  4 status indicator LEDs (white/blue/green/red).
-	KEOF
-  echo 'obj-$(CONFIG_LEDS_LP5812) += leds-lp5812.o' > "$LP5812_DIR/Makefile"
-  # Hook into parent Kconfig and Makefile
-  if ! grep -q lp5812 drivers/leds/Kconfig 2>/dev/null; then
-    echo 'source "drivers/leds/lp5812/Kconfig"' >> drivers/leds/Kconfig
-  fi
-  if ! grep -q lp5812 drivers/leds/Makefile 2>/dev/null; then
-    echo 'obj-$(CONFIG_LEDS_LP5812) += lp5812/' >> drivers/leds/Makefile
-  fi
-  # Force-enable now that Kconfig is wired up.
-  # The post-defconfig olddefconfig ran BEFORE LP5812 was injected,
-  # so CONFIG_LEDS_LP5812=y was silently dropped. Re-apply and resolve.
-  scripts/config --set-val CONFIG_LEDS_LP5812 y
-  make olddefconfig
-  echo "LP5812: injected into $LP5812_DIR (config forced)"
 fi
 INJECT_EOF
 
@@ -1053,6 +1015,9 @@ scripts/config --set-val CONFIG_CRYPTO_DEV_FSL_CAAM_CRYPTO_API_QI y
 scripts/config --set-val CONFIG_CRYPTO_DEV_FSL_CAAM_CRYPTO_API_DESC y
 scripts/config --set-val CONFIG_CRYPTO_DEV_FSL_CAAM_AHASH_API_DESC y
 scripts/config --disable CONFIG_DEBUG_PREEMPT
+# Linux 7.x has no PREEMPT_NONE on arm64. Lazy is its default and preempts least.
+scripts/config --disable CONFIG_PREEMPT
+scripts/config --enable CONFIG_PREEMPT_LAZY
 scripts/config --set-val CONFIG_NEW_LEDS y
 scripts/config --set-val CONFIG_LEDS_CLASS y
 scripts/config --set-val CONFIG_LEDS_CLASS_MULTICOLOR y

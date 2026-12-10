@@ -181,7 +181,7 @@ Fundamental to all advanced configuration is the discovery and enumeration of th
 
 > **NOTE:** For day-to-day usage, use the [`led`](board/scripts/led.py) helper (see §2.). This provides a singular means to control colour, fades and an indexed palette with no sysfs paths to remember. The raw sysfs recipes discussed here use the same underlying mechanism, and provide a fallback option when you need specific triggers or per-channel control which the helper doesn't expose.
 
-The [LP5812](https://www.ti.com/lit/ds/symlink/lp5812.pdf?ts=1782652167518) is a 12-channel I²C LED controller at `0x6c`, reached through the SoC I²C2 controller (`21a0000.i2c`) and the on-board I²C mux (it shows up as bus `15-006c` once the mux is enumerated). The device tree source (DTS) wires up the four LED channels as a single RGBW status indicator. 
+The [LP5812](https://www.ti.com/lit/ds/symlink/lp5812.pdf?ts=1782652167518) is a 12-channel I²C LED controller at `0x6c`, reached through the SoC I²C2 controller (`21a0000.i2c`) and the on-board I²C mux (it shows up as `15-001b`, because the kernel driver takes the address without its two low bits). The device tree source (DTS) wires up the four LED channels as a single RGBW status indicator. 
 
 ### 3.1.1 Device discovery
 
