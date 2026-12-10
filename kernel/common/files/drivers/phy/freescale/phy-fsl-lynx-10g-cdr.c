@@ -68,6 +68,7 @@ struct lynx_10g_cdr_priv {
 	u8 poll_mask;	/* all lanes polled by workqueue (sgmii_mask | mapped XFI) */
 	struct mutex lock;
 	struct delayed_work cdr_work;
+	struct notifier_block netdev_nb;
 	struct lynx_10g_lane_state lanes[LYNX_10G_NUM_LANES];
 	/* MAC OF node and optional copper PHY OF node per lane from "fsl,lane-macs" */
 	struct device_node *lane_mac_np[LYNX_10G_NUM_LANES];
@@ -349,6 +350,42 @@ static void lynx_10g_cdr_stop_work(void *data)
 	disable_delayed_work_sync(&priv->cdr_work);
 }
 
+/*
+ * Stopping a port drops its carrier too. Restart the flap window whenever the
+ * port comes up, so that only drops on a running port count as flaps.
+ */
+static int lynx_10g_netdev_event(struct notifier_block *nb, unsigned long event,
+				 void *ptr)
+{
+	struct lynx_10g_cdr_priv *priv =
+		container_of(nb, struct lynx_10g_cdr_priv, netdev_nb);
+	struct net_device *ndev = netdev_notifier_info_to_dev(ptr);
+	unsigned int lane;
+	struct device *dev;
+
+	if (event != NETDEV_UP)
+		return NOTIFY_DONE;
+
+	for (dev = &ndev->dev; dev; dev = dev->parent) {
+		for (lane = 0; dev->of_node && lane < LYNX_10G_NUM_LANES; lane++) {
+			if (priv->lane_mac_np[lane] != dev->of_node)
+				continue;
+			mutex_lock(&priv->lock);
+			lynx_10g_flap_rearm_settle(&priv->lanes[lane]);
+			mutex_unlock(&priv->lock);
+		}
+	}
+
+	return NOTIFY_DONE;
+}
+
+static void lynx_10g_unregister_netdev_nb(void *data)
+{
+	struct lynx_10g_cdr_priv *priv = data;
+
+	unregister_netdevice_notifier(&priv->netdev_nb);
+}
+
 static void lynx_10g_put_lane_nodes(void *data)
 {
 	struct lynx_10g_cdr_priv *priv = data;
@@ -465,6 +502,14 @@ static int lynx_10g_cdr_probe(struct platform_device *pdev)
 		pos += scnprintf(lanes_str + pos, sizeof(lanes_str) - pos,
 				 "%s%c", pos ? "," : "", 'A' + lane);
 	}
+
+	priv->netdev_nb.notifier_call = lynx_10g_netdev_event;
+	ret = register_netdevice_notifier(&priv->netdev_nb);
+	if (ret)
+		return ret;
+	ret = devm_add_action_or_reset(dev, lynx_10g_unregister_netdev_nb, priv);
+	if (ret)
+		return ret;
 
 	dev_info(dev, "monitoring lanes 0x%02x (%s) every %u ms (sgmii=0x%02x xfi=0x%02x)\n",
 		 priv->poll_mask, lanes_str, lynx_10g_poll_interval_ms(),
