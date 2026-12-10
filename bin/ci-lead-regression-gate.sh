@@ -60,7 +60,9 @@ echo "=== [6/6] Host pytest suite (Milestone 1 gates, fan config, harness) ==="
 pytest -p pytester -q --noconftest \
   tests/test_milestone1_gates.py \
   tests/fan_configuration.py \
-  tests/show_hardware_fan.py
+  tests/show_hardware_fan.py \
+  tests/vpp_ask_mutex.py \
+  tests/ask_check_klog.py
 pytest -p pytester -q --noconftest \
   tests/_harness_tests.py \
   -k "not test_dhcp_options_preserve_authoritative_isolated_server"
