@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from vyos.fan_control import (DEFAULTS, PENDING_TIMEOUT, SENSOR_MAX_AGE, ZONE_NAMES,
-                              clock_now, invalidate_applied, load_snapshot_record, pending_age,
+                              boot_failure_latched, boot_marker, clock_now, invalidate_applied, load_snapshot_record, pending_age,
                               pending_timeout, process_start_time, read_verification,
                               write_applied)
 
@@ -201,6 +201,9 @@ EMC2305_RANGE_500       = 0x00     # RANGE=500 RPM, m=1
 TACH_SILICON_FLOOR_RPM  = 484      # at/below this the count saturates -> reads 0
 
 HARD_FAULT_TEMP = 100.0  # any zone at/above this logs CRIT
+# Until VyOS reconciles the fan configuration at boot (~80-110 s) the built-in
+# default curve runs instead of MAX; any zone at/above this still forces MAX.
+BOOT_DEFAULTS_MAX_TEMP = 70.0
 
 # One-shot startup whistle (6 low/high pulses) so the operator can hear the box
 # reach runtime without a console; also spins fans up before presence detection.
@@ -800,6 +803,7 @@ class Controller:
         self.output_failed = not initial_export_ok
         self.logged_sensor_failures = {}
         self.logged_pending_timeout = False
+        self.logged_boot_defaults = False
         self.logged_chassis_missing = False
 
     def rescan_missing_zones(self) -> None:
@@ -1061,6 +1065,17 @@ class Controller:
             syslog.syslog(syslog.LOG_ERR, f"fan-pid: pre-write configuration check failed: {error}")
             return False
 
+    def boot_defaults_current(self) -> bool:
+        """Early boot before reconciliation: the default curve may run (never acknowledged)
+        unless boot already finished, failed or stalled past its pending timeout."""
+        try:
+            if boot_marker().exists() or boot_failure_latched():
+                return False
+            age = pending_age()
+            return age is None or age < pending_timeout()
+        except (OSError, ValueError, UnicodeError):
+            return False
+
     def step(self) -> tuple[dict[str, int], dict[str, float], dict[str, float]]:
         """One control tick -> (fan_pwms, zone_temps, zone_pwms)."""
         zone_temps: dict[str, float] = {}
@@ -1088,7 +1103,14 @@ class Controller:
             syslog.syslog(syslog.LOG_INFO, "fan-pid: fan configuration reconciliation recovered")
         self.logged_pending_timeout = pending_failed
         recovery_latched = self.ack_failed or self.output_failed
-        config_failsafe = not settings_valid or not verified or pending_failed or recovery_latched
+        boot_defaults = (settings_valid and not verified and not recovery_latched and
+                         self.boot_defaults_current())
+        if boot_defaults != self.logged_boot_defaults:
+            syslog.syslog(syslog.LOG_INFO, "fan-pid: boot: default curve until the fan configuration is reconciled"
+                          if boot_defaults else "fan-pid: boot default curve ended")
+        self.logged_boot_defaults = boot_defaults
+        config_failsafe = (not settings_valid or (not verified and not boot_defaults) or
+                           pending_failed or recovery_latched)
         self.refresh_tach_modes()
         recovery_write_failed = self.probe_uncertain_fans()
         known_recovery = any(fan['ever_seen'] and (fan['recovering'] or fan['tach_mode'] != 1)
@@ -1144,7 +1166,7 @@ class Controller:
 
             if t >= HARD_FAULT_TEMP:
                 any_fault = True
-            if t >= z.crit_temp:
+            if t >= z.crit_temp or (boot_defaults and t >= BOOT_DEFAULTS_MAX_TEMP):
                 any_critical = True
 
             err = t - z.setpoint
@@ -1236,7 +1258,8 @@ class Controller:
             else:
                 out = max(shared, fan["floor"])
             out = max(0, min(PWM_MAX, out))
-            if out < PWM_MAX and not self.settings_current():
+            if out < PWM_MAX and not (boot_defaults and self.boot_defaults_current()) and \
+                    not self.settings_current():
                 verified = False
                 config_failsafe = True
                 output_ok = False
