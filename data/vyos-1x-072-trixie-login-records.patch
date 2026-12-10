@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Miha Kralj <miha.kralj@outlook.com>
+Date: Thu, 10 Dec 2026 15:30:00 +0000
+Subject: [PATCH] Read logins from logind and lastlog2
+
+Debian 13 has no /run/utmp, utmpdump or /var/log/lastlog. A commit of
+`system console` failed without utmpdump, and `show system login users`
+found no logins.
+---
+diff --git a/python/vyos/utils/serial.py b/python/vyos/utils/serial.py
+index 9036e4cb0..e860a84d7 100644
+--- a/python/vyos/utils/serial.py
++++ b/python/vyos/utils/serial.py
+@@ -26,7 +26,6 @@
+ RE_GETTY_DEVICES = re.compile(r'.+@(.+).service$')
+ 
+ SD_UNIT_PATH = '/run/systemd/system'
+-UTMP_PATH = '/run/utmp'
+ 
+ def get_serial_units(include_devices=[]):
+     # Since we cannot depend on the current config for decommissioned ports,
+@@ -48,28 +47,10 @@ def get_serial_units(include_devices=[]):
+     return getty_units
+ 
+ def get_authenticated_ports(units):
+-    connected = []
++    # Debian 13 has no /run/utmp, systemd-logind knows who is logged in where
+     ports = [ x['device'] for x in units if 'device' in x ]
+-    #
+-    # utmpdump just gives us an easily parseable dump of currently logged-in sessions, for eg:
+-    # $ utmpdump /run/utmp
+-    # Utmp dump of /run/utmp
+-    # [2] [00000] [~~  ] [reboot  ] [~           ] [6.6.31-amd64-vyos   ] [0.0.0.0        ] [2024-06-18T13:56:53,958484+00:00]
+-    # [1] [00051] [~~  ] [runlevel] [~           ] [6.6.31-amd64-vyos   ] [0.0.0.0        ] [2024-06-18T13:57:01,790808+00:00]
+-    # [6] [03178] [tty1] [LOGIN   ] [tty1        ] [                    ] [0.0.0.0        ] [2024-06-18T13:57:31,015392+00:00]
+-    # [7] [37151] [ts/0] [vyos    ] [pts/0       ] [10.9.8.7            ] [10.9.8.7       ] [2024-07-04T13:42:08,760892+00:00]
+-    # [8] [24812] [ts/1] [        ] [pts/1       ] [10.9.8.7            ] [10.9.8.7       ] [2024-06-20T18:10:07,309365+00:00]
+-    #
+-    # We can safely skip blank or LOGIN sessions with valid device names.
+-    #
+-    for line in cmdl(['utmpdump', UTMP_PATH]).splitlines():
+-        row = line.split('] [')
+-        user_name = row[3].strip()
+-        user_term = row[4].strip()
+-        if user_name and user_name != 'LOGIN' and user_term in ports:
+-            connected.append(user_term)
+-
+-    return connected
++    sessions = json.loads(cmdl(['loginctl', 'list-sessions', '--json=short']))
++    return [ x['tty'] for x in sessions if x['tty'] in ports ]
+ 
+ def restart_login_consoles(prompt_user=False, quiet=True, devices: List[str]=[]):
+     # restart_login_consoles() is called from both conf- and op-mode scripts, including
+diff --git a/smoketest/scripts/cli/test_system_login.py b/smoketest/scripts/cli/test_system_login.py
+index eb79f140e..788c67eff 100755
+--- a/smoketest/scripts/cli/test_system_login.py
++++ b/smoketest/scripts/cli/test_system_login.py
+@@ -245,8 +245,7 @@ def test_system_login_show_users(self):
+         self.cli_set(base_path + ['user', test_user, 'authentication',
+                                   'plaintext-password', f'{test_user}-pSWd-t3st'])
+         self.cli_commit()
+-        # Accounts without a lastlog record are not listed
+-        cmdl(['lastlog', '--set', '--user', test_user], sudo=True)
++        cmdl(['lastlog2', '--set', '--user', test_user], sudo=True)
+ 
+         if os.geteuid() != 0:
+             # /etc/shadow is only readable by root - must refuse to run
+@@ -288,7 +287,7 @@ def users_shown(filter_type=None) -> dict:
+         self.assertIn(test_user, users_shown('locked'))
+ 
+         # tearDown() removes the user, do not leave its record for a reused UID
+-        cmdl(['lastlog', '--clear', '--user', test_user], sudo=True)
++        cmdl(['lastlog2', '--clear', '--user', test_user], sudo=True)
+ 
+     def test_system_login_weak_password_warning(self):
+         username = weak_passwd_user[0]
+diff --git a/src/op_mode/show_users.py b/src/op_mode/show_users.py
+index 3c6e526c0..f74dd7a1b 100755
+--- a/src/op_mode/show_users.py
++++ b/src/op_mode/show_users.py
+@@ -15,8 +15,10 @@
+ # along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ 
+ import argparse
+-import struct
++import os
++import sqlite3
+ import sys
++from contextlib import closing
+ from time import ctime
+ 
+ from tabulate import tabulate
+@@ -24,6 +26,8 @@
+ from vyos.utils.auth import get_local_passwd_entries
+ from vyos.utils.auth import get_shadow_password
+ 
++LASTLOG2_DB = '/var/lib/lastlog/lastlog2.db'
++
+ class UserInfo:
+     def __init__(self, uid, name, user_type, is_locked, login_time, tty, host):
+         self.uid = uid
+@@ -53,41 +57,30 @@ def is_locked(user_name: str) -> bool:
+     return encrypted_password == '*' or encrypted_password.startswith('!')
+ 
+ 
+-def decode_lastlog(lastlog_file, uid: int):
+-    """Decode last login info of a given user uid from the lastlog file"""
+-
+-    struct_fmt = '=L32s256s'
+-    recordsize = struct.calcsize(struct_fmt)
+-    lastlog_file.seek(recordsize * uid)
+-    buf = lastlog_file.read(recordsize)
+-    if len(buf) < recordsize:
+-        return None
+-    (time, tty, host) = struct.unpack(struct_fmt, buf)
+-    time = 'never logged in' if time == 0 else ctime(time)
+-    tty = tty.strip(b'\x00')
+-    host = host.strip(b'\x00')
+-    return time, tty, host
++def read_lastlog() -> dict:
++    """Last login of every user that logged in, from pam_lastlog2's database"""
++    if not os.path.exists(LASTLOG2_DB):
++        return {}
++    with closing(sqlite3.connect(f'file:{LASTLOG2_DB}?mode=ro', uri=True)) as db:
++        rows = db.execute('SELECT Name, Time, TTY, RemoteHost FROM Lastlog2')
++        return {name: (ctime(time), tty, host) for name, time, tty, host in rows if time}
+ 
+ 
+ def list_users():
+     cfg = Config()
+     vyos_users = cfg.list_effective_nodes('system login user')
++    lastlog = read_lastlog()
+     users = []
+-    with open('/var/log/lastlog', 'rb') as lastlog_file:
+-        for entry in get_local_passwd_entries():
+-            name = entry.pw_name
+-            uid = entry.pw_uid
+-            lastlog_info = decode_lastlog(lastlog_file, uid)
+-            if lastlog_info is None:
+-                continue
+-            user_info = UserInfo(
+-                uid, name,
+-                user_type='vyos' if name in vyos_users else 'other',
+-                is_locked=is_locked(name),
+-                login_time=lastlog_info[0],
+-                tty=lastlog_info[1],
+-                host=lastlog_info[2])
+-            users.append(user_info)
++    for entry in get_local_passwd_entries():
++        name = entry.pw_name
++        login_time, tty, host = lastlog.get(name, ('never logged in', '', ''))
++        users.append(UserInfo(
++            entry.pw_uid, name,
++            user_type='vyos' if name in vyos_users else 'other',
++            is_locked=is_locked(name),
++            login_time=login_time,
++            tty=tty,
++            host=host))
+     return users
+ 
+ 
