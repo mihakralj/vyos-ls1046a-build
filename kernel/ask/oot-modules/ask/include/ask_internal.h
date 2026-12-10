@@ -1331,11 +1331,10 @@ bool ask_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 
 /* ------------------------------------------------------------------------- */
 /* ask_xfrm.c — xfrmdev_ops packet-mode IPsec offload                         */
-/* PR16a fills these in.                                                     */
 /* ------------------------------------------------------------------------- */
 struct xfrm_state;
-int  ask_xfrm_state_eligible(const struct xfrm_state *x);
-int  ask_xfrm_state_add(struct xfrm_state *x);
+struct caam_esp_params;
+int  ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p);
 int  ask_xfrm_init(void);
 void ask_xfrm_exit(void);
 

@@ -1,53 +1,60 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - xfrm subsystem (PR1 stub)
- *
- * Lifecycle hook only. Real implementation lands in a later PR per
- * plans/ASK2-IMPLEMENTATION.md.
+ * ASK2 - XFRM packet offload. XFRM is the only source of SAs. Not connected to
+ * a netdev yet: no port has xfrmdev_ops or advertises NETIF_F_HW_ESP.
  */
 
 #include <linux/kernel.h>
 #include <net/xfrm.h>
+#include <soc/fsl/caam_esp.h>
 #include "include/ask_internal.h"
 
 /*
- * T-M6-IP1 eligibility (plans/ASK2-IPSEC-OFFLOAD-PLAN.md section 3a, step 8):
- * IPv4/IPv6 tunnel-mode ESP with AES-CBC + HMAC-SHA256 only. AEAD (GCM/CCM)
- * is refused for the CAAM A24a erratum. Returns 0 if eligible, else -errno.
+ * Fill in the SEC's parameters for @x, or refuse it. XFRM does not process the
+ * packets of an offloaded SA, so anything the SEC would ignore is refused here.
+ * The caller adds the output queue and buffer pool, and must send only IPv4
+ * packets to an outbound SA: the key manager leaves the inner family open
+ * (XFRM_STATE_AF_UNSPEC), while the SEC always writes "IPv4 inside".
  */
-int ask_xfrm_state_eligible(const struct xfrm_state *x)
+int ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 {
-	const struct xfrm_algo *ealg = x->ealg;
-	const struct xfrm_algo_auth *aalg = x->aalg;
+	const struct xfrm_replay_state_esn *esn = x->replay_esn;
+	bool encap = x->xso.dir == XFRM_DEV_OFFLOAD_OUT;
 
-	if (x->id.proto != IPPROTO_ESP)
+	if (x->xso.type != XFRM_DEV_OFFLOAD_PACKET ||
+	    (!encap && x->xso.dir != XFRM_DEV_OFFLOAD_IN) ||
+	    x->xso.flags & XFRM_DEV_OFFLOAD_FLAG_ACQ)
 		return -EOPNOTSUPP;
-	if (x->props.mode != XFRM_MODE_TUNNEL)
+	if (x->id.proto != IPPROTO_ESP || x->props.mode != XFRM_MODE_TUNNEL ||
+	    x->props.family != AF_INET || x->inner_mode.family != AF_INET)
 		return -EOPNOTSUPP;
-	if (x->props.family != AF_INET && x->props.family != AF_INET6)
-		return -EAFNOSUPPORT;
-	if (x->aead || !ealg || !aalg)
+	if (!x->aead || strcmp(x->aead->alg_name, "rfc4106(gcm(aes))") ||
+	    x->aead->alg_icv_len != 128)
 		return -EOPNOTSUPP;
-	if (strcmp(ealg->alg_name, "cbc(aes)"))
+	if (x->props.flags & ~(XFRM_STATE_NOPMTUDISC | XFRM_STATE_AF_UNSPEC) ||
+	    x->props.extra_flags || x->encap || x->calg || x->coaddr || x->tfcpad || x->security)
 		return -EOPNOTSUPP;
-	if (strcmp(aalg->alg_name, "hmac(sha256)") ||
-	    aalg->alg_trunc_len != 128)
+	/* A mark or an inbound interface ID would have to be checked per packet. */
+	if (x->mark.m || x->props.smark.m || (!encap && x->if_id))
 		return -EOPNOTSUPP;
-	if (x->encap || x->props.flags & XFRM_STATE_ESN)
-		return -EOPNOTSUPP; /* NAT-T and ESN land with the IP2 gates */
-	if (x->xso.flags & XFRM_DEV_OFFLOAD_FLAG_ACQ)
-		return -EOPNOTSUPP;
+
+	*p = (struct caam_esp_params) {
+		.encap = encap,
+		.key = (const u8 *)x->aead->alg_key,
+		.key_len = x->aead->alg_key_len / 8,
+		.spi = x->id.spi,
+		.saddr = x->props.saddr.a4,
+		.daddr = x->id.daddr.a4,
+		.copy_df = !(x->props.flags & XFRM_STATE_NOPMTUDISC),
+	};
+	/* Windows above 32 use replay_esn without extended sequence numbers too. */
+	if (encap) {
+		p->last_seq = esn ? esn->oseq : x->replay.oseq;
+	} else {
+		p->last_seq = esn ? esn->seq : x->replay.seq;
+		p->replay_window = esn ? esn->replay_window : x->props.replay_window;
+	}
 	return 0;
-}
-
-int ask_xfrm_state_add(struct xfrm_state *x)
-{
-	int rc = ask_xfrm_state_eligible(x);
-
-	if (rc)
-		return rc;
-	/* The CAAM descriptor and FMan record are not wired yet: fail closed. */
-	return -EOPNOTSUPP;
 }
 
 int ask_xfrm_init(void)

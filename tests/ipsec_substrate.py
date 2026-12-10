@@ -14,6 +14,7 @@ TREE = Path(os.environ.get("KERNEL_TREE", ROOT / "work/linux-roundtrip"))
 PORT = TREE / "drivers/net/ethernet/freescale/fman/fman_port.c"
 PDB = TREE / "drivers/crypto/caam/pdb.h"
 ESP = ROOT / "kernel/common/files/drivers/crypto/caam/esp_sa.c"
+XFRM = ROOT / "kernel/ask/oot-modules/ask/ask_xfrm.c"
 
 PORT_HARNESS = r"""
 #include <assert.h>
@@ -246,3 +247,72 @@ def test_the_descriptor_test_notices_known_mistakes(tmp_path, old, new):
     assert source.count(old) == 1
     with pytest.raises(AssertionError, match=r"main: Assertion|common: Assertion"):
         build_and_run(tmp_path, esp_harness(tmp_path, source.replace(old, new)))
+
+
+XFRM_HARNESS = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#include <arpa/inet.h>
+#include <linux/xfrm.h>
+typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32;
+enum { XFRM_DEV_OFFLOAD_IN = 1, XFRM_DEV_OFFLOAD_OUT, XFRM_DEV_OFFLOAD_FWD };
+enum { XFRM_DEV_OFFLOAD_UNSPECIFIED, XFRM_DEV_OFFLOAD_CRYPTO, XFRM_DEV_OFFLOAD_PACKET };
+#define XFRM_DEV_OFFLOAD_FLAG_ACQ 1
+struct caam_esp_params { bool encap; const u8 *key; unsigned int key_len; __be32 spi, saddr, daddr; bool copy_df;
+  u32 last_seq; unsigned int replay_window; u32 out_fqid; u8 bpid; u16 buf_size; };
+struct xfrm_state {
+	struct xfrm_id id; struct xfrm_mark mark; u32 if_id, tfcpad;
+	struct { u8 mode, replay_window, flags; u16 family; xfrm_address_t saddr; u32 extra_flags; struct xfrm_mark smark; } props;
+	struct xfrm_algo_aead *aead; void *calg, *encap, *coaddr, *security;
+	struct xfrm_replay_state replay; struct xfrm_replay_state_esn *replay_esn;
+	struct { u8 dir, type, flags; } xso; struct { u8 family; } inner_mode;
+};
+#include "params.h"
+int main(void)
+{
+	union { struct xfrm_algo_aead a; char room[sizeof(struct xfrm_algo_aead) + 36]; } alg = {
+		.a = { "rfc4106(gcm(aes))", 288, 128 } };
+	struct xfrm_replay_state_esn esn = { .oseq = 7, .seq = 9, .replay_window = 128 };
+	struct caam_esp_params p;
+	struct xfrm_state in, out = {
+		.id = { .proto = IPPROTO_ESP, .spi = htonl(0x1000), .daddr.a4 = inet_addr("192.0.2.2") },
+		.props = { .mode = XFRM_MODE_TUNNEL, .family = AF_INET, .flags = XFRM_STATE_AF_UNSPEC,
+			   .replay_window = 32, .saddr.a4 = inet_addr("192.0.2.1") },
+		.aead = &alg.a, .replay = { .oseq = 3, .seq = 5 }, .if_id = 4, .inner_mode.family = AF_INET,
+		.xso = { XFRM_DEV_OFFLOAD_OUT, XFRM_DEV_OFFLOAD_PACKET } };
+
+	assert(!ask_xfrm_params(&out, &p));
+	assert(p.encap && p.key == (u8 *)alg.a.alg_key && p.key_len == 36 && p.spi == htonl(0x1000) && p.copy_df);
+	assert(p.saddr == inet_addr("192.0.2.1") && p.daddr == inet_addr("192.0.2.2"));
+	assert(p.last_seq == 3 && !p.replay_window && !p.out_fqid);
+	in = out; in.if_id = 0; in.xso.dir = XFRM_DEV_OFFLOAD_IN; in.props.flags |= XFRM_STATE_NOPMTUDISC;
+	assert(!ask_xfrm_params(&in, &p) && !p.encap && !p.copy_df && p.last_seq == 5 && p.replay_window == 32);
+	in.replay_esn = &esn;
+	assert(!ask_xfrm_params(&in, &p) && p.last_seq == 9 && p.replay_window == 128);
+	out.replay_esn = &esn;
+	assert(!ask_xfrm_params(&out, &p) && p.last_seq == 7);
+#define REFUSE(base, change) do { struct xfrm_state x = base; x.change; assert(ask_xfrm_params(&x, &p) == -EOPNOTSUPP); } while (0)
+	REFUSE(out, xso.type = XFRM_DEV_OFFLOAD_CRYPTO); REFUSE(out, xso.dir = XFRM_DEV_OFFLOAD_FWD);
+	REFUSE(out, xso.flags = XFRM_DEV_OFFLOAD_FLAG_ACQ); REFUSE(out, id.proto = IPPROTO_AH);
+	REFUSE(out, props.mode = XFRM_MODE_TRANSPORT); REFUSE(out, props.family = AF_INET6);
+	REFUSE(out, inner_mode.family = AF_INET6); REFUSE(out, aead = NULL);
+	for (int bit = 1; bit < 256; bit <<= 1)
+		if (bit != XFRM_STATE_NOPMTUDISC && bit != XFRM_STATE_AF_UNSPEC)
+			REFUSE(out, props.flags |= bit);
+	REFUSE(out, props.extra_flags = XFRM_SA_XFLAG_OSEQ_MAY_WRAP); REFUSE(out, encap = &p); REFUSE(out, calg = &p);
+	REFUSE(out, coaddr = &p); REFUSE(out, tfcpad = 1); REFUSE(out, security = &p); REFUSE(out, mark.m = 1);
+	REFUSE(out, props.smark.m = 1); REFUSE(in, if_id = 4);
+	alg.a.alg_icv_len = 96; REFUSE(out, if_id = 0);
+	alg.a.alg_icv_len = 128; strcpy(alg.a.alg_name, "rfc4543(gcm(aes))"); REFUSE(out, if_id = 0);
+	return 0;
+}
+"""
+
+
+def test_xfrm_states_the_sec_cannot_run_are_refused(tmp_path):
+    function = re.search(r"^int ask_xfrm_params\(.*?^}\n", XFRM.read_text(), re.M | re.S).group()
+    (tmp_path / "params.h").write_text(function)
+    build_and_run(tmp_path, XFRM_HARNESS)
