@@ -1069,6 +1069,25 @@ def test_boot_runs_default_curve_but_keeps_max_guards(tmp_path, monkeypatch):
     assert writes[-1] == 255
 
 
+def test_boot_ready_restarts_the_pending_clock(tmp_path, monkeypatch):
+    # The request pending since early boot was timed against BOOT_PENDING_TIMEOUT; when
+    # the boot commit finishes, the 30 s post-boot timeout must start then, not at boot.
+    # DUT1 2026-12-10: "reconciliation timed out" and ~8 s of MAX right after every boot.
+    fan, daemon, ctrl, writes = controller_fixture(tmp_path, monkeypatch, 'fan_pid_boot_handoff_test', ready=False)
+    clock = [100.0]
+    monkeypatch.setattr(fan, 'clock_now', lambda: clock[0])
+    monkeypatch.setattr(daemon, 'clock_now', lambda: clock[0])
+    fan.mark_pending()
+    clock[0] += 70.0
+    assert ctrl.step()[0]['fan1'] < 255
+    fan.mark_boot_ready()
+    publish_test_snapshot(fan, fan.effective({}))
+    assert fan.PENDING.exists()
+    assert ctrl.step()[0]['fan1'] < 255
+    clock[0] += fan.PENDING_TIMEOUT
+    assert ctrl.step()[0]['fan1'] == 255
+
+
 def test_post_boot_default_snapshot_is_reconciled_without_cli_node(tmp_path, monkeypatch):
     fan, _ = modules(monkeypatch)
     fan.STATE = tmp_path / 'state'
