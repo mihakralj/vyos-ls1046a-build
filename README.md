@@ -11,7 +11,7 @@
 > * If you are looking for Mono's official, vendor-maintained VyOS build using their standard `we-are-mono/ASK` board support package, see **[we-are-mono/vyos](https://github.com/we-are-mono/vyos)** instead.
 > * Please report issues with this build **only** in [this repository's issue tracker](https://github.com/mihakralj/vyos-ls1046a-build/issues) — do not file support requests with Mono or upstream VyOS (`vyos.dev`).
 >
-> **Community & Discussion:** Join the **[VyOS on LS1046A Discord Server](https://discord.gg/TmS6anVKX)** for build discussions, benchmarks, and development updates.
+> **Community & Discussion:** Join the **[VyOS Frontier Discord server](https://discord.gg/QvbbwX3a6Y)** for build discussions, benchmarks, and development updates.
 
 This repo builds VyOS for the aarch64 LS1046A board based on the newest upstream [VyOS rolling sources](https://vyos.net/get/nightly-builds/), shipped as the Frontier release.
 
@@ -45,7 +45,7 @@ The LS1046A SoC uses the Data Path Acceleration Architecture (DPAA1), which defi
 
 | **I want to...**                                   | **Go to...**                                                                                                                                                      |
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Discuss builds, benchmarks & development**       | **[Discord Server](https://discord.gg/TmS6anVKX)**: Community chat (`VyOS on LS1046A`)                                                                            |
+| **Discuss builds, benchmarks & development**       | **[Discord Server](https://discord.gg/QvbbwX3a6Y)**: Community chat (`VyOS Frontier`)                                                                            |
 | **Use VyOS** on the LS1046A board                   | **[INSTALL.md](INSTALL.md)**: Start here                                                                                                                          |
 | **Understand the HW**                              | [HARDWARE.md](HARDWARE.md): Physical HW, boot-chain and known quirks                                                                                              |
 | **Update the Firmware**                            | [FIRMWARE.md](FIRMWARE.md): A *'how-to'* guide                                                                                                                    |
