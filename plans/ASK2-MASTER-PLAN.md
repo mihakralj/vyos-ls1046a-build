@@ -65,7 +65,7 @@ Branch state and boards (updated 2026-12-10):
 |---|---|---|
 | `main` | `5225ed15`, published as `2026.12.07-2151-frontier` (Linux `6.18.65-1-vyos`, VPP `25.10.0-65`) | Published snapshot. Contains the SGMII lane reset (`08eda472`), the IPsec wedge fix `F-338`, the CI quality gates and out-of-tree modules of `deb4ceef`, strongSwan `6.1.0` and OpenSSH `10.6p2` |
 | `dpaa1` | Image commit `61593500`, built as `2026.12.10-0229-frontier` (Linux `6.18.67-1-vyos`, VPP `25.10.0-68`) | Release candidate. **Merge commit `1448fb87` to `main`, not the branch tip:** up to there only test tools and documents changed after the image commit. Later commits carry the IPsec work, which the candidate's tests do not cover. If the release needs a fix, revert the IPsec kernel commits first, build and test, then bring them back |
-| `trixie` | Separate worktree, not merged | Linux 7.x and Debian 13. Branched from the published snapshot, so it still needs the `dpaa1` commits made after it |
+| `trixie` | Pushed branch, worktree `/mnt/builds/ask2-review/trixie` | Linux `7.4-rc6` and Debian 13; replaces `dpaa1` after the switchover gates in §4.12. New features land here; `dpaa1` takes fixes only and is merged into `trixie`, never the other way, until the switchover |
 | `.185` (DUT1) | `2026.12.10-0229-frontier` | Reference DUT on the generators' root-namespace ports (`eth3`/`eth4`); `eth0` management |
 | `.106` (DUT2) | `2026.12.10-0229-frontier` | Second DUT on the generators' `n106` ports; VPP work. It ran Mono OpenWrt with vendor ASK `1.7.1` until it was reinstalled, so no board runs the vendor stack now |
 
@@ -994,6 +994,24 @@ gates, not inherited results (`VPP-AFXDP-ZC-FULLSPEED.md`, T-FR-V3).
 |---|---|---|---|
 | T-OA-G1 | **Regression gates.** **Host gate IMPLEMENTED & PASSING (`bin/ci-lead-regression-gate.sh`):** runs `bin/test-fixups.sh`, G7 Track 0, G10 QoS CLI, SGMII CDR, auto-flowtable (`058`) & NetFlow (`064`) checks, syntax checks, `test_milestone1_gates.py`, fan and harness pytest suites. Board smoke (`ask-check`, offload-quick 20/20 in hardware) passed on `2026.12.08-1039-frontier`. **Open:** repeat on `2026.12.10-0229-frontier` | Runs in B6 on the exact image; regression blocks publication | none |
 | T-OA-G2 | **Scale and QoS evidence on candidate images.** Re-run flow-scaling ladder (`262,144` directions default vs vendor `32,768`) and QoS phases under F2 criteria | No regression vs `ASK2-FLOW-SCALING-PLAN.md` and `ASK2-QOS-CEETM-PLAN.md`; optional reference results included in F1 | none |
+
+### 4.12 Trixie switchover
+
+`trixie` (Debian 13, Linux 7.4) replaces `dpaa1` (Debian 12, Linux 6.18). The `dpaa1` release candidate is published first as the last Debian 12 snapshot. From then on new features go to `trixie`; `dpaa1` takes only fixes, and every `dpaa1` commit is merged into `trixie` so the two never drift. When all gates below pass on one exact `trixie` image, `trixie` is merged into `dpaa1` (a merge, not a reset, so history stays), released from `main` as usual, and the `trixie` branch is deleted.
+
+Kernel: `trixie` stays on the pinned `7.4-rc6` until Linux 7.4 is released, then moves to `7.4` and its stable updates. Qualification counts only on a final 7.4 kernel.
+
+| ID | Work | Done when |
+|---|---|---|
+| TX-1 | **Reproducible inputs.** `versions.lock` pins the kernel, vyos-build, strongSwan, OpenSSH and wireguard-tools (done). Still open: VyOS repository packages (`FEED_PACKAGE_PINS` as on `dpaa1`) and the Debian package snapshot the image is built from | Two builds from one commit give the same package list |
+| TX-2 | **Build host independence.** CI runs inside a hand-made Debian 13 tree at `/mnt/builds/trixie-work/builder` that no script recreates | A script builds that tree from scratch, and a build from the recreated tree passes |
+| TX-3 | **Full VyOS smoketests.** Every file that fails on `trixie` but passes on `dpaa1` is fixed. Files that fail on both are tracked in §5 | Smoketest summary on the exact image, compared file by file with `dpaa1` |
+| TX-4 | **Debian 13 defaults.** Settings and permissions that Debian 13 moved between packages (found so far: sysctl protections, `ping` capability, HAProxy reload, group IDs, login records) | `sysctl -a`, file capabilities, users and groups and enabled units match `dpaa1` except for listed, intended differences |
+| TX-5 | **WireGuard speed.** WGFP encrypting is 4 to 7 % slower than on `dpaa1` (different boards). Measure both images on the same board, then find the cause | Same-board difference within run-to-run noise, or an explained and accepted difference |
+| TX-6 | **Kernel 7.4 final.** Move from `7.4-rc6` to `7.4`, re-run fixups and roundtrip | `bin/test-fixups.sh` and `bin/kernel-roundtrip.sh verify` pass on 7.4 |
+| TX-7 | **Silicon qualification.** The same evidence as a `dpaa1` release: offload-quick 20/20 in hardware, WireGuard rounds with zero unconfirmed transmits, 48-hour mixed run with a reboot, cold-boot churn, PPPoE churn, IPsec bulk test, `ask-check` | `bin/qualify-iso.py` record complete for the exact image |
+| TX-8 | **Upgrade path.** `add system image` from the last Debian 12 snapshot keeps config, users, keys, DHCP leases and the boot environment; the update check offers only newer versions | Upgrade and rollback tested on a board |
+| TX-9 | **Clean-up.** Agent files, specs and scripts that assume Debian 12 or Linux 6.18; migration helpers no longer needed | `rg` for `bookworm`, `deb12` and `6.18` outside the archive finds only intended history |
 
 ## 5. Open defects and limitations
 
