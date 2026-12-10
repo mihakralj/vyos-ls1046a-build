@@ -1059,6 +1059,10 @@ for package in $packages; do
   cd ..
 done
 
+### Trixie-native config sessions (upstream overlayfs migration).
+bash "$GITHUB_WORKSPACE/bin/ci-build-vyatta-cfg.sh" \
+  "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/vyatta-cfg"
+
 ### HTTP API virtualenv with MCP SDK
 # vyos-http-api-server runs under /usr/share/vyos-http-api-tools/bin/python3,
 # not system Python. Rebuild that dh-virtualenv package with mcp==1.8.1 and
