@@ -523,11 +523,11 @@
 # Upstream-Status: Inappropriate | Risk-Tier: B
 4027-dpaa-poll-portal-ownership.patch
 
-# dpaa_eth: a port going down right after a full-budget poll left the QMan
-# portal interrupt masked, which stalls every port on that CPU. Release the
-# portal once the NAPI is disabled; replaces the racy np->down test.
+# dpaa_eth: keep the NAPI enabled while a port is down and drop its frames. The
+# QMan portal is shared, and a frame for a port with a disabled NAPI left it
+# masked, which stalls every port on that CPU. Also replaces np->down.
 # Upstream-Status: Inappropriate | Risk-Tier: B
-4028-dpaa-release-portal-on-napi-disable.patch
+4028-dpaa-napi-enabled-while-port-is-down.patch
 
 # dpaa_eth: an XDP redirect was flushed only if the polling port was also the
 # receiving one. The portal is shared, and after one miss the core never
