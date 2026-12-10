@@ -410,6 +410,10 @@ def test_kernel_and_vyos_build_are_pinned():
     assert "kernel.org" not in lock and "ls-remote" not in lock, "versions.lock must not resolve anything"
     m = re.search(r'^: "\$\{VYOS_BUILD_COMMIT:=([0-9a-f]{40})\}"', lock, re.M)
     assert m, "versions.lock must pin VYOS_BUILD_COMMIT to a 40-hex commit SHA"
+    assert re.search(r'^: "\$\{VYOS1X_COMMIT:=[0-9a-f]{40}\}"', lock, re.M), \
+        "versions.lock must pin VYOS1X_COMMIT: upstream rolling broke the patch stack"
+    setup = (REPO_ROOT / "bin/ci-setup-vyos1x.sh").read_text(encoding="utf-8")
+    assert "ls-remote" not in setup and ". ./versions.lock" in setup
 
     wf = (REPO_ROOT / ".github/workflows/auto-build.yml").read_text(encoding="utf-8")
     assert "resolve_vyos_build_pin.outputs.vyos_build_commit" in wf

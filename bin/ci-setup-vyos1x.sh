@@ -84,13 +84,10 @@ cp -a data/vyos-1x-files "$PATCH_STAGING/"
 # install in lb chroot. Verified failure mode in run 25706953044 (2026-05-12).
 # Literal '''...''' passes the body through verbatim, so bash receives \"
 # unmolested and converts it to " correctly.
-# vyos-1x tracks upstream rolling HEAD (no pins). The resolved SHA is
-# recorded for traceability only; patch rot fails the build (patches are
-# applied before any package cache is consulted).
-: "${VYOS1X_REF:=rolling}"
-VYOS1X_COMMIT=$(git ls-remote https://github.com/vyos/vyos-1x.git "refs/heads/${VYOS1X_REF}" | cut -f1)
-[ -n "$VYOS1X_COMMIT" ] || { echo "ERROR: vyos-1x branch ${VYOS1X_REF} not found" >&2; exit 1; }
-echo "### Resolved vyos-1x ${VYOS1X_REF}: ${VYOS1X_COMMIT}"
+# vyos-1x is pinned in versions.lock; an explicit VYOS1X_COMMIT still wins.
+. ./versions.lock
+[ -n "$VYOS1X_COMMIT" ] || { echo "ERROR: VYOS1X_COMMIT not set in versions.lock" >&2; exit 1; }
+echo "### Pinned vyos-1x: ${VYOS1X_COMMIT}"
 cat > "$VYOS1X_BUILD/package.toml" <<'EOF'
 [[packages]]
 name = "vyos-1x"
