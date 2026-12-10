@@ -30,8 +30,10 @@ int main(int argc, char **argv)
 	unsigned char key[16] = { 1 };
 	if (s < 0 || bind(s, (struct sockaddr *)&sa, sizeof(sa)) || setsockopt(s, SOL_ALG, ALG_SET_KEY, key, 16) ||
 	    setsockopt(s, SOL_ALG, ALG_SET_AEAD_AUTHSIZE, NULL, 16)) { perror("alg setup"); return 1; }
-	int op = accept(s, NULL, 0);
-	if (op < 0) { perror("accept"); return 1; }
+	// one request socket per request in flight, all on the same key: an AF_ALG socket takes one request at a time
+	int *op = calloc(depth, sizeof(*op));
+	for (int i = 0; i < depth; i++)
+		if ((op[i] = accept(s, NULL, 0)) < 0) { perror("accept"); return 1; }
 	aio_context_t ctx = 0;
 	if (syscall(SYS_io_setup, depth, &ctx)) { perror("io_setup"); return 1; }
 	unsigned char *in = calloc(1, len), *out = calloc(depth, len + 16);
@@ -39,7 +41,7 @@ int main(int argc, char **argv)
 	struct io_event *ev = calloc(depth, sizeof(*ev));
 	int nfree = depth;
 	for (int i = 0; i < depth; i++) {
-		cb[i].aio_fildes = op; cb[i].aio_lio_opcode = IOCB_CMD_PREAD;
+		cb[i].aio_fildes = op[i]; cb[i].aio_lio_opcode = IOCB_CMD_PREAD;
 		cb[i].aio_buf = (uint64_t)(uintptr_t)(out + (size_t)i * (len + 16)); cb[i].aio_nbytes = len + 16;
 		cb[i].aio_data = i; free_cb[i] = &cb[i];
 	}
@@ -60,7 +62,7 @@ int main(int argc, char **argv)
 	while (now() < end || nfree < depth) {
 		while (nfree && now() < end) {
 			struct iocb *p = free_cb[--nfree];
-			if (sendmsg(op, &msg, 0) != len) { perror("sendmsg"); return 1; }
+			if (sendmsg(p->aio_fildes, &msg, 0) != len) { perror("sendmsg"); return 1; }
 			if (syscall(SYS_io_submit, ctx, 1, &p) != 1) { perror("io_submit"); return 1; }
 		}
 		long n = syscall(SYS_io_getevents, ctx, 1, depth, ev, NULL);
