@@ -165,7 +165,6 @@
 101-sfp-rollball-phylink-fallback.patch
 # Upstream-Status: Inappropriate | Risk-Tier: A
 4002-hwmon-ina2xx-add-ina234-support.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 # Upstream-Status: Inappropriate | Risk-Tier: C
 4006-dpaa-xdp-rxq-queue-index.patch
 # Upstream-Status: Inappropriate | Risk-Tier: A

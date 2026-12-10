@@ -41,6 +41,7 @@ DOC = ROOT / "arch/serdes-ethernet.md"
 HARNESS_C = r"""
 #include <assert.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -478,6 +479,61 @@ static void test_carrier_flap_storm_reset_settle_and_recovery(void)
     assert(st.flap_backoff_ticks == 0 && sd1.writes[3] == 2);
 }
 
+struct device_node { int unused; };
+struct device { struct device_node *of_node; struct device *parent; };
+struct net_device { struct device dev; };
+struct notifier_block { int unused; };
+struct netdev_notifier_info { struct net_device *dev; };
+struct mutex { int unused; };
+struct lynx_10g_cdr_priv {
+    struct mutex lock;
+    struct notifier_block netdev_nb;
+    struct lynx_10g_lane_state lanes[LYNX_10G_NUM_LANES];
+    struct device_node *lane_mac_np[LYNX_10G_NUM_LANES];
+};
+#define NETDEV_UP 1
+#define NOTIFY_DONE 0
+#define container_of(p, t, m) ((t *)((char *)(p) - offsetof(t, m)))
+#define netdev_notifier_info_to_dev(p) (((struct netdev_notifier_info *)(p))->dev)
+#define mutex_lock(l) ((void)(l))
+#define mutex_unlock(l) ((void)(l))
+/* lynx_10g_netdev_event() from the driver */
+#include "netdev_event.h"
+
+static void test_port_restarts_are_not_flaps(void)
+{
+    static struct lynx_10g_cdr_priv priv;
+    struct device_node mac = {0}, other = {0};
+    struct device macdev = { .of_node = &mac }, otherdev = { .of_node = &other };
+    struct net_device ndev = { .dev = { .parent = &macdev } };
+    struct net_device peer = { .dev = { .parent = &otherdev } };
+    struct netdev_notifier_info info = { .dev = &ndev };
+    struct lynx_10g_lane_state *st = &priv.lanes[3];
+    struct mock_serdes sd1;
+    u32 downs = 100;
+    memset(&sd1, 0, sizeof(sd1));
+    priv.lane_mac_np[3] = &mac;
+
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaGCR0(3), 0x33651500);
+    mmio_put_be32(sd1.mmio, LYNX_10G_LNaTCSR3(3), 0x08000000);
+
+    /* Each restart drops the carrier once, between two polls */
+    for (int n = 0; n < 20; n++) {
+        for (int i = 0; i < 10; i++)
+            assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, st, LYNX_10G_LINK_OK, downs) == LYNX_10G_CDR_NONE);
+        downs++;
+        lynx_10g_netdev_event(&priv.netdev_nb, NETDEV_UP, &info);
+    }
+    assert(sd1.writes[3] == 0 && st->link_resets == 0);
+
+    /* Another port coming up does not hide real flaps on this one */
+    info.dev = &peer;
+    for (int i = 0; i < 10; i++)
+        assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, st, LYNX_10G_LINK_OK, downs) == LYNX_10G_CDR_NONE);
+    lynx_10g_netdev_event(&priv.netdev_nb, NETDEV_UP, &info);
+    assert(lynx_10g_link_poll_lane_sample(&mock_ops, &sd1, 3, st, LYNX_10G_LINK_OK, downs + 3) == LYNX_10G_LINK_FLAP_RESET);
+}
+
 static void test_carrier_flap_persistent_bad_cable_exponential_backoff(void)
 {
     struct mock_serdes sd1;
@@ -570,8 +626,9 @@ int main(void)
     test_xfi_wedge_reset_and_empty_cage_isolation();
     test_carrier_flap_storm_reset_settle_and_recovery();
     test_carrier_flap_persistent_bad_cable_exponential_backoff();
+    test_port_restarts_are_not_flaps();
     test_confirm_recovery_after_backoff_reports_passive_recovery();
-    printf("OK: all 13 Lynx 10G CDR/XFI C state-machine tests passed\n");
+    printf("OK: all 14 Lynx 10G CDR/XFI C state-machine tests passed\n");
     return 0;
 }
 """
@@ -623,10 +680,15 @@ def main() -> int:
             src = Path(td) / "test_cdr.c"
             exe = Path(td) / "test_cdr"
             src.write_text(HARNESS_C)
+            event = re.search(r"^static int lynx_10g_netdev_event\(.*?^}\n",
+                              DRIVER_C.read_text(), re.M | re.S)
+            (Path(td) / "netdev_event.h").write_text(
+                event[0] if event else
+                "#define lynx_10g_netdev_event(nb, event, info) ((void)(nb), (void)(info))\n")
             res = subprocess.run(
                 [
                     "gcc", "-Wall", "-Wextra", "-Werror", "-O2",
-                    f"-I{CORE_H.parent}",
+                    f"-I{CORE_H.parent}", f"-I{td}",
                     str(src), "-o", str(exe),
                 ],
                 capture_output=True,
