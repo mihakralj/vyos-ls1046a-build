@@ -1,6 +1,6 @@
 # ASK2 IPsec ESP hardware offload — CAAM crypto acceleration through the T-M6-4 fast path
 
-**Updated 2026-12-10 · dpaa1 · T-M6-4 / T-M6-IP1 / T-M6-IP2 · Tier 1 substrate VERIFIED on the running image; tunnel gate passed; fast path NOT STARTED. Section 2b compares the possible designs, 2c holds the measurements that decide, 2d the other services that could use CAAM.** `ask_xfrm.c`, `ask_caam.c`, and `ask_op.c` are lifecycle stubs, not ESP offload. This document owns the IPsec runbook; task priority and acceptance belong to `ASK2-MASTER-PLAN.md` §4.6.4. The 2026-09-06 inventory claimed CAAM was not built; that was wrong (see §1). QI-share and `ask.ko` still need re-verification before Tier 2 work; the O/H-port test status is corrected below.
+**Updated 2026-12-10 · dpaa1 · T-M6-4 / T-M6-IP1 / T-M6-IP2 · Tier 1 substrate VERIFIED on the running image; tunnel gate passed; fast path NOT STARTED. Section 2b compares the possible designs, 2c holds the measurements and the choice (variant C), 2d the other services that could use CAAM.** `ask_xfrm.c`, `ask_caam.c`, and `ask_op.c` are lifecycle stubs, not ESP offload. This document owns the IPsec runbook; task priority and acceptance belong to `ASK2-MASTER-PLAN.md` §4.6.4. The 2026-09-06 inventory claimed CAAM was not built; that was wrong (see §1). QI-share and `ask.ko` still need re-verification before Tier 2 work; the O/H-port test status is corrected below.
 
 The original draft is preserved in `archive/ASK2-IPSEC-OFFLOAD-PLAN-2026-10-15.md`. Its CC-leaf classification, transport-mode parity requirement and per-feature CLI proposal are superseded. Full vendor parity requires the Tier 2 fast path, not just CAAM crypto use.
 
@@ -83,9 +83,9 @@ No FMan/ASK2 changes. Steps 1–3 were completed on 2026-10-16 (no build change 
 
 **Measurement point after Tier 1:** publish crypto-use proof, throughput and CPU against software on the same rig. This can be an independent delivery, but the full-parity objective remains open until Tier 2 passes.
 
-## 2b. Which fast path to build (T-OA-C2): open until 2c is measured
+## 2b. Which fast path to build (T-OA-C2)
 
-Three designs are possible. The choice depends on how much SEC can encrypt in total, and that has not been measured on this board.
+**Choice: variant C, FMan → SEC → FMan, from the measurements in 2c.** Before those, the published figures did not agree:
 
 ```text
                                                         Gbit/s  What limits the figure
@@ -102,7 +102,7 @@ VyOS WireGuard fast path (ChaCha20), 1 tunnel up / down  4.70 / 4.75  CPU
 
 Sources: NXP AMF-NET-T2645 (Tech Days); vendor `docs/testing.md` ("Its ceiling is that host's software ESP rather than the DUT"), `docs/flowtable/ipsec.md` and `ipsec-sa-provenance.md`; `benchmarks/mono-gateway-performance.csv`. The per-core lines are `openssl speed`, 1408-byte blocks, one process at nice 19 on DUT2 while other tests ran, so they are lower bounds.
 
-**2.5 Gbit/s is not SEC's limit.** At most it is the limit of one SA. The vendor's descriptors use `SERIAL` sharing, which lets only one of SEC's three descriptor engines (DECOs) work on an SA at a time, so several SAs together could reach about three times the rate of one. That would fit NXP's 8 Gbit/s, but it is an inference. The vendor's rig has one tunnel. During its transfers the vendor board's CPU was about 2 % busy on a release image.
+**2.5 Gbit/s is not SEC's limit.** At most it is the limit of one SA. The vendor's descriptors use `SERIAL` sharing, which lets only one of SEC's three descriptor engines (DECOs) work on an SA at a time, so several SAs together can reach about three times the rate of one. Section 2c confirms this: 3.4 Gbit/s with one key, 9.2 with three. The vendor's rig has one tunnel. During its transfers the vendor board's CPU was about 2 % busy on a release image.
 
 - **A. Steer → CPU builds ESP → CAAM QI → transmit** (the former Tier 1.5). No O/H port needed. The CPU handles each packet's headers but not its payload. It depends on `caam_qi_ext_consumer_register()` (patch `0134`), whose drain and release paths have known unfixed lifetime problems: `empty_caam_fq()` reports success while jobs are still outstanding, and register and release publish the new queue before the old one is empty.
 - **B. Steer → CPU builds ESP and encrypts in one pass → transmit.** Same steering, queues, order restoration and transmit slots as `dpaa_wgfp.c`, with AES-GCM in place of ChaCha20-Poly1305. Lowest risk, and one SA can use all cores, but it takes the whole CPU at full rate, as WireGuard does. It is not hardware offload: no `NETIF_F_HW_ESP`, no strongSwan `hw_offload`.
@@ -112,23 +112,39 @@ Rules for all three: XFRM stays the only SA authority, and flows are created fro
 
 **A24a is a descriptor error in the vendor code, not a chip erratum.** The vendor first refused GCM because SEC corrupted authentication tags under load (vendor `9cd027c1`). `HDR_SAVECTX` carried GCM state into the next packet, and the per-SA state was not written back by every job (vendor `451bc18e`). The vendor now ships `HDR_SHARE_SERIAL` without `HDR_SAVECTX`, plus a write-back of the whole PDB (vendor `43f29a0e`): no failed tags at 2.55 Gbit/s. `HDR_SHARE_WAIT` also works but holds one SA to about 0.87 Gbit/s. This concerns only SEC's IPsec protocol descriptors (variant C). The kernel's own GCM descriptors never set `HDR_SAVECTX`. If variant C is built, GCM stays refused until that descriptor passes here.
 
-## 2c. Measurements that decide
+## 2c. Measurements (2026-12-10, DUT2, image `2026.12.10-0229-frontier`)
 
-`bin/testrig-ipsec-crypto.sh` needs a free DUT and ends with a reboot. `RIG_NS` selects the second DUT.
+Tool: `bin/testrig-ipsec-crypto.sh` (steps `raw caam spread`, then a reboot, then `ce pcrypt`). `RIG_NS` selects the second DUT.
+
+**The crypto engine alone**, AES-128-GCM encryption without network traffic, cold boot:
 
 ```text
-Step    Question
-raw     How much does SEC encrypt with one key and with four, through job rings and QI, against the CPU?
-caam    What does the shipped setup do on routed ESP?
-spread  Does moving the job-ring interrupts off CPU0 help?
-ce      What does the CPU do alone?
-pcrypt  What does the CPU do when one SA's packets are spread over all cores?
+Gbit/s (CPU load)          1 key        2 keys       3 keys       4 keys
+CAAM job ring, 32 KiB      3.40 (14%)   6.58 (31%)   9.24 (55%)   9.18 (56%)
+CAAM QI, 32 KiB            3.40 (15%)   6.62 (32%)   9.39 (55%)   9.24 (57%)
+CPU, 32 KiB                4.28 (26%)   8.37 (66%)   12.60 (76%)  16.17 (100%)
+CAAM job ring, 1408 B      1.28 (37%)   1.57 (50%)   2.81 (82%)   2.98 (97%)
+CAAM QI, 1408 B            1.20 (30%)   1.95 (50%)   3.08 (83%)   3.61 (99%)
+CPU, 1408 B                1.05 (26%)   2.05 (51%)   3.06 (76%)   3.99 (99%)
 ```
 
-- **`raw` decides between CAAM and the CPU.** Compare one process (one key) with four. 16 KiB requests show the engine; 1408-byte requests also include the CPU cost of submitting each one, so a low figure there does not prove a slow engine.
-- If SEC reaches several times 2.5 Gbit/s with four keys, hardware offload is worth its cost: prefer C, with A as the step that needs no O/H port. If it stays near 2.5 Gbit/s in total, prefer B.
-- If `spread`, `ce` or `pcrypt` beats `caam` in both directions, ship that setting meanwhile: it needs no driver. `pcrypt` is already built as a module.
-- The direct proof for C is the vendor image on one of our boards with four SAs to both generators, which have their own AES instructions and can be checked for headroom first.
+SEC encrypts about 9.2 Gbit/s in total and 3.4 with one key, and the total stops growing at three keys, as three DECOs with `SERIAL` sharing predict. The 1408-byte rows show the cost of submitting requests from user space through AF_ALG, not SEC's limit: the CPU is full. SEC's own limit at packet size is not measured. The vendor's ~2.4 Gbit/s on one SA suggests about 7 over three or more.
+
+**Routed ESP**, one AES-128-GCM tunnel, 1380-byte route MTU, fastest of three 10 s runs with the median CPU load. `caam` and `spread` ran on the cold boot, `ce` and `pcrypt` on a warm one:
+
+```text
+Gbit/s (CPU load)          up, 1 stream  up, 4 streams  down, 1 stream  down, 4 streams
+caam, as shipped           1.65 (50%)    2.00 (56%)     1.20 (53%)      1.03 (55%)
+spread interrupts          1.73 (30%)    1.65 (49%)     1.14 (53%)      1.02 (53%)
+ce, CPU alone              0.80 (30%)    2.34 (59%)     0.76 (28%)      0.74 (29%)
+pcrypt, CPU on all cores   1.76 (81%)    1.64 (74%)     1.13 (75%)      1.00 (83%)
+```
+
+No provider beats `caam` in both directions, so the shipped setting stays. Four different ways to encrypt end near the same rates, because the crypto is not what limits them. A CPU profile of the `caam` case (1.68 Gbit/s up) has no cipher among its top functions: about 60 % is receive, firewall, forwarding and ESP output, about 30 % is the CAAM completion that finishes and transmits the packet, and CAAM's own driver, DMA mapping and IV code are about 6 %.
+
+**Conclusion: build variant C, FMan → SEC → FMan.** It is the only design that removes the per-packet CPU work, and SEC is fast enough to be worth it. Its limits are one SA (3.4 Gbit/s at most, about 2.4 expected with full-size packets) and SEC's total, which both directions share. Variant B stays the fallback if the O/H port cannot be made to work; a single SA could be faster there, at the cost of the whole CPU.
+
+**Order of work for C:** (1) one valid frame through an O/H port with every destination captured, §3b step 11; (2) one frame O/H → SEC → O/H with a fixed test key; (3) the SA lifecycle through `xfrmdev_ops`; (4) the ESP class in the FMan tables and the post-decrypt SA check. Nothing from (3) on starts before (1) and (2) pass on a cold boot.
 
 ## 2d. Other services that could use CAAM
 
@@ -151,7 +167,7 @@ WireGuard                      CPU fast path              Not possible: this SEC
 SRTP, WPA2, PDCP               not used                   SEC supports them; the image has no such service.
 ```
 
-So the remaining question is the same for IPsec, OpenVPN DCO and MACsec: is CAAM at priority 3000 the right default over the CPU at 300? Section 2c answers it for ESP. OpenVPN DCO and MACsec need one run each with the winner before a default changes for them.
+So the remaining question is the same for IPsec, OpenVPN DCO and MACsec: is CAAM at priority 3000 the right default over the CPU at 300? For ESP the answer is yes (2c): nothing beats it in both directions. Nothing suggests changing it for OpenVPN DCO or MACsec without a measurement of their own.
 
 ## 3. Tier 2 (variant C) — the T-M6-4 fast path (FMan → CAAM → FMan, zero CPU touch)
 

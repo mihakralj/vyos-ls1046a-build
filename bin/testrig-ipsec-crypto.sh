@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # testrig-ipsec-crypto.sh: compare the crypto providers that routed IPsec ESP can use on the LS1046A.
 #
-#   raw     limit of each AES-GCM driver without network traffic (bin/testrig-aead-load.c), 1408 B and 16 KiB requests
+#   raw     limit of each AES-GCM driver without network traffic (bin/testrig-aead-load.c), one to four keys
 #   caam    ESP with the shipped provider: CAAM job rings, every completion interrupt on CPU0
 #   spread  the same with the three job-ring interrupts on CPUs 1 to 3
-#   ce      ESP with the CPU's AES instructions: CAAM is unbound, which only a reboot undoes
+#   ce      ESP with the CPU's AES instructions: CAAM is unbound, which only a reboot undoes. Needs a fresh boot: after
+#           the first SA the kernel keeps CAAM's random generator as its default, and new SAs fail once it is gone
 #   pcrypt  as ce, but the kernel's pcrypt wrapper spreads one SA's packets over all CPUs and restores their order
 #
 # The tunnel and the traffic come from bin/testrig-ipsec-wedge.sh (MODE=plain, AES-128-GCM, dell1 -> DUT -> dell2).
 # Each ESP cell prints the fastest of REPS runs in Gbit/s and the DUT's median CPU load, all four cores = 100 %.
 # Reboot the DUT afterwards.
 #
-# Usage: bin/testrig-ipsec-crypto.sh [step ...]     (default: all five, in the order above)
+# Usage: bin/testrig-ipsec-crypto.sh [step ...]     (default: raw caam spread; then reboot and run: ce pcrypt)
 # Env:   REPS=3 DUR=10 STREAMS_LIST="1 4" DIRS="up down", and everything testrig-ipsec-wedge.sh takes (DUT, RIG_NS, SER_*)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -38,7 +39,8 @@ provider(){
      awk '/^name/{n=\$3} /^driver/{d=\$3} /^priority/{if (n == \"seqiv(rfc4106(gcm(aes)))\" && \$3 > p) {p=\$3; b=d}} END{print b}' /proc/crypto"
 }
 expect(){ # step, driver pattern, optional instance to build
-  local p; p=$(provider "${3:-}"); say "$1: provider $p"
+  local p; p=$(provider "${3:-}")
+  say "$1: provider $p"
   # shellcheck disable=SC2053  # $2 is a glob
   [[ $p == $2 ]] || { say "ERROR: $1 expects $2"; exit 1; }
 }
@@ -48,7 +50,7 @@ cells(){ # step
   local s dir o w r
   for dir in ${DIRS:-up down}; do for s in ${STREAMS_LIST:-1 4}; do
     o=$BASE/$1-$dir-P$s
-    d "for i in \$(seq 600); do head -1 /proc/stat; sleep 1; done" > "$o.stat" & w=$!
+    ssh -n "${SSHO[@]}" "$DUT" 'for i in $(seq 600); do head -1 /proc/stat; sleep 1; done' > "$o.stat" & w=$!
     if ! DIR=$dir STREAMS=$s OUT=$o bin/testrig-ipsec-wedge.sh run > "$o.log" 2>&1; then kill $w; say "$1 $dir P$s FAILED, see $o.log"; exit 1; fi
     kill $w; wait $w 2>/dev/null || true
     r=$(awk -v n="$1 $dir P$s" -v b="$(busy "$o.stat")" '
@@ -57,17 +59,19 @@ cells(){ # step
     say "$r"
   done; done
 }
+# Large requests show the engine's limit (caam-qi has no room for the fragments of 64 KiB), packet-sized ones also the CPU's cost of submitting each request.
 raw(){
   local drv len n
   aarch64-linux-gnu-gcc -O2 -static -o "$BASE/aead-load" bin/testrig-aead-load.c
   scp -q "${SSHO[@]}" "$BASE/aead-load" "$DUT:/tmp/aead-load"
-  for drv in gcm-aes-caam gcm-aes-caam-qi gcm-aes-ce; do for len in 1408 16384; do for n in 1 4; do
-    say "raw $drv len $len procs $n: $(d "for i in \$(seq $n); do sudo timeout 30 /tmp/aead-load $drv 5 $len 64 & done; wait" |
-      awk '{g+=$(NF-1); for (i=1; i<NF; i++) if ($i == "bad") b+=$(i+1); c++} END{printf "%.2f Gbit/s, %d bad, %d results", g, b, c}')"
+  for drv in gcm-aes-caam gcm-aes-caam-qi gcm-aes-ce; do for len in 32768 1408; do for n in 1 2 3 4; do
+    say "$(d "head -1 /proc/stat; for i in \$(seq $n); do sudo timeout 30 /tmp/aead-load $drv 4 $len 16 & done; wait; head -1 /proc/stat" |
+      awk -v c="raw $drv len $len keys $n" '/^cpu /{i=$5+$6; t=0; for (k=2; k<=9; k++) t+=$k; if (pt) u=100*(1-(i-pi)/(t-pt)); pt=t; pi=i; next}
+        {g+=$(NF-1); for (k=1; k<NF; k++) if ($k == "bad") b+=$(k+1); r++} END{printf "%-38s %6.2f Gbit/s  cpu %.0f%%  bad %d  results %d", c, g, u, b, r}')"
   done; done; done
 }
 
-[ $# -gt 0 ] || set -- raw caam spread ce pcrypt
+[ $# -gt 0 ] || set -- raw caam spread
 say "DUT kernel $(d uname -r), up $(d 'cut -d. -f1 /proc/uptime') s, OUT=$BASE"
 for step; do
   case $step in
@@ -76,7 +80,7 @@ for step; do
     spread) irq 2 4 8; expect spread '*-caam)'; cells spread; irq f f f ;;
     ce) unbind_caam; expect ce 'seqiv(rfc4106-gcm-aes-ce)'; cells ce ;;
     pcrypt) unbind_caam; d 'sudo modprobe pcrypt'; expect pcrypt 'pcrypt(*-ce))' 'pcrypt(seqiv(rfc4106-gcm-aes-ce))'; cells pcrypt ;;
-    *) sed -n '2,19p' "$0"; exit 2 ;;
+    *) sed -n '2,20p' "$0"; exit 2 ;;
   esac
 done
-say "DONE: reboot the DUT to restore CAAM"
+say "DONE: reboot the DUT"
