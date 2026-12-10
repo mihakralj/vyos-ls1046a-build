@@ -37,8 +37,7 @@ int ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 	if (x->props.flags & ~(XFRM_STATE_NOPMTUDISC | XFRM_STATE_AF_UNSPEC) ||
 	    x->props.extra_flags || x->encap || x->calg || x->coaddr || x->tfcpad || x->security)
 		return -EOPNOTSUPP;
-	/* A mark or an inbound interface ID would have to be checked per packet. */
-	if (x->mark.m || x->props.smark.m || (!encap && x->if_id))
+	if (x->mark.m || x->props.smark.m)
 		return -EOPNOTSUPP;
 
 	*p = (struct caam_esp_params) {
@@ -167,14 +166,15 @@ static int ask_xfrm_input(struct xfrm_state *x, struct sk_buff *skb)
 }
 
 /* Caller holds ask_xfrm_lock. The fields xfrm_state_find() compares. */
-static bool ask_xfrm_tmpl_offloaded(const struct net_device *dev, const struct xfrm_tmpl *t)
+static bool ask_xfrm_tmpl_offloaded(const struct xfrm_policy *xp, const struct xfrm_tmpl *t)
 {
 	const struct ask_xfrm_sa *sa;
 
 	list_for_each_entry(sa, &ask_xfrm_sas, list) {
 		const struct xfrm_state *x = sa->x;
 
-		if (x->xso.dir == XFRM_DEV_OFFLOAD_OUT && x->xso.dev == dev &&
+		if (x->xso.dir == XFRM_DEV_OFFLOAD_OUT && x->xso.dev == xp->xdo.dev &&
+		    x->if_id == xp->if_id &&
 		    x->id.spi == t->id.spi && x->id.proto == t->id.proto &&
 		    x->props.reqid == t->reqid && x->props.mode == t->mode &&
 		    x->props.family == t->encap_family &&
@@ -197,7 +197,7 @@ static int ask_xfrm_policy_add(struct xfrm_policy *xp, struct netlink_ext_ack *e
 	spin_lock_bh(&ask_xfrm_lock);
 	for (i = 0; i < xp->xfrm_nr && xp->xdo.dir == XFRM_DEV_OFFLOAD_OUT; i++)
 		if (xp->xfrm_vec[i].id.spi &&
-		    !ask_xfrm_tmpl_offloaded(xp->xdo.dev, &xp->xfrm_vec[i]))
+		    !ask_xfrm_tmpl_offloaded(xp, &xp->xfrm_vec[i]))
 			ok = false;
 	spin_unlock_bh(&ask_xfrm_lock);
 	if (!ok) {
