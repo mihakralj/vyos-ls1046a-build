@@ -3,7 +3,7 @@
 # Every build uses exactly these versions, so a rebuild gives the same image and
 # an upstream change never reaches the image without a commit here. An explicit
 # env var still wins for a one-off build (e.g. `KERNEL_VERSION=7.4-rc7 bash ...`).
-# vyos-1x follows its rolling branch (VYOS1X_REF); the build records the commit.
+# vyos-1x is pinned too: its rolling branch moves daily and broke the patch stack.
 
 : "${KERNEL_VERSION:=7.4-rc6}"
 # Series is X.Y for both X.Y.Z and X.Y[.Z]-rcN.
@@ -17,7 +17,8 @@ unset _vl_kbase
 : "${VYOS_BUILD_REF:=rolling}"
 : "${VYOS_BUILD_COMMIT:=bb7236d4f2e047a1992fe7a007bed2dcbe134a3d}"
 : "${VYOS1X_REF:=rolling}"
-export VYOS_BUILD_REF VYOS_BUILD_COMMIT VYOS1X_REF
+: "${VYOS1X_COMMIT:=b19582e1071f6d30a4de759b3287fd107a6c0079}"
+export VYOS_BUILD_REF VYOS_BUILD_COMMIT VYOS1X_REF VYOS1X_COMMIT
 
 : "${STRONGSWAN_TAG:=debian/6.2.0-2}"
 : "${STRONGSWAN_COMMIT:=d279b9847284fccba40b9764256baf92cc2ae637}"
