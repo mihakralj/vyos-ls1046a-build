@@ -19,13 +19,19 @@ cfg(){ { echo 'source /opt/vyatta/etc/functions/script-template'; echo configure
   vbash "$OUT/cfg.sh" > "$OUT/cfg.log" 2>&1; ! grep -qE 'Commit failed|Set failed|Failed to|is locked' "$OUT/cfg.log"; }
 kerr(){ sudo journalctl -k -b -p 3 -q -o cat --no-pager | grep -vc 'qman-channel-id\|fsl-fman-port'; }
 cp /config/config.boot "$OUT/original.boot" || exit 1
-plain=("delete firewall" "delete nat" "delete protocols" "delete vpp" "delete service https" "delete interfaces pppoe")
+sudo cp -a /config/dhcp "$OUT/original-dhcp" 2>/dev/null
+plain=("delete firewall" "delete nat" "delete protocols" "delete vpp" "delete service https" "delete service dhcp-server" "delete service dhcpv6-server" "delete interfaces pppoe")
 for i in eth1 eth2 eth3 eth4; do plain+=("delete interfaces ethernet $i" "set interfaces ethernet $i"); done
-cfg "${plain[@]}" commit "save $OUT/plain.boot" && [ -s "$OUT/plain.boot" ] || { say "FAIL plain config: $(tail -3 "$OUT/cfg.log")"; exit 1; }
+cfg "${plain[@]}" commit "save $OUT/plain.boot"; rc=$?; cp "$OUT/cfg.log" "$OUT/plain.log"
+# A commit can fail in words cfg() does not know, so check the result too.
+[ $rc = 0 ] && [ -s "$OUT/plain.boot" ] && ! grep -qE '^[^/]*(flowtable|pppoe|vif )' "$OUT/plain.boot" ||
+  { say "FAIL plain config, see $OUT/plain.log"; exit 1; }
 if [ $# -gt 0 ]; then tests=("$@"); else cd "$DIR" && tests=(test_*.py); fi
 boot=$(cat /proc/sys/kernel/random/boot_id); k0=$(kerr)
 say "start image=$(uname -v) files=${#tests[@]} TEST_ETH='$TEST_ETH' kernel-errors=$k0"
 run(){ # file log -> rc
+  # /config/dhcp outlives tests and images; an old lease on a one-address pool fails the DHCP client tests.
+  sudo find /config/dhcp -name "*leases.csv*" -delete 2>/dev/null
   ( cd "$DIR" && timeout -k 30 "$LIMIT" "./$1" ) > "$2" 2>&1; }
 count(){ grep -cE '^(FAIL|ERROR): ' "$1"; }
 twice=0; retried=0
@@ -41,6 +47,7 @@ for t in "${tests[@]}"; do
   k=$(kerr); [ "$k" = "$k0" ] || { r+=" NEW-KERNEL-ERRORS=$((k - k0))"; k0=$k; }
   say "$t: $r $(grep -oE '^Ran [0-9]+ tests?' "$l" | tail -1) $((SECONDS - t0))s"
 done
+[ ! -d "$OUT/original-dhcp" ] || sudo cp -a "$OUT/original-dhcp/." /config/dhcp/
 # test_service_https saves its own config over config.boot, so restore from the copy.
 if cfg "load $OUT/original.boot" commit save; then say "original config restored"; else say "FAIL restore: $(tail -3 "$OUT/cfg.log")"; fi
 [ "$boot" = "$(cat /proc/sys/kernel/random/boot_id)" ] || say "FAIL the DUT rebooted"
