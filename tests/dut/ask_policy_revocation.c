@@ -129,9 +129,11 @@ struct flow_offload_tuple {
 	struct dst_entry *dst_cache;
 	union {
 		struct { u32 ifidx; };
-		struct { u32 ifidx; u32 hw_ifidx; u8 h_source[ETH_ALEN]; u8 h_dest[ETH_ALEN]; } out;
+		struct { u32 ifidx; u8 h_source[ETH_ALEN]; u8 h_dest[ETH_ALEN]; } out;
 	};
 };
+/* Linux 7.3 dropped out.hw_ifidx, out.ifidx is the port now */
+static u32 ask_tuple_hw_ifindex(const struct flow_offload_tuple *t) { return t->out.ifidx; }
 struct flow_offload_tuple_rhash { struct flow_offload_tuple tuple; };
 struct flow_offload { struct flow_offload_tuple_rhash tuplehash[FLOW_OFFLOAD_DIR_MAX]; };
 static bool nf_flow_dst_check(struct flow_offload_tuple *t)
@@ -562,14 +564,13 @@ static void test_sw_match_helpers(void)
 	const u8 mac_old[ETH_ALEN] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 };
 	const u8 mac_new[ETH_ALEN] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x02 };
 
-	/* devchg_sw_match: matches VLAN vif via dst_dev_rcu even when iifidx/hw_ifidx are physical. */
+	/* devchg_sw_match: matches VLAN vif via dst_dev_rcu even when iifidx/out.ifidx are physical. */
 	ask_devchg_snap_all = false;
 	ask_devchg_snap_n = 1;
 	ask_devchg_snap[0] = 30;
 	f.tuplehash[0].tuple.iifidx = 3;
 	f.tuplehash[0].tuple.xmit_type = FLOW_OFFLOAD_XMIT_DIRECT;
 	f.tuplehash[0].tuple.out.ifidx = 4;
-	f.tuplehash[0].tuple.out.hw_ifidx = 4;
 	f.tuplehash[0].tuple.dst_cache = &dst_vif;
 	assert(ask_devchg_sw_match(&f, NULL));
 	ask_devchg_snap[0] = 99;
