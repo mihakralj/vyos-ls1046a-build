@@ -1,7 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A CI <ci@vyos-ls1046a>
 Date: Sun, 9 Aug 2026 09:30:00 +0000
-Subject: [PATCH] fman-pcd: ensure FM_CTL params page in __fman_pcd_fe_arm_engage (F-180)
+Subject: [PATCH] fman-pcd: ensure FM_CTL params page in
+ __fman_pcd_fe_arm_engage (F-180)
 
 2026-08-30 (fold): re-derived against the true post-0164 state. The prior
 version anchored on a 2-brace-deep close and a bare "if (err)", but the
@@ -11,11 +12,14 @@ correct anchor. Verified against a pristine linux-6.18.44 + 0068..0164
 baseline, extracted fresh from the cached tarball, not an already-patched
 dev tree.
 ---
+ .../net/ethernet/freescale/fman/fman_pcd.c    | 22 +++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index 473a39026..a788793b5 100644
+index b5026503d..465ff5ee8 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-@@ -2374,6 +2374,28 @@ static int __fman_pcd_fe_arm_engage(struct fman_pcd *pcd,
+@@ -2382,6 +2382,28 @@ static int __fman_pcd_fe_arm_engage(struct fman_pcd *pcd,
  		}
  	}
  

@@ -1,3 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:08 +0000
+Subject: [PATCH] 0110-dpaa1-true-zc-rx-napi-only-flush
+
 dpaa1 true-ZC RX: publish redirects via xdp_do_flush, NAPI-context only
 
 Two coupled fixes for the M3-3 step 7 sub-increment 4 true-ZC RX path
@@ -27,13 +32,15 @@ Two coupled fixes for the M3-3 step 7 sub-increment 4 true-ZC RX path
 
 Default flavor (ops NULL): both hunks are dead code, byte-identical
 mainline behaviour.  Supersedes the unreleased 0103h.
-
+---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 29 +++++++++++++++++--
+ 1 file changed, 26 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index d4eedfc..38b6cbf 100644
+index d3aeaf644..6080fab24 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -3172,9 +3172,32 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
+@@ -3170,9 +3170,32 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
  
  		rcu_read_lock();
  		ops = rcu_dereference(priv->qmgmt_ops);

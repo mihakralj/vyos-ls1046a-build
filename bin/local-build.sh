@@ -60,6 +60,7 @@ export DEBIAN_MIRROR="http://deb.debian.org/debian/"
 export DEBIAN_SECURITY_MIRROR="http://deb.debian.org/debian-security"
 export VYOS_MIRROR="https://packages.vyos.net/repositories/rolling/"
 export OCAML_VERSION="4.14.2"
+export DEBIAN_DIST="${DEBIAN_DIST:-trixie}"
 
 # Fake GitHub Actions env so ci-set-version.sh and friends work
 export GITHUB_WORKSPACE="$WORKSPACE"
@@ -88,13 +89,14 @@ step() {
 }
 
 # Step 1: host base deps (already mostly in vyos-builder image, but re-run is cheap)
+step "Verify native Trixie build host" bash "$WORKSPACE/bin/ci-check-build-distro.sh"
 step "Install host base deps" bash -c '
 apt-get update -qq
 apt-get install -y --no-install-recommends \
   libsystemd-dev libglib2.0-dev libip4tc-dev libipset-dev libnfnetlink-dev \
   libnftnl-dev libnl-nf-3-dev libpopt-dev libpcap-dev libbpf-dev \
   bubblewrap git-lfs kpartx clang llvm cmake \
-  protobuf-compiler python3-cracklib python3-protobuf \
+  protobuf-compiler python3-cracklib python3-protobuf libwtmpdb-dev systemd-dev \
   libreadline-dev liblua5.3-dev byacc flex \
   dosfstools mtools zstd u-boot-tools \
   libpcre2-dev xorriso \
@@ -185,7 +187,8 @@ step "Setup vyos-build" bash bin/ci-setup-vyos-build.sh
 # blob to perform 3-way merge". local-build.sh had never called this
 # (CI-only step); missing here, not a regression from this session.
 KVER_FOR_CLONE="${KERNEL_VERSION:-$(awk -F'"' '/^[[:space:]]*kernel_version[[:space:]]*=/{print $2; exit}' vyos-build/data/defaults.toml 2>/dev/null)}"
-[ -n "$KVER_FOR_CLONE" ] || KVER_FOR_CLONE="6.18.38"
+# shellcheck source=../versions.lock
+[ -n "$KVER_FOR_CLONE" ] || KVER_FOR_CLONE="$(. ./versions.lock && echo "$KERNEL_VERSION")"
 step "Clone Linux Kernel (git repo, not tarball)" bash bin/clone-kernel.sh "$KVER_FOR_CLONE"
 
 step "Build image packages" bash bin/ci-build-packages.sh

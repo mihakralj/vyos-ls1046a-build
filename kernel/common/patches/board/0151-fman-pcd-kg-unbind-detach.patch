@@ -1,5 +1,15 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:24 +0000
+Subject: [PATCH] 0151-fman-pcd-kg-unbind-detach
+
+---
+ .../net/ethernet/freescale/fman/fman_pcd_kg.c | 79 +++++++++++++++++++
+ include/linux/fsl/fman_pcd.h                  | 10 +++
+ 2 files changed, 89 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
-index e49a801..69b28da 100644
+index dcc1c93ae..702c29c17 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 @@ -374,6 +374,41 @@ int fman_pcd_kg_bind_port(struct fman_pcd_kg_scheme *scheme, u8 port_id)
@@ -96,7 +106,7 @@ index e49a801..69b28da 100644
  {
  	struct fman_keygen *keygen;
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index 29c2986..3901c10 100644
+index 5ca54a278..a0645404b 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
 @@ -197,6 +197,16 @@ fman_pcd_kg_scheme_create(struct fman_pcd *pcd,

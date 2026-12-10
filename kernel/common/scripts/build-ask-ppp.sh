@@ -41,7 +41,7 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
 # ── Config ──────────────────────────────────────────────────────────────
-DIST="${DIST:-bookworm}"
+DIST="${DIST:-${DEBIAN_DIST:-trixie}}"
 TARGET_ARCH="${TARGET_ARCH:-arm64}"
 REVISION_SUFFIX="${REVISION_SUFFIX:-+ask1}"
 ONLY=""

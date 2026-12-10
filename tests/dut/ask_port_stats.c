@@ -22,6 +22,12 @@ struct rtnl_link_stats64 { u64 rx_packets, rx_bytes, tx_packets, tx_bytes; };
 struct xarray { void *s[MAXI]; };
 
 static int cur_cpu, live_allocs;
+/* Linux 7.x typed allocators (kzalloc_obj & co.) over the mock kzalloc. */
+#ifndef kzalloc_obj
+#define kzalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#define kzalloc_objs(x, n, ...) kzalloc(sizeof(x) * (n), 0)
+#define kmalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#endif
 static void *kzalloc(size_t n, int gfp) { (void)gfp; live_allocs++; return calloc(1, n); }
 static void kfree(void *p) { if (p) live_allocs--; free(p); }
 #define alloc_percpu(type) ((type *)kzalloc(NCPU * sizeof(type), 0))

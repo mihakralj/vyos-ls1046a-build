@@ -332,6 +332,12 @@ static int qman_release_cgrid(u32 id)
 	return 0;
 }
 
+/* Linux 7.x typed allocators (kzalloc_obj & co.) over the mock kzalloc. */
+#ifndef kzalloc_obj
+#define kzalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#define kzalloc_objs(x, n, ...) kzalloc(sizeof(x) * (n), 0)
+#define kmalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#endif
 static void *kzalloc(size_t size, int flags)
 {
 	if (allocation_fails)

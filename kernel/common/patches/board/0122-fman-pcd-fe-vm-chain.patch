@@ -1,3 +1,4 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Wed, 26 Aug 2026 00:00:00 +0000
 Subject: [PATCH] fman: FE-VM/ehash chain bring-up (T-M6 FE-VM)
@@ -25,7 +26,16 @@ include/linux/fsl/fman_pcd.h.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ .../net/ethernet/freescale/fman/fman_keygen.c |   21 +
+ .../net/ethernet/freescale/fman/fman_pcd.c    | 2381 ++++++++++++++++-
+ .../net/ethernet/freescale/fman/fman_pcd_kg.c |   88 +
+ .../net/ethernet/freescale/fman/fman_port.c   |   13 +
+ .../net/ethernet/freescale/fman/fman_port.h   |    3 +
+ include/linux/fsl/fman_pcd.h                  |   58 +
+ 6 files changed, 2489 insertions(+), 75 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_keygen.c b/drivers/net/ethernet/freescale/fman/fman_keygen.c
+index beb3ad8ce..29a8a1aef 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_keygen.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_keygen.c
 @@ -125,6 +125,16 @@
@@ -45,7 +55,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_keygen.c b/drivers/net/eth
  /* Hard-coded configuration:
   * These values are used as hard-coded values for KeyGen configuration
   * and they replace user selections for this hard-coded version
-@@ -564,6 +574,17 @@
+@@ -564,6 +574,17 @@ int keygen_scheme_setup(struct fman_keygen *keygen, u8 scheme_id,
  			tmp_reg |= ENQUEUE_KG_DFLT_NIA |
  				(scheme->cc_base_offset <<
  				 KG_SCH_MODE_CCOBASE_SHIFT);
@@ -64,6 +74,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_keygen.c b/drivers/net/eth
  			/* Enqueue frame NIA */
  			tmp_reg |= ENQUEUE_KG_DFLT_NIA;
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
+index 219b92957..76a757d95 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
 @@ -26,7 +26,9 @@
@@ -112,7 +123,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  
  /*
   * Per-FMan PCD state. Allocated and freed by fman_pcd_init/release.
-@@ -83,6 +95,7 @@
+@@ -83,6 +95,7 @@ struct fman_pcd {
  	size_t muram_reserved;
  	size_t muram_used;
  	size_t muram_high_water;
@@ -120,7 +131,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  
  	/*
  	 * Per-engine registries.  Each list_head is consumed by the
-@@ -97,6 +110,32 @@
+@@ -97,122 +110,2177 @@ struct fman_pcd {
  	struct list_head plcr_profiles;
  	struct list_head replic_groups;
  
@@ -153,36 +164,88 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  	struct dentry *debugfs_dir;
  };
  
-@@ -162,25 +201,32 @@
- 
  /*
-  * Internal MURAM allocator wrappers consumed by per-engine siblings (NOT
-- * EXPORT_SYMBOL - same module, fsl_dpaa_fman.ko).  Budget accounting is
-- * best-effort: the underlying gen_pool keeps the authoritative
-- * accounting; ours is for visibility (debugfs + cli).
+- * Globally-rooted debugfs parent.  Created on the first fman_pcd_init()
+- * and cleaned up on the last fman_pcd_release().  Each FMan instance
+- * gets a subdirectory named by its FMan id (typically "0" on LS1046A).
++ * Globally-rooted debugfs parent.  Created on the first fman_pcd_init()
++ * and cleaned up on the last fman_pcd_release().  Each FMan instance
++ * gets a subdirectory named by its FMan id (typically "0" on LS1046A).
++ */
++static struct dentry *fman_pcd_debugfs_root;
++static DEFINE_MUTEX(fman_pcd_debugfs_lock);
++static int fman_pcd_debugfs_refcount;
++
++static int fman_pcd_debugfs_root_get(void)
++{
++	mutex_lock(&fman_pcd_debugfs_lock);
++	if (fman_pcd_debugfs_refcount++ == 0) {
++		fman_pcd_debugfs_root = debugfs_create_dir("fman_pcd", NULL);
++		if (IS_ERR(fman_pcd_debugfs_root)) {
++			int err = PTR_ERR(fman_pcd_debugfs_root);
++
++			fman_pcd_debugfs_root = NULL;
++			fman_pcd_debugfs_refcount = 0;
++			mutex_unlock(&fman_pcd_debugfs_lock);
++			return err;
++		}
++	}
++	mutex_unlock(&fman_pcd_debugfs_lock);
++	return 0;
++}
++
++static void fman_pcd_debugfs_root_put(void)
++{
++	mutex_lock(&fman_pcd_debugfs_lock);
++	if (WARN_ON(fman_pcd_debugfs_refcount == 0)) {
++		mutex_unlock(&fman_pcd_debugfs_lock);
++		return;
++	}
++	if (--fman_pcd_debugfs_refcount == 0) {
++		debugfs_remove_recursive(fman_pcd_debugfs_root);
++		fman_pcd_debugfs_root = NULL;
++	}
++	mutex_unlock(&fman_pcd_debugfs_lock);
++}
++
++static int fman_pcd_muram_budget_show(struct seq_file *s, void *unused)
++{
++	struct fman_pcd *pcd = s->private;
++	size_t used, hw, free_bytes;
++
++	mutex_lock(&pcd->lock);
++	used = pcd->muram_used;
++	hw = pcd->muram_high_water;
++	free_bytes = pcd->muram_reserved - used;
++	mutex_unlock(&pcd->lock);
++
++	seq_printf(s, "reserved   %10zu bytes\n", pcd->muram_reserved);
++	seq_printf(s, "used       %10zu bytes\n", used);
++	seq_printf(s, "free       %10zu bytes\n", free_bytes);
++	seq_printf(s, "high-water %10zu bytes\n", hw);
++	return 0;
++}
++DEFINE_SHOW_ATTRIBUTE(fman_pcd_muram_budget);
++
++/*
++ * Internal MURAM allocator wrappers consumed by per-engine siblings (NOT
 + * EXPORT_SYMBOL - same module, fsl_dpaa_fman.ko).  Requests are served
 + * from pcd->muram_pool, a gen_pool seeded with the reserved 64 KiB
 + * partition, so PCD allocations are bounded to that arena and never
 + * compete with the global MURAM free list.  Budget accounting
 + * (muram_used / muram_high_water) is best-effort visibility on top; the
 + * gen_pool is authoritative.
-  */
- unsigned long fman_pcd_muram_alloc(struct fman_pcd *pcd, size_t size)
- {
--	struct muram_info *muram;
- 	unsigned long offset;
- 
- 	if (WARN_ON(!pcd) || size == 0)
- 		return (unsigned long)-EINVAL;
- 
--	muram = fman_get_muram(pcd->fman);
--	if (!muram)
++ */
++unsigned long fman_pcd_muram_alloc(struct fman_pcd *pcd, size_t size)
++{
++	unsigned long offset;
++
++	if (WARN_ON(!pcd) || size == 0)
++		return (unsigned long)-EINVAL;
++
 +	if (WARN_ON(!pcd->muram_pool))
- 		return (unsigned long)-ENXIO;
- 
--	offset = fman_muram_alloc(muram, size);
--	if (IS_ERR_VALUE(offset))
--		return offset;
++		return (unsigned long)-ENXIO;
++
 +	/*
 +	 * gen_pool_alloc() returns 0 on failure.  The reserved partition
 +	 * never starts at MURAM offset 0 on LS1046A (it lives above the
@@ -192,24 +255,25 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +	offset = gen_pool_alloc(pcd->muram_pool, size);
 +	if (!offset)
 +		return (unsigned long)-ENOMEM;
- 
- 	mutex_lock(&pcd->lock);
- 	pcd->muram_used += size;
-@@ -194,16 +240,35 @@
- void fman_pcd_muram_free(struct fman_pcd *pcd, unsigned long offset,
- 			 size_t size)
- {
--	struct muram_info *muram;
--
- 	if (WARN_ON(!pcd) || size == 0)
- 		return;
- 
--	muram = fman_get_muram(pcd->fman);
--	if (WARN_ON(!muram))
++
++	mutex_lock(&pcd->lock);
++	pcd->muram_used += size;
++	if (pcd->muram_used > pcd->muram_high_water)
++		pcd->muram_high_water = pcd->muram_used;
++	mutex_unlock(&pcd->lock);
++
++	return offset;
++}
++
++void fman_pcd_muram_free(struct fman_pcd *pcd, unsigned long offset,
++			 size_t size)
++{
++	if (WARN_ON(!pcd) || size == 0)
++		return;
++
 +	if (WARN_ON(!pcd->muram_pool))
- 		return;
- 
--	fman_muram_free_mem(muram, offset, size);
++		return;
++
 +	/* F-131: Guard against kexec-stale MURAM offsets.
 +	 * After a kexec reboot, the new kernel's gen_pool has a fresh
 +	 * chunk at a potentially different muram_offset.  Offsets from
@@ -233,13 +297,15 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +		return;
 +	}
 +	gen_pool_free(pcd->muram_pool, offset, size);
- 
- 	mutex_lock(&pcd->lock);
- 	if (WARN_ON(pcd->muram_used < size))
-@@ -213,6 +278,2009 @@
- 	mutex_unlock(&pcd->lock);
- }
- 
++
++	mutex_lock(&pcd->lock);
++	if (WARN_ON(pcd->muram_used < size))
++		pcd->muram_used = 0;
++	else
++		pcd->muram_used -= size;
++	mutex_unlock(&pcd->lock);
++}
++
 +/*
 + * FE-object pool - arch/fman-fe-ehash.md section 3 (AllocFEObjs).
 + *
@@ -1651,13 +1717,17 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 + * (CRC64_DEFAULT_INITVAL).  Provably identical to crc64.h's table-driven
 + * crc64_compute() - the reflected poly regenerates the genuine 256-entry
 + * table and matches crc64_compute byte-for-byte over all keys (verified).
-+ */
+  */
+-static struct dentry *fman_pcd_debugfs_root;
+-static DEFINE_MUTEX(fman_pcd_debugfs_lock);
+-static int fman_pcd_debugfs_refcount;
 +static u64 fman_pcd_crc64(const u8 *p, size_t len)
 +{
 +	u64 crc = ~0ULL;
 +	size_t i;
 +	int b;
-+
+ 
+-static int fman_pcd_debugfs_root_get(void)
 +	for (i = 0; i < len; i++) {
 +		crc ^= (u64)p[i];
 +		for (b = 0; b < 8; b++)
@@ -1671,9 +1741,18 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +/* lf-5.4 get_indexed_hash_bucket(): byte-granular right shift, then mask. */
 +static u16 fman_pcd_ehash_bucket_index(const u8 *key, u8 key_size,
 +				       u8 hash_shift, u32 mask)
-+{
+ {
+-	mutex_lock(&fman_pcd_debugfs_lock);
+-	if (fman_pcd_debugfs_refcount++ == 0) {
+-		fman_pcd_debugfs_root = debugfs_create_dir("fman_pcd", NULL);
+-		if (IS_ERR(fman_pcd_debugfs_root)) {
+-			int err = PTR_ERR(fman_pcd_debugfs_root);
 +	u64 crc = fman_pcd_crc64(key, key_size);
-+
+ 
+-			fman_pcd_debugfs_root = NULL;
+-			fman_pcd_debugfs_refcount = 0;
+-			mutex_unlock(&fman_pcd_debugfs_lock);
+-			return err;
 +	crc >>= ((6 - (hash_shift & 0x7)) << 3);
 +	return (u16)crc & (u16)mask;
 +}
@@ -1809,18 +1888,23 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +				seq_printf(s, "%02x", r[i]);
 +			seq_puts(s, "\n");
 +			total++;
-+		}
+ 		}
 +		if (!n)
 +			seq_printf(s, "tbl[%u] (no flows)\n", ti);
 +		ti++;
-+	}
+ 	}
+-	mutex_unlock(&fman_pcd_debugfs_lock);
 +	seq_printf(s, "total flows: %u\n", total);
 +	mutex_unlock(&pcd->fe_lock);
-+	return 0;
-+}
-+
+ 	return 0;
+ }
+ 
+-static void fman_pcd_debugfs_root_put(void)
 +static int fman_pcd_fe_flow_open(struct inode *inode, struct file *file)
-+{
+ {
+-	mutex_lock(&fman_pcd_debugfs_lock);
+-	if (WARN_ON(fman_pcd_debugfs_refcount == 0)) {
+-		mutex_unlock(&fman_pcd_debugfs_lock);
 +	return single_open(file, fman_pcd_fe_flow_show, inode->i_private);
 +}
 +
@@ -2010,7 +2094,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +	struct fman_pcd_fe_obj *obj, *tmp;
 +
 +	if (!pcd->fe_hash_off)
-+		return;
+ 		return;
 +	list_for_each_entry_safe(obj, tmp, &pcd->fe_singletons, node) {
 +		if (obj->muram_off != pcd->fe_hash_off)
 +			continue;
@@ -2022,7 +2106,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +				  0, FMAN_PCD_FE_MAX_SIZE);
 +		list_add_tail(&obj->node, &pcd->fe_available);
 +		break;
-+	}
+ 	}
+-	if (--fman_pcd_debugfs_refcount == 0) {
+-		debugfs_remove_recursive(fman_pcd_debugfs_root);
+-		fman_pcd_debugfs_root = NULL;
 +	pcd->fe_hash_off = 0;
 +}
 +
@@ -2038,7 +2125,8 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +		seq_puts(s, "fe pool not engaged\n");
 +		mutex_unlock(&pcd->fe_lock);
 +		return 0;
-+	}
+ 	}
+-	mutex_unlock(&fman_pcd_debugfs_lock);
 +	if (!pcd->fe_hash_off) {
 +		seq_puts(s, "hash_fe    (not built)\n");
 +		mutex_unlock(&pcd->fe_lock);
@@ -2051,8 +2139,9 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +	seq_puts(s, "\n");
 +	mutex_unlock(&pcd->fe_lock);
 +	return 0;
-+}
-+
+ }
+ 
+-static int fman_pcd_muram_budget_show(struct seq_file *s, void *unused)
 +static int fman_pcd_fe_hashfe_open(struct inode *inode, struct file *file)
 +{
 +	return single_open(file, fman_pcd_fe_hashfe_show, inode->i_private);
@@ -2061,20 +2150,31 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +static ssize_t fman_pcd_fe_hashfe_write(struct file *file,
 +					const char __user *ubuf,
 +					size_t count, loff_t *ppos)
-+{
+ {
 +	struct seq_file *s = file->private_data;
-+	struct fman_pcd *pcd = s->private;
+ 	struct fman_pcd *pcd = s->private;
+-	size_t used, hw, free_bytes;
 +	char buf[16];
 +	char *cmd;
 +	int err = 0;
-+
+ 
+-	mutex_lock(&pcd->lock);
+-	used = pcd->muram_used;
+-	hw = pcd->muram_high_water;
+-	free_bytes = pcd->muram_reserved - used;
+-	mutex_unlock(&pcd->lock);
 +	if (count == 0 || count >= sizeof(buf))
 +		return -EINVAL;
 +	if (copy_from_user(buf, ubuf, count))
 +		return -EFAULT;
 +	buf[count] = '\0';
 +	cmd = strim(buf);
-+
+ 
+-	seq_printf(s, "reserved   %10zu bytes\n", pcd->muram_reserved);
+-	seq_printf(s, "used       %10zu bytes\n", used);
+-	seq_printf(s, "free       %10zu bytes\n", free_bytes);
+-	seq_printf(s, "high-water %10zu bytes\n", hw);
+-	return 0;
 +	mutex_lock(&pcd->fe_lock);
 +	if (!strcmp(cmd, "build"))
 +		err = fman_pcd_fe_hash_build(pcd);
@@ -2085,7 +2185,8 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +	mutex_unlock(&pcd->fe_lock);
 +
 +	return err ? err : count;
-+}
+ }
+-DEFINE_SHOW_ATTRIBUTE(fman_pcd_muram_budget);
 +
 +static const struct file_operations fman_pcd_fe_hashfe_fops = {
 +	.owner		= THIS_MODULE,
@@ -2095,8 +2196,12 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +	.llseek		= seq_lseek,
 +	.release	= single_release,
 +};
-+
-+/*
+ 
+ /*
+- * Internal MURAM allocator wrappers consumed by per-engine siblings (NOT
+- * EXPORT_SYMBOL - same module, fsl_dpaa_fman.ko).  Budget accounting is
+- * best-effort: the underlying gen_pool keeps the authoritative
+- * accounting; ours is for visibility (debugfs + cli).
 + * fe_arm - arm the FE-VM datapath on a single FMan RX port (Phase 1
 + * D9-B, patch 0132).  Reprograms the port's KGSE scheme to next_engine=CC
 + * with KGSE_CCBS = FE_ENTER root-AD offset and sets the BMI fmbm_rccb, via
@@ -2106,29 +2211,40 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 + * directly - struct fman_pcd is private to this file.
 + *
 + * Verbs:  engage <port_hex> <fe_enter_off_hex> [miss_fqid_hex]  |  disengage <port_hex>
-+ */
+  */
+-unsigned long fman_pcd_muram_alloc(struct fman_pcd *pcd, size_t size)
 +static int fman_pcd_fe_arm_engage(struct fman_pcd *pcd, const char *args)
-+{
+ {
+-	struct muram_info *muram;
+-	unsigned long offset;
 +	unsigned int port_id;
 +	unsigned long fe_enter_off;
 +	unsigned int miss_fqid = 0;  /* F-079-R4 optional 3rd arg */
 +	u8 saved_engine = 0;
 +	int err;
-+
+ 
+-	if (WARN_ON(!pcd) || size == 0)
+-		return (unsigned long)-EINVAL;
 +	if (sscanf(args, "engage %x %lx %x", &port_id, &fe_enter_off, &miss_fqid) < 2)
 +		return -EINVAL;
 +	if (miss_fqid == 0)
 +		miss_fqid = 0x200;  /* backward compat: eth3 default */
 +	if (port_id < 0x08 || port_id >= 0x28 || fe_enter_off == 0)
 +		return -EINVAL;
-+
+ 
+-	muram = fman_get_muram(pcd->fman);
+-	if (!muram)
+-		return (unsigned long)-ENXIO;
 +	mutex_lock(&pcd->fe_lock);
 +	if (fe_enter_off != 0 && (pcd->fe_refcount == 0 || pcd->fe_root_ad_off != fe_enter_off)) {
 +		mutex_unlock(&pcd->fe_lock);
 +		return -EINVAL;
 +	}
 +	mutex_unlock(&pcd->fe_lock);
-+
+ 
+-	offset = fman_muram_alloc(muram, size);
+-	if (IS_ERR_VALUE(offset))
+-		return offset;
 +	/* F-079: CONT_LOOKUP pass-through scaffold (RM 8.7.4.1).
 +	 * AC_CC dispatch (next_engine=3) with RCCB→group_table.
 +	 * numKeys=0 → all frames miss → miss-AD → kernel FQ (dynamic per port).
@@ -2162,28 +2278,42 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +			}
 +		}
 +	}
-+
+ 
+-	mutex_lock(&pcd->lock);
+-	pcd->muram_used += size;
+-	if (pcd->muram_used > pcd->muram_high_water)
+-		pcd->muram_high_water = pcd->muram_used;
+-	mutex_unlock(&pcd->lock);
 +	err = fman_pcd_kg_port_arm_fe(pcd, (u8)port_id,
 +				      (u32)fe_enter_off, &saved_engine);
 +	if (err)
 +		return err;
-+
+ 
+-	return offset;
 +		pcd->fe_armed_port = (u8)port_id;
 +		pcd->fe_miss_fqid = miss_fqid;
 +		pr_info("fman_pcd fe_arm: port 0x%02x ENGAGED FE_ENTER=0x%lx (AC_CC)\n",
 +		port_id, fe_enter_off);
 +	return 0;
-+}
-+
+ }
+ 
+-void fman_pcd_muram_free(struct fman_pcd *pcd, unsigned long offset,
+-			 size_t size)
 +static int fman_pcd_fe_arm_disengage(struct fman_pcd *pcd, const char *args)
-+{
+ {
+-	struct muram_info *muram;
 +	unsigned int port_id;
-+
+ 
+-	if (WARN_ON(!pcd) || size == 0)
+-		return;
 +	if (sscanf(args, "disengage %x", &port_id) != 1)
 +		return -EINVAL;
 +	if (port_id < 0x08 || port_id >= 0x28)
 +		return -EINVAL;
-+
+ 
+-	muram = fman_get_muram(pcd->fman);
+-	if (WARN_ON(!muram))
+-		return;
 +	fman_pcd_kg_port_disarm_fe(pcd, (u8)port_id, 0);
 +	pr_info("fman_pcd fe_arm: port 0x%02x DISENGAGED\n", port_id);
 +	return 0;
@@ -2192,7 +2322,8 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +static int fman_pcd_fe_arm_show(struct seq_file *s, void *unused)
 +{
 +	struct fman_pcd *pcd = s->private;
-+
+ 
+-	fman_muram_free_mem(muram, offset, size);
 +	mutex_lock(&pcd->fe_lock);
 +	seq_printf(s, "fe_pool engaged:  %s\n",
 +		   pcd->fe_refcount ? "YES" : "NO");
@@ -2203,7 +2334,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +		 "verbs: engage <port_hex> <off_hex> [fqid_hex] | disengage <port_hex>\n");
 +	return 0;
 +}
-+
+ 
+-	mutex_lock(&pcd->lock);
+-	if (WARN_ON(pcd->muram_used < size))
+-		pcd->muram_used = 0;
 +static int fman_pcd_fe_arm_open(struct inode *inode, struct file *file)
 +{
 +	return single_open(file, fman_pcd_fe_arm_show, inode->i_private);
@@ -2228,12 +2362,14 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +		ret = fman_pcd_fe_arm_engage(pcd, buf);
 +	else if (!strncmp(buf, "disengage ", 10))
 +		ret = fman_pcd_fe_arm_disengage(pcd, buf);
-+	else
+ 	else
+-		pcd->muram_used -= size;
+-	mutex_unlock(&pcd->lock);
 +		ret = -EINVAL;
 +
 +	return ret ? ret : count;
-+}
-+
+ }
+ 
 +static const struct file_operations fman_pcd_fe_arm_fops = {
 +	.owner		= THIS_MODULE,
 +	.open		= fman_pcd_fe_arm_open,
@@ -2246,7 +2382,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  /**
   * fman_pcd_init() - initialise the PCD subsystem for an FMan instance.
   * @fman: parent FMan controller.  Must have a live MURAM pool (mainline
-@@ -253,6 +2321,13 @@
+@@ -253,6 +2321,13 @@ struct fman_pcd *fman_pcd_init(struct fman *fman)
  	INIT_LIST_HEAD(&pcd->plcr_profiles);
  	INIT_LIST_HEAD(&pcd->replic_groups);
  
@@ -2260,7 +2396,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  	pcd->muram_offset = fman_muram_alloc(muram,
  					     FMAN_PCD_MURAM_RESERVED_BYTES);
  	if (IS_ERR_VALUE(pcd->muram_offset)) {
-@@ -263,6 +2338,29 @@
+@@ -263,6 +2338,29 @@ struct fman_pcd *fman_pcd_init(struct fman *fman)
  		goto err_free;
  	}
  
@@ -2290,7 +2426,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  	err = fman_pcd_debugfs_root_get();
  	if (err) {
  		dev_warn(fman_get_dev(fman),
-@@ -281,6 +2379,33 @@
+@@ -281,6 +2379,33 @@ struct fman_pcd *fman_pcd_init(struct fman *fman)
  					    &fman_pcd_muram_budget_fops);
  			fman_pcd_cc_test_debugfs_init(pcd->debugfs_dir, pcd);
  			fman_pcd_dcsr_debugfs_init(pcd->debugfs_dir, pcd);
@@ -2324,7 +2460,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  		}
  	}
  
-@@ -291,6 +2416,11 @@
+@@ -291,6 +2416,11 @@ struct fman_pcd *fman_pcd_init(struct fman *fman)
  
  	return pcd;
  
@@ -2336,7 +2472,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  err_free:
  	mutex_destroy(&pcd->lock);
  	kfree(pcd);
-@@ -322,6 +2452,18 @@
+@@ -322,6 +2452,18 @@ void fman_pcd_release(struct fman_pcd *pcd)
  	WARN_ON(!list_empty(&pcd->plcr_profiles));
  	WARN_ON(!list_empty(&pcd->replic_groups));
  
@@ -2355,10 +2491,11 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  	if (!IS_ERR_VALUE(pcd->muram_offset))
  		fman_muram_free_mem(fman_get_muram(pcd->fman),
  				    pcd->muram_offset,
-@@ -377,6 +2519,95 @@
+@@ -376,6 +2518,95 @@ struct fman_pcd_muram_budget fman_pcd_get_muram_budget(struct fman_pcd *pcd)
+ }
  EXPORT_SYMBOL_GPL(fman_pcd_get_muram_budget);
  
- /*
++/*
 + * ASK offload dataplane mode-switch (S0 mainline/RSS <-> S1 ASK/AC_CC).
 + *
 + * fman_pcd_offload_engage()/_disengage() are the single coarse entry points
@@ -2447,11 +2584,11 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 +}
 +EXPORT_SYMBOL_GPL(fman_pcd_offload_disengage);
 +
-+/*
+ /*
   * Internal accessors for per-engine siblings.  Not exported - same module.
   */
- struct fman *fman_pcd_get_fman(struct fman_pcd *pcd)
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
+index 314a5fd4e..dcc1c93ae 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 @@ -49,6 +49,7 @@
@@ -2462,7 +2599,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/eth
  #include "fman_keygen_internal.h"
  #include "fman_pcd_internal.h"
  
-@@ -715,3 +716,90 @@
+@@ -715,3 +716,90 @@ int fman_pcd_kg_port_detach_cc(struct fman_pcd *pcd, u8 hw_port_id)
  	return err;
  }
  EXPORT_SYMBOL_GPL(fman_pcd_kg_port_detach_cc);
@@ -2554,12 +2691,14 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/eth
 +}
 +EXPORT_SYMBOL_GPL(fman_pcd_kg_port_disarm_fe);
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
+index a7acfbd64..fa72f9fc9 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
-@@ -1680,6 +1680,19 @@
+@@ -1679,6 +1679,19 @@ int fman_port_set_params_page(struct fman_port *port, u32 muram_off,
+ }
  EXPORT_SYMBOL_GPL(fman_port_set_params_page);
  
- /**
++/**
 + * fman_port_get_total_tnums() - committed + extra task (tnum) count
 + * @port: the FMan RX port
 + *
@@ -2572,14 +2711,14 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
 +}
 +EXPORT_SYMBOL_GPL(fman_port_get_total_tnums);
 +
-+/**
+ /**
   * fman_port_init
   * @port:	A pointer to a FM Port module.
-  *
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.h b/drivers/net/ethernet/freescale/fman/fman_port.h
+index 2cb034225..bb8ec87db 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.h
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.h
-@@ -173,4 +173,7 @@
+@@ -173,4 +173,7 @@ u32 fman_port_get_params_page(struct fman_port *port);
  int fman_port_set_params_page(struct fman_port *port, u32 muram_off,
  			      void __iomem *page);
  
@@ -2588,12 +2727,14 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.h b/drivers/net/ether
 +
  #endif /* __FMAN_PORT_H */
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
+index 2ab4b1899..9257e16ba 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
-@@ -279,6 +279,36 @@
+@@ -278,6 +278,36 @@ int fman_pcd_kg_port_attach_cc(struct fman_pcd *pcd, u8 hw_port_id,
+  */
  int fman_pcd_kg_port_detach_cc(struct fman_pcd *pcd, u8 hw_port_id);
  
- /**
++/**
 + * fman_pcd_kg_port_arm_fe() - arm the FE-VM datapath on a single RX port.
 + * @pcd:          PCD subsystem handle
 + * @hw_port_id:   hardware RX port id (0x08..0x27)
@@ -2623,11 +2764,10 @@ diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
 +void fman_pcd_kg_port_disarm_fe(struct fman_pcd *pcd, u8 hw_port_id,
 +				u8 saved_engine);
 +
-+/**
+ /**
   * fman_pcd_kg_scheme_destroy() - tear down a previously created scheme.
   * @scheme: handle from fman_pcd_kg_scheme_create().  NULL-safe.
-  *
-@@ -616,4 +646,32 @@
+@@ -616,4 +646,32 @@ int fman_pcd_plcr_install(struct fman_pcd *pcd, u8 port_id, u8 profile_id,
   */
  void fman_pcd_plcr_destroy(struct fman_pcd *pcd, u8 port_id, u8 profile_id);
  

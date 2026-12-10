@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
-Date: Wed, 02 Sep 2026 00:00:00 +0000
-Subject: [PATCH] fman: port: O/H CC-tree AD-target de-risk (T-M6-8 Option D phase 1h)
+Date: Wed, 2 Sep 2026 00:00:00 +0000
+Subject: [PATCH] fman: port: O/H CC-tree AD-target de-risk (T-M6-8 Option D
+ phase 1h)
 
 Context: V6-2c (patch 0188) proved the CC-tree comparator is fundamentally
 EKFC-only -- GEC-sourced IPv6 composites are never visible to it, confirmed
@@ -73,11 +75,11 @@ fman_port_set_oh_cc_base(), both already-exported and already used
 elsewhere in production; no change to any existing verb or production
 RX-port path)
 ---
- drivers/net/ethernet/freescale/fman/fman_port.c | 130 +++++++++++++++++++
- 1 file changed, 130 insertions(+)
+ .../net/ethernet/freescale/fman/fman_port.c   | 121 ++++++++++++++++++
+ 1 file changed, 121 insertions(+)
 
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
-index 53f64ff14fed..e6f6ef33a060 100644
+index 80270f3e4..5a6cd7255 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
 @@ -28,6 +28,7 @@
@@ -88,7 +90,7 @@ index 53f64ff14fed..e6f6ef33a060 100644
  
  /* Queue ID */
  #define DFLT_FQ_ID		0x00FFFFFF
-@@ -3347,6 +3348,121 @@ static ssize_t fman_port_oh_test_dump(u8 port_id)
+@@ -3152,6 +3153,121 @@ static ssize_t fman_port_oh_test_dump(u8 port_id)
  	return 0;
  }
  
@@ -210,7 +212,7 @@ index 53f64ff14fed..e6f6ef33a060 100644
  static ssize_t fman_port_oh_test_write(struct file *file,
  				       const char __user *buf,
  				       size_t count, loff_t *ppos)
-@@ -3354,6 +3470,7 @@ static ssize_t fman_port_oh_test_write(struct file *file,
+@@ -3159,6 +3275,7 @@ static ssize_t fman_port_oh_test_write(struct file *file,
  	char kbuf[32];
  	u8 port_id;
  	unsigned int on;
@@ -218,7 +220,7 @@ index 53f64ff14fed..e6f6ef33a060 100644
  	ssize_t err;
  
  	if (count == 0 || count >= sizeof(kbuf))
-@@ -3379,6 +3496,10 @@ static ssize_t fman_port_oh_test_write(struct file *file,
+@@ -3184,6 +3301,10 @@ static ssize_t fman_port_oh_test_write(struct file *file,
  		err = fman_port_oh_test_inject(port_id);
  	else if (sscanf(kbuf, "dump %hhu", &port_id) == 1)
  		err = fman_port_oh_test_dump(port_id);

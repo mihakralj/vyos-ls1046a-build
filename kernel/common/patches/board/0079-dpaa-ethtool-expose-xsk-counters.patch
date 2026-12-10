@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A maintainers <ls1046a@vyos.local>
 Date: Wed, 27 May 2026 00:00:00 +0000
-Subject: [PATCH] dpaa_ethtool: expose AF_XDP zero-copy counters via ETH_SS_STATS
+Subject: [PATCH] dpaa_ethtool: expose AF_XDP zero-copy counters via
+ ETH_SS_STATS
 
 Spec section 5.3 (dpaa1-afxdp-modernization-spec.md v4.4) lists 12 u64
 counters added to struct dpaa_priv by patches 0071 / 0075a / 0075b:
@@ -84,8 +86,11 @@ is appended.  Out-of-tree consumers that parsed `ethtool -S` by name
 
 Signed-off-by: VyOS LS1046A maintainers <ls1046a@vyos.local>
 ---
+ .../ethernet/freescale/dpaa/dpaa_ethtool.c    | 33 ++++++++++++++++++-
+ 1 file changed, 32 insertions(+), 1 deletion(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
-index d09e456f1..5d34aab67 100644
+index f2c3c5f3b..0be0ce8d6 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
 @@ -50,8 +50,28 @@ static char dpaa_stats_global[][ETH_GSTRING_LEN] = {
@@ -151,5 +156,3 @@ index d09e456f1..5d34aab67 100644
  }
  
  static int dpaa_get_rxfh_fields(struct net_device *dev,
--- 
-2.39.5

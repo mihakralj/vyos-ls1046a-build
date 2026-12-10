@@ -3,6 +3,7 @@ import ast
 import contextlib
 import io
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -13,11 +14,7 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parent.parent
-PIN = re.search(
-    r'^VYOS1X_COMMIT=([0-9a-f]{40})$',
-    (ROOT / 'bin/ci-setup-vyos1x.sh').read_text(),
-    re.MULTILINE,
-).group(1)
+PIN = os.environ.get('VYOS1X_COMMIT', '')
 INSTALLER = 'src/op_mode/image_installer.py'
 KERNEL_UTILS = 'python/vyos/utils/kernel.py'
 GRUB = 'python/vyos/system/grub.py'
@@ -39,14 +36,10 @@ def git(repo, *args, input_data=None):
 
 
 def patched_source(upstream, patch_ref):
-    configured_pin = re.findall(
-        r'^VYOS1X_COMMIT=([0-9a-f]{40})$',
-        (ROOT / 'bin/ci-setup-vyos1x.sh').read_text(), re.MULTILINE,
-    )
-    if configured_pin != [PIN]:
-        raise ValueError(f'expected configured upstream pin {PIN}, found {configured_pin}')
-    resolved = git(upstream, 'rev-parse', f'{PIN}^{{commit}}').decode().strip()
-    if resolved != PIN:
+    # No pin: the commit under build (VYOS1X_COMMIT) or upstream HEAD.
+    pin = PIN or git(upstream, 'rev-parse', 'HEAD').decode().strip()
+    resolved = git(upstream, 'rev-parse', f'{pin}^{{commit}}').decode().strip()
+    if resolved != pin:
         raise ValueError(f'upstream revision mismatch: {resolved}')
     with tempfile.TemporaryDirectory(prefix='installer-uboot-') as directory:
         clone = Path(directory) / 'vyos-1x'

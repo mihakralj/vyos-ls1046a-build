@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Wed, 26 Aug 2026 00:00:00 +0000
-Subject: [PATCH] fman: pcd: dual-lane 46-byte CC-tree key packer + install + isolating tests
+Subject: [PATCH] fman: pcd: dual-lane 46-byte CC-tree key packer + install +
+ isolating tests
 
 Consolidates 0185 (dual-lane-key-dormant) + 0186 (dual-lane-install) +
 0187 (cc_test-v4gec-isolating) + 0188 (hybrid-ekfc-gec-isolating) into
@@ -17,10 +19,16 @@ Touches: fman_pcd_cc.c, fman_pcd_cc_test.c, fman_pcd.h.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ .../net/ethernet/freescale/fman/fman_pcd_cc.c | 211 +++++++++++-
+ .../freescale/fman/fman_pcd_cc_test.c         | 309 ++++++++++++++++++
+ include/linux/fsl/fman_pcd.h                  |  48 +++
+ 3 files changed, 560 insertions(+), 8 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
+index 2ef07895a..868e05d49 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
-@@ -171,6 +171,12 @@
+@@ -171,6 +171,12 @@ struct fman_pcd_cc_tree {
  	void __iomem *group;
  	void __iomem *match;
  	void __iomem *ad;
@@ -33,10 +41,11 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
  };
  
  /* Find an installed tree for @port_id.  Caller holds pcd->lock. */
-@@ -278,6 +284,180 @@
+@@ -277,6 +283,180 @@ static void cc_pack_key(void __iomem *match, u16 idx,
+ 	memcpy_toio((void __iomem *)(row + CC_KEY_SIZE), msk, CC_KEY_SIZE);
  }
  
- /*
++/*
 + * T-M6-8 VLAN-v6: dual-lane 46-byte CC key packer. Used by
 + * fman_pcd_cc_static_install() when struct fman_pcd_cc_hw_spec.dual_lane is
 + * set (V6-2); the port's KeyGen scheme must separately be armed via
@@ -210,11 +219,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
 +	memcpy_toio((void __iomem *)(row + CC_KEY_SIZE_DUAL_PID), msk, CC_KEY_SIZE_DUAL_PID);
 +}
 +
-+/*
+ /*
   * Encode one leaf (result) action descriptor at AD row @idx - SDK-convergent
   * RESULT AD (0115; SDK FillAdOfTypeResult, sdk_fm_cc.c:2227-2343).
-  *
-@@ -343,7 +523,7 @@
+@@ -343,7 +523,7 @@ static void cc_write_group0(struct fman_pcd_cc_tree *t)
  {
  	u32 __iomem *w = (u32 __iomem *)t->group;
  
@@ -223,7 +231,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
  		    (t->ad_off & 0xFFFFFF), &w[0]);
  	iowrite32be(((u32)t->num_keys << 24) | CC_AD_W1_LCL_MASK |
  		    (t->match_off & 0xFFFFFF), &w[1]);
-@@ -429,12 +609,15 @@
+@@ -429,12 +609,15 @@ int fman_pcd_cc_static_install(struct fman_pcd *pcd, u8 port_id,
  		return -EINVAL;
  	/*
  	 * IPv6 keys cannot match the v4-shaped 16-byte KG-emitted composite
@@ -244,7 +252,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
  
  	muram = fman_get_muram(fman_pcd_get_fman(pcd));
  	if (!muram)
-@@ -447,11 +630,14 @@
+@@ -447,11 +630,14 @@ int fman_pcd_cc_static_install(struct fman_pcd *pcd, u8 port_id,
  	t->pcd = pcd;
  	t->port_id = port_id;
  	t->num_keys = hw->num_keys;
@@ -260,7 +268,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
  	ad_sz = (size_t)nrows * CC_AD_ENTRY_SIZE;
  	t->match_sz = match_sz;
  	t->ad_sz = ad_sz;
-@@ -487,7 +673,12 @@
+@@ -487,7 +673,12 @@ int fman_pcd_cc_static_install(struct fman_pcd *pcd, u8 port_id,
  
  	/* Encode each key's match record + leaf result AD. */
  	for (i = 0; i < hw->num_keys; i++) {
@@ -274,7 +282,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
  		cc_write_leaf_ad(t->ad, i, hw->keys[i].target_fqid,
  				 hw->keys[i].target_qband,
  				 hw->keys[i].hm_handle);
-@@ -665,3 +856,7 @@
+@@ -665,3 +856,7 @@ int fman_pcd_cc_static_get_base(struct fman_pcd *pcd, u8 port_id,
  	return err;
  }
  EXPORT_SYMBOL_GPL(fman_pcd_cc_static_get_base);
@@ -283,12 +291,14 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
 +#include "tests/fman_pcd_cc_dual_key_test.c"
 +#endif /* CONFIG_FSL_FMAN_PCD_KUNIT_TEST */
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
+index 4f60a22d6..bfede5f64 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
-@@ -240,6 +240,303 @@
+@@ -239,6 +239,303 @@ static int cc_test_install(struct fman_pcd *pcd, const char *args)
+ 	return 0;
  }
  
- /*
++/*
 + * install_v6 <port> <proto> <src-ip6> <dst-ip6> <sport> <dport> <fqid-hex>
 + *
 + * T-M6-8 VLAN-v6 V6-2 silicon de-risk (plans/ASK2-VLAN-REARCH.md, F-236):
@@ -585,11 +595,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c b/drivers/ne
 +	return err;
 +}
 +
-+/*
+ /*
   * install_vlan <port> <proto> <src-ip> <dst-ip> <sport> <dport>
   *              <target-fqid-hex> <pop|push> <vid> [tpid-hex] [pcp]
-  *
-@@ -600,6 +897,18 @@
+@@ -600,6 +897,18 @@ static ssize_t cc_test_write(struct file *file, const char __user *buf,
  		ret = cc_test_install_vlanr(pcd, kbuf);
  		if (ret == 0)
  			ret = count;
@@ -609,12 +618,14 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c b/drivers/ne
  		ret = cc_test_install_vlan(pcd, kbuf);
  		if (ret == 0)
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
+index f38567560..91ab749a6 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
-@@ -277,6 +277,33 @@
+@@ -276,6 +276,33 @@ int fman_pcd_kg_attach_cc(struct fman_pcd_kg_scheme *scheme,
+ int fman_pcd_kg_port_attach_cc(struct fman_pcd *pcd, u8 hw_port_id,
  			       u32 cc_group_off);
  
- /**
++/**
 + * fman_pcd_kg_port_attach_cc_dual() - like fman_pcd_kg_port_attach_cc(),
 + * but arms the port's scheme for the 46-byte dual-lane GEC extraction
 + * (T-M6-8 VLAN-v6 V6-2, F-236) instead of the plain 16-byte v4 EKFC
@@ -641,11 +652,10 @@ diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
 +int fman_pcd_kg_port_attach_cc_dual_ekfc(struct fman_pcd *pcd, u8 hw_port_id,
 +					 u32 cc_group_off);
 +
-+/**
+ /**
   * fman_pcd_kg_port_detach_cc() - restore an RX port's RSS scheme to the
   * plain BMI-enqueue path (reverse of fman_pcd_kg_port_attach_cc()).
-  * @pcd:        PCD subsystem handle
-@@ -489,6 +516,27 @@
+@@ -489,6 +516,27 @@ struct fman_pcd_cc_hw_spec {
  	u32 miss_fqid;
  	u32 miss_fe_off;
  	struct fman_pcd_cc_hw_key keys[FMAN_PCD_CC_HW_MAX_KEYS];

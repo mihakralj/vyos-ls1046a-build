@@ -1,0 +1,7 @@
+Package: pdns-recursor squid* libssl* openssl libssl-dev libnetsnmptrapd40 libsnmp* snmp snmpd snmptrapd libhtp* bash-completion dropbear* haproxy shim-signed* shim-helpers* *-dbgsym
+Pin: release n=rolling
+Pin-Priority: -1
+
+Package: *
+Pin: release n=rolling
+Pin-Priority: 600

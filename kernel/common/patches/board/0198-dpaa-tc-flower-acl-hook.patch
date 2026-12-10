@@ -1,4 +1,4 @@
-From 284502768f3ec86038571c21f71d74dc78d7a4f0 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LS1046A Canonical <canonical@ls1046a-build>
 Date: Sun, 6 Sep 2026 19:54:49 +0000
 Subject: [PATCH] dpaa: tc-flower static-ACL hook onto the ehash records
@@ -23,10 +23,10 @@ Patch-Name: 0198-dpaa-tc-flower-acl-hook.patch
  2 files changed, 227 insertions(+), 10 deletions(-)
 
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index 5af8000b2524..f086c296d1c3 100644
+index 78082a3a1..4066d1cef 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -17,6 +17,7 @@
+@@ -16,6 +16,7 @@
  #include <linux/icmp.h>
  #include <linux/ip.h>
  #include <linux/ipv6.h>
@@ -34,7 +34,7 @@ index 5af8000b2524..f086c296d1c3 100644
  #include <linux/platform_device.h>
  #include <linux/udp.h>
  #include <linux/tcp.h>
-@@ -213,6 +214,10 @@ static int dpaa_netdev_init(struct net_device *net_dev,
+@@ -212,6 +213,10 @@ static int dpaa_netdev_init(struct net_device *net_dev,
  	struct dpaa_priv *priv = netdev_priv(net_dev);
  	struct device *dev = net_dev->dev.parent;
  	struct mac_device *mac_dev = priv->mac_dev;
@@ -45,7 +45,7 @@ index 5af8000b2524..f086c296d1c3 100644
  	struct dpaa_percpu_priv *percpu_priv;
  	const u8 *mac_addr;
  	int i, err;
-@@ -638,26 +643,235 @@ static int dpaa_setup_tc_matchall_destroy(struct net_device *net_dev)
+@@ -637,26 +642,235 @@ static int dpaa_setup_tc_matchall_destroy(struct net_device *net_dev)
  	return 0;
  }
  
@@ -292,7 +292,7 @@ index 5af8000b2524..f086c296d1c3 100644
  
  static LIST_HEAD(dpaa_block_cb_list);
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
-index 9afa818e2e4e..36c518b5ebf2 100644
+index 9afa818e2..36c518b5e 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 @@ -209,6 +209,9 @@ u32 hm_vlan_strip_handle;

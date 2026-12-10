@@ -80,9 +80,23 @@ echo "### Kernel version for module ABI matching: $KVER"
 # modules_prepare and the CMake-driven `make -C $KDIR M=...` regenerate
 # kernel.release; without LOCALVERSION they produce `6.x.y+` vermagic and
 # the board rejects the modules. Inherit the shipped suffix (-vyos).
+KERNEL_BASE=$(awk '
+  $1 == "VERSION" && $2 == "=" { version = $3 }
+  $1 == "PATCHLEVEL" && $2 == "=" { patchlevel = $3 }
+  $1 == "SUBLEVEL" && $2 == "=" { sublevel = $3 }
+  $1 == "EXTRAVERSION" && $2 == "=" { extra = $3 }
+  END {
+    if (version != "" && patchlevel != "" && sublevel != "")
+      printf "%s.%s.%s%s\n", version, patchlevel, sublevel, extra
+  }
+' "$KSRC_ABS/Makefile")
 case "$KVER" in
-  *-*) export LOCALVERSION="-${KVER#*-}" ;;
+  "$KERNEL_BASE") LOCALVERSION="" ;;
+  "$KERNEL_BASE"-*) LOCALVERSION="${KVER#"$KERNEL_BASE"}" ;;
+  *) echo "ERROR: package kernel $KVER does not match source Makefile release $KERNEL_BASE"; exit 1 ;;
 esac
+export LOCALVERSION
+echo "### Kernel source base: $KERNEL_BASE (LOCALVERSION=$LOCALVERSION)"
 
 ### Prepare kernel tree for out-of-tree module builds
 echo "### Preparing kernel tree for module builds"

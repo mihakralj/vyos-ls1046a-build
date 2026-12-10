@@ -1,4 +1,4 @@
-From 2e4322ef40feeee25d6d68fcf3d1552f84d1587b Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LS1046A Canonical <canonical@ls1046a-build>
 Date: Sun, 6 Sep 2026 04:24:32 +0000
 Subject: [PATCH] fman: plain IPv6 CC match-row support (F-245)
@@ -18,7 +18,7 @@ Patch-Name: 0195-fman-plain-v6-cc-key-40.patch
  1 file changed, 72 insertions(+), 12 deletions(-)
 
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
-index 2c270167e787..b5340efac4e5 100644
+index 185c94782..9ca0f3230 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 @@ -83,6 +83,11 @@

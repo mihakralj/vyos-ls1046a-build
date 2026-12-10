@@ -31,20 +31,17 @@ fman_muram_alloc() inside the reserved budget; the per-engine bodies
 
 Signed-off-by: VyOS LS1046A maintainers <dpaa1@vyos-ls1046a-build>
 ---
+ drivers/net/ethernet/freescale/fman/Kconfig  | 12 +++
+ drivers/net/ethernet/freescale/fman/Makefile |  1 +
+ drivers/net/ethernet/freescale/fman/fman.c   | 94 ++++++++++++++++++++
+ drivers/net/ethernet/freescale/fman/fman.h   |  9 ++
+ 4 files changed, 116 insertions(+)
 
-patch-series-cleanup (2026-09-11): split. New file(s) below moved to
-kernel/common/files/ as plain tracked source (a 'new file mode' hunk IS
-the file's content, so tracking it directly carries no diff-drift risk
-vs upstream); copied into place by ci-setup-kernel.sh before this
-(now much smaller) patch applies. New files that moved:
-  drivers/net/ethernet/freescale/fman/fman_pcd.c
-  drivers/net/ethernet/freescale/fman/fman_pcd_internal.h
-  include/linux/fsl/fman_pcd.h
----
 diff --git a/drivers/net/ethernet/freescale/fman/Kconfig b/drivers/net/ethernet/freescale/fman/Kconfig
+index a55542c1a..5d204b770 100644
 --- a/drivers/net/ethernet/freescale/fman/Kconfig
 +++ b/drivers/net/ethernet/freescale/fman/Kconfig
-@@ -38,3 +38,15 @@
+@@ -38,3 +38,15 @@ config DPAA_ERRATUM_A050385
  		With any one of the above three conditions present, there is
  		likelihood of stalled FMAN packet processing, especially under
  		stress with multiple ports injecting line-rate traffic.
@@ -61,9 +58,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/Kconfig b/drivers/net/ethernet/
 +	  per-engine APIs land in follow-up patches.
 +	  If unsure, say Y.
 diff --git a/drivers/net/ethernet/freescale/fman/Makefile b/drivers/net/ethernet/freescale/fman/Makefile
+index b618091db..cc0ba7e3c 100644
 --- a/drivers/net/ethernet/freescale/fman/Makefile
 +++ b/drivers/net/ethernet/freescale/fman/Makefile
-@@ -6,5 +6,6 @@
+@@ -6,5 +6,6 @@ obj-$(CONFIG_FSL_FMAN) += fsl_dpaa_fman_port.o
  obj-$(CONFIG_FSL_FMAN) += fsl_dpaa_mac.o
  
  fsl_dpaa_fman-objs	:= fman_muram.o fman.o fman_sp.o fman_keygen.o
@@ -71,6 +69,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/Makefile b/drivers/net/ethernet
  fsl_dpaa_fman_port-objs := fman_port.o
  fsl_dpaa_mac-objs:= mac.o fman_dtsec.o fman_memac.o fman_tgec.o
 diff --git a/drivers/net/ethernet/freescale/fman/fman.c b/drivers/net/ethernet/freescale/fman/fman.c
+index 46cc28895..8c9942679 100644
 --- a/drivers/net/ethernet/freescale/fman/fman.c
 +++ b/drivers/net/ethernet/freescale/fman/fman.c
 @@ -20,6 +20,8 @@
@@ -82,7 +81,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman.c b/drivers/net/ethernet/f
  #include "fman_keygen.h"
  
  /* General defines */
-@@ -2497,6 +2499,73 @@
+@@ -2497,6 +2499,73 @@ struct fman *fman_bind(struct device *fm_dev)
  }
  EXPORT_SYMBOL(fman_bind);
  
@@ -156,7 +155,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman.c b/drivers/net/ethernet/f
  #ifdef CONFIG_DPAA_ERRATUM_A050385
  bool fman_has_errata_a050385(void)
  {
-@@ -2870,6 +2939,31 @@
+@@ -2871,6 +2940,31 @@ static int fman_probe(struct platform_device *of_dev)
  
  	dev_set_drvdata(dev, fman);
  
@@ -189,9 +188,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman.c b/drivers/net/ethernet/f
  
  	return 0;
 diff --git a/drivers/net/ethernet/freescale/fman/fman.h b/drivers/net/ethernet/freescale/fman/fman.h
+index 74eb62eba..c7b431705 100644
 --- a/drivers/net/ethernet/freescale/fman/fman.h
 +++ b/drivers/net/ethernet/freescale/fman/fman.h
-@@ -327,6 +327,9 @@
+@@ -327,6 +327,9 @@ struct fman {
  	u32 liodn_offset[64];
  
  	struct fman_dts_params dts_params;
@@ -201,7 +201,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman.h b/drivers/net/ethernet/f
  };
  
  /* Structure for port-FM communication during fman_port_init. */
-@@ -380,5 +383,11 @@
+@@ -380,5 +383,11 @@ bool fman_has_errata_a050385(void);
  #endif
  
  struct fman *fman_bind(struct device *dev);

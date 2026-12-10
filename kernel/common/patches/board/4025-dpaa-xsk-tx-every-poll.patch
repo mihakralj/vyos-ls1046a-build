@@ -1,8 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:48 +0000
+Subject: [PATCH] 4025-dpaa-xsk-tx-every-poll
+
+---
+ drivers/net/ethernet/freescale/dpaa/dpaa_eth.c | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index c51497af1..fb7720ae3 100644
+index 75d29b885..3cf715ddc 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -3273,6 +3273,16 @@ static int dpaa_eth_poll(struct napi_struct *napi, int budget)
+@@ -3271,6 +3271,16 @@ static int dpaa_eth_poll(struct napi_struct *napi, int budget)
  	if (np->xdp_act & XDP_REDIRECT)
  		xdp_do_flush();
  
@@ -19,7 +28,7 @@ index c51497af1..fb7720ae3 100644
  if (cleaned < budget) {
  		napi_complete_done(napi, cleaned);
  
-@@ -3295,8 +3305,6 @@ if (cleaned < budget) {
+@@ -3293,8 +3303,6 @@ if (cleaned < budget) {
  	 * xsk_set_tx_need_wakeup arms tx-need-wakeup when the budget
  	 * is exhausted OR the Tx ring drained. Spec sec 6.1.4.
  	 */

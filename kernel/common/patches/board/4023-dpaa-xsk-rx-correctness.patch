@@ -1,8 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:47 +0000
+Subject: [PATCH] 4023-dpaa-xsk-rx-correctness
+
+---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 32 +++++++++++
+ .../net/ethernet/freescale/dpaa/dpaa_eth.h    | 55 +++----------------
+ .../net/ethernet/freescale/dpaa/dpaa_flavor.h |  6 ++
+ .../net/ethernet/freescale/fman/fman_port.c   | 20 +++++--
+ .../net/ethernet/freescale/fman/fman_port.h   |  3 +-
+ 5 files changed, 63 insertions(+), 53 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index acdb903f6..9e3c785f1 100644
+index 1bbeaf6fc..44caacd6d 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -3385,6 +3385,30 @@ static enum qman_cb_dqrr_result rx_error_dqrr(struct qman_portal *portal,
+@@ -3383,6 +3383,30 @@ static enum qman_cb_dqrr_result rx_error_dqrr(struct qman_portal *portal,
  
  	net_dev = dpaa_fq->net_dev;
  	priv = netdev_priv(net_dev);
@@ -33,7 +46,7 @@ index acdb903f6..9e3c785f1 100644
  	dpaa_bp = dpaa_bpid2pool(dq->fd.bpid);
  	if (!dpaa_bp)
  		return qman_cb_dqrr_consume;
-@@ -4031,6 +4055,14 @@ static int dpaa_change_mtu(struct net_device *net_dev, int new_mtu)
+@@ -4029,6 +4053,14 @@ static int dpaa_change_mtu(struct net_device *net_dev, int new_mtu)
  	if (priv->xdp_prog && !xdp_validate_mtu(priv, new_mtu))
  		return -EINVAL;
  
@@ -140,7 +153,7 @@ index 4b40f4ae9..8843bb628 100644
  
  #ifdef CONFIG_DPAA_FLAVOR_OPS
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
-index 3a1b3a263..72de37cc9 100644
+index 49023aef0..ba7cd9d02 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
 @@ -1223,12 +1223,14 @@ static int set_ext_buffer_pools(struct fman_port *port)

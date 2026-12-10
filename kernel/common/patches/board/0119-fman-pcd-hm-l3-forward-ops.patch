@@ -1,3 +1,4 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Sun, 14 Jun 2026 00:00:00 +0000
 Subject: [PATCH] dpaa: FMan PCD HM L3-forward op-set (RMV_ETHERNET +
@@ -28,44 +29,18 @@ Spec: specs/ask2-rewrite-spec.md sec 13.4/13.5.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
-diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
---- a/include/linux/fsl/fman_pcd.h
-+++ b/include/linux/fsl/fman_pcd.h
-@@ -354,2 +354,3 @@
- #define FMAN_PCD_HM_HW_MAX_OPS	8
-+#define FMAN_PCD_HM_INSRT_GENERIC_MAX	32
- 
-@@ -368,4 +369,7 @@
- 	FMAN_PCD_HM_HW_OP_VLAN_INSERT	= 1,
- 	FMAN_PCD_HM_HW_OP_MPLS_PUSH	= 2,
- 	FMAN_PCD_HM_HW_OP_MPLS_POP	= 3,
-+	FMAN_PCD_HM_HW_OP_RMV_ETHERNET	= 4,
-+	FMAN_PCD_HM_HW_OP_INSRT_GENERIC	= 5,
-+	FMAN_PCD_HM_HW_OP_IPV4_FORWARD	= 6,
- };
-@@ -391,7 +395,15 @@
- 		struct {
- 			u32 label;	/* 20-bit MPLS label */
- 			u8  tc;	/* 3-bit traffic class */
- 			u8  s;	/* bottom-of-stack bit */
- 			u8  ttl;	/* time-to-live */
- 		} mpls_push;
-+		struct {
-+			u8 size;	/* new-header bytes (1..32) */
-+			u8 hdr[FMAN_PCD_HM_INSRT_GENERIC_MAX];
-+		} insrt_generic;
-+		struct {
-+			u8 dec_ttl;	/* nonzero: decrement IPv4 TTL */
-+			u8 l4_csum;	/* nonzero: recompute L3+L4 checksums */
-+		} ipv4_forward;
- 	};
+ .../ethernet/freescale/fman/fman_pcd_manip.c  | 121 +++++++++++++++++-
+ include/linux/fsl/fman_pcd.h                  |  12 ++
+ 2 files changed, 130 insertions(+), 3 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c b/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c
+index 71060ee75..a8a90b2bd 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c
-@@ -161,5 +161,21 @@
+@@ -161,6 +161,22 @@
  #define FMAN_PCD_MPLS_S_SHIFT	8
  #define FMAN_PCD_MPLS_LABEL_MASK	0x000fffffu
-+
+ 
 +/* L3-forward op encodings.  Cross-ref NXP SDK fm_manip.h:
 + * HMCD_OPCODE_IPV4_UPDATE = 0x0c, HMCD_IP_L4_CS_CALC = 0x00040000,
 + * HMCD_IPV4_UPDATE_TTL = 0x01.  The IPv4 field-update is one more command
@@ -81,10 +56,11 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c b/drivers/net/
 + */
 +#define FMAN_PCD_L2_HDR_OFFSET	0u
 +#define FMAN_PCD_ETH_HDR_SIZE	14u
- 
++
  /**
   * struct fman_pcd_hm_node - one MURAM-resident header-manip template.
-@@ -306,5 +322,88 @@
+  * @node:     anchor on pcd->manip_list (protected by pcd->lock)
+@@ -306,6 +322,89 @@ hm_encode_mpls_pop(void __iomem *cur, void __iomem **last_cmd)
  	return cur;
  }
  
@@ -173,19 +149,20 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c b/drivers/net/
 +
  /**
   * fman_pcd_hm_install() - program one ordered-op-list HM node.
-@@ -407,10 +506,17 @@
+  * @pcd:     the PCD subsystem (from fman_get_pcd())
+@@ -406,11 +505,18 @@ int fman_pcd_hm_install(struct fman_pcd *pcd, u8 port_id,
+ 
  	for (i = 0; i < spec->num_ops; i++) {
  		const struct fman_pcd_hm_hw_op *op = &spec->ops[i];
 +		size_t need;
  
 -		/* Worst-case op is INSRT command word + 4-byte payload = 8
 -		 * bytes; bounds-check before dispatch.
--		 */
--		if (cur + 8 > end) {
 +		/* Worst-case bytes this op writes: one 4-byte command word plus,
 +		 * for a generic insert, its 4-byte-aligned inline payload (up to
 +		 * FMAN_PCD_HM_INSRT_GENERIC_MAX bytes).
-+		 */
+ 		 */
+-		if (cur + 8 > end) {
 +		if (op->type == FMAN_PCD_HM_HW_OP_INSRT_GENERIC)
 +			need = 4 + ALIGN(op->insrt_generic.size, 4);
 +		else
@@ -195,7 +172,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c b/drivers/net/
  			spin_unlock_irqrestore(&hm->lock, flags);
  			goto err_free_hmct;
  		}
-@@ -428,4 +534,13 @@
+@@ -428,6 +534,15 @@ int fman_pcd_hm_install(struct fman_pcd *pcd, u8 port_id,
  		case FMAN_PCD_HM_HW_OP_MPLS_POP:
  			cur = hm_encode_mpls_pop(cur, &last_cmd);
  			break;
@@ -209,3 +186,42 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c b/drivers/net/
 +			cur = hm_encode_ipv4_forward(op, cur, &last_cmd);
 +			break;
  		default:
+ 			spin_unlock_irqrestore(&hm->lock, flags);
+ 			goto err_free_hmct;
+diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
+index 7a1f8dc48..498758aef 100644
+--- a/include/linux/fsl/fman_pcd.h
++++ b/include/linux/fsl/fman_pcd.h
+@@ -449,6 +449,7 @@ void fman_pcd_cc_static_destroy(struct fman_pcd *pcd, u8 port_id);
+  */
+ 
+ #define FMAN_PCD_HM_HW_MAX_OPS	8
++#define FMAN_PCD_HM_INSRT_GENERIC_MAX	32
+ 
+ /**
+  * enum fman_pcd_hm_hw_op_type - one ordered header-manip operation kind.
+@@ -465,6 +466,9 @@ enum fman_pcd_hm_hw_op_type {
+ 	FMAN_PCD_HM_HW_OP_VLAN_INSERT	= 1,
+ 	FMAN_PCD_HM_HW_OP_MPLS_PUSH	= 2,
+ 	FMAN_PCD_HM_HW_OP_MPLS_POP	= 3,
++	FMAN_PCD_HM_HW_OP_RMV_ETHERNET	= 4,
++	FMAN_PCD_HM_HW_OP_INSRT_GENERIC	= 5,
++	FMAN_PCD_HM_HW_OP_IPV4_FORWARD	= 6,
+ };
+ 
+ /**
+@@ -491,6 +495,14 @@ struct fman_pcd_hm_hw_op {
+ 			u8  s;	/* bottom-of-stack bit */
+ 			u8  ttl;	/* time-to-live */
+ 		} mpls_push;
++		struct {
++			u8 size;	/* new-header bytes (1..32) */
++			u8 hdr[FMAN_PCD_HM_INSRT_GENERIC_MAX];
++		} insrt_generic;
++		struct {
++			u8 dec_ttl;	/* nonzero: decrement IPv4 TTL */
++			u8 l4_csum;	/* nonzero: recompute L3+L4 checksums */
++		} ipv4_forward;
+ 	};
+ };
+ 

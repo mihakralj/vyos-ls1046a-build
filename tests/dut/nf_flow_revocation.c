@@ -206,12 +206,16 @@ static void nf_ct_put(struct nf_conn *ct)
 }
 
 struct rhash_head { bool in_table; };
+/* Linux 7.x tunnel offload metadata; unused by older trees. */
+struct flow_offload_tunnel { u8 inner_proto; u8 encap_proto; };
 struct flow_offload_tuple {
 	int iifidx;
 	u8 l3proto;
 	u8 l4proto;
 	struct { u16 id; __be16 proto; } encap[NF_FLOW_TABLE_ENCAP_MAX];
+	struct flow_offload_tunnel tun;
 	u8 dir, xmit_type, encap_num, in_vlan_ingress;
+	u8 needs_gso_segment, tun_num;
 	u16 mtu;
 	struct dst_entry *dst_cache;
 	u32 dst_cookie;
@@ -248,7 +252,9 @@ struct nf_flow_route {
 		struct {
 			u32 ifindex;
 			struct { u16 id; __be16 proto; } encap[NF_FLOW_TABLE_ENCAP_MAX];
+			struct flow_offload_tunnel tun;
 			u8 num_encaps;
+			u8 num_tuns;
 			u8 ingress_vlans;
 		} in;
 		struct {
@@ -256,6 +262,7 @@ struct nf_flow_route {
 			u32 hw_ifindex;
 			u8 h_source[ETH_ALEN];
 			u8 h_dest[ETH_ALEN];
+			u8 needs_gso_segment;
 		} out;
 		enum flow_offload_xmit_type xmit_type;
 	} tuple[FLOW_OFFLOAD_DIR_MAX];
@@ -288,6 +295,9 @@ struct flow_offload_work {
 #define GFP_ATOMIC 0
 #define INIT_WORK(w, fn) ((w)->func = (fn))
 static void *kmalloc(size_t sz, int gfp) { (void)gfp; return calloc(1, sz); }
+#ifndef kmalloc_obj
+#define kmalloc_obj(x, ...) kmalloc(sizeof(x), 0)
+#endif
 static int system_power_efficient_wq_obj;
 static void *system_power_efficient_wq = &system_power_efficient_wq_obj;
 static unsigned int gc_cancel_calls, gc_rearm_calls, sync_rcu_calls;
@@ -412,6 +422,13 @@ static void flow_offload_teardown(struct flow_offload *flow)
 }
 
 static void nf_flow_offload_add(struct nf_flowtable *ft, struct flow_offload *flow)
+{
+	(void)ft; (void)flow;
+	add_queues++;
+}
+
+/* Linux 7.x: flow_offload_refresh() re-queues ADD via nf_flow_offload_refresh(). */
+static void nf_flow_offload_refresh(struct nf_flowtable *ft, struct flow_offload *flow)
 {
 	(void)ft; (void)flow;
 	add_queues++;

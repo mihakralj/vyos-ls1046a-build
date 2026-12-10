@@ -1,10 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A CI <ci@vyos-ls1046a>
-Date: Thu, 29 May 2026 05:30:00 +0000
+Date: Fri, 29 May 2026 05:30:00 +0000
 Subject: [PATCH] dpaa1: M3-3 step 7 sub-increment 2 - true-ZC RX arm
-Upstream-Status: Inappropriate [LS1046A Mono Gateway DK hardware-specific]
-Risk-Tier: A
- observability (xsk_zc_rx_armed counter, dormant reprogram read-side)
 
 M3-3 step 7 (true zero-copy RX, spec sec 6.1.7) has a three-mechanism plan:
 (1) Recognise XSK-pool-sourced FDs by matching fd->bpid against
@@ -75,9 +72,15 @@ Spec sec 6.1.7 true-ZC mechanism 3 (read side) + sec 6.1.11.
 
 Signed-off-by: VyOS LS1046A CI <ci@vyos-ls1046a>
 ---
+ drivers/net/ethernet/freescale/dpaa/dpaa_eth.h  | 17 +++++++++++++++++
+ .../net/ethernet/freescale/dpaa/dpaa_ethtool.c  |  1 +
+ 2 files changed, 18 insertions(+)
+
+diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
+index 5c7ab4725..ad77f2cf0 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
-@@ -304,6 +304,23 @@
+@@ -304,6 +304,23 @@ u64 xsk_tx_conf_zc;
   */
  u64 xsk_zc_eligible;
  
@@ -101,11 +104,15 @@ Signed-off-by: VyOS LS1046A CI <ci@vyos-ls1046a>
  /* M3-3b (patch 0086): FMan PCD capability bitmask snapshot taken
   * at probe via dpaa_fman_get_caps(). 0 on mainline ucode 106 ->
   * all fman_cc_tree_/fman_hm_/fman_pol_ helpers short-circuit
+diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
+index 3e4d16233..1d86121b9 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
-@@ -72,4 +72,5 @@
+@@ -72,6 +72,7 @@ static char dpaa_stats_xsk[][ETH_GSTRING_LEN] = {
  "xsk_tx_zc_submit",
  "xsk_tx_conf_zc",
  "xsk_zc_eligible",
 +"xsk_zc_rx_armed",
  };
+ 
+ /* HW-offload (PCD-cap) counters (M3-3b / patch 0086). Order MUST match

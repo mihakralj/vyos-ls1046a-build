@@ -1,15 +1,14 @@
 #!/bin/bash
-# ci-build-openssh.sh — Build OpenSSH 10.x Debian packages for bookworm (T-FR-PQ4).
+# ci-build-openssh.sh — Build OpenSSH 10.x Debian packages for Trixie (T-FR-PQ4).
 #
 # Why we build OpenSSH locally:
 #   - Debian 12 ships OpenSSH 9.2, which has no mlkem768x25519-sha256 key
 #     exchange (added in 9.9, default since 10.0) and carries older
 #     security fixes than the current release.
-#   - OpenSSH does its own ML-KEM, so a bookworm build against libssl 3.0 is
+#   - OpenSSH does its own ML-KEM, so a Trixie build against libssl 3.0 is
 #     sufficient; no OpenSSL 3.5 is needed for the SSH key exchange.
 #
-# The pinned Debian unstable packaging is adapted for bookworm: libwtmpdb and
-# the GNOME askpass are not available there, so they are dropped.
+# The Debian packaging is built natively against Trixie's libraries.
 #
 # Usage:
 #   bin/ci-build-openssh.sh <DEST_DIR>
@@ -116,28 +115,11 @@ if [ "$ACTUAL_VER" != "$OPENSSH_DEB_VER" ]; then
   exit 1
 fi
 
-### 3. Adapt the packaging for bookworm
-# libwtmpdb does not exist in Debian 12; utmp/wtmp stays in use there.
-sed -i '/^ libwtmpdb-dev,$/d' "$SRC/debian/control"
-sed -i '/--with-wtmpdb/d' "$SRC/debian/rules"
-if grep -rq wtmpdb "$SRC/debian/control" "$SRC/debian/rules"; then
-  echo "::error::FATAL: wtmpdb reference remains after bookworm adaptation" >&2
-  exit 1
-fi
-
-# bookworm's dh_installsystemd only finds units under lib/systemd/system, while
-# the unstable packaging installs them under usr/lib/systemd/system.
-sed -i 's# usr/lib/systemd/system# lib/systemd/system#' "$SRC/debian/openssh-server.install"
-if grep -q ' usr/lib/systemd/system' "$SRC/debian/openssh-server.install"; then
-  echo "::error::FATAL: systemd unit path adaptation did not apply" >&2
-  exit 1
-fi
-
 export DEBEMAIL="maintainers@vyos.net"
 export DEBFULLNAME="VyOS Package Maintainers"
 (
   cd "$SRC"
-  dch -v "$OPENSSH_PKG_VER" "VyOS LS1046A build: OpenSSH ${OPENSSH_DEB_VER} for bookworm (mlkem768x25519-sha256)" -b
+  dch --distribution "${DEBIAN_DIST:-trixie}" -v "$OPENSSH_PKG_VER" "VyOS LS1046A build: OpenSSH ${OPENSSH_DEB_VER} for ${DEBIAN_DIST:-trixie} (mlkem768x25519-sha256)" -b
   DEB_BUILD_PROFILES="pkg.openssh.nognome" \
   DEB_BUILD_OPTIONS="parallel=${NPROC} nocheck" \
     dpkg-buildpackage -uc -us -tc -b -d

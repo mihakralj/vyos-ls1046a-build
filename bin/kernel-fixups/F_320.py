@@ -644,6 +644,36 @@ EDITS = (
 )
 
 
+# Linux 7.x spells the devm allocators with the typed helpers; the anchors
+# above are the 6.x spelling. Each pair maps 6.x text to its 7.x equivalent.
+ALLOC_7X = (
+    ("\tdpaa_fq = devm_kcalloc(dev, count, sizeof(*dpaa_fq),\n"
+     "\t\t\t       GFP_KERNEL);\n",
+     "\tdpaa_fq = devm_kzalloc_objs(dev, *dpaa_fq, count);\n"),
+    ("\tdpaa_bp = devm_kzalloc(dev, sizeof(*dpaa_bp), GFP_KERNEL);\n",
+     "\tdpaa_bp = devm_kzalloc_obj(dev, *dpaa_bp);\n"),
+    ("priv->egress_fqs = devm_kcalloc(dev, dpaa_max_num_txqs(),\n"
+     "\t\t\t\t\tsizeof(*priv->egress_fqs),\n"
+     "\t\t\t\t\tGFP_KERNEL);\n",
+     "priv->egress_fqs = devm_kzalloc_objs(dev, *priv->egress_fqs,\n"
+     "\t\t\t\t\t     dpaa_max_num_txqs());\n"),
+    ("\tpriv->conf_fqs = devm_kcalloc(dev, dpaa_max_num_txqs(),\n"
+     "\t\t\t\t      sizeof(*priv->conf_fqs),\n"
+     "\t\t\t\t      GFP_KERNEL);\n",
+     "\tpriv->conf_fqs = devm_kzalloc_objs(dev, *priv->conf_fqs,\n"
+     "\t\t\t\t\t   dpaa_max_num_txqs());\n"),
+)
+
+
+def anchor_for(text, old):
+    if text.count(old) == 1:
+        return old
+    alt = old
+    for old6, new7 in ALLOC_7X:
+        alt = alt.replace(old6, new7)
+    return alt
+
+
 def main():
     try:
         files = {p: p.read_text() for p in (ETH_H, ETH_C)}
@@ -658,6 +688,7 @@ def main():
         if MARKER in files[ETH_H] or "F-320:" in files[ETH_C]:
             raise ValueError("partially applied: marker in some files only")
         for path, label, old, new in EDITS:
+            old = anchor_for(files[path], old)
             count = files[path].count(old)
             if count != 1:
                 raise ValueError(f"{label}: found {count} anchors, expected 1")

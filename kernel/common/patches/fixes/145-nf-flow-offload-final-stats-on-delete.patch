@@ -19,10 +19,10 @@ NF_FLOWTABLE_COUNTER set.
 Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
 ---
 diff --git a/net/netfilter/nf_flow_table_offload.c b/net/netfilter/nf_flow_table_offload.c
-index 1bd76c2..b05bf9d 100644
+index 48eb3d0f3fa8..944247fb8986 100644
 --- a/net/netfilter/nf_flow_table_offload.c
 +++ b/net/netfilter/nf_flow_table_offload.c
-@@ -1066,6 +1066,13 @@ static void flow_offload_work_handler(struct work_struct *work)
+@@ -1071,6 +1071,13 @@ static void flow_offload_work_handler(struct work_struct *work)
  			NF_FLOW_TABLE_STAT_DEC_ATOMIC(net, count_wq_add);
  			break;
  		case FLOW_CLS_DESTROY:

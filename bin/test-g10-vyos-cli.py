@@ -36,11 +36,11 @@ UPSTREAM_REPO = Path(os.environ.get("VYOS1X_REPO", "/mnt/builds/vyos-1x"))
 
 
 def pinned_commit() -> str:
-    setup = (ROOT / "bin/ci-setup-vyos1x.sh").read_text()
-    m = re.search(r"^VYOS1X_COMMIT=([0-9a-f]{40})$", setup, re.M)
-    if not m:
-        raise RuntimeError("VYOS1X_COMMIT not found in bin/ci-setup-vyos1x.sh")
-    return m.group(1)
+    # No pin: test the commit under build (VYOS1X_COMMIT) or the local
+    # vyos-1x checkout's HEAD (keep it on rolling).
+    return os.environ.get("VYOS1X_COMMIT") or subprocess.run(
+        ["git", "-C", str(UPSTREAM_REPO), "rev-parse", "HEAD"],
+        check=True, capture_output=True, text=True).stdout.strip()
 
 
 def prepare_patched_tree(tmpdir: Path) -> Path:

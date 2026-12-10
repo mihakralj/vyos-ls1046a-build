@@ -1,8 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:48 +0000
+Subject: [PATCH] 4024-dpaa-xsk-tx-confirm-fq
+
+---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 48 +++++++++----------
+ .../net/ethernet/freescale/dpaa/dpaa_flavor.h | 15 +++---
+ 2 files changed, 32 insertions(+), 31 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index 9e3c785f1..c51497af1 100644
+index 44caacd6d..75d29b885 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -3218,6 +3218,23 @@ static void dpaa_rx_error(struct net_device *net_dev,
+@@ -3216,6 +3216,23 @@ static void dpaa_rx_error(struct net_device *net_dev,
  	dpaa_fd_release(net_dev, fd);
  }
  
@@ -26,7 +36,7 @@ index 9e3c785f1..c51497af1 100644
  static void dpaa_tx_error(struct net_device *net_dev,
  			  const struct dpaa_priv *priv,
  			  struct dpaa_percpu_priv *percpu_priv,
-@@ -3232,6 +3249,9 @@ static void dpaa_tx_error(struct net_device *net_dev,
+@@ -3230,6 +3247,9 @@ static void dpaa_tx_error(struct net_device *net_dev,
  
  	percpu_priv->stats.tx_errors++;
  
@@ -36,7 +46,7 @@ index 9e3c785f1..c51497af1 100644
  	skb = dpaa_cleanup_tx_fd(priv, fd, false);
  	dev_kfree_skb(skb);
  }
-@@ -3316,31 +3336,6 @@ static void dpaa_tx_conf(struct net_device *net_dev,
+@@ -3314,31 +3334,6 @@ static void dpaa_tx_conf(struct net_device *net_dev,
  {
  	struct sk_buff	*skb;
  
@@ -68,7 +78,7 @@ index 9e3c785f1..c51497af1 100644
  	if (unlikely(be32_to_cpu(fd->status) & FM_FD_STAT_TX_ERRORS)) {
  		if (net_ratelimit())
  			netif_warn(priv, hw, net_dev, "FD status = 0x%08x\n",
-@@ -3913,6 +3908,9 @@ static void egress_ern(struct qman_portal *portal,
+@@ -3911,6 +3906,9 @@ static void egress_ern(struct qman_portal *portal,
  	percpu_priv->stats.tx_fifo_errors++;
  	count_ern(percpu_priv, msg);
  

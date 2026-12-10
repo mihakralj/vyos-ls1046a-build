@@ -1,7 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A <ask20@vyos-ls1046a-build>
 Date: Mon, 10 Aug 2026 06:00:00 +0000
-Subject: [PATCH] fman_pcd: FE-VM observation canary - hashfe HIT/MISS disposition redirect (0169)
+Subject: [PATCH] fman_pcd: FE-VM observation canary - hashfe HIT/MISS
+ disposition redirect (0169)
 
 Make the EXT_HASH comparator's execution observable from the host.  The
 2026-08-10 comparator-input audit (decomp/experiments.md) verified the
@@ -106,8 +107,14 @@ fman_pcd.c's F-177 poll loop (calling fman_get/set_fpm_extc, added by
 0130/0165's predecessors) is unaffected -- it only calls these functions,
 and F-167 supplies their declaration/definition before compile.
 ---
+ .../net/ethernet/freescale/fman/fman_keygen.c |   23 +-
+ .../net/ethernet/freescale/fman/fman_pcd.c    | 1573 ++++++++++++++++-
+ .../freescale/fman/fman_pcd_internal.h        |    3 +
+ .../net/ethernet/freescale/fman/fman_pcd_kg.c |   48 +-
+ 4 files changed, 1549 insertions(+), 98 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_keygen.c b/drivers/net/ethernet/freescale/fman/fman_keygen.c
-index cff3df7ed..2a03ea8f7 100644
+index daedecc0b..084377e5b 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_keygen.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_keygen.c
 @@ -608,8 +608,12 @@ int keygen_scheme_setup(struct fman_keygen *keygen, u8 scheme_id,
@@ -148,7 +155,7 @@ index cff3df7ed..2a03ea8f7 100644
  	err = keygen_write_scheme(keygen_regs, scheme_id, &scheme_regs, true);
  	if (err != 0) {
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index af2c81303..ad73ad589 100644
+index 465ff5ee8..05bb4a310 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
 @@ -25,6 +25,7 @@
@@ -2036,7 +2043,7 @@ index af2c81303..ad73ad589 100644
  }
  EXPORT_SYMBOL_GPL(fman_pcd_fe_flow_del);
  
-@@ -2954,6 +4195,95 @@ static const struct file_operations fman_pcd_fe_chain_fops;
+@@ -2935,6 +4176,95 @@ static const struct file_operations fman_pcd_fe_chain_fops;
  static const struct file_operations fman_pcd_fe_disengage_full_fops;
  static const struct file_operations fman_pcd_fe_buffer_fops;
  
@@ -2132,7 +2139,7 @@ index af2c81303..ad73ad589 100644
  struct fman_pcd *fman_pcd_init(struct fman *fman)
  {
  	struct fman_pcd *pcd;
-@@ -3060,15 +4390,33 @@ struct fman_pcd *fman_pcd_init(struct fman *fman)
+@@ -3041,15 +4371,33 @@ struct fman_pcd *fman_pcd_init(struct fman *fman)
  			debugfs_create_file("fe_flow", 0644,
  					    pcd->debugfs_dir, pcd,
  					    &fman_pcd_fe_flow_fops);
@@ -2166,7 +2173,7 @@ index af2c81303..ad73ad589 100644
  		}
  	}
  
-@@ -3125,7 +4473,7 @@ int fman_pcd_port_recover(struct fman_pcd *pcd, u8 port_id)
+@@ -3106,7 +4454,7 @@ int fman_pcd_port_recover(struct fman_pcd *pcd, u8 port_id)
  	pp_off = fman_port_get_params_page(port);
  	if (!pp_off || IS_ERR_VALUE(pp_off))
  		return 0;
@@ -2175,7 +2182,7 @@ index af2c81303..ad73ad589 100644
  	if (!pp)
  		return 0;
  
-@@ -3140,10 +4488,10 @@ int fman_pcd_port_recover(struct fman_pcd *pcd, u8 port_id)
+@@ -3121,10 +4469,10 @@ int fman_pcd_port_recover(struct fman_pcd *pcd, u8 port_id)
  
  	/* Pool base = index_off - tnums*512, rounded to 256-byte boundary. */
  	pool_off  = (idx_off - (u32)tnums * 512u) & ~0xFFu;
@@ -2188,7 +2195,7 @@ index af2c81303..ad73ad589 100644
  	if (!idx_base)
  		return -EIO;
  
-@@ -3196,6 +4544,53 @@ static int fman_pcd_fe_recover_open(struct inode *inode, struct file *file)
+@@ -3179,6 +4527,53 @@ static int fman_pcd_fe_recover_open(struct inode *inode, struct file *file)
  	return single_open(file, NULL, inode->i_private);
  }
  
@@ -2257,10 +2264,10 @@ index 16dfc279e..aa04d56c5 100644
  struct list_head *fman_pcd_get_manip_list(struct fman_pcd *pcd);
  struct list_head *fman_pcd_get_plcr_list(struct fman_pcd *pcd);
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
-index b45c2152d..f2ebd79d3 100644
+index b4acae8cd..f0f867bb3 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
-@@ -812,16 +812,29 @@ int fman_pcd_kg_port_arm_fe(struct fman_pcd *pcd, u8 hw_port_id,
+@@ -830,16 +830,29 @@ int fman_pcd_kg_port_arm_fe(struct fman_pcd *pcd, u8 hw_port_id,
  		slot->ekfc = ekfc;
  	*saved_engine = slot->next_engine;
  
@@ -2296,7 +2303,7 @@ index b45c2152d..f2ebd79d3 100644
  	slot->used = false;
  	err = keygen_scheme_setup(keygen, id, true);
  	if (err) {
-@@ -833,6 +846,17 @@ int fman_pcd_kg_port_arm_fe(struct fman_pcd *pcd, u8 hw_port_id,
+@@ -851,6 +864,17 @@ int fman_pcd_kg_port_arm_fe(struct fman_pcd *pcd, u8 hw_port_id,
  	}
  	mutex_unlock(lock);
  
@@ -2314,7 +2321,7 @@ index b45c2152d..f2ebd79d3 100644
  	rxport = fman_port_lookup_rx(fman, hw_port_id);
  	if (!rxport)
  		return -ENODEV;
-@@ -850,6 +874,14 @@ int fman_pcd_kg_port_arm_fe(struct fman_pcd *pcd, u8 hw_port_id,
+@@ -868,6 +892,14 @@ int fman_pcd_kg_port_arm_fe(struct fman_pcd *pcd, u8 hw_port_id,
  		return err;
  	}
  
@@ -2329,7 +2336,7 @@ index b45c2152d..f2ebd79d3 100644
  	return 0;
  }
  EXPORT_SYMBOL_GPL(fman_pcd_kg_port_arm_fe);
-@@ -863,8 +895,10 @@ void fman_pcd_kg_port_disarm_fe(struct fman_pcd *pcd, u8 hw_port_id,
+@@ -881,8 +913,10 @@ void fman_pcd_kg_port_disarm_fe(struct fman_pcd *pcd, u8 hw_port_id,
  		return;
  
  	rxport = fman_port_lookup_rx(fman, hw_port_id);

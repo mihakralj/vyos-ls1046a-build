@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Miha Kralj <miha.kralj@outlook.com>
+Date: Thu, 10 Dec 2026 02:00:18 +0000
+Subject: [PATCH] linux-kernel: compress signed modules with kernel-compatible
+ xz options
+
+Frontier-Reason: the 7.x kernel xz module decoder rejects xz's default CRC64/8MiB-dictionary streams (decompression failed with status 6)
+Frontier-Patch-Name: 0006-module-xz-kernel-compatible.patch
+Frontier-Upstream: Pending
+Frontier-Drop-When: upstream sign-modules.sh uses kernel-compatible xz options
+Frontier-Risk-Tier: B
+---
+ scripts/package-build/linux-kernel/sign-modules.sh | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/scripts/package-build/linux-kernel/sign-modules.sh b/scripts/package-build/linux-kernel/sign-modules.sh
+index 90cad13aa795fc272ecd44c1ac66e2df80b66cef..efd5bc039c5fb0128d78bd989c38fe8ca2a14106 100755
+--- a/scripts/package-build/linux-kernel/sign-modules.sh
++++ b/scripts/package-build/linux-kernel/sign-modules.sh
+@@ -19,9 +19,9 @@ if [ -f ${EPHEMERAL_KEY} ] && [ -f ${EPHEMERAL_CERT} ]; then
+       ${SIGN_FILE} sha512 ${EPHEMERAL_KEY} ${EPHEMERAL_CERT} ${MODULE}
+       if [ -f "$CONFIG_FILE" ] && grep -qx "CONFIG_MODULE_COMPRESS_XZ=y" "$CONFIG_FILE"; then
+           if [ "${KEEP_UNCOMPRESSED}" = "--keep" ]; then
+-              xz --compress --keep ${MODULE}
++              xz --check=crc32 --lzma2=dict=1MiB --compress --keep ${MODULE}
+           else
+-              xz --compress ${MODULE}
++              xz --check=crc32 --lzma2=dict=1MiB --compress ${MODULE}
+           fi
+       fi
+     done

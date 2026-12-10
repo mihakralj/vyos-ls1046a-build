@@ -1,5 +1,14 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:24 +0000
+Subject: [PATCH] 0152-fman-pcd-fe-scaffold-tracking
+
+---
+ .../net/ethernet/freescale/fman/fman_pcd.c    | 36 +++++++++++++++++--
+ 1 file changed, 34 insertions(+), 2 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index fc0e843..731f418 100644
+index d71b566d2..6b20805a2 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
 @@ -134,6 +134,10 @@ struct fman_pcd {
@@ -13,7 +22,7 @@ index fc0e843..731f418 100644
  	unsigned long fe_hash_off;	/* sec.5 t_ExtHashFe FE-hash object */
  
  	struct dentry *debugfs_dir;
-@@ -2213,6 +2217,27 @@ static void fman_pcd_fe_build_contexts(struct fman_pcd *pcd)
+@@ -2242,6 +2246,27 @@ static void fman_pcd_fe_build_contexts(struct fman_pcd *pcd)
  	}
  }
  
@@ -41,7 +50,7 @@ index fc0e843..731f418 100644
  /*
   * fe_arm - arm the FE-VM datapath on a single FMan RX port (Phase 1
   * D9-B, patch 0132).  Reprograms the port's KGSE scheme to next_engine=CC
-@@ -2276,6 +2301,10 @@ static int fman_pcd_fe_arm_engage(struct fman_pcd *pcd, const char *args)
+@@ -2305,6 +2330,10 @@ static int fman_pcd_fe_arm_engage(struct fman_pcd *pcd, const char *args)
  				iowrite32be(0, c + 24); /* w2: RESULT_CF (M2-proven) */
  				iowrite32be(0, c + 28);
  				fe_enter_off = gro;
@@ -52,7 +61,7 @@ index fc0e843..731f418 100644
  			}
  		}
  	}
-@@ -2285,8 +2314,8 @@ static int fman_pcd_fe_arm_engage(struct fman_pcd *pcd, const char *args)
+@@ -2314,8 +2343,8 @@ static int fman_pcd_fe_arm_engage(struct fman_pcd *pcd, const char *args)
  	if (err)
  		return err;
  
@@ -63,7 +72,7 @@ index fc0e843..731f418 100644
  		pr_info("fman_pcd fe_arm: port 0x%02x ENGAGED FE_ENTER=0x%lx (AC_CC)\n",
  		port_id, fe_enter_off);
  	return 0;
-@@ -2301,6 +2330,9 @@ static int fman_pcd_fe_arm_disengage(struct fman_pcd *pcd, const char *args)
+@@ -2330,6 +2359,9 @@ static int fman_pcd_fe_arm_disengage(struct fman_pcd *pcd, const char *args)
  	if (port_id < 0x08 || port_id >= 0x28)
  		return -EINVAL;
  

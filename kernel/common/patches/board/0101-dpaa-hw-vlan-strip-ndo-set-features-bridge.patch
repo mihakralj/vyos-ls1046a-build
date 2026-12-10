@@ -1,7 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A maintainers <dpaa1@vyos-ls1046a-build>
 Date: Sat, 30 May 2026 00:00:00 +0000
-Subject: [PATCH] dpaa: HW VLAN-strip via .ndo_set_features -> fman_hm_node_install (M3-3c bridge)
+Subject: [PATCH] dpaa: HW VLAN-strip via .ndo_set_features ->
+ fman_hm_node_install (M3-3c bridge)
 
 The productive FMan Header-Manipulation install body (board patch 0099,
 fman_hm_node_install/destroy in dpaa_fman_caps.c) is dormant on dpaa1:
@@ -42,11 +43,15 @@ Byte-identical to mainline on boards without HM caps. Spec sec 5.5.
 
 Signed-off-by: VyOS LS1046A maintainers <dpaa1@vyos-ls1046a-build>
 ---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 73 +++++++++++++++++++
+ .../net/ethernet/freescale/dpaa/dpaa_eth.h    |  5 ++
+ 2 files changed, 78 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index dcfd075..6505142 100644
+index 758ddfee4..92bbabcb6 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -232,6 +232,17 @@ static int dpaa_netdev_init(struct net_device *net_dev,
+@@ -231,6 +231,17 @@ static int dpaa_netdev_init(struct net_device *net_dev,
  				 NETIF_F_RXHASH);
  
  	net_dev->hw_features |= NETIF_F_SG | NETIF_F_HIGHDMA;
@@ -64,7 +69,7 @@ index dcfd075..6505142 100644
  	/* The kernels enables GSO automatically, if we declare NETIF_F_SG.
  	 * For conformity, we'll still declare GSO explicitly.
  	 */
-@@ -3429,6 +3440,67 @@ static int dpaa_xsk_wakeup(struct net_device *ndev, u32 queue_id, u32 flags)
+@@ -3427,6 +3438,67 @@ static int dpaa_xsk_wakeup(struct net_device *ndev, u32 queue_id, u32 flags)
  	return ret;
  }
  
@@ -132,7 +137,7 @@ index dcfd075..6505142 100644
  static const struct net_device_ops dpaa_ops = {
  	.ndo_open = dpaa_open,
  	.ndo_start_xmit = dpaa_start_xmit,
-@@ -3444,6 +3515,7 @@ static const struct net_device_ops dpaa_ops = {
+@@ -3442,6 +3514,7 @@ static const struct net_device_ops dpaa_ops = {
  	.ndo_bpf = dpaa_xdp,
  	.ndo_xdp_xmit = dpaa_xdp_xmit,
  	.ndo_xsk_wakeup = dpaa_xsk_wakeup,
@@ -141,7 +146,7 @@ index dcfd075..6505142 100644
  	.ndo_hwtstamp_set = dpaa_hwtstamp_set,
  };
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
-index 5ad97f9..d9b782f 100644
+index 5ad97f903..d9b782fb9 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 @@ -188,6 +188,11 @@ struct dpaa_priv {
@@ -156,5 +161,3 @@ index 5ad97f9..d9b782f 100644
  	u32 msg_enable;	/* net_device message level */
  
  	struct {
--- 
-2.39.5

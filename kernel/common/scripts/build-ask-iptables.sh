@@ -33,7 +33,7 @@
 #
 # Usage:
 #   ./scripts/build-ask-iptables.sh
-#   ./scripts/build-ask-iptables.sh --dist bookworm   # target distro (default: bookworm)
+#   ./scripts/build-ask-iptables.sh --dist trixie   # target distro (default: trixie)
 #   ./scripts/build-ask-iptables.sh --arch arm64      # default; target arch
 #
 # Outputs (typical Debian iptables binary set, +ask suffix):
@@ -54,7 +54,7 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
 # ── Config ──────────────────────────────────────────────────────────────
-DIST="${DIST:-bookworm}"
+DIST="${DIST:-${DEBIAN_DIST:-trixie}}"
 TARGET_ARCH="${TARGET_ARCH:-arm64}"
 REVISION_SUFFIX="${REVISION_SUFFIX:-+ask1}"
 SRC_PKG="iptables"

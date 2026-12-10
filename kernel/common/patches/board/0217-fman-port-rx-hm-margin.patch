@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
-Date: Mon, 05 Oct 2026 00:00:00 +0000
-Subject: [PATCH] fman_port: reserve the vendor 96 B RX internal margin + parse start offset
+Date: Mon, 5 Oct 2026 00:00:00 +0000
+Subject: [PATCH] fman_port: reserve the vendor 96 B RX internal margin + parse
+ start offset
 
 Push-only VLAN offload (untagged ingress -> tagged egress) is the one
 inline FE-VM case that grows the frame in front of its start. With
@@ -17,8 +19,11 @@ regression and both ports stayed healthy.
 Program the same values in init_bmi_rx(): internal margin
 max(int_buf_start_margin, 96) and parse start offset 96.
 ---
+ drivers/net/ethernet/freescale/fman/fman_port.c | 16 ++++++++++++++--
+ 1 file changed, 14 insertions(+), 2 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
-index 17ea7b1..601767e 100644
+index 72b102143..4f6616ba1 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
 @@ -113,6 +113,7 @@

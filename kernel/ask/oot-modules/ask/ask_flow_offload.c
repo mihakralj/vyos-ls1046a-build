@@ -77,6 +77,7 @@
 #include <net/netfilter/nf_flow_table.h>
 #include <uapi/linux/ask/ask.h>
 #include "include/ask_internal.h"
+#include "include/ask_neigh_compat.h"
 #include <linux/fs.h>
 #include <linux/file.h>
 #include <linux/fsl/dpaa_flow_offload.h>
@@ -521,7 +522,7 @@ static void ask_resolve_neigh_v4(struct net_device *egress_dev,
 
 	memcpy(out_egress_mac, egress_dev->dev_addr, ETH_ALEN);
 
-	n = neigh_lookup(&arp_tbl, &dst_key, egress_dev);
+	n = neigh_lookup(ask_arp_table(egress_dev), &dst_key, egress_dev);
 	if (!n)
 		return;
 
@@ -581,7 +582,7 @@ static void ask_resolve_neigh_v6(struct net_device *egress_dev,
 
 	memcpy(out_egress_mac, egress_dev->dev_addr, ETH_ALEN);
 
-	n = neigh_lookup(&nd_tbl, dst_ip, egress_dev);
+	n = neigh_lookup(ask_nd_table(egress_dev), dst_ip, egress_dev);
 	if (!n)
 		return;
 
@@ -1800,7 +1801,7 @@ static void ask_flow_pending_poll_fn(struct work_struct *work)
 			neigh_ep = ask_neigh_epoch_read(resolved_ifindex,
 							ASK_FLOW_L3_IPV4,
 							(const u8 *)&p->dst_ip);
-			n = neigh_lookup(&arp_tbl, &dst_key, dev_try);
+			n = neigh_lookup(ask_arp_table(dev_try), &dst_key, dev_try);
 			rcu_read_unlock();
 			if (!n)
 				continue;
@@ -3118,7 +3119,14 @@ static void ask_fe_orphan_exit(void)
 static bool ask_pppoe_path_current(const struct ask_flow_key *key)
 {
 	const struct ask_pppoe_info info = key->pppoe_session;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
+	struct net_device_path_ctx ctx = {
+		.ether_type = key->l3_proto == ASK_FLOW_L3_IPV6 ?
+			      htons(ETH_P_IPV6) : htons(ETH_P_IP),
+	};
+#else
 	const u8 zero[ETH_ALEN] = {};
+#endif
 	struct net_device_path_stack stack;
 	const struct net_device *dev;
 	u8 source[ETH_ALEN] __aligned(2) = {};
@@ -3135,15 +3143,23 @@ static bool ask_pppoe_path_current(const struct ask_flow_key *key)
 	rcu_read_lock();
 	dev = dev_get_by_index_rcu(&init_net, info.session_ifindex);
 	if (!dev || dev->type != ARPHRD_PPP || !netif_running(dev) ||
-	    READ_ONCE(dev->reg_state) != NETREG_REGISTERED ||
-	    dev_fill_forward_path(dev, zero, &stack) < 0)
+	    READ_ONCE(dev->reg_state) != NETREG_REGISTERED)
 		goto out;
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
+	ctx.dev = dev;
+	if (dev_fill_forward_path(&ctx, &stack) < 0)
+		goto out;
+#else
+	if (dev_fill_forward_path(dev, zero, &stack) < 0)
+		goto out;
+#endif
 
 	for (i = 0; i < stack.num_paths; i++) {
 		const struct net_device_path *path = &stack.path[i];
 
 		if (!path->dev)
-			goto out;
+			goto out_path;
 		if (is_zero_ether_addr(source))
 			ether_addr_copy(source, path->dev->dev_addr);
 		switch (path->type) {
@@ -3152,28 +3168,32 @@ static bool ask_pppoe_path_current(const struct ask_flow_key *key)
 			    path->encap.proto != htons(ETH_P_PPP_SES) ||
 			    path->encap.id != info.sid ||
 			    !ether_addr_equal(path->encap.h_dest, info.peer_mac))
-				goto out;
+				goto out_path;
 			seen_pppoe = true;
 			break;
 		case DEV_PATH_VLAN:
 			if (!seen_pppoe || seen_vlan || !info.vid ||
 			    path->encap.proto != htons(ETH_P_8021Q) ||
 			    path->encap.id != info.vid)
-				goto out;
+				goto out_path;
 			seen_vlan = true;
 			break;
 		case DEV_PATH_ETHERNET:
 			if (seen_eth || i != stack.num_paths - 1 ||
 			    path->dev->ifindex != info.ifindex)
-				goto out;
+				goto out_path;
 			seen_eth = true;
 			break;
 		default:
-			goto out;
+			goto out_path;
 		}
 	}
 	valid = seen_pppoe && seen_eth && seen_vlan == !!info.vid &&
 		ether_addr_equal(source, info.src_mac);
+out_path:
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
+	dev_fill_forward_path_release(&stack);
+#endif
 out:
 	rcu_read_unlock();
 	return valid;
@@ -3674,6 +3694,34 @@ static bool ask_tuple_pppoe_encap(const struct flow_offload_tuple *t,
 	       (!n_vlan || (*vid && *vid < VLAN_VID_MASK));
 }
 
+static u32 ask_tuple_hw_ifindex(const struct flow_offload_tuple *t)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
+	return t->out.ifidx;
+#else
+	return t->out.hw_ifidx;
+#endif
+}
+
+static int ask_tuple_pppoe_ifindex(const struct flow_offload_tuple *t)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 19, 0)
+	const struct dst_entry *dst = READ_ONCE(t->dst_cache);
+	const struct net_device *dev;
+	int ifindex = 0;
+
+	/* The DIRECT tuple names the lower port; the retained route names PPP. */
+	rcu_read_lock();
+	dev = dst ? dst_dev_rcu(dst) : NULL;
+	if (dev && dev->type == ARPHRD_PPP && net_eq(dev_net(dev), &init_net))
+		ifindex = dev->ifindex;
+	rcu_read_unlock();
+	return ifindex;
+#else
+	return t->out.ifidx;
+#endif
+}
+
 int ask_flow_cookie_pppoe(unsigned long cookie, struct ask_pppoe_info *pi)
 {
 	const struct flow_offload_tuple *t, *o;
@@ -3697,8 +3745,8 @@ int ask_flow_cookie_pppoe(unsigned long cookie, struct ask_pppoe_info *pi)
 	if (!o->encap_num && ask_tuple_pppoe_encap(t, &pi->sid, &pi->vid)) {
 		pi->ifindex = t->iifidx;
 		if (o->xmit_type == FLOW_OFFLOAD_XMIT_DIRECT &&
-		    (!o->out.hw_ifidx || o->out.hw_ifidx == pi->ifindex)) {
-			pi->session_ifindex = o->out.ifidx;
+		    (!ask_tuple_hw_ifindex(o) || ask_tuple_hw_ifindex(o) == pi->ifindex)) {
+			pi->session_ifindex = ask_tuple_pppoe_ifindex(o);
 			ether_addr_copy(pi->peer_mac, o->out.h_dest);
 			ether_addr_copy(pi->src_mac, o->out.h_source);
 		}
@@ -3707,10 +3755,8 @@ int ask_flow_cookie_pppoe(unsigned long cookie, struct ask_pppoe_info *pi)
 	if (!t->encap_num && ask_tuple_pppoe_encap(o, &pi->sid, &pi->vid) &&
 	    t->xmit_type == FLOW_OFFLOAD_XMIT_DIRECT &&
 	    !is_zero_ether_addr(t->out.h_dest)) {
-		/* out.ifidx is the ppp netdev; out.hw_ifidx is the physical
-		 * port the session rides (nft_dev_path_info() hw_outdev). */
-		pi->ifindex = t->out.hw_ifidx ? t->out.hw_ifidx : t->out.ifidx;
-		pi->session_ifindex = t->out.ifidx;
+		pi->ifindex = ask_tuple_hw_ifindex(t) ?: t->out.ifidx;
+		pi->session_ifindex = ask_tuple_pppoe_ifindex(t);
 		ether_addr_copy(pi->peer_mac, t->out.h_dest);
 		ether_addr_copy(pi->src_mac, t->out.h_source);
 		return ASK_PPPOE_ENCAP;
@@ -5577,11 +5623,12 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 	 * pre-resolves fd99 neighbours, so the HIT path does not take this arm.
 	 */
 	if (is_v6 && egress_dev && is_zero_ether_addr(key.next_hop_mac)) {
+		struct neigh_table *tbl = ask_nd_table(egress_dev);
 		struct neighbour *n;
 
-		n = neigh_lookup(&nd_tbl, &dst_ip6, egress_dev);
+		n = neigh_lookup(tbl, &dst_ip6, egress_dev);
 		if (!n)
-			n = __neigh_create(&nd_tbl, &dst_ip6, egress_dev, true);
+			n = __neigh_create(tbl, &dst_ip6, egress_dev, true);
 		if (n && !IS_ERR(n)) {
 			neigh_event_send(n, NULL);
 			neigh_release(n);
@@ -5615,12 +5662,13 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 		 */
 	defer_nh = !is_v6 && egress_dev && is_zero_ether_addr(key.next_hop_mac);
 	if (defer_nh) {
+		struct neigh_table *tbl = ask_arp_table(egress_dev);
 		struct neighbour *n;
 		u32 dst_key = (__force u32)dst_ip;
 
-		n = neigh_lookup(&arp_tbl, &dst_key, egress_dev);
+		n = neigh_lookup(tbl, &dst_key, egress_dev);
 		if (!n)
-			n = __neigh_create(&arp_tbl, &dst_key, egress_dev, true);
+			n = __neigh_create(tbl, &dst_key, egress_dev, true);
 		if (n && !IS_ERR(n)) {
 			neigh_event_send(n, NULL);
 			neigh_release(n);
@@ -6700,7 +6748,7 @@ static bool ask_devchg_sw_match(const struct flow_offload *flow, void *data)
 			return true;
 		if (t->xmit_type == FLOW_OFFLOAD_XMIT_DIRECT &&
 		    (ask_devchg_hit(t->out.ifidx) ||
-		     ask_devchg_hit(t->out.hw_ifidx)))
+		     ask_devchg_hit(ask_tuple_hw_ifindex(t))))
 			return true;
 		if ((t->xmit_type == FLOW_OFFLOAD_XMIT_NEIGH ||
 		     t->xmit_type == FLOW_OFFLOAD_XMIT_XFRM) &&
@@ -6732,7 +6780,7 @@ static bool ask_fdbchg_sw_match(const struct flow_offload *flow, void *data)
 			const struct ask_fdbchg *c = &ask_fdbchg_snap[i];
 
 			if (ether_addr_equal(c->addr, t->out.h_dest) &&
-			    (!c->ifindex || (u32)c->ifindex != t->out.hw_ifidx))
+			    (!c->ifindex || (u32)c->ifindex != ask_tuple_hw_ifindex(t)))
 				return true;
 		}
 	}
@@ -6801,15 +6849,15 @@ static bool ask_neigh_sw_match(const struct flow_offload *flow, void *data)
 			continue;
 		if (ctx->ifindex > 0 &&
 		    (t->out.ifidx == (u32)ctx->ifindex ||
-		     t->out.hw_ifidx == (u32)ctx->ifindex))
+		     ask_tuple_hw_ifindex(t) == (u32)ctx->ifindex))
 			dev_hit = true;
 		/* G5b: plain-bridge IRB DIRECT tuples have out.ifidx and
 		 * out.hw_ifidx set to the bridge member port while ARP/ND
 		 * events arrive on the bridge master. */
-		if (!dev_hit && ctx->ifindex > 0 && t->out.hw_ifidx) {
+		if (!dev_hit && ctx->ifindex > 0 && ask_tuple_hw_ifindex(t)) {
 			struct net_device *hw_dev =
 				dev_get_by_index_rcu(&init_net,
-						     t->out.hw_ifidx);
+						     ask_tuple_hw_ifindex(t));
 
 			if (hw_dev && netif_is_bridge_port(hw_dev)) {
 				struct net_device *br =
@@ -7240,7 +7288,7 @@ static bool ask_port_withdraw_sw_match(const struct flow_offload *flow,
 			return true;
 		if (t->xmit_type == FLOW_OFFLOAD_XMIT_DIRECT &&
 		    (ask_ifindex_uses_phys_rcu(t->out.ifidx, phys_ifindex) ||
-		     ask_ifindex_uses_phys_rcu(t->out.hw_ifidx, phys_ifindex)))
+		     ask_ifindex_uses_phys_rcu(ask_tuple_hw_ifindex(t), phys_ifindex)))
 			return true;
 		if (t->dst_cache) {
 			dst_dev = dst_dev_rcu(t->dst_cache);

@@ -27,7 +27,7 @@ if "int xp_clear_dev(struct xsk_buff_pool *pool);" not in header:
     fail("xp_clear_dev does not expose retry status")
 if "INIT_DELAYED_WORK(&pool->work, xp_release_deferred);" not in core:
     fail("XSK pool retry work is not initialized at allocation")
-if "schedule_delayed_work(&pool->work, 0);" not in core:
+if "queue_delayed_work(system_freezable_wq, &pool->work, 0);" not in core:
     fail("final pool release does not enter the deferred worker")
 if "if (xp_disable_drv_zc(pool) == -EAGAIN)" not in core:
     fail("attach rollback does not preserve state on a retryable detach")
@@ -38,15 +38,15 @@ if "return -EAGAIN;" not in core[rollback_start:rollback_end]:
 if xsk_source.count("F-275: defer failed-bind cleanup to pool worker") != 2:
     fail("failed-bind callers may destroy a pool while detach retry is pending")
 
-clear_start = core.index("int xp_clear_dev(struct xsk_buff_pool *pool)")
-clear_end = core.index("static void xp_release_deferred", clear_start)
+clear_start = core.index("static int __xp_clear_dev(struct xsk_buff_pool *pool)")
+clear_end = core.index("\nint xp_clear_dev(", clear_start)
 clear = core[clear_start:clear_end]
 retry = clear.find("if (err == -EAGAIN)")
 clear_pool = clear.find("xsk_clear_pool_at_qid")
 drop_netdev = clear.find("dev_put(netdev)")
 if min(retry, clear_pool, drop_netdev) < 0 or not retry < clear_pool < drop_netdev:
     fail("retryable detach can clear the XSK association or netdev reference")
-if "schedule_delayed_work(&pool->work, HZ);" not in clear:
+if "queue_delayed_work(system_freezable_wq, &pool->work, HZ);" not in clear:
     fail("retryable detach is not rescheduled")
 release_start = core.index("static void xp_release_deferred(struct work_struct *work)\n{")
 release_end = core.index("\nvoid xp_get_pool", release_start)
@@ -93,8 +93,8 @@ def extract(start, end):
 
 functions = "\n".join(
     (
-        extract("static int xp_disable_drv_zc(", "\n#define NETDEV_XDP_ACT_ZC"),
-        extract("int xp_clear_dev(", "\nstatic void xp_release_deferred"),
+        extract("static int xp_disable_drv_zc(", "\nint xp_assign_dev("),
+        extract("static int __xp_clear_dev(", "\nvoid xp_clear_dev_all"),
         extract(
             "static void xp_release_deferred(struct work_struct *work)\n{",
             "\nvoid xp_get_pool",
@@ -114,6 +114,9 @@ typedef uint16_t u16;
 typedef int refcount_t;
 struct xsk_buff_pool;
 struct work_struct { int unused; };
+struct hlist_node { int linked; };
+struct workqueue_struct { int unused; };
+static struct workqueue_struct *system_freezable_wq;
 struct delayed_work { struct work_struct work; };
 struct xdp_umem { bool zc; };
 struct netdev_bpf {
@@ -136,6 +139,7 @@ struct xsk_buff_pool {
 	struct xdp_umem *umem;
 	u16 queue_id;
 	struct delayed_work work;
+	struct hlist_node dev_node;
 	refcount_t users;
 	void *fq;
 	void *cq;
@@ -163,6 +167,8 @@ static int mock_ndo_bpf(struct net_device *dev, struct netdev_bpf *bpf)
 	return driver_result;
 }
 
+static void netdev_assert_locked_ops_compat(struct net_device *dev) { (void)dev; }
+static void hlist_del(struct hlist_node *node) { node->linked = 0; }
 static void netdev_lock_ops(struct net_device *dev) { (void)dev; }
 static void netdev_unlock_ops(struct net_device *dev) { (void)dev; }
 static void xsk_clear_pool_at_qid(struct net_device *dev, u16 qid)
@@ -170,9 +176,11 @@ static void xsk_clear_pool_at_qid(struct net_device *dev, u16 qid)
 	(void)dev; (void)qid; association_clears++;
 }
 static void dev_put(struct net_device *dev) { dev->refs--; dev_puts++; }
-static void schedule_delayed_work(struct delayed_work *work, unsigned long delay)
+static bool queue_delayed_work(struct workqueue_struct *wq, struct delayed_work *work,
+			       unsigned long delay)
 {
-	(void)work; (void)delay; delayed_schedules++;
+	(void)wq; (void)work; (void)delay; delayed_schedules++;
+	return true;
 }
 static void rtnl_lock(void) { }
 static void rtnl_unlock(void) { }
@@ -197,7 +205,7 @@ static void reset(struct xsk_buff_pool *pool, struct net_device *dev,
 		  struct xdp_umem *umem)
 {
 	*pool = (struct xsk_buff_pool) {
-		.netdev = dev, .umem = umem, .queue_id = 2,
+		.netdev = dev, .umem = umem, .queue_id = 2, .dev_node = { 1 },
 		.users = 0, .fq = (void *)1, .cq = (void *)2,
 	};
 	*dev = (struct net_device) {
@@ -222,10 +230,12 @@ int main(void)
 	assert(xp_clear_dev(&pool) == -EAGAIN);
 	assert(pool.netdev == &dev && dev.refs == 1);
 	assert(!association_clears && !dev_puts && delayed_schedules == 1);
+	assert(pool.dev_node.linked);
 	driver_result = 0;
 	assert(xp_clear_dev(&pool) == 0);
 	assert(!pool.netdev && dev.refs == 0);
 	assert(association_clears == 1 && dev_puts == 1);
+	assert(!pool.dev_node.linked);
 
 	reset(&pool, &dev, &umem);
 	driver_result = -EAGAIN;

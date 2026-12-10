@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Wed, 26 Aug 2026 00:00:00 +0000
-Subject: [PATCH] dpaa: AF_XDP pool LIODN validation, BMan-seed RCU attach, gate removal
+Subject: [PATCH] dpaa: AF_XDP pool LIODN validation, BMan-seed RCU attach,
+ gate removal
 
 Consolidates 0075a (liodn-and-attach-validation) + 0075b
 (attach-bman-seed-rcu) + 0075c (remove-liodn-gate) into one patch,
@@ -10,10 +12,16 @@ Touches: af_xdp_pool_main.c, dpaa_eth.h, fman_port.{c,h}.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.h    |  2 +-
+ .../net/ethernet/freescale/fman/fman_port.c   | 23 ++++++++++++++++++-
+ .../net/ethernet/freescale/fman/fman_port.h   | 13 +++++++++++
+ 3 files changed, 36 insertions(+), 2 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
+index 881f27964..0e0d25cdc 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
-@@ -227,7 +227,7 @@
+@@ -227,7 +227,7 @@ struct dpaa_priv {
  	 */
  	struct xsk_buff_pool __rcu *xsk_pool[DPAA1_XSK_MAX_QBANDS];
  	int                         xsk_bpid[DPAA1_XSK_MAX_QBANDS];
@@ -23,9 +31,10 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethern
  
  	/* AF_XDP zerocopy ethtool / debugfs counters. Bumped by the
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
+index 1b8fef691..388285477 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
-@@ -1698,11 +1698,32 @@
+@@ -1698,10 +1698,31 @@ EXPORT_SYMBOL(fman_port_bind);
   */
  u32 fman_port_get_qman_channel_id(struct fman_port *port)
  {
@@ -34,7 +43,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  }
  EXPORT_SYMBOL(fman_port_get_qman_channel_id);
  
- /**
++/**
 + * fman_port_get_liodn
 + * @port: Pointer to the FMan port device
 + *
@@ -55,14 +64,14 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
 +}
 +EXPORT_SYMBOL_GPL(fman_port_get_liodn);
 +
-+/**
+ /**
   * fman_port_get_device
   * @port:	Pointer to the FMan port device
-  *
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.h b/drivers/net/ethernet/freescale/fman/fman_port.h
+index 4917fe8f0..129dcc3ec 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.h
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.h
-@@ -132,4 +132,17 @@
+@@ -132,4 +132,17 @@ struct fman_port *fman_port_bind(struct device *dev);
  
  struct device *fman_port_get_device(struct fman_port *port);
  

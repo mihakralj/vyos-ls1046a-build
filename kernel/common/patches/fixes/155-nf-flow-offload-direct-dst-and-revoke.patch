@@ -30,27 +30,21 @@ RCU readers before unlinking) with explicit unsettled-flow reporting.
 Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
 ---
 diff --git a/include/net/netfilter/nf_flow_table.h b/include/net/netfilter/nf_flow_table.h
-index 9778ef5..acf62b2 100644
+index 5b22d31cb140..4608d97b7300 100644
 --- a/include/net/netfilter/nf_flow_table.h
 +++ b/include/net/netfilter/nf_flow_table.h
-@@ -138,11 +138,11 @@ struct flow_offload_tuple {
- 					encap_num:2,
- 					in_vlan_ingress:2;
- 	u16				mtu;
-+	struct dst_entry		*dst_cache;
-+	u32				dst_cookie;
- 	union {
- 		struct {
--			struct dst_entry *dst_cache;
- 			u32		ifidx;
--			u32		dst_cookie;
- 		};
- 		struct {
- 			u32		ifidx;
-@@ -156,6 +156,16 @@ struct flow_offload_tuple {
+@@ -4,5 +4,6 @@
+ #include <linux/in.h>
+ #include <linux/in6.h>
+ #include <linux/netdevice.h>
++#include <linux/version.h>
+ #include <linux/rhashtable-types.h>
+ #include <linux/rcupdate.h>
+@@ -174,6 +174,18 @@ struct flow_offload_tuple {
  	};
  };
  
++#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 4, 0)
 +static inline bool nf_flow_dst_check(struct flow_offload_tuple *tuple)
 +{
 +	struct dst_entry *dst = READ_ONCE(tuple->dst_cache);
@@ -60,11 +54,12 @@ index 9778ef5..acf62b2 100644
 +
 +	return dst_check(dst, tuple->dst_cookie) != NULL;
 +}
++#endif
 +
  struct flow_offload_tuple_rhash {
  	struct rhash_head		node;
  	struct flow_offload_tuple	tuple;
-@@ -296,6 +306,16 @@ void nf_flow_table_gc_run(struct nf_flowtable *flow_table);
+@@ -325,6 +335,16 @@ void nf_flow_table_gc_run(struct nf_flowtable *flow_table);
  void nf_flow_table_gc_cleanup(struct nf_flowtable *flowtable,
  			      struct net_device *dev);
  void nf_flow_table_cleanup(struct net_device *dev);
@@ -81,7 +76,7 @@ index 9778ef5..acf62b2 100644
  
  int nf_flow_table_init(struct nf_flowtable *flow_table);
  void nf_flow_table_free(struct nf_flowtable *flow_table);
-@@ -344,6 +364,7 @@ void nf_flow_offload_stats(struct nf_flowtable *flowtable,
+@@ -375,6 +395,7 @@ void nf_flow_offload_stats(struct nf_flowtable *flowtable,
  			   struct flow_offload *flow);
  
  void nf_flow_table_offload_flush(struct nf_flowtable *flowtable);
@@ -90,28 +85,37 @@ index 9778ef5..acf62b2 100644
  
  int nf_flow_table_offload_setup(struct nf_flowtable *flowtable,
 diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
-index 0b346a4..d3de438 100644
+index a5c5aead7f6b..607999a90a32 100644
 --- a/net/netfilter/nf_flow_table_core.c
 +++ b/net/netfilter/nf_flow_table_core.c
-@@ -16,6 +16,7 @@
- 
+@@ -17,6 +17,7 @@
  static DEFINE_MUTEX(flowtable_lock);
  static LIST_HEAD(flowtables);
+ static __read_mostly struct kmem_cache *flow_offload_cachep;
 +static atomic_t nf_flow_admission_fence = ATOMIC_INIT(0);
  
  static void
  flow_offload_fill_dir(struct flow_offload *flow,
-@@ -128,7 +129,8 @@ static int flow_offload_fill_route(struct flow_offload *flow,
- 		       ETH_ALEN);
- 		flow_tuple->out.ifidx = route->tuple[dir].out.ifindex;
- 		flow_tuple->out.hw_ifidx = route->tuple[dir].out.hw_ifindex;
--		dst_release(dst);
+@@ -127,13 +128,11 @@ static int flow_offload_fill_route(struct flow_offload *flow,
+ 
+ 	switch (route->tuple[dir].xmit_type) {
+ 	case FLOW_OFFLOAD_XMIT_DIRECT:
+-		if (route->tuple[!dir].in.num_tuns) {
+-			flow_tuple->dst_cache = dst;
+-			flow_tuple->dst_cookie =
+-				flow_offload_dst_cookie(flow_tuple);
+-		} else {
+-			dst_release(dst);
+-		}
++		/* Keep the route for every direct flow so dst revocation can
++		 * tear down offloaded flows when the route goes stale.
++		 */
 +		flow_tuple->dst_cache = dst;
 +		flow_tuple->dst_cookie = dst ? flow_offload_dst_cookie(flow_tuple) : 0;
- 		break;
- 	case FLOW_OFFLOAD_XMIT_XFRM:
- 	case FLOW_OFFLOAD_XMIT_NEIGH:
-@@ -137,6 +139,7 @@ static int flow_offload_fill_route(struct flow_offload *flow,
+ 		memcpy(flow_tuple->out.h_dest, route->tuple[dir].out.h_dest,
+ 		       ETH_ALEN);
+ 		memcpy(flow_tuple->out.h_source, route->tuple[dir].out.h_source,
+@@ -147,6 +146,7 @@ static int flow_offload_fill_route(struct flow_offload *flow,
  		flow_tuple->dst_cookie = flow_offload_dst_cookie(flow_tuple);
  		break;
  	default:
@@ -119,13 +123,11 @@ index 0b346a4..d3de438 100644
  		WARN_ON_ONCE(1);
  		break;
  	}
-@@ -148,9 +151,10 @@ static int flow_offload_fill_route(struct flow_offload *flow,
+@@ -158,7 +158,10 @@ static int flow_offload_fill_route(struct flow_offload *flow,
  static void nft_flow_dst_release(struct flow_offload *flow,
  				 enum flow_offload_tuple_dir dir)
  {
--	if (flow->tuplehash[dir].tuple.xmit_type == FLOW_OFFLOAD_XMIT_NEIGH ||
--	    flow->tuplehash[dir].tuple.xmit_type == FLOW_OFFLOAD_XMIT_XFRM)
--		dst_release(flow->tuplehash[dir].tuple.dst_cache);
+-	dst_release(flow->tuplehash[dir].tuple.dst_cache);
 +	struct dst_entry *dst;
 +
 +	dst = xchg(&flow->tuplehash[dir].tuple.dst_cache, NULL);
@@ -133,7 +135,7 @@ index 0b346a4..d3de438 100644
  }
  
  void flow_offload_route_init(struct flow_offload *flow,
-@@ -254,19 +258,14 @@ static void flow_offload_free_rcu(struct rcu_head *rcu_head)
+@@ -262,19 +265,14 @@ static void flow_offload_free_rcu(struct rcu_head *rcu_head)
  {
  	struct flow_offload *flow = container_of(rcu_head, struct flow_offload, rcu_head);
  
@@ -155,7 +157,7 @@ index 0b346a4..d3de438 100644
  	call_rcu(&flow->rcu_head, flow_offload_free_rcu);
  }
  EXPORT_SYMBOL_GPL(flow_offload_free);
-@@ -328,6 +327,9 @@ int flow_offload_add(struct nf_flowtable *flow_table, struct flow_offload *flow)
+@@ -336,6 +334,9 @@ int flow_offload_add(struct nf_flowtable *flow_table, struct flow_offload *flow)
  {
  	int err;
  
@@ -165,7 +167,7 @@ index 0b346a4..d3de438 100644
  	flow->timeout = nf_flowtable_time_stamp + flow_offload_get_timeout(flow);
  
  	err = rhashtable_insert_fast(&flow_table->rhashtable,
-@@ -370,7 +372,10 @@ void flow_offload_refresh(struct nf_flowtable *flow_table,
+@@ -376,7 +377,10 @@ void flow_offload_refresh(struct nf_flowtable *flow_table,
  		return;
  
  	if (likely(!nf_flowtable_hw_offload(flow_table)) ||
@@ -176,8 +178,8 @@ index 0b346a4..d3de438 100644
 +	    nf_flow_admission_fenced())
  		return;
  
- 	nf_flow_offload_add(flow_table, flow);
-@@ -380,9 +385,10 @@ EXPORT_SYMBOL_GPL(flow_offload_refresh);
+ 	if (test_bit(NF_FLOW_HW, &flow->flags))
+@@ -387,9 +391,10 @@ EXPORT_SYMBOL_GPL(flow_offload_refresh);
  static void flow_offload_del(struct nf_flowtable *flow_table,
  			     struct flow_offload *flow)
  {
@@ -191,10 +193,12 @@ index 0b346a4..d3de438 100644
  	rhashtable_remove_fast(&flow_table->rhashtable,
  			       &flow->tuplehash[FLOW_OFFLOAD_DIR_REPLY].node,
  			       nf_flow_offload_rhash_params);
-@@ -577,7 +583,10 @@ static void nf_flow_offload_gc_step(struct nf_flowtable *flow_table,
+@@ -585,9 +590,10 @@ static void nf_flow_offload_gc_step(struct nf_flowtable *flow_table,
  
  	if (nf_flow_has_expired(flow) ||
  	    nf_ct_is_dying(flow->ct) ||
+-	    !nf_flow_dst_check(&flow->tuplehash[FLOW_OFFLOAD_DIR_ORIGINAL].tuple) ||
+-	    !nf_flow_dst_check(&flow->tuplehash[FLOW_OFFLOAD_DIR_REPLY].tuple) ||
 -	    nf_flow_custom_gc(flow_table, flow)) {
 +	    nf_flow_custom_gc(flow_table, flow) ||
 +	    (!teardown &&
@@ -203,7 +207,7 @@ index 0b346a4..d3de438 100644
  		flow_offload_teardown(flow);
  		teardown = true;
  	} else if (!teardown) {
-@@ -728,6 +737,30 @@ int nf_flow_table_init(struct nf_flowtable *flowtable)
+@@ -738,14 +744,43 @@ int nf_flow_table_init(struct nf_flowtable *flowtable)
  }
  EXPORT_SYMBOL_GPL(nf_flow_table_init);
  
@@ -218,7 +222,7 @@ index 0b346a4..d3de438 100644
 +	if (dev->ifindex > 0) {
 +		ifindex = (u32)dev->ifindex;
 +		if (t->xmit_type == FLOW_OFFLOAD_XMIT_DIRECT &&
-+		    (t->out.ifidx == ifindex || t->out.hw_ifidx == ifindex))
++		    t->out.ifidx == ifindex)
 +			return true;
 +		if ((t->xmit_type == FLOW_OFFLOAD_XMIT_NEIGH ||
 +		     t->xmit_type == FLOW_OFFLOAD_XMIT_XFRM) &&
@@ -234,18 +238,23 @@ index 0b346a4..d3de438 100644
  static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
  				     struct flow_offload *flow, void *data)
  {
-@@ -739,8 +772,8 @@ static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
- 	}
+ 	struct net_device *dev = data;
  
- 	if (net_eq(nf_ct_net(flow->ct), dev_net(dev)) &&
--	    (flow->tuplehash[0].tuple.iifidx == dev->ifindex ||
--	     flow->tuplehash[1].tuple.iifidx == dev->ifindex))
+-	if (!dev ||
+-	    flow->tuplehash[0].tuple.iifidx == dev->ifindex ||
+-	    flow->tuplehash[1].tuple.iifidx == dev->ifindex)
++	if (!dev) {
++		flow_offload_teardown(flow);
++		return;
++	}
++
++	if (net_eq(nf_ct_net(flow->ct), dev_net(dev)) &&
 +	    (nf_flow_tuple_uses_dev(&flow->tuplehash[0].tuple, dev) ||
 +	     nf_flow_tuple_uses_dev(&flow->tuplehash[1].tuple, dev)))
  		flow_offload_teardown(flow);
  }
  
-@@ -763,6 +796,190 @@ void nf_flow_table_cleanup(struct net_device *dev)
+@@ -770,6 +805,190 @@ void nf_flow_table_cleanup(struct net_device *dev)
  }
  EXPORT_SYMBOL_GPL(nf_flow_table_cleanup);
  
@@ -436,7 +445,7 @@ index 0b346a4..d3de438 100644
  /* Called once all offload work for the table has been flushed. A flow whose
   * hardware delete never settled may still be named by a live record through
   * its tuple address (the offload cookie). Drop its table, route and conntrack
-@@ -773,6 +990,8 @@ static void flow_offload_quarantine_rcu(struct rcu_head *rcu_head)
+@@ -780,6 +999,8 @@ static void flow_offload_quarantine_rcu(struct rcu_head *rcu_head)
  {
  	struct flow_offload *flow = container_of(rcu_head, struct flow_offload, rcu_head);
  
@@ -445,7 +454,7 @@ index 0b346a4..d3de438 100644
  	nf_ct_put(flow->ct);
  	flow->ct = NULL;
  }
-@@ -790,8 +1009,6 @@ static void nf_flow_table_free_step(struct nf_flowtable *flow_table,
+@@ -797,8 +1018,6 @@ static void nf_flow_table_free_step(struct nf_flowtable *flow_table,
  		rhashtable_remove_fast(&flow_table->rhashtable,
  				       &flow->tuplehash[FLOW_OFFLOAD_DIR_REPLY].node,
  				       nf_flow_offload_rhash_params);
@@ -454,31 +463,11 @@ index 0b346a4..d3de438 100644
  		call_rcu(&flow->rcu_head, flow_offload_quarantine_rcu);
  		(*quarantined)++;
  		return;
-diff --git a/net/netfilter/nf_flow_table_ip.c b/net/netfilter/nf_flow_table_ip.c
-index 4235141..4144169 100644
---- a/net/netfilter/nf_flow_table_ip.c
-+++ b/net/netfilter/nf_flow_table_ip.c
-@@ -295,15 +295,6 @@ static bool nf_flow_exceeds_mtu(const struct sk_buff *skb, unsigned int mtu)
- 	return true;
- }
- 
--static inline bool nf_flow_dst_check(struct flow_offload_tuple *tuple)
--{
--	if (tuple->xmit_type != FLOW_OFFLOAD_XMIT_NEIGH &&
--	    tuple->xmit_type != FLOW_OFFLOAD_XMIT_XFRM)
--		return true;
--
--	return dst_check(tuple->dst_cache, tuple->dst_cookie);
--}
--
- static unsigned int nf_flow_xmit_xfrm(struct sk_buff *skb,
- 				      const struct nf_hook_state *state,
- 				      struct dst_entry *dst)
 diff --git a/net/netfilter/nf_flow_table_offload.c b/net/netfilter/nf_flow_table_offload.c
-index 82ec1c3..dc03415 100644
+index 04e49fe15d4e..1286a1e6070a 100644
 --- a/net/netfilter/nf_flow_table_offload.c
 +++ b/net/netfilter/nf_flow_table_offload.c
-@@ -987,6 +987,10 @@ static void flow_offload_work_add(struct flow_offload_work *offload)
+@@ -989,6 +989,10 @@ static void flow_offload_work_add(struct flow_offload_work *offload)
  	struct nf_flow_rule *flow_rule[FLOW_OFFLOAD_DIR_MAX];
  	int err;
  
@@ -489,7 +478,7 @@ index 82ec1c3..dc03415 100644
  	err = nf_flow_offload_alloc(offload, flow_rule);
  	if (err < 0) {
  		net_warn_ratelimited("nf_flow_table_offload: alloc failed err=%d flow=%p cmd=%d -- HW offload silently aborted (PR14o diagnostic)\n",
-@@ -1115,15 +1119,17 @@ static void flow_offload_work_handler(struct work_struct *work)
+@@ -1117,15 +1121,17 @@ static void flow_offload_work_handler(struct work_struct *work)
  		default:
  			WARN_ON_ONCE(1);
  	}
@@ -513,7 +502,7 @@ index 82ec1c3..dc03415 100644
  	    test_bit(IPS_HW_OFFLOAD_BIT, &offload->flow->ct->status) &&
  	    !test_bit(NF_FLOW_HW_DYING, &offload->flow->flags)) {
  		set_bit(NF_FLOW_HW_DYING, &offload->flow->flags);
-@@ -1160,6 +1166,11 @@ nf_flow_offload_work_alloc(struct nf_flowtable *flowtable,
+@@ -1162,6 +1168,11 @@ nf_flow_offload_work_alloc(struct nf_flowtable *flowtable,
  	if (test_and_set_bit(NF_FLOW_PENDING, &flow->flags))
  		return NULL;
  
@@ -522,10 +511,10 @@ index 82ec1c3..dc03415 100644
 +		return NULL;
 +	}
 +
- 	offload = kmalloc(sizeof(struct flow_offload_work), GFP_ATOMIC);
+ 	offload = kmalloc_obj(struct flow_offload_work, GFP_ATOMIC);
  	if (!offload) {
  		clear_bit(NF_FLOW_PENDING, &flow->flags);
-@@ -1217,6 +1228,12 @@ void nf_flow_offload_stats(struct nf_flowtable *flowtable,
+@@ -1237,6 +1248,12 @@ void nf_flow_offload_stats(struct nf_flowtable *flowtable,
  	flow_offload_queue_work(offload);
  }
  
@@ -539,10 +528,10 @@ index 82ec1c3..dc03415 100644
  {
  	if (nf_flowtable_hw_offload(flowtable)) {
 diff --git a/net/netfilter/nft_flow_offload.c b/net/netfilter/nft_flow_offload.c
-index a787e2d..08cfbd7 100644
+index d3c5651dd699..706705efd612 100644
 --- a/net/netfilter/nft_flow_offload.c
 +++ b/net/netfilter/nft_flow_offload.c
-@@ -60,6 +60,9 @@ static void nft_flow_offload_eval(const struct nft_expr *expr,
+@@ -61,6 +61,9 @@ static void nft_flow_offload_eval(const struct nft_expr *expr,
  	struct nf_conn *ct;
  	int ret;
  

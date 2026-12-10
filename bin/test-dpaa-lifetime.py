@@ -69,7 +69,8 @@ def check_qbman_portal_guard(kernel):
         driver = portal[start:end]
         if (driver.count(".suppress_bind_attrs = true,") != 1 or
                 ".remove" in driver or
-                "pcfg = devm_kmalloc(dev, sizeof(*pcfg), GFP_KERNEL);" not in probe or
+                ("pcfg = devm_kmalloc(dev, sizeof(*pcfg), GFP_KERNEL);" not in probe and
+                 "pcfg = devm_kmalloc_obj(dev, *pcfg);" not in probe) or
                 "init_pcfg(pcfg)" not in probe or
                 "portal->config = c;" not in create):
             raise ValueError(f"{name} portal ownership or unbind guard changed")

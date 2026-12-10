@@ -1,5 +1,15 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:26 +0000
+Subject: [PATCH] 0154-fman-port-lookup-rx-typing
+
+---
+ drivers/net/ethernet/freescale/fman/fman_port.c | 2 +-
+ drivers/net/ethernet/freescale/fman/fman_port.h | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
-index 077ced2..01482f6 100644
+index 923ee65c5..ff34d4c95 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
 @@ -1546,7 +1546,7 @@ EXPORT_SYMBOL(fman_port_use_kg_hash);
@@ -12,7 +22,7 @@ index 077ced2..01482f6 100644
  	struct fman_port *p, *found = NULL;
  
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.h b/drivers/net/ethernet/freescale/fman/fman_port.h
-index f32d5af..4cedb38 100644
+index f32d5af39..4cedb38ec 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.h
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.h
 @@ -169,7 +169,7 @@ int fman_port_set_silicon_hit_release_mode(struct fman_port *port,

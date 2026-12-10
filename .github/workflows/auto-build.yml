@@ -4,10 +4,9 @@ name: VyOS LS1046A build (reusable)
 # trigger and therefore does NOT appear in the Actions "Run workflow" dropdown.
 #
 # It always runs on the self-hosted Azure ARM64 VM (label `ARM64-runner2`), which
-# is Debian 12 bookworm aarch64 — the same distribution the build expects
-# (matches the OCaml/opam pins, libc 2.36, and Python 3.11 of the
-# upstream vyos-builder Docker image). The build runs natively on the host;
-# there is NO `container:` block. Re-introducing `workflow_dispatch:` here
+# must run Debian 13 Trixie aarch64 so native package builds match the ISO.
+# The build runs natively on the host; there is NO `container:` block.
+# Re-introducing `workflow_dispatch:` here
 # would re-enable GitHub-hosted-runner builds and burn our public Actions
 # minutes — please don't.
 #
@@ -64,6 +63,7 @@ env:
   # before build-vyos-image ever runs, which would otherwise defeat this
   # every time regardless of the Python-side persist_chroot check.
   VYOS_PERSIST_CHROOT: "1"
+  DEBIAN_DIST: trixie
   DEBIAN_MIRROR: http://deb.debian.org/debian/
   DEBIAN_SECURITY_MIRROR: http://deb.debian.org/debian-security
   # VyOS retired the `current/` apt path (its dist moved current->rolling). The
@@ -101,11 +101,10 @@ jobs:
     # dormant in it and are switched at runtime (set interfaces ethernet ethN
     # offload ask / set vpp settings), not selected at build time. The FLAVOR
     # env var was removed 2026-07-26. See AGENTS.md + plans/DUAL-DATAPLANE.md.
-    # No `container:` — build runs natively on the self-hosted ARM64 runner.
-    # The runner host (Debian 12 bookworm aarch64) provides all build deps
-    # (installed in the "Install Dependencies" step below). Removing the
-    # vyos-builder container removes the docker dependency on the runner
-    # and gives the build direct access to the host disk and full host RAM.
+    # No `container:` — the workflow runs its build steps in the persistent Trixie
+    # chroot on the native ARM64 runner, avoiding a Docker dependency while keeping
+    # build tools and package outputs on Debian 13. Compilation still uses the
+    # host's native ARM64 CPU and kernel; no cross-compilation or emulation.
     #
     # `shell: sudo -E bash -e {0}` mirrors the `--user root` of the removed
     # container: live-build needs root for debootstrap, chroot, mount,
@@ -117,7 +116,7 @@ jobs:
     # "bin/ci-…sh: line N: : No such file or directory".
     defaults:
       run:
-        shell: 'sudo -E bash -e {0}'
+        shell: 'sudo -E chroot /mnt/builds/trixie-work/builder /bin/bash --noprofile --norc -e -o pipefail {0}'
     outputs:
       BUILD_BY: ${{ steps.set_env_variables.outputs.BUILD_BY }}
       build_version: ${{ steps.set_env_variables.outputs.build_version }}
@@ -130,6 +129,7 @@ jobs:
 
     steps:
       - name: Verify Hardware
+        shell: 'sudo -E bash -e {0}'
         run: |
           echo "=== Runner Hardware ==="
           echo "CPU Cores: $(nproc)"
@@ -145,6 +145,7 @@ jobs:
           free -h
 
       - name: Configure build parallelism (self-hosted)
+        shell: 'sudo -E bash -e {0}'
         run: |
           set -e
           CORES=$(nproc)
@@ -161,7 +162,14 @@ jobs:
       # on an ephemeral runner but there is no such caller today.
 
       - name: Unmount stale chroot bind-mounts (self-hosted)
+        shell: 'sudo -E bash -e {0}'
         run: |
+          # Recover runner paths left mounted if the previous job was interrupted.
+          for p in "$RUNNER_TEMP" "$GITHUB_WORKSPACE" "$RUNNER_WORKSPACE"; do
+            [ -n "$p" ] || continue
+            target="/mnt/builds/trixie-work/builder$p"
+            if mountpoint -q "$target"; then sudo umount "$target"; fi
+          done
           # live-build mount --bind's proc/sys/dev into the chroot.
           # If a previous build fails mid-way, these mounts survive
           # and block actions/checkout from cleaning the workspace.
@@ -184,6 +192,7 @@ jobs:
           fi
 
       - name: Reset workspace ownership (self-hosted)
+        shell: 'sudo -E bash -e {0}'
         run: |
           # The build steps run via `sudo -E bash` and create root-owned
           # files in $GITHUB_WORKSPACE (live-build chroots, vyos-build/,
@@ -209,6 +218,13 @@ jobs:
         with:
           lfs: true
 
+      - name: Prepare persistent Trixie chroot
+        shell: 'sudo -E bash -e {0}'
+        run: bash bin/ci-prepare-trixie-chroot.sh
+
+      - name: Verify Trixie build environment
+        run: bash bin/ci-check-build-distro.sh
+
       - name: Install Dependencies (host base + Mergiraf)
         # All host-side packages (apt + Mergiraf prebuilt) live in
         # bin/ci-install-deps.sh — single source of truth so the local
@@ -227,13 +243,13 @@ jobs:
           REPO_OWNER: ${{ github.repository_owner }}
         run: bin/ci-set-version.sh
 
-      - name: Resolve pinned vyos-build commit
+      - name: Resolve vyos-build rolling commit
         id: resolve_vyos_build_pin
         run: |
           . ./versions.lock
-          [ -n "${VYOS_BUILD_COMMIT:-}" ] || { echo "::error::VYOS_BUILD_COMMIT not set in versions.lock"; exit 1; }
+          [ -n "${VYOS_BUILD_COMMIT:-}" ] || { echo "::error::vyos-build rolling not resolvable"; exit 1; }
           echo "vyos_build_commit=${VYOS_BUILD_COMMIT}" >> "$GITHUB_OUTPUT"
-          echo "### Pinned vyos-build commit: ${VYOS_BUILD_COMMIT}"
+          echo "### Resolved vyos-build rolling commit: ${VYOS_BUILD_COMMIT}"
 
       - name: Checkout vyos-build repo
         uses: actions/checkout@v6
@@ -241,9 +257,8 @@ jobs:
           repository: vyos/vyos-build
           path: vyos-build
           ref: ${{ steps.resolve_vyos_build_pin.outputs.vyos_build_commit }}
-          # T-OA-B4: pinned to VYOS_BUILD_COMMIT from versions.lock for
-          # reproducible builds (was moving rolling HEAD). Update deliberately
-          # alongside data/vyos-build-*.patch verification.
+          # No pins: rolling HEAD resolved once by versions.lock and recorded
+          # for traceability; patch rot fails the build.
           # vyos-build/build/ (chroot, live-build's own package cache,
           # .build/ stage markers) is gitignored — actions/checkout's
           # default clean:true runs `git clean -ffdx` on EVERY run, which
@@ -263,7 +278,7 @@ jobs:
           . kernel/common/scripts/sync-kernel-version.sh
           echo "kernel_version=${KERNEL_VERSION}" >> "$GITHUB_OUTPUT"
           echo "kernel_revision=${KERNEL_REVISION}" >> "$GITHUB_OUTPUT"
-          echo "### Upstream kernel pin: ${KERNEL_VERSION}-${KERNEL_REVISION}-vyos (source: ${_SOURCE})"
+          echo "### Resolved kernel: ${KERNEL_VERSION}-${KERNEL_REVISION}-vyos (source: ${_SOURCE})"
 
       - name: Install vyos-1x build dependencies (VyOS apt repo)
         # All package installs live in bin/ci-install-vyos1x-deps.sh so the
@@ -434,6 +449,11 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+      - name: Cleanup Trixie chroot runner mounts
+        if: always()
+        shell: 'sudo -E bash -e {0}'
+        run: bash bin/ci-cleanup-trixie-chroot.sh
+
   publish:
     needs:
       - build_iso
@@ -454,11 +474,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - name: Resolve pinned vyos-build commit
+      - name: Resolve vyos-build rolling commit
         id: publish_vyos_build_pin
         run: |
           . ./versions.lock
-          [ -n "${VYOS_BUILD_COMMIT:-}" ] || { echo "::error::VYOS_BUILD_COMMIT not set in versions.lock"; exit 1; }
+          [ -n "${VYOS_BUILD_COMMIT:-}" ] || { echo "::error::vyos-build rolling not resolvable"; exit 1; }
           echo "vyos_build_commit=${VYOS_BUILD_COMMIT}" >> "$GITHUB_OUTPUT"
       - name: Clone vyos-build repo
         uses: actions/checkout@v6
@@ -731,9 +751,6 @@ jobs:
           EOF
             echo "### Wrote canonical version.json"
             cat version.json
-            if [ -n "${KERNEL_VERSION:-}" ]; then
-              bash kernel/common/scripts/sync-kernel-version.sh --update
-            fi
           elif [[ "${{ github.ref_name }}" == nxp-sdk* ]]; then
             URL="https://github.com/${REPO}/releases/download/nxp-ask/${IMAGE_ISO}"
             cat > version-nxp.json <<EOF
@@ -755,7 +772,7 @@ jobs:
           set -e
           sudo chown -R $(whoami):$(whoami) ./*
           if [ "${{ github.ref_name }}" = "main" ]; then
-            FEEDS="version.json versions.lock"
+            FEEDS="version.json"
           else
             FEEDS="version-nxp.json"
           fi
@@ -778,7 +795,7 @@ jobs:
           tagging_message: ${{ github.ref_name == 'main' && needs.build_iso.outputs.build_version || '' }}
           commit_message: ${{ needs.build_iso.outputs.build_version }}
           commit_author: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
-          file_pattern: ${{ github.ref_name == 'main' && 'version.json versions.lock' || 'version-nxp.json' }}
+          file_pattern: ${{ github.ref_name == 'main' && 'version.json' || 'version-nxp.json' }}
 
       - name: "Release publishing: update git tag for nxp-ask"
         if: startsWith(github.ref_name, 'nxp-sdk')

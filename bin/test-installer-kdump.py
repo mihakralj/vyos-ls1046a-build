@@ -1,6 +1,7 @@
 import argparse
 import ast
 import json
+import os
 import re
 import subprocess
 import unittest
@@ -146,13 +147,10 @@ def main():
     parser.add_argument('upstream_repo', type=Path)
     args = parser.parse_args()
 
-    pin_file = (ROOT / 'bin/ci-setup-vyos1x.sh').read_text()
-    pins = re.findall(r'^VYOS1X_COMMIT=([0-9a-f]{40})$', pin_file, re.MULTILINE)
-    if len(pins) != 1:
-        raise SystemExit('could not identify the pinned vyos-1x revision')
     revision = git(args.upstream_repo, 'rev-parse', 'HEAD').decode().strip()
-    if revision != pins[0]:
-        raise SystemExit(f'upstream HEAD {revision} does not match pin {pins[0]}')
+    wanted = os.environ.get('VYOS1X_COMMIT')
+    if wanted and revision != wanted:
+        raise SystemExit(f'upstream HEAD {revision} does not match VYOS1X_COMMIT {wanted}')
 
     defaults = git(args.upstream_repo, 'show', f'{revision}:python/vyos/defaults.py')
     assignments = [

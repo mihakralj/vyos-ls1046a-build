@@ -5,6 +5,9 @@ core must retain the pool/netdev association and retry later; otherwise the
 UMEM and its DMA mapping can be released while FMan may still access them.
 Failed bind rollback also transfers the pool's final reference to deferred
 cleanup instead of freeing it while a detach retry is pending.
+
+Targets the Linux 7.x layout (__xp_clear_dev/xp_clear_dev_all, per-netdev
+xsk_pools list, release work on system_freezable_wq).
 """
 
 import sys
@@ -13,112 +16,42 @@ HEADER = "include/net/xsk_buff_pool.h"
 SOURCE = "net/xdp/xsk_buff_pool.c"
 XSK_SOURCE = "net/xdp/xsk.c"
 
+HEADER_MARKER = "F-275: retry XSK detach while driver quiesces"
+SOURCE_MARKER = "F-275: retain the XSK pool while detach is retryable"
+XSK_MARKER = "F-275: defer failed-bind cleanup to pool worker"
+RETRY = "queue_delayed_work(system_freezable_wq, &pool->work, HZ);"
+
+
+def fail(message):
+    print(f"### F-275: FATAL: {message}")
+    sys.exit(1)
+
 
 def replace_once(contents, old, new, path):
     count = contents.count(old)
     if count != 1:
-        print(
-            f"### F-275: FATAL: anchor in {path} found {count} times "
-            f"(expected 1): {old[:80]!r}"
-        )
-        sys.exit(1)
-    return contents.replace(old, new)
+        fail(f"anchor in {path} found {count} times (expected 1): {old[:80]!r}")
+    return contents.replace(old, new, 1)
 
 
-def patch_xsk_source(contents):
-    def replace_one(old, new):
-        nonlocal contents
-        count = contents.count(old)
-        if count != 1:
-            print(
-                "### F-275: FATAL: xsk.c anchor found "
-                f"{count} times (expected 1): {old[:80]!r}"
-            )
-            sys.exit(1)
-        contents = contents.replace(old, new, 1)
-
-    replace_one(
-        "\t\t\tif (err) {\n"
-        "\t\t\t\txp_destroy(xs->pool);\n",
-        "\t\t\tif (err) {\n"
-        "\t\t\t\t/* F-275: defer failed-bind cleanup to pool worker. */\n"
-        "\t\t\t\tif (err == -EAGAIN)\n"
-        "\t\t\t\t\txp_put_pool(xs->pool);\n"
-        "\t\t\t\telse\n"
-        "\t\t\t\t\txp_destroy(xs->pool);\n",
-    )
-    replace_one(
-        "\t\tif (err) {\n"
-        "\t\t\txp_destroy(xs->pool);\n",
-        "\t\tif (err) {\n"
-        "\t\t\t/* F-275: defer failed-bind cleanup to pool worker. */\n"
-        "\t\t\tif (err == -EAGAIN)\n"
-        "\t\t\t\txp_put_pool(xs->pool);\n"
-        "\t\t\telse\n"
-        "\t\t\t\txp_destroy(xs->pool);\n",
-    )
-    return contents
+def read(path):
+    try:
+        with open(path) as stream:
+            return stream.read()
+    except FileNotFoundError:
+        fail(f"{path} not found")
 
 
-try:
-    with open(HEADER) as stream:
-        header = stream.read()
-    with open(SOURCE) as stream:
-        source = stream.read()
-except FileNotFoundError as error:
-    print(f"### F-275: FATAL: {error.filename} not found")
-    sys.exit(1)
+header = read(HEADER)
+source = read(SOURCE)
+xsk_source = read(XSK_SOURCE)
 
-header_marker = "F-275: retry XSK detach while driver quiesces"
-source_marker = "F-275: retain the XSK pool while detach is retryable"
-xsk_marker = "F-275: defer failed-bind cleanup to pool worker"
-header_applied = header_marker in header
-source_applied = source_marker in source
-try:
-    with open(XSK_SOURCE) as stream:
-        xsk_source = stream.read()
-except FileNotFoundError as error:
-    print(f"### F-275: FATAL: {error.filename} not found")
-    sys.exit(1)
-
-if header_applied and source_applied and xsk_marker in xsk_source:
+applied = [HEADER_MARKER in header, SOURCE_MARKER in source, XSK_MARKER in xsk_source]
+if all(applied):
     print("### F-275: already applied")
     sys.exit(0)
-if header_applied != source_applied:
-    print("### F-275: FATAL: partial application detected")
-    sys.exit(1)
-if header_applied:
-    if xsk_marker in xsk_source:
-        print("### F-275: FATAL: unexpected XSK caller marker")
-        sys.exit(1)
-    xsk_source = patch_xsk_source(xsk_source)
-    rollback = (
-        "\tif (xp_disable_drv_zc(pool) == -EAGAIN) {\n"
-        "\t\tschedule_delayed_work(&pool->work, HZ);\n"
-        "\t\treturn err;\n"
-        "\t}\n"
-    )
-    rollback_retry = (
-        "\tif (xp_disable_drv_zc(pool) == -EAGAIN) {\n"
-        "\t\tschedule_delayed_work(&pool->work, HZ);\n"
-        "\t\treturn -EAGAIN;\n"
-        "\t}\n"
-    )
-    if rollback in source:
-        source = source.replace(rollback, rollback_retry, 1)
-        with open(SOURCE, "w") as stream:
-            stream.write(source)
-    elif rollback_retry not in source:
-        print("### F-275: FATAL: failed-bind retry return anchor not found")
-        sys.exit(1)
-    with open(XSK_SOURCE, "w") as stream:
-        stream.write(xsk_source)
-    print("### F-275: deferred failed-bind pool cleanup")
-    sys.exit(0)
-else:
-    if xsk_marker in xsk_source:
-        print("### F-275: FATAL: partial application detected")
-        sys.exit(1)
+if any(applied):
+    fail("partial application detected")
 
 header = replace_once(
     header,
@@ -129,25 +62,15 @@ header = replace_once(
 header = replace_once(
     header,
     "\tstruct work_struct work;\n",
-    "\tstruct delayed_work work;\n",
+    "\tstruct delayed_work work; /* F-275: retryable ZC detach */\n",
     HEADER,
 )
 header = replace_once(
     header,
     "void xp_clear_dev(struct xsk_buff_pool *pool);\n",
-    "/* F-275: -EAGAIN keeps the pool attached and requests a retry. */\n"
+    f"/* {HEADER_MARKER}: -EAGAIN keeps the pool attached and requests a retry. */\n"
     "int xp_clear_dev(struct xsk_buff_pool *pool);\n",
     HEADER,
-)
-header = header.replace(
-    "struct delayed_work work;\n",
-    "struct delayed_work work; /* F-275: retryable ZC detach */\n",
-    1,
-)
-header = header.replace(
-    "/* F-275: -EAGAIN keeps the pool attached and requests a retry. */\n",
-    f"/* {header_marker}: -EAGAIN keeps the pool attached and requests a retry. */\n",
-    1,
 )
 
 source = replace_once(
@@ -186,6 +109,8 @@ source = replace_once(
     "\t\t\tWARN(1, \"Failed to disable zero-copy!\\n\");\n"
     "\t}\n"
     "}\n",
+    f"/* {SOURCE_MARKER}: only -EAGAIN is retried; other driver errors keep "
+    "the legacy cleanup behavior. */\n"
     "static int xp_disable_drv_zc(struct xsk_buff_pool *pool)\n"
     "{\n"
     "\tstruct netdev_bpf bpf;\n"
@@ -210,7 +135,7 @@ source = replace_once(
     "err_unreg_pool:\n",
     "err_unreg_xsk:\n"
     "\tif (xp_disable_drv_zc(pool) == -EAGAIN) {\n"
-    "\t\tschedule_delayed_work(&pool->work, HZ);\n"
+    f"\t\t{RETRY}\n"
     "\t\treturn -EAGAIN;\n"
     "\t}\n"
     "err_unreg_pool:\n",
@@ -218,18 +143,43 @@ source = replace_once(
 )
 source = replace_once(
     source,
+    "static void __xp_clear_dev(struct xsk_buff_pool *pool)\n"
+    "{\n"
+    "\tstruct net_device *netdev = pool->netdev;\n\n"
+    "\tnetdev_assert_locked_ops_compat(netdev);\n"
+    "\txp_disable_drv_zc(pool);\n"
+    "\txsk_clear_pool_at_qid(netdev, pool->queue_id);\n",
+    "static int __xp_clear_dev(struct xsk_buff_pool *pool)\n"
+    "{\n"
+    "\tstruct net_device *netdev = pool->netdev;\n"
+    "\tint err;\n\n"
+    "\tnetdev_assert_locked_ops_compat(netdev);\n"
+    "\terr = xp_disable_drv_zc(pool);\n"
+    "\tif (err == -EAGAIN) {\n"
+    f"\t\t{RETRY}\n"
+    "\t\treturn err;\n"
+    "\t}\n"
+    "\txsk_clear_pool_at_qid(netdev, pool->queue_id);\n",
+    SOURCE,
+)
+source = replace_once(
+    source,
+    "\tpool->netdev = NULL;\n"
+    "\tdev_put(netdev);\n"
+    "}\n\n"
     "void xp_clear_dev(struct xsk_buff_pool *pool)\n"
     "{\n"
     "\tstruct net_device *netdev = pool->netdev;\n\n"
-    "\tif (!pool->netdev)\n"
+    "\tif (!netdev)\n"
     "\t\treturn;\n\n"
     "\tnetdev_lock_ops(netdev);\n"
-    "\txp_disable_drv_zc(pool);\n"
-    "\txsk_clear_pool_at_qid(pool->netdev, pool->queue_id);\n"
-    "\tpool->netdev = NULL;\n"
+    "\t__xp_clear_dev(pool);\n"
     "\tnetdev_unlock_ops(netdev);\n"
-    "\tdev_put(netdev);\n"
     "}\n",
+    "\tpool->netdev = NULL;\n"
+    "\tdev_put(netdev);\n"
+    "\treturn 0;\n"
+    "}\n\n"
     "int xp_clear_dev(struct xsk_buff_pool *pool)\n"
     "{\n"
     "\tstruct net_device *netdev = pool->netdev;\n"
@@ -237,17 +187,9 @@ source = replace_once(
     "\tif (!netdev)\n"
     "\t\treturn 0;\n\n"
     "\tnetdev_lock_ops(netdev);\n"
-    "\terr = xp_disable_drv_zc(pool);\n"
-    "\tif (err == -EAGAIN) {\n"
-    "\t\tnetdev_unlock_ops(netdev);\n"
-    "\t\tschedule_delayed_work(&pool->work, HZ);\n"
-    "\t\treturn err;\n"
-    "\t}\n"
-    "\txsk_clear_pool_at_qid(netdev, pool->queue_id);\n"
-    "\tpool->netdev = NULL;\n"
+    "\terr = __xp_clear_dev(pool);\n"
     "\tnetdev_unlock_ops(netdev);\n"
-    "\tdev_put(netdev);\n"
-    "\treturn 0;\n"
+    "\treturn err;\n"
     "}\n",
     SOURCE,
 )
@@ -276,27 +218,32 @@ source = replace_once(
 )
 source = replace_once(
     source,
-    "\t\tINIT_WORK(&pool->work, xp_release_deferred);\n"
-    "\t\tschedule_work(&pool->work);\n",
-    "\t\tschedule_delayed_work(&pool->work, 0);\n",
+    "\t\tINIT_WORK(&pool->work, xp_release_deferred);\n",
+    "",
     SOURCE,
 )
-source = source.replace(
-    "static int xp_disable_drv_zc(struct xsk_buff_pool *pool)\n",
-    f"/* {source_marker}: only -EAGAIN is retried; other driver errors keep "
-    "the legacy cleanup behavior. */\n"
-    "static int xp_disable_drv_zc(struct xsk_buff_pool *pool)\n",
-    1,
+source = replace_once(
+    source,
+    "\t\tqueue_work(system_freezable_wq, &pool->work);\n",
+    "\t\tqueue_delayed_work(system_freezable_wq, &pool->work, 0);\n",
+    SOURCE,
 )
 
-xsk_source = patch_xsk_source(xsk_source)
+for indent in ("\t\t\t", "\t\t"):
+    xsk_source = replace_once(
+        xsk_source,
+        f"{indent}if (err) {{\n{indent}\txp_destroy(xs->pool);\n",
+        f"{indent}if (err) {{\n"
+        f"{indent}\t/* {XSK_MARKER}. */\n"
+        f"{indent}\tif (err == -EAGAIN)\n"
+        f"{indent}\t\txp_put_pool(xs->pool);\n"
+        f"{indent}\telse\n"
+        f"{indent}\t\txp_destroy(xs->pool);\n",
+        XSK_SOURCE,
+    )
 
-if not header_applied:
-    with open(HEADER, "w") as stream:
-        stream.write(header)
-    with open(SOURCE, "w") as stream:
-        stream.write(source)
-with open(XSK_SOURCE, "w") as stream:
-    stream.write(xsk_source)
+for path, contents in ((HEADER, header), (SOURCE, source), (XSK_SOURCE, xsk_source)):
+    with open(path, "w") as stream:
+        stream.write(contents)
 
 print("### F-275: XSK core retains pool/netdev on retryable detach")

@@ -27,10 +27,10 @@ Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
  1 file changed, 4 insertions(+), 1 deletion(-)
 
 diff --git a/net/netfilter/nf_flow_table_offload.c b/net/netfilter/nf_flow_table_offload.c
-index aaaaaaa..bbbbbbb 100644
+index 4365859220e6..246fc95c1b84 100644
 --- a/net/netfilter/nf_flow_table_offload.c
 +++ b/net/netfilter/nf_flow_table_offload.c
-@@ -974,8 +974,11 @@ static void flow_offload_work_add(struct flow_offload_work *offload)
+@@ -976,8 +976,11 @@ static void flow_offload_work_add(struct flow_offload_work *offload)
  	int err;
  
  	err = nf_flow_offload_alloc(offload, flow_rule);
@@ -43,5 +43,3 @@ index aaaaaaa..bbbbbbb 100644
  
  	err = flow_offload_rule_add(offload, flow_rule);
  	if (err < 0)
--- 
-2.39.5

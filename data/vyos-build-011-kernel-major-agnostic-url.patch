@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Frontier <frontier@localhost>
+Date: Wed, 9 Dec 2026 19:45:45 +1300
+Subject: [PATCH] linux-kernel: support kernel.org RC archives
+
+Use release metadata for RC source archives and preserve detached signature verification for stable archives.
+
+Frontier-Reason: Frontier accepts all Linux 7.x RCs, whose source archives are published through releases.json rather than the stable vN.x tarball and signature paths
+Frontier-Patch-Name: 0001-kernel-major-agnostic-url.patch
+Frontier-Upstream: Pending
+Frontier-Drop-When: vyos-build resolves and downloads kernel.org stable and RC source archives from release metadata
+Frontier-Risk-Tier: B
+---
+ scripts/package-build/linux-kernel/build.py | 33 ++++++++++++++++-----
+ 1 file changed, 26 insertions(+), 7 deletions(-)
+
+diff --git a/scripts/package-build/linux-kernel/build.py b/scripts/package-build/linux-kernel/build.py
+index c3fd65ffcfe230300da140397f891e68f9364e87..97c228f36e19021d9b92512815283a71da23ff1d 100755
+--- a/scripts/package-build/linux-kernel/build.py
++++ b/scripts/package-build/linux-kernel/build.py
+@@ -17,6 +17,7 @@
+ 
+ import datetime
+ import glob
++import json
+ import shutil
+ import sys
+ import toml
+@@ -26,6 +27,7 @@ import subprocess
+ from argparse import ArgumentParser
+ from pathlib import Path
+ from subprocess import run, CalledProcessError
++from urllib.request import urlopen
+ 
+ # Relative path to defaults.toml
+ defaults_path = "../../../data/defaults.toml"
+@@ -196,13 +198,30 @@ def build_kernel(kernel_version, kernel_revision, kernel_flavor) -> str:
+     """Build the Linux kernel"""
+     source_dir = 'linux' # Git source repo name - preferred over TAR
+     if not os.path.exists(source_dir):
+-        run(['gpg2', '--locate-keys', 'torvalds@kernel.org', 'gregkh@kernel.org'], check=True)
+-        run(['curl', '-OL', f'https://www.kernel.org/pub/linux/kernel/v6.x/linux-{kernel_version}.tar.xz'], check=True)
+-        run(['curl', '-OL', f'https://www.kernel.org/pub/linux/kernel/v6.x/linux-{kernel_version}.tar.sign'], check=True)
+-        # Using pipes to handle decompression and verification
+-        with subprocess.Popen(['xz', '-cd', f'linux-{kernel_version}.tar.xz'], stdout=subprocess.PIPE) as proc_xz:
+-            run(['gpg2', '--verify', f'linux-{kernel_version}.tar.sign', '-'], stdin=proc_xz.stdout, check=True)
+-        run(['tar', 'xf', f'linux-{kernel_version}.tar.xz'], check=True)
++        if '-rc' in kernel_version:
++            with urlopen('https://www.kernel.org/releases.json', timeout=30) as response:
++                release = next(
++                    (item for item in json.load(response)['releases'] if item.get('version') == kernel_version),
++                    None,
++                )
++            if release is None:
++                raise RuntimeError(f'No kernel.org release metadata found for {kernel_version}')
++            source_url = release.get('source')
++            expected_url = f'https://git.kernel.org/torvalds/t/linux-{kernel_version}.tar.gz'
++            if source_url != expected_url:
++                raise RuntimeError(f'Unexpected kernel.org source URL for {kernel_version}: {source_url}')
++            source_archive = f'linux-{kernel_version}.tar.gz'
++            run(['curl', '-fL', '-o', source_archive, source_url], check=True)
++            run(['tar', 'xzf', source_archive], check=True)
++        else:
++            run(['gpg2', '--locate-keys', 'torvalds@kernel.org', 'gregkh@kernel.org'], check=True)
++            kernel_series = f"v{kernel_version.split('.')[0]}.x"
++            run(['curl', '-fLO', f'https://www.kernel.org/pub/linux/kernel/{kernel_series}/linux-{kernel_version}.tar.xz'], check=True)
++            run(['curl', '-fLO', f'https://www.kernel.org/pub/linux/kernel/{kernel_series}/linux-{kernel_version}.tar.sign'], check=True)
++            # Using pipes to handle decompression and verification
++            with subprocess.Popen(['xz', '-cd', f'linux-{kernel_version}.tar.xz'], stdout=subprocess.PIPE) as proc_xz:
++                run(['gpg2', '--verify', f'linux-{kernel_version}.tar.sign', '-'], stdin=proc_xz.stdout, check=True)
++            run(['tar', 'xf', f'linux-{kernel_version}.tar.xz'], check=True)
+         source_dir = f'linux-{kernel_version}'
+         os.symlink(source_dir, 'linux')
+ 

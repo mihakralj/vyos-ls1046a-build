@@ -1,5 +1,14 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:30 +0000
+Subject: [PATCH] 4007-xhci-ls1046a-dwc3-quirks
+
+---
+ drivers/usb/host/xhci-plat.c | 26 ++++++++++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
 diff --git a/drivers/usb/host/xhci-plat.c b/drivers/usb/host/xhci-plat.c
-index 074d9c7..7589809 100644
+index 6fd595f81..714640bf2 100644
 --- a/drivers/usb/host/xhci-plat.c
 +++ b/drivers/usb/host/xhci-plat.c
 @@ -88,8 +88,34 @@ static int xhci_priv_post_resume_quirk(struct usb_hcd *hcd)

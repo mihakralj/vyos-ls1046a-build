@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A <ask20@vyos-ls1046a-build>
-Date: Tue, 26 Aug 2026 00:00:00 +0000
+Date: Wed, 26 Aug 2026 00:00:00 +0000
 Subject: [PATCH] dpaa: fold ASK2 HW-offload stats into ndo_get_stats64 (0171)
 
 ASK2 forwards offloaded flows entirely in the FMan FE engine, so the
@@ -14,12 +14,15 @@ have been summed. The backend (ask.ko) adds only its own disjoint
 offload counters, so there is no double counting. The hook runs under
 rcu_read_lock() from ndo_get_stats64, which may be called in atomic
 context, and must therefore not sleep.
+---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 24 +++++++++++++++++++
+ 1 file changed, 24 insertions(+)
 
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index f890101..1de740e 100644
+index 3a9775720..ae1078937 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -376,6 +376,9 @@ static void dpaa_tx_timeout(struct net_device *net_dev, unsigned int txqueue)
+@@ -375,6 +375,9 @@ static void dpaa_tx_timeout(struct net_device *net_dev, unsigned int txqueue)
  /* Calculates the statistics for the given device by adding the statistics
   * collected by each CPU.
   */
@@ -29,7 +32,7 @@ index f890101..1de740e 100644
  static void dpaa_get_stats64(struct net_device *net_dev,
  			     struct rtnl_link_stats64 *s)
  {
-@@ -395,6 +398,11 @@ static void dpaa_get_stats64(struct net_device *net_dev,
+@@ -394,6 +397,11 @@ static void dpaa_get_stats64(struct net_device *net_dev,
  		for (j = 0; j < numstats; j++)
  			netstats[j] += cpustats[j];
  	}
@@ -41,7 +44,7 @@ index f890101..1de740e 100644
  }
  
  static int dpaa_setup_tc_mqprio(struct net_device *net_dev, void *type_data)
-@@ -707,6 +715,22 @@ int dpaa_unregister_flow_offload_handler(const struct dpaa_flow_offload_ops *ops
+@@ -706,6 +714,22 @@ int dpaa_unregister_flow_offload_handler(const struct dpaa_flow_offload_ops *ops
  }
  EXPORT_SYMBOL_GPL(dpaa_unregister_flow_offload_handler);
  

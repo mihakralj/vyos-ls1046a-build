@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
-Date: Mon, 05 Oct 2026 00:00:00 +0000
-Subject: [PATCH] fman_pcd: lead VLAN ehash records with 04 + STRIP_ETH_HDR (fixes VLAN translate)
+Date: Mon, 5 Oct 2026 00:00:00 +0000
+Subject: [PATCH] fman_pcd: lead VLAN ehash records with 04 + STRIP_ETH_HDR
+ (fixes VLAN translate)
 
 The 0209 inline VLAN records carried `12 21 42 41 01` without the
 vendor's STRIP_ETH_HDR (0x11). On silicon (.185, 2026-10-05) frames
@@ -31,8 +33,11 @@ ahead of the VLAN ops. Records without VLAN edits stay byte-identical.
 Silicon-validated: VLAN->VLAN translate (pop+push). Push-only and pop-only
 records take the same prefix but are not yet validated on silicon.
 ---
+ .../net/ethernet/freescale/fman/fman_pcd.c    | 20 +++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index 2fdf156..14c5592 100644
+index 5a957bc29..783c2db39 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
 @@ -2359,6 +2359,26 @@ static int fman_pcd_ehash_add_key(struct fman_pcd_ehash_table *t,

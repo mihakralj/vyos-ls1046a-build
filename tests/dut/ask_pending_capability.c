@@ -113,6 +113,12 @@ static void spin_unlock_mock(pthread_mutex_t *m);
 typedef struct { atomic_int value; } atomic_t;
 #define ATOMIC_INIT(v) { .value = ATOMIC_VAR_INIT(v) }
 static void atomic_inc(atomic_t *v) { atomic_fetch_add(&v->value, 1); }
+/* Linux 7.x typed allocators (kzalloc_obj & co.) over the mock kzalloc. */
+#ifndef kzalloc_obj
+#define kzalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#define kzalloc_objs(x, n, ...) kzalloc(sizeof(x) * (n), 0)
+#define kmalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#endif
 static void *kzalloc(size_t n, int flags) { return calloc(1, n); }
 static void kfree(void *p) { free(p); }
 

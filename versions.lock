@@ -1,54 +1,100 @@
-# versions.lock — pinned inputs for the consumer build pipeline.
+# versions.lock — build-time resolver for upstream inputs (trixie branch).
 #
-# This file is the only kernel pin (T-FR-C1/C2). Every build uses it:
-# bin/ci-setup-vyos-build.sh writes KERNEL_VERSION/KERNEL_REVISION into the
-# pinned vyos-build data/defaults.toml, so no consumer reads upstream's value.
-# .github/workflows/sync-versions-lock.yml only reports upstream drift daily;
-# bump deliberately with:
-#     bash kernel/common/scripts/sync-kernel-version.sh --fetch --update
-# The main publish job (auto-build.yml) writes back the kernel it built.
+# Despite the historical file name this is NOT a lock: nothing is pinned.
+# Every value below is resolved from live upstream when this file is sourced,
+# so each build uses latest vyos-build@rolling, latest Linux 7.x (stable or
+# RC) and the newest Debian packaging tags. Resolved values are exported for
+# the build and recorded in its manifest/logs for traceability only. An
+# explicit env var still wins (e.g. `KERNEL_VERSION=7.4-rc5 bash …`).
 #
-# Sourced by kernel/common/scripts/*. Each variable uses `: "${VAR:=...}"` so
-# an env-var override (e.g. `KERNEL_VERSION=6.18.64 bash …`) wins over the
-# default.
+# Resolution fails hard: a missing branch, tag or release aborts the build
+# instead of silently falling back to a stale value.
+
+_vl_die() { echo "versions.lock: ERROR — $*" >&2; return 1; }
+
+# Newest debian/<ver> tag of a salsa repo: "<tag> <peeled-sha>".
+_vl_latest_debian_tag() {
+    local repo="$1" line
+    line=$(git ls-remote --tags --sort=-v:refname "$repo" 'debian/*' 2>/dev/null |
+        awk '!found && $2 ~ /\^\{\}$/ && $2 !~ /~/ { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2, $1; found = 1 }')
+    [[ -n "$line" ]] || _vl_die "no debian/* tag in $repo" || return 1
+    printf '%s\n' "$line"
+}
+
+# Latest Linux 7.x release (stable or RC) from kernel.org.
+_vl_latest_kernel() {
+    curl -fsSL --max-time 30 https://www.kernel.org/releases.json | python3 -c '
+import json, re, sys
+best = None
+for rel in json.load(sys.stdin)["releases"]:
+    v = rel.get("version") or ""
+    m = re.fullmatch(r"7\.(\d+)(?:\.(\d+))?(?:-rc(\d+))?", v)
+    if not m:
+        continue
+    key = (int(m[1]), int(m[2] or 0), 0 if m[3] else 1, int(m[3] or 0))
+    if best is None or key > best[0]:
+        best = (key, v)
+if best is None:
+    sys.exit(1)
+print(best[1])
+'
+}
 
 # ── Kernel ─────────────────────────────────────────────────────────────
-: "${KERNEL_VERSION:=6.18.65}"
-: "${KERNEL_SERIES:=6.18}"
+if [[ -z "${KERNEL_VERSION:-}" ]]; then
+    KERNEL_VERSION=$(_vl_latest_kernel) || _vl_die "cannot resolve Linux 7.x from kernel.org" || return 1
+fi
+# Series is X.Y for both X.Y.Z and X.Y[.Z]-rcN.
+_vl_kbase="${KERNEL_VERSION%%-rc*}"
+: "${KERNEL_SERIES:=$(cut -d. -f1-2 <<<"$_vl_kbase")}"
 # VyOS internal revision (vyos-build T9591): release = <version>-<revision>-vyos.
 : "${KERNEL_REVISION:=1}"
 export KERNEL_VERSION KERNEL_SERIES KERNEL_REVISION
-# Next Frontier ladder step (T-FR-K1): the weekly patch-rot check replays the
-# stack on the newest stable tag of this series (advisory).
-: "${FRONTIER_KERNEL_SERIES:=7.3}"
-export FRONTIER_KERNEL_SERIES
+unset _vl_kbase
 
-# ── vyos-build (T-OA-B4 pinned input) ──────────────────────────────────
-# Pinned upstream vyos/vyos-build commit SHA so builds are reproducible
-# instead of following a moving rolling HEAD. Update deliberately after
-# checking data/vyos-build-*.patch and kernel_version compatibility.
-: "${VYOS_BUILD_COMMIT:=22325421cc64772cae9f358593874641d4bffcf2}"
-export VYOS_BUILD_COMMIT
+# ── vyos-build / vyos-1x (branch heads) ──────────────────────────────────
+: "${VYOS_BUILD_REF:=rolling}"
+: "${VYOS1X_REF:=rolling}"
+if [[ -z "${VYOS_BUILD_COMMIT:-}" ]]; then
+    VYOS_BUILD_COMMIT=$(git ls-remote https://github.com/vyos/vyos-build.git "refs/heads/$VYOS_BUILD_REF" | cut -f1)
+    [[ -n "$VYOS_BUILD_COMMIT" ]] || _vl_die "vyos-build branch $VYOS_BUILD_REF not found" || return 1
+fi
+export VYOS_BUILD_REF VYOS_BUILD_COMMIT VYOS1X_REF
 
-# ── strongSwan (T-OA-B9 security update: 6.1.0 fixes CVE-2026-78123..78135) ──
-: "${STRONGSWAN_TAG:=debian/6.1.0-2}"
-: "${STRONGSWAN_COMMIT:=1dd7e0f9c3e2e2ba224c7707242fb876d41c2455}"
-: "${STRONGSWAN_PKG_VER:=6.1.0-2+vyos0}"
+# ── strongSwan (latest Debian packaging tag) ─────────────────────────────
+if [[ -z "${STRONGSWAN_TAG:-}" || -z "${STRONGSWAN_COMMIT:-}" ]]; then
+    read -r STRONGSWAN_TAG STRONGSWAN_COMMIT < <(_vl_latest_debian_tag https://salsa.debian.org/debian/strongswan.git)
+    [[ -n "${STRONGSWAN_COMMIT:-}" ]] || return 1
+fi
+: "${STRONGSWAN_PKG_VER:=${STRONGSWAN_TAG#debian/}+vyos0}"
 export STRONGSWAN_TAG STRONGSWAN_COMMIT STRONGSWAN_PKG_VER
 
-# ── OpenSSH (T-FR-PQ4: mlkem768x25519-sha256, built on bookworm) ─────────
-# Debian unstable packaging commit (salsa ssh-team/openssh master).
-: "${OPENSSH_COMMIT:=9445cf858d795b70cc8289d816f0f0e4d5cef06d}"
-: "${OPENSSH_DEB_VER:=1:10.6p2-1}"
-: "${OPENSSH_PKG_VER:=1:10.6p2-1+vyos0}"
+# ── OpenSSH (salsa ssh-team/openssh default-branch HEAD) ─────────────────
+if [[ -z "${OPENSSH_COMMIT:-}" ]]; then
+    OPENSSH_COMMIT=$(git ls-remote https://salsa.debian.org/ssh-team/openssh.git HEAD | cut -f1)
+    [[ -n "$OPENSSH_COMMIT" ]] || _vl_die "cannot resolve openssh HEAD" || return 1
+fi
+if [[ -z "${OPENSSH_DEB_VER:-}" ]]; then
+    OPENSSH_DEB_VER=$(curl -fsSL --max-time 30 \
+        "https://salsa.debian.org/ssh-team/openssh/-/raw/${OPENSSH_COMMIT}/debian/changelog" |
+        sed -n '1s/^[^(]*(\([^)]*\)).*/\1/p')
+    [[ -n "$OPENSSH_DEB_VER" ]] || _vl_die "cannot read openssh changelog at $OPENSSH_COMMIT" || return 1
+fi
+: "${OPENSSH_PKG_VER:=${OPENSSH_DEB_VER}+vyos0}"
 export OPENSSH_COMMIT OPENSSH_DEB_VER OPENSSH_PKG_VER
 
-# ── wireguard-tools (T-FR-N1: current release on bookworm) ──────────────
-: "${WIREGUARD_TOOLS_TAG:=debian/1.0.20260223-2}"
-: "${WIREGUARD_TOOLS_COMMIT:=6d5a599288e7b3cd732d7984e0ccee1cf0e4433c}"
-: "${WIREGUARD_TOOLS_PKG_VER:=1.0.20260223-2+vyos0}"
+# ── wireguard-tools (latest Debian packaging tag) ────────────────────────
+if [[ -z "${WIREGUARD_TOOLS_TAG:-}" || -z "${WIREGUARD_TOOLS_COMMIT:-}" ]]; then
+    read -r WIREGUARD_TOOLS_TAG WIREGUARD_TOOLS_COMMIT < <(_vl_latest_debian_tag https://salsa.debian.org/debian/wireguard.git)
+    [[ -n "${WIREGUARD_TOOLS_COMMIT:-}" ]] || return 1
+fi
+: "${WIREGUARD_TOOLS_PKG_VER:=${WIREGUARD_TOOLS_TAG#debian/}+vyos0}"
 export WIREGUARD_TOOLS_TAG WIREGUARD_TOOLS_COMMIT WIREGUARD_TOOLS_PKG_VER
 
-# ── Cross-compile (skipped automatically when uname -m == aarch64) ─────
+# ── Debian base ──────────────────────────────────────────────────────────
+: "${DEBIAN_DIST:=trixie}"
+export DEBIAN_DIST
+
+# ── Native build arch ────────────────────────────────────────────────────
 : "${ARCH:=arm64}"
 export ARCH

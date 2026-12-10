@@ -1,5 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:12 +0000
+Subject: [PATCH] 0116-fman-pcd-cc-fmctl-enq-params-page
+
+---
+ .../net/ethernet/freescale/fman/fman_pcd_cc.c | 73 +++++++++++++++++--
+ .../freescale/fman/fman_pcd_cc_test.c         |  2 +
+ .../net/ethernet/freescale/fman/fman_port.c   | 56 ++++++++++++++
+ .../net/ethernet/freescale/fman/fman_port.h   |  5 ++
+ include/linux/fsl/fman_pcd.h                  | 14 ++++
+ 5 files changed, 144 insertions(+), 6 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
-index 767c402..e6baf0d 100644
+index ce4f4645a..63648752b 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 @@ -61,6 +61,7 @@
@@ -123,7 +136,7 @@ index 767c402..e6baf0d 100644
  {
  	struct fman_pcd *pcd = t->pcd;
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
-index 24251a4..6d88d1a 100644
+index 24251a431..6d88d1a7f 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
 @@ -119,6 +119,8 @@ static int cc_test_install(struct fman_pcd *pcd, const char *args)
@@ -136,7 +149,7 @@ index 24251a4..6d88d1a 100644
  		err = fman_port_set_cc_base(rxport, cc_base);
  	if (!err) {
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
-index b8bb2f3..c50c2e7 100644
+index d284e21c7..a7acfbd64 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
 @@ -425,6 +425,7 @@ struct fman_port_dts_params {
@@ -147,7 +160,7 @@ index b8bb2f3..c50c2e7 100644
  	struct device *dev;
  	struct fman_rev_info rev_info;
  	u8 port_id;
-@@ -1634,6 +1635,61 @@ int fman_port_set_cc_base(struct fman_port *port, u32 cc_muram_off)
+@@ -1623,6 +1624,61 @@ int fman_port_set_cc_base(struct fman_port *port, u32 cc_muram_off)
  }
  EXPORT_SYMBOL_GPL(fman_port_set_cc_base);
  
@@ -210,7 +223,7 @@ index b8bb2f3..c50c2e7 100644
   * fman_port_init
   * @port:	A pointer to a FM Port module.
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.h b/drivers/net/ethernet/freescale/fman/fman_port.h
-index ceebdec..2cb0342 100644
+index ceebdecf5..2cb034225 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.h
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.h
 @@ -168,4 +168,9 @@ int fman_port_set_cc_base(struct fman_port *port, u32 cc_muram_off);
@@ -224,7 +237,7 @@ index ceebdec..2cb0342 100644
 +
  #endif /* __FMAN_PORT_H */
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index 7072557..7a1f8dc 100644
+index 707255720..7a1f8dc48 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
 @@ -391,9 +391,23 @@ struct fman_pcd_cc_hw_spec {

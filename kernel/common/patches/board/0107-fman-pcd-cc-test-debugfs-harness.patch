@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A CI <ci@vyos-ls1046a>
-Date: Tue, 10 Jun 2026 01:20:00 +0000
+Date: Wed, 10 Jun 2026 01:20:00 +0000
 Subject: [PATCH] fman: add debugfs CC steering test harness (M3-3b
  DUT-validation trigger)
 
@@ -36,18 +36,17 @@ when unused, no new EXPORT_SYMBOLs.
 Native arm64 compile of fman/: 0 warnings, 0 errors;
 fman_pcd_cc_test.o links into built-in.a.
 ---
+ drivers/net/ethernet/freescale/fman/Makefile  |  2 +-
+ .../net/ethernet/freescale/fman/fman_pcd.c    |  4 ++-
+ .../net/ethernet/freescale/fman/fman_pcd_cc.c | 27 +++++++++++++++++++
+ .../freescale/fman/fman_pcd_internal.h        |  7 +++++
+ 4 files changed, 38 insertions(+), 2 deletions(-)
 
-patch-series-cleanup (2026-09-11): split. New file(s) below moved to
-kernel/common/files/ as plain tracked source (a 'new file mode' hunk IS
-the file's content, so tracking it directly carries no diff-drift risk
-vs upstream); copied into place by ci-setup-kernel.sh before this
-(now much smaller) patch applies. New files that moved:
-  drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
----
 diff --git a/drivers/net/ethernet/freescale/fman/Makefile b/drivers/net/ethernet/freescale/fman/Makefile
+index 660fdef6c..1a3a3d490 100644
 --- a/drivers/net/ethernet/freescale/fman/Makefile
 +++ b/drivers/net/ethernet/freescale/fman/Makefile
-@@ -6,6 +6,6 @@
+@@ -6,6 +6,6 @@ obj-$(CONFIG_FSL_FMAN) += fsl_dpaa_fman_port.o
  obj-$(CONFIG_FSL_FMAN) += fsl_dpaa_mac.o
  
  fsl_dpaa_fman-objs	:= fman_muram.o fman.o fman_sp.o fman_keygen.o
@@ -56,9 +55,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/Makefile b/drivers/net/ethernet
  fsl_dpaa_fman_port-objs := fman_port.o
  fsl_dpaa_mac-objs:= mac.o fman_dtsec.o fman_memac.o fman_tgec.o
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
+index 0ac38e09b..73becad51 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-@@ -275,10 +275,12 @@
+@@ -275,10 +275,12 @@ struct fman_pcd *fman_pcd_init(struct fman *fman)
  		snprintf(name, sizeof(name), "%d", fman_get_id(fman));
  		pcd->debugfs_dir = debugfs_create_dir(name,
  						      fman_pcd_debugfs_root);
@@ -73,6 +73,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  
  	dev_info(fman_get_dev(fman),
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
+index 2cd19c57b..31ad0e2f5 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 @@ -55,6 +55,7 @@
@@ -83,10 +84,11 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
  #include <linux/types.h>
  
  #include <linux/fsl/fman_pcd.h>
-@@ -403,6 +404,32 @@
+@@ -402,6 +403,32 @@ u32 fman_pcd_cc_tree_group_table_off(const struct fman_pcd_cc_tree *t)
+ 	return t ? (u32)t->group_off : 0;
  }
  
- /*
++/*
 + * fman_pcd_cc_seq_dump() - one summary line per installed CC tree.
 + * Debug helper for the cc_test debugfs node (fman_pcd_cc_test.c); keeps
 + * struct fman_pcd_cc_tree private to this TU.  Intra-module, not exported.
@@ -112,14 +114,14 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
 +	mutex_unlock(fman_pcd_get_lock(pcd));
 +}
 +
-+/*
+ /*
   * fman_pcd_cc_static_get_base() - fetch the MURAM byte offset of a port's
   * installed static CC tree root (its group table).
-  *
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h b/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h
+index 66fdb7152..a65d887a5 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h
-@@ -48,4 +48,11 @@
+@@ -48,4 +48,11 @@ struct list_head *fman_pcd_get_replic_list(struct fman_pcd *pcd);
  struct fman_pcd_cc_tree;
  u32 fman_pcd_cc_tree_group_table_off(const struct fman_pcd_cc_tree *t);
  

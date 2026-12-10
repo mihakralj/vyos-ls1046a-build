@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Wed, 26 Aug 2026 00:00:00 +0000
-Subject: [PATCH] dpaa: AF_XDP qmap debugfs/channels, RX eligibility, NAPI refill, TX ZC backpressure
+Subject: [PATCH] dpaa: AF_XDP qmap debugfs/channels, RX eligibility, NAPI
+ refill, TX ZC backpressure
 
 Consolidates 0082 (qmap-debugfs-dedicated-channels) + 0083
 (rx-xsk-branch-eligibility-probe) + 0084 (napi-hooked-bman-refill) +
@@ -19,10 +21,16 @@ dpaa_flavor.h.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 140 ++++++++++++++++--
+ .../net/ethernet/freescale/dpaa/dpaa_eth.h    |  75 +++++++++-
+ .../ethernet/freescale/dpaa/dpaa_ethtool.c    |   4 +
+ 3 files changed, 204 insertions(+), 15 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+index a9a736abc..b7b8527bc 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -166,8 +166,6 @@
+@@ -165,8 +165,6 @@ MODULE_PARM_DESC(tx_timeout, "The Tx timeout in ms");
  #define DPAA_RX_PRIV_DATA_SIZE DPAA_RX_PRIV_DATA_DEFAULT_SIZE
  #endif
  
@@ -31,7 +39,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  #define DPAA_ENQUEUE_RETRIES	100000
  
  enum port_type {RX, TX};
-@@ -981,12 +979,66 @@
+@@ -979,12 +977,66 @@ static int dpaa_fq_setup(struct dpaa_priv *priv,
  		case FQ_TYPE_RX_ERROR:
  			dpaa_setup_ingress(priv, fq, &fq_cbs->rx_errq);
  			break;
@@ -100,7 +108,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  		case FQ_TYPE_TX:
  			dpaa_setup_egress(priv, fq, tx_port,
  					  &fq_cbs->egress_ern);
-@@ -2454,11 +2506,35 @@
+@@ -2452,11 +2504,35 @@ static int dpaa_eth_poll(struct napi_struct *napi, int budget)
  		 * a single NULL deref under RCU, no behaviour change.
  		 * Spec sec 5.4 RX path step 5.
  		 */
@@ -141,7 +149,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  
  		qman_p_irqsource_add(np->p, QM_PIRQ_DQRI);
  	} else if (np->down) {
-@@ -2476,6 +2552,31 @@
+@@ -2474,6 +2550,31 @@ static void dpaa_tx_conf(struct net_device *net_dev,
  {
  	struct sk_buff	*skb;
  
@@ -173,7 +181,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  	if (unlikely(be32_to_cpu(fd->status) & FM_FD_STAT_TX_ERRORS)) {
  		if (net_ratelimit())
  			netif_warn(priv, hw, net_dev, "FD status = 0x%08x\n",
-@@ -2733,6 +2834,27 @@
+@@ -2731,6 +2832,27 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
  	if (!dpaa_bp)
  		return qman_cb_dqrr_consume;
  
@@ -202,9 +210,10 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  	trace_dpaa_rx_fd(net_dev, fq, &dq->fd);
  
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
+index 0e0d25cdc..2bc4ac0d7 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
-@@ -133,6 +133,13 @@
+@@ -133,6 +133,13 @@ struct dpaa_qmgmt_ops;
  
  /* AF_XDP zerocopy constants (Phase 2). See spec sec 5.3. */
  #define DPAA1_XSK_MAX_QBANDS        4
@@ -218,7 +227,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethern
  #define DPAA1_XSK_INITIAL_SEED      8192
  #define DPAA1_XSK_REFILL_THRESHOLD  256
  #define DPAA1_XSK_MIN_DEPTH         64
-@@ -249,7 +256,39 @@
+@@ -249,7 +256,39 @@ struct dpaa_priv {
  	u64 xsk_mtu_reject;
  	u64 xsk_pamu_window_fail;
  
@@ -259,7 +268,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethern
  	 * Populated by the flavor module's pcd_ops->install. With no flavor
  	 * module loaded the array stays zeroed and the spec's "qmap[]
  	 * empty" branch is taken (single-queue mainline behaviour).
-@@ -275,12 +314,36 @@
+@@ -275,12 +314,36 @@ struct dpaa_priv {
   */
  static inline u16 dpaa_fq_to_qband(struct dpaa_priv *priv, u32 fqid)
  {
@@ -267,8 +276,6 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethern
 -	 * and per-qband distribution stride, every FQID maps to qband 0
 -	 * (kernel-domain default). The flavor module replaces this
 -	 * inline at runtime via the qmgmt_ops dispatch (spec sec 5.4).
--	 */
--	(void)fqid;
 +	/* M3-3 step 3 (patch 0083): real PCD-FQID -> qband mapping using
 +	 * the contiguous-banding qmap[].fqid_base populated by dpaa_fq_setup()
 +	 * at probe time (patch 0082b). Each band owns DPAA_ETH_PCD_RXQ_NUM /
@@ -281,7 +288,8 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethern
 +	 * FQIDs outside every band's range (kernel-domain default FQs etc.)
 +	 * map to band 0 -- the kernel-domain default -- so callers can safely
 +	 * use the result as an array index into priv->xsk_pool[].
-+	 */
+ 	 */
+-	(void)fqid;
 +	unsigned int n = priv->xsk_max_qbands;
 +	u32 stride;
 +	u16 b;
@@ -303,9 +311,10 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethern
  }
  
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
+index 0be0ce8d6..a283e6d1d 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
-@@ -67,6 +67,10 @@
+@@ -67,6 +67,10 @@ static char dpaa_stats_xsk[][ETH_GSTRING_LEN] = {
  	"xsk_headroom_reject",
  	"xsk_mtu_reject",
  	"xsk_pamu_window_fail",

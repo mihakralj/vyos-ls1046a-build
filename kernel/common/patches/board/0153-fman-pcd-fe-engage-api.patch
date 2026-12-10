@@ -1,8 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:25 +0000
+Subject: [PATCH] 0153-fman-pcd-fe-engage-api
+
+---
+ .../net/ethernet/freescale/fman/fman_pcd.c    | 121 ++++++++++++++++++
+ include/linux/fsl/fman_pcd.h                  |  28 ++++
+ 2 files changed, 149 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index ff82979dd..5e9af64cf 100644
+index 6b20805a2..2b0e61bd1 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-@@ -1872,6 +1872,9 @@ static void fman_pcd_ehash_flow_clear_all(struct fman_pcd *pcd)
+@@ -1876,6 +1876,9 @@ static void fman_pcd_ehash_flow_clear_all(struct fman_pcd *pcd)
  {
  	struct fman_pcd_ehash_table *t;
  
@@ -12,7 +22,7 @@ index ff82979dd..5e9af64cf 100644
  	list_for_each_entry(t, &pcd->fe_ehash_tables, node)
  		fman_pcd_ehash_flow_drain(t);
  }
-@@ -2409,6 +2412,124 @@ static const struct file_operations fman_pcd_fe_arm_fops = {
+@@ -2421,6 +2424,124 @@ static const struct file_operations fman_pcd_fe_arm_fops = {
  	.release	= single_release,
  };
  
@@ -138,7 +148,7 @@ index ff82979dd..5e9af64cf 100644
   * fman_pcd_init() - initialise the PCD subsystem for an FMan instance.
   * @fman: parent FMan controller.  Must have a live MURAM pool (mainline
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index 0cd3c8e64..7e452ce07 100644
+index a0645404b..2ff7392c7 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
 @@ -318,6 +318,34 @@ int fman_pcd_kg_port_arm_fe(struct fman_pcd *pcd, u8 hw_port_id,

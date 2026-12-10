@@ -1,5 +1,15 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:32 +0000
+Subject: [PATCH] 4013-dpaa-wgfp-lab-sink-fqs
+
+---
+ drivers/net/ethernet/freescale/dpaa/Makefile  |  2 +-
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 33 +++++++++++++++++++
+ 2 files changed, 34 insertions(+), 1 deletion(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/Makefile b/drivers/net/ethernet/freescale/dpaa/Makefile
-index a9db7114b0b4..fae463b9d7eb 100644
+index a9db7114b..fae463b9d 100644
 --- a/drivers/net/ethernet/freescale/dpaa/Makefile
 +++ b/drivers/net/ethernet/freescale/dpaa/Makefile
 @@ -9,7 +9,7 @@ ccflags-y += -I$(FMAN)
@@ -12,10 +22,10 @@ index a9db7114b0b4..fae463b9d7eb 100644
  fsl_dpa-$(CONFIG_DPAA_HW_CC_STEERING) += dpaa_fman_caps.o
  fsl_dpa-$(CONFIG_DPAA_HW_CEETM) += dpaa_ceetm.o
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index f086c296d1c3..620904d6099a 100644
+index 76f1d740d..3a9775720 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -2132,6 +2132,39 @@ static void dpaa_fd_release(const struct net_device *net_dev,
+@@ -1890,6 +1890,39 @@ static void dpaa_fd_release(const struct net_device *net_dev,
  	dpaa_bman_release(dpaa_bp, &bmb, 1);
  }
  

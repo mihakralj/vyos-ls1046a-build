@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A CI <ci@vyos-ls1046a>
-Date: Tue, 10 Jun 2026 00:45:00 +0000
+Date: Wed, 10 Jun 2026 00:45:00 +0000
 Subject: [PATCH] fman/dpaa: wire CC steering end-to-end via the HW-proven
  KGSE_CCBS graft (M3-3b)
 
@@ -58,8 +58,16 @@ M3-3b acceptance (spec sec 5.4): CC tree installs an exact-match key, RX
 FQ steers, MURAM allocate->free proven on DUT - the install/steer halves
 are now both wired; DUT validation is the remaining step.
 ---
+ .../net/ethernet/freescale/fman/fman_keygen.c |  46 +++---
+ .../freescale/fman/fman_keygen_internal.h     |   7 +-
+ .../net/ethernet/freescale/fman/fman_pcd_cc.c |  11 ++
+ .../freescale/fman/fman_pcd_internal.h        |   6 +
+ .../net/ethernet/freescale/fman/fman_pcd_kg.c | 137 ++++++++++++++++--
+ include/linux/fsl/fman_pcd.h                  |  39 ++++-
+ 6 files changed, 205 insertions(+), 41 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_keygen.c b/drivers/net/ethernet/freescale/fman/fman_keygen.c
-index 3c6cd3e..e4c488e 100644
+index 219b4efff..beb3ad8ce 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_keygen.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_keygen.c
 @@ -109,16 +109,20 @@
@@ -132,7 +140,7 @@ index 3c6cd3e..e4c488e 100644
  	if (enable && scheme->next_engine == 2)
  		scheme_regs.kgse_ccbs = scheme->cc_bits_sel;
 diff --git a/drivers/net/ethernet/freescale/fman/fman_keygen_internal.h b/drivers/net/ethernet/freescale/fman/fman_keygen_internal.h
-index ff96553..a78fedd5 100644
+index ff9655361..a78fedd51 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_keygen_internal.h
 +++ b/drivers/net/ethernet/freescale/fman/fman_keygen_internal.h
 @@ -89,9 +89,10 @@ struct keygen_scheme {
@@ -150,10 +158,10 @@ index ff96553..a78fedd5 100644
  };
  
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
-index b9492be..cbf79c2 100644
+index b724e7a36..2cd19c57b 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
-@@ -382,6 +382,17 @@ void fman_pcd_cc_static_destroy(struct fman_pcd *pcd, u8 port_id)
+@@ -391,6 +391,17 @@ void fman_pcd_cc_static_destroy(struct fman_pcd *pcd, u8 port_id)
  }
  EXPORT_SYMBOL_GPL(fman_pcd_cc_static_destroy);
  
@@ -172,7 +180,7 @@ index b9492be..cbf79c2 100644
   * fman_pcd_cc_static_get_base() - fetch the MURAM byte offset of a port's
   * installed static CC tree root (its group table).
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h b/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h
-index ff948fd..66fdb71 100644
+index ff948fdad..66fdb7152 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h
 @@ -42,4 +42,10 @@ struct list_head *fman_pcd_get_manip_list(struct fman_pcd *pcd);
@@ -187,7 +195,7 @@ index ff948fd..66fdb71 100644
 +
  #endif /* __FMAN_PCD_INTERNAL_H */
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
-index d260f66..aed5d84 100644
+index d260f662b..67179d389 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 @@ -380,6 +380,8 @@ int fman_pcd_kg_attach_cc(struct fman_pcd_kg_scheme *scheme,
@@ -359,7 +367,7 @@ index d260f66..aed5d84 100644
 +}
 +EXPORT_SYMBOL_GPL(fman_pcd_kg_port_detach_cc);
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index 96563a3..41f4b3b 100644
+index 96563a3e5..41f4b3be4 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
 @@ -238,15 +238,46 @@ int fman_pcd_kg_port_detach_policer(struct fman_pcd *pcd, u8 hw_port_id);

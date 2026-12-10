@@ -1,3 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:10 +0000
+Subject: [PATCH] 0113-fman-pcd-dcsr-error-taps
+
 patch-series-cleanup (2026-09-11): split. New file(s) below moved to
 kernel/common/files/ as plain tracked source (a 'new file mode' hunk IS
 the file's content, so tracking it directly carries no diff-drift risk
@@ -5,10 +10,16 @@ vs upstream); copied into place by ci-setup-kernel.sh before this
 (now much smaller) patch applies. New files that moved:
   drivers/net/ethernet/freescale/fman/fman_pcd_dcsr.c
 ---
+ drivers/net/ethernet/freescale/fman/Makefile            | 2 +-
+ drivers/net/ethernet/freescale/fman/fman_pcd.c          | 1 +
+ drivers/net/ethernet/freescale/fman/fman_pcd_internal.h | 4 ++++
+ 3 files changed, 6 insertions(+), 1 deletion(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/Makefile b/drivers/net/ethernet/freescale/fman/Makefile
+index 1a3a3d490..d448d162e 100644
 --- a/drivers/net/ethernet/freescale/fman/Makefile
 +++ b/drivers/net/ethernet/freescale/fman/Makefile
-@@ -6,6 +6,6 @@
+@@ -6,6 +6,6 @@ obj-$(CONFIG_FSL_FMAN) += fsl_dpaa_fman_port.o
  obj-$(CONFIG_FSL_FMAN) += fsl_dpaa_mac.o
  
  fsl_dpaa_fman-objs	:= fman_muram.o fman.o fman_sp.o fman_keygen.o
@@ -17,9 +28,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/Makefile b/drivers/net/ethernet
  fsl_dpaa_fman_port-objs := fman_port.o
  fsl_dpaa_mac-objs:= mac.o fman_dtsec.o fman_memac.o fman_tgec.o
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
+index 73becad51..1fe375352 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-@@ -280,6 +280,7 @@
+@@ -280,6 +280,7 @@ struct fman_pcd *fman_pcd_init(struct fman *fman)
  					    pcd->debugfs_dir, pcd,
  					    &fman_pcd_muram_budget_fops);
  			fman_pcd_cc_test_debugfs_init(pcd->debugfs_dir, pcd);
@@ -28,9 +40,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  	}
  
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h b/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h
+index a65d887a5..16dfc279e 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h
-@@ -55,4 +55,8 @@
+@@ -55,4 +55,8 @@ void fman_pcd_cc_seq_dump(struct fman_pcd *pcd, struct seq_file *m);
  void fman_pcd_cc_test_debugfs_init(struct dentry *parent,
  				   struct fman_pcd *pcd);
  

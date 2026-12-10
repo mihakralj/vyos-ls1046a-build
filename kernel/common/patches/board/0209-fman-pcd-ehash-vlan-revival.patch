@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
-Date: Sat, 03 Oct 2026 00:00:00 +0000
-Subject: [PATCH] fman_pcd: revive ehash+inline-opcode VLAN (T-M6-8d), align with vendor fill_actions()
+Date: Sat, 3 Oct 2026 00:00:00 +0000
+Subject: [PATCH] fman_pcd: revive ehash+inline-opcode VLAN (T-M6-8d), align
+ with vendor fill_actions()
 
 Today's deep review of the vendor SDK that's actually proven to sustain
 VLAN on this silicon (/mnt/builds/ASK, cdx/cmm/dpa_app, the stack
@@ -73,8 +75,12 @@ proven function; gated so the no-VLAN record path is byte-identical;
 known failure mode if the old freeze recurs is a clean stall after
 ~21 packets, not a wedge/crash, per the extensive prior P0 campaign)
 ---
+ .../net/ethernet/freescale/fman/fman_pcd.c    | 98 +++++++++++++++----
+ include/linux/fsl/fman_pcd.h                  | 21 ++++
+ 2 files changed, 101 insertions(+), 18 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index 36ee7220f7ac..2fdf15651510 100644
+index d1107bfe7..5a957bc29 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
 @@ -2252,24 +2252,29 @@ static int fman_pcd_ehash_add_key(struct fman_pcd_ehash_table *t,
@@ -229,7 +235,7 @@ index 36ee7220f7ac..2fdf15651510 100644
  			enqueue_off = l2poff + 20;	/* after L2 (ALIGN(4+14,4)) */
  		} else {
  			/* Byte-identical F-197 RX-reinjection terminal. */
-@@ -2937,7 +2992,7 @@ static ssize_t fman_pcd_fe_flow_write(struct file *file,
+@@ -2951,7 +3006,7 @@ static ssize_t fman_pcd_fe_flow_write(struct file *file,
  	err = fman_pcd_ehash_add_key_natwrap_dbgfs(t, key, key_size,
  				     drop ? (u32)pcd->fe_exit_off :
  					    (u32)enq_obj->muram_off, (u32)fqid,
@@ -238,7 +244,7 @@ index 36ee7220f7ac..2fdf15651510 100644
  
  	if (!err) {
  		/* F-177 (T-M3-R Phase 2 item 2): assert FMFP_EXTC[INV0] SYNC
-@@ -5117,6 +5172,12 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
+@@ -5131,6 +5186,12 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
  			.sport  = action->nat_sport,
  			.dport  = action->nat_dport,
  		};
@@ -251,7 +257,7 @@ index 36ee7220f7ac..2fdf15651510 100644
  		int err;
  
  		memcpy(_nat.sip, action->nat_sip, 16);
-@@ -5139,7 +5200,8 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
+@@ -5153,7 +5214,8 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
  						 (u32)rec_ctx, hit_fqid,
  						 false /* F-189(genl-stats-false) */,
  						 l2_dst, l2_src, l2_eth,
@@ -262,7 +268,7 @@ index 36ee7220f7ac..2fdf15651510 100644
  	if (!err) {
  		/* F-177 (T-M3-R Phase 2 item 2): assert FMFP_EXTC[INV0] SYNC
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index 171b8e3f7c2c..c0daa51ffe0d 100644
+index 171b8e3f7..c0daa51ff 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
 @@ -441,6 +441,27 @@ struct fman_pcd_fe_flow_action {

@@ -35,7 +35,7 @@ index a6146fa..4ee7f07 100644
  etc/strongswan.d/charon-cmd/pkcs12.conf
  etc/strongswan.d/charon-cmd/rc2.conf
 diff --git a/debian/rules b/debian/rules
-index 7934345..46eb850 100755
+index 38834d9..81d2cd0 100755
 --- a/debian/rules
 +++ b/debian/rules
 @@ -9,7 +9,8 @@ CONFIGUREARGS_VYOS := --disable-warnings \
@@ -47,4 +47,4 @@ index 7934345..46eb850 100755
 +		--enable-ml
  
  CONFIGUREARGS := --libdir=/usr/lib --libexecdir=/usr/lib \
- 		--enable-addrblock \
+ 		--with-piddir=/run/strongswan \

@@ -98,7 +98,7 @@ grep -iE '^(mcp|httpx|httpx-sse|pydantic-settings|sse-starlette|anyio|pydantic)=
 BASE_VER=$(dpkg-parsechangelog -SVersion 2>/dev/null || echo "2.6")
 NEW_VER="${BASE_VER}${MCP_DEB_SUFFIX}"
 DEBEMAIL="maintainers@vyos.net" DEBFULLNAME="LS1046A MCP integration" \
-  dch --newversion "$NEW_VER" --distribution unstable --force-bad-version \
+  dch --newversion "$NEW_VER" --distribution "${DEBIAN_DIST:-trixie}" --force-bad-version \
       "Add mcp==1.8.1 + deps to the HTTP API virtualenv (LS1046A)" \
   || { echo "ERROR: dch changelog bump failed" >&2; exit 1; }
 
@@ -106,7 +106,7 @@ DEBEMAIL="maintainers@vyos.net" DEBFULLNAME="LS1046A MCP integration" \
 # dh_virtualenv pip-installs requirements.txt into the venv at build time
 # (needs PyPI network — available on the runner). Native aarch64 host → pip
 # fetches the aarch64 pydantic_core wheel automatically. debian/rules already
-# handles the bookworm dh_virtualenv getargspec shim + --use-system-packages.
+# handles the dh_virtualenv getargspec shim + --use-system-packages.
 if ! command -v dh_virtualenv >/dev/null 2>&1; then
   echo "### Installing dh-virtualenv build dep (should already be in ci-install-deps.sh)"
   apt-get install -y --no-install-recommends dh-virtualenv python3-venv python3-pip \

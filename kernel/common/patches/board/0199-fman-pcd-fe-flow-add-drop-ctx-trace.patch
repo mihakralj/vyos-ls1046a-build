@@ -1,4 +1,4 @@
-From 1a2c3d4e5f6071829384756abcdef0123456789 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LS1046A Canonical <canonical@ls1046a-build>
 Date: Sun, 6 Sep 2026 21:30:00 +0000
 Subject: [PATCH] fman: fe_flow_add drop-ctx live trace (F-251)
@@ -23,10 +23,10 @@ Patch-Name: 0199-fman-pcd-fe-flow-add-drop-ctx-trace.patch
  1 file changed, 9 insertions(+)
 
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index 02ba43bc9212..1b2c3d4e5f60 100644
+index 01eef63ca..137fcc999 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-@@ -5113,6 +5113,15 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
+@@ -5127,6 +5127,15 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
  		 * are irrelevant. */
  		unsigned long rec_ctx = action->drop_action ?
  					pcd->fe_exit_off : (u32)enq_obj->muram_off;
@@ -42,5 +42,3 @@ index 02ba43bc9212..1b2c3d4e5f60 100644
  		err = fman_pcd_ehash_add_key(t, action->key, action->key_size,
  						 (u32)rec_ctx, hit_fqid,
  						 false /* F-189(genl-stats-false) */,
---
-2.43.0

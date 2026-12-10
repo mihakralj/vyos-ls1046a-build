@@ -181,6 +181,12 @@ static u32 jhash(const void *key, u32 length, u32 initval)
 
 static bool fail_alloc;
 static int live_allocs;
+/* Linux 7.x typed allocators (kzalloc_obj & co.) over the mock kzalloc. */
+#ifndef kzalloc_obj
+#define kzalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#define kzalloc_objs(x, n, ...) kzalloc(sizeof(x) * (n), 0)
+#define kmalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#endif
 static void *kzalloc(size_t sz, int gfp)
 {
 	(void)gfp;

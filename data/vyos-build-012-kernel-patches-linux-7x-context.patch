@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Frontier <frontier@localhost>
+Date: Wed, 9 Dec 2026 20:02:56 +1300
+Subject: [PATCH] linux-kernel: refresh 7.x patch contexts
+
+Use context shared by the stable and RC source trees for the perf jitdump include fix.
+
+Frontier-Reason: Frontier builds the latest Linux 7.x stable and RC releases, and the bundled devinet, L2TP, and perf patches must apply to their changed source context
+Frontier-Patch-Name: 0002-kernel-patches-linux-7x-context.patch
+Frontier-Upstream: Pending
+Frontier-Drop-When: vyos-build updates the bundled devinet, L2TP, and perf patches for Linux 7.x
+Frontier-Risk-Tier: B
+---
+ .../kernel/0001-linkstate-ip-device-attribute.patch    |  6 +++---
+ .../0004-l2tp-defer-route-at-tunnel-create.patch       |  9 +++++----
+ ...rf-jitdump-include-linux-string.h-for-strlcpy.patch | 10 +++++-----
+ 3 files changed, 13 insertions(+), 12 deletions(-)
+
+diff --git a/scripts/package-build/linux-kernel/patches/kernel/0001-linkstate-ip-device-attribute.patch b/scripts/package-build/linux-kernel/patches/kernel/0001-linkstate-ip-device-attribute.patch
+index 66200a05e36c4bcf2ce7bb4976da5468b8c1381c..3d8daef0d85aed641cf5343f36088f018683b204 100644
+--- a/scripts/package-build/linux-kernel/patches/kernel/0001-linkstate-ip-device-attribute.patch
++++ b/scripts/package-build/linux-kernel/patches/kernel/0001-linkstate-ip-device-attribute.patch
+@@ -101,9 +101,9 @@ index 5374aa7e1ffa..e283e180098b 100644
+ --- a/net/ipv4/devinet.c
+ +++ b/net/ipv4/devinet.c
+ @@ -2651,6 +2651,7 @@ static struct devinet_sysctl_table {
+- 					      "route_localnet"),
+- 		DEVINET_SYSCTL_FLUSHING_ENTRY(DROP_UNICAST_IN_L2_MULTICAST,
+- 					      "drop_unicast_in_l2_multicast"),
++ 					"route_localnet"),
++ 		DEVINET_SYSCTL_RW_ENTRY(DROP_UNICAST_IN_L2_MULTICAST,
++ 					"drop_unicast_in_l2_multicast"),
+ +		DEVINET_SYSCTL_RW_ENTRY(LINKFILTER, "link_filter"),
+  	},
+  };
+diff --git a/scripts/package-build/linux-kernel/patches/kernel/0004-l2tp-defer-route-at-tunnel-create.patch b/scripts/package-build/linux-kernel/patches/kernel/0004-l2tp-defer-route-at-tunnel-create.patch
+index a0766bda01f5bfb500a4a5da9c146c46be971608..e9018ca82bb450f209b279c668ce7db24ab679d8 100644
+--- a/scripts/package-build/linux-kernel/patches/kernel/0004-l2tp-defer-route-at-tunnel-create.patch
++++ b/scripts/package-build/linux-kernel/patches/kernel/0004-l2tp-defer-route-at-tunnel-create.patch
+@@ -137,7 +137,7 @@ index e9565bbdc4f6..ebeda9741c54 100644
+  
+  #include "l2tp_core.h"
+  
+-@@ -328,6 +329,37 @@ static int l2tp_ip_bind(struct sock *sk, struct sockaddr *uaddr, int addr_len)
++@@ -328,7 +329,38 @@ static int l2tp_ip_bind(struct sock *sk, struct sockaddr *uaddr, int addr_len)
+  	return ret;
+  }
+  
+@@ -172,7 +172,8 @@ index e9565bbdc4f6..ebeda9741c54 100644
+ +	return 0;
+ +}
+ +
+- static int l2tp_ip_connect(struct sock *sk, struct sockaddr *uaddr, int addr_len)
++ static int l2tp_ip_connect(struct sock *sk, struct sockaddr_unsized *uaddr,
++ 			   int addr_len)
+  {
+  	struct sockaddr_l2tpip *lsa = (struct sockaddr_l2tpip *)uaddr;
+ @@ -349,6 +381,11 @@ static int l2tp_ip_connect(struct sock *sk, struct sockaddr *uaddr, int addr_len
+@@ -240,7 +241,7 @@ index 2d26d10b6612..0f1701bed9d7 100644
+ +	sin.sin_addr.s_addr = usin->sin6_addr.s6_addr32[3];
+ +	sin.sin_port = usin->sin6_port;
+ +
+-+	err = __ip4_datagram_connect(sk, (struct sockaddr *)&sin, sizeof(sin));
+++	err = __ip4_datagram_connect(sk, (struct sockaddr_unsized *)&sin, sizeof(sin));
+ +	if (err == -ENETUNREACH || err == -EHOSTUNREACH) {
+ +		sk_dst_reset(sk);
+ +		inet->inet_daddr = sin.sin_addr.s_addr;
+@@ -314,7 +315,7 @@ index 2d26d10b6612..0f1701bed9d7 100644
+ +	return 0;
+ +}
+ +
+- static int l2tp_ip6_connect(struct sock *sk, struct sockaddr *uaddr,
++ static int l2tp_ip6_connect(struct sock *sk, struct sockaddr_unsized *uaddr,
+  			    int addr_len)
+  {
+ @@ -418,6 +530,11 @@ static int l2tp_ip6_connect(struct sock *sk, struct sockaddr *uaddr,
+diff --git a/scripts/package-build/linux-kernel/patches/kernel/0006-perf-jitdump-include-linux-string.h-for-strlcpy.patch b/scripts/package-build/linux-kernel/patches/kernel/0006-perf-jitdump-include-linux-string.h-for-strlcpy.patch
+index cea70bde37853c38a8b1c027bb35973b636c7ba6..8bf9220c141fb8d9383b45cb21f240d714b0fb4c 100644
+--- a/scripts/package-build/linux-kernel/patches/kernel/0006-perf-jitdump-include-linux-string.h-for-strlcpy.patch
++++ b/scripts/package-build/linux-kernel/patches/kernel/0006-perf-jitdump-include-linux-string.h-for-strlcpy.patch
+@@ -15,11 +15,11 @@ implementation from tools/lib/string.c.
+ ---
+ --- a/tools/perf/util/jitdump.c	2026-11-23 21:37:40.115313636 +0100
+ +++ b/tools/perf/util/jitdump.c	2026-11-23 21:37:40.117313651 +0100
+-@@ -14,6 +14,7 @@
++@@ -11,6 +11,7 @@
++ #include <inttypes.h>
++ #include <limits.h>
++ #include <byteswap.h>
+++#include <linux/string.h>
+  #include <sys/stat.h>
+  #include <sys/mman.h>
+  #include <linux/stringify.h>
+-+#include <linux/string.h>
+- 
+- #include "event.h"
+- #include "debug.h"

@@ -36,10 +36,10 @@ LAST_ACK, move conntrack to TIME_WAIT as the swallowed ACK would have done.
 Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
 ---
 diff --git a/net/netfilter/nf_flow_table_ip.c b/net/netfilter/nf_flow_table_ip.c
-index 1be506a..4235141 100644
+index 19cafae748ab..bd1e96eb4fdf 100644
 --- a/net/netfilter/nf_flow_table_ip.c
 +++ b/net/netfilter/nf_flow_table_ip.c
-@@ -19,7 +19,23 @@
+@@ -22,7 +22,23 @@
  #include <linux/tcp.h>
  #include <linux/udp.h>
  
@@ -64,7 +64,7 @@ index 1be506a..4235141 100644
  			       struct sk_buff *skb, unsigned int thoff)
  {
  	struct tcphdr *tcph;
-@@ -29,13 +45,34 @@ static int nf_flow_state_check(struct flow_offload *flow, int proto,
+@@ -32,13 +48,34 @@ static int nf_flow_state_check(struct flow_offload *flow, int proto,
  
  	tcph = (void *)(skb_network_header(skb) + thoff);
  	if (tcph->syn && test_bit(NF_FLOW_CLOSING, &flow->flags)) {
@@ -101,7 +101,7 @@ index 1be506a..4235141 100644
  
  	return 0;
  }
-@@ -383,6 +420,7 @@ static int nf_flow_offload_forward(struct nf_flowtable_ctx *ctx,
+@@ -479,6 +516,7 @@ static int nf_flow_offload_forward(struct nf_flowtable_ctx *ctx,
  {
  	enum flow_offload_tuple_dir dir;
  	struct flow_offload *flow;
@@ -109,7 +109,7 @@ index 1be506a..4235141 100644
  	unsigned int thoff, mtu;
  	struct iphdr *iph;
  
-@@ -395,8 +433,9 @@ static int nf_flow_offload_forward(struct nf_flowtable_ctx *ctx,
+@@ -494,8 +532,9 @@ static int nf_flow_offload_forward(struct nf_flowtable_ctx *ctx,
  
  	iph = (struct iphdr *)(skb_network_header(skb) + ctx->offset);
  	thoff = (iph->ihl * 4) + ctx->offset;
@@ -121,7 +121,7 @@ index 1be506a..4235141 100644
  
  	if (!nf_flow_dst_check(&tuplehash->tuple)) {
  		flow_offload_teardown(flow);
-@@ -672,6 +711,7 @@ static int nf_flow_offload_ipv6_forward(struct nf_flowtable_ctx *ctx,
+@@ -1108,6 +1147,7 @@ static int nf_flow_offload_ipv6_forward(struct nf_flowtable_ctx *ctx,
  {
  	enum flow_offload_tuple_dir dir;
  	struct flow_offload *flow;
@@ -129,7 +129,7 @@ index 1be506a..4235141 100644
  	unsigned int thoff, mtu;
  	struct ipv6hdr *ip6h;
  
-@@ -684,8 +724,9 @@ static int nf_flow_offload_ipv6_forward(struct nf_flowtable_ctx *ctx,
+@@ -1123,8 +1163,9 @@ static int nf_flow_offload_ipv6_forward(struct nf_flowtable_ctx *ctx,
  
  	ip6h = (struct ipv6hdr *)(skb_network_header(skb) + ctx->offset);
  	thoff = sizeof(*ip6h) + ctx->offset;
@@ -142,10 +142,10 @@ index 1be506a..4235141 100644
  	if (!nf_flow_dst_check(&tuplehash->tuple)) {
  		flow_offload_teardown(flow);
 diff --git a/net/netfilter/nf_flow_table_offload.c b/net/netfilter/nf_flow_table_offload.c
-index 2af7d64..1bd76c2 100644
+index 246fc95c1b84..48eb3d0f3fa8 100644
 --- a/net/netfilter/nf_flow_table_offload.c
 +++ b/net/netfilter/nf_flow_table_offload.c
-@@ -987,12 +987,33 @@ out:
+@@ -992,12 +992,33 @@ static void flow_offload_work_add(struct flow_offload_work *offload)
  	nf_flow_offload_destroy(flow_rule);
  }
  
@@ -179,7 +179,7 @@ index 2af7d64..1bd76c2 100644
  	set_bit(NF_FLOW_HW_DEAD, &offload->flow->flags);
  }
  
-@@ -1055,6 +1076,20 @@ static void flow_offload_work_handler(struct work_struct *work)
+@@ -1060,6 +1081,20 @@ static void flow_offload_work_handler(struct work_struct *work)
  		default:
  			WARN_ON_ONCE(1);
  	}

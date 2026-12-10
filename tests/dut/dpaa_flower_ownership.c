@@ -49,6 +49,12 @@ static void spin_unlock(spinlock_t *l) { assert(l->held); l->held = 0; }
 
 #define GFP_KERNEL 0
 static int live_allocs;
+/* Linux 7.x typed allocators (kzalloc_obj & co.) over the mock kzalloc. */
+#ifndef kzalloc_obj
+#define kzalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#define kzalloc_objs(x, n, ...) kzalloc(sizeof(x) * (n), 0)
+#define kmalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#endif
 static void *kzalloc(size_t n, int gfp)
 {
 	live_allocs++;

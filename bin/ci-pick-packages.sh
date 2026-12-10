@@ -102,10 +102,10 @@ find packages -name 'ask-modules-*.deb' -exec ls -lh {} \;
 ### T-OA-B1: Enforce full required-package gate across all locally built .debs
 "${GITHUB_WORKSPACE:-..}/bin/ci-check-required-packages.sh" packages
 
-### HOTFIX: Debian bookworm-backports is currently missing libhtp2 arm64 binary
-### but suricata from bookworm-backports depends on it. We fetch it from snapshot.
-echo "### Fetching missing libhtp2 from snapshot.debian.org..."
-curl -sSfL "https://snapshot.debian.org/archive/debian/20260529T053103Z/pool/main/libh/libhtp/libhtp2_0.5.53-1~bpo12%2B1_arm64.deb" -o packages/libhtp2_0.5.53-1~bpo12+1_arm64.deb
-echo "### Downloaded libhtp2:"
-ls -l packages/libhtp2_0.5.53-1~bpo12+1_arm64.deb
+### Trixie ships libhtp2 in main; reject an incomplete host apt index rather
+### than injecting a Bookworm snapshot package into the Trixie ISO.
+if ! apt-cache policy libhtp2 | grep -F "${DEBIAN_DIST:-trixie}/main" >/dev/null; then
+  echo "::error::FATAL: libhtp2 is not available from Debian ${DEBIAN_DIST:-trixie} main" >&2
+  exit 1
+fi
 

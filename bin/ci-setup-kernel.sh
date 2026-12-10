@@ -761,10 +761,9 @@ if [ -n "$_missing" ]; then
 fi
 echo "### Board patch staging-completeness guard: OK"
 
-# Stage critical kernel fix:
-#   120-perf-libperf-asm-headers-srctree.patch — fixes arm64 perf build
-#   failure ("No rule to make target ... tools/perf/libperf/arch/arm64/
-#   include/generated/uapi/asm/unistd_64.h"). Required on kernel 6.18+.
+# 120-perf-libperf-asm-headers-srctree.patch was retired on the frontier
+# branch: Linux 7.x reverted the libperf uapi-asm-generic rule it fixed
+# (upstream 129bb23a6f7d), so arm64 perf no longer needs it.
 #
 # We DO NOT bulk-stage kernel/common/patches/{vyos,fixes}/ because:
 #   - kernel/common/patches/vyos/{001,003}-* are byte-identical duplicates
@@ -775,13 +774,6 @@ echo "### Board patch staging-completeness guard: OK"
 #     below already does the same thing via heredoc echoes — applying
 #     both produces a conflict / duplicate hunks.
 COMMON_FIXES_DIR=kernel/common/patches/fixes
-PERF_HEADERS_PATCH="$COMMON_FIXES_DIR/120-perf-libperf-asm-headers-srctree.patch"
-if [ -f "$PERF_HEADERS_PATCH" ]; then
-    echo "### Staging $(basename "$PERF_HEADERS_PATCH") (arm64 perf build fix)"
-    cp "$PERF_HEADERS_PATCH" "$KERNEL_PATCHES/"
-else
-    echo "WARNING: $PERF_HEADERS_PATCH missing — kernel arm64 perf build will fail"
-fi
 
 # Stage PR14o diagnostic patch:
 #   130-nf-flow-offload-log-alloc-failure.patch — adds a

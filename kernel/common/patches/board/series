@@ -1,512 +1,120 @@
-# VyOS LS1046A kernel patch series — Quilt model.
-# Applied in order by ci-setup-kernel.sh via git apply --3way.
-# Each line is a filename relative to kernel/common/patches/board/.
-# Blank lines and #-comments are ignored.
-# Patches prefixed with # SKIP are intentionally excluded
-# (see BOARD_STAGE_SKIP for the whitelist).
-
-# ── DPAA1 / AF_XDP stack ──
-# 0068–0077: FMan DPAA flavor ops + XDP pool setup
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0068-dpaa-flavor-ops.patch
-# patch-series-cleanup (2026-09-11): squashed 0069(+0069a)+0070+0071+0072.
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0069-dpaa-flavor-ops-hooks-xsk-wakeup-pool-setup-scaffold.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0073-dpaa-af-xdp-pool-skeleton.patch
-# patch-series-cleanup (2026-09-11): squashed 0075a+0075b+0075c.
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0075-dpaa-af-xdp-pool-liodn-attach-bman-seed.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0077-dpaa-xsk-max-qbands-default.patch
-
-# ── AF_XDP observability + NAPI ──
-# 0079–0085: ethtool counters, NAPI distribution, XSK datapath
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0079-dpaa-ethtool-expose-xsk-counters.patch
-# patch-series-cleanup (2026-09-11): squashed 0082(+0082b)+0083+0084+0085.
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0082-dpaa-af-xdp-qmap-eligibility-refill-tx-zc.patch
-
-# ── FMan PCD subsystem bootstrap ──
-# 0086–0091a: FMan capabilities, CC stub, HM stub, policer
-# patch-series-cleanup (2026-09-11): squashed 0086+0086a+0086b.
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0086-dpaa-fman-caps-detection-cc-stub.patch
-# patch-series-cleanup (2026-09-11): squashed 0090+0090a.
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0090-dpaa-fman-hm-stub-productive-structs.patch
-# patch-series-cleanup (2026-09-11): squashed 0091+0091a.
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0091-dpaa-fman-policer-stub-productive-structs.patch
-
-# ── FMan PCD core ──
-# 0092–0100: PCD subsystem, KeyGen, CC, HM, policer
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0092-fman-pcd-subsystem.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0093-dpaa1-true-zc-rx-eligibility-probe.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0094-dpaa1-true-zc-rx-arm-observability.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0095-dpaa1-xsk-fill-ring-guard-audit.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0096-dpaa1-true-zc-rx-recover-readside.patch
-# patch-series-cleanup (2026-09-11): squashed 0097+0098+0099+0100.
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0097-fman-pcd-keygen-cc-hm-plcr-install.patch
-
-# ── DPAA / FMan port primitives ──
-# 0101–0106: VLAN strip, bpool, CC base, KeyGen graft
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0101-dpaa-hw-vlan-strip-ndo-set-features-bridge.patch
-# patch-series-cleanup (2026-09-11): squashed 0102+0102b.
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0102-fman-port-set-rx-bpool-primitive-debug-readback.patch
-# patch-series-cleanup (2026-09-11): squashed 0103a/b/c/e/f/g (no 0103d
-# ever existed -- pre-existing gap, not introduced by this squash).
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0103-dpaa1-true-zc-rx-recovery-and-registration.patch
-# patch-series-cleanup (2026-09-11): squashed 0104+0104a+0104b.
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0104-dpaa-ingress-policer-tc-matchall-bridge.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0105-fman-port-set-cc-base-primitive.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0106-fman-pcd-cc-keygen-graft-wiring.patch
-
-# ── CEETM / ethtool / QMan ──
-# 0107–0112: CC debugfs, per-key FQ, ntuple bridge, CEETM
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0107-fman-pcd-cc-test-debugfs-harness.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0108-fman-pcd-cc-per-key-fq-enqueue-ad.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0109-dpaa-ethtool-ntuple-cc-steering-bridge.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0110-dpaa1-true-zc-rx-napi-only-flush.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0111-qman-ceetm.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0112-dpaa-ceetm-htb.patch
-
-# ── FMan PCD bringup ──
-# 0113–0121: DCSR, realign, SDK convergent, params page, ucode,
-#            CC revert, HM ops, nexthop, export resolvers
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0113-fman-pcd-dcsr-error-taps.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0114-dpaa1-xsk-zc-eligible-realign.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0115-fman-pcd-cc-sdk-convergent-bringup.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0116-fman-pcd-cc-fmctl-enq-params-page.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0117-fman-load-ctrl-microcode.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0118-fman-pcd-cc-revert-ccbs-dispatch.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0119-fman-pcd-hm-l3-forward-ops.patch
-# patch-series-cleanup (2026-09-11): squashed 0121/0121a/0121c-0121l (11
-# incremental review slices) into one patch. See its header for the full
-# list of originals and the CI checkpoints used to verify byte-identical
-# content.
-# Upstream-Status: Inappropriate | Risk-Tier: A (changes live CC match-key format + scheme EKFC)
 0121-fman-cc-hm-vlan-route-support.patch
-# ── FE-VM / ehash / FE chain ──
-# patch-series-cleanup (2026-09-11): squashed 0122-0133 (12 sequential
-# patches building one FE-VM/ehash arc, per this section's own original
-# comment) into one patch. See its header for the CI checkpoints used
-# to verify byte-identical content.
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0122-fman-pcd-fe-vm-chain.patch
-
-# ── CAAM + FE context + TX bypass + manip ──
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0134-caam-qi-share.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0135-fman-pcd-fe-context-build.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0136-fman-port-tx-confirm-bypass.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0137-fman-pcd-manip-create-chain.patch
-
-# ── DPAA fixups ──
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0145-dpaa-flow-offload-backend-slot.patch
-
-# ── KeyGen debug ──
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0148-keygen-debug-ekfc-log.patch
-
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0146-fman-pcd-fe-context-build-integration.patch
-# SKIP 0146 was removed 2026-07-17 — applies cleanly via 3-way merge
-# SKIP 0150 — intentionally excluded (was broken placeholder)
-
-# ── C1a/C1b symmetry inverses (§16.3) ──
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0151-fman-pcd-kg-unbind-detach.patch
-
-# ── MURAM scaffold tracking + leakfix ──
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0152-fman-pcd-fe-scaffold-tracking.patch
-
-# ── FE-VM engage/flow API (ask.ko, replaces 0150) ──
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0153-fman-pcd-fe-engage-api.patch
-
-# ── T1 typing fix (§16.2) ──
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0154-fman-port-lookup-rx-typing.patch
-
-# ── Board-specific patches (4xxx, 1xx) ──
-# Upstream-Status: Inappropriate | Risk-Tier: C
 101-sfp-rollball-phylink-fallback.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 4002-hwmon-ina2xx-add-ina234-support.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 4005-phylink-inband-sfp-fallback.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 4006-dpaa-xdp-rxq-queue-index.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 4007-xhci-ls1046a-dwc3-quirks.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 4009-sfp-oem-rollball-quirk.patch
-
-# ── CPU stuck at 700MHz: clk-qoriq's create_one_cmux() trusts whatever
-#    clksel the core mux register is set to at Linux probe time as the
-#    "rated maximum" and filters out everything faster. NXP's stock
-#    U-Boot pre-selects the fast PLL1 tap before booting Linux; this
-#    project's U-Boot doesn't, so Linux inherits the reset-default slow
-#    tap (PLL2/div2, 700MHz) and permanently excludes the faster,
-#    already-locked-and-running PLL1 taps (confirmed identical RCW +
-#    identical live clk tree vs a board that boots at 1.6GHz). Fixes
-#    cpuinfo_max_freq 700MHz -> 1600MHz. Scoped to ls1046a-clockgen only. ──
-# Upstream-Status: Inappropriate | Risk-Tier: C
 4010-clk-qoriq-ls1046a-cmux-full-range.patch
-
-# ── 4011: wireguard serial-work CPU mask (stage 2c of plans/archive/ask2-wireguard-plan.md) ──
-# WireGuard homes each peer's serial tx/rx worker on CPU
-# peer->internal_id % online_cpus, and internal_id is a global counter, so
-# the serial stage (the single-core bottleneck, about 75% of that core) lands
-# on a different CPU for every new wg0. Measured on .185 (wg-v4 up, 6.18.55):
-# CPU0 0.82, CPU2 0.90, CPU1 1.03, CPU3 1.03 Gbit/s -- CPU0 shares the core with
-# QMan portal 0 RX NAPI. New module parameter wireguard.serial_cpus (ulong
-# bitmask, 0644, default 0 = stock behaviour) restricts the candidate CPUs;
-# e.g. 0xa keeps the serial stage on CPUs 1 and 3. Read only when a peer picks
-# its CPU, so it applies to peers created after the write.
-# Upstream-Status: Pending | Risk-Tier: B
 4011-wireguard-serial-cpu-mask.patch
-
-# ── 4013: WireGuard fast path lab, phase P1 (plans/ASK2-WIREGUARD-FASTPATH-PLAN.md) ──
-# New dpaa_wgfp.c in the DPAA driver (built into fsl_dpa, inert until used):
-# per-CPU frame queues on each CPU's affine channel, drained without an
-# sk_buff by the dpaa_eth NAPI/portal pattern, buffers returned to BMan.
-# debugfs: /sys/kernel/debug/dpaa_wgfp/{ctl,stats}. An ehash record
-# (fman_pcd fe_flow add <tbl> <key> <fqid>) steers a flow to a sink FQ.
-# Measures the CPU drain ceiling that gates the whole fast-path project
-# (gate G1: >= 600k frames/s over 4 CPUs). Three narrow helpers added in
-# dpaa_eth.c (pool DMA device, RX error test, buffer release).
-# Upstream-Status: Inappropriate | Risk-Tier: B
 4013-dpaa-wgfp-lab-sink-fqs.patch
-
-# Upstream-Status: Inappropriate | Risk-Tier: B
 4015-wireguard-dpaa-fastpath-lab.patch
-
-# ── 4012 RETIRED 2026-10-12: dpaa_eth RX default path through napi_gro_receive ──
-# Moved to kernel/common/patches/archive/ (not applied). rx_default_dqrr() uses
-# netif_receive_skb(), so GRO never runs on DPAA1 RX. v1 (unconditional
-# napi_gro_receive on np->napi) hard-locked the DUT under load (image 0530: RCU
-# stall, CPU0 soft lockup) because the per-CPU QMan portal is shared by all DPAA
-# netdevs. v2 (GRO only when napi_is_scheduled) was stable (image 1538) but a
-# net loss: WireGuard gained only +3-5% (and only with GRO off; GRO on is -7% at
-# 4 tunnels because the tunnel tx re-splits the aggregates), while software
-# forwarding of plain routed TCP (offload off, 8 flows) dropped from 6.43 Gbit/s
-# (image 0350) to 5.33 (GRO on) / 6.02 (GRO off, 6 reps). See
-# plans/archive/ask2-wireguard-plan.md 2.9.
-# SKIP 4012-dpaa-rx-napi-gro-receive.patch
-
-# ── F-079-R5: allow fe_enter_off==0 for scaffold-only CONT_LOOKUP ──
-# patch-series-cleanup (2026-09-11): squashed 0155+0156+0157 (tight,
-# blob-chained fe_arm refinement, fman_pcd.c only). See its header.
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0155-fman-pcd-fe-arm-zero-offset-disengage-typed-impl.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0158-fman-pcd-fqid-resolution-compose.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0163-fman-pcd-port-recover.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0165-fman-pcd-fe-arm-ensure-params-page.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0166-fman-pcd-cc-leaf-fe.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0167-fman-pcd-cc-match-key-14b.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0169-fman-pcd-fe-obs-canary.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0170-fman-pcd-debugfs-kconfig.patch
-# Upstream-Status: Inappropriate | Risk-Tier: C
 0171-dpaa-netdev-offload-stats-hook.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0172-fman-pcd-kunit-kconfig.patch
-
-# ── fman_pcd.c/fman_pcd.h fixup fold (2026-08-30) ──
-# Consolidates 30 kernel-fixups (fe_flow_key_fix.py + 5 inline mutate.py
-# calls + F_069a/F_069b/F_071/F_134/F_135/F_136/M2_4_4/F_158/F_167/F_169/
-# F_171/F_172/F_188/F_189/F_193/F_197/F_198/F_228/F_200/F_202/F_204/
-# F_218/F_220/F_221/F_225/F_210/F_219/F_211/F_226/F_230/F_191) that
-# previously ran as source mutations on every build. See patch body.
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0173-fman-pcd-fixup-fold.patch
+# Upstream-Status: Inappropriate [LS1046A Mono Gateway DK] | Risk-Tier: B
 0174-fman-pcd-fe-action-dump.patch
-
-# ── ASK2 OH-port re-enqueue infra, phase 1a-1g (2026-09-01/02) ──
-# patch-series-cleanup (2026-09-11): squashed 0175+0176+0177+0178+0179+
-# 0180+0181+0182+0183+0184 into one patch. 0181's full board-incident
-# narrative (fman_port_active_list double-insertion, reboot required)
-# is preserved verbatim in its header -- see there.
-# Upstream-Status: Inappropriate | Risk-Tier: A
+# Upstream-Status: Inappropriate | Risk-Tier: A (adds one bool field + a | Risk-Tier: A
 0175-fman-port-oh-reenqueue-infra.patch
-
-# ── T-M6-8 VLAN-v6 dual-lane CC-tree key (2026-09-02) ──
-# patch-series-cleanup (2026-09-11): squashed 0185+0186+0187+0188.
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0185-fman-pcd-cc-dual-lane-key-install-tests.patch
-
-# T-M6-8 Option D phase 1h: O/H CC-tree AD-target de-risk. 0188's V6-2c
-# result proved CC-tree is EKFC-only (GEC never visible), closing the
-# door on CC-tree for IPv6; the vendor-bpid VLAN hypothesis is also now
-# confirmed dead (silicon-tested, falsified 2026-08-25). Pivots to
-# Option D (ehash classify -> OH-port HM edit), the vendor's actual
-# mechanism. Adds "cc_arm"/"cc_disarm" debugfs verbs exercising
-# fman_port_set_oh_cc_base() (0176, dormant) to test whether the O/H
-# port's phase-1g frame-loss (dequeues but never reaches FMBM_OFQID)
-# is fixed by giving it a CC-tree AD target. Not yet board-tested.
-# Upstream-Status: Inappropriate | Risk-Tier: B
+# Upstream-Status: Inappropriate | Risk-Tier: B (new debug-only verbs on | Risk-Tier: A
 0189-fman-port-oh-cc-arm-derisk.patch
-
-# 0189's cc_arm verb board-tested -22 (EINVAL) from
-# fman_pcd_port_ensure_params_page(): fman_port_set_params_page() was
-# RX-only, but O/H CC-tree dispatch exits through the same AC 0x28
-# ucode and needs the same params page. O/H already has the exact
-# register equivalents (fmbm_ogpr/ofsdm/ofsem); this wires them in.
-# Upstream-Status: Inappropriate | Risk-Tier: A
+# Upstream-Status: Inappropriate | Risk-Tier: A (mechanical extension of | Risk-Tier: A
 0190-fman-port-oh-params-page.patch
-
-# 0189+0190's cc_arm still board-tested a MISS despite genuinely
-# correct register state. ISA-coverage audit (comparing every RX-port
-# mechanism against its O/H equivalent) found the real cause plus two
-# related gaps: (1) fman_port_set_oh_cc_base() missing the RM-mandated
-# FMFP_EXTC[INV0] SYNC barrier fman_port_set_cc_base() (RX) already
-# has; (2) fman_port_set_kg_direct_scheme()/_clear() hardcoded
-# RX-only, same bug class as 0190; (3) ROOT CAUSE -- no function ever
-# created+bound a KeyGen scheme to an O/H port at all (RX ports get
-# one automatically via fman_port_init(), O/H bring-up never does),
-# so NIA_ENG_HWK had nothing for KeyGen to select. New
-# fman_pcd_kg_port_attach_oh_cc()/_detach_oh_cc() fix that, wired into
-# cc_arm/cc_disarm. Not yet board-tested.
-# Upstream-Status: Inappropriate | Risk-Tier: B
+# Upstream-Status: Inappropriate | Risk-Tier: B (extends two existing | Risk-Tier: A
 0191-fman-port-oh-cc-gaps.patch
-
-# T-M6-8 VLAN-freeze dig: fe_buffer already exposes the two params-page
-# fields (+0x54 pointer, +0x58 depletion counter) for the FE per-port
-# "5+tnums management index", but nobody had ever dumped what +0x54
-# actually points at. Recovered the real vendor layout from NXP SDK
-# source in this repo (ASK/patches/kernel/010-ask-fman-dpaa-ehash.patch,
-# FmPortSetFESupport): it's a byte-array free-list (cursor byte + packed
-# pool-offset bytes + a literal list of free tnum indices + 0xFF
-# terminator), not a bare counter. Adds one read-only hex-dump line per
-# armed port to fe_buffer so the free-list's live cursor/contents can be
-# correlated between a sustaining routed flow and a freezing VLAN flow.
-# Upstream-Status: Inappropriate | Risk-Tier: A
+# Upstream-Status: Inappropriate | Risk-Tier: A (read-only debugfs | Risk-Tier: A
 0192-fman-pcd-fe-buffer-mgmt-index-dump.patch
-
-# CC-ACL-OFFLOAD-PLAN.md Phase 1: silicon-verified 2026-09-05 that patch
-# 0109's ethtool-ntuple -> CC-tree bridge produces a genuine hardware HIT
-# (two identical TCP transfers, one matching a rule and one not, landed on
-# two different real FQIDs: 512 steered vs 287 default-RSS). Investigating
-# Phase 1's mask-granularity question (0109 rejects any src-ip/dst-ip mask
-# other than all-ones/all-zero, blaming "the KG composite is not
-# prefix-aligned") found the real cause reading cc_pack_key() directly: the
-# composite IS byte-aligned (bytes 1-4 SIP, 5-8 DIP), but cc_pack_key()
-# hardcodes msk[]=0xff for every byte of a participating SRC_IP/DST_IP
-# field, silently discarding whatever mask value the caller supplied -
-# struct fman_cc_key.src_ip_mask/dst_ip_mask were already declared and
-# documented ("prefix-style mask") but never wired through
-# struct fman_pcd_cc_hw_key (which had no mask fields at all) into the
-# actual match-table byte write. This patch adds src_ip_mask_be/
-# dst_ip_mask_be to the hw key struct, passes them through
-# dpaa_cc_key_to_hw() (defaulting to exact-match 0xffffffff when unset, so
-# every existing caller - ask_vlan_cc.c, 0109's own exact-match rules - is
-# byte-identical), writes them verbatim into the CC row's mask bytes in
-# cc_pack_key() instead of the old hardcoded 0xff, and relaxes 0109's
-# dpaa_cls_validate()/dpaa_cls_reinstall() to accept and forward a real
-# mask for ip4src/ip4dst (e.g. 255.255.255.0) instead of rejecting it. No
-# NIA/register/graft changes - purely which mask bytes land in the
-# already-working match table, so it carries none of the task-pool-leak
-# risk a leaf-AD NIA change would (see the 0136/F-108 tfene=RELEASE
-# incident this project already hit on this exact silicon). Ports/tos stay
-# exact-or-wildcard only, out of scope for this pass. Not yet board-tested.
-# Upstream-Status: Inappropriate | Risk-Tier: A
 0193-fman-pcd-cc-key-mask-passthrough.patch
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0194-dpaa-ethtool-ntuple-ehash-bridge.patch
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0195-fman-plain-v6-cc-key-40.patch
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0196-dpaa-ntuple-drop-terminal.patch
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0197-fman-fe-flow-add-drop-verb.patch
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0198-dpaa-tc-flower-acl-hook.patch
 0199-fman-pcd-fe-flow-add-drop-ctx-trace.patch
 0200-fman-pcd-fe-flow-add-drop-fqid-zero.patch
 0201-fman-vlan-route-ipv6-l3-forward.patch
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0202-fman-pcd-cc-bridge-mac-dst-key-dormant.patch
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0203-fman-pcd-cc-3tuple-key.patch
 0204-fman-pcd-cc-bridge-key-src-mac.patch
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0205-fman-pcd-cc-bridge-key-l2-builder.patch
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0206-fman-pcd-cc-bridge-l2-install-dispatch.patch
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0207-fman-pcd-kg-port-attach-cc-l2.patch
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0208-fman-pcd-cc-l2-key-real-port-id.patch
-
-# T-M6-8d (2026-10-03): vendor SDK deep-dive (/mnt/builds/ASK, the stack
-# proven to sustain VLAN on .116) found vendor never uses CC-tree/AC_CC
-# match-table classification for ANY traffic, including VLAN -- every
-# one of its 16 FMC-declared classification nodes is a plain external
-# hash table, and routed VLAN pop/push is just more inline FE-VM
-# opcodes in the same ehash record routing/NAT already use. Re-adds
-# STRIP_ALL_VLAN(0x12)/INSERT_VLAN_HDR(0x42) emission to
-# fman_pcd_ehash_add_key(), matching vendor's fill_actions() order;
-# byte-identical to the current record when the new optional vlan
-# param is NULL/flags==0. Does not yet fix the original ~21-packet
-# freeze (mechanism still uncharacterized) -- re-establishes the
-# vendor-aligned substrate first. ask.ko wiring is a companion,
-# board-tracked (non-patch) change in kernel/ask/oot-modules/ask/.
-# Upstream-Status: Inappropriate | Risk-Tier: B
+# Upstream-Status: Inappropriate | Risk-Tier: B (re-adds previously- | Risk-Tier: A
 0209-fman-pcd-ehash-vlan-revival.patch
-
-# VLAN translate fix (2026-10-05, archived ASK2-REWRITE-PLAN E3): lead VLAN ehash
-# records with UPDATE_ETH_RX_STATS (0x04, stats 0) + STRIP_ETH_HDR (0x11).
-# Without 0x11 the tag is never rewritten (egress keeps ingress VID); with
-# 0x11 as opcode 0 the RX port wedges. Any opcode before 0x11 fixes both
-# (silicon-bisected on .185; vendor always has 05 04 in front).
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0215-fman-pcd-ehash-vlan-strip-eth-prefix.patch
-
-# Push-only VLAN prep (2026-10-05): owned MURAM stats scratch block for the
-# VLAN opcodes stats pointers (vendor never leaves them 0; untagged-ingress
-# push wedged with 0), 0x12 vid 0 on push-only like the vendor .106 record,
-# and NAT rebuild preserving the full 04/11/12 prefix.
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0216-fman-pcd-ehash-vlan-stats-scratch.patch
-
-# Push-only VLAN fix (2026-10-05): vendor 96 B RX internal margin (RIM
-# 0x60000000) + parse start offset (RPSO 0x60) on every RX port. Push-only
-# grows the frame in front of its start; with RIM/RPSO 0 the ingress port
-# wedged RX-deaf. Matrix-validated live on .185 with these values.
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0217-fman-port-rx-hm-margin.patch
-
-# Discard RX physical errors (MAC FIFO overflow) in BMI like the vendor
-# (RFSDM 0x010ee3c0) instead of enqueuing each to the error FQ + logging
-# "Err FD status = 0x00080000" under full-rate VLAN<->untagged bidir.
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0218-fman-port-discard-physical-errors.patch
-
-# A6-LOSS ehash duplicate-key fix (2026-10-06): fman_pcd_ehash_add_key()
-# unconditionally LIFO head-inserted, even when a live record for the
-# same 5-tuple key already existed. ask.ko's REPLACE dedup is keyed on
-# the nf_conn cookie, not the 5-tuple, so a conntrack churn event
-# (SYN-retransmit races under bidir load) can hand the same 5-tuple a
-# new cookie, bypass the dedup, and insert a second hardware record for
-# the same key -- orphaning the first as an unreachable, unfreed
-# bucket-chain tail. Confirmed live via fe_ehash_stats on .185
-# (2026-10-06): several records frozen at single-digit pkt_count while
-# siblings in the same table climbed by hundreds of thousands of
-# packets in the same window; records from an already-finished prior
-# test were still present and frozen in a later dump. Fix: evict any
-# existing record for the key via fman_pcd_ehash_del_key() before the
-# insert, under the same pcd->fe_lock already held by every caller.
-# Upstream-Status: Inappropriate | Risk-Tier: B
 0219-fman-pcd-ehash-dup-key-evict.patch
-
-# ── 4016: wireguard per-flow transmit lanes (E2 of plans/archive/ask2-wireguard-plan.md 2.18) ──
-# A peer has ONE in-order transmit stage (wg_packet_tx_worker): one CPU at 99%
-# while the box is 67-76% busy, which caps a single tunnel at about 1.2 Gbit/s
-# (2 tunnels 1.6, 4 tunnels 1.77). New module parameter wireguard.tx_lanes
-# (uint 1..4, default 1 = stock) gives each peer N lanes, each with its own
-# prev_queue and work item on its own CPU (from serial_cpus). Nonces are still
-# assigned in order at submit; the staged batch is split by skb_get_hash so an
-# inner flow never changes lane (TCP order kept), the receiver's replay window
-# absorbs the cross-lane skew. Each sub-list owns its own peer and keypair
-# reference. Applies to peers created after the write. Single inner flow is
-# unchanged. Compiles against 6.18.55; board validation needs a CI image
-# (module signing): echo 3 > /sys/module/wireguard/parameters/tx_lanes first.
-# Upstream-Status: Inappropriate | Risk-Tier: C
 4016-wireguard-tx-lanes.patch
-
-# ── 4018: WireGuard fast path P2b-2 automatic flow install (plans/ASK2-WIREGUARD-FASTPATH-PLAN.md) ──
-# wg_xmit() offers packets of the fast-path-bound peer to wg_fastpath_learn()
-# (kernel/common/files/drivers/net/wireguard/fastpath.c), which installs FMan
-# records through dpaa_wgfp_flow_add(). Inert unless wgfp_peer is set.
-# Upstream-Status: Inappropriate | Risk-Tier: B
 4018-wireguard-fastpath-learn-hook.patch
-
-# A WGFP enqueue uses a registered ERN tag independent of the destination FQ
-# and reports EQCR-full backpressure; the legacy enqueue path is unchanged.
-# Upstream-Status: Inappropriate | Risk-Tier: C
 4019-qman-enqueue-fqid.patch
-
-# ── 4020: WireGuard fast path P6 receive bookkeeping (plans/ASK2-WIREGUARD-FASTPATH-PLAN.md 4b) ──
-# Thin wrappers around counter_validate(), keep_key_fresh() + the receive
-# timers, and update_rx_stats(), so packets fastpath.c decrypts in place share
-# upstream's replay window and timers. Inert unless wgfp_rx_fast is set.
-# Upstream-Status: Inappropriate | Risk-Tier: B
 4020-wireguard-fastpath-rx-bookkeeping.patch
-
-# QMan order restoration enqueue (ORP verb, HOLE) and QM_FQCTRL_ORP, for the
-# WGFP ordered-spread receive mode (ASK exp/wireguard patch 187 analogue).
-# Upstream-Status: Inappropriate | Risk-Tier: C
 4021-qman-enqueue-orp.patch
-
-# R3 of plans/ASK2-VENDOR-ASK-REVIEW.md: software-flowtable frames counted as rx_dropped.
-# Upstream-Status: Pending | Risk-Tier: C
 0176-dpaa-rx-stats-before-stack-verdict.patch
-
-# R2 of plans/ASK2-VENDOR-ASK-REVIEW.md: MAC admits frames larger than the RX buffer.
-# Upstream-Status: Pending | Risk-Tier: C
 0177-dpaa-memac-max-frame-from-mtu.patch
-
-# R5 of plans/ASK2-VENDOR-ASK-REVIEW.md: ingress CGR bounded by frames so a CPU flood cannot drain the RX pool.
-# Upstream-Status: Pending | Risk-Tier: C
 0178-dpaa-ingress-cgr-frames.patch
-
-# R12 of plans/ASK2-VENDOR-ASK-REVIEW.md: 10G RX BMI FIFO 24 KB -> 64 KB (module param).
-# Upstream-Status: Pending | Risk-Tier: C
 0179-fman-port-rx10g-fifo-size.patch
-
-# ── 4022: bad-page hunt (plans/ASK2-WIREGUARD-FASTPATH-PLAN.md, 2026-11-09) ──
-# FMan RX DMA'd a frame into a live page table: a BMan pool held a freed page.
-# Check that every buffer software releases to BMan, and every RX frame the
-# driver dequeues, is a page the driver holds; report (WARN_ONCE + dump_page)
-# and leak a stale one. fsl_dpa.buf_check=0 disables. Debug aid, remove once
-# the stale-entry source is found.
-# Upstream-Status: Inappropriate | Risk-Tier: B
 4022-dpaa-stale-buffer-check.patch
-# AF_XDP zero-copy RX correctness: error-FQ buffer release, MTU admission, BMI buffer size.
-# Upstream-Status: Inappropriate | Risk-Tier: B
 4023-dpaa-xsk-rx-correctness.patch
-# AF_XDP zero-copy Tx confirmation: dedicated per-qband FQ owned by the flavor module; Tx error/ERN claim hook.
-# Upstream-Status: Inappropriate | Risk-Tier: B
 4024-dpaa-xsk-tx-confirm-fq.patch
-# AF_XDP zero-copy: drain Tx and flush confirmations on every NAPI poll.
-# Upstream-Status: Inappropriate | Risk-Tier: B
 4025-dpaa-xsk-tx-every-poll.patch
+# Upstream-Status: Inappropriate [LS1046A board] | Risk-Tier: A
+4026-fman-pcd-hex-to-bin-include.patch

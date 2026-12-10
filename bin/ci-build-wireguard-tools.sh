@@ -1,10 +1,9 @@
 #!/bin/bash
-# ci-build-wireguard-tools.sh — Build the current wireguard-tools for bookworm (T-FR-N1).
+# ci-build-wireguard-tools.sh — Build the current wireguard-tools for Trixie (T-FR-N1).
 #
 # Debian 12 ships wireguard-tools 1.0.20210914. The pinned Debian unstable
 # packaging carries the current upstream release; it is a small userland-only
-# package (wg, wg-quick) with no library dependencies, so it builds unchanged
-# on bookworm apart from the systemd-dev build dependency.
+# package (wg, wg-quick) with no library dependencies.
 #
 # Usage:
 #   bin/ci-build-wireguard-tools.sh <DEST_DIR>
@@ -77,18 +76,11 @@ if [ "$ACTUAL_SHA" != "$WGT_COMMIT" ]; then
   exit 1
 fi
 
-# Debian 12 ships systemd.pc in `systemd`; systemd-dev was split out in trixie.
-sed -i '/^ systemd-dev,$/d' "$SRC/debian/control"
-if grep -q 'systemd-dev' "$SRC/debian/control"; then
-  echo "::error::FATAL: systemd-dev build dependency adaptation did not apply" >&2
-  exit 1
-fi
-
 export DEBEMAIL="maintainers@vyos.net"
 export DEBFULLNAME="VyOS Package Maintainers"
 (
   cd "$SRC"
-  dch -v "$WGT_PKG_VER" "VyOS LS1046A build: wireguard-tools for bookworm" -b
+  dch --distribution "${DEBIAN_DIST:-trixie}" -v "$WGT_PKG_VER" "VyOS LS1046A build: wireguard-tools for ${DEBIAN_DIST:-trixie}" -b
   DEB_BUILD_OPTIONS="parallel=$(nproc) nocheck" dpkg-buildpackage -uc -us -tc -b -d
 )
 

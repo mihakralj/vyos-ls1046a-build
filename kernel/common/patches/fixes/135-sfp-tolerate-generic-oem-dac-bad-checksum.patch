@@ -39,10 +39,10 @@ Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
  1 file changed, 23 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/net/phy/sfp.c b/drivers/net/phy/sfp.c
-index 16f64abf6..b60f65329 100644
+index 97b904ef063e..1dcf076c00c7 100644
 --- a/drivers/net/phy/sfp.c
 +++ b/drivers/net/phy/sfp.c
-@@ -332,6 +332,17 @@ static bool sfp_module_supported(const struct sfp_eeprom_id *id)
+@@ -350,6 +350,17 @@ static bool sfp_module_supported(const struct sfp_eeprom_id *id)
  	    !memcmp(id->base.vendor_pn, "UF-INSTANT      ", 16))
  		return true;
  
@@ -60,7 +60,7 @@ index 16f64abf6..b60f65329 100644
  	return false;
  }
  
-@@ -2324,6 +2335,7 @@ static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
+@@ -2527,6 +2538,7 @@ static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
  	bool cotsworks_sfbg;
  	unsigned int mask;
  	bool cotsworks;
@@ -68,7 +68,7 @@ index 16f64abf6..b60f65329 100644
  	u8 check;
  	int ret;
  
-@@ -2378,6 +2390,16 @@ static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
+@@ -2581,6 +2593,16 @@ static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
  	cotsworks = !memcmp(id.base.vendor_name, "COTSWORKS       ", 16);
  	cotsworks_sfbg = !memcmp(id.base.vendor_pn, "SFBG", 4);
  
@@ -85,7 +85,7 @@ index 16f64abf6..b60f65329 100644
  	/* Cotsworks SFF module EEPROM do not always have valid phys_id,
  	 * phys_ext_id, and connector bytes.  Rewrite SFF EEPROM bytes if
  	 * Cotsworks PN matches and bytes are not correct.
-@@ -2391,7 +2413,7 @@ static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
+@@ -2594,7 +2616,7 @@ static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
  	/* Validate the checksum over the base structure */
  	check = sfp_check(&id.base, sizeof(id.base) - 1);
  	if (check != id.base.cc_base) {

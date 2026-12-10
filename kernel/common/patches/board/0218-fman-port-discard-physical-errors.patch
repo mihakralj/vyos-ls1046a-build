@@ -1,5 +1,6 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
-Date: Mon, 05 Oct 2026 00:00:00 +0000
+Date: Mon, 5 Oct 2026 00:00:00 +0000
 Subject: [PATCH] fman_port: discard RX physical errors in BMI (vendor parity)
 
 Under full-rate VLAN<->untagged bidir traffic the mEMAC RX FIFOs
@@ -13,8 +14,11 @@ The vendor discards them in BMI (FMBM_RFSDM 0x010ee3c0).
 Add FM_PORT_FRM_ERR_PHYSICAL to the default RX discard mask. The frame
 was lost anyway; the drop stays visible in the mEMAC rdrp/rerr counters.
 ---
+ drivers/net/ethernet/freescale/fman/fman_port.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
-index 601767e..43469df 100644
+index 4f6616ba1..b4011d971 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
 @@ -55,7 +55,13 @@

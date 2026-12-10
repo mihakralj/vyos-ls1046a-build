@@ -1,10 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A CI <ci@vyos-ls1046a>
-Date: Thu, 29 May 2026 06:10:00 +0000
+Date: Fri, 29 May 2026 06:10:00 +0000
 Subject: [PATCH] dpaa1: M3-3 step 7 sub-increment 3 - true-ZC RX Recover
-Upstream-Status: Inappropriate [LS1046A Mono Gateway DK hardware-specific]
-Risk-Tier: C
- read-side (xsk_zc_rx_recovered counter, dormant recovery branch)
 
 M3-3 step 7 (true zero-copy RX, spec sec 6.1.7) has a three-mechanism
 plan: (1) Recognise XSK-pool-sourced FDs by matching fd->bpid against
@@ -88,9 +85,16 @@ Spec sec 6.1.7 true-ZC mechanism 2 (Recover, read side) + sec 6.1.13.
 
 Signed-off-by: VyOS LS1046A CI <ci@vyos-ls1046a>
 ---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 24 ++++++++++++++++++-
+ .../net/ethernet/freescale/dpaa/dpaa_eth.h    | 19 +++++++++++++++
+ .../ethernet/freescale/dpaa/dpaa_ethtool.c    |  1 +
+ 3 files changed, 43 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+index 4dd202e8f..758ddfee4 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -2862,8 +2862,30 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
+@@ -2860,8 +2860,30 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
  			 * this stays 0 -- proving the recognition path is sound
  			 * with zero datapath risk. Spec sec 6.1.7 / 6.1.10.
  			 */
@@ -122,9 +126,11 @@ Signed-off-by: VyOS LS1046A CI <ci@vyos-ls1046a>
  		}
  		rcu_read_unlock();
  	}
+diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
+index 03f835738..5ad97f903 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
-@@ -338,6 +338,25 @@
+@@ -340,6 +340,25 @@ u64 xsk_zc_rx_armed;
   */
  u64 xsk_fill_guard_block;
  
@@ -150,11 +156,15 @@ Signed-off-by: VyOS LS1046A CI <ci@vyos-ls1046a>
  /* M3-3b (patch 0086): FMan PCD capability bitmask snapshot taken
   * at probe via dpaa_fman_get_caps(). 0 on mainline ucode 106 ->
   * all fman_cc_tree_/fman_hm_/fman_pol_ helpers short-circuit
+diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
+index 8749268d3..851681311 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
-@@ -73,4 +73,5 @@
+@@ -74,6 +74,7 @@ static char dpaa_stats_xsk[][ETH_GSTRING_LEN] = {
  "xsk_zc_eligible",
  "xsk_zc_rx_armed",
  "xsk_fill_guard_block",
 +"xsk_zc_rx_recovered",
  };
+ 
+ /* HW-offload (PCD-cap) counters (M3-3b / patch 0086). Order MUST match

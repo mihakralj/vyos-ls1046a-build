@@ -15,25 +15,25 @@ def _steps():
     return {s.get("name", ""): s for s in next(iter(wf["jobs"].values()))["steps"]}
 
 
-def test_pinned_kernel_replay_is_a_hard_gate():
-    step = _steps()["Replay kernel patches and fixups on the pinned kernel (hard gate)"]
+def test_latest_kernel_replay_is_a_hard_gate():
+    step = _steps()["Replay kernel patches and fixups on the latest 7.x kernel (hard gate)"]
     assert "continue-on-error" not in step
     assert 'kernel-replay.sh "$KERNEL_VERSION"' in step["run"]
 
 
-def test_frontier_and_vpp_replays_are_advisory_and_cover_all_branches():
+def test_vpp_replay_is_advisory_and_covers_all_branches():
     steps = _steps()
-    fr = steps["Replay kernel patches on the newest Frontier stable kernel (advisory)"]
-    assert fr["continue-on-error"] is True and "FRONTIER_KERNEL_SERIES" in fr["run"]
     vpp = steps["Replay VyOS VPP patches on stable/2510, stable/2610 and master (advisory)"]
     assert vpp["continue-on-error"] is True
     assert "for ref in stable/2510 stable/2610 master" in vpp["run"]
     # the old per-patch probe against a pristine tree failed falsely on the stacked series
     assert "Check kernel patches against pinned tag (advisory)" not in steps
+    # no pins: the separate Frontier-series replay is folded into the latest-kernel gate
+    assert not any("Frontier stable kernel" in name for name in steps)
 
 
-def test_versions_lock_names_the_frontier_series():
-    assert ': "${FRONTIER_KERNEL_SERIES:=' in (ROOT / "versions.lock").read_text()
+def test_versions_lock_has_no_series_pin():
+    assert "FRONTIER_KERNEL_SERIES" not in (ROOT / "versions.lock").read_text()
 
 
 def test_replacement_block_extracts_to_valid_shell(tmp_path):

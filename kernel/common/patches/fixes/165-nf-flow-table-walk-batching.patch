@@ -30,10 +30,10 @@ Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
  1 file changed, 56 insertions(+), 9 deletions(-)
 
 diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
-index d3de4385b..7d7ce855a 100644
+index 607999a90a32..9bf5f52a37f3 100644
 --- a/net/netfilter/nf_flow_table_core.c
 +++ b/net/netfilter/nf_flow_table_core.c
-@@ -428,19 +428,40 @@ flow_offload_lookup(struct nf_flowtable *flow_table,
+@@ -434,19 +434,40 @@ flow_offload_lookup(struct nf_flowtable *flow_table,
  }
  EXPORT_SYMBOL_GPL(flow_offload_lookup);
  
@@ -79,7 +79,7 @@ index d3de4385b..7d7ce855a 100644
  
  	while ((tuplehash = rhashtable_walk_next(&hti))) {
  		if (IS_ERR(tuplehash)) {
-@@ -453,16 +474,42 @@ nf_flow_table_iterate(struct nf_flowtable *flow_table,
+@@ -459,16 +480,42 @@ nf_flow_table_iterate(struct nf_flowtable *flow_table,
  		if (tuplehash->tuple.dir)
  			continue;
  
@@ -122,7 +122,7 @@ index d3de4385b..7d7ce855a 100644
  static bool nf_flow_custom_gc(struct nf_flowtable *flow_table,
  			      const struct flow_offload *flow)
  {
-@@ -613,7 +660,7 @@ static void nf_flow_offload_gc_step(struct nf_flowtable *flow_table,
+@@ -620,7 +667,7 @@ static void nf_flow_offload_gc_step(struct nf_flowtable *flow_table,
  
  void nf_flow_table_gc_run(struct nf_flowtable *flow_table)
  {
@@ -131,7 +131,7 @@ index d3de4385b..7d7ce855a 100644
  }
  
  static void nf_flow_offload_work_gc(struct work_struct *work)
-@@ -1029,7 +1076,7 @@ void nf_flow_table_free(struct nf_flowtable *flow_table)
+@@ -1038,7 +1085,7 @@ void nf_flow_table_free(struct nf_flowtable *flow_table)
  	cancel_delayed_work_sync(&flow_table->gc_work);
  	nf_flow_table_offload_flush(flow_table);
  	/* ... no more pending work after this stage ... */
@@ -140,7 +140,7 @@ index d3de4385b..7d7ce855a 100644
  	nf_flow_table_gc_run(flow_table);
  	/* An unsettled delete re-arms itself on the next gc pass, so retry a
  	 * bounded number of times. The final flush leaves no work that could
-@@ -1038,8 +1085,8 @@ void nf_flow_table_free(struct nf_flowtable *flow_table)
+@@ -1047,8 +1094,8 @@ void nf_flow_table_free(struct nf_flowtable *flow_table)
  	for (pass = 0; pass < NF_FLOW_TABLE_FREE_SETTLE_PASSES; pass++)
  		nf_flow_table_offload_flush_cleanup(flow_table);
  	nf_flow_table_offload_flush(flow_table);

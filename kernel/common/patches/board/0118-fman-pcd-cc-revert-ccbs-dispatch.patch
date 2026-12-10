@@ -1,3 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:12 +0000
+Subject: [PATCH] 0118-fman-pcd-cc-revert-ccbs-dispatch
+
 Revert 0115's KeyGen->CC dispatch encoding back to the HW-proven CCBS model
 
 Board patch 0115 ("sdk-convergent-bringup") changed the KeyGen scheme CC
@@ -32,29 +37,20 @@ way the NXP SDK does: NIA stays BMI direct-enqueue and the non-zero KGSE_CCBS
 implicit CC walk.
 
 Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
-
+---
+ .../net/ethernet/freescale/fman/fman_keygen.c | 66 ++++++++-----------
+ .../freescale/fman/fman_keygen_internal.h     |  9 ++-
+ .../net/ethernet/freescale/fman/fman_pcd_kg.c | 27 ++++----
+ 3 files changed, 43 insertions(+), 59 deletions(-)
 
 diff --git a/drivers/net/ethernet/freescale/fman/fman_keygen.c b/drivers/net/ethernet/freescale/fman/fman_keygen.c
-index 05c97eb..e4c488e 100644
+index c0d28eeb9..beb3ad8ce 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_keygen.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_keygen.c
 @@ -109,32 +109,19 @@
   */
  #define KG_SCH_MODE_NIA_PLCR		0x40000000
  
-+/* Coarse Classification (CC) chaining - HW-PROVEN recipe (LS1046A FMan v3,
-+ * silicon captures 2026-05-23/25): the KGSE_MODE NIA must STAY at the BMI
-+ * direct-enqueue default (EN | NIA_ENG_BMI | NIA_BMI_AC_ENQ_FRAME =
-+ * 0x80500002).  The CC walk is dispatched IMPLICITLY whenever KGSE_CCBS is
-+ * non-zero: CCBS carries the MURAM byte offset of the CC root group table,
-+ * and the optional CCOBASE field (KGSE_MODE bits 30:24, SDK fm_kg.c)
-+ * selects the group index within it (0 for the single-group static tree of
-+ * board patch 0098).  The alternative theory - flipping the NIA engine
-+ * bits to FM_CTL|AC_CC (mode 0x80000006/0x80000000) - was DISPROVEN on
-+ * hardware: it stalled dispatch at a few hundred frames, while the
-+ * CCBS-only graft carried 24M+ frames through CC match -> silicon forward.
-+ * The USDPAA SDK concurs: it keeps NIA = BMI|ENQ_FRAME when grafting and
-+ * only ORs in CCOBASE.
 -/*
 - * Next-engine = Coarse Classification NIA (SDK sdk_fm_common.h): engine
 - * FM_CTL (0x00000000) + action-code CC (0x6).  The FMan controller
@@ -81,6 +77,19 @@ index 05c97eb..e4c488e 100644
 - * that "stalled dispatch" ran without FMBM_RCCB and with a non-SDK root
 - * AD, so the walker chased a garbage root - it disproves nothing about
 - * the SDK encoding when all three pieces change together.
++/* Coarse Classification (CC) chaining - HW-PROVEN recipe (LS1046A FMan v3,
++ * silicon captures 2026-05-23/25): the KGSE_MODE NIA must STAY at the BMI
++ * direct-enqueue default (EN | NIA_ENG_BMI | NIA_BMI_AC_ENQ_FRAME =
++ * 0x80500002).  The CC walk is dispatched IMPLICITLY whenever KGSE_CCBS is
++ * non-zero: CCBS carries the MURAM byte offset of the CC root group table,
++ * and the optional CCOBASE field (KGSE_MODE bits 30:24, SDK fm_kg.c)
++ * selects the group index within it (0 for the single-group static tree of
++ * board patch 0098).  The alternative theory - flipping the NIA engine
++ * bits to FM_CTL|AC_CC (mode 0x80000006/0x80000000) - was DISPROVEN on
++ * hardware: it stalled dispatch at a few hundred frames, while the
++ * CCBS-only graft carried 24M+ frames through CC match -> silicon forward.
++ * The USDPAA SDK concurs: it keeps NIA = BMI|ENQ_FRAME when grafting and
++ * only ORs in CCOBASE.
   */
  #define KG_SCH_MODE_CCOBASE_SHIFT	24
  
@@ -88,6 +97,12 @@ index 05c97eb..e4c488e 100644
  			tmp_reg |= KG_SCH_MODE_NIA_PLCR | NIA_ENG_PLCR;
  			scheme_regs.kgse_ppc = scheme->policer_profile_id;
  		} else if (scheme->next_engine == 2) {
+-			/* Next engine = Coarse Classification: SDK-convergent
+-			 * encoding (sdk_fm_kg.c:1206-1212): NIA = ENG_FM_CTL |
+-			 * AC_CC so the FMan controller walks the CC root named
+-			 * by the port's FMBM_RCCB; CCOBASE carries the root
+-			 * group BASE ENTRY index (0 for the single-group
+-			 * static tree).  See the CC chaining comment above.
 +			/* Next engine = Coarse Classification.  HW-proven
 +			 * recipe (see the CC chaining comment above): keep
 +			 * the BMI direct-enqueue NIA - the CC walk fires
@@ -95,19 +110,13 @@ index 05c97eb..e4c488e 100644
 +			 * non-zero - and OR in the CCOBASE group index
 +			 * (0 for the single-group static tree).  Flipping
 +			 * the NIA to FM_CTL|AC_CC stalls dispatch.
--			/* Next engine = Coarse Classification: SDK-convergent
--			 * encoding (sdk_fm_kg.c:1206-1212): NIA = ENG_FM_CTL |
--			 * AC_CC so the FMan controller walks the CC root named
--			 * by the port's FMBM_RCCB; CCOBASE carries the root
--			 * group BASE ENTRY index (0 for the single-group
--			 * static tree).  See the CC chaining comment above.
  			 */
-+			tmp_reg |= ENQUEUE_KG_DFLT_NIA |
-+				(scheme->cc_base_offset <<
-+				 KG_SCH_MODE_CCOBASE_SHIFT);
 -			tmp_reg |= NIA_ENG_FM_CTL | NIA_FM_CTL_AC_CC |
 -				   (scheme->cc_base_offset <<
 -				    KG_SCH_MODE_CCOBASE_SHIFT);
++			tmp_reg |= ENQUEUE_KG_DFLT_NIA |
++				(scheme->cc_base_offset <<
++				 KG_SCH_MODE_CCOBASE_SHIFT);
  		} else {
  			/* Enqueue frame NIA */
  			tmp_reg |= ENQUEUE_KG_DFLT_NIA;
@@ -115,51 +124,45 @@ index 05c97eb..e4c488e 100644
  	 * policer-attach (see BUG 3a above). For the non-policer paths PPC stays 0
  	 * from the memset above.
  	 */
-+	/* KGSE_CCBS: MURAM byte offset of the CC root group table.  A
-+	 * non-zero CCBS is what dispatches the frame through the CC engine
-+	 * on FMan v3 (HW-proven; the NIA stays BMI direct-enqueue).  Zero
-+	 * (from the memset above) on every non-CC path.
 -	/* KGSE_CCBS: CC group-bits select mask (SDK kgse_ccbs = grpBits,
 -	 * sdk_fm_kg.c:1206-1212) - NOT a pointer.  0 for the single-group
 -	 * static tree (numOfDistinctionUnits = 0).  The CC root MURAM offset
 -	 * lives in the port's FMBM_RCCB (fman_port_set_cc_base()).
++	/* KGSE_CCBS: MURAM byte offset of the CC root group table.  A
++	 * non-zero CCBS is what dispatches the frame through the CC engine
++	 * on FMan v3 (HW-proven; the NIA stays BMI direct-enqueue).  Zero
++	 * (from the memset above) on every non-CC path.
  	 */
  	if (enable && scheme->next_engine == 2)
  		scheme_regs.kgse_ccbs = scheme->cc_bits_sel;
 diff --git a/drivers/net/ethernet/freescale/fman/fman_keygen_internal.h b/drivers/net/ethernet/freescale/fman/fman_keygen_internal.h
-index 795d15d..a78fedd5 100644
+index 795d15d89..a78fedd51 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_keygen_internal.h
 +++ b/drivers/net/ethernet/freescale/fman/fman_keygen_internal.h
 @@ -89,11 +89,10 @@ struct keygen_scheme {
  				 * valid when next_engine == 2. 0 for the
  				 * static single-group tree.
  				 */
-+	u32 cc_bits_sel;	/* MURAM byte offset of the CC root group
-+				 * table (KGSE_CCBS).  Non-zero dispatches
-+				 * the CC walk (next_engine == 2); the NIA
-+				 * stays BMI direct-enqueue (HW-proven).
 -	u32 cc_bits_sel;	/* KGSE_CCBS group-bits select mask (SDK
 -				 * grpBits; 0 for the single-group static
 -				 * tree).  NOT a pointer - the CC root
 -				 * MURAM offset is programmed at the port's
 -				 * FMBM_RCCB by fman_port_set_cc_base().
++	u32 cc_bits_sel;	/* MURAM byte offset of the CC root group
++				 * table (KGSE_CCBS).  Non-zero dispatches
++				 * the CC walk (next_engine == 2); the NIA
++				 * stays BMI direct-enqueue (HW-proven).
  				 */
  };
  
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
-index 81863bf..aed5d84 100644
+index 604228905..67179d389 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 @@ -395,13 +395,12 @@ int fman_pcd_kg_attach_cc(struct fman_pcd_kg_scheme *scheme,
  
  	/*
  	 * Graft this KeyGen scheme onto the installed Coarse Classification
-+	 * tree using the HW-proven recipe (see fman_keygen.c CC chaining
-+	 * comment): KGSE_CCBS <- MURAM offset of the tree's root group
-+	 * table; the NIA stays BMI direct-enqueue and the CC walk fires
-+	 * implicitly because CCBS is non-zero.  The matched AD result then
-+	 * carries the destination RX FQID; a miss falls through to the
-+	 * tree's miss action.
 -	 * tree, SDK-convergent (0115): KGSE_MODE NIA flips to FM_CTL|AC_CC
 -	 * with CCOBASE = root group base entry index (0) and KGSE_CCBS =
 -	 * group-bits mask (0 for the single-group static tree).  The root
@@ -167,6 +170,12 @@ index 81863bf..aed5d84 100644
 -	 * fman_port_set_cc_base() - callers bind the port BEFORE this attach
 -	 * (SDK FM_PORT_SetPCD order).  The matched AD result carries the
 -	 * destination RX FQID; a miss falls through to the tree's miss action.
++	 * tree using the HW-proven recipe (see fman_keygen.c CC chaining
++	 * comment): KGSE_CCBS <- MURAM offset of the tree's root group
++	 * table; the NIA stays BMI direct-enqueue and the CC walk fires
++	 * implicitly because CCBS is non-zero.  The matched AD result then
++	 * carries the destination RX FQID; a miss falls through to the
++	 * tree's miss action.
  	 *
  	 * Same pattern as the policer (next_engine == 1) path: mutate the
  	 * internal slot then re-run keygen_scheme_setup(enable = true) under
@@ -174,8 +183,8 @@ index 81863bf..aed5d84 100644
  
  	slot->next_engine    = 2;
  	slot->cc_base_offset = 0;
-+	slot->cc_bits_sel    = fman_pcd_cc_tree_group_table_off(cc);
 -	slot->cc_bits_sel    = 0;	/* grpBits: single-group tree */
++	slot->cc_bits_sel    = fman_pcd_cc_tree_group_table_off(cc);
  
  	/*
  	 * keygen_scheme_setup() rejects enable on an already-used scheme
@@ -183,8 +192,8 @@ index 81863bf..aed5d84 100644
  	u8 saved_engine, id;
  	int err;
  
-+	if (!pcd || !cc_group_off)
 -	if (!pcd)
++	if (!pcd || !cc_group_off)
  		return -EINVAL;
  	if (hw_port_id < 0x08 || hw_port_id >= 0x28)
  		return -EINVAL;
@@ -192,21 +201,21 @@ index 81863bf..aed5d84 100644
  	saved_ccbs   = slot->cc_bits_sel;
  
  	/*
-+	 * HW-proven CC graft (see fman_keygen.c CC chaining comment):
-+	 * KGSE_CCBS <- MURAM offset of the CC root group table; the NIA
-+	 * stays BMI direct-enqueue and the CC walk fires implicitly.
 -	 * SDK-convergent CC graft (0115, see fman_keygen.c CC chaining
 -	 * comment): KGSE_MODE NIA = FM_CTL|AC_CC, CCOBASE = 0, KGSE_CCBS = 0
 -	 * (group-bits mask of the single-group tree).  The CC root MURAM
 -	 * offset is NOT programmed here - the caller must have already bound
 -	 * it at the RX port's FMBM_RCCB via fman_port_set_cc_base().
++	 * HW-proven CC graft (see fman_keygen.c CC chaining comment):
++	 * KGSE_CCBS <- MURAM offset of the CC root group table; the NIA
++	 * stays BMI direct-enqueue and the CC walk fires implicitly.
  	 * use_hashing / base_fqid / match_vector are untouched, so on a
  	 * CC miss the frame still spreads over the same hashed RX FQs.
  	 */
  	slot->next_engine    = 2;
  	slot->cc_base_offset = 0;
-+	slot->cc_bits_sel    = cc_group_off;
 -	slot->cc_bits_sel    = 0;	/* grpBits: single-group tree */
++	slot->cc_bits_sel    = cc_group_off;
  
  	slot->used = false;
  	err = keygen_scheme_setup(keygen, id, true);

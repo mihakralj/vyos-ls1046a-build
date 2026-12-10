@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Miha Kralj <miha.kralj@outlook.com>
+Date: Thu, 10 Dec 2026 00:31:55 +0000
+Subject: [PATCH] Target Debian Trixie in image build defaults
+
+Set debian_distribution to trixie, retarget the backports pin and use the Trixie linux-kbuild package.
+
+LS1046A: regenerated on top of vyos-build-009 so the debootstrap include
+list keeps eatmydata while dropping the Bookworm-only linux-kbuild-6.1.
+
+Frontier-Reason: Frontier images are built on Debian 13 with Linux 7.x
+Frontier-Patch-Name: 0005-trixie-distribution.patch
+Frontier-Upstream: Pending
+Frontier-Drop-When: upstream vyos-build defaults to Trixie
+Frontier-Risk-Tier: B
+---
+ data/defaults.toml                                        | 2 +-
+ ...backports.pref.chroot => trixie-backports.pref.chroot} | 8 ++++----
+ scripts/image-build/build-vyos-image                      | 2 +-
+ 3 files changed, 6 insertions(+), 6 deletions(-)
+ rename data/live-build-config/archives/{bookworm-backports.pref.chroot => trixie-backports.pref.chroot} (57%)
+
+diff --git a/data/defaults.toml b/data/defaults.toml
+index cd37b96b2299303027d018fe4e22d22e82bdeb82..9f0cbec349d895c152fdc52b8acd06dd1e0603ab 100644
+--- a/data/defaults.toml
++++ b/data/defaults.toml
+@@ -2,7 +2,7 @@ build_type = "development"
+ 
+ architecture = "amd64"
+ 
+-debian_distribution = "bookworm"
++debian_distribution = "trixie"
+ 
+ debian_mirror = "http://deb.debian.org/debian"
+ debian_security_mirror = "http://deb.debian.org/debian-security"
+diff --git a/data/live-build-config/archives/bookworm-backports.pref.chroot b/data/live-build-config/archives/trixie-backports.pref.chroot
+similarity index 57%
+rename from data/live-build-config/archives/bookworm-backports.pref.chroot
+rename to data/live-build-config/archives/trixie-backports.pref.chroot
+index f007d178ab9751c9d6a1c92dbc129d6cab498546..c0cf9dc6623de05e0b28a27110583a6ed9e9e84c 100644
+--- a/data/live-build-config/archives/bookworm-backports.pref.chroot
++++ b/data/live-build-config/archives/trixie-backports.pref.chroot
+@@ -1,15 +1,15 @@
+ Package: suricata
+-Pin: release n=bookworm-backports
++Pin: release n=trixie-backports
+ Pin-Priority: 600
+ 
+ Package: zabbix-agent2
+-Pin: release n=bookworm-backports
++Pin: release n=trixie-backports
+ Pin-Priority: 600
+ 
+ Package: yubihsm-pkcs11 libyubihsm2 libyubihsm-http2
+-Pin: release n=bookworm-backports
++Pin: release n=trixie-backports
+ Pin-Priority: 600
+ 
+ Package: *
+-Pin: release n=bookworm-backports
++Pin: release n=trixie-backports
+ Pin-Priority: -100
+diff --git a/scripts/image-build/build-vyos-image b/scripts/image-build/build-vyos-image
+index e4f5bc0e7866525bb84ed0be653fa081c5c48e3a..555cacb58ef33413286c7ac9c65845e26505230d 100755
+--- a/scripts/image-build/build-vyos-image
++++ b/scripts/image-build/build-vyos-image
+@@ -782,7 +782,7 @@ menu clear
+                 --checksums "sha256" \
+                 --chroot-squashfs-compression-type "{{squashfs_compression_type}}" \
+                 --debian-installer none \
+-                --debootstrap-options "--variant=minbase --exclude=isc-dhcp-client,isc-dhcp-common,ifupdown --include=apt-utils,ca-certificates,gnupg2,linux-kbuild-6.1,eatmydata" \
++                --debootstrap-options "--variant=minbase --exclude=isc-dhcp-client,isc-dhcp-common,ifupdown --include=apt-utils,ca-certificates,gnupg2,eatmydata" \
+                 --distribution "{{debian_distribution}}" \
+                 --firmware-binary false \
+                 --firmware-chroot false \

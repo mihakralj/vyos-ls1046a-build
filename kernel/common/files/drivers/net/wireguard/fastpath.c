@@ -46,6 +46,8 @@
 #include <linux/rtnetlink.h>
 #include <linux/udp.h>
 #include <linux/unaligned.h>
+#include <linux/version.h>
+#include <asm/fpu.h>
 #include <net/checksum.h>
 #include <net/ip.h>
 #include <net/ipv6.h>
@@ -57,10 +59,16 @@
 #include <net/arp.h>
 #include <net/inet_ecn.h>
 #include <net/ip6_route.h>
-#include <net/ipv6_stubs.h>
 #include <net/neighbour.h>
 #include <net/route.h>
 #include <net/tcp.h>
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+#define WGFP_ARP_TABLE(dev) arp_table(dev_net(dev))
+#else
+#define WGFP_ARP_TABLE(dev) (&arp_tbl)
+#endif
+
 /* Built-in WireGuard cannot reach a conntrack module: the admission below
  * would compile to "refuse everything" and the fast path would never engage. */
 #if IS_BUILTIN(CONFIG_WIREGUARD) && IS_MODULE(CONFIG_NF_CONNTRACK)
@@ -271,7 +279,7 @@ static void wgfp_apply_nat(u8 *l3, u32 ip_len, u8 family, u8 proto,
 
 /*
  * One NEON section a packet (fold mode 2).  The library, and modes 0 and 1,
- * enter kernel_neon_begin()/end() once per ChaCha call and once per Poly1305
+ * enter kernel_fpu_begin()/end() once per ChaCha call and once per Poly1305
  * update: three or four sections a full-size packet, 4.3-4.8% of a packet in
  * the profiles.  Here ChaCha and Poly1305 run in one section, calling the
  * lib/crypto/arm64 routines directly; packets up to wgfp_neon_min bytes
@@ -502,7 +510,7 @@ static void wgfp_seal_one_dst_nat(u8 *dst, const u8 *src, u32 ip_len, u32 plain,
 						       nat);
 			}
 
-			kernel_neon_begin();
+			kernel_fpu_begin();
 			wgfp_chacha_neon(&st, b0, b0, CHACHA_BLOCK_SIZE + head);
 			memcpy(head_buf, b0, POLY1305_KEY_SIZE);
 			memzero_explicit(b0, CHACHA_BLOCK_SIZE);
@@ -528,7 +536,7 @@ static void wgfp_seal_one_dst_nat(u8 *dst, const u8 *src, u32 ip_len, u32 plain,
 						       nat);
 			}
 
-			kernel_neon_begin();
+			kernel_fpu_begin();
 			wgfp_chacha_neon(&st, head_buf, head_buf,
 					 CHACHA_BLOCK_SIZE + head);
 			memcpy(dst, head_buf + CHACHA_BLOCK_SIZE, head);
@@ -569,7 +577,7 @@ static void wgfp_seal_one_dst_nat(u8 *dst, const u8 *src, u32 ip_len, u32 plain,
 			}
 		}
 		wgfp_mac(head_buf, dst, plain, true, dst + plain);
-		kernel_neon_end();
+		kernel_fpu_end();
 		chacha_zeroize_state(&st);
 		memzero_explicit(head_buf, scratch_b0 ? POLY1305_KEY_SIZE :
 					   CHACHA_BLOCK_SIZE);
@@ -611,7 +619,7 @@ static bool wgfp_open_one_dst(u8 *dst, const u8 *src, size_t n, u64 nonce,
 			wgfp_chacha_gen(&st, dst, src, n);
 	} else {
 		memset(buf, 0, CHACHA_BLOCK_SIZE);
-		kernel_neon_begin();
+		kernel_fpu_begin();
 		if (wgfp_open_foldable(n)) {
 			head = min_t(size_t, n, ALIGN(n % (5 * CHACHA_BLOCK_SIZE),
 						      CHACHA_BLOCK_SIZE));
@@ -628,7 +636,7 @@ static bool wgfp_open_one_dst(u8 *dst, const u8 *src, size_t n, u64 nonce,
 				wgfp_chacha_neon(&st, dst + head, src + head, n - head);
 			memcpy(dst, buf + CHACHA_BLOCK_SIZE, head);
 		}
-		kernel_neon_end();
+		kernel_fpu_end();
 	}
 	chacha_zeroize_state(&st);
 	memzero_explicit(buf, CHACHA_BLOCK_SIZE + head);
@@ -1446,11 +1454,22 @@ static bool wgfp_resolve_l2_path(struct net_device *dev,
 		return false;
 	if (dev->type == ARPHRD_PPP) {
 		struct net_device_path_stack stack;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
+		struct net_device_path_ctx ctx = {
+			.dev = dev,
+			.ether_type = htons(ETH_P_PPP_SES),
+		};
+#endif
 		u8 zero[ETH_ALEN] = {};
 		bool seen_pppoe = false, seen_vlan = false, seen_eth = false;
 		int i;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
+		ether_addr_copy(ctx.daddr, zero);
+		if (dev_fill_forward_path(&ctx, &stack) < 0)
+#else
 		if (dev_fill_forward_path(dev, zero, &stack) < 0)
+#endif
 			return false;
 		for (i = 0; i < stack.num_paths; i++) {
 			const struct net_device_path *path = &stack.path[i];
@@ -1565,7 +1584,7 @@ static bool wgfp_tmpl_l2(struct wgfp_tmpl *t, struct net_device *dev,
 	struct ethhdr *eth = (struct ethhdr *)t->hdr;
 	struct neighbour *n;
 
-	n = tbl == &arp_tbl ? __ipv4_neigh_lookup(dev, *(const u32 *)nh) :
+	n = tbl == WGFP_ARP_TABLE(dev) ? __ipv4_neigh_lookup(dev, *(const u32 *)nh) :
 	    __ipv6_neigh_lookup(dev, nh);
 	if (!n || !(n->nud_state & NUD_VALID)) {
 		if (!n) {
@@ -1601,7 +1620,7 @@ static bool wgfp_tmpl_l2_path(struct wgfp_tmpl *t, struct net_device *dev,
 	} else {
 		struct neighbour *n;
 
-		n = tbl == &arp_tbl ? __ipv4_neigh_lookup(dev, *(const u32 *)nh) :
+		n = tbl == WGFP_ARP_TABLE(dev) ? __ipv4_neigh_lookup(dev, *(const u32 *)nh) :
 		    __ipv6_neigh_lookup(dev, nh);
 		if (!n || !(n->nud_state & NUD_VALID)) {
 			if (!n) {
@@ -1669,7 +1688,8 @@ static struct wgfp_tmpl *wgfp_tmpl4(struct wgfp_pst *pst, const struct endpoint 
 	t->egress = dpaa_wgfp_egress(phys_dev);	/* < 0: not a DPAA port */
 	/* outer family policy: the physical port under the tunnel */
 	if (t->egress < 0 || !dpaa_wgfp_family_ok(phys_dev, AF_INET) ||
-	    !wgfp_tmpl_l2_path(t, rt->dst.dev, &path, &arp_tbl, &nh,
+	    !wgfp_tmpl_l2_path(t, rt->dst.dev, &path,
+			       WGFP_ARP_TABLE(rt->dst.dev), &nh,
 			       htons(ETH_P_IP))) {
 		kfree(t);
 		t = NULL;
@@ -1721,7 +1741,7 @@ static struct wgfp_tmpl *wgfp_tmpl6(struct wgfp_pst *pst, const struct endpoint 
 	struct udphdr *udp;
 	bool resolved;
 
-	dst = ipv6_stub->ipv6_dst_lookup_flow(net, NULL, &fl, NULL);
+	dst = ip6_dst_lookup_flow(net, NULL, &fl, NULL);
 	if (IS_ERR(dst))
 		return NULL;
 	if (dst->error || dst_xfrm(dst))
@@ -2234,7 +2254,8 @@ static unsigned int wgfp_rflow_hook(void *priv, struct sk_buff *skb,
 		__be32 nh = rt_nexthop(rt, ip_hdr(skb)->daddr);
 
 		ok = rt->rt_gw_family != AF_INET6 &&
-		     wgfp_tmpl_l2(&r->l2, out, &arp_tbl, &nh, htons(ETH_P_IP));
+		     wgfp_tmpl_l2(&r->l2, out, WGFP_ARP_TABLE(out), &nh,
+				   htons(ETH_P_IP));
 	} else {
 		ok = wgfp_tmpl_l2(&r->l2, out, &nd_tbl,
 				  rt6_nexthop(dst_rt6_info(dst), &ipv6_hdr(skb)->daddr),

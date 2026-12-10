@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
-Date: Wed, 02 Sep 2026 00:00:00 +0000
-Subject: [PATCH] fman: fix three O/H port completeness gaps found by ISA-coverage audit
+Date: Wed, 2 Sep 2026 00:00:00 +0000
+Subject: [PATCH] fman: fix three O/H port completeness gaps found by
+ ISA-coverage audit
 
 Patches 0189/0190 gave the O/H port's CC-tree dispatch a genuinely
 correct AD target (register readback confirmed: OCCB/OFPNE both
@@ -56,13 +58,13 @@ fields; adds one new create+bind function and its detach counterpart,
 both new/dormant-until-called from the debug harness only; no change
 to any existing RX-port behavior or verb)
 ---
- drivers/net/ethernet/freescale/fman/fman_pcd_kg.c | 149 ++++++++++++++++++
- drivers/net/ethernet/freescale/fman/fman_port.c   | 111 ++++++++++++--
- include/linux/fsl/fman_pcd.h                      |  38 +++++
- 3 files changed, 285 insertions(+), 13 deletions(-)
+ .../net/ethernet/freescale/fman/fman_pcd_kg.c | 144 +++++++++
+ .../net/ethernet/freescale/fman/fman_port.c   | 293 +++++++++++++++++-
+ include/linux/fsl/fman_pcd.h                  |  37 +++
+ 3 files changed, 472 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
-index 421c13a0..de6644fc 100644
+index 421c13a05..de6644fc9 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 @@ -757,6 +757,150 @@ int fman_pcd_kg_port_attach_cc(struct fman_pcd *pcd, u8 hw_port_id,
@@ -216,56 +218,8 @@ index 421c13a0..de6644fc 100644
  int fman_pcd_kg_port_detach_cc(struct fman_pcd *pcd, u8 hw_port_id)
  {
  	struct fman_keygen *keygen;
-diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index 91ab749a6785..0ee2290b715c 100644
---- a/include/linux/fsl/fman_pcd.h
-+++ b/include/linux/fsl/fman_pcd.h
-@@ -303,6 +303,43 @@ int fman_pcd_kg_port_attach_cc_dual(struct fman_pcd *pcd, u8 hw_port_id,
- int fman_pcd_kg_port_attach_cc_dual_ekfc(struct fman_pcd *pcd, u8 hw_port_id,
- 					 u32 cc_group_off);
- 
-+/**
-+ * fman_pcd_kg_port_attach_oh_cc() - create and bind a catch-all KeyGen
-+ * scheme routing an O/H port's frames into a CC tree (T-M6-8 Option D
-+ * phase 1h).
-+ *
-+ * Unlike the RX attach_cc family above, which all REPROGRAM an existing
-+ * scheme (valid only because RX ports always get a default RSS scheme
-+ * bound during normal fman_port_init()), an O/H port brought up via the
-+ * debug harness never gets any scheme bound -- this allocates a FRESH
-+ * one instead. match_vector is left 0 (the documented catch-all
-+ * convention this driver already uses for policer pass-through schemes),
-+ * so no key extraction happens; the CC tree's own miss slot (a real
-+ * hardware enqueue-AD) handles dispatch for every frame.
-+ *
-+ * @pcd:           PCD subsystem handle (fman_get_pcd())
-+ * @hw_port_id:    O/H hardware port id (0x02-0x07)
-+ * @cc_group_off:  MURAM byte offset of the CC tree root
-+ *                 (fman_pcd_cc_static_get_base())
-+ * @scheme_id_out: out param, the allocated scheme id -- keep it to later
-+ *                 call fman_pcd_kg_port_detach_oh_cc()
-+ *
-+ * Return: 0 on success; -EINVAL bad args; -ENXIO no KeyGen; -ENOSPC no
-+ * free scheme id.
-+ */
-+int fman_pcd_kg_port_attach_oh_cc(struct fman_pcd *pcd, u8 hw_port_id,
-+				  u32 cc_group_off, u8 *scheme_id_out);
-+
-+/**
-+ * fman_pcd_kg_port_detach_oh_cc() - reverse of
-+ * fman_pcd_kg_port_attach_oh_cc(): unbind and free the scheme it created.
-+ * @pcd:        PCD subsystem handle
-+ * @scheme_id:  the id returned by fman_pcd_kg_port_attach_oh_cc().
-+ *              Idempotent -- an already-gone or out-of-range id is a
-+ *              no-op.
-+ */
-+void fman_pcd_kg_port_detach_oh_cc(struct fman_pcd *pcd, u8 scheme_id);
-+
- /**
-  * fman_pcd_kg_port_detach_cc() - restore an RX port's RSS scheme to the
-  * plain BMI-enqueue path (reverse of fman_pcd_kg_port_attach_cc()).
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
-index 1ba6b352626e..17ea7b1678b5 100644
+index d49e3681d..72b102143 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
 @@ -171,6 +171,7 @@
@@ -637,3 +591,51 @@ index 1ba6b352626e..17ea7b1678b5 100644
  	err = fman_port_set_oh_cc_base(port, 0);
  	fman_pcd_cc_static_destroy(pcd, port_id);
  
+diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
+index 91ab749a6..0ee2290b7 100644
+--- a/include/linux/fsl/fman_pcd.h
++++ b/include/linux/fsl/fman_pcd.h
+@@ -303,6 +303,43 @@ int fman_pcd_kg_port_attach_cc_dual(struct fman_pcd *pcd, u8 hw_port_id,
+ int fman_pcd_kg_port_attach_cc_dual_ekfc(struct fman_pcd *pcd, u8 hw_port_id,
+ 					 u32 cc_group_off);
+ 
++/**
++ * fman_pcd_kg_port_attach_oh_cc() - create and bind a catch-all KeyGen
++ * scheme routing an O/H port's frames into a CC tree (T-M6-8 Option D
++ * phase 1h).
++ *
++ * Unlike the RX attach_cc family above, which all REPROGRAM an existing
++ * scheme (valid only because RX ports always get a default RSS scheme
++ * bound during normal fman_port_init()), an O/H port brought up via the
++ * debug harness never gets any scheme bound -- this allocates a FRESH
++ * one instead. match_vector is left 0 (the documented catch-all
++ * convention this driver already uses for policer pass-through schemes),
++ * so no key extraction happens; the CC tree's own miss slot (a real
++ * hardware enqueue-AD) handles dispatch for every frame.
++ *
++ * @pcd:           PCD subsystem handle (fman_get_pcd())
++ * @hw_port_id:    O/H hardware port id (0x02-0x07)
++ * @cc_group_off:  MURAM byte offset of the CC tree root
++ *                 (fman_pcd_cc_static_get_base())
++ * @scheme_id_out: out param, the allocated scheme id -- keep it to later
++ *                 call fman_pcd_kg_port_detach_oh_cc()
++ *
++ * Return: 0 on success; -EINVAL bad args; -ENXIO no KeyGen; -ENOSPC no
++ * free scheme id.
++ */
++int fman_pcd_kg_port_attach_oh_cc(struct fman_pcd *pcd, u8 hw_port_id,
++				  u32 cc_group_off, u8 *scheme_id_out);
++
++/**
++ * fman_pcd_kg_port_detach_oh_cc() - reverse of
++ * fman_pcd_kg_port_attach_oh_cc(): unbind and free the scheme it created.
++ * @pcd:        PCD subsystem handle
++ * @scheme_id:  the id returned by fman_pcd_kg_port_attach_oh_cc().
++ *              Idempotent -- an already-gone or out-of-range id is a
++ *              no-op.
++ */
++void fman_pcd_kg_port_detach_oh_cc(struct fman_pcd *pcd, u8 scheme_id);
++
+ /**
+  * fman_pcd_kg_port_detach_cc() - restore an RX port's RSS scheme to the
+  * plain BMI-enqueue path (reverse of fman_pcd_kg_port_attach_cc()).

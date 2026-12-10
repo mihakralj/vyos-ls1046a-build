@@ -18,6 +18,10 @@ ingress port.
 
 Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
 ---
+ drivers/net/wireguard/device.c | 4 ++++
+ drivers/net/wireguard/socket.c | 2 ++
+ 2 files changed, 6 insertions(+)
+
 diff --git a/drivers/net/wireguard/device.c b/drivers/net/wireguard/device.c
 index 040d77cec..3c6086e0b 100644
 --- a/drivers/net/wireguard/device.c
@@ -41,7 +45,7 @@ index 040d77cec..3c6086e0b 100644
  
  	__skb_queue_head_init(&packets);
 diff --git a/drivers/net/wireguard/socket.c b/drivers/net/wireguard/socket.c
-index 253488f..1518ab7 100644
+index 0028ef17d..bca8b0391 100644
 --- a/drivers/net/wireguard/socket.c
 +++ b/drivers/net/wireguard/socket.c
 @@ -8,6 +8,7 @@
@@ -52,7 +56,7 @@ index 253488f..1518ab7 100644
  
  #include <linux/ctype.h>
  #include <linux/net.h>
-@@ -323,6 +324,7 @@ static int wg_receive(struct sock *sk, struct sk_buff *skb)
+@@ -322,6 +323,7 @@ static int wg_receive(struct sock *sk, struct sk_buff *skb)
  	if (unlikely(!wg))
  		goto err;
  	skb_mark_not_on_list(skb);

@@ -1,5 +1,14 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:12 +0000
+Subject: [PATCH] 0117-fman-load-ctrl-microcode
+
+---
+ drivers/net/ethernet/freescale/fman/fman.c | 148 +++++++++++++++++++++
+ 1 file changed, 148 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman.c b/drivers/net/ethernet/freescale/fman/fman.c
-index f763664..e350a19 100644
+index 8c9942679..21692b755 100644
 --- a/drivers/net/ethernet/freescale/fman/fman.c
 +++ b/drivers/net/ethernet/freescale/fman/fman.c
 @@ -1433,6 +1433,150 @@ static int clear_iram(struct fman *fman)
