@@ -1,0 +1,32 @@
+--- a/ipt_NETFLOW.c
++++ b/ipt_NETFLOW.c
+@@ -106,6 +106,11 @@
+ #define IPT_NETFLOW_VERSION "2.6" /* Note that if you are using git, you
+ 				     will see version in other format. */
+ #include "version.h"
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,19,0)
++#define NETFLOW_SOCKADDR struct sockaddr_unsized
++#else
++#define NETFLOW_SOCKADDR struct sockaddr
++#endif
+ #ifdef GITVERSION
+ #undef IPT_NETFLOW_VERSION
+ #define IPT_NETFLOW_VERSION GITVERSION
+@@ -1934,7 +1939,7 @@
+ 			salen = sizeof(struct sockaddr_in);
+ 		else if (usock->saddr.ss_family == AF_INET6)
+ 			salen = sizeof(struct sockaddr_in6);
+-		if ((error = sock->ops->bind(sock, (struct sockaddr *)&usock->saddr, salen)) < 0) {
++		if ((error = sock->ops->bind(sock, (NETFLOW_SOCKADDR *)&usock->saddr, salen)) < 0) {
+ 			printk(KERN_ERR "ipt_NETFLOW: error binding socket %d\n", -error);
+ 			goto err_free_sock;
+ 		}
+@@ -1944,7 +1949,7 @@
+ 		sock->sk->sk_sndbuf = sndbuf;
+ 	else
+ 		sndbuf = sock->sk->sk_sndbuf;
+-	error = sock->ops->connect(sock, (struct sockaddr *)&usock->addr, sizeof(usock->addr), 0);
++	error = sock->ops->connect(sock, (NETFLOW_SOCKADDR *)&usock->addr, sizeof(usock->addr), 0);
+ 	if (error < 0) {
+ 		printk(KERN_ERR "ipt_NETFLOW: error connecting UDP socket %d,"
+ 		    " don't worry, will try reconnect later.\n", -error);

@@ -25,7 +25,7 @@ def layers(manifest):
         "kernel": manifest.get("kernel_release"),
         "repo": rev.get("repo_commit"),
         "vyos-build": rev.get("vyos_build_commit"),
-        "vyos-1x": (rev.get("vyos_1x") or {}).get("pinned_commit"),
+        "vyos-1x": (rev.get("vyos_1x") or {}).get("resolved_commit") or (rev.get("vyos_1x") or {}).get("pinned_commit"),
     }
     out.update({f"pkg:{k}": v for k, v in sorted(manifest.get("key_packages", {}).items())})
     return out

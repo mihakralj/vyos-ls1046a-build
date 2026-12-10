@@ -66,6 +66,12 @@ static struct platform_device *of_find_device_by_node(struct device_node *np)
 static void of_node_put(struct device_node *np) { assert(np == &node); }
 static void put_device(struct device *dev) { dev->refs--; }
 static struct fman *fman_bind(struct device *dev) { dev->refs++; return &fm; }
+/* Linux 7.x typed allocators (kzalloc_obj & co.) over the mock kzalloc. */
+#ifndef kzalloc_obj
+#define kzalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#define kzalloc_objs(x, n, ...) kzalloc(sizeof(x) * (n), 0)
+#define kmalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#endif
 static void *kzalloc(size_t size, int flags) { return calloc(1, size); }
 static void mutex_init(struct mutex *lock) {}
 static void xa_init_flags(struct xarray *xa, int flags) {}

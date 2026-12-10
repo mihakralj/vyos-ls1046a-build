@@ -1,3 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:22 +0000
+Subject: [PATCH] 0145-dpaa-flow-offload-backend-slot
+
 patch-series-cleanup (2026-09-11): split. New file(s) below moved to
 kernel/common/files/ as plain tracked source (a 'new file mode' hunk IS
 the file's content, so tracking it directly carries no diff-drift risk
@@ -5,10 +10,14 @@ vs upstream); copied into place by ci-setup-kernel.sh before this
 (now much smaller) patch applies. New files that moved:
   include/linux/fsl/dpaa_flow_offload.h
 ---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 84 ++++++++++++++++++-
+ 1 file changed, 82 insertions(+), 2 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+index 89228a1dc..454f45bc2 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -33,6 +33,7 @@
+@@ -32,6 +32,7 @@
  #include <net/xdp_sock_drv.h>
  #include <net/pkt_cls.h>
  #include <net/flow_offload.h>
@@ -16,7 +25,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  #include "dpaa_flavor.h"
  #include "dpaa_fman_caps.h"
  #include <soc/fsl/bman.h>
-@@ -651,6 +652,80 @@
+@@ -650,6 +651,80 @@ static int dpaa_setup_tc_block_cb(enum tc_setup_type type, void *type_data,
  
  static LIST_HEAD(dpaa_block_cb_list);
  
@@ -97,7 +106,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  /* Block-unbind self-heal (BUG 3b).
   *
   * The ingress qdisc/block can be torn down WITHOUT the matchall filter's
-@@ -723,13 +798,18 @@
+@@ -722,13 +797,18 @@ static int dpaa_setup_tc_block(struct net_device *net_dev,
  }
  
  static int dpaa_setup_tc(struct net_device *net_dev, enum tc_setup_type type,

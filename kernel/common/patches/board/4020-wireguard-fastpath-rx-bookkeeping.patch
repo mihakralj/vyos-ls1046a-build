@@ -23,8 +23,11 @@ the replay-window lock with spin_lock() instead of spin_lock_bh().
 
 Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
 ---
+ drivers/net/wireguard/receive.c | 29 ++++++++++++++++++++++++++---
+ 1 file changed, 26 insertions(+), 3 deletions(-)
+
 diff --git a/drivers/net/wireguard/receive.c b/drivers/net/wireguard/receive.c
-index eb8851113..c5cc20aa3 100644
+index 824bbefce..7f708975c 100644
 --- a/drivers/net/wireguard/receive.c
 +++ b/drivers/net/wireguard/receive.c
 @@ -10,6 +10,7 @@
@@ -89,5 +92,3 @@ index eb8851113..c5cc20aa3 100644
  	update_rx_stats(peer, message_data_len(len_before_trim));
  	return;
  
--- 
-2.43.0

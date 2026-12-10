@@ -1,4 +1,4 @@
-From 3c4d5e6f70819203847561928374650abcdefa1 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LS1046A Canonical <canonical@ls1046a-build>
 Date: Mon, 7 Sep 2026 02:10:00 +0000
 Subject: [PATCH] fman: routed-VLAN HM node honors the flow's real L3 family
@@ -44,14 +44,12 @@ patch) passes key->l3_proto == ASK_FLOW_L3_IPV6 as the new argument.
 
 Patch-Name: 0201-fman-vlan-route-ipv6-l3-forward.patch
 ---
- drivers/net/ethernet/freescale/dpaa/dpaa_fman_caps.c | 52 +++++++++++++++++++++++++++++++++++-----------
- drivers/net/ethernet/freescale/dpaa/dpaa_fman_caps.h | 28 +++++++++++++++++++++---
- drivers/net/ethernet/freescale/fman/fman_pcd_manip.c | 27 +++++++++++++++++++++++
- include/linux/fsl/fman_pcd.h                         |  4 ++++
- 4 files changed, 94 insertions(+), 17 deletions(-)
+ .../ethernet/freescale/fman/fman_pcd_manip.c  | 27 +++++++++++++++++++
+ include/linux/fsl/fman_pcd.h                  |  4 +++
+ 2 files changed, 31 insertions(+)
 
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c b/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c
-index 00001a2b3c4f..00005e6f7083 100644
+index 4a60f8acf..a47b80c3c 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c
 @@ -177,6 +177,13 @@
@@ -68,7 +66,7 @@ index 00001a2b3c4f..00005e6f7083 100644
  /* A whole-frame egress L2 (Ethernet) header is inserted at / removed from
   * frame offset 0; ETH_HLEN (14) bytes for the remove.
   */
-@@ -413,6 +420,23 @@
+@@ -413,6 +420,23 @@ hm_encode_ipv4_forward(const struct fman_pcd_hm_hw_op *op,
  	return cur;
  }
  
@@ -92,7 +90,7 @@ index 00001a2b3c4f..00005e6f7083 100644
  /**
   * fman_pcd_hm_install() - program one ordered-op-list HM node.
   * @pcd:     the PCD subsystem (from fman_get_pcd())
-@@ -551,6 +575,9 @@
+@@ -551,6 +575,9 @@ int fman_pcd_hm_install(struct fman_pcd *pcd, u8 port_id,
  		case FMAN_PCD_HM_HW_OP_IPV4_FORWARD:
  			cur = hm_encode_ipv4_forward(op, cur, &last_cmd);
  			break;
@@ -103,10 +101,10 @@ index 00001a2b3c4f..00005e6f7083 100644
  			spin_unlock_irqrestore(&hm->lock, flags);
  			goto err_free_hmct;
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index 00001a2b3c50..00005e6f7084 100644
+index cbaae55f2..277e17bb2 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
-@@ -588,6 +588,7 @@
+@@ -697,6 +697,7 @@ enum fman_pcd_hm_hw_op_type {
  	FMAN_PCD_HM_HW_OP_RMV_ETHERNET	= 4,
  	FMAN_PCD_HM_HW_OP_INSRT_GENERIC	= 5,
  	FMAN_PCD_HM_HW_OP_IPV4_FORWARD	= 6,
@@ -114,7 +112,7 @@ index 00001a2b3c50..00005e6f7084 100644
  };
  
  /**
-@@ -622,6 +623,9 @@
+@@ -731,6 +732,9 @@ struct fman_pcd_hm_hw_op {
  			u8 dec_ttl;	/* nonzero: decrement IPv4 TTL */
  			u8 l4_csum;	/* nonzero: recompute L3+L4 checksums */
  		} ipv4_forward;

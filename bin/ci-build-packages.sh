@@ -66,9 +66,8 @@ for package in $packages; do
     fi
     df -h "$CACHE" 2>/dev/null || true
 
-    # Pin the cache checkout to the kernel version from defaults.toml. The
-    # clone step's default (KERNEL_VERSION:-6.18.38 in auto-build.yml) lags
-    # upstream bumps; compiling a stale checkout yields linux-image of the
+    # Align the cache checkout with the kernel version in defaults.toml. A
+    # stale clone-step default can lag upstream bumps; compiling a stale checkout yields linux-image of the
     # wrong version under a newer linux-kernel-cache key (poisons the cache).
     KVER=$(awk -F'"' '/^kernel_version/ {print $2}' "$GITHUB_WORKSPACE/vyos-build/data/defaults.toml" 2>/dev/null | head -1)
     if [ -n "$KVER" ] && [ -d "$CACHE/.git" ]; then
@@ -1068,21 +1067,21 @@ done
 # dormant until `set service https api mcp ...` is explicitly configured.
 "$GITHUB_WORKSPACE/bin/ci-build-http-api-tools.sh"
 
-### strongSwan 6.1.0 + python3-vici (T-OA-B9 security update)
-# Builds debian/6.1.0-2 + VyOS DMVPN/VICI/ML-KEM patches (IKEv1 disabled by
+### strongSwan (latest Debian tag) + python3-vici (T-OA-B9 security update)
+# Builds the Debian tag resolved by versions.lock + VyOS DMVPN/VICI/ML-KEM patches (IKEv1 disabled by
 # default) into scripts/package-build/strongswan/ so ci-pick-packages.sh sweeps
 # them into vyos-build/packages/ ahead of the upstream 6.0.7-1+vyos0 apt repo.
 "$GITHUB_WORKSPACE/bin/ci-build-strongswan.sh" \
   "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
 
 ### OpenSSH 10.x (T-FR-PQ4: mlkem768x25519-sha256 hybrid key exchange)
-# Builds the pinned Debian packaging for bookworm into the strongswan package
+# Builds the latest Debian packaging for ${DEBIAN_DIST} into the strongswan package
 # directory so ci-pick-packages.sh sweeps it into vyos-build/packages/ ahead
-# of the bookworm 9.2p1 packages.
+# of the older distro-provided packages.
 "$GITHUB_WORKSPACE/bin/ci-build-openssh.sh" \
   "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
 
-### wireguard-tools (T-FR-N1): current upstream release for bookworm.
+### wireguard-tools (T-FR-N1): current upstream release for Trixie.
 "$GITHUB_WORKSPACE/bin/ci-build-wireguard-tools.sh" \
   "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
 

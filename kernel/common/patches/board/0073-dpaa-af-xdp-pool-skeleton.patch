@@ -1,4 +1,5 @@
-From: vyos-ls1046a-build M3.1 implementation <noreply@vyos-ls1046a-build>
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "vyos-ls1046a-build M3.1 implementation" <noreply@vyos-ls1046a-build>
 Date: Tue, 26 May 2026 00:00:00 +0000
 Subject: [PATCH] dpaa: Phase 3.1 - af_xdp_pool.ko flavor module skeleton
 
@@ -56,29 +57,25 @@ Acceptance (M3.1 gate):
   - rmmod af_xdp_pool succeeds; dmesg shows: af_xdp_pool: unregistered
   - all five netdevs eth0..eth4 still up across load/unload cycle
 ---
+ drivers/net/ethernet/freescale/dpaa/Kconfig  | 2 ++
+ drivers/net/ethernet/freescale/dpaa/Makefile | 2 ++
+ 2 files changed, 4 insertions(+)
 
-patch-series-cleanup (2026-09-11): split. New file(s) below moved to
-kernel/common/files/ as plain tracked source (a 'new file mode' hunk IS
-the file's content, so tracking it directly carries no diff-drift risk
-vs upstream); copied into place by ci-setup-kernel.sh before this
-(now much smaller) patch applies. New files that moved:
-  drivers/net/ethernet/freescale/dpaa/af_xdp_pool/Kconfig
-  drivers/net/ethernet/freescale/dpaa/af_xdp_pool/Makefile
-  drivers/net/ethernet/freescale/dpaa/af_xdp_pool/af_xdp_pool_main.c
----
 diff --git a/drivers/net/ethernet/freescale/dpaa/Kconfig b/drivers/net/ethernet/freescale/dpaa/Kconfig
+index 14d3905af..09c99af47 100644
 --- a/drivers/net/ethernet/freescale/dpaa/Kconfig
 +++ b/drivers/net/ethernet/freescale/dpaa/Kconfig
-@@ -19,3 +19,5 @@
+@@ -19,3 +19,5 @@ config DPAA_FLAVOR_OPS
  	  hooks so an out-of-tree or in-tree flavor module can attach PCD trees
  	  and XSK pool management to dpaa_eth without touching core code.
  	  Safe to leave on: with no flavor module loaded, behaviour is unchanged.
 +
 +source "drivers/net/ethernet/freescale/dpaa/af_xdp_pool/Kconfig"
 diff --git a/drivers/net/ethernet/freescale/dpaa/Makefile b/drivers/net/ethernet/freescale/dpaa/Makefile
+index 0926c7430..fe4bbcac6 100644
 --- a/drivers/net/ethernet/freescale/dpaa/Makefile
 +++ b/drivers/net/ethernet/freescale/dpaa/Makefile
-@@ -12,3 +12,5 @@
+@@ -12,3 +12,5 @@ obj-$(CONFIG_FSL_DPAA_ETH) += fsl_dpa.o
  fsl_dpa-objs += dpaa_eth.o dpaa_ethtool.o dpaa_eth_sysfs.o
  fsl_dpa-$(CONFIG_DPAA_FLAVOR_OPS) += dpaa_flavor.o
  CFLAGS_dpaa_eth.o := -I$(src)

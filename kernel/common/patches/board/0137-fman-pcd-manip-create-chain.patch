@@ -1,12 +1,21 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
-Date: Mon, 23 Jun 2026 05:00:00 +0000
-Subject: [PATCH] fman_pcd: MANIP creation + chain API (0137) — SDK HMAN_OC_IP_MANIP=0x34 fix
+Date: Tue, 23 Jun 2026 05:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?fman=5Fpcd:=20MANIP=20creation=20+=20chain=20AP?=
+ =?UTF-8?q?I=20(0137)=20=E2=80=94=20SDK=20HMAN=5FOC=5FIP=5FMANIP=3D0x34=20?=
+ =?UTF-8?q?fix?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
 
 Fixes critical bug: HMAN_OC_IP_MANIP was 0x36, SDK fm_manip.h defines 0x34.
 Adds HMCD_LAST intermediate clearing in chain_create (SDK FmPcdManipChain pattern).
 EXPORT_SYMBOL_GPL on all five functions.
 ---
+ .../ethernet/freescale/fman/fman_pcd_manip.c  | 205 ++++++++++++++++++
+ include/linux/fsl/fman_pcd.h                  |  28 +++
+ 2 files changed, 233 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c b/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c
 index a8a90b2bd..4a60f8acf 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_manip.c
@@ -241,10 +250,10 @@ index a8a90b2bd..4a60f8acf 100644
 +EXPORT_SYMBOL_GPL(fman_pcd_manip_chain_destroy);
  EXPORT_SYMBOL_GPL(fman_pcd_hm_destroy);
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index 65d0c7bb1..98e870c15 100644
+index 9257e16ba..5ca54a278 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
-@@ -571,6 +571,34 @@ int fman_pcd_hm_install(struct fman_pcd *pcd, u8 port_id,
+@@ -581,6 +581,34 @@ int fman_pcd_hm_install(struct fman_pcd *pcd, u8 port_id,
   */
  int fman_pcd_hm_destroy(struct fman_pcd *pcd, u8 port_id, u32 handle);
  

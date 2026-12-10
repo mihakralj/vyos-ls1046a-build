@@ -1,8 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:40 +0000
+Subject: [PATCH] 0193-fman-pcd-cc-key-mask-passthrough
+
+---
+ .../ethernet/freescale/dpaa/dpaa_ethtool.c    | 29 ++++++++++++-------
+ .../net/ethernet/freescale/fman/fman_pcd_cc.c | 13 +++++++--
+ include/linux/fsl/fman_pcd.h                  |  8 +++++
+ 3 files changed, 36 insertions(+), 14 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
-index a56dda6fdbcd..893f80d9acc9 100644
+index b938f56b4..cd4cd8e99 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
-@@ -554,10 +554,16 @@ static int dpaa_set_coalesce(struct net_device *dev,
+@@ -595,10 +595,16 @@ static void dpaa_get_eth_mac_stats(struct net_device *net_dev,
   *    walker compares (0108: [SIP|DIP|SPI=0|SPORT|DPORT]) carries NO
   *    protocol byte, so a tcp4 and a udp4 rule with identical
   *    addresses+ports match the SAME traffic. Both spellings accepted.
@@ -23,7 +34,7 @@ index a56dda6fdbcd..893f80d9acc9 100644
   *  - action = RX queue index [0 .. DPAA_ETH_PCD_RXQ_NUM), resolved to
   *    the Nth FQ_TYPE_RX_PCD frame queue on priv->dpaa_fq_list; the FQ's
   *    channel determines the servicing CPU (the spec sec 5.4 "HW
-@@ -619,11 +625,12 @@ static int dpaa_cls_validate(struct dpaa_priv *priv,
+@@ -660,11 +666,12 @@ static int dpaa_cls_validate(struct dpaa_priv *priv,
  	if (fs->flow_type != TCP_V4_FLOW && fs->flow_type != UDP_V4_FLOW)
  		return -EOPNOTSUPP;
  
@@ -41,7 +52,7 @@ index a56dda6fdbcd..893f80d9acc9 100644
  	if (m->psrc != 0 && m->psrc != cpu_to_be16(0xffff))
  		return -EINVAL;
  	if (m->pdst != 0 && m->pdst != cpu_to_be16(0xffff))
-@@ -690,11 +697,11 @@ static int dpaa_cls_reinstall(struct dpaa_priv *priv)
+@@ -731,11 +738,11 @@ static int dpaa_cls_reinstall(struct dpaa_priv *priv)
  			   FMAN_CC_PROTO_TCP : FMAN_CC_PROTO_UDP;
  		if (m->ip4src) {
  			k->src_ip = be32_to_cpu(h->ip4src);
@@ -56,7 +67,7 @@ index a56dda6fdbcd..893f80d9acc9 100644
  		if (m->psrc)
  			k->src_port = be16_to_cpu(h->psrc);
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
-index 5817343bfb51..2c270167e787 100644
+index 868e05d49..185c94782 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 @@ -237,7 +237,14 @@ static struct fman_pcd_cc_tree *cc_find_locked(struct fman_pcd *pcd, u8 port_id)
@@ -90,10 +101,10 @@ index 5817343bfb51..2c270167e787 100644
  	if (k->present & FMAN_PCD_CC_HW_F_PROTO) {
  		key[9] = k->proto;
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index 0f0def8e4c88..0f98ecc726dd 100644
+index 0ee2290b7..7f3cc7ff5 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
-@@ -466,6 +466,12 @@ void fman_pcd_kg_scheme_destroy(struct fman_pcd_kg_scheme *scheme);
+@@ -500,6 +500,12 @@ void fman_pcd_kg_scheme_destroy(struct fman_pcd_kg_scheme *scheme);
   * @proto:        L4 protocol (IANA), single byte
   * @src_ip_be:    IPv4 source (BE) when !FMAN_PCD_CC_HW_F_IPV6
   * @dst_ip_be:    IPv4 dest   (BE)
@@ -106,7 +117,7 @@ index 0f0def8e4c88..0f98ecc726dd 100644
   * @src_ip6:      IPv6 source (16 bytes, network order)
   * @dst_ip6:      IPv6 dest   (16 bytes, network order)
   * @src_port_be:  L4 source port (BE)
-@@ -491,6 +497,8 @@ struct fman_pcd_cc_hw_key {
+@@ -525,6 +531,8 @@ struct fman_pcd_cc_hw_key {
  	u8  dst_ip6[16];
  	u32 src_ip_be;
  	u32 dst_ip_be;

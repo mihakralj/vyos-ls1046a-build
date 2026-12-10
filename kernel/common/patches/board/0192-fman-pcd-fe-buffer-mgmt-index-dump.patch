@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
-Date: Wed, 03 Sep 2026 00:00:00 +0000
-Subject: [PATCH] fman: pcd: dump the raw FE management-index free-list in fe_buffer
+Date: Thu, 3 Sep 2026 00:00:00 +0000
+Subject: [PATCH] fman: pcd: dump the raw FE management-index free-list in
+ fe_buffer
 
 T-M6-8 VLAN-freeze dig. The retired inline-FE-VM-opcode VLAN path
 freezes at exactly 5+tnums=21 packets, and every session that
@@ -41,14 +43,14 @@ Upstream-Status: Inappropriate | Risk-Tier: A (read-only debugfs
 addition to an existing root-only node; no new state, no write path,
 no behavior change when FE support is unarmed)
 ---
- drivers/net/ethernet/freescale/fman/fman_pcd.c | 30 +++++++++++++++++++++---
- 1 file changed, 27 insertions(+), 3 deletions(-)
+ .../net/ethernet/freescale/fman/fman_pcd.c    | 30 ++++++++++++++++++-
+ 1 file changed, 29 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index 6bfa0976..70abbbb8 100644
+index 990e9baf9..e67717a2f 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-@@ -3940,6 +3940,7 @@ static int fman_pcd_fe_buffer_show(struct seq_file *s, void *unused)
+@@ -3954,6 +3954,7 @@ static int fman_pcd_fe_buffer_show(struct seq_file *s, void *unused)
  	for (port_id = 0x08; port_id <= 0x11; port_id++) {
  		struct fman_port *port = fman_port_lookup_rx(pcd->fman, port_id);
  		u32 pp_off;
@@ -56,7 +58,7 @@ index 6bfa0976..70abbbb8 100644
  		if (!port)
  			continue;
  		pp_off = fman_port_get_params_page(port);
-@@ -3948,8 +3949,35 @@ static int fman_pcd_fe_buffer_show(struct seq_file *s, void *unused)
+@@ -3962,8 +3963,35 @@ static int fman_pcd_fe_buffer_show(struct seq_file *s, void *unused)
  		pp = (void *)(void *)fman_muram_offset_to_vbase(muram, pp_off);
  		v54 = ioread32be((void __iomem *)((u8 __iomem *)pp + 0x54));
  		v58 = ioread32be((void __iomem *)((u8 __iomem *)pp + 0x58));

@@ -38,6 +38,7 @@
 #include <net/netevent.h>
 
 #include "include/ask_internal.h"
+#include "include/ask_neigh_compat.h"
 
 /*
  * One captured neigh event.  @dev is dev_hold()'d in the atomic notifier and
@@ -333,16 +334,16 @@ static int ask_neigh_netevent(struct notifier_block *nb,
 
 	if (event != NETEVENT_NEIGH_UPDATE)
 		return NOTIFY_DONE;
-	if (!n)
+	if (!n || !n->dev)
 		return NOTIFY_DONE;
 
 	/* T-M6-1 piece 4: arp_tbl (IPv4) and nd_tbl (IPv6/NDISC) are the two
 	 * tables whose entries can back an offloaded next-hop.  Everything
 	 * else (e.g. DECnet-style or bridge tables) is not ours.
 	 */
-	if (n->tbl == &arp_tbl)
+	if (n->tbl == ask_arp_table(n->dev))
 		l3_proto = ASK_FLOW_L3_IPV4;
-	else if (n->tbl == &nd_tbl)
+	else if (n->tbl == ask_nd_table(n->dev))
 		l3_proto = ASK_FLOW_L3_IPV6;
 	else
 		return NOTIFY_DONE;

@@ -1,8 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:11 +0000
+Subject: [PATCH] 0114-dpaa1-xsk-zc-eligible-realign
+
+---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 39 +++----------------
+ 1 file changed, 6 insertions(+), 33 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index 5bae0fe..c5c79ab 100644
+index 165232870..c24b77977 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -3256,39 +3256,12 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
+@@ -3257,39 +3257,12 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
  		_xp = rcu_dereference(priv->xsk_pool[_band]);
  		if (_xp) {
  			priv->xsk_rx_branch++;

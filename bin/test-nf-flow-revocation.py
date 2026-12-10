@@ -72,7 +72,10 @@ def main():
         + "\n"
         + section(offload, "static void flow_offload_work_handler(", "\nstatic void flow_offload_queue_work(")
         + "\n"
-        + section(offload, "static struct flow_offload_work *\nnf_flow_offload_work_alloc(", "\nvoid nf_flow_offload_add(")
+        + section(offload, "static struct flow_offload_work *\nnf_flow_offload_work_alloc(",
+                  "\nstatic bool nf_flow_offload_unsupported("
+                  if "\nstatic bool nf_flow_offload_unsupported(" in offload
+                  else "\nvoid nf_flow_offload_add(")
     )
 
     with tempfile.TemporaryDirectory(prefix="nf-flow-revocation-") as directory:

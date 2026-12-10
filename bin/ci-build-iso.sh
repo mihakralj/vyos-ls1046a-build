@@ -44,6 +44,53 @@ if [ "$KERNEL_IN_PACKAGES" -eq 0 ]; then
 fi
 echo "### Pre-flight OK: custom kernel present ($KERNEL_IN_PACKAGES .deb in $SEARCH_DIR)"
 
+### Derive live-build kernel version from the package we just built.
+# Linux release tags may omit SUBLEVEL (7.4-rc6), while the Debian package
+# name includes it (7.4.0-rc6). Make live-build request the exact local package.
+KERNEL_DEB=$(find packages -maxdepth 1 -name 'linux-image-*-vyos_*_arm64.deb' ! -name '*-dbg*' | sort | head -1)
+if [ -z "$KERNEL_DEB" ]; then
+  echo "::error::No arm64 linux-image-*-vyos package found in packages/"
+  exit 1
+fi
+KERNEL_PACKAGE=$(dpkg-deb -f "$KERNEL_DEB" Package)
+KERNEL_REVISION=$(sed -nE 's/^kernel_revision[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' data/defaults.toml)
+if [ -z "$KERNEL_REVISION" ]; then
+  echo "::error::kernel_revision is missing from data/defaults.toml"
+  exit 1
+fi
+case "$KERNEL_PACKAGE" in
+  linux-image-*-"$KERNEL_REVISION"-vyos) ;;
+  *)
+    echo "::error::Kernel package $KERNEL_PACKAGE does not match configured revision $KERNEL_REVISION"
+    exit 1
+    ;;
+esac
+KERNEL_VERSION=${KERNEL_PACKAGE#linux-image-}
+KERNEL_VERSION=${KERNEL_VERSION%-${KERNEL_REVISION}-vyos}
+if [ -z "$KERNEL_VERSION" ] || [ "$KERNEL_VERSION" = "$KERNEL_PACKAGE" ]; then
+  echo "::error::Could not derive kernel_version from package $KERNEL_PACKAGE"
+  exit 1
+fi
+python3 - "$KERNEL_VERSION" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+path = Path("data/defaults.toml")
+text = path.read_text()
+pattern = re.compile(r'^kernel_version[ \t]*=[ \t]*"([^"\r\n]*)"[ \t]*$', re.MULTILINE)
+matches = list(pattern.finditer(text))
+if len(matches) != 1:
+    raise SystemExit(f"Expected exactly one kernel_version setting in {path}, found {len(matches)}")
+new = sys.argv[1]
+if not re.fullmatch(r"[A-Za-z0-9.+~-]+", new):
+    raise SystemExit(f"Invalid kernel version derived from package: {new!r}")
+match = matches[0]
+path.write_text(text[:match.start()] + f'kernel_version = "{new}"' + text[match.end():])
+print(f"### defaults.toml kernel_version: {match.group(1)} -> {new}")
+PY
+echo "### live-build kernel package: $KERNEL_PACKAGE"
+
 ### Copy mainline RDB DTB if built during kernel step
 if [ -f "$GITHUB_WORKSPACE/board/dtb/fsl-ls1046a-rdb.dtb" ]; then
   cp "$GITHUB_WORKSPACE/board/dtb/fsl-ls1046a-rdb.dtb" \
@@ -60,7 +107,7 @@ rm -rf packages/linux-headers-*
 ### specs/ask2-rewrite-spec.md.
 
 # libssl3/openssl downgrade fix: VyOS rolling repo has older versions than
-# Debian bookworm.  Modify live-build's Apt() function to always pass
+# Debian Trixie.  Modify live-build's Apt() function to always pass
 # -o APT::Get::Allow-Downgrades=true.  This is the single funnel through
 # which ALL apt-get calls pass (bootstrap_archives, chroot_archives,
 # chroot_install-packages), so fixing it once covers everything.
@@ -97,6 +144,10 @@ grep -F 'eatmydata' /usr/share/live/build/functions/wrapper.sh && echo "eatmydat
 # see it too, before this script ever runs; default here covers local/
 # dev-build.sh invocations that don't go through that workflow.
 export VYOS_PERSIST_CHROOT="${VYOS_PERSIST_CHROOT:-1}"
+
+# Refresh both APT stages on retry: failed runs can retain their markers even
+# after cleanup removes the sources and the no-recommends configuration.
+rm -f build/.build/chroot_apt build/.build/chroot_archives
 
 # Purge stale .deb files from prior persist-chroot runs before build-vyos-image
 # copies the current packages/*.deb into config/packages.chroot/.

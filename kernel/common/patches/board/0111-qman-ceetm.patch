@@ -1,4 +1,4 @@
-From d79543687c120230584eb5a03d30565e2e6ebd0d Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ci <ci@local>
 Date: Thu, 11 Jun 2026 05:57:12 +0000
 Subject: [PATCH] soc: fsl: qbman: add CEETM hierarchical egress shaper support
@@ -19,28 +19,19 @@ qman_ccsr.c.
 
 Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
 ---
- drivers/soc/fsl/qbman/Kconfig      |   10 +
- drivers/soc/fsl/qbman/Makefile     |    1 +
- drivers/soc/fsl/qbman/qman.c       |  100 +++
- drivers/soc/fsl/qbman/qman_ccsr.c  |   76 +-
- drivers/soc/fsl/qbman/qman_ceetm.c | 1233 ++++++++++++++++++++++++++++
- drivers/soc/fsl/qbman/qman_priv.h  |  319 +++++++
- include/soc/fsl/qman.h             |  571 +++++++++++++
- 7 files changed, 2305 insertions(+), 5 deletions(-)
- create mode 100644 drivers/soc/fsl/qbman/qman_ceetm.c
+ drivers/soc/fsl/qbman/Kconfig     |  10 +
+ drivers/soc/fsl/qbman/Makefile    |   1 +
+ drivers/soc/fsl/qbman/qman.c      | 100 ++++++
+ drivers/soc/fsl/qbman/qman_ccsr.c |  76 +++-
+ drivers/soc/fsl/qbman/qman_priv.h | 319 +++++++++++++++++
+ include/soc/fsl/qman.h            | 571 ++++++++++++++++++++++++++++++
+ 6 files changed, 1072 insertions(+), 5 deletions(-)
 
-
-patch-series-cleanup (2026-09-11): split. New file(s) below moved to
-kernel/common/files/ as plain tracked source (a 'new file mode' hunk IS
-the file's content, so tracking it directly carries no diff-drift risk
-vs upstream); copied into place by ci-setup-kernel.sh before this
-(now much smaller) patch applies. New files that moved:
-  drivers/soc/fsl/qbman/qman_ceetm.c
----
 diff --git a/drivers/soc/fsl/qbman/Kconfig b/drivers/soc/fsl/qbman/Kconfig
+index 27774ec6f..8a5b1acb0 100644
 --- a/drivers/soc/fsl/qbman/Kconfig
 +++ b/drivers/soc/fsl/qbman/Kconfig
-@@ -65,4 +65,14 @@
+@@ -65,4 +65,14 @@ config FSL_QMAN_TEST_STASH
  	  across a series of FQs scheduled to different portals (and cpus), with
  	  DQRR, data and context stashing always on.
  
@@ -56,6 +47,7 @@ diff --git a/drivers/soc/fsl/qbman/Kconfig b/drivers/soc/fsl/qbman/Kconfig
 +
  endif # FSL_DPAA
 diff --git a/drivers/soc/fsl/qbman/Makefile b/drivers/soc/fsl/qbman/Makefile
+index 811312ad5..dcfaffce9 100644
 --- a/drivers/soc/fsl/qbman/Makefile
 +++ b/drivers/soc/fsl/qbman/Makefile
 @@ -2,6 +2,7 @@
@@ -67,9 +59,10 @@ diff --git a/drivers/soc/fsl/qbman/Makefile b/drivers/soc/fsl/qbman/Makefile
  obj-$(CONFIG_FSL_BMAN_TEST)                     += bman-test.o
  bman-test-y                                      = bman_test.o
 diff --git a/drivers/soc/fsl/qbman/qman.c b/drivers/soc/fsl/qbman/qman.c
+index 9ddafcb18..fc23f292b 100644
 --- a/drivers/soc/fsl/qbman/qman.c
 +++ b/drivers/soc/fsl/qbman/qman.c
-@@ -2200,6 +2200,106 @@
+@@ -2200,6 +2200,106 @@ int qman_query_fq_np(struct qman_fq *fq, struct qm_mcr_queryfq_np *np)
  }
  EXPORT_SYMBOL(qman_query_fq_np);
  
@@ -177,9 +170,10 @@ diff --git a/drivers/soc/fsl/qbman/qman.c b/drivers/soc/fsl/qbman/qman.c
  			  struct qm_mcr_querycgr *cgrd)
  {
 diff --git a/drivers/soc/fsl/qbman/qman_ccsr.c b/drivers/soc/fsl/qbman/qman_ccsr.c
+index aa5348f49..13c286802 100644
 --- a/drivers/soc/fsl/qbman/qman_ccsr.c
 +++ b/drivers/soc/fsl/qbman/qman_ccsr.c
-@@ -45,6 +45,9 @@
+@@ -45,6 +45,9 @@ EXPORT_SYMBOL(qm_channel_caam);
  #define REG_DCP_CFG(n)		(0x0300 + ((n) * 0x10))
  #define REG_DCP_DD_CFG(n)	(0x0304 + ((n) * 0x10))
  #define REG_DCP_DLM_AVG(n)	(0x030c + ((n) * 0x10))
@@ -189,7 +183,7 @@ diff --git a/drivers/soc/fsl/qbman/qman_ccsr.c b/drivers/soc/fsl/qbman/qman_ccsr
  #define REG_PFDR_FPC		0x0400
  #define REG_PFDR_FP_HEAD	0x0404
  #define REG_PFDR_FP_TAIL	0x0408
-@@ -271,6 +274,8 @@
+@@ -271,6 +274,8 @@ static const struct qman_error_info_mdata error_mdata[] = {
  
  /* Pointer to the start of the QMan's CCSR space */
  static u32 __iomem *qm_ccsr_start;
@@ -198,7 +192,7 @@ diff --git a/drivers/soc/fsl/qbman/qman_ccsr.c b/drivers/soc/fsl/qbman/qman_ccsr
  /* A SDQCR mask comprising all the available/visible pool channels */
  static u32 qm_pools_sdqcr;
  static int __qman_probed;
-@@ -291,11 +296,6 @@
+@@ -291,11 +296,6 @@ u32 qm_get_pools_sdqcr(void)
  	return qm_pools_sdqcr;
  }
  
@@ -210,7 +204,7 @@ diff --git a/drivers/soc/fsl/qbman/qman_ccsr.c b/drivers/soc/fsl/qbman/qman_ccsr
  static void qm_set_dc(enum qm_dc_portal portal, int ed, u8 sernd)
  {
  	DPAA_ASSERT(!ed || portal == qm_dc_portal_fman0 ||
-@@ -738,6 +738,11 @@
+@@ -738,6 +738,11 @@ static int fsl_qman_probe(struct platform_device *pdev)
  
  	__qman_probed = -1;
  
@@ -222,7 +216,7 @@ diff --git a/drivers/soc/fsl/qbman/qman_ccsr.c b/drivers/soc/fsl/qbman/qman_ccsr
  	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
  	if (!res) {
  		dev_err(dev, "Can't get %pOF property 'IORESOURCE_MEM'\n",
-@@ -876,6 +881,67 @@
+@@ -876,6 +881,67 @@ static const struct of_device_id fsl_qman_ids[] = {
  	{}
  };
  
@@ -291,9 +285,10 @@ diff --git a/drivers/soc/fsl/qbman/qman_ccsr.c b/drivers/soc/fsl/qbman/qman_ccsr
  	.driver = {
  		.name = KBUILD_MODNAME,
 diff --git a/drivers/soc/fsl/qbman/qman_priv.h b/drivers/soc/fsl/qbman/qman_priv.h
+index fd1cf543f..9b7f88904 100644
 --- a/drivers/soc/fsl/qbman/qman_priv.h
 +++ b/drivers/soc/fsl/qbman/qman_priv.h
-@@ -280,3 +280,322 @@
+@@ -280,3 +280,322 @@ int qman_shutdown_fq(u32 fqid);
  int qman_requires_cleanup(void);
  void qman_done_cleanup(void);
  void qman_enable_irqs(void);
@@ -617,6 +612,7 @@ diff --git a/drivers/soc/fsl/qbman/qman_priv.h b/drivers/soc/fsl/qbman/qman_priv
 +int qman_ceetm_mc_exec(u8 verb, const void *cmd, size_t cmd_len,
 +		       void *rsp, size_t rsp_len);
 diff --git a/include/soc/fsl/qman.h b/include/soc/fsl/qman.h
+index 7f7a4932d..83436bbd8 100644
 --- a/include/soc/fsl/qman.h
 +++ b/include/soc/fsl/qman.h
 @@ -33,6 +33,7 @@
@@ -627,7 +623,7 @@ diff --git a/include/soc/fsl/qman.h b/include/soc/fsl/qman.h
  
  /* Hardware constants */
  #define QM_CHANNEL_SWPORTAL0 0
-@@ -1256,4 +1257,574 @@
+@@ -1256,4 +1257,574 @@ void qman_portal_get_iperiod(struct qman_portal *portal, u32 *iperiod);
   */
  int qman_portal_set_iperiod(struct qman_portal *portal, u32 iperiod);
  

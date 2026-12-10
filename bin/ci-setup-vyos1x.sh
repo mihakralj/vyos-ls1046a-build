@@ -84,21 +84,13 @@ cp -a data/vyos-1x-files "$PATCH_STAGING/"
 # install in lb chroot. Verified failure mode in run 25706953044 (2026-05-12).
 # Literal '''...''' passes the body through verbatim, so bash receives \"
 # unmolested and converts it to " correctly.
-# vyos-1x is PINNED to an upstream commit the data/vyos-1x-* patch stack was
-# regenerated and checked against, so a build is reproducible and upstream
-# drift shows up in patch-rot-check.yml instead of a silent rebuild (the CI
-# cache key once held the literal word "rolling" and hid T3871 for days).
-# 2026-12-06: moved from 908f67c4f to f307bdf31 (rolling HEAD, +175 commits):
-# upstream T9638 superseded 015 (lscpu --json on ARM64) and T9635 superseded
-# 060 (image_installer kdump auto default), both retired; upstream T6513 took
-# interfaces/35-to-36 so our ASK2 migrations moved to 36-to-37/37-to-38
-# (37-to-38 runs both 34-to-35 and 35-to-36 idempotently for upgrades from
-# older LS1046A configs); refreshed 010, 031 (moved ASK/VPP mutex read into
-# get_config for test_configd_inspect), and 059. Move the pin only with the
-# whole stack re-checked (git apply --3way, in order) and a board install
-# verified (eth0 must stay the management port).
-VYOS1X_COMMIT=f307bdf31965576ca0e775dcb071d8309063a7ae
-VYOS1X_COMMIT_DATE=2026-12-03T14:25:06+02:00
+# vyos-1x tracks upstream rolling HEAD (no pins). The resolved SHA is
+# recorded for traceability only; patch rot fails the build (patches are
+# applied before any package cache is consulted).
+: "${VYOS1X_REF:=rolling}"
+VYOS1X_COMMIT=$(git ls-remote https://github.com/vyos/vyos-1x.git "refs/heads/${VYOS1X_REF}" | cut -f1)
+[ -n "$VYOS1X_COMMIT" ] || { echo "ERROR: vyos-1x branch ${VYOS1X_REF} not found" >&2; exit 1; }
+echo "### Resolved vyos-1x ${VYOS1X_REF}: ${VYOS1X_COMMIT}"
 cat > "$VYOS1X_BUILD/package.toml" <<'EOF'
 [[packages]]
 name = "vyos-1x"
@@ -122,14 +114,15 @@ pre_build_hook = '''
   # the upstream vyos-builder Docker image (Debian bookworm, pylint 2.16)
   # never enforced.  We're on Debian trixie (pylint 3.3.4) which trips:
   #   E0606: possibly-used-before-assignment (~22 sites in vyos-1x source)
+  #   E1123/E1136: pyroute2 methods use dynamic keywords and return types
   #   E1111: assigning-from-no-return     (interfaces_wireless.py:179)
   #   E0001: syntax-error — pylint 3.x now picks up *.graphql and *.tmpl
   #          files via the Makefile's `git ls-files src/services` glob and
   #          treats them as Python, which obviously fails to parse.  Old
   #          pylint silently skipped non-.py extensions.
-  # All three are real upstream bugs that vyos itself never fails CI on
-  # because their builder uses old pylint.  Disabling matches upstream
-  # behaviour and avoids us having to carry per-file fix patches.
+  # E1123/E1136 are false positives from pyroute2's dynamic APIs; the other
+  # findings reflect pylint-version differences or non-Python files included
+  # by the upstream Makefile. Disabling them matches the supported build.
   # E0001 (syntax-error) is *fatal* in pylint 3.x and cannot be silenced
   # via --disable.  --ignore-paths does NOT skip files passed explicitly
   # on the command line, but --ignore-patterns DOES (verified locally
@@ -140,14 +133,14 @@ pre_build_hook = '''
 [MAIN]
 ignore-patterns=.*\\.graphql$,.*\\.tmpl$
 [MESSAGES CONTROL]
-disable=E0602,E0611,E1111,possibly-used-before-assignment,assigning-from-no-return
+disable=E0602,E0611,E1111,E1123,E1136,possibly-used-before-assignment
 PYLINTRC
   # Upstream Makefile now passes --disable=all --enable=E,F,W0611
   # --disable=relative-beyond-top-level on the CLI, which overrides .pylintrc's
   # disable= list, and expanded PYLINT_FILES to src/services/api/{graphql,rest}
   # and python/vyos/xml_ref/ (which import runtime-only/trixie deps like
   # ariadne, graphql, makefun, and pydantic v2 model_dump absent on bookworm).
-  sed -i 's|--disable=relative-beyond-top-level|--disable=relative-beyond-top-level,E0401,E0602,E0611,E1101,E1111,possibly-used-before-assignment,assigning-from-no-return|' Makefile
+  sed -i 's|--disable=relative-beyond-top-level|--disable=relative-beyond-top-level,E0401,E0602,E0611,E1101,E1111,E1123,E1136,possibly-used-before-assignment|' Makefile
   patch_fail=0
   # Drop a .gitattributes that wires Mergiraf as the merge driver for
   # source-language files. git apply --3way only consults attributes in

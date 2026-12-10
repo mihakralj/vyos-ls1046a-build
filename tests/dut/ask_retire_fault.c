@@ -115,6 +115,12 @@ static struct workqueue_struct ctrl_wq_storage, *ask_ctrl_wq = &ctrl_wq_storage;
 static int alloc_fail_after = -1;
 static int alloc_calls;
 static int live_allocs;
+/* Linux 7.x typed allocators (kzalloc_obj & co.) over the mock kzalloc. */
+#ifndef kzalloc_obj
+#define kzalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#define kzalloc_objs(x, n, ...) kzalloc(sizeof(x) * (n), 0)
+#define kmalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#endif
 static void *kzalloc(size_t sz, int gfp)
 {
 	void *p;

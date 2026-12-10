@@ -15,10 +15,10 @@ Risk-Tier: B
  1 file changed, 15 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index 4e42c1f64..129310a7f 100644
+index a5f2c71de..990e9baf9 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-@@ -2838,11 +2838,14 @@ static void fman_pcd_ehash_flow_clear_all(struct fman_pcd *pcd)
+@@ -2644,11 +2644,14 @@ static void fman_pcd_ehash_flow_clear_all(struct fman_pcd *pcd)
  
  static int fman_pcd_fe_flow_show(struct seq_file *s, void *unused)
  {
@@ -33,7 +33,7 @@ index 4e42c1f64..129310a7f 100644
  	mutex_lock(&pcd->fe_lock);
  	if (list_empty(&pcd->fe_ehash_tables)) {
  		seq_puts(s, "no ehash tables (set one via fe_ehash first)\n");
-@@ -2856,7 +2859,10 @@ static int fman_pcd_fe_flow_show(struct seq_file *s, void *unused)
+@@ -2662,7 +2665,10 @@ static int fman_pcd_fe_flow_show(struct seq_file *s, void *unused)
  			u64 rec_phys = (u64)flow->record_dma;
  			const u8 *r = flow->record;
  			const u8 *key = r + FMAN_EHASH_FLOW_KEY_OFF;
@@ -45,7 +45,7 @@ index 4e42c1f64..129310a7f 100644
  
  			seq_printf(s,
  				   "tbl[%u] flow[%u] bucket=0x%04x rec=0x%llx ",
-@@ -2864,6 +2870,14 @@ static int fman_pcd_fe_flow_show(struct seq_file *s, void *unused)
+@@ -2670,6 +2676,14 @@ static int fman_pcd_fe_flow_show(struct seq_file *s, void *unused)
  				   (unsigned long long)rec_phys);
  			for (i = 0; i < flow->key_size; i++)
  				seq_printf(s, "%02x", key[i]);

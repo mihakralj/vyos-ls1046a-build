@@ -58,12 +58,15 @@
 
 #include <kunit/test.h>
 #include <linux/etherdevice.h>
+#include <linux/if_arp.h>
 #include <linux/in.h>
 #include <linux/ip.h>
 #include <linux/list.h>
 #include <linux/netdevice.h>
 #include <linux/slab.h>
 #include <linux/string.h>
+#include <linux/version.h>
+#include <net/dst.h>
 #include <net/flow_offload.h>
 #include <net/pkt_cls.h>
 #include <net/netfilter/nf_flow_table.h>
@@ -995,6 +998,17 @@ struct flow_offload *flow;
 struct flow_offload_tuple *t0, *t1;
 struct ask_pppoe_info pi;
 unsigned long c0, c1;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 19, 0)
+struct net_device *ppp;
+struct dst_entry dst = {};
+
+ppp = kunit_kzalloc(test, sizeof(*ppp), GFP_KERNEL);
+KUNIT_ASSERT_NOT_NULL(test, ppp);
+ppp->type = ARPHRD_PPP;
+ppp->ifindex = 12;
+dev_net_set(ppp, &init_net);
+RCU_INIT_POINTER(dst.dev_rcu, ppp);
+#endif
 
 flow = kunit_kzalloc(test, sizeof(*flow), GFP_KERNEL);
 KUNIT_ASSERT_NOT_NULL(test, flow);
@@ -1033,8 +1047,15 @@ KUNIT_EXPECT_EQ(test, ask_flow_cookie_pppoe(c0, &pi), -EOPNOTSUPP);
 
 /* t0 transmits DIRECT toward the concentrator: encap with its MACs. */
 t0->xmit_type = FLOW_OFFLOAD_XMIT_DIRECT;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 19, 0)
+t0->dst_cache = &dst;
+#endif
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
+t0->out.ifidx = 5;
+#else
 t0->out.ifidx = 12;
 t0->out.hw_ifidx = 5;
+#endif
 ether_addr_copy(t0->out.h_dest, ac);
 ether_addr_copy(t0->out.h_source, me);
 KUNIT_EXPECT_EQ(test, ask_flow_cookie_pppoe(c0, &pi), ASK_PPPOE_ENCAP);

@@ -1,6 +1,11 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A Build <build@vyos.io>
-Date: Sun, 6 Jul 2026 00:00:00 +0000
-Subject: [PATCH] debug(ask2): 0148 — log KG scheme EKFC/MV during setup
+Date: Mon, 6 Jul 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?debug(ask2):=200148=20=E2=80=94=20log=20KG=20sc?=
+ =?UTF-8?q?heme=20EKFC/MV=20during=20setup?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
 
 Add pr_info in keygen_scheme_setup to log the exact EKFC, match vector,
 hash control, and FQ base values written to hardware for each scheme.
@@ -13,9 +18,10 @@ Temporary debug patch — remove after KG extraction verified.
  1 file changed, 3 insertions(+)
 
 diff --git a/drivers/net/ethernet/freescale/fman/fman_keygen.c b/drivers/net/ethernet/freescale/fman/fman_keygen.c
+index 29a8a1aef..5eb3a14b1 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_keygen.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_keygen.c
-@@ -552,6 +552,9 @@ int keygen_scheme_setup(struct fman_keygen *keygen, u8 scheme_id,
+@@ -623,6 +623,9 @@ int keygen_scheme_setup(struct fman_keygen *keygen, u8 scheme_id,
  	if (scheme->use_hashing) {
  		/* configure kgse_ekfc */
  		scheme_regs.kgse_ekfc = DEFAULT_HASH_KEY_EXTRACT_FIELDS;

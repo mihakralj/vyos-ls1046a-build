@@ -13,7 +13,7 @@ spec.loader.exec_module(sc)
 def _manifest(tmp_path, name, kernel="6.18.65-1-vyos", frr="10.7.1-0"):
     m = {
         "build_version": name, "kernel_release": kernel, "iso": {"sha256": name * 2},
-        "revisions": {"repo_commit": "abc", "vyos_build_commit": "vb", "vyos_1x": {"pinned_commit": "v1"}},
+        "revisions": {"repo_commit": "abc", "vyos_build_commit": "vb", "vyos_1x": {"resolved_commit": "v1"}},
         "key_packages": {"frr": frr, "strongswan": "6.1.0-2+vyos0"},
     }
     p = tmp_path / f"{name}.json"

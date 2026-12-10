@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Wed, 26 Aug 2026 00:00:00 +0000
-Subject: [PATCH] dpaa: FMan capability detection + CC stub (DT probe, productive structs)
+Subject: [PATCH] dpaa: FMan capability detection + CC stub (DT probe,
+ productive structs)
 
 Consolidates 0086 (fman-caps-detection-and-cc-stub) + 0086a
 (fman-caps-probe-dt) + 0086b (fman-cc-productive-structs) into one patch,
@@ -11,10 +13,18 @@ dpaa_fman_caps.{c,h}.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ drivers/net/ethernet/freescale/dpaa/Kconfig   | 15 ++++++
+ drivers/net/ethernet/freescale/dpaa/Makefile  |  1 +
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 13 ++++-
+ .../net/ethernet/freescale/dpaa/dpaa_eth.h    | 18 +++++++
+ .../ethernet/freescale/dpaa/dpaa_ethtool.c    | 51 ++++++++++++++-----
+ 5 files changed, 85 insertions(+), 13 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/Kconfig b/drivers/net/ethernet/freescale/dpaa/Kconfig
+index 09c99af47..0e52cdab5 100644
 --- a/drivers/net/ethernet/freescale/dpaa/Kconfig
 +++ b/drivers/net/ethernet/freescale/dpaa/Kconfig
-@@ -20,4 +20,19 @@
+@@ -20,4 +20,19 @@ config DPAA_FLAVOR_OPS
  	  and XSK pool management to dpaa_eth without touching core code.
  	  Safe to leave on: with no flavor module loaded, behaviour is unchanged.
  
@@ -35,9 +45,10 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/Kconfig b/drivers/net/ethernet/
 +
  source "drivers/net/ethernet/freescale/dpaa/af_xdp_pool/Kconfig"
 diff --git a/drivers/net/ethernet/freescale/dpaa/Makefile b/drivers/net/ethernet/freescale/dpaa/Makefile
+index fe4bbcac6..51f194a07 100644
 --- a/drivers/net/ethernet/freescale/dpaa/Makefile
 +++ b/drivers/net/ethernet/freescale/dpaa/Makefile
-@@ -11,6 +11,7 @@
+@@ -11,6 +11,7 @@ obj-$(CONFIG_FSL_DPAA_ETH) += fsl_dpa.o
  
  fsl_dpa-objs += dpaa_eth.o dpaa_ethtool.o dpaa_eth_sysfs.o
  fsl_dpa-$(CONFIG_DPAA_FLAVOR_OPS) += dpaa_flavor.o
@@ -46,9 +57,10 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/Makefile b/drivers/net/ethernet
  
  obj-$(CONFIG_DPAA_AF_XDP_POOL) += af_xdp_pool/
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+index b7b8527bc..1800df3c9 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -32,6 +32,7 @@
+@@ -31,6 +31,7 @@
  #include <linux/bpf_trace.h>
  #include <net/xdp_sock_drv.h>
  #include "dpaa_flavor.h"
@@ -56,14 +68,13 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  #include <soc/fsl/bman.h>
  #include <soc/fsl/qman.h>
  #include "fman.h"
-@@ -3620,9 +3621,19 @@
+@@ -3618,7 +3619,17 @@ static int dpaa_eth_probe(struct platform_device *pdev)
  	 * queue_id validator before any pcd_ops->install runs. A flavor
  	 * module's pcd_ops->install may later refine this downward.
  	 */
 -	priv->xsk_max_qbands = DPAA1_XSK_MAX_QBANDS;
 +priv->xsk_max_qbands = DPAA1_XSK_MAX_QBANDS;
- 
--	priv->egress_fqs = devm_kcalloc(dev, dpaa_max_num_txqs(),
++
 +/* M3-3b (patch 0086): snapshot the FMan PCD capability bitmask
 + * once per netdev so subsequent fman_cc_/fman_hm_/fman_pol_
 + * helpers can short-circuit to -ENOTSUPP without re-probing.
@@ -73,15 +84,14 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
 + */
 +priv->fman_caps = dpaa_fman_get_caps();
 +dpaa_fman_caps_log(dev, priv->fman_caps);
-+
-+priv->egress_fqs = devm_kcalloc(dev, dpaa_max_num_txqs(),
- 					sizeof(*priv->egress_fqs),
- 					GFP_KERNEL);
- 	if (!priv->egress_fqs) {
+ 
+ 	priv->egress_fqs = devm_kzalloc_objs(dev, *priv->egress_fqs,
+ 					     dpaa_max_num_txqs());
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
+index 2bc4ac0d7..fd48492d8 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
-@@ -288,6 +288,24 @@
+@@ -288,6 +288,24 @@ u64 xsk_tx_zc_submit;
   */
  u64 xsk_tx_conf_zc;
  
@@ -107,9 +117,10 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethern
  	 * Populated by the flavor module's pcd_ops->install. With no flavor
  	 * module loaded the array stays zeroed and the spec's "qmap[]
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
+index a283e6d1d..492a850c8 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
-@@ -73,9 +73,22 @@
+@@ -73,9 +73,22 @@ static char dpaa_stats_xsk[][ETH_GSTRING_LEN] = {
  "xsk_tx_conf_zc",
  };
  
@@ -135,7 +146,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c b/drivers/net/et
  
  static int dpaa_get_link_ksettings(struct net_device *net_dev,
  				   struct ethtool_link_ksettings *cmd)
-@@ -146,8 +159,9 @@
+@@ -146,8 +159,9 @@ static int dpaa_get_sset_count(struct net_device *net_dev, int type)
  	unsigned int total_stats, num_stats;
  
  	num_stats   = num_online_cpus() + 1;
@@ -147,7 +158,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c b/drivers/net/et
  
  	switch (type) {
  	case ETH_SS_STATS:
-@@ -266,11 +280,22 @@
+@@ -266,11 +280,22 @@ static void dpaa_get_ethtool_stats(struct net_device *net_dev,
  	/* AF_XDP zero-copy counters - contiguous u64 block in dpaa_priv,
  	 * order matches dpaa_stats_xsk[] above.  Spec sec 5.3.
  	 */
@@ -175,7 +186,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c b/drivers/net/et
  }
  
  static void dpaa_get_strings(struct net_device *net_dev, u32 stringset,
-@@ -294,8 +319,10 @@
+@@ -294,8 +319,10 @@ static void dpaa_get_strings(struct net_device *net_dev, u32 stringset,
  
  	for (i = 0; i < DPAA_STATS_GLOBAL_LEN; i++)
  		ethtool_puts(&data, dpaa_stats_global[i]);

@@ -2,6 +2,9 @@ From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LS1046A Canonical <canonical@ls1046a-build>
 Date: Thu, 10 Sep 2026 18:30:00 +0000
 Subject: [PATCH] fman_pcd: dormant CC match-key MAC_DST field (T-M6-2 B0)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
 
 plans/ASK2-BRIDGE-OFFLOAD-PLAN.md (T-M6-2, L2 bridge HW offload) stages the
 build B0-B5, silicon-gated at each step. B0 is "dormant host plumbing,
@@ -19,10 +22,12 @@ header patch; the actual match-key byte layout (DA-only vs the vendor's
 15-byte PORT_ID|DA|SA|ETYPE composite) is an open silicon question
 (plan §8.1) deliberately left unresolved by this patch -- B1/B2 pick it
 via the hash_probe/fe_scaffold oracle before any packer is written.
-
 ---
+ include/linux/fsl/fman_pcd.h | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index 277e17b..1170b52 100644
+index 277e17bb2..1170b523a 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
 @@ -508,6 +508,17 @@ void fman_pcd_kg_scheme_destroy(struct fman_pcd_kg_scheme *scheme);
@@ -40,7 +45,7 @@ index 277e17b..1170b52 100644
 + * to target instead of also needing a header patch.
 + */
 +#define FMAN_PCD_CC_HW_F_MAC_DST	BIT(7)
-
+ 
  /**
   * struct fman_pcd_cc_hw_key - one normalised CC match key (FMan BE layout).
 @@ -526,6 +537,9 @@ void fman_pcd_kg_scheme_destroy(struct fman_pcd_kg_scheme *scheme);

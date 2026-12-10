@@ -72,6 +72,23 @@ EDITS = [
 ]
 
 
+# Linux 7.x made per-CPU workqueues explicit (WQ_PERCPU); keep it so max_active=1
+# remains per-CPU serialization.
+WQ_7X_OLD = "\tqm_portal_wq = alloc_workqueue(\"qman_portal_wq\", WQ_PERCPU, 1);\n"
+WQ_7X_NEW = (
+    "\t/* F-333: keep MR/ERN/CSCI drain ahead of nice-0 ksoftirqd / threaded NAPI. */\n"
+    "\tqm_portal_wq = alloc_workqueue(\"qman_portal_wq\",\n"
+    "\t\t\t\t       WQ_PERCPU | WQ_HIGHPRI | WQ_MEM_RECLAIM, 1);\n"
+)
+
+
+def adapt_7x(src, edit):
+    path, label, old, new = edit
+    if path == QMAN_C and "WQ_HIGHPRI" in new and (WQ_7X_OLD in src or WQ_7X_NEW in src):
+        return (path, label, WQ_7X_OLD, WQ_7X_NEW)
+    return edit
+
+
 def main():
     paths = list(dict.fromkeys(p for p, _lbl, _old, _new in EDITS))
     srcs = {}
@@ -83,10 +100,12 @@ def main():
             print(f"### {MARK}: FATAL: {path} not found")
             return 1
 
+    edits = [adapt_7x(srcs[path], (path, label, old, new)) for path, label, old, new in EDITS]
+
     applied = []
     pending = []
     missing = []
-    for path, label, old, new in EDITS:
+    for path, label, old, new in edits:
         has_new = new in srcs[path]
         old_cnt = srcs[path].count(old)
         if has_new and old_cnt == 0:
@@ -99,7 +118,7 @@ def main():
     if missing:
         print(f"### {MARK}: FATAL: anchor mismatch: {'; '.join(missing)}")
         return 1
-    if len(applied) == len(EDITS):
+    if len(applied) == len(edits):
         print(f"### {MARK}: already applied")
         return 0
     if applied:

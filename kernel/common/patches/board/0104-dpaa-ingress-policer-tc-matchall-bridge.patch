@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Wed, 26 Aug 2026 00:00:00 +0000
-Subject: [PATCH] dpaa: ingress policer tc matchall bridge + hw_tc advertise + CEETM stub
+Subject: [PATCH] dpaa: ingress policer tc matchall bridge + hw_tc advertise +
+ CEETM stub
 
 Consolidates 0104 (ingress-policer-tc-matchall-bridge) + 0104a
 (netdev-advertise-hw-tc) + 0104b (ceetm-stub) into one patch, verified
@@ -10,10 +12,18 @@ Touches: Kconfig, dpaa_eth.{c,h}, dpaa_fman_caps.{c,h}, fman_port.{c,h}.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ drivers/net/ethernet/freescale/dpaa/Kconfig   |  29 ++
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 316 +++++++++++++++++-
+ .../net/ethernet/freescale/dpaa/dpaa_eth.h    |  22 ++
+ .../net/ethernet/freescale/fman/fman_port.c   |  18 +
+ .../net/ethernet/freescale/fman/fman_port.h   |   2 +
+ 5 files changed, 382 insertions(+), 5 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/Kconfig b/drivers/net/ethernet/freescale/dpaa/Kconfig
+index cfc3dd183..3b935ec3e 100644
 --- a/drivers/net/ethernet/freescale/dpaa/Kconfig
 +++ b/drivers/net/ethernet/freescale/dpaa/Kconfig
-@@ -80,4 +80,33 @@
+@@ -80,4 +80,33 @@ config DPAA_HW_POLICER_OFFLOAD
  	  now so downstream consumers can wire calls today.
  	  Safe to leave on: zero runtime cost without FMAN_CAP_POLICER_TRTCM.
  
@@ -48,9 +58,10 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/Kconfig b/drivers/net/ethernet/
 +
  source "drivers/net/ethernet/freescale/dpaa/af_xdp_pool/Kconfig"
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+index 1c15087c7..d6fc13d30 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -31,10 +31,13 @@
+@@ -30,10 +30,13 @@
  #include <linux/bpf.h>
  #include <linux/bpf_trace.h>
  #include <net/xdp_sock_drv.h>
@@ -64,7 +75,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  #include "fman.h"
  #include "fman_port.h"
  #include "mac.h"
-@@ -243,6 +246,19 @@
+@@ -242,6 +245,19 @@ static int dpaa_netdev_init(struct net_device *net_dev,
  	 */
  	if (fman_hm_caps_supported())
  		net_dev->hw_features |= NETIF_F_HW_VLAN_CTAG_RX;
@@ -84,7 +95,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  	/* The kernels enables GSO automatically, if we declare NETIF_F_SG.
  	 * For conformity, we'll still declare GSO explicitly.
  	 */
-@@ -380,8 +396,7 @@
+@@ -379,8 +395,7 @@ static void dpaa_get_stats64(struct net_device *net_dev,
  	}
  }
  
@@ -94,7 +105,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  {
  	struct dpaa_priv *priv = netdev_priv(net_dev);
  	int num_txqs_per_tc = dpaa_num_txqs_per_tc();
-@@ -389,9 +404,6 @@
+@@ -388,9 +403,6 @@ static int dpaa_setup_tc(struct net_device *net_dev, enum tc_setup_type type,
  	u8 num_tc;
  	int i;
  
@@ -104,7 +115,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  	mqprio->hw = TC_MQPRIO_HW_OFFLOAD_TCS;
  	num_tc = mqprio->num_tc;
  
-@@ -421,6 +433,300 @@
+@@ -420,6 +432,300 @@ static int dpaa_setup_tc(struct net_device *net_dev, enum tc_setup_type type,
  	return 0;
  }
  
@@ -406,6 +417,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  {
  	struct dpaa_eth_data *eth_data;
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
+index 0e06b3743..fc8943bdc 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 @@ -20,6 +20,11 @@
@@ -420,7 +432,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethern
  /* More detailed FQ types - used for fine-grained WQ assignments */
  enum dpaa_fq_type {
  	FQ_TYPE_RX_DEFAULT = 1, /* Rx Default FQs */
-@@ -193,6 +198,23 @@
+@@ -193,6 +198,23 @@ struct dpaa_priv {
   * Spec sec 5.5; board patch 0101.
   */
  u32 hm_vlan_strip_handle;
@@ -445,12 +457,14 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethern
  
  	struct {
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
+index cd845ca6d..939c3daf4 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
-@@ -1829,6 +1829,24 @@
+@@ -1828,6 +1828,24 @@ return port->dts_params.qman_channel_id;
+ }
  EXPORT_SYMBOL(fman_port_get_qman_channel_id);
  
- /**
++/**
 + * fman_port_get_id
 + * @port: Pointer to the FMan port device
 + *
@@ -468,14 +482,14 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
 +}
 +EXPORT_SYMBOL(fman_port_get_id);
 +
-+/**
+ /**
   * fman_port_get_liodn
   * @port: Pointer to the FMan port device
-  *
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.h b/drivers/net/ethernet/freescale/fman/fman_port.h
+index cc3953842..9160c95d0 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.h
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.h
-@@ -124,6 +124,8 @@
+@@ -124,6 +124,8 @@ int fman_port_enable(struct fman_port *port);
  
  u32 fman_port_get_qman_channel_id(struct fman_port *port);
  

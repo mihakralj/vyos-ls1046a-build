@@ -1,7 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A CI <ci@vyos-ls1046a>
 Date: Sun, 9 Aug 2026 21:30:00 +0000
-Subject: [PATCH] fman_pcd: cc_test install optional FE_ENTER match leaf, pre-live (F-182)
+Subject: [PATCH] fman_pcd: cc_test install optional FE_ENTER match leaf,
+ pre-live (F-182)
 
 Implements the vendor .106 RCCB-target topology (E-HM15 2026-08-09): the
 port classification root is a CC group tree whose match-leaf AD IS the
@@ -53,10 +54,12 @@ apply. v4 drops that redundant hunk; every other hunk is the same
 logical change as v3, unchanged in intent. Round-trip verified: applying
 this to the true pre-0166 checkpoint byte-for-byte reproduces the
 intended fixed file.
-
 ---
+ .../freescale/fman/fman_pcd_cc_test.c         | 64 ++++++++++++++++---
+ 1 file changed, 56 insertions(+), 8 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
-index 6d88d1a..8a7e069 100644
+index d7efb5c8c..56355bf18 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
 @@ -49,6 +49,7 @@
@@ -67,7 +70,7 @@ index 6d88d1a..8a7e069 100644
  #include "fman_pcd_internal.h"
  #include "fman_port.h"
  
-@@ -73,17 +74,20 @@
+@@ -73,17 +74,20 @@ static int cc_test_open(struct inode *inode, struct file *file)
  static int cc_test_install(struct fman_pcd *pcd, const char *args)
  {
  	struct fman_pcd_cc_hw_spec *spec;
@@ -94,7 +97,7 @@ index 6d88d1a..8a7e069 100644
  		return -EINVAL;
  
  	if (qband > 3 || !(proto == 6 || proto == 17))
-@@ -120,6 +124,48 @@
+@@ -120,6 +124,48 @@ static int cc_test_install(struct fman_pcd *pcd, const char *args)
  	if (err)
  		return err;
  
@@ -143,7 +146,7 @@ index 6d88d1a..8a7e069 100644
  	err = fman_pcd_cc_static_get_base(pcd, port_id, &cc_base);
  	if (!err) {
  		rxport = fman_port_lookup_rx(fman_pcd_get_fman(pcd), port_id);
-@@ -135,13 +181,15 @@
+@@ -135,14 +181,16 @@ static int cc_test_install(struct fman_pcd *pcd, const char *args)
  		if (err)
  			(void)fman_port_set_cc_base(rxport, 0);
  	}
@@ -161,3 +164,4 @@ index 6d88d1a..8a7e069 100644
 +		fe_off ? " (FE_ENTER match leaf)" : "");
  	return 0;
  }
+ 

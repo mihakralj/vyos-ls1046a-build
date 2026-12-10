@@ -1,5 +1,10 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude Sonnet 5 <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 02:46:43 +0000
 Subject: [PATCH] ask2(T-M6-2 B2): add fman_pcd_kg_port_attach_cc_l2()
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
 
 Step 1 of 3 for B2's silicon de-risk proof (plans/ASK2-BRIDGE-OFFLOAD-PLAN.md):
 a way to actually arm a port's KeyGen scheme to extract the bridge FDB
@@ -39,6 +44,10 @@ performed by this patch.
 
 Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 ---
+ .../net/ethernet/freescale/fman/fman_pcd_kg.c | 106 ++++++++++++++++++
+ include/linux/fsl/fman_pcd.h                  |  14 +++
+ 2 files changed, 120 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 index de6644fc9..a84e3bbcc 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c

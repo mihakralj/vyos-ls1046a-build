@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Frontier patch builder <frontier@localhost>
+Date: Wed, 9 Dec 2026 23:56:42 +0000
+Subject: [PATCH] Port build inputs to Debian Trixie
+
+Rename kernel-build dependencies removed or renamed in Trixie and work around debmake 4.5.1 rejecting native builds without a tarball.
+
+Frontier-Reason: Trixie has no libncurses5-dev, rubygems, libbabeltrace-ctf-dev or libpcre3-dev; debmake 4.5.1 needs -z with -n
+Frontier-Patch-Name: 0004-trixie-build-inputs.patch
+Frontier-Upstream: Pending
+Frontier-Drop-When: upstream vyos-build builds on Trixie
+Frontier-Risk-Tier: B
+---
+ scripts/package-build/linux-kernel/build-intel-nic.sh      | 2 +-
+ scripts/package-build/linux-kernel/build-intel-qat.sh      | 2 +-
+ scripts/package-build/linux-kernel/build-ipt-netflow.sh    | 2 +-
+ scripts/package-build/linux-kernel/build-linux-firmware.sh | 2 +-
+ scripts/package-build/linux-kernel/build-nat-rtsp.sh       | 2 +-
+ scripts/package-build/linux-kernel/package.toml            | 7 +++----
+ 6 files changed, 8 insertions(+), 9 deletions(-)
+
+diff --git a/scripts/package-build/linux-kernel/build-intel-nic.sh b/scripts/package-build/linux-kernel/build-intel-nic.sh
+index 7d1528269137cd48d2e201188ce413f5f362b184..dbd7828f2dbe5776dcd67dbc67d085ae69add0fc 100755
+--- a/scripts/package-build/linux-kernel/build-intel-nic.sh
++++ b/scripts/package-build/linux-kernel/build-intel-nic.sh
+@@ -39,7 +39,7 @@ fi
+ PACKAGE_NAME=vyos-intel-${DRIVER_NAME}
+ PACKAGE_VERSION=$(debian_version "$(git describe | sed s/^v//)")
+ 
+-debmake -n -y -p ${PACKAGE_NAME} -u ${PACKAGE_VERSION} \
++debmake -n -y -z tar.xz -p ${PACKAGE_NAME} -u ${PACKAGE_VERSION} \
+     -e maintainers@vyos.net -f "VyOS Package Maintainers"
+ 
+ echo "misc:Depends=linux-image-${KERNEL_VERSION}${KERNEL_SUFFIX}" > debian/${PACKAGE_NAME}.substvars
+diff --git a/scripts/package-build/linux-kernel/build-intel-qat.sh b/scripts/package-build/linux-kernel/build-intel-qat.sh
+index 8eb2c96404696bddfd63375be98967c328020856..df0e9fa45fa83a7c3b5086354b9a3100d3907a83 100755
+--- a/scripts/package-build/linux-kernel/build-intel-qat.sh
++++ b/scripts/package-build/linux-kernel/build-intel-qat.sh
+@@ -58,7 +58,7 @@ fi
+ PACKAGE_NAME=vyos-intel-$(echo ${DRIVER_NAME} | tr 'A-Z' 'a-z')
+ PACKAGE_VERSION=$(debian_version "${DRIVER_VERSION}${DRIVER_VERSION_EXTRA}")
+ 
+-debmake -n -y -p ${PACKAGE_NAME} -u ${PACKAGE_VERSION} \
++debmake -n -y -z tar.xz -p ${PACKAGE_NAME} -u ${PACKAGE_VERSION} \
+     -e maintainers@vyos.net -f "VyOS Package Maintainers"
+ 
+ echo "misc:Depends=linux-image-${KERNEL_VERSION}${KERNEL_SUFFIX}" > debian/${PACKAGE_NAME}.substvars
+diff --git a/scripts/package-build/linux-kernel/build-ipt-netflow.sh b/scripts/package-build/linux-kernel/build-ipt-netflow.sh
+index a94e34f732d4d156dad5d1259bdca89cda368c4a..4c3afd657821a3ded6fb40bc2739d51a91c29b2e 100755
+--- a/scripts/package-build/linux-kernel/build-ipt-netflow.sh
++++ b/scripts/package-build/linux-kernel/build-ipt-netflow.sh
+@@ -35,7 +35,7 @@ PACKAGE_NAME=vyos-ipt-netflow
+ PACKAGE_VERSION=$(debian_version "$(git describe | sed s/^v//)")
+ UNAME_ARCH=$(uname -m)
+ 
+-debmake -n -y -p ${PACKAGE_NAME} -u ${PACKAGE_VERSION} \
++debmake -n -y -z tar.xz -p ${PACKAGE_NAME} -u ${PACKAGE_VERSION} \
+     -e maintainers@vyos.net -f "VyOS Package Maintainers"
+ 
+ echo "misc:Depends=linux-image-${KERNEL_VERSION}${KERNEL_SUFFIX}" > debian/${PACKAGE_NAME}.substvars
+diff --git a/scripts/package-build/linux-kernel/build-linux-firmware.sh b/scripts/package-build/linux-kernel/build-linux-firmware.sh
+index b3ad6b7b396976ec5649fa57e66a52e22b815737..51d77759f8f979cce3d8f315788a4ced107cecfd 100755
+--- a/scripts/package-build/linux-kernel/build-linux-firmware.sh
++++ b/scripts/package-build/linux-kernel/build-linux-firmware.sh
+@@ -121,7 +121,7 @@ PACKAGE_VERSION=$(debian_version "${GIT_COMMIT}")
+ 
+ cd ${VYOS_FIRMWARE_DIR}
+ 
+-debmake -n -y -p ${VYOS_FIRMWARE_NAME} -u ${PACKAGE_VERSION} \
++debmake -n -y -z tar.xz -p ${VYOS_FIRMWARE_NAME} -u ${PACKAGE_VERSION} \
+     -e maintainers@vyos.net -f "VyOS Package Maintainers"
+ 
+ cat << EOF > debian/control
+diff --git a/scripts/package-build/linux-kernel/build-nat-rtsp.sh b/scripts/package-build/linux-kernel/build-nat-rtsp.sh
+index ea3352b25012d7d1879b9670419e4acb18362b17..7675418689f36284bfd5697bbd39a45ae98d1dde 100755
+--- a/scripts/package-build/linux-kernel/build-nat-rtsp.sh
++++ b/scripts/package-build/linux-kernel/build-nat-rtsp.sh
+@@ -24,7 +24,7 @@ git clean --force -d -x
+ PACKAGE_NAME=nat-rtsp
+ PACKAGE_VERSION=$(debian_version "$(git describe --tags --always)")
+ 
+-debmake -n -y -p ${PACKAGE_NAME} -u ${PACKAGE_VERSION} \
++debmake -n -y -z tar.xz -p ${PACKAGE_NAME} -u ${PACKAGE_VERSION} \
+     -e maintainers@vyos.net -f "VyOS Package Maintainers"
+ 
+ echo "misc:Depends=linux-image-${KERNEL_VERSION}${KERNEL_SUFFIX}" > debian/${PACKAGE_NAME}.substvars
+diff --git a/scripts/package-build/linux-kernel/package.toml b/scripts/package-build/linux-kernel/package.toml
+index ff6c183cd94fe1b8efc069b1218f136338022fab..cf976dd077c3c333f1de58251098eb2a4ea2a9bb 100644
+--- a/scripts/package-build/linux-kernel/package.toml
++++ b/scripts/package-build/linux-kernel/package.toml
+@@ -106,7 +106,7 @@ packages = [
+     "gnupg2",
+     "rsync",
+     "libelf-dev",
+-    "libncurses5-dev",
++    "libncurses-dev",
+     "flex",
+     "bison",
+     "bc",
+@@ -121,7 +121,6 @@ packages = [
+     "libudev-dev",
+     "ruby",
+     "ruby-dev",
+-    "rubygems",
+     "build-essential",
+     "binutils-dev",
+     "libdw-dev",
+@@ -133,7 +132,7 @@ packages = [
+     "libzstd-dev",
+     "libcap-dev",
+     "libnuma-dev",
+-    "libbabeltrace-ctf-dev",
++    "libbabeltrace-dev",
+     "libpfm4-dev",
+     "libtraceevent-dev",
+     "liblua5.3-dev",
+@@ -141,7 +140,7 @@ packages = [
+     "libssl-dev",
+     "libsnmp-dev",
+     "snmpd",
+-    "libpcre3-dev",
++    "libpcre2-dev",
+     "libnl-genl-3-dev",
+     "libxtables-dev",
+     "asciidoc-base"

@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A CI <ci@vyos-ls1046a>
-Date: Fri, 18 Jul 2026 04:00:00 +0000
+Date: Sat, 18 Jul 2026 04:00:00 +0000
 Subject: [PATCH] fman_pcd: Tier-1 fman_pcd_port_recover + fe_recover debugfs
 
 Replaces the earlier Tier-0 stub (zero pool, zero index, zero +0x58)
@@ -34,13 +34,14 @@ e.g.:  echo 0x11 > /sys/kernel/debug/fman_pcd/0/fe_recover
 
 Signed-off-by: VyOS LS1046A CI <ci@vyos-ls1046a>
 ---
- drivers/net/ethernet/freescale/fman/fman_pcd.c | 133 ++++++++++++++++++++++
- 1 file changed, 133 insertions(+)
+ .../net/ethernet/freescale/fman/fman_pcd.c    | 135 ++++++++++++++++++
+ 1 file changed, 135 insertions(+)
 
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
+index b184cc553..b5026503d 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-@@ -7,6 +7,141 @@ err_free:
+@@ -3050,6 +3050,141 @@ struct fman_pcd *fman_pcd_init(struct fman *fman)
  }
  EXPORT_SYMBOL_GPL(fman_pcd_init);
  
@@ -182,5 +183,3 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  /**
   * fman_pcd_release() - tear down the PCD subsystem.
   * @pcd: handle previously returned by fman_pcd_init(). NULL-safe.
--- 
-2.39.5

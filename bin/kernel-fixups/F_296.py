@@ -38,7 +38,8 @@ def main():
             if source.count(new) == 1 and source.count(MARKER) == 1:
                 pending.append((path, source, False))
             elif (source.count(old) == 1 and MARKER not in source and
-                  "pcfg = devm_kmalloc(dev, sizeof(*pcfg), GFP_KERNEL);" in source and
+                  ("pcfg = devm_kmalloc(dev, sizeof(*pcfg), GFP_KERNEL);" in source or
+                   "pcfg = devm_kmalloc_obj(dev, *pcfg);" in source) and
                   "init_pcfg(pcfg)" in source):
                 pending.append((path, source.replace(old, new, 1), True))
             else:

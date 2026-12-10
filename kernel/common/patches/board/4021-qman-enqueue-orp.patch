@@ -1,5 +1,15 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:46 +0000
+Subject: [PATCH] 4021-qman-enqueue-orp
+
+---
+ drivers/soc/fsl/qbman/qman.c | 50 +++++++++++++++++++++++++++++++++++-
+ include/soc/fsl/qman.h       | 19 ++++++++++++++
+ 2 files changed, 68 insertions(+), 1 deletion(-)
+
 diff --git a/drivers/soc/fsl/qbman/qman.c b/drivers/soc/fsl/qbman/qman.c
-index 35f8073..1d8b899 100644
+index 4c9ddc407..e68f62c78 100644
 --- a/drivers/soc/fsl/qbman/qman.c
 +++ b/drivers/soc/fsl/qbman/qman.c
 @@ -181,13 +181,14 @@ struct qm_eqcr_entry {
@@ -18,7 +28,7 @@ index 35f8073..1d8b899 100644
  #define QM_EQCR_VERB_CMD_MASK		0x61	/* but only one value; */
  #define QM_EQCR_VERB_CMD_ENQUEUE	0x01
  #define QM_EQCR_SEQNUM_NESN		0x8000	/* Advance NESN */
-@@ -2558,6 +2559,53 @@ out:
+@@ -2514,6 +2515,53 @@ int qman_enqueue_fqid(struct qman_fq *tag_fq, u32 fqid,
  }
  EXPORT_SYMBOL_GPL(qman_enqueue_fqid);
  
@@ -73,7 +83,7 @@ index 35f8073..1d8b899 100644
  			 struct qm_mcc_initcgr *opts)
  {
 diff --git a/include/soc/fsl/qman.h b/include/soc/fsl/qman.h
-index b2501c2..2e118ff 100644
+index 7fd5d6066..7dd81d53e 100644
 --- a/include/soc/fsl/qman.h
 +++ b/include/soc/fsl/qman.h
 @@ -502,6 +502,7 @@ static inline int qm_fqd_get_wq(const struct qm_fqd *fqd)
@@ -84,7 +94,7 @@ index b2501c2..2e118ff 100644
  #define QM_FQCTRL_CTXASTASHING	0x0080	/* Context-A stashing */
  #define QM_FQCTRL_CPCSTASH	0x0040	/* CPC Stash Enable */
  #define QM_FQCTRL_FORCESFDR	0x0008	/* High-priority SFDRs */
-@@ -1102,6 +1103,24 @@ int qman_enqueue(struct qman_fq *fq, const struct qm_fd *fd);
+@@ -1101,6 +1102,24 @@ int qman_enqueue(struct qman_fq *fq, const struct qm_fd *fd);
  int qman_enqueue_fqid(struct qman_fq *tag_fq, u32 fqid,
  		      const struct qm_fd *fd);
  

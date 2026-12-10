@@ -1,4 +1,6 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude Sonnet 5 <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 02:46:42 +0000
 Subject: [PATCH] ask2(T-M6-T3): add the 3-tuple coarse-flow CC key packer
 
 Adds cc_pack_key_3tuple() and CC_KEY_SIZE_3TUPLE (10 bytes: PORT_ID +
@@ -40,12 +42,14 @@ against the actual hunk bodies, not hand-counted.
 Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01GooC2zFmzRBYLikPbwekuH
 ---
+ .../net/ethernet/freescale/fman/fman_pcd_cc.c | 59 +++++++++++++++++++
+ 1 file changed, 59 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
+index 9ca0f3230..c3e93da07 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
-@@ -595,8 +595,66 @@
- 	row = (u8 __force *)match + (size_t)idx * 2 * CC_KEY_SIZE_DUAL_PID;
- 	memcpy_toio((void __iomem *)row, key, CC_KEY_SIZE_DUAL_PID);
+@@ -520,6 +520,64 @@ static void cc_pack_key_dual_pid(void __iomem *match, u16 idx,
  	memcpy_toio((void __iomem *)(row + CC_KEY_SIZE_DUAL_PID), msk, CC_KEY_SIZE_DUAL_PID);
  }
  
@@ -110,8 +114,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
  /*
   * Encode one leaf (result) action descriptor at AD row @idx - SDK-convergent
   * RESULT AD (0115; SDK FillAdOfTypeResult, sdk_fm_cc.c:2227-2343).
-@@ -859,5 +908,6 @@
- EXPORT_SYMBOL_GPL(fman_pcd_cc_static_get_base);
+@@ -926,4 +984,5 @@ EXPORT_SYMBOL_GPL(fman_pcd_cc_static_get_base);
  
  #if IS_ENABLED(CONFIG_FSL_FMAN_PCD_KUNIT_TEST)
  #include "tests/fman_pcd_cc_dual_key_test.c"

@@ -101,14 +101,15 @@ index 97aaeda..9731724 100644
 -etc/strongswan.d/charon-nm/gcm.conf
 -etc/strongswan.d/charon-nm/sshkey.conf
 diff --git a/debian/libstrongswan.install b/debian/libstrongswan.install
-index 5ce6459..7c80a30 100644
+index 6bf29ae..12cda23 100644
 --- a/debian/libstrongswan.install
 +++ b/debian/libstrongswan.install
-@@ -61,18 +61,6 @@ etc/strongswan.d/charon-cmd/random.conf
+@@ -65,19 +65,6 @@ etc/strongswan.d/charon-cmd/random.conf
  etc/strongswan.d/charon-cmd/resolve.conf
  etc/strongswan.d/charon-cmd/revocation.conf
  etc/strongswan.d/charon-cmd/x509.conf
 -# charon-nm config files
+-etc/strongswan.d/charon-nm/compsigs.conf
 -etc/strongswan.d/charon-nm/constraints.conf
 -etc/strongswan.d/charon-nm/drbg.conf
 -etc/strongswan.d/charon-nm/nonce.conf
@@ -124,7 +125,7 @@ index 5ce6459..7c80a30 100644
  etc/strongswan.conf
  etc/strongswan.d/iptfs.conf
 diff --git a/debian/rules b/debian/rules
-index 77489fb..7934345 100755
+index 14a06d7..38834d9 100755
 --- a/debian/rules
 +++ b/debian/rules
 @@ -3,6 +3,14 @@ export DEB_LDFLAGS_MAINT_APPEND=-Wl,-O1
@@ -140,9 +141,9 @@ index 77489fb..7934345 100755
 +		--disable-sql
 +
  CONFIGUREARGS := --libdir=/usr/lib --libexecdir=/usr/lib \
+ 		--with-piddir=/run/strongswan \
  		--enable-addrblock \
- 		--enable-aes \
-@@ -93,7 +101,7 @@ endif
+@@ -94,7 +102,7 @@ endif
  deb_systemdsystemunitdir = $(shell pkg-config --variable=systemdsystemunitdir systemd | sed s,^/,,)
  
  override_dh_auto_configure:
@@ -151,7 +152,7 @@ index 77489fb..7934345 100755
  
  override_dh_auto_clean:
  	dh_auto_clean
-@@ -134,7 +142,6 @@ ifeq ($(DEB_HOST_ARCH_OS),linux)
+@@ -135,7 +143,6 @@ ifeq ($(DEB_HOST_ARCH_OS),linux)
  	dh_install -p libstrongswan usr/share/strongswan/templates/config/plugins/kernel-netlink.conf
  	dh_install -p libstrongswan etc/strongswan.d/charon/kernel-netlink.conf
  	dh_install -p libstrongswan etc/strongswan.d/charon-cmd/kernel-netlink.conf
@@ -159,7 +160,7 @@ index 77489fb..7934345 100755
  
  	# the systemd service file only gets generated on Linux
  	dh_install -p strongswan-starter "$(deb_systemdsystemunitdir)/strongswan-starter.service"
-@@ -160,12 +167,10 @@ ifeq ($(DEB_HOST_ARCH_CPU),i386)
+@@ -161,12 +168,10 @@ ifeq ($(DEB_HOST_ARCH_CPU),i386)
  	dh_install -p libstrongswan-extra-plugins usr/share/strongswan/templates/config/plugins/rdrand.conf
  	dh_install -p libstrongswan-extra-plugins etc/strongswan.d/charon/rdrand.conf
  	dh_install -p libstrongswan-extra-plugins etc/strongswan.d/charon-cmd/rdrand.conf
@@ -172,7 +173,7 @@ index 77489fb..7934345 100755
  	dh_install -p libstrongswan-standard-plugins etc/strongswan.d/charon-cmd/aesni.conf
  endif
  
-@@ -174,12 +179,10 @@ ifeq ($(DEB_HOST_ARCH_CPU), amd64)
+@@ -175,12 +180,10 @@ ifeq ($(DEB_HOST_ARCH_CPU), amd64)
  	dh_install -p libstrongswan-extra-plugins usr/share/strongswan/templates/config/plugins/rdrand.conf
  	dh_install -p libstrongswan-extra-plugins etc/strongswan.d/charon/rdrand.conf
  	dh_install -p libstrongswan-extra-plugins etc/strongswan.d/charon-cmd/rdrand.conf

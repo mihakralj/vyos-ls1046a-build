@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
-Date: Tue, 06 Oct 2026 00:00:00 +0000
-Subject: [PATCH] fman_pcd: evict stale duplicate-key ehash record before insert (A6-LOSS)
+Date: Tue, 6 Oct 2026 00:00:00 +0000
+Subject: [PATCH] fman_pcd: evict stale duplicate-key ehash record before
+ insert (A6-LOSS)
 
 fman_pcd_ehash_add_key() always LIFO head-inserted a new hardware flow
 record, with no check for a live record already keyed on the same
@@ -38,8 +40,11 @@ in), so no new locking is introduced here.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ .../net/ethernet/freescale/fman/fman_pcd.c    | 31 +++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index ef56c7f9f98d..e68ecf4fa4ed 100644
+index a2e83ccb0..129310a7f 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
 @@ -2283,6 +2283,13 @@ static int fman_pcd_ehash_add_key_natwrap_dbgfs(

@@ -87,6 +87,12 @@ static char aliases[2][WGFP_OWNER_ALIAS_MAX + 1];
 static int wgfp_netdev_event(struct notifier_block *nb, unsigned long event,
 			     void *ptr);
 
+/* Linux 7.x typed allocators (kzalloc_obj & co.) over the mock kzalloc. */
+#ifndef kzalloc_obj
+#define kzalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#define kzalloc_objs(x, n, ...) kzalloc(sizeof(x) * (n), 0)
+#define kmalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#endif
 static void *kzalloc(size_t n, int flags) { return calloc(1, n); }
 static char *kstrdup(const char *s, int flags) { return strdup(s); }
 static void kfree(void *p) { free(p); }

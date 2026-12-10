@@ -1,4 +1,4 @@
-From de07e59f237af6459c47a959089a9a34c1ca8325 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LS1046A Canonical <canonical@ls1046a-build>
 Date: Sun, 6 Sep 2026 17:54:19 +0000
 Subject: [PATCH] dpaa: ethtool-ntuple DROP terminal on the ehash substrate
@@ -20,10 +20,10 @@ Patch-Name: 0196-dpaa-ntuple-drop-terminal.patch
  3 files changed, 96 insertions(+), 6 deletions(-)
 
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
-index 505fa4e4c816..afa95c4cd9ba 100644
+index 6f5b14db9..a2b048742 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
-@@ -635,6 +635,11 @@ static int dpaa_cls_validate(struct dpaa_priv *priv,
+@@ -676,6 +676,11 @@ static int dpaa_cls_validate(struct dpaa_priv *priv,
  		return -EOPNOTSUPP;
  	if (m->tos)
  		return -EINVAL;
@@ -35,7 +35,7 @@ index 505fa4e4c816..afa95c4cd9ba 100644
  
  	if (fs->location >= FMAN_CC_MAX_STATIC_KEYS)
  		return -EINVAL;
-@@ -716,9 +721,13 @@ static int dpaa_cls_ins(struct dpaa_priv *priv,
+@@ -757,9 +762,13 @@ static int dpaa_cls_ins(struct dpaa_priv *priv,
  		return -EOPNOTSUPP;
  	key_size = err;
  
@@ -52,7 +52,7 @@ index 505fa4e4c816..afa95c4cd9ba 100644
  
  	replaced = dpaa_cls_find(priv, fs->location);
  	if (!replaced && priv->cls_rule_cnt >= FMAN_CC_MAX_STATIC_KEYS)
-@@ -746,7 +755,11 @@ static int dpaa_cls_ins(struct dpaa_priv *priv,
+@@ -787,7 +796,11 @@ static int dpaa_cls_ins(struct dpaa_priv *priv,
  	memcpy(action.key, r->key, key_size);
  	action.key_size = key_size;
  	action.table_idx = 0;		/* per-port IPv4 ehash table */
@@ -65,7 +65,7 @@ index 505fa4e4c816..afa95c4cd9ba 100644
  
  	/* Replace-in-place: drop the old record first, add the new one, and
  	 * re-add the old on failure so list state matches silicon. */
-@@ -773,7 +786,10 @@ static int dpaa_cls_ins(struct dpaa_priv *priv,
+@@ -814,7 +827,10 @@ static int dpaa_cls_ins(struct dpaa_priv *priv,
  				memset(&ra, 0, sizeof(ra));
  				memcpy(ra.key, replaced->key, replaced->key_size);
  				ra.key_size = replaced->key_size;
@@ -78,7 +78,7 @@ index 505fa4e4c816..afa95c4cd9ba 100644
  					netif_err(priv, drv, priv->net_dev,
  						  "classify rollback re-add failed\n");
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index fd80119b3749..02ba43bc9212 100644
+index 3f8de750d..94023948d 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
 @@ -247,6 +247,26 @@ struct fman_pcd {
@@ -157,7 +157,7 @@ index fd80119b3749..02ba43bc9212 100644
  
  static int fman_pcd_ic_probe_show(struct seq_file *s, void *unused)
  {
-@@ -5038,8 +5100,13 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
+@@ -5052,8 +5114,13 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
  
  		memcpy(_nat.sip, action->nat_sip, 16);
  		memcpy(_nat.dip, action->nat_dip, 16);
@@ -172,7 +172,7 @@ index fd80119b3749..02ba43bc9212 100644
  						 false /* F-189(genl-stats-false) */,
  						 l2_dst, l2_src, l2_eth,
  						 &_nat);
-@@ -5449,6 +5516,9 @@ struct fman_pcd *fman_pcd_init(struct fman *fman)
+@@ -5463,6 +5530,9 @@ struct fman_pcd *fman_pcd_init(struct fman *fman)
  		if (!debugfs_create_file("hash_probe", 0444, pcd->debugfs_dir, pcd,
  				       &fman_pcd_hash_probe_fops))
  			pr_warn("%s: error creating hash_probe\n", __func__);
@@ -183,7 +183,7 @@ index fd80119b3749..02ba43bc9212 100644
  						    pcd->debugfs_dir, pcd,
  						    &fman_pcd_ic_probe_fops);
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index 3b100c9c0127..cbaae55f21b5 100644
+index 3b100c9c0..cbaae55f2 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
 @@ -415,6 +415,10 @@ struct fman_pcd_fe_flow_action {

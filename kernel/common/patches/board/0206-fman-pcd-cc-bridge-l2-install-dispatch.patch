@@ -1,5 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude Sonnet 5 <noreply@anthropic.com>
-Subject: [PATCH] ask2(T-M6-2 B2): wire cc_pack_key_l2() into the CC install dispatch
+Date: Thu, 10 Dec 2026 02:46:43 +0000
+Subject: [PATCH] ask2(T-M6-2 B2): wire cc_pack_key_l2() into the CC install
+ dispatch
 
 Depends on 0204+0205 (adds src_mac/FMAN_PCD_CC_HW_F_MAC_SRC and
 cc_pack_key_l2() this wires in).
@@ -44,8 +47,12 @@ hand on a sacrificial port, not something this patch performs.
 
 Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 ---
+ .../net/ethernet/freescale/fman/fman_pcd_cc.c  | 18 ++++++++++++------
+ include/linux/fsl/fman_pcd.h                   | 14 ++++++++++++++
+ 2 files changed, 26 insertions(+), 6 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
-index ccf9ea6..d02a2c2 100644
+index 759d68ba2..aab8ae9c0 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 @@ -599,11 +599,14 @@ static void __maybe_unused cc_pack_key_3tuple(void __iomem *match, u16 idx,
@@ -89,7 +96,7 @@ index ccf9ea6..d02a2c2 100644
  		else if (hw->dual_lane)
  			cc_pack_key_dual(t->match, i, &hw->keys[i]);
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index db279b2..dd4dec7 100644
+index db279b288..dd4dec7b5 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
 @@ -631,6 +631,20 @@ struct fman_pcd_cc_hw_spec {

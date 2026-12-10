@@ -72,6 +72,26 @@ def test_netflow_warning_fires_on_bridge_member_and_stays_silent_when_clean():
 
 # ── T-OA-A4 & T-OA-B2: Post-ISO manifest & handler-to-backend auditor ────────
 
+STAGED_VERSIONS = {
+    "strongswan": "6.2.0-2+vyos0",
+    "strongswan-swanctl": "6.2.0-2+vyos0",
+    "charon-systemd": "6.2.0-2+vyos0",
+    "libstrongswan": "6.2.0-2+vyos0",
+    "python3-vici": "6.2.0-2+vyos0",
+    "openssh-client": "1:10.6p2-1+vyos0",
+    "openssh-server": "1:10.6p2-1+vyos0",
+    "openssh-sftp-server": "1:10.6p2-1+vyos0",
+    "wireguard-tools": "1.0.20260223-2+vyos0",
+}
+
+
+@pytest.fixture
+def iso_manifest_module(monkeypatch):
+    mod = _load_module("ci_verify_iso_manifest", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+    monkeypatch.setattr(mod, "staged_package_versions", lambda _: STAGED_VERSIONS)
+    return mod
+
+
 def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
     (root / "var/lib/dpkg").mkdir(parents=True)
     pkgs = [
@@ -83,15 +103,7 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         ("nat-rtsp", "0.0+5aeee02-vyos"),
         ("vyos-ipt-netflow", "2.6+6135551-vyos"),
         ("vpp", "25.10.0-65"),
-        ("strongswan", "6.1.0-2+vyos0"),
-        ("strongswan-swanctl", "6.1.0-2+vyos0"),
-        ("charon-systemd", "6.1.0-2+vyos0"),
-        ("libstrongswan", "6.1.0-2+vyos0"),
-        ("python3-vici", "6.1.0-2+vyos0"),
-        ("openssh-client", "1:10.6p2-1+vyos0"),
-        ("openssh-server", "1:10.6p2-1+vyos0"),
-        ("openssh-sftp-server", "1:10.6p2-1+vyos0"),
-        ("wireguard-tools", "1.0.20260223-2+vyos0"),
+        *STAGED_VERSIONS.items(),
         ("frr", "10.7.1-1"),
         ("suricata", "7.0.10-1"),
     ]
@@ -141,8 +153,8 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
     )
 
 
-def test_iso_manifest_gate_passes_complete_rootfs(tmp_path):
-    mod = _load_module("ci_verify_iso_manifest", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, iso_manifest_module):
+    mod = iso_manifest_module
     rootfs = tmp_path / "rootfs"
     out = tmp_path / "out"
     _make_complete_rootfs(rootfs)
@@ -168,8 +180,8 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path):
     assert (out / "vyos-test-LS1046A-arm64.dpkg-status").is_file()
 
 
-def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path):
-    mod = _load_module("ci_verify_iso_manifest", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path, iso_manifest_module):
+    mod = iso_manifest_module
     rootfs = tmp_path / "rootfs"
     out = tmp_path / "out"
     _make_complete_rootfs(rootfs)
@@ -196,14 +208,14 @@ def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path):
     assert "jool" in errs
 
 
-def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path):
-    mod = _load_module("ci_verify_iso_manifest_ss", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path, iso_manifest_module):
+    mod = iso_manifest_module
     rootfs = tmp_path / "rootfs"
     out = tmp_path / "out"
     _make_complete_rootfs(rootfs)
 
     status_p = rootfs / "var/lib/dpkg/status"
-    status_p.write_text(status_p.read_text().replace("6.1.0-2+vyos0", "6.0.7-1+vyos0"))
+    status_p.write_text(status_p.read_text().replace(STAGED_VERSIONS["strongswan"], "6.0.7-1+vyos0"))
 
     rc = mod.main([
         "--rootfs-dir", str(rootfs),
@@ -214,27 +226,26 @@ def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path):
     assert rc == 1
     manifest = json.loads((out / "vyos-old-ss.release-manifest.json").read_text())
     errs = "\n".join(manifest["audit"]["errors"])
-    assert "OUTDATED security-pinned package 'strongswan'" in errs
+    assert "VERSION MISMATCH for staged package 'strongswan'" in errs
     assert "6.0.7-1+vyos0" in errs
 
 
-def test_strongswan_610_pin_and_patches_present():
+def test_strongswan_resolved_unpinned_and_patches_present():
     lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
-    assert 'STRONGSWAN_TAG:=debian/6.1.0-2' in lock
-    assert 'STRONGSWAN_COMMIT:=1dd7e0f9c3e2e2ba224c7707242fb876d41c2455' in lock
-    assert 'STRONGSWAN_PKG_VER:=6.1.0-2+vyos0' in lock
+    assert "_vl_latest_debian_tag https://salsa.debian.org/debian/strongswan.git" in lock
+    assert 'STRONGSWAN_PKG_VER:=${STRONGSWAN_TAG#debian/}+vyos0' in lock
     patches = sorted((REPO_ROOT / "data/strongswan-patches").glob("*.patch"))
     assert len(patches) == 5
 
 
-def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path):
-    mod = _load_module("ci_verify_iso_manifest_ssh", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path, iso_manifest_module):
+    mod = iso_manifest_module
     rootfs = tmp_path / "rootfs"
     out = tmp_path / "out"
     _make_complete_rootfs(rootfs)
 
     status_p = rootfs / "var/lib/dpkg/status"
-    status_p.write_text(status_p.read_text().replace("1:10.6p2-1+vyos0", "1:9.2p1-2+deb12u10"))
+    status_p.write_text(status_p.read_text().replace(STAGED_VERSIONS["openssh-server"], "1:9.2p1-2+deb12u10"))
 
     rc = mod.main([
         "--rootfs-dir", str(rootfs),
@@ -245,15 +256,15 @@ def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path):
     assert rc == 1
     manifest = json.loads((out / "vyos-old-ssh.release-manifest.json").read_text())
     errs = "\n".join(manifest["audit"]["errors"])
-    assert "OUTDATED security-pinned package 'openssh-server'" in errs
+    assert "VERSION MISMATCH for staged package 'openssh-server'" in errs
 
 
 def test_openssh_pin_and_pq_kex_patch_present():
     lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
-    assert 'OPENSSH_PKG_VER:=1:10.6p2-1+vyos0' in lock
-    assert 'OPENSSH_COMMIT:=9445cf858d795b70cc8289d816f0f0e4d5cef06d' in lock
+    assert 'OPENSSH_PKG_VER:=${OPENSSH_DEB_VER}+vyos0' in lock
+    assert 'https://salsa.debian.org/ssh-team/openssh.git HEAD' in lock
     patch = (REPO_ROOT / "data/vyos-1x-066-ssh-pq-kex.patch").read_text(encoding="utf-8")
-    assert "WIREGUARD_TOOLS_PKG_VER:=1.0.20260223-2+vyos0" in lock
+    assert "WIREGUARD_TOOLS_PKG_VER:=${WIREGUARD_TOOLS_TAG#debian/}+vyos0" in lock
     assert "mlkem768x25519-sha256" in patch
     assert "sntrup761x25519-sha512@openssh.com" in patch
 
@@ -294,11 +305,11 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
         "nat-rtsp": "nat-rtsp_0.0+5aeee02-vyos_arm64.deb",
         "vyos-ipt-netflow": "vyos-ipt-netflow_2.6+6135551-vyos_arm64.deb",
         "vyos-1x": "vyos-1x_1.5_arm64.deb",
-        "strongswan": "strongswan_6.1.0-2+vyos0_all.deb",
-        "strongswan-swanctl": "strongswan-swanctl_6.1.0-2+vyos0_arm64.deb",
-        "charon-systemd": "charon-systemd_6.1.0-2+vyos0_arm64.deb",
-        "libstrongswan": "libstrongswan_6.1.0-2+vyos0_arm64.deb",
-        "python3-vici": "python3-vici_6.1.0-2+vyos0_all.deb",
+        "strongswan": "strongswan_6.2.0-2+vyos0_all.deb",
+        "strongswan-swanctl": "strongswan-swanctl_6.2.0-2+vyos0_arm64.deb",
+        "charon-systemd": "charon-systemd_6.2.0-2+vyos0_arm64.deb",
+        "libstrongswan": "libstrongswan_6.2.0-2+vyos0_arm64.deb",
+        "python3-vici": "python3-vici_6.2.0-2+vyos0_all.deb",
         "openssh-common": "openssh-common_10.6p2-1+vyos0_arm64.deb",
         "openssh-client": "openssh-client_10.6p2-1+vyos0_arm64.deb",
         "openssh-server": "openssh-server_10.6p2-1+vyos0_arm64.deb",
@@ -335,10 +346,10 @@ def test_vyos1x_setup_restores_isolated_nose2_and_keeps_completeness_deps():
         assert f"'{kept}'" not in text and f" {kept} " not in text
 
 
-def test_vyos_build_pin_is_declared_and_consumed_by_auto_build():
+def test_vyos_build_rolling_is_resolved_and_consumed_by_auto_build():
     lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
-    m = re.search(r'^: "\$\{VYOS_BUILD_COMMIT:=([0-9a-f]{40})\}"', lock, re.M)
-    assert m, "versions.lock must pin VYOS_BUILD_COMMIT to a 40-hex commit SHA"
+    assert ': "${VYOS_BUILD_REF:=rolling}"' in lock
+    assert 'refs/heads/$VYOS_BUILD_REF' in lock
 
     wf = (REPO_ROOT / ".github/workflows/auto-build.yml").read_text(encoding="utf-8")
     assert "resolve_vyos_build_pin.outputs.vyos_build_commit" in wf
@@ -397,6 +408,28 @@ def test_readme_publishes_exact_minisign_key_and_verification():
     assert "minisign -Vm" in readme
 
 
+def test_native_trixie_build_host_and_apt_policy():
+    workflow = (REPO_ROOT / ".github/workflows/auto-build.yml").read_text(encoding="utf-8")
+    assert "DEBIAN_DIST: trixie" in workflow
+    assert "bash bin/ci-check-build-distro.sh" in workflow
+    assert "chroot /mnt/builds/trixie-work/builder" in workflow
+    assert "bash bin/ci-prepare-trixie-chroot.sh" in workflow
+
+    checker = (REPO_ROOT / "bin/ci-check-build-distro.sh").read_text(encoding="utf-8")
+    assert "VERSION_CODENAME" in checker
+    assert '[[ "$ARCH" != arm64 ]]' in checker
+
+    setup = (REPO_ROOT / "bin/ci-setup-vyos-build.sh").read_text(encoding="utf-8")
+    assert "includes.chroot_before_packages includes.chroot" in setup
+    prefs = (REPO_ROOT / "data/apt-preferences/upstream-vyos").read_text(encoding="utf-8")
+    assert "Pin: release n=rolling" in prefs
+    assert "Pin-Priority: -1" in prefs
+
+    packages = (REPO_ROOT / "bin/ci-pick-packages.sh").read_text(encoding="utf-8")
+    assert "snapshot.debian.org" not in packages
+    assert 'apt-cache policy libhtp2' in packages
+
+
 def test_strongswan_starter_not_shipped():
     # strongswan-starter's unit runs /usr/lib/ipsec/charon, which ships in the excluded strongswan-charon;
     # VyOS runs charon-systemd + swanctl, so the starter only adds a unit that fails at boot.
@@ -410,7 +443,9 @@ def test_ci_review_invariants_strongswan_nose2_and_manifest_age():
     # Fix #1: strongswan-charon conflicts with charon-systemd in packages.chroot
     ss = (REPO_ROOT / "bin/ci-build-strongswan.sh").read_text(encoding="utf-8")
     assert re.search(r"^\s+strongswan-charon\s*$", ss, re.M) is None
-    assert "sed -i '/ systemd-dev/d;" in ss
+    assert "sed -i '/libldap2-dev/d; /libnm-dev/d'" in ss
+    deps = (REPO_ROOT / "bin/ci-install-deps.sh").read_text(encoding="utf-8")
+    assert "systemd-dev" in deps
     pick = (REPO_ROOT / "bin/ci-pick-packages.sh").read_text(encoding="utf-8")
     assert "strongswan-charon" in pick
     assert "rm -f packages/*.deb" in pick
@@ -423,13 +458,14 @@ def test_ci_review_invariants_strongswan_nose2_and_manifest_age():
     main_block, vyos_block = v1x_deps.split("# VyOS-repo-only packages", 1)
     assert "python3-nose2" in main_block and "python3-nose2" not in vyos_block
 
-    # Fix #4: _resolve_vyos1x_pin populates commit_date & base_age_days even without vyos-1x/.git
+    # Fix #4: no vyos-1x pin — without a vyos-1x/.git checkout nothing is resolved.
     mod = _load_module("ci_verify_iso_manifest_age", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
     info = mod._resolve_vyos1x_pin(REPO_ROOT)
-    assert re.fullmatch(r"[0-9a-f]{40}", str(info.get("pinned_commit", "")))
-    assert info.get("commit_date"), "commit_date missing without vyos-1x/.git"
-    assert isinstance(info.get("base_age_days"), int) and info["base_age_days"] >= 0
+    assert "pinned_commit" not in info
+    if info.get("resolved_commit"):
+        assert re.fullmatch(r"[0-9a-f]{40}", str(info["resolved_commit"]))
 
     # Fix #6: ci-build-oot-kmods.sh exports LOCALVERSION for standalone runs
     oot = (REPO_ROOT / "bin/ci-build-oot-kmods.sh").read_text(encoding="utf-8")
-    assert 'export LOCALVERSION="-${KVER#*-}"' in oot
+    assert 'LOCALVERSION="${KVER#"$KERNEL_BASE"}"' in oot
+    assert re.search(r"^export LOCALVERSION$", oot, re.MULTILINE)

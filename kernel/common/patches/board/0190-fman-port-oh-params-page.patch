@@ -1,5 +1,6 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
-Date: Wed, 02 Sep 2026 00:00:00 +0000
+Date: Wed, 2 Sep 2026 00:00:00 +0000
 Subject: [PATCH] fman: port: extend FM_CTL ctrl-params page to O/H ports
 
 0189's "cc_arm" verb failed on real hardware with
@@ -30,14 +31,14 @@ Upstream-Status: Inappropriate | Risk-Tier: A (mechanical extension of
 an existing RX-only helper to a second port type using pre-existing
 register fields; RX code path unchanged, only a new O/H branch added)
 ---
- drivers/net/ethernet/freescale/fman/fman_port.c | 29 +++++++++++++++++++----
- 1 file changed, 25 insertions(+), 4 deletions(-)
+ .../net/ethernet/freescale/fman/fman_port.c   | 30 +++++++++++++++----
+ 1 file changed, 25 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
-index e6f6ef33a060..8ea8bb249010 100644
+index 5a6cd7255..d49e3681d 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
-@@ -2249,7 +2249,7 @@ EXPORT_SYMBOL_GPL(fman_port_get_params_page);
+@@ -2054,7 +2054,7 @@ EXPORT_SYMBOL_GPL(fman_port_get_params_page);
  
  /**
   * fman_port_set_params_page() - program the FM_CTL ctrl-params page (0116)
@@ -46,7 +47,7 @@ index e6f6ef33a060..8ea8bb249010 100644
   * @muram_off: MURAM byte offset of the zeroed 256-byte page
   * @page:      ioremapped virtual address of that page
   *
-@@ -2258,22 +2258,42 @@ EXPORT_SYMBOL_GPL(fman_port_get_params_page);
+@@ -2063,22 +2063,42 @@ EXPORT_SYMBOL_GPL(fman_port_get_params_page);
   * FMBM_RGPR = page offset.  Required by the FM_CTL AC 0x28
   * PRE_BMI_ENQ_FRAME ucode that every CC result AD exits through on
   * A006675/SW006 silicon.  Caller zeroes the page.

@@ -88,7 +88,10 @@ GITATTR
 # Apply with git apply --3way (refuses fuzz, falls back to real 3-way merge
 # on context drift). Idempotent: skip patches that reverse-apply cleanly,
 # treating that as "already merged upstream".
-for p in data/vyos-build-005-add_vim_link.patch data/vyos-build-007-no_sbsign.patch data/vyos-build-009-eatmydata-bootstrap.patch data/vyos-build-010-persist-chroot.patch; do
+for p in data/vyos-build-005-add_vim_link.patch data/vyos-build-007-no_sbsign.patch data/vyos-build-009-eatmydata-bootstrap.patch data/vyos-build-010-persist-chroot.patch \
+         data/vyos-build-011-kernel-major-agnostic-url.patch data/vyos-build-012-kernel-patches-linux-7x-context.patch \
+         data/vyos-build-013-drop-obsolete-ipt-netflow-sockaddr.patch data/vyos-build-014-trixie-build-inputs.patch \
+         data/vyos-build-015-trixie-distribution.patch data/vyos-build-016-module-xz-kernel-compatible.patch; do
   if git -C vyos-build apply --reverse --check --whitespace=nowarn "../$p" >/dev/null 2>&1; then
     echo "### $p: skipped (already applied upstream)"
     continue
@@ -97,6 +100,12 @@ for p in data/vyos-build-005-add_vim_link.patch data/vyos-build-007-no_sbsign.pa
     echo "::error::$p failed to apply with --3way — context drift, refresh patch" >&2
     exit 1
   fi
+done
+
+### Keep rolling's apt packages below Debian Trixie's native versions.
+for include_dir in includes.chroot_before_packages includes.chroot; do
+  target="vyos-build/data/live-build-config/${include_dir}/etc/apt/preferences.d/upstream-vyos"
+  install -D -m 0644 data/apt-preferences/upstream-vyos "$target"
 done
 
 ### build-vyos-image: vyos-1x branch checkout fallback (current -> rolling).
@@ -253,18 +262,6 @@ if [ -f vyos-build/data/defaults.toml ]; then
     grep -E '^\s*squashfs_compression_type\s*=' vyos-build/data/defaults.toml || true
   fi
 
-  # Fix pylint disable list in vyos-1x package.toml for pylint 2.x compatibility.
-  # The pre_build_hook generates a .pylintrc with human-readable message names
-  # (possibly-used-before-assignment, assigning-from-no-return) that are only
-  # valid in pylint 3.x.  Our CI runner has pylint 2.16.2 (Debian bookworm)
-  # which rejects them with W0012 (unknown-option-value).
-  # E0606 also does not exist in pylint 2.x.  Remove all three invalid entries,
-  # keeping only E0602 and E0611 which are valid in both versions.
-  if [ -f vyos-build/scripts/package-build/vyos-1x/package.toml ]; then
-    sed -i 's/disable=E0602,E0611,E1111,possibly-used-before-assignment,assigning-from-no-return/disable=E0602,E0611/' \
-      vyos-build/scripts/package-build/vyos-1x/package.toml
-    echo "### package.toml pylint disable list fixed for pylint 2.x"
-  fi
 fi
 
 ### Pin kernel_version to the ASK kernel.

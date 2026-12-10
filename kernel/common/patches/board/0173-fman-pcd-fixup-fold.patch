@@ -47,8 +47,95 @@ Verified: applies cleanly on top of 0172 against a pristine
 linux-6.18.44 baseline; 119/119 patches apply; full kernel build
 (Image + modules) compiles with 0 errors.
 ---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    |    7 +-
+ drivers/net/ethernet/freescale/fman/fman.c    |   29 +
+ drivers/net/ethernet/freescale/fman/fman.h    |    2 +
+ .../net/ethernet/freescale/fman/fman_pcd.c    | 1398 ++++++++++++++---
+ .../freescale/fman/fman_pcd_internal.h        |    7 +
+ .../net/ethernet/freescale/fman/fman_pcd_kg.c |  134 ++
+ include/linux/fsl/fman_pcd.h                  |   40 +
+ 7 files changed, 1433 insertions(+), 184 deletions(-)
+
+diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+index ae1078937..78082a3a1 100644
+--- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
++++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+@@ -50,6 +50,8 @@
+ #include "dpaa_eth_trace.h"
+ #include "dpaa_ceetm.h"
+ 
++extern void *fman_pcd_ic_vaddr;
++extern void *fman_pcd_ic_buf_base;
+ static int debug = -1;
+ module_param(debug, int, 0444);
+ MODULE_PARM_DESC(debug, "Module/Driver verbosity level (0=none,...,16=all)");
+@@ -2202,7 +2204,10 @@ struct sk_buff *dpaa_cleanup_tx_fd(const struct dpaa_priv *priv,
+ 	struct skb_shared_hwtstamps shhwtstamps;
+ 	dma_addr_t addr = qm_fd_addr(fd);
+ 	void *vaddr = phys_to_virt(addr);
+-	const struct qm_sg_entry *sgt;
++
++
++	/* F-069a v9: capture frame-data vaddr (no bp var found) */
++	fman_pcd_ic_vaddr = vaddr;	const struct qm_sg_entry *sgt;
+ 	struct dpaa_eth_swbp *swbp;
+ 	struct sk_buff *skb;
+ 	u64 ns;
+diff --git a/drivers/net/ethernet/freescale/fman/fman.c b/drivers/net/ethernet/freescale/fman/fman.c
+index 21692b755..e481a1dc7 100644
+--- a/drivers/net/ethernet/freescale/fman/fman.c
++++ b/drivers/net/ethernet/freescale/fman/fman.c
+@@ -2689,6 +2689,35 @@ struct device *fman_get_dev(struct fman *fman)
+ }
+ EXPORT_SYMBOL_GPL(fman_get_dev);
+ 
++/**
++ * fman_get_fpm_extc
++ * @fman: A pointer to FMan device
++ *
++ * Return: raw FMFP_EXTC (FPM External Requests Control, CCSR
++ *         offset 0x074) register value. struct fman_fpm_regs is
++ *         only fully defined in this file -- fman_pcd.c's fe_extc
++ *         debugfs probe (F-167) cannot dereference fpm_regs
++ *         directly, same reason fman_get_dev() etc exist.
++ */
++u32 fman_get_fpm_extc(struct fman *fman)
++{
++	return ioread32be(&fman->fpm_regs->fmfp_extc);
++}
++EXPORT_SYMBOL_GPL(fman_get_fpm_extc);
++
++/**
++ * fman_set_fpm_extc
++ * @fman: A pointer to FMan device
++ * @val: value to write to FMFP_EXTC
++ *
++ * Raw write to FMFP_EXTC. See fman_get_fpm_extc().
++ */
++void fman_set_fpm_extc(struct fman *fman, u32 val)
++{
++	iowrite32be(val, &fman->fpm_regs->fmfp_extc);
++}
++EXPORT_SYMBOL_GPL(fman_set_fpm_extc);
++
+ /**
+  * fman_get_id
+  * @fman: A pointer to FMan device
+diff --git a/drivers/net/ethernet/freescale/fman/fman.h b/drivers/net/ethernet/freescale/fman/fman.h
+index c7b431705..9a4818f2f 100644
+--- a/drivers/net/ethernet/freescale/fman/fman.h
++++ b/drivers/net/ethernet/freescale/fman/fman.h
+@@ -388,6 +388,8 @@ struct muram_info *fman_get_muram(struct fman *fman);
+ struct fman_pcd;
+ struct fman_pcd *fman_get_pcd(struct fman *fman);
+ struct device *fman_get_dev(struct fman *fman);
++u32 fman_get_fpm_extc(struct fman *fman);
++void fman_set_fpm_extc(struct fman *fman, u32 val);
+ u8 fman_get_id(struct fman *fman);
+ 
+ #endif /* __FM_H */
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index 29899f805..339857043 100644
+index 07c9a71ba..a5f2c71de 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
 @@ -47,6 +47,70 @@
@@ -1869,7 +1956,7 @@ index 29899f805..339857043 100644
  /* F-109: Return the MURAM offset of the first ENQ FE object.
   * Returns 0 if the FE pool is not engaged (fe_refcount == 0) or
   * the enq list is empty.  Caller does NOT need to hold fe_lock
-@@ -4218,7 +5228,7 @@ static int fman_pcd_fe_verify_internal(struct fman_pcd *pcd, u8 hw_port_id)
+@@ -4199,7 +5209,7 @@ static int fman_pcd_fe_verify_internal(struct fman_pcd *pcd, u8 hw_port_id)
  
  	/* ── Step 1: CC root node ────────────────────────────────── */
  	if (pcd->fe_root_ad_off) {
@@ -1878,7 +1965,7 @@ index 29899f805..339857043 100644
  		u32 w0 = ioread32be(fe);
  
  		/* F-186/F-190: the CC root AD is now the vendor en_exthash_node
-@@ -4237,7 +5247,7 @@ static int fman_pcd_fe_verify_internal(struct fman_pcd *pcd, u8 hw_port_id)
+@@ -4218,7 +5228,7 @@ static int fman_pcd_fe_verify_internal(struct fman_pcd *pcd, u8 hw_port_id)
  
  	/* ── Step 2: EXT_HASH FE ─────────────────────────────────── */
  	if (pcd->fe_hash_off) {
@@ -1887,7 +1974,7 @@ index 29899f805..339857043 100644
  		u32 w0 = ioread32be(fe);
  
  		/* type must be 0x06 */
-@@ -4260,7 +5270,7 @@ static int fman_pcd_fe_verify_internal(struct fman_pcd *pcd, u8 hw_port_id)
+@@ -4241,7 +5251,7 @@ static int fman_pcd_fe_verify_internal(struct fman_pcd *pcd, u8 hw_port_id)
  
  	/* ── Step 3: MUX singleton ────────────────────────────────── */
  	if (pcd->fe_mux_off) {
@@ -1896,7 +1983,7 @@ index 29899f805..339857043 100644
  		if ((ioread32be(fe) & 0xFF000000) != 0x04000000) {
  			pr_warn("fman_pcd: verify 0x%02x: MUX type mismatch\n", hw_port_id);
  			errs++;
-@@ -4269,7 +5279,7 @@ static int fman_pcd_fe_verify_internal(struct fman_pcd *pcd, u8 hw_port_id)
+@@ -4250,7 +5260,7 @@ static int fman_pcd_fe_verify_internal(struct fman_pcd *pcd, u8 hw_port_id)
  
  	/* ── Step 4: EXIT singleton ───────────────────────────────── */
  	if (pcd->fe_exit_off) {
@@ -1905,7 +1992,7 @@ index 29899f805..339857043 100644
  		u32 w0 = ioread32be(fe);
  		if ((w0 & 0xFF800000) != 0x03800000) {
  			pr_warn("fman_pcd: verify 0x%02x: EXIT w0=0x%08x (DEALLOCATE missing?)\n",
-@@ -4286,6 +5296,7 @@ static int fman_pcd_fe_verify_internal(struct fman_pcd *pcd, u8 hw_port_id)
+@@ -4267,6 +5277,7 @@ static int fman_pcd_fe_verify_internal(struct fman_pcd *pcd, u8 hw_port_id)
  	return errs ? -EPROTO : 0;
  }
  
@@ -1913,7 +2000,7 @@ index 29899f805..339857043 100644
  struct fman_pcd *fman_pcd_init(struct fman *fman)
  {
  	struct fman_pcd *pcd;
-@@ -4353,75 +5364,89 @@ struct fman_pcd *fman_pcd_init(struct fman *fman)
+@@ -4334,75 +5345,89 @@ struct fman_pcd *fman_pcd_init(struct fman *fman)
  		goto err_destroy_pool;
  	}
  
@@ -2064,7 +2151,7 @@ index 29899f805..339857043 100644
  	dev_info(fman_get_dev(fman),
  		 "fman_pcd: ready (%u KiB MURAM reserved at offset 0x%lx)\n",
  		 FMAN_PCD_MURAM_RESERVED_BYTES / 1024U,
-@@ -4475,7 +5500,7 @@ int fman_pcd_port_recover(struct fman_pcd *pcd, u8 port_id)
+@@ -4456,7 +5481,7 @@ int fman_pcd_port_recover(struct fman_pcd *pcd, u8 port_id)
  	pp_off = fman_port_get_params_page(port);
  	if (!pp_off || IS_ERR_VALUE(pp_off))
  		return 0;
@@ -2073,7 +2160,7 @@ index 29899f805..339857043 100644
  	if (!pp)
  		return 0;
  
-@@ -4490,10 +5515,10 @@ int fman_pcd_port_recover(struct fman_pcd *pcd, u8 port_id)
+@@ -4471,10 +5496,10 @@ int fman_pcd_port_recover(struct fman_pcd *pcd, u8 port_id)
  
  	/* Pool base = index_off - tnums*512, rounded to 256-byte boundary. */
  	pool_off  = (idx_off - (u32)tnums * 512u) & ~0xFFu;
@@ -2086,7 +2173,7 @@ index 29899f805..339857043 100644
  	if (!idx_base)
  		return -EIO;
  
-@@ -4635,9 +5660,12 @@ void fman_pcd_release(struct fman_pcd *pcd)
+@@ -4618,9 +5643,12 @@ void fman_pcd_release(struct fman_pcd *pcd)
  	if (!pcd)
  		return;
  
@@ -2102,7 +2189,7 @@ index 29899f805..339857043 100644
  
  	WARN_ON(!list_empty(&pcd->kg_schemes));
  	WARN_ON(!list_empty(&pcd->cc_trees));
-@@ -4645,10 +5673,14 @@ void fman_pcd_release(struct fman_pcd *pcd)
+@@ -4628,10 +5656,14 @@ void fman_pcd_release(struct fman_pcd *pcd)
  	WARN_ON(!list_empty(&pcd->plcr_profiles));
  	WARN_ON(!list_empty(&pcd->replic_groups));
  
@@ -2119,142 +2206,6 @@ index 29899f805..339857043 100644
  	WARN_ON(pcd->fe_refcount != 0);
  	if (pcd->fe_refcount)
  		fman_pcd_fe_pool_free(pcd);
-diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index 347e96c37..45b212f9b 100644
---- a/include/linux/fsl/fman_pcd.h
-+++ b/include/linux/fsl/fman_pcd.h
-@@ -332,6 +332,42 @@ struct fman_pcd_fe_flow_action {
- 	u8   key_size;
- 	unsigned long enq_off;		/* ENQ FE MURAM offset for HIT dispatch */
- 	u32  flags;			/* reserved for future use */
-+	/* F-198 (T-M7-2 S1): tx_fqid!=0 selects the direct-to-wire
-+	 * INSERT_L2_HDR+ENQUEUE terminal.  MAC order matches Ethernet:
-+	 * dst=next-hop, src=egress-port; eth_type is host endian. */
-+	u32  tx_fqid;
-+	u8   next_hop_mac[6];
-+	u8   egress_mac[6];
-+	u16  eth_type;
-+	/* F-204 (T-M6-1 Phase 2a): ehash table selector. 0 = IPv4 (the
-+	 * only silicon-dispatched table today); 1 = the dormant IPv6
-+	 * table (F-140). SEPARATE from hw_port_id, which stays the ingress
-+	 * FMan port for own-port miss-FQID resolution (F-195). */
-+	u8   table_idx;
-+	u8   _rsvd_204[3];
-+	/* F-230 (T-M6-7.1): NAT/PAT rewrite. nat_flags==0 => no NAT (record
-+	 * byte-identical to the plain routed path). Addresses are network
-+	 * byte order; v4 uses the low 4 bytes of nat_sip/dip. */
-+	u8   nat_flags;
-+	u8   nat_sip[16];
-+	u8   nat_dip[16];
-+	__be16 nat_sport;
-+	__be16 nat_dport;
-+};
-+
-+/* F-230: NAT rewrite parameters threaded into the ehash record emitter.
-+ * flags bits mirror ask.ko ASK_NATF_*: SNAT=1, DNAT=2, SPAT=4, DPAT=8. */
-+#define FMAN_PCD_NATF_SNAT	(1u << 0)
-+#define FMAN_PCD_NATF_DNAT	(1u << 1)
-+#define FMAN_PCD_NATF_SPAT	(1u << 2)
-+#define FMAN_PCD_NATF_DPAT	(1u << 3)
-+struct fman_pcd_nat_params {
-+	u8     flags;
-+	bool   is_v6;
-+	u8     sip[16];
-+	u8     dip[16];
-+	__be16 sport;
-+	__be16 dport;
- };
- 
- int fman_pcd_fe_engage(struct fman *fm, u8 hw_port_id,
-@@ -341,6 +377,10 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
- 			 const struct fman_pcd_fe_flow_action *action);
- int fman_pcd_fe_flow_del(struct fman *fm, u8 hw_port_id,
- 			 const u8 *key, u8 key_size);
-+/* F-228 (T-M8-3): read one flow's silicon packet/byte counters by key. */
-+int fman_pcd_fe_flow_get_stats(struct fman *fm, u8 hw_port_id,
-+			       const u8 *key, u8 key_size,
-+			       u64 *packets, u64 *bytes, u32 *timestamp);
- 
- /* F-109: Return the MURAM offset of the first ENQ FE object, or 0 if
-  * the FE pool is not engaged.  Replaces debugfs fe_enq parsing. */
-diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index 1de740e9b..5af8000b2 100644
---- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-+++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -51,6 +51,8 @@
- #include "dpaa_eth_trace.h"
- #include "dpaa_ceetm.h"
- 
-+extern void *fman_pcd_ic_vaddr;
-+extern void *fman_pcd_ic_buf_base;
- static int debug = -1;
- module_param(debug, int, 0444);
- MODULE_PARM_DESC(debug, "Module/Driver verbosity level (0=none,...,16=all)");
-@@ -2171,7 +2173,10 @@ struct sk_buff *dpaa_cleanup_tx_fd(const struct dpaa_priv *priv,
- 	struct skb_shared_hwtstamps shhwtstamps;
- 	dma_addr_t addr = qm_fd_addr(fd);
- 	void *vaddr = phys_to_virt(addr);
--	const struct qm_sg_entry *sgt;
-+
-+
-+	/* F-069a v9: capture frame-data vaddr (no bp var found) */
-+	fman_pcd_ic_vaddr = vaddr;	const struct qm_sg_entry *sgt;
- 	struct dpaa_eth_swbp *swbp;
- 	struct sk_buff *skb;
- 	u64 ns;
-diff --git a/drivers/net/ethernet/freescale/fman/fman.c b/drivers/net/ethernet/freescale/fman/fman.c
-index 507b77831..f1f6cc46c 100644
---- a/drivers/net/ethernet/freescale/fman/fman.c
-+++ b/drivers/net/ethernet/freescale/fman/fman.c
-@@ -2689,6 +2689,35 @@ struct device *fman_get_dev(struct fman *fman)
- }
- EXPORT_SYMBOL_GPL(fman_get_dev);
- 
-+/**
-+ * fman_get_fpm_extc
-+ * @fman: A pointer to FMan device
-+ *
-+ * Return: raw FMFP_EXTC (FPM External Requests Control, CCSR
-+ *         offset 0x074) register value. struct fman_fpm_regs is
-+ *         only fully defined in this file -- fman_pcd.c's fe_extc
-+ *         debugfs probe (F-167) cannot dereference fpm_regs
-+ *         directly, same reason fman_get_dev() etc exist.
-+ */
-+u32 fman_get_fpm_extc(struct fman *fman)
-+{
-+	return ioread32be(&fman->fpm_regs->fmfp_extc);
-+}
-+EXPORT_SYMBOL_GPL(fman_get_fpm_extc);
-+
-+/**
-+ * fman_set_fpm_extc
-+ * @fman: A pointer to FMan device
-+ * @val: value to write to FMFP_EXTC
-+ *
-+ * Raw write to FMFP_EXTC. See fman_get_fpm_extc().
-+ */
-+void fman_set_fpm_extc(struct fman *fman, u32 val)
-+{
-+	iowrite32be(val, &fman->fpm_regs->fmfp_extc);
-+}
-+EXPORT_SYMBOL_GPL(fman_set_fpm_extc);
-+
- /**
-  * fman_get_id
-  * @fman: A pointer to FMan device
-diff --git a/drivers/net/ethernet/freescale/fman/fman.h b/drivers/net/ethernet/freescale/fman/fman.h
-index c7b431705..9a4818f2f 100644
---- a/drivers/net/ethernet/freescale/fman/fman.h
-+++ b/drivers/net/ethernet/freescale/fman/fman.h
-@@ -388,6 +388,8 @@ struct muram_info *fman_get_muram(struct fman *fman);
- struct fman_pcd;
- struct fman_pcd *fman_get_pcd(struct fman *fman);
- struct device *fman_get_dev(struct fman *fman);
-+u32 fman_get_fpm_extc(struct fman *fman);
-+void fman_set_fpm_extc(struct fman *fman, u32 val);
- u8 fman_get_id(struct fman *fman);
- 
- #endif /* __FM_H */
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h b/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h
 index aa04d56c5..ad73335fd 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_internal.h
@@ -2274,10 +2225,10 @@ index aa04d56c5..ad73335fd 100644
  void fman_pcd_fe_node_set_miss_nia(struct fman_pcd *pcd, u32 node_off,
  				   u32 nia);
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
-index f2ebd79d3..0758c6792 100644
+index f0f867bb3..421c13a05 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
-@@ -882,6 +882,140 @@ int fman_pcd_kg_port_arm_fe(struct fman_pcd *pcd, u8 hw_port_id,
+@@ -900,6 +900,140 @@ int fman_pcd_kg_port_arm_fe(struct fman_pcd *pcd, u8 hw_port_id,
  	 * fman_port_set_cc_base() wrote (0x00480200) stays unmodified.
  	 */
  
@@ -2418,3 +2369,61 @@ index f2ebd79d3..0758c6792 100644
  	return 0;
  }
  EXPORT_SYMBOL_GPL(fman_pcd_kg_port_arm_fe);
+diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
+index 2dbe5f65d..f38567560 100644
+--- a/include/linux/fsl/fman_pcd.h
++++ b/include/linux/fsl/fman_pcd.h
+@@ -332,6 +332,42 @@ struct fman_pcd_fe_flow_action {
+ 	u8   key_size;
+ 	unsigned long enq_off;		/* ENQ FE MURAM offset for HIT dispatch */
+ 	u32  flags;			/* reserved for future use */
++	/* F-198 (T-M7-2 S1): tx_fqid!=0 selects the direct-to-wire
++	 * INSERT_L2_HDR+ENQUEUE terminal.  MAC order matches Ethernet:
++	 * dst=next-hop, src=egress-port; eth_type is host endian. */
++	u32  tx_fqid;
++	u8   next_hop_mac[6];
++	u8   egress_mac[6];
++	u16  eth_type;
++	/* F-204 (T-M6-1 Phase 2a): ehash table selector. 0 = IPv4 (the
++	 * only silicon-dispatched table today); 1 = the dormant IPv6
++	 * table (F-140). SEPARATE from hw_port_id, which stays the ingress
++	 * FMan port for own-port miss-FQID resolution (F-195). */
++	u8   table_idx;
++	u8   _rsvd_204[3];
++	/* F-230 (T-M6-7.1): NAT/PAT rewrite. nat_flags==0 => no NAT (record
++	 * byte-identical to the plain routed path). Addresses are network
++	 * byte order; v4 uses the low 4 bytes of nat_sip/dip. */
++	u8   nat_flags;
++	u8   nat_sip[16];
++	u8   nat_dip[16];
++	__be16 nat_sport;
++	__be16 nat_dport;
++};
++
++/* F-230: NAT rewrite parameters threaded into the ehash record emitter.
++ * flags bits mirror ask.ko ASK_NATF_*: SNAT=1, DNAT=2, SPAT=4, DPAT=8. */
++#define FMAN_PCD_NATF_SNAT	(1u << 0)
++#define FMAN_PCD_NATF_DNAT	(1u << 1)
++#define FMAN_PCD_NATF_SPAT	(1u << 2)
++#define FMAN_PCD_NATF_DPAT	(1u << 3)
++struct fman_pcd_nat_params {
++	u8     flags;
++	bool   is_v6;
++	u8     sip[16];
++	u8     dip[16];
++	__be16 sport;
++	__be16 dport;
+ };
+ 
+ int fman_pcd_fe_engage(struct fman *fm, u8 hw_port_id,
+@@ -341,6 +377,10 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
+ 			 const struct fman_pcd_fe_flow_action *action);
+ int fman_pcd_fe_flow_del(struct fman *fm, u8 hw_port_id,
+ 			 const u8 *key, u8 key_size);
++/* F-228 (T-M8-3): read one flow's silicon packet/byte counters by key. */
++int fman_pcd_fe_flow_get_stats(struct fman *fm, u8 hw_port_id,
++			       const u8 *key, u8 key_size,
++			       u64 *packets, u64 *bytes, u32 *timestamp);
+ 
+ /* F-109: Return the MURAM offset of the first ENQ FE object, or 0 if
+  * the FE pool is not engaged.  Replaces debugfs fe_enq parsing. */

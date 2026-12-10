@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Wed, 26 Aug 2026 00:00:00 +0000
-Subject: [PATCH] fman: CC/HM VLAN-route support, dedup, and debugfs tests (T-M6-8)
+Subject: [PATCH] fman: CC/HM VLAN-route support, dedup, and debugfs tests
+ (T-M6-8)
 
 Consolidates the T-M6-8 VLAN CC/HM front-end series into a single patch.
 This squashes eleven originally-separate incremental patches (0121,
@@ -38,10 +40,19 @@ include/linux/fsl/fman_pcd.h.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    |  50 +++
+ .../net/ethernet/freescale/fman/fman_pcd.c    |  19 +
+ .../net/ethernet/freescale/fman/fman_pcd_cc.c | 136 +++++--
+ .../freescale/fman/fman_pcd_cc_test.c         | 343 +++++++++++++++++-
+ .../net/ethernet/freescale/fman/fman_pcd_kg.c |  22 +-
+ include/linux/fsl/fman_pcd.h                  |  14 +-
+ 6 files changed, 542 insertions(+), 42 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+index c24b77977..89228a1dc 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -4407,6 +4407,56 @@
+@@ -4403,6 +4403,56 @@ static struct platform_driver dpaa_driver = {
  	.remove = dpaa_remove
  };
  
@@ -99,9 +110,10 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  {
  	int err;
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
+index 1fe375352..219b92957 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-@@ -332,6 +332,25 @@
+@@ -332,6 +332,25 @@ void fman_pcd_release(struct fman_pcd *pcd)
  }
  EXPORT_SYMBOL_GPL(fman_pcd_release);
  
@@ -128,9 +140,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
   * fman_pcd_get_muram_budget() - return MURAM accounting snapshot.
   * @pcd: handle.  NULL-safe (returns zeroed struct).
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
+index 63648752b..2ef07895a 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
-@@ -191,34 +191,44 @@
+@@ -191,34 +191,44 @@ static struct fman_pcd_cc_tree *cc_find_locked(struct fman_pcd *pcd, u8 port_id)
   * Pack one normalised key into the CC_KEY_SIZE-byte composite the silicon
   * compares, plus its mask, written into the match record at row @idx.
   *
@@ -140,23 +153,16 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
 - * existing RSS scheme emits per its KGSE_EKFC.  The mainline default
 - * scheme's EKFC is 0x00180206 = IPSRC1 | IPDST1 | IPSEC_SPI | L4PSRC |
 - * L4PDST, which extracts exactly 16 bytes:
-- *
++ * SILICON-TRUTH LAYOUT (F-190, 2026-08-31, supersedes F-161): under the
++ * KGSE_CCBS graft model (board patch 0106) the CC walker compares the
++ * KeyGen-EXTRACTED composite, i.e. the bytes the port's scheme emits per
++ * its KGSE_EKFC — it does not re-extract from the frame itself.
+  *
 - *   bytes 0..3   IPv4 src (network order)
 - *   bytes 4..7   IPv4 dst (network order)
 - *   bytes 8..11  IPsec SPI (0x00000000 for plain IP/TCP/UDP frames)
 - *   bytes 12..13 L4 src port (network order)
 - *   bytes 14..15 L4 dst port (network order)
-- *
-- * The DROP-miss diagnostic (ask20 patch 0053) proved silicon HITs with
-- * this exact layout: 24M frames matched and forwarded with miss=DROP and
-- * throughput unchanged.  The previous 0098 composite
-- * (ethertype/proto/flags/IP/ports) could NEVER match because the walker
-- * does not re-extract — it compares the KG-emitted bytes.
-+ * SILICON-TRUTH LAYOUT (F-190, 2026-08-31, supersedes F-161): under the
-+ * KGSE_CCBS graft model (board patch 0106) the CC walker compares the
-+ * KeyGen-EXTRACTED composite, i.e. the bytes the port's scheme emits per
-+ * its KGSE_EKFC — it does not re-extract from the frame itself.
-+ *
 + * F-161's "board-confirmed EKFC=0x00180006" (SIP|DIP|SPORT|DPORT, no
 + * PORT_ID, 12 bytes) was a single dmesg observation of scheme4 mid-cycle,
 + * not the steady-state value. Three independent, later sources agree the
@@ -174,7 +180,12 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
 + *      2026-08-31): scheme3/scheme4 repeatedly converged on
 + *      ekfc=0x801c0006 after normal production engage cycles, matching
 + *      (1)/(2), not F-161's 0x00180006.
-+ *
+  *
+- * The DROP-miss diagnostic (ask20 patch 0053) proved silicon HITs with
+- * this exact layout: 24M frames matched and forwarded with miss=DROP and
+- * throughput unchanged.  The previous 0098 composite
+- * (ethertype/proto/flags/IP/ports) could NEVER match because the walker
+- * does not re-extract — it compares the KG-emitted bytes.
 + * PORT_ID extracts as a constant 0x00 on this ucode/scheme setup (F-183's
 + * "E25/E26-verified... PORT_ID=0x00 from the zeroed dv default"), so it is
 + * an exact-match wildcard-free byte, not a per-port value to compute.
@@ -199,7 +210,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
   *
   * The mask row mirrors the layout: 0xff for participating bytes, 0x00
   * for wildcard.
-@@ -233,26 +243,33 @@
+@@ -233,26 +243,33 @@ static void cc_pack_key(void __iomem *match, u16 idx,
  	memset(key, 0, sizeof(key));
  	memset(msk, 0, sizeof(msk));
  
@@ -245,7 +256,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
  
  	/* Each match row is key followed by mask, 2 * CC_KEY_SIZE bytes. */
  	row = (u8 __force *)match + (size_t)idx * 2 * CC_KEY_SIZE;
-@@ -481,6 +498,28 @@
+@@ -481,6 +498,28 @@ int fman_pcd_cc_static_install(struct fman_pcd *pcd, u8 port_id,
  	 */
  	cc_write_leaf_ad(t->ad, hw->num_keys, hw->miss_fqid, hw->miss_qband, 0);
  
@@ -274,7 +285,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
  	/* Point the walker at the tables via the group-table[0] CONT_LOOKUP. */
  	cc_write_group0(t);
  
-@@ -557,14 +596,37 @@
+@@ -557,14 +596,37 @@ void fman_pcd_cc_seq_dump(struct fman_pcd *pcd, struct seq_file *m)
  		return;
  
  	mutex_lock(fman_pcd_get_lock(pcd));
@@ -316,6 +327,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
  }
  
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
+index 6d88d1a7f..d7efb5c8c 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
 @@ -35,10 +35,14 @@
@@ -333,7 +345,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c b/drivers/ne
  #include <linux/slab.h>
  #include <linux/string.h>
  #include <linux/types.h>
-@@ -58,6 +62,9 @@
+@@ -58,6 +62,9 @@ static int cc_test_show(struct seq_file *m, void *v)
  	return 0;
  }
  
@@ -343,7 +355,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c b/drivers/ne
  static int cc_test_open(struct inode *inode, struct file *file)
  {
  	return single_open(file, cc_test_show, inode->i_private);
-@@ -139,6 +146,322 @@
+@@ -139,6 +146,322 @@ static int cc_test_install(struct fman_pcd *pcd, const char *args)
  	return 0;
  }
  
@@ -666,7 +678,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c b/drivers/ne
  static ssize_t cc_test_write(struct file *file, const char __user *buf,
  			     size_t count, loff_t *ppos)
  {
-@@ -166,10 +489,28 @@
+@@ -166,10 +489,28 @@ static ssize_t cc_test_write(struct file *file, const char __user *buf,
  		rxport = fman_port_lookup_rx(fman_pcd_get_fman(pcd), port_id);
  		if (rxport)
  			(void)fman_port_set_cc_base(rxport, 0);
@@ -697,9 +709,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c b/drivers/ne
  		ret = cc_test_install(pcd, kbuf);
  		if (ret == 0)
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
+index 67179d389..314a5fd4e 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
-@@ -604,7 +604,7 @@
+@@ -604,7 +604,7 @@ int fman_pcd_kg_port_attach_cc(struct fman_pcd *pcd, u8 hw_port_id,
  	struct keygen_scheme *slot;
  	struct fman *fman;
  	struct mutex *lock;
@@ -708,7 +721,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/eth
  	u8 saved_engine, id;
  	int err;
  
-@@ -629,6 +629,7 @@
+@@ -629,6 +629,7 @@ int fman_pcd_kg_port_attach_cc(struct fman_pcd *pcd, u8 hw_port_id,
  
  	saved_engine = slot->next_engine;
  	saved_ccbs   = slot->cc_bits_sel;
@@ -716,7 +729,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/eth
  
  	/*
  	 * HW-proven CC graft (see fman_keygen.c CC chaining comment):
-@@ -636,17 +637,34 @@
+@@ -636,17 +637,34 @@ int fman_pcd_kg_port_attach_cc(struct fman_pcd *pcd, u8 hw_port_id,
  	 * stays BMI direct-enqueue and the CC walk fires implicitly.
  	 * use_hashing / base_fqid / match_vector are untouched, so on a
  	 * CC miss the frame still spreads over the same hashed RX FQs.
@@ -753,9 +766,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/eth
  		(void)keygen_scheme_setup(keygen, id, true);
  		mutex_unlock(lock);
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
+index 498758aef..2ab4b1899 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
-@@ -306,9 +306,10 @@
+@@ -306,9 +306,10 @@ void fman_pcd_kg_scheme_destroy(struct fman_pcd_kg_scheme *scheme);
   */
  
  /* Bounds mirror FMAN_CC_MAX_STATIC_KEYS in dpaa_fman_caps.h (kept in sync
@@ -768,7 +782,7 @@ diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
  
  /* Match-key field-presence bitmask for struct fman_pcd_cc_hw_key.present. */
  #define FMAN_PCD_CC_HW_F_ETHERTYPE	BIT(0)
-@@ -366,12 +367,18 @@
+@@ -366,12 +367,18 @@ struct fman_pcd_cc_hw_key {
   *               enqueue-AD in the miss slot (steers ALL non-matching
   *               traffic - use deliberately), 0 = miss traffic stays on
   *               the port's existing RSS path (the default)
@@ -787,7 +801,7 @@ diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
  	struct fman_pcd_cc_hw_key keys[FMAN_PCD_CC_HW_MAX_KEYS];
  };
  
-@@ -432,6 +439,9 @@
+@@ -432,6 +439,9 @@ int fman_pcd_cc_static_get_base(struct fman_pcd *pcd, u8 port_id,
   */
  void fman_pcd_cc_static_destroy(struct fman_pcd *pcd, u8 port_id);
  

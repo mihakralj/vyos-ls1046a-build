@@ -1,4 +1,4 @@
-From b73a758f85f96e0add3047594e82c6207b08a0c5 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LS1046A Canonical <canonical@ls1046a-build>
 Date: Sun, 6 Sep 2026 19:16:14 +0000
 Subject: [PATCH] =?UTF-8?q?fman:=20fe=5Fflow=20'add=20drop'=20verb=20(F-24?=
@@ -19,10 +19,10 @@ Patch-Name: 0197-fman-fe-flow-add-drop-verb.patch
  1 file changed, 11 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index 02ba43bc9212..7b78497f0031 100644
+index 94023948d..01eef63ca 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-@@ -2822,6 +2822,7 @@ static ssize_t fman_pcd_fe_flow_write(struct file *file,
+@@ -2836,6 +2836,7 @@ static ssize_t fman_pcd_fe_flow_write(struct file *file,
  	u8 key[FMAN_EHASH_FLOW_KEY_MAX];
  	u8 key_size = 0;
  	bool stats = false;	/* F-189(stats-decl) */
@@ -30,7 +30,7 @@ index 02ba43bc9212..7b78497f0031 100644
  	int nf, err;
  	const char *k;
  
-@@ -2887,7 +2888,12 @@ static ssize_t fman_pcd_fe_flow_write(struct file *file,
+@@ -2901,7 +2902,12 @@ static ssize_t fman_pcd_fe_flow_write(struct file *file,
  	/* F-189(fe-flow-stats-parse): optional 'add stats' form arms the
  	 * hardware-writeback counters on the inserted entry.
  	 */
@@ -44,7 +44,7 @@ index 02ba43bc9212..7b78497f0031 100644
  		stats = true;
  		nf = sscanf(buf + 10, "%u %113s %lx", &tbl_idx, keytok, &fqid);
  	} else {
-@@ -2922,13 +2928,15 @@ static ssize_t fman_pcd_fe_flow_write(struct file *file,
+@@ -2936,13 +2942,15 @@ static ssize_t fman_pcd_fe_flow_write(struct file *file,
  
  	enq_obj = list_first_entry_or_null(&pcd->fe_enq,
  					   struct fman_pcd_fe_obj, node);

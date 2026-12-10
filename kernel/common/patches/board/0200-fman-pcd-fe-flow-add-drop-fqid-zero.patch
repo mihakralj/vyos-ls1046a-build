@@ -1,4 +1,4 @@
-From 2b3c4d5e6f7081920384756abcdef0123456790 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LS1046A Canonical <canonical@ls1046a-build>
 Date: Sun, 6 Sep 2026 21:50:00 +0000
 Subject: [PATCH] fman: fe_flow_add drop records force embedded fqid=0 (F-252)
@@ -26,14 +26,14 @@ hardware to resolve the terminal.
 
 Patch-Name: 0200-fman-pcd-fe-flow-add-drop-fqid-zero.patch
 ---
- drivers/net/ethernet/freescale/fman/fman_pcd.c | 15 ++++++++++++---
- 1 file changed, 12 insertions(+), 3 deletions(-)
+ drivers/net/ethernet/freescale/fman/fman_pcd.c | 17 +++++++++++++++--
+ 1 file changed, 15 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index 1b2c3d4e5f60..3c4d5e6f7082 100644
+index 137fcc999..d1107bfe7 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-@@ -5093,8 +5093,21 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
+@@ -5107,8 +5107,21 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
  		/* F-241 (0194): per-record RX target first (plain ENQUEUE_PKT),
  		 * then the F-198 TX terminal, then the port default (F-188/F-193).
  		 * The L2/TX terminal stays gated on tx_fqid alone below. */
@@ -57,5 +57,3 @@ index 1b2c3d4e5f60..3c4d5e6f7082 100644
  		const u8 *l2_dst = action->tx_fqid ? action->next_hop_mac : NULL;
  		const u8 *l2_src = action->tx_fqid ? action->egress_mac : NULL;
  		u16 l2_eth = action->tx_fqid ? action->eth_type : 0;
---
-2.43.0

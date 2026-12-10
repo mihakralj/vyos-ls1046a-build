@@ -125,6 +125,12 @@ static void module_put(void *module)
 static int alloc_fail, live_allocs;
 static unsigned int warning_count;
 static bool allocator_expect_lock = true;
+/* Linux 7.x typed allocators (kzalloc_obj & co.) over the mock kzalloc. */
+#ifndef kzalloc_obj
+#define kzalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#define kzalloc_objs(x, n, ...) kzalloc(sizeof(x) * (n), 0)
+#define kmalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#endif
 static void *kzalloc(size_t n, int gfp)
 {
 	void *p;

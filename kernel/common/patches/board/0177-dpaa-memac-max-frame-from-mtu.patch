@@ -9,12 +9,17 @@ fsl_fm_max_frm. The 2026-10-31 hardware test confirmed that RX scatter-gather
 handles frames larger than one bpool buffer, including offloaded MTU-9000
 traffic at 9.86 Gbit/s. This removes the prior dpaa_bp->size clamp.
 plans/ASK2-JUMBO-MTU-PLAN.md.
+---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 28 +++++++++++++++++++
+ .../net/ethernet/freescale/fman/fman_memac.c  | 15 ++++++++++
+ drivers/net/ethernet/freescale/fman/mac.h     |  1 +
+ 3 files changed, 44 insertions(+)
 
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index bec7a2b..15a2a88 100644
+index 4bbed798b..afd9daab1 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -3632,6 +3632,24 @@ static void dpaa_eth_napi_disable(struct dpaa_priv *priv)
+@@ -3877,6 +3877,24 @@ static void dpaa_eth_napi_disable(struct dpaa_priv *priv)
  	}
  }
  
@@ -39,7 +44,7 @@ index bec7a2b..15a2a88 100644
  static int dpaa_open(struct net_device *net_dev)
  {
  	struct mac_device *mac_dev;
-@@ -3642,6 +3660,10 @@ static int dpaa_open(struct net_device *net_dev)
+@@ -3887,6 +3905,10 @@ static int dpaa_open(struct net_device *net_dev)
  	mac_dev = priv->mac_dev;
  	dpaa_eth_napi_enable(priv);
  
@@ -50,7 +55,7 @@ index bec7a2b..15a2a88 100644
  	err = phylink_of_phy_connect(mac_dev->phylink,
  				     mac_dev->dev->of_node, 0);
  	if (err)
-@@ -3709,9 +3731,15 @@ static int dpaa_change_mtu(struct net_device *net_dev, int new_mtu)
+@@ -3954,9 +3976,15 @@ static int dpaa_change_mtu(struct net_device *net_dev, int new_mtu)
  {
  	struct dpaa_priv *priv = netdev_priv(net_dev);
  
@@ -67,10 +72,10 @@ index bec7a2b..15a2a88 100644
  	return 0;
  }
 diff --git a/drivers/net/ethernet/freescale/fman/fman_memac.c b/drivers/net/ethernet/freescale/fman/fman_memac.c
-index 0291093..8a7e0e9 100644
+index e2d8c58de..3f657f029 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_memac.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_memac.c
-@@ -846,6 +846,20 @@ static int memac_set_tstamp(struct fman_mac *memac, bool enable)
+@@ -849,6 +849,20 @@ static int memac_set_tstamp(struct fman_mac *memac, bool enable)
  	return 0; /* Always enabled. */
  }
  
@@ -91,19 +96,19 @@ index 0291093..8a7e0e9 100644
  static int memac_del_hash_mac_address(struct fman_mac *memac,
  				      enet_addr_t *eth_addr)
  {
-@@ -1087,6 +1101,7 @@ int memac_initialization(struct mac_device *mac_dev,
+@@ -1173,6 +1187,7 @@ int memac_initialization(struct mac_device *mac_dev,
  	mac_dev->set_exception		= memac_set_exception;
  	mac_dev->set_allmulti		= memac_set_allmulti;
  	mac_dev->set_tstamp		= memac_set_tstamp;
 +	mac_dev->set_max_frame		= memac_set_max_frame;
  	mac_dev->enable			= memac_enable;
  	mac_dev->disable		= memac_disable;
- 
+ 	mac_dev->get_pause_stats	= memac_get_pause_stats;
 diff --git a/drivers/net/ethernet/freescale/fman/mac.h b/drivers/net/ethernet/freescale/fman/mac.h
-index 955ace3..73d3d22 100644
+index 63c2c5b4f..44f1c78e1 100644
 --- a/drivers/net/ethernet/freescale/fman/mac.h
 +++ b/drivers/net/ethernet/freescale/fman/mac.h
-@@ -40,6 +40,7 @@ struct mac_device {
+@@ -45,6 +45,7 @@ struct mac_device {
  	int (*change_addr)(struct fman_mac *mac_dev, const enet_addr_t *enet_addr);
  	int (*set_allmulti)(struct fman_mac *mac_dev, bool enable);
  	int (*set_tstamp)(struct fman_mac *mac_dev, bool enable);

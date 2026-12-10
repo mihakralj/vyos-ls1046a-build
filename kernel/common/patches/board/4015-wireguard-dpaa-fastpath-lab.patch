@@ -1,15 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:32 +0000
+Subject: [PATCH] 4015-wireguard-dpaa-fastpath-lab
+
+---
+ drivers/net/wireguard/Makefile | 1 +
+ drivers/net/wireguard/main.c   | 2 ++
+ 2 files changed, 3 insertions(+)
+
 diff --git a/drivers/net/wireguard/Makefile b/drivers/net/wireguard/Makefile
-index dbe1f8514efc..46a21aefb963 100644
+index 00cbcc9ab..1c9a83823 100644
 --- a/drivers/net/wireguard/Makefile
 +++ b/drivers/net/wireguard/Makefile
 @@ -14,4 +14,5 @@ wireguard-y += allowedips.o
  wireguard-y += ratelimiter.o
  wireguard-y += cookie.o
- wireguard-y += netlink.o
+ wireguard-y += netlink.o generated/netlink.o
 +wireguard-$(CONFIG_FSL_DPAA_ETH) += fastpath.o
  obj-$(CONFIG_WIREGUARD) := wireguard.o
 diff --git a/drivers/net/wireguard/main.c b/drivers/net/wireguard/main.c
-index a00671b58701..3d4bb2889c4d 100644
+index a00671b58..3d4bb2889 100644
 --- a/drivers/net/wireguard/main.c
 +++ b/drivers/net/wireguard/main.c
 @@ -9,6 +9,7 @@

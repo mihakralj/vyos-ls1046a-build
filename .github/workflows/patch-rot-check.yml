@@ -71,38 +71,15 @@ jobs:
             || sudo install -m 0755 "$tmp/mergiraf" /usr/local/bin/mergiraf
           mergiraf --version
 
-      # vyos-1x is pinned (bin/ci-setup-vyos1x.sh VYOS1X_COMMIT): the gate is
-      # the pinned commit the build really uses; rolling is the advance
-      # warning for the next pin move (advisory: 027/047 need a port to the
-      # upstream T3871 naming store first, 2026-11-02).
-      - name: Check vyos-1x patches against the pinned commit (cumulative, mirrors ci-setup-vyos1x.sh)
+      # No pins: the build always uses vyos-1x / vyos-build rolling HEAD, so
+      # rolling is the hard gate.
+      - name: Check vyos-1x patches against rolling (hard gate, mirrors ci-setup-vyos1x.sh)
         run: |
-          pin=$(sed -n 's/^VYOS1X_COMMIT=\([0-9a-f]\{40\}\)$/\1/p' target/bin/ci-setup-vyos1x.sh)
-          [ -n "$pin" ] || { echo "::error::VYOS1X_COMMIT not found in bin/ci-setup-vyos1x.sh"; exit 1; }
-          bash .github/scripts/patch-rot-probe.sh \
-            https://github.com/vyos/vyos-1x.git "$pin" vyos-1x-probe 'target/data/vyos-1x-*.patch' target/data/vyos-1x-files
+          bash .github/scripts/patch-rot-probe.sh             https://github.com/vyos/vyos-1x.git rolling vyos-1x-probe 'target/data/vyos-1x-*.patch' target/data/vyos-1x-files
 
-      - name: Check vyos-1x patches against rolling (advisory, next pin move)
-        continue-on-error: true
+      - name: Check vyos-build patches against rolling (hard gate, mirrors auto-build.yml)
         run: |
-          bash .github/scripts/patch-rot-probe.sh \
-            https://github.com/vyos/vyos-1x.git rolling vyos-1x-rolling-probe 'target/data/vyos-1x-*.patch' target/data/vyos-1x-files
-
-      - name: Check vyos-build patches against pinned commit (hard gate, mirrors auto-build.yml)
-        run: |
-          pin=$(sed -n 's/^: "\${VYOS_BUILD_COMMIT:=\([0-9a-f]\{40\}\)}".*/\1/p' target/versions.lock)
-          if [ -z "$pin" ]; then
-            echo "::warning::VYOS_BUILD_COMMIT not yet pinned on ${{ matrix.branch }} — falling back to rolling"
-            pin=rolling
-          fi
-          bash .github/scripts/patch-rot-probe.sh \
-            https://github.com/vyos/vyos-build.git "$pin" vyos-build-pinned-probe 'target/data/vyos-build-*.patch'
-
-      - name: Check vyos-build patches against rolling (advisory, next pin move)
-        continue-on-error: true
-        run: |
-          bash .github/scripts/patch-rot-probe.sh \
-            https://github.com/vyos/vyos-build.git rolling vyos-build-rolling-probe 'target/data/vyos-build-*.patch'
+          bash .github/scripts/patch-rot-probe.sh             https://github.com/vyos/vyos-build.git rolling vyos-build-probe 'target/data/vyos-build-*.patch'
 
       - name: Check kernel fixup gate (hard gate)
         run: |
@@ -112,32 +89,21 @@ jobs:
       # bin/ci-setup-kernel.sh stages and runs the same REPLACEMENT block the
       # build runs (git apply --3way loop + every count-gated fixup), so a
       # stacked board series no longer fails falsely the way per-patch probes did.
-      - name: Fetch pinned vyos-build kernel patches
+      - name: Fetch rolling vyos-build kernel patches
         run: |
           set -euo pipefail
           [ -x target/bin/kernel-replay.sh ] || { echo "::notice::no bin/kernel-replay.sh on ${{ matrix.branch }}"; exit 0; }
           . target/versions.lock
           git clone -q --filter=blob:none --no-checkout https://github.com/vyos/vyos-build.git vb-pin
           git -C vb-pin checkout -q "$VYOS_BUILD_COMMIT" -- scripts/package-build/linux-kernel/patches
+          echo "### Resolved: kernel ${KERNEL_VERSION}, vyos-build rolling ${VYOS_BUILD_COMMIT}" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Replay kernel patches and fixups on the pinned kernel (hard gate)
+      - name: Replay kernel patches and fixups on the latest 7.x kernel (hard gate)
         run: |
           set -euo pipefail
           [ -x target/bin/kernel-replay.sh ] || { echo "::notice::no bin/kernel-replay.sh on ${{ matrix.branch }}"; exit 0; }
           . target/versions.lock
           VYOS_BUILD="$PWD/vb-pin" target/bin/kernel-replay.sh "$KERNEL_VERSION" replay-pin | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Replay kernel patches on the newest Frontier stable kernel (advisory)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          [ -x target/bin/kernel-replay.sh ] || exit 0
-          . target/versions.lock
-          kver=$(git ls-remote --tags https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git \
-              "refs/tags/v${FRONTIER_KERNEL_SERIES}.*" | grep -v '\^{}' | sed 's#.*/v##' | sort -V | tail -1)
-          [ -n "$kver" ] || { echo "::warning::no v${FRONTIER_KERNEL_SERIES}.x stable tag"; exit 1; }
-          VYOS_BUILD="$PWD/vb-pin" target/bin/kernel-replay.sh "$kver" replay-frontier | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Replay VyOS VPP patches on stable/2510, stable/2610 and master (advisory)
         if: ${{ !cancelled() }}

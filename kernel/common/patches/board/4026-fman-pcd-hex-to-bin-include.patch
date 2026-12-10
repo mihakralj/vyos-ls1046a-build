@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 04:58:13 +0000
+Subject: [PATCH] fman_pcd: include hex conversion declaration
+
+Add the declaration required by the FE-VM hexadecimal parser on Linux 7.4.
+
+Patch-Name: 4026-fman-pcd-hex-to-bin-include.patch
+Upstream-Status: Inappropriate [LS1046A board]
+Risk-Tier: A
+---
+ drivers/net/ethernet/freescale/fman/fman_pcd.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
+index 129310a7f..476d01aa6 100644
+--- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
++++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
+@@ -30,6 +30,7 @@
+ #include <linux/dma-mapping.h>
+ #include <linux/err.h>
+ #include <linux/genalloc.h>
++#include <linux/hex.h>
+ #include <linux/init.h>
+ #include <linux/kernel.h>
+ #include <linux/list.h>

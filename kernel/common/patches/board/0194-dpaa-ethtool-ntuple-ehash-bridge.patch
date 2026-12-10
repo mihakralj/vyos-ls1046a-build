@@ -1,4 +1,4 @@
-From 59be753b26a336c58bd0f0c34e5135ffe210325a Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LS1046A Canonical <canonical@ls1046a-build>
 Date: Sun, 6 Sep 2026 02:33:22 +0000
 Subject: [PATCH] dpaa: ethtool ntuple -> enhanced external-hash bridge
@@ -23,13 +23,13 @@ the bridge onto the enhanced external-hash machine:
 Patch-Name: 0194-dpaa-ethtool-ntuple-ehash-bridge.patch
 ---
  .../net/ethernet/freescale/dpaa/dpaa_eth.h    |  11 +-
- .../ethernet/freescale/dpaa/dpaa_ethtool.c    | 334 ++++++++++--------
+ .../ethernet/freescale/dpaa/dpaa_ethtool.c    | 336 ++++++++++--------
  .../net/ethernet/freescale/fman/fman_pcd.c    |  27 +-
  include/linux/fsl/fman_pcd.h                  |  12 +
- 4 files changed, 231 insertions(+), 153 deletions(-)
+ 4 files changed, 232 insertions(+), 154 deletions(-)
 
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
-index 1551fa671d4f..9afa818e2e4e 100644
+index 1551fa671..9afa818e2 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 @@ -212,14 +212,15 @@ u32 hm_vlan_strip_handle;
@@ -54,10 +54,10 @@ index 1551fa671d4f..9afa818e2e4e 100644
  	 * through the policer profile (next_engine = PLCR). NULL when no
  	 * ingress policer is installed. Created/bound in
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
-index 893f80d9acc9..505fa4e4c816 100644
+index cd4cd8e99..6f5b14db9 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
-@@ -539,47 +539,45 @@ static int dpaa_set_coalesce(struct net_device *dev,
+@@ -580,47 +580,45 @@ static void dpaa_get_eth_mac_stats(struct net_device *net_dev,
  }
  
  /* ------------------------------------------------------------------ *
@@ -131,7 +131,7 @@ index 893f80d9acc9..505fa4e4c816 100644
  };
  
  /* Resolve an ethtool action queue index to the Nth RX PCD FQID. */
-@@ -616,30 +614,27 @@ static struct dpaa_cls_rule *dpaa_cls_find(struct dpaa_priv *priv, u32 loc)
+@@ -657,30 +655,27 @@ static struct dpaa_cls_rule *dpaa_cls_find(struct dpaa_priv *priv, u32 loc)
  	return NULL;
  }
  
@@ -173,7 +173,7 @@ index 893f80d9acc9..505fa4e4c816 100644
  
  	if (fs->location >= FMAN_CC_MAX_STATIC_KEYS)
  		return -EINVAL;
-@@ -647,147 +642,187 @@ static int dpaa_cls_validate(struct dpaa_priv *priv,
+@@ -688,147 +683,187 @@ static int dpaa_cls_validate(struct dpaa_priv *priv,
  	return 0;
  }
  
@@ -181,6 +181,12 @@ index 893f80d9acc9..505fa4e4c816 100644
 - * Empty rule list tears the tree down (port reverts to plain RSS).
 - */
 -static int dpaa_cls_reinstall(struct dpaa_priv *priv)
+-{
+-	struct fman_cc_static_tree *tree;
+-	struct dpaa_cls_rule *r;
+-	struct fman *fm;
+-	u8 port_id;
+-	int err;
 +/* Build the silicon key for the port table's key size. ks == 14:
 + * PORT_ID|SIP|DIP|PROTO|SPORT|DPORT (F-188). ks == 46: the dual-lane
 + * family format (specs/ask2-ipv6-dual-lane-key-design.md, byte-identical
@@ -189,12 +195,7 @@ index 893f80d9acc9..505fa4e4c816 100644
 + * spec fields are network byte order - memcpy verbatim. */
 +static int dpaa_cls_build_key(const struct dpaa_cls_rule *r, u8 *key,
 +			      u8 key_size)
- {
--	struct fman_cc_static_tree *tree;
--	struct dpaa_cls_rule *r;
--	struct fman *fm;
--	u8 port_id;
--	int err;
++{
 +	const struct ethtool_tcpip4_spec *h = &r->fs.h_u.tcp_ip4_spec;
 +	u8 proto = (r->fs.flow_type == TCP_V4_FLOW) ? 6 : 17;
 +
@@ -455,7 +456,7 @@ index 893f80d9acc9..505fa4e4c816 100644
  }
  
  void dpaa_cls_flush(struct net_device *net_dev)
-@@ -795,19 +830,24 @@ void dpaa_cls_flush(struct net_device *net_dev)
+@@ -836,19 +871,24 @@ void dpaa_cls_flush(struct net_device *net_dev)
  	struct dpaa_priv *priv = netdev_priv(net_dev);
  	struct dpaa_cls_rule *r, *tmp;
  
@@ -492,10 +493,10 @@ index 893f80d9acc9..505fa4e4c816 100644
  
  static int dpaa_get_rxnfc(struct net_device *net_dev,
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index 07fb8b89d250..e4646d49a378 100644
+index e67717a2f..3f8de750d 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-@@ -4944,6 +4944,27 @@ void fman_pcd_fe_disengage(struct fman *fm, u8 hw_port_id)
+@@ -4958,6 +4958,27 @@ void fman_pcd_fe_disengage(struct fman *fm, u8 hw_port_id)
  }
  EXPORT_SYMBOL_GPL(fman_pcd_fe_disengage);
  
@@ -523,7 +524,7 @@ index 07fb8b89d250..e4646d49a378 100644
  int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
  			 const struct fman_pcd_fe_flow_action *action)
  {
-@@ -4999,7 +5020,11 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
+@@ -5013,7 +5034,11 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
  		 * offset via action->enq_off -- an invalid FQID). Resolve it
  		 * from the port, same source the miss path uses.
  		 */
@@ -537,7 +538,7 @@ index 07fb8b89d250..e4646d49a378 100644
  		const u8 *l2_src = action->tx_fqid ? action->egress_mac : NULL;
  		u16 l2_eth = action->tx_fqid ? action->eth_type : 0;
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index ee2130fa344f..5b2fde32749e 100644
+index 7f3cc7ff5..3b100c9c0 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
 @@ -409,6 +409,12 @@ struct fman_pcd_fe_flow_action {

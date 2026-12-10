@@ -148,6 +148,11 @@ static void list_del(struct list_head *item)
 static void rtnl_lock(void) { assert(!rtnl_held); rtnl_held = true; }
 static void rtnl_unlock(void) { assert(rtnl_held); rtnl_held = false; }
 static struct dpaa_priv *netdev_priv(struct net_device *dev) { return dev->priv; }
+/* Linux 7.x typed devm allocators over the mock devm_kzalloc. */
+#ifndef devm_kzalloc_obj
+#define devm_kzalloc_obj(d, x, ...) devm_kzalloc((d), sizeof(x), 0)
+#define devm_kmalloc_obj(d, x, ...) devm_kzalloc((d), sizeof(x), 0)
+#endif
 static void *devm_kzalloc(struct device *dev, size_t size, int flags)
 {
 	managed_allocations++;

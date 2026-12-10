@@ -1,10 +1,15 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
-Date: Mon, 23 Jun 2026 04:00:00 +0000
+Date: Tue, 23 Jun 2026 04:00:00 +0000
 Subject: [PATCH] fman_port: TX confirm bypass for silicon-HIT frames (0136)
+
 ---
+ .../net/ethernet/freescale/fman/fman_port.c   | 67 +++++++++++++++++++
+ .../net/ethernet/freescale/fman/fman_port.h   |  3 +
+ 2 files changed, 70 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
-index 8b8e2c366..077ced237 100644
+index fa72f9fc9..923ee65c5 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
 @@ -455,6 +455,8 @@ struct fman_port {

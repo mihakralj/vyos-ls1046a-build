@@ -55,8 +55,23 @@ if [ -z "$KIMAGE_DEB" ]; then
   exit 1
 fi
 KVER="$(basename "$KIMAGE_DEB" | sed 's/^linux-image-//; s/_.*$//')"
-export LOCALVERSION="-${KVER#*-}"
-echo "### ci-build-oot-kmods: target KVER=${KVER} (LOCALVERSION=${LOCALVERSION})"
+KERNEL_BASE=$(awk '
+  $1 == "VERSION" && $2 == "=" { version = $3 }
+  $1 == "PATCHLEVEL" && $2 == "=" { patchlevel = $3 }
+  $1 == "SUBLEVEL" && $2 == "=" { sublevel = $3 }
+  $1 == "EXTRAVERSION" && $2 == "=" { extra = $3 }
+  END {
+    if (version != "" && patchlevel != "" && sublevel != "")
+      printf "%s.%s.%s%s\n", version, patchlevel, sublevel, extra
+  }
+' "$(readlink -f "$KSRC_INPUT")/Makefile")
+case "$KVER" in
+  "$KERNEL_BASE") LOCALVERSION="" ;;
+  "$KERNEL_BASE"-*) LOCALVERSION="${KVER#"$KERNEL_BASE"}" ;;
+  *) echo "::error::FATAL: package kernel $KVER does not match source Makefile release $KERNEL_BASE" >&2; exit 1 ;;
+esac
+export LOCALVERSION
+echo "### ci-build-oot-kmods: target KVER=${KVER} (source=${KERNEL_BASE}, LOCALVERSION=${LOCALVERSION})"
 
 ### 2. Resolve working kernel build directory (prefer ask-kernel-snapshot)
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oot-kmods.XXXXXX")"
@@ -191,6 +206,19 @@ fi
 git -C "$RTSP_SRC" reset --hard HEAD >/dev/null
 git -C "$RTSP_SRC" clean -fdx >/dev/null
 git -C "$RTSP_SRC" checkout --quiet "$NAT_RTSP_COMMIT"
+KERNEL_MAJOR="${KERNEL_BASE%%.*}"
+KERNEL_VERSION_PART="${KERNEL_BASE#*.}"
+KERNEL_MINOR="${KERNEL_VERSION_PART%%.*}"
+if (( KERNEL_MAJOR > 7 || (KERNEL_MAJOR == 7 && KERNEL_MINOR >= 3) )); then
+  RTSP_KERNEL_API_PATCH="$WORKSPACE/kernel/oot-modules/nat-rtsp/7.3-helper-api.patch"
+  [ -f "$RTSP_KERNEL_API_PATCH" ] || {
+    echo "::error::FATAL: nat-rtsp compatibility patch missing: $RTSP_KERNEL_API_PATCH" >&2
+    exit 1
+  }
+  git -C "$RTSP_SRC" apply --check "$RTSP_KERNEL_API_PATCH"
+  git -C "$RTSP_SRC" apply "$RTSP_KERNEL_API_PATCH"
+  echo "### Applied nat-rtsp Linux 7.3+ helper API compatibility patch"
+fi
 make -C "$RTSP_SRC" KERNELDIR="$KSRC" -j"$NPROC"
 
 RTSP_VER="0.0+${NAT_RTSP_COMMIT}-vyos"
@@ -227,6 +255,16 @@ JOOL_TAR="$WORK_DIR/jool-${JOOL_VERSION}.tar.gz"
 curl -fsSL "$JOOL_URL" -o "$JOOL_TAR"
 tar -xzf "$JOOL_TAR" -C "$WORK_DIR"
 JOOL_SRC="$WORK_DIR/Jool-${JOOL_VERSION}"
+if (( KERNEL_MAJOR > 7 || (KERNEL_MAJOR == 7 && KERNEL_MINOR >= 2) )); then
+  JOOL_KERNEL_API_PATCH="$WORKSPACE/kernel/oot-modules/jool/7.2-snmp-fold.patch"
+  [ -f "$JOOL_KERNEL_API_PATCH" ] || {
+    echo "::error::FATAL: Jool compatibility patch missing: $JOOL_KERNEL_API_PATCH" >&2
+    exit 1
+  }
+  patch --dry-run -p1 -d "$JOOL_SRC" < "$JOOL_KERNEL_API_PATCH"
+  patch -p1 -d "$JOOL_SRC" < "$JOOL_KERNEL_API_PATCH"
+  echo "### Applied Jool Linux 7.2+ SNMP fold compatibility patch"
+fi
 (
   cd "$JOOL_SRC"
   ./autogen.sh
@@ -295,6 +333,17 @@ if [ -d "$NF_PATCH_DIR" ]; then
 else
   echo "::error::FATAL: ipt-netflow patch directory missing: $NF_PATCH_DIR" >&2
   exit 1
+fi
+
+if (( KERNEL_MAJOR > 6 || (KERNEL_MAJOR == 6 && KERNEL_MINOR >= 19) )); then
+  IPT_NETFLOW_KERNEL_API_PATCH="$WORKSPACE/kernel/oot-modules/ipt-netflow/6.19-sockaddr-unsized.patch"
+  [ -f "$IPT_NETFLOW_KERNEL_API_PATCH" ] || {
+    echo "::error::FATAL: ipt-netflow compatibility patch missing: $IPT_NETFLOW_KERNEL_API_PATCH" >&2
+    exit 1
+  }
+  git -C "$NF_SRC" apply --check "$IPT_NETFLOW_KERNEL_API_PATCH"
+  git -C "$NF_SRC" apply "$IPT_NETFLOW_KERNEL_API_PATCH"
+  echo "### Applied ipt-netflow Linux 6.19+ sockaddr compatibility patch"
 fi
 
 (

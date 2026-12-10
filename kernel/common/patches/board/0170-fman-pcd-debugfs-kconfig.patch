@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A <ask20@vyos-ls1046a-build>
-Date: Thu, 14 Aug 2026 00:00:00 +0000
+Date: Fri, 14 Aug 2026 00:00:00 +0000
 Subject: [PATCH] fman_pcd: add CONFIG_FMAN_PCD_DEBUG_FS gate (0170)
 
 Add the compile-time gate for the fman_pcd debugfs surface.  The
@@ -14,9 +14,12 @@ wraps the debugfs registration block in fman_pcd.c with
 `if (IS_ENABLED(CONFIG_FMAN_PCD_DEBUG_FS))`.  `default n` means the
 nodes are compiled out (dead-code eliminated) unless a dev kernel
 explicitly enables the option.
+---
+ drivers/net/ethernet/freescale/fman/Kconfig | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
 
 diff --git a/drivers/net/ethernet/freescale/fman/Kconfig b/drivers/net/ethernet/freescale/fman/Kconfig
-index 5d204b7..aa71ecd 100644
+index 5d204b770..aa71ecd30 100644
 --- a/drivers/net/ethernet/freescale/fman/Kconfig
 +++ b/drivers/net/ethernet/freescale/fman/Kconfig
 @@ -50,3 +50,19 @@ config FSL_FMAN_PCD

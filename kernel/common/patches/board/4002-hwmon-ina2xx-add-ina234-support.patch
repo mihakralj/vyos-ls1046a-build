@@ -1,6 +1,10 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A build <noreply@vyos-ls1046a>
 Date: Thu, 13 Aug 2026 00:00:00 +0000
 Subject: [PATCH] hwmon: ina2xx: fix INA234 scaling values for the 6.18 formula
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
 
 The Mono Gateway DK populates 8x TI INA234 power monitors behind a
 pca9545 i2c mux (buses 12/13, addr 0x40-0x43).
@@ -31,10 +35,10 @@ Signed-off-by: VyOS LS1046A build <noreply@vyos-ls1046a>
  1 file changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/hwmon/ina2xx.c b/drivers/hwmon/ina2xx.c
-index 9c2dc9c..153eec0 100644
+index aa5b39a87..15e744c7a 100644
 --- a/drivers/hwmon/ina2xx.c
 +++ b/drivers/hwmon/ina2xx.c
-@@ -203,10 +203,10 @@ static const struct ina2xx_config ina2xx_config[] = {
+@@ -200,10 +200,10 @@ static const struct ina2xx_config ina2xx_config[] = {
  	[ina234] = {
  		.config_default = INA226_CONFIG_DEFAULT,
  		.calibration_value = 2048,
@@ -47,5 +51,3 @@ index 9c2dc9c..153eec0 100644
  		.power_lsb_factor = 32,
  		.has_alerts = true,
  		.has_ishunt = false,
--- 
-2.39.5

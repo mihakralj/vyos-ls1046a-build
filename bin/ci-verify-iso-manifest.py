@@ -82,20 +82,34 @@ REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
     "suricata",
 )
 
-# Minimum upstream version prefix required for security-pinned packages
-# (T-OA-B9: refuse silent apt fallback to strongSwan 6.0.7).
-REQUIRED_PACKAGE_VERSION_PREFIXES: Dict[str, str] = {
-    "strongswan": "6.1.0-",
-    "strongswan-swanctl": "6.1.0-",
-    "charon-systemd": "6.1.0-",
-    "libstrongswan": "6.1.0-",
-    "python3-vici": "6.1.0-",
-    # T-FR-PQ4: refuse a silent fallback to bookworm's OpenSSH 9.2 (no ML-KEM).
-    "openssh-client": "1:10.6p2-",
-    "openssh-server": "1:10.6p2-",
-    "openssh-sftp-server": "1:10.6p2-",
-    "wireguard-tools": "1.0.20260223-",
-}
+# Reject apt fallback from the locally built packages without pinning releases.
+REQUIRED_STAGED_PACKAGES: Tuple[str, ...] = (
+    "strongswan",
+    "strongswan-swanctl",
+    "charon-systemd",
+    "libstrongswan",
+    "python3-vici",
+    "openssh-client",
+    "openssh-server",
+    "openssh-sftp-server",
+    "wireguard-tools",
+)
+
+
+def staged_package_versions(packages_dir: Path) -> Dict[str, str]:
+    versions = {}
+    for package in REQUIRED_STAGED_PACKAGES:
+        candidates = sorted(packages_dir.glob(f"{package}_*.deb"))
+        if len(candidates) != 1:
+            raise ValueError(f"{packages_dir}: expected one .deb for {package}, found {len(candidates)}")
+        name, _, version = subprocess.check_output(
+            ["dpkg-deb", "--show", "--showformat=${Package}\t${Version}", str(candidates[0])],
+            text=True,
+        ).partition("\t")
+        if name != package or not version:
+            raise ValueError(f"{candidates[0]} does not declare package {package} and a version")
+        versions[package] = version
+    return versions
 
 REQUIRED_INSTALLED_PREFIXES: Tuple[str, ...] = (
     "linux-image-",
@@ -258,6 +272,7 @@ def verify_rootfs_state(
     available_kmods: Set[str],
     rootfs_files: Set[str],
     handler_kmods: Dict[str, List[str]],
+    staged_versions: Dict[str, str],
     required_pkgs: Sequence[str] = REQUIRED_INSTALLED_PACKAGES,
     required_prefixes: Sequence[str] = REQUIRED_INSTALLED_PREFIXES,
     required_kmods: Sequence[str] = REQUIRED_KMODS,
@@ -270,17 +285,17 @@ def verify_rootfs_state(
     errors: List[str] = []
     norm_files = {p.lstrip("./").lstrip("/") for p in rootfs_files}
 
-    # 1. Required installed packages and security-pinned minimum versions
+    # 1. Required installed packages and versions of locally staged builds
     for pkg in required_pkgs:
         if pkg not in installed_pkgs:
             errors.append(f"MISSING required installed package: {pkg}")
 
-    for pkg, min_prefix in REQUIRED_PACKAGE_VERSION_PREFIXES.items():
+    for pkg, expected_version in staged_versions.items():
         ver = installed_pkgs.get(pkg)
-        if ver is not None and not ver.startswith(min_prefix):
+        if ver is not None and ver != expected_version:
             errors.append(
-                f"OUTDATED security-pinned package '{pkg}': installed '{ver}', "
-                f"expected prefix '{min_prefix}'"
+                f"VERSION MISMATCH for staged package '{pkg}': installed '{ver}', "
+                f"expected '{expected_version}'"
             )
 
     for prefix in required_prefixes:
@@ -355,24 +370,15 @@ def _git_cmd(repo: Path, *args: str) -> str:
 
 
 def _resolve_vyos1x_pin(workspace: Path) -> Dict[str, object]:
-    script = workspace / "bin/ci-setup-vyos1x.sh"
+    # No pin: record the rolling commit the build actually checked out.
     pin = ""
-    pinned_date = ""
-    if script.is_file():
-        text = script.read_text()
-        m = re.search(r"^VYOS1X_COMMIT=([0-9a-f]{40})$", text, re.M)
-        if m:
-            pin = m.group(1)
-        dm = re.search(r"^VYOS1X_COMMIT_DATE=(\S+)$", text, re.M)
-        if dm:
-            pinned_date = dm.group(1)
-    info: Dict[str, object] = {"pinned_commit": pin}
-    iso_date = ""
     v1x_repo = workspace / "vyos-build/scripts/package-build/vyos-1x/vyos-1x"
+    if (v1x_repo / ".git").exists():
+        pin = _git_cmd(v1x_repo, "rev-parse", "HEAD")
+    info: Dict[str, object] = {"resolved_commit": pin}
+    iso_date = ""
     if pin and (v1x_repo / ".git").exists():
         iso_date = _git_cmd(v1x_repo, "show", "-s", "--format=%cI", pin)
-    if not iso_date:
-        iso_date = pinned_date
     if iso_date:
         info["commit_date"] = iso_date
         try:
@@ -476,6 +482,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--build-version", type=str, default=os.environ.get("BUILD_VERSION", ""))
     args = parser.parse_args(argv)
 
+    try:
+        staged_versions = staged_package_versions(args.workspace / "vyos-build" / "packages")
+    except (ValueError, OSError, subprocess.CalledProcessError) as err:
+        parser.exit(1, f"::error::Cannot read locally staged package versions: {err}\n")
+
     args.out_dir.mkdir(parents=True, exist_ok=True)
     work_dir = Path(tempfile.mkdtemp(prefix="iso-verify."))
     try:
@@ -490,7 +501,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         handler_kmods = scan_handlers_dir(handlers_dir)
         errors, audit_report = verify_rootfs_state(
-            installed_pkgs, available_kmods, rootfs_files, handler_kmods
+            installed_pkgs, available_kmods, rootfs_files, handler_kmods, staged_versions
         )
 
         # Write artifacts alongside the ISO (even on failure, for forensics)

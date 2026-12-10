@@ -52,7 +52,7 @@ def test_dpaa_set_portal_irq_affinity_no_can_set_guard(ktree: Path | None = None
 def test_qman_portal_wq_highpri(ktree: Path | None = None):
     src = _read("qman.c", ktree)
     assert re.search(
-        r'alloc_workqueue\s*\(\s*"qman_portal_wq"\s*,\s*WQ_HIGHPRI\s*\|\s*WQ_MEM_RECLAIM\s*,\s*1\s*\)',
+        r'alloc_workqueue\s*\(\s*"qman_portal_wq"\s*,\s*(?:WQ_PERCPU\s*\|\s*)?WQ_HIGHPRI\s*\|\s*WQ_MEM_RECLAIM\s*,\s*1\s*\)',
         src,
     ), "qman_portal_wq must use WQ_HIGHPRI | WQ_MEM_RECLAIM (max_active=1)"
 

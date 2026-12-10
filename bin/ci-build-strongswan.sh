@@ -1,13 +1,13 @@
 #!/bin/bash
-# ci-build-strongswan.sh — Build strongSwan 6.1.0-2+vyos0 + python3-vici ARM64
+# ci-build-strongswan.sh — Build latest Debian strongSwan (+vyos0) + python3-vici ARM64
 # Debian packages with VyOS DMVPN/VICI/ML-KEM patches (T-OA-B9).
 #
 # Why we build strongSwan locally:
 #   - Upstream strongSwan 6.1.0 fixes 11 CVEs (CVE-2026-78123..78135, including
 #     reachable CVE-2026-78133 libcharon IKEv2 rekey UAF/RCE and CVE-2026-78135).
-#   - Upstream vyos/vyos-build still ships strongSwan 6.0.7-1+vyos0; building
-#     debian/6.1.0-2 gives an unambiguous, version-verifiable 6.1.0-2+vyos0
-#     package set (with IKEv1 disabled by default per upstream 6.1.0).
+#   - Upstream vyos/vyos-build may lag Debian strongSwan; building the latest
+#     Debian tag resolved by versions.lock gives an unambiguous,
+#     version-verifiable <ver>+vyos0 package set (IKEv1 disabled by default).
 #
 # Usage:
 #   bin/ci-build-strongswan.sh <DEST_DIR>
@@ -21,13 +21,13 @@ set -euo pipefail
 DEST_DIR="$(mkdir -p "${1:?Usage: ci-build-strongswan.sh <DEST_DIR>}" && cd "$1" && pwd)"
 WORKSPACE="$(cd "${GITHUB_WORKSPACE:-.}" && pwd)"
 
-# Load pinned strongSwan tag & commit from versions.lock
+# Resolve latest strongSwan Debian tag from versions.lock (no pins)
 # shellcheck source=../versions.lock
 . "$WORKSPACE/versions.lock"
 STRONGSWAN_REPO="https://salsa.debian.org/debian/strongswan.git"
-STRONGSWAN_TAG="${STRONGSWAN_TAG:-debian/6.1.0-2}"
-STRONGSWAN_COMMIT="${STRONGSWAN_COMMIT:-1dd7e0f9c3e2e2ba224c7707242fb876d41c2455}"
-STRONGSWAN_PKG_VER="${STRONGSWAN_PKG_VER:-6.1.0-2+vyos0}"
+STRONGSWAN_TAG="${STRONGSWAN_TAG:?versions.lock did not resolve STRONGSWAN_TAG}"
+STRONGSWAN_COMMIT="${STRONGSWAN_COMMIT:-}"
+STRONGSWAN_PKG_VER="${STRONGSWAN_PKG_VER:?versions.lock did not resolve STRONGSWAN_PKG_VER}"
 PATCH_DIR="$WORKSPACE/data/strongswan-patches"
 NPROC="$(nproc)"
 
@@ -110,7 +110,7 @@ fi
 
 echo "### Building strongSwan ${STRONGSWAN_PKG_VER} from ${STRONGSWAN_TAG} (${STRONGSWAN_COMMIT})"
 
-### 2. Clone pinned Debian strongSwan source & verify exact commit SHA
+### 2. Clone resolved Debian strongSwan tag & verify it matches the resolved SHA
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/strongswan-build.XXXXXX")"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
@@ -123,11 +123,11 @@ if [ "$ACTUAL_SHA" != "$STRONGSWAN_COMMIT" ]; then
 fi
 echo "### Verified strongSwan source SHA=${ACTUAL_SHA}"
 
-### 3. Adapt debian/control for Debian 12 bookworm & apply VyOS patches
-# Debian 12 ships systemd.pc in `systemd` (systemd-dev was split out in trixie).
+### 3. Adapt debian/control for Debian Trixie & apply VyOS patches
+# Debian Trixie splits systemd development metadata into systemd-dev.
 # Match leading whitespace so libsystemd-dev is preserved. Also remove
 # libldap2-dev and libnm-dev from Build-Depends since patch 0004 disables both.
-sed -i '/ systemd-dev/d; /libldap2-dev/d; /libnm-dev/d' "$SRC/debian/control"
+sed -i '/libldap2-dev/d; /libnm-dev/d' "$SRC/debian/control"
 
 for p in "$PATCH_DIR"/*.patch; do
   [ -f "$p" ] || continue
@@ -135,16 +135,16 @@ for p in "$PATCH_DIR"/*.patch; do
   git -C "$SRC" apply --3way --whitespace=nowarn "$p"
 done
 
-# Stamp changelog to 6.1.0-2+vyos0
+# Stamp changelog to ${STRONGSWAN_PKG_VER}
 export DEBEMAIL="maintainers@vyos.net"
 export DEBFULLNAME="VyOS Package Maintainers"
 (
   cd "$SRC"
-  dch -v "$STRONGSWAN_PKG_VER" "VyOS LS1046A build: strongSwan 6.1.0 security update + DMVPN/VICI/ML-KEM (IKEv1 disabled by default)" -b
+  dch --distribution "${DEBIAN_DIST:-trixie}" -v "$STRONGSWAN_PKG_VER" "VyOS LS1046A build: strongSwan ${STRONGSWAN_TAG#debian/} + DMVPN/VICI/ML-KEM (IKEv1 disabled by default)" -b
   DEB_BUILD_OPTIONS="parallel=${NPROC} nocheck" dpkg-buildpackage -uc -us -tc -b -d
 )
 
-### 4. Build python3-vici matching 6.1.0-2+vyos0 (mirrors vyos-build build-vici.sh)
+### 4. Build python3-vici matching ${STRONGSWAN_PKG_VER} (mirrors vyos-build build-vici.sh)
 VICI_SRC="$SRC/src/libcharon/plugins/vici/python"
 [ -d "$VICI_SRC" ] || { echo "::error::FATAL: VICI python dir missing: $VICI_SRC" >&2; exit 1; }
 mkdir -p "$VICI_SRC/debian"

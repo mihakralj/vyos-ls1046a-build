@@ -16,6 +16,8 @@ set -ex -o pipefail
 # The pbuilder package in particular has an interactive mirror-selection
 # prompt in pbuilder.config that spins forever without this.
 export DEBIAN_FRONTEND=noninteractive
+DEBIAN_DIST="${DEBIAN_DIST:-trixie}"
+bash "${GITHUB_WORKSPACE:-.}/bin/ci-check-build-distro.sh"
 
 echo "HOME: $HOME"
 echo "PATH: $PATH"
@@ -52,9 +54,9 @@ apt-get install -y \
   dh-apparmor gperf libcap-dev libcurl4-openssl-dev libgcrypt20-dev libiptc-dev \
   libpam0g-dev libssl-dev libtss2-dev \
   libgmp-dev libkrb5-dev libsqlite3-dev libxml2-dev po-debconf \
-  `# OpenSSH 10.x bookworm build (bin/ci-build-openssh.sh)` \
+  `# OpenSSH 10.x package build (bin/ci-build-openssh.sh)` \
   dh-exec dh-runit libaudit-dev libedit-dev libfido2-dev libselinux1-dev \
-  libwrap0-dev \
+  libwrap0-dev libwtmpdb-dev systemd-dev \
   `# Protobuf path (vyconf .proto compilation)` \
   `# python3-cracklib: https://github.com/vyos/vyos-build/commit/e846e68f9f6457865f3e3af92adfe42933555c59` \
   `# protobuf-compiler: https://github.com/vyos/vyos-build/commit/0a6c197226400c4bbe210b435baaa716d4fb8377` \
@@ -176,7 +178,7 @@ fi
 # if the binary is not on PATH. The upstream vyos-builder Docker image
 # preinstalls j2lint via that exact pip URL — replicate on the bare runner.
 #
-# Debian bookworm marks system Python externally-managed (PEP 668);
+# Debian marks system Python externally-managed (PEP 668);
 # --break-system-packages is acceptable here because we are in a CI runner,
 # not a user system. Self-hosted runner caches the install across builds, so
 # the `command -v` guard makes this a fast no-op on warm caches.

@@ -1,14 +1,22 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
-Date: Mon, 23 Jun 2026 03:00:00 +0000
-Subject: [PATCH] fman_pcd: FE-VM context builder — port of lf-5.4
- FmPcdCcBuildContextByFE (0135)
+Date: Tue, 23 Jun 2026 03:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?fman=5Fpcd:=20FE-VM=20context=20builder=20?=
+ =?UTF-8?q?=E2=80=94=20port=20of=20lf-5.4=20FmPcdCcBuildContextByFE=20(013?=
+ =?UTF-8?q?5)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
 ---
+ .../net/ethernet/freescale/fman/fman_pcd.c    | 62 +++++++++++++++++++
+ 1 file changed, 62 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index 9baa9ea23..f318bf24a 100644
+index 76a757d95..a1d5715bd 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-@@ -740,6 +740,17 @@ static const struct file_operations fman_pcd_fe_port_fops = {
+@@ -764,6 +764,17 @@ static const struct file_operations fman_pcd_fe_port_fops = {
   */
  
  /* FE descriptor type codes (word0 bits 24-29) - SDK fm_pcd.h. */
@@ -26,7 +34,7 @@ index 9baa9ea23..f318bf24a 100644
  #define FMAN_FE_TYPE_HM			0x01000000
  #define FMAN_FE_TYPE_ENQ		0x02000000
  #define FMAN_FE_TYPE_EXIT		0x03000000
-@@ -767,6 +778,7 @@ static const struct file_operations fman_pcd_fe_port_fops = {
+@@ -791,6 +802,7 @@ static const struct file_operations fman_pcd_fe_port_fops = {
  /* Singleton context working-store offsets (FM_PCD_Init). */
  #define FMAN_FE_MUX_CTX_OFF		0
  #define FMAN_FE_TRANSITION_CTX_OFF	4
@@ -34,7 +42,7 @@ index 9baa9ea23..f318bf24a 100644
  
  struct fman_pcd_fe_params {
  	u32 type;			/* FMAN_FE_TYPE_* */
-@@ -823,6 +835,52 @@ static void fman_pcd_fe_build(struct muram_info *muram, unsigned long fe_off,
+@@ -847,6 +859,52 @@ static void fman_pcd_fe_build(struct muram_info *muram, unsigned long fe_off,
  		iowrite32be(w[i], fe + i);
  }
  
@@ -87,7 +95,7 @@ index 9baa9ea23..f318bf24a 100644
  /* Dequeue one pool slot, program it, and park it on the singleton list. */
  static int fman_pcd_fe_singleton_one(struct fman_pcd *pcd,
  				     struct muram_info *muram,
-@@ -2517,6 +2575,10 @@ void fman_pcd_offload_disengage(struct fman *fman, u8 hw_port_id)
+@@ -2607,6 +2665,10 @@ void fman_pcd_offload_disengage(struct fman *fman, u8 hw_port_id)
  }
  EXPORT_SYMBOL_GPL(fman_pcd_offload_disengage);
  

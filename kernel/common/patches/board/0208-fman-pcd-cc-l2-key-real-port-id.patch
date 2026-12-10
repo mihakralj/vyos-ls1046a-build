@@ -1,5 +1,10 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude Sonnet 5 <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 02:46:44 +0000
 Subject: [PATCH] ask2(T-M6-2 B2): cc_pack_key_l2() must write the real PORT_ID
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
 
 Board finding from the B2 read-only oracle capture (probe3 mode 2,
 plan §8.1), run 2026-09-15 on .185/eth1: a live frame's KeyGen-extracted
@@ -39,10 +44,17 @@ Board-verified: re-armed the SAME oracle capture after this fix landed
 
 Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 ---
+ .../net/ethernet/freescale/fman/fman_pcd_cc.c | 26 ++++++++++++++++---
+ 1 file changed, 22 insertions(+), 4 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
+index aab8ae9c0..a2046787a 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
-@@ -606,14 +606,32 @@ static void cc_pack_key_l2(void __iomem *match, u16 idx,
+@@ -606,8 +606,8 @@ static void __maybe_unused cc_pack_key_3tuple(void __iomem *match, u16 idx,
+  * any live traffic path (no KeyGen scheme-attach caller exists). Pinned
+  * by tests/fman_pcd_cc_l2_key_test.c.
+  */
 -static void cc_pack_key_l2(void __iomem *match, u16 idx,
 -					  const struct fman_pcd_cc_hw_key *k)
 +static void cc_pack_key_l2(u8 hw_port_id, void __iomem *match, u16 idx,
@@ -50,8 +62,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
  {
  	u8 key[CC_KEY_SIZE_L2];
  	u8 msk[CC_KEY_SIZE_L2];
- 	u8 *row;
- 
+@@ -616,7 +616,25 @@ static void cc_pack_key_l2(void __iomem *match, u16 idx,
  	memset(key, 0, sizeof(key));
  	memset(msk, 0, sizeof(msk));
  
@@ -78,8 +89,12 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/eth
  	msk[0] = 0xff;
  
  	if (k->present & FMAN_PCD_CC_HW_F_MAC_DST) {
-@@ -953,3 +971,3 @@ int fman_pcd_cc_static_install(struct fman_pcd *pcd, u8 port_id,
+@@ -951,7 +969,7 @@ int fman_pcd_cc_static_install(struct fman_pcd *pcd, u8 port_id,
+ 	/* Encode each key's match record + leaf result AD. */
+ 	for (i = 0; i < hw->num_keys; i++) {
  		if (hw->bridge_l2)
 -			cc_pack_key_l2(t->match, i, &hw->keys[i]);
 +			cc_pack_key_l2(port_id, t->match, i, &hw->keys[i]);
  		else if (hw->dual_lane && hw->dual_lane_pid)
+ 			cc_pack_key_dual_pid(t->match, i, &hw->keys[i]);
+ 		else if (hw->dual_lane)

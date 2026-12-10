@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
-Date: Mon, 05 Oct 2026 00:00:00 +0000
-Subject: [PATCH] fman_pcd: owned stats block for VLAN opcodes; vendor 0x12 on push-only
+Date: Mon, 5 Oct 2026 00:00:00 +0000
+Subject: [PATCH] fman_pcd: owned stats block for VLAN opcodes; vendor 0x12 on
+ push-only
 
 Push-only VLAN records (untagged ingress -> tagged egress) wedged the
 ingress port RX-deaf on .185 in every opcode form tried, vendor-exact
@@ -23,8 +25,11 @@ tolerates zero pointers.
 
 Push-only offload stays off in ask.ko (vlan_push_only=0) until validated.
 ---
+ .../net/ethernet/freescale/fman/fman_pcd.c    | 44 +++++++++++++++----
+ 1 file changed, 35 insertions(+), 9 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-index 14c5592..ef56c7f 100644
+index 783c2db39..a2e83ccb0 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
 @@ -200,6 +200,7 @@ struct fman_pcd {

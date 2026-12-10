@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A CI <ci@vyos-ls1046a>
-Date: Tue, 10 Jun 2026 12:00:00 +0000
+Date: Wed, 10 Jun 2026 12:00:00 +0000
 Subject: [PATCH] fman: per-key FQ enqueue-AD + silicon-truth CC key layout
  (M3-3b close-out)
 
@@ -73,8 +73,13 @@ SDK fm_cc.c GetAdOfTypeResult()/NextStepAd().
 
 Signed-off-by: VyOS LS1046A maintainers <dpaa1@vyos-ls1046a-build>
 ---
+ .../net/ethernet/freescale/fman/fman_pcd_cc.c | 201 ++++++++++++------
+ .../freescale/fman/fman_pcd_cc_test.c         |  20 +-
+ include/linux/fsl/fman_pcd.h                  |  20 +-
+ 3 files changed, 167 insertions(+), 74 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
-index 9ac649c..fb8dd6f 100644
+index 31ad0e2f5..feed38be9 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 @@ -71,9 +71,11 @@
@@ -148,18 +153,6 @@ index 9ac649c..fb8dd6f 100644
 + * existing RSS scheme emits per its KGSE_EKFC.  The mainline default
 + * scheme's EKFC is 0x00180206 = IPSRC1 | IPDST1 | IPSEC_SPI | L4PSRC |
 + * L4PDST, which extracts exactly 16 bytes:
-+ *
-+ *   bytes 0..3   IPv4 src (network order)
-+ *   bytes 4..7   IPv4 dst (network order)
-+ *   bytes 8..11  IPsec SPI (0x00000000 for plain IP/TCP/UDP frames)
-+ *   bytes 12..13 L4 src port (network order)
-+ *   bytes 14..15 L4 dst port (network order)
-+ *
-+ * The DROP-miss diagnostic (ask20 patch 0053) proved silicon HITs with
-+ * this exact layout: 24M frames matched and forwarded with miss=DROP and
-+ * throughput unchanged.  The previous 0098 composite
-+ * (ethertype/proto/flags/IP/ports) could NEVER match because the walker
-+ * does not re-extract — it compares the KG-emitted bytes.
   *
 - *   bytes 0..1   ethertype (BE)
 - *   byte  2      proto
@@ -168,6 +161,23 @@ index 9ac649c..fb8dd6f 100644
 - *   bytes 8..11  IPv4 dst (BE)   [or first 4 of IPv6 dst for v6]
 - *   bytes 12..13 L4 src port (BE)
 - *   bytes 14..15 L4 dst port (BE)
++ *   bytes 0..3   IPv4 src (network order)
++ *   bytes 4..7   IPv4 dst (network order)
++ *   bytes 8..11  IPsec SPI (0x00000000 for plain IP/TCP/UDP frames)
++ *   bytes 12..13 L4 src port (network order)
++ *   bytes 14..15 L4 dst port (network order)
+  *
+- * The mask row mirrors the same layout: 0xff for participating bytes, 0x00
+- * for wildcard.  This is sufficient for the IPv4 5-tuple shape the dpaa1
+- * default/vpp consumers use; IPv6 full-address matching is a follow-up that
+- * widens CC_KEY_SIZE (handled loudly: an IPv6 key still matches its first 4
+- * address bytes here, which the dpaa-side translator flags).
++ * The DROP-miss diagnostic (ask20 patch 0053) proved silicon HITs with
++ * this exact layout: 24M frames matched and forwarded with miss=DROP and
++ * throughput unchanged.  The previous 0098 composite
++ * (ethertype/proto/flags/IP/ports) could NEVER match because the walker
++ * does not re-extract — it compares the KG-emitted bytes.
++ *
 + * Consequences (documented limitations, not silent):
 + *  - ETHERTYPE / PROTO cannot participate: the KG composite carries
 + *    neither.  A TCP and a UDP flow with identical addresses+ports are
@@ -177,12 +187,7 @@ index 9ac649c..fb8dd6f 100644
 + *    fman_pcd_cc_static_install() rejects them with -ENOTSUPP.
 + *  - The SPI field is exact-matched as zero (the HW-proven shape for
 + *    plain IP traffic); ESP flows are out of scope for this tree.
-  *
-- * The mask row mirrors the same layout: 0xff for participating bytes, 0x00
-- * for wildcard.  This is sufficient for the IPv4 5-tuple shape the dpaa1
-- * default/vpp consumers use; IPv6 full-address matching is a follow-up that
-- * widens CC_KEY_SIZE (handled loudly: an IPv6 key still matches its first 4
-- * address bytes here, which the dpaa-side translator flags).
++ *
 + * The mask row mirrors the layout: 0xff for participating bytes, 0x00
 + * for wildcard.
   */
@@ -342,7 +347,7 @@ index 9ac649c..fb8dd6f 100644
  	/* Point the walker at the tables via the group-table[0] CONT_LOOKUP. */
  	cc_write_group0(t);
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
-index d9f4134..c9240cf 100644
+index d9f4134b9..c9240cf56 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
 @@ -11,10 +11,14 @@
@@ -401,7 +406,7 @@ index d9f4134..c9240cf 100644
  }
  
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index 41f4b3b..7072557 100644
+index 41f4b3be4..707255720 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
 @@ -330,8 +330,18 @@ void fman_pcd_kg_scheme_destroy(struct fman_pcd_kg_scheme *scheme);

@@ -1,4 +1,6 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude Sonnet 5 <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 02:46:42 +0000
 Subject: [PATCH] ask2(T-M6-2 B1): add bridge FDB CC key struct field (src_mac)
 
 Completes struct fman_pcd_cc_hw_key's bridge FDB match-key surface: B0
@@ -33,8 +35,11 @@ byte-identical.
 
 Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 ---
+ include/linux/fsl/fman_pcd.h | 54 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 54 insertions(+)
+
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
-index 1170b52..db279b2 100644
+index 1170b523a..db279b288 100644
 --- a/include/linux/fsl/fman_pcd.h
 +++ b/include/linux/fsl/fman_pcd.h
 @@ -519,6 +519,19 @@ void fman_pcd_kg_scheme_destroy(struct fman_pcd_kg_scheme *scheme);

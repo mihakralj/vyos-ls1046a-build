@@ -15,13 +15,17 @@
 #   bin/clone-kernel.sh --force [ver]   # fresh clone
 
 set -e
-VERSION="${1:-6.18.38}"
+VERSION="${1:-}"
 FORCE=0
 if [ "$1" = "--force" ]; then
-    VERSION="${2:-6.18.38}"
+    VERSION="${2:-}"
     FORCE=1
 fi
 
+if [ -z "$VERSION" ]; then
+    # shellcheck source=../versions.lock
+    VERSION="$(. "$(dirname "$0")/../versions.lock" && echo "$KERNEL_VERSION")"
+fi
 TAG="v${VERSION}"
 URL="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
 CACHE_ROOT="${HOME}/kernel-git-cache"

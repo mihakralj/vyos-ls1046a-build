@@ -1,3 +1,4 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Wed, 26 Aug 2026 00:00:00 +0000
 Subject: [PATCH] dpaa: FMan policer stub + productive structs
@@ -10,10 +11,14 @@ Touches: Kconfig, dpaa_fman_caps.{c,h}.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ drivers/net/ethernet/freescale/dpaa/Kconfig | 23 +++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/Kconfig b/drivers/net/ethernet/freescale/dpaa/Kconfig
+index 3c19f4153..cfc3dd183 100644
 --- a/drivers/net/ethernet/freescale/dpaa/Kconfig
 +++ b/drivers/net/ethernet/freescale/dpaa/Kconfig
-@@ -57,4 +57,27 @@
+@@ -57,4 +57,27 @@ config DPAA_HW_HM_OFFLOAD
  	  now so downstream consumers can wire calls today.
  	  Safe to leave on: zero runtime cost without FMAN_CAP_HM_NODES.
  

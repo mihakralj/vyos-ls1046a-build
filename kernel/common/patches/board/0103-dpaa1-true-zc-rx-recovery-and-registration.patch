@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Wed, 26 Aug 2026 00:00:00 +0000
-Subject: [PATCH] dpaa1: true zero-copy RX recovery, reprogram/redirect, classify, register (T-M3-3)
+Subject: [PATCH] dpaa1: true zero-copy RX recovery, reprogram/redirect,
+ classify, register (T-M3-3)
 
 Consolidates 0103a (recover-swring) + 0103b (reprogram-redirect) + 0103c
 (classify-before-bpid-guard) + 0103e (bpf-net-ctx-fix) + 0103f
@@ -12,10 +14,16 @@ Touches: af_xdp_pool_main.c, dpaa_eth.{c,h}, dpaa_ethtool.c.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 115 +++++++++++++-----
+ .../net/ethernet/freescale/dpaa/dpaa_eth.h    |  84 +++++++++++++
+ .../ethernet/freescale/dpaa/dpaa_ethtool.c    |   2 +
+ 3 files changed, 172 insertions(+), 29 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+index 92bbabcb6..1c15087c7 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -2509,7 +2509,7 @@
+@@ -2507,7 +2507,7 @@ static int dpaa_eth_poll(struct napi_struct *napi, int budget)
  	if (np->xdp_act & XDP_REDIRECT)
  		xdp_do_flush();
  
@@ -24,7 +32,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  		napi_complete_done(napi, cleaned);
  
  		/* Phase 3a: give the flavor module a chance to arm the
-@@ -2518,41 +2518,49 @@
+@@ -2516,41 +2516,49 @@ static int dpaa_eth_poll(struct napi_struct *napi, int budget)
  		 * a single NULL deref under RCU, no behaviour change.
  		 * Spec sec 5.4 RX path step 5.
  		 */
@@ -102,7 +110,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  	return cleaned;
  }
  
-@@ -2842,6 +2850,28 @@
+@@ -2840,6 +2848,28 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
  	fd_format = qm_fd_get_format(fd);
  	net_dev = dpaa_fq->net_dev;
  	priv = netdev_priv(net_dev);
@@ -131,7 +139,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  	dpaa_bp = dpaa_bpid2pool(dq->fd.bpid);
  	if (!dpaa_bp)
  		return qman_cb_dqrr_consume;
-@@ -2901,6 +2931,33 @@
+@@ -2899,6 +2929,33 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
  		rcu_read_unlock();
  	}
  
@@ -166,9 +174,10 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  	trace_dpaa_rx_fd(net_dev, fq, &dq->fd);
  
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
+index d9b782fb9..0e06b3743 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
-@@ -239,9 +239,67 @@
+@@ -239,9 +239,67 @@ u32 hm_vlan_strip_handle;
  	 */
  	struct xsk_buff_pool __rcu *xsk_pool[DPAA1_XSK_MAX_QBANDS];
  	int                         xsk_bpid[DPAA1_XSK_MAX_QBANDS];
@@ -236,7 +245,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethern
  	/* AF_XDP zerocopy ethtool / debugfs counters. Bumped by the
  	 * flavor module's attach/detach/NAPI paths. Phase 2 introduces
  	 * attach/detach/seed/dma/align/headroom/mtu/pamu counters;
-@@ -364,6 +422,32 @@
+@@ -364,6 +422,32 @@ u64 xsk_fill_guard_block;
   */
  u64 xsk_zc_rx_recovered;
  
@@ -270,9 +279,10 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethern
   * at probe via dpaa_fman_get_caps(). 0 on mainline ucode 106 ->
   * all fman_cc_tree_/fman_hm_/fman_pol_ helpers short-circuit
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
+index 851681311..1be385194 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_ethtool.c
-@@ -75,6 +75,8 @@
+@@ -75,6 +75,8 @@ static char dpaa_stats_xsk[][ETH_GSTRING_LEN] = {
  "xsk_zc_rx_armed",
  "xsk_fill_guard_block",
  "xsk_zc_rx_recovered",

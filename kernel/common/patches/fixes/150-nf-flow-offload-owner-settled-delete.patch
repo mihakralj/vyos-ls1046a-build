@@ -33,10 +33,10 @@ Drivers that return 0 or -EOPNOTSUPP keep the old behaviour.
 Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
 ---
 diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
-index f1f1190..0b346a4 100644
+index 2aa2647ed9df..a5c5aead7f6b 100644
 --- a/net/netfilter/nf_flow_table_core.c
 +++ b/net/netfilter/nf_flow_table_core.c
-@@ -763,8 +763,48 @@ void nf_flow_table_cleanup(struct net_device *dev)
+@@ -770,8 +770,48 @@ void nf_flow_table_cleanup(struct net_device *dev)
  }
  EXPORT_SYMBOL_GPL(nf_flow_table_cleanup);
  
@@ -85,7 +85,7 @@ index f1f1190..0b346a4 100644
  	mutex_lock(&flowtable_lock);
  	list_del(&flow_table->list);
  	mutex_unlock(&flowtable_lock);
-@@ -774,7 +814,18 @@ void nf_flow_table_free(struct nf_flowtable *flow_table)
+@@ -781,7 +821,18 @@ void nf_flow_table_free(struct nf_flowtable *flow_table)
  	/* ... no more pending work after this stage ... */
  	nf_flow_table_iterate(flow_table, nf_flow_table_do_cleanup, NULL);
  	nf_flow_table_gc_run(flow_table);
@@ -106,10 +106,10 @@ index f1f1190..0b346a4 100644
  }
  EXPORT_SYMBOL_GPL(nf_flow_table_free);
 diff --git a/net/netfilter/nf_flow_table_offload.c b/net/netfilter/nf_flow_table_offload.c
-index 3524206..82ec1c3 100644
+index 944247fb8986..04e49fe15d4e 100644
 --- a/net/netfilter/nf_flow_table_offload.c
 +++ b/net/netfilter/nf_flow_table_offload.c
-@@ -908,6 +908,7 @@ static int nf_flow_offload_tuple(struct nf_flowtable *flowtable,
+@@ -910,6 +910,7 @@ static int nf_flow_offload_tuple(struct nf_flowtable *flowtable,
  	struct netlink_ext_ack extack = {};
  	struct flow_block_cb *block_cb;
  	__be16 proto = ETH_P_ALL;
@@ -117,7 +117,7 @@ index 3524206..82ec1c3 100644
  	int err, i = 0;
  
  	nf_flow_offload_init(&cls_flow, proto, priority, cmd,
-@@ -919,7 +920,17 @@ static int nf_flow_offload_tuple(struct nf_flowtable *flowtable,
+@@ -921,7 +922,17 @@ static int nf_flow_offload_tuple(struct nf_flowtable *flowtable,
  	list_for_each_entry(block_cb, block_cb_list, list) {
  		err = block_cb->cb(TC_SETUP_CLSFLOWER, &cls_flow,
  				   block_cb->cb_priv);
@@ -136,7 +136,7 @@ index 3524206..82ec1c3 100644
  			continue;
  
  		i++;
-@@ -929,7 +940,7 @@ static int nf_flow_offload_tuple(struct nf_flowtable *flowtable,
+@@ -931,7 +942,7 @@ static int nf_flow_offload_tuple(struct nf_flowtable *flowtable,
  	if (cmd == FLOW_CLS_STATS)
  		memcpy(stats, &cls_flow.stats, sizeof(*stats));
  
@@ -145,7 +145,7 @@ index 3524206..82ec1c3 100644
  }
  
  static int flow_offload_tuple_add(struct flow_offload_work *offload,
-@@ -943,13 +954,16 @@ static int flow_offload_tuple_add(struct flow_offload_work *offload,
+@@ -945,13 +956,16 @@ static int flow_offload_tuple_add(struct flow_offload_work *offload,
  				     &offload->flowtable->flow_block.cb_list);
  }
  
@@ -168,7 +168,7 @@ index 3524206..82ec1c3 100644
  }
  
  static int flow_offload_rule_add(struct flow_offload_work *offload,
-@@ -1012,12 +1026,27 @@ static void flow_offload_hw_close_fixup(struct flow_offload *flow)
+@@ -1014,12 +1028,27 @@ static void flow_offload_hw_close_fixup(struct flow_offload *flow)
  
  static void flow_offload_work_del(struct flow_offload_work *offload)
  {

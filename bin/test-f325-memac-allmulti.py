@@ -120,6 +120,8 @@ static void iowrite32be(u32 val, void *addr)
 }
 
 static void *kmalloc(size_t sz, int flags) { (void)flags; return malloc(sz); }
+/* Linux 7.x typed allocator over the mock kmalloc. */
+#define kmalloc_obj(x, ...) kmalloc(sizeof(x), 0)
 static void kfree(const void *p) { free((void *)p); }
 
 /* Exact CRC-less 6-bit XOR fold from fman_memac.c */

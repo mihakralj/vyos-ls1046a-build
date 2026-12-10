@@ -1,3 +1,4 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Wed, 26 Aug 2026 00:00:00 +0000
 Subject: [PATCH] dpaa: FMan HM stub + productive structs
@@ -9,10 +10,14 @@ Touches: Kconfig, dpaa_fman_caps.{c,h}.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ drivers/net/ethernet/freescale/dpaa/Kconfig | 22 +++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/Kconfig b/drivers/net/ethernet/freescale/dpaa/Kconfig
+index 0e52cdab5..3c19f4153 100644
 --- a/drivers/net/ethernet/freescale/dpaa/Kconfig
 +++ b/drivers/net/ethernet/freescale/dpaa/Kconfig
-@@ -35,4 +35,26 @@
+@@ -35,4 +35,26 @@ help
    now so downstream consumers can wire calls today.
    Safe to leave on: zero runtime cost without ucode 210.
  

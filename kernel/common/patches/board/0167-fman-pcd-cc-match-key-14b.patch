@@ -1,8 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:37 +0000
+Subject: [PATCH] 0167-fman-pcd-cc-match-key-14b
+
+---
+ .../freescale/fman/fman_pcd_cc_test.c         | 45 +++++++++++++++++++
+ 1 file changed, 45 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
-index 8a7e0695f..ebd949d88 100644
+index 56355bf18..4f60a22d6 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c
-@@ -160,6 +160,51 @@ static int cc_test_install(struct fman_pcd *pcd, const char *args)
+@@ -166,6 +166,51 @@ static int cc_test_install(struct fman_pcd *pcd, const char *args)
  				    (u32 __iomem *)((u8 __iomem *)ad + 4 * i));
  	}
  

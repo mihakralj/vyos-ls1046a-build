@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Wed, 26 Aug 2026 00:00:00 +0000
-Subject: [PATCH] fman: port: O/H port re-enqueue infra, phase 1a-1g (ASK2 T-M6-8)
+Subject: [PATCH] fman: port: O/H port re-enqueue infra, phase 1a-1g (ASK2
+ T-M6-8)
 
 Consolidates the full "ASK2 OH-port re-enqueue infra, phase 1a" arc
 (0175-0184, 10 patches, all dated 2026-09-01/02) into one patch:
@@ -93,14 +95,29 @@ Touches: fman.c, fman.h, fman_port.{c,h}.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ drivers/net/ethernet/freescale/fman/fman.c    |  33 +-
+ drivers/net/ethernet/freescale/fman/fman.h    |   9 +
+ .../net/ethernet/freescale/fman/fman_port.c   | 952 +++++++++++++++++-
+ .../net/ethernet/freescale/fman/fman_port.h   |  27 +
+ 4 files changed, 1008 insertions(+), 13 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman.c b/drivers/net/ethernet/freescale/fman/fman.c
+index e481a1dc7..14bdc4e4b 100644
 --- a/drivers/net/ethernet/freescale/fman/fman.c
 +++ b/drivers/net/ethernet/freescale/fman/fman.c
-@@ -2320,15 +2320,30 @@
+@@ -2320,15 +2320,30 @@ int fman_set_port_params(struct fman *fman,
  	if (fman->state->rev_info.major < 6)
  		set_port_order_restoration(fman->fpm_regs, port_id);
  
 -	mac_id = hw_port_id_to_sw_port_id(fman->state->rev_info.major, port_id);
+-
+-	if (port_params->max_frame_length >= fman->state->mac_mfl[mac_id]) {
+-		fman->state->port_mfl[mac_id] = port_params->max_frame_length;
+-	} else {
+-		dev_warn(fman->dev, "%s: Port (%d) max_frame_length is smaller than MAC (%d) current MTU\n",
+-			 __func__, port_id, mac_id);
+-		err = -EINVAL;
+-		goto return_err;
 +	/*
 +	 * ASK2 OH-port re-enqueue infra (dpaa1): O/H ports have no MAC, so
 +	 * there is no per-MAC MTU to check or track here. Without this guard
@@ -114,14 +131,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman.c b/drivers/net/ethernet/f
 +	if (port_params->port_type != FMAN_PORT_TYPE_OH) {
 +		mac_id = hw_port_id_to_sw_port_id(fman->state->rev_info.major,
 +						  port_id);
- 
--	if (port_params->max_frame_length >= fman->state->mac_mfl[mac_id]) {
--		fman->state->port_mfl[mac_id] = port_params->max_frame_length;
--	} else {
--		dev_warn(fman->dev, "%s: Port (%d) max_frame_length is smaller than MAC (%d) current MTU\n",
--			 __func__, port_id, mac_id);
--		err = -EINVAL;
--		goto return_err;
++
 +		if (port_params->max_frame_length >=
 +		    fman->state->mac_mfl[mac_id]) {
 +			fman->state->port_mfl[mac_id] =
@@ -136,9 +146,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman.c b/drivers/net/ethernet/f
  
  	spin_unlock_irqrestore(&fman->spinlock, flags);
 diff --git a/drivers/net/ethernet/freescale/fman/fman.h b/drivers/net/ethernet/freescale/fman/fman.h
+index 9a4818f2f..20128e69a 100644
 --- a/drivers/net/ethernet/freescale/fman/fman.h
 +++ b/drivers/net/ethernet/freescale/fman/fman.h
-@@ -83,6 +83,15 @@
+@@ -83,6 +83,15 @@ struct fman; /* FMan data */
  enum fman_port_type {
  	FMAN_PORT_TYPE_TX = 0,	/* TX Port */
  	FMAN_PORT_TYPE_RX,	/* RX Port */
@@ -155,6 +166,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman.h b/drivers/net/ethernet/f
  
  struct fman_rev_info {
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
+index ff34d4c95..80270f3e4 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
 @@ -14,6 +14,15 @@
@@ -173,7 +185,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  
  #include "fman.h"
  #include "fman_port.h"
-@@ -273,10 +282,71 @@
+@@ -273,10 +282,71 @@ struct fman_port_tx_bmi_regs {
  	u32 reserved0310[0x3a]; /* (0x310-0x3FF) */
  };
  
@@ -245,7 +257,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  };
  
  /* QMI port register map */
-@@ -425,6 +495,7 @@
+@@ -425,6 +495,7 @@ struct fman_port_dts_params {
  struct fman_port {
  	void *fm;
  	struct list_head node;		/* fman_port_active_list (0115) */
@@ -253,7 +265,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  	u32 ctrl_params_page;	/* FM_CTL params page MURAM off (0116) */
  	struct device *dev;
  	struct fman_rev_info rev_info;
-@@ -608,6 +679,107 @@
+@@ -608,6 +679,107 @@ static int init_bmi_tx(struct fman_port *port)
  	return 0;
  }
  
@@ -361,7 +373,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  static int init_qmi(struct fman_port *port)
  {
  	struct fman_port_qmi_regs __iomem *regs = port->qmi_regs;
-@@ -630,6 +802,27 @@
+@@ -630,6 +802,27 @@ static int init_qmi(struct fman_port *port)
  		iowrite32be(NIA_ENG_BMI | NIA_BMI_AC_TX, &regs->fmqm_pndn);
  	}
  
@@ -389,7 +401,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  	/* Dequeue Configuration register */
  	tmp = 0;
  	if (cfg->deq_high_priority)
-@@ -731,6 +924,26 @@
+@@ -731,6 +924,26 @@ static int init(struct fman_port *port)
  	case FMAN_PORT_TYPE_TX:
  		err = init_bmi_tx(port);
  		break;
@@ -416,7 +428,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  	default:
  		return -EINVAL;
  	}
-@@ -830,8 +1043,24 @@
+@@ -830,8 +1043,24 @@ static int verify_size_of_fifo(struct fman_port *port)
  {
  	u32 min_fifo_size_required = 0, opt_fifo_size_for_b2b = 0;
  
@@ -443,7 +455,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  		min_fifo_size_required = (u32)
  		    (roundup(port->max_frame_length,
  			     FMAN_BMI_FIFO_UNITS) + (3 * FMAN_BMI_FIFO_UNITS));
-@@ -1208,6 +1437,16 @@
+@@ -1208,6 +1437,16 @@ static int get_dflt_num_of_tasks(u8 major, enum fman_port_type type,
  		default:
  			return 0;
  		}
@@ -460,7 +472,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  	default:
  		return 0;
  	}
-@@ -1252,6 +1491,11 @@
+@@ -1252,6 +1491,11 @@ static int get_dflt_num_of_open_dmas(u8 major, enum fman_port_type type,
  			else
  				val = 2;
  			break;
@@ -472,7 +484,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  		default:
  			return 0;
  		}
-@@ -1311,6 +1555,11 @@
+@@ -1311,6 +1555,11 @@ static int get_dflt_num_of_fifo_bufs(u8 major, enum fman_port_type type,
  			else
  				val = 50;
  			break;
@@ -484,7 +496,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  		default:
  			val = 0;
  		}
-@@ -1408,6 +1657,28 @@
+@@ -1408,6 +1657,28 @@ static void set_tx_dflt_cfg(struct fman_port *port,
  	port->cfg->deq_high_priority = true;
  }
  
@@ -513,7 +525,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  /**
   * fman_port_config
   * @port:	Pointer to the port structure
-@@ -1455,6 +1726,13 @@
+@@ -1455,6 +1726,13 @@ int fman_port_config(struct fman_port *port, struct fman_port_params *params)
  		fallthrough;
  	default:
  		set_dflt_cfg(port, params);
@@ -527,10 +539,11 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  	}
  
  	/* Continue with other parameters */
-@@ -1564,6 +1842,32 @@
+@@ -1563,6 +1841,32 @@ struct fman_port *fman_port_lookup_rx(struct fman *fm, u8 port_id)
+ }
  EXPORT_SYMBOL_GPL(fman_port_lookup_rx);
  
- /*
++/*
 + * fman_port_lookup_oh() -- mirrors fman_port_lookup_rx() (0115) for O/H
 + * ports. ASK2 OH-port re-enqueue infra (dpaa1): lets a later bring-up path
 + * resolve the live struct fman_port for (fman, hw O/H port id) once
@@ -556,11 +569,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
 +}
 +EXPORT_SYMBOL_GPL(fman_port_lookup_oh);
 +
-+/*
+ /*
   * fman_port_set_silicon_hit_release_all -- TX bypass on all TX ports
   *
-  * Iterates fman_port_active_list, finds TX ports for this fman,
-@@ -1661,6 +1965,43 @@
+@@ -1661,6 +1965,43 @@ int fman_port_set_cc_base(struct fman_port *port, u32 cc_muram_off)
  }
  EXPORT_SYMBOL_GPL(fman_port_set_cc_base);
  
@@ -604,7 +616,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  /* fman_port_set_silicon_hit_release_mode -- toggle TX confirm bypass */
  int fman_port_set_silicon_hit_release_mode(struct fman_port *port, bool enable)
  {
-@@ -1851,7 +2192,10 @@
+@@ -1851,7 +2192,10 @@ int fman_port_init(struct fman_port *port)
  	port->cfg = NULL;
  
  	mutex_lock(&fman_port_active_lock);
@@ -616,7 +628,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  	mutex_unlock(&fman_port_active_lock);
  
  	return 0;
-@@ -2216,6 +2560,20 @@
+@@ -2216,6 +2560,20 @@ static int fman_port_probe(struct platform_device *of_dev)
  			port_speed = 1000;
  		port_type = FMAN_PORT_TYPE_RX;
  
@@ -637,7 +649,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  	}  else {
  		dev_err(port->dev, "%s: Illegal port type\n", __func__);
  		err = -EINVAL;
-@@ -2225,7 +2583,7 @@
+@@ -2225,7 +2583,7 @@ static int fman_port_probe(struct platform_device *of_dev)
  	port->dts_params.type = port_type;
  	port->dts_params.speed = port_speed;
  
@@ -646,7 +658,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  		u32 qman_channel_id;
  
  		qman_channel_id = fman_get_qman_channel_id(fman, port_id);
-@@ -2266,6 +2624,40 @@
+@@ -2266,6 +2624,40 @@ static int fman_port_probe(struct platform_device *of_dev)
  
  	dev_set_drvdata(&of_dev->dev, port);
  
@@ -687,7 +699,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  	return 0;
  
  put_device:
-@@ -2277,11 +2669,558 @@
+@@ -2277,11 +2669,558 @@ static int fman_port_probe(struct platform_device *of_dev)
  	return err;
  }
  
@@ -1246,7 +1258,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  	{}
  };
  
-@@ -2305,12 +3244,17 @@
+@@ -2305,12 +3244,17 @@ static int __init fman_port_load(void)
  	if (err < 0)
  		pr_err("Error, platform_driver_register() = %d\n", err);
  
@@ -1265,9 +1277,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  }
  module_exit(fman_port_unload);
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.h b/drivers/net/ethernet/freescale/fman/fman_port.h
+index 4cedb38ec..e6068ebb6 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.h
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.h
-@@ -171,6 +171,33 @@
+@@ -171,6 +171,33 @@ int fman_port_set_silicon_hit_release_all(struct fman *fm, bool enable);
  
  struct fman_port *fman_port_lookup_rx(struct fman *fm, u8 port_id);
  

@@ -132,9 +132,12 @@ def run(kernel, sanitize, check_pending, check_release, check_eqcr, check_crypto
             aead = (kernel / "crypto/aead.c").read_text()
             skcipher = (kernel / "crypto/skcipher.c").read_text()
             if (
-                not (0 <= destroy.find("refcount_dec_and_test(&tfm->refcnt)") <
+                # 7.x dropped the per-tfm refcount (tfm cloning removed):
+                # destroy is unconditional, exit still precedes the free.
+                not (destroy.find("refcount_dec_and_test(&tfm->refcnt)") <
                      destroy.find("crypto_exit_ops(tfm)") <
                      destroy.find("kfree_sensitive(mem)"))
+                or destroy.find("crypto_exit_ops(tfm)") < 0
                 or "tfm->exit(tfm)" not in exit_ops
                 or "alg->exit = caam_cra_exit" not in alg
                 or "alg->exit = caam_aead_exit" not in alg

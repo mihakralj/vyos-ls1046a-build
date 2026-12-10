@@ -1,3 +1,4 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Wed, 26 Aug 2026 00:00:00 +0000
 Subject: [PATCH] fman: port set-rx-bpool primitive + debug readback
@@ -10,10 +11,15 @@ Touches: fman_port.{c,h}.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ .../net/ethernet/freescale/fman/fman_port.c   | 126 ++++++++++++++++++
+ .../net/ethernet/freescale/fman/fman_port.h   |   9 ++
+ 2 files changed, 135 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
+index 388285477..cd845ca6d 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
-@@ -962,6 +962,132 @@
+@@ -962,6 +962,132 @@ static int set_ext_buffer_pools(struct fman_port *port)
  	return 0;
  }
  
@@ -147,9 +153,10 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ether
  {
  	struct fman_port_cfg *cfg = port->cfg;
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.h b/drivers/net/ethernet/freescale/fman/fman_port.h
+index 129dcc3ec..cc3953842 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.h
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.h
-@@ -124,6 +124,15 @@
+@@ -124,6 +124,15 @@ int fman_port_enable(struct fman_port *port);
  
  u32 fman_port_get_qman_channel_id(struct fman_port *port);
  

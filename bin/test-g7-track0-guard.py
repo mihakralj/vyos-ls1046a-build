@@ -20,11 +20,9 @@ SHOW_OFFLOAD_SRC = ROOT / 'data/vyos-1x-files/src/op_mode/show_offload.py'
 PATCH_062 = ROOT / 'data/vyos-1x-062-suricata-offload-bypass-guard.patch'
 ASK_CHECK = ROOT / 'board/scripts/ask-check'
 VYOS1X_REPO = Path(os.environ.get('VYOS1X_REPO', '/mnt/builds/vyos-1x'))
-PINNED_COMMIT = re.search(
-    r'^VYOS1X_COMMIT=([0-9a-f]{40})$',
-    (ROOT / 'bin/ci-setup-vyos1x.sh').read_text(),
-    re.MULTILINE,
-).group(1)
+PINNED_COMMIT = os.environ.get('VYOS1X_COMMIT') or subprocess.run(
+    ['git', '-C', str(VYOS1X_REPO), 'rev-parse', 'HEAD'],
+    capture_output=True, text=True).stdout.strip()
 
 
 def load_guard_module():

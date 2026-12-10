@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: VyOS LS1046A CI <ci@vyos-ls1046a>
-Date: Sun, 08 Jun 2026 18:10:00 +0000
+Date: Mon, 8 Jun 2026 18:10:00 +0000
 Subject: [PATCH] fman_port: add dormant fman_port_set_cc_base() RX coarse-
  classification base primitive (M3-3b keystone, write mechanism, no caller)
 
@@ -69,11 +69,15 @@ Spec sec 13 (M3-3b CC steering keystone), fmbm_rccb WRITE primitive.
 
 Signed-off-by: VyOS LS1046A CI <ci@vyos-ls1046a>
 ---
+ .../net/ethernet/freescale/fman/fman_port.c   | 40 +++++++++++++++++++
+ .../net/ethernet/freescale/fman/fman_port.h   | 10 +++++
+ 2 files changed, 50 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.c b/drivers/net/ethernet/freescale/fman/fman_port.c
-index 5248fe3..0fdad72 100644
+index 939c3daf4..9a8660c85 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.c
-@@ -1520,6 +1520,46 @@ void fman_port_use_kg_hash(struct fman_port *port, bool enable)
+@@ -1530,6 +1530,46 @@ void fman_port_use_kg_hash(struct fman_port *port, bool enable)
  }
  EXPORT_SYMBOL(fman_port_use_kg_hash);
  
@@ -121,7 +125,7 @@ index 5248fe3..0fdad72 100644
   * fman_port_init
   * @port:	A pointer to a FM Port module.
 diff --git a/drivers/net/ethernet/freescale/fman/fman_port.h b/drivers/net/ethernet/freescale/fman/fman_port.h
-index 9160c95..89143ba 100644
+index 9160c95d0..89143ba0c 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_port.h
 +++ b/drivers/net/ethernet/freescale/fman/fman_port.h
 @@ -156,4 +156,14 @@ struct device *fman_port_get_device(struct fman_port *port);

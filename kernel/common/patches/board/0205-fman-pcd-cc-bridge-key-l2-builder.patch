@@ -1,5 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude Sonnet 5 <noreply@anthropic.com>
-Subject: [PATCH] ask2(T-M6-2 B1): add bridge FDB CC key packer + host shadow builder
+Date: Thu, 10 Dec 2026 02:46:43 +0000
+Subject: [PATCH] ask2(T-M6-2 B1): add bridge FDB CC key packer + host shadow
+ builder
 
 Depends on 0204 (adds the src_mac/FMAN_PCD_CC_HW_F_MAC_SRC struct field
 this depends on).
@@ -42,8 +45,11 @@ files are plain-tracked, not patched" convention.
 
 Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 ---
+ .../net/ethernet/freescale/fman/fman_pcd_cc.c | 152 ++++++++++++++++++
+ 1 file changed, 152 insertions(+)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
-index ec9be77..ccf9ea6 100644
+index c3e93da07..759d68ba2 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 @@ -48,6 +48,7 @@

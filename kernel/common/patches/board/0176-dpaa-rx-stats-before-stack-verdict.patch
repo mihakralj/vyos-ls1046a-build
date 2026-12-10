@@ -10,12 +10,15 @@ software-forwarded frame (flows not yet offloaded, software fallback, ports
 without offload) was reported as a drop. Account the frame first and ignore
 the return value. Vendor ASK patch 104 fixes the SDK driver the same way
 (plans/ASK2-VENDOR-ASK-REVIEW.md R3).
+---
+ drivers/net/ethernet/freescale/dpaa/dpaa_eth.c | 11 ++++++-----
+ 1 file changed, 6 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index 3edc8d1..dedb3be 100644
+index 4066d1cef..4bbed798b 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -2825,14 +2825,15 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
+@@ -3762,14 +3762,15 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
  
  	skb_len = skb->len;
  

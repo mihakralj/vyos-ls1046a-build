@@ -13,7 +13,7 @@
 #
 # mk-build-deps for vyos-1x needs VyOS-specific packages (python3-vici
 # >=5.7.2, python3-certbot-nginx, python3-hurry.filesize, python3-nose2,
-# ...) that don't exist in Debian bookworm main. The vyos-build repo
+# ...) that may not be available in Debian main. The vyos-build repo
 # ships its own apt key + sources.list, so we install them straight from
 # the freshly-checked-out vyos-build/docker/ tree.
 set -ex -o pipefail
@@ -30,8 +30,8 @@ export DEBIAN_FRONTEND=noninteractive
 # gone and the repo is no longer required for the vyos-1x build deps.
 #
 # Handle both worlds: if the key is present (older vyos-build), wire the repo
-# exactly as before; if it is absent, skip it and rely on Debian bookworm +
-# the vyos-builder base image for the packages below.
+# exactly as before; if it is absent, skip it and rely on the native
+# Debian build dependencies for the packages below.
 VYOS_DEV_KEY="vyos-build/docker/vyos-dev.key"
 if [ -f "$VYOS_DEV_KEY" ]; then
   # The shipped key carries an old SHA1 self-signature that newer apt/sqv
@@ -48,7 +48,7 @@ fi
 
 apt-get update -qq
 
-# Debian-provided build deps (always available in bookworm main).
+# Debian-provided build dependencies.
 apt-get install -y --no-install-recommends \
   libzmq3-dev pylint whois \
   python3-pyudev python3-systemd python3-pam python3-pyroute2 \
@@ -58,7 +58,7 @@ apt-get install -y --no-install-recommends \
   python3-jmespath python3-pyhumps python3-nose2
 
 # VyOS-repo-only packages. These live in the VyOS dev repo (when present) and
-# are NOT in Debian bookworm main. Do not fail the build if they are
+# may not be in Debian main. Do not fail the build if they are
 # unavailable: upstream T9216 made the vici import non-fatal for the vyos-1x
 # build (pylint is told to ignore it), and the ISO's runtime versions come
 # from the vyos-1x package build / live-build chroot, not this host step.

@@ -35,6 +35,12 @@ typedef uint32_t u32;
 #define DUMMY_PORT_ID 0
 #define pr_err(...) ((void)0)
 #define pr_info(...) ((void)0)
+/* Linux 7.x typed allocators (kzalloc_obj & co.) over the mock kzalloc. */
+#ifndef kzalloc_obj
+#define kzalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#define kzalloc_objs(x, n, ...) kzalloc(sizeof(x) * (n), 0)
+#define kmalloc_obj(x, ...) kzalloc(sizeof(x), 0)
+#endif
 #define kzalloc(size, flags) calloc(1, (size))
 #define kfree(ptr) free(ptr)
 

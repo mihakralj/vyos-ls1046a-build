@@ -1,3 +1,4 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Wed, 26 Aug 2026 00:00:00 +0000
 Subject: [PATCH] fman: FE-arm zero-offset, disengage-port-del, typed impl
@@ -19,10 +20,14 @@ Touches: fman_pcd.c only.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ .../net/ethernet/freescale/fman/fman_pcd.c    | 102 ++++++++++--------
+ 1 file changed, 57 insertions(+), 45 deletions(-)
+
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethernet/freescale/fman/fman_pcd.c
+index 2b0e61bd1..4c4ca884b 100644
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd.c
 +++ b/drivers/net/ethernet/freescale/fman/fman_pcd.c
-@@ -2281,59 +2281,55 @@
+@@ -2281,59 +2281,55 @@ static void fman_pcd_fe_arm_free_scaffold(struct fman_pcd *pcd)
   *
   * Verbs:  engage <port_hex> <fe_enter_off_hex> [miss_fqid_hex]  |  disengage <port_hex>
   */
@@ -50,15 +55,15 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
 -		miss_fqid = 0x200;  /* backward compat: eth3 default */
 -	if (port_id < 0x08 || port_id >= 0x28 || fe_enter_off == 0)
 -		return -EINVAL;
--
++		miss_fqid = 0x200;
+ 
 -	mutex_lock(&pcd->fe_lock);
 -	if (fe_enter_off != 0 && (pcd->fe_refcount == 0 || pcd->fe_root_ad_off != fe_enter_off)) {
 -		mutex_unlock(&pcd->fe_lock);
 -		return -EINVAL;
 -	}
 -	mutex_unlock(&pcd->fe_lock);
-+		miss_fqid = 0x200;
- 
+-
 -	/* F-079: CONT_LOOKUP pass-through scaffold (RM 8.7.4.1).
 -	 * AC_CC dispatch (next_engine=3) with RCCB→group_table.
 -	 * numKeys=0 → all frames miss → miss-AD → kernel FQ (dynamic per port).
@@ -108,7 +113,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  				pcd->fe_scaffold_gro = gro;
  				pcd->fe_scaffold_mto = mto;
  				pcd->fe_scaffold_ato = ato;
-@@ -2348,28 +2344,50 @@
+@@ -2348,28 +2344,50 @@ static int fman_pcd_fe_arm_engage(struct fman_pcd *pcd, const char *args)
  
  	pcd->fe_armed_port = (u8)port_id;
  	pcd->fe_miss_fqid = miss_fqid;
@@ -165,7 +170,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  static int fman_pcd_fe_arm_show(struct seq_file *s, void *unused)
  {
  	struct fman_pcd *pcd = s->private;
-@@ -2430,7 +2448,6 @@
+@@ -2430,7 +2448,6 @@ int fman_pcd_fe_engage(struct fman *fm, u8 hw_port_id)
  {
  	struct fman_pcd *pcd;
  	struct fman_port *rxport;
@@ -173,7 +178,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  	unsigned int miss_fqid;
  	int err;
  
-@@ -2450,15 +2467,13 @@
+@@ -2450,15 +2467,13 @@ int fman_pcd_fe_engage(struct fman *fm, u8 hw_port_id)
  	if (err)
  		return err;
  
@@ -191,7 +196,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  		return err;
  	}
  
-@@ -2471,7 +2486,6 @@
+@@ -2471,7 +2486,6 @@ EXPORT_SYMBOL_GPL(fman_pcd_fe_engage);
  void fman_pcd_fe_disengage(struct fman *fm, u8 hw_port_id)
  {
  	struct fman_pcd *pcd;
@@ -199,7 +204,7 @@ diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd.c b/drivers/net/ethern
  
  	if (!fm)
  		return;
-@@ -2479,9 +2493,7 @@
+@@ -2479,9 +2493,7 @@ void fman_pcd_fe_disengage(struct fman *fm, u8 hw_port_id)
  	if (!pcd)
  		return;
  

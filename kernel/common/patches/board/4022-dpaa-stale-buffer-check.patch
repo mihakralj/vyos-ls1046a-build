@@ -1,8 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 02:46:47 +0000
+Subject: [PATCH] 4022-dpaa-stale-buffer-check
+
+---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 52 ++++++++++++++++++-
+ 1 file changed, 51 insertions(+), 1 deletion(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index 36842797f..bc1512516 100644
+index b32e0325f..1bbeaf6fc 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-@@ -2050,10 +2050,58 @@ static int dpaa_eth_init_ports(struct mac_device *mac_dev,
+@@ -2048,10 +2048,58 @@ static int dpaa_eth_init_ports(struct mac_device *mac_dev,
  	return err;
  }
  
@@ -62,7 +71,7 @@ index 36842797f..bc1512516 100644
  
  	err = bman_release(dpaa_bp->pool, bmb, cnt);
  	/* Should never occur, address anyway to avoid leaking the buffers */
-@@ -3594,6 +3642,8 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
+@@ -3592,6 +3640,8 @@ static enum qman_cb_dqrr_result rx_default_dqrr(struct qman_portal *portal,
  	dpaa_bp = dpaa_bpid2pool(dq->fd.bpid);
  	if (!dpaa_bp)
  		return qman_cb_dqrr_consume;
