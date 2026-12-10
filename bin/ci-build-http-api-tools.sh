@@ -86,11 +86,14 @@ fi
 echo "### requirements.in after MCP injection:"; cat requirements.in
 
 ### Regenerate the lock the same way upstream does (pip-compile requirements.in)
-if ! command -v pip-compile >/dev/null 2>&1; then
-  pip install --break-system-packages -q pip-tools \
+# Debian has no pip-tools package, and its pip refuses to replace the
+# system pip. A venv outside the workspace persists like /opt/opam.
+PIPTOOLS=/opt/pip-tools
+if [ ! -x "$PIPTOOLS/bin/pip-compile" ]; then
+  { python3 -m venv "$PIPTOOLS" && "$PIPTOOLS/bin/pip" install -q "pip-tools==7.7.0"; } \
     || { echo "ERROR: pip-tools (pip-compile) unavailable" >&2; exit 1; }
 fi
-if ! pip-compile --quiet --output-file requirements.txt requirements.in; then
+if ! "$PIPTOOLS/bin/pip-compile" --quiet --output-file requirements.txt requirements.in; then
   echo "ERROR: pip-compile failed to resolve requirements with ${MCP_PIN}" >&2
   exit 1
 fi
