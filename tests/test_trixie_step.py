@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import re
 import subprocess
 
 import pytest
@@ -29,3 +30,16 @@ def test_step_enters_workspace_and_preserves_exit_status(tmp_path, fail):
         env=env, capture_output=True, text=True,
     )
     assert result.returncode == (1 if fail else 0), result.stderr
+
+
+def test_module_xz_uses_kernel_compatible_options():
+    # Trixie's kmod lets the kernel unpack .ko.xz, and the kernel's xz decoder
+    # rejects xz's default CRC64 streams: "decompression failed with status 6".
+    bad = []
+    for script in sorted((ROOT / "bin").glob("*.sh")):
+        for n, line in enumerate(script.read_text().splitlines(), 1):
+            cmd = line.split("#", 1)[0].strip()
+            if re.match(r"xz\b", cmd) and not re.search(r"\s-(d|-decompress|l|-list|t|-test)\b", cmd):
+                if "--check=crc32" not in cmd or "--lzma2=dict=1MiB" not in cmd:
+                    bad.append(f"{script.name}:{n}: {cmd}")
+    assert bad == []
