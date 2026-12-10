@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # sync-kernel-version.sh — resolve KERNEL_VERSION / KERNEL_SERIES / KERNEL_REVISION.
 #
-# trixie branch: there is no kernel pin. The value comes from the versions.lock
-# resolver (latest Linux 7.x stable or RC on kernel.org) unless KERNEL_VERSION
-# is already set in the environment, which always wins.
+# The value is the pin in versions.lock unless KERNEL_VERSION is already set in
+# the environment, which always wins.
 #
 # Source it:   . kernel/common/scripts/sync-kernel-version.sh
 # Or run it:   bash kernel/common/scripts/sync-kernel-version.sh   # prints values
