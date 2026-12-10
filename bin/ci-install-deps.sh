@@ -55,6 +55,9 @@ apt-get install -y \
   `# OpenSSH 10.x bookworm build (bin/ci-build-openssh.sh)` \
   dh-exec dh-runit libaudit-dev libedit-dev libfido2-dev libselinux1-dev \
   libwrap0-dev \
+  `# squid 7.8 (bin/ci-build-squid.sh)` \
+  ed libltdl-dev libcppunit-dev libecap3-dev libgnutls28-dev comerr-dev libldap2-dev \
+  libnetfilter-conntrack-dev libsasl2-dev libtdb-dev nettle-dev \
   `# Protobuf path (vyconf .proto compilation)` \
   `# python3-cracklib: https://github.com/vyos/vyos-build/commit/e846e68f9f6457865f3e3af92adfe42933555c59` \
   `# protobuf-compiler: https://github.com/vyos/vyos-build/commit/0a6c197226400c4bbe210b435baaa716d4fb8377` \
