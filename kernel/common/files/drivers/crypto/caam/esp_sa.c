@@ -16,6 +16,7 @@
 #include "sg_sw_qm.h"
 #include <linux/dma-mapping.h>
 #include <linux/ip.h>
+#include <linux/ipv6.h>
 #include <net/esp.h>
 #include <net/ip.h>
 #include <net/xfrm.h>
@@ -23,6 +24,8 @@
 
 #define ESP_PCLID_TUNNEL	(0x11 << OP_PCLID_SHIFT)	/* PROTID 11h */
 #define ESP_OIHI_FROM_PDB	0x0c				/* RM table 9-17 */
+#define ESP_DPOVRD		BIT(31)				/* RM table 9-26 */
+#define ESP_DPOVRD_HDRLEN_SHIFT	16
 #define ESP_CSTA_IDLE		BIT(1)
 #define ESP_TAILDROP		(512 * 1024)	/* bytes waiting for one SA */
 
@@ -504,14 +507,25 @@ static void esp_output_job_done(struct caam_drv_req *req, u32 status)
 	local_bh_enable();
 }
 
-/* The length of the IPv4 packet at @data, 0 if it is none. */
-static unsigned int esp_inner_len(const u8 *data, unsigned int room)
+/* The length of the IP packet at @data and its ESP next header, 0 if it is none. */
+static unsigned int esp_inner_len(const u8 *data, unsigned int room, u8 *nexthdr)
 {
 	const struct iphdr *ip = (const void *)data;
 	unsigned int len;
 
-	if (room < sizeof(*ip) || ip->version != 4 || ip->ihl < 5)
+	if (room < sizeof(*ip))
 		return 0;
+	if (ip->version == 6) {
+		*nexthdr = IPPROTO_IPV6;
+		len = sizeof(struct ipv6hdr);
+		if (room < len)
+			return 0;
+		len += ntohs(((const struct ipv6hdr *)data)->payload_len);
+		return len > room ? 0 : len;
+	}
+	if (ip->version != 4 || ip->ihl < 5)
+		return 0;
+	*nexthdr = IPPROTO_IPIP;
 	len = ntohs(ip->tot_len);
 	return len < ip->ihl * 4 || len > room ? 0 : len;
 }
@@ -520,13 +534,15 @@ static void esp_input_job_done(struct caam_drv_req *req, u32 status)
 {
 	struct esp_job job;
 	struct sk_buff *skb = esp_job_done(req, &job);
-	int nexthdr = IPPROTO_IPIP;
 	unsigned int len;
+	int nexthdr;
+	u8 inner;
 
 	if (!status) {
 		__skb_pull(skb, sizeof(struct ip_esp_hdr) + job.iv_len);
-		len = esp_inner_len(skb->data, job.out_len);
+		len = esp_inner_len(skb->data, job.out_len, &inner);
 		if (len) {
+			nexthdr = inner;
 			__skb_trim(skb, len);
 			skb_reset_transport_header(skb);
 			skb->ip_summed = CHECKSUM_NONE;
@@ -550,7 +566,7 @@ static void esp_input_job_done(struct caam_drv_req *req, u32 status)
  * comes back as it is, for failed jobs too.
  */
 static int esp_submit(struct caam_esp_sa *sa, struct esp_job *job, u8 *in, unsigned int in_len,
-		      u8 *out)
+		      u8 *out, u32 cmd)
 {
 	u8 *start = min(in, out), *end = max(in + in_len, out + job->out_len);
 	int ret;
@@ -564,7 +580,7 @@ static int esp_submit(struct caam_esp_sa *sa, struct esp_job *job, u8 *in, unsig
 	dma_to_qm_sg_one(&job->req.fd_sgt[0], job->dma + (out - start), job->out_len, 0);
 	dma_to_qm_sg_one_last(&job->req.fd_sgt[1], job->dma + (in - start), in_len, 0);
 	job->req.drv_ctx = &sa->qi;
-	ret = caam_qi_enqueue(sa->qi.qidev, &job->req);
+	ret = caam_qi_enqueue_cmd(sa->qi.qidev, &job->req, cmd);
 	if (!ret)
 		return -EINPROGRESS;
 	dma_unmap_single(sa->qi.qidev, job->dma, job->dma_len, DMA_BIDIRECTIONAL);
@@ -578,15 +594,19 @@ int caam_esp_output(struct caam_esp_sa *sa, struct sk_buff *skb)
 	unsigned int hlen = sizeof(struct iphdr) + sizeof(struct ip_esp_hdr) + sa->iv_len;
 	unsigned int tail = ALIGN(skb->len + 2, sa->block_len) - skb->len + sa->icv_len;
 	struct esp_job *job;
+	u32 cmd = 0;
+	u8 inner;
 
 	if (skb_network_offset(skb) != -(int)hlen)
 		return -EINVAL;
 	if (skb_linearize_cow(skb) ||
 	    (skb_tailroom(skb) < tail && pskb_expand_head(skb, 0, tail, GFP_ATOMIC)))
 		return -ENOMEM;
-	/* The SEC writes "IPv4 inside" for whatever it is given. */
-	if (esp_inner_len(skb->data, skb->len) != skb->len)
+	if (esp_inner_len(skb->data, skb->len, &inner) != skb->len)
 		return -EINVAL;
+	/* The PDB says IPv4. The word replaces the header length too. */
+	if (inner == IPPROTO_IPV6)
+		cmd = ESP_DPOVRD | sizeof(struct iphdr) << ESP_DPOVRD_HDRLEN_SHIFT | inner;
 	job = qi_cache_alloc(GFP_ATOMIC);
 	if (!job)
 		return -ENOMEM;
@@ -595,7 +615,7 @@ int caam_esp_output(struct caam_esp_sa *sa, struct sk_buff *skb)
 	job->iph = *ip_hdr(skb);
 	job->out_len = hlen + skb->len + tail;
 	job->req.cbk = esp_output_job_done;
-	return esp_submit(sa, job, skb->data, skb->len, skb->data - hlen);
+	return esp_submit(sa, job, skb->data, skb->len, skb->data - hlen, cmd);
 }
 EXPORT_SYMBOL_GPL(caam_esp_output);
 
@@ -618,6 +638,6 @@ int caam_esp_input(struct caam_esp_sa *sa, struct sk_buff *skb)
 	job->out_len = skb->len - hlen - sa->icv_len;
 	job->req.cbk = esp_input_job_done;
 	return esp_submit(sa, job, skb_network_header(skb), skb->len + sizeof(struct iphdr),
-			  skb->data + hlen);
+			  skb->data + hlen, 0);
 }
 EXPORT_SYMBOL_GPL(caam_esp_input);

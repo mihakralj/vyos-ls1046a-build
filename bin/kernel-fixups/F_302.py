@@ -7,12 +7,12 @@ import sys
 
 PATH = Path("drivers/crypto/caam/qi.c")
 OLD_DECL = """\
-int caam_qi_enqueue(struct device *qidev, struct caam_drv_req *req)
+int caam_qi_enqueue_cmd(struct device *qidev, struct caam_drv_req *req, u32 cmd)
 {
 \tstruct qm_fd fd;
 """
 NEW_DECL = """\
-int caam_qi_enqueue(struct device *qidev, struct caam_drv_req *req)
+int caam_qi_enqueue_cmd(struct device *qidev, struct caam_drv_req *req, u32 cmd)
 {
 \tstruct qman_fq *fq;
 \tstruct qm_fd fd;

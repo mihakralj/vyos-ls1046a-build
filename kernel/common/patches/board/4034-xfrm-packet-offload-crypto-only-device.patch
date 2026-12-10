@@ -15,6 +15,9 @@ output functions.
 - The flag outlives the offload type, which a port going down resets: software
   crypto must not take over sequence numbers the device has used.
 
+- An inbound SA with an interface ID (VTI) is allowed for a driver with the new
+  input op: XFRM finds the interface and checks its policies as without offload.
+
 Nothing changes for drivers that do not set the flag.
 
 Patch-Name: 4034-xfrm-packet-offload-crypto-only-device.patch
@@ -23,11 +26,11 @@ Risk-Tier: B
 ---
  include/linux/netdevice.h |  5 +++++
  include/net/xfrm.h        | 26 ++++++++++++++++++++++++++
- net/xfrm/xfrm_device.c    | 26 ++++++++++++++++++++++++++
+ net/xfrm/xfrm_device.c    | 39 ++++++++++++++++++++++++++++++++++-----
  net/xfrm/xfrm_input.c     |  5 ++++-
  net/xfrm/xfrm_output.c    | 13 ++++++++-----
  net/xfrm/xfrm_policy.c    |  4 ++--
- 6 files changed, 71 insertions(+), 8 deletions(-)
+ 6 files changed, 79 insertions(+), 13 deletions(-)
 
 diff --git a/include/linux/netdevice.h b/include/linux/netdevice.h
 index d367760b9..db9e40e91 100644
@@ -104,10 +107,37 @@ index 7479fe2ca..c53a32a2b 100644
  {
  }
 diff --git a/net/xfrm/xfrm_device.c b/net/xfrm/xfrm_device.c
-index 4719aba33..c87021bf9 100644
+index 4719aba33..f00adda8e 100644
 --- a/net/xfrm/xfrm_device.c
 +++ b/net/xfrm/xfrm_device.c
-@@ -416,6 +416,32 @@ int xfrm_dev_policy_add(struct net *net, struct xfrm_policy *xp,
+@@ -260,11 +260,6 @@ int xfrm_dev_state_add(struct net *net, struct xfrm_state *x,
+ 		return -EINVAL;
+ 	}
+ 
+-	if (xuo->flags & XFRM_OFFLOAD_INBOUND && x->if_id) {
+-		NL_SET_ERR_MSG(extack, "XFRM if_id is not supported in RX path");
+-		return -EINVAL;
+-	}
+-
+ 	is_packet_offload = xuo->flags & XFRM_OFFLOAD_PACKET;
+ 
+ 	/* We don't yet support TFC padding. */
+@@ -306,6 +301,14 @@ int xfrm_dev_state_add(struct net *net, struct xfrm_state *x,
+ 		return (is_packet_offload) ? -EINVAL : 0;
+ 	}
+ 
++	/* With xdo_dev_packet_input, XFRM finds the interface itself. */
++	if (xuo->flags & XFRM_OFFLOAD_INBOUND && x->if_id &&
++	    !dev->xfrmdev_ops->xdo_dev_packet_input) {
++		NL_SET_ERR_MSG(extack, "XFRM if_id is not supported in RX path");
++		dev_put(dev);
++		return -EINVAL;
++	}
++
+ 	if (!is_packet_offload && x->props.flags & XFRM_STATE_ESN &&
+ 	    !dev->xfrmdev_ops->xdo_dev_state_advance_esn) {
+ 		NL_SET_ERR_MSG(extack, "Device doesn't support offload with ESN");
+@@ -416,6 +419,32 @@ int xfrm_dev_policy_add(struct net *net, struct xfrm_policy *xp,
  }
  EXPORT_SYMBOL_GPL(xfrm_dev_policy_add);
  
