@@ -145,17 +145,22 @@ def _open_running_config():
 
 
 def _refresh_steady_state():
-    """Refresh the verification lease without the commit lock when nothing is
-    pending and the published snapshot already matches the running config.
+    """Refresh the verification lease without the commit lock when the published
+    snapshot already matches the running config.
 
     VyOS commits take the commit lock non-blocking, so holding it on every tick
     makes operator commits fail at random. That includes a burst of commits: an
     expired lease is renewed here too, and a running commit is no reason to defer,
-    because a fan change sets PENDING before it reaches the running config. Any
-    doubt (pending work, read error, mismatch) defers to the locked path.
+    because a fan change sets PENDING before it reaches the running config.
+
+    The lock is for changing the snapshot or PENDING. While PENDING only waits for
+    the controller's acknowledgement there is nothing to change, and with a broken
+    fan or sensor that lasts until the repair. PENDING still times out to full
+    speed. Any doubt (read error, mismatch) defers to the locked path.
     """
     try:
-        if PENDING.exists() or not boot_marker().exists():
+        pending = PENDING.exists()
+        if not boot_marker().exists():
             return False
         conf = _open_running_config()
         if conf.get_config_tree(effective=True) is None:
@@ -163,9 +168,13 @@ def _refresh_steady_state():
         values = effective(conf.get_config_dict(PATH, effective=True, get_first_key=True))
         current, _, generation = load_snapshot_record()
         read_verification(values, generation, allow_stale=True)
-        applied = read_applied()
-        if (current != values or applied['zones'] != values or applied['generation'] != generation or
-                PENDING.exists() or not boot_marker().exists() or
+        try:
+            applied = read_applied()
+            acknowledged = applied['zones'] == values and applied['generation'] == generation
+        except (OSError, ValueError):
+            acknowledged = False
+        if (current != values or acknowledged == pending or
+                PENDING.exists() != pending or not boot_marker().exists() or
                 not boot_approved()):
             return False
         write_verification(values, generation)
