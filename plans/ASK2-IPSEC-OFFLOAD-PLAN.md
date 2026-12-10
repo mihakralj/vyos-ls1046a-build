@@ -207,7 +207,7 @@ Every frame arrived with status 0, and all buffers came back after every run. En
 - **These are upper limits.** Not tested: sustained load, physical ports, parser and classification, scatter/gather, CBC-SHA256, ESN, IPv6, NAT-T, CPU load, and an SA fed from both FMan and the CPU. SEC keeps an SA's jobs in order only among frames with the same ICID, so that last case can repeat sequence numbers (seen by the vendor).
 - **Kernel defect to fix first:** `struct ipsec_encap_pdb` in `drivers/crypto/caam/pdb.h` is not packed. Its 64-bit IV adds a 4-byte gap at offset 12 that SEC does not expect, and SEC refuses the job with status 0x40001682 (invalid setting in PDB). The vendor patches the same struct. The test module used its own packed copy with a compile-time offset check.
 - **Next bench run:** the same paths with the engine of §3a step 7 in place of the test's own descriptors, plus its teardown and a queue that overflows (512 KiB tail drop). Dropped frames must still return their buffers.
-- **Open question that could simplify the outbound path:** SEC can write bytes in front of the outer IP header from the PDB (`AOIPHO`), enough for an Ethernet header. Its output could then go straight to a port's transmit queue without an O/H port. To be tested first: what a transmit port does with a frame on which SEC reports an error, since the status field is the command field there.
+- **SEC's output never goes straight to a transmit queue.** A failed job is enqueued to the same output queue, with the error in the FD's status word (SEC RM 6.2.3). A transmit port reads that word as its command (DPAA RM table 5-28) and sends the frame. According to the manual that can be the plaintext input frame, when the output pool is empty; after a replay it is the whole decrypted packet (vendor). The vendor measured an empty pool as status `0x50000008` with address and length 0. The bench module has both cases ready (`fault=1` empty pool, `fault=2` wrong key); not run yet.
 - **Descriptor settings that worked:** `HDR_SHARE_SERIAL` without `SAVECTX`, a STORE of the PDB after each job, next header 4 in the PDB, first sequence number 1, IV counted up from the PDB; preheader with `ABS` and `ADDBUF` set (one output buffer), offset 128.
 
 ## 2g. Parity with the vendor's IPsec offload, and where to go further (source review, 2026-12-10)
@@ -238,16 +238,16 @@ Forged cross-SA traffic   possible (A280)               closed, private VLAN tag
 - **Check the ICID before arming.** FMan ports, O/H ports and CPU portals must give SEC the same ICID, or two jobs of one SA take the same sequence number; under GCM that repeats a nonce. If they differ, IPsec stays in software (A199).
 - **Ask XFRM policy for every forwarded flow.** A flow's cached route does not show the transform; the vendor forwarded 59 packets in the clear before it looked the policy up.
 - **Bound every queue that can hold a SEC output buffer**, the CPU's and a paused port's included. An empty pool stops every SA (A333, A335).
+- **An O/H port checks every frame from SEC, in both directions.** Its input queue has `A1` = 2 in context A (`0xa0000002` with the FQ override): the vendor's 210 microcode then drops and counts frames with a SEC error. Prove on the bench, with both fault cases, that our O/H setup does the same before a physical port is connected. SEC can still write the Ethernet header itself (`AOIPHO` = 14, 2 bytes of padding in the PDB), so this port may need no header rewrite.
 - **Program the outer MTU**, or full-size frames silently take the CPU path (0.07 instead of 2.54 Gbit/s).
 
 **Where ASK2 can go further, in order of value:**
 
 1. **XFRM interfaces (VyOS `vti`) in both directions.** The vendor and mainline refuse an inbound SA with an `if_id` (`xfrm_dev_state_add()`). It needs a small kernel change, and a decrypted flow may only match under the SA, interface and policies that admitted it. This is the most useful gain for VyOS, where route-based VPNs use `vti`.
 2. **More than one SA per tunnel (RFC 9611).** strongSwan 6.1.0 (`per_cpu_sas`) and the kernel (`XFRMA_SA_PCPU`) support it. With flows spread over three SAs, one tunnel could use all three DECOs: up to about 8 Gbit/s one way, or 4.2 each way, in place of 2.8. The peer must support it, and a single flow stays at one SA's rate. Children with separate subnets do the same with any peer.
-3. **No O/H port after encryption** (`AOIPHO`, §2f). Fewer steps and one shared resource less; the O/H ports cost only about 1 % in the bench, so this is for simplicity and not for speed.
-4. **A bound per SA** in place of one for all, so that one flooded tunnel does not get the others' frames refused. Many SAs together then need a limit too.
+3. **A bound per SA** in place of one for all, so that one flooded tunnel does not get the others' frames refused. Many SAs together then need a limit too.
 
-Not worth pursuing: other sharing modes for one SA. `NEVER` and `ALWAYS` allow no state between jobs, so sequence numbers repeat, and the vendor measured `WAIT` at about 0.87 Gbit/s.
+Not worth pursuing: an outbound path without the second O/H port (§2f: failed frames would be transmitted; the port costs about 1 %), and other sharing modes for one SA. `NEVER` and `ALWAYS` allow no state between jobs, so sequence numbers repeat, and the vendor measured `WAIT` at about 0.87 Gbit/s.
 
 ## 3. Tier 2 (variant C) — the T-M6-4 fast path (FMan → CAAM → FMan, zero CPU touch)
 
