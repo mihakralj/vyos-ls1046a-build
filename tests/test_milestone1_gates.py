@@ -82,7 +82,6 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         ("jool", "4.1.15-1vyos"),
         ("nat-rtsp", "0.0+5aeee02-vyos"),
         ("vyos-ipt-netflow", "2.6+6135551-vyos"),
-        ("vpp", "25.10.0-65"),
         ("strongswan", "6.1.0-2+vyos0"),
         ("strongswan-swanctl", "6.1.0-2+vyos0"),
         ("charon-systemd", "6.1.0-2+vyos0"),
@@ -92,10 +91,11 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         ("openssh-server", "1:10.6p2-1+vyos0"),
         ("openssh-sftp-server", "1:10.6p2-1+vyos0"),
         ("wireguard-tools", "1.0.20260223-2+vyos0"),
-        ("frr", "10.7.1-1"),
         ("suricata", "7.0.10-1"),
         ("vyos-http-api-tools", "2.9+mcp1"),
     ]
+    gate = _load_module("ci_verify_iso_manifest_pins", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+    pkgs += gate.read_feed_pins(REPO_ROOT).items()
     stanzas = [
         f"Package: {p}\nStatus: install ok installed\nVersion: {v}\n"
         for p, v in pkgs
@@ -240,6 +240,29 @@ def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path):
     manifest = json.loads((out / "vyos-no-mcp.release-manifest.json").read_text())
     errs = "\n".join(manifest["audit"]["errors"])
     assert "'vyos-http-api-tools'" in errs and "+mcp" in errs
+
+
+def test_iso_manifest_gate_rejects_feed_package_drift(tmp_path):
+    # T-FR-C1: the feed moved VPP from 25.10.0-65 to -68 without a commit here.
+    mod = _load_module("ci_verify_iso_manifest_feed", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+    pins = mod.read_feed_pins(REPO_ROOT)
+    assert {"vpp", "frr", "iproute2", "nftables", "libbpf1", "libxdp1"} <= set(pins)
+    assert mod.check_feed_pins(dict(pins), pins) == []
+
+    errs = mod.check_feed_pins({**pins, "vpp": "25.10.0-99"}, pins)
+    assert len(errs) == 1 and "'vpp'" in errs[0] and "25.10.0-99" in errs[0]
+    assert len(mod.check_feed_pins({k: v for k, v in pins.items() if k != "frr"}, pins)) == 1
+
+    # The gate itself fails, and a lock without pins is an error, not a pass.
+    rootfs = tmp_path / "rootfs"
+    _make_complete_rootfs(rootfs)
+    status_p = rootfs / "var/lib/dpkg/status"
+    status_p.write_text(status_p.read_text().replace(pins["vpp"], "25.10.0-99"))
+    assert mod.main(["--rootfs-dir", str(rootfs), "--out-dir", str(tmp_path / "out"),
+                     "--prefix", "vyos-drift", "--workspace", str(REPO_ROOT)]) == 1
+    (tmp_path / "versions.lock").write_text("")
+    with pytest.raises(SystemExit):
+        mod.read_feed_pins(tmp_path)
 
 
 def test_strongswan_610_pin_and_patches_present():
