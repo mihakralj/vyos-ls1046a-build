@@ -434,8 +434,9 @@ iperf3 cannot generate multicast; G01–G03 need iperf2 or a multicast packet
 generator, plus captures and per-listener counters. Include group join/leave
 and verify traffic does not leak to non-listeners. For G04–G08 include both
 ESP directions, supported cipher suites, replay/ESN and invalid-SA handling,
-rekey/expiry and encrypted MTU/fragmentation cases. Preserve the documented
-CAAM A24a GCM refusal; a crypto-engine hit alone does not prove full
+rekey/expiry and encrypted MTU/fragmentation cases. On SEC's IPsec
+protocol path GCM stays refused until the corrected descriptor passes
+(`ASK2-IPSEC-OFFLOAD-PLAN.md` §2b); a crypto-engine hit alone does not prove full
 FMan→CAAM→FMan forwarding. These lifecycle/correctness checks need captures
 and protocol tools in addition to iperf.
 

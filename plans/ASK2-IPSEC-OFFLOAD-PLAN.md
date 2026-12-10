@@ -1,6 +1,6 @@
 # ASK2 IPsec ESP hardware offload — CAAM crypto acceleration through the T-M6-4 fast path
 
-**Updated 2026-11-03 · dpaa1 · T-M6-4 / T-M6-IP1 / T-M6-IP2 · Tier 1 substrate VERIFIED on the running image; tunnel gate and Tier 2 fast path NOT STARTED.** `ask_xfrm.c`, `ask_caam.c`, and `ask_op.c` are lifecycle stubs, not ESP offload. This document owns the IPsec runbook; task priority and acceptance belong to `ASK2-MASTER-PLAN.md` §4.6.4. The 2026-09-06 inventory claimed CAAM was not built; that was wrong (see §1). QI-share and `ask.ko` still need re-verification before Tier 2 work; the O/H-port test status is corrected below.
+**Updated 2026-12-10 · dpaa1 · T-M6-4 / T-M6-IP1 / T-M6-IP2 · Tier 1 substrate VERIFIED on the running image; tunnel gate passed; fast path NOT STARTED. Section 2b holds the recommended design, 2c the measurements that confirm or change it, 2d the other services that could use CAAM.** `ask_xfrm.c`, `ask_caam.c`, and `ask_op.c` are lifecycle stubs, not ESP offload. This document owns the IPsec runbook; task priority and acceptance belong to `ASK2-MASTER-PLAN.md` §4.6.4. The 2026-09-06 inventory claimed CAAM was not built; that was wrong (see §1). QI-share and `ask.ko` still need re-verification before Tier 2 work; the O/H-port test status is corrected below.
 
 The original draft is preserved in `archive/ASK2-IPSEC-OFFLOAD-PLAN-2026-10-15.md`. Its CC-leaf classification, transport-mode parity requirement and per-feature CLI proposal are superseded. Full vendor parity requires the Tier 2 fast path, not just CAAM crypto use.
 
@@ -26,7 +26,7 @@ applied stack before selecting Tier 2 work.
 - **O/H-port substrate** — the original patches `0175`–`0184` were squashed into `0175-fman-port-oh-reenqueue-infra.patch`; `0189`–`0191` add subsequent CC and KeyGen work. The inject/capture/dump path was board-tested on `.185` on 2026-09-02: the capture FQ, configured as both default and error destination, saw nothing. Adding the `0189`/`0190` CC setup still produced no capture. The Qdrant 2026-09-03 phase 1h record reports a subsequent `.185` test with `0191`: the catch-all scheme and direct-scheme setting were observed, but the CC capture sink still saw no frames. The port default and error FQIDs were zero in that particular test, so it did not test those destinations. The patch header's "not yet board-tested" describes its introduction, not that later reported result; the Qdrant record does not identify a raw log or exact image. Whether the input FQ actually drained is unverified for both tests, for the counter-decoding reason below. Current-stack behavior remains unverified, and no working reinjection path has been demonstrated. This substrate is also a prerequisite for WireGuard P4.
 - **`ask.ko` scaffolding** — `ASK_CAP_ESP_OFFLOAD` (`include/uapi/linux/ask/ask.h:226`) and `ASK_ACT_TO_CAAM`/`ASK_ACT_TO_OP` (`include/ask_internal.h`) are reserved bits. `ask_hw.c` (~line 1461) hard-rejects both action flags unconditionally today — the reservation is real, the wiring is not. `ask_xfrm_init/exit`, `ask_caam_init/exit`, `ask_op_init/exit` are lifecycle-only stubs (`ask_xfrm.c`, `ask_caam.c`, `ask_op.c`); the one functional entry point, `ask_xfrm_state_add()`, unconditionally returns `-EOPNOTSUPP`.
 - **Reusable HM infra** — the HMTD/HMCT header-manipulation engine and NADEN CC-leaf chaining built for VLAN (`plans/archive/ASK2-VLAN-REARCH.md` §2/§4) are silicon-validated and explicitly flagged there as reusable for "IPsec ESP encap" (`plans/OFFLOAD-CAPABILITY-PLAN.md` §1.7). Tier 2 does not need to invent this piece.
-- **Binding rules** (`plans/ASK2-MASTER-PLAN.md` §2/§4.6.4): XFRM `xfrmdev_ops` is the sole SA authority; never infer SAs from conntrack or add a shadow daemon. Start AES-CBC-SHA256; preserve the CAAM A24a GCM refusal until independently resolved. Advertise `NETIF_F_HW_ESP` last. Never expose keys in diagnostics or persist them outside XFRM.
+- **Binding rules** (`plans/ASK2-MASTER-PLAN.md` §2/§4.6.4): XFRM `xfrmdev_ops` is the sole SA authority; never infer SAs from conntrack or add a shadow daemon. In the SEC protocol path (Tier 2) start with AES-CBC-SHA256 and refuse GCM until the corrected descriptor passes on this board (A24a, §2b). Advertise `NETIF_F_HW_ESP` last. Never expose keys in diagnostics or persist them outside XFRM.
 
 **Historical O/H injector limitation (source audit, 2026-11-03).** The injector in `0175-fman-port-oh-reenqueue-infra.patch` creates a zero-filled 64-byte buffer with an Ethernet header declaring IPv4, but leaves the IP version and IHL at zero; it is not a valid IPv4 packet. Its FD has `bpid=0xff`, offset zero and cleared command fields, and the buffer is mapped `DMA_TO_DEVICE`. The helper deliberately leaves the allocation and mapping outstanding, while its capture callback only logs and consumes the FD. Its input-FQ teardown also calls `qman_destroy_fq()` without first quiescing the scheduled object and ignores `qman_release_fqid()`'s return; the success log alone does not establish clean teardown. These facts do not establish why the hardware test missed, but the result does not prove that a valid packet with a production-compatible FD fails. Do not reuse this diagnostic as a production or repeated-load path; a new experiment needs a validated packet and explicit DMA, headroom, completion and queue ownership.
 
@@ -83,19 +83,84 @@ No FMan/ASK2 changes. Steps 1–3 were completed on 2026-10-16 (no build change 
 
 **Measurement point after Tier 1:** publish crypto-use proof, throughput and CPU against software on the same rig. This can be an independent delivery, but the full-parity objective remains open until Tier 2 passes.
 
-## 2b. Tier 1.5 — sink → CAAM QI → egress (proposed 2026-11-02, master plan §4.8 item 2)
+## 2b. Which fast path to build (T-OA-C2, recommended 2026-12-10, waiting for the measurements in 2c)
 
-A middle path between software XFRM with CAAM math (tier 1) and the full FMan → CAAM → FMan path through an O/H port (tier 2). It reuses what the WireGuard fast path proved on silicon: an ehash record steers an ESP-bound flow (or, on receive, the ESP flow of an SA) to a software sink FQ; the sink drains frames without an sk_buff; frames leave through a per-port no-confirm TX FQ. Instead of sealing on the A72s, the sink builds the ESP header and trailer in the frame's own DPAA buffer and enqueues it to CAAM through QI with a per-SA shared descriptor (`caam_qi_ext_consumer_register()`, patch `0134`, redirecting the response FQ to a second sink); the response sink transmits. The CPU does header work and two enqueues per packet; CAAM does the crypto.
+**Recommendation: steer ESP flows to the CPU fast path that WireGuard uses, and encrypt with the CPU's AES instructions (variant B). Do not build the CAAM variants (A and C) for throughput.** The reason is the speed of the crypto engine itself:
 
-Why before tier 2: no O/H port, no FMan header manipulation, no multi-table dispatch; the unproven O/H forwarding path is not needed. Why after tier 1: tier 1's measured CAAM throughput through the crypto API is the ceiling this path can approach, and it validates the SA/descriptor handling. Binding rules stay: XFRM is the only SA authority (records are created from XFRM state, never inferred), keys never leave the kernel, AES-CBC-SHA256 first, the A24a GCM refusal stands. Prerequisite: the shared substrate (master §4.8 item 1), so IPsec does not fork the WireGuard code. Open questions: whether QI can take a simple (non-compound) FD from a sink buffer with the needed head/tailroom, how replay state and ESN sequence numbers stay owned by XFRM, and the per-flow core cap (ORP, master §4.8 item 4).
+```text
+                                                        Gbit/s
+Vendor ASK, FMan -> SEC -> FMan, GCM, 1 tunnel           2.49
+Vendor ASK, the same, 4 tunnels / both directions        2.47 / 2.51
+Vendor ASK, SEC offered ~10 Gbit/s on one SA             ~2.4 encrypted
+VyOS today, CAAM job rings, GCM, 1 tunnel up / down      1.61 / 1.03
+VyOS today, the same, 4 tunnels up / down                2.44 / 1.23
+One A72 core, AES-128-GCM / AES-256-GCM                  4.40 / 3.85
+One A72 core, AES-128-CBC then HMAC-SHA256               ~2.7
+One A72 core, ChaCha20-Poly1305                          1.97
+VyOS WireGuard fast path (ChaCha20), 1 tunnel up / down  4.70 / 4.75
+```
 
-## 3. Tier 2 — the T-M6-4 fast path (FMan → CAAM → FMan, zero CPU touch)
+Sources: `benchmarks/mono-gateway-performance.csv`; the vendor's `docs/flowtable/ipsec.md` for the overload test; the per-core lines are `openssl speed`, 1408-byte blocks, one process at nice 19 on DUT2 while other tests ran, so they are lower bounds. The CBC line is calculated from separate AES-128-CBC (1142 MB/s) and HMAC-SHA256 (489 MB/s) runs.
+
+The vendor's result does not rise with more tunnels or directions, so about 2.5 Gbit/s looks like the limit of SEC for packet-sized ESP on this chip. Step `raw` in 2c checks that on our kernel. One core does AES-GCM faster than that, and 2.2 times faster than the ChaCha20-Poly1305 that limits the WireGuard path.
+
+- **A. Steer → CPU builds ESP → CAAM QI → transmit** (the former Tier 1.5). Bounded by SEC, and the CPU still handles every packet. It also depends on `caam_qi_ext_consumer_register()` (patch `0134`), whose drain and release paths have known unfixed lifetime problems: `empty_caam_fq()` reports success while jobs are still outstanding, and register and release publish the new queue before the old one is empty.
+- **B. Steer → CPU builds ESP and encrypts in one pass → transmit.** Same steering, queues, order restoration and transmit slots as `dpaa_wgfp.c`, with AES-GCM in place of ChaCha20-Poly1305. No CAAM, O/H port or FMan header manipulation. The CPU knows which SA decrypted a packet, so the inbound policy check stays in software and correct. Expected to exceed the WireGuard path; not measured.
+- **C. FMan → SEC → FMan** (Tier 2, §3). Bounded by SEC at about 2.5 Gbit/s, but leaves the CPU almost idle. It needs an O/H port path that has never worked here, and it inherits two problems the vendor had to solve: a shared offline-port table forwards a packet without proving which SA decrypted it, so one authenticated peer can forge another peer's inner flow (vendor A280/A287), and the first fix for that wedged the whole FMan (vendor A276). Keep it as the option for a router that must have its CPU free at 2.5 Gbit/s or less.
+
+Rules for variant B: XFRM stays the only SA authority, and flows are created from XFRM state and policy, never inferred. Sequence numbers, ESN and the replay window stay in `xfrm_state`; the transmit side reserves numbers from it atomically, as WireGuard does with its nonce counter, and an SA is never numbered by two owners. Two packets with the same GCM sequence number and key break the cipher, so a path that cannot prove single ownership must not transmit. Keys never leave the kernel. AES-GCM first, then AES-CBC with HMAC-SHA256. The shared steering layer (`dpaa_steer`, master §4.8 item 1) comes first, so IPsec does not fork the WireGuard code.
+
+Because variant B encrypts on the CPU, it must not set `NETIF_F_HW_ESP` or use strongSwan `hw_offload`. Like WireGuard, it follows the port's `offload ipv4|ipv6` setting. The `xfrmdev_ops` hooks in `ask_xfrm.c` belong to variant C only.
+
+**A24a is a descriptor error in the vendor code, not a chip erratum.** The vendor first refused GCM because SEC corrupted authentication tags and repeated sequence numbers under load (vendor `9cd027c1`). The cause was the shared-descriptor header (vendor `451bc18e`): `HDR_SAVECTX` carried GCM state into the next packet, and the per-SA state was not written back by every job. `HDR_SHARE_WAIT` without `HDR_SAVECTX`, plus a write-back of the whole PDB, fixed it: no failed tags, and 0.086 % repeated sequence numbers against 0.154 % for CBC. It affects only SEC's IPsec protocol descriptors, which exist in variant C alone. The kernel's own GCM descriptors (`cnstr_shdsc_gcm_*`, `cnstr_shdsc_rfc4106_*`) never set `HDR_SAVECTX`, and software does the numbering there. If variant C is built, GCM stays refused until that descriptor passes the same test here.
+
+## 2c. Measurements before any code
+
+`bin/testrig-ipsec-crypto.sh` compares what routed ESP can do today without new code. It needs a free DUT and ends with a reboot. `RIG_NS` selects the second DUT.
+
+```text
+Step    Question
+raw     What is SEC's own limit, through job rings and QI, against the CPU?
+caam    What does the shipped setup do?
+spread  Does moving the job-ring interrupts off CPU0 help?
+ce      What does the CPU do alone?
+pcrypt  What does the CPU do when one SA's packets are spread over all cores?
+```
+
+- If `spread`, `ce` or `pcrypt` beats `caam` in both directions, ship that setting first: it needs a boot-time setting, not a driver. `pcrypt` is already built as a module.
+- If `raw` shows SEC far above 2.5 Gbit/s with packet-sized requests, the reason for rejecting variant A is gone. Reopen the choice.
+- Otherwise start variant B, after the merge to `main`.
+
+## 2d. Other services that could use CAAM
+
+Checked in the 6.18.67 source and on DUT2. The kernel prefers CAAM wherever the caller accepts an asynchronous driver.
+
+```text
+Service                        Today                      Assessment
+Random numbers                 CAAM                       Keep.
+IPsec                          CAAM job rings             See 2b and 2c.
+OpenVPN with DCO (ovpn)        CAAM when AES-GCM          Same question as IPsec: measure, then use one setting for all.
+MACsec                         CAAM                       The same.
+Kernel TLS                     CAAM if it were used       No service in the image is configured for it.
+OpenVPN without DCO, HTTPS,    CPU (OpenSSL)              Leave. Its AF_ALG engine offers only AES-CBC and adds system calls
+SSH, IKE                                                  to each request; the CPU's own instructions are faster.
+RSA signatures                 CPU, 174/s (2048 bit)      CAAM's RSA is for kernel callers only. ECDSA P-256 certificates
+                                                          give 8,714/s on one core without any new code.
+Encrypted config (dm-crypt)    CPU                        Leave. dm-crypt refuses drivers that allocate memory per request,
+                                                          and CAAM's do.
+WireGuard                      CPU fast path              Not possible: this SEC has no ChaCha20 or Poly1305.
+SRTP, WPA2, PDCP               not used                   SEC supports them; the image has no such service.
+```
+
+So the remaining question is the same for IPsec, OpenVPN DCO and MACsec: is CAAM at priority 3000 the right default over the CPU at 300? Section 2c answers it for ESP. OpenVPN DCO and MACsec need one run each with the winner before a default changes for them.
+
+## 3. Tier 2 (variant C) — the T-M6-4 fast path (FMan → CAAM → FMan, zero CPU touch)
 
 ### 3a. Phase 1 — land the XFRM/CAAM stubs for real (still no O/H port)
 
 6. Implement `ask_xfrm_state_add/delete/update` as `xdo_dev_state_*` hooks: XFRM owns SA lifetime; `ask.ko` mirrors an offloadable SA into a CAAM shared descriptor + PDB. Unsupported algorithms, resource shortage or failed readback return framework fallback before `in_hw` (`plans/ASK2-MASTER-PLAN.md` §4.6.1).
 7. Implement `ask_caam_init`/`ask_caam_exit` to allocate a `caam_drv_ctx` per offloaded SA via the existing `caamalg_qi.c` path — this needs no new CAAM-side descriptor code, only the QI-share hooks from step 9.
-8. **T-M6-IP1 suite matrix.** AES-CBC-SHA256 only, first landing. Reject GCM/AES-CCM at SA-install time — this is the pre-existing binding refusal for the CAAM A24a erratum, not a new decision to make here.
+8. **T-M6-IP1 suite matrix.** AES-CBC-SHA256 only, first landing. Reject GCM/AES-CCM at SA-install time — the cause of A24a and the corrected descriptor header are in §2b; GCM follows once that passes here.
 9. **Board-validate `0134-caam-qi-share.patch` for the first time.** Its `caam_qi_ext_consumer_register()`/`_release()` swap-and-drain dance has never run against live traffic. This is now the actual critical-path item — everything in Phase 2 assumes it works. De-risk it standalone (e.g. redirect a CAAM QI response FQ to a debugfs-owned sink FQ and confirm frames land there, mirroring the O/H-port `capture_init` pattern from patch 0183) before building anything on top of it.
 10. **Gate (subset of T-M6-IP2).** SA add/delete/update against a real strongSwan peer (not a synthetic descriptor test); rekey overlap; expiry; sequence/anti-replay correctness; confirm no key material reaches debugfs, dmesg, or logs.
 
