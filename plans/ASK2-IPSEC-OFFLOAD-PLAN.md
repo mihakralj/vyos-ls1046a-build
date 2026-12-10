@@ -126,7 +126,7 @@ CAAM QI, 1408 B            1.20 (30%)   1.95 (50%)   3.08 (83%)   3.61 (99%)
 CPU, 1408 B                1.05 (26%)   2.05 (51%)   3.06 (76%)   3.99 (99%)
 ```
 
-SEC encrypts about 9.2 Gbit/s in total and 3.4 with one key, and the total stops growing at three keys, as three DECOs with `SERIAL` sharing predict. The 1408-byte rows show the cost of submitting requests from user space through AF_ALG, not SEC's limit: the CPU is full. SEC's own limit at packet size is not measured. The vendor's ~2.4 Gbit/s on one SA suggests about 7 over three or more.
+SEC encrypts about 9.2 Gbit/s in total and 3.4 with one key, and the total stops growing at three keys, as three DECOs with `SERIAL` sharing predict. The 1408-byte rows show the cost of submitting requests from user space through AF_ALG, not SEC's limit: the CPU is full. SEC's own rate at packet size is in §2f: 2.8 Gbit/s on one SA, about 8 over three or more.
 
 **Routed ESP**, one AES-128-GCM tunnel, 1380-byte route MTU, fastest of three 10 s runs with the median CPU load. `caam` and `spread` ran on the cold boot, `ce` and `pcrypt` on a warm one:
 
@@ -140,9 +140,9 @@ pcrypt, CPU on all cores   1.76 (81%)    1.64 (74%)     1.13 (75%)      1.00 (83
 
 No provider beats `caam` in both directions, so the shipped setting stays. Four different ways to encrypt end near the same rates, because the crypto is not what limits them. A CPU profile of the `caam` case (1.68 Gbit/s up) has no cipher among its top functions: about 60 % is receive, firewall, forwarding and ESP output, about 30 % is the CAAM completion that finishes and transmits the packet, and CAAM's own driver, DMA mapping and IV code are about 6 %.
 
-**Conclusion: build variant C, FMan → SEC → FMan.** It is the only design that removes the per-packet CPU work, and SEC is fast enough to be worth it. Its limits are one SA (3.4 Gbit/s at most, about 2.4 expected with full-size packets) and SEC's total, which both directions share. Variant B stays the fallback if the O/H port cannot be made to work; a single SA could be faster there, at the cost of the whole CPU.
+**Conclusion: build variant C, FMan → SEC → FMan.** It is the only design that removes the per-packet CPU work, and SEC is fast enough to be worth it. Its limits are one SA (2.8 Gbit/s in each direction with 1400-byte packets, §2f) and SEC's total, which both directions share. Variant B stays the fallback if the O/H port cannot be made to work; a single SA could be faster there, at the cost of the whole CPU.
 
-**Order of work for C:** (1) frames through an O/H port: **works, §2e**, still to do with a valid IP packet and a parser result without errors; (2) one frame O/H → SEC → O/H with a fixed test key; (3) the SA lifecycle through `xfrmdev_ops`; (4) the ESP class in the FMan tables and the post-decrypt SA check. Nothing from (3) on starts before (1) and (2) pass on a cold boot.
+**Order of work for C:** (1) frames through an O/H port: **works, §2e**, still to do with the parser on and a result without errors; (2) O/H → SEC → O/H with a fixed test key: **works, §2f**; (3) the SA lifecycle through `xfrmdev_ops`; (4) the ESP class in the FMan tables and the post-decrypt SA check. (1) and (2) passed on a cold boot, so (3) can start after the merge to `main`.
 
 ## 2d. Other services that could use CAAM
 
@@ -182,9 +182,31 @@ F  FMBM_OFNE 0x00500002, no parser                    1         1         0
 G  500 more frames with the settings of F             500       500       not checked
 ```
 
-B and D include the frame left waiting by A and C. Status 0x20 is the expected header error: the test frame announces IPv4 and has no IP header. No discard or error counter moved, and all other ports kept working. Not tested: a valid packet through the parser, classification, frames in BMan buffers, scatter/gather, load, graceful stop.
+B and D include the frame left waiting by A and C. Status 0x20 is the expected header error: the test frame announces IPv4 and has no IP header. No discard or error counter moved, and all other ports kept working. Not tested here: a valid packet through the parser, classification, scatter/gather. Valid packets in BMan buffers, bursts and a clean stop followed in §2f.
 
 The fix belongs in `fman_port_enable()` and `fman_port_disable()`, which refuse O/H ports today; `fman_port_oh_enable()` then calls them and also gets the busy wait on stop. It changes the image, so it waits for the merge to `main`. Two further differences from the SDK did not matter for this test and should follow it: `FMBM_OFCA` lacks the mode bits `0x000c0000`, and the SDK fetches only the header (`0x208`) where we fetch the whole frame (`0x20c`).
+
+## 2f. O/H → SEC → O/H (2026-12-10, DUT2, image `2026.12.10-0229-frontier`, cold boot)
+
+A test module, not part of any image, sent valid IPv4/UDP packets through the path. SEC ran its ESP tunnel protocol (`PCLID` 0x11) with AES-128-GCM-16 and a fixed test key, and took its output buffers from the module's own BMan pool. Both O/H ports (0x04 in front of SEC, 0x05 behind it) had `FMQM_PnC[EN]` set by the module and `FMBM_OFNE` = 0x00500002, so no parser. The path was proven with one packet first, then with bursts of up to 1024 that waited in a parked queue and were released at once. Rates count the inner packet; 1400-byte packets, 1024 per run:
+
+```text
+Path                                             SAs       Gbit/s
+CPU → SEC encrypt → CPU                          1         2.81 to 2.84
+CPU → O/H → SEC encrypt → O/H → CPU              1         2.77 to 2.80
+CPU → SEC encrypt → SEC decrypt → CPU            1 pair    2.78 to 2.82
+CPU → O/H → SEC encrypt → O/H → decrypt → CPU    1 pair    2.73 to 2.74
+CPU → SEC encrypt → CPU                          2         5.56
+CPU → SEC encrypt → CPU                          3, 4, 8   8.25, 7.84, 8.17
+CPU → SEC encrypt → SEC decrypt → CPU            2 to 8    4.15 to 4.23 in each direction
+```
+
+Every frame arrived with status 0, and all buffers came back after every run. Encrypted runs had the right sequence numbers in order; decrypted runs passed SEC's ICV and replay check and matched the original packet byte for byte. The first encrypted packet of the one-packet runs, with and without the O/H ports, was also decrypted in software and is correct.
+
+- **One SA:** 64-byte packets take 0.88 µs each and 1400-byte packets 3.96 µs, which fits about 0.7 µs per packet plus 3.5 Gbit/s. The two O/H ports add about 1 %.
+- **These are upper limits.** Not tested: sustained load, physical ports, parser and classification, scatter/gather, CBC-SHA256, ESN, IPv6, NAT-T, CPU load, and an SA fed from both FMan and the CPU. SEC keeps an SA's jobs in order only among frames with the same ICID, so that last case can repeat sequence numbers (seen by the vendor).
+- **Kernel defect to fix first:** `struct ipsec_encap_pdb` in `drivers/crypto/caam/pdb.h` is not packed. Its 64-bit IV adds a 4-byte gap at offset 12 that SEC does not expect, and SEC refuses the job with status 0x40001682 (invalid setting in PDB). The vendor patches the same struct. The test module used its own packed copy with a compile-time offset check.
+- **Descriptor settings that worked:** `HDR_SHARE_SERIAL` without `SAVECTX`, a STORE of the PDB after each job, next header 4 in the PDB, first sequence number 1, IV counted up from the PDB; preheader with `ABS` and `ADDBUF` set (one output buffer), offset 128.
 
 ## 3. Tier 2 (variant C) — the T-M6-4 fast path (FMan → CAAM → FMan, zero CPU touch)
 
@@ -192,13 +214,13 @@ The fix belongs in `fman_port_enable()` and `fman_port_disable()`, which refuse 
 
 6. Implement `ask_xfrm_state_add/delete/update` as `xdo_dev_state_*` hooks: XFRM owns SA lifetime; `ask.ko` mirrors an offloadable SA into a CAAM shared descriptor + PDB. Unsupported algorithms, resource shortage or failed readback return framework fallback before `in_hw` (`plans/ASK2-MASTER-PLAN.md` §4.6.1).
 7. Implement `ask_caam_init`/`ask_caam_exit` to allocate a `caam_drv_ctx` per offloaded SA via the existing `caamalg_qi.c` path — this needs no new CAAM-side descriptor code, only the QI-share hooks from step 9.
-8. **T-M6-IP1 suite matrix.** AES-CBC-SHA256 only, first landing. Reject GCM/AES-CCM at SA-install time — the cause of A24a and the corrected descriptor header are in §2b; GCM follows once that passes here.
+8. **T-M6-IP1 suite matrix.** AES-CBC-SHA256 only, first landing. Reject GCM/AES-CCM at SA-install time — the cause of A24a and the corrected descriptor header are in §2b; The GCM descriptor passed here in bursts of 1024 packets (§2f); GCM follows once it also passes under sustained load, where the vendor's ICV failures appeared.
 9. **Board-validate `0134-caam-qi-share.patch` for the first time.** Its `caam_qi_ext_consumer_register()`/`_release()` swap-and-drain dance has never run against live traffic. This is now the actual critical-path item — everything in Phase 2 assumes it works. De-risk it standalone (e.g. redirect a CAAM QI response FQ to a debugfs-owned sink FQ and confirm frames land there, mirroring the O/H-port `capture_init` pattern from patch 0183) before building anything on top of it.
 10. **Gate (subset of T-M6-IP2).** SA add/delete/update against a real strongSwan peer (not a synthetic descriptor test); rekey overlap; expiry; sequence/anti-replay correctness; confirm no key material reaches debugfs, dmesg, or logs.
 
 ### 3b. Phase 2 — O/H-port re-injection substrate
 
-11. **Cause found 2026-12-10 (§2e).** After the merge: the enable fix, then a test with a valid IP packet in a BMan buffer, distinct default and error queues, checked queue retirement, and a clean `pcd-snapshot` after teardown, on a cold boot. Then repeat the CC and KeyGen tests of `0189`–`0191`, which never received a frame.
+11. **Cause found 2026-12-10 (§2e).** Valid packets in BMan buffers and checked queue retirement passed with the test module (§2f). After the merge: the enable fix and the packed PDB struct, then a test with the parser on, distinct default and error queues, and a clean `pcd-snapshot` after teardown, on a cold boot. Then repeat the CC and KeyGen tests of `0189`–`0191`, which never received a frame.
 12. Define a typed ESP match/key (destination IP + SPI, direction/family and required isolation) and class-specific ehash record. Cross-check the vendor, Qdrant and current silicon specs before choosing the extraction and FE→SEC action. Resolve multi-table dispatch for coexistence; reject unsupported cases before publication.
 13. Prove the owned loop: FMan/OH → CAAM request → CAAM response → resolved egress TX FQ or required post-decrypt classification. Audit the QI-share callback/FQ contract before wiring; names in the historical draft are not proof of the correct direction. No CC lookup is assumed. Each handoff needs bounded resources, readback, inverse and software fallback.
 14. **Gate.** Single SA, unidirectional, fixed 5-tuple-equivalent (dest IP + SPI), on a sacrificial port — same de-risk discipline as `plans/archive/ASK2-VLAN-REARCH.md` §"De-risk experiments before R4": prove the mechanism on a throwaway port before touching a production port's KG scheme.
