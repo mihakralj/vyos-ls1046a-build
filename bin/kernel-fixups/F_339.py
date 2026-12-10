@@ -11,7 +11,9 @@ table:
   - the workspace of fman_pcd_fe_port_set(), unchanged.
   - flows through the existing fman_pcd_fe_flow_add()/_del().
 The port must be configured, initialised and disabled, both for attach and for
-detach. Nothing calls these functions unless IPsec steering is enabled.
+detach. Two more functions read the ICIDs of FMan ports and CPU portals: steering
+is safe only where they are equal. Nothing calls any of this unless IPsec
+steering is enabled.
 
 Applies after F-338. Idempotent; count-gated anchors.
 """
@@ -284,6 +286,96 @@ out:
 }
 EXPORT_SYMBOL_GPL(fman_pcd_fe_oh_detach);
 /* F-339-PCD-END */
+
+/*
+ * Set up an unused O/H port with a flow table and start it. miss_fqid also gets
+ * the port's error frames. Frames for the port go to queues on *channel.
+ */
+int fman_pcd_fe_oh_start(struct fman *fm, u8 hw_port_id, u32 miss_fqid, u32 *channel)
+{
+	struct fman_port *port;
+	int err;
+
+	port = fman_port_oh_prepare(fm, hw_port_id, miss_fqid);
+	if (IS_ERR(port))
+		return PTR_ERR(port);
+	err = fman_pcd_fe_oh_attach(fm, hw_port_id, miss_fqid);
+	if (err)
+		return err;
+	*channel = fman_port_get_qman_channel_id(port);
+	err = fman_port_oh_enable(port, true);
+	if (err) {
+		fman_port_oh_enable(port, false);
+		fman_pcd_fe_oh_detach(fm, hw_port_id);
+	}
+	return err;
+}
+EXPORT_SYMBOL_GPL(fman_pcd_fe_oh_start);
+
+/* The ICID in the descriptors of frames that @hw_port_id enqueues (FMBM_SPICID). */
+int fman_pcd_port_icid(struct fman *fm, u8 hw_port_id)
+{
+	if (!fm || !hw_port_id || hw_port_id >= ARRAY_SIZE(fm->liodn_offset))
+		return -EINVAL;
+	return fm->liodn_offset[hw_port_id] & 0x3ff;
+}
+EXPORT_SYMBOL_GPL(fman_pcd_port_icid);
+"""
+
+PORT_OLD = "EXPORT_SYMBOL_GPL(fman_port_lookup_oh);\n"
+PORT_NEW = PORT_OLD + r"""
+/*
+ * F-339: initialise an O/H port that nothing has used since boot, leaving it
+ * disabled. A second call with the same queue, after a failed start, returns it
+ * again: a second init would book the port's FIFO twice.
+ */
+struct fman_port *fman_port_oh_prepare(struct fman *fm, u8 port_id, u32 fqid)
+{
+	struct fman_port_params params = {};
+	struct fman_port *p, *port = NULL;
+	int err;
+
+	mutex_lock(&fman_port_active_lock);
+	list_for_each_entry(p, &fman_port_active_list, node)
+		if (p->dts_params.type == FMAN_PORT_TYPE_OH &&
+		    p->dts_params.fman == fm && p->dts_params.id == port_id)
+			port = p;
+	mutex_unlock(&fman_port_active_lock);
+	if (!port)
+		return ERR_PTR(-ENODEV);
+	if (port->bmi_regs) {
+		if (port->cfg ||
+		    ioread32be(&port->bmi_regs->oh.fmbm_ocfg) & BMI_PORT_CFG_EN ||
+		    ioread32be(&port->bmi_regs->oh.fmbm_oefqid) != fqid)
+			return ERR_PTR(-EBUSY);
+		return port;
+	}
+	params.specific_params.non_rx_params.dflt_fqid = fqid;
+	params.specific_params.non_rx_params.err_fqid = fqid;
+	err = fman_port_config(port, &params);
+	if (!err)
+		err = fman_port_init(port);
+	return err ? ERR_PTR(err) : port;
+}
+"""
+
+QMAN_OLD = "int qman_is_probed(void)\n"
+QMAN_NEW = r"""/*
+ * F-339: the ICID in the descriptors of frames that a software portal enqueues
+ * (QCSPi_ICID_CFG). The SEC keeps two frames of one SA in order only if theirs
+ * are the same.
+ */
+int qman_portal_icid(u16 channel)
+{
+	int idx = channel - QM_CHANNEL_SWPORTAL0;
+
+	if (idx < 0 || idx >= 50 || (qman_ip_rev & 0xFF00) < QMAN_REV30)
+		return -EINVAL;
+	return (qm_ccsr_in(REG_REV3_QCSP_LIO_CFG(idx)) >> 16) & 0x3ff;
+}
+EXPORT_SYMBOL_GPL(qman_portal_icid);
+
+int qman_is_probed(void)
 """
 
 LOOKUP_OLD = "\tport = fman_port_lookup_rx(fman, port_id);\n"
@@ -303,9 +395,23 @@ EDITS = {
     "include/linux/fsl/fman_pcd.h": [(
         "int fman_pcd_fe_disengage(struct fman *fm, u8 hw_port_id);\t/* F-289 */\n",
         "int fman_pcd_fe_disengage(struct fman *fm, u8 hw_port_id);\t/* F-289 */\n"
-        "/* F-339: flow table on an initialised, disabled O/H port. */\n"
+        "/* F-339: flow table on an O/H port; start() does it all for an unused one. */\n"
+        "int fman_pcd_fe_oh_start(struct fman *fm, u8 hw_port_id, u32 miss_fqid, u32 *channel);\n"
         "int fman_pcd_fe_oh_attach(struct fman *fm, u8 hw_port_id, u32 miss_fqid);\n"
-        "int fman_pcd_fe_oh_detach(struct fman *fm, u8 hw_port_id);\n", 1)],
+        "int fman_pcd_fe_oh_detach(struct fman *fm, u8 hw_port_id);\n"
+        "int fman_pcd_port_icid(struct fman *fm, u8 hw_port_id);\n", 1)],
+    FMAN + "fman_port.c": [(PORT_OLD, PORT_NEW, 1)],
+    FMAN + "fman_port.h": [(
+        "int fman_port_oh_enable(struct fman_port *port, bool enable);\n",
+        "int fman_port_oh_enable(struct fman_port *port, bool enable);\n"
+        "/* F-339 */\n"
+        "struct fman_port *fman_port_oh_prepare(struct fman *fm, u8 port_id, u32 fqid);\n", 1)],
+    "drivers/soc/fsl/qbman/qman_ccsr.c": [(QMAN_OLD, QMAN_NEW, 1)],
+    "include/soc/fsl/qman.h": [(
+        "u16 qman_affine_channel(int cpu);\n",
+        "u16 qman_affine_channel(int cpu);\n\n"
+        "/* F-339: ICID of frames enqueued on a portal, given its channel. */\n"
+        "int qman_portal_icid(u16 channel);\n", 1)],
     FMAN + "fman_pcd.c": [
         # fman_pcd_fe_port_set() and fman_pcd_fe_port_del()
         (LOOKUP_OLD, LOOKUP_NEW, 2),

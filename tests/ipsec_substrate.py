@@ -592,3 +592,134 @@ def test_xfrm_states_the_sec_cannot_run_are_refused(tmp_path):
     function = re.search(r"^int ask_xfrm_params\(.*?^}\n", XFRM.read_text(), re.M | re.S).group()
     (tmp_path / "params.h").write_text(function)
     build_and_run(tmp_path, XFRM_HARNESS)
+
+
+STEER_HARNESS = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <sys/socket.h>
+typedef uint8_t u8; typedef uint32_t u32; typedef uint64_t u64;
+enum { FLOW_OFFLOAD_XMIT_NEIGH, FLOW_OFFLOAD_XMIT_XFRM, FLOW_OFFLOAD_XMIT_DIRECT };
+enum { NFPROTO_IPV4 = 2, NFPROTO_IPV6 = 10 };
+enum { XFRM_DEV_OFFLOAD_CRYPTO = 1, XFRM_DEV_OFFLOAD_PACKET };
+enum { XFRM_DEV_OFFLOAD_IN = 1, XFRM_DEV_OFFLOAD_OUT };
+#define ETH_HLEN 14
+#define CAAM_ESP_HEADROOM 128
+#define STEER_BUF_SIZE 2048
+#define READ_ONCE(x) (x)
+#define rcu_read_lock() ((void)0)
+#define rcu_read_unlock() ((void)0)
+#define spin_lock_bh(l) ((void)0)
+#define spin_unlock_bh(l) ((void)0)
+struct net_device { int ifindex; unsigned int mtu; };
+struct xfrm_state { struct { int type, dir; struct net_device *dev; unsigned long offload_handle; } xso; };
+struct dst_entry { struct xfrm_state *xfrm; struct dst_entry *child, *path; struct net_device *dev; };
+struct rtable { struct dst_entry dst; int rt_gw_family; };
+struct flow_offload_tuple { int xmit_type, l3proto, iifidx; struct dst_entry *dst_cache; };
+struct caam_esp_sa { u32 fqid; };
+struct ask_xfrm_sa { struct ask_xfrm_sa *next; struct caam_esp_sa *sec; u64 id; };
+static struct ask_xfrm_sa *ask_xfrm_sas;
+#define list_for_each_entry(p, head, m) for (p = *(head); p; p = p->next)
+static struct { int icid; } steer = { 0x3f };
+static bool ask_ipsec_steer;
+static u32 caam_esp_sa_fqid(const struct caam_esp_sa *s) { return s->fqid; }
+static struct xfrm_state *dst_xfrm(const struct dst_entry *d) { return d->xfrm; }
+static struct dst_entry *xfrm_dst_child(const struct dst_entry *d) { return d->child; }
+static struct dst_entry *xfrm_dst_path(const struct dst_entry *d) { return d->path; }
+static void *ask_hw_get_fman(void) { return NULL; }
+static int fman_pcd_port_icid(void *fm, u8 port) { return port == 0x10 ? 0x3f : 0; }
+#include "driver.h"
+
+int main(void)
+{
+	struct net_device wan = { 7, 1500 }, other_dev = { 8, 1500 };
+	struct caam_esp_sa sec = { 0x900 };
+	struct ask_xfrm_sa sa = { NULL, &sec, 42 };
+	struct xfrm_state x = { { XFRM_DEV_OFFLOAD_PACKET, XFRM_DEV_OFFLOAD_OUT, &wan, (unsigned long)&sa } };
+	struct rtable path = { { .dev = &wan }, AF_INET };
+	struct dst_entry bundle = { &x, &path.dst, &path.dst, &wan };
+	struct flow_offload_tuple out = { FLOW_OFFLOAD_XMIT_XFRM, NFPROTO_IPV4, 3, &bundle };
+	struct flow_offload_tuple back = { FLOW_OFFLOAD_XMIT_DIRECT, NFPROTO_IPV4, 7, NULL };
+	struct flow_offload_tuple plain = { FLOW_OFFLOAD_XMIT_DIRECT, NFPROTO_IPV4, 3, NULL };
+	u64 id = 1;
+	u32 fqid = 0x123;
+
+	/* no IPsec: as before, whatever the parameter says */
+	assert(!ask_xfrm_flow(&plain, &back, &id) && !id);
+	/* steering off: neither direction may become a plain record */
+	assert(ask_xfrm_flow(&out, &back, &id) < 0 && !id);
+	assert(ask_xfrm_flow(&back, &out, &id) < 0 && !id);
+	ask_ipsec_steer = true;
+	assert(!ask_xfrm_flow(&out, &back, &id) && id == 42);
+	assert(ask_xfrm_flow(&back, &out, &id) < 0 && !id);
+#define REFUSE(lvalue, value) do { __typeof__(lvalue) old = lvalue; lvalue = value; \
+	assert(ask_xfrm_flow(&out, &back, &id) < 0 && !id); lvalue = old; } while (0)
+	REFUSE(out.l3proto, NFPROTO_IPV6);
+	REFUSE(out.dst_cache, NULL);
+	REFUSE(bundle.xfrm, NULL);
+	REFUSE(path.dst.xfrm, &x);		/* a second transform */
+	REFUSE(path.rt_gw_family, AF_INET6);
+	REFUSE(path.dst.dev, &other_dev);
+	REFUSE(x.xso.type, XFRM_DEV_OFFLOAD_CRYPTO);
+	REFUSE(x.xso.dir, XFRM_DEV_OFFLOAD_IN);
+	REFUSE(x.xso.dev, &other_dev);
+	REFUSE(x.xso.offload_handle, 0);	/* deleted */
+	REFUSE(sec.fqid, 0);			/* CPU path only */
+	REFUSE(back.iifidx, 8);
+	REFUSE(wan.mtu, 9000);			/* does not fit a buffer */
+	assert(!ask_xfrm_flow(&out, &back, &id) && id == 42);
+
+	/* publication: only a live SA, and only from a port with the CPUs' ICID */
+	assert(ask_xfrm_flow_fqid(42, 0x10, &fqid) < 0 && fqid == 0x123);
+	ask_xfrm_sas = &sa;
+	assert(ask_xfrm_flow_fqid(41, 0x10, &fqid) < 0 && fqid == 0x123);
+	assert(ask_xfrm_flow_fqid(42, 0x0a, &fqid) < 0 && fqid == 0x123);
+	assert(!ask_xfrm_flow_fqid(42, 0x10, &fqid) && fqid == 0x900);
+	return 0;
+}
+"""
+
+
+def steer_source(text):
+    return "".join(
+        re.search(rf"^(?:static )?(?:int|struct ask_xfrm_sa \*) ?{name}\(.*?^}}\n", text, re.M | re.S).group()
+        for name in ("ask_xfrm_flow", "ask_xfrm_find", "ask_xfrm_flow_fqid"))
+
+
+def test_only_flows_of_a_steerable_sa_are_steered(tmp_path):
+    (tmp_path / "driver.h").write_text(steer_source(XFRM.read_text()))
+    build_and_run(tmp_path, STEER_HARNESS)
+
+
+@pytest.mark.parametrize("old, new", [
+    ("other->xmit_type == FLOW_OFFLOAD_XMIT_XFRM ? -EOPNOTSUPP : 0", "0"),
+    ("!ask_ipsec_steer || ", ""),
+    ("xfrm_dst_child(t->dst_cache)->xfrm || ", ""),
+    ("caam_esp_sa_fqid(sa->sec) && x->xso.dev &&", "x->xso.dev &&"),
+    ("!= steer.icid", "< 0"),
+    ("if (sa->id == id)", "if (sa->id)"),
+])
+def test_the_steering_test_notices_known_mistakes(tmp_path, old, new):
+    source = steer_source(XFRM.read_text())
+    assert old in source
+    (tmp_path / "driver.h").write_text(source.replace(old, new))
+    with pytest.raises((AssertionError, subprocess.CalledProcessError)):
+        build_and_run(tmp_path, STEER_HARNESS)
+
+
+def test_every_ipsec_record_names_the_sa_queue_or_fails():
+    """Both publication paths (a new flow, a changed MAC address) end in ask_fe_flow_insert()."""
+    text = (XFRM.parent / "ask_flow_offload.c").read_text()
+    insert = re.search(r"^static int ask_fe_flow_insert\([^;{]*\)\n\{.*?^}\n", text, re.M | re.S).group()
+    check = insert.index("if (key->xfrm_id)")
+    assert insert.rindex("ask_hw_tx_fqid_live_locked") < check < insert.index("ask_fe_flow_publish(")
+    assert "action.tx_fqid =" not in insert[check:]
+    assert re.search(r"ask_xfrm_flow_fqid\(key->xfrm_id, key->port_id, &action\.tx_fqid\);\s*"
+                     r"if \(rc\) \{\s*ask_hw_flow_publish_end\(guard\);\s*return rc;", insert[check:])
+    assert len(re.findall(r"= ask_fe_flow_publish\(", text)) == 1
+    assert len(re.findall(r"= fman_pcd_fe_flow_add\(", text)) == 1
+    replace = re.search(r"^static int ask_flow_offload_replace\([^;{]*\)\n\{.*?^}\n", text, re.M | re.S).group()
+    assert replace.index("ask_flow_cookie_xfrm(") < replace.index("ask_flow_gen_next(")
