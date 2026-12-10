@@ -92,7 +92,7 @@ def test_policy_revocation_uapi_and_wiring():
     # instead of bumping global ask_policy_epoch (protecting parked flows & unrelated REPLACEs).
     neigh_fn = _slice(offload, "bool ask_flow_neigh_mac_changed(", "\nEXPORT_SYMBOL_GPL(ask_flow_neigh_mac_changed);")
     assert "ask_policy_bump_epoch(" not in neigh_fn
-    assert neigh_fn.index("\task_neigh_epoch_bump(") < neigh_fn.index("ask_flow_walk(t,")
+    assert neigh_fn.index("\task_neigh_epoch_bump(") < neigh_fn.index("ask_flow_walk_resched(t,")
     assert "ask_neigh_epoch_read(" in replace
     assert "ask_neigh_epoch_current(" in replace
     poll_fn = _slice(offload, "static void ask_flow_pending_poll_fn(", "\n/* ------------------------------------------------------------------------- */\n/* Per-block state")

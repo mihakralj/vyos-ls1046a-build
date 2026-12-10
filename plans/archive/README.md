@@ -27,6 +27,7 @@ For current state, see (in order of authority):
 
 | File | Topic | Why archived |
 |---|---|---|
+| `ASK2-PRIORITIZED-TASKS-2026-10-23.md` | Ordered task view of 2026-10-23 | Most items closed; the order is in `plans/ASK2-MASTER-PLAN.md` §3 |
 | `ASK2-MASTER-PLAN-2026-12-06.md` | Exact pre-cleanup master snapshot (v2.45.0, commit `7c9f8d71`) | Closed Oct–Nov gate narratives (G1–G5b/G8/G10, T1–T6, F-266/A14 transit history, Nov 9 G4 probe table, superseded Oct 27 LCV design), resolved §5 defect rows, and the full R&D Edge Channel (§1.4/§4.11, extracted into the proposal now archived below) pruned from the live master v2.46.0 |
 | `ASK2-MASTER-PLAN-2026-12-06-v2.46.0.md` | Exact pre-rewrite Frontier predecessor (commit `deb4ceef`) | Preserves the v2.46.0 release-line plan, its milestone structure and cross-references before the project became Frontier; superseded by `plans/ASK2-MASTER-PLAN.md` v3.0.0 |
 | `ASK2-EDGE-CHANNEL-PROPOSAL.md` | Historical R&D edge-channel proposal and 2026-12-06 static porting analysis | Folded into `plans/ASK2-MASTER-PLAN.md` §1.4 and §4.10; task IDs map from `T-EDGE-*` to `T-FR-*`; proposal retired when the whole build became Frontier |

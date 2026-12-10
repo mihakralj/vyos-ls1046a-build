@@ -1,0 +1,48 @@
+From: Miha Kralj <miha.kralj@outlook.com>
+Subject: [PATCH] ipsec: let site-to-site tunnels use hardware ESP offload
+
+strongSwan's "auto" asks the port of the local address for esp-hw-offload and
+uses software if the port or the driver refuses. ask.ko offers it only with
+ask.ipsec=1, and only for ports with "offload ipv4".
+
+diff --git a/data/templates/ipsec/swanctl/peer.j2 b/data/templates/ipsec/swanctl/peer.j2
+index f38291866..db9da0450 100644
+--- a/data/templates/ipsec/swanctl/peer.j2
++++ b/data/templates/ipsec/swanctl/peer.j2
+@@ -113,6 +113,8 @@
+                 if_id_out = {{ if_id }}
+                 ipcomp = {{ 'yes' if vti_esp.compression is vyos_defined else 'no' }}
+                 mode = {{ vti_esp.mode }}
++{#              Only a port that offers esp-hw-offload is used, the rest stays in software. No CLI node: the port offload decides. #}
++                hw_offload = auto
+ {%     if peer[0:1] == '@' %}
+                 start_action = none
+ {%     elif peer_conf.connection_type is vyos_defined('initiate') %}
+@@ -177,6 +179,7 @@
+ {%         endif %}
+                 ipcomp = {{ 'yes' if tunnel_esp.compression is vyos_defined else 'no' }}
+                 mode = {{ tunnel_esp.mode }}
++                hw_offload = auto
+ {%         if peer[0:1] == '@' %}
+                 start_action = none
+ {%         elif peer_conf.connection_type is vyos_defined('initiate') %}
+diff --git a/smoketest/scripts/cli/test_vpn_ipsec.py b/smoketest/scripts/cli/test_vpn_ipsec.py
+index 87ca56aed..b662211e7 100755
+--- a/smoketest/scripts/cli/test_vpn_ipsec.py
++++ b/smoketest/scripts/cli/test_vpn_ipsec.py
+@@ -581,6 +581,7 @@ def test_site_to_site_vti(self):
+             f'local_ts = 172.16.10.0/24,172.16.11.0/24',
+             f'remote_ts = 172.17.10.0/24,172.17.11.0/24',
+             f'ipcomp = yes',
++            f'hw_offload = auto',
+             f'start_action = none',
+             f'replay_window = 32',
+             f'if_id_in = {if_id}', # will be 11 for vti10 - shifted by one
+@@ -1128,6 +1129,7 @@ def test_site_to_site_x509(self):
+             f'if_id_out = {if_id}',
+             f'ipcomp = no',
+             f'mode = tunnel',
++            f'hw_offload = auto',
+             f'start_action = start',
+         ]
+         for line in swanctl_lines:

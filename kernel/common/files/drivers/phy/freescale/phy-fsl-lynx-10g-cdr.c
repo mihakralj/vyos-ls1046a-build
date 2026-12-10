@@ -1,30 +1,32 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Freescale LS1046A Lynx 10G SerDes SGMII CDR-lock recovery watchdog.
+ * Freescale LS1046A Lynx 10G SerDes SGMII & XFI CDR/link recovery watchdog.
  *
  * Mainline Linux lacks a Lynx 10G SerDes driver for LS1046A. Under extended
- * uptime (especially after warm reboots), an SGMII lane's RX CDR can lose
- * lock (LNaTCSR3.CDR_LCK clears, LNaRECR1 rails to 0x1F) and silently drop
- * RX frames indefinitely even while copper link remains up. Neither PHY
- * SGMII re-AN nor FMan PCS reset clears the SerDes RX CDR. Pulsing active-low
- * LNaGCR0.RRST (BIT(22)) and TRST (BIT(21)) together for >=50 ns, as NXP's
- * phy-fsl-lynx-10g.c lynx_10g_lane_halt()/reset() do, restores CDR lock and
- * makes the PHY resynchronise; RRST alone can relock the CDR and still leave
- * the PHY's SGMII receiver down.
+ * uptime (especially after warm reboots or independent refclk PPM drift), a
+ * SerDes lane's adaptive RX equalizer / CDR can walk off:
+ *   1. SGMII CDR unlock (#53): LNaTCSR3.CDR_LCK clears and LNaRECR1 rails to
+ *      0x1F, silently dropping RX frames while copper PHY link stays up.
+ *   2. SGMII / XFI link-stuck wedge (#53, #54): LNaTCSR3.CDR_LCK stays 1 while
+ *      SGMII AN / PCS sync or 10GBASE-R 64b/66b BLOCK_LOCK is lost, leaving
+ *      MAC carrier stuck down despite live copper PHY link or XFI CDR lock.
+ *   3. SGMII / XFI carrier-flap storm (#53, #54): as LNaRECR1 approaches its
+ *      rail, transient symbol/block errors latch PCS LSTATUS low and phylink
+ *      cycles carrier down/up within ~60-100 us every few seconds for hours.
  *
- * The lane can also keep CDR lock while the PHY's SGMII receiver and the PCS
- * autonegotiation have lost sync. For lanes named in the DT property
- * "fsl,lane-macs" the watchdog therefore also resets a lane whose port has
- * been up with PHY copper link but no MAC carrier for LYNX_10G_LINK_STUCK_TICKS
- * polls, backing off while it stays stuck.
+ * Pulsing active-low LNaGCR0.RRST (BIT(22)) and TRST (BIT(21)) together for
+ * >=50 ns, matching NXP phy-fsl-lynx-10g.c lynx_10g_lane_halt()/reset(),
+ * restores CDR lock, equalizer adaptation, and PCS sync without disturbing
+ * sibling lanes.
  *
  * This driver binds directly to the SerDes CCSR nodes (0x01EA0000 / 0x01EB0000)
  * without registering a generic PHY provider, so FMan mEMAC never calls
- * phy_power_off() or alters RCW lane configuration. Only active SGMII lanes
- * (PROTS==0x01, RRST==TRST==1, RX_PD==0) are monitored; PCIe, XFI, and powered-down
+ * phy_power_off() or alters RCW lane configuration. Empty SFP+ cages, disabled
+ * remote XFI peers (CDR_LCK==0), VPP-bound ports, PCIe lanes, and powered-down
  * lanes are never touched.
  */
 
+#include <linux/atomic.h>
 #include <linux/bitfield.h>
 #include <linux/bits.h>
 #include <linux/delay.h>
@@ -36,6 +38,7 @@
 #include <linux/netdevice.h>
 #include <linux/of.h>
 #include <linux/of_mdio.h>
+#include <linux/of_net.h>
 #include <linux/phy.h>
 #include <linux/platform_device.h>
 #include <linux/rtnetlink.h>
@@ -50,21 +53,25 @@
 
 static bool enabled = true;
 module_param(enabled, bool, 0644);
-MODULE_PARM_DESC(enabled, "Enable periodic LS1046A SGMII CDR-lock watchdog (default: true)");
+MODULE_PARM_DESC(enabled, "Enable periodic LS1046A SerDes CDR/link watchdog (default: true)");
 
 static unsigned int poll_ms = LYNX_10G_CDR_DEFAULT_POLL_MS;
 module_param(poll_ms, uint, 0644);
-MODULE_PARM_DESC(poll_ms, "CDR-lock poll interval in milliseconds (100..60000, default: 1000)");
+MODULE_PARM_DESC(poll_ms, "CDR/link poll interval in milliseconds (100..60000, default: 1000)");
 
 struct lynx_10g_cdr_priv {
 	struct device *dev;
 	void __iomem *base;
 	bool little_endian;
-	u8 lane_mask;
+	u8 sgmii_mask;	/* active SGMII lanes polled for CDR_LCK==0 (status mon=1) */
+	u8 xfi_mask;	/* active XFI lanes discovered at probe */
+	u8 poll_mask;	/* all lanes polled by workqueue (sgmii_mask | mapped XFI) */
 	struct mutex lock;
 	struct delayed_work cdr_work;
+	struct notifier_block netdev_nb;
 	struct lynx_10g_lane_state lanes[LYNX_10G_NUM_LANES];
-	/* PHY node of the MAC on each lane, from "fsl,lane-macs" (may be NULL) */
+	/* MAC OF node and optional copper PHY OF node per lane from "fsl,lane-macs" */
+	struct device_node *lane_mac_np[LYNX_10G_NUM_LANES];
 	struct device_node *lane_phy_np[LYNX_10G_NUM_LANES];
 };
 
@@ -111,37 +118,77 @@ static unsigned int lynx_10g_poll_interval_ms(void)
 }
 
 /*
- * Sample whether the lane's port is up with copper link but no MAC carrier.
- * rtnl keeps phydev->attached_dev stable (connect and disconnect run under
- * it); if rtnl is busy this tick is skipped rather than waited for.
+ * Sample link health and carrier_down_count for a lane mapped via
+ * "fsl,lane-macs". Uses rtnl_trylock() so netdev/phydev attachment stays
+ * stable without blocking the power-efficient workqueue if rtnl is contended.
  */
 static enum lynx_10g_link_state
-lynx_10g_lane_link_state(struct lynx_10g_cdr_priv *priv, unsigned int lane)
+lynx_10g_lane_link_sample(struct lynx_10g_cdr_priv *priv, unsigned int lane,
+			  u32 *carrier_downs)
 {
 	enum lynx_10g_link_state ret = LYNX_10G_LINK_UNKNOWN;
-	struct phy_device *phydev;
 	struct net_device *ndev;
-	bool link;
+	struct phy_device *phydev;
+	bool signal_ok;
 
-	if (!priv->lane_phy_np[lane])
+	*carrier_downs = 0;
+	if (!priv->lane_mac_np[lane])
 		return LYNX_10G_LINK_UNKNOWN;
 
-	phydev = of_phy_find_device(priv->lane_phy_np[lane]);
-	if (!phydev)
+	if (priv->lane_phy_np[lane]) {
+		phydev = of_phy_find_device(priv->lane_phy_np[lane]);
+		if (!phydev)
+			return LYNX_10G_LINK_UNKNOWN;
+
+		if (rtnl_trylock()) {
+			ndev = phydev->attached_dev;
+			if (ndev) {
+				mutex_lock(&phydev->lock);
+				signal_ok = phydev->link;
+				mutex_unlock(&phydev->lock);
+				*carrier_downs = (u32)atomic_read(&ndev->carrier_down_count);
+				if (!netif_running(ndev) || !signal_ok)
+					ret = LYNX_10G_LINK_NO_SIGNAL;
+				else if (!netif_carrier_ok(ndev))
+					ret = LYNX_10G_LINK_STUCK;
+				else
+					ret = LYNX_10G_LINK_OK;
+			}
+			rtnl_unlock();
+		}
+		put_device(&phydev->mdio.dev);
+		return ret;
+	}
+
+	/*
+	 * XFI SFP+ port (no board phy-handle). Returns NULL when unbound from
+	 * kernel fsl_dpa (e.g. owned by VPP DPDK PMD).
+	 */
+	ndev = of_find_net_device_by_node(priv->lane_mac_np[lane]);
+	if (!ndev)
 		return LYNX_10G_LINK_UNKNOWN;
 
 	if (rtnl_trylock()) {
-		ndev = phydev->attached_dev;
-		if (ndev) {
-			mutex_lock(&phydev->lock);
-			link = phydev->link;
-			mutex_unlock(&phydev->lock);
-			ret = netif_running(ndev) && link && !netif_carrier_ok(ndev) ?
-			      LYNX_10G_LINK_STUCK : LYNX_10G_LINK_OK;
+		if (ndev->reg_state == NETREG_REGISTERED && !ndev->rtnl_link_ops) {
+			u32 tcsr3 = lynx_10g_mmio_read32(priv, LYNX_10G_LNaTCSR3(lane));
+
+			signal_ok = !!(tcsr3 & LYNX_10G_LNaTCSR3_CDR_LCK);
+			if (signal_ok && ndev->phydev) {
+				mutex_lock(&ndev->phydev->lock);
+				signal_ok = ndev->phydev->link;
+				mutex_unlock(&ndev->phydev->lock);
+			}
+			*carrier_downs = (u32)atomic_read(&ndev->carrier_down_count);
+			if (!netif_running(ndev) || !signal_ok)
+				ret = LYNX_10G_LINK_NO_SIGNAL;
+			else if (!netif_carrier_ok(ndev))
+				ret = LYNX_10G_LINK_STUCK;
+			else
+				ret = LYNX_10G_LINK_OK;
 		}
 		rtnl_unlock();
 	}
-	put_device(&phydev->mdio.dev);
+	put_device(&ndev->dev);
 
 	return ret;
 }
@@ -157,23 +204,34 @@ static void lynx_10g_cdr_work_fn(struct work_struct *work)
 		for (lane = 0; lane < LYNX_10G_NUM_LANES; lane++) {
 			struct lynx_10g_lane_state *st = &priv->lanes[lane];
 			struct lynx_10g_cdr_event ev = {};
-			enum lynx_10g_cdr_action act;
+			enum lynx_10g_cdr_action act = LYNX_10G_CDR_NONE;
 
-			if (!(priv->lane_mask & BIT(lane)))
+			if (!(priv->poll_mask & BIT(lane)))
 				continue;
 
-			act = lynx_10g_cdr_poll_lane(&lynx_10g_mmio_ops, priv,
-						     lane, st, &ev);
+			if (priv->sgmii_mask & BIT(lane))
+				act = lynx_10g_cdr_poll_lane(&lynx_10g_mmio_ops,
+							     priv, lane, st, &ev);
+
 			if (act == LYNX_10G_CDR_NONE ||
 			    act == LYNX_10G_CDR_PASSIVE_RECOVERY) {
-				if (act == LYNX_10G_CDR_NONE)
-					act = lynx_10g_link_poll_lane(&lynx_10g_mmio_ops,
-						priv, lane, st,
-						lynx_10g_lane_link_state(priv, lane));
+				if (act == LYNX_10G_CDR_NONE &&
+				    priv->lane_mac_np[lane]) {
+					u32 downs = 0;
+					enum lynx_10g_link_state ls;
+
+					ls = lynx_10g_lane_link_sample(priv, lane,
+								       &downs);
+					act = lynx_10g_link_poll_lane_sample(
+						&lynx_10g_mmio_ops, priv, lane,
+						st, ls, downs);
+				}
 			} else {
 				/* give the CDR reset time before judging the link */
 				st->link_stuck_ticks = 0;
+				lynx_10g_flap_rearm_settle(st);
 			}
+
 			switch (act) {
 			case LYNX_10G_CDR_RELOCKED:
 				st->unlocked_logged = false;
@@ -203,14 +261,31 @@ static void lynx_10g_cdr_work_fn(struct work_struct *work)
 				break;
 			case LYNX_10G_LINK_RESET:
 				dev_warn_ratelimited(priv->dev,
-					"lane %c: port up with PHY link but no carrier for %us (CDR locked), lane reset (total=%llu, next in %us if still down)\n",
-					'A' + lane, LYNX_10G_LINK_STUCK_TICKS,
+					"lane %c: port up with %s link but no carrier for %us (CDR locked), lane reset (total=%llu, next in %us if still down)\n",
+					'A' + lane,
+					priv->lane_phy_np[lane] ? "PHY" : "XFI",
+					LYNX_10G_LINK_STUCK_TICKS,
 					st->link_resets, st->link_backoff_ticks);
 				break;
 			case LYNX_10G_LINK_RECOVERED:
 				dev_info(priv->dev,
 					 "lane %c: carrier back after lane reset (total=%llu)\n",
 					 'A' + lane, st->link_resets);
+				break;
+			case LYNX_10G_LINK_FLAP_RESET:
+				dev_warn_ratelimited(priv->dev,
+					"lane %c: carrier micro-flapped %u times in %us (%s signal up), lane reset (total=%llu, flaps=%llu, cooldown=%us)\n",
+					'A' + lane, st->flap_last_downs,
+					st->flap_last_window,
+					priv->lane_phy_np[lane] ? "PHY" : "XFI",
+					st->link_resets, st->link_flaps,
+					st->flap_backoff_ticks);
+				break;
+			case LYNX_10G_LINK_FLAP_RECOVERED:
+				dev_info(priv->dev,
+					 "lane %c: carrier stable after flap reset (total=%llu, flaps=%llu)\n",
+					 'A' + lane, st->link_resets,
+					 st->link_flaps);
 				break;
 			default:
 				break;
@@ -240,16 +315,18 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 		const struct lynx_10g_lane_state *st = &priv->lanes[lane];
 
 		len += sysfs_emit_at(buf, len,
-			"lane %c: mon=%u sgmii=%u gcr0=0x%08x recr1=0x%08x tcsr0=0x%08x tcsr1=0x%08x tcsr3=0x%08x cdr_lck=%u resets=%llu ok=%llu fail=%llu glitches=%llu backoff=%u mac=%u link_resets=%llu link_backoff=%u\n",
+			"lane %c: mon=%u sgmii=%u gcr0=0x%08x recr1=0x%08x tcsr0=0x%08x tcsr1=0x%08x tcsr3=0x%08x cdr_lck=%u resets=%llu ok=%llu fail=%llu glitches=%llu backoff=%u mac=%u link_resets=%llu link_backoff=%u xfi=%u link_flaps=%llu\n",
 			'A' + lane,
-			!!(priv->lane_mask & BIT(lane)),
+			!!(priv->sgmii_mask & BIT(lane)),
 			lynx_10g_lane_is_active_sgmii(gcr0),
 			gcr0, recr1, tcsr0, tcsr1, tcsr3,
 			!!(tcsr3 & LYNX_10G_LNaTCSR3_CDR_LCK),
 			st->resets, st->relock_ok, st->relock_fail,
 			st->glitches, st->backoff_ticks,
-			!!priv->lane_phy_np[lane], st->link_resets,
-			st->link_backoff_ticks);
+			!!priv->lane_mac_np[lane], st->link_resets,
+			st->link_backoff_ticks,
+			lynx_10g_lane_is_active_xfi(gcr0),
+			st->link_flaps);
 	}
 	mutex_unlock(&priv->lock);
 
@@ -273,19 +350,58 @@ static void lynx_10g_cdr_stop_work(void *data)
 	disable_delayed_work_sync(&priv->cdr_work);
 }
 
-static void lynx_10g_put_lane_phys(void *data)
+/*
+ * Stopping a port drops its carrier too. Restart the flap window whenever the
+ * port comes up, so that only drops on a running port count as flaps.
+ */
+static int lynx_10g_netdev_event(struct notifier_block *nb, unsigned long event,
+				 void *ptr)
+{
+	struct lynx_10g_cdr_priv *priv =
+		container_of(nb, struct lynx_10g_cdr_priv, netdev_nb);
+	struct net_device *ndev = netdev_notifier_info_to_dev(ptr);
+	unsigned int lane;
+	struct device *dev;
+
+	if (event != NETDEV_UP)
+		return NOTIFY_DONE;
+
+	for (dev = &ndev->dev; dev; dev = dev->parent) {
+		for (lane = 0; dev->of_node && lane < LYNX_10G_NUM_LANES; lane++) {
+			if (priv->lane_mac_np[lane] != dev->of_node)
+				continue;
+			mutex_lock(&priv->lock);
+			lynx_10g_flap_rearm_settle(&priv->lanes[lane]);
+			mutex_unlock(&priv->lock);
+		}
+	}
+
+	return NOTIFY_DONE;
+}
+
+static void lynx_10g_unregister_netdev_nb(void *data)
+{
+	struct lynx_10g_cdr_priv *priv = data;
+
+	unregister_netdevice_notifier(&priv->netdev_nb);
+}
+
+static void lynx_10g_put_lane_nodes(void *data)
 {
 	struct lynx_10g_cdr_priv *priv = data;
 	unsigned int lane;
 
-	for (lane = 0; lane < LYNX_10G_NUM_LANES; lane++)
+	for (lane = 0; lane < LYNX_10G_NUM_LANES; lane++) {
 		of_node_put(priv->lane_phy_np[lane]);
+		of_node_put(priv->lane_mac_np[lane]);
+	}
 }
 
 /* "fsl,lane-macs" = <&mac lane>, ...: the MAC whose link each lane carries */
 static void lynx_10g_parse_lane_macs(struct lynx_10g_cdr_priv *priv)
 {
 	struct device_node *np = priv->dev->of_node;
+	u8 eth_mask = priv->sgmii_mask | priv->xfi_mask;
 	struct of_phandle_args args;
 	unsigned int lane;
 	int i;
@@ -294,21 +410,35 @@ static void lynx_10g_parse_lane_macs(struct lynx_10g_cdr_priv *priv)
 						      i, &args); i++) {
 		lane = args.args[0];
 		if (lane >= LYNX_10G_NUM_LANES ||
-		    !(priv->lane_mask & BIT(lane)) || priv->lane_phy_np[lane]) {
+		    !(eth_mask & BIT(lane)) || priv->lane_mac_np[lane]) {
 			dev_warn(priv->dev,
-				 "fsl,lane-macs: lane %u for %pOF is not a free active SGMII lane, ignored\n",
+				 "fsl,lane-macs: lane %u for %pOF is not a free active SGMII/XFI lane, ignored\n",
 				 lane, args.np);
-		} else {
+			of_node_put(args.np);
+			continue;
+		}
+
+		if (priv->sgmii_mask & BIT(lane)) {
 			priv->lane_phy_np[lane] =
 				of_parse_phandle(args.np, "phy-handle", 0);
-			if (priv->lane_phy_np[lane])
-				dev_info(priv->dev, "lane %c: link check for %pOF\n",
-					 'A' + lane, args.np);
-			else
-				dev_warn(priv->dev, "fsl,lane-macs: %pOF has no phy-handle\n",
+			if (!priv->lane_phy_np[lane]) {
+				dev_warn(priv->dev,
+					 "fsl,lane-macs: SGMII %pOF has no phy-handle, ignored\n",
 					 args.np);
+				of_node_put(args.np);
+				continue;
+			}
+			priv->lane_mac_np[lane] = args.np;
+			priv->poll_mask |= (u8)BIT(lane);
+			dev_info(priv->dev, "lane %c: link check for %pOF\n",
+				 'A' + lane, args.np);
+		} else {
+			/* XFI lane: uses MAC netdev + LNaTCSR3.CDR_LCK */
+			priv->lane_mac_np[lane] = args.np;
+			priv->poll_mask |= (u8)BIT(lane);
+			dev_info(priv->dev, "lane %c: XFI link check for %pOF\n",
+				 'A' + lane, args.np);
 		}
-		of_node_put(args.np);
 	}
 }
 
@@ -342,11 +472,13 @@ static int lynx_10g_cdr_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
-	priv->lane_mask = lynx_10g_discover_sgmii_lanes(&lynx_10g_mmio_ops, priv);
+	priv->sgmii_mask = lynx_10g_discover_sgmii_lanes(&lynx_10g_mmio_ops, priv);
+	priv->xfi_mask = lynx_10g_discover_xfi_lanes(&lynx_10g_mmio_ops, priv);
+	priv->poll_mask = priv->sgmii_mask;
 	platform_set_drvdata(pdev, priv);
 
 	/* Registered before stop_work so it runs after the work is stopped */
-	ret = devm_add_action_or_reset(dev, lynx_10g_put_lane_phys, priv);
+	ret = devm_add_action_or_reset(dev, lynx_10g_put_lane_nodes, priv);
 	if (ret)
 		return ret;
 	lynx_10g_parse_lane_macs(priv);
@@ -359,20 +491,29 @@ static int lynx_10g_cdr_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	if (!priv->lane_mask) {
-		dev_info(dev, "no active SGMII lanes detected; CDR watchdog idle\n");
+	if (!priv->poll_mask) {
+		dev_info(dev, "no active SGMII/XFI lanes detected; CDR watchdog idle\n");
 		return 0;
 	}
 
 	for (lane = 0; lane < LYNX_10G_NUM_LANES; lane++) {
-		if (!(priv->lane_mask & BIT(lane)))
+		if (!(priv->poll_mask & BIT(lane)))
 			continue;
 		pos += scnprintf(lanes_str + pos, sizeof(lanes_str) - pos,
 				 "%s%c", pos ? "," : "", 'A' + lane);
 	}
 
-	dev_info(dev, "monitoring SGMII lanes 0x%02x (%s) every %u ms\n",
-		 priv->lane_mask, lanes_str, lynx_10g_poll_interval_ms());
+	priv->netdev_nb.notifier_call = lynx_10g_netdev_event;
+	ret = register_netdevice_notifier(&priv->netdev_nb);
+	if (ret)
+		return ret;
+	ret = devm_add_action_or_reset(dev, lynx_10g_unregister_netdev_nb, priv);
+	if (ret)
+		return ret;
+
+	dev_info(dev, "monitoring lanes 0x%02x (%s) every %u ms (sgmii=0x%02x xfi=0x%02x)\n",
+		 priv->poll_mask, lanes_str, lynx_10g_poll_interval_ms(),
+		 priv->sgmii_mask, priv->xfi_mask & priv->poll_mask);
 
 	queue_delayed_work(system_power_efficient_wq, &priv->cdr_work,
 			   msecs_to_jiffies(lynx_10g_poll_interval_ms()));
@@ -397,5 +538,5 @@ static struct platform_driver lynx_10g_cdr_driver = {
 builtin_platform_driver(lynx_10g_cdr_driver);
 
 MODULE_AUTHOR("VyOS LS1046A maintainers");
-MODULE_DESCRIPTION("Freescale LS1046A Lynx 10G SerDes SGMII CDR-lock watchdog");
+MODULE_DESCRIPTION("Freescale LS1046A Lynx 10G SerDes SGMII/XFI CDR and link watchdog");
 MODULE_LICENSE("GPL");

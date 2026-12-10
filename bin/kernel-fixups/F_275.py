@@ -3,11 +3,24 @@
 The DPAA flavor returns -EAGAIN when its RX port cannot yet be disabled. XSK
 core must retain the pool/netdev association and retry later; otherwise the
 UMEM and its DMA mapping can be released while FMan may still access them.
-Failed bind rollback also transfers the pool's final reference to deferred
-cleanup instead of freeing it while a detach retry is pending.
 
-Targets the Linux 7.x layout (__xp_clear_dev/xp_clear_dev_all, per-netdev
-xsk_pools list, release work on system_freezable_wq).
+Linux 7.x tracks assigned pools on netdev->xsk_pools, clears them all at
+NETDEV_UNREGISTER (xp_clear_dev_all) and releases them on system_freezable_wq.
+The retry lives in __xp_clear_dev(), which both paths share: a pool whose
+detach returns -EAGAIN stays on the list with its netdev reference, so an
+unregistering device waits for the retry instead of freeing UMEM under FMan.
+
+Two work items keep the free safe:
+- pool->retry re-runs the detach while sockets still hold the pool; it never
+  frees anything.
+- pool->work is the release, queued only by the final xp_put_pool(). It
+  cancels the retry synchronously before detaching and again before freeing,
+  and requeues itself while the detach keeps returning -EAGAIN.
+
+A failed bind whose detach is retrying (-EAGAIN with pool->netdev still set)
+hands the pool to the release worker together with the FQ/CQ and a UMEM
+reference, so the socket no longer frees rings or drops a reference that the
+still-attached pool uses.
 """
 
 import sys
@@ -19,7 +32,7 @@ XSK_SOURCE = "net/xdp/xsk.c"
 HEADER_MARKER = "F-275: retry XSK detach while driver quiesces"
 SOURCE_MARKER = "F-275: retain the XSK pool while detach is retryable"
 XSK_MARKER = "F-275: defer failed-bind cleanup to pool worker"
-RETRY = "queue_delayed_work(system_freezable_wq, &pool->work, HZ);"
+RETRY = "queue_delayed_work(system_freezable_wq, &pool->retry, HZ);"
 
 
 def fail(message):
@@ -62,7 +75,9 @@ header = replace_once(
 header = replace_once(
     header,
     "\tstruct work_struct work;\n",
-    "\tstruct delayed_work work; /* F-275: retryable ZC detach */\n",
+    "\t/* F-275: release (final put only) and detach retry (never frees). */\n"
+    "\tstruct delayed_work work;\n"
+    "\tstruct delayed_work retry;\n",
     HEADER,
 )
 header = replace_once(
@@ -82,7 +97,8 @@ source = replace_once(
 source = replace_once(
     source,
     "struct xsk_buff_pool *xp_create_and_assign_umem(struct xdp_sock *xs,\n",
-    "static void xp_release_deferred(struct work_struct *work);\n\n"
+    "static void xp_release_deferred(struct work_struct *work);\n"
+    "static void xp_retry_deferred(struct work_struct *work);\n\n"
     "struct xsk_buff_pool *xp_create_and_assign_umem(struct xdp_sock *xs,\n",
     SOURCE,
 )
@@ -90,7 +106,8 @@ source = replace_once(
     source,
     "\trefcount_set(&pool->users, 1);\n",
     "\trefcount_set(&pool->users, 1);\n"
-    "\tINIT_DELAYED_WORK(&pool->work, xp_release_deferred);\n",
+    "\tINIT_DELAYED_WORK(&pool->work, xp_release_deferred);\n"
+    "\tINIT_DELAYED_WORK(&pool->retry, xp_retry_deferred);\n",
     SOURCE,
 )
 source = replace_once(
@@ -128,16 +145,16 @@ source = replace_once(
     "}\n",
     SOURCE,
 )
+# Failed bind: keep the pool on the netdev list with its reference. xsk_bind()
+# sees -EAGAIN with pool->netdev set and hands the pool to the release worker.
 source = replace_once(
     source,
     "err_unreg_xsk:\n"
     "\txp_disable_drv_zc(pool);\n"
     "err_unreg_pool:\n",
     "err_unreg_xsk:\n"
-    "\tif (xp_disable_drv_zc(pool) == -EAGAIN) {\n"
-    f"\t\t{RETRY}\n"
+    "\tif (xp_disable_drv_zc(pool) == -EAGAIN)\n"
     "\t\treturn -EAGAIN;\n"
-    "\t}\n"
     "err_unreg_pool:\n",
     SOURCE,
 )
@@ -156,6 +173,7 @@ source = replace_once(
     "\tnetdev_assert_locked_ops_compat(netdev);\n"
     "\terr = xp_disable_drv_zc(pool);\n"
     "\tif (err == -EAGAIN) {\n"
+    "\t\t/* Stay on netdev->xsk_pools holding the netdev reference. */\n"
     f"\t\t{RETRY}\n"
     "\t\treturn err;\n"
     "\t}\n"
@@ -164,6 +182,7 @@ source = replace_once(
 )
 source = replace_once(
     source,
+    "\thlist_del(&pool->dev_node);\n"
     "\tpool->netdev = NULL;\n"
     "\tdev_put(netdev);\n"
     "}\n\n"
@@ -176,6 +195,7 @@ source = replace_once(
     "\t__xp_clear_dev(pool);\n"
     "\tnetdev_unlock_ops(netdev);\n"
     "}\n",
+    "\thlist_del(&pool->dev_node);\n"
     "\tpool->netdev = NULL;\n"
     "\tdev_put(netdev);\n"
     "\treturn 0;\n"
@@ -203,16 +223,32 @@ source = replace_once(
     "\txp_clear_dev(pool);\n"
     "\trtnl_unlock();\n\n"
     "\tif (pool->fq) {\n",
+    "/* Detach retry while sockets still hold the pool. Never frees: the release\n"
+    " * worker cancels it synchronously before touching or freeing the pool. */\n"
+    "static void xp_retry_deferred(struct work_struct *work)\n"
+    "{\n"
+    "\tstruct xsk_buff_pool *pool = container_of(to_delayed_work(work),\n"
+    "\t\t\t\t\t\t\t  struct xsk_buff_pool, retry);\n\n"
+    "\trtnl_lock();\n"
+    "\txp_clear_dev(pool);\n"
+    "\trtnl_unlock();\n"
+    "}\n\n"
+    "/* Queued only by the final xp_put_pool(), so nothing else frees the pool. */\n"
     "static void xp_release_deferred(struct work_struct *work)\n"
     "{\n"
     "\tstruct xsk_buff_pool *pool = container_of(to_delayed_work(work),\n"
     "\t\t\t\t\t\t\t  struct xsk_buff_pool, work);\n"
     "\tint err;\n\n"
+    "\tcancel_delayed_work_sync(&pool->retry);\n"
     "\trtnl_lock();\n"
     "\terr = xp_clear_dev(pool);\n"
     "\trtnl_unlock();\n"
-    "\tif (err == -EAGAIN || refcount_read(&pool->users))\n"
-    "\t\treturn;\n\n"
+    "\tif (err == -EAGAIN) {\n"
+    "\t\tqueue_delayed_work(system_freezable_wq, &pool->work, HZ);\n"
+    "\t\treturn;\n"
+    "\t}\n"
+    "\t/* Detached: no path can queue the retry again. */\n"
+    "\tcancel_delayed_work_sync(&pool->retry);\n\n"
     "\tif (pool->fq) {\n",
     SOURCE,
 )
@@ -229,21 +265,34 @@ source = replace_once(
     SOURCE,
 )
 
-for indent in ("\t\t\t", "\t\t"):
+for old in (
+    "\t\t\tif (err) {\n\t\t\t\txp_destroy(xs->pool);\n",
+    "\t\tif (err) {\n\t\t\txp_destroy(xs->pool);\n",
+):
+    t = old[: old.index("if")]
     xsk_source = replace_once(
         xsk_source,
-        f"{indent}if (err) {{\n{indent}\txp_destroy(xs->pool);\n",
-        f"{indent}if (err) {{\n"
-        f"{indent}\t/* {XSK_MARKER}. */\n"
-        f"{indent}\tif (err == -EAGAIN)\n"
-        f"{indent}\t\txp_put_pool(xs->pool);\n"
-        f"{indent}\telse\n"
-        f"{indent}\t\txp_destroy(xs->pool);\n",
+        old,
+        f"{t}if (err) {{\n"
+        f"{t}\t/* {XSK_MARKER}. The detach is still\n"
+        f"{t}\t * retrying, so the pool keeps the rings and a umem reference.\n"
+        f"{t}\t */\n"
+        f"{t}\tif (err == -EAGAIN && xs->pool->netdev) {{\n"
+        f"{t}\t\txs->fq_tmp = NULL;\n"
+        f"{t}\t\txs->cq_tmp = NULL;\n"
+        f"{t}\t\txdp_get_umem(xs->pool->umem);\n"
+        f"{t}\t\txp_put_pool(xs->pool);\n"
+        f"{t}\t}} else {{\n"
+        f"{t}\t\txp_destroy(xs->pool);\n"
+        f"{t}\t}}\n",
         XSK_SOURCE,
     )
 
-for path, contents in ((HEADER, header), (SOURCE, source), (XSK_SOURCE, xsk_source)):
-    with open(path, "w") as stream:
-        stream.write(contents)
+with open(HEADER, "w") as stream:
+    stream.write(header)
+with open(SOURCE, "w") as stream:
+    stream.write(source)
+with open(XSK_SOURCE, "w") as stream:
+    stream.write(xsk_source)
 
 print("### F-275: XSK core retains pool/netdev on retryable detach")

@@ -282,11 +282,14 @@ struct notifier_block { int unused; };
 static struct delayed_work ask_devchg_flush_work;
 static unsigned int scheduled_work;
 static void schedule_work(struct work_struct *work) { scheduled_work++; }
-/* control work runs on the dedicated ask_ctrl_wq (63f84dd2), never the system queue */
+/* control work runs on the dedicated ASK queues (ask_ctrl_wq, or ask_walk_wq
+ * for full-table walkers), never the system queue */
 struct workqueue_struct { int id; };
 static struct workqueue_struct ctrl_wq_storage, *ask_ctrl_wq = &ctrl_wq_storage;
-#define queue_work(wq, w) (assert((wq) == ask_ctrl_wq), schedule_work(w))
-#define queue_delayed_work(wq, w, d) (assert((wq) == ask_ctrl_wq), schedule_delayed_work(w, d))
+static struct workqueue_struct walk_wq_storage, *ask_walk_wq = &walk_wq_storage;
+#define ASK_WQ(wq) assert((wq) == ask_ctrl_wq || (wq) == ask_walk_wq)
+#define queue_work(wq, w) (ASK_WQ(wq), schedule_work(w))
+#define queue_delayed_work(wq, w, d) (ASK_WQ(wq), schedule_delayed_work(w, d))
 static int devchg_queued[4];
 static unsigned int devchg_n;
 static void ask_devchg_queue(int ifindex)

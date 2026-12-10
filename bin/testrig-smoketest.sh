@@ -1,0 +1,48 @@
+#!/bin/bash
+# testrig-smoketest.sh: T-OA-A5. Runs the VyOS CLI smoketests ON the DUT, one file at a time, and keeps the logs.
+# The suite expects a plain router, so the run first reduces the config to eth0, login, ssh and kernel options;
+# ports in a flowtable, PPPoE or `service https` fail tests that have nothing wrong with them. After a failed file
+# the plain config is loaded again, so a broken teardown cannot fail the next file. Failed files run a second time:
+# FAIL-TWICE needs triage, PASS-ON-RETRY is usually the commit lock. The original config is restored and saved at
+# the end. Tests drop eth0 for minutes at a time, so run it detached, with a serial console at hand:
+#   scp bin/testrig-smoketest.sh vyos@<dut>:/home/vyos/
+#   sudo systemd-run --unit=a5 --uid=vyos -E HOME=/home/vyos bash /home/vyos/testrig-smoketest.sh [test_x.py ...]
+# Results: $OUT/summary.txt and one log per file. /var/tmp does not survive a reboot; /home/vyos does.
+set -uo pipefail
+OUT=${OUT:-/home/vyos/smoke}; DIR=/usr/libexec/vyos/tests/smoke/cli; LIMIT=${LIMIT:-1800}
+export TEST_ETH=${TEST_ETH:-eth1 eth2}
+mkdir -p "$OUT"; S=$OUT/summary.txt
+[ ! -e "$OUT/original.boot" ] || { echo "$OUT holds an earlier run; move it away first" >&2; exit 2; }
+say(){ echo "$(date -u +%FT%TZ) $*" | tee -a "$S"; }
+# The exit status of a vbash script does not show a refused commit; its output does.
+cfg(){ { echo 'source /opt/vyatta/etc/functions/script-template'; echo configure; printf '%s\n' "$@"; echo 'exit discard'; } > "$OUT/cfg.sh"
+  vbash "$OUT/cfg.sh" > "$OUT/cfg.log" 2>&1; ! grep -qE 'Commit failed|Set failed|Failed to|is locked' "$OUT/cfg.log"; }
+kerr(){ sudo journalctl -k -b -p 3 -q -o cat --no-pager | grep -vc 'qman-channel-id\|fsl-fman-port'; }
+cp /config/config.boot "$OUT/original.boot" || exit 1
+plain=("delete firewall" "delete nat" "delete protocols" "delete vpp" "delete service https" "delete interfaces pppoe")
+for i in eth1 eth2 eth3 eth4; do plain+=("delete interfaces ethernet $i" "set interfaces ethernet $i"); done
+cfg "${plain[@]}" commit "save $OUT/plain.boot" && [ -s "$OUT/plain.boot" ] || { say "FAIL plain config: $(tail -3 "$OUT/cfg.log")"; exit 1; }
+if [ $# -gt 0 ]; then tests=("$@"); else cd "$DIR" && tests=(test_*.py); fi
+boot=$(cat /proc/sys/kernel/random/boot_id); k0=$(kerr)
+say "start image=$(uname -v) files=${#tests[@]} TEST_ETH='$TEST_ETH' kernel-errors=$k0"
+run(){ # file log -> rc
+  ( cd "$DIR" && timeout -k 30 "$LIMIT" "./$1" ) > "$2" 2>&1; }
+count(){ grep -cE '^(FAIL|ERROR): ' "$1"; }
+twice=0; retried=0
+for t in "${tests[@]}"; do
+  l=$OUT/${t%.py}.log; t0=$SECONDS; run "$t" "$l"; rc=$?; r=PASS
+  if [ $rc -ne 0 ]; then
+    cfg "load $OUT/plain.boot" commit || say "WARN cannot reload the plain config after $t"
+    run "$t" "${l%.log}.retry.log"; rc2=$?
+    if [ $rc2 -eq 0 ]; then r="PASS-ON-RETRY first=$(count "$l")"; retried=$((retried + 1))
+    else r="FAIL-TWICE first=$(count "$l") second=$(count "${l%.log}.retry.log") rc=$rc/$rc2"; twice=$((twice + 1)); fi
+    cfg "load $OUT/plain.boot" commit || say "WARN cannot reload the plain config after $t"
+  fi
+  k=$(kerr); [ "$k" = "$k0" ] || { r+=" NEW-KERNEL-ERRORS=$((k - k0))"; k0=$k; }
+  say "$t: $r $(grep -oE '^Ran [0-9]+ tests?' "$l" | tail -1) $((SECONDS - t0))s"
+done
+# test_service_https saves its own config over config.boot, so restore from the copy.
+if cfg "load $OUT/original.boot" commit save; then say "original config restored"; else say "FAIL restore: $(tail -3 "$OUT/cfg.log")"; fi
+[ "$boot" = "$(cat /proc/sys/kernel/random/boot_id)" ] || say "FAIL the DUT rebooted"
+say "RESULT smoketest files=${#tests[@]} fail-twice=$twice pass-on-retry=$retried"
+[ $twice -eq 0 ]

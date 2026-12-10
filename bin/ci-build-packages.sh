@@ -1062,7 +1062,7 @@ done
 ### HTTP API virtualenv with MCP SDK
 # vyos-http-api-server runs under /usr/share/vyos-http-api-tools/bin/python3,
 # not system Python. Rebuild that dh-virtualenv package with mcp==1.8.1 and
-# stage the higher-versioned .deb into packages.chroot/ so live-build installs
+# stage the higher-versioned .deb for ci-pick-packages.sh so live-build installs
 # it before apt resolves vyos-1x -> vyos-http-api-tools. The MCP endpoint stays
 # dormant until `set service https api mcp ...` is explicitly configured.
 "$GITHUB_WORKSPACE/bin/ci-build-http-api-tools.sh"

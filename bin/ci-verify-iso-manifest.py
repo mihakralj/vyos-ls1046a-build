@@ -80,6 +80,7 @@ REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
     "wireguard-tools",
     "frr",
     "suricata",
+    "vyos-http-api-tools",
 )
 
 # Reject apt fallback from the locally built packages without pinning releases.
@@ -93,7 +94,11 @@ REQUIRED_STAGED_PACKAGES: Tuple[str, ...] = (
     "openssh-server",
     "openssh-sftp-server",
     "wireguard-tools",
+    "vyos-http-api-tools",
 )
+
+# The local HTTP API rebuild includes the MCP SDK; stock packages do not.
+REQUIRED_PACKAGE_VERSION_MARKERS: Dict[str, str] = {"vyos-http-api-tools": "+mcp"}
 
 
 def staged_package_versions(packages_dir: Path) -> Dict[str, str]:
@@ -296,6 +301,14 @@ def verify_rootfs_state(
             errors.append(
                 f"VERSION MISMATCH for staged package '{pkg}': installed '{ver}', "
                 f"expected '{expected_version}'"
+            )
+
+    for pkg, marker in REQUIRED_PACKAGE_VERSION_MARKERS.items():
+        ver = installed_pkgs.get(pkg)
+        if ver is not None and marker not in ver:
+            errors.append(
+                f"STOCK package '{pkg}' installed '{ver}', expected the local "
+                f"'{marker}' rebuild"
             )
 
     for prefix in required_prefixes:
@@ -503,7 +516,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         errors, audit_report = verify_rootfs_state(
             installed_pkgs, available_kmods, rootfs_files, handler_kmods, staged_versions
         )
-
         # Write artifacts alongside the ISO (even on failure, for forensics)
         (args.out_dir / f"{args.prefix}.dpkg-status").write_text(dpkg_text, encoding="utf-8")
         (args.out_dir / f"{args.prefix}.packages.txt").write_text(
@@ -530,6 +542,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 # T-FR-C1: every Frontier userland layer is recorded per image
                 "openssh-server",
                 "wireguard-tools",
+                "vyos-http-api-tools",
                 "nftables",
                 "libnftnl11",
                 "conntrack",

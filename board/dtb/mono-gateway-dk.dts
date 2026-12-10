@@ -787,19 +787,23 @@ managed = "in-band-status";
 * FQIDs start at 0x40c to avoid conflict with kernel dynamic allocation.
 */
 &soc {
+	/* Use the board watchdog instead of the upstream Lynx PHY provider. */
+	/delete-node/ phy@1ea0000;
+	/delete-node/ phy@1eb0000;
+
 	/*
-	 * LS1046A Lynx 10G SerDes1 & SerDes2 CCSR blocks for the SGMII
+	 * LS1046A Lynx 10G SerDes1 & SerDes2 CCSR blocks for the SGMII/XFI
 	 * CDR-lock watchdog (phy-fsl-lynx-10g-cdr). Do NOT attach `phys`
 	 * to ethernet@ nodes: mEMAC would invoke phy_power_off() on link
 	 * down and alter RCW lane configuration. fsl,lane-macs = <&mac lane>
-	 * names the MAC each SGMII lane carries (lanes A..D = 0..3), so the
+	 * names the MAC each lane carries (lanes A..D = 0..3), so the
 	 * watchdog can also reset a lane whose port has PHY link but no carrier.
 	 */
 	serdes1: serdes@1ea0000 {
 		compatible = "fsl,ls1046a-serdes1";
 		reg = <0x0 0x1ea0000 0x0 0x2000>;
 		big-endian;
-		fsl,lane-macs = <&enet5 0>, <&enet4 1>;	/* MAC6, MAC5 */
+		fsl,lane-macs = <&enet5 0>, <&enet4 1>, <&enet7 2>, <&enet6 3>;	/* MAC6, MAC5, MAC10, MAC9 */
 	};
 
 	serdes2: serdes@1eb0000 {

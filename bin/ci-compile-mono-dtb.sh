@@ -2,7 +2,7 @@
 # ci-compile-mono-dtb.sh — Compile board/dtb/mono-gateway-dk.dts → board/dtb/mono-gw.dtb
 #
 # Called by: .github/workflows/auto-build.yml "Compile Mono DTB" step
-# Runs AFTER: ci-consume-ask-kernel.sh (so we know which kernel version to match)
+# Runs AFTER: ci-setup-kernel.sh (so we know which kernel version to match)
 # Runs BEFORE: ci-setup-vyos-build.sh (which copies board/dtb/mono-gw.dtb into the ISO)
 #
 # Why this exists:
@@ -13,14 +13,13 @@
 #   DTB from the current DTS on every ISO build.
 #
 # Strategy:
-#   - Sparse-clone linux-stable at the tag matching the consumed ASK kernel
+#   - Sparse-clone linux-stable at the tag matching the selected kernel
 #     (only arch/arm64/boot/dts/freescale + include/dt-bindings + scripts/dtc).
-#   - Drop board/dtb/mono-gateway-dk.dts into arch/arm64/boot/dts/freescale/.
-#   - Preprocess with aarch64-linux-gnu-cpp, compile with dtc.
+#   - Preprocess with native cpp, compile with dtc.
 #   - Overwrite board/dtb/mono-gw.dtb with the fresh binary.
 #
-# Expects: GITHUB_WORKSPACE (optional), curl, git, dtc, aarch64-linux-gnu-cpp.
-# Installs dtc + gcc-aarch64-linux-gnu if missing (Debian/Ubuntu runners).
+# Expects: GITHUB_WORKSPACE (optional), git, dtc, cpp.
+# Installs missing tools on Debian/Ubuntu runners.
 
 set -euo pipefail
 # Merge stderr into stdout so CI captures preprocessor / dtc diagnostics in the
@@ -35,32 +34,32 @@ cd "${GITHUB_WORKSPACE:-.}"
 # driver and re-implements the fast-path in ask.ko / askd, so an SDK DTS
 # overlay is no longer needed.
 DTS_SRC="board/dtb/mono-gateway-dk.dts"
-DTS_BASE="board/dtb/mono-gateway-dk.dts"
 DTB_OUT="board/dtb/mono-gw.dtb"
 WORK="work/dtb-build"
-LINUX_SRC="$WORK/linux-src"
 
 [ -f "$DTS_SRC" ]  || { echo "ERROR: $DTS_SRC not found";  exit 1; }
 
 ### 1. Determine kernel version tag.
-# Read from vyos-build/data/defaults.toml (kernel_version = "6.18.28") if the
-# repo is checked out, fall back to data/kernel-version (simple text file),
-# fall back to whatever is hard-coded below.
-KVER=""
+# Prefer the selected build version, then the configured defaults or resolver.
+KVER="${KERNEL_VERSION:-}"
 if [ -z "$KVER" ] && [ -f vyos-build/data/defaults.toml ]; then
     KVER=$(awk -F'"' '/^kernel_version/ {print $2; exit}' vyos-build/data/defaults.toml)
 fi
-if [ -z "$KVER" ] && [ -f data/kernel-version ]; then
-    KVER=$(tr -d '[:space:]' < data/kernel-version)
+if [ -z "$KVER" ]; then
+    # shellcheck source=../versions.lock
+    KVER="$(. ./versions.lock && echo "$KERNEL_VERSION")"
 fi
-KVER="${KVER:-6.18.28}"
+if [[ "$KVER" =~ ^([0-9]+\.[0-9]+)\.0(-rc[0-9]+)$ ]]; then
+    KVER="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+fi
 TAG="v${KVER}"
+LINUX_SRC="$WORK/linux-$TAG"
 echo "### Compiling Mono DTB against Linux $TAG"
 
 ### 2. Install tools if missing (Debian/Ubuntu runner).
 need_pkg=""
 command -v dtc                      >/dev/null || need_pkg+=" device-tree-compiler"
-command -v aarch64-linux-gnu-cpp    >/dev/null || need_pkg+=" gcc-aarch64-linux-gnu"
+command -v cpp                      >/dev/null || need_pkg+=" cpp"
 command -v git                      >/dev/null || need_pkg+=" git"
 if [ -n "$need_pkg" ]; then
     echo "### Installing:$need_pkg"
@@ -86,6 +85,9 @@ if [ ! -d "$LINUX_SRC/.git" ]; then
         include/dt-bindings \
         scripts/dtc
 else
+    if [ "$(git -C "$LINUX_SRC" rev-parse HEAD)" != "$(git -C "$LINUX_SRC" rev-parse --verify "refs/tags/$TAG^{commit}")" ]; then
+        echo "ERROR: cached DTS checkout $LINUX_SRC is not at $TAG"; exit 1
+    fi
     echo "### Reusing existing $LINUX_SRC"
 fi
 
@@ -98,22 +100,17 @@ for f in fsl-ls1046a.dtsi fsl-ls1046-post.dtsi; do
 done
 echo "### Base DTSIs OK"
 
-### 4. Stage the Mono DTS into the kernel source tree.
+### 4. Preprocess + compile.
 DTS_DIR="$LINUX_SRC/arch/arm64/boot/dts/freescale"
-echo "### Staging $DTS_BASE into $DTS_DIR"
-cp "$DTS_BASE" "$DTS_DIR/mono-gateway-dk.dts"
-ls -l "$DTS_DIR/mono-gateway-dk.dts"
-
-### 5. Preprocess + compile.
-echo "### Preprocessing with aarch64-linux-gnu-cpp"
+echo "### Preprocessing with native cpp"
 PP="$WORK/mono-gateway-dk.preprocessed.dts"
-aarch64-linux-gnu-cpp \
+cpp \
     -nostdinc \
     -I "$DTS_DIR" \
     -I "$LINUX_SRC/include" \
     -undef -D__DTS__ \
     -x assembler-with-cpp \
-    "$DTS_DIR/mono-gateway-dk.dts" \
+    "$DTS_SRC" \
     -o "$PP"
 echo "### Preprocessed DTS: $(wc -l < "$PP") lines"
 
@@ -123,7 +120,7 @@ dtc -I dts -O dtb \
     "$PP"
 echo "### dtc done: $(stat -c%s "$DTB_OUT") bytes"
 
-### 6. Sanity-check the compiled DTB.
+### 5. Sanity-check the compiled DTB.
 # ASK2 (rewrite-in-progress): the SDK-specific verification (cell-index >= 20,
 # fsl,bpool-ethernet-cfg, fsl,dpa-ethernet count, etc.) was removed on the ask20
 # branch along with the SDK DTS overlay. We now only sanity-check that the DTB

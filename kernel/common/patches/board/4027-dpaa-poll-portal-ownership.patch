@@ -1,0 +1,52 @@
+diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+index fb7720ae3..b48ec39da 100644
+--- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
++++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+@@ -3264,11 +3264,19 @@ static int dpaa_eth_poll(struct napi_struct *napi, int budget)
+ 		container_of(np, struct dpaa_percpu_priv, np);
+ 	struct dpaa_priv *priv = netdev_priv(pcpu->net_dev);
+ 	const struct dpaa_qmgmt_ops *ops;
++	struct qman_portal *portal;
+ 	int cleaned;
+ 
+ 	np->xdp_act = 0;
+ 
+-	cleaned = qman_p_poll_dqrr(np->p, budget);
++	/* A portal's DQRR may only be walked with its interrupt masked, on its
++	 * own CPU. np->p is set by the portal interrupt after masking and is
++	 * cleared before unmasking, so it is NULL in a poll that only an XSK
++	 * wakeup scheduled. An interrupt during such a poll marks the NAPI
++	 * missed; the next poll then owns the portal.
++	 */
++	portal = READ_ONCE(np->p);
++	cleaned = portal ? qman_p_poll_dqrr(portal, budget) : 0;
+ 
+ 	if (np->xdp_act & XDP_REDIRECT)
+ 		xdp_do_flush();
+@@ -3284,6 +3292,11 @@ static int dpaa_eth_poll(struct napi_struct *napi, int budget)
+ 	rcu_read_unlock();
+ 
+ if (cleaned < budget) {
++		/* Give the portal up before another context can take the NAPI;
++		 * nothing sets np->p again until the unmask below.
++		 */
++		if (portal)
++			WRITE_ONCE(np->p, NULL);
+ 		napi_complete_done(napi, cleaned);
+ 
+ 		/* Phase 3a: give the flavor module a chance to arm the
+@@ -3310,9 +3323,11 @@ if (cleaned < budget) {
+ 
+ 	rcu_read_unlock();
+ 
+-		qman_p_irqsource_add(np->p, QM_PIRQ_DQRI);
+-	} else if (np->down) {
+-		qman_p_irqsource_add(np->p, QM_PIRQ_DQRI);
++		if (portal)
++			qman_p_irqsource_add(portal, QM_PIRQ_DQRI);
++	} else if (np->down && portal) {
++		WRITE_ONCE(np->p, NULL);
++		qman_p_irqsource_add(portal, QM_PIRQ_DQRI);
+ 	}
+ 
+ 	/* M3-3 step 4 (patch 0084) / step 7 sub-increment 5 (0103c):

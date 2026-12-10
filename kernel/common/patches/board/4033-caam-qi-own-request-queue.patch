@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Miha Kralj <miha.kralj@outlook.com>
+Date: Thu, 10 Dec 2026 08:51:38 +0000
+Subject: [PATCH] crypto: caam/qi - let a caller use its own request queue
+
+caam_qi_rsp_fqid() returns a per-CPU response queue and the rejection callback,
+so esp_sa.c can send packets from a CPU to an SA's queue through
+caam_qi_enqueue() and get them back like any other request.
+
+Patch-Name: 4033-caam-qi-own-request-queue.patch
+Upstream-Status: Inappropriate
+Risk-Tier: B
+---
+ drivers/crypto/caam/qi.c | 20 +++++++++++++++++++-
+ drivers/crypto/caam/qi.h | 13 +++++++++++++
+ 2 files changed, 32 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/crypto/caam/qi.c b/drivers/crypto/caam/qi.c
+index da5388c9a..da7614eac 100644
+--- a/drivers/crypto/caam/qi.c
++++ b/drivers/crypto/caam/qi.c
+@@ -104,7 +104,7 @@ static void *caam_iova_to_virt(struct iommu_domain *domain,
+ 	return phys_to_virt(phys_addr);
+ }
+ 
+-int caam_qi_enqueue(struct device *qidev, struct caam_drv_req *req)
++int caam_qi_enqueue_cmd(struct device *qidev, struct caam_drv_req *req, u32 cmd)
+ {
+ 	struct qm_fd fd;
+ 	dma_addr_t addr;
+@@ -113,6 +113,7 @@ int caam_qi_enqueue(struct device *qidev, struct caam_drv_req *req)
+ 
+ 	qm_fd_clear_fd(&fd);
+ 	qm_fd_set_compound(&fd, qm_sg_entry_get_len(&req->fd_sgt[1]));
++	fd.cmd = cpu_to_be32(cmd);
+ 
+ 	addr = dma_map_single(qidev, req->fd_sgt, sizeof(req->fd_sgt),
+ 			      DMA_BIDIRECTIONAL);
+@@ -138,6 +139,12 @@ int caam_qi_enqueue(struct device *qidev, struct caam_drv_req *req)
+ 
+ 	return ret;
+ }
++EXPORT_SYMBOL(caam_qi_enqueue_cmd);
++
++int caam_qi_enqueue(struct device *qidev, struct caam_drv_req *req)
++{
++	return caam_qi_enqueue_cmd(qidev, req, 0);
++}
+ EXPORT_SYMBOL(caam_qi_enqueue);
+ 
+ static void caam_fq_ern_cb(struct qman_portal *qm, struct qman_fq *fq,
+@@ -324,6 +331,17 @@ static int empty_caam_fq(struct qman_fq *fq, struct caam_drv_ctx *drv_ctx)
+ 	return 0;
+ }
+ 
++u32 caam_qi_rsp_fqid(qman_cb_mr *ern)
++{
++	static atomic_t next;
++	const cpumask_t *cpus = qman_affine_cpus();
++	unsigned int n = (unsigned int)atomic_inc_return(&next) % cpumask_weight(cpus);
++
++	*ern = caam_fq_ern_cb;
++	return qman_fq_fqid(per_cpu(pcpu_qipriv.rsp_fq, cpumask_nth(n, cpus)));
++}
++EXPORT_SYMBOL_GPL(caam_qi_rsp_fqid);
++
+ int caam_drv_ctx_update(struct caam_drv_ctx *drv_ctx, u32 *sh_desc)
+ {
+ 	int ret;
+diff --git a/drivers/crypto/caam/qi.h b/drivers/crypto/caam/qi.h
+index 68b146162..91563f4bc 100644
+--- a/drivers/crypto/caam/qi.h
++++ b/drivers/crypto/caam/qi.h
+@@ -133,6 +133,9 @@ struct caam_drv_ctx *caam_drv_ctx_init(struct device *qidev, int *cpu,
+  */
+ int caam_qi_enqueue(struct device *qidev, struct caam_drv_req *req);
+ 
++/* @cmd: for the protocol override register (DPOVRD) if its top bit is set */
++int caam_qi_enqueue_cmd(struct device *qidev, struct caam_drv_req *req, u32 cmd);
++
+ /**
+  * caam_drv_ctx_busy - Check if there are too many jobs pending with CAAM
+  *		       or too many CAAM responses are pending to be processed.
+@@ -162,6 +165,16 @@ void caam_drv_ctx_rel(struct caam_drv_ctx *drv_ctx);
+ 
+ int caam_qi_init(struct platform_device *pdev);
+ 
++/**
++ * caam_qi_rsp_fqid - Response queue for a caller that sets up its own request queue
++ *
++ * The caller fills a struct caam_drv_ctx with req_fq, qidev and a refcnt of 1,
++ * and uses caam_qi_enqueue(). Each call returns the next CPU's queue.
++ *
++ * @ern: receives the callback that the request queue must use for rejections
++ */
++u32 caam_qi_rsp_fqid(qman_cb_mr *ern);
++
+ /**
+  * qi_cache_alloc - Allocate buffers from CAAM-QI cache
+  *

@@ -319,6 +319,14 @@ static int ask_flow_walk(struct ask_flow_table *t,
 	assert(t == &flush_table);
 	return flush_owner_present ? collect(&flush_flow, arg) : 0;
 }
+static int ask_flow_walk_resched(struct ask_flow_table *t,
+				 int (*collect)(struct ask_flow *, void *), void *arg,
+				 struct mutex *removal_lock)
+{
+	lockdep_assert_held(removal_lock);
+	return ask_flow_walk(t, collect, arg);
+}
+static void cond_resched(void) { }
 static int ask_flow_remove_owned_identified(struct ask_flow_table *t, u64 cookie,
 					    u64 gen, u64 fe_token)
 {

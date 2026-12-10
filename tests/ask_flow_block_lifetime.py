@@ -56,7 +56,7 @@ def block_binary(tmp_path_factory):
 
 @pytest.mark.parametrize("scenario", [
     "native-identity", "shared-device", "duplicate-bind", "allocation-failure",
-    "indirect-unbind", "provider-cleanup", "registration-failure", "init-unwind",
+    "indirect-unbind", "wireless-indirect", "provider-cleanup", "registration-failure", "init-unwind",
 ])
 def test_flow_block_lifetime(block_binary, scenario):
     subprocess.run([str(block_binary), scenario], check=True, timeout=30)
