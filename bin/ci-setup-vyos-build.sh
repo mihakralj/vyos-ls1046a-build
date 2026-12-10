@@ -159,14 +159,19 @@ fi
 # the config value must stay `rolling`; only the displayed stamp changes.
 # Count-gated and idempotent via the sentinel.
 if [ -f "$BVI" ] && ! grep -q 'LS1046A-frontier-train' "$BVI"; then
-  python3 - "$BVI" <<'PYTRAIN'
+  python3 - "$BVI" "${GITHUB_REF_NAME:-}" <<'PYTRAIN'
 import sys
-path = sys.argv[1]
+path, branch = sys.argv[1:]
 s = open(path).read()
 reps = [
     ("'release_train': build_config['release_train'],",
      "'release_train': 'frontier',  # LS1046A-frontier-train", 1),
     ("({build_config['release_train']})", "(frontier)", 2),
+    # For the login banner; vyos-build itself is on a detached commit.
+    ("'build_branch': git_branch,",
+     f"'build_branch': {branch!r},\n            'debian_distribution': build_config['debian_distribution'],", 1),
+    ("'bugtracker_url': build_config['bugtracker_url'],",
+     "'bugtracker_url': 'https://github.com/mihakralj/vyos-ls1046a-build/issues',", 1),
 ]
 for old, new, want in reps:
     if s.count(old) != want:

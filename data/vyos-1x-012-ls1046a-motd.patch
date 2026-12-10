@@ -1,33 +1,53 @@
-From c02312baf0430a6d05547d34f8ee6db38e335ede Mon Sep 17 00:00:00 2001
-From: "miha.kralj" <miha.kralj@outlook.com>
-Date: Mon, 20 Jul 2026 03:56:43 +0000
-Subject: [PATCH] temp: vyos-1x-012-ls1046a-motd.patch
+Subject: [PATCH] login banner for VyOS Frontier on the LS1046A
 
 ---
- data/templates/login/default_motd.j2 | 6 ++++-
- 1 file changed, 5 insertions(+), 1 deletion(-)
-
 diff --git a/data/templates/login/default_motd.j2 b/data/templates/login/default_motd.j2
-index 0d52092..e396e48 100644
+index 0d52092f8..2fdca40ce 100644
 --- a/data/templates/login/default_motd.j2
 +++ b/data/templates/login/default_motd.j2
-@@ -1,4 +1,4 @@
+@@ -1,15 +1,17 @@
 -Welcome to VyOS!
-+Welcome to VyOS (NXP LS1046A — LS1046A board)
++Welcome to VyOS Frontier for NXP LS1046A
  
     ┌── ┐
     . VyOS {{ version_data.version }}
-@@ -7,6 +7,10 @@ Welcome to VyOS!
- {% if version_data.lts_build %}
-  * Support portal: {{ version_data.support_url }}
- {% endif %}
-+   Dataplane:     mainline/RSS at boot; ASK2 or VPP engaged at runtime
-+   Modules:       ask.ko, FMan PCD (KG/CC/MANIP/FE-VM/Policer), TX bypass, FE context builder, MANIP chain API, CAAM QI share, AF_XDP ZC
-+   Offloads:      IPv4/IPv6 routing, NAT44/NAT66, VLAN, PPPoE, bridge, HW fragmentation, HW ingress police
+-   └ ──┘  {{ version_data.release_train }}
++   └ ──┘  {{ version_data.build_branch or version_data.release_train }}
+ 
+-{% if version_data.lts_build %}
+- * Support portal: {{ version_data.support_url }}
+-{% endif %}
+- * Documentation:  {{ version_data.documentation_url }}
+- * Project news:   {{ version_data.project_news_url }}
+- * Bug reports:    {{ version_data.bugtracker_url }}
++Community build, not an official VyOS release.
++Based on Debian {{ version_data.debian_distribution }} and Linux {{ kernel }}.
 +
-  * Documentation:  {{ version_data.documentation_url }}
-  * Project news:   {{ version_data.project_news_url }}
-  * Bug reports:    {{ version_data.bugtracker_url }}
--- 
-2.39.5
-
++ * Guide:          https://git.new/vyos-frontier
++ * Bug reports:    https://git.new/vyos-frontier-issues
++ * Discord:        https://discord.gg/QvbbwX3a6Y
++ * VyOS manual:    {{ version_data.documentation_url }}
++ * Offload status: show offload config
+ 
+ You can change this banner using "set system login banner post-login" command.
+ 
+diff --git a/src/conf_mode/system_login_banner.py b/src/conf_mode/system_login_banner.py
+index d192f50b8..bcd2194c0 100644
+--- a/src/conf_mode/system_login_banner.py
++++ b/src/conf_mode/system_login_banner.py
+@@ -14,6 +14,7 @@
+ 
+ from sys import exit
+ from copy import deepcopy
++from os import uname
+ 
+ from vyos.config import Config
+ from vyos.template import render
+@@ -36,6 +37,7 @@
+ def get_config(config=None):
+     banner = deepcopy(default_config_data)
+     banner['version_data'] = get_version_data()
++    banner['kernel'] = uname().release
+ 
+     if config:
+         conf = config
