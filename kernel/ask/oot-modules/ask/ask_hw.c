@@ -3314,6 +3314,14 @@ void ask_hw_l2_fq_put(u32 fqid, int out_ifindex)
 	mutex_unlock(&h->lock);
 }
 
+/* Where an O/H port sends ESP packets for @dev. Not with CEETM or a software qdisc. */
+int ask_hw_ipsec_tx_fqid(struct net_device *dev, u32 *fqid)
+{
+	int rc = ask_hw_resolve_oif_fqid(dev->ifindex, 0, 0, fqid, false, NULL);
+
+	return !rc && ask_is_ceetm_fqid(*fqid) ? -EOPNOTSUPP : rc;
+}
+
 bool ask_hw_tx_fqid_live_locked(struct ask_hw_pcd *guard, u32 tx_fqid)
 {
 	unsigned int i, j, n;

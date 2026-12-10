@@ -346,7 +346,7 @@ static void assert_empty(void)
 #define __init
 #define __exit
 enum {
-	HW, STATS, FLOW, NEIGH, BRIDGE, OP, CAAM, XFRM, OFFLOAD, DEBUGFS, GENL,
+	HW, STATS, FLOW, NEIGH, BRIDGE, OP, CAAM, OFFLOAD, DEBUGFS, GENL,
 	REGISTER,
 };
 static int fail_init = -1, init_calls[12], exit_calls[12];
@@ -363,7 +363,7 @@ SUBSYSTEM(ask_neigh, NEIGH)
 SUBSYSTEM(ask_bridge, BRIDGE)
 SUBSYSTEM(ask_op, OP)
 SUBSYSTEM(ask_caam, CAAM)
-SUBSYSTEM(ask_xfrm, XFRM)
+static void ask_xfrm_attach(void) {}
 SUBSYSTEM(ask_debugfs, DEBUGFS)
 SUBSYSTEM(ask_flow_offload, OFFLOAD)
 static int ask_genl_register(void)
