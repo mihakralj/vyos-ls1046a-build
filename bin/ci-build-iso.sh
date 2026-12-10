@@ -207,6 +207,7 @@ rm -f build/config/packages.chroot/*.deb data/live-build-config/packages.chroot/
   --custom-package libpam-wtmpdb \
   --custom-package lastlog2 \
   --custom-package libpam-lastlog2 \
+  --custom-package openssl-provider-fips \
   generic
 
 cd build

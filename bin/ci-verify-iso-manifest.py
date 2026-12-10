@@ -90,6 +90,11 @@ REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
     "libpam-wtmpdb",
     "lastlog2",
     "libpam-lastlog2",
+    # `system option fips`; part of the openssl package in VyOS's Bookworm build
+    "openssl-provider-fips",
+    "squid",
+    "squid-common",
+    "haproxy",
 )
 
 # Reject apt fallback from the locally built packages without pinning releases.
@@ -106,6 +111,9 @@ REQUIRED_STAGED_PACKAGES: Tuple[str, ...] = (
     "openssh-sftp-server",
     "wireguard-tools",
     "vyos-http-api-tools",
+    "squid",
+    "squid-common",
+    "haproxy",
 )
 
 # The local HTTP API rebuild includes the MCP SDK; stock packages do not.

@@ -1089,6 +1089,10 @@ bash "$GITHUB_WORKSPACE/bin/ci-build-vyatta-cfg.sh" \
 "$GITHUB_WORKSPACE/bin/ci-build-wireguard-tools.sh" \
   "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
 
+### squid and haproxy from Debian testing: Trixie's are older than VyOS's on Bookworm.
+"$GITHUB_WORKSPACE/bin/ci-build-debian-testing.sh" \
+  "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
+
 ### ASK2 (rewrite-in-progress): the legacy ASK-consume mode userspace
 ### rebuild block was removed on the ask20 branch along with
 ### ci-consume-ask-kernel.sh and ci-build-ask-userspace.sh. The ASK2
