@@ -221,6 +221,10 @@ jobs:
         with:
           lfs: true
 
+      - name: Create the Trixie chroot if it is missing
+        shell: 'sudo -E bash -e {0}'
+        run: bash bin/ci-bootstrap-trixie-chroot.sh
+
       - name: Prepare persistent Trixie chroot
         shell: 'sudo -E bash -e {0}'
         run: bash bin/ci-prepare-trixie-chroot.sh
