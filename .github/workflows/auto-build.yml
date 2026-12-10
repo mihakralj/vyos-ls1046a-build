@@ -168,7 +168,10 @@ jobs:
           for p in "$RUNNER_TEMP" "$GITHUB_WORKSPACE" "$RUNNER_WORKSPACE"; do
             [ -n "$p" ] || continue
             target="/mnt/builds/trixie-work/builder$p"
-            if mountpoint -q "$target"; then sudo umount --recursive "$target"; fi
+            if mountpoint -q "$target"; then
+              sudo mount --make-rprivate "$target"
+              sudo umount --recursive "$target"
+            fi
           done
           # live-build mount --bind's proc/sys/dev into the chroot.
           # If a previous build fails mid-way, these mounts survive
