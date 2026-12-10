@@ -32,9 +32,11 @@ for source in "$RUNNER_WORKSPACE" "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
     continue
   fi
   if mountpoint -q "$target"; then
+    mount --make-rprivate "$target"
     umount --recursive "$target"
   fi
   mount --bind "$source" "$target"
+  mount --make-private "$target"
 done
 
 echo "### Trixie chroot prepared at $ROOT"
