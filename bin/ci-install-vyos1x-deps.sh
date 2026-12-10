@@ -41,9 +41,20 @@ if [ -f "$VYOS_DEV_KEY" ]; then
   echo 'deb [trusted=yes signed-by=/usr/share/keyrings/vyos-dev-archive-keyring.asc] https://packages.vyos.net/repositories/rolling rolling main' \
     > /etc/apt/sources.list.d/vyos-dev.list
   cat /etc/apt/sources.list.d/vyos-dev.list
+  # The VyOS repository is built for Debian 12: take its packages first, but never
+  # its OpenSSL, Squid, SNMP, PowerDNS or htp builds, which do not fit Debian 13.
+  cat > /etc/apt/preferences.d/frontier <<'PREF'
+Package: pdns-recursor squid* libssl* openssl libssl-dev libnetsnmptrapd40 libsnmp* snmp snmpd snmptrapd libhtp* *-dbgsym
+Pin: origin packages.vyos.net
+Pin-Priority: -1
+
+Package: *
+Pin: origin packages.vyos.net
+Pin-Priority: 700
+PREF
 else
   echo "### vyos-dev.key absent (upstream T9216/PR#1270) — skipping VyOS dev apt repo"
-  rm -f /etc/apt/sources.list.d/vyos-dev.list
+  rm -f /etc/apt/sources.list.d/vyos-dev.list /etc/apt/preferences.d/frontier
 fi
 
 apt-get update -qq

@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT=/mnt/builds/trixie-work/builder
 
 if [[ ! -x "$ROOT/bin/bash" ]] || ! grep -qx 'VERSION_CODENAME=trixie' "$ROOT/etc/os-release"; then
-  echo "::error::Trixie rootfs is missing or is not Debian 13: $ROOT" >&2
+  echo "::error::Trixie rootfs is missing or is not Debian 13: $ROOT (bin/ci-bootstrap-trixie-chroot.sh creates it)" >&2
   exit 1
 fi
 if [[ "$(dpkg --print-architecture)" != arm64 ]]; then
