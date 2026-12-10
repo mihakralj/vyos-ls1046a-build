@@ -167,10 +167,9 @@ fi
 # special handling needed here.
 
 # Shared LS1046A board patches now live under kernel/common/patches/board/.
-# Source of truth: kernel/common/patches/board/{101,4006,4007,4009}.patch.
+# Source of truth: kernel/common/patches/board/{101,4007,4009}.patch.
 # These cover SFP rollball PHY EINVAL fallback (101 = former 4003), the
-# DPAA XDP queue-index AF_XDP fix
-# (4006), the LS1046A xhci/dwc3 quirks (4007) and the OEM SFP-10G-T quirk
+# LS1046A xhci/dwc3 quirks (4007) and the OEM SFP-10G-T quirk
 # (4009). All are byte-identical to the formerly-duplicated copies under
 # data/kernel-patches/ which were removed in the legacy-path tidy.
 BOARD_PATCH_DIR=kernel/common/patches/board
@@ -909,7 +908,7 @@ cp "$FILES_DIR/fman_pcd_fe_test.c"           "$KERNEL_BUILD/"
 
 # Write injection block to temp file (heredoc avoids all quoting issues).
 # Note: the former phylink / dpaa-xdp / xhci-ls1046a Python patchers have
-# been retired — their effects are now carried by the 4006/4007 unified
+# been retired — their effects are now carried by the 4007 unified
 # diff patches staged above and applied by build-kernel.sh's patch loop.
 cat > /tmp/kernel-inject.sh << 'INJECT_EOF'
 

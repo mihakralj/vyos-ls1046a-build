@@ -1,7 +1,7 @@
 diff --git a/src/conf_mode/vpp.py b/src/conf_mode/vpp.py
 --- a/src/conf_mode/vpp.py
 +++ b/src/conf_mode/vpp.py
-@@ -522,6 +522,10 @@
+@@ -522,6 +522,13 @@
                      if 'zero-copy' in iface_config['xdp_options']:
                          xdp_api_params['mode'] = 'zero-copy'
                      xdp_api_params['flags'] = 'no_syscall_lock'  # Always for DPAA1 AF_XDP
@@ -9,6 +9,9 @@ diff --git a/src/conf_mode/vpp.py b/src/conf_mode/vpp.py
 +                    # VPP 25.10's built-in xdp-dispatcher.o has no xsks_map.
 +                    if eth_ifaces_persist.get(iface, {}).get('original_driver') == 'fsl_dpa':
 +                        xdp_api_params['prog'] = '/usr/share/vpp/xdp_redirect.o'
++                        # 'auto' falls back to copy mode without an error, and
++                        # DPAA1 cannot receive in copy mode.
++                        xdp_api_params['mode'] = 'zero-copy'
                      iface_config['xdp_api_params'] = xdp_api_params
  
          # Enable 'no-multi-seg' only when the buffer data-size can hold the

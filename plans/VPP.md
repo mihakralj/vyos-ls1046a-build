@@ -115,7 +115,6 @@ vpp {
 |-------|--------------|
 | `data/vyos-1x-010-vpp-platform-bus.patch` | Adds `fsl_dpa` to `SUPPORTED_DRIVERS` and `not_pci_drv`; enables `af_xdp_plugin`; lowers minimums to 2 CPUs / 256 MiB heap so ARM64 SoCs pass `verify_*`. |
 | `data/vyos-1x-022-vpp-af-xdp-no-dpaa-rebind.patch` | Removes `_dpaa_find_platform_dev` / `_dpaa_unbind_ifaces` and the apply()-time unbind. Comment on `fsl_dpa` becomes `(platform bus, AF_XDP)`. |
-| `board/scripts/vpp-post-start.sh` + drop-in | After LCP rename: raise `defunct_*` hw MTU to 3290 (DPAA XDP ceiling, max headroom) and set VPP internal MTU on each `af_xdp-*` to 1500 (TCP MSS sanity). |
 
 **[NOTE]**
 Patch 010 still ships some DPDK template branches in `startup.conf.j2`; in the single image those branches are dead code because every `fsl_dpa` interface routes to AF_XDP. Cleaning that up is a follow-up — it doesn't affect behaviour.
@@ -127,17 +126,12 @@ Patch 010 still ships some DPDK template branches in `startup.conf.j2`; in the s
 **[SPEC]**
 - VPP needs `BPF_SYSCALL`, `BPF_JIT`, `XDP_SOCKETS`, `XDP_SOCKETS_DIAG`, `HUGETLBFS`, `FSL_FMAN`, `FSL_DPAA_ETH` — all already on in the default arm64 kernel config.
 - The legacy `kernel/flavors/vpp/kernel-config/00-vpp-af-xdp.config` was only ever a documentation stub — every symbol it set (BPF_SYSCALL, BPF_JIT, XDP_SOCKETS, HUGETLBFS, HUGETLB_PAGE, FSL_FMAN, FSL_DPAA_ETH) already comes from `vyos_defconfig` or `kernel/common/kernel-config/`, and it was never collected by the build. Deleted 2026-07-26 with the rest of the flavor tree. The single exception, `XDP_SOCKETS_DIAG` (diagnostics only, `ss --xdp`), has therefore never been enabled in any shipped image.
-- Two kernel-side fixes land in `kernel/common/` (applied unconditionally to the single image): the DPAA1 XDP `queue_index` patch and the MTU ≤ 3290 invariant.
 
-**[BUG] AF_XDP RX gets zero packets without the queue_index=0 patch**
-- Symptom: AF_XDP RX receives zero packets on DPAA1 interfaces.
-- Cause: `xdp_rxq_info_reg(... dpaa_fq->fqid ...)` uses the raw FQID (≥ 32768), so `bpf_redirect_map(&xsks_map, ctx->rx_queue_index, ...)` falls off the end of XSKMAP (max_entries = 1024).
-- Fix: the DPAA1 XDP `queue_index` patch (`data/kernel-patches/patch-dpaa-xdp-queue-index.py` → real patch under `kernel/common/patches/board/`) rewrites `queue_index = 0`.
-
-**[BUG] AF_XDP socket creation rejected when MTU > 3290**
-- Symptom: `xsk_socket__create` / AF_XDP socket creation fails on an interface.
-- Cause: `fsl_dpaa_mac` rejects AF_XDP socket creation on any interface whose MTU exceeds 3290.
-- Fix: `vpp-post-start.sh` enforces MTU ≤ 3290 on the `defunct_*` side; user-facing tap MTU defaults to 1500.
+**DPAA1 runs AF_XDP in zero-copy mode only**
+- Each hashed RX queue registers its FQID as the XDP queue index, as upstream does. No socket can bind to that index, so a frame in a kernel buffer goes to the network stack. Zero-copy registers its own queue 0.
+- Do not register the hashed queues as queue 0. They run on four CPUs and would feed one copy-mode socket without a lock, which corrupts its flush list and panics the kernel.
+- `vpp.py` requests zero-copy explicitly. VPP's default mode falls back to copy mode without an error when the kernel refuses zero-copy, for example because the port MTU does not fit the VPP buffer. The commit now fails and the ports return to the kernel.
+- Leave the MTU of the `defunct_*` port at the configured value. Raising it makes the next VPP start lose zero-copy.
 
 ---
 
@@ -167,7 +161,7 @@ Patch 010 still ships some DPDK template branches in `startup.conf.j2`; in the s
 VPP ships in the single image; its bits flow through the standard CI pipeline:
 1. `bin/ci-setup-kernel.sh` — mainline 6.18.x kernel, no VPP-specific patches.
 2. `bin/ci-setup-vyos1x.sh` — applies every `data/vyos-1x-*.patch` (010 + 022 + the rest).
-3. `bin/ci-setup-vyos-build.sh` — stages `vpp-post-start.sh` + its systemd drop-in into the chroot (VPP is present but dormant until `set vpp settings`).
+3. `bin/ci-setup-vyos-build.sh` — stages `/usr/share/vpp/xdp_redirect.o` into the chroot (VPP is present but dormant until `set vpp settings`).
 4. `bin/ci-build-packages.sh` — builds vyos-1x .deb, kernel .deb, accel-ppp-ng .deb.
 5. `bin/ci-build-iso.sh` — produces the single `vyos-<v>-LS1046A-arm64.iso`.
 6. `bin/ci-verify-vpp-iso.sh` — fails the build if the staged chroot is missing required VPP bits.
@@ -184,10 +178,7 @@ gh workflow run "VyOS LS1046A build (self-hosted)" --ref main
 
 **[SPEC]**
 - No hardware throughput numbers for the post-022 AF_XDP path. Last published figure under the patch-010-only build was ~3.5 Gbps on a single 10G SFP+ link (kernel-bound). Re-benchmark on a current single-image ISO.
-- DPAA1 jumbo frames + VPP are incompatible: AF_XDP MTU ceiling is 3290; kernel-only ports (`e3`) retain full 9578 jumbo.
-
-**[SPEC]**
-AF_XDP zero-copy is unavailable: `fsl_dpaa_mac` lacks `ndo_xsk_wakeup`, so VPP runs copy-mode AF_XDP (~1.3 % overhead at 1500 B). XDP attach mode is native (`XDP_ATTACHED_DRV`); libxdp's dispatcher `EACCES` is cosmetic and falls back to `xsk_def_prog`.
+- DPAA1 jumbo frames + VPP are incompatible: a frame must fit one VPP buffer (`max frame 1792` in the kernel log with the default buffer size). Kernel-only ports retain full 9578 jumbo.
 
 **[BUG] DPDK DPAA1 PMD corrupts kernel-owned interfaces**
 - Symptom: kernel-owned interfaces are corrupted when the DPDK DPAA1 PMD path is used.
@@ -213,7 +204,7 @@ sudo vppctl show interface addr
 sudo vppctl show lcp
 ip -br link show | grep -E '(^|defunct_)e[2-6]'
 
-# MTUs sane (defunct=3290, taps=1500)
+# MTUs sane (defunct and taps both at the configured MTU)
 for i in e2 e4 e5 e6; do ip link show "$i"; ip link show "defunct_$i"; done
 
 # Thermal headroom
@@ -223,8 +214,8 @@ for z in /sys/class/thermal/thermal_zone*/temp; do echo "$z: $(($(cat $z)/1000))
 
 **[BUG] Missing `af_xdp-*` interface after boot**
 - Symptom: an `af_xdp-*` interface is absent from `show interface`.
-- Cause: `xsk_socket__create` failed — almost always either MTU > 3290 or a hugepage shortage.
-- Fix: check `journalctl -u vpp.service` for `xsk_socket__create` failures; correct the MTU (≤ 3290) or hugepage allocation.
+- Cause: the zero-copy bind failed — almost always an MTU that does not fit the VPP buffer, or a hugepage shortage.
+- Fix: check `journalctl -u vpp.service` for `xsk_socket__create` failures; correct the MTU or hugepage allocation.
 
 ---
 
