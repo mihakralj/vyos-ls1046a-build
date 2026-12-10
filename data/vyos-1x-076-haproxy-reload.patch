@@ -1,0 +1,21 @@
+Subject: [PATCH] haproxy: set the reload command too
+
+The override clears the package's Environment and replaces ExecStart only.
+HAProxy 3.4's unit reloads with "-f $CONFIG -f $CFGDIR -c"; with CFGDIR gone,
+-f takes -c as a file name, every reload fails and the old configuration
+stays active after a commit.
+
+---
+diff --git a/data/templates/load-balancing/override_haproxy.conf.j2 b/data/templates/load-balancing/override_haproxy.conf.j2
+index 395b5d279..df4091a0b 100644
+--- a/data/templates/load-balancing/override_haproxy.conf.j2
++++ b/data/templates/load-balancing/override_haproxy.conf.j2
+@@ -10,5 +10,8 @@ Environment=
+ Environment="CONFIG=/run/haproxy/haproxy.cfg" "PIDFILE=/run/haproxy.pid" "EXTRAOPTS=-S /run/haproxy-master.sock"
+ ExecStart=
+ ExecStart={{ haproxy_command }}/usr/sbin/haproxy -Ws -f /run/haproxy/haproxy.cfg -p /run/haproxy.pid -S /run/haproxy-master.sock
++ExecReload=
++ExecReload=/usr/sbin/haproxy -Ws -f /run/haproxy/haproxy.cfg -c -S /run/haproxy-master.sock
++ExecReload=/bin/kill -USR2 $MAINPID
+ Restart=always
+ RestartSec=10
