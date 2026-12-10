@@ -475,6 +475,7 @@ cp board/systemd/ls1046a-console.service "$CHROOT/etc/systemd/system/ls1046a-con
 ### the login prompt on ttyS0. Applied by systemd-sysctl.service.
 mkdir -p "$CHROOT/etc/sysctl.d"
 cp board/scripts/99-ls1046a-quiet-console.conf "$CHROOT/etc/sysctl.d/99-ls1046a-quiet-console.conf"
+cp board/scripts/50-debian-defaults.conf "$CHROOT/etc/sysctl.d/50-debian-defaults.conf"
 
 ### Post-install helper: writes /boot/vyos.env + one-time U-Boot env setup
 mkdir -p "$CHROOT/usr/local/bin"
