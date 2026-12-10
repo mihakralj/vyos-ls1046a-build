@@ -43,7 +43,9 @@ for c in $(seq 1 "$CYCLES"); do
   v=""
   [ "$(leg s0s1)" = 0 ] || v+=" commit-s1"
   sleep 3; m=$(muram); [ "$m" = "$S1" ] || v+=" muram-s1=$m"
-  a=$(hits); sleep 2; b=$(hits); [ "$b" -gt "$a" ] || v+=" no-hw-hits"
+  # A route change replaces the records and restarts their counters, so a falling sum is sampled again.
+  a=$(hits); sleep 2; b=$(hits); [ "$b" -ge "$a" ] || { a=$(hits); sleep 2; b=$(hits); }
+  [ "$b" -gt "$a" ] || v+=" no-hw-hits"
   [ "$(leg s1s0)" = 0 ] || v+=" commit-s0"
   sleep 3; m=$(muram); [ "$m" = "$S0" ] || v+=" muram-s0=$m"
   d "sudo pcd-snapshot diff /var/tmp/dp-s0.json" > "$OUT/diff-$c.txt" 2>&1 || v+=" pcd-drift"
