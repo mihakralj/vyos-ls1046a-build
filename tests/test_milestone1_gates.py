@@ -259,10 +259,11 @@ def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path, iso_mani
     assert "STOCK package 'vyos-http-api-tools'" in errs and "+mcp" in errs
 
 
-def test_strongswan_resolved_unpinned_and_patches_present():
+def test_strongswan_pin_and_patches_present():
     lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
-    assert "_vl_latest_debian_tag https://salsa.debian.org/debian/strongswan.git" in lock
-    assert 'STRONGSWAN_PKG_VER:=${STRONGSWAN_TAG#debian/}+vyos0' in lock
+    assert 'STRONGSWAN_TAG:=debian/6.2.0-2' in lock
+    assert 'STRONGSWAN_COMMIT:=d279b9847284fccba40b9764256baf92cc2ae637' in lock
+    assert 'STRONGSWAN_PKG_VER:=6.2.0-2+vyos0' in lock
     patches = sorted((REPO_ROOT / "data/strongswan-patches").glob("*.patch"))
     assert len(patches) == 5
 
@@ -290,10 +291,11 @@ def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path, iso_manifest_mo
 
 def test_openssh_pin_and_pq_kex_patch_present():
     lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
-    assert 'OPENSSH_PKG_VER:=${OPENSSH_DEB_VER}+vyos0' in lock
-    assert 'https://salsa.debian.org/ssh-team/openssh.git HEAD' in lock
+    assert 'OPENSSH_COMMIT:=9445cf858d795b70cc8289d816f0f0e4d5cef06d' in lock
+    assert 'OPENSSH_PKG_VER:=1:10.6p2-1+vyos0' in lock
     patch = (REPO_ROOT / "data/vyos-1x-066-ssh-pq-kex.patch").read_text(encoding="utf-8")
-    assert "WIREGUARD_TOOLS_PKG_VER:=${WIREGUARD_TOOLS_TAG#debian/}+vyos0" in lock
+    assert 'WIREGUARD_TOOLS_COMMIT:=6d5a599288e7b3cd732d7984e0ccee1cf0e4433c' in lock
+    assert 'WIREGUARD_TOOLS_PKG_VER:=1.0.20260223-2+vyos0' in lock
     assert "mlkem768x25519-sha256" in patch
     assert "sntrup761x25519-sha512@openssh.com" in patch
 
@@ -381,10 +383,12 @@ def test_vyos1x_setup_restores_isolated_nose2_and_keeps_completeness_deps():
         assert f"'{kept}'" not in text and f" {kept} " not in text
 
 
-def test_vyos_build_rolling_is_resolved_and_consumed_by_auto_build():
+def test_kernel_and_vyos_build_are_pinned():
     lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
-    assert ': "${VYOS_BUILD_REF:=rolling}"' in lock
-    assert 'refs/heads/$VYOS_BUILD_REF' in lock
+    assert re.search(r'^: "\$\{KERNEL_VERSION:=7\.\d+(\.\d+)?(-rc\d+)?\}"', lock, re.M)
+    assert "kernel.org" not in lock and "ls-remote" not in lock, "versions.lock must not resolve anything"
+    m = re.search(r'^: "\$\{VYOS_BUILD_COMMIT:=([0-9a-f]{40})\}"', lock, re.M)
+    assert m, "versions.lock must pin VYOS_BUILD_COMMIT to a 40-hex commit SHA"
 
     wf = (REPO_ROOT / ".github/workflows/auto-build.yml").read_text(encoding="utf-8")
     assert "resolve_vyos_build_pin.outputs.vyos_build_commit" in wf

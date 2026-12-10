@@ -83,11 +83,10 @@ def test_resolver_derives_package_versions_and_defaults():
     )
 
 
-def test_versions_lock_contains_no_pins():
-    pin = re.compile(r"\b[0-9a-f]{40}\b|\b\d+\.\d+\.\d+\b|debian/\d")
-    for line in VERSIONS_LOCK.read_text().splitlines():
-        if not line.lstrip().startswith("#"):
-            assert not pin.search(line), line
+def test_versions_lock_resolves_nothing_upstream():
+    text = VERSIONS_LOCK.read_text()
+    for remote in ("kernel.org", "ls-remote", "curl ", "salsa.debian.org"):
+        assert remote not in text, remote
 
 
 def test_common_sh_exports_kernel_triplet():

@@ -71,8 +71,8 @@ jobs:
             || sudo install -m 0755 "$tmp/mergiraf" /usr/local/bin/mergiraf
           mergiraf --version
 
-      # No pins: the build always uses vyos-1x / vyos-build rolling HEAD, so
-      # rolling is the hard gate.
+      # vyos-1x is built from rolling; vyos-build is pinned in versions.lock and
+      # checked against rolling here, so a broken patch shows before the pin moves.
       - name: Check vyos-1x patches against rolling (hard gate, mirrors ci-setup-vyos1x.sh)
         run: |
           bash .github/scripts/patch-rot-probe.sh             https://github.com/vyos/vyos-1x.git rolling vyos-1x-probe 'target/data/vyos-1x-*.patch' target/data/vyos-1x-files
