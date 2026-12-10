@@ -37,6 +37,10 @@ for svc in ask-modules-load persistence-bindmount; do
   fi
 done
 
+# live-boot's old mount path, see the unit
+mkdir -p /etc/systemd/system/local-fs.target.wants
+ln -sf ../usr-lib-live-mount.mount /etc/systemd/system/local-fs.target.wants/usr-lib-live-mount.mount
+
 # --- Force-enable serial getty on ttyS0 ---------------------------------
 # systemd-getty-generator SHOULD auto-instantiate serial-getty@ttyS0.service
 # from /proc/consoles at boot, but on LS1046A live-boot USB we observed

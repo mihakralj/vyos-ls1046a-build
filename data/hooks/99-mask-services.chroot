@@ -25,3 +25,10 @@ ln -sf /dev/null /etc/systemd/system/vyos-grub-update.service
 # removal makes the boot dependency graph cleaner and avoids the noisy
 # [FAILED] line).
 rm -f /etc/systemd/system/vyos-router.service.wants/vyos-grub-update.service
+
+# irtt comes with flent. Debian enables its server, which listens on UDP 2112 on every port.
+ln -sf /dev/null /etc/systemd/system/irtt.service
+
+# Debian 13 stops localectl from changing the locale, even for root.
+# `system option time-format` uses it, and a failure there loses all of `system option`.
+rm -f /usr/share/dbus-1/system.d/systemd-localed-read-only.conf

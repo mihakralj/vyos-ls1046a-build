@@ -83,6 +83,13 @@ REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
     "frr",
     "suricata",
     "vyos-http-api-tools",
+    # No longer essential in Debian 13: boot fsck, install image, hwclock, login records.
+    "e2fsprogs",
+    "util-linux-extra",
+    "wtmpdb",
+    "libpam-wtmpdb",
+    "lastlog2",
+    "libpam-lastlog2",
 )
 
 # Reject apt fallback from the locally built packages without pinning releases.

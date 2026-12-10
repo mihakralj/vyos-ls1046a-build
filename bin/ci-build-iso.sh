@@ -201,6 +201,12 @@ rm -f build/config/packages.chroot/*.deb data/live-build-config/packages.chroot/
   --custom-package catatonit \
   --custom-package uidmap \
   --custom-package fuse-overlayfs \
+  --custom-package e2fsprogs \
+  --custom-package util-linux-extra \
+  --custom-package wtmpdb \
+  --custom-package libpam-wtmpdb \
+  --custom-package lastlog2 \
+  --custom-package libpam-lastlog2 \
   generic
 
 cd build

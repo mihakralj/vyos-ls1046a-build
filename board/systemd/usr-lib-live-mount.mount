@@ -1,0 +1,14 @@
+[Unit]
+Description=live-boot mounts at the path VyOS uses
+# Debian 13's live-boot only mounts below /run/live. Up to Debian 12 its initramfs also
+# bound /run/live here, and VyOS, its containers and the image installer use this path.
+Before=persistence-bindmount.service
+
+[Mount]
+What=/run/live
+Where=/usr/lib/live/mount
+Type=none
+Options=rbind
+
+[Install]
+WantedBy=local-fs.target

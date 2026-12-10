@@ -795,6 +795,7 @@ cp board/systemd/fman-fq-qdisc.tmpfiles "$CHROOT/usr/lib/tmpfiles.d/fman-fq-qdis
 ### `add system image`). Pairs with data/vyos-1x-020-find-persistence-by-label.patch
 ### which fixes the python layer for forward compatibility.
 cp board/systemd/persistence-bindmount.service "$CHROOT/etc/systemd/system/persistence-bindmount.service"
+cp board/systemd/usr-lib-live-mount.mount "$CHROOT/etc/systemd/system/usr-lib-live-mount.mount"
 
 ### Service enablement chroot hook
 # Must be a chroot hook (not includes.chroot symlinks) because build-vyos-image
