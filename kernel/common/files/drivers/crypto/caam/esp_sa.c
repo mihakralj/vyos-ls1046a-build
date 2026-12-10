@@ -10,6 +10,7 @@
 #include "desc.h"
 #include "desc_constr.h"
 #include "jr.h"
+#include "key_gen.h"
 #include "pdb.h"
 #include <linux/dma-mapping.h>
 #include <linux/ip.h>
@@ -19,8 +20,9 @@
 #define ESP_PCLID_TUNNEL	(0x11 << OP_PCLID_SHIFT)	/* PROTID 11h */
 #define ESP_OIHI_FROM_PDB	0x0c				/* RM table 9-17 */
 #define ESP_CSTA_IDLE		BIT(1)
-#define ESP_SALT_LEN		4
 #define ESP_TAILDROP		(512 * 1024)	/* bytes waiting for one SA */
+
+#define ESP_SPLIT_KEY_MAX	128		/* SHA-384 and SHA-512 */
 
 /* RM table 6-2 */
 #define PREHDR_OFFSET_SHIFT	26	/* in 64-byte units */
@@ -31,6 +33,7 @@
 struct esp_hwdesc {
 	u32 prehdr[2];
 	u32 desc[MAX_SDLEN];
+	u8 auth_key[ESP_SPLIT_KEY_MAX] __aligned(16);
 } __aligned(64);
 
 struct caam_esp_sa {
@@ -43,44 +46,143 @@ struct caam_esp_sa {
 
 /* esp_build_begin: tests/ipsec_substrate.py compiles the code up to esp_build_end */
 
+static const struct esp_cipher {
+	const char *name;
+	u32 proto;		/* for GCM and CCM: with an 8-byte ICV */
+	u32 opt;		/* PDB word behind the salt */
+	u8 salt_len;		/* 0: CBC, which has none */
+	bool aead;
+} esp_ciphers[] = {
+	{ "rfc4106(gcm(aes))", OP_PCL_IPSEC_AES_GCM8, 0, 4, true },
+	{ "rfc4309(ccm(aes))", OP_PCL_IPSEC_AES_CCM8, 0x5b030000, 3, true },
+	{ "rfc3686(ctr(aes))", OP_PCL_IPSEC_AES_CTR, 1, 4 },
+	{ "cbc(aes)", OP_PCL_IPSEC_AES_CBC },
+	{ "cbc(des3_ede)", OP_PCL_IPSEC_3DES },
+};
+
+/* The SEC has no other ICV lengths, such as SHA-256 with 12 bytes. */
+static const struct esp_auth {
+	const char *name;
+	u32 proto;
+	u32 algsel;
+	u8 icv_len;
+	u8 block_len;
+} esp_auths[] = {
+	{ "hmac(md5)", OP_PCL_IPSEC_HMAC_MD5_96, OP_ALG_ALGSEL_MD5, 12, 64 },
+	{ "hmac(md5)", OP_PCL_IPSEC_HMAC_MD5_128, OP_ALG_ALGSEL_MD5, 16, 64 },
+	{ "hmac(sha1)", OP_PCL_IPSEC_HMAC_SHA1_96, OP_ALG_ALGSEL_SHA1, 12, 64 },
+	{ "hmac(sha1)", OP_PCL_IPSEC_HMAC_SHA1_160, OP_ALG_ALGSEL_SHA1, 20, 64 },
+	{ "hmac(sha256)", OP_PCL_IPSEC_HMAC_SHA2_256_128, OP_ALG_ALGSEL_SHA256, 16, 64 },
+	{ "hmac(sha384)", OP_PCL_IPSEC_HMAC_SHA2_384_192, OP_ALG_ALGSEL_SHA384, 24, 128 },
+	{ "hmac(sha512)", OP_PCL_IPSEC_HMAC_SHA2_512_256, OP_ALG_ALGSEL_SHA512, 32, 128 },
+};
+
+struct esp_suite {
+	const struct esp_cipher *cipher;
+	const struct esp_auth *auth;	/* NULL for GCM and CCM */
+	unsigned int key_len;		/* without the salt */
+	u32 icv_step;			/* GCM and CCM: 0, 1, 2 for 8, 12, 16 bytes */
+	dma_addr_t auth_key;		/* split key */
+	u32 auth_key_len;
+};
+
+static int esp_find_suite(const struct caam_esp_params *p, struct esp_suite *s)
+{
+	const struct esp_cipher *c = NULL;
+	int i;
+
+	memset(s, 0, sizeof(*s));
+	for (i = 0; i < ARRAY_SIZE(esp_ciphers); i++)
+		if (!strcmp(p->cipher, esp_ciphers[i].name))
+			c = &esp_ciphers[i];
+	if (!c || p->key_len < c->salt_len)
+		return -EOPNOTSUPP;
+	s->cipher = c;
+	s->key_len = p->key_len - c->salt_len;
+	if (s->key_len != 24 &&		/* AES-192 and 3DES */
+	    (c->proto == OP_PCL_IPSEC_3DES || (s->key_len != 16 && s->key_len != 32)))
+		return -EOPNOTSUPP;
+	if (c->aead) {
+		if (p->auth || (p->icv_len != 8 && p->icv_len != 12 && p->icv_len != 16))
+			return -EOPNOTSUPP;
+		s->icv_step = p->icv_len / 4 - 2;
+		return 0;
+	}
+	for (i = 0; p->auth && i < ARRAY_SIZE(esp_auths); i++)
+		if (!strcmp(p->auth, esp_auths[i].name) && p->icv_len == esp_auths[i].icv_len)
+			s->auth = &esp_auths[i];
+	/* HMAC hashes a longer key first. No key manager sends one. */
+	if (!s->auth || !p->auth_key_len || p->auth_key_len > s->auth->block_len)
+		return -EOPNOTSUPP;
+	return 0;
+}
+
 /*
  * The SA's jobs share this descriptor one after another (SERIAL). Without
  * SAVECTX, which would carry one packet's GCM state into the next, and with a
  * store of the PDB by every job: that store is what makes the SEC order the next
  * fetch of the sequence number and replay window behind this one (RM 7.3.1).
  */
-static void esp_build_tail(u32 *desc, const struct caam_esp_params *p, u32 optype, size_t pdb_len)
+static void esp_build_tail(u32 *desc, const struct caam_esp_params *p, const struct esp_suite *s,
+			   u32 optype, size_t pdb_len)
 {
-	unsigned int key_len = p->key_len - ESP_SALT_LEN;
+	u32 proto = s->cipher->proto + (s->icv_step << 8);
 	u32 *skip;
 
 	skip = append_jump(desc, JUMP_JSL | JUMP_TEST_ALL | JUMP_COND_SHRD);
-	append_key_as_imm(desc, p->key, key_len, key_len, CLASS_1 | KEY_DEST_CLASS_REG);
+	if (s->auth) {
+		proto |= s->auth->proto;
+		/* By address: with SHA-512 it is too long for the descriptor. */
+		append_key(desc, s->auth_key, s->auth_key_len, CLASS_2 | KEY_DEST_MDHA_SPLIT | KEY_ENC);
+	}
+	append_key_as_imm(desc, p->key, s->key_len, s->key_len, CLASS_1 | KEY_DEST_CLASS_REG);
 	set_jump_tgt_here(desc, skip);
-	append_operation(desc, optype | ESP_PCLID_TUNNEL | OP_PCL_IPSEC_AES_GCM16);
+	append_operation(desc, optype | ESP_PCLID_TUNNEL | proto);
 	append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
 	append_store(desc, 0, pdb_len / CAAM_CMD_SZ,
 		     LDST_CLASS_DECO | (1 << LDST_OFFSET_SHIFT) | LDST_SRCDST_WORD_DESCBUF_SHARED);
 	append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
 }
 
+/* The salt and the word behind it: the same in both PDBs and for GCM, CCM and CTR. */
+static void esp_build_salt(u8 *salt, u32 *opt, const struct caam_esp_params *p,
+			   const struct esp_suite *s)
+{
+	unsigned int len = s->cipher->salt_len;
+	u32 word = s->cipher->opt;
+
+	memcpy(salt + 4 - len, p->key + s->key_len, len);
+	if (s->cipher->proto == OP_PCL_IPSEC_AES_CCM8)
+		word += s->icv_step << 28;	/* B0 flags: 5b, 6b, 7b (RFC 3610) */
+	*opt = cpu_to_caam32(word);
+}
+
 /*
- * @iv: where this SA's IVs start. The SEC counts them up in the PDB; its own
- * random ones are 64 bits and would repeat under one key after about 2^32 packets.
+ * @iv: where the IVs of a counter mode start. The SEC counts them up in the PDB;
+ * its own random ones are 64 bits and would repeat under one key after about
+ * 2^32 packets. CBC needs unpredictable IVs and gets 128 (3DES: 64) random bits
+ * per packet: its IV from the PDB would be the last packet's final block.
  */
-static void esp_build_encap(u32 *desc, const struct caam_esp_params *p, u64 iv)
+static void esp_build_encap(u32 *desc, const struct caam_esp_params *p, const struct esp_suite *s,
+			    u64 iv)
 {
 	const size_t pdb_len = sizeof(struct ipsec_encap_pdb) + sizeof(struct iphdr);
 	struct ipsec_encap_pdb *pdb = (void *)(desc + 1);
 	struct iphdr *ip = (void *)pdb->ip_hdr;
+	u32 options = IPPROTO_IPIP << PDBNH_ESP_ENCAP_SHIFT | ESP_OIHI_FROM_PDB;
 
 	init_sh_desc_pdb(desc, HDR_SHARE_SERIAL, pdb_len);
 	memset(pdb, 0, pdb_len);
-	pdb->options = cpu_to_caam32((p->copy_df ? PDBHMO_ESP_DFBIT : 0) |
-				     IPPROTO_IPIP << PDBNH_ESP_ENCAP_SHIFT | ESP_OIHI_FROM_PDB);
+	if (p->copy_df)
+		options |= PDBHMO_ESP_DFBIT;
+	if (s->cipher->salt_len) {
+		esp_build_salt(pdb->gcm.salt, &pdb->gcm.rsvd1, p, s);
+		pdb->gcm.iv = cpu_to_caam64(iv);
+	} else {
+		options |= PDBOPTS_ESP_IVSRC;
+	}
+	pdb->options = cpu_to_caam32(options);
 	pdb->seq_num = cpu_to_caam32(p->last_seq + 1);
-	memcpy(pdb->gcm.salt, p->key + p->key_len - ESP_SALT_LEN, ESP_SALT_LEN);
-	pdb->gcm.iv = cpu_to_caam64(iv);
 	pdb->spi = cpu_to_caam32(be32_to_cpu(p->spi));
 	pdb->ip_hdr_len = cpu_to_caam32(sizeof(*ip));
 	/* The SEC adds length, ID and TOS and updates the checksum from this one. */
@@ -92,10 +194,10 @@ static void esp_build_encap(u32 *desc, const struct caam_esp_params *p, u64 iv)
 	ip->saddr = p->saddr;
 	ip->daddr = p->daddr;
 	ip->check = ip_fast_csum(ip, ip->ihl);
-	esp_build_tail(desc, p, OP_TYPE_ENCAP_PROTOCOL, pdb_len);
+	esp_build_tail(desc, p, s, OP_TYPE_ENCAP_PROTOCOL, pdb_len);
 }
 
-static void esp_build_decap(u32 *desc, const struct caam_esp_params *p)
+static void esp_build_decap(u32 *desc, const struct caam_esp_params *p, const struct esp_suite *s)
 {
 	struct ipsec_decap_pdb *pdb = (void *)(desc + 1);
 	u32 options = sizeof(struct iphdr) << PDBHDRLEN_ESP_DECAP_SHIFT;
@@ -114,14 +216,13 @@ static void esp_build_decap(u32 *desc, const struct caam_esp_params *p)
 	init_sh_desc_pdb(desc, HDR_SHARE_SERIAL, sizeof(*pdb));
 	memset(pdb, 0, sizeof(*pdb));
 	pdb->options = cpu_to_caam32(options);
-	memcpy(pdb->gcm.salt, p->key + p->key_len - ESP_SALT_LEN, ESP_SALT_LEN);
-	esp_build_tail(desc, p, OP_TYPE_DECAP_PROTOCOL, sizeof(*pdb));
+	if (s->cipher->salt_len)
+		esp_build_salt(pdb->gcm.salt, &pdb->gcm.resvd, p, s);
+	esp_build_tail(desc, p, s, OP_TYPE_DECAP_PROTOCOL, sizeof(*pdb));
 }
 
 static int esp_check(const struct caam_esp_params *p)
 {
-	if (p->key_len != 20 && p->key_len != 28 && p->key_len != 36)
-		return -EOPNOTSUPP;
 	if (!p->out_fqid || p->buf_size <= CAAM_ESP_HEADROOM || p->buf_size & 1)
 		return -EINVAL;
 	/* The SEC never sends the all-ones number (RM table 9-2). */
@@ -149,20 +250,42 @@ static void esp_free(struct caam_esp_sa *sa)
 	kfree(sa);
 }
 
+/* The SEC takes an HMAC key only as the hash state after its two pads. */
+static int esp_split_key(struct caam_esp_sa *sa, const struct caam_esp_params *p,
+			 struct esp_suite *s)
+{
+	struct alginfo adata = { .algtype = s->auth->algsel };
+	u8 *key;
+	int ret;
+
+	key = kmalloc(ESP_SPLIT_KEY_MAX, GFP_KERNEL);	/* streaming DMA, unlike sa->hw */
+	if (!key)
+		return -ENOMEM;
+	ret = gen_split_key(sa->jrdev, key, &adata, p->auth_key, p->auth_key_len, ESP_SPLIT_KEY_MAX);
+	if (!ret) {
+		memcpy(sa->hw->auth_key, key, adata.keylen_pad);
+		s->auth_key = sa->hw_dma + offsetof(struct esp_hwdesc, auth_key);
+		s->auth_key_len = adata.keylen;
+	}
+	kfree_sensitive(key);
+	return ret;
+}
+
 struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p)
 {
 	struct caam_drv_private *ctrlpriv;
 	struct qm_mcc_initfq opts = {};
 	struct caam_esp_sa *sa;
+	struct esp_suite suite;
 	int ret;
 
-	ret = esp_check(p);
+	ret = esp_check(p) ?: esp_find_suite(p, &suite);
 	if (ret)
 		return ERR_PTR(ret);
 	sa = kzalloc(sizeof(*sa), GFP_KERNEL);
 	if (!sa)
 		return ERR_PTR(-ENOMEM);
-	/* The job ring is not used. It leads to the controller and pins it. */
+	/* For an HMAC key. It also leads to the controller and pins it. */
 	sa->jrdev = caam_jr_alloc();
 	if (IS_ERR(sa->jrdev)) {
 		ret = PTR_ERR(sa->jrdev);
@@ -180,10 +303,15 @@ struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p)
 		ret = -ENOMEM;
 		goto err;
 	}
+	if (suite.auth) {
+		ret = esp_split_key(sa, p, &suite);
+		if (ret)
+			goto err;
+	}
 	if (p->encap)
-		esp_build_encap(sa->hw->desc, p, get_random_u64());
+		esp_build_encap(sa->hw->desc, p, &suite, get_random_u64());
 	else
-		esp_build_decap(sa->hw->desc, p);
+		esp_build_decap(sa->hw->desc, p, &suite);
 	sa->hw->prehdr[0] = cpu_to_caam32(desc_len(sa->hw->desc));
 	sa->hw->prehdr[1] = cpu_to_caam32((CAAM_ESP_HEADROOM / 64) << PREHDR_OFFSET_SHIFT |
 					  PREHDR_ABS | PREHDR_ADDBUF |

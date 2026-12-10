@@ -2,7 +2,7 @@
 /*
  * ESP tunnel SAs that the SEC runs on its own: FMan (or a CPU) enqueues whole
  * packets to the SA's frame queue, and the SEC enqueues the result to out_fqid.
- * Only AES-GCM with a 16-byte ICV, IPv4 in IPv4, 32-bit sequence numbers.
+ * Only IPv4 in IPv4 with 32-bit sequence numbers. Ciphers: see esp_sa.c.
  */
 #ifndef __SOC_FSL_CAAM_ESP_H
 #define __SOC_FSL_CAAM_ESP_H
@@ -14,8 +14,13 @@ struct caam_esp_sa;
 
 struct caam_esp_params {
 	bool encap;
-	const u8 *key;		/* AES key, then the 4-byte salt; not kept */
-	unsigned int key_len;	/* both together: 20, 28 or 36 */
+	const char *cipher;	/* crypto API name, as in struct xfrm_state */
+	const u8 *key;		/* with the salt or nonce at its end; not kept */
+	unsigned int key_len;	/* both together, in bytes */
+	const char *auth;	/* "hmac(...)", NULL for GCM and CCM */
+	const u8 *auth_key;	/* not kept */
+	unsigned int auth_key_len;
+	unsigned int icv_len;	/* in bytes */
 	__be32 spi;		/* encap */
 	__be32 saddr, daddr;	/* encap: outer header */
 	bool copy_df;		/* encap: the outer DF bit follows the inner one */

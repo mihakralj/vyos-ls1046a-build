@@ -212,13 +212,13 @@ Every frame arrived with status 0, and all buffers came back after every run. En
 
 ## 2g. Parity with the vendor's IPsec offload, and where to go further (source review, 2026-12-10)
 
-"NXP" is the original `cdx-5.03.1` (`origin/mono-patched` in the vendor repository), "vendor" its current rewrite (`origin/master`, `b811bedc`). "Planned" means no code here yet.
+"NXP" is the original `cdx-5.03.1` (`origin/mono-patched` in the vendor repository), "vendor" its current rewrite (`origin/master`, `b811bedc`). "Planned" means no code here yet, "in the engine" means host-tested and not connected to XFRM.
 
 ```text
 Feature                   NXP original                  Vendor today                ASK2
-AES-GCM                   ICV 8/12/16, bad ICVs at load  ICV 8/12/16, fixed          ICV 16 in the engine
-AES-CBC, CTR + HMAC       yes                           yes                         CBC planned next
-AES-CCM                   yes                           yes                         not planned
+AES-GCM                   ICV 8/12/16, bad ICVs at load  ICV 8/12/16, fixed          ICV 8/12/16 in the engine
+AES-CBC, CTR + HMAC       yes                           yes                         in the engine
+AES-CCM                   yes                           yes                         in the engine
 GMAC                      offered, wrong ICV            refused                     refused
 Transport mode, IPv6      yes                           yes                         planned
 NAT-T over IPv4           yes                           yes                         planned
@@ -255,7 +255,7 @@ Not worth pursuing: other sharing modes for one SA. `NEVER` and `ALWAYS` allow n
 
 6. Implement `ask_xfrm_state_add/delete/update` as `xdo_dev_state_*` hooks: XFRM owns SA lifetime; `ask.ko` mirrors an offloadable SA into a CAAM shared descriptor + PDB. Unsupported algorithms, resource shortage or failed readback return framework fallback before `in_hw` (`plans/ASK2-MASTER-PLAN.md` §4.6.1). Done: `ask_xfrm_params()` turns an XFRM state into the engine's parameters and refuses what the SEC would ignore (host-tested). Open: the hooks themselves, with teardown in a workqueue because `xdo_dev_state_delete()` must not sleep, and the policy hooks.
 7. **SA engine: written, not yet run on a board.** `drivers/crypto/caam/esp_sa.c` with `include/soc/fsl/caam_esp.h` creates, reads and destroys one ESP tunnel SA: descriptor, key, frame queue into SEC, output queue and BMan pool given by the caller. It lives in the CAAM driver because `ask.ko` is sometimes built without the kernel's private headers, and so that keys stay in one place. Destroy empties and retires the queue, then waits until SEC is idle (`CSTA[IDLE]`), or, with other SAs busy, until SEC takes new IPsec jobs 30 s later with its DECO watchdog on; without that proof the memory is kept. On `dpaa1` as patches `4030` (O/H enable), `4031` (packed PDB) and `4032` (engine), with host tests in `tests/ipsec_substrate.py`.
-8. **T-M6-IP1 suite matrix.** AES-GCM with a 16-byte ICV first, IPv4 in IPv4, 32-bit sequence numbers, replay window 0, 32, 64 or 128: this is the format that ran on silicon (§2f). It needs no split key, unlike AES-CBC-SHA256, which was planned first while GCM was thought to have an erratum (§2b). GCM is not offered to users before it passes under sustained load, where the vendor's ICV failures appeared. Everything else is refused when the SA is added.
+8. **T-M6-IP1 suite matrix.** The engine builds AES-GCM and AES-CCM with 8, 12 and 16-byte ICVs, and AES-CBC, AES-CTR and 3DES-CBC with HMAC-MD5, SHA-1, SHA-256, SHA-384 and SHA-512 at the ICV lengths the SEC has; AES keys of 128, 192 and 256 bits. Layouts are host-tested; only AES-128-GCM-16 has run on silicon, in the first bench module. A cipher is offered only after its output was checked by a software peer and it passed under sustained load. IPv4 in IPv4, 32-bit sequence numbers, replay window 0, 32, 64 or 128. Refused: GMAC (the SEC leaves the IV out of the ICV), SHA-256 with a 12-byte ICV, AES-XCBC and CMAC, null encryption, ChaCha20 (not in this SEC) and everything else.
 9. **`0134-caam-qi-share.patch` is not needed.** The engine owns its queues and does not share the crypto API's, so the known lifetime problems of that patch do not matter here. Remove it once the engine has passed on a board.
 10. **Gate (subset of T-M6-IP2).** SA add/delete/update against a real strongSwan peer (not a synthetic descriptor test); rekey overlap; expiry; sequence/anti-replay correctness; confirm no key material reaches debugfs, dmesg, or logs.
 
