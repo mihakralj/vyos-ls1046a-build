@@ -100,7 +100,6 @@ pre_build_hook = '''
   set -ex
   rm -f /tmp/xml_cache.json || sudo rm -f /tmp/xml_cache.json || true
   cp ../ls1046a-patches/reftree.cache data/reftree.cache
-  sed -i 's/all: clean copyright/all: clean/' Makefile
   # Remove x86/non-LS1046A NIC and QAT sub-packages that ci-build-packages.sh
   # intentionally does NOT build. accel-ppp-ng, jool (nat64), nat-rtsp (rtsp),
   # and vyos-ipt-netflow ARE built and shipped for LS1046A (Milestone 1:
@@ -135,12 +134,6 @@ ignore-patterns=.*\\.graphql$,.*\\.tmpl$
 [MESSAGES CONTROL]
 disable=E0602,E0611,E1111,E1123,E1136,possibly-used-before-assignment
 PYLINTRC
-  # Upstream Makefile now passes --disable=all --enable=E,F,W0611
-  # --disable=relative-beyond-top-level on the CLI, which overrides .pylintrc's
-  # disable= list, and expanded PYLINT_FILES to src/services/api/{graphql,rest}
-  # and python/vyos/xml_ref/ (which import runtime-only/trixie deps like
-  # ariadne, graphql, makefun, and pydantic v2 model_dump absent on bookworm).
-  sed -i 's|--disable=relative-beyond-top-level|--disable=relative-beyond-top-level,E0401,E0602,E0611,E1101,E1111,E1123,E1136,possibly-used-before-assignment|' Makefile
   patch_fail=0
   # Drop a .gitattributes that wires Mergiraf as the merge driver for
   # source-language files. git apply --3way only consults attributes in
@@ -177,6 +170,10 @@ GITATTR
       patch_fail=1
     fi
   done
+  # Keep the worktree and index identical until git apply --3way has finished.
+  sed -i 's/all: clean copyright/all: clean/' Makefile
+  # Upstream's CLI pylint options override the project-local disable list.
+  sed -i 's|--disable=relative-beyond-top-level|--disable=relative-beyond-top-level,E0401,E0602,E0611,E1101,E1111,E1123,E1136,possibly-used-before-assignment|' Makefile
   echo "### VERIFY: VPP patches in source tree"
   grep -c 'fsl_dpa' src/conf_mode/vpp.py || echo "MISSING: fsl_dpa in vpp.py"
   grep -c 'namespace' data/templates/vpp/startup.conf.j2 || echo "MISSING: namespace in startup.conf.j2"
