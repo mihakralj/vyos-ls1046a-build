@@ -1033,7 +1033,7 @@ def test_reconcile_keeps_pending_until_daemon_acknowledges(tmp_path, monkeypatch
 
 def test_early_boot_defaults_and_post_boot_snapshot_guard(tmp_path, monkeypatch):
     fan, daemon, ctrl, writes = controller_fixture(tmp_path, monkeypatch, 'fan_pid_boot_guard_test', ready=False)
-    assert ctrl.step()[0]['fan1'] == 255
+    assert ctrl.step()[0]['fan1'] < 255
     assert not fan.APPLIED.exists()
     fan.mark_boot_ready()
     assert ctrl.step()[0]['fan1'] == 255
@@ -1047,6 +1047,25 @@ def test_early_boot_defaults_and_post_boot_snapshot_guard(tmp_path, monkeypatch)
                                   {'ddr-thermal': '/fake'}, {0x30: 60})
     restarted.next_rescan_t = float('inf')
     assert restarted.step()[0]['fan1'] == 255
+    assert writes[-1] == 255
+
+
+def test_boot_runs_default_curve_but_keeps_max_guards(tmp_path, monkeypatch):
+    # Before VyOS reconciles the fan configuration the built-in curve runs, quietly,
+    # and is never acknowledged; heat, a failed or stalled boot still force MAX.
+    fan, daemon, ctrl, writes = controller_fixture(tmp_path, monkeypatch, 'fan_pid_boot_curve_test', ready=False)
+    assert ctrl.step()[0]['fan1'] < 255
+    assert writes[-1] < 255 and not fan.APPLIED.exists()
+    monkeypatch.setattr(daemon, 'read_temp', lambda path: daemon.BOOT_DEFAULTS_MAX_TEMP)
+    assert ctrl.step()[0]['fan1'] == 255
+    monkeypatch.setattr(daemon, 'read_temp', lambda path: 50.0)
+    assert ctrl.step()[0]['fan1'] < 255
+    fan.PENDING.write_text(str(fan.clock_now() - fan.BOOT_PENDING_TIMEOUT - 1))
+    assert ctrl.step()[0]['fan1'] == 255
+    fan.PENDING.unlink()
+    assert ctrl.step()[0]['fan1'] < 255
+    fan.boot_failure_marker(fan.STATE).write_text('1')
+    assert ctrl.step()[0]['fan1'] == 255
     assert writes[-1] == 255
 
 
@@ -1403,11 +1422,12 @@ def test_lost_pending_marker_does_not_hide_running_config_change(tmp_path, monke
     assert script.PENDING.exists()
 
 
-def test_unverified_boot_defaults_hold_max_until_reconciled(tmp_path, monkeypatch):
+def test_unverified_boot_defaults_run_quietly_until_reconciled(tmp_path, monkeypatch):
+    # Boot runs the default curve (user decision 2026-12-10) but never acknowledges it.
     fan, _, ctrl, writes = controller_fixture(tmp_path, monkeypatch, 'fan_pid_boot_max_test', ready=False)
     for _ in range(2):
-        assert ctrl.step()[0]['fan1'] == 255
-    assert writes and all(value == 255 for value in writes)
+        assert ctrl.step()[0]['fan1'] < 255
+    assert writes and writes[-1] < 255
     assert not fan.APPLIED.exists()
     publish_test_snapshot(fan, fan.effective({}))
     assert ctrl.step()[0]['fan1'] < 255
@@ -3157,10 +3177,10 @@ def test_boot_pending_grace_and_timeout_syslog_dedup(tmp_path, monkeypatch):
     fan.mark_pending()
 
     # At +60s (> PENDING_TIMEOUT=30s, < BOOT_PENDING_TIMEOUT=180s), normal VyOS boot
-    # is still in progress: fans remain fail-safe MAX, status is unknown (not timeout error),
-    # and no timeout syslog spam is emitted.
+    # is still in progress: fans run the default curve, status is unknown (not timeout
+    # error), and no timeout syslog spam is emitted.
     clock[0] += 60.0
-    assert ctrl.step()[0]['fan1'] == 255
+    assert ctrl.step()[0]['fan1'] < 255
     assert fan.configuration_status()['state'] == 'unknown'
     assert not any('reconciliation timed out' in msg for _, msg in logs)
 
