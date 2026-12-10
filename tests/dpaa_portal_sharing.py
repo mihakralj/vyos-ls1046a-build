@@ -78,3 +78,13 @@ def test_stopped_port_sends_no_zero_copy_frames():
               / "af_xdp_pool/af_xdp_pool_main.c").read_text()
     tx = source.split("\nstatic void af_xdp_pool_napi_tx_zc(struct dpaa_priv *priv)\n{", 1)[1]
     assert "!netif_running(priv->net_dev)" in tx[:tx.index("rcu_dereference(priv->xsk_pool")]
+
+
+def test_hashed_rx_queues_do_not_share_one_xdp_queue():
+    """The hashed queues run on four CPUs. As one XDP queue they all fed one
+    copy-mode AF_XDP socket without a lock and corrupted its flush list."""
+    if not SOURCE.exists():
+        pytest.skip("no patched kernel tree; set KERNEL_TREE")
+    index = re.findall(r"xdp_rxq_info_reg\(&dpaa_fq->xdp_rxq,\s*dpaa_fq->net_dev,\s*([^,]*?),",
+                       SOURCE.read_text())
+    assert index == ["dpaa_fq->fqid"]

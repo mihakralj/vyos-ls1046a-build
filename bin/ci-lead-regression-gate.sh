@@ -33,6 +33,7 @@ grep -q 'strongSwan 6.1.0' data/vyos-1x-065-strongswan-610-ikev1-warning.patch
 grep -q 'mlkem768x25519-sha256' data/vyos-1x-066-ssh-pq-kex.patch
 grep -q 'ke1_' data/vyos-1x-067-ipsec-hybrid-mlkem.patch
 grep -q 'LS1046A-frontier-train' bin/ci-setup-vyos-build.sh
+grep -qF "+                        xdp_api_params['mode'] = 'zero-copy'" data/vyos-1x-032-afxdp-bpf-prog.patch
 
 echo "=== [4/6] Python syntax check on CI & board tooling ==="
 python3 -m py_compile \
