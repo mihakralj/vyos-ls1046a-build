@@ -21,7 +21,10 @@ kerr(){ sudo journalctl -k -b -p 3 -q -o cat --no-pager | grep -vc 'qman-channel
 cp /config/config.boot "$OUT/original.boot" || exit 1
 plain=("delete firewall" "delete nat" "delete protocols" "delete vpp" "delete service https" "delete interfaces pppoe")
 for i in eth1 eth2 eth3 eth4; do plain+=("delete interfaces ethernet $i" "set interfaces ethernet $i"); done
-cfg "${plain[@]}" commit "save $OUT/plain.boot" && [ -s "$OUT/plain.boot" ] || { say "FAIL plain config: $(tail -3 "$OUT/cfg.log")"; exit 1; }
+cfg "${plain[@]}" commit "save $OUT/plain.boot"; rc=$?; cp "$OUT/cfg.log" "$OUT/plain.log"
+# A commit can fail in words cfg() does not know, so check the result too.
+[ $rc = 0 ] && [ -s "$OUT/plain.boot" ] && ! grep -qE '^[^/]*(flowtable|pppoe|vif )' "$OUT/plain.boot" ||
+  { say "FAIL plain config, see $OUT/plain.log"; exit 1; }
 if [ $# -gt 0 ]; then tests=("$@"); else cd "$DIR" && tests=(test_*.py); fi
 boot=$(cat /proc/sys/kernel/random/boot_id); k0=$(kerr)
 say "start image=$(uname -v) files=${#tests[@]} TEST_ETH='$TEST_ETH' kernel-errors=$k0"

@@ -150,6 +150,8 @@ static inline struct net_device *netdev_notifier_info_to_dev(void *ptr)
 struct neigh_table { unsigned int key_len; };
 static struct neigh_table arp_tbl = { .key_len = 4 };
 static struct neigh_table nd_tbl = { .key_len = 16 };
+#define ask_arp_table(dev) (&arp_tbl)
+#define ask_nd_table(dev) (&nd_tbl)
 struct neighbour {
 	struct neigh_table *tbl;
 	struct net_device *dev;

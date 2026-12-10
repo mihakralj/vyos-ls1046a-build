@@ -103,8 +103,8 @@ static void chacha_zeroize_state(struct chacha_state *st) { memset(st, 0, sizeof
 
 static int neon_sections, neon_depth;
 static bool crypto_simd_usable(void) { return true; }
-static void kernel_neon_begin(void) { assert(neon_depth == 0); neon_depth = 1; neon_sections++; }
-static void kernel_neon_end(void) { assert(neon_depth == 1); neon_depth = 0; }
+static void kernel_fpu_begin(void) { assert(neon_depth == 0); neon_depth = 1; neon_sections++; }
+static void kernel_fpu_end(void) { assert(neon_depth == 1); neon_depth = 0; }
 
 /* Exact semantics of arm64 chacha_block_xor_neon & chacha_4block_xor_neon */
 void chacha_block_xor_neon(const struct chacha_state *state, u8 *dst,
