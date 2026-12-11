@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Miha Kralj <miha.kralj@outlook.com>
+Date: Thu, 10 Dec 2026 15:30:00 +0000
+Subject: [PATCH] init: keep the config directory's group across an upgrade
+
+The installer copies it with numeric IDs. vyattacfg is 102 in our Debian 12
+images and 101 in the Debian 13 ones, so the commit log was not writable.
+---
+diff --git a/src/init/vyos-router b/src/init/vyos-router
+index 4b7a96379..25a595e76 100755
+--- a/src/init/vyos-router
++++ b/src/init/vyos-router
+@@ -331,6 +331,17 @@ copy_legacy_config_path ()
+     fi
+ }
+ 
++# An image upgrade copies the config directory with numeric IDs, and vyattacfg can
++# have another GID in the new image. The directory itself shows the old GID.
++fix_config_group ()
++{
++    local dir=/opt/vyatta/etc/config old
++    old=$(stat -c %g ${dir}) || return
++    if [ "${old}" != "$(getent group ${GROUP} | cut -d: -f3)" ]; then
++        find ${dir} -gid ${old} -exec chgrp -h ${GROUP} {} +
++    fi
++}
++
+ bind_mount_slash_config ()
+ {
+     if [ -d /opt/vyatta/etc/config ]
+@@ -622,6 +633,8 @@ start ()
+ 
+     mount_encrypted_config || overall_status=1
+ 
++    fix_config_group || log_failure_msg "could not set the config directory's group"
++
+     # T5239: early read of system hostname as this value is read-only once during
+     # FRR initialisation
+     tmp=$(${vyos_libexec_dir}/read-saved-value.py --path "system host-name")
