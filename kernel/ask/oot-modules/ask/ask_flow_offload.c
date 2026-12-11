@@ -72,7 +72,6 @@
 #include <net/addrconf.h>
 #include <net/fib_notifier.h>	/* G3: route-change retirement */
 #include <net/ip_fib.h>
-#include <net/nexthop.h>	/* in-place next-hop changes */
 #include <net/ip6_fib.h>
 #include <net/net_namespace.h>
 #include <net/netfilter/nf_flow_table.h>
@@ -4451,7 +4450,7 @@ static void ask_devchg_flush_fn(struct work_struct *w)
 	(void)nf_flow_table_revoke_match(&init_net, ask_devchg_sw_match, NULL,
 					 false, NULL);
 	rc = __ask_flow_flush_matching_status(ask_devchg_collect,
-					      "device change",
+					      "device MTU/MAC change",
 					      false, NULL, &walk_rc);
 	if (walk_rc == -ENOMEM) {
 		unsigned int i;
@@ -4469,7 +4468,7 @@ static void ask_devchg_flush_fn(struct work_struct *w)
 	} else if (rc) {
 		atomic_inc(&ask_retire_incomplete);
 		ask_policy_note_unresolved(1, rc == -ESTALE);
-		pr_err_ratelimited("ask: flow_offload: device change retirement incomplete rc=%d; stale hardware record(s) may remain\n",
+		pr_err_ratelimited("ask: flow_offload: device MTU/MAC change retirement incomplete rc=%d; stale hardware record(s) may remain\n",
 				   rc);
 	} else {
 		ask_policy_mark_g3_settled(ASK_G3_DEV, ask_devchg_snap_g3_epoch);
@@ -4829,58 +4828,6 @@ static struct notifier_block ask_fib_nb = {
 	.notifier_call = ask_fib_event,
 };
 
-/*
- * A next-hop object replaced or deleted in place (FRR next-hop groups) sends
- * in-kernel notifiers no FIB entry event, only RTM_NEWROUTE to user space, so
- * ask_fib_event() never sees it. Retire the flows on the devices of the next
- * hop as it is before the change: it is still in the tree while the notifier
- * runs. A next hop that does not exist yet carries no flow, which also skips
- * the registration-time replay of the existing ones (ask_nh_live is false).
- * Never return an error: it would veto the change.
- */
-static bool ask_nh_nb_ok;
-static bool ask_nh_live;
-
-static void ask_nh_queue_dev(const struct nexthop *nh)
-{
-	struct nh_info *nhi = rcu_dereference(nh->nh_info);
-
-	if (nhi && nhi->fib_nhc.nhc_dev)
-		ask_devchg_queue(nhi->fib_nhc.nhc_dev->ifindex);
-}
-
-static int ask_nh_event(struct notifier_block *nb, unsigned long event,
-			void *ptr)
-{
-	struct nh_notifier_info *info = ptr;
-	struct nexthop *nh;
-
-	if (!READ_ONCE(ask_nh_live) || !ask_flow_default_table())
-		return NOTIFY_DONE;
-	if (event != NEXTHOP_EVENT_DEL && event != NEXTHOP_EVENT_REPLACE &&
-	    event != NEXTHOP_EVENT_RES_TABLE_PRE_REPLACE &&
-	    event != NEXTHOP_EVENT_BUCKET_REPLACE)
-		return NOTIFY_DONE;
-
-	rcu_read_lock();
-	nh = nexthop_find_by_id(info->net, info->id);
-	if (nh && nh->is_group) {
-		struct nh_group *g = rcu_dereference(nh->nh_grp);
-		u16 i;
-
-		for (i = 0; g && i < g->num_nh; i++)
-			ask_nh_queue_dev(g->nh_entries[i].nh);
-	} else if (nh) {
-		ask_nh_queue_dev(nh);
-	}
-	rcu_read_unlock();
-	return NOTIFY_DONE;
-}
-
-static struct notifier_block ask_nh_nb = {
-	.notifier_call = ask_nh_event,
-};
-
 static void ask_devchg_queue_bridge_lowers(struct net_device *br)
 {
 	struct net_device *lower;
@@ -4935,16 +4882,6 @@ static int ask_pppoe_netdev_event(struct notifier_block *nb,
 			ask_devchg_queue_bridge_lowers(dev);
 		}
 	}
-	/*
-	 * Carrier loss: retire the flows through this device so they re-route.
-	 * nf_flow_table GC no longer retires hardware flows on a stale dst
-	 * (patch 155), since a carrier change anywhere makes every IPv4 dst
-	 * stale; this retires only the flows that use the device. A VLAN vif
-	 * gets its own NETDEV_CHANGE when its real device loses carrier.
-	 */
-	if (event == NETDEV_CHANGE && !netif_carrier_ok(dev) &&
-	    ask_flow_default_table())
-		ask_devchg_queue(dev->ifindex);
 	return NOTIFY_DONE;
 }
 
@@ -8150,14 +8087,6 @@ int ask_flow_offload_init(void)
 	WRITE_ONCE(ask_fib_live, ask_fib_nb_ok);
 	spin_unlock_bh(&ask_fibchg_lock);
 
-	/* G3: in-place next-hop changes (the registration replay is ignored). */
-	rc = register_nexthop_notifier(&init_net, &ask_nh_nb, NULL);
-	if (rc)
-		ask_pr_warn("flow_offload: next-hop notifier failed: %d (next-hop changes will not retire HW flows)\n",
-			    rc);
-	ask_nh_nb_ok = !rc;
-	WRITE_ONCE(ask_nh_live, ask_nh_nb_ok);
-
 	/* G5a: ask_bridge's FDB notifier feeds ask_flow_fdb_change(). */
 	spin_lock_bh(&ask_fdbchg_lock);
 	ask_fdb_live = true;
@@ -8210,9 +8139,6 @@ void ask_flow_offload_exit(void)
 	spin_unlock_bh(&ask_fibchg_lock);
 	if (ask_fib_nb_ok)
 		unregister_fib_notifier(&init_net, &ask_fib_nb);
-	WRITE_ONCE(ask_nh_live, false);
-	if (ask_nh_nb_ok)
-		unregister_nexthop_notifier(&init_net, &ask_nh_nb);
 	cancel_delayed_work_sync(&ask_fibchg_flush_work);
 
 	if (ask_flow_offload_registered) {
