@@ -78,3 +78,11 @@ def test_rolling_builds_vyos1x_rolling_head(monkeypatch):
     monkeypatch.setenv("VYOS1X_COMMIT", "a" * 40)
     info = m._resolve_vyos1x_pin(ROOT)
     assert info["pinned_commit"] == "a" * 40 and "commit_date" not in info
+
+
+def test_module_signing_key_survives_the_workspace_wipe():
+    # The workflow deletes .git before checkout, which wipes the workspace; a key kept
+    # only there was regenerated every run, so the kernel cache key never matched.
+    script = (ROOT / 'bin/ci-build-packages.sh').read_text()
+    assert 'ASK_KEY_STORE="${RUNNER_TOOL_CACHE:-/tmp}/ask-persistent-keys"' in script
+    assert script.index('cp -p "$ASK_KEY_STORE/signing_key.pem"') < script.index('openssl req -new')
