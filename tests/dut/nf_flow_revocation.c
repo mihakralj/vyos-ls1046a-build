@@ -107,7 +107,18 @@ static bool net_eq(const struct net *a, const struct net *b) { return a == b; }
 struct net_device {
 	int ifindex;
 	struct net *net;
+	u16 mtu;
+	bool no_forwarding;
 };
+struct in_device { struct net_device *dev; };
+static struct in_device *__in_dev_get_rcu(struct net_device *d)
+{
+	static struct in_device in_devs[8];
+
+	in_devs[d->ifindex & 7].dev = d;
+	return &in_devs[d->ifindex & 7];
+}
+#define IN_DEV_FORWARD(in) (!(in)->dev->no_forwarding)
 static struct net *dev_net(const struct net_device *d) { return d->net; }
 
 struct dst_entry {
@@ -147,7 +158,10 @@ static void dst_release(struct dst_entry *dst)
 
 static u16 ip_dst_mtu_maybe_forward(struct dst_entry *dst, bool forwarding)
 {
-	return dst ? dst->mtu : 1500;
+	/* As the kernel: a route MTU if set, else the device's live MTU. */
+	if (!dst)
+		return 1500;
+	return dst->mtu ? dst->mtu : dst->dev->mtu;
 }
 static u16 ip6_dst_mtu_maybe_forward(struct dst_entry *dst, bool forwarding)
 {
@@ -188,10 +202,14 @@ struct flowi4 {
 	u32 daddr, saddr, flowi4_mark;
 	dscp_t flowi4_dscp;
 	int flowi4_flags;
+	u8 flowi4_proto;
+	u16 fl4_sport, fl4_dport;
 };
 struct flowi { struct flowi4 ip4; };
 #define flowi4_to_flowi(f) ((struct flowi *)(f))
 
+static bool iif_rules;
+static bool nf_flow_fib4_iif_rules(struct net *net) { (void)net; return iif_rules; }
 static int net_rt_genid;
 static int rt_genid_ipv4(const struct net *net) { (void)net; return net_rt_genid; }
 static struct rtable *route_result;	/* NULL: no route */
@@ -208,11 +226,15 @@ static struct rtable *ip_route_output_key(struct net *net, struct flowi4 *fl4)
 	route_result->dst.refs++;
 	return route_result;
 }
+static u8 xfrm_sel_proto;	/* 0: any */
+static u16 xfrm_sel_dport;	/* 0: any */
 static struct dst_entry *xfrm_lookup(struct net *net, struct dst_entry *dst,
 				     const struct flowi *fl, const void *sk, int flags)
 {
-	(void)net; (void)fl; (void)sk; (void)flags;
-	if (!xfrm_bundle)
+	(void)net; (void)sk; (void)flags;
+	if (!xfrm_bundle ||
+	    (xfrm_sel_proto && fl->ip4.flowi4_proto != xfrm_sel_proto) ||
+	    (xfrm_sel_dport && fl->ip4.fl4_dport != xfrm_sel_dport))
 		return dst;
 	dst_release(dst);
 	xfrm_bundle->refs++;
@@ -260,7 +282,12 @@ struct nf_conn {
 	struct net *net;
 	int refs;
 	bool dying;
-	struct { struct { struct { struct { u32 ip; } u3; } src; } tuple; } tuplehash[2];
+	struct {
+		struct {
+			struct { struct { u32 ip; } u3; union { u16 all; } u; } src;
+			struct { u8 protonum; } dst;
+		} tuple;
+	} tuplehash[2];
 };
 static struct net *nf_ct_net(const struct nf_conn *ct) { return ct->net; }
 static bool nf_ct_is_dying(const struct nf_conn *ct) { return ct->dying; }
@@ -949,6 +976,11 @@ static void test_ipv4_route_revalidation(void)
 	small.dst.mtu = 1400;
 	ct.tuplehash[0].tuple.src.u3.ip = 0x0a000002;	/* LAN host */
 	ct.tuplehash[1].tuple.src.u3.ip = 0xc633640a;	/* server */
+	ct.tuplehash[0].tuple.src.u.all = 40000;	/* client port */
+	ct.tuplehash[1].tuple.src.u.all = 443;		/* server port */
+	ct.tuplehash[0].tuple.dst.protonum = 6;
+	ct.tuplehash[1].tuple.dst.protonum = 6;
+	t->mtu = 1500;
 
 	t->l3proto = NFPROTO_IPV4;
 	t->dir = FLOW_OFFLOAD_DIR_ORIGINAL;
@@ -968,6 +1000,8 @@ static void test_ipv4_route_revalidation(void)
 	assert(last_fl4.daddr == 0xc633640a && last_fl4.saddr == 0x0a000002);
 	assert(last_fl4.flowi4_mark == 7 && last_fl4.flowi4_dscp == 10);
 	assert(last_fl4.flowi4_flags & FLOWI_FLAG_ANYSRC);
+	assert(last_fl4.flowi4_proto == 6 && last_fl4.fl4_sport == 40000 &&
+	       last_fl4.fl4_dport == 443);
 	assert(same.dst.refs == 1);
 	assert(t->dst_cache == &old.dst);	/* dst is kept, not swapped */
 	/* Confirmed for this generation: no second lookup. */
@@ -991,6 +1025,40 @@ static void test_ipv4_route_revalidation(void)
 	assert(same.dst.refs == 1 && bundle.refs == 1);
 	xfrm_bundle = NULL;
 
+	/* An IPsec policy for tcp/443 only must still match this flow. */
+	net_rt_genid++;
+	route_result = &same;
+	xfrm_bundle = &bundle;
+	xfrm_sel_proto = 6;
+	xfrm_sel_dport = 443;
+	assert(!nf_flow_dst_check(t));
+	xfrm_bundle = NULL;
+	xfrm_sel_proto = 0;
+	xfrm_sel_dport = 0;
+
+	/* The device MTU dropped: both dsts read the live MTU, the flow's is stale. */
+	net_rt_genid++;
+	old.dst.mtu = 0;
+	same.dst.mtu = 0;
+	dev_out.mtu = 1400;
+	assert(!nf_flow_dst_check(t));
+	dev_out.mtu = 1500;
+	assert(nf_flow_dst_check(t));
+	old.dst.mtu = 1500;
+	same.dst.mtu = 1500;
+
+	/* Forwarding turned off on the ingress device. */
+	net_rt_genid++;
+	dev_in.no_forwarding = true;
+	assert(!nf_flow_dst_check(t));
+	dev_in.no_forwarding = false;
+
+	/* A policy rule that matches the input interface: output lookups cannot see it. */
+	net_rt_genid++;
+	iif_rules = true;
+	assert(!nf_flow_dst_check(t));
+	iif_rules = false;
+
 	/* A killed dst (PMTU or redirect exception, device gone) is not rescued. */
 	route_lookups = 0;
 	old.dst.obsolete = DST_OBSOLETE_KILL;
@@ -1004,6 +1072,10 @@ static void test_ipv4_route_revalidation(void)
 	t->xmit_type = FLOW_OFFLOAD_XMIT_XFRM;
 	assert(!nf_flow_dst_check(t) && route_lookups == 0);
 	t->xmit_type = FLOW_OFFLOAD_XMIT_DIRECT;
+	/* Tunnel tuples: dst_cache is the outer route, not this flow's. */
+	t->tun_num = 1;
+	assert(!nf_flow_dst_check(t) && route_lookups == 0);
+	t->tun_num = 0;
 
 	/* GC keeps a hardware flow whose route only went stale... */
 	{
@@ -1012,7 +1084,6 @@ static void test_ipv4_route_revalidation(void)
 		reset_counters();
 		net_rt_genid++;
 		route_result = &same;
-		flow.tuplehash[1].tuple.dst_cache = NULL;
 		set_bit(NF_FLOW_HW, &flow.flags);
 		ct.status = 1UL << IPS_OFFLOAD_BIT;
 		flow.timeout = nf_flowtable_time_stamp + 100;

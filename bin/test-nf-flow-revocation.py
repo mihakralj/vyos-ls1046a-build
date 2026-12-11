@@ -64,6 +64,8 @@ def main():
        "bool nf_flow_dst_revalidate(" not in core:
         raise SystemExit("FAIL: a stale IPv4 dst is not revalidated (nf_flow_dst_revalidate missing): "
                          "every link, MTU or address change re-learns all flows")
+    if "static bool nf_flow_fib4_iif_rules(" not in core:
+        raise SystemExit("FAIL: revalidation ignores policy rules that match the input interface")
     revalidate_fn = section(core, "bool nf_flow_dst_revalidate(", "\nEXPORT_SYMBOL_GPL(nf_flow_dst_revalidate);")
     fill_route = section(core, "static struct dst_entry *nft_route_dst_fetch(", "\nvoid flow_offload_route_init(")
     free_fns = section(core, "static void flow_offload_route_release(", "\nstatic u32 flow_offload_hash(")
