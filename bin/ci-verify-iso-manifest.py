@@ -275,6 +275,7 @@ def verify_rootfs_state(
     required_prefixes: Sequence[str] = REQUIRED_INSTALLED_PREFIXES,
     required_kmods: Sequence[str] = REQUIRED_KMODS,
     required_files: Sequence[str] = REQUIRED_ROOTFS_FILES,
+    version_prefixes: Dict[str, str] = REQUIRED_PACKAGE_VERSION_PREFIXES,
 ) -> Tuple[List[str], Dict[str, object]]:
     """Validate packages, required kmods, required files, and handler backends.
 
@@ -288,7 +289,7 @@ def verify_rootfs_state(
         if pkg not in installed_pkgs:
             errors.append(f"MISSING required installed package: {pkg}")
 
-    for pkg, min_prefix in REQUIRED_PACKAGE_VERSION_PREFIXES.items():
+    for pkg, min_prefix in version_prefixes.items():
         ver = installed_pkgs.get(pkg)
         if ver is not None and not ver.startswith(min_prefix):
             errors.append(
@@ -353,8 +354,16 @@ def verify_rootfs_state(
     return errors, report
 
 
+def is_rolling(workspace: Path) -> bool:
+    """The rolling channel takes upstream's package versions at build time."""
+    text = (workspace / "versions.lock").read_text(encoding="utf-8")
+    return bool(re.search(r'^: "\$\{RELEASE_CHANNEL:=rolling\}"', text, re.M))
+
+
 def read_feed_pins(workspace: Path) -> Dict[str, str]:
-    """Return FEED_PACKAGE_PINS of versions.lock as {package: version}."""
+    """Return FEED_PACKAGE_PINS of versions.lock as {package: version}, none on rolling."""
+    if is_rolling(workspace):
+        return {}
     text = (workspace / "versions.lock").read_text(encoding="utf-8")
     m = re.search(r'^: "\$\{FEED_PACKAGE_PINS:=([^}]*)\}"', text, re.M)
     pins = dict(line.split("=", 1) for line in m.group(1).split()) if m else {}
@@ -531,7 +540,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         handler_kmods = scan_handlers_dir(handlers_dir)
         errors, audit_report = verify_rootfs_state(
-            installed_pkgs, available_kmods, rootfs_files, handler_kmods
+            installed_pkgs, available_kmods, rootfs_files, handler_kmods,
+            version_prefixes={} if is_rolling(args.workspace)
+            else REQUIRED_PACKAGE_VERSION_PREFIXES,
         )
         errors += check_feed_pins(installed_pkgs, read_feed_pins(args.workspace))
         audit_report["error_count"] = len(errors)

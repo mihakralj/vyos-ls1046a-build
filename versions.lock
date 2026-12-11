@@ -12,6 +12,16 @@
 # an env-var override (e.g. `KERNEL_VERSION=6.18.64 bash …`) wins over the
 # default.
 
+# ── Release channel ──────────────────────────────────────────────
+# rolling: exactly what upstream VyOS rolling has when CI builds. The build
+# takes vyos-build's rolling HEAD and its kernel_version (within KERNEL_SERIES),
+# the feed's current package versions, and builds none of the package versions
+# below. KERNEL_VERSION then records the kernel main last published, and
+# VYOS_BUILD_COMMIT only feeds the weekly patch-rot check.
+# frontier: the newest of everything, from these pins.
+: "${RELEASE_CHANNEL:=rolling}"
+export RELEASE_CHANNEL
+
 # ── Kernel ─────────────────────────────────────────────────────────────
 : "${KERNEL_VERSION:=6.18.67}"
 : "${KERNEL_SERIES:=6.18}"
@@ -27,9 +37,10 @@ export FRONTIER_KERNEL_SERIES
 # Pinned upstream vyos/vyos-build commit SHA so builds are reproducible
 # instead of following a moving rolling HEAD. Update deliberately after
 # checking data/vyos-build-*.patch and kernel_version compatibility.
-: "${VYOS_BUILD_COMMIT:=22325421cc64772cae9f358593874641d4bffcf2}"
+: "${VYOS_BUILD_COMMIT:=bb7236d4f2e047a1992fe7a007bed2dcbe134a3d}"
 export VYOS_BUILD_COMMIT
 
+# Frontier channel only, from here to FEED_PACKAGE_PINS.
 # ── strongSwan (T-OA-B9 security update: 6.1.0 fixes CVE-2026-78123..78135) ──
 : "${STRONGSWAN_TAG:=debian/6.1.0-2}"
 : "${STRONGSWAN_COMMIT:=1dd7e0f9c3e2e2ba224c7707242fb876d41c2455}"

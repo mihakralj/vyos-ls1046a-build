@@ -53,7 +53,15 @@ fi
 # patch-mmcblk-default were Python patchers; both have been folded back into
 # proper git-format unified diffs (vyos-1x-010-*.patch handles vpp; the mmcblk
 # default is now part of vyos-1x-007-prefer-emmc-default.patch).
+# These need package versions only the frontier channel builds (strongSwan
+# 6.1.0 without IKEv1, OpenSSH 10.x and strongSwan ML-KEM); -rolling ships
+# upstream's packages and leaves them out.
+FRONTIER_ONLY_PATCHES='vyos-1x-065-strongswan-610-ikev1-warning.patch vyos-1x-066-ssh-pq-kex.patch vyos-1x-067-ipsec-hybrid-mlkem.patch'
 for p in data/vyos-1x-*.patch; do
+  if [ "${RELEASE_CHANNEL:-frontier}" != frontier ] && [[ " $FRONTIER_ONLY_PATCHES " == *" ${p##*/} "* ]]; then
+    echo "### ${RELEASE_CHANNEL}: skipping ${p##*/}"
+    continue
+  fi
   cp "$p" "$PATCH_STAGING/"
 done
 cp data/reftree.cache "$PATCH_STAGING/"
