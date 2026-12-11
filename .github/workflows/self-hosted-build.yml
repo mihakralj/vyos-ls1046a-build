@@ -29,6 +29,10 @@ on:
         description: 'KASAN debug build: generic inline KASAN + vmalloc for board test runs (default false)'
         type: boolean
         default: false
+      publish:
+        description: 'trixie only: publish this build as a -trixie release and feed entry (main always publishes)'
+        type: boolean
+        default: false
 
 jobs:
   # ── Step 1: Power on the Azure ARM64 VM ──────────────────────────
@@ -120,6 +124,7 @@ jobs:
       force_clean_caches: ${{ github.event.inputs.force_clean_caches == 'true' }}
       kunit: ${{ github.event.inputs.kunit == 'true' }}
       kasan: ${{ github.event.inputs.kasan == 'true' }}
+      publish: ${{ github.event.inputs.publish == 'true' }}
     secrets:
       MOK_KEY: ${{ secrets.MOK_KEY }}
       MINISIGN_PRIVATE_KEY: ${{ secrets.MINISIGN_PRIVATE_KEY }}

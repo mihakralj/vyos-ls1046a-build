@@ -13,7 +13,7 @@ The `data/` tree carries the build-time patch stack and runtime defaults. Keep i
 
 - Default configs must be valid VyOS config files with no comments inside `{}` blocks.
 - Keep the single-image runtime dataplane model: no build-time flavor switch, no `version-default.json`/`version-vpp.json` alias reintroduction.
-- Keep only canonical `version.json` and independent `version-nxp.json` feeds; these are CI-managed, not hand-edited.
+- Feeds are CI-managed, never hand-edited: `version.json` (-rolling, on main), `version-trixie.json` (-trixie, on trixie), independent `version-nxp.json`. vyos-1x 077 holds both channel feed URLs; change them together.
 
 ## Hook and live-build rules
 

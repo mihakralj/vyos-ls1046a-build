@@ -69,7 +69,7 @@ grep -H 'update-check\|version' \
     "$CHROOT/opt/vyatta/etc/config.boot.dhcp" \
     "$CHROOT/opt/vyatta/etc/config.boot.full" \
     "$CHROOT/opt/vyatta/etc/config.boot.vpp" 2>/dev/null \
-    | grep -E 'version\.json' || true
+    | grep -E 'version(-trixie)?\.json' || true
 # Drop .gitattributes inside the upstream clone so Mergiraf is wired as the
 # merge driver for source-language files when --3way needs to fall back to a
 # real 3-way merge. git apply --3way only consults attributes in the target
