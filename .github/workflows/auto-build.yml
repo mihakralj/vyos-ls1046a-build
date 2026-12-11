@@ -861,6 +861,9 @@ jobs:
     # published releases (main and nxp-sdk) to the public release channel;
     # every other case goes to dev/failure.
     if: ${{ always() }}
+    permissions:
+      contents: read
+      actions: read     # failed-job logs and the previous run for the AI summary
     uses: ./.github/workflows/discord.yml
     with:
       status: ${{ (((github.ref_name == 'main' || startsWith(github.ref_name, 'nxp-sdk')) && needs.build_iso.result == 'success' && needs.publish.result == 'success') || (!startsWith(github.ref_name, 'nxp-sdk') && github.ref_name != 'main' && needs.build_iso.result == 'success')) && 'success' || 'failure' }}
@@ -872,3 +875,4 @@ jobs:
       release_tag: ${{ startsWith(github.ref_name, 'nxp-sdk') && 'nxp-ask' || needs.build_iso.outputs.build_version }}
     secrets:
       DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
+      OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}

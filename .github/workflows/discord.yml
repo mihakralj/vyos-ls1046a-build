@@ -54,11 +54,96 @@ on:
       DISCORD_BOT_KEY:
         description: 'Discord bot token (Authorization: Bot <token>)'
         required: true
+      OPENROUTER_KEY:
+        description: 'OpenRouter key for the one-line AI build summary (optional; omitted = no summary)'
+        required: false
 
 jobs:
   notify:
     runs-on: ubuntu-24.04
     steps:
+      # One-line LLM summary for the compact embed's Status field: the cause
+      # of a failure (from the failed jobs' logs), or the 1-2 most important
+      # changes since the previous successful build of this branch. Best
+      # effort: any error leaves the summary empty and the post goes out
+      # unchanged. Published releases already carry the AI Highlights field.
+      - name: Summarize build (AI)
+        id: ai
+        continue-on-error: true
+        if: ${{ !(inputs.status == 'success' && (inputs.build_branch == 'main' || startsWith(inputs.build_branch, 'nxp-sdk'))) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}
+          AI_MODEL: google/gemini-3.7-flash
+          JOB_STATUS: ${{ inputs.status }}
+          BUILD_BRANCH: ${{ inputs.build_branch }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          [ -n "${OPENROUTER_KEY}" ] || { echo "No OPENROUTER_KEY; no summary."; exit 0; }
+          W=$(mktemp -d); touch "$W/summary"
+
+          if [ "${JOB_STATUS}" = "success" ]; then
+            read -r WF CREATED < <(gh api "repos/${REPO}/actions/runs/${RUN_ID}" -q '"\(.workflow_id) \(.created_at)"')
+            PREV=$(gh api "repos/${REPO}/actions/workflows/${WF}/runs?branch=${BUILD_BRANCH}&status=success&per_page=10" \
+                     -q "[.workflow_runs[] | select(.id != ${RUN_ID} and .created_at < \"${CREATED}\") | .head_sha][0] // empty")
+            if [ -z "${PREV}" ]; then
+              # First successful build on this branch: the last 10 commits.
+              gh api "repos/${REPO}/commits?sha=${SHA}&per_page=10" -q '.[].commit.message' > "$W/input"
+            elif [ "${PREV}" != "${SHA}" ]; then
+              gh api "repos/${REPO}/compare/${PREV}...${SHA}" -q '.commits[].commit.message' > "$W/input"
+            fi
+            if [ ! -s "$W/input" ]; then
+              echo "No new commits since the last successful build." > "$W/summary"
+            fi
+            TASK="These are the commit messages of the changes in this build of VyOS Frontier for the NXP LS1046A router (branch ${BUILD_BRANCH}), since the previous successful build. Name the 1-2 most important user-visible changes, as 1-2 bullets starting with '• ', each under 110 characters, plain language for router operators. Base them only on the input; no preamble."
+          else
+            gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+              -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled")
+                  | "\(.id)\t\(.name)\t\(.conclusion)\t\([.steps[]? | select(.conclusion == "failure") | .name] | join(", "))"' \
+              | head -2 > "$W/jobs"
+            while IFS=$'\t' read -r id name concl steps; do
+              echo "== job '${name}' ${concl}; failed step: ${steps:-none}"
+              # curl, not gh api: gh refuses output containing escape codes.
+              curl -sSL --max-time 60 -H "Authorization: Bearer ${GH_TOKEN}" \
+                "https://api.github.com/repos/${REPO}/actions/jobs/${id}/logs" \
+                | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g; s/^[0-9T:.-]+Z //' > "$W/log"
+              echo "-- error-looking lines (last 40):"
+              grep -iE 'error|fail|fatal|conflict|denied|no such file|not found|timed out|killed' "$W/log" \
+                | awk '!seen[$0]++' | tail -40
+              echo "-- last 60 lines:"
+              tail -60 "$W/log"
+            done < "$W/jobs" > "$W/input"
+            [ -s "$W/input" ] || echo "No failed job found; the run may have been cancelled before any job ran." > "$W/input"
+            TASK="This is a failed CI run that builds the VyOS Frontier ISO for the NXP LS1046A router (branch ${BUILD_BRANCH}). From the excerpts below, state why it failed in at most 2 short sentences (under 220 characters): the failing step and the concrete cause (patch, package, file, test or error). If it was cancelled, say so. If the cause is not visible, name the failing step and say the log is inconclusive. Plain text, no preamble."
+          fi
+
+          if [ ! -s "$W/summary" ]; then
+            head -c 24000 "$W/input" > "$W/input.cut"
+            jq -n --arg model "$AI_MODEL" --arg task "$TASK" --rawfile input "$W/input.cut" \
+              '{model: $model, temperature: 0.2, max_tokens: 300,
+                messages: [{role: "user", content: ($task + "\n\n" + $input)}]}' > "$W/req.json"
+            HTTP=$(curl -sS --max-time 60 -o "$W/resp.json" -w '%{http_code}' \
+              https://openrouter.ai/api/v1/chat/completions \
+              -H "Authorization: Bearer ${OPENROUTER_KEY}" \
+              -H "Content-Type: application/json" \
+              -H "HTTP-Referer: https://github.com/${REPO}" \
+              -H "X-Title: VyOS LS1046A build summary" \
+              -d @"$W/req.json") || HTTP=000
+            if [ "$HTTP" = "200" ]; then
+              jq -r '.choices[0].message.content // empty' "$W/resp.json" > "$W/summary"
+            else
+              echo "::warning::AI summary unavailable (HTTP ${HTTP})"
+              jq -r '.error.message // empty' "$W/resp.json" 2>/dev/null | head -3 || true
+            fi
+          fi
+          # 900 characters leaves room for the status line inside Discord's 1024.
+          SUMMARY=$(python3 -c 'import sys; t = sys.stdin.read().strip(); print(t[:899] + "…" if len(t) > 900 else t)' < "$W/summary" 2>/dev/null)
+          printf 'Summary: %s\n' "${SUMMARY}"
+          echo "summary_b64=$(printf '%s' "${SUMMARY}" | base64 -w0)" >> "$GITHUB_OUTPUT"
+
       - name: Notify Discord
         env:
           DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
@@ -75,6 +160,7 @@ jobs:
           BUILD_BRANCH: ${{ inputs.build_branch }}
           RELEASE_HIGHLIGHTS_B64: ${{ inputs.release_highlights_b64 }}
           RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+          AI_SUMMARY_B64: ${{ steps.ai.outputs.summary_b64 }}
         run: |
           set -euo pipefail
 
@@ -198,6 +284,8 @@ jobs:
             else
               STATUS_TEXT="Failed"
             fi
+            AI_SUMMARY=$(printf '%s' "${AI_SUMMARY_B64}" | base64 -d 2>/dev/null || true)
+            [ -z "${AI_SUMMARY}" ] || STATUS_TEXT="${STATUS_TEXT}"$'\n'"${AI_SUMMARY}"
             PAYLOAD=$(jq -n \
               --arg title      "${TITLE}" \
               --argjson color  "${COLOR}" \
