@@ -83,11 +83,6 @@ apt-get install -y \
   `# python3-venv provides the builtin venv module it wraps.` \
   dh-virtualenv python3-venv
 
-# Upgrade after install so that any of the just-installed packages
-# get their security patches — matches what the upstream vyos-builder
-# Docker image does on every container start.
-apt-get upgrade -y
-
 # ---------------------------------------------------------------------------
 # Mergiraf — AST-aware 3-way merge driver. Wired as the merge driver for
 # *.c *.h *.py *.json *.yml *.yaml *.toml *.xml via the .gitattributes drops
