@@ -880,6 +880,17 @@ else
     echo "ERROR: $NF_FLOW_IPSEC_PATCH missing"; exit 1
 fi
 
+# A route-cache flush (any link, MTU or address change, an IPsec policy
+# insert, a next-hop change) makes every IPv4 dst stale. Revalidate instead
+# of tearing every flow down; real path changes still tear down. After 155.
+NF_FLOW_REVALIDATE_PATCH="$COMMON_FIXES_DIR/175-nf-flow-offload-revalidate-ipv4-route.patch"
+if [ -f "$NF_FLOW_REVALIDATE_PATCH" ]; then
+    echo "### Staging $(basename "$NF_FLOW_REVALIDATE_PATCH") (IPv4 route revalidation)"
+    cp "$NF_FLOW_REVALIDATE_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $NF_FLOW_REVALIDATE_PATCH missing"; exit 1
+fi
+
 # Issue #53: LS1046A Lynx 10G SerDes SGMII CDR-lock recovery watchdog.
 # Wires kernel/common/files/drivers/phy/freescale/phy-fsl-lynx-10g-cdr.c into
 # drivers/phy/freescale/{Kconfig,Makefile}.
