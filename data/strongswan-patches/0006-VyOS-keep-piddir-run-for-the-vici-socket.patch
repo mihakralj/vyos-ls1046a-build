@@ -1,0 +1,20 @@
+From: VyOS LS1046A build
+Subject: VyOS: keep piddir /run for the vici socket
+
+Debian 6.2.0-2 moved piddir to /run/strongswan. VyOS vpn_ipsec.py and
+python3-vici both use /var/run/charon.vici, so every IPsec op-mode command
+failed with "IPsec not initialized".
+---
+diff --git a/debian/rules b/debian/rules
+index 14a06d7..855f1c0 100755
+--- a/debian/rules
++++ b/debian/rules
+@@ -4,7 +4,7 @@ export DEB_LDFLAGS_MAINT_APPEND=-Wl,-O1
+ export DEB_BUILD_MAINT_OPTIONS=hardening=+all
+ 
+ CONFIGUREARGS := --libdir=/usr/lib --libexecdir=/usr/lib \
+-		--with-piddir=/run/strongswan \
++		--with-piddir=/run \
+ 		--enable-addrblock \
+ 		--enable-aes \
+ 		--enable-agent \

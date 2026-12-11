@@ -208,6 +208,17 @@ if printf '%s\n' "$CHARON_SYMS" | grep -qE 'task_manager_v1_create|keymat_v1_cre
 fi
 echo "### Verified: libcharon exports IKEv2 (task_manager_v2_create) and omits IKEv1 symbols"
 
+# VyOS vpn_ipsec.py and python3-vici use /var/run/charon.vici (patch 0006).
+SWANCTL_DEB="$STAGE/strongswan-swanctl_${STRONGSWAN_PKG_VER}_arm64.deb"
+mkdir -p "$WORK_DIR/check-swanctl"
+dpkg-deb -x "$SWANCTL_DEB" "$WORK_DIR/check-swanctl"
+VICI_URIS="$(grep -rhao 'unix://[^"]*charon\.vici' "$WORK_DIR/check-swanctl/usr/lib/ipsec" | sort -u)"
+if [ "$VICI_URIS" != "unix:///run/charon.vici" ]; then
+  echo "::error::FATAL: vici socket is '${VICI_URIS}', VyOS expects unix:///run/charon.vici" >&2
+  exit 1
+fi
+echo "### Verified: vici socket unix:///run/charon.vici"
+
 verify_bundle "$STAGE"
 
 # Atomically publish to persistent cache
