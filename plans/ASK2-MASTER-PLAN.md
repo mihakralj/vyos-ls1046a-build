@@ -999,7 +999,7 @@ gates, not inherited results (`VPP-AFXDP-ZC-FULLSPEED.md`, T-FR-V3).
 
 Frontier publishes two channels side by side so users can compare them. `rolling` builds exactly what upstream VyOS rolling has at build time: Debian 12, its kernel (within `KERNEL_SERIES`), its package versions and vyos-1x rolling HEAD, plus board support and ASK2. `main` publishes it. `trixie` builds the newest of everything: Debian 13, Linux 7.4, strongSwan, OpenSSH, squid and wireguard-tools from source. Images are `vyos-<date>-<HHMM>-rolling-arm64.iso` and `vyos-<date>-<HHMM>-trixie-arm64.iso`. A fix that applies to both goes to both branches.
 
-Kernel: `trixie` stays on the pinned `7.4-rc6` until Linux 7.4 is released, then moves to `7.4` and its stable updates. Qualification counts only on a final 7.4 kernel.
+Kernel: `trixie` stays on the pinned `7.4-rc6` until Linux 7.4 is released, then moves to `7.4` and its stable updates. -trixie publishes and qualifies on `7.4-rc6`; the move to 7.4 final re-runs the gates.
 
 | ID | Work | Done when |
 |---|---|---|
