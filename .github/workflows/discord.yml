@@ -50,6 +50,11 @@ on:
         type: string
         required: false
         default: ''
+      released:
+        description: 'The publish job ran and succeeded (a trixie build is a release only then)'
+        type: boolean
+        required: false
+        default: false
     secrets:
       DISCORD_BOT_KEY:
         description: 'Discord bot token (Authorization: Bot <token>)'
@@ -70,7 +75,7 @@ jobs:
       - name: Summarize build (AI)
         id: ai
         continue-on-error: true
-        if: ${{ !(inputs.status == 'success' && (inputs.build_branch == 'main' || startsWith(inputs.build_branch, 'nxp-sdk'))) }}
+        if: ${{ !(inputs.status == 'success' && (inputs.build_branch == 'main' || (inputs.build_branch == 'trixie' && inputs.released) || startsWith(inputs.build_branch, 'nxp-sdk'))) }}
         env:
           GH_TOKEN: ${{ github.token }}
           OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}
@@ -160,15 +165,16 @@ jobs:
           BUILD_BRANCH: ${{ inputs.build_branch }}
           RELEASE_HIGHLIGHTS_B64: ${{ inputs.release_highlights_b64 }}
           RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+          RELEASED: ${{ inputs.released }}
           AI_SUMMARY_B64: ${{ steps.ai.outputs.summary_b64 }}
         run: |
           set -euo pipefail
 
           # Channel policy:
-          #   main or nxp-sdk + success -> release channel 1494357051378503862
+          #   main, published trixie or nxp-sdk + success -> release channel 1494357051378503862
           #   everything else           -> dev/failure channel 1519025519327318239
           #     (failures, and non-release builds)
-          if [ "${JOB_STATUS}" = "success" ] && { [ "${BUILD_BRANCH}" = "main" ] || [[ "${BUILD_BRANCH}" == nxp-sdk* ]]; }; then
+          if [ "${JOB_STATUS}" = "success" ] && { [ "${BUILD_BRANCH}" = "main" ] || { [ "${BUILD_BRANCH}" = "trixie" ] && [ "${RELEASED}" = "true" ]; } || [[ "${BUILD_BRANCH}" == nxp-sdk* ]]; }; then
             IS_RELEASE=1
             CHANNEL_ID="1578237364189270127"
           else
@@ -233,6 +239,8 @@ jobs:
           if [ "${IS_RELEASE}" = "1" ]; then
             if [[ "${BUILD_BRANCH}" == nxp-sdk* ]]; then
               TITLE="📦 New VyOS LS1046A Build (NXP ASK)"
+            elif [ "${BUILD_BRANCH}" = "trixie" ]; then
+              TITLE="📦 New VyOS LS1046A Build (trixie)"
             else
               TITLE="📦 New VyOS LS1046A Build"
             fi
@@ -280,7 +288,7 @@ jobs:
             # Compact embed for main failures and all non-main builds
             # (success or failure). No release/upgrade URL exists for these.
             if [ "${JOB_STATUS}" = "success" ]; then
-              STATUS_TEXT="Succeeded (no release published — non-main branch)"
+              STATUS_TEXT="Succeeded (test build, not published)"
             else
               STATUS_TEXT="Failed"
             fi

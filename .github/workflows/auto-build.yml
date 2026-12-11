@@ -21,6 +21,11 @@ on:
         type: string
         required: false
         default: 'ARM64-runner2'
+      publish:
+        description: 'trixie only: publish a -trixie release (main always publishes; trixie test builds do not)'
+        type: boolean
+        required: false
+        default: false
       BUILD_BY:
         type: string
         required: false
@@ -466,7 +471,10 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    if: github.ref_name == 'main' || startsWith(github.ref_name, 'nxp-sdk')
+    # main publishes -rolling (version.json), trixie publishes -trixie
+    # (version-trixie.json on the trixie branch), nxp-sdk the nxp-ask track.
+    # trixie publishes only when dispatched with publish=true.
+    if: github.ref_name == 'main' || (github.ref_name == 'trixie' && inputs.publish) || startsWith(github.ref_name, 'nxp-sdk')
     outputs:
       # Base64 keeps multiline Markdown safe across the job -> reusable-workflow
       # input boundary. discord.yml decodes and truncates to Discord's 1024-char
@@ -731,9 +739,11 @@ jobs:
           cat /tmp/release_notes.md
 
       # ─── Update-check feed ──────────────────────────────────────────
-      # Two build flavors:
-      #   • main: writes version.json (the version-default/-vpp aliases were dropped 2026-11-08).
-      #   • nxp-sdk: writes version-nxp.json pointing to the nxp-ask release.
+      # One feed per published track:
+      #   • main: version.json, the -rolling channel.
+      #   • trixie: version-trixie.json on the trixie branch, the -trixie channel.
+      #   • nxp-sdk: version-nxp.json pointing to the nxp-ask release.
+      # Installed images pick their channel's feed by release train (vyos-1x 077).
       - name: "Release publishing: write update-check feed"
         env:
           BUILD_VERSION: ${{ needs.build_iso.outputs.build_version }}
@@ -757,6 +767,19 @@ jobs:
           EOF
             echo "### Wrote canonical version.json"
             cat version.json
+          elif [ "${{ github.ref_name }}" = "trixie" ]; then
+            URL="https://github.com/${REPO}/releases/download/${BUILD_VERSION}/${IMAGE_ISO}"
+            cat > version-trixie.json <<EOF
+          [
+            {
+              "url": "${URL}",
+              "version": "${BUILD_VERSION}",
+              "timestamp": "${TIMESTAMP}"
+            }
+          ]
+          EOF
+            echo "### Wrote version-trixie.json"
+            cat version-trixie.json
           elif [[ "${{ github.ref_name }}" == nxp-sdk* ]]; then
             URL="https://github.com/${REPO}/releases/download/nxp-ask/${IMAGE_ISO}"
             cat > version-nxp.json <<EOF
@@ -779,6 +802,8 @@ jobs:
           sudo chown -R $(whoami):$(whoami) ./*
           if [ "${{ github.ref_name }}" = "main" ]; then
             FEEDS="version.json"
+          elif [ "${{ github.ref_name }}" = "trixie" ]; then
+            FEEDS="version-trixie.json"
           else
             FEEDS="version-nxp.json"
           fi
@@ -798,10 +823,10 @@ jobs:
       - name: "Release publishing: create autocommit and tag"
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
-          tagging_message: ${{ github.ref_name == 'main' && needs.build_iso.outputs.build_version || '' }}
+          tagging_message: ${{ (github.ref_name == 'main' || github.ref_name == 'trixie') && needs.build_iso.outputs.build_version || '' }}
           commit_message: ${{ needs.build_iso.outputs.build_version }}
           commit_author: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
-          file_pattern: ${{ github.ref_name == 'main' && 'version.json' || 'version-nxp.json' }}
+          file_pattern: ${{ github.ref_name == 'main' && 'version.json' || github.ref_name == 'trixie' && 'version-trixie.json' || 'version-nxp.json' }}
 
       - name: "Release publishing: update git tag for nxp-ask"
         if: startsWith(github.ref_name, 'nxp-sdk')
@@ -820,6 +845,8 @@ jobs:
           tag_name: ${{ startsWith(github.ref_name, 'nxp-sdk') && 'nxp-ask' || needs.build_iso.outputs.build_version }}
           name: ${{ startsWith(github.ref_name, 'nxp-sdk') && format('{0}-LS1046A-nxpask', needs.build_iso.outputs.build_version) || needs.build_iso.outputs.build_version }}
           prerelease: ${{ startsWith(github.ref_name, 'nxp-sdk') }}
+          # -rolling stays GitHub's "Latest" release; -trixie is published beside it.
+          make_latest: ${{ github.ref_name == 'main' && 'true' || 'false' }}
           fail_on_unmatched_files: true
           files: |
             ${{ needs.build_iso.outputs.image_iso }}
@@ -850,6 +877,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: dev-drprasad/delete-older-releases@v0.3.4
+        if: github.ref_name == 'trixie'
+        with:
+          keep_latest: 10
+          delete_tags: true
+          delete_tag_pattern: "-trixie"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   notify:
     needs:
       - build_iso
@@ -866,7 +902,8 @@ jobs:
       actions: read     # failed-job logs and the previous run for the AI summary
     uses: ./.github/workflows/discord.yml
     with:
-      status: ${{ (((github.ref_name == 'main' || startsWith(github.ref_name, 'nxp-sdk')) && needs.build_iso.result == 'success' && needs.publish.result == 'success') || (!startsWith(github.ref_name, 'nxp-sdk') && github.ref_name != 'main' && needs.build_iso.result == 'success')) && 'success' || 'failure' }}
+      status: ${{ (((github.ref_name == 'main' || (github.ref_name == 'trixie' && inputs.publish) || startsWith(github.ref_name, 'nxp-sdk')) && needs.build_iso.result == 'success' && needs.publish.result == 'success') || (!startsWith(github.ref_name, 'nxp-sdk') && github.ref_name != 'main' && !(github.ref_name == 'trixie' && inputs.publish) && needs.build_iso.result == 'success')) && 'success' || 'failure' }}
+      released: ${{ needs.publish.result == 'success' }}
       build_version: ${{ needs.build_iso.outputs.build_version }}
       build_branch: ${{ github.ref_name }}
       release_type: 'Frontier'

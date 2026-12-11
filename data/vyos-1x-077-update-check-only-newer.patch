@@ -1,16 +1,29 @@
-Subject: [PATCH] update check: offer only a newer image
+Subject: [PATCH] update check: offer only a newer image of this channel
 
 The check offered any image whose version differs from the running one, so
 a router that runs a newer build than the feed was told to "update" to an
 older one. Build versions start with a date and time and now compare by it;
 other version strings keep the old rule.
 
+The LS1046A channels each have a feed (rolling: main/version.json, trixie:
+trixie/version-trixie.json). A config keeps its feed URL across `add system
+image`, so the running image's release train now picks the feed whenever
+the configured URL is one of the two.
+
 ---
 diff --git a/python/vyos/version.py b/python/vyos/version.py
-index a420413b2..2cf6d8b5b 100644
+index 50359ddf6..1a244fd48 100644
 --- a/python/vyos/version.py
 +++ b/python/vyos/version.py
-@@ -239,3 +239,23 @@ def get_remote_version(url):
+@@ -144,6 +144,7 @@ def get_remote_version(url):
+     import requests
+     from urllib3.util import retry
+ 
++    url = channel_feed(url, get_version_data().get('release_train'))
+     headers = {}
+     session = requests.Session()
+ 
+@@ -168,3 +169,40 @@ def get_remote_version(url):
      except requests.exceptions.RequestException as err:
          print ("Unable to get remote data", err)
      return False
@@ -34,6 +47,23 @@ index a420413b2..2cf6d8b5b 100644
 +        return False
 +    r, l = stamp(remote), stamp(local)
 +    return r > l if r and l else True
++
++
++# One update feed per LS1046A channel. A config carries its feed URL across
++# `add system image`, so a router moved to the other channel would keep being
++# offered the old channel's images; the running image's train picks the feed.
++_LS1046A_FEED = 'https://raw.githubusercontent.com/mihakralj/vyos-ls1046a-build/refs/heads/'
++CHANNEL_FEEDS = {
++    'rolling': _LS1046A_FEED + 'main/version.json',
++    'trixie': _LS1046A_FEED + 'trixie/version-trixie.json',
++}
++
++
++def channel_feed(url, train):
++    """The feed of the running image's channel, if url is another channel's feed."""
++    if url in CHANNEL_FEEDS.values() and train in CHANNEL_FEEDS:
++        return CHANNEL_FEEDS[train]
++    return url
 diff --git a/src/op_mode/system.py b/src/op_mode/system.py
 index 6d0815a4a..894ffce6a 100755
 --- a/src/op_mode/system.py
@@ -71,13 +101,13 @@ index b1b6e138c..f8693e12f 100755
                  motd_file.parent.mkdir(exist_ok=True)
 diff --git a/src/tests/test_version_compare.py b/src/tests/test_version_compare.py
 new file mode 100644
-index 000000000..eca8cf852
+index 000000000..c793bddf3
 --- /dev/null
 +++ b/src/tests/test_version_compare.py
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,34 @@
 +from unittest import TestCase
 +
-+from vyos.version import is_newer_version
++from vyos.version import channel_feed, is_newer_version
 +
 +
 +class TestIsNewerVersion(TestCase):
@@ -92,3 +122,20 @@ index 000000000..eca8cf852
 +        self.assertTrue(is_newer_version('1.4.0', '1.4.1'))
 +        self.assertFalse(is_newer_version('', '1.4.0'))
 +        self.assertFalse(is_newer_version(None, '1.4.0'))
++
++
++class TestChannelFeed(TestCase):
++    ROLLING = 'https://raw.githubusercontent.com/mihakralj/vyos-ls1046a-build/refs/heads/main/version.json'
++    TRIXIE = 'https://raw.githubusercontent.com/mihakralj/vyos-ls1046a-build/refs/heads/trixie/version-trixie.json'
++
++    def test_each_channel_reads_its_own_feed(self):
++        self.assertEqual(channel_feed(self.ROLLING, 'trixie'), self.TRIXIE)
++        self.assertEqual(channel_feed(self.TRIXIE, 'rolling'), self.ROLLING)
++        self.assertEqual(channel_feed(self.ROLLING, 'rolling'), self.ROLLING)
++        self.assertEqual(channel_feed(self.TRIXIE, 'trixie'), self.TRIXIE)
++
++    def test_other_feeds_and_trains_are_left_alone(self):
++        other = 'https://example.net/feed.json'
++        self.assertEqual(channel_feed(other, 'trixie'), other)
++        self.assertEqual(channel_feed(self.ROLLING, 'circinus'), self.ROLLING)
++        self.assertEqual(channel_feed(self.ROLLING, None), self.ROLLING)

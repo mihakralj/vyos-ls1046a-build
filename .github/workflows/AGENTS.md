@@ -10,7 +10,7 @@ CI is not a second build path. The single production release workflow is `self-h
 
 ## Feed and release invariants
 
-- `version.json` on `main` is the -rolling release feed, and installed images check it for updates. The -trixie channel has no feed yet; it needs its own before it publishes, so neither channel is offered the other's images.
+- `version.json` on `main` is the -rolling release feed; `version-trixie.json` on `trixie` is the -trixie feed, written by the trixie publish job. An installed image reads its own channel's feed whichever of the two its config names (vyos-1x 077 maps by release train). -rolling stays GitHub's "Latest" release. A trixie build publishes only when dispatched with `-f publish=true`; plain trixie dispatches are test builds.
 - `version-nxp.json` is a separate track for the NXP SDK branch; keep it independent.
 - A full ISO is produced in CI; the local dev loop is not a substitute for a release build.
 
