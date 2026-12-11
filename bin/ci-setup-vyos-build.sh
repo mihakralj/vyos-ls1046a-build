@@ -149,7 +149,8 @@ fi
 # also the APT suite the VyOS repository pin matches (`Pin: release n=`), so
 # the config value must stay `rolling`; only the displayed stamp changes.
 # Count-gated and idempotent via the sentinel.
-if [ -f "$BVI" ] && ! grep -q 'LS1046A-frontier-train' "$BVI"; then
+# -rolling keeps upstream's stamp.
+if [ "${RELEASE_CHANNEL:-frontier}" = frontier ] && [ -f "$BVI" ] && ! grep -q 'LS1046A-frontier-train' "$BVI"; then
   python3 - "$BVI" <<'PYTRAIN'
 import sys
 path = sys.argv[1]
@@ -168,7 +169,7 @@ open(path, 'w').write(s)
 print('### Patched build-vyos-image release train stamp to frontier')
 PYTRAIN
 else
-  echo "### build-vyos-image frontier train stamp already present (or file missing) — skipping"
+  echo "### build-vyos-image train stamp: ${RELEASE_CHANNEL:-frontier} (frontier stamp present, not wanted, or file missing)"
 fi
 
 ### Remove --uefi-secure-boot from grub-install
