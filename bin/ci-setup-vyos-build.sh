@@ -500,6 +500,11 @@ cp board/systemd/vyos-postinstall.tmpfiles "$CHROOT/usr/lib/tmpfiles.d/vyos-post
 ### See data/hooks/98-fancontrol.chroot for the rationale on masking
 ### upstream `fancontrol.service` defensively (two PWM controllers must
 ### never run concurrently).
+### /config group repair after a channel switch (rolling and frontier number
+### vyattacfg differently); unit in data/hooks/96-enable-services.chroot.
+mkdir -p "$CHROOT/usr/local/sbin"
+cp board/scripts/config-gid-repair "$CHROOT/usr/local/sbin/config-gid-repair"
+chmod +x "$CHROOT/usr/local/sbin/config-gid-repair"
 cp board/scripts/fan-pid "$CHROOT/usr/local/bin/fan-pid"
 chmod +x "$CHROOT/usr/local/bin/fan-pid"
 cp board/scripts/fan-pid-failsafe "$CHROOT/usr/local/bin/fan-pid-failsafe"
