@@ -11,10 +11,13 @@ and the fast path, so each such event tore down and re-created every
 flow, hardware flows included.
 
 nf_flow_dst_check() now looks a stale IPv4 route up again with the keys
-that created the flow (addresses, mark, DSCP, as nft_flow_route() does).
-If it leaves through the same device to the same next hop with the same
-MTU and no IPsec policy applies, the flow keeps its dst and is valid for
-this generation; otherwise it is torn down as before. The dst itself is
+that created the flow (addresses, mark, DSCP, protocol and ports). If it
+leaves through the same device to the same next hop with the MTU the flow
+was programmed with, no IPsec policy applies and the ingress device still
+forwards, the flow keeps its dst and is valid for this generation;
+otherwise it is torn down as before. Revalidation is skipped while a
+policy rule matches the input interface, which an output lookup cannot
+see. The dst itself is
 not replaced, because offload workers and drivers read dst_cache outside
 RCU. Killed dsts, IPsec-transmit tuples and IPv6 (validated per route by
 the fib6 node sernum) keep the plain check.
@@ -75,18 +78,20 @@ index acf62b2..79fd47d 100644
  };
  
 diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
-index 482ae5f..8580e16 100644
+index 482ae5f..c556294 100644
 --- a/net/netfilter/nf_flow_table_core.c
 +++ b/net/netfilter/nf_flow_table_core.c
-@@ -7,6 +7,7 @@
+@@ -7,6 +7,9 @@
  #include <linux/netdevice.h>
  #include <net/ip.h>
  #include <net/ip6_route.h>
 +#include <net/xfrm.h>
++#include <net/fib_rules.h>
++#include <linux/inetdevice.h>
  #include <net/netfilter/nf_tables.h>
  #include <net/netfilter/nf_flow_table.h>
  #include <net/netfilter/nf_conntrack.h>
-@@ -105,6 +106,8 @@ static int flow_offload_fill_route(struct flow_offload *flow,
+@@ -105,6 +108,8 @@ static int flow_offload_fill_route(struct flow_offload *flow,
  	switch (flow_tuple->l3proto) {
  	case NFPROTO_IPV4:
  		flow_tuple->mtu = ip_dst_mtu_maybe_forward(dst, true);
@@ -95,10 +100,35 @@ index 482ae5f..8580e16 100644
  		break;
  	case NFPROTO_IPV6:
  		flow_tuple->mtu = ip6_dst_mtu_maybe_forward(dst, true);
-@@ -619,6 +622,84 @@ static void nf_flow_table_extend_ct_timeout(struct nf_conn *ct)
+@@ -619,6 +624,130 @@ static void nf_flow_table_extend_ct_timeout(struct nf_conn *ct)
  	nf_ct_put(ct);
  }
  
++/*
++ * Revalidation uses an output lookup, which cannot see the input interface:
++ * a policy rule that matches it could change this flow's route unseen.
++ */
++static bool nf_flow_fib4_iif_rules(struct net *net)
++{
++	bool found = false;
++#ifdef CONFIG_IP_MULTIPLE_TABLES
++	struct fib_rule *rule;
++
++	if (!READ_ONCE(net->ipv4.fib_has_custom_rules))
++		return false;
++
++	rcu_read_lock();
++	list_for_each_entry_rcu(rule, &net->ipv4.rules_ops->rules_list, list) {
++		if (rule->iifname[0]) {
++			found = true;
++			break;
++		}
++	}
++	rcu_read_unlock();
++#endif
++	return found;
++}
++
 +/*
 + * A stale IPv4 dst usually means a route-cache flush, not a new path for
 + * this flow: a carrier, MTU or address change on any device, an IPsec
@@ -119,7 +149,8 @@ index 482ae5f..8580e16 100644
 +	enum flow_offload_tuple_dir dir = tuple->dir;
 +	struct flow_offload *flow;
 +	struct rtable *old, *rt;
-+	struct dst_entry *xdst;
++	struct dst_entry *xdst, *other;
++	struct in_device *in_dev;
 +	struct flowi4 fl4 = {};
 +	struct net *net;
 +	bool same;
@@ -136,6 +167,9 @@ index 482ae5f..8580e16 100644
 +		return false;
 +
 +	net = nf_ct_net(flow->ct);
++	if (nf_flow_fib4_iif_rules(net))
++		return false;
++
 +	gen = rt_genid_ipv4(net);
 +	if (READ_ONCE(tuple->dst_gen_ok) == gen)
 +		return true;
@@ -146,11 +180,29 @@ index 482ae5f..8580e16 100644
 +	fl4.flowi4_dscp = flow->route_dscp;
 +	fl4.flowi4_mark = flow->route_mark;
 +	fl4.flowi4_flags = FLOWI_FLAG_ANYSRC;
++	/* IPsec selectors and policy rules can match protocol and ports. */
++	fl4.flowi4_proto = flow->ct->tuplehash[dir].tuple.dst.protonum;
++	fl4.fl4_sport = flow->ct->tuplehash[dir].tuple.src.u.all;
++	fl4.fl4_dport = flow->ct->tuplehash[!dir].tuple.src.u.all;
++
++	/* Forwarding turned off on the ingress device only flushes the cache. */
++	rcu_read_lock();
++	other = READ_ONCE(flow->tuplehash[!dir].tuple.dst_cache);
++	in_dev = other ? __in_dev_get_rcu(dst_dev_rcu(other)) : NULL;
++	if (!in_dev || !IN_DEV_FORWARD(in_dev)) {
++		rcu_read_unlock();
++		return false;
++	}
++	rcu_read_unlock();
 +
 +	rt = ip_route_output_key(net, &fl4);
 +	if (IS_ERR(rt))
 +		return false;
 +
++	/*
++	 * The MTU is compared with the one the flow was programmed with: both
++	 * dsts read the device's live MTU when the route sets none.
++	 */
 +	rcu_read_lock();
 +	same = dst_dev_rcu(&rt->dst) == dst_dev_rcu(dst) &&
 +	       rt->rt_type == old->rt_type &&
@@ -158,8 +210,7 @@ index 482ae5f..8580e16 100644
 +	       rt_nexthop(rt, fl4.daddr) == rt_nexthop(old, fl4.daddr) &&
 +	       (rt->rt_gw_family != AF_INET6 ||
 +		ipv6_addr_equal(&rt->rt_gw6, &old->rt_gw6)) &&
-+	       ip_dst_mtu_maybe_forward(&rt->dst, true) ==
-+	       ip_dst_mtu_maybe_forward(dst, true);
++	       ip_dst_mtu_maybe_forward(&rt->dst, true) == tuple->mtu;
 +	rcu_read_unlock();
 +
 +	/* An IPsec policy now covering the flow returns a bundle, not rt. */
