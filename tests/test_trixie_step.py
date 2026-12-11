@@ -43,3 +43,10 @@ def test_module_xz_uses_kernel_compatible_options():
                 if "--check=crc32" not in cmd or "--lzma2=dict=1MiB" not in cmd:
                     bad.append(f"{script.name}:{n}: {cmd}")
     assert bad == []
+
+
+def test_strongswan_keeps_the_vici_socket_where_vyos_looks():
+    # Debian 6.2.0-2 moved piddir to /run/strongswan; VyOS connects to /var/run/charon.vici.
+    patches = sorted((ROOT / 'data/strongswan-patches').glob('*.patch'))
+    assert any('+\t\t--with-piddir=/run \\\n' in p.read_text() for p in patches)
+    assert 'unix:///run/charon.vici' in (ROOT / 'bin/ci-build-strongswan.sh').read_text()
