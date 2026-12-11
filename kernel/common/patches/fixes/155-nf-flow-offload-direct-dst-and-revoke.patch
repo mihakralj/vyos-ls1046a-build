@@ -13,11 +13,18 @@ the hardware record.
 
 Move dst_cache and dst_cookie out of the union in struct flow_offload_tuple
 so FLOW_OFFLOAD_XMIT_DIRECT retains its route reference, validate dst_cache
-on both the software fast path and GC, defer dst_release() into the RCU
+on the software fast path, and in GC for software flows only, defer
+dst_release() into the RCU
 free/quarantine callbacks to avoid pre-RCU reader NULL dereferences, and
 match XMIT_DIRECT out.ifidx/hw_ifidx, dst_dev_rcu(), and stale dsts in
 nf_flow_table_do_cleanup() so VLAN vif and bridge teardowns never leak a
 route reference.
+
+GC does not retire a hardware flow on a stale dst: every carrier, MTU or
+address change on any device flushes all cached IPv4 routes
+(rt_cache_flush), so that check tore down every hardware flow on each
+such event. The offload driver retires the hardware flows a route,
+next-hop or link change affects.
 
 Add an admission fence (nf_flow_table_fence_begin/end, checked in
 nft_flow_offload_eval, flow_offload_add, and flow_offload_refresh), guard
@@ -90,7 +97,7 @@ index 9778ef5..acf62b2 100644
  
  int nf_flow_table_offload_setup(struct nf_flowtable *flowtable,
 diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
-index 0b346a4..d3de438 100644
+index d309a67..74e1ee5 100644
 --- a/net/netfilter/nf_flow_table_core.c
 +++ b/net/netfilter/nf_flow_table_core.c
 @@ -16,6 +16,7 @@
@@ -191,19 +198,29 @@ index 0b346a4..d3de438 100644
  	rhashtable_remove_fast(&flow_table->rhashtable,
  			       &flow->tuplehash[FLOW_OFFLOAD_DIR_REPLY].node,
  			       nf_flow_offload_rhash_params);
-@@ -577,7 +583,10 @@ static void nf_flow_offload_gc_step(struct nf_flowtable *flow_table,
+@@ -576,9 +582,20 @@ static void nf_flow_offload_gc_step(struct nf_flowtable *flow_table,
  
+ 	teardown = test_bit(NF_FLOW_TEARDOWN, &flow->flags);
+ 
++	/*
++	 * A stale dst retires only software flows here. A carrier, MTU or
++	 * address change on any device flushes every cached IPv4 route
++	 * (rt_cache_flush), so checking hardware flows would tear all of them
++	 * down on each such event. The offload driver retires the hardware
++	 * flows a route, next-hop or link change affects, and a packet that
++	 * reaches the software fast path still has its dst checked there.
++	 */
  	if (nf_flow_has_expired(flow) ||
  	    nf_ct_is_dying(flow->ct) ||
 -	    nf_flow_custom_gc(flow_table, flow)) {
 +	    nf_flow_custom_gc(flow_table, flow) ||
-+	    (!teardown &&
++	    (!teardown && !test_bit(NF_FLOW_HW, &flow->flags) &&
 +	     (!nf_flow_dst_check(&flow->tuplehash[FLOW_OFFLOAD_DIR_ORIGINAL].tuple) ||
 +	      !nf_flow_dst_check(&flow->tuplehash[FLOW_OFFLOAD_DIR_REPLY].tuple)))) {
  		flow_offload_teardown(flow);
  		teardown = true;
  	} else if (!teardown) {
-@@ -728,6 +737,30 @@ int nf_flow_table_init(struct nf_flowtable *flowtable)
+@@ -729,6 +746,30 @@ int nf_flow_table_init(struct nf_flowtable *flowtable)
  }
  EXPORT_SYMBOL_GPL(nf_flow_table_init);
  
@@ -234,7 +251,7 @@ index 0b346a4..d3de438 100644
  static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
  				     struct flow_offload *flow, void *data)
  {
-@@ -739,8 +772,8 @@ static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
+@@ -740,8 +781,8 @@ static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
  	}
  
  	if (net_eq(nf_ct_net(flow->ct), dev_net(dev)) &&
@@ -245,7 +262,7 @@ index 0b346a4..d3de438 100644
  		flow_offload_teardown(flow);
  }
  
-@@ -763,6 +796,190 @@ void nf_flow_table_cleanup(struct net_device *dev)
+@@ -764,6 +805,190 @@ void nf_flow_table_cleanup(struct net_device *dev)
  }
  EXPORT_SYMBOL_GPL(nf_flow_table_cleanup);
  
@@ -436,7 +453,7 @@ index 0b346a4..d3de438 100644
  /* Called once all offload work for the table has been flushed. A flow whose
   * hardware delete never settled may still be named by a live record through
   * its tuple address (the offload cookie). Drop its table, route and conntrack
-@@ -773,6 +990,8 @@ static void flow_offload_quarantine_rcu(struct rcu_head *rcu_head)
+@@ -774,6 +999,8 @@ static void flow_offload_quarantine_rcu(struct rcu_head *rcu_head)
  {
  	struct flow_offload *flow = container_of(rcu_head, struct flow_offload, rcu_head);
  
@@ -445,7 +462,7 @@ index 0b346a4..d3de438 100644
  	nf_ct_put(flow->ct);
  	flow->ct = NULL;
  }
-@@ -790,8 +1009,6 @@ static void nf_flow_table_free_step(struct nf_flowtable *flow_table,
+@@ -791,8 +1018,6 @@ static void nf_flow_table_free_step(struct nf_flowtable *flow_table,
  		rhashtable_remove_fast(&flow_table->rhashtable,
  				       &flow->tuplehash[FLOW_OFFLOAD_DIR_REPLY].node,
  				       nf_flow_offload_rhash_params);
@@ -455,7 +472,7 @@ index 0b346a4..d3de438 100644
  		(*quarantined)++;
  		return;
 diff --git a/net/netfilter/nf_flow_table_ip.c b/net/netfilter/nf_flow_table_ip.c
-index 4235141..4144169 100644
+index 5592ead..d3cc9af 100644
 --- a/net/netfilter/nf_flow_table_ip.c
 +++ b/net/netfilter/nf_flow_table_ip.c
 @@ -295,15 +295,6 @@ static bool nf_flow_exceeds_mtu(const struct sk_buff *skb, unsigned int mtu)
