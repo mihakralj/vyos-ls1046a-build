@@ -1001,6 +1001,8 @@ Frontier publishes two channels side by side so users can compare them. `rolling
 
 Kernel: `trixie` stays on the pinned `7.4-rc6` until Linux 7.4 is released, then moves to `7.4` and its stable updates. -trixie publishes and qualifies on `7.4-rc6`; the move to 7.4 final re-runs the gates.
 
+Publish gates for -trixie, the same as -rolling: the link-flap fix verified on a board, a 48-hour soak on the candidate image, smoketests with no failure beyond the known ones, plus TX-3 and one channel switch -rolling to -trixie to -rolling (TX-8). The other TX items are follow-ups and do not hold a publish.
+
 | ID | Work | Done when |
 |---|---|---|
 | TX-1 | **Reproducible inputs.** `versions.lock` pins the kernel, vyos-build, strongSwan, OpenSSH and wireguard-tools (done). Still open: VyOS repository packages (`FEED_PACKAGE_PINS` as on `rolling`) and the Debian package snapshot the image is built from | Two builds from one commit give the same package list |
