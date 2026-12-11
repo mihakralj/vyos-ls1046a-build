@@ -1,0 +1,217 @@
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 11 Dec 2026 23:00:00 +0000
+Subject: [PATCH] netfilter: nf_flow_table: revalidate a stale IPv4 route instead
+ of tearing the flow down
+
+Any carrier, MTU or address change on any device, an IPsec policy insert
+and a next-hop change bump the namespace's IPv4 route generation
+(rt_cache_flush, rt_genid_bump_ipv4), which makes every cached route
+stale at once. Patch 155 checks dst on XMIT_DIRECT flows in GC, cleanup
+and the fast path, so each such event tore down and re-created every
+flow, hardware flows included.
+
+nf_flow_dst_check() now looks a stale IPv4 route up again with the keys
+that created the flow (addresses, mark, DSCP, as nft_flow_route() does).
+If it leaves through the same device to the same next hop with the same
+MTU and no IPsec policy applies, the flow keeps its dst and is valid for
+this generation; otherwise it is torn down as before. The dst itself is
+not replaced, because offload workers and drivers read dst_cache outside
+RCU. Killed dsts, IPsec-transmit tuples and IPv6 (validated per route by
+the fib6 node sernum) keep the plain check.
+
+On 7.4 both nf_flow_dst_check() copies (mainline's and 155's
+version-guarded one) take the revalidation.
+
+Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+---
+diff --git a/include/net/netfilter/nf_flow_table.h b/include/net/netfilter/nf_flow_table.h
+index 937fb57..20792c6 100644
+--- a/include/net/netfilter/nf_flow_table.h
++++ b/include/net/netfilter/nf_flow_table.h
+@@ -11,6 +11,7 @@
+ #include <linux/netfilter/nf_conntrack_tuple_common.h>
+ #include <net/flow_offload.h>
+ #include <net/dst.h>
++#include <net/inet_dscp.h>
+ #include <linux/if_pppox.h>
+ #include <linux/ppp_defs.h>
+ 
+@@ -159,6 +160,8 @@ struct flow_offload_tuple {
+ 	u16				mtu;
+ 	u32				dst_cookie;
+ 	struct dst_entry		*dst_cache;
++	/* IPv4 route generation at which dst_cache was last confirmed. */
++	int				dst_gen_ok;
+ 
+ 	union {
+ 		struct {
+@@ -175,6 +178,9 @@ struct flow_offload_tuple {
+ 	};
+ };
+ 
++bool nf_flow_dst_revalidate(struct flow_offload_tuple *tuple,
++			    struct dst_entry *dst);
++
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(7, 4, 0)
+ static inline bool nf_flow_dst_check(struct flow_offload_tuple *tuple)
+ {
+@@ -183,7 +189,10 @@ static inline bool nf_flow_dst_check(struct flow_offload_tuple *tuple)
+ 	if (!dst)
+ 		return true;
+ 
+-	return dst_check(dst, tuple->dst_cookie) != NULL;
++	if (dst_check(dst, tuple->dst_cookie))
++		return true;
++
++	return nf_flow_dst_revalidate(tuple, dst);
+ }
+ #endif
+ 
+@@ -216,6 +225,9 @@ struct flow_offload {
+ 	unsigned long				flags;
+ 	u16					type;
+ 	u32					timeout;
++	/* Routing keys of the creating packet, for route revalidation. */
++	u32					route_mark;
++	dscp_t					route_dscp;
+ 	struct rcu_head				rcu_head;
+ };
+ 
+@@ -326,10 +338,15 @@ void flow_offload_refresh(struct nf_flowtable *flow_table,
+ 
+ static inline bool nf_flow_dst_check(struct flow_offload_tuple *tuple)
+ {
+-	if (!tuple->dst_cache)
++	struct dst_entry *dst = READ_ONCE(tuple->dst_cache);
++
++	if (!dst)
++		return true;
++
++	if (dst_check(dst, tuple->dst_cookie))
+ 		return true;
+ 
+-	return dst_check(tuple->dst_cache, tuple->dst_cookie);
++	return nf_flow_dst_revalidate(tuple, dst);
+ }
+ 
+ struct flow_offload_tuple_rhash *flow_offload_lookup(struct nf_flowtable *flow_table,
+diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
+index 9bf5f52..febd46a 100644
+--- a/net/netfilter/nf_flow_table_core.c
++++ b/net/netfilter/nf_flow_table_core.c
+@@ -7,6 +7,7 @@
+ #include <linux/netdevice.h>
+ #include <net/ip.h>
+ #include <net/ip6_route.h>
++#include <net/xfrm.h>
+ #include <net/netfilter/nf_tables.h>
+ #include <net/netfilter/nf_flow_table.h>
+ #include <net/netfilter/nf_conntrack.h>
+@@ -106,6 +107,8 @@ static int flow_offload_fill_route(struct flow_offload *flow,
+ 	switch (flow_tuple->l3proto) {
+ 	case NFPROTO_IPV4:
+ 		flow_tuple->mtu = ip_dst_mtu_maybe_forward(dst, true);
++		if (dst)
++			flow_tuple->dst_gen_ok = dst_rtable(dst)->rt_genid;
+ 		break;
+ 	case NFPROTO_IPV6:
+ 		flow_tuple->mtu = ip6_dst_mtu_maybe_forward(dst, true);
+@@ -625,6 +628,84 @@ static void nf_flow_table_extend_ct_timeout(struct nf_conn *ct)
+ 	nf_ct_put(ct);
+ }
+ 
++/*
++ * A stale IPv4 dst usually means a route-cache flush, not a new path for
++ * this flow: a carrier, MTU or address change on any device, an IPsec
++ * policy insert and a next-hop change each bump the namespace's route
++ * generation and invalidate every cached route at once. Look the route up
++ * again with the keys that created the flow (as nft_flow_route() does). If
++ * it still leaves through the same device to the same next hop with the
++ * same MTU, and no IPsec policy applies, the flow keeps its dst and is valid
++ * for this generation; anything else is a real change and the caller tears
++ * the flow down. The dst is not replaced: offload workers and drivers read
++ * dst_cache outside RCU. IPv6 dsts are validated per route (fib6 node
++ * sernum), so a change elsewhere does not invalidate them; they keep the
++ * plain check.
++ */
++bool nf_flow_dst_revalidate(struct flow_offload_tuple *tuple,
++			    struct dst_entry *dst)
++{
++	enum flow_offload_tuple_dir dir = tuple->dir;
++	struct flow_offload *flow;
++	struct rtable *old, *rt;
++	struct dst_entry *xdst;
++	struct flowi4 fl4 = {};
++	struct net *net;
++	bool same;
++	int gen;
++
++	/* Only a generation bump on a live dst can be a false alarm. */
++	if (tuple->l3proto != NFPROTO_IPV4 ||
++	    tuple->xmit_type == FLOW_OFFLOAD_XMIT_XFRM ||
++	    READ_ONCE(dst->obsolete) != DST_OBSOLETE_FORCE_CHK)
++		return false;
++
++	flow = container_of(tuple, struct flow_offload, tuplehash[dir].tuple);
++	if (flow->type != NF_FLOW_OFFLOAD_ROUTE)
++		return false;
++
++	net = nf_ct_net(flow->ct);
++	gen = rt_genid_ipv4(net);
++	if (READ_ONCE(tuple->dst_gen_ok) == gen)
++		return true;
++
++	old = dst_rtable(dst);
++	fl4.daddr = flow->ct->tuplehash[!dir].tuple.src.u3.ip;
++	fl4.saddr = flow->ct->tuplehash[dir].tuple.src.u3.ip;
++	fl4.flowi4_dscp = flow->route_dscp;
++	fl4.flowi4_mark = flow->route_mark;
++	fl4.flowi4_flags = FLOWI_FLAG_ANYSRC;
++
++	rt = ip_route_output_key(net, &fl4);
++	if (IS_ERR(rt))
++		return false;
++
++	rcu_read_lock();
++	same = dst_dev_rcu(&rt->dst) == dst_dev_rcu(dst) &&
++	       rt->rt_type == old->rt_type &&
++	       rt->rt_gw_family == old->rt_gw_family &&
++	       rt_nexthop(rt, fl4.daddr) == rt_nexthop(old, fl4.daddr) &&
++	       (rt->rt_gw_family != AF_INET6 ||
++		ipv6_addr_equal(&rt->rt_gw6, &old->rt_gw6)) &&
++	       ip_dst_mtu_maybe_forward(&rt->dst, true) ==
++	       ip_dst_mtu_maybe_forward(dst, true);
++	rcu_read_unlock();
++
++	/* An IPsec policy now covering the flow returns a bundle, not rt. */
++	xdst = xfrm_lookup(net, &rt->dst, flowi4_to_flowi(&fl4), NULL, 0);
++	if (IS_ERR(xdst)) {
++		same = false;
++	} else {
++		same = same && xdst == &rt->dst;
++		dst_release(xdst);
++	}
++
++	if (same)
++		WRITE_ONCE(tuple->dst_gen_ok, gen);
++	return same;
++}
++EXPORT_SYMBOL_GPL(nf_flow_dst_revalidate);
++
+ static void nf_flow_offload_gc_step(struct nf_flowtable *flow_table,
+ 				    struct flow_offload *flow, void *data)
+ {
+diff --git a/net/netfilter/nft_flow_offload.c b/net/netfilter/nft_flow_offload.c
+index 706705e..1b4473b 100644
+--- a/net/netfilter/nft_flow_offload.c
++++ b/net/netfilter/nft_flow_offload.c
+@@ -116,6 +116,9 @@ static void nft_flow_offload_eval(const struct nft_expr *expr,
+ 	if (!flow)
+ 		goto err_flow_alloc;
+ 
++	flow->route_mark = pkt->skb->mark;
++	if (nft_pf(pkt) == NFPROTO_IPV4)
++		flow->route_dscp = ip4h_dscp(ip_hdr(pkt->skb));
+ 	flow_offload_route_init(flow, &route);
+ 	if (tcph)
+ 		flow_offload_ct_tcp(ct);
