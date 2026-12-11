@@ -179,6 +179,12 @@ for package in $packages; do
     ASK_PERSIST_PEM="$ASK_PERSIST_DIR/signing_key.pem"
     ASK_PERSIST_X509="$ASK_PERSIST_DIR/signing_key.x509"
     mkdir -p "$ASK_PERSIST_DIR"
+    # The workspace is wiped before every checkout; keep the key in the tool cache
+    # next to the kernel cache so its cert (hashed below) stays the same.
+    ASK_KEY_STORE="${RUNNER_TOOL_CACHE:-/tmp}/ask-persistent-keys"
+    if [ ! -f "$ASK_PERSIST_PEM" ] && [ -f "$ASK_KEY_STORE/signing_key.pem" ]; then
+      cp -p "$ASK_KEY_STORE/signing_key.pem" "$ASK_PERSIST_PEM"
+    fi
     if [ ! -f "$ASK_PERSIST_PEM" ]; then
       echo "I: ASK2 F-217 — generating persistent module signing key at $ASK_PERSIST_PEM"
       openssl req -new -nodes -utf8 -sha512 -days 36500 -batch -x509 \
@@ -188,6 +194,8 @@ for package in $packages; do
     if [ ! -f "$ASK_PERSIST_X509" ] || [ "$ASK_PERSIST_PEM" -nt "$ASK_PERSIST_X509" ]; then
       openssl x509 -in "$ASK_PERSIST_PEM" -outform DER -out "$ASK_PERSIST_X509"
     fi
+    mkdir -p "$ASK_KEY_STORE"
+    install -m 600 -p "$ASK_PERSIST_PEM" "$ASK_KEY_STORE/signing_key.pem"
     ASK_PERSIST_SKID=$(openssl x509 -in "$ASK_PERSIST_X509" -inform DER -noout \
       -ext subjectKeyIdentifier 2>/dev/null | tail -1 | tr -d ' ')
     echo "I: ASK2 F-217 — cache-key signing SKID=${ASK_PERSIST_SKID:-unknown}"
