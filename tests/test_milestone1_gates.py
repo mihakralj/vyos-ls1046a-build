@@ -15,6 +15,7 @@ from __future__ import annotations
 import functools
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -405,6 +406,27 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
             assert label in (bad.stdout + bad.stderr), f"Gate error did not name {label}"
         finally:
             backup.rename(target)
+
+
+def test_required_package_gate_on_rolling_refuses_frontier_builds(tmp_path):
+    # -rolling takes strongSwan, OpenSSH, wireguard-tools and squid from the
+    # VyOS repository: none of our own builds may reach its image.
+    script = REPO_ROOT / "bin/ci-check-required-packages.sh"
+    pkg_dir = tmp_path / "packages"
+    pkg_dir.mkdir()
+    for fname in ("linux-image-6.18.67-1-vyos_6.18.67-1_arm64.deb",
+                  "ask-modules-6.18.67-1-vyos_2.0.0_arm64.deb", "accel-ppp-ng_1.12.0_arm64.deb",
+                  "jool_4.1.15-1vyos_arm64.deb", "nat-rtsp_0.0+5aeee02-vyos_arm64.deb",
+                  "vyos-ipt-netflow_2.6+6135551-vyos_arm64.deb", "vyos-1x_1.5_arm64.deb",
+                  "vyos-http-api-tools_2.9+mcp1_arm64.deb"):
+        _build_dummy_deb(pkg_dir / fname, fname.split("_")[0])
+    env = {**os.environ, "RELEASE_CHANNEL": "rolling"}
+    ok = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, env=env)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+
+    _build_dummy_deb(pkg_dir / "squid_7.8-1+vyos0_arm64.deb", "squid")
+    bad = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, env=env)
+    assert bad.returncode != 0 and "squid_7.8-1+vyos0_arm64.deb" in bad.stdout + bad.stderr
 
 
 # ── T-OA-B3 & T-OA-B4: vyos-1x test restoration & input pinning ──────────────
