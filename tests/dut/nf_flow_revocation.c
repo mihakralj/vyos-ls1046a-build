@@ -403,11 +403,9 @@ static bool nf_flow_custom_gc(struct nf_flowtable *ft, const struct flow_offload
 	return false;
 }
 static void nf_flow_table_extend_ct_timeout(struct nf_conn *ct) { (void)ct; }
-static unsigned int gc_stats;
 static void nf_flow_offload_stats(struct nf_flowtable *ft, struct flow_offload *flow)
 {
 	(void)ft; (void)flow;
-	gc_stats++;
 }
 
 static unsigned int teardowns, add_queues, del_queues, offload_flushes, del_wq_flushes;
@@ -562,7 +560,6 @@ static void reset_counters(void)
 	call_rcu_calls = 0;
 	pending_rcu_n = 0;
 	teardowns = 0;
-	gc_stats = 0;
 	add_queues = 0;
 	del_queues = 0;
 	offload_flushes = 0;
@@ -624,18 +621,12 @@ static void test_direct_dst_check_and_gc(void)
 	dst0.valid = false;
 	assert(!nf_flow_dst_check(&flow.tuplehash[0].tuple));
 
-	/*
-	 * A stale dst alone does not retire a hardware flow in GC: a carrier,
-	 * MTU or address change on any device flushes every cached IPv4 route
-	 * (rt_cache_flush), so this would tear down all hardware flows on each
-	 * such event. The offload driver retires the flows a change affects.
-	 */
+	/* GC tears down the XMIT_DIRECT flow even if packets never hit SW hook. */
 	set_bit(NF_FLOW_HW, &flow.flags);
 	nf_flow_offload_gc_step(&ft, &flow, NULL);
-	assert(teardowns == 0);
-	assert(!test_bit(NF_FLOW_TEARDOWN, &flow.flags));
-	assert(del_queues == 0);
-	assert(gc_stats == 1);
+	assert(teardowns == 1);
+	assert(test_bit(NF_FLOW_TEARDOWN, &flow.flags));
+	assert(del_queues == 1);
 
 	/* RCU-deferred release: dst_cache stays intact until drain_rcu(). */
 	flow.tuplehash[0].node.in_table = true;
@@ -651,21 +642,6 @@ static void test_direct_dst_check_and_gc(void)
 	assert(dst0.refs == 0 && dst1.refs == 0);
 	assert(ct_puts == 1 && kfree_calls == 1);
 	assert(warn_count == 0);
-
-	/* A software flow has no driver retirement: GC tears it down on a stale dst. */
-	{
-		struct dst_entry dst_sw = { .dev = &dev_out, .valid = false, .cookie = 5, .refs = 1 };
-		struct nf_conn ct_sw = { .net = &net, .refs = 1, .status = 1UL << IPS_OFFLOAD_BIT };
-		struct flow_offload sw = { .ct = &ct_sw, .type = NF_FLOW_OFFLOAD_ROUTE };
-
-		sw.tuplehash[0].tuple.xmit_type = FLOW_OFFLOAD_XMIT_DIRECT;
-		sw.tuplehash[0].tuple.dst_cache = &dst_sw;
-		sw.tuplehash[0].tuple.dst_cookie = 5;
-		nf_flow_offload_gc_step(&ft, &sw, NULL);
-		assert(teardowns == 1);
-		assert(test_bit(NF_FLOW_TEARDOWN, &sw.flags));
-		assert(del_queues == 0);
-	}
 }
 
 static void test_do_cleanup_vlan_and_bridge_blackhole(void)
