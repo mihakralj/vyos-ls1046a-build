@@ -191,12 +191,12 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, iso_manifest_module)
     rc = mod.main([
         "--rootfs-dir", str(rootfs),
         "--out-dir", str(out),
-        "--prefix", "vyos-test-LS1046A-arm64",
+        "--prefix", "vyos-test-arm64",
         "--workspace", str(REPO_ROOT),
         "--build-version", "2026.12.06-0000-rolling",
     ])
     assert rc == 0
-    manifest = json.loads((out / "vyos-test-LS1046A-arm64.release-manifest.json").read_text())
+    manifest = json.loads((out / "vyos-test-arm64.release-manifest.json").read_text())
     assert manifest["kernel_release"] == "6.18.65-1-vyos"
     assert manifest["audit"]["error_count"] == 0
     # T-FR-C1/C6: every Frontier userland layer is recorded, even when absent
@@ -204,9 +204,9 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, iso_manifest_module)
         assert layer in manifest["key_packages"]
     assert "jool" in manifest["audit"]["handler_kmods_verified"]
     assert "qat_4xxx" in manifest["audit"]["handler_kmods_excluded"]
-    assert (out / "vyos-test-LS1046A-arm64.packages.txt").is_file()
-    assert (out / "vyos-test-LS1046A-arm64.modules.txt").is_file()
-    assert (out / "vyos-test-LS1046A-arm64.dpkg-status").is_file()
+    assert (out / "vyos-test-arm64.packages.txt").is_file()
+    assert (out / "vyos-test-arm64.modules.txt").is_file()
+    assert (out / "vyos-test-arm64.dpkg-status").is_file()
 
 
 def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path, iso_manifest_module):
@@ -426,7 +426,7 @@ def test_kernel_and_vyos_build_are_pinned():
 
 def test_qualify_iso_template_and_validation(tmp_path):
     qmod = _load_module("qualify_iso", REPO_ROOT / "bin/qualify-iso.py")
-    iso = tmp_path / "vyos-2026.12.06-LS1046A-arm64.iso"
+    iso = tmp_path / "vyos-2026.12.06-0000-trixie-arm64.iso"
     iso.write_bytes(b"fake-iso-bytes")
 
     tpl = qmod.build_template(iso, "dell1/dell2 -> dut1 (.185)", "cold")

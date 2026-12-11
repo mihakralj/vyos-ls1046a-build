@@ -158,15 +158,15 @@ fi
 # also the APT suite the VyOS repository pin matches (`Pin: release n=`), so
 # the config value must stay `rolling`; only the displayed stamp changes.
 # Count-gated and idempotent via the sentinel.
-if [ -f "$BVI" ] && ! grep -q 'LS1046A-frontier-train' "$BVI"; then
+if [ -f "$BVI" ] && ! grep -q 'LS1046A-trixie-train' "$BVI"; then
   python3 - "$BVI" "${GITHUB_REF_NAME:-}" <<'PYTRAIN'
 import sys
 path, branch = sys.argv[1:]
 s = open(path).read()
 reps = [
     ("'release_train': build_config['release_train'],",
-     "'release_train': 'frontier',  # LS1046A-frontier-train", 1),
-    ("({build_config['release_train']})", "(frontier)", 2),
+     "'release_train': 'trixie',  # LS1046A-trixie-train", 1),
+    ("({build_config['release_train']})", "(trixie)", 2),
     # For the login banner; vyos-build itself is on a detached commit.
     ("'build_branch': git_branch,",
      f"'build_branch': {branch!r},\n            'debian_distribution': build_config['debian_distribution'],", 1),

@@ -474,8 +474,8 @@ jobs:
       release_highlights_b64: ${{ steps.ai_notes.outputs.release_highlights_b64 }}
     steps:
       # Full history: the release notes read `git log --since` over this repo.
-      # The default depth of 1 exposes only the merge commit, so a dpaa1 merge
-      # reached the notes generator as a single "Merge dpaa1 into main" subject
+      # The default depth of 1 exposes only the merge commit, so a rolling merge
+      # reached the notes generator as a single "Merge rolling into main" subject
       # (2026.10.16-2149-rolling).
       - uses: actions/checkout@v6
         with:
@@ -561,7 +561,7 @@ jobs:
           # Match the upstream changelog cadence: give the notes generator every
           # local commit from a fixed seven-day window, including merge commits.
           # Subjects keep the AI input concise while still exposing feature work
-          # that reaches main through a later dpaa1 merge. Exclude only generated
+          # that reaches main through a later rolling merge. Exclude only generated
           # frontier-version commits, which add no release-note content.
           SINCE="7 days ago"
           # Guard against a shallow clone, which hides every commit behind a merge.
