@@ -71,7 +71,7 @@ def test_rolling_resolves_vyos_build_and_kernel_from_upstream():
 def test_rolling_builds_vyos1x_rolling_head(monkeypatch):
     s = (ROOT / "bin/ci-setup-vyos1x.sh").read_text()
     assert "git ls-remote https://github.com/vyos/vyos-1x.git refs/heads/rolling" in s
-    assert 'echo "VYOS1X_COMMIT=$VYOS1X_COMMIT" >> "$GITHUB_ENV"' in s
+    assert 'echo "VYOS1X_COMMIT=$VYOS1X_COMMIT" >> "${GITHUB_ENV:-/dev/null}"' in s
     # The manifest records the commit CI resolved, not the frontier pin.
     import importlib
     m = importlib.import_module("ci-verify-iso-manifest")

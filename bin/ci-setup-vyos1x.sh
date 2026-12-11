@@ -107,14 +107,14 @@ cp -a data/vyos-1x-files "$PATCH_STAGING/"
 # verified (eth0 must stay the management port).
 VYOS1X_COMMIT=f307bdf31965576ca0e775dcb071d8309063a7ae
 VYOS1X_COMMIT_DATE=2026-12-03T14:25:06+02:00
-# -rolling builds what upstream has now: vyos-1x's rolling HEAD at build time.
-# A patch that no longer applies stops the build (see the apply loop below).
-if [ "${RELEASE_CHANNEL:-frontier}" = rolling ]; then
-  VYOS1X_COMMIT=$(git ls-remote https://github.com/vyos/vyos-1x.git refs/heads/rolling | cut -f1)
-  [[ "$VYOS1X_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot resolve vyos-1x rolling HEAD"; exit 1; }
-  echo "### rolling: vyos-1x rolling HEAD $VYOS1X_COMMIT"
-  echo "VYOS1X_COMMIT=$VYOS1X_COMMIT" >> "$GITHUB_ENV"
-fi
+# Both channels build vyos-1x's rolling HEAD at build time (-rolling: what
+# upstream has now; -frontier: the latest). The pin above is the commit the
+# stack was last checked on, for host tests. A patch that no longer applies
+# stops the build (see the apply loop below).
+VYOS1X_COMMIT=$(git ls-remote https://github.com/vyos/vyos-1x.git refs/heads/rolling | cut -f1)
+[[ "$VYOS1X_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot resolve vyos-1x rolling HEAD"; exit 1; }
+echo "### ${RELEASE_CHANNEL:-frontier}: vyos-1x rolling HEAD $VYOS1X_COMMIT"
+echo "VYOS1X_COMMIT=$VYOS1X_COMMIT" >> "${GITHUB_ENV:-/dev/null}"
 cat > "$VYOS1X_BUILD/package.toml" <<'EOF'
 [[packages]]
 name = "vyos-1x"
