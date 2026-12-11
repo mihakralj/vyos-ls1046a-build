@@ -112,6 +112,7 @@ jobs:
     uses: ./.github/workflows/auto-build.yml
     permissions:
       contents: write
+      actions: read     # notify reads failed-job logs for the Discord summary
     with:
       runs_on: ARM64-runner2
       BUILD_BY: ${{ github.event.inputs.BUILD_BY }}
