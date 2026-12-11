@@ -286,7 +286,7 @@ def test_strongswan_pin_and_patches_present():
     assert 'STRONGSWAN_COMMIT:=d279b9847284fccba40b9764256baf92cc2ae637' in lock
     assert 'STRONGSWAN_PKG_VER:=6.2.0-2+vyos0' in lock
     patches = sorted((REPO_ROOT / "data/strongswan-patches").glob("*.patch"))
-    assert len(patches) == 5
+    assert len(patches) == 6
 
 
 def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path, iso_manifest_module):
