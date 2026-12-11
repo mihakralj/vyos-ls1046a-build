@@ -22,6 +22,12 @@ REQUIRED_SPECS=(
   "nat-rtsp:nat-rtsp_*_arm64.deb"
   "vyos-ipt-netflow:vyos-ipt-netflow_*_arm64.deb"
   "vyos-1x:vyos-1x_*_arm64.deb"
+  "vyos-http-api-tools:vyos-http-api-tools_*+mcp*_arm64.deb"
+)
+# Our own builds of newer packages (bin/ci-build-packages.sh): required on
+# -frontier; -rolling takes upstream's from the VyOS repository and must not
+# carry any of them.
+FRONTIER_SPECS=(
   "strongswan:strongswan_6.1.0-*_all.deb"
   "strongswan-swanctl:strongswan-swanctl_6.1.0-*_arm64.deb"
   "charon-systemd:charon-systemd_6.1.0-*_arm64.deb"
@@ -34,10 +40,19 @@ REQUIRED_SPECS=(
   "openssh-client:openssh-client_10.6p2-*_arm64.deb"
   "openssh-server:openssh-server_10.6p2-*_arm64.deb"
   "openssh-sftp-server:openssh-sftp-server_10.6p2-*_arm64.deb"
-  "vyos-http-api-tools:vyos-http-api-tools_*+mcp*_arm64.deb"
 )
 
 missing=0
+if [ "${RELEASE_CHANNEL:-frontier}" = frontier ]; then
+  REQUIRED_SPECS+=("${FRONTIER_SPECS[@]}")
+else
+  for spec in "${FRONTIER_SPECS[@]}"; do
+    while IFS= read -r f; do
+      echo "::error::FATAL: ${RELEASE_CHANNEL} image carries frontier package $(basename "$f")" >&2
+      missing=1
+    done < <(find "$PKG_DIR" -maxdepth 1 -name "${spec#*:}" -type f 2>/dev/null)
+  done
+fi
 for spec in "${REQUIRED_SPECS[@]}"; do
   label="${spec%%:*}"
   glob="${spec#*:}"
