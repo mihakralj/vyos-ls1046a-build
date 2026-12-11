@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: [main, dpaa1]
+        branch: [main, rolling]
     name: "drift (${{ matrix.branch }})"
     steps:
       - uses: actions/checkout@v6
