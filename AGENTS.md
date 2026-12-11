@@ -1,6 +1,6 @@
 # AGENTS.md
 
-VyOS Frontier is this repository's single R&D build line: newest practical Linux and networking packages, VyOS integration, the ISO, and hardware-specific backends. ASK2 (`ask.ko` plus the in-kernel FMan PCD subsystem) is the LS1046A reference backend, not a platform limit. One image; dataplane is chosen at runtime per interface. `dpaa1` is the development/CI branch and `main` is the publishing branch.
+VyOS Frontier is this repository's release: VyOS integration, the ISO, and hardware-specific backends. ASK2 (`ask.ko` plus the in-kernel FMan PCD subsystem) is the LS1046A reference backend, not a platform limit. One image per channel; dataplane is chosen at runtime per interface. Two channels, one branch each: `rolling` builds Debian 12 with upstream VyOS's kernel and package versions at build time, and `main` publishes it; `trixie` builds Debian 13 with the newest kernel and packages. Images are named `vyos-<date>-<HHMM>-<channel>-arm64.iso`.
 
 This file holds the rules every task needs. Area rules live in nested AGENTS.md files (see Project map). Read the one for the directory you are about to edit.
 
@@ -15,7 +15,7 @@ bin/test-fixups.sh            # fixup gate: execution, count assertions, manifes
 bin/kernel-fixups/mutate.py --check path/to/file.c 'old' 'new' 1 label   # dry-run one fixup
 bin/kernel-roundtrip.sh verify    # exported patches match the canonical tree
 bin/kernel-roundtrip.sh export    # regenerate patches from the canonical branch
-gh workflow run "VyOS LS1046A build (self-hosted)" --ref dpaa1   # full ISO in CI (use main for a release)
+gh workflow run "VyOS LS1046A build (self-hosted)" --ref rolling   # full ISO in CI (trixie for the other channel, main for a release)
 gh run list --limit 3
 ```
 
@@ -50,7 +50,7 @@ Never:
 - Touch eth0 in a dataplane experiment. It is the SSH lifeline; use eth3.
 - Flood-test the ingress policer. A policed iperf3 flood has watchdog-reset the board; reproduce with a few pings.
 - Let a delegated sub-agent touch the board, the serial console or the relay. Hardware belongs to the coordinating session.
-- Create branches other than `dpaa1` and `main` (no `master`, no ad hoc feature branches).
+- Create branches other than `rolling`, `trixie` and `main` (no `master`, no ad hoc feature branches).
 - Use raw `patch -p1`, or bare `sed -i` on kernel C. Use `git apply --3way` and count-gated fixups.
 - Disable dead code with `if (0)`. Delete it; git keeps the history, and disabled code gets re-enabled by accident in a rebase.
 - Hand-edit CI-managed or generated files: `version.json`, `version-nxp.json`, generated kernel patch hunks.
@@ -83,7 +83,8 @@ The qdrant MCP is the persistent memory for diagnoses, root causes, failed attem
 
 ## Git
 
-- `dpaa1` to `main`: `git merge --no-ff --log=200 origin/dpaa1` with a subject naming the headline changes, never a bare "Merge dpaa1 into main". Release notes are generated from that history.
+- `rolling` to `main`: `git merge --no-ff --log=200 origin/rolling` with a subject naming the headline changes, never a bare "Merge rolling into main". Release notes are generated from that history.
+- A fix that applies to both channels goes to both `rolling` and `trixie`. Before fixing a difference between them, diff `data/vyos-1x-*.patch` across the two branches: the other one may already carry the fix.
 - Commit bodies: 25 lines or fewer, bullets, the why and not the process. Never amend a pushed commit.
 - Do not push while a build is running; the publish job updates `version.json`. If you collide, `git pull --rebase`.
 - On Windows set `core.filemode=false`.

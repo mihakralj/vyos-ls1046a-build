@@ -13,7 +13,7 @@
 >
 > **Community & Discussion:** Join the **[VyOS Frontier Discord server](https://discord.gg/QvbbwX3a6Y)** for build discussions, benchmarks, and development updates.
 
-This repo builds VyOS for the aarch64 LS1046A board based on the newest upstream [VyOS rolling sources](https://vyos.net/get/nightly-builds/), shipped as the Frontier release.
+This repo builds VyOS for the aarch64 LS1046A board based on the newest upstream [VyOS rolling sources](https://vyos.net/get/nightly-builds/), shipped as the Frontier release. Frontier comes in two channels: **rolling** (Debian 12, with the kernel and package versions upstream VyOS rolling has at build time) and **trixie** (Debian 13, with the newest kernel and packages). Images are named `vyos-<date>-<HHMM>-rolling-arm64.iso` and `vyos-<date>-<HHMM>-trixie-arm64.iso`.
 
 The `trixie` branch builds the config backend natively from the moving
 `c-po/vyatta-cfg@move-to-overlayfs` migration branch
@@ -78,11 +78,11 @@ Built on demand via GitHub Actions (`workflow_dispatch` — trigger "VyOS LS1046
 
 | File                                      | Description                                                                                                                                    |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `*-LS1046A-arm64.iso`                     | **Hybrid ISO** — boot from USB (`dd if=...iso of=/dev/sdX bs=4M`) for live install, or `add system image <url>` to upgrade an installed system |
-| `*-LS1046A-arm64.iso.minisig`             | ISO minisign signature ([verify key](data/vyos-ls1046a.minisign.pub))                                                                          |
-| `*-LS1046A-arm64.iso.sha256`              | ISO SHA256 checksum sidecar                                                                                                                    |
-| `*-LS1046A-arm64.release-manifest.json`   | Pinned input revisions, key package versions, and post-ISO handler/module audit (signed with `.minisig`)                                       |
-| `*-LS1046A-arm64.{packages,modules}.txt`  | Exact installed package list, kernel module list, and `.dpkg-status` snapshot extracted from the ISO                                           |
+| `*-arm64.iso`                     | **Hybrid ISO** — boot from USB (`dd if=...iso of=/dev/sdX bs=4M`) for live install, or `add system image <url>` to upgrade an installed system |
+| `*-arm64.iso.minisig`             | ISO minisign signature ([verify key](data/vyos-ls1046a.minisign.pub))                                                                          |
+| `*-arm64.iso.sha256`              | ISO SHA256 checksum sidecar                                                                                                                    |
+| `*-arm64.release-manifest.json`   | Pinned input revisions, key package versions, and post-ISO handler/module audit (signed with `.minisig`)                                       |
+| `*-arm64.{packages,modules}.txt`  | Exact installed package list, kernel module list, and `.dpkg-status` snapshot extracted from the ISO                                           |
 | `vyos-packages.tar`                       | Built kernel + vyos-1x `.deb` packages                                                                                                         |
 
 ### Verifying a Release
@@ -96,10 +96,10 @@ RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL
 On a clean machine, verify both the checksum and the signature before installing:
 
 ```bash
-sha256sum -c vyos-<version>-LS1046A-arm64.iso.sha256
-minisign -Vm vyos-<version>-LS1046A-arm64.iso \
+sha256sum -c vyos-<version>-arm64.iso.sha256
+minisign -Vm vyos-<version>-arm64.iso \
   -P RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL
-minisign -Vm vyos-<version>-LS1046A-arm64.release-manifest.json \
+minisign -Vm vyos-<version>-arm64.release-manifest.json \
   -P RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL
 ```
 

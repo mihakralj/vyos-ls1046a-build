@@ -14,7 +14,7 @@ else
 fi
 
 if [ -z "$INPUT_BUILD_VERSION" ]; then
-  echo "build_version=$(date -u +%Y.%m.%d-%H%M)-frontier" >> "$GITHUB_OUTPUT"
+  echo "build_version=$(date -u +%Y.%m.%d-%H%M)-trixie" >> "$GITHUB_OUTPUT"
 else
   echo "build_version=$INPUT_BUILD_VERSION" >> "$GITHUB_OUTPUT"
 fi

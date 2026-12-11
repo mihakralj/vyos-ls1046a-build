@@ -21,7 +21,7 @@ on:
         type: string
         required: true
       build_version:
-        description: 'Release/build version string (e.g., 2026.08.16-0240-frontier)'
+        description: 'Release/build version string (e.g., 2026.08.16-0240-trixie)'
         type: string
         required: false
         default: 'unknown'
@@ -46,7 +46,7 @@ on:
         required: false
         default: ''
       release_tag:
-        description: 'GitHub release tag (e.g. nxp-ask or 2026.08.16-0240-frontier)'
+        description: 'GitHub release tag (e.g. nxp-ask or 2026.08.16-0240-trixie)'
         type: string
         required: false
         default: ''
@@ -92,11 +92,12 @@ jobs:
 
           BUILD_HUMAN=$(date -u +"%B %-d, %Y %-I:%M %p UTC")
 
-          # Display version drops the trailing channel suffix (e.g. "-frontier"),
+          # Display version drops the trailing channel suffix (e.g. "-trixie"),
           # which is surfaced separately as the release type.
           DISPLAY_VERSION="${BUILD_VERSION}"
           DISPLAY_VERSION="${DISPLAY_VERSION%-frontier}"
           DISPLAY_VERSION="${DISPLAY_VERSION%-rolling}"
+          DISPLAY_VERSION="${DISPLAY_VERSION%-trixie}"
           DISPLAY_VERSION="${DISPLAY_VERSION%-lts}"
           DISPLAY_VERSION="${DISPLAY_VERSION%-stream}"
 
