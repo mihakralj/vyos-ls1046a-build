@@ -60,6 +60,11 @@ def main():
         raise SystemExit("FAIL: nft_flow_offload_eval() must check nf_flow_admission_fenced() before nft_flow_route()")
 
     dst_check_fn = section(hdr, "static inline bool nf_flow_dst_check(", "\n}") + "\n}\n"
+    if "nf_flow_dst_revalidate(tuple, dst)" not in dst_check_fn or \
+       "bool nf_flow_dst_revalidate(" not in core:
+        raise SystemExit("FAIL: a stale IPv4 dst is not revalidated (nf_flow_dst_revalidate missing): "
+                         "every link, MTU or address change re-learns all flows")
+    revalidate_fn = section(core, "bool nf_flow_dst_revalidate(", "\nEXPORT_SYMBOL_GPL(nf_flow_dst_revalidate);")
     fill_route = section(core, "static struct dst_entry *nft_route_dst_fetch(", "\nvoid flow_offload_route_init(")
     free_fns = section(core, "static void flow_offload_route_release(", "\nstatic u32 flow_offload_hash(")
     add_del_fns = section(core, "int flow_offload_add(", "\nvoid flow_offload_teardown(")
@@ -80,6 +85,7 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="nf-flow-revocation-") as directory:
         work = Path(directory)
+        (work / "nf_revalidate.h").write_text(revalidate_fn)
         (work / "nf_dst_check.h").write_text(dst_check_fn)
         (work / "nf_fill_route.h").write_text(fill_route)
         (work / "nf_free_fns.h").write_text(free_fns)
