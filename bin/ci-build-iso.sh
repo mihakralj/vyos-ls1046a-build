@@ -19,7 +19,8 @@
 # Expects: GITHUB_WORKSPACE, BUILD_BY, BUILD_VERSION, DEBIAN_MIRROR,
 #          DEBIAN_SECURITY_MIRROR, VYOS_MIRROR in env
 set -ex -o pipefail
-# Single-image build: one ISO named vyos-<version>-LS1046A-arm64.iso.
+# Single-image build: one ISO named vyos-<version>-arm64.iso, where <version>
+# ends in the channel (rolling or trixie).
 BC_QUIET=1 source "${GITHUB_WORKSPACE:-.}/bin/common.sh"
 
 cd "${GITHUB_WORKSPACE:-.}/vyos-build"
@@ -153,14 +154,14 @@ rm -f build/config/packages.chroot/*.deb data/live-build-config/packages.chroot/
   generic
 
 cd build
-# Rename generic -> LS1046A in artifact filenames. Single image:
-#   vyos-2026.05.09-1830-rolling-LS1046A-arm64.iso
+# Drop "-generic" from artifact filenames. Single image:
+#   vyos-2026.05.09-1830-rolling-arm64.iso
 if command -v jq >/dev/null 2>&1; then
   ORIG_ISO=$(jq --raw-output .artifacts[0] manifest.json)
 else
   ORIG_ISO=$(python3 -c 'import json,sys; print(json.load(open("manifest.json"))["artifacts"][0])')
 fi
-IMAGE_ISO="${ORIG_ISO/generic/LS1046A}"
+IMAGE_ISO="${ORIG_ISO/-generic/}"
 IMAGE_NAME="${IMAGE_ISO%.iso}"
 mv "$ORIG_ISO" "$IMAGE_ISO"
 echo "image_name=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"

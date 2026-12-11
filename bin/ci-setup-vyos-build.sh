@@ -142,7 +142,7 @@ else
   echo "### build-vyos-image vyos-1x checkout fallback already present (or file missing) — skipping"
 fi
 
-### build-vyos-image: stamp the release train as `frontier`.
+### build-vyos-image: stamp the release train as `trixie`.
 #
 # defaults.toml sets release_train = "rolling", which build-vyos-image writes
 # into version.json (`show version`, "Release train") and os-release. It is
@@ -150,15 +150,15 @@ fi
 # the config value must stay `rolling`; only the displayed stamp changes.
 # Count-gated and idempotent via the sentinel.
 # -rolling keeps upstream's stamp.
-if [ "${RELEASE_CHANNEL:-frontier}" = frontier ] && [ -f "$BVI" ] && ! grep -q 'LS1046A-frontier-train' "$BVI"; then
+if [ "${RELEASE_CHANNEL:-trixie}" = trixie ] && [ -f "$BVI" ] && ! grep -q 'LS1046A-trixie-train' "$BVI"; then
   python3 - "$BVI" <<'PYTRAIN'
 import sys
 path = sys.argv[1]
 s = open(path).read()
 reps = [
     ("'release_train': build_config['release_train'],",
-     "'release_train': 'frontier',  # LS1046A-frontier-train", 1),
-    ("({build_config['release_train']})", "(frontier)", 2),
+     "'release_train': 'trixie',  # LS1046A-trixie-train", 1),
+    ("({build_config['release_train']})", "(trixie)", 2),
 ]
 for old, new, want in reps:
     if s.count(old) != want:
@@ -166,10 +166,10 @@ for old, new, want in reps:
         sys.exit(1)
     s = s.replace(old, new)
 open(path, 'w').write(s)
-print('### Patched build-vyos-image release train stamp to frontier')
+print('### Patched build-vyos-image release train stamp to trixie')
 PYTRAIN
 else
-  echo "### build-vyos-image train stamp: ${RELEASE_CHANNEL:-frontier} (frontier stamp present, not wanted, or file missing)"
+  echo "### build-vyos-image train stamp: ${RELEASE_CHANNEL:-trixie} (trixie stamp present, not wanted, or file missing)"
 fi
 
 ### Remove --uefi-secure-boot from grub-install

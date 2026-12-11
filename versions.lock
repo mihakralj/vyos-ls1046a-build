@@ -18,7 +18,7 @@
 # the feed's current package versions, and builds none of the package versions
 # below. KERNEL_VERSION then records the kernel main last published, and
 # VYOS_BUILD_COMMIT only feeds the weekly patch-rot check.
-# frontier: the newest of everything, from these pins.
+# trixie: the newest of everything, from these pins.
 : "${RELEASE_CHANNEL:=rolling}"
 export RELEASE_CHANNEL
 
@@ -40,7 +40,7 @@ export FRONTIER_KERNEL_SERIES
 : "${VYOS_BUILD_COMMIT:=bb7236d4f2e047a1992fe7a007bed2dcbe134a3d}"
 export VYOS_BUILD_COMMIT
 
-# Frontier channel only, from here to FEED_PACKAGE_PINS.
+# Trixie channel only, from here to FEED_PACKAGE_PINS.
 # ── strongSwan (T-OA-B9 security update: 6.1.0 fixes CVE-2026-78123..78135) ──
 : "${STRONGSWAN_TAG:=debian/6.1.0-2}"
 : "${STRONGSWAN_COMMIT:=1dd7e0f9c3e2e2ba224c7707242fb876d41c2455}"

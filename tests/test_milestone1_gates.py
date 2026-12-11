@@ -76,13 +76,13 @@ def test_netflow_warning_fires_on_bridge_member_and_stays_silent_when_clean():
 # ── T-OA-A4 & T-OA-B2: Post-ISO manifest & handler-to-backend auditor ────────
 
 @functools.lru_cache(maxsize=None)
-def _frontier() -> Path:
-    """A workspace whose versions.lock is on the frontier channel, which pins
+def _trixie() -> Path:
+    """A workspace whose versions.lock is on the trixie channel, which pins
     and version-checks its own packages; rolling checks neither."""
-    ws = Path(tempfile.mkdtemp(prefix="frontier-ws-"))
+    ws = Path(tempfile.mkdtemp(prefix="trixie-ws-"))
     lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
     (ws / "versions.lock").write_text(
-        lock.replace('RELEASE_CHANNEL:=rolling', 'RELEASE_CHANNEL:=frontier'), encoding="utf-8")
+        lock.replace('RELEASE_CHANNEL:=rolling', 'RELEASE_CHANNEL:=trixie'), encoding="utf-8")
     return ws
 
 
@@ -111,7 +111,7 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         ("vyos-http-api-tools", "2.9+mcp1"),
     ]
     gate = _load_module("ci_verify_iso_manifest_pins", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    pkgs += gate.read_feed_pins(_frontier()).items()
+    pkgs += gate.read_feed_pins(_trixie()).items()
     stanzas = [
         f"Package: {p}\nStatus: install ok installed\nVersion: {v}\n"
         for p, v in pkgs
@@ -167,12 +167,12 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path):
     rc = mod.main([
         "--rootfs-dir", str(rootfs),
         "--out-dir", str(out),
-        "--prefix", "vyos-test-LS1046A-arm64",
-        "--workspace", str(_frontier()),
+        "--prefix", "vyos-test-arm64",
+        "--workspace", str(_trixie()),
         "--build-version", "2026.12.06-0000-rolling",
     ])
     assert rc == 0
-    manifest = json.loads((out / "vyos-test-LS1046A-arm64.release-manifest.json").read_text())
+    manifest = json.loads((out / "vyos-test-arm64.release-manifest.json").read_text())
     assert manifest["kernel_release"] == "6.18.65-1-vyos"
     assert manifest["audit"]["error_count"] == 0
     # T-FR-C1/C6: every Frontier userland layer is recorded, even when absent
@@ -180,9 +180,9 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path):
         assert layer in manifest["key_packages"]
     assert "jool" in manifest["audit"]["handler_kmods_verified"]
     assert "qat_4xxx" in manifest["audit"]["handler_kmods_excluded"]
-    assert (out / "vyos-test-LS1046A-arm64.packages.txt").is_file()
-    assert (out / "vyos-test-LS1046A-arm64.modules.txt").is_file()
-    assert (out / "vyos-test-LS1046A-arm64.dpkg-status").is_file()
+    assert (out / "vyos-test-arm64.packages.txt").is_file()
+    assert (out / "vyos-test-arm64.modules.txt").is_file()
+    assert (out / "vyos-test-arm64.dpkg-status").is_file()
 
 
 def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path):
@@ -204,7 +204,7 @@ def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path):
         "--rootfs-dir", str(rootfs),
         "--out-dir", str(out),
         "--prefix", "vyos-incomplete",
-        "--workspace", str(_frontier()),
+        "--workspace", str(_trixie()),
     ])
     assert rc == 1
     manifest = json.loads((out / "vyos-incomplete.release-manifest.json").read_text())
@@ -226,7 +226,7 @@ def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path):
         "--rootfs-dir", str(rootfs),
         "--out-dir", str(out),
         "--prefix", "vyos-old-ss",
-        "--workspace", str(_frontier()),
+        "--workspace", str(_trixie()),
     ])
     assert rc == 1
     manifest = json.loads((out / "vyos-old-ss.release-manifest.json").read_text())
@@ -250,7 +250,7 @@ def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path):
         "--rootfs-dir", str(rootfs),
         "--out-dir", str(out),
         "--prefix", "vyos-no-mcp",
-        "--workspace", str(_frontier()),
+        "--workspace", str(_trixie()),
     ])
     assert rc == 1
     manifest = json.loads((out / "vyos-no-mcp.release-manifest.json").read_text())
@@ -263,13 +263,13 @@ def test_iso_manifest_gate_on_rolling_takes_upstream_versions(tmp_path):
     mod = _load_module("ci_verify_iso_manifest_rolling", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
     rolling = tmp_path / "ws"
     rolling.mkdir()
-    lock = (_frontier() / "versions.lock").read_text(encoding="utf-8")
+    lock = (_trixie() / "versions.lock").read_text(encoding="utf-8")
     (rolling / "versions.lock").write_text(
-        lock.replace('RELEASE_CHANNEL:=frontier', 'RELEASE_CHANNEL:=rolling'), encoding="utf-8")
+        lock.replace('RELEASE_CHANNEL:=trixie', 'RELEASE_CHANNEL:=rolling'), encoding="utf-8")
     rootfs = tmp_path / "rootfs"
     _make_complete_rootfs(rootfs)
     status_p = rootfs / "var/lib/dpkg/status"
-    pins = mod.read_feed_pins(_frontier())
+    pins = mod.read_feed_pins(_trixie())
     status_p.write_text(status_p.read_text().replace("6.1.0-2+vyos0", "6.0.7-1+vyos0")
                         .replace(pins["vpp"], "25.10.0-99"))
     assert mod.main(["--rootfs-dir", str(rootfs), "--out-dir", str(tmp_path / "out"),
@@ -279,7 +279,7 @@ def test_iso_manifest_gate_on_rolling_takes_upstream_versions(tmp_path):
 def test_iso_manifest_gate_rejects_feed_package_drift(tmp_path):
     # T-FR-C1: the feed moved VPP from 25.10.0-65 to -68 without a commit here.
     mod = _load_module("ci_verify_iso_manifest_feed", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    pins = mod.read_feed_pins(_frontier())
+    pins = mod.read_feed_pins(_trixie())
     assert {"vpp", "frr", "iproute2", "nftables", "libbpf1", "libxdp1"} <= set(pins)
     assert mod.check_feed_pins(dict(pins), pins) == []
 
@@ -293,7 +293,7 @@ def test_iso_manifest_gate_rejects_feed_package_drift(tmp_path):
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(status_p.read_text().replace(pins["vpp"], "25.10.0-99"))
     assert mod.main(["--rootfs-dir", str(rootfs), "--out-dir", str(tmp_path / "out"),
-                     "--prefix", "vyos-drift", "--workspace", str(_frontier())]) == 1
+                     "--prefix", "vyos-drift", "--workspace", str(_trixie())]) == 1
     (tmp_path / "versions.lock").write_text("")
     with pytest.raises(SystemExit):
         mod.read_feed_pins(tmp_path)
@@ -321,7 +321,7 @@ def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path):
         "--rootfs-dir", str(rootfs),
         "--out-dir", str(out),
         "--prefix", "vyos-old-ssh",
-        "--workspace", str(_frontier()),
+        "--workspace", str(_trixie()),
     ])
     assert rc == 1
     manifest = json.loads((out / "vyos-old-ssh.release-manifest.json").read_text())
@@ -408,7 +408,7 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
             backup.rename(target)
 
 
-def test_required_package_gate_on_rolling_refuses_frontier_builds(tmp_path):
+def test_required_package_gate_on_rolling_refuses_trixie_builds(tmp_path):
     # -rolling takes strongSwan, OpenSSH, wireguard-tools and squid from the
     # VyOS repository: none of our own builds may reach its image.
     script = REPO_ROOT / "bin/ci-check-required-packages.sh"
@@ -457,7 +457,7 @@ def test_vyos_build_pin_is_declared_and_consumed_by_auto_build():
 
 def test_qualify_iso_template_and_validation(tmp_path):
     qmod = _load_module("qualify_iso", REPO_ROOT / "bin/qualify-iso.py")
-    iso = tmp_path / "vyos-2026.12.06-LS1046A-arm64.iso"
+    iso = tmp_path / "vyos-2026.12.06-0000-rolling-arm64.iso"
     iso.write_bytes(b"fake-iso-bytes")
 
     tpl = qmod.build_template(iso, "dell1/dell2 -> dut1 (.185)", "cold")

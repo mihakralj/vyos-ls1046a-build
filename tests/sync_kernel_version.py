@@ -204,7 +204,7 @@ def test_scheduled_sync_workflow_reports_drift_without_rewriting_pin():
     sync_job = next(iter(jobs.values()))
     assert sync_job["runs-on"] == "ubuntu-latest"
     branches = sync_job["strategy"]["matrix"]["branch"]
-    assert set(branches) >= {"main", "dpaa1"}
+    assert set(branches) >= {"main", "rolling"}
     steps_text = "\n".join(str(s.get("run", "")) + str(s.get("with", "")) for s in sync_job["steps"])
     assert "sync-kernel-version.sh --fetch --check" in steps_text
     # T-FR-C2: the daily job must never revert a Frontier pin
