@@ -50,3 +50,11 @@ def test_strongswan_keeps_the_vici_socket_where_vyos_looks():
     patches = sorted((ROOT / 'data/strongswan-patches').glob('*.patch'))
     assert any('+\t\t--with-piddir=/run \\\n' in p.read_text() for p in patches)
     assert 'unix:///run/charon.vici' in (ROOT / 'bin/ci-build-strongswan.sh').read_text()
+
+
+def test_module_signing_key_survives_the_workspace_wipe():
+    # The workflow deletes .git before checkout, which wipes the workspace; a key kept
+    # only there was regenerated every run, so the kernel cache key never matched.
+    script = (ROOT / 'bin/ci-build-packages.sh').read_text()
+    assert 'ASK_KEY_STORE="${RUNNER_TOOL_CACHE:-/tmp}/ask-persistent-keys"' in script
+    assert script.index('cp -p "$ASK_KEY_STORE/signing_key.pem"') < script.index('openssl req -new')
