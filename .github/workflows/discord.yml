@@ -128,7 +128,7 @@ jobs:
           if [ ! -s "$W/summary" ]; then
             head -c 24000 "$W/input" > "$W/input.cut"
             jq -n --arg model "$AI_MODEL" --arg task "$TASK" --rawfile input "$W/input.cut" \
-              '{model: $model, temperature: 0.2, max_tokens: 300,
+              '{model: $model, temperature: 0.2, max_tokens: 4000,
                 messages: [{role: "user", content: ($task + "\n\n" + $input)}]}' > "$W/req.json"
             HTTP=$(curl -sS --max-time 60 -o "$W/resp.json" -w '%{http_code}' \
               https://openrouter.ai/api/v1/chat/completions \
@@ -138,6 +138,9 @@ jobs:
               -H "X-Title: VyOS LS1046A build summary" \
               -d @"$W/req.json") || HTTP=000
             if [ "$HTTP" = "200" ]; then
+              # The model may think before answering; that counts against
+              # max_tokens, and a cut-off answer reads as a broken sentence.
+              echo "finish_reason: $(jq -r '.choices[0].finish_reason // "?"' "$W/resp.json")"
               jq -r '.choices[0].message.content // empty' "$W/resp.json" > "$W/summary"
             else
               echo "::warning::AI summary unavailable (HTTP ${HTTP})"
