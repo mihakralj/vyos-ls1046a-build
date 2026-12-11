@@ -103,7 +103,7 @@ jobs:
             if [ ! -s "$W/input" ]; then
               echo "No new commits since the last successful build." > "$W/summary"
             fi
-            TASK="These are the commit messages of the changes in this build of VyOS Frontier for the NXP LS1046A router (branch ${BUILD_BRANCH}), since the previous successful build. Name the 1-2 most important user-visible changes, as 1-2 bullets starting with '• ', each under 110 characters, plain language for router operators. Base them only on the input; no preamble."
+            TASK="These are the commit messages of the changes in this build of VyOS Frontier for the NXP LS1046A router (branch ${BUILD_BRANCH}), since the previous successful build. Write 3-5 bullets starting with '• ', most important first, each one or two sentences (under 200 characters): what changed and what it means for a router operator (a fixed fault, a new command or behaviour, a performance or reliability effect). Group related commits into one bullet; skip pure CI or documentation churn unless nothing else changed. Base every statement only on the input; no preamble."
           else
             gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
               -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled")
@@ -122,7 +122,7 @@ jobs:
               tail -60 "$W/log"
             done < "$W/jobs" > "$W/input"
             [ -s "$W/input" ] || echo "No failed job found; the run may have been cancelled before any job ran." > "$W/input"
-            TASK="This is a failed CI run that builds the VyOS Frontier ISO for the NXP LS1046A router (branch ${BUILD_BRANCH}). From the excerpts below, state why it failed in at most 2 short sentences (under 220 characters): the failing step and the concrete cause (patch, package, file, test or error). If it was cancelled, say so. If the cause is not visible, name the failing step and say the log is inconclusive. Plain text, no preamble."
+            TASK="This is a failed CI run that builds the VyOS Frontier ISO for the NXP LS1046A router (branch ${BUILD_BRANCH}). From the excerpts below, explain the failure in 3-5 short sentences (under 700 characters): 1) which job and step failed; 2) the concrete error, quoting the key message and naming the patch, package, file or test; 3) the most likely cause; 4) the first thing to check or fix. If it was cancelled, say so and by which step it stopped. If the cause is not visible, say what the log does show and that it is inconclusive. Plain text, no Markdown headings, no preamble."
           fi
 
           if [ ! -s "$W/summary" ]; then
@@ -147,8 +147,8 @@ jobs:
               jq -r '.error.message // empty' "$W/resp.json" 2>/dev/null | head -3 || true
             fi
           fi
-          # 900 characters leaves room for the status line inside Discord's 1024.
-          SUMMARY=$(python3 -c 'import sys; t = sys.stdin.read().strip(); print(t[:899] + "…" if len(t) > 900 else t)' < "$W/summary" 2>/dev/null)
+          # 950 characters leaves room for the status line inside Discord's 1024.
+          SUMMARY=$(python3 -c 'import sys; t = sys.stdin.read().strip(); print(t[:949] + "…" if len(t) > 950 else t)' < "$W/summary" 2>/dev/null)
           printf 'Summary: %s\n' "${SUMMARY}"
           echo "summary_b64=$(printf '%s' "${SUMMARY}" | base64 -w0)" >> "$GITHUB_OUTPUT"
 
