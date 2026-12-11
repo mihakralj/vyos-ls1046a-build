@@ -462,30 +462,6 @@ ln -sf /etc/systemd/system/ls1046a-config-perms.service \
 rm -f /etc/systemd/system/vyos-router.service.d/zz-ls1046a-config-perms.conf
 echo "  service: ls1046a-config-perms.service (After=vyos-router.service oneshot)"
 
-# /config keeps numeric group IDs across images, and Debian 12 (-rolling) and
-# Debian 13 (-frontier) number vyattacfg differently (102 and 101; 101 is
-# crontab on Debian 12). After a switch the vyos user could not write
-# /config/auth. Repair before vyos-router reads or writes /config.
-cat > /etc/systemd/system/ls1046a-config-gid-repair.service <<'EOF'
-[Unit]
-Description=LS1046A give /config back to vyattacfg after an image change
-DefaultDependencies=no
-After=local-fs.target
-RequiresMountsFor=/config
-Before=vyos-router.service
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/usr/local/sbin/config-gid-repair
-
-[Install]
-WantedBy=multi-user.target
-EOF
-ln -sf /etc/systemd/system/ls1046a-config-gid-repair.service \
-       /etc/systemd/system/multi-user.target.wants/ls1046a-config-gid-repair.service
-echo "  service: ls1046a-config-gid-repair.service (Before=vyos-router.service oneshot)"
-
 # WireGuard serial-work CPU mask (kernel patch 4011, plans/archive/ask2-wireguard-plan.md 2.3/2.10).
 # A peer's serial tx/rx stage is homed on CPU (peer id % allowed CPUs). CPU0 shares its core with
 # QMan portal 0 RX NAPI and is the slowest placement (-20%), so keep the serial stage off it:
