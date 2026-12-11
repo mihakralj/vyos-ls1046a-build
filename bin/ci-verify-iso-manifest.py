@@ -416,6 +416,9 @@ def _resolve_vyos1x_pin(workspace: Path) -> Dict[str, object]:
         dm = re.search(r"^VYOS1X_COMMIT_DATE=(\S+)$", text, re.M)
         if dm:
             pinned_date = dm.group(1)
+    # -rolling resolves vyos-1x's HEAD at build time (ci-setup-vyos1x.sh).
+    if os.environ.get("VYOS1X_COMMIT", pin) != pin:
+        pin, pinned_date = os.environ["VYOS1X_COMMIT"], ""
     info: Dict[str, object] = {"pinned_commit": pin}
     iso_date = ""
     v1x_repo = workspace / "vyos-build/scripts/package-build/vyos-1x/vyos-1x"
