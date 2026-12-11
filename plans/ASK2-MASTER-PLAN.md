@@ -18,7 +18,7 @@ backlog.
 CEETM QoS, telemetry/IPFIX and WGFP are shipped and silicon-verified; inline
 IPsec ESP, multicast, tunnels, QinQ and PPPoE relay remain open (§1.2).
 
-**Frontier today:** the published snapshot `2026.12.07-2151-frontier` runs Linux `6.18.65`, VPP `25.10` and Debian 12. The release candidate `2026.12.10-0229-frontier` on `dpaa1` moves to Linux `6.18.67` and is in board qualification (§4.11). Linux 7.x and Debian 13 are developed on the separate `trixie` branch. The port analysis for both, VPP 26.10 and the newest userland is in §1.4.
+**Frontier today:** the published snapshot `2026.12.07-2151-frontier` runs Linux `6.18.65`, VPP `25.10` and Debian 12. Frontier now ships two channels from two branches (§4.12): `rolling` (Debian 12, upstream VyOS's kernel and package versions at build time, published through `main`) and `trixie` (Debian 13, Linux 7.4, the newest packages). The port analysis for both, VPP 26.10 and the newest userland is in §1.4.
 
 ## Direction
 
@@ -64,8 +64,8 @@ Branch state and boards (updated 2026-12-10):
 | Board / Ref | Image / Revision | Role |
 |---|---|---|
 | `main` | `5225ed15`, published as `2026.12.07-2151-frontier` (Linux `6.18.65-1-vyos`, VPP `25.10.0-65`) | Published snapshot. Contains the SGMII lane reset (`08eda472`), the IPsec wedge fix `F-338`, the CI quality gates and out-of-tree modules of `deb4ceef`, strongSwan `6.1.0` and OpenSSH `10.6p2` |
-| `dpaa1` | Image commit `61593500`, built as `2026.12.10-0229-frontier` (Linux `6.18.67-1-vyos`, VPP `25.10.0-68`) | Release candidate. **Merge commit `1448fb87` to `main`, not the branch tip:** up to there only test tools and documents changed after the image commit. Later commits carry the IPsec work, which the candidate's tests do not cover. If the release needs a fix, revert the IPsec kernel commits first, build and test, then bring them back |
-| `trixie` | Pushed branch, worktree `/mnt/builds/ask2-review/trixie` | Linux `7.4-rc6` and Debian 13; replaces `dpaa1` after the switchover gates in §4.12. New features land here; `dpaa1` takes fixes only and is merged into `trixie`, never the other way, until the switchover |
+| `rolling` (was `dpaa1`) | Image commit `61593500`, built as `2026.12.10-0229-frontier` (Linux `6.18.67-1-vyos`, VPP `25.10.0-68`) | Release candidate. **Merge commit `1448fb87` to `main`, not the branch tip:** up to there only test tools and documents changed after the image commit. Later commits carry the IPsec work, which the candidate's tests do not cover. If the release needs a fix, revert the IPsec kernel commits first, build and test, then bring them back |
+| `trixie` | Pushed branch, worktree `/mnt/builds/ask2-review/trixie` | Linux `7.4-rc6` and Debian 13; the -trixie channel next to -rolling (§4.12) |
 | `.185` (DUT1) | `2026.12.10-0229-frontier` | Reference DUT on the generators' root-namespace ports (`eth3`/`eth4`); `eth0` management |
 | `.106` (DUT2) | `2026.12.10-0229-frontier` | Second DUT on the generators' `n106` ports; VPP work. It ran Mono OpenWrt with vendor ASK `1.7.1` until it was reinstalled, so no board runs the vendor stack now |
 
@@ -317,7 +317,7 @@ programming recipes. Resolve contradictions before touching code.
   and PHY patches, fan and thermal control and board kernel fragments stay
   apart from the Frontier core (common kernel configuration and patches,
   packages, VyView, CI gates), so another board is a new board directory, not
-  a fork. Branches stay `dpaa1` and `main`.
+  a fork. Branches are `rolling`, `trixie` and `main`.
 - **Capability honesty.** Each backend reports per feature whether it is
   active, supported but idle, or unsupported on this board, and why a flow
   fell back. `ask-check`, YNL and VyView show exactly that.
@@ -339,7 +339,7 @@ ladder); CI may build several in parallel.
 |---|---|---|
 | 1 | **Security currency and Frontier guardrails** (§4.10 C1–C4, N2; §4.11 B9) | **Mostly done.** strongSwan `6.1.0-2+vyos0`, OpenSSH 10.6p2 and the hybrid post-quantum key exchanges are in the published snapshot. The kernel has one pin (C2), kernel patching and Kconfig checks fail closed (C3) and the weekly radar replays the stack on 7.x (C4). VPP, FRR and the userland tools are pinned (C1). Remaining: the DMVPN board check (N2). |
 | 2 | **Step-0 baseline and quality floor** (§4.11 A, B, D1–D3, D5, F2, F3, G1; §4.10 Q1, Q2) | **Active, on candidate `2026.12.10-0229-frontier`.** Passed: A1–A3, D1 reboot cycles, D2 upgrade and rollback (all on `2026.12.08-1039-frontier`) and D3 with VPP (on the candidate). Running: the 48 h soak for D1 and D5 on DUT1 and the A5 smoke tests on DUT2. Then: offload-quick, G1 and the B6 record on DUT2, the fresh USB install (D2, operator), and link with a copper ASF-10G-T module (external tester). Exit: merge `1448fb87` to `main` and the first qualified Frontier snapshot, which becomes the rollback target. |
-| 3 | **Kernel 7.x on the reference board** (§4.10 K1–K5, C5; ladder step 1) | **On hold on `dpaa1`.** The `trixie` branch carries the Linux 7.x and Debian 13 work; do not start K1–K6 or B1 here. Exit: Frontier exit criteria 1–3 and 6 (§4.10). |
+| 3 | **Kernel 7.x on the reference board** (§4.10 K1–K5, C5; ladder step 1) | **Done on `trixie`, not on `rolling`.** -rolling follows upstream's kernel; do not start K1–K6 or B1 there. Exit: Frontier exit criteria 1–3 and 6 (§4.10). |
 | 4 | **Open safety tails, re-tested on the Frontier kernel** (§3.1.1, §5, §4.10 Q3, §4.11 D4) | Remaining: G3 request-to-containment leakage measurement, failed-delete fault test and restart persistence (§3.1.1); 2-flow silicon check of `8fd38128`; the 1-in-57 WGFP spread+P6 FMan wedge, checked first against the `F-338` root cause (the IPsec DPAA wedge is closed, T-OA-D4). Reproduce open ones on 7.3.x, because upstream changes may move them. |
 | 5 | **Userland, VPP and the next kernel** (§4.10 N1, N3–N5, V1–V4, K6, B1; ladder steps 2–6) | Tool bumps one package per build; VPP 26.10 package build (patches rebased, T-FR-V1) and the `af_xdp` board gates (source review done, T-FR-V3); FRR 10.8 once tagged; netfilter userland and out-of-tree modules on 7.x; weekly `vyos-1x` refresh; 7.x and Debian 13 on the `trixie` branch; post-quantum PQ1–PQ3 early, PQ4–PQ8 per §4.10. |
 | 6 | **ASK2 capability research** (§1.2, §4.6, §4.8, §4.10 K7, §4.11 C1–C3) | IPsec fast path G9 (FMan→SEC→FMan; O/H→SEC→O/H works in a bench test, next the SA lifecycle after the merge, T-OA-C2); G6 multicast, G11 tunnels, G12 QinQ/DSCP→PCP, PPPoE relay, T-M6-FR; upstream-feature spikes (flowtable tunnel descriptors, `XFRM_MSG_MIGRATE_STATE`, AF_XDP busy-poll); the `dpaa_steer` substrate and the other §4.8 generalizations; existing-path tails (PPPoE A8, T-M6-A4 fault injection, bridge B2/B7b, §4.2 five-port hardening, T3871 fresh-USB install, `ASK2-JUMBO-MTU-PLAN.md`). |
@@ -775,7 +775,7 @@ Frontier release claim.
 
 #### Workstream K: Linux 7.x and ASK2 kernel backend
 
-**On hold on `dpaa1`.** The `trixie` branch does this work together with Debian 13 (T-FR-B1). The rows below stay as its requirements. Their replay status was measured on `dpaa1` before the branch started.
+**Not on `rolling`.** The `trixie` branch does this work together with Debian 13 (T-FR-B1). The rows below stay as its requirements. Their replay status was measured on `dpaa1` before the branch started.
 
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
@@ -996,22 +996,23 @@ gates, not inherited results (`VPP-AFXDP-ZC-FULLSPEED.md`, T-FR-V3).
 | T-OA-G1 | **Regression gates.** **Host gate IMPLEMENTED & PASSING (`bin/ci-lead-regression-gate.sh`):** runs `bin/test-fixups.sh`, G7 Track 0, G10 QoS CLI, SGMII CDR, auto-flowtable (`058`) & NetFlow (`064`) checks, syntax checks, `test_milestone1_gates.py`, fan and harness pytest suites. Board smoke (`ask-check`, offload-quick 20/20 in hardware) passed on `2026.12.08-1039-frontier`. **Open:** repeat on `2026.12.10-0229-frontier` | Runs in B6 on the exact image; regression blocks publication | none |
 | T-OA-G2 | **Scale and QoS evidence on candidate images.** Re-run flow-scaling ladder (`262,144` directions default vs vendor `32,768`) and QoS phases under F2 criteria | No regression vs `ASK2-FLOW-SCALING-PLAN.md` and `ASK2-QOS-CEETM-PLAN.md`; optional reference results included in F1 | none |
 
-### 4.12 Trixie switchover
+### 4.12 Two channels: rolling and trixie
 
-`trixie` (Debian 13, Linux 7.4) replaces `dpaa1` (Debian 12, Linux 6.18). The `dpaa1` release candidate is published first as the last Debian 12 snapshot. From then on new features go to `trixie`; `dpaa1` takes only fixes, and every `dpaa1` commit is merged into `trixie` so the two never drift. When all gates below pass on one exact `trixie` image, `trixie` is merged into `dpaa1` (a merge, not a reset, so history stays), released from `main` as usual, and the `trixie` branch is deleted.
+Frontier publishes two channels side by side so users can compare them. `rolling` builds exactly what upstream VyOS rolling has at build time: Debian 12, its kernel (within `KERNEL_SERIES`), its package versions and vyos-1x rolling HEAD, plus board support and ASK2. `main` publishes it. `trixie` builds the newest of everything: Debian 13, Linux 7.4, strongSwan, OpenSSH, squid and wireguard-tools from source. Images are `vyos-<date>-<HHMM>-rolling-arm64.iso` and `vyos-<date>-<HHMM>-trixie-arm64.iso`. A fix that applies to both goes to both branches.
 
 Kernel: `trixie` stays on the pinned `7.4-rc6` until Linux 7.4 is released, then moves to `7.4` and its stable updates. Qualification counts only on a final 7.4 kernel.
 
 | ID | Work | Done when |
 |---|---|---|
-| TX-1 | **Reproducible inputs.** `versions.lock` pins the kernel, vyos-build, strongSwan, OpenSSH and wireguard-tools (done). Still open: VyOS repository packages (`FEED_PACKAGE_PINS` as on `dpaa1`) and the Debian package snapshot the image is built from | Two builds from one commit give the same package list |
+| TX-1 | **Reproducible inputs.** `versions.lock` pins the kernel, vyos-build, strongSwan, OpenSSH and wireguard-tools (done). Still open: VyOS repository packages (`FEED_PACKAGE_PINS` as on `rolling`) and the Debian package snapshot the image is built from | Two builds from one commit give the same package list |
 | TX-2 | **Build host independence.** CI runs inside a hand-made Debian 13 tree at `/mnt/builds/trixie-work/builder` that no script recreates | A script builds that tree from scratch, and a build from the recreated tree passes |
-| TX-3 | **Full VyOS smoketests.** Every file that fails on `trixie` but passes on `dpaa1` is fixed. Files that fail on both are tracked in §5 | Smoketest summary on the exact image, compared file by file with `dpaa1` |
-| TX-4 | **Debian 13 defaults.** Settings and permissions that Debian 13 moved between packages (found so far: sysctl protections, `ping` capability, HAProxy reload, group IDs, login records) | `sysctl -a`, file capabilities, users and groups and enabled units match `dpaa1` except for listed, intended differences |
-| TX-5 | **WireGuard speed.** WGFP encrypting is 4 to 7 % slower than on `dpaa1` (different boards). Measure both images on the same board, then find the cause | Same-board difference within run-to-run noise, or an explained and accepted difference |
+| TX-3 | **Full VyOS smoketests.** Every file that fails on `trixie` but passes on `rolling` is fixed. Files that fail on both are tracked in §5 | Smoketest summary on the exact image, compared file by file with `rolling` |
+| TX-4 | **Debian 13 defaults.** Settings and permissions that Debian 13 moved between packages (found so far: sysctl protections, `ping` capability, HAProxy reload, group IDs, login records) | `sysctl -a`, file capabilities, users and groups and enabled units match `rolling` except for listed, intended differences |
+| TX-5 | **WireGuard speed.** WGFP encrypting is 4 to 7 % slower than on `rolling` (different boards). Measure both images on the same board, then find the cause | Same-board difference within run-to-run noise, or an explained and accepted difference |
 | TX-6 | **Kernel 7.4 final.** Move from `7.4-rc6` to `7.4`, re-run fixups and roundtrip | `bin/test-fixups.sh` and `bin/kernel-roundtrip.sh verify` pass on 7.4 |
-| TX-7 | **Silicon qualification.** The same evidence as a `dpaa1` release: offload-quick 20/20 in hardware, WireGuard rounds with zero unconfirmed transmits, 48-hour mixed run with a reboot, cold-boot churn, PPPoE churn, IPsec bulk test, `ask-check` | `bin/qualify-iso.py` record complete for the exact image |
-| TX-8 | **Upgrade path.** `add system image` from the last Debian 12 snapshot keeps config, users, keys, DHCP leases and the boot environment; the update check offers only newer versions | Upgrade and rollback tested on a board |
+| TX-7 | **Silicon qualification.** The same evidence as a `rolling` release: offload-quick 20/20 in hardware, WireGuard rounds with zero unconfirmed transmits, 48-hour mixed run with a reboot, cold-boot churn, PPPoE churn, IPsec bulk test, `ask-check` | `bin/qualify-iso.py` record complete for the exact image |
+| TX-8 | **Upgrade path and channel switch.** `add system image` from the published snapshot, and between channels in both directions, keeps config, users, keys, DHCP leases, `/config` group ownership (vyos-1x 074) and the boot environment; the update check offers only newer versions (077) | Upgrade, rollback and both switch directions tested on a board |
+| TX-10 | **One feed per channel.** `version.json` on `main` serves -rolling; -trixie gets its own feed and publish step, so neither channel is offered the other's images | A -rolling install is offered only -rolling builds and a -trixie install only -trixie builds |
 | TX-9 | **Clean-up.** Agent files, specs and scripts that assume Debian 12 or Linux 6.18; migration helpers no longer needed | `rg` for `bookworm`, `deb12` and `6.18` outside the archive finds only intended history |
 
 ## 5. Open defects and limitations
@@ -1027,8 +1028,8 @@ preserved in `archive/ASK2-EDGE-CHANNEL-PROPOSAL.md` and summarized in §1.4.
 | WGFP arm64 SIMD API on Linux 7.x | `kernel_neon_begin()` / `kernel_neon_end()` now require explicit FPSIMD state or scoped API; private assembly prototypes also differ on 7.4-rc5. Static compile probe only, not a full build. Next gate: T-FR-K5 |
 | VPP 26.10 patch and AF_XDP port | All 40 VyOS patches are rebased; the `af_xdp` plugin changed substantially and has been reviewed in source only (T-FR-V3). No package build or board test. Next gate: T-FR-V1 (packages), T-FR-V3 |
 | SGMII 1G link loss after warm reboot (GitHub `#53`, `eth0`–`eth2`, SerDes 1 / GPY115C) | Link dropped after warm reboot and ~16–24 h uptime. Fix `08eda472` is in the published snapshot; 20 warm and 20 cold boots passed on `2026.12.08-1039-frontier`. `eth1`/`eth2` have no cable on the rig. Next gate: the 48 h soak (T-OA-D1) |
-| SFP+ port shows link without a partner (GitHub `#54`) | Caused by patch 4005, which the published snapshot still has. Removed on `dpaa1`; verified on DUT2. Next gate: a copper ASF-10G-T module must still link (T-OA-D1), then merge to `main` |
-| VPP on DPAA1 ports can panic the kernel (published snapshot) | Two causes, both fixed on `dpaa1` and tested on DUT2: VPP's wakeup polled another CPU's QMan portal (`d150e776`), and a refused zero-copy attach fell back to copy mode without a lock (`61593500`). Until the merge, do not use VPP on the published snapshot for production traffic |
+| SFP+ port shows link without a partner (GitHub `#54`) | Caused by patch 4005, which the published snapshot still has. Removed on `rolling`; verified on DUT2. Next gate: a copper ASF-10G-T module must still link (T-OA-D1), then merge to `main` |
+| VPP on DPAA1 ports can panic the kernel (published snapshot) | Two causes, both fixed on `rolling` and tested on DUT2: VPP's wakeup polled another CPU's QMan portal (`d150e776`), and a refused zero-copy attach fell back to copy mode without a lock (`61593500`). Until the merge, do not use VPP on the published snapshot for production traffic |
 | VPP accepts an MTU the port cannot receive | With default buffers a VPP port receives frames up to 1792 bytes (MTU 1766). A larger MTU in the same commit as VPP is accepted and large frames are lost. Patch ready, goes in after the merge (§4.5) |
 | `strongSwan 6.0.7` vs `6.1.0` CVE exposure | **Remediated (`plans/STRONGSWAN-6.0.7-CVE-AUDIT.md`):** bumped to `strongswan 6.1.0-2+vyos0` (`bin/ci-build-strongswan.sh`, IKEv1 disabled by default, `vyos-1x-065` warning, `6.1.0-` enforced by B1/B2); in the published snapshot. IKEv2/VTI with hybrid `x25519`+ML-KEM-768 on IKE and on rekeyed ESP SAs, and the 065 IKEv1 warning, verified on `2026.12.07-1006-frontier` against dell2 (strongSwan 6.1.0, OpenSSL 3.6.5). Next gate: DMVPN |
 | WGFP spread + P6 FMan wedge (`.106`) | Under saturated WireGuard spread + P6 (`wgfp_rx_fast=2`), ~1 in 57 runs wedges FMan globally (`fmfp_extc=0x80000000`, `ehash_sync_wedged`, cold power-cycle required) and ~1 in 56 black-holes one stream. Blocks default-on spread + P6. Next gate: `sercap.py` serial FPM capture under T-OA-D4 |

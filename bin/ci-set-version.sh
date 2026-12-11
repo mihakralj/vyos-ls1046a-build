@@ -14,7 +14,7 @@ else
 fi
 
 # The release channel (versions.lock) names the build and steers later steps.
-RELEASE_CHANNEL=$(. ./versions.lock >/dev/null; echo "${RELEASE_CHANNEL:-frontier}")
+RELEASE_CHANNEL=$(. ./versions.lock >/dev/null; echo "${RELEASE_CHANNEL:-trixie}")
 echo "RELEASE_CHANNEL=$RELEASE_CHANNEL" >> "$GITHUB_ENV"
 
 if [ -z "$INPUT_BUILD_VERSION" ]; then

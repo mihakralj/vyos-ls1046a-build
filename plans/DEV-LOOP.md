@@ -2,7 +2,7 @@
 **Version 1.1.0** · 2026-07-22 · HADS 1.0.0
 
 > **Read first (2026-10-05).** Build kernels and board images through CI
-> (`gh workflow run "VyOS LS1046A build (self-hosted)" --ref dpaa1`; deploy
+> (`gh workflow run "VyOS LS1046A build (self-hosted)" --ref rolling`; deploy
 > per `plans/ASK-ISO-BUILD-AND-INSTALL.md` §5a), **not** this loop. The local
 > path differs from CI in ways that cost a full day on 2026-10-04:
 > - it builds the dirty working tree, so uncommitted series edits collide with
@@ -146,7 +146,7 @@ ssh vyos sudo reboot
 ```bash
 bin/dev-build.sh iso-live
 # or with explicit ISO file:
-bin/dev-build.sh iso-live /tmp/vyos-<version>-LS1046A-arm64.iso
+bin/dev-build.sh iso-live /tmp/vyos-<version>-arm64.iso
 ```
 
 ### 4.2 U-Boot `dev_boot_live` Environment

@@ -25,9 +25,9 @@ REQUIRED_SPECS=(
   "vyos-http-api-tools:vyos-http-api-tools_*+mcp*_arm64.deb"
 )
 # Our own builds of newer packages (bin/ci-build-packages.sh): required on
-# -frontier; -rolling takes upstream's from the VyOS repository and must not
+# -trixie; -rolling takes upstream's from the VyOS repository and must not
 # carry any of them.
-FRONTIER_SPECS=(
+TRIXIE_SPECS=(
   "strongswan:strongswan_6.1.0-*_all.deb"
   "strongswan-swanctl:strongswan-swanctl_6.1.0-*_arm64.deb"
   "charon-systemd:charon-systemd_6.1.0-*_arm64.deb"
@@ -43,12 +43,12 @@ FRONTIER_SPECS=(
 )
 
 missing=0
-if [ "${RELEASE_CHANNEL:-frontier}" = frontier ]; then
-  REQUIRED_SPECS+=("${FRONTIER_SPECS[@]}")
+if [ "${RELEASE_CHANNEL:-trixie}" = trixie ]; then
+  REQUIRED_SPECS+=("${TRIXIE_SPECS[@]}")
 else
-  for spec in "${FRONTIER_SPECS[@]}"; do
+  for spec in "${TRIXIE_SPECS[@]}"; do
     while IFS= read -r f; do
-      echo "::error::FATAL: ${RELEASE_CHANNEL} image carries frontier package $(basename "$f")" >&2
+      echo "::error::FATAL: ${RELEASE_CHANNEL} image carries trixie package $(basename "$f")" >&2
       missing=1
     done < <(find "$PKG_DIR" -maxdepth 1 -name "${spec#*:}" -type f 2>/dev/null)
   done

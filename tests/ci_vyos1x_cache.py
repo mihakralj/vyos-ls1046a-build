@@ -703,7 +703,7 @@ def test_old_cache_entries_are_not_replayed(build):
 
 
 def test_staged_patch_set_invalidates(build):
-    # -rolling stages fewer patches than -frontier from the same data/.
+    # -rolling stages fewer patches than -trixie from the same data/.
     first = build.run()
     (build.package / "ls1046a-patches/vyos-1x-001-test.patch").write_bytes(b"patch\n")
     second = build.run()

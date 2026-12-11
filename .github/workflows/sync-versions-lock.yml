@@ -3,7 +3,7 @@ name: Report upstream kernel drift vs versions.lock
 # versions.lock is the only kernel pin (T-FR-C1/C2), so a Frontier pin must not
 # be reverted behind anyone's back. This job only reports when upstream
 # vyos/vyos-build rolling/data/defaults.toml moves away from the pin on main
-# and dpaa1; bump the pin deliberately with
+# and rolling; bump the pin deliberately with
 #   bash kernel/common/scripts/sync-kernel-version.sh --fetch --update
 # Runs on ubuntu-latest (no self-hosted ARM64 VM wake-up or cost).
 # A push triggers nothing: CI builds run only on explicit workflow_dispatch.
@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: [main, dpaa1]
+        branch: [main, rolling]
     name: "drift (${{ matrix.branch }})"
     steps:
       - uses: actions/checkout@v6

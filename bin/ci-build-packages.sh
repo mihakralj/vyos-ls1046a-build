@@ -1070,10 +1070,10 @@ done
 # dormant until `set service https api mcp ...` is explicitly configured.
 "$GITHUB_WORKSPACE/bin/ci-build-http-api-tools.sh"
 
-### Newer package versions, frontier channel only. -rolling ships exactly
+### Newer package versions, trixie channel only. -rolling ships exactly
 # upstream's versions from the VyOS repository (versions.lock RELEASE_CHANNEL).
-RELEASE_CHANNEL=${RELEASE_CHANNEL:-frontier}
-if [ "$RELEASE_CHANNEL" = frontier ]; then
+RELEASE_CHANNEL=${RELEASE_CHANNEL:-trixie}
+if [ "$RELEASE_CHANNEL" = trixie ]; then
   ### strongSwan 6.1.0 + python3-vici (T-OA-B9 security update)
   # Builds debian/6.1.0-2 + VyOS DMVPN/VICI/ML-KEM patches (IKEv1 disabled by
   # default) into scripts/package-build/strongswan/ so ci-pick-packages.sh sweeps
@@ -1096,7 +1096,7 @@ if [ "$RELEASE_CHANNEL" = frontier ]; then
   "$GITHUB_WORKSPACE/bin/ci-build-squid.sh" \
     "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
 else
-  # The vyos-build checkout keeps untracked files: drop a frontier build's
+  # The vyos-build checkout keeps untracked files: drop a trixie build's
   # .debs, which ci-pick-packages.sh would otherwise sweep into this image.
   find "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan" \
     -maxdepth 1 -name '*.deb' -print -delete

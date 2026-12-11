@@ -203,7 +203,7 @@ _find_iso() {
     fi
     # Newest local ISO under /tmp or repo root.
     local cand
-    cand=$(ls -1t /tmp/vyos-*-LS1046A-*.iso "$REPO_ROOT"/vyos-*-LS1046A-*.iso 2>/dev/null | head -1 || true)
+    cand=$(ls -1t /tmp/vyos-*-arm64.iso "$REPO_ROOT"/vyos-*-arm64.iso 2>/dev/null | head -1 || true)
     if [ -n "$cand" ]; then
         echo "$cand"
         return
@@ -294,7 +294,7 @@ cmd_iso() {
     check_lxc_reachable
 
     # Clean any stale ISO so the post-build `ls` picks up only the new one.
-    rm -f "$REPO_ROOT"/vyos-*-LS1046A-*.iso "$REPO_ROOT"/vyos-*-LS1046A-*.iso.minisig
+    rm -f "$REPO_ROOT"/vyos-*-arm64.iso "$REPO_ROOT"/vyos-*-arm64.iso.minisig
 
     local _T0=$SECONDS
     bash "$REPO_ROOT/bin/local-build.sh"
@@ -302,9 +302,9 @@ cmd_iso() {
 
     # The build leaves exactly one ISO at the repo root; pick it up.
     local iso
-    iso=$(ls -1t "$REPO_ROOT"/vyos-*-LS1046A-arm64.iso 2>/dev/null | head -1)
+    iso=$(ls -1t "$REPO_ROOT"/vyos-*-arm64.iso 2>/dev/null | head -1)
     [ -n "$iso" ] && [ -f "$iso" ] \
-        || die "No ISO matching vyos-*-LS1046A-arm64.iso at $REPO_ROOT"
+        || die "No ISO matching vyos-*-arm64.iso at $REPO_ROOT"
     local iso_name; iso_name=$(basename "$iso")
     info "Built: $iso_name ($(du -h "$iso" | cut -f1))"
 

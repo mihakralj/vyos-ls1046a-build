@@ -53,12 +53,12 @@ fi
 # patch-mmcblk-default were Python patchers; both have been folded back into
 # proper git-format unified diffs (vyos-1x-010-*.patch handles vpp; the mmcblk
 # default is now part of vyos-1x-007-prefer-emmc-default.patch).
-# These need package versions only the frontier channel builds (strongSwan
+# These need package versions only the trixie channel builds (strongSwan
 # 6.1.0 without IKEv1, OpenSSH 10.x and strongSwan ML-KEM); -rolling ships
 # upstream's packages and leaves them out.
-FRONTIER_ONLY_PATCHES='vyos-1x-065-strongswan-610-ikev1-warning.patch vyos-1x-066-ssh-pq-kex.patch vyos-1x-067-ipsec-hybrid-mlkem.patch'
+TRIXIE_ONLY_PATCHES='vyos-1x-065-strongswan-610-ikev1-warning.patch vyos-1x-066-ssh-pq-kex.patch vyos-1x-067-ipsec-hybrid-mlkem.patch'
 for p in data/vyos-1x-*.patch; do
-  if [ "${RELEASE_CHANNEL:-frontier}" != frontier ] && [[ " $FRONTIER_ONLY_PATCHES " == *" ${p##*/} "* ]]; then
+  if [ "${RELEASE_CHANNEL:-trixie}" != trixie ] && [[ " $TRIXIE_ONLY_PATCHES " == *" ${p##*/} "* ]]; then
     echo "### ${RELEASE_CHANNEL}: skipping ${p##*/}"
     continue
   fi
@@ -108,12 +108,12 @@ cp -a data/vyos-1x-files "$PATCH_STAGING/"
 VYOS1X_COMMIT=f307bdf31965576ca0e775dcb071d8309063a7ae
 VYOS1X_COMMIT_DATE=2026-12-03T14:25:06+02:00
 # Both channels build vyos-1x's rolling HEAD at build time (-rolling: what
-# upstream has now; -frontier: the latest). The pin above is the commit the
+# upstream has now; -trixie: the latest). The pin above is the commit the
 # stack was last checked on, for host tests. A patch that no longer applies
 # stops the build (see the apply loop below).
 VYOS1X_COMMIT=$(git ls-remote https://github.com/vyos/vyos-1x.git refs/heads/rolling | cut -f1)
 [[ "$VYOS1X_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot resolve vyos-1x rolling HEAD"; exit 1; }
-echo "### ${RELEASE_CHANNEL:-frontier}: vyos-1x rolling HEAD $VYOS1X_COMMIT"
+echo "### ${RELEASE_CHANNEL:-trixie}: vyos-1x rolling HEAD $VYOS1X_COMMIT"
 echo "VYOS1X_COMMIT=$VYOS1X_COMMIT" >> "${GITHUB_ENV:-/dev/null}"
 cat > "$VYOS1X_BUILD/package.toml" <<'EOF'
 [[packages]]

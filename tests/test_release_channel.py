@@ -1,4 +1,4 @@
-"""-rolling builds exactly upstream's versions; -frontier builds the newest.
+"""-rolling builds exactly upstream's versions; -trixie builds the newest.
 
 versions.lock names the channel. On rolling, CI takes vyos-build and the kernel
 from upstream's rolling branch at build time and builds none of its own
@@ -16,13 +16,13 @@ sys.path.insert(0, str(ROOT / "bin"))
 
 def channel():
     out = subprocess.run(
-        ["bash", "-c", '. ./versions.lock >/dev/null; echo "${RELEASE_CHANNEL:-frontier}"'],
+        ["bash", "-c", '. ./versions.lock >/dev/null; echo "${RELEASE_CHANNEL:-trixie}"'],
         cwd=ROOT, capture_output=True, text=True, check=True)
     return out.stdout.strip()
 
 
 def test_versions_lock_names_a_channel():
-    assert channel() in ("rolling", "frontier")
+    assert channel() in ("rolling", "trixie")
 
 
 def test_build_version_carries_the_channel(tmp_path):
@@ -44,18 +44,18 @@ def test_rolling_checks_no_feed_pins():
     assert (pins == {}) == (channel() == "rolling")
 
 
-def test_own_package_builds_are_frontier_only():
+def test_own_package_builds_are_trixie_only():
     s = (ROOT / "bin/ci-build-packages.sh").read_text()
-    block = s[s.index('if [ "$RELEASE_CHANNEL" = frontier ]; then'):]
+    block = s[s.index('if [ "$RELEASE_CHANNEL" = trixie ]; then'):]
     block = block[:block.index("\nfi\n")]
     for pkg in ("strongswan", "openssh", "wireguard-tools", "squid"):
         assert f"bin/ci-build-{pkg}.sh" in block, pkg
         assert s.count(f"bin/ci-build-{pkg}.sh") == 1, pkg
 
 
-def test_frontier_only_vyos1x_patches_exist():
+def test_trixie_only_vyos1x_patches_exist():
     s = (ROOT / "bin/ci-setup-vyos1x.sh").read_text()
-    names = re.search(r"FRONTIER_ONLY_PATCHES='([^']*)'", s).group(1).split()
+    names = re.search(r"TRIXIE_ONLY_PATCHES='([^']*)'", s).group(1).split()
     assert names
     for n in names:
         assert (ROOT / "data" / n).is_file(), n
@@ -72,7 +72,7 @@ def test_rolling_builds_vyos1x_rolling_head(monkeypatch):
     s = (ROOT / "bin/ci-setup-vyos1x.sh").read_text()
     assert "git ls-remote https://github.com/vyos/vyos-1x.git refs/heads/rolling" in s
     assert 'echo "VYOS1X_COMMIT=$VYOS1X_COMMIT" >> "${GITHUB_ENV:-/dev/null}"' in s
-    # The manifest records the commit CI resolved, not the frontier pin.
+    # The manifest records the commit CI resolved, not the trixie pin.
     import importlib
     m = importlib.import_module("ci-verify-iso-manifest")
     monkeypatch.setenv("VYOS1X_COMMIT", "a" * 40)

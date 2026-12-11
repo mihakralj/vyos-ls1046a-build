@@ -232,7 +232,7 @@ jobs:
         id: resolve_vyos_build_pin
         run: |
           . ./versions.lock
-          # -rolling builds what upstream has now; -frontier its pinned commit.
+          # -rolling builds what upstream has now; -trixie its pinned commit.
           if [ "$RELEASE_CHANNEL" = rolling ]; then
             VYOS_BUILD_COMMIT=$(git ls-remote https://github.com/vyos/vyos-build.git refs/heads/rolling | cut -f1)
           fi
@@ -562,7 +562,7 @@ jobs:
           fi
           LOCAL_LOG=$(git log --since "$SINCE" --date=short \
             --format="- %ad — %s" \
-            --invert-grep --grep="^[0-9]\{4\}\.[0-9]\{2\}\.[0-9]\{2\}-[0-9]\{4\}-\(frontier\|rolling\)$" \
+            --invert-grep --grep="^[0-9]\{4\}\.[0-9]\{2\}\.[0-9]\{2\}-[0-9]\{4\}-\(frontier\|rolling\|trixie\)$" \
             HEAD 2>/dev/null || true)
           [ -z "$LOCAL_LOG" ] && LOCAL_LOG="_No local changes in the last 7 days._"
           printf '%s\n' "$LOCAL_LOG" > /tmp/local_changes.md
@@ -830,7 +830,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # Legacy tags from before the rename to the frontier suffix.
+      # Tags from before the channels were named rolling and trixie.
       - uses: dev-drprasad/delete-older-releases@v0.3.4
         if: github.ref_name == 'main'
         with:
