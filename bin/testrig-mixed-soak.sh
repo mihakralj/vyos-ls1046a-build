@@ -19,8 +19,9 @@ OUT=$(cd "$OUT" && pwd); REBOOT=${REBOOT:-0}; WG=${WG:-1}; BRIDGE=${BRIDGE:-1}
 d(){ ssh -n -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -i "$RIG_KEY" "$ASK2_DUT" "$@"; }
 say(){ echo "$*" | tee -a "$OUT/summary.txt"; }
 now(){ d "date +%s"; }
-# From the journal: the kernel ring drops old lines during a long run.
-kerr(){ d "sudo journalctl -k -p 3 -q -o short-iso --no-pager --since @$1 | grep -v 'qman-channel-id\|fsl-fman-port'"; }
+# From the journal: the kernel ring drops old lines during a long run. eth0 is the management
+# port, not under test; a LAN host sending malformed frames logs parser errors (FD status 0x20) on it.
+kerr(){ d "sudo journalctl -k -p 3 -q -o short-iso --no-pager --since @$1 | grep -v 'qman-channel-id\|fsl-fman-port\|eth0: Err FD status = 0x00000020'"; }
 muram(){ d "sudo cat /sys/kernel/debug/fman_pcd/0/muram_budget" | awk '/^used/{print $2}'; }
 cc(){ d 'for i in eth0 eth3 eth4; do printf "%s=%s " $i $(cat /sys/class/net/$i/carrier_changes); done'; }
 up(){ d 'for i in eth0 eth3 eth4; do printf "%s=%s/%s " $i $(cat /sys/class/net/$i/carrier) $(cat /sys/class/net/$i/speed); done'; }
