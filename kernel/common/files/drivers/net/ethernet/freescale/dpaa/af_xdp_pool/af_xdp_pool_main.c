@@ -571,7 +571,8 @@ static bool af_xdp_pool_rx_hook(struct dpaa_priv *priv,
 		 * frame_sz, which a full-size frame at this headroom overruns.
 		 */
 		pcpu = this_cpu_ptr(priv->percpu_priv);
-		skb = napi_alloc_skb(&pcpu->np.napi, len);
+		if (netif_running(priv->net_dev))
+			skb = napi_alloc_skb(&pcpu->np.napi, len);
 		if (skb) {
 			skb_put_data(skb, xdp->data, len);
 			xsk_buff_free(xdp);
@@ -761,9 +762,6 @@ static int af_xdp_pool_xsk_pool_attach(struct dpaa_priv *priv,
 		struct dpaa_percpu_priv *pcpu;
 
 		pcpu = per_cpu_ptr(priv->percpu_priv, target_cpu);
-		/* np.p is otherwise set only by a portal interrupt. */
-		if (!pcpu->np.p)
-			pcpu->np.p = qman_get_affine_portal(target_cpu);
 		WRITE_ONCE(priv->qmap[queue_id].napi, &pcpu->np.napi);
 		WRITE_ONCE(priv->qmap[queue_id].cpu, target_cpu);
 	}
@@ -1025,65 +1023,39 @@ static int af_xdp_pool_xsk_pool_detach(struct dpaa_priv *priv, u16 queue_id)
 	return 0;
 }
 
-/*
- * af_xdp_pool_xsk_wakeup - kick the NAPI/QMan portal for an XSK queue
- *
- * Patch 0074 (Phase 1 hot-path wake gate, spec sec 5.2):
- *   For XDP_WAKEUP_RX, resolve the NAPI associated with the qband and
- *   schedule it via napi_schedule_irqoff() so the dpaa_eth_poll() loop
- *   re-runs and drains any pending DQRR entries into the XSK fill ring.
- *
- *   The qmap[].napi slot is populated by the flavor module's future
- *   xsk_pool_attach (patch 0075) once the dedicated XSK BMan channel
- *   and its NAPI context have been brought up.  Until that lands, the
- *   slot reads NULL and we return -ENOENT so the XSK core sees a clean
- *   error (no NAPI bound on this qband) instead of NULL-deref'ing in
- *   the IRQ-off scheduler path.  XDP_WAKEUP_TX is handled below; originally planned for
- *   patch 0078 (qman_p_irqsource_add poke of the egress portal).
- */
+/* Runs on the qband-owner CPU with interrupts off. */
 static void afx_wake_napi(void *info)
 {
-struct napi_struct *napi = info;
-
-if (!napi_if_scheduled_mark_missed(napi))
-napi_schedule_irqoff(napi);
+	napi_schedule_irqoff(info);
 }
 
-static int af_xdp_pool_xsk_wakeup(struct dpaa_priv *priv, u32 queue_id,
-  u32 flags)
-{
-struct napi_struct *napi;
-
-if (!priv)
-return -EINVAL;
-if (queue_id >= DPAA1_XSK_MAX_QBANDS)
-return -EINVAL;
-
-napi = READ_ONCE(priv->qmap[queue_id].napi);
-if (!napi)
-return -ENOENT;
-
-if (flags & XDP_WAKEUP_RX) {
-if (!napi_if_scheduled_mark_missed(napi))
-napi_schedule_irqoff(napi);
-}
-
-/* Tx descriptors are drained by napi_tx_zc() on the qband-owner CPU
- * only, so the poll that handles a Tx wakeup must run there.
+/*
+ * af_xdp_pool_xsk_wakeup - run the qband's NAPI for a fill or Tx ring kick
+ *
+ * Both rings are serviced only on qmap[].cpu, and that NAPI polls that CPU's
+ * QMan portal, which is neither locked nor re-entrant. So Rx and Tx wakeups
+ * are both sent to the owner CPU: scheduled on the caller's CPU (a VPP
+ * worker), the NAPI would walk the portal's DQRR alongside its owner and
+ * confirm Tx frames twice. dpaa_eth_poll() leaves the portal alone in a poll
+ * that no portal interrupt scheduled.
  */
-if (flags & XDP_WAKEUP_TX) {
-int cpu = READ_ONCE(priv->qmap[queue_id].cpu);
+static int af_xdp_pool_xsk_wakeup(struct dpaa_priv *priv, u32 queue_id,
+				  u32 flags)
+{
+	struct napi_struct *napi;
 
-if (cpu == raw_smp_processor_id()) {
-unsigned long flg;
+	if (!priv || queue_id >= DPAA1_XSK_MAX_QBANDS)
+		return -EINVAL;
 
-local_irq_save(flg);
-afx_wake_napi(napi);
-local_irq_restore(flg);
-} else
-smp_call_function_single(cpu, afx_wake_napi, napi, 0);
-}
-return 0;
+	napi = READ_ONCE(priv->qmap[queue_id].napi);
+	if (!napi)
+		return -ENOENT;
+
+	/* Calls directly, with interrupts off, when already on that CPU. */
+	if (flags & (XDP_WAKEUP_RX | XDP_WAKEUP_TX))
+		smp_call_function_single(READ_ONCE(priv->qmap[queue_id].cpu),
+					 afx_wake_napi, napi, 0);
+	return 0;
 }
 
 /*
@@ -1181,6 +1153,10 @@ static void af_xdp_pool_napi_tx_zc(struct dpaa_priv *priv)
 	u16 q;
 
 	if (!priv)
+		return;
+
+	/* A stopped Tx port never confirms, which would hold up detach. */
+	if (!netif_running(priv->net_dev))
 		return;
 
 	port = smp_load_acquire(&priv->xsk_port);

@@ -1030,6 +1030,59 @@ return rc;
 EXPORT_SYMBOL_GPL(ask_flow_walk);
 
 /*
+ * ask_flow_walk_resched - ask_flow_walk() that gives up the CPU every
+ * ASK_FLOW_WALK_CHUNK entries (A448). The kernel runs preempt=none, so one
+ * RCU walk of a large table (~0.9 us/flow, 114 ms at 131k flows) otherwise
+ * holds its CPU for the whole walk whatever the worker's priority.
+ *
+ * Pausing is safe only while @removal_lock is held. rhashtable_walk_start()
+ * re-finds the last returned entry by its position in the bucket; if that
+ * entry was unlinked during the pause the walk resumes past its successor and
+ * skips it, which for a neighbour or flush walk is a missed repair. Every
+ * production unlink (ask_flow_remove_core() callers) holds @removal_lock, so
+ * no entry leaves the table while the walk is paused. Process context only.
+ */
+int ask_flow_walk_resched(struct ask_flow_table *t, ask_flow_walk_fn fn,
+  void *arg, struct mutex *removal_lock)
+{
+struct rhashtable_iter iter;
+struct ask_flow *f;
+unsigned int n = 0;
+int rc = 0;
+
+if (!t || !fn || !removal_lock)
+return -EINVAL;
+lockdep_assert_held(removal_lock);
+might_sleep();
+
+rhashtable_walk_enter(&t->rht, &iter);
+rhashtable_walk_start(&iter);
+
+while ((f = rhashtable_walk_next(&iter)) != NULL) {
+if (IS_ERR(f)) {
+/* -EAGAIN: walker hit a resize. Restart safely. */
+if (PTR_ERR(f) == -EAGAIN)
+continue;
+rc = PTR_ERR(f);
+break;
+}
+rc = fn(f, arg);
+if (rc)
+break;
+if (++n % ASK_FLOW_WALK_CHUNK == 0) {
+rhashtable_walk_stop(&iter);
+cond_resched();
+rhashtable_walk_start(&iter);
+}
+}
+
+rhashtable_walk_stop(&iter);
+rhashtable_walk_exit(&iter);
+return rc;
+}
+EXPORT_SYMBOL_GPL(ask_flow_walk_resched);
+
+/*
  * Cookies collected per pass. On-stack, so keep it small; flush is a rare
  * admin/recovery command and extra passes cost nothing that matters.
  */

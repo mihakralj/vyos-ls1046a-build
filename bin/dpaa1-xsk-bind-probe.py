@@ -26,16 +26,9 @@
 # XDP program is attached -- the FD travels the skbuf path and rx_packets
 # stays at 0. With this stage, rx_default_dqrr -> dpaa_run_xdp ->
 # bpf_prog_run_xdp() returns XDP_REDIRECT, xdp_do_redirect() consults
-# xsks_map[ctx->rx_queue_index] and copies the page-backed xdp_buff into
-# the XSK socket's RX ring (copy mode -- a kernel-page-backed xdp_buff is
-# not an XSK UMEM chunk, so the redirect is copy-mode by definition;
-# true zero-copy requires the FMan port to RX directly into XSK pool
-# chunks, which is a separate follow-on patch beyond rx_packets > 0).
-#
-# Patch 4006 ('dpaa-xdp-rxq-queue-index') forces every FQ's
-# xdp_rxq_info.queue_index to 0 so xsks_map only needs a single entry
-# at index 0 regardless of which PCD FQ the FD landed on -- without 4006
-# the FQID (~ 65536+) would exceed XSKMAP max_entries.
+# xsks_map[ctx->rx_queue_index]. Zero-copy frames carry the bound queue, 0.
+# A frame in a kernel buffer carries its FQID, so it finds no socket and
+# passes to the stack: DPAA1 does not receive in copy mode.
 #
 # Usage:
 #   sudo python3 dpaa1-xsk-bind-probe.py <ifname> [queue_id] [chunk_size]

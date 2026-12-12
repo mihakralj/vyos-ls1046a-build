@@ -1,6 +1,6 @@
 # VyOS Frontier Master Plan
 
-**Version 3.0.2 · 2026-12-07**
+**Version 3.1.0 · 2026-12-10**
 
 VyOS Frontier is this repository's only build: VyOS on the newest stable
 Linux kernel and networking stack, with hardware offload where the silicon
@@ -18,10 +18,7 @@ backlog.
 CEETM QoS, telemetry/IPFIX and WGFP are shipped and silicon-verified; inline
 IPsec ESP, multicast, tunnels, QinQ and PPPoE relay remain open (§1.2).
 
-**Frontier today:** the published snapshot still runs Linux `6.18.65`, VPP
-`25.10` and Debian 12, the board-ladder baseline (step 0, §4.10). The static
-port analysis for Linux 7.3.x and 7.4, VPP 26.10 and the newest userland is in
-§1.4.
+**Frontier today:** the published snapshot `2026.12.07-2151-frontier` runs Linux `6.18.65`, VPP `25.10` and Debian 12. Frontier now ships two channels from two branches (§4.12): `rolling` (Debian 12, upstream VyOS's kernel and package versions at build time, published through `main`) and `trixie` (Debian 13, Linux 7.4, the newest packages). The port analysis for both, VPP 26.10 and the newest userland is in §1.4.
 
 ## Direction
 
@@ -54,25 +51,35 @@ the frontier:
    (§2), the safety contracts (§3.1.1) and the experiment rules (§6) are
    unchanged. What changes is the goal: capability and currency, not parity
    with the vendor image or a lead over it.
-6. **The vendor stack is an oracle, not a target.** The `.106` vendor ASK
-   reference board, the `we-are-mono/vyos` ISO and the NXP SDK remain evidence
+6. **The vendor stack is an oracle, not a target.** A board running vendor ASK
+   (none is installed now, §1.1), the `we-are-mono/vyos` ISO and the NXP SDK remain evidence
    sources and reference benchmarks (§4.1). Matching them is not a goal.
 
 ## 1. Current state
 
 ### 1.1 Working baseline
 
-Branch state and boards (updated 2026-12-07):
+Branch state and boards (updated 2026-12-10):
 
 | Board / Ref | Image / Revision | Role |
 |---|---|---|
-| `dpaa1` / `main` | `dpaa1` at `b1a5fe7f` (before v3.0.0), `main` at `ef6ef094`; published ISO `2026.12.04-0524-rolling`, Linux `6.18.65-1-vyos`, VPP `25.10.0-65` | Frontier step-0 baseline (§4.10). SGMII `#53` lane-reset fix (`08eda472`), non-TCP IPv6 per-address-pair frag guard (`8fd38128`), standalone rig harnesses (`4936f307`) and the CI quality gates and signed out-of-tree modules of `deb4ceef` (§4.11) landed after `2026.12.04-0524-rolling` and await the next snapshot |
-| `.185` (DUT1) | ASK2 VyOS `2026.12.07-0628-frontier` (`6.18.65-1-vyos`, `F-338`, OpenSSH 10.6p2, strongSwan `6.1.0-2+vyos0`) | Frontier reference DUT: primary ASK2 rig DUT on the generators' root-namespace ports (`eth3`/`eth4`); `eth0` management |
-| `.106` (DUT2) | Mono OpenWrt `25.12-SNAPSHOT` + vendor NXP ASK `1.7.1` (`6.12.120`) | Live vendor ASK reference DUT (oracle) on the generators' `n106` ports |
+| `main` | `5225ed15`, published as `2026.12.07-2151-frontier` (Linux `6.18.65-1-vyos`, VPP `25.10.0-65`) | Published snapshot. Contains the SGMII lane reset (`08eda472`), the IPsec wedge fix `F-338`, the CI quality gates and out-of-tree modules of `deb4ceef`, strongSwan `6.1.0` and OpenSSH `10.6p2` |
+| `rolling` (was `dpaa1`) | Image commit `61593500`, built as `2026.12.10-0229-frontier` (Linux `6.18.67-1-vyos`, VPP `25.10.0-68`) | Release candidate. **Merge commit `1448fb87` to `main`, not the branch tip:** up to there only test tools and documents changed after the image commit. Later commits carry the IPsec work, which the candidate's tests do not cover. If the release needs a fix, revert the IPsec kernel commits first, build and test, then bring them back |
+| `trixie` | Pushed branch, worktree `/mnt/builds/ask2-review/trixie` | Linux `7.4-rc6` and Debian 13; the -trixie channel next to -rolling (§4.12) |
+| `.185` (DUT1) | `2026.12.10-0229-frontier` | Reference DUT on the generators' root-namespace ports (`eth3`/`eth4`); `eth0` management |
+| `.106` (DUT2) | `2026.12.10-0229-frontier` | Second DUT on the generators' `n106` ports; VPP work. It ran Mono OpenWrt with vendor ASK `1.7.1` until it was reinstalled, so no board runs the vendor stack now |
 
 Dell1 `.112` and dell2 `.113` drive `eth3`/`eth4`. Both DUTs carry the same rig
-addresses, so run a test against one DUT at a time; `pppoe10` works only on
-`.185` (the PPPoE server listens on the root-namespace port).
+addresses. The `n106` namespace keeps them apart, so both can be tested at the
+same time; `pppoe10` works only on `.185` (the PPPoE server listens on the
+root-namespace port).
+
+**On `dpaa1` since the published snapshot (in `2026.12.10-0229-frontier`):**
+- **Kernel `6.18.67`** (`8a634ed5`), with the XSK detach retry `F-275` ported and two use-after-free errors in it fixed (`eaf13962`).
+- **VPP on DPAA1 ports:** a QMan portal is polled only by its own CPU (`d150e776`, `f54dcca1`), an XDP redirect is flushed at the frame (`dc101d99`), a port's NAPI stays enabled while the port is down (`abf34239`), and the ports run in zero-copy or not at all (`61593500`). Each of the first and the last fixed a kernel crash seen on DUT2.
+- **SerDes:** XFI lane recovery, flap-storm detection and removal of patch 4005 (PR `#55`, `2098bec9`), plus a port restart no longer counts as a flap (`cfb1d032`). GitHub `#53`, `#54`.
+- **ASK:** full-table walks pause and run at nice 0 (A448, `c96c44c7`); wireless netdevs are declined, which leaked a `wlan0` reference (`e5d56ef5`, patch `4026` in `d1660985`).
+- **VyOS:** no commit-lock deadlock when a VTI goes down (`vyos-1x-068`), bond members keep `offload ipv4`/`ipv6` (`81ef37f9`), VPP is refused on an ASK port and on flowtable members (`ece0b669`), the MCP-enabled HTTP API package ships again (`affab376`), and the fan daemon no longer blocks commits (`bfbe4ad9`, `3a0c722a`).
 
 **Shipped since the 2026-11-27 baseline:**
 - `F-332` 4-core KeyGen RSS on ehash MISS + per-port TCP RSS punt, `F-333`
@@ -116,7 +123,7 @@ benchmark.
 
 | Area | Status / remaining gap | Owner / gate |
 |---|---|---|
-| IPsec ESP | **OPEN:** Full FMan→CAAM→FMan (Tier 2) or `dpaa_steer`→CAAM QI (Tier 1.5) path absent; SA lifecycle, v4/v6 tunnel mode, supported suites, NAT-T, ESN/anti-replay, rekey/expiry, encrypted fragmentation, SEC rate control, and VyOS strongSwan `hw_offload` integration | T-M6-4 / G9 / T-OA-C2; IPsec plan |
+| IPsec ESP | **OPEN:** No fast path yet; FMan→SEC→FMan chosen, O/H→SEC→O/H works in a bench test (IPsec plan §2c, §2f); SA lifecycle, v4/v6 tunnel mode, supported suites, NAT-T, ESN/anti-replay, rekey/expiry, encrypted fragmentation, and rate control | T-M6-4 / G9 / T-OA-C2; IPsec plan |
 | Multicast | **OPEN:** IPv4/IPv6 routed multicast and MDB-owned replication absent | T-M6-MC / G6 |
 | Bridge | **OPEN TAIL:** B7b access↔trunk (`1e845e2d`), G5b mixed-profile IRB (`F-324`) and `F-325` closed on silicon. Remaining: PPPoE-session bridging, B7b paired parity/capacity, and QinQ | T-M6-2; bridge plan |
 | Multi-table dispatch | **OPEN CONSUMER:** Kernel G4 (`F-323`) and G5b ETH-HXS coexistence (`F-324`) closed on `.185` (byte-exact `pcd-snapshot` S1→S0, 0 extra MURAM). Remaining: G9 ESP class consumer and full routed+VLAN+PPPoE+bridge soak | T-M6-DISPATCH / G4 |
@@ -127,8 +134,9 @@ benchmark.
 | Parser safety | **MOSTLY CLOSED:** F-266 TCP FIN/RST + NAT44 FIN, A14 TTL/hlim 0/1, and `F-334` IPv4 options / IPv6 Hop-by-Hop punts closed. Remaining: IKE/NAT-T control separation for G9 | T-M6-SP3 |
 | Fragments | **OPEN POLICY GATE:** Generic fragment-flow acceleration absent; MTU-shrink fragmentation does not implement reassembly | T-M6-FR (software policy gate, not an assumed vendor gap) |
 
-IPsec suite breadth is not a promise to enable unsafe algorithms. Preserve the
-CAAM A24a GCM refusal until independently resolved. IPsec transport mode, IP
+IPsec suite breadth is not a promise to enable unsafe algorithms. In
+SEC's IPsec protocol path, GCM stays refused until the corrected descriptor
+passes here (A24a, IPsec plan §2b). IPsec transport mode, IP
 reassembly, NAT46/64 and GRE-over-IPv6 are not established vendor hardware
 capabilities on this board. Wi-Fi, RTP/VoIP/socket 3-tuple acceleration
 are excluded. MACVLAN/ICC/packet capture have no vendor `cdx` handler and are
@@ -136,28 +144,14 @@ out of scope. Optional coarse-flow work is separate (§4.4).
 
 ### 1.3 Distribution completeness
 
-Frontier keeps the rule that no shipped VyOS CLI handler lacks its backend.
-The vendor image is the comparison point, not the goal. Status after
-`deb4ceef`: the CI side of A1–A4 and B1–B4 is implemented (signed Jool, RTSP
-and `ipt_NETFLOW` modules, required-package and post-ISO manifest gates,
-restored unit tests, pinned `vyos-build`); the board gates are open (§4.11).
-The rows below describe the published `2026.12.04-0524-rolling` ISO.
-
-Basis: static comparison on 2026-12-06 of published artifacts (neither ISO was
-booted for this inventory): this repository `ef6ef094` (`2026.12.04-0524-rolling`,
-minisign verified) vs `we-are-mono/vyos` `3221e508` (`2026.12.03-2339-mono`,
-SHA256 sidecar verified, vendor ASK `mono-1.7.2` `ff512e35`).
+Frontier keeps the rule that no shipped VyOS CLI handler lacks its backend. The published `2026.12.07-2151-frontier` meets it: its signed release manifest lists `jool`, `nat-rtsp` and `vyos-ipt-netflow` and reports no handler with a missing kernel module. The board gates A1 to A3 passed on `2026.12.08-1039-frontier` (§4.11). The comparison of 2026-12-06 with the `we-are-mono/vyos` ISO found these gaps in the older `2026.12.04-0524-rolling`; it is kept in [`archive/ASK2-MASTER-PLAN-2026-12-06-v2.46.0.md`](archive/ASK2-MASTER-PLAN-2026-12-06-v2.46.0.md).
 
 | Area | Remaining gap | Owner / gate |
 |---|---|---|
-| NAT64 / SIIT | The image ships the VyOS `nat64` handler (`check_kmod(['jool'])`), but `jool`, `jool_siit`, `joold` and modules are stripped in `bin/ci-setup-vyos1x.sh` / `bin/ci-build-packages.sh`. VPP `nat64_plugin.so` is a separate path. (The §1.2 NAT46/NAT64 exclusion is hardware offload only, not this software CLI.) | T-OA-A1 |
-| RTSP conntrack helper | `system conntrack modules rtsp` has no `nf_conntrack_rtsp` / `nf_nat_rtsp` in the image (same stripping) | T-OA-A2 |
-| NetFlow | `system_flow-accounting.py` `apply()` starts `ipt_netflow`, but `vyos-ipt-netflow` / `ipt_NETFLOW` is absent (`ask-ipfix-exporter` is a separate exporter). Must first pass a Linux `6.18.65` compile-feasibility gate | T-OA-A3 |
-| Handlers without backends | No CI check ties shipped VyOS CLI handlers to the kernel modules and binaries they require | T-OA-A4, T-OA-B1, T-OA-B2 |
-| Required packages not enforced | `accel-ppp-ng` build/cache failure made fatal in `bin/ci-build-packages.sh`; extend the same hard gate to Jool, `nat-rtsp`, `ipt-netflow` (if feasible), `ask.ko`, VPP and `ask-ipfix-exporter` | T-OA-B1 |
-| Upstream test coverage and freshness | `bin/ci-setup-vyos1x.sh` replaces `nose2` `make test` with `true`; `vyos-1x` base is pinned at `908f67c4` (171 commits behind vendor image at comparison); `vyos-build` follows a moving input | T-OA-B3, T-OA-B4, T-OA-B5 |
-| Qualification of the exact ISO | No board acceptance suite runs against the published ISO hash before publication; `08eda472` (`#53` SGMII fix) landed after `2026.12.04-0524-rolling` | T-OA-B6, T-OA-D1 |
-| Out-of-tree modules on Frontier kernels | Jool, `nf_conntrack_rtsp`/`nf_nat_rtsp`, `ipt_NETFLOW` and the accel-ppp-ng kernel parts are verified only against `6.18.65-1-vyos`; each must build against 7.3.x and 7.4 or carry a classified failure | T-FR-N4 |
+| Inputs that are checked, not stored | VPP, FRR and the network tools come from package feeds that keep only the newest build. A build stops when one differs from `versions.lock` (VPP had changed from `25.10.0-65` to `25.10.0-68` without a commit here), but an older build cannot be fetched again | T-FR-C1 |
+| Upstream CLI smoke tests | A full run on the candidate is in progress on DUT2 | T-OA-A5 |
+| Qualification of the exact ISO | The published snapshot has no qualification record. The first one is for `2026.12.10-0229-frontier` | T-OA-B6 |
+| Out-of-tree modules on Frontier kernels | Jool, `nf_conntrack_rtsp`/`nf_nat_rtsp`, `ipt_NETFLOW` and the accel-ppp-ng kernel parts are built and signed for the pinned 6.18 kernel only; each must build against 7.3.x and 7.4 or carry a classified failure | T-FR-N4 |
 
 Not gaps: remaining package differences between the two ISOs are tooling and
 platform packages (ours adds `ask-ipfix-exporter` and cloud subpackages; the
@@ -165,32 +159,33 @@ vendor image adds debugging tools), not missing VyOS features.
 
 ### 1.4 Frontier version baseline
 
-Basis (2026-12-06): static analysis only. Upstream tags and commits were read
+Basis (2026-12-06, "Shipped" column updated to `2026.12.07-2151-frontier`): static analysis only. Upstream tags and commits were read
 through GitHub (`git.kernel.org`, `git.netfilter.org` and `packages.vyos.net`
 were not reachable from the analysis host; `deb.debian.org` was). Shipped
-versions come from the dpkg status of `2026.12.04-0524-rolling`. No board was
+versions come from release manifests and, for packages they do not list, the
+dpkg status of `2026.12.04-0524-rolling`. No board was
 booted and no full kernel or VPP build was run. These rows are porting risks to
 prove, not measured failures. The original analysis is preserved in
 [`archive/ASK2-EDGE-CHANNEL-PROPOSAL.md`](archive/ASK2-EDGE-CHANNEL-PROPOSAL.md).
 
 | Component | Shipped (step 0) | Newest stable | Preview | Frontier target |
 |---|---|---|---|---|
-| Linux | 6.18.65 | 7.3.8 (`5c986616`, 2026-12-06) | 7.4-rc5 (`fe6ff8d5`, 2026-11-29) | 7.3.x first (K1–K5), then 7.4-rcN test builds, then 7.4 |
-| VPP | 25.10.0-65 (`stable/2510` plus 37 VyOS patches) | 26.10 (`4acb3202`, 2026-10-28) | `master` | `stable/2610` |
+| Linux | 6.18.65 (candidate: 6.18.67) | 7.3.8 (`5c986616`, 2026-12-06) | 7.4-rc5 (`fe6ff8d5`, 2026-11-29) | 7.3.x first (K1–K5), then 7.4-rcN test builds, then 7.4 |
+| VPP | 25.10.0-65 (candidate: 25.10.0-68; `stable/2510` plus the VyOS patches, now 40) | 26.10 (`4acb3202`, 2026-10-28) | `master` | `stable/2610` |
 | DPDK (VPP-bundled) | 25.07 (`dpdk.mk` of `stable/2510`) | 26.11 (`b848f8e1`, 2026-11-26) | none | 26.07 with VPP 26.10; 26.11 by explicit override only |
 | FRR | 10.7.1 | 10.7.1 (latest tag) | `stable/10.8` branch, no tag yet; `master` is 10.9.0-dev | `stable/10.8` once tagged; `master` as a non-default variant |
-| strongSwan | 6.0.7 | 6.1.0 (`b43f6bfe`, 2026-09-06) | none | 6.1.0 (ahead of the layer ladder; T-FR-N2) |
+| strongSwan | 6.1.0-2+vyos0 | 6.1.0 (`b43f6bfe`, 2026-09-06) | none | reached (T-FR-N2) |
 | libbpf / libxdp (xdp-tools) | 1.7.0~exp1 / 1.3.1 | 1.8.0 / 1.6.3 | none | newest stable |
-| wireguard-tools | 1.0.20210914 | 1.0.20260223 | none | newest stable |
+| wireguard-tools | 1.0.20260223 | 1.0.20260223 | none | reached |
 | iproute2 | 6.18.0 | Debian sid 7.3.0 (upstream tag not checked) | none | newest that builds |
 | nftables / libnftnl / conntrack | 1.0.9 / 1.2.6 / 1.4.7 | Debian sid 1.1.7 / 1.3.2 / 1.4.9 (upstream tags not checked) | none | Debian sid versions |
-| vyos-1x | `908f67c4`, 175 commits behind `rolling` | `rolling` (2026-12-03) | none | `rolling` HEAD |
+| vyos-1x | `f307bdf3` (2026-12-03) | `rolling` | none | `rolling` HEAD |
 | systemd / glibc / OpenSSL / Python | 252.39 / 2.36 / 3.0.22 (+vyos1) / 3.11 (Debian 12) | systemd 262.2; OpenSSL 4.1.1; Debian 13: 257 / 2.41 / 3.5.9 / 3.13 | systemd v263-rc2 | base OS only, not bumped one by one (T-FR-B1) |
 
 Findings that shape §4.10:
 
-1. **Upstream VyOS has not moved.** `vyos-build` `rolling` still pins kernel
-   6.18.65 and `debian_distribution = "bookworm"` (Dockerfile
+1. **Upstream VyOS has not moved to 7.x.** `vyos-build` `rolling` pins kernel
+   6.18.67, as `dpaa1` does, and `debian_distribution = "bookworm"` (Dockerfile
    `bookworm-slim`), and builds VPP from `stable/2510`. Every port below is ours;
    there is no upstream VyOS CI to lean on. `versions.lock` is the only kernel
    pin (T-FR-C2): CI writes it into the pinned vyos-build `defaults.toml`, and
@@ -235,17 +230,7 @@ Findings that shape §4.10:
 7. **Toolchain.** The kernel's minimum GCC stays 8.1, so the Debian 12 GCC 12 is
    enough. Between 6.18 and 7.4-rc5 the minimum LLVM goes from 15.0.0 to 17.0.1
    and rustc from 1.78.0 to 1.85.0, which matters only for a clang or Rust build.
-8. **VPP 26.10.** The 37 VyOS VPP patches apply 37 of 37 to `stable/2510` and 24
-   of 37 to `v26.10` (sequential `git am --3way` on shallow clones; some failures
-   may be cascades). Failing: `0008`–`0014` (linux-cp XFRM build, FIB resync, LCP
-   resync, Debian 12 build, no-path routes, PPPoE), `0018` (policer moved from
-   `src/vnet/policer` to `src/plugins/policer`), `0022` (systemd notify),
-   `0024`, `0025`, `0030` (DET44), `0035`. The `af_xdp` plugin changes by
-   687 lines in `device.c`, 290 in `input.c` and 236 in `output.c`, and adds
-   busy-poll (`SO_PREFER_BUSY_POLL`), multi-buffer receive state and
-   XDP-program detach handling. New plugins include `soft-rss`, `sfdp_services`,
-   `npol` and `ip6_dad_autoremove`. The `VPP-AFXDP-ZC-FULLSPEED.md` P2–P4 analysis
-   was written against the 25.10 code.
+8. **VPP 26.10.** All 40 VyOS patches are rebased (T-FR-V1 has the result and what VyOS must change). The `af_xdp` plugin changes by 687 lines in `device.c`, 290 in `input.c` and 236 in `output.c`, and adds busy-poll (`SO_PREFER_BUSY_POLL`), multi-buffer receive state and XDP-program detach handling. New plugins include `soft-rss`, `sfdp_services`, `npol` and `ip6_dad_autoremove`. The `VPP-AFXDP-ZC-FULLSPEED.md` P2–P4 analysis was written against the 25.10 code.
 9. **strongSwan 6.1.0.** Its NEWS lists 11 CVE fixes (including a libcharon
    use-after-free on IKEv2 rekey collisions) that the 6.0.7 entry does not, and
    no later 6.0.x tag exists. IKEv1 is disabled by default (`vyos-1x` `rolling`
@@ -313,9 +298,10 @@ programming recipes. Resolve contradictions before touching code.
   HW withdrawal (blocking re-enable with `-EBUSY` until settled).
 - Per-flow MURAM allocation is zero in the production ehash path. Do not
   revive archived allocators or CC-tree scale-out without a measured need.
-- IPsec starts AES-CBC-SHA256; AES-CTR-SHA256 is a later suite. GCM remains
-  refused for CAAM A24a until independently resolved. XFRM owns
-  keys/lifetimes; no secrets in diagnostics.
+- IPsec: XFRM owns keys, sequence numbers and lifetimes; no secrets in
+  diagnostics. A fast path on the CPU starts with AES-GCM. SEC's IPsec
+  protocol path starts with AES-CBC-SHA256 and refuses GCM until the
+  corrected descriptor passes here (A24a, IPsec plan §2b).
 
 ### 2.1 Frontier platform principles
 
@@ -331,7 +317,7 @@ programming recipes. Resolve contradictions before touching code.
   and PHY patches, fan and thermal control and board kernel fragments stay
   apart from the Frontier core (common kernel configuration and patches,
   packages, VyView, CI gates), so another board is a new board directory, not
-  a fork. Branches stay `dpaa1` and `main`.
+  a fork. Branches are `rolling`, `trixie` and `main`.
 - **Capability honesty.** Each backend reports per feature whether it is
   active, supported but idle, or unsupported on this board, and why a flow
   fell back. `ask-check`, YNL and VyView show exactly that.
@@ -351,13 +337,13 @@ ladder); CI may build several in parallel.
 
 | Priority | Work | Current status & exit / dependency |
 |---|---|---|
-| 1 | **Security currency and Frontier guardrails** (§4.10 C1–C4, N2; §4.11 B9) | **Active.** strongSwan `6.1.0-2+vyos0` is in CI (T-FR-N2, `28bbad77`; it closes `CVE-2026-78133`, `CVE-2026-78135` and `CVE-2026-78127`, reachable in VyOS `vpn ipsec` on `6.0.7`); IKEv2/VTI with hybrid `x25519`+ML-KEM-768 on IKE and on rekeyed ESP SAs, and the 065 IKEv1 warning, verified on `2026.12.07-1006-frontier` against dell2 (strongSwan 6.1.0, OpenSSL 3.6.5); DMVPN board check remains. Stop `sync-versions-lock.yml` and `defaults.toml` from reverting a Frontier pin (C2); one lock with one-layer test builds (C1); fail-closed kernel patching and Kconfig checks for every build (C3); extend the weekly radar to the 7.x replay (C4). |
-| 2 | **Step-0 baseline and quality floor** (§4.11 A, B, D1–D3, D5, F2, F3, G1; §4.10 Q1, Q2) | CI gates are implemented (`deb4ceef`). Board gates open on the next 6.18.65 snapshot (with `08eda472` and strongSwan `6.1.0`): A1–A3 and A5, D1 SGMII `#53`, D2 upgrade and rollback, D3 S0/S1/S2 transitions, D5 24 h soak, B6 exact-ISO qualification, and step-0 numbers with their variance (Q2). Exit: the first qualified Frontier snapshot, which becomes the rollback target. |
-| 3 | **Kernel 7.3.x on the reference board** (§4.10 K1–K5, C5; ladder step 1) | CI work (K1, K2) starts now; board work after priority 2. Build feasibility, the flowtable and revocation port (fix `155`, `out.hw_ifidx` redesign, independent review), S0 bring-up including the SGMII lane reset, S1 qualification, WGFP and AF_XDP on 7.x, debug flavor. Exit: Frontier exit criteria 1–3 and 6 (§4.10). |
+| 1 | **Security currency and Frontier guardrails** (§4.10 C1–C4, N2; §4.11 B9) | **Mostly done.** strongSwan `6.1.0-2+vyos0`, OpenSSH 10.6p2 and the hybrid post-quantum key exchanges are in the published snapshot. The kernel has one pin (C2), kernel patching and Kconfig checks fail closed (C3) and the weekly radar replays the stack on 7.x (C4). VPP, FRR and the userland tools are pinned (C1). Remaining: the DMVPN board check (N2). |
+| 2 | **Step-0 baseline and quality floor** (§4.11 A, B, D1–D3, D5, F2, F3, G1; §4.10 Q1, Q2) | **Active, on candidate `2026.12.10-0229-frontier`.** Passed: A1–A3, D1 reboot cycles, D2 upgrade and rollback (all on `2026.12.08-1039-frontier`) and D3 with VPP (on the candidate). Running: the 48 h soak for D1 and D5 on DUT1 and the A5 smoke tests on DUT2. Then: offload-quick, G1 and the B6 record on DUT2, the fresh USB install (D2, operator), and link with a copper ASF-10G-T module (external tester). Exit: merge `1448fb87` to `main` and the first qualified Frontier snapshot, which becomes the rollback target. |
+| 3 | **Kernel 7.x on the reference board** (§4.10 K1–K5, C5; ladder step 1) | **Done on `trixie`, not on `rolling`.** -rolling follows upstream's kernel; do not start K1–K6 or B1 there. Exit: Frontier exit criteria 1–3 and 6 (§4.10). |
 | 4 | **Open safety tails, re-tested on the Frontier kernel** (§3.1.1, §5, §4.10 Q3, §4.11 D4) | Remaining: G3 request-to-containment leakage measurement, failed-delete fault test and restart persistence (§3.1.1); 2-flow silicon check of `8fd38128`; the 1-in-57 WGFP spread+P6 FMan wedge, checked first against the `F-338` root cause (the IPsec DPAA wedge is closed, T-OA-D4). Reproduce open ones on 7.3.x, because upstream changes may move them. |
-| 5 | **Userland, VPP and the next kernel** (§4.10 N1, N3–N5, V1–V4, K6, B1; ladder steps 2–6) | Tool bumps one package per build; VPP 26.10 rebase (24 of 37 patches apply) and `af_xdp` re-audit; FRR 10.8 once tagged; netfilter userland and out-of-tree modules on 7.x; weekly `vyos-1x` refresh; 7.4-rcN test builds; Debian 13 decision after ladder steps 1–4 are green; post-quantum PQ1–PQ3 early, PQ4–PQ8 per §4.10. |
-| 6 | **ASK2 capability research** (§1.2, §4.6, §4.8, §4.10 K7, §4.11 C1–C3) | Inline IPsec G9 (Tier 1.5 `dpaa_steer`+CAAM QI or Tier 2 FMan→CAAM→FMan, plus strongSwan `hw_offload`) after the D4 wedge; G6 multicast, G11 tunnels, G12 QinQ/DSCP→PCP, PPPoE relay, T-M6-FR; upstream-feature spikes (flowtable tunnel descriptors, `XFRM_MSG_MIGRATE_STATE`, AF_XDP busy-poll); the `dpaa_steer` substrate and the other §4.8 generalizations; existing-path tails (PPPoE A8, T-M6-A4 fault injection, bridge B2/B7b, §4.2 five-port hardening, T3871 fresh-USB install, `ASK2-JUMBO-MTU-PLAN.md`). |
-| 7 | **VPP zero-copy on 26.10** (§4.5; §4.11 E1–E3) | P2 (`4023`) and P4 (`4024`) verified on DUT2 against VPP 25.10. P5 per-NAPI batched flush, the P6 multi-worker decision (where `soft-rss`, T-FR-V4, is an input) and P7 continue on VPP 26.10 after T-FR-V3 re-audits the rewritten `af_xdp` plugin, so the work is not done twice. |
+| 5 | **Userland, VPP and the next kernel** (§4.10 N1, N3–N5, V1–V4, K6, B1; ladder steps 2–6) | Tool bumps one package per build; VPP 26.10 package build (patches rebased, T-FR-V1) and the `af_xdp` board gates (source review done, T-FR-V3); FRR 10.8 once tagged; netfilter userland and out-of-tree modules on 7.x; weekly `vyos-1x` refresh; 7.x and Debian 13 on the `trixie` branch; post-quantum PQ1–PQ3 early, PQ4–PQ8 per §4.10. |
+| 6 | **ASK2 capability research** (§1.2, §4.6, §4.8, §4.10 K7, §4.11 C1–C3) | IPsec fast path G9 (FMan→SEC→FMan; O/H→SEC→O/H works in a bench test, next the SA lifecycle after the merge, T-OA-C2); G6 multicast, G11 tunnels, G12 QinQ/DSCP→PCP, PPPoE relay, T-M6-FR; upstream-feature spikes (flowtable tunnel descriptors, `XFRM_MSG_MIGRATE_STATE`, AF_XDP busy-poll); the `dpaa_steer` substrate and the other §4.8 generalizations; existing-path tails (PPPoE A8, T-M6-A4 fault injection, bridge B2/B7b, §4.2 five-port hardening, T3871 fresh-USB install, `ASK2-JUMBO-MTU-PLAN.md`). |
+| 7 | **VPP zero-copy on 26.10** (§4.5; §4.11 E1–E3) | P2 (`4023`) and P4 (`4024`) verified on DUT2 against VPP 25.10. P5 per-NAPI batched flush, the P6 multi-worker decision (where `soft-rss`, T-FR-V4, is an input) and P7 continue on VPP 26.10 after the T-FR-V3 board gates pass (its source review is done), so the work is not done twice. |
 | 8 | **VyView and more platforms** (§4.10 U, P) | VyView needs no board time for its first step and runs in parallel from now: architecture and read-only contract (U1), then the dataplane view (U2); every later feature lands with its view. Platform work starts with board-support layering (P1) and the backend contract (P2); each candidate board starts only when the operator provides hardware. |
 | 9 | **Consolidation** (§4.3, §4.7) | Phase 2 source cleanup (`ask_vlan_cc.c` residual shims, fixup folding, boot key selftest `-EPROTO`), remaining `ASK2-FLOW-SCALING-PLAN.md` fast-admission work, optional G7 Track 1/2 Suricata shunting (after the §3.1.1 contract) and optional G10 Phase 4b (`QM_EXPT_RATE`). Fold fixups before the 7.x rebase where that shrinks the port. |
 
@@ -388,7 +374,7 @@ flowchart TD
 | G6 | Multicast (IPv4/IPv6 routed MFC + MDB-owned replication) | **OPEN** | Per-stream learning, separate table/ageing, MAC `01:00:5e`/`33:33`, join/leave/retire + replication count (`T-M6-MC`) |
 | G7 | Suricata inspection guard (Track 0) & optional flow shunting (Track 1/2) | **Track 0 CLOSED** (`vyos-1x-062`, live `A1–A3`/`B1–B3` PASS) | Track 1/2 disabled until E1 + explicit approval/revocation contract (`ASK2-SURICATA-OFFLOAD-PLAN.md`) |
 | G8 | R9 admission budget (`ask.max_flows` default `262144`) | **CLOSED** (`2026-11-25`, 0 evictions on overflow) | Kept under `T-OA-G2` scaling gate |
-| G9 | Inline IPsec ESP (AES-CBC-SHA256 first; GCM refused for CAAM A24a) | **OPEN** (IPsec DPAA wedge cleared by `F-338`, T-OA-D4) | Tier 1.5 (`dpaa_steer`+CAAM QI) vs Tier 2 (`FMan→CAAM→FMan`) + strongSwan `hw_offload` (`T-OA-C2`, `ASK2-IPSEC-OFFLOAD-PLAN.md`) |
+| G9 | IPsec ESP fast path, FMan→SEC→FMan | **OPEN** (IPsec DPAA wedge cleared by `F-338`, T-OA-D4) | SEC measured on DUT2: 9.2 Gbit/s in total, 3.4 with one key. Today's 1 to 2 Gbit/s is limited by CPU packet handling, not crypto. O/H→SEC→O/H works in a bench test: 2.8 Gbit/s on one SA with 1400-byte packets; SEC alone about 8 over three or more. The SA engine, the XFRM hooks (`ask.ipsec`), VTI, strongSwan's `hw_offload = auto` and outbound FMan steering (`ask.ipsec_steer`) are on `dpaa1`, off by default and host-tested only. Next: the board tests on DUT2, then inbound steering (`T-OA-C2`, `ASK2-IPSEC-OFFLOAD-PLAN.md` §2c, §2e, §2f) |
 | G10 | CEETM QoS Phases 0–3, 4a+A460, A458, 5a WRED, 5b WBFS, 11-bit rate bounds (`63f84dd2`) + VyOS CLI (`vyos-1x-061` + `25351a66`) | **CLOSED** on `.185` | Optional deferred: Phase 4b (`QM_EXPT_RATE` / `PREEMPT_POLICE_PKT`); kept under `T-OA-G1`/`G2` |
 | G11 | Tunnels 6in4 and 4in6 | **OPEN** (conditional on `T-OA-C1`) | Encap/decap wire bytes, TTL/hlim, route/neigh, fallback (`T-M6-SP5`) |
 | G12 | QinQ / 802.1ad and DSCP→PCP | **OPEN** (conditional on `T-OA-C1`) | Stacked-tag wire capture + HW hit; routed PCP≠0 fallback proof (`T-M6-VLAN2`) |
@@ -531,16 +517,17 @@ ingest path behind it. Do not displace ehash.
 
 ### 4.5 VPP zero-copy follow-up
 
-Separate from the ASK2 backend; owner `VPP-AFXDP-ZC-FULLSPEED.md`. P2 RX
-correctness (patch `4023`) and P4 TX ZC confirmation + wakeup IPI (patch
-`4024`) passed on DUT2 (ping 10/10 and 5× attach/detach). Remaining open
-items: P3/P4 residuals (cold-start RX wakeup, pool-drift/ERN audit, lockdep,
-`ask_align.c` coordination); **P5 / T-M4-4e** per-NAPI batched flush (D8) and
-throughput `>= 3.0 Gbit/s` + TRex S2 NDR; **P6** multi-worker decision (D9);
-**P7 / T-M4-5a/4g** fold into `vyos-1x-010-vpp-platform-bus.patch` and
-cold-boot CI ISO gate. Tracked as `T-OA-E1`–`E3` in §4.11. These results were
-measured against VPP 25.10; P5–P7 continue on VPP 26.10 after `T-FR-V3`
-re-audits the rewritten `af_xdp` plugin and repeats the P2 and P4 gates.
+Separate from the ASK2 backend; owner `VPP-AFXDP-ZC-FULLSPEED.md`. P2 (RX correctness, patch `4023`), P3 (wakeups and portal ownership, patches `4027`–`4029`) and P4 (TX confirmation, patch `4024`) passed on DUT2. With both ports in VPP the candidate forwards 5.4 to 9.3 Gbit/s TCP, and 100 ASK↔VPP cycles pass (T-OA-D3).
+
+Open:
+
+- P3/P4 residuals: pool-drift and ERN audit, lockdep, CPU hotplug, `ask_align.c` coordination.
+- **MTU check:** VyOS accepts an MTU that a VPP port cannot receive (above 1766 with default buffers). A patch with host tests is ready and goes in after the merge to `main`; not board-tested.
+- **P5 / T-M4-4e:** per-NAPI batched flush (D8), 60 s throughput gate and TRex S2 NDR.
+- **P6:** multi-worker decision (D9).
+- **P7 / T-M4-5a/4g:** cold-boot CI ISO gate.
+
+Tracked as `T-OA-E1`–`E3` in §4.11. These results are for VPP 25.10; the source review of the rewritten `af_xdp` plugin is done (`T-FR-V3`), and P5–P7 continue on VPP 26.10 after the P2 to P4 gates are repeated there.
 
 ### 4.6 Feature implementation and acceptance
 
@@ -583,15 +570,13 @@ Detailed bridge, PPPoE and IPsec runbooks are subordinate to this plan.
   IPv4 options / IPv6 Hop-by-Hop punts are closed.)
 - **T-M6-SP4 / A8:** PPPoE 10,000 session cycles, pool exhaustion, soak, relay
   and paired parity (`ASK2-PPPOE-OFFLOAD-PLAN.md`).
-- **T-M6-4 / IP1 / IP2 / A9:** build XFRM-owned inline ESP (Tier 1.5
-  `dpaa_steer`→CAAM QI or Tier 2 `ehash→OH/SEC→TX`) with AES-CBC-SHA256 first
-  (CAAM A24a GCM refusal stays until independently resolved). Remaining Tier 1
-  measurements: routed gateway forwarding, IPv6 ESP, and SEC QoS register
-  decode (`ASK2-IPSEC-OFFLOAD-PLAN.md`). Add/delete/update/lifetime/rekey,
+- **T-M6-4 / IP1 / IP2 / A9:** build an XFRM-owned ESP fast path;
+  FMan→SEC→FMan (`ASK2-IPSEC-OFFLOAD-PLAN.md` §2c, §2e, §2f). Remaining
+  Tier 1 measurements: IPv6 ESP and SEC QoS register decode. Add/delete/update/lifetime/rekey,
   tunnel v4/v6, inbound/outbound, ESN, anti-replay, NAT-T, PMTU/fragments,
   peer interoperability, bad-auth/replay, reboot and disable fallback all gate
-  `NETIF_F_HW_ESP`, advertised LAST. VyOS strongSwan `hw_offload` integration
-  and SW fallback are `T-OA-C2` (§4.11).
+  it. Only the FMan→SEC→FMan variant advertises `NETIF_F_HW_ESP`, last, and
+  uses strongSwan `hw_offload`. Task: `T-OA-C2` (§4.11).
 - **T-M6-2 / A7:** current-image bridge B2/capacity (needs debugfs image),
   B7b paired parity and PPPoE-session bridging (`ASK2-BRIDGE-OFFLOAD-PLAN.md`).
 - **T-M6-DISPATCH:** G4 kernel (`F-323`) and G5b ETH-HXS (`F-324`) closed on
@@ -674,14 +659,12 @@ and gate):
 1. **Shared steer-to-consumer substrate (`dpaa_steer`).** Generalize
    `dpaa_wgfp.c` (per-CPU WQ6 sink FQ with 512 KiB tail drop, zero-skb drain,
    no-confirm TX FQ table, flow learning/aging/revocation) into a multi-consumer
-   layer in `fsl_dpa` for WireGuard TX/RX, IPsec Tier 1.5, and inline IPS.
+   layer in `fsl_dpa` for WireGuard TX/RX, IPsec, and inline IPS.
    Gate: WireGuard unchanged + two concurrent consumers with zero cross-delivery.
-2. **IPsec Tier 1.5: sink → CAAM QI → egress.** Uses `dpaa_steer` + CAAM QI
-   (patch `0134` `caam_qi_ext_consumer_register()`, unexercised so far) with
-   response FQ to a second sink and egress table — no O/H port or FMan header
-   manipulation required. Needs independent CAAM, buffer-ownership, ordering
-   and lifecycle proof, plus CAAM A24a GCM resolution for AES-GCM suites.
-   Owner: `ASK2-IPSEC-OFFLOAD-PLAN.md` (sequenced between Tier 1 and Tier 2).
+2. **IPsec on `dpaa_steer`.** The sink builds the ESP packet, then either
+   CAAM QI or the CPU's AES instructions encrypt it. This is the fallback;
+   full FMan→SEC→FMan offload comes first. Owner:
+   `ASK2-IPSEC-OFFLOAD-PLAN.md` §2b, §2c.
 3. **Zero-copy sink-to-stack hand-off.** Build skbs directly on DPAA buffers
    (as `contig_fd_to_skb()` does) to remove the ~1.5 KB copy on punts and
    WGFP P3 RX. Gate: `testrig-wgfp-soak.sh soak` flat BMan pools + P3 `down`
@@ -736,8 +719,8 @@ the current owners and gates are below.
 1. **One authoritative pin set.** `versions.lock` names all resolved inputs by
    immutable revision. `sync-versions-lock.yml`, `defaults.toml`, package
    builders and CI must not silently overwrite or resolve a different kernel
-   pin. The kernel pin meets this (T-FR-C2); the other inputs still have to
-   move into the lock (T-FR-C1).
+   pin. The kernel pin meets this (T-FR-C2). Feed packages are checked
+   against the lock, not stored (T-FR-C1).
 2. **One variable per board run.** Build several candidates in CI if useful,
    but each DUT step changes only one layer from the last passing combination.
    Keep the last good revision and manifest per layer for bisection.
@@ -762,7 +745,7 @@ and regression threshold before running them.
 
 | Step | Change from previous passing snapshot | Gate |
 |---|---|---|
-| 0 | Published baseline: Linux 6.18.65, VPP 25.10, Debian 12 | Exact-ISO qualification and baseline numbers/variance recorded (Q1, Q2) |
+| 0 | Baseline: Linux 6.18.67, VPP 25.10, Debian 12 (candidate `2026.12.10-0229-frontier`) | Exact-ISO qualification and baseline numbers/variance recorded (Q1, Q2) |
 | 1 | Linux 7.3.x atop the step-0 baseline with separately qualified strongSwan 6.1.0; no other userland change (K1–K5) | Full patch replay, port, build and module-signing gate; then S0 boot/all five links and S1 matrix (K1–K5) |
 | 2 | Newer userland tools, one package per build (N1) | Parser tests, VyOS command output and VPP attach unchanged |
 | 3 | VPP 26.10 (V1–V3) | VyOS package builds, P2/P4 pass and AF_XDP assumptions re-audited |
@@ -783,7 +766,7 @@ Frontier release claim.
 
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
-| T-FR-C1 | **Single Frontier pin contract.** Status: kernel (`KERNEL_*`, `FRONTIER_KERNEL_SERIES`), vyos-build and strongSwan are pinned in `versions.lock` (T-FR-C2); the release manifest records kernel, repo, vyos-build and vyos-1x revisions plus `openssh-server`, `wireguard-tools`, `nftables`, `libnftnl11`, `conntrack`, `iproute2`, `libbpf1` and `libxdp1` next to the earlier key packages. Open: VPP, FRR and the userland tool versions still come from package feeds, not the lock. Make `versions.lock` the sole pin set for kernel, VPP, FRR, strongSwan, libbpf, xdp-tools, iproute2, nftables and `vyos-1x`; record every resolved revision in the release manifest. No edge lock or parallel stable pin. | Two builds from the same lock produce the same package manifest; negative test proves no hidden pin source | none |
+| T-FR-C1 | **Single Frontier pin contract.** Status: kernel (`KERNEL_*`, `FRONTIER_KERNEL_SERIES`), vyos-build and strongSwan are pinned in `versions.lock` (T-FR-C2); the release manifest records kernel, repo, vyos-build and vyos-1x revisions plus `openssh-server`, `wireguard-tools`, `nftables`, `libnftnl11`, `conntrack`, `iproute2`, `libbpf1` and `libxdp1` next to the earlier key packages. VPP, FRR, iproute2, nftables, libnftnl, conntrack, ethtool, libbpf and libxdp are listed in `FEED_PACKAGE_PINS`, and `bin/ci-verify-iso-manifest.py` fails the build on any other version (checked against the package lists of `2151`, refused for VPP, and `0229`, accepted). Open: the other Debian packages follow the Debian 12 updates, and no copy of the feed packages is kept, so an old lock cannot be rebuilt after the feed moves. Make `versions.lock` the sole pin set for kernel, VPP, FRR, strongSwan, libbpf, xdp-tools, iproute2, nftables and `vyos-1x`; record every resolved revision in the release manifest. No edge lock or parallel stable pin. | Two builds from the same lock produce the same package manifest; negative test proves no hidden pin source | none |
 | T-FR-C2 | **One resolver and deliberate upstream sync.** Status: kernel pin done. `sync-kernel-version.sh` resolves env, then `versions.lock`, never a vyos-build `defaults.toml`; `bin/ci-setup-vyos-build.sh` writes the pin into the pinned vyos-build `defaults.toml` (fails if a field is missing), so `build-vyos-image` and `bin/ci-build-packages.sh` agree; `sync-versions-lock.yml` only reports drift (`--fetch --check`, read-only). Open: `-rcN` pins, source commit/hash verification. Replace competing `defaults.toml`, `sync-kernel-version.sh`, package-builder and DTB fallbacks with one authoritative resolver; accept `-rcN`, verify source commit/hash and stop the daily sync from reverting a Frontier kernel pin. | Every consumer resolves the same kernel revision; disagreement fails; stable and `-rcN` pins resolve reproducibly | C1 |
 | T-FR-C3 | **Fail-closed kernel patching.** Status: done in the build. A patch that fails both `git apply --3way` and `patch -p1` now fails the build (it used to continue partially patched); `kernel/common/scripts/check-kconfig-intent.py` runs after the final `olddefconfig` and names every fragment or post-defconfig `scripts/config` request missing from `.config`. Its first run against `2026.12.07-1006-frontier` found 19 requests that no shipped kernel ever had (no such symbol on arm64: `FSL_QMAN`, `FSL_BMAN`, `FSL_PAMU`, `USB_FSL_MPH_DR_OF`; `THERMAL_GOV_POWER_ALLOCATOR` needs `ENERGY_MODEL`; NFS/SUNRPC under VyOS `NETWORK_FILESYSTEMS=n`; `USB_STORAGE`, `BLK_DEV_SD`, `EXT4_FS`, `JBD2`, `FS_MBCACHE`, `TCP_CONG_BBR` stay VyOS modules); they were removed, so the built `.config` is unchanged. Make any partial patch failure fatal and verify configured Kconfig symbols survive `olddefconfig`. | A forced reject and dropped-symbol test each fail with the responsible patch/symbol named | C1 |
 | T-FR-C4 | **Upstream radar and patch replay.** Status: done. `patch-rot-check.yml` replays the real kernel stack with `bin/kernel-replay.sh` (CI staging plus the `REPLACEMENT` block: `git apply --3way` loop and every count-gated fixup) on the pinned kernel as a hard gate and on the newest `FRONTIER_KERNEL_SERIES` stable tag (advisory), and replays the VyOS VPP set with `bin/vpp-patch-replay.sh` on `stable/2510`, `stable/2610` and `master` (advisory); vyos-1x/vyos-build rolling probes and the watch-list radar already ran. A deliberate bad patch fails the replay by name. Extend the weekly report to replay every kernel patch group and fixup, all 37 VPP patches against `stable/2610` and `master`, and VyOS patches against rolling; watch the affected flowtable, XDP, DPAA, FMan, QBMan, CAAM, WireGuard and arm64 SIMD paths. | Weekly per-patch report names rejects and watched-file changes; an intentional conflict is caught | C1 |
@@ -792,11 +775,13 @@ Frontier release claim.
 
 #### Workstream K: Linux 7.x and ASK2 kernel backend
 
+**Not on `rolling`.** The `trixie` branch does this work together with Debian 13 (T-FR-B1). The rows below stay as its requirements. Their replay status was measured on `dpaa1` before the branch started.
+
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
 | T-FR-K1 | **7.3.x port inventory.** Status: stacked replay on 7.3.8 (`bin/kernel-replay.sh`) rejects 4 of 122 patches: vyos-build `0001-linkstate-ip-device-attribute`, `120-perf-libperf-asm-headers-srctree`, `155-nf-flow-offload-direct-dst-and-revoke`, `4015-wireguard-dpaa-fastpath-lab`; 8 more apply only via fallback; fixups not reached. The same replay on 6.18.65 passes (1 fallback). Replay board `series`, common patches and every `bin/kernel-fixups/F_*.py`; compare resolved `.config`; compile the kernel/DTB and modules that are not blocked by known ASK2 API changes. Classify each rejection and record the `ask.ko` compile blockers without treating them as successful build results. | Complete replay and blocker report; no unclassified patch reject or config drop; known blockers assigned to K2/K5 | C2–C4 |
 | T-FR-K2 | **Flowtable and revocation port.** Port fixes `140`–`165` and `ask_flow_offload.c`. Redesign physical-versus-logical interface lookup where `out.hw_ifidx` disappeared; do not rename the member. Preserve admission fences, NAT-preserving revocation and deferred lifetime; classify each rejected `155` hunk and verify `tun_num` policy. Update netns-scoped withdrawal tests. Independent review of ownership/lifetime changes is required. | Host revocation/withdrawal tests pass; independent review; board G3/global flush and T2 disengage gates match 6.18 behavior | K1 |
-| T-FR-K3 | **Build and S0 bring-up on 7.3.x.** After K2/K5, build the complete Image, DTB, modules and `ask.ko` against that tree's `Module.symvers`; verify signing, then boot from eMMC/USB. Check all five ports, SGMII reset/watchdog, `fsl,lane-macs` and CAAM self-tests with A24a GCM refusal intact; review upstream changes touching ASK2/board-patched files. | Zero partial patches/config drops; complete signed build; declared cold and warm cycles link all five ports; clean `dmesg`; review records overlapping upstream changes | K1, K2, K5 |
+| T-FR-K3 | **Build and S0 bring-up on 7.3.x.** After K2/K5, build the complete Image, DTB, modules and `ask.ko` against that tree's `Module.symvers`; verify signing, then boot from eMMC/USB. Check all five ports, SGMII reset/watchdog, `fsl,lane-macs` and CAAM self-tests; review upstream changes touching ASK2/board-patched files. | Zero partial patches/config drops; complete signed build; declared cold and warm cycles link all five ports; clean `dmesg`; review records overlapping upstream changes | K1, K2, K5 |
 | T-FR-K4 | **S1 qualification on 7.3.x.** `ask-check`, quick offload matrix, A14 v4/v6, 100-cycle port loop, PPPoE mix/kill, bridge and QoS; WGFP 600 s soak; AF_XDP P2/P4; paired performance against prior snapshot with Q2 thresholds. | Existing pass criteria; no regression beyond baseline variance; MURAM/FQ/BMan flat; zero kernel errors; WGFP drift exact; AF_XDP gates pass | K2, K3, K5 |
 | T-FR-K5 | **WGFP and AF_XDP source port.** Port `fastpath.c` to the arm64 NEON API with explicit state or `scoped_ksimd()` on every exit; sync private assembly prototypes; audit the DPAA AF_XDP pool against 7.3/7.4 XSK API and re-check related fixup counts. | API updates and XSK audit are complete, with host/static checks; board soak and P2/P4 are part of K4 | K1 |
 | T-FR-K6 | **7.4 candidate cadence.** After K4, replay and build each selected 7.4-rcN within seven days; board-smoke every second candidate or immediately after a watched-file change; then track current stable 7.x.y. | Each candidate has replay/build result and scorecard record; Frontier exit criteria hold | K4, C4 |
@@ -806,9 +791,9 @@ Frontier release claim.
 
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
-| T-FR-V1 | **Rebase VyOS VPP patches to `stable/2610`.** `bin/vpp-patch-replay.sh`: the VyOS set is now 40 patches; all apply to `stable/2510`, 13 reject on `stable/2610` (0008-0014, 0018, 0022, 0024, 0025, 0030, 0035) and 16 on `master`. Classify each of the 13 failing patches as upstreamed, rebased or dropped; build packages through `scripts/package-build/vpp`. | All patches classified; package build and VyOS VPP smoke tests pass; offer useful rebases upstream | C4 |
+| T-FR-V1 | **Rebase VyOS VPP patches to `stable/2610`.** Status: **rebased, not packaged.** All 40 patches are on `stable/2610` (`69027bb09`): 31 unchanged, 9 adapted, plus one new patch; the set applies with plain `git am`. Three problems gave no merge conflict: punted kernel routes were added but never removed (0012); 26.10 already registers the policer unicast features (0018); IPIP is now a plugin, so linux-cp must look its functions up by name or VPP ends at the first XFRM tunnel (new patch). **VyOS must list three more plugins** in `data/templates/vpp/startup.conf.j2`, which disables every plugin it does not name: `tap_plugin.so` (linux-cp needs it for every port), `ipip_plugin.so` and `policer_plugin.so`. Everything compiles on Debian 12 except `af_xdp`, which needs a newer libbpf, and the dpdk plugin, which was not built. The set is kept outside the repository until the target branch is decided; recommendation: `trixie`. Open: the package build through `scripts/package-build/vpp`, VPP unit tests, any board test. | Package build and VyOS VPP smoke tests pass; offer useful rebases upstream | C4 |
 | T-FR-V2 | **DPDK pin.** Use DPDK 26.07 bundled with VPP 26.10; test 26.11 only through explicit version override and verified tarball hash. | Plugin loads and AF_XDP path is unchanged, or a specific regression is recorded | V1 |
-| T-FR-V3 | **AF_XDP plugin re-audit.** Re-check P2/P4 assumptions against the 26.10 `device.c`, `input.c` and `output.c` changes: refill threshold, `NEED_WAKEUP`, unaligned chunks, `no_syscall_lock`, busy-poll, multi-buffer and program detach. Repeat P2/P4 and P5–P7 gates. | Assumptions confirmed or docs corrected; P2/P4 pass; P5–P7 results measured on 26.10 | V1, K5, N1 |
+| T-FR-V3 | **AF_XDP plugin re-audit.** Status: **source review done, board gates open.** Chunk layout (MTU limit 1766), refill threshold, wakeups, `no_syscall_lock` and `af_xdp_create_v3` are unchanged; multi-buffer and busy polling are off by default and stay off on DPAA1. Two changes matter. VPP now attaches our program behind the libxdp dispatcher; set `LIBXDP_SKIP_DISPATCHER=1` for VPP in the first board test to keep direct loading. `delete interface af_xdp` now frees fill-ring buffers while the DPAA driver can still take them; VyOS never uses it (it restarts VPP), and the driver should stop refilling without a program before anything does. Scope: re-check P2/P4 assumptions against the 26.10 `device.c`, `input.c` and `output.c` changes: refill threshold, `NEED_WAKEUP`, unaligned chunks, `no_syscall_lock`, busy-poll, multi-buffer and program detach. Repeat P2/P4 and P5–P7 gates. | Assumptions confirmed or docs corrected; P2/P4 pass; P5–P7 results measured on 26.10 | V1, K5, N1 |
 | T-FR-V4 | **26.10 feature spikes.** Read and assess `soft-rss`, `sfdp_services`, `npol` and `ip6_dad_autoremove`; treat names as hypotheses, not proof of value. | One measured or reasoned go/no-go memo per feature | V3 |
 
 #### Workstream N: networking userland and VyOS refresh
@@ -825,24 +810,21 @@ Frontier release claim.
 
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
-| T-FR-B1 | **Debian 13 whole-base spike.** Check arm64 build container/live-build, `vyos-1x` on Python 3.13, OpenSSL `+vyos1`, vyatta-bash, strongSwan and OCaml/Go tools; record what it does to PQ4 and PQ5 (OpenSSH 10.x and OpenSSL 3.5 come with the base). Do not independently bump systemd 262 or OpenSSL 4.x. | Build/boot evidence and a go/no-go memo with blocking packages; selective package bumps remain the fallback | K4, V3, N2 |
+| T-FR-B1 | **Debian 13 whole-base spike.** Status: in progress on the `trixie` branch, together with Linux 7.x. Check arm64 build container/live-build, `vyos-1x` on Python 3.13, OpenSSL `+vyos1`, vyatta-bash, strongSwan and OCaml/Go tools; record what it does to PQ4 and PQ5 (OpenSSH 10.x and OpenSSL 3.5 come with the base). Do not independently bump systemd 262 or OpenSSL 4.x. | Build/boot evidence and a go/no-go memo with blocking packages; selective package bumps remain the fallback | K4, V3, N2 |
 
 #### Workstream PQ: post-quantum cryptography
 
 Goal: protect long-lived confidentiality (harvest-now-decrypt-later) first and
 authenticity second, using hybrid key exchange so a flaw in a new primitive
-cannot weaken the classical protection. Basis is static: the Debian 12 userland
-ships OpenSSH 9.2 and OpenSSL 3.0.x, strongSwan is built with the `ml` plugin
-(patch 0005, `bin/ci-build-strongswan.sh` fails without `libstrongswan-ml.so`),
-and `vyos-1x` exposes ML-KEM only as stand-alone DH groups 33/34/35. The local
-`vyos-1x` clone was not confirmed to be the revision CI pins, and nothing was
-checked on a board. Every row is a hypothesis to verify against the pinned
-sources before work starts.
+cannot weaken the classical protection. The published snapshot ships OpenSSH
+10.6p2 and strongSwan 6.1.0 with ML-KEM; OpenSSL is still 3.0.x from Debian 12.
+PQ1, PQ2 and PQ4 were checked on a board (see their rows). The other rows are
+hypotheses to verify against the pinned sources before work starts.
 
 | Surface | Current state | Target |
 |---|---|---|
-| SSH key exchange | OpenSSH 9.2 offers `sntrup761x25519-sha512@openssh.com` first by default; the VyOS `service ssh key-exchange` list omits it, so setting that leaf drops post-quantum protection. `mlkem768x25519-sha256` is unavailable | Keep a hybrid first in every configuration; add `mlkem768x25519-sha256` with OpenSSH 9.9 or newer |
-| IPsec IKEv2 | ML-KEM plugin built; only stand-alone ML-KEM DH groups exist in the CLI; no additional-key-exchange nodes | Hybrid `x25519` plus `ke1_mlkem768` proposals via IKE_INTERMEDIATE (RFC 9370) |
+| SSH key exchange | OpenSSH 10.6p2 offers `mlkem768x25519-sha256` first; `service ssh key-exchange` accepts the hybrid names and warns on a list without one (patch 066) | Reached; keep a hybrid first in every configuration |
+| IPsec IKEv2 | `additional-key-exchange` in IKE and ESP groups (patch 067); `x25519` plus `ke1_mlkem768` negotiated on the board | Reached for IKEv2 |
 | WireGuard | Noise handshake is not post-quantum; `preshared-key` exists but is optional | Documented and optionally enforced pre-shared key |
 | TLS (API, web, nginx) | OpenSSL 3.0.x (`+vyos1`); no ML-KEM | OpenSSL 3.5 or newer for `X25519MLKEM768` and ML-DSA |
 | Kernel signing | Module signing and MOK are classical | Decide after checking the selected kernel tree's Kconfig |
@@ -950,22 +932,22 @@ flowchart TD
 
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
-| T-OA-A1 | **Jool (NAT64/SIIT).** **CI/build IMPLEMENTED & locally built+signed+verified on `6.18.65-1-vyos`** (`bin/ci-build-oot-kmods.sh`, unstripped in `bin/ci-setup-vyos1x.sh`, cached/required in `bin/ci-build-packages.sh`, `bin/ci-pick-packages.sh`, `--custom-package jool` in `bin/ci-build-iso.sh`). **Board gate open:** verify on next CI ISO | Board: `modprobe jool` loads, `set nat64` commits, v6→v4 TCP/UDP/ICMP translate; on an engaged port NAT64 stays in SW with no bad HW record and clean `ask-check` | none |
-| T-OA-A2 | **RTSP helper.** **CI/build IMPLEMENTED & locally built+signed+verified on `6.18.65-1-vyos`** (`bin/ci-build-oot-kmods.sh`, unstripped in `bin/ci-setup-vyos1x.sh`, `--custom-package nat-rtsp`). **Board gate open:** verify on next CI ISO and decide whether TCP 554 joins G1 auto-flowtable exclusions | Board: helper binds on RTSP SETUP and negotiated media works through NAT; port-554 decision proven on an engaged port | none |
-| T-OA-A3 | **NetFlow (`ipt_NETFLOW`).** **Gate 0 PASSED & CI/build + commit-time warning IMPLEMENTED:** `ipt_NETFLOW.ko` + `libip*t_NETFLOW.so` built, signed and SKID/serial-verified against `6.18.65-1-vyos` (`bin/ci-build-oot-kmods.sh`, `--custom-package vyos-ipt-netflow`); commit-time offload-bypass warning added (`vyos-1x-064-netflow-offload-warning.patch`, `ask_inspection_guard.py`, host-tested). **Board gate open:** verify on next CI ISO | Board: `set system flow-accounting netflow` commits, `ipt_NETFLOW` loads, collector receives SW flows, and commit-time warning fires on an engaged port | none |
+| T-OA-A1 | **Jool (NAT64/SIIT).** **CI/build IMPLEMENTED & locally built+signed+verified on `6.18.65-1-vyos`** (`bin/ci-build-oot-kmods.sh`, unstripped in `bin/ci-setup-vyos1x.sh`, cached/required in `bin/ci-build-packages.sh`, `bin/ci-pick-packages.sh`, `--custom-package jool` in `bin/ci-build-iso.sh`). **Board gate PASSED** on `2026.12.08-1039-frontier` (DUT1, warm): `set nat64 source rule 100` (prefix `64:ff9b::/96`, pool `10.99.2.185` ports `61000-61999`) commits and loads `jool` (netfilter instance); ICMP, TCP and UDP from dell1 (`fd99:1::112`) to `64:ff9b::a63:271` reach dell2 as `10.99.2.185` (TCP sport `61553`); `ask-check` 0 FAIL, no kernel errors | Board: `modprobe jool` loads, `set nat64` commits, v6→v4 TCP/UDP/ICMP translate; on an engaged port NAT64 stays in SW with no bad HW record and clean `ask-check` | none |
+| T-OA-A2 | **RTSP helper.** **CI/build IMPLEMENTED & locally built+signed+verified on `6.18.65-1-vyos`** (`bin/ci-build-oot-kmods.sh`, unstripped in `bin/ci-setup-vyos1x.sh`, `--custom-package nat-rtsp`). **Board gate PASSED** on `2026.12.08-1039-frontier` (DUT1, warm): with `system conntrack modules rtsp` and a masquerade out of eth4, a SETUP from dell1 got `helper=rtsp` on the control connection, expectations for UDP `40000`/`40001` on the NAT address, and dell2 media sent to `10.99.2.185:40000` reached dell1. The connection stayed unoffloaded with the firewall offload rule active. **Port-554 decision: no exclusion needed** (`nft_flow_offload_eval()` skips any conntrack with a helper extension, and VyOS attaches `rtsp_tcp` at `tcp dport 554` in `VYOS_CT_HELPER`; without the module there is no helper to protect) | Board: helper binds on RTSP SETUP and negotiated media works through NAT; port-554 decision proven on an engaged port | none |
+| T-OA-A3 | **NetFlow (`ipt_NETFLOW`).** **Gate 0 PASSED & CI/build + commit-time warning IMPLEMENTED:** `ipt_NETFLOW.ko` + `libip*t_NETFLOW.so` built, signed and SKID/serial-verified against `6.18.65-1-vyos` (`bin/ci-build-oot-kmods.sh`, `--custom-package vyos-ipt-netflow`); commit-time offload-bypass warning added (`vyos-1x-064-netflow-offload-warning.patch`, `ask_inspection_guard.py`, host-tested). **Board gate PASSED** on `2026.12.08-1039-frontier` (DUT1, warm): `set system flow-accounting netflow` (v9, server dell2:2055, interface eth3) printed the offload-bypass warning for eth3, loaded `ipt_NETFLOW` (`-A PREROUTING -i eth3 -j NETFLOW`), counted the 20 test pings and dell2 received v9 exports from `10.99.2.185` | Board: `set system flow-accounting netflow` commits, `ipt_NETFLOW` loads, collector receives SW flows, and commit-time warning fires on an engaged port | none |
 | T-OA-A4 | **Derive required backends from handlers.** **IMPLEMENTED & host-tested:** `bin/ci-verify-iso-manifest.py` statically AST-scans shipped `usr/libexec/vyos/conf_mode/*.py` for `check_kmod`/`verify_kmod`/`load_kmod` and verifies every non-excluded module exists in the ISO (`tests/test_milestone1_gates.py`) | CI report; deliberately stripped dependency fails build naming handler & kmod | none |
-| T-OA-A5 | **Upstream CLI smoketests on the exact ISO.** Qualification schema and expected-failure validator implemented in `bin/qualify-iso.py`. **Board gate open:** run `vyos-1x` CLI smoketests on a booted board with the next CI image | Pass/fail list published with the snapshot; no unreviewed failure | A1–A3, B6 |
+| T-OA-A5 | **Upstream CLI smoketests on the exact ISO.** Qualification schema and expected-failure validator implemented in `bin/qualify-iso.py`. A first run on `2026.12.08-1039-frontier` (DUT1) failed mostly because of the bench configuration and led to fixes `e5d56ef5`, `affab376`, `628dae1f`, `81ef37f9` and `bfbe4ad9`. `bin/testrig-smoketest.sh` now runs the tests on a plain router configuration, repeats a failed file once and restores the configuration. **Full run in progress** on `2026.12.10-0229-frontier` (DUT2, 112 files). Expected failures on this hardware: `test_interfaces_ethernet.py` (RFS, ring buffer) and `test_load-balancing_haproxy.py` (IPv6 address on a port without a cable) | Pass/fail list published with the snapshot; no unreviewed failure | A1–A3, B6 |
 
 #### Workstream B: image contract and CI
 
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
-| T-OA-B1 | **Required-package gate.** **IMPLEMENTED & negative-tested:** `accel-ppp-ng` and `jool`/`nat-rtsp`/`vyos-ipt-netflow` build/cache failures are fatal in `bin/ci-build-packages.sh`, and `bin/ci-check-required-packages.sh` (wired into `bin/ci-pick-packages.sh`) fails naming any missing or corrupt `.deb` (`tests/test_milestone1_gates.py`) | Negative test passing for all 7 required `.deb`s; next CI build verifies live | A1–A3 |
+| T-OA-B1 | **Required-package gate.** **IMPLEMENTED & negative-tested:** `accel-ppp-ng` and `jool`/`nat-rtsp`/`vyos-ipt-netflow` build/cache failures are fatal in `bin/ci-build-packages.sh`, and `bin/ci-check-required-packages.sh` (wired into `bin/ci-pick-packages.sh`) fails naming any missing or corrupt `.deb` (`tests/test_milestone1_gates.py`) | Negative test passing for all 7 required `.deb`s; verified in the published snapshot and the candidate | A1–A3 |
 | T-OA-B2 | **Post-ISO manifest assertion.** **IMPLEMENTED & host-tested:** `bin/ci-verify-iso-manifest.py` runs inside `bin/ci-build-iso.sh` before artifact move/publish, asserting installed packages/modules/handlers and emitting `.packages.txt`, `.modules.txt`, `.dpkg-status`, and `.release-manifest.json` (`auto-build.yml` uploads & publishes all) | Deliberately incomplete ISO fails before publication; manifest attached to snapshot | A4, B1 |
-| T-OA-B3 | **Restore upstream `vyos-1x` unit tests.** **IMPLEMENTED in `bin/ci-setup-vyos1x.sh`:** replaced `true` stub with `unshare --net bash -ec "ip link set lo up && PYTHONPATH=python/ python3 -m nose2 -v"` so port-8080 probes run in an isolated netns. **CI gate open:** confirm green on next CI build | Tests execute in CI and gate publication; a failing test aborts packaging | none |
+| T-OA-B3 | **Restore upstream `vyos-1x` unit tests.** **IMPLEMENTED in `bin/ci-setup-vyos1x.sh`:** replaced `true` stub with `unshare --net bash -ec "ip link set lo up && PYTHONPATH=python/ python3 -m nose2 -v"` so port-8080 probes run in an isolated netns. **CI gate PASSED:** 432 tests ran in the build of `2026.12.10-0229-frontier` | Tests execute in CI and gate publication; a failing test aborts packaging | none |
 | T-OA-B4 | **Pin inputs and record them.** **IMPLEMENTED:** `VYOS_BUILD_COMMIT=22325421cc64772cae9f358593874641d4bffcf2` pinned in `versions.lock` and consumed by both `build_iso` and `publish` in `.github/workflows/auto-build.yml`; resolved revisions recorded in `.release-manifest.json` | Two builds from the same inputs produce the same package manifest | none |
 | T-OA-B5 | **Upstream `vyos-1x` refresh cadence.** **REBASED (`908f67c4` → `f307bdf3`, +175 commits to `rolling` HEAD):** retired superseded patches `015` (T9638 `lscpu --json`) and `060` (T9635 native `kdump` auto default); shifted ASK2 interface migrations to `36-to-37`/`37-to-38` behind upstream T6513 (`35-to-36`, run idempotently in `37-to-38`); refreshed `010`, `031` (fixed `test_configd_inspect` `Config()` in `verify`), `059`, and `system_hardware_fan.py`; updated `Makefile` pylint CLI disable override for Trixie pylint 3.x. Base commit and `base_age_days` recorded automatically in `.release-manifest.json`; pinned + rolling checks active in `patch-rot-check.yml`. **CI + B6 board gate open.** | A refresh passes patch roundtrip, host gates and B6; base age recorded at each release | B3, B4 |
-| T-OA-B6 | **Exact-image qualification.** **Tooling IMPLEMENTED & host-tested (`bin/qualify-iso.py`):** generates SHA256-bound qualification templates and enforces cold-boot + PASS across `ask-check`, `offload-quick`, A5, D1–D3 and G1. **Board gate open:** execute against the next CI image | One record per published snapshot: image SHA256, rig, boot type and results (§6) | A5, D1–D3, G1 |
+| T-OA-B6 | **Exact-image qualification.** **Tooling IMPLEMENTED & host-tested (`bin/qualify-iso.py`):** generates SHA256-bound qualification templates and enforces cold-boot + PASS across `ask-check`, `offload-quick`, A5, D1–D3 and G1. **Board gate in progress** on `2026.12.10-0229-frontier` | One record per published snapshot: image SHA256, rig, boot type and results (§6) | A5, D1–D3, G1 |
 | T-OA-B7 | **Provenance.** **IMPLEMENTED & host-tested:** `bin/ci-build-iso.sh` emits `.iso.sha256` and minisign-signed `.release-manifest.json.minisig`, `auto-build.yml` publishes them, and `README.md` publishes key ID `982AD6F93125C828`, public key, and clean-machine verification commands | Clean machine verifies an ISO using only `README.md` | none |
 | T-OA-B8 | **Fix stale harness test.** **CLOSED:** updated `test_runner_uses_flattened_paths_and_collects_by_default` in `tests/_harness_tests.py` to expect `-B` and `PYTHONDONTWRITEBYTECODE=1` emitted by `tests/run_test.py` | Host harness passes (`pytest -p pytester -q --noconftest tests/_harness_tests.py`) | none |
 | T-OA-B9 | **strongSwan `6.1.0` security bump & weekly advisory patch-rot radar.** **IMPLEMENTED & locally built (`6.1.0-2+vyos0`):** `bin/ci-build-strongswan.sh` builds pinned `debian/6.1.0-2` (`1dd7e0f9c3e2`) + rebased VyOS DMVPN/VICI/ML-KEM patches (`data/strongswan-patches/0001..0005`) + `python3-vici`, enforced as `>= 6.1.0-` in `bin/ci-check-required-packages.sh` and `bin/ci-verify-iso-manifest.py`, with IKEv1 disabled by default and `vyos-1x-065-strongswan-610-ikev1-warning.patch` updating `vpn_ipsec.py` warnings (`plans/STRONGSWAN-6.0.7-CVE-AUDIT.md`); weekly advisory watch-list radar + fixup gate added to `.github/workflows/patch-rot-check.yml`. **Board gate passed except DMVPN:** IKEv2/VTI with hybrid `x25519`+ML-KEM-768 on IKE and on rekeyed ESP SAs, and the 065 IKEv1 warning, verified on `2026.12.07-1006-frontier` against dell2 (strongSwan 6.1.0, OpenSSL 3.6.5); `systemctl --failed` is empty (`strongswan-starter` dropped, `b1a5fe7f`) | Next CI ISO ships `strongswan 6.1.0-2+vyos0` (enforced by B1/B2) and passes IPsec IKEv2 + IKEv1-warning check on DUT1 | none |
@@ -975,44 +957,65 @@ flowchart TD
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
 | T-OA-C1 | **Vendor-reference capability map.** Map vendor ASK `mono-1.7.2` capabilities (`docs/flowtable/README.md` and per-feature docs) to §1.2 or an evidenced non-goal (transit ESP, GRE, IPIP, 6in4, stacked VLAN, multicast limits, PPPoE session bridging/relay, fragment flows). This is a scope reference, not a parity commitment. | Useful mapping and evidence in `ASK2-VENDOR-PARITY.md`; no feature is required solely to match the vendor | none |
-| T-OA-C2 | **Inline IPsec in VyOS (G9 / Tier 1.5 + strongSwan integration).** Replace the `-EOPNOTSUPP` stub in `ask_xfrm_state_add()` (`kernel/ask/oot-modules/ask/ask_xfrm.c`) using either Tier 1.5 (`dpaa_steer` → CAAM QI `caam_qi_ext_consumer_register()`, §4.8 item 2) or Tier 2 (`FMan→CAAM→FMan`, G9) — record the architectural choice before coding. Add VyOS `hw_offload` swanctl template generation for eligible CHILD_SAs only. **Explicitly account for CAAM A24a:** AES-GCM remains refused in hardware (software fallback) until A24a is independently resolved, so initial HW offload covers tunnel-mode AES-CBC-SHA256 only | T-M6-4 gates pass; strongSwan negotiates `hw_offload`; ineligible/GCM SAs fall back cleanly to SW; peer interop; paired throughput vs `.106` and `F1`; `test_ipsec_offload_available` in `tests/ask2_offload.py` passes with xfail removed | D4 |
+| T-OA-C2 | **IPsec fast path (G9): FMan→SEC→FMan.** Chosen from the measurements in `ASK2-IPSEC-OFFLOAD-PLAN.md` §2c: SEC encrypts 9.2 Gbit/s in total, and a faster software setting does not exist. Order: frames through an O/H port (works on DUT2 with the missing enable bit set by hand, 506 of 506, §2e there; the driver fix is on `dpaa1`), O/H→SEC→O/H with a fixed key (works in a bench test, §2f there; the packed `struct ipsec_encap_pdb` is on `dpaa1`), the SA lifecycle in `ask_xfrm_state_add()`, then the ESP class and the post-decrypt SA check. The work lands on `dpaa1` first and reaches `trixie` from there. Fallback if the O/H port cannot work: `dpaa_steer` with AES on the CPU | Each step passes on a cold boot before the next starts. At the end: peer interoperability, ESN and anti-replay, rekey and expiry, NAT-T, PMTU and fragments, IPv4 and IPv6, no repeated sequence number under load, no forwarding under another SA's policy, clean fallback to software, paired throughput and CPU load; strongSwan negotiates `hw_offload`; `test_ipsec_offload_available` passes with the xfail removed | D4 |
 | T-OA-C3 | **Select ASK2 capability research.** Use the §1.2 gap list and C1 map to select valuable R&D targets; execute selected T-M6 work in §3.1 order through the §4.6.5 acceptance contract. Gaps may remain open without blocking Frontier qualification. | Each selected target passes §4.6.5 or is closed with an evidenced no-go; no blanket vendor-parity gate | C1 |
 
 #### Workstream D: reliability and lifecycle
 
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
-| T-OA-D1 | **SGMII link loss (GitHub `#53`, open on the published baseline).** 1G RJ45 ports (`eth0`–`eth2`) lose link after warm reboot / 16–24 h uptime. Validate `08eda472` (RX/TX lane reset, link-stuck watchdog, `fsl,lane-macs`) on a Frontier candidate | N cold + N warm reboot cycles (N declared first, min 20) on all 5 ports with link up every time, plus `>=48 h` soak including a warm reboot; record boot type, image SHA and watchdog counters | none |
-| T-OA-D2 | **Upgrade, rollback and installed-eMMC acceptance.** Fresh USB install to eMMC, upgrade via `add system image`, rollback to previous qualified Frontier snapshot; config, `/config/interface-mapping.json`, offload config and `ask-check` survive each boot (operator installs images, §6) | Pass on the exact image | none |
-| T-OA-D3 | **Dataplane state transitions under traffic.** Exercise `S0→S1→S0` and `S1→S0→S2→S0→S1` under traffic with per-interface mutex; validator keeps rejecting ASK+VPP on one port (repeat S2 leg after E3) | 100-cycle loop, byte-exact `pcd-snapshot diff` at S0, MURAM/FQ/BMan flat, 0 kernel errors | none |
+| T-OA-D1 | **SGMII link loss (GitHub `#53`).** 1G RJ45 ports (`eth0`–`eth2`) lost link after warm reboot / 16–24 h uptime. The fix `08eda472` (RX/TX lane reset, link-stuck watchdog, `fsl,lane-macs`) is in the published snapshot; its long-run check is open. **Reboot cycles PASSED** on `2026.12.08-1039-frontier` with `bin/testrig-reboot-links.sh` (N=20 declared first): 20 warm and 20 cold boots, eth0 up at 1G and eth3/eth4 at 10G every time, SerDes `link_resets=0` on every lane, no kernel errors besides the known OH-port `fman_port_probe` message. eth1/eth2 have no cable on DUT1, so the other two SGMII ports are unverified. **`#54` verified** on `2026.12.10-0134-frontier` (DUT2, cold boot): with the far end's link off, eth3 shows no carrier, and it returns with the far end, with 0 lane resets. **Running:** the 48 h soak with a warm reboot at half time on `2026.12.10-0229-frontier`, which has PR `#55` (XFI lanes watched, flap-storm reset, patch 4005 removed, GitHub `#54`); DUT1, cold boot, started 2026-12-10 04:33 UTC, `bin/testrig-mixed-soak.sh`. **Gate before `main`:** 4005 was added for a copper ASF-10G-T module that showed no link without it; a tester with that module must confirm link on pre-release `2026.12.10-0229-frontier` (delete the pre-release and its tag afterwards). A fallback limited to copper modules is prepared and compiled, not board-tested; it is used only if the module shows no link | N cold + N warm reboot cycles (N declared first, min 20) on all 5 ports with link up every time, plus `>=48 h` soak including a warm reboot; record boot type, image SHA and watchdog counters | none |
+| T-OA-D2 | **Upgrade, rollback and installed-eMMC acceptance.** Fresh USB install to eMMC, upgrade via `add system image`, rollback to previous qualified Frontier snapshot; config, `/config/interface-mapping.json`, offload config and `ask-check` survive each boot (operator installs images, §6). **Upgrade and rollback PASSED** on `2026.12.08-1039-frontier`: `add system image` from `2026.12.07-2030-frontier`, then default-boot back to 2030 and forward to 1039 (warm reboots); the 85 config commands are identical on both images, `/config/interface-mapping.json` is unchanged, 16 offload lines kept, `ask-check` 0 FAIL and eth0/eth3/eth4 up on every boot. Remaining: the fresh USB install to eMMC (operator) | Pass on the exact image | none |
+| T-OA-D3 | **Dataplane state transitions under traffic.** Exercise `S0→S1→S0` and `S1→S0→S2→S0→S1` under traffic with per-interface mutex; validator keeps rejecting ASK+VPP on one port (repeat S2 leg after E3) | 100-cycle loop, byte-exact `pcd-snapshot diff` at S0, MURAM/FQ/BMan flat, 0 kernel errors. **S0↔S1 PASSED** on `2026.12.08-1039-frontier` with `bin/testrig-dataplane-cycle.sh`: 100 cycles on eth3 under 2 Gbit/s iperf3, `pcd-snapshot diff` byte-clean at every S0, MURAM exact at both ends (S1 59020, S0 50199), FE ehash hits in every S1, eth3 bpool 1923-4051 with no trend, 0 new kernel errors. **S1→S0→S2→S0→S1 PASSED** on `2026.12.09-2155-frontier` (DUT2, cold boot, `VPP=1`): 100 cycles, 0 failures, MURAM exact, ASK+VPP on one port refused in both directions, 18 of 1000 pings through VPP lost. `nf_flow_table_offload: alloc failed err=-12` appears while VPP owns the port or just after the hand-back; the flow stays in software and memory is flat. **Repeated on `2026.12.10-0229-frontier`** (DUT2, cold boot), which adds patches 4028 and 4029 and PR `#55`: 99 cycles passed, MURAM exact, 20 of 1000 pings through VPP lost, no new kernel errors, `ask-check` 0 FAIL at the end. Cycle 55 was reported as failed (`no-hw-hits`), but it was a wrong reading: a route change replaced both flows between the two counter readings and they were back in hardware 1 ms later. The script now samples again (`418a1cf9`) | none |
 | T-OA-D4 | **Frontier safety blockers.** IPsec DPAA wedge **CLOSED** by `F-338`: `qm_set_memory()` zeroed QMan FQD/PFDR memory through a cacheable mapping without a cache clean on arm64 (upstream regression `97777078d695`), and write-backs after `INIT_PFDR` erased PFDR free-list nodes; on `2026.12.07-0628-frontier` plain, NAT-T, IPv6 and un-clamped fragmented ESP each wedged 0/10 cold-boot cycles (30/30 unpaced runs) with 0 zeroed nodes per boot, against 5/10 for plain ESP before. Keep the `qm_set_memory()` clean across kernel rebases (T-FR-Q3); close WGFP spread+P6 1-in-57 FMan wedge (§5) before default-on spread | Each §5 row closed, or affected feature stays default-off and outside claims | none |
-| T-OA-D5 | **Qualified-snapshot soak.** Mixed-profile soak (routed v4/v6, NAT, VLAN, PPPoE, WireGuard, bridge) `>=24 h` on a Frontier candidate with periodic `ask-check` | 0 kernel errors, MURAM/BMan drift flat, no link loss | D1 |
+| T-OA-D5 | **Qualified-snapshot soak.** **Running** on `2026.12.10-0229-frontier` as part of the D1 soak (48 h, DUT1, cold boot). Mixed-profile soak (routed v4/v6, NAT, VLAN, PPPoE, WireGuard, bridge) `>=24 h` on a Frontier candidate with periodic `ask-check` | 0 kernel errors, MURAM/BMan drift flat, no link loss | D1 |
 
 #### Workstream E: VPP / AF_XDP qualification
 
-P2–P4 were measured on VPP 25.10. On VPP 26.10 these are new qualification
+P2–P4 passed on VPP 25.10. On VPP 26.10 these are new qualification
 gates, not inherited results (`VPP-AFXDP-ZC-FULLSPEED.md`, T-FR-V3).
 
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
 | T-OA-E1 | **P5 / T-M4-4e.** Per-NAPI batched flush (D8); single stream `>=3.0 Gbit/s` for 60 s; TRex S2 NDR | Measured on the qualified VPP 26.10 snapshot with loss criterion declared; raw data kept | T-FR-V3 |
 | T-OA-E2 | **P6 multi-worker decision (D9).** Record decision; if S2 stays single-queue by construction, state it in the snapshot notes | Decision recorded with measurement | E1 |
-| T-OA-E3 | **P7 / T-M4-5a/4g.** Fold into `vyos-1x-010-vpp-platform-bus.patch` and add cold-boot image gate; promote `specs/vpp-dpaa1-ls1046a-spec.md` from DRAFT and label 2.47 Mpps unmeasured until measured; refresh or archive `plans/VPP.md` | Cold-boot image gate passes; spec and plan agree with measurements | E1, E2 |
+| T-OA-E3 | **P7 / T-M4-5a/4g.** Fold into `vyos-1x-010-vpp-platform-bus.patch` and add cold-boot image gate; promote `specs/vpp-dpaa1-ls1046a-spec.md` from DRAFT. Done: `plans/VPP.md` rewritten; the 2.47 M figure removed from the public documents, because it counted VPP polls, not packets | Cold-boot image gate passes; spec and plan agree with measurements | E1, E2 |
 
 #### Workstream F: evidence and claims
 
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
 | T-OA-F1 | **Optional reference benchmark vs `we-are-mono/vyos` ISO.** Boot the published vendor ISO (SHA256 verified) and a Frontier snapshot on the same DUT/rig; run 16×6 `iperf3`, TRex NDR/PDR, 64 B flow-scaling ladder, WireGuard, PPPoE, VLAN, bridge and completeness battery. Method in `ASK2-VENDOR-PARITY.md`; raw data kept, no trimming; operator installs images (§6). This is an evidence source, not a feature-parity target. | Paired results per cell under one stated loss criterion; gaps inform research but do not block Frontier qualification | A, B6, D1, G1 |
-| T-OA-F2 | **Claim hygiene.** **(a), (b), (c) DONE in `README.md`** (`0.0044%` loss at `303,104` flows under `<=0.01%` criterion; best-of-5/3 selection rule + separate single-stream `1.32/3.24` vs 4-stream `4.70/4.77` WireGuard; `ask.ko` accurately described as out-of-tree + in-kernel FMan PCD). **Remaining:** (d) verify every documented offload default against `show offload config` on the next exact ISO; (e) never cite vendor deployment-scale claims as evidence | Every public figure traces to a run with criterion and selection rule; README and plans match the exact ISO | none |
+| T-OA-F2 | **Claim hygiene.** **(a), (b), (c) DONE in `README.md`** (`0.0044%` loss at `303,104` flows under `<=0.01%` criterion; best-of-5/3 selection rule + separate single-stream `1.32/3.24` vs 4-stream `4.70/4.77` WireGuard; `ask.ko` accurately described as out-of-tree + in-kernel FMan PCD). **(d) DONE on `2026.12.10-0229-frontier`** (DUT1: the six kill switches are on, `offload_delay_ms` is 0, `max_flows` is 262144, RPS is off. `CLI-AND-TOOLS.md` was wrong about RPS and the factory delay and did not mention the 16-packet limit; corrected). **Standing rule:** (e) never cite vendor deployment-scale claims as evidence | Every public figure traces to a run with criterion and selection rule; README and plans match the exact ISO | none |
 | T-OA-F3 | **Frontier evidence bundle.** **CI wiring IMPLEMENTED** in `bin/ci-build-iso.sh` and `.github/workflows/auto-build.yml` (publishes `.iso`, `.minisig`, `.sha256`, `.release-manifest.json`, `.release-manifest.json.minisig`, `.packages.txt`, `.modules.txt`, `.dpkg-status`). Attach B6 qualification record and optional F1 reference table once generated | Bundle attached to each published snapshot | B2, B6, B7, F2 |
 
 #### Workstream G: regression and performance evidence
 
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
-| T-OA-G1 | **Regression gates.** **Host gate IMPLEMENTED & PASSING (`bin/ci-lead-regression-gate.sh`):** runs `bin/test-fixups.sh`, G7 Track 0, G10 QoS CLI, SGMII CDR, auto-flowtable (`058`) & NetFlow (`064`) checks, syntax checks, `test_milestone1_gates.py`, fan and harness pytest suites. **Board smoke open:** run in B6 on the next exact image | Runs in B6 on the exact image; regression blocks publication | none |
+| T-OA-G1 | **Regression gates.** **Host gate IMPLEMENTED & PASSING (`bin/ci-lead-regression-gate.sh`):** runs `bin/test-fixups.sh`, G7 Track 0, G10 QoS CLI, SGMII CDR, auto-flowtable (`058`) & NetFlow (`064`) checks, syntax checks, `test_milestone1_gates.py`, fan and harness pytest suites. Board smoke (`ask-check`, offload-quick 20/20 in hardware) passed on `2026.12.08-1039-frontier`. **Open:** repeat on `2026.12.10-0229-frontier` | Runs in B6 on the exact image; regression blocks publication | none |
 | T-OA-G2 | **Scale and QoS evidence on candidate images.** Re-run flow-scaling ladder (`262,144` directions default vs vendor `32,768`) and QoS phases under F2 criteria | No regression vs `ASK2-FLOW-SCALING-PLAN.md` and `ASK2-QOS-CEETM-PLAN.md`; optional reference results included in F1 | none |
+
+### 4.12 Two channels: rolling and trixie
+
+Frontier publishes two channels side by side so users can compare them. `rolling` builds exactly what upstream VyOS rolling has at build time: Debian 12, its kernel (within `KERNEL_SERIES`), its package versions and vyos-1x rolling HEAD, plus board support and ASK2. `main` publishes it. `trixie` builds the newest of everything: Debian 13, Linux 7.4, strongSwan, OpenSSH, squid and wireguard-tools from source. Images are `vyos-<date>-<HHMM>-rolling-arm64.iso` and `vyos-<date>-<HHMM>-trixie-arm64.iso`. A fix that applies to both goes to both branches.
+
+Kernel: `trixie` stays on the pinned `7.4-rc6` until Linux 7.4 is released, then moves to `7.4` and its stable updates. -trixie publishes and qualifies on `7.4-rc6`; the move to 7.4 final re-runs the gates.
+
+Publish gates for -trixie, the same as -rolling: the link-flap fix verified on a board, a 48-hour soak on the candidate image, smoketests with no failure beyond the known ones, plus TX-3 and one channel switch -rolling to -trixie to -rolling (TX-8). The other TX items are follow-ups and do not hold a publish.
+
+| ID | Work | Done when |
+|---|---|---|
+| TX-1 | **Reproducible inputs.** `versions.lock` pins the kernel, vyos-build, strongSwan, OpenSSH and wireguard-tools (done). Still open: VyOS repository packages (`FEED_PACKAGE_PINS` as on `rolling`) and the Debian package snapshot the image is built from | Two builds from one commit give the same package list |
+| TX-2 | **Build host independence.** CI runs inside a hand-made Debian 13 tree at `/mnt/builds/trixie-work/builder` that no script recreates | A script builds that tree from scratch, and a build from the recreated tree passes |
+| TX-3 | **Full VyOS smoketests.** Every file that fails on `trixie` but passes on `rolling` is fixed. Files that fail on both are tracked in §5 | Smoketest summary on the exact image, compared file by file with `rolling` |
+| TX-4 | **Debian 13 defaults.** Settings and permissions that Debian 13 moved between packages (found so far: sysctl protections, `ping` capability, HAProxy reload, group IDs, login records) | `sysctl -a`, file capabilities, users and groups and enabled units match `rolling` except for listed, intended differences |
+| TX-5 | **WireGuard speed.** WGFP encrypting is 4 to 7 % slower than on `rolling` (different boards). Measure both images on the same board, then find the cause | Same-board difference within run-to-run noise, or an explained and accepted difference |
+| TX-6 | **Kernel 7.4 final.** Move from `7.4-rc6` to `7.4`, re-run fixups and roundtrip. Not a publish gate: -trixie publishes on `7.4-rc6`, unlabelled | `bin/test-fixups.sh` and `bin/kernel-roundtrip.sh verify` pass on 7.4 |
+| TX-7 | **Silicon qualification.** The same evidence as a `rolling` release: offload-quick 20/20 in hardware, WireGuard rounds with zero unconfirmed transmits, 48-hour mixed run with a reboot, cold-boot churn, PPPoE churn, IPsec bulk test, `ask-check` | `bin/qualify-iso.py` record complete for the exact image |
+| TX-8 | **Upgrade path and channel switch.** `add system image` from the published snapshot, and between channels in both directions, keeps config, users, keys, DHCP leases, `/config` group ownership (vyos-1x 074) and the boot environment; the update check offers only newer versions (077) | Upgrade, rollback and both switch directions tested on a board |
+| TX-10 | **One feed per channel.** `version.json` on `main` serves -rolling; `version-trixie.json` on `trixie`, written by the trixie publish job, serves -trixie. vyos-1x 077 maps either configured feed to the running image's train, so a channel switch also switches feeds. Implemented; verify on the first trixie publish | A -rolling install is offered only -rolling builds and a -trixie install only -trixie builds |
+| TX-9 | **Clean-up.** Agent files, specs and scripts that assume Debian 12 or Linux 6.18; migration helpers no longer needed | `rg` for `bookworm`, `deb12` and `6.18` outside the archive finds only intended history |
 
 ## 5. Open defects and limitations
 
@@ -1023,12 +1026,14 @@ preserved in `archive/ASK2-EDGE-CHANNEL-PROPOSAL.md` and summarized in §1.4.
 
 | Item | Remaining issue / next gate |
 |---|---|
-| Image ships handlers without their backends (`2026.12.04-0524-rolling`) | `nat64` (`jool`), `flow-accounting netflow` (`ipt_NETFLOW`) and `conntrack modules rtsp` (`nf_conntrack_rtsp`/`nf_nat_rtsp`) lack shipped backends (§1.3). Next gate: T-OA-A1..A4, T-OA-B1..B2 |
 | Linux 7.3.x ASK2 patch port | Stacked replay of the full CI stack on 7.3.8 rejects 4 of 122 patches (vyos-build `0001`, `120`, `155`, `4015`) and `flow_offload_tuple.out.hw_ifidx` is removed; fixups not reached; no build or boot was run. Next gate: T-FR-K1/K2 |
 | WGFP arm64 SIMD API on Linux 7.x | `kernel_neon_begin()` / `kernel_neon_end()` now require explicit FPSIMD state or scoped API; private assembly prototypes also differ on 7.4-rc5. Static compile probe only, not a full build. Next gate: T-FR-K5 |
-| VPP 26.10 patch and AF_XDP port | 27/40 VyOS patches apply to `stable/2610` (24/40 on `master`) in `bin/vpp-patch-replay.sh`; `af_xdp` plugin changed substantially. No package build or board test. Next gate: T-FR-V1/V3 |
-| SGMII 1G link loss after warm reboot (GitHub `#53`, `eth0`–`eth2`, SerDes 1 / GPY115C) | Link drops after warm reboot and ~16–24 h uptime. Fix `08eda472` landed after `2026.12.04-0524-rolling` and lacks qualification on a Frontier snapshot. Next gate: T-OA-D1 |
-| `strongSwan 6.0.7` vs `6.1.0` CVE exposure | **Remediated in CI/packaging (`plans/STRONGSWAN-6.0.7-CVE-AUDIT.md`):** bumped to `strongswan 6.1.0-2+vyos0` (`bin/ci-build-strongswan.sh`, IKEv1 disabled by default, `vyos-1x-065` warning, `6.1.0-` enforced by B1/B2). IKEv2/VTI with hybrid `x25519`+ML-KEM-768 on IKE and on rekeyed ESP SAs, and the 065 IKEv1 warning, verified on `2026.12.07-1006-frontier` against dell2 (strongSwan 6.1.0, OpenSSL 3.6.5). Next gate: DMVPN |
+| VPP 26.10 patch and AF_XDP port | All 40 VyOS patches are rebased; the `af_xdp` plugin changed substantially and has been reviewed in source only (T-FR-V3). No package build or board test. Next gate: T-FR-V1 (packages), T-FR-V3 |
+| SGMII 1G link loss after warm reboot (GitHub `#53`, `eth0`–`eth2`, SerDes 1 / GPY115C) | Link dropped after warm reboot and ~16–24 h uptime. Fix `08eda472` is in the published snapshot; 20 warm and 20 cold boots passed on `2026.12.08-1039-frontier`. `eth1`/`eth2` have no cable on the rig. Next gate: the 48 h soak (T-OA-D1) |
+| SFP+ port shows link without a partner (GitHub `#54`) | Caused by patch 4005, which the published snapshot still has. Removed on `rolling`; verified on DUT2. Next gate: a copper ASF-10G-T module must still link (T-OA-D1), then merge to `main` |
+| VPP on DPAA1 ports can panic the kernel (published snapshot) | Two causes, both fixed on `rolling` and tested on DUT2: VPP's wakeup polled another CPU's QMan portal (`d150e776`), and a refused zero-copy attach fell back to copy mode without a lock (`61593500`). Until the merge, do not use VPP on the published snapshot for production traffic |
+| VPP accepts an MTU the port cannot receive | With default buffers a VPP port receives frames up to 1792 bytes (MTU 1766). A larger MTU in the same commit as VPP is accepted and large frames are lost. Patch ready, goes in after the merge (§4.5) |
+| `strongSwan 6.0.7` vs `6.1.0` CVE exposure | **Remediated (`plans/STRONGSWAN-6.0.7-CVE-AUDIT.md`):** bumped to `strongswan 6.1.0-2+vyos0` (`bin/ci-build-strongswan.sh`, IKEv1 disabled by default, `vyos-1x-065` warning, `6.1.0-` enforced by B1/B2); in the published snapshot. IKEv2/VTI with hybrid `x25519`+ML-KEM-768 on IKE and on rekeyed ESP SAs, and the 065 IKEv1 warning, verified on `2026.12.07-1006-frontier` against dell2 (strongSwan 6.1.0, OpenSSL 3.6.5). Next gate: DMVPN |
 | WGFP spread + P6 FMan wedge (`.106`) | Under saturated WireGuard spread + P6 (`wgfp_rx_fast=2`), ~1 in 57 runs wedges FMan globally (`fmfp_extc=0x80000000`, `ehash_sync_wedged`, cold power-cycle required) and ~1 in 56 black-holes one stream. Blocks default-on spread + P6. Next gate: `sercap.py` serial FPM capture under T-OA-D4 |
 | IPv6 fragment-ID reuse (`8fd38128`) | Non-TCP oversize IPv6 flows are limited to one HW-fragmenting flow per egress address pair (`ask_v6frag_*` in `ask_flow.c`; TCP exempt via MSS clamping); `ipv6_hw_frag=0` opt-out stays. Next gate: 2-flow silicon verification check |
 | F-308 `vlan-port-9k` bidir residual | `ask_align_gate()` holds margin `256` above MTU 3000 to avoid SG drops (MTU 1500 `vlan-port` wins `+23.7%`/`+20.9%` at margin `260`); at MTU 9000, `vlan-port-9k` bidir trails DUT2 by `-3.5%`/`-2.9%` (`14.5/14.5` vs `15.1/14.9`). Tracked in `ASK2-JUMBO-MTU-PLAN.md` |
@@ -1039,8 +1044,8 @@ preserved in `archive/ASK2-EDGE-CHANNEL-PROPOSAL.md` and summarized in §1.4.
 | CR-007 / `ask_vlan_cc.c` residual cleanup | Remove residual `ask_vlan_cc.c` teardown/stat shims and dead bookkeeping in Phase 2 consolidation (§4.3) |
 | F-122 repeat-engage lifecycle confirm | Idempotence code exists; confirm repeat engage across remaining ports (`eth0`/`eth1`/`eth2`, §4.2) |
 | VPP ZC refill under flood | Flood can freeze refill and drain pool; separate VPP track (`VPP-AFXDP-ZC-FULLSPEED.md`, T-OA-E1–E3) |
-| A448 stats-scan latency (`ask_stats_scan_fn`, F-315) | With `FAIR_GROUP_SCHED` every service competes at the root at about nice 0, so the nice -20 `ask_ctrl_wq` worker gets ~99 % of a CPU while it scans. `3be967da` (32-chunk slices) still held a CPU 9-25 ms; a nice -20 probe waited up to 60 ms at 131,072 flows on `2026.12.07-1006-frontier` (was 112 ms). `1be4221e` bounds each run to one jiffy and anchors the period to the pass start. Next gate: same cold-boot 131,072-flow dual-TRex run with `schedprobe`, worst wait well under 10 ms |
-| VyOS `vti-up-down` commit deadlock (upstream, present in `rolling`) | One commit deleting `vpn ipsec` and its VTI while the SA is up: `vpn_ipsec.py` stops strongSwan synchronously, charon's `vti-up-down` down hook calls `wait_for_commit_lock()`, and both wait until the 90 s stop timeout; strongSwan is killed and left failed with stale ESP states and `if_id` policies. Fix candidate: skip the commit-lock wait for down events (the up/down DB has its own lock since T8975) |
+| A448 nice -20 latency (`ask_ctrl_wq`) | **Fixed by `c96c44c7`, verified on `2026.12.08-1039-frontier` (cold boot, DUT1).** The board runs `preempt=none`, so a non-yielding walk held its CPU at any priority, and at nice -20 a yield point does not let a woken task in. `ask_flow_walk_resched()` pauses every 1024 flows under `ask_flow_lifecycle_lock`, which every production unlink holds; the neighbour collect and all `__ask_flow_flush_matching_status()` walks use it; the neighbour and dev/FDB/FIB/PPPoE work items run on the nice-0 `ask_walk_wq`. First ladder after a cold boot: nice -20 probe max 16.0/12.5/19.0/11.6 ms, 0 waits over 50 ms (was 113.6 ms). Ten forced full neighbour walks over 131,072 flows: 135-196 ms on-CPU each with 100-131 yields at nice 0, probe max 19.86 ms. Cost: a walk now takes ~140 ms on-CPU instead of ~114 ms, and flow inserts and removals wait for it. Nice-0 upstream nf work (flowtable GC, rhashtable resize) still causes 10-28 ms waits. Open: A14 neighbour-change regression on this image |
+| VyOS `vti-up-down` commit deadlock (upstream, present in `rolling`) | One commit deleting `vpn ipsec` and its VTI while the SA is up: `vpn_ipsec.py` stops strongSwan synchronously, charon's `vti-up-down` down hook calls `wait_for_commit_lock()`, and both wait until the 90 s stop timeout; strongSwan is killed and left failed with stale ESP states and `if_id` policies. Fixed in `data/vyos-1x-068`: down events skip the commit-lock wait (they read no config; the up/down DB has its own lock). DUT A/B on `2026.12.07-2030-frontier`: patched hook stops strongSwan in under 1 s with 0 states and 0 policies left; original hook 93 s, SIGKILL, unit failed, 2 states and 3 policies left. CI run 47930310328 built vyos-1x with it (6 debs cached). Next: report upstream (user's call) |
 | A6 residuals | Residual bidirectional retransmits and VLAN↔port MAC RX FIFO loss (`>=16.0 Gbit/s` stretch target) |
 
 ## 6. Experiment and gate rules
@@ -1064,12 +1069,16 @@ preserved in `archive/ASK2-EDGE-CHANNEL-PROPOSAL.md` and summarized in §1.4.
   DUT ULAs, not temporary raw addresses lost on commit.
 - Operator installs images. Agents publish URL only, never run `add system
   image`/`install image`. Refresh both `latest.iso` and `latest.iso.minisig`;
-  operator URL `http://192.168.1.137:8080/iso/latest.iso`.
+  the operator URL is in `.agents/local.md`.
 
 ## 7. Environment and evidence
 
 Current rig: dell1 `.112` → DUT `eth3`/`eth4` → dell2 `.113`;
 `bin/testrig-combo-matrix.sh` and `bin/testrig-offload-quick.sh`.
+Qualification runs: `bin/testrig-reboot-links.sh` (D1),
+`bin/testrig-dataplane-cycle.sh` (D3), `bin/testrig-mixed-soak.sh` (D1, D5) and
+`bin/testrig-smoketest.sh` (A5, runs on the DUT). Results go to
+`plans/frontier-scorecard.jsonl`.
 Use `ASK2-VENDOR-PARITY.md` for the current paired method and
 `ASK2-PERFORMANCE-TEST-HARNESS.md` for operational detail. Do not mix the
 archived 40-second dual-client baseline with the current 30-second `--bidir`
@@ -1085,6 +1094,7 @@ campaign. Old HELGA/heidi/LXC topology is historical only.
 | `archive/ASK2-EDGE-CHANNEL-PROPOSAL.md` | Verbatim 2026-12-06 static Frontier porting analysis (Linux 7.x, VPP 26.10, Debian 13); current tasks in §4.10 |
 | `archive/ASK2-MASTER-PLAN-2026-12-06-v2.46.0.md` | Exact v2.46.0 master-plan snapshot before Frontier rewrite |
 | `STRONGSWAN-6.0.7-CVE-AUDIT.md` | Reachability audit of strongSwan `6.1.0` CVEs against shipped VyOS `6.0.7` (`T-OA-B9`, follow-up T-FR-N2) |
+| `VPP.md` | VPP on this board: configuration, limits, checks and known issues |
 | `ASK2-BRIDGE-OFFLOAD-PLAN.md` | Remaining bridge design and runbook |
 | `ASK2-PPPOE-OFFLOAD-PLAN.md` | Remaining PPPoE acceptance and feature gaps |
 | `ASK2-IPSEC-OFFLOAD-PLAN.md` | Tier 1/1.5/2 runbook; must satisfy this plan's scope/architecture |
@@ -1095,7 +1105,7 @@ campaign. Old HELGA/heidi/LXC topology is historical only.
 | `ASK2-PERF-MATRIX-PLAN.md` | ASK2 capability matrix and system-metric battery |
 | `TREX-NDR-PERF-PLAN.md` | TRex NDR runner (`bin/testrig-trex-ndr.sh`) and S0/S1/S2 NDR matrix |
 | `ASK2-JUMBO-MTU-PLAN.md` | MTU 1280–9000 enablement, F-308 guard, F-316 CGR and jumbo acceptance gates |
-| `VPP-AFXDP-ZC-FULLSPEED.md` | VPP AF_XDP zero-copy follow-up (P2/P4 verified on DUT2; P5–P7 open) |
+| `VPP-AFXDP-ZC-FULLSPEED.md` | VPP AF_XDP zero-copy follow-up (P2–P4 verified on DUT2; P5–P7 open) |
 | `OFFLOAD-CAPABILITY-PLAN.md` | Vendor vs ASK2 mechanism for each remaining capability |
 | `CC-ACL-OFFLOAD-PLAN.md` | Static ACL backend (open Phase 2 drop ACL; not a Frontier qualification blocker) |
 | `DUAL-DATAPLANE.md`, `specs/ask2-vlan-cli-grammar.md` §9 | Runtime/CLI contract |

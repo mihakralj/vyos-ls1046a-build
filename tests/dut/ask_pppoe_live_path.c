@@ -87,6 +87,7 @@ struct ask_flow_key {
 	struct ask_pppoe_info pppoe_session;
 	u64 pppoe_session_epoch;
 	u32 ceetm_classid;
+	u64 xfrm_id;
 	int oif_phys_ifindex;
 } __attribute__((packed));
 
@@ -266,6 +267,7 @@ static int ask_fe_flow_publish(struct fman *owner, u8 port, const u8 *key,
  * no CEETM egress here, so no DSCP map */
 static bool session_soft_qdisc;
 static bool ask_hw_dev_has_soft_qdisc(u32 ifindex) { return session_soft_qdisc && ifindex == (u32)session_dev.ifindex; }
+static int ask_xfrm_flow_fqid(u64 id, u8 in_port, u32 *fqid) { return -EOPNOTSUPP; }	/* no IPsec here */
 static bool is_vlan_dev(const struct net_device *dev) { (void)dev; return false; }
 static struct net_device *vlan_dev_real_dev(const struct net_device *dev) { return (struct net_device *)dev; }
 static bool dpaa_ceetm_classid_is_live(struct net_device *dev, u32 classid) { (void)dev; (void)classid; return false; }

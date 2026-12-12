@@ -78,8 +78,11 @@ REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
     "openssh-server",
     "openssh-sftp-server",
     "wireguard-tools",
+    "squid",
+    "squid-common",
     "frr",
     "suricata",
+    "vyos-http-api-tools",
 )
 
 # Minimum upstream version prefix required for security-pinned packages
@@ -95,6 +98,16 @@ REQUIRED_PACKAGE_VERSION_PREFIXES: Dict[str, str] = {
     "openssh-server": "1:10.6p2-",
     "openssh-sftp-server": "1:10.6p2-",
     "wireguard-tools": "1.0.20260223-",
+    "squid": "7.8-",
+    "squid-common": "7.8-",
+}
+
+# Locally rebuilt packages whose version must carry our marker: the stock
+# package of the same name installs fine but lacks what the image needs.
+# vyos-http-api-tools +mcp carries the MCP SDK that `service https api mcp`
+# imports; stock 2.x crash-loops vyos-http-api.
+REQUIRED_PACKAGE_VERSION_MARKERS: Dict[str, str] = {
+    "vyos-http-api-tools": "+mcp",
 }
 
 REQUIRED_INSTALLED_PREFIXES: Tuple[str, ...] = (
@@ -262,6 +275,7 @@ def verify_rootfs_state(
     required_prefixes: Sequence[str] = REQUIRED_INSTALLED_PREFIXES,
     required_kmods: Sequence[str] = REQUIRED_KMODS,
     required_files: Sequence[str] = REQUIRED_ROOTFS_FILES,
+    version_prefixes: Dict[str, str] = REQUIRED_PACKAGE_VERSION_PREFIXES,
 ) -> Tuple[List[str], Dict[str, object]]:
     """Validate packages, required kmods, required files, and handler backends.
 
@@ -275,12 +289,20 @@ def verify_rootfs_state(
         if pkg not in installed_pkgs:
             errors.append(f"MISSING required installed package: {pkg}")
 
-    for pkg, min_prefix in REQUIRED_PACKAGE_VERSION_PREFIXES.items():
+    for pkg, min_prefix in version_prefixes.items():
         ver = installed_pkgs.get(pkg)
         if ver is not None and not ver.startswith(min_prefix):
             errors.append(
                 f"OUTDATED security-pinned package '{pkg}': installed '{ver}', "
                 f"expected prefix '{min_prefix}'"
+            )
+
+    for pkg, marker in REQUIRED_PACKAGE_VERSION_MARKERS.items():
+        ver = installed_pkgs.get(pkg)
+        if ver is not None and marker not in ver:
+            errors.append(
+                f"STOCK package '{pkg}' installed '{ver}', expected the local "
+                f"'{marker}' rebuild"
             )
 
     for prefix in required_prefixes:
@@ -332,6 +354,34 @@ def verify_rootfs_state(
     return errors, report
 
 
+def is_rolling(workspace: Path) -> bool:
+    """The rolling channel takes upstream's package versions at build time."""
+    text = (workspace / "versions.lock").read_text(encoding="utf-8")
+    return bool(re.search(r'^: "\$\{RELEASE_CHANNEL:=rolling\}"', text, re.M))
+
+
+def read_feed_pins(workspace: Path) -> Dict[str, str]:
+    """Return FEED_PACKAGE_PINS of versions.lock as {package: version}, none on rolling."""
+    if is_rolling(workspace):
+        return {}
+    text = (workspace / "versions.lock").read_text(encoding="utf-8")
+    m = re.search(r'^: "\$\{FEED_PACKAGE_PINS:=([^}]*)\}"', text, re.M)
+    pins = dict(line.split("=", 1) for line in m.group(1).split()) if m else {}
+    if not pins:
+        sys.exit("::error::FEED_PACKAGE_PINS missing from versions.lock")
+    return pins
+
+
+def check_feed_pins(installed_pkgs: Dict[str, str], pins: Dict[str, str]) -> List[str]:
+    """T-FR-C1: feed packages must have exactly the version in versions.lock."""
+    return [
+        f"FEED package '{pkg}' is '{installed_pkgs.get(pkg)}', versions.lock has "
+        f"'{want}'. Review the change, then update FEED_PACKAGE_PINS"
+        for pkg, want in pins.items()
+        if installed_pkgs.get(pkg) != want
+    ]
+
+
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -366,6 +416,9 @@ def _resolve_vyos1x_pin(workspace: Path) -> Dict[str, object]:
         dm = re.search(r"^VYOS1X_COMMIT_DATE=(\S+)$", text, re.M)
         if dm:
             pinned_date = dm.group(1)
+    # -rolling resolves vyos-1x's HEAD at build time (ci-setup-vyos1x.sh).
+    if os.environ.get("VYOS1X_COMMIT", pin) != pin:
+        pin, pinned_date = os.environ["VYOS1X_COMMIT"], ""
     info: Dict[str, object] = {"pinned_commit": pin}
     iso_date = ""
     v1x_repo = workspace / "vyos-build/scripts/package-build/vyos-1x/vyos-1x"
@@ -490,8 +543,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         handler_kmods = scan_handlers_dir(handlers_dir)
         errors, audit_report = verify_rootfs_state(
-            installed_pkgs, available_kmods, rootfs_files, handler_kmods
+            installed_pkgs, available_kmods, rootfs_files, handler_kmods,
+            version_prefixes={} if is_rolling(args.workspace)
+            else REQUIRED_PACKAGE_VERSION_PREFIXES,
         )
+        errors += check_feed_pins(installed_pkgs, read_feed_pins(args.workspace))
+        audit_report["error_count"] = len(errors)
 
         # Write artifacts alongside the ISO (even on failure, for forensics)
         (args.out_dir / f"{args.prefix}.dpkg-status").write_text(dpkg_text, encoding="utf-8")

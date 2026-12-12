@@ -167,10 +167,9 @@ fi
 # special handling needed here.
 
 # Shared LS1046A board patches now live under kernel/common/patches/board/.
-# Source of truth: kernel/common/patches/board/{101,4005,4006,4007,4009}.patch.
+# Source of truth: kernel/common/patches/board/{101,4007,4009}.patch.
 # These cover SFP rollball PHY EINVAL fallback (101 = former 4003), the
-# phylink in-band SFP fallback (4005), the DPAA XDP queue-index AF_XDP fix
-# (4006), the LS1046A xhci/dwc3 quirks (4007) and the OEM SFP-10G-T quirk
+# LS1046A xhci/dwc3 quirks (4007) and the OEM SFP-10G-T quirk
 # (4009). All are byte-identical to the formerly-duplicated copies under
 # data/kernel-patches/ which were removed in the legacy-path tidy.
 BOARD_PATCH_DIR=kernel/common/patches/board
@@ -871,6 +870,39 @@ else
     echo "ERROR: $NF_FLOW_WALK_PATCH missing"; exit 1
 fi
 
+# T-OA-C2: flows through an IPsec SA that ASK runs on the SEC reach ASK, which
+# steers them past the CPUs (ask.ipsec_steer). Applies after 150; needs board 4034.
+NF_FLOW_IPSEC_PATCH="$COMMON_FIXES_DIR/170-nf-flow-offload-ipsec-routes.patch"
+if [ -f "$NF_FLOW_IPSEC_PATCH" ]; then
+    echo "### Staging $(basename "$NF_FLOW_IPSEC_PATCH") (flowtable rules for offloaded IPsec routes)"
+    cp "$NF_FLOW_IPSEC_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $NF_FLOW_IPSEC_PATCH missing"; exit 1
+fi
+
+# A route-cache flush (any link, MTU or address change, an IPsec policy
+# insert, a next-hop change) makes every IPv4 dst stale. Revalidate instead
+# of tearing every flow down; real path changes still tear down. After 155.
+NF_FLOW_REVALIDATE_PATCH="$COMMON_FIXES_DIR/175-nf-flow-offload-revalidate-ipv4-route.patch"
+if [ -f "$NF_FLOW_REVALIDATE_PATCH" ]; then
+    echo "### Staging $(basename "$NF_FLOW_REVALIDATE_PATCH") (IPv4 route revalidation)"
+    cp "$NF_FLOW_REVALIDATE_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $NF_FLOW_REVALIDATE_PATCH missing"; exit 1
+fi
+
+# A flow's route for the direction opposite to the packet was looked up
+# without protocol and ports, so it ignored IPsec policy: after a policy
+# insert, reply packets re-created live flows and the covered direction
+# was offloaded in plaintext. Look the policy up with the flow's keys.
+NF_FLOW_XFRM_ROUTE_PATCH="$COMMON_FIXES_DIR/176-nf-flow-offload-route-honours-ipsec-policy.patch"
+if [ -f "$NF_FLOW_XFRM_ROUTE_PATCH" ]; then
+    echo "### Staging $(basename "$NF_FLOW_XFRM_ROUTE_PATCH") (flow routes honour IPsec policy)"
+    cp "$NF_FLOW_XFRM_ROUTE_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $NF_FLOW_XFRM_ROUTE_PATCH missing"; exit 1
+fi
+
 # Issue #53: LS1046A Lynx 10G SerDes SGMII CDR-lock recovery watchdog.
 # Wires kernel/common/files/drivers/phy/freescale/phy-fsl-lynx-10g-cdr.c into
 # drivers/phy/freescale/{Kconfig,Makefile}.
@@ -909,7 +941,7 @@ cp "$FILES_DIR/fman_pcd_fe_test.c"           "$KERNEL_BUILD/"
 
 # Write injection block to temp file (heredoc avoids all quoting issues).
 # Note: the former phylink / dpaa-xdp / xhci-ls1046a Python patchers have
-# been retired — their effects are now carried by the 4005/4006/4007 unified
+# been retired — their effects are now carried by the 4007 unified
 # diff patches staged above and applied by build-kernel.sh's patch loop.
 cat > /tmp/kernel-inject.sh << 'INJECT_EOF'
 
@@ -3220,6 +3252,12 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # F-338: arm64 cleans zeroed QMan FQD/PFDR memory to PoC (IPsec FMan-global wedge root cause).
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_338.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_qman_privmem_clean.py" "$(pwd)" 2>&1
+    # F-339: flow table on an O/H port (IPsec steering, unused unless enabled).
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_339.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_fe_oh_port.py" "$(pwd)" 2>&1
+    # F-340: qman_enqueue() reports a full ring instead of dropping the frame.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_340.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_qman_enqueue_full.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-f332-miss-rss.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_arm_table,fman_kg_arm_order 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fe-stats-lock.py" "$(pwd)" 2>&1

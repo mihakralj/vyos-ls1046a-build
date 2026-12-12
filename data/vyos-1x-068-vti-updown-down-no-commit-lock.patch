@@ -1,0 +1,19 @@
+diff --git a/src/etc/ipsec.d/vti-up-down b/src/etc/ipsec.d/vti-up-down
+index 8fa7b7c1b..eb1783163 100755
+--- a/src/etc/ipsec.d/vti-up-down
++++ b/src/etc/ipsec.d/vti-up-down
+@@ -54,7 +54,13 @@ if __name__ == '__main__':
+     openlog(ident=f'vti-up-down', logoption=LOG_PID, facility=LOG_INFO)
+     syslog(f'Interface {interface} {verb} {connection}')
+ 
+-    wait_for_commit_lock()
++    # A down event reads no config and the up/down DB has its own lock
++    # (T8975). Waiting for the commit lock here deadlocked any commit that stops
++    # strongSwan while it holds the lock (deleting `vpn ipsec` with a VTI up:
++    # vpn_ipsec.py apply() -> systemctl stop -> this hook) until systemd's stop
++    # timeout killed charon and left stale SAs and policies behind.
++    if not verb.startswith('down'):
++        wait_for_commit_lock()
+ 
+     if verb in ['up-client', 'up-client-v6', 'up-host', 'up-host-v6']:
+         with open_vti_updown_db_for_create_or_update() as db:

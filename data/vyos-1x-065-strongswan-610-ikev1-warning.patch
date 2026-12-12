@@ -1,5 +1,39 @@
+diff --git a/smoketest/scripts/cli/test_vpn_ipsec.py b/smoketest/scripts/cli/test_vpn_ipsec.py
+index 6672690b3..87ca56aed 100755
+--- a/smoketest/scripts/cli/test_vpn_ipsec.py
++++ b/smoketest/scripts/cli/test_vpn_ipsec.py
+@@ -1042,11 +1042,9 @@ def test_dmvpn(self):
+         # Passing the 'unique = never' for StrongSwan's `connections.<conn>.unique` parameter
+         self.cli_set(base_path + ['disable-uniqreqids'])
+ 
+-        # T9320: an explicit IKEv1 key-exchange must raise a deprecation warning
++        # strongSwan 6.1.0 disables IKEv1: an explicit IKEv1 key-exchange warns
+         out = self.cli_commit()
+-        self.assertIn(
+-            f'DEPRECATION WARNING: IKE group "{ike_group}" uses deprecated IKEv1', out
+-        )
++        self.assertIn(f'WARNING: IKE group "{ike_group}" configures IKEv1', out)
+ 
+         swanctl_conf = read_file(swanctl_file)
+         self.assertConfigLine(swanctl_conf, 'proposals = aes256-sha1-prfsha1-modp1024')
+@@ -1095,12 +1093,11 @@ def test_site_to_site_x509(self):
+         self.cli_set(peer_base_path + ['vti', 'bind', vti])
+         self.cli_set(peer_base_path + ['vti', 'esp-group', esp_group])
+ 
+-        # T9320: an in-use IKE group without a key-exchange still accepts
+-        # incoming IKEv1 and must raise a deprecation warning
++        # An in-use IKE group without a key-exchange must raise a deprecation
++        # warning (strongSwan 6.1.0 negotiates IKEv2 only)
+         out = self.cli_commit()
+         self.assertIn(
+-            f'DEPRECATION WARNING: IKE group "{ike_group}" has no key-exchange set\n'
+-            'and will still accept incoming deprecated IKEv1 connections.',
++            f'DEPRECATION WARNING: IKE group "{ike_group}" has no key-exchange set.',
+             out,
+         )
+ 
 diff --git a/src/conf_mode/vpn_ipsec.py b/src/conf_mode/vpn_ipsec.py
-index eba74a2..986b560 100644
+index bd8338486..c57dfc4d1 100644
 --- a/src/conf_mode/vpn_ipsec.py
 +++ b/src/conf_mode/vpn_ipsec.py
 @@ -322,22 +322,21 @@ def verify(ipsec):

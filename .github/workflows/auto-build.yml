@@ -22,6 +22,11 @@ on:
         type: string
         required: false
         default: 'ARM64-runner2'
+      publish:
+        description: 'trixie only: publish a -trixie release (main always publishes; trixie test builds do not)'
+        type: boolean
+        required: false
+        default: false
       BUILD_BY:
         type: string
         required: false
@@ -127,6 +132,7 @@ jobs:
       image_name: ${{ steps.build_iso.outputs.image_name }}
       kernel_version: ${{ steps.resolve_kernel_version.outputs.kernel_version }}
       kernel_revision: ${{ steps.resolve_kernel_version.outputs.kernel_revision }}
+      vyos_build_commit: ${{ steps.resolve_vyos_build_pin.outputs.vyos_build_commit }}
 
     steps:
       - name: Verify Hardware
@@ -231,9 +237,13 @@ jobs:
         id: resolve_vyos_build_pin
         run: |
           . ./versions.lock
-          [ -n "${VYOS_BUILD_COMMIT:-}" ] || { echo "::error::VYOS_BUILD_COMMIT not set in versions.lock"; exit 1; }
+          # -rolling builds what upstream has now; -trixie its pinned commit.
+          if [ "$RELEASE_CHANNEL" = rolling ]; then
+            VYOS_BUILD_COMMIT=$(git ls-remote https://github.com/vyos/vyos-build.git refs/heads/rolling | cut -f1)
+          fi
+          [[ "${VYOS_BUILD_COMMIT:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no vyos-build commit (${RELEASE_CHANNEL}): '${VYOS_BUILD_COMMIT:-}'"; exit 1; }
           echo "vyos_build_commit=${VYOS_BUILD_COMMIT}" >> "$GITHUB_OUTPUT"
-          echo "### Pinned vyos-build commit: ${VYOS_BUILD_COMMIT}"
+          echo "### vyos-build commit (${RELEASE_CHANNEL}): ${VYOS_BUILD_COMMIT}"
 
       - name: Checkout vyos-build repo
         uses: actions/checkout@v6
@@ -260,6 +270,19 @@ jobs:
       - name: Resolve upstream kernel version
         id: resolve_kernel_version
         run: |
+          # -rolling builds upstream's kernel from the vyos-build commit above,
+          # as long as it stays in the series the patch stack is written for.
+          if [ "$RELEASE_CHANNEL" = rolling ]; then
+            KERNEL_SERIES=$(. ./versions.lock >/dev/null; echo "$KERNEL_SERIES")
+            KERNEL_VERSION=$(awk -F'"' '/^kernel_version[[:space:]]*=/ {print $2; exit}' vyos-build/data/defaults.toml)
+            KERNEL_REVISION=$(awk -F'"' '/^kernel_revision[[:space:]]*=/ {print $2; exit}' vyos-build/data/defaults.toml)
+            case "$KERNEL_VERSION" in
+              "$KERNEL_SERIES".*) ;;
+              *) echo "::error::upstream kernel '$KERNEL_VERSION' is outside series $KERNEL_SERIES; port the patch stack first"; exit 1 ;;
+            esac
+            export KERNEL_VERSION KERNEL_REVISION
+            printf 'KERNEL_VERSION=%s\nKERNEL_REVISION=%s\n' "$KERNEL_VERSION" "$KERNEL_REVISION" >> "$GITHUB_ENV"
+          fi
           . kernel/common/scripts/sync-kernel-version.sh
           echo "kernel_version=${KERNEL_VERSION}" >> "$GITHUB_OUTPUT"
           echo "kernel_revision=${KERNEL_REVISION}" >> "$GITHUB_OUTPUT"
@@ -440,7 +463,10 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    if: github.ref_name == 'main' || startsWith(github.ref_name, 'nxp-sdk')
+    # main publishes -rolling (version.json), trixie publishes -trixie
+    # (version-trixie.json on the trixie branch), nxp-sdk the nxp-ask track.
+    # trixie publishes only when dispatched with publish=true.
+    if: github.ref_name == 'main' || (github.ref_name == 'trixie' && inputs.publish) || startsWith(github.ref_name, 'nxp-sdk')
     outputs:
       # Base64 keeps multiline Markdown safe across the job -> reusable-workflow
       # input boundary. discord.yml decodes and truncates to Discord's 1024-char
@@ -454,18 +480,13 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - name: Resolve pinned vyos-build commit
-        id: publish_vyos_build_pin
-        run: |
-          . ./versions.lock
-          [ -n "${VYOS_BUILD_COMMIT:-}" ] || { echo "::error::VYOS_BUILD_COMMIT not set in versions.lock"; exit 1; }
-          echo "vyos_build_commit=${VYOS_BUILD_COMMIT}" >> "$GITHUB_OUTPUT"
       - name: Clone vyos-build repo
         uses: actions/checkout@v6
         with:
           repository: vyos/vyos-build
           path: vyos-build
-          ref: ${{ steps.publish_vyos_build_pin.outputs.vyos_build_commit }}
+          # The commit the image was built from (rolling resolves it at build time).
+          ref: ${{ needs.build_iso.outputs.vyos_build_commit }}
           fetch-depth: 0
       - name: Clone vyos-1x source code
         uses: actions/checkout@v6
@@ -549,7 +570,7 @@ jobs:
           fi
           LOCAL_LOG=$(git log --since "$SINCE" --date=short \
             --format="- %ad — %s" \
-            --invert-grep --grep="^[0-9]\{4\}\.[0-9]\{2\}\.[0-9]\{2\}-[0-9]\{4\}-\(frontier\|rolling\)$" \
+            --invert-grep --grep="^[0-9]\{4\}\.[0-9]\{2\}\.[0-9]\{2\}-[0-9]\{4\}-\(frontier\|rolling\|trixie\)$" \
             HEAD 2>/dev/null || true)
           [ -z "$LOCAL_LOG" ] && LOCAL_LOG="_No local changes in the last 7 days._"
           printf '%s\n' "$LOCAL_LOG" > /tmp/local_changes.md
@@ -705,9 +726,11 @@ jobs:
           cat /tmp/release_notes.md
 
       # ─── Update-check feed ──────────────────────────────────────────
-      # Two build flavors:
-      #   • main: writes version.json (the version-default/-vpp aliases were dropped 2026-11-08).
-      #   • nxp-sdk: writes version-nxp.json pointing to the nxp-ask release.
+      # One feed per published track:
+      #   • main: version.json, the -rolling channel.
+      #   • trixie: version-trixie.json on the trixie branch, the -trixie channel.
+      #   • nxp-sdk: version-nxp.json pointing to the nxp-ask release.
+      # Installed images pick their channel's feed by release train (vyos-1x 077).
       - name: "Release publishing: write update-check feed"
         env:
           BUILD_VERSION: ${{ needs.build_iso.outputs.build_version }}
@@ -734,6 +757,19 @@ jobs:
             if [ -n "${KERNEL_VERSION:-}" ]; then
               bash kernel/common/scripts/sync-kernel-version.sh --update
             fi
+          elif [ "${{ github.ref_name }}" = "trixie" ]; then
+            URL="https://github.com/${REPO}/releases/download/${BUILD_VERSION}/${IMAGE_ISO}"
+            cat > version-trixie.json <<EOF
+          [
+            {
+              "url": "${URL}",
+              "version": "${BUILD_VERSION}",
+              "timestamp": "${TIMESTAMP}"
+            }
+          ]
+          EOF
+            echo "### Wrote version-trixie.json"
+            cat version-trixie.json
           elif [[ "${{ github.ref_name }}" == nxp-sdk* ]]; then
             URL="https://github.com/${REPO}/releases/download/nxp-ask/${IMAGE_ISO}"
             cat > version-nxp.json <<EOF
@@ -756,6 +792,8 @@ jobs:
           sudo chown -R $(whoami):$(whoami) ./*
           if [ "${{ github.ref_name }}" = "main" ]; then
             FEEDS="version.json versions.lock"
+          elif [ "${{ github.ref_name }}" = "trixie" ]; then
+            FEEDS="version-trixie.json"
           else
             FEEDS="version-nxp.json"
           fi
@@ -775,10 +813,10 @@ jobs:
       - name: "Release publishing: create autocommit and tag"
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
-          tagging_message: ${{ github.ref_name == 'main' && needs.build_iso.outputs.build_version || '' }}
+          tagging_message: ${{ (github.ref_name == 'main' || github.ref_name == 'trixie') && needs.build_iso.outputs.build_version || '' }}
           commit_message: ${{ needs.build_iso.outputs.build_version }}
           commit_author: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
-          file_pattern: ${{ github.ref_name == 'main' && 'version.json versions.lock' || 'version-nxp.json' }}
+          file_pattern: ${{ github.ref_name == 'main' && 'version.json versions.lock' || github.ref_name == 'trixie' && 'version-trixie.json' || 'version-nxp.json' }}
 
       - name: "Release publishing: update git tag for nxp-ask"
         if: startsWith(github.ref_name, 'nxp-sdk')
@@ -797,6 +835,8 @@ jobs:
           tag_name: ${{ startsWith(github.ref_name, 'nxp-sdk') && 'nxp-ask' || needs.build_iso.outputs.build_version }}
           name: ${{ startsWith(github.ref_name, 'nxp-sdk') && format('{0}-LS1046A-nxpask', needs.build_iso.outputs.build_version) || needs.build_iso.outputs.build_version }}
           prerelease: ${{ startsWith(github.ref_name, 'nxp-sdk') }}
+          # -rolling stays GitHub's "Latest" release; -trixie is published beside it.
+          make_latest: ${{ github.ref_name == 'main' && 'true' || 'false' }}
           fail_on_unmatched_files: true
           files: |
             ${{ needs.build_iso.outputs.image_iso }}
@@ -817,13 +857,22 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # Legacy tags from before the rename to the frontier suffix.
+      # Tags from before the channels were named rolling and trixie.
       - uses: dev-drprasad/delete-older-releases@v0.3.4
         if: github.ref_name == 'main'
         with:
           keep_latest: 10
           delete_tags: true
           delete_tag_pattern: "-rolling"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: dev-drprasad/delete-older-releases@v0.3.4
+        if: github.ref_name == 'trixie'
+        with:
+          keep_latest: 10
+          delete_tags: true
+          delete_tag_pattern: "-trixie"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -838,9 +887,13 @@ jobs:
     # published releases (main and nxp-sdk) to the public release channel;
     # every other case goes to dev/failure.
     if: ${{ always() }}
+    permissions:
+      contents: read
+      actions: read     # failed-job logs and the previous run for the AI summary
     uses: ./.github/workflows/discord.yml
     with:
-      status: ${{ (((github.ref_name == 'main' || startsWith(github.ref_name, 'nxp-sdk')) && needs.build_iso.result == 'success' && needs.publish.result == 'success') || (!startsWith(github.ref_name, 'nxp-sdk') && github.ref_name != 'main' && needs.build_iso.result == 'success')) && 'success' || 'failure' }}
+      status: ${{ (((github.ref_name == 'main' || (github.ref_name == 'trixie' && inputs.publish) || startsWith(github.ref_name, 'nxp-sdk')) && needs.build_iso.result == 'success' && needs.publish.result == 'success') || (!startsWith(github.ref_name, 'nxp-sdk') && github.ref_name != 'main' && !(github.ref_name == 'trixie' && inputs.publish) && needs.build_iso.result == 'success')) && 'success' || 'failure' }}
+      released: ${{ needs.publish.result == 'success' }}
       build_version: ${{ needs.build_iso.outputs.build_version }}
       build_branch: ${{ github.ref_name }}
       release_type: 'Frontier'
@@ -849,3 +902,4 @@ jobs:
       release_tag: ${{ startsWith(github.ref_name, 'nxp-sdk') && 'nxp-ask' || needs.build_iso.outputs.build_version }}
     secrets:
       DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
+      OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}

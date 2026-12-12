@@ -142,22 +142,23 @@ else
   echo "### build-vyos-image vyos-1x checkout fallback already present (or file missing) — skipping"
 fi
 
-### build-vyos-image: stamp the release train as `frontier`.
+### build-vyos-image: stamp the release train as `trixie`.
 #
 # defaults.toml sets release_train = "rolling", which build-vyos-image writes
 # into version.json (`show version`, "Release train") and os-release. It is
 # also the APT suite the VyOS repository pin matches (`Pin: release n=`), so
 # the config value must stay `rolling`; only the displayed stamp changes.
 # Count-gated and idempotent via the sentinel.
-if [ -f "$BVI" ] && ! grep -q 'LS1046A-frontier-train' "$BVI"; then
+# -rolling keeps upstream's stamp.
+if [ "${RELEASE_CHANNEL:-trixie}" = trixie ] && [ -f "$BVI" ] && ! grep -q 'LS1046A-trixie-train' "$BVI"; then
   python3 - "$BVI" <<'PYTRAIN'
 import sys
 path = sys.argv[1]
 s = open(path).read()
 reps = [
     ("'release_train': build_config['release_train'],",
-     "'release_train': 'frontier',  # LS1046A-frontier-train", 1),
-    ("({build_config['release_train']})", "(frontier)", 2),
+     "'release_train': 'trixie',  # LS1046A-trixie-train", 1),
+    ("({build_config['release_train']})", "(trixie)", 2),
 ]
 for old, new, want in reps:
     if s.count(old) != want:
@@ -165,10 +166,10 @@ for old, new, want in reps:
         sys.exit(1)
     s = s.replace(old, new)
 open(path, 'w').write(s)
-print('### Patched build-vyos-image release train stamp to frontier')
+print('### Patched build-vyos-image release train stamp to trixie')
 PYTRAIN
 else
-  echo "### build-vyos-image frontier train stamp already present (or file missing) — skipping"
+  echo "### build-vyos-image train stamp: ${RELEASE_CHANNEL:-trixie} (trixie stamp present, not wanted, or file missing)"
 fi
 
 ### Remove --uefi-secure-boot from grub-install
@@ -532,14 +533,6 @@ cp board/scripts/99-ls1046a-cpufreq.rules "$CHROOT/etc/udev/rules.d/99-ls1046a-c
 mkdir -p "$CHROOT/lib/systemd/system-shutdown"
 cp board/scripts/ls1046a-poweroff "$CHROOT/lib/systemd/system-shutdown/ls1046a-poweroff"
 chmod +x "$CHROOT/lib/systemd/system-shutdown/ls1046a-poweroff"
-
-### VPP/DPAA1 post-start: fix defunct interface MTU for AF_XDP TX
-mkdir -p "$CHROOT/etc/systemd/system/vpp.service.d"
-rm -f "$CHROOT/usr/local/bin/vpp-dpaa-rebind" \
-  "$CHROOT/etc/systemd/system/vpp.service.d/dpaa-rebind.conf"
-cp board/scripts/vpp-post-start.sh "$CHROOT/usr/local/bin/vpp-post-start.sh"
-chmod +x "$CHROOT/usr/local/bin/vpp-post-start.sh"
-cp board/systemd/vpp-post-start.conf "$CHROOT/etc/systemd/system/vpp.service.d/post-start.conf"
 
 ### Chroot hooks (from extracted data files)
 # 95: set /etc/hostname=vyos + force vyos user password BEFORE live-config runs

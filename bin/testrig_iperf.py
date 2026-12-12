@@ -11,6 +11,9 @@ import math
 from pathlib import Path
 
 JITTER = 0.02
+# The far end stops when the client's end-of-test message arrives; on a full link that can take a resend.
+# Its total only confirms that the trial completed: the score comes from the client's intervals.
+FAR_END_TAIL = 1.0
 
 
 def _number(value, label, *, positive=False):
@@ -136,6 +139,7 @@ def measure_tcp(data, duration, steady_from, measure_to=None, direction=None, st
     fields = ["sum_sent", "sum_received"]
     if bidir:
         fields += ["sum_sent_bidir_reverse", "sum_received_bidir_reverse"]
+    far_end = {"sum_sent" if reverse else "sum_received", "sum_sent_bidir_reverse"}
     end = data.get("end", {})
     if not isinstance(end, dict):
         raise ValueError("invalid iperf end summaries")
@@ -145,8 +149,8 @@ def measure_tcp(data, duration, steady_from, measure_to=None, direction=None, st
             raise ValueError(f"invalid {field} summary")
         seconds = _number(summary.get("seconds"), f"{field} seconds", positive=True)
         _number(summary.get("bits_per_second"), f"{field} rate")
-        if not duration - JITTER <= seconds <= latest + JITTER:
-            raise ValueError(f"incomplete or inconsistent {field} duration")
+        if not duration - JITTER <= seconds <= latest + (FAR_END_TAIL if field in far_end else JITTER):
+            raise ValueError(f"incomplete or inconsistent {field} duration: {seconds:.3f} s, client {latest:.3f} s")
     return {
         "valid": True, "duration": duration, "steady_from": steady_from,
         "measure_to": measure_to, "timestamp_tolerance_seconds": JITTER,

@@ -736,11 +736,26 @@ def test_steady_state_reconcile_never_takes_commit_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(fan, 'clock_now', lambda: before + 1.0)
     script.reconcile()
     assert json.loads(fan.verification_path().read_text())['updated'] == before + 1.0
-    # A commit racing the lock-free read defers to the locked path, which yields to it.
-    monkeypatch.setattr(script, 'commit_in_progress2', lambda: True)
-    monkeypatch.setattr(script, 'acquire_commit_lock_file', lambda: (None, script.COMMIT_LOCK_BUSY))
+    # Back-to-back commits longer than the lease: renewing it must still not take the lock,
+    # or the next commit of the burst is rejected and the fans go to full speed.
+    monkeypatch.setattr(script, 'commit_in_progress2', lambda: True, raising=False)
+    late = before + fan.VERIFICATION_MAX_AGE + 5.0
+    monkeypatch.setattr(fan, 'clock_now', lambda: late)
+    publish_test_ack(fan, fan.read_snapshot())
     script.reconcile()
-    assert fan.verification_path().exists() and not script.PENDING.exists()
+    assert json.loads(fan.verification_path().read_text())['updated'] == late
+    assert not script.PENDING.exists()
+
+    # A lease for another snapshot is never renewed lock-free, however fresh it is.
+    good = fan.verification_path().read_text()
+    fan.verification_path().write_text(json.dumps({**json.loads(good), 'sha256': '0' * 64}))
+    deferred = []
+    monkeypatch.setattr(script, 'acquire_commit_lock_file',
+                        lambda: (deferred.append(True), (None, script.COMMIT_LOCK_BUSY))[1])
+    script.reconcile()
+    assert deferred == [True]
+    assert json.loads(fan.verification_path().read_text())['sha256'] == '0' * 64
+    fan.verification_path().write_text(good)
 
     # Fast fan commit creating PENDING between Config() read and write_verification()
     # must defer to the locked path instead of extending the stale verification lease.
@@ -750,7 +765,6 @@ def test_steady_state_reconcile_never_takes_commit_lock(tmp_path, monkeypatch):
             script.PENDING.write_text(str(fan.clock_now()))
             return super().get_config_dict(path, effective=effective, get_first_key=get_first_key)
 
-    monkeypatch.setattr(script, 'commit_in_progress2', lambda: False)
     script.Config = RacingConfig
     monkeypatch.setattr(script, 'acquire_commit_lock_file',
                         lambda: (locked_calls.append(True), (None, script.COMMIT_LOCK_BUSY))[1])
@@ -758,21 +772,61 @@ def test_steady_state_reconcile_never_takes_commit_lock(tmp_path, monkeypatch):
     assert locked_calls == [True]
     script.PENDING.unlink(missing_ok=True)
 
-    # Second commit_in_progress2() raising OSError must defer to locked path (not bypass fail_closed).
-    script.Config = FakeConfig
-    calls = iter([False, OSError('lock probe failed')])
-    def flaky_probe():
-        val = next(calls)
-        if isinstance(val, Exception):
-            raise val
-        return val
+    # A failed lock-free read must defer to the locked path (not bypass fail_closed).
+    class UnreadableConfig(FakeConfig):
+        def get_config_tree(self, effective=False):
+            raise OSError('config read failed')
 
-    monkeypatch.setattr(script, 'commit_in_progress2', flaky_probe)
+    script.Config = UnreadableConfig
     monkeypatch.setattr(script, 'acquire_commit_lock_file',
                         lambda: (_ for _ in ()).throw(OSError('lock broken')))
     with pytest.raises(OSError, match='lock broken'):
         script.reconcile()
     assert not fan.verification_path().exists() and script.PENDING.exists()
+
+
+def test_broken_fan_does_not_hold_the_commit_lock(tmp_path, monkeypatch):
+    fan, daemon, ctrl, _ = controller_fixture(tmp_path, monkeypatch, 'fan_pid_broken_fan_lock_test')
+    clock = [1000.0]
+    monkeypatch.setattr(fan, 'clock_now', lambda: clock[0])
+    monkeypatch.setattr(daemon, 'clock_now', lambda: clock[0])
+    monkeypatch.setattr(daemon.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(daemon, 'i2c_read_byte', lambda *args: 255)
+    fan.write_verification(fan.read_snapshot())
+    script = load_script(monkeypatch, ROOT / 'data/vyos-1x-files/src/conf_mode/system_hardware_fan.py',
+                         'fan_conf_broken_fan_lock_test')
+    script.PENDING = fan.PENDING
+
+    class FakeConfig:
+        def get_config_tree(self, effective=False):
+            return {}
+
+        def get_config_dict(self, path, effective=False, get_first_key=False):
+            return {}
+
+    script.Config = FakeConfig
+    locks = []
+    monkeypatch.setattr(script, 'acquire_commit_lock_file', lambda: (locks.append(clock[0]), (object(), ''))[1])
+
+    def tick():
+        clock[0] += 2
+        pwm = ctrl.step()[0]['fan1']
+        script.reconcile()
+        return pwm
+
+    tick()
+    assert tick() < 255 and locks == []
+    # No acknowledgement comes from a controller with a dead fan. One locked pass records
+    # PENDING; holding the lock every 2 s after that would reject operator commits.
+    monkeypatch.setattr(daemon, 'fan_rpm', lambda *args: 0)
+    assert {tick() for _ in range(60)} == {255}
+    assert len(locks) == 1 and script.PENDING.exists()
+    fan.read_verification(fan.read_snapshot())
+    # The repaired fan is acknowledged, and the lock is taken once more to clear PENDING.
+    monkeypatch.setattr(daemon, 'fan_rpm', lambda *args: 1000)
+    for _ in range(30):
+        pwm = tick()
+    assert pwm < 255 and not script.PENDING.exists() and len(locks) == 2
 
 
 def test_reconcile_waits_for_boot_lock_and_retries_failure(tmp_path, monkeypatch):
@@ -979,7 +1033,7 @@ def test_reconcile_keeps_pending_until_daemon_acknowledges(tmp_path, monkeypatch
 
 def test_early_boot_defaults_and_post_boot_snapshot_guard(tmp_path, monkeypatch):
     fan, daemon, ctrl, writes = controller_fixture(tmp_path, monkeypatch, 'fan_pid_boot_guard_test', ready=False)
-    assert ctrl.step()[0]['fan1'] == 255
+    assert ctrl.step()[0]['fan1'] < 255
     assert not fan.APPLIED.exists()
     fan.mark_boot_ready()
     assert ctrl.step()[0]['fan1'] == 255
@@ -994,6 +1048,44 @@ def test_early_boot_defaults_and_post_boot_snapshot_guard(tmp_path, monkeypatch)
     restarted.next_rescan_t = float('inf')
     assert restarted.step()[0]['fan1'] == 255
     assert writes[-1] == 255
+
+
+def test_boot_runs_default_curve_but_keeps_max_guards(tmp_path, monkeypatch):
+    # Before VyOS reconciles the fan configuration the built-in curve runs, quietly,
+    # and is never acknowledged; heat, a failed or stalled boot still force MAX.
+    fan, daemon, ctrl, writes = controller_fixture(tmp_path, monkeypatch, 'fan_pid_boot_curve_test', ready=False)
+    assert ctrl.step()[0]['fan1'] < 255
+    assert writes[-1] < 255 and not fan.APPLIED.exists()
+    monkeypatch.setattr(daemon, 'read_temp', lambda path: daemon.BOOT_DEFAULTS_MAX_TEMP)
+    assert ctrl.step()[0]['fan1'] == 255
+    monkeypatch.setattr(daemon, 'read_temp', lambda path: 50.0)
+    assert ctrl.step()[0]['fan1'] < 255
+    fan.PENDING.write_text(str(fan.clock_now() - fan.BOOT_PENDING_TIMEOUT - 1))
+    assert ctrl.step()[0]['fan1'] == 255
+    fan.PENDING.unlink()
+    assert ctrl.step()[0]['fan1'] < 255
+    fan.boot_failure_marker(fan.STATE).write_text('1')
+    assert ctrl.step()[0]['fan1'] == 255
+    assert writes[-1] == 255
+
+
+def test_boot_ready_restarts_the_pending_clock(tmp_path, monkeypatch):
+    # The request pending since early boot was timed against BOOT_PENDING_TIMEOUT; when
+    # the boot commit finishes, the 30 s post-boot timeout must start then, not at boot.
+    # DUT1 2026-12-10: "reconciliation timed out" and ~8 s of MAX right after every boot.
+    fan, daemon, ctrl, writes = controller_fixture(tmp_path, monkeypatch, 'fan_pid_boot_handoff_test', ready=False)
+    clock = [100.0]
+    monkeypatch.setattr(fan, 'clock_now', lambda: clock[0])
+    monkeypatch.setattr(daemon, 'clock_now', lambda: clock[0])
+    fan.mark_pending()
+    clock[0] += 70.0
+    assert ctrl.step()[0]['fan1'] < 255
+    fan.mark_boot_ready()
+    publish_test_snapshot(fan, fan.effective({}))
+    assert fan.PENDING.exists()
+    assert ctrl.step()[0]['fan1'] < 255
+    clock[0] += fan.PENDING_TIMEOUT
+    assert ctrl.step()[0]['fan1'] == 255
 
 
 def test_post_boot_default_snapshot_is_reconciled_without_cli_node(tmp_path, monkeypatch):
@@ -1349,11 +1441,12 @@ def test_lost_pending_marker_does_not_hide_running_config_change(tmp_path, monke
     assert script.PENDING.exists()
 
 
-def test_unverified_boot_defaults_hold_max_until_reconciled(tmp_path, monkeypatch):
+def test_unverified_boot_defaults_run_quietly_until_reconciled(tmp_path, monkeypatch):
+    # Boot runs the default curve (user decision 2026-12-10) but never acknowledges it.
     fan, _, ctrl, writes = controller_fixture(tmp_path, monkeypatch, 'fan_pid_boot_max_test', ready=False)
     for _ in range(2):
-        assert ctrl.step()[0]['fan1'] == 255
-    assert writes and all(value == 255 for value in writes)
+        assert ctrl.step()[0]['fan1'] < 255
+    assert writes and writes[-1] < 255
     assert not fan.APPLIED.exists()
     publish_test_snapshot(fan, fan.effective({}))
     assert ctrl.step()[0]['fan1'] < 255
@@ -3020,7 +3113,6 @@ def test_pinned_commit_lock_blocks_reconcile_and_covers_publication(tmp_path, mo
     script.PENDING = tmp_path / 'pending'
     script.acquire_commit_lock_file = lock_api.acquire_commit_lock_file
     script.release_commit_lock_file = lock_api.release_commit_lock_file
-    script.commit_in_progress2 = lock_api.commit_in_progress2
     context = multiprocessing.get_context('fork')
 
     def check_lock_is_held():
@@ -3104,10 +3196,10 @@ def test_boot_pending_grace_and_timeout_syslog_dedup(tmp_path, monkeypatch):
     fan.mark_pending()
 
     # At +60s (> PENDING_TIMEOUT=30s, < BOOT_PENDING_TIMEOUT=180s), normal VyOS boot
-    # is still in progress: fans remain fail-safe MAX, status is unknown (not timeout error),
-    # and no timeout syslog spam is emitted.
+    # is still in progress: fans run the default curve, status is unknown (not timeout
+    # error), and no timeout syslog spam is emitted.
     clock[0] += 60.0
-    assert ctrl.step()[0]['fan1'] == 255
+    assert ctrl.step()[0]['fan1'] < 255
     assert fan.configuration_status()['state'] == 'unknown'
     assert not any('reconciliation timed out' in msg for _, msg in logs)
 

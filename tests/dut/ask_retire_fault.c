@@ -106,11 +106,12 @@ static bool schedule_delayed_work(struct delayed_work *dw, unsigned long d)
 	last_delay = d;
 	return true;
 }
-/* control work runs on the dedicated ask_ctrl_wq (63f84dd2), never the system queue */
+/* control work runs on a dedicated ASK queue, never the system queue */
 struct workqueue_struct { int id; };
-static struct workqueue_struct ctrl_wq_storage, *ask_ctrl_wq = &ctrl_wq_storage;
-#define queue_work(wq, w) (assert((wq) == ask_ctrl_wq), schedule_work(w))
-#define queue_delayed_work(wq, w, d) (assert((wq) == ask_ctrl_wq), schedule_delayed_work(w, d))
+/* A448: the full-table flush workers run on the nice-0 ask_walk_wq */
+static struct workqueue_struct walk_wq_storage, *ask_walk_wq = &walk_wq_storage;
+#define queue_work(wq, w) (assert((wq) == ask_walk_wq), schedule_work(w))
+#define queue_delayed_work(wq, w, d) (assert((wq) == ask_walk_wq), schedule_delayed_work(w, d))
 
 static int alloc_fail_after = -1;
 static int alloc_calls;
@@ -182,6 +183,14 @@ static int ask_flow_walk(struct ask_flow_table *t,
 	}
 	return 0;
 }
+static int ask_flow_walk_resched(struct ask_flow_table *t,
+				 int (*fn)(struct ask_flow *, void *), void *arg,
+				 struct mutex *removal_lock)
+{
+	lockdep_assert_held(removal_lock);
+	return ask_flow_walk(t, fn, arg);
+}
+static void cond_resched(void) { }
 
 static struct ask_flow *ask_flow_lookup(struct ask_flow_table *t, u64 cookie)
 {

@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Miha Kralj <miha.kralj@outlook.com>
+Date: Thu, 10 Dec 2026 07:59:03 +0000
+Subject: [PATCH] crypto: caam - pack the IPsec encapsulation PDB
+
+The 64-bit IV in the cipher-specific union gave struct ipsec_encap_pdb a
+4-byte hole at offset 12 that the SEC's layout (reference manual table 9-15)
+does not have. SEC refuses such a job with "invalid setting in PDB".
+
+Patch-Name: 4031-caam-pack-ipsec-encap-pdb.patch
+Upstream-Status: Pending
+Risk-Tier: B
+---
+ drivers/crypto/caam/pdb.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/crypto/caam/pdb.h b/drivers/crypto/caam/pdb.h
+index 4b1bcf53f..4c6d8ed9c 100644
+--- a/drivers/crypto/caam/pdb.h
++++ b/drivers/crypto/caam/pdb.h
+@@ -145,7 +145,7 @@ struct ipsec_encap_pdb {
+ 	u32 spi;
+ 	u32 ip_hdr_len;
+ 	u32 ip_hdr[];
+-};
++} __packed __aligned(4);
+ 
+ /**
+  * ipsec_decap_cbc - PDB part for IPsec CBC decapsulation

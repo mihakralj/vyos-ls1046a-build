@@ -5,7 +5,7 @@
 
 > **Single-image model (2026-06-14):** the historical per-flavor `FLAVOR=ask`
 > build path has been **retired**. There is now **one** ISO
-> (`vyos-<version>-LS1046A-arm64.iso`) that ships every dataplane — mainline
+> (`vyos-<version>-arm64.iso`) that ships every dataplane — mainline
 > DPAA, VPP AF_XDP and `ask.ko`. Install that one image and **enable ASK at
 > runtime** per interface and IP family with
 > `set interfaces ethernet eth<n> offload ipv4|ipv6` (there is no `ask` keyword;
@@ -48,17 +48,17 @@ End-to-end recipe, three stages:
 **[SPEC]**
 ```bash
 # PREFERRED (2026-10-05): CI on the self-hosted runner, then deploy (§5a)
-gh workflow run "VyOS LS1046A build (self-hosted)" --ref dpaa1
+gh workflow run "VyOS LS1046A build (self-hosted)" --ref rolling
 #   ... wait for success, then run the §5a deploy steps to lxc200
 
 # Then on the running board (operator only — the agent never runs this;
 # lab DUT is vyos@192.168.1.185):
 add system image http://192.168.1.137:8080/iso/latest.iso
 # or pin to a specific build:
-add system image http://192.168.1.137:8080/iso/vyos-<version>-LS1046A-arm64.iso
+add system image http://192.168.1.137:8080/iso/vyos-<version>-arm64.iso
 
 # After install completes:
-set system image default-image vyos-<version>-LS1046A-arm64
+set system image default-image vyos-<version>-arm64
 reboot
 
 # Enable the ASK offload at runtime on an upgraded config (fresh installs
@@ -76,7 +76,7 @@ commit ; save
 ```mermaid
 flowchart LR
     A[Cobalt 100 ARM64 VM<br/>native build host] -->|bin/dev-build.sh iso| B[bin/local-build.sh<br/>= same CI chain]
-    B --> C[vyos-*-LS1046A-arm64.iso<br/>~300–400 MB]
+    B --> C[vyos-*-arm64.iso<br/>~300–400 MB]
     C -->|rsync over ssh| D[LXC 200 / 192.168.1.137<br/>/srv/tftp/iso/]
     D -->|HTTP :8080| E[LS1046A board<br/>192.168.1.190<br/>add system image]
     E --> F[eMMC mmcblk0p3<br/>new /boot/&lt;image&gt;/]
@@ -151,7 +151,7 @@ CI in several ways (2026-10-04 findings):
 
 ```bash
 # 1. commit + push, then dispatch (workflow_dispatch only)
-gh workflow run "VyOS LS1046A build (self-hosted)" --ref dpaa1
+gh workflow run "VyOS LS1046A build (self-hosted)" --ref rolling
 gh run list --workflow "VyOS LS1046A build (self-hosted)" --limit 1
 
 # 2. download the artifact (-R is needed outside a git checkout)
@@ -196,7 +196,7 @@ What it does, in order:
    - `ci-pick-packages.sh`
    - `ci-install-extra-packages.sh`
    - `ci-build-iso.sh` (live-build + isohybrid)
-5. rsyncs the resulting ISO (`vyos-<v>-LS1046A-arm64.iso` + its `.minisig` if produced) to `admin@192.168.1.137:/srv/tftp/iso/<name>.iso`.
+5. rsyncs the resulting ISO (`vyos-<v>-arm64.iso` + its `.minisig` if produced) to `admin@192.168.1.137:/srv/tftp/iso/<name>.iso`.
 6. Refreshes the stable alias symlink `/srv/tftp/iso/latest.iso → <name>.iso` so dev workflows can hit a stable URL without knowing the exact version.
 7. Prints the exact `add system image` command to copy-paste into the board's CLI.
 
@@ -235,7 +235,7 @@ show system image
 
 # Optional: explicitly pick it (the install prompt already does this if
 # you answered "yes"):
-set system image default-image vyos-<version>-LS1046A-arm64
+set system image default-image vyos-<version>-arm64
 
 # Reboot to land on the new image:
 reboot
@@ -307,7 +307,7 @@ Historical note. Today `ask.ko` ships in every image and the `offload ipv4|ipv6`
   sudo reboot
   ```
 
-**[BUG] "No ISO matching vyos-\*-LS1046A-arm64.iso"**
+**[BUG] "No ISO matching vyos-\*-arm64.iso"**
 - Symptom: the post-build step finds no ISO.
 - Cause: `local-build.sh` did not produce an ISO because a prior step (the ISO step is last) failed.
 - Fix: scroll up for the failing step. Common culprits:
@@ -328,7 +328,7 @@ Historical note. Today `ask.ko` ships in every image and the `offload ipv4|ipv6`
 - To keep only the 3 newest:
 
 ```bash
-ssh lxc200 'cd /srv/tftp/iso && ls -1t vyos-*-LS1046A-arm64.iso 2>/dev/null | tail -n +4 | xargs -r sudo rm -v'
+ssh lxc200 'cd /srv/tftp/iso && ls -1t vyos-*-arm64.iso 2>/dev/null | tail -n +4 | xargs -r sudo rm -v'
 ```
 
 **[SPEC]**

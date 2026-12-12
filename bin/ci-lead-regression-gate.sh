@@ -32,7 +32,8 @@ grep -q 'format_netflow_offload_warning' data/vyos-1x-064-netflow-offload-warnin
 grep -q 'strongSwan 6.1.0' data/vyos-1x-065-strongswan-610-ikev1-warning.patch
 grep -q 'mlkem768x25519-sha256' data/vyos-1x-066-ssh-pq-kex.patch
 grep -q 'ke1_' data/vyos-1x-067-ipsec-hybrid-mlkem.patch
-grep -q 'LS1046A-frontier-train' bin/ci-setup-vyos-build.sh
+grep -q 'LS1046A-trixie-train' bin/ci-setup-vyos-build.sh
+grep -qF "+                        xdp_api_params['mode'] = 'zero-copy'" data/vyos-1x-032-afxdp-bpf-prog.patch
 
 echo "=== [4/6] Python syntax check on CI & board tooling ==="
 python3 -m py_compile \
@@ -60,7 +61,9 @@ echo "=== [6/6] Host pytest suite (Milestone 1 gates, fan config, harness) ==="
 pytest -p pytester -q --noconftest \
   tests/test_milestone1_gates.py \
   tests/fan_configuration.py \
-  tests/show_hardware_fan.py
+  tests/show_hardware_fan.py \
+  tests/vpp_ask_mutex.py \
+  tests/ask_check_klog.py
 pytest -p pytester -q --noconftest \
   tests/_harness_tests.py \
   -k "not test_dhcp_options_preserve_authoritative_isolated_server"

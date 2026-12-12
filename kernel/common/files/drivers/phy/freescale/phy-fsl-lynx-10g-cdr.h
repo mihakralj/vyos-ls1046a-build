@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * LS1046A Lynx 10G SerDes SGMII CDR-lock recovery state machine.
+ * LS1046A Lynx 10G SerDes SGMII & XFI CDR/link recovery state machine.
  *
  * Register layout (LS1046A Reference Manual, Rev 3, Ch. 31, verified on
  * live LS1046A board silicon):
@@ -10,7 +10,8 @@
  *     +0x00 LNaGCR0: bit 22 = RRST (active-low RX reset; 1=run, 0=reset)
  *                    bit 21 = TRST (active-low TX reset; 1=run, 0=reset)
  *                    bit 20 = RX_PD (1=powered down)
- *                    bits 11:7 = PROTS (0x01 = SGMII/1000BASE-X/KX/QSGMII)
+ *                    bits 11:7 = PROTS (0x01 = SGMII/1000BASE-X/KX/QSGMII,
+ *                                       0x0a = XFI 10GBASE-R)
  *     +0x14 LNaRECR1: RX equalizer control/status (diagnostic snapshot)
  *     +0x30 LNaTCSR0: test control/status 0 (diagnostic snapshot)
  *     +0x34 LNaTCSR1: test control/status 1 (diagnostic snapshot)
@@ -43,6 +44,7 @@
 #define LYNX_10G_LNaGCR0_RX_PD		BIT(20)
 #define LYNX_10G_LNaGCR0_PROTS_MASK	GENMASK(11, 7)
 #define LYNX_10G_LNaGCR0_PROTS_SGMII	0x01U
+#define LYNX_10G_LNaGCR0_PROTS_XFI	0x0aU
 
 #define LYNX_10G_LNaTCSR3_CDR_LCK	BIT(27)
 
@@ -54,18 +56,35 @@
 #define LYNX_10G_CDR_MAX_BACKOFF_TICKS	30U
 
 /*
- * Link-stuck trigger (#53): the lane can keep CDR lock while the PHY's SGMII
- * receiver and the PCS autonegotiation have lost sync. Reset the lane once
- * the port has been up with copper link but no MAC carrier for this many
- * polls, then back off (doubling, capped) while it stays stuck.
+ * Link-stuck trigger (#53, #54): a lane can keep CDR lock while SGMII AN /
+ * PCS sync (#53) or 10GBASE-R PCS 64b/66b BLOCK_LOCK (#54) is wedged. Reset
+ * the lane once the port has been up with live signal (copper PHY link on
+ * SGMII, LNaTCSR3.CDR_LCK on XFI) but no MAC carrier for this many polls,
+ * then back off (doubling, capped) while it stays stuck.
  */
-#define LYNX_10G_LINK_STUCK_TICKS	5U
-#define LYNX_10G_LINK_MAX_BACKOFF_TICKS	300U
+#define LYNX_10G_LINK_STUCK_TICKS		5U
+#define LYNX_10G_LINK_MAX_BACKOFF_TICKS		300U
+
+/*
+ * Carrier-flap storm trigger (#53, #54): as the Lynx 10G adaptive RX equalizer
+ * (LNaRECR1) walks toward its rail before losing lock completely, transient
+ * 8b/10b or 64b/66b errors latch PCS LSTATUS low; phylink drops carrier and
+ * immediately re-resolves ~60-100 us later, thrashing RTNL/offload for hours
+ * without staying down for LYNX_10G_LINK_STUCK_TICKS consecutive 1 Hz polls.
+ * Pulse RRST|TRST if carrier_down_count rises by >= THRESHOLD within WINDOW
+ * ticks while signal stays continuously present, with exponential backoff if
+ * flapping persists (e.g. marginal physical media).
+ */
+#define LYNX_10G_LINK_FLAP_THRESHOLD		3U
+#define LYNX_10G_LINK_FLAP_WINDOW_TICKS		120U
+#define LYNX_10G_LINK_FLAP_SETTLE_TICKS		5U
+#define LYNX_10G_LINK_FLAP_INIT_BACKOFF_TICKS	30U
 
 enum lynx_10g_link_state {
-	LYNX_10G_LINK_UNKNOWN = 0,	/* no MAC mapped, or not sampled this tick */
-	LYNX_10G_LINK_OK,		/* carrier up, port down or no copper link */
-	LYNX_10G_LINK_STUCK,		/* port up, copper link up, no carrier */
+	LYNX_10G_LINK_UNKNOWN = 0,	/* no MAC mapped, VPP-owned, or not sampled */
+	LYNX_10G_LINK_NO_SIGNAL,	/* port down, copper PHY down, or XFI CDR unlocked */
+	LYNX_10G_LINK_OK,		/* port up, signal present, MAC carrier up */
+	LYNX_10G_LINK_STUCK,		/* port up, signal present, no MAC carrier */
 };
 
 struct lynx_10g_cdr_ops {
@@ -86,6 +105,15 @@ struct lynx_10g_lane_state {
 	unsigned int link_stuck_ticks;
 	unsigned int link_backoff_ticks;
 	unsigned int link_backoff_remaining;
+	u64 link_flaps;
+	bool flap_seeded;
+	u32 flap_base_downs;
+	unsigned int flap_window_ticks;
+	unsigned int flap_settle_ticks;
+	unsigned int flap_backoff_ticks;
+	unsigned int flap_backoff_remaining;
+	u32 flap_last_downs;
+	unsigned int flap_last_window;
 };
 
 struct lynx_10g_cdr_event {
@@ -106,6 +134,8 @@ enum lynx_10g_cdr_action {
 	LYNX_10G_CDR_PASSIVE_RECOVERY,
 	LYNX_10G_LINK_RESET,
 	LYNX_10G_LINK_RECOVERED,
+	LYNX_10G_LINK_FLAP_RESET,
+	LYNX_10G_LINK_FLAP_RECOVERED,
 };
 
 static inline bool lynx_10g_lane_is_active_sgmii(u32 gcr0)
@@ -116,6 +146,16 @@ static inline bool lynx_10g_lane_is_active_sgmii(u32 gcr0)
 		return false;
 	return FIELD_GET(LYNX_10G_LNaGCR0_PROTS_MASK, gcr0) ==
 	       LYNX_10G_LNaGCR0_PROTS_SGMII;
+}
+
+static inline bool lynx_10g_lane_is_active_xfi(u32 gcr0)
+{
+	if ((gcr0 & LYNX_10G_LNaGCR0_LANE_RST) != LYNX_10G_LNaGCR0_LANE_RST)
+		return false;
+	if (gcr0 & LYNX_10G_LNaGCR0_RX_PD)
+		return false;
+	return FIELD_GET(LYNX_10G_LNaGCR0_PROTS_MASK, gcr0) ==
+	       LYNX_10G_LNaGCR0_PROTS_XFI;
 }
 
 static inline u8 lynx_10g_discover_sgmii_lanes(const struct lynx_10g_cdr_ops *ops,
@@ -131,6 +171,58 @@ static inline u8 lynx_10g_discover_sgmii_lanes(const struct lynx_10g_cdr_ops *op
 			mask |= (u8)BIT(lane);
 	}
 	return mask;
+}
+
+static inline u8 lynx_10g_discover_xfi_lanes(const struct lynx_10g_cdr_ops *ops,
+					     void *ctx)
+{
+	u8 mask = 0;
+	unsigned int lane;
+
+	for (lane = 0; lane < LYNX_10G_NUM_LANES; lane++) {
+		u32 gcr0 = ops->read32(ctx, LYNX_10G_LNaGCR0(lane));
+
+		if (lynx_10g_lane_is_active_xfi(gcr0))
+			mask |= (u8)BIT(lane);
+	}
+	return mask;
+}
+
+/*
+ * Verify right before pulsing RRST|TRST for link-stuck / flap recovery that
+ * the lane is still an active SGMII lane or an active XFI lane with live
+ * LNaTCSR3.CDR_LCK == 1 (empty SFP+ cages and disabled peers drop CDR_LCK to 0
+ * and must never be touched).
+ */
+static inline bool lynx_10g_lane_can_link_reset(const struct lynx_10g_cdr_ops *ops,
+						void *ctx, unsigned int lane,
+						u32 *gcr0_out)
+{
+	u32 gcr0 = ops->read32(ctx, LYNX_10G_LNaGCR0(lane));
+
+	*gcr0_out = gcr0;
+	if (lynx_10g_lane_is_active_sgmii(gcr0))
+		return true;
+	if (!lynx_10g_lane_is_active_xfi(gcr0))
+		return false;
+	return !!(ops->read32(ctx, LYNX_10G_LNaTCSR3(lane)) &
+		  LYNX_10G_LNaTCSR3_CDR_LCK);
+}
+
+static inline void lynx_10g_flap_rearm_settle(struct lynx_10g_lane_state *st)
+{
+	st->flap_seeded = false;
+	st->flap_window_ticks = 0;
+	st->flap_settle_ticks = LYNX_10G_LINK_FLAP_SETTLE_TICKS;
+}
+
+static inline void lynx_10g_flap_clear_all(struct lynx_10g_lane_state *st)
+{
+	st->flap_seeded = false;
+	st->flap_window_ticks = 0;
+	st->flap_settle_ticks = 0;
+	st->flap_backoff_ticks = 0;
+	st->flap_backoff_remaining = 0;
 }
 
 /*
@@ -243,30 +335,90 @@ lynx_10g_cdr_poll_lane(const struct lynx_10g_cdr_ops *ops, void *ctx,
 }
 
 /*
- * One link-stuck poll for a lane whose CDR poll took no action this tick.
- * Returns LYNX_10G_LINK_RESET after pulsing the lane, LYNX_10G_LINK_RECOVERED
- * when carrier returns after a reset, LYNX_10G_CDR_BACKOFF while waiting, else
- * LYNX_10G_CDR_NONE.
+ * Link-stuck and carrier-flap storm poll for a mapped SGMII or XFI lane whose
+ * SGMII CDR poll took no action this tick.
  */
 static inline enum lynx_10g_cdr_action
-lynx_10g_link_poll_lane(const struct lynx_10g_cdr_ops *ops, void *ctx,
-			unsigned int lane, struct lynx_10g_lane_state *st,
-			enum lynx_10g_link_state link)
+lynx_10g_link_poll_lane_sample(const struct lynx_10g_cdr_ops *ops, void *ctx,
+			       unsigned int lane, struct lynx_10g_lane_state *st,
+			       enum lynx_10g_link_state link, u32 carrier_downs)
 {
-	u32 gcr0;
+	u32 gcr0, delta_downs;
 
 	if (lane >= LYNX_10G_NUM_LANES || link == LYNX_10G_LINK_UNKNOWN)
 		return LYNX_10G_CDR_NONE;
 
-	if (link == LYNX_10G_LINK_OK) {
-		bool was_reset = st->link_backoff_ticks != 0;
-
+	if (link == LYNX_10G_LINK_NO_SIGNAL) {
 		st->link_stuck_ticks = 0;
 		st->link_backoff_ticks = 0;
 		st->link_backoff_remaining = 0;
-		return was_reset ? LYNX_10G_LINK_RECOVERED : LYNX_10G_CDR_NONE;
+		lynx_10g_flap_clear_all(st);
+		return LYNX_10G_CDR_NONE;
 	}
 
+	if (link == LYNX_10G_LINK_OK) {
+		st->link_stuck_ticks = 0;
+		if (st->link_backoff_ticks != 0) {
+			st->link_backoff_ticks = 0;
+			st->link_backoff_remaining = 0;
+			lynx_10g_flap_rearm_settle(st);
+			return LYNX_10G_LINK_RECOVERED;
+		}
+
+		if (st->flap_backoff_remaining) {
+			st->flap_backoff_remaining--;
+			return LYNX_10G_CDR_BACKOFF;
+		}
+
+		if (st->flap_settle_ticks) {
+			st->flap_settle_ticks--;
+			return LYNX_10G_CDR_NONE;
+		}
+
+		if (!st->flap_seeded) {
+			st->flap_seeded = true;
+			st->flap_base_downs = carrier_downs;
+			st->flap_window_ticks = 0;
+			return LYNX_10G_CDR_NONE;
+		}
+
+		delta_downs = carrier_downs - st->flap_base_downs;
+		st->flap_window_ticks++;
+
+		if (delta_downs >= LYNX_10G_LINK_FLAP_THRESHOLD) {
+			if (!lynx_10g_lane_can_link_reset(ops, ctx, lane, &gcr0))
+				return LYNX_10G_CDR_NONE;
+
+			lynx_10g_lane_reset_pulse(ops, ctx, lane, gcr0);
+			st->link_resets++;
+			st->link_flaps++;
+			st->flap_last_downs = delta_downs;
+			st->flap_last_window = st->flap_window_ticks;
+
+			if (!st->flap_backoff_ticks)
+				st->flap_backoff_ticks = LYNX_10G_LINK_FLAP_INIT_BACKOFF_TICKS;
+			else if (st->flap_backoff_ticks * 2U < LYNX_10G_LINK_MAX_BACKOFF_TICKS)
+				st->flap_backoff_ticks *= 2U;
+			else
+				st->flap_backoff_ticks = LYNX_10G_LINK_MAX_BACKOFF_TICKS;
+			st->flap_backoff_remaining = st->flap_backoff_ticks;
+			lynx_10g_flap_rearm_settle(st);
+			return LYNX_10G_LINK_FLAP_RESET;
+		}
+
+		if (st->flap_window_ticks >= LYNX_10G_LINK_FLAP_WINDOW_TICKS) {
+			bool was_flap_reset = st->flap_backoff_ticks != 0;
+
+			st->flap_backoff_ticks = 0;
+			st->flap_base_downs = carrier_downs;
+			st->flap_window_ticks = 0;
+			return was_flap_reset ? LYNX_10G_LINK_FLAP_RECOVERED : LYNX_10G_CDR_NONE;
+		}
+
+		return LYNX_10G_CDR_NONE;
+	}
+
+	/* link == LYNX_10G_LINK_STUCK */
 	if (st->link_backoff_remaining) {
 		st->link_backoff_remaining--;
 		return LYNX_10G_CDR_BACKOFF;
@@ -278,8 +430,7 @@ lynx_10g_link_poll_lane(const struct lynx_10g_cdr_ops *ops, void *ctx,
 			return LYNX_10G_CDR_NONE;
 	}
 
-	gcr0 = ops->read32(ctx, LYNX_10G_LNaGCR0(lane));
-	if (!lynx_10g_lane_is_active_sgmii(gcr0))
+	if (!lynx_10g_lane_can_link_reset(ops, ctx, lane, &gcr0))
 		return LYNX_10G_CDR_NONE;
 
 	lynx_10g_lane_reset_pulse(ops, ctx, lane, gcr0);
@@ -292,8 +443,17 @@ lynx_10g_link_poll_lane(const struct lynx_10g_cdr_ops *ops, void *ctx,
 	else
 		st->link_backoff_ticks = LYNX_10G_LINK_MAX_BACKOFF_TICKS;
 	st->link_backoff_remaining = st->link_backoff_ticks;
+	lynx_10g_flap_rearm_settle(st);
 
 	return LYNX_10G_LINK_RESET;
+}
+
+static inline enum lynx_10g_cdr_action
+lynx_10g_link_poll_lane(const struct lynx_10g_cdr_ops *ops, void *ctx,
+			unsigned int lane, struct lynx_10g_lane_state *st,
+			enum lynx_10g_link_state link)
+{
+	return lynx_10g_link_poll_lane_sample(ops, ctx, lane, st, link, 0);
 }
 
 #endif /* _PHY_FSL_LYNX_10G_CDR_H */

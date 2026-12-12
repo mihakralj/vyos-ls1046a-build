@@ -1,19 +1,19 @@
-# Snapshot of the bench environment, 2026-10-02, plus the timeout watchdog.
+# Snapshot of the bench environment, 2026-10-02, plus the timeout watchdog and later security updates.
 # Update deliberately together; deploy does not float to newer dependencies.
 # Install: make test-env (runner) or make deploy-agent-wan (runner + WAN agent).
 # Reference interpreter: Python 3.13; verify with the venv's python -m pip check.
 # System packages, LAN dependencies and DUT recipes: docs/testing.md.
 # pytest-asyncio / pytest-timeout pins also appear in tools/pyproject.toml.
 aiohappyeyeballs==2.6.1
-aiohttp==3.13.5
+aiohttp==3.14.4
 aiosignal==1.4.0
 attrs==26.1.0
 cffi==2.0.0
 execnet==2.1.2
 frozenlist==1.8.0
-idna==3.11
+idna==3.15
 iniconfig==2.3.0
-multidict==6.7.1
+multidict==6.9.1
 packaging==26.1
 pluggy==1.6.0
 propcache==0.4.1
@@ -27,4 +27,4 @@ pytest-timeout==2.4.0
 pytest-xdist==3.8.0
 PyYAML==6.0.3
 scapy==2.7.0
-yarl==1.23.0
+yarl==1.25.1

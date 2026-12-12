@@ -205,3 +205,22 @@ def test_wg_tcp_parser_uses_the_same_guarded_window(tmp_path, direction):
     )
     assert result.returncode == 0, result.stderr
     assert float(result.stdout.split()[0]) == (10 if direction == "bidir" else 8)
+
+
+@pytest.mark.parametrize("direction, remote, local", [
+    ("up", "sum_received", "sum_sent"),
+    ("down", "sum_sent", "sum_received"),
+    ("bidir", "sum_sent_bidir_reverse", "sum_received_bidir_reverse"),
+])
+def test_far_end_may_stop_late_but_not_early(direction, remote, local):
+    # The far end stops when the client's end-of-test message arrives; on a full link that can take a resend.
+    def total(field, extra):
+        data = tcp_result(reverse=direction == "down", bidir=direction == "bidir")
+        data["end"][field]["seconds"] += extra
+        return data
+
+    late = measure(total(remote, 0.22), direction=direction)
+    assert late["gbps"] == measure(total(remote, 0), direction=direction)["gbps"]
+    for field, extra in ((remote, 1.5), (remote, -0.22), (local, 0.22)):
+        with pytest.raises(ValueError, match=f"inconsistent {field} duration"):
+            measure(total(field, extra), direction=direction)

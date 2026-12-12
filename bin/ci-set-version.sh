@@ -13,8 +13,12 @@ else
   echo "BUILD_BY=${REPO_OWNER_ID}+${REPO_OWNER}@users.noreply.github.com" >> "$GITHUB_OUTPUT"
 fi
 
+# The release channel (versions.lock) names the build and steers later steps.
+RELEASE_CHANNEL=$(. ./versions.lock >/dev/null; echo "${RELEASE_CHANNEL:-trixie}")
+echo "RELEASE_CHANNEL=$RELEASE_CHANNEL" >> "$GITHUB_ENV"
+
 if [ -z "$INPUT_BUILD_VERSION" ]; then
-  echo "build_version=$(date -u +%Y.%m.%d-%H%M)-frontier" >> "$GITHUB_OUTPUT"
+  echo "build_version=$(date -u +%Y.%m.%d-%H%M)-$RELEASE_CHANNEL" >> "$GITHUB_OUTPUT"
 else
   echo "build_version=$INPUT_BUILD_VERSION" >> "$GITHUB_OUTPUT"
 fi
@@ -24,11 +28,13 @@ echo "TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 # PREVIOUS_SUCCESS_BUILD_TIMESTAMP feeds the publish job's `git log --since`
 # call to compose the release notes.
 # On nxp-sdk: read version-nxp.json.
-# On main/other branches: read the canonical version.json.
+# On trixie: read version-trixie.json. On main/other branches: version.json.
 # Fall back to the epoch on the very first build when no feed exists yet.
 FEED_FILE="version.json"
 if [[ "${GITHUB_REF_NAME:-}" == nxp-sdk* ]] && [ -s version-nxp.json ]; then
     FEED_FILE="version-nxp.json"
+elif [ "${GITHUB_REF_NAME:-}" = trixie ] && [ -s version-trixie.json ]; then
+    FEED_FILE="version-trixie.json"
 fi
 
 if [ -s "$FEED_FILE" ]; then

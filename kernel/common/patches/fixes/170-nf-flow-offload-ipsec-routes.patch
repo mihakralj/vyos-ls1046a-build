@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 10 Dec 2026 12:00:00 +0000
+Subject: [PATCH] netfilter: nf_flow_table: offer flows through an offloaded
+ IPsec SA
+
+The flowtable never offers a flow whose route has an IPsec transform, not even
+the other direction. A driver that runs the SA in hardware can forward such a
+flow: let it have the rule. The addresses are those of a routed flow; the dst of
+an IPsec route looks up the next hop towards the tunnel's peer.
+
+The rule does not say "encrypt". Only SAs with XFRM_DEV_OFFLOAD_FLAG_CPU
+(board patch 4034) are offered, whose driver looks at the flow's transmit type.
+It must also refuse the opposite direction, cleartext from the tunnel's port.
+
+Applies after 150-nf-flow-offload-owner-settled-delete.patch.
+
+Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+---
+diff --git a/net/netfilter/nf_flow_table_offload.c b/net/netfilter/nf_flow_table_offload.c
+--- a/net/netfilter/nf_flow_table_offload.c
++++ b/net/netfilter/nf_flow_table_offload.c
+@@ -12,6 +12,7 @@
+ #include <net/netfilter/nf_conntrack_acct.h>
+ #include <net/netfilter/nf_conntrack_core.h>
+ #include <net/netfilter/nf_conntrack_tuple.h>
++#include <net/xfrm.h>
+ 
+ #define NF_FLOW_RULE_ACTION_MAX	24
+ 
+@@ -227,6 +228,22 @@ flow_action_entry_next(struct nf_flow_ru
+ 	return &flow_rule->rule->action.entries[i];
+ }
+ 
++/*
++ * A rule for an IPsec route looks like one for a plain route. Offer it only for an
++ * SA of a driver that knows the difference: others would send cleartext.
++ */
++static bool flow_offload_xfrm_ok(const struct flow_offload_tuple *tuple)
++{
++#ifdef CONFIG_XFRM_OFFLOAD
++	const struct xfrm_state *x = dst_xfrm(tuple->dst_cache);
++
++	return x && x->xso.type == XFRM_DEV_OFFLOAD_PACKET &&
++	       x->xso.flags & XFRM_DEV_OFFLOAD_FLAG_CPU;
++#else
++	return false;
++#endif
++}
++
+ static int flow_offload_eth_src(struct net *net,
+ 				const struct flow_offload *flow,
+ 				enum flow_offload_tuple_dir dir,
+@@ -249,6 +266,10 @@ static int flow_offload_eth_src(struct n
+ 	case FLOW_OFFLOAD_XMIT_DIRECT:
+ 		addr = this_tuple->out.h_source;
+ 		break;
++	case FLOW_OFFLOAD_XMIT_XFRM:
++		if (!flow_offload_xfrm_ok(this_tuple))
++			return -EOPNOTSUPP;
++		fallthrough;
+ 	case FLOW_OFFLOAD_XMIT_NEIGH:
+ 		other_tuple = &flow->tuplehash[!dir].tuple;
+ 		dev = dev_get_by_index(net, other_tuple->iifidx);
+@@ -302,6 +323,7 @@ static int flow_offload_eth_dst(struct n
+ 	case FLOW_OFFLOAD_XMIT_DIRECT:
+ 		ether_addr_copy(ha, this_tuple->out.h_dest);
+ 		break;
++	case FLOW_OFFLOAD_XMIT_XFRM:	/* its dst finds the tunnel's next hop */
+ 	case FLOW_OFFLOAD_XMIT_NEIGH:
+ 		other_tuple = &flow->tuplehash[!dir].tuple;
+ 		daddr = &other_tuple->src_v4;
+@@ -596,6 +618,7 @@ static int flow_offload_redirect(struct
+ 		this_tuple = &flow->tuplehash[dir].tuple;
+ 		ifindex = this_tuple->out.hw_ifidx;
+ 		break;
++	case FLOW_OFFLOAD_XMIT_XFRM:
+ 	case FLOW_OFFLOAD_XMIT_NEIGH:
+ 		other_tuple = &flow->tuplehash[!dir].tuple;
+ 		ifindex = other_tuple->iifidx;
