@@ -10,12 +10,15 @@
 # REBOOT=1 reboots the DUT once at half time and expects links, MURAM and ask-check to come back.
 # Run detached; never edit this file while it runs.
 #   DURATION=172800 REBOOT=1 OUT=<dir> bin/testrig-mixed-soak.sh   (hosts and keys from bin/testrig-env.sh)
+# Second DUT: add ASK2_DUT=<second DUT> RIG_NS=$VENDOR_NS BRIDGE=0 (testrig-ask2-bridge.sh has no netns support).
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=/dev/null
 . "$HERE/testrig-env.sh"
 DURATION=${DURATION:-86400}; OUT=${OUT:-./mixed-soak-$(date -u +%Y%m%d-%H%M)}; mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd); REBOOT=${REBOOT:-0}; WG=${WG:-1}; BRIDGE=${BRIDGE:-1}
+# iperf JSON and the WireGuard lease stay in this run, so a soak per DUT can run at the same time.
+export OUTDIR=${OUTDIR:-$OUT} WG_STATE_PATH=${WG_STATE_PATH:-$OUT/wg-state}
 d(){ ssh -n -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -i "$RIG_KEY" "$ASK2_DUT" "$@"; }
 say(){ echo "$*" | tee -a "$OUT/summary.txt"; }
 now(){ d "date +%s"; }
