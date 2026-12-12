@@ -127,10 +127,12 @@ static inline bool net_eq(const struct net *a, const struct net *b) { return a =
 struct work_struct { int dummy; };
 static int work_scheduled;
 static inline bool schedule_work(struct work_struct *w) { (void)w; work_scheduled++; return true; }
-/* control work runs on the dedicated ask_ctrl_wq (63f84dd2), never the system queue */
+/* control work runs on a dedicated ASK queue, never the system queue */
 struct workqueue_struct { int id; };
-static struct workqueue_struct ctrl_wq_storage, *ask_ctrl_wq = &ctrl_wq_storage;
-#define queue_work(wq, w) (assert((wq) == ask_ctrl_wq), schedule_work(w))
+/* A448: neighbour repair walks every flow, so it runs on the nice-0 ask_walk_wq */
+static struct workqueue_struct walk_wq_storage, *ask_walk_wq = &walk_wq_storage;
+#define queue_work(wq, w) (assert((wq) == ask_walk_wq), schedule_work(w))
+static void cond_resched(void) { }
 
 struct net_device { int ifindex; int refs; struct net *net; };
 static inline struct net *dev_net(const struct net_device *d) { return d->net; }

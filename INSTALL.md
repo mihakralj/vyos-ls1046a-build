@@ -29,7 +29,7 @@ Review the [open issues](https://github.com/mihakralj/vyos-ls1046a-build/issues)
 
 ## Step 1 — Write ISO to USB
 
-Download the latest `vyos-...-LS1046A-arm64.iso` from [Releases](https://github.com/mihakralj/vyos-ls1046a-build/releases).
+Download the latest `vyos-...-rolling-arm64.iso` or `vyos-...-trixie-arm64.iso` (see the README for the difference) from [Releases](https://github.com/mihakralj/vyos-ls1046a-build/releases).
 
 > **NOTE:** The ISO is a hybrid image — write it as a raw disk image, not as extracted files. No decompression or FAT32 formatting needed.
 
@@ -43,7 +43,7 @@ lsblk
 sudo umount /dev/sdX* 2>/dev/null
 
 # Write ISO directly to USB (replace /dev/sdX with your USB device)
-sudo dd if=vyos-*-LS1046A-arm64.iso of=/dev/sdX bs=4M status=progress conv=fsync
+sudo dd if=vyos-*-arm64.iso of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
 ### MacOS
@@ -56,7 +56,7 @@ diskutil list    # Look for your USB (e.g., /dev/disk2)
 diskutil unmountDisk /dev/diskN
 
 # Write ISO directly (use rdiskN — 10x faster than diskN)
-sudo dd if=vyos-*-LS1046A-arm64.iso of=/dev/rdiskN bs=4m
+sudo dd if=vyos-*-arm64.iso of=/dev/rdiskN bs=4m
 ```
 
 ### Windows
@@ -326,4 +326,3 @@ ssh-keygen -y -f ~/.ssh/id_vyos_vanity > ~/.ssh/id_vyos_vanity.pub
 | **Manage VyOS via a web UI**                       | [VYMANAGER.md](VYMANAGER.md): Manage VyOS using the Vymanager SDN controller & web GUI                                                                            |
 | **See how this started**                           | [STARTING-GATE.md](STARTING-GATE.md): Getting mainline VyOS to work (at all)                                                                                      |
 | **See what's changed**                             | [plans/CHANGELOG.md](plans/CHANGELOG.md): Per-build changelog                                                                                                     |
-| **Dig into the archives**                          | [RABBITHOLE.md](RABBITHOLE.md): Down you go...                                                                                                                    |

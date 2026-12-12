@@ -77,7 +77,10 @@ static void spin_unlock(int *lock) { assert(*lock); *lock = 0; }
 enum tc_setup_type { TC_SETUP_CLSFLOWER, TC_SETUP_BLOCK, TC_SETUP_FT };
 enum { FLOW_BLOCK_BIND, FLOW_BLOCK_UNBIND };
 enum { FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS = 1 };
-struct net_device { int ifindex; };
+#define IS_ENABLED(option) (option)
+#define CONFIG_CFG80211 1
+struct wireless_dev;
+struct net_device { int ifindex; struct wireless_dev *ieee80211_ptr; };
 typedef int netdevice_tracker;
 static int netdev_refs;
 static void netdev_hold(struct net_device *dev, netdevice_tracker *t, int gfp)
@@ -304,6 +307,7 @@ static void apply_callbacks(struct flow_block_offload *bo)
 		}
 	}
 }
+static enum tc_setup_type indirect_type = TC_SETUP_FT;
 static int setup(struct flow_block *block, struct net_device *dev,
 		 bool indirect, int command)
 {
@@ -316,7 +320,7 @@ static int setup(struct flow_block *block, struct net_device *dev,
 
 	init_list(&bo.cb_list);
 	if (indirect)
-		rc = ask_flow_indr_setup_cb(dev, &sch, NULL, TC_SETUP_FT, &bo,
+		rc = ask_flow_indr_setup_cb(dev, &sch, NULL, indirect_type, &bo,
 					    block, table_cleanup);
 	else
 		rc = ask_flow_offload_setup_tc(dev, &bo);
@@ -342,7 +346,7 @@ static void assert_empty(void)
 #define __init
 #define __exit
 enum {
-	HW, STATS, FLOW, NEIGH, BRIDGE, OP, CAAM, XFRM, OFFLOAD, DEBUGFS, GENL,
+	HW, STATS, FLOW, NEIGH, BRIDGE, OP, CAAM, OFFLOAD, DEBUGFS, GENL,
 	REGISTER,
 };
 static int fail_init = -1, init_calls[12], exit_calls[12];
@@ -359,7 +363,7 @@ SUBSYSTEM(ask_neigh, NEIGH)
 SUBSYSTEM(ask_bridge, BRIDGE)
 SUBSYSTEM(ask_op, OP)
 SUBSYSTEM(ask_caam, CAAM)
-SUBSYSTEM(ask_xfrm, XFRM)
+static void ask_xfrm_attach(void) {}
 SUBSYSTEM(ask_debugfs, DEBUGFS)
 SUBSYSTEM(ask_flow_offload, OFFLOAD)
 static int ask_genl_register(void)
@@ -378,25 +382,30 @@ static void ask_hw_set_ready(bool ready) { hw_ready = ready; }
 static bool align_running;
 static void ask_align_start(void) { assert(!align_running); align_running = true; }
 static void ask_align_stop(void) { align_running = false; }
-/* ask_ctrl_wq (63f84dd2): allocated first in ask_init(), destroyed on every unwind and in ask_exit() */
+/* ask_ctrl_wq (63f84dd2) then ask_walk_wq (A448): allocated first in ask_init(),
+ * destroyed on every unwind and in ask_exit() */
 #define WQ_UNBOUND 0x2
 #define WQ_HIGHPRI 0x10
-struct workqueue_struct { int flags; };
-static struct workqueue_struct the_wq, *ask_ctrl_wq;
+struct workqueue_struct { int flags; bool live; };
+static struct workqueue_struct the_wqs[2], *ask_ctrl_wq, *ask_walk_wq;
 static int live_wqs;
 static bool fail_wq;
+static int fail_wq_at = -1;
 static struct workqueue_struct *alloc_workqueue(const char *name, unsigned int flags, int max_active)
 {
 	(void)name; (void)max_active;
-	if (fail_wq)
+	if (fail_wq || live_wqs == fail_wq_at)
 		return NULL;
-	assert(!live_wqs++);
-	the_wq.flags = flags;
-	return &the_wq;
+	assert(live_wqs < 2 && !the_wqs[live_wqs].live);
+	the_wqs[live_wqs].flags = flags;
+	the_wqs[live_wqs].live = true;
+	return &the_wqs[live_wqs++];
 }
 static void destroy_workqueue(struct workqueue_struct *wq)
 {
-	assert(wq == &the_wq && live_wqs-- == 1);
+	assert(wq && wq->live && live_wqs > 0);
+	wq->live = false;
+	live_wqs--;
 }
 #include "ask_main_body.h"
 
@@ -471,6 +480,24 @@ int main(int argc, char **argv)
 		assert(withdraws == 1);
 		unregister_provider();
 		assert(!cleanup_calls);
+	} else if (!strcmp(argv[1], "wireless-indirect")) {
+		/* mac80211 swaps netdev_ops on an iftype change, so an indirect BIND
+		 * can be followed by an UNBIND that goes to ndo_setup_tc and never
+		 * reaches ask: decline the bind, take no netdev reference. */
+		struct net_device w = { .ifindex = 3,
+			.ieee80211_ptr = (struct wireless_dev *)&w };
+
+		/* tc ingress (the reported path) and flowtable binds alike */
+		indirect_type = TC_SETUP_BLOCK;
+		assert(setup(&first, &w, true, FLOW_BLOCK_BIND) == -EOPNOTSUPP);
+		indirect_type = TC_SETUP_FT;
+		assert(setup(&first, &w, true, FLOW_BLOCK_BIND) == -EOPNOTSUPP);
+		assert(!netdev_refs && !priv_allocs && list_empty(&first.cb_list));
+		/* the same bind on a wired port is still accepted */
+		indirect_type = TC_SETUP_BLOCK;
+		assert(!setup(&first, &a, true, FLOW_BLOCK_BIND));
+		assert(!setup(&first, &a, true, FLOW_BLOCK_UNBIND));
+		indirect_type = TC_SETUP_FT;
 	} else if (!strcmp(argv[1], "provider-cleanup")) {
 		assert(!setup(&first, &a, true, FLOW_BLOCK_BIND));
 		assert(!setup(&second, &b, true, FLOW_BLOCK_BIND));
@@ -502,7 +529,7 @@ int main(int argc, char **argv)
 			memset(exit_calls, 0, sizeof(exit_calls));
 			fail_init = failure;
 			assert(ask_init() == -EIO && !hw_ready && !align_running);
-			assert(!live_wqs && !ask_ctrl_wq);
+			assert(!live_wqs && !ask_ctrl_wq && !ask_walk_wq);
 			/* No callback registration before all fallible setup passes. */
 			assert(init_calls[REGISTER] == (failure == REGISTER));
 			for (int i = 0; i < failure; i++)
@@ -516,10 +543,16 @@ int main(int argc, char **argv)
 		for (int i = 0; i <= REGISTER; i++)
 			assert(!init_calls[i]);
 		fail_wq = false;
+		fail_wq_at = 1;
+		assert(ask_init() == -ENOMEM && !live_wqs && !ask_ctrl_wq);
+		for (int i = 0; i <= REGISTER; i++)
+			assert(!init_calls[i]);
+		fail_wq_at = -1;
 		assert(!ask_init() && hw_ready && align_running);
-		assert(live_wqs == 1 && the_wq.flags == (WQ_UNBOUND | WQ_HIGHPRI));
+		assert(live_wqs == 2 && ask_ctrl_wq == &the_wqs[0] && ask_walk_wq == &the_wqs[1]);
+		assert(the_wqs[0].flags == (WQ_UNBOUND | WQ_HIGHPRI) && the_wqs[1].flags == WQ_UNBOUND);
 		ask_exit();
-		assert(!hw_ready && !align_running && !live_wqs && !ask_ctrl_wq);
+		assert(!hw_ready && !align_running && !live_wqs && !ask_ctrl_wq && !ask_walk_wq);
 	} else {
 		abort();
 	}

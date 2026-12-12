@@ -28,6 +28,7 @@
 #include <kunit/test.h>
 #include <linux/atomic.h>
 #include <linux/in.h>
+#include <linux/mutex.h>
 #include <linux/rcupdate.h>
 #include <linux/slab.h>
 #include <linux/string.h>
@@ -319,6 +320,43 @@ ctx = (struct walk_count_ctx){ 0 };
 KUNIT_EXPECT_EQ(test, ask_flow_walk(&t, walk_count_cb, &ctx), 0);
 KUNIT_EXPECT_EQ(test, ctx.count, 0);
 
+ask_flow_table_destroy(&t);
+}
+
+/* A448: the pausing walk must visit every entry exactly once across its
+ * stop/cond_resched/start pauses while the unlink lock is held. */
+static void ask_flow_test_walk_resched(struct kunit *test)
+{
+const int N = 3 * ASK_FLOW_WALK_CHUNK + 7;
+struct ask_flow_table t;
+struct ask_flow_key key;
+struct walk_count_ctx ctx;
+struct mutex removal_lock;
+u64 expected_sum = 0;
+u32 hw_id = 0;
+int i;
+
+mutex_init(&removal_lock);
+KUNIT_ASSERT_EQ(test, ask_flow_table_create(&t, "kunit-resched"), 0);
+for (i = 0; i < N; i++) {
+make_key_v4(&key, htonl(0x30000000 + i), htonl(0x40000000 + i),
+    htons((i & 0xffff) ^ 3), htons(i & 0xffff));
+KUNIT_ASSERT_EQ(test,
+ask_flow_insert(&t, 0x5000 + i, &key, i & 7, 0,
+ASK_HW_DIR_FWD, &hw_id), 0);
+expected_sum += 0x5000 + i;
+}
+
+mutex_lock(&removal_lock);
+ctx = (struct walk_count_ctx){ 0 };
+KUNIT_EXPECT_EQ(test, ask_flow_walk_resched(&t, walk_count_cb, &ctx,
+    &removal_lock), 0);
+mutex_unlock(&removal_lock);
+KUNIT_EXPECT_EQ(test, ctx.count, N);
+KUNIT_EXPECT_EQ(test, ctx.sum_cookies, expected_sum);
+
+ask_flow_flush(&t);
+rcu_barrier();
 ask_flow_table_destroy(&t);
 }
 
@@ -910,6 +948,7 @@ KUNIT_CASE(ask_flow_test_stats),
 KUNIT_CASE(ask_flow_test_set_hw_stats),
 KUNIT_CASE(ask_flow_test_walk_and_flush),
 KUNIT_CASE(ask_flow_test_stress_walk),
+KUNIT_CASE(ask_flow_test_walk_resched),
 KUNIT_CASE(ask_flow_test_hw_fallback_insert_remove),
 KUNIT_CASE(ask_flow_test_hw_fallback_eexist_rollback),
 KUNIT_CASE(ask_flow_test_sw_fallback_not_hw_backed),

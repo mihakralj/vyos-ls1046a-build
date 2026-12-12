@@ -2,7 +2,9 @@
 
 Owner of the VPP zero-copy follow-up in `plans/ASK2-MASTER-PLAN.md` §4.5. Task IDs T-M4-5a and T-M4-4d to 4g keep their meaning; §8 maps them to the phases below.
 
-**Status.** On the current image, VPP binds eth3/eth4 (`defunct_eth3`, `defunct_eth4`) and receives nothing. The cause on DUT2 (`.106`) is proven and set out in §2.1. Source review found further defects in RX buffer geometry, frame ownership, wakeup, TX completion and detach, any of which would block a working path once the first is fixed. No fix has landed. Every claim below is labelled with its evidence level.
+**Status (2026-12-10).** Zero-copy works in both directions on one queue per port. P2 (receive), P3 (wakeups and portal ownership) and P4 (transmit confirmation) passed on DUT2. On `2026.12.10-0229-frontier` (cold boot, VPP 25.10) both ports in VPP forward 5.4 to 9.3 Gbit/s TCP, and 100 ASK↔VPP cycles leave MURAM unchanged with no kernel errors. Open: P5 (performance), P6 (more than one worker) and P7 (MTU check and the release gate). How to use VPP: [`VPP.md`](VPP.md).
+
+§2 describes the state before the fixes and is kept as the reason for the design in §3.
 
 Scope: the AF_XDP overlay (state S2 in `plans/DUAL-DATAPLANE.md`). The kernel keeps the netdev and VPP runs XSK sockets on top. ASK2 hardware offload (S1) is out of scope, except that this plan must not cost it any performance (§5).
 
@@ -51,16 +53,16 @@ File: `kernel/common/files/drivers/net/ethernet/freescale/dpaa/af_xdp_pool/af_xd
 | D6 | Detach drain can never succeed. `bman_acquire()` returns `-ENOMEM` whenever the returned count differs from the requested count, so it never returns 0 (`drivers/soc/fsl/qbman/bman.c`). The drain loop treats `n < 0` as "not drained" and `n == 0` as empty, so every detach with a BMan pool returns `-EAGAIN`. Mainline `dpaa_bp_drain()` falls back from 8 to 1 on `-ENOMEM` and treats `-ENOMEM` at 1 as empty. Introduced by `2a0f0260` (the F-275/F-276 detach-retry work), which replaced `n <= 0` (empty) with fail-closed semantics. Before that, timeouts and partial pools were treated as empty. Drained cookies are also dropped without `xsk_buff_free()`. `bin/test-xsk-detach-retry.py` checks statement order only and does not model acquire semantics. | Source | `delete vpp` cannot release ZC; ports stay `defunct_*` until power cycle |
 | D7 | Wakeup runs on the wrong CPU. `af_xdp_pool_xsk_wakeup()` calls `napi_schedule_irqoff()` from VPP's syscall context, with IRQs enabled, on VPP's CPU (isolated CPU 3). DPAA NAPI belongs to a CPU-affine QMan portal, and both `af_xdp_pool_napi_refill()` and `af_xdp_pool_napi_tx_zc()` skip any CPU other than `qmap[q].cpu`. So a wakeup either refills nothing or polls another CPU's portal. `XDP_WAKEUP_TX` is not handled at all ("arrives with patch 0078", never landed). The attach seed is 0 because VPP fills its ring after bind, so refill depends on the first ingress interrupt on the portal CPU. | Source; DUT-consistent (`xsk_bman_seed_short=1`, refill only after ingress) | Cold-start RX and TX depend on unrelated traffic; possible portal race |
 | D8 | Each frame runs `bpf_net_ctx_set()`, `rcu_read_lock()` and `xdp_do_flush()` individually. | Source | Per-frame overhead; a performance item, not a correctness one |
-| D9 | Single queue by construction. Patch 4006 registers every rxq with `queue_index = 0`. The RX port has one primary pool (`FMBM_EBMPI[0]`), and BMI picks the pool by buffer size, not by FQ. Every qband maps to CPU 0 in qmap. | Source; DUT-consistent | Multi-queue ZC is blocked (P6) |
+| D9 | Single queue by construction. Zero-copy registers one rxq of its own with `queue_index = 0`. The RX port has one primary pool (`FMBM_EBMPI[0]`), and BMI picks the pool by buffer size, not by FQ. Every qband maps to CPU 0 in qmap. | Source; DUT-consistent | Multi-queue ZC is blocked (P6) |
 | D11 | Detach retry is not lifetime-safe. The XSK core (`net/xdp/xsk_buff_pool.c`, `xp_clear_dev`/`xp_release_deferred`) logs a failed `ndo_bpf(XDP_SETUP_XSK_POOL, NULL)` and still clears and frees the pool, so F-275/F-276's pending raw pool pointer is not a lifetime guarantee. | Review, source | Use-after-free if a drain stays incomplete; detach must quiesce before returning |
 | D12 | Attach can report success after RXQ registration or BPID reprogramming fails (ZC RX disabled, bind still returns 0). | Review, source | False "ZC bound" with a dead RX path; roll back and fail the bind |
 | D10 | Debug noise in the hot setup paths (`pr_err("ZCBIND: ...")`, F-115 prints) and dead counters (`xsk_rx_branch`). | Source | Log noise; misleading oracles |
 
 ### 2.3 Corrections to earlier documents
 
-- The earlier version of this plan assumed a 6.18.34→6.18.38 regression in hook placement. That is superseded by D1. It also said copy mode is a dead end; that is untested on the current image and irrelevant once ZC works. The "MTU ≤ 1766" rule is replaced by an MTU limit derived from the geometry (P2).
+- The earlier version of this plan assumed a 6.18.34→6.18.38 regression in hook placement. That is superseded by D1. Copy mode is not safe on these ports (P3). The MTU limit follows from the geometry (P2) and is 1766 with VPP's default buffers.
 - `plans/DUAL-DATAPLANE.md` said S2 has no silicon delta. True-ZC attach reprograms the RX port's primary BMI pool (`FMBM_EBMPI[0]` BPID) and must restore it on detach. That document now says so.
-- The single-core ceiling of about 3.5 Gbit/s quoted in older notes was never measured on a working ZC path. Treat it as unknown until P5.
+- The single-core ceiling of about 3.5 Gbit/s quoted in older notes is wrong: a working ZC path exceeds it (see Status).
 
 ## 3. Target design
 
@@ -179,6 +181,15 @@ P2 board results (DUT2, cold boot, image `2026.11.12-0306-rolling`, patch 4023 l
 
 ### P3: wakeup and refill (D7)
 
+- **Status: implemented, board gate passed** (DUT2, cold boot, `2026.12.09-2155-frontier`: no crash, each portal polled by one CPU only, 100 S1→S0→S2→S0→S1 cycles). Tx wakeups went to the owner CPU first; Rx wakeups kept running on VPP's CPU, which then walked the owner's QMan portal alongside it and double-freed a confirmed skb (reproduced on DUT2 with ftrace, cold boot, 6.18.65). Both now use the IPI, and patch 4027 makes `np->p` mean portal ownership: a poll that no portal interrupt scheduled neither walks nor unmasks the portal. Never enable threaded NAPI on these ports, because a portal must be polled on its own CPU.
+- **Port stop, implemented, 100-cycle loop passed** (DUT2, cold boot, `2026.12.10-0229-frontier`; the stall itself was never seen on a board)**:** a frame at the head of the shared portal for a port with a disabled NAPI left the portal interrupt masked, which stalls every port on that CPU. Patch 4028 keeps each port's NAPI enabled from probe to remove and drops frames that arrive while the port is down. An XDP program swap therefore no longer restarts the port, so it neither drops the link nor can fail halfway (`tests/dpaa_portal_sharing.py`).
+- **XDP redirect flush, implemented; the image with it passed the loop, but this path was not tested on its own:** a redirect outside the zero-copy path was flushed only if the polling port was also the receiving one. The portal is shared with the other ports, CAAM and WGFP, and after one miss the core never queues that target again. Patch 4029 flushes at the redirect. VPP's zero-copy path already flushed per frame and was not affected.
+- **Copy mode, closed and board-tested:** every hashed Rx queue registered as XDP queue 0, so in copy mode four CPUs fed one socket without a lock. VPP did fall back to it: `vpp-post-start.sh` raised the MTU of a port that was still `defunct_*` when VPP restarted, the kernel refused zero-copy for that MTU, and VPP's `auto` mode continued in copy mode without an error. On DUT2 (cold boot, `2026.12.10-0134-frontier`) adding eth4 to a VPP that held eth3 panicked the kernel under 4-stream TCP (`list_add corruption` in `__xsk_map_redirect`). Patch 4006 and the script are gone and `vpp.py` requests zero-copy. On `2026.12.10-0229-frontier` (DUT2, cold boot) the same steps keep both ports in zero-copy and forward 5.4 to 9.3 Gbit/s TCP. With the old script still active, the new `vpp.py` refused the commit and VyOS restored the previous VPP configuration.
+- **One port in VPP, the other in the kernel is slow:** traffic between them crosses the LCP tap. 1.0 to 2.3 Gbit/s TCP on DUT2, with as many `tap4096-tx no free tx slots` drops as TCP retransmits.
+- **Still open, source review only:**
+  - CPU hotplug moves the portal interrupt to another CPU, which breaks the per-CPU ownership.
+  - A zero-copy detach that cannot drain keeps the Rx port disabled until it completes or the port is taken down and up. The port restart of a program detach used to re-enable it by accident. Enabling Rx as soon as the kernel pool is restored would close this, but it changes the detach order on silicon and needs its own board test.
+- **Not a defect for IPsec:** `empty_retired_fq()` in `drivers/crypto/caam/qi.c` is unsafe on a non-empty request queue (unmasked walk, no `cb.dqrr`), but SA teardown cannot reach it: xfrm holds the state until every request has completed, and ESP sets the key before any traffic. An unbind of the `caam` driver could.
 - Route RX and TX wakeups to `qmap[q].cpu`. The candidate mechanism is an IPI per band, kept only if a review confirms it is safe against the portal IRQ handler. Seed the pool on the first wakeup after attach.
 - Confirm VPP's behaviour against upstream `src/plugins/af_xdp/input.c` and `output.c`. VPP refills when at least 16 slots are free and calls `recvmsg(MSG_DONTWAIT)` only when `NEED_WAKEUP` is set. VyOS sets `no_syscall_lock` for DPAA1 (`data/vyos-1x-010-vpp-platform-bus.patch`), which changes the `trylock` path.
 - **Gate.** Pass criteria:
@@ -270,7 +281,7 @@ the performance-preferred option.** A dedicated FQ gets its own dqrr
 callback, so `ops->tx_conf_zc()` is only ever invoked for XSK traffic and
 cannot see skb/XDP confirmations at all.
 
-Implementation sketch for the dedicated-FQ design (not yet built):
+Implementation sketch for the dedicated-FQ design (written before patch 4024, which implements it):
 1. New per-qband `struct dpaa_fq` of type `FQ_TYPE_TX_CONF_MQ` (the existing
    mainline confirmation-FQ type, not a new enum value), allocated at XSK
    attach time and spliced into `priv->dpaa_fq_list` so normal teardown
@@ -336,8 +347,8 @@ Implementation sketch for the dedicated-FQ design (not yet built):
 ### P7: VyOS integration and release (T-M4-5a, T-M4-4g)
 
 - Fold any board-side fixes into `data/vyos-1x-010-vpp-platform-bus.patch`:
-  - Explicit zero-copy mode for DPAA1, which fails loudly when attach falls back.
-  - MTU admission from the P2 geometry.
+  - Explicit zero-copy mode for DPAA1, which fails loudly when attach falls back. Done in `data/vyos-1x-032-afxdp-bpf-prog.patch`.
+  - MTU admission from the P2 geometry. A VyOS patch with host tests is ready: it limits the MTU to 1766 with default buffers and goes in after the merge to `main`. Not board-tested, and a saved configuration with a larger MTU on a VPP port would then be refused, also at boot. Until then: an MTU of 3000 set in the same commit as VPP is accepted. VPP attaches at 1500 first, then only the tap gets 3000, and the port still receives at most 1792-byte frames.
   - Single queue until P6 says otherwise.
 - Pass `git apply --3way --check` against the pinned upstream. The CI log must show `### Cached N vyos-1x .deb(s)` with N ≥ 1.
 - Build a CI ISO and publish it to the relay. The operator installs it, and the gates are re-run after a cold boot. T-M4-4g is complete only when steered ZC RX, TX and reversibility all pass on a freshly installed image.
@@ -384,4 +395,4 @@ Every driver change in this plan must pass these before it is reported done:
 - The FD data offset on the XSK pool, and whether the RX hook for a band always runs on `qmap[q].cpu`.
 - Whether the BMI can return any XSK buffer as part of a scatter/gather frame when the XSK pool size is programmed correctly.
 - The P6 claim that per-queue pools cannot work on one port.
-- The single-core throughput ceiling of a working ZC path.
+- The single-core throughput ceiling of a working ZC path. 10 s TCP runs reached 9.3 Gbit/s; the 60 s gate and packet rates (P5) have not been run.

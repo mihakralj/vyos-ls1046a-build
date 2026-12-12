@@ -194,11 +194,11 @@ graph LR
 | Metric | Measured Parameter | Hardware Value |
 |--------|-------------------|----------------|
 | **AF_XDP RX/TX** | Functional state | Verified working (0% loss, 0.5ms RTT) |
-| **Throughput** | Maximum single-core rate | ~3.5 Gbps |
+| **Throughput** | Both ports in VPP, one core, TCP at MTU 1500 | 5.4 to 9.3 Gbit/s (`2026.12.10-0229-frontier`) |
 | **CPU Utilization** | Core allocation | 1 core @ 100% (polling mode) |
-| **Memory Footprint** | Reserved pages | ~512 MB hugepages (2M pages) |
+| **Memory Footprint** | Reserved pages | 1 GiB hugepages (512 × 2 MiB) |
 | **Thermal Budget** | Steady-state requirement | Requires `poll-sleep-usec 100` to prevent thermal shutdown |
-| **Maximum MTU** | XDP hardware cap | 3290 bytes (DPAA1 XDP hardware limit) |
+| **Maximum MTU** | One VPP buffer per frame, default size | 1766 bytes (frame 1792) |
 
 ---
 
@@ -295,11 +295,11 @@ FE-VM ehash is the production classification mechanism, not an experiment:
 |-----------|--------------|--------------|-----------------|
 | **Forwarding Engine** | CPU (kernel IP stack) | CPU (VPP graph) | FMan Silicon (FE-VM ehash + per-flow opcode/manip) |
 | **Per-Packet CPU Cost** | ~700–1100 ns | ~250–400 ns | **0 ns** (offloaded) |
-| **10G Throughput (1500B)** | ~3.6 Gbps | ~3.5 Gbps | **9.2–9.4 Gbit/s per direction @ ~3% CPU** (2026-10-09 gates) |
-| **10G Throughput (64B)** | ~650 Mbps | ~1.5 Gbps | pending A2/A13 re-measurement |
+| **10G Throughput (1500B)** | ~3.6 Gbps | 5.4 to 9.3 Gbit/s TCP, both ports in VPP | **9.2–9.4 Gbit/s per direction @ ~3% CPU** (2026-10-09 gates) |
+| **10G Throughput (64B)** | ~650 Mbps | not measured | 4.95 to 6.08 Mpps ([benchmarks](../benchmarks.md)) |
 | **Dedicated CPU Cores** | 0 (interrupts) | 1 (poll-mode) | **0** |
 | **Thermal Overhead** | Low | High (requires sleep tuning) | **Low** (same as idle) |
-| **Memory Footprint** | ~0 extra | ~512 MB hugepages | ~20 MB + DDR flow records (zero per-flow MURAM) |
+| **Memory Footprint** | ~0 extra | 1 GiB hugepages | ~20 MB + DDR flow records (zero per-flow MURAM) |
 | **VyOS CLI Status** | Native | `set vpp` | `set interfaces ethernet ethN offload ipv4\|ipv6` (VLAN/NAT/PPPoE/bridge automatic) |
 | **HW Flow Capacity** | N/A | N/A | DDR ehash record store (resource-budgeted), tail via SW flowtable |
 | **Offload Model** | N/A | N/A | Linux flow-offload (FE-VM ehash classifier + SW tail) |

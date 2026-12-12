@@ -1,0 +1,141 @@
+Subject: [PATCH] update check: offer only a newer image of this channel
+
+The check offered any image whose version differs from the running one, so
+a router that runs a newer build than the feed was told to "update" to an
+older one. Build versions start with a date and time and now compare by it;
+other version strings keep the old rule.
+
+The LS1046A channels each have a feed (rolling: main/version.json, trixie:
+trixie/version-trixie.json). A config keeps its feed URL across `add system
+image`, so the running image's release train now picks the feed whenever
+the configured URL is one of the two.
+
+---
+diff --git a/python/vyos/version.py b/python/vyos/version.py
+index 50359ddf6..1a244fd48 100644
+--- a/python/vyos/version.py
++++ b/python/vyos/version.py
+@@ -144,6 +144,7 @@ def get_remote_version(url):
+     import requests
+     from urllib3.util import retry
+ 
++    url = channel_feed(url, get_version_data().get('release_train'))
+     headers = {}
+     session = requests.Session()
+ 
+@@ -168,3 +169,40 @@ def get_remote_version(url):
+     except requests.exceptions.RequestException as err:
+         print ("Unable to get remote data", err)
+     return False
++
++
++def is_newer_version(remote, local):
++    """
++    True if the remote image is a later build than the local one.
++
++    Build versions start with a date and a time ("2026.12.10-1925-frontier");
++    those compare by that stamp, so an older image in the feed is not offered.
++    Other version strings keep the old rule: any different version is an update.
++    """
++    import re
++
++    def stamp(version):
++        m = re.match(r'(\d{4})\.(\d{2})\.(\d{2})-(\d{4})', version or '')
++        return tuple(map(int, m.groups())) if m else None
++
++    if not remote or remote == local:
++        return False
++    r, l = stamp(remote), stamp(local)
++    return r > l if r and l else True
++
++
++# One update feed per LS1046A channel. A config carries its feed URL across
++# `add system image`, so a router moved to the other channel would keep being
++# offered the old channel's images; the running image's train picks the feed.
++_LS1046A_FEED = 'https://raw.githubusercontent.com/mihakralj/vyos-ls1046a-build/refs/heads/'
++CHANNEL_FEEDS = {
++    'rolling': _LS1046A_FEED + 'main/version.json',
++    'trixie': _LS1046A_FEED + 'trixie/version-trixie.json',
++}
++
++
++def channel_feed(url, train):
++    """The feed of the running image's channel, if url is another channel's feed."""
++    if url in CHANNEL_FEEDS.values() and train in CHANNEL_FEEDS:
++        return CHANNEL_FEEDS[train]
++    return url
+diff --git a/src/op_mode/system.py b/src/op_mode/system.py
+index 6d0815a4a..894ffce6a 100755
+--- a/src/op_mode/system.py
++++ b/src/op_mode/system.py
+@@ -37,7 +37,7 @@ def _compare_version_raw():
+         local_version = local_data.get('version')
+         remote_version = jmespath.search('[0].version', remote_data)
+         image_url = jmespath.search('[0].url', remote_data)
+-        if local_data.get('version') != remote_version:
++        if vyos.version.is_newer_version(remote_version, local_version):
+             return {"error": False,
+                     "update_available": True,
+                     "local_version": local_version,
+@@ -54,7 +54,7 @@ def _formatted_compare_version(data):
+     url = data.get('url')
+     if {'update_available','local_version', 'remote_version', 'url'} <= set(data):
+         return f'Current version: {local_version}\n\nUpdate available: {remote_version}\nUpdate URL: {url}'
+-    elif local_version == remote_version and remote_version is not None:
++    elif data.get('update_available') is False and remote_version is not None:
+         return f'No available updates for your system \n' \
+                f'current version: {local_version}\nremote version: {remote_version}'
+     else:
+diff --git a/src/system/vyos-system-update-check.py b/src/system/vyos-system-update-check.py
+index b1b6e138c..f8693e12f 100755
+--- a/src/system/vyos-system-update-check.py
++++ b/src/system/vyos-system-update-check.py
+@@ -58,7 +58,7 @@
+         if remote_data:
+             url = jmespath.search('[0].url', remote_data)
+             remote_version = jmespath.search('[0].version', remote_data)
+-            if local_version != remote_version and remote_version:
++            if vyos.version.is_newer_version(remote_version, local_version):
+                 call(['wall', '-n', f"Update available: {remote_version} \nUpdate URL: {url}"])
+                 # MOTD used in /run/motd.d/10-vyos-update
+                 motd_file.parent.mkdir(exist_ok=True)
+diff --git a/src/tests/test_version_compare.py b/src/tests/test_version_compare.py
+new file mode 100644
+index 000000000..c793bddf3
+--- /dev/null
++++ b/src/tests/test_version_compare.py
+@@ -0,0 +1,34 @@
++from unittest import TestCase
++
++from vyos.version import channel_feed, is_newer_version
++
++
++class TestIsNewerVersion(TestCase):
++    def test_build_stamps(self):
++        self.assertTrue(is_newer_version('2026.12.11-0100-frontier', '2026.12.10-1925-frontier'))
++        self.assertTrue(is_newer_version('2026.12.10-1926-rolling', '2026.12.10-1925-frontier'))
++        self.assertFalse(is_newer_version('2026.12.07-2151-frontier', '2026.12.10-1925-frontier'))
++        self.assertFalse(is_newer_version('2026.12.10-1925-frontier', '2026.12.10-1925-frontier'))
++
++    def test_other_versions_keep_the_old_rule(self):
++        self.assertTrue(is_newer_version('1.4.1', '1.4.0'))
++        self.assertTrue(is_newer_version('1.4.0', '1.4.1'))
++        self.assertFalse(is_newer_version('', '1.4.0'))
++        self.assertFalse(is_newer_version(None, '1.4.0'))
++
++
++class TestChannelFeed(TestCase):
++    ROLLING = 'https://raw.githubusercontent.com/mihakralj/vyos-ls1046a-build/refs/heads/main/version.json'
++    TRIXIE = 'https://raw.githubusercontent.com/mihakralj/vyos-ls1046a-build/refs/heads/trixie/version-trixie.json'
++
++    def test_each_channel_reads_its_own_feed(self):
++        self.assertEqual(channel_feed(self.ROLLING, 'trixie'), self.TRIXIE)
++        self.assertEqual(channel_feed(self.TRIXIE, 'rolling'), self.ROLLING)
++        self.assertEqual(channel_feed(self.ROLLING, 'rolling'), self.ROLLING)
++        self.assertEqual(channel_feed(self.TRIXIE, 'trixie'), self.TRIXIE)
++
++    def test_other_feeds_and_trains_are_left_alone(self):
++        other = 'https://example.net/feed.json'
++        self.assertEqual(channel_feed(other, 'trixie'), other)
++        self.assertEqual(channel_feed(self.ROLLING, 'circinus'), self.ROLLING)
++        self.assertEqual(channel_feed(self.ROLLING, None), self.ROLLING)

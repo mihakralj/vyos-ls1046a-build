@@ -21,41 +21,66 @@ core = Path("net/xdp/xsk_buff_pool.c").read_text()
 xsk_source = Path("net/xdp/xsk.c").read_text()
 dpaa = Path(sys.argv[1]).read_text()
 
-if "struct delayed_work work;" not in header:
-    fail("XSK pool does not use delayed work")
+
+def section(text, start, end):
+    begin = text.index(start)
+    return text[begin:text.index(end, begin)]
+
+
+if "struct delayed_work work;" not in header or "struct delayed_work retry;" not in header:
+    fail("XSK pool lacks separate delayed release and retry work")
 if "int xp_clear_dev(struct xsk_buff_pool *pool);" not in header:
     fail("xp_clear_dev does not expose retry status")
-if "INIT_DELAYED_WORK(&pool->work, xp_release_deferred);" not in core:
-    fail("XSK pool retry work is not initialized at allocation")
-if "schedule_delayed_work(&pool->work, 0);" not in core:
-    fail("final pool release does not enter the deferred worker")
-if "if (xp_disable_drv_zc(pool) == -EAGAIN)" not in core:
-    fail("attach rollback does not preserve state on a retryable detach")
-rollback_start = core.index("err_unreg_xsk:")
-rollback_end = core.index("err_unreg_pool:", rollback_start)
-if "return -EAGAIN;" not in core[rollback_start:rollback_end]:
-    fail("failed-bind rollback does not propagate deferred cleanup to its caller")
+for init in ("INIT_DELAYED_WORK(&pool->work, xp_release_deferred);",
+             "INIT_DELAYED_WORK(&pool->retry, xp_retry_deferred);"):
+    if init not in core:
+        fail(f"pool work is not initialized at allocation: {init}")
+put = section(core, "bool xp_put_pool(", "\nstatic struct xsk_dma_map")
+if "queue_delayed_work(system_freezable_wq, &pool->work, 0);" not in put or "retry" in put:
+    fail("final pool release must queue the release work, never the retry")
+rollback = section(core, "err_unreg_xsk:", "err_unreg_pool:")
+if "if (xp_disable_drv_zc(pool) == -EAGAIN)" not in rollback or "return -EAGAIN;" not in rollback:
+    fail("attach rollback does not keep the pool attached on a retryable detach")
+
+# Failed bind: hand the still-attached pool over with the rings and a umem ref.
 if xsk_source.count("F-275: defer failed-bind cleanup to pool worker") != 2:
     fail("failed-bind callers may destroy a pool while detach retry is pending")
+pos = 0
+for _ in range(2):
+    pos = xsk_source.index("F-275: defer failed-bind cleanup to pool worker", pos) + 1
+    branch = xsk_source[pos:xsk_source.index("} else {", pos)]
+    order = [branch.find(x) for x in ("if (err == -EAGAIN && xs->pool->netdev)",
+                                      "xs->fq_tmp = NULL;", "xs->cq_tmp = NULL;",
+                                      "xdp_get_umem(xs->pool->umem);",
+                                      "xp_put_pool(xs->pool);")]
+    if min(order) < 0 or order != sorted(order):
+        fail("failed-bind handoff does not transfer rings and a umem reference to the pool")
 
-clear_start = core.index("int xp_clear_dev(struct xsk_buff_pool *pool)")
-clear_end = core.index("static void xp_release_deferred", clear_start)
-clear = core[clear_start:clear_end]
-retry = clear.find("if (err == -EAGAIN)")
-clear_pool = clear.find("xsk_clear_pool_at_qid")
-drop_netdev = clear.find("dev_put(netdev)")
-if min(retry, clear_pool, drop_netdev) < 0 or not retry < clear_pool < drop_netdev:
-    fail("retryable detach can clear the XSK association or netdev reference")
-if "schedule_delayed_work(&pool->work, HZ);" not in clear:
-    fail("retryable detach is not rescheduled")
-release_start = core.index("static void xp_release_deferred(struct work_struct *work)\n{")
-release_end = core.index("\nvoid xp_get_pool", release_start)
-release = core[release_start:release_end]
-defer = release.find("err == -EAGAIN || refcount_read(&pool->users)")
-destroy_queue = release.find("xskq_destroy(pool->fq)")
-destroy_pool = release.find("xp_destroy(pool)")
-if min(defer, destroy_queue, destroy_pool) < 0 or not defer < destroy_queue < destroy_pool:
-    fail("deferred release can destroy a pool after a retryable detach")
+# Both xp_clear_dev() and xp_clear_dev_all() (NETDEV_UNREGISTER) detach
+# through __xp_clear_dev(), so the retry must sit there.
+clear = section(core, "static int __xp_clear_dev(struct xsk_buff_pool *pool)",
+                "int xp_clear_dev(struct xsk_buff_pool *pool)")
+order = [clear.find(x) for x in ("if (err == -EAGAIN)", "xsk_clear_pool_at_qid",
+                                 "hlist_del(&pool->dev_node)", "dev_put(netdev)")]
+if min(order) < 0 or order != sorted(order):
+    fail("retryable detach can clear the XSK association, list entry or netdev reference")
+if "queue_delayed_work(system_freezable_wq, &pool->retry, HZ);" not in clear:
+    fail("retryable detach is not rescheduled on the retry work")
+if "__xp_clear_dev(pool)" not in core[core.index("void xp_clear_dev_all("):]:
+    fail("unregister path does not detach through __xp_clear_dev")
+retry_fn = section(core, "static void xp_retry_deferred(struct work_struct *work)\n{", "\n}\n")
+if any(x in retry_fn for x in ("xp_destroy", "xskq_destroy", "xdp_put_umem")):
+    fail("retry work must never free pool state")
+release = section(core, "static void xp_release_deferred(struct work_struct *work)\n{",
+                  "\nvoid xp_get_pool")
+order = [release.find("cancel_delayed_work_sync(&pool->retry);"),
+         release.find("err = xp_clear_dev(pool);"),
+         release.find("if (err == -EAGAIN)"),
+         release.rfind("cancel_delayed_work_sync(&pool->retry);"),
+         release.find("xskq_destroy(pool->fq)"),
+         release.find("xp_destroy(pool)")]
+if min(order) < 0 or order != sorted(order) or order[0] == order[3]:
+    fail("release can free a pool with a retry pending or after a retryable detach")
 
 detach_start = dpaa.index("static int af_xdp_pool_xsk_pool_detach")
 detach_end = dpaa.index("\n}\n", detach_start)
@@ -86,19 +111,15 @@ if not shutil.which("cc"):
 
 
 def extract(start, end):
-    begin = core.index(start)
-    finish = core.index(end, begin)
-    return core[begin:finish]
+    return section(core, start, end)
 
 
 functions = "\n".join(
     (
         extract("static int xp_disable_drv_zc(", "\n#define NETDEV_XDP_ACT_ZC"),
-        extract("int xp_clear_dev(", "\nstatic void xp_release_deferred"),
-        extract(
-            "static void xp_release_deferred(struct work_struct *work)\n{",
-            "\nvoid xp_get_pool",
-        ),
+        extract("static int __xp_clear_dev(", "\n/* Detach retry while"),
+        extract("static void xp_retry_deferred(struct work_struct *work)\n{",
+                "\nvoid xp_get_pool"),
         extract("bool xp_put_pool(", "\nstatic struct xsk_dma_map"),
     )
 )
@@ -114,14 +135,14 @@ typedef uint16_t u16;
 typedef int refcount_t;
 struct xsk_buff_pool;
 struct work_struct { int unused; };
-struct delayed_work { struct work_struct work; };
+struct delayed_work { struct work_struct work; bool pending; unsigned long delay; };
+struct workqueue_struct { int unused; };
+struct hlist_node { struct hlist_node *next, **pprev; };
+struct hlist_head { struct hlist_node *first; };
 struct xdp_umem { bool zc; };
 struct netdev_bpf {
 	int command;
-	struct {
-		struct xsk_buff_pool *pool;
-		u16 queue_id;
-	} xsk;
+	struct { struct xsk_buff_pool *pool; u16 queue_id; } xsk;
 };
 struct net_device;
 struct net_device_ops {
@@ -130,12 +151,15 @@ struct net_device_ops {
 struct net_device {
 	struct net_device_ops *netdev_ops;
 	unsigned int refs;
+	struct hlist_head xsk_pools;
 };
 struct xsk_buff_pool {
 	struct net_device *netdev;
 	struct xdp_umem *umem;
 	u16 queue_id;
 	struct delayed_work work;
+	struct delayed_work retry;
+	struct hlist_node dev_node;
 	refcount_t users;
 	void *fq;
 	void *cq;
@@ -148,21 +172,46 @@ struct xsk_buff_pool {
 	((type *)((char *)(ptr) - offsetof(type, member)))
 #define to_delayed_work(w) container_of(w, struct delayed_work, work)
 #define pr_warn_ratelimited(...) do { } while (0)
+#define netdev_ops_assert_locked(dev) do { (void)(dev); } while (0)
+#define hlist_entry_safe(ptr, type, member) \
+	({ typeof(ptr) ____ptr = (ptr); \
+	   ____ptr ? container_of(____ptr, type, member) : NULL; })
+#define hlist_for_each_entry_safe(pos, n, head, member) \
+	for (pos = hlist_entry_safe((head)->first, typeof(*pos), member); \
+	     pos && ({ n = pos->member.next; 1; }); \
+	     pos = hlist_entry_safe(n, typeof(*pos), member))
 
+static struct workqueue_struct freezable_wq;
+static struct workqueue_struct *system_freezable_wq = &freezable_wq;
 static int driver_result;
-static unsigned int driver_calls, association_clears, dev_puts;
-static unsigned int delayed_schedules, queue_destroys, umem_puts, pool_destroys;
+static unsigned int association_clears, dev_puts, retry_cancels;
+static unsigned int queue_destroys, umem_puts, pool_destroys;
+static bool retry_pending_at_free;
 static struct net_device_ops mock_ops;
+static struct xsk_buff_pool *the_pool;
 
 static int mock_ndo_bpf(struct net_device *dev, struct netdev_bpf *bpf)
 {
 	(void)dev;
-	assert(bpf->command == XDP_SETUP_XSK_POOL);
-	assert(bpf->xsk.pool == NULL);
-	driver_calls++;
+	assert(bpf->command == XDP_SETUP_XSK_POOL && bpf->xsk.pool == NULL);
 	return driver_result;
 }
-
+static void hlist_add_head(struct hlist_node *n, struct hlist_head *h)
+{
+	n->next = h->first;
+	if (h->first)
+		h->first->pprev = &n->next;
+	h->first = n;
+	n->pprev = &h->first;
+}
+static void hlist_del(struct hlist_node *n)
+{
+	*n->pprev = n->next;
+	if (n->next)
+		n->next->pprev = n->pprev;
+	n->next = NULL;
+	n->pprev = NULL;
+}
 static void netdev_lock_ops(struct net_device *dev) { (void)dev; }
 static void netdev_unlock_ops(struct net_device *dev) { (void)dev; }
 static void xsk_clear_pool_at_qid(struct net_device *dev, u16 qid)
@@ -170,9 +219,22 @@ static void xsk_clear_pool_at_qid(struct net_device *dev, u16 qid)
 	(void)dev; (void)qid; association_clears++;
 }
 static void dev_put(struct net_device *dev) { dev->refs--; dev_puts++; }
-static void schedule_delayed_work(struct delayed_work *work, unsigned long delay)
+static bool queue_delayed_work(struct workqueue_struct *wq,
+			       struct delayed_work *dw, unsigned long delay)
 {
-	(void)work; (void)delay; delayed_schedules++;
+	assert(wq == system_freezable_wq);
+	if (dw->pending)
+		return false;
+	dw->pending = true;
+	dw->delay = delay;
+	return true;
+}
+static bool cancel_delayed_work_sync(struct delayed_work *dw)
+{
+	bool was = dw->pending;
+	dw->pending = false;
+	retry_cancels++;
+	return was;
 }
 static void rtnl_lock(void) { }
 static void rtnl_unlock(void) { }
@@ -183,32 +245,43 @@ static void xdp_put_umem(struct xdp_umem *umem, bool defer)
 }
 static void xp_destroy(struct xsk_buff_pool *pool)
 {
-	(void)pool; pool_destroys++;
+	retry_pending_at_free = pool->retry.pending;
+	pool_destroys++;
 }
-static bool refcount_dec_and_test(refcount_t *users)
-{
-	return --*users == 0;
-}
-static int refcount_read(refcount_t *users) { return *users; }
+static bool refcount_dec_and_test(refcount_t *users) { return --*users == 0; }
 
 __FUNCTIONS__
 
 static void reset(struct xsk_buff_pool *pool, struct net_device *dev,
 		  struct xdp_umem *umem)
 {
-	*pool = (struct xsk_buff_pool) {
-		.netdev = dev, .umem = umem, .queue_id = 2,
-		.users = 0, .fq = (void *)1, .cq = (void *)2,
-	};
-	*dev = (struct net_device) {
-		.netdev_ops = &mock_ops,
-		.refs = 1,
-	};
-	mock_ops.ndo_bpf = mock_ndo_bpf;
+	*dev = (struct net_device){ .netdev_ops = &mock_ops, .refs = 1 };
 	*umem = (struct xdp_umem){ .zc = true };
+	*pool = (struct xsk_buff_pool){
+		.netdev = dev, .umem = umem, .queue_id = 2, .users = 1,
+		.fq = (void *)1, .cq = (void *)2,
+	};
+	hlist_add_head(&pool->dev_node, &dev->xsk_pools);
+	mock_ops.ndo_bpf = mock_ndo_bpf;
+	the_pool = pool;
 	driver_result = 0;
-	driver_calls = association_clears = dev_puts = 0;
-	delayed_schedules = queue_destroys = umem_puts = pool_destroys = 0;
+	association_clears = dev_puts = retry_cancels = 0;
+	queue_destroys = umem_puts = pool_destroys = 0;
+	retry_pending_at_free = false;
+}
+
+static void run_release(struct xsk_buff_pool *pool)
+{
+	assert(pool->work.pending);
+	pool->work.pending = false;
+	xp_release_deferred(&pool->work.work);
+}
+
+static void run_retry(struct xsk_buff_pool *pool)
+{
+	assert(pool->retry.pending);
+	pool->retry.pending = false;
+	xp_retry_deferred(&pool->retry.work);
 }
 
 int main(void)
@@ -217,32 +290,55 @@ int main(void)
 	struct net_device dev;
 	struct xdp_umem umem;
 
+	/* Socket detach: -EAGAIN keeps everything and queues the retry. */
 	reset(&pool, &dev, &umem);
 	driver_result = -EAGAIN;
 	assert(xp_clear_dev(&pool) == -EAGAIN);
-	assert(pool.netdev == &dev && dev.refs == 1);
-	assert(!association_clears && !dev_puts && delayed_schedules == 1);
+	assert(pool.netdev == &dev && dev.refs == 1 && dev.xsk_pools.first);
+	assert(!association_clears && !dev_puts);
+	assert(pool.retry.pending && pool.retry.delay == HZ && !pool.work.pending);
 	driver_result = 0;
-	assert(xp_clear_dev(&pool) == 0);
-	assert(!pool.netdev && dev.refs == 0);
-	assert(association_clears == 1 && dev_puts == 1);
+	run_retry(&pool);
+	assert(!pool.netdev && dev.refs == 0 && !dev.xsk_pools.first);
+	assert(association_clears == 1 && dev_puts == 1 && !pool_destroys);
 
+	/* NETDEV_UNREGISTER: a retrying pool stays listed and keeps its ref. */
 	reset(&pool, &dev, &umem);
 	driver_result = -EAGAIN;
-	xp_release_deferred(&pool.work.work);
+	xp_clear_dev_all(&dev);
+	assert(pool.netdev == &dev && dev.refs == 1);
+	assert(dev.xsk_pools.first == &pool.dev_node && pool.retry.pending);
+	driver_result = 0;
+	xp_clear_dev_all(&dev);
+	assert(!pool.netdev && dev.refs == 0 && !dev.xsk_pools.first);
+
+	/* Final put queues the release, never the retry. */
+	reset(&pool, &dev, &umem);
+	assert(xp_put_pool(&pool));
+	assert(pool.work.pending && pool.work.delay == 0 && !pool.retry.pending);
+
+	/* Release with -EAGAIN requeues itself and frees nothing. */
+	driver_result = -EAGAIN;
+	run_release(&pool);
 	assert(pool.netdev == &dev && dev.refs == 1);
 	assert(!queue_destroys && !umem_puts && !pool_destroys);
-	assert(delayed_schedules == 1);
+	assert(pool.work.pending && pool.work.delay == HZ);
 	driver_result = 0;
-	xp_release_deferred(&pool.work.work);
+	run_release(&pool);
 	assert(!pool.netdev && dev.refs == 0);
 	assert(queue_destroys == 2 && umem_puts == 1 && pool_destroys == 1);
+	assert(!retry_pending_at_free);
 
+	/* A retry queued while sockets held the pool (unregister) is cancelled
+	 * before the release frees the pool. */
 	reset(&pool, &dev, &umem);
-	pool.users = 1;
+	driver_result = -EAGAIN;
+	xp_clear_dev_all(&dev);
+	assert(pool.retry.pending);
+	driver_result = 0;
 	assert(xp_put_pool(&pool));
-	assert(!pool.users && delayed_schedules == 1);
-	assert(!pool_destroys);
+	run_release(&pool);
+	assert(pool_destroys == 1 && !retry_pending_at_free && retry_cancels >= 2);
 
 	return 0;
 }
@@ -261,6 +357,6 @@ with tempfile.TemporaryDirectory(prefix="xsk-detach-test-") as tmp:
         fail(f"host harness compile failed:\n{result.stderr}")
     result = subprocess.run([str(binary)], capture_output=True, text=True)
     if result.returncode:
-        fail(f"host timeout/retry case failed:\n{result.stderr}")
+        fail(f"host retry/release case failed:\n{result.stderr}")
 
-print("PASS: XSK association, UMEM/DMA lifetime, and netdev reference are retained on -EAGAIN")
+print("PASS: XSK association, UMEM/DMA lifetime, rings and netdev reference are retained on -EAGAIN")

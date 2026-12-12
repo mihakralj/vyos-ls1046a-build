@@ -75,6 +75,7 @@
 #include <net/ip6_fib.h>
 #include <net/net_namespace.h>
 #include <net/netfilter/nf_flow_table.h>
+#include <net/xfrm.h>
 #include <uapi/linux/ask/ask.h>
 #include "include/ask_internal.h"
 #include <linux/fs.h>
@@ -713,7 +714,6 @@ enum ask_g3_subsys {
 
 static int ask_policy_epoch_snapshot(u64 *epoch_out);
 static bool ask_policy_epoch_is_current(u64 epoch);
-static void ask_policy_bump_epoch(void);
 static u64 ask_policy_mark_g3_dirty(enum ask_g3_subsys subsys);
 static void ask_policy_mark_g3_settled(enum ask_g3_subsys subsys, u64 epoch);
 static void ask_policy_note_unresolved(u32 count, bool identity_lost);
@@ -1573,8 +1573,12 @@ bool ask_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 	ctx.incomplete   = false;
 	INIT_LIST_HEAD(&ctx.fixups);
 
-	if (ask_flow_walk(t, ask_neigh_mac_collect, &ctx))
+	/* The lock keeps every unlink out while the walk pauses (A448). */
+	mutex_lock(&ask_flow_lifecycle_lock);
+	if (ask_flow_walk_resched(t, ask_neigh_mac_collect, &ctx,
+				  &ask_flow_lifecycle_lock))
 		complete = false;
+	mutex_unlock(&ask_flow_lifecycle_lock);
 	if (!ctx.matched) {
 		if (ctx.incomplete)
 			ask_flow_revoke_neigh_sw(dev->ifindex, l3_proto, dst_ip,
@@ -1677,6 +1681,7 @@ neigh_next:
 		mutex_unlock(&ask_flow_lifecycle_lock);
 		list_del(&fx->node);
 		kfree(fx);
+		cond_resched();
 	}
 	if (need_sw_revoke || ctx.incomplete)
 		ask_flow_revoke_neigh_sw(dev->ifindex, l3_proto, dst_ip,
@@ -2669,6 +2674,10 @@ static __be32 ask_z11_other_src_v4(unsigned long cookie, int *out_dir,
 	    t->l3proto == NFPROTO_IPV4)
 		return rt_nexthop((const struct rtable *)t->dst_cache,
 				  other->src_v4.s_addr);
+	/* ask_xfrm_flow() has checked it. The packets go to the tunnel's peer. */
+	if (t->xmit_type == FLOW_OFFLOAD_XMIT_XFRM)
+		return rt_nexthop((const struct rtable *)xfrm_dst_path(t->dst_cache),
+				  dst_xfrm(t->dst_cache)->id.daddr.a4);
 
 	/*
 	 * Hardware flowtables use FLOW_OFFLOAD_XMIT_DIRECT and discard the
@@ -3378,6 +3387,15 @@ static int ask_fe_flow_insert(const struct ask_flow_key *key,
 		ask_hw_flow_publish_end(guard);
 		return -ENODEV;
 	}
+	if (key->xfrm_id) {
+		/* The lifecycle lock keeps the SA until its flows are flushed. */
+		rc = (action.tx_fqid & 0x00F00000U) == 0x00F00000U ? -EOPNOTSUPP :
+		     ask_xfrm_flow_fqid(key->xfrm_id, key->port_id, &action.tx_fqid);
+		if (rc) {
+			ask_hw_flow_publish_end(guard);
+			return rc;
+		}
+	}
 	/* F-323: re-validate G4 class binding in both directions under h->lock
 	 * (closes engage/disengage/pending/neigh-rebuild races). */
 	if (key->l4_proto == IPPROTO_UDP) {
@@ -3788,6 +3806,22 @@ static u16 ask_flow_cookie_mtu(unsigned long cookie)
 	return t->mtu;
 }
 
+/* See ask_xfrm_flow(). */
+static int ask_flow_cookie_xfrm(unsigned long cookie, u64 *id)
+{
+	const struct flow_offload_tuple *t;
+	const struct flow_offload *flow;
+
+	if (!cookie || !virt_addr_valid((void *)cookie))
+		return 0;
+	t = (const struct flow_offload_tuple *)cookie;
+	if (t->dir >= FLOW_OFFLOAD_DIR_MAX)
+		return 0;
+	flow = container_of(container_of(t, struct flow_offload_tuple_rhash, tuple),
+			    struct flow_offload, tuplehash[t->dir]);
+	return ask_xfrm_flow(t, &flow->tuplehash[!t->dir].tuple, id);
+}
+
 /* G10 Phase 2: read conntrack mark for symmetric SW/HW CEETM class steering. */
 static u32 ask_flow_cookie_mark(unsigned long cookie)
 {
@@ -3877,9 +3911,15 @@ static int __ask_flow_flush_matching_status(int (*collect)(struct ask_flow *, vo
 		*walk_rc_out = 0;
 	if (!t)
 		return 0;
+	/* The lock keeps every unlink out while the walk pauses (A448). */
 	if (lifecycle_locked)
 		lockdep_assert_held(&ask_flow_lifecycle_lock);
-	rc = ask_flow_walk(t, collect, &victims);
+	else
+		mutex_lock(&ask_flow_lifecycle_lock);
+	rc = ask_flow_walk_resched(t, collect, &victims,
+				   &ask_flow_lifecycle_lock);
+	if (!lifecycle_locked)
+		mutex_unlock(&ask_flow_lifecycle_lock);
 	if (walk_rc_out)
 		*walk_rc_out = rc;
 	if (rc) {
@@ -3945,6 +3985,7 @@ next:
 free_victim:
 		list_del(&v->node);
 		kfree(v);
+		cond_resched();
 	}
 	if (n)
 		pr_info("ask: flow_offload: %s, removed %u flow(s)\n",
@@ -3966,6 +4007,24 @@ static int ask_vlan_collect(struct ask_flow *f, void *arg)
 	    !(f->key.vlan_edit_flags & (ASK_VLANF_POP | ASK_VLANF_PUSH)))
 		return 0;
 	return ask_collect_flush_victim(f, arg);
+}
+
+static int ask_xfrm_collect(struct ask_flow *f, void *arg)
+{
+	if (!f->key.xfrm_id || ask_xfrm_id_live(f->key.xfrm_id))
+		return 0;
+	return ask_collect_flush_victim(f, arg);
+}
+
+/* 0: no hardware record sends to a deleted SA any more, nor will one. */
+int ask_flow_xfrm_flush(void)
+{
+	int rc;
+
+	mutex_lock(&ask_flow_lifecycle_lock);
+	rc = __ask_flow_flush_matching(ask_xfrm_collect, "IPsec SA deleted", true, NULL);
+	mutex_unlock(&ask_flow_lifecycle_lock);
+	return rc;
 }
 
 static int __ask_flow_capability_flush(int (*collect)(struct ask_flow *, void *),
@@ -4102,7 +4161,7 @@ void ask_flow_pppoe_flush(void)
 		} else {
 			ask_pppoe_session_epoch++;
 		}
-		queue_work(ask_ctrl_wq, &ask_pppoe_flush_work);
+		queue_work(ask_walk_wq, &ask_pppoe_flush_work);
 	}
 	spin_unlock_bh(&ask_flow_pending_lock);
 	if (exhausted)
@@ -4357,7 +4416,7 @@ static void ask_devchg_flush_fn(struct work_struct *w)
 			for (i = 0; i < ask_devchg_snap_n; i++)
 				ask_devchg_queue_locked(ask_devchg_snap[i]);
 		if (ask_devchg_live)
-			queue_delayed_work(ask_ctrl_wq, &ask_devchg_flush_work,
+			queue_delayed_work(ask_walk_wq, &ask_devchg_flush_work,
 					   msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
 		spin_unlock_bh(&ask_devchg_lock);
 	} else if (rc) {
@@ -4379,7 +4438,7 @@ static void ask_devchg_queue(int ifindex)
 	}
 	ask_devchg_queue_locked(ifindex);
 	ask_devchg_g3_epoch = ask_policy_mark_g3_dirty(ASK_G3_DEV);
-	queue_delayed_work(ask_ctrl_wq, &ask_devchg_flush_work, 0);
+	queue_delayed_work(ask_walk_wq, &ask_devchg_flush_work, 0);
 	spin_unlock_bh(&ask_devchg_lock);
 }
 
@@ -4478,7 +4537,7 @@ static void ask_fdbchg_flush_fn(struct work_struct *w)
 			for (i = 0; i < ask_fdbchg_snap_n; i++)
 				ask_fdbchg_requeue_locked(&ask_fdbchg_snap[i]);
 		if (ask_fdb_live)
-			queue_delayed_work(ask_ctrl_wq, &ask_fdbchg_flush_work,
+			queue_delayed_work(ask_walk_wq, &ask_fdbchg_flush_work,
 					   msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
 		spin_unlock_bh(&ask_fdbchg_lock);
 	} else if (rc) {
@@ -4518,7 +4577,7 @@ void ask_flow_fdb_change(const u8 *addr, int ifindex)
 		ask_fdbchg_all = true;
 	}
 	ask_fdbchg_g3_epoch = ask_policy_mark_g3_dirty(ASK_G3_FDB);
-	queue_delayed_work(ask_ctrl_wq, &ask_fdbchg_flush_work, 0);
+	queue_delayed_work(ask_walk_wq, &ask_fdbchg_flush_work, 0);
 	spin_unlock_bh(&ask_fdbchg_lock);
 }
 
@@ -4638,7 +4697,7 @@ static void ask_fibchg_flush_fn(struct work_struct *w)
 			for (i = 0; i < ask_fibchg_snap_n; i++)
 				ask_fibchg_queue_pfx_locked(&ask_fibchg_snap[i]);
 		if (READ_ONCE(ask_fib_live))
-			queue_delayed_work(ask_ctrl_wq, &ask_fibchg_flush_work,
+			queue_delayed_work(ask_walk_wq, &ask_fibchg_flush_work,
 					   msecs_to_jiffies(ASK_RETIRE_RETRY_MS));
 		spin_unlock_bh(&ask_fibchg_lock);
 	} else if (rc) {
@@ -4670,7 +4729,7 @@ static void ask_fibchg_queue(u8 l3, const void *addr, unsigned int alen,
 	else
 		ask_fibchg_queue_pfx_locked(&p);
 	ask_fibchg_g3_epoch = ask_policy_mark_g3_dirty(ASK_G3_FIB);
-	queue_delayed_work(ask_ctrl_wq, &ask_fibchg_flush_work,
+	queue_delayed_work(ask_walk_wq, &ask_fibchg_flush_work,
 			   msecs_to_jiffies(ASK_FIBCHG_DELAY_MS));
 	spin_unlock_bh(&ask_fibchg_lock);
 }
@@ -4892,6 +4951,11 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 	}
 	key.family_policy_seq = family_policy_seq;
 	is_v6 = (key.l3_proto == ASK_FLOW_L3_IPV6);
+	rc = ask_flow_cookie_xfrm(f->cookie, &key.xfrm_id);
+	if (rc) {
+		ask_fallback_inc(ASK_FALLBACK_UNSUPPORTED_ACTION);
+		return rc;
+	}
 	if (pppoe > 0) {
 		key.pppoe_session = pppoe_info;
 		key.pppoe_session_epoch = pppoe_session_epoch;
@@ -5041,6 +5105,12 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 		pr_info_ratelimited("ask: flow_offload: REPLACE early-return (parse_action=%d) cookie=0x%lx\n",
 				    rc, f->cookie);
 		return rc;
+	}
+
+	/* NAT can change which policy applies, and the SEC copies 14 bytes of Ethernet. */
+	if (key.xfrm_id && (key.nat_flags || pppoe || key.vlan_edit_flags & ~ASK_VLANF_POP)) {
+		ask_fallback_inc(ASK_FALLBACK_UNSUPPORTED_ACTION);
+		return -EOPNOTSUPP;
 	}
 
 	/*
@@ -5335,6 +5405,10 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 			oif = owner->ifindex;
 			dev_put(owner);
 		}
+	}
+	if (key.xfrm_id && (!egress_dev || is_vlan_dev(egress_dev))) {
+		ask_fallback_inc(ASK_FALLBACK_UNSUPPORTED_ACTION);
+		return -EOPNOTSUPP;
 	}
 
 	/*
@@ -6947,13 +7021,6 @@ static void ask_policy_bump_epoch_locked(void)
 		ask_policy_epoch++;
 }
 
-static void ask_policy_bump_epoch(void)
-{
-	spin_lock_bh(&ask_policy_lock);
-	ask_policy_bump_epoch_locked();
-	spin_unlock_bh(&ask_policy_lock);
-}
-
 static u64 ask_policy_mark_g3_dirty(enum ask_g3_subsys subsys)
 {
 	u64 ep = 0;
@@ -7564,6 +7631,17 @@ static int ask_flow_indr_setup_cb(struct net_device *dev, struct Qdisc *sch,
 {
 	if (!dev)
 		return -EOPNOTSUPP;
+#if IS_ENABLED(CONFIG_CFG80211)
+	/*
+	 * mac80211 swaps netdev_ops on an iftype change: a monitor vif has no
+	 * ndo_setup_tc, so its BIND arrives here, but the UNBIND after the
+	 * change goes to ieee80211_netdev_setup_tc and never reaches ask.
+	 * The priv and its netdev_hold would leak and unregister_netdevice
+	 * waits forever. ASK offloads no Wi-Fi port, so decline the bind.
+	 */
+	if (dev->ieee80211_ptr)
+		return -EOPNOTSUPP;
+#endif
 
 	switch (type) {
 	case TC_SETUP_BLOCK:

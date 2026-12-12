@@ -1,16 +1,6 @@
 # VPP DPAA1 Acceleration Specification for NXP LS1046A (ASK2 Architecture)
 
-> **Status: DRAFT v0.6 — design intent, partially aspirational (2026-08-01).**
-> The shipped VPP dataplane is `set vpp settings interface ethX` over unmodified
-> upstream `af_xdp` (per `plans/VPP.md` + AGENTS.md S5) — Sections 1–3 describe
-> that reality. **Sections 4, 6.1 (`vpp-options`), and 7 describe the
-> `ask_cp.so` control-plane plugin, which is NOT YET IMPLEMENTED** (no source
-> exists; it is the "v3 hybrid flow-level mode" of `plans/DUAL-DATAPLANE.md`).
-> Where this document's CLI schema or state machine conflicts with the settled
-> contracts, the settled contracts win: the per-interface offload CLI is
-> `set interfaces ethernet eth<n> offload ask`; the silicon state machine is
-> `plans/DUAL-DATAPLANE.md` S0↔S1↔S2 (per-interface). Kernel-side AF_XDP design
-> authority: `specs/dpaa1-afxdp-modernization-spec.md`.
+> **Status: draft, partly a design that was never built (updated 2026-12-10).** Shipped: VPP on `eth3`/`eth4` through the `af_xdp` plugin in zero-copy mode (sections 1 to 3 and steps 1, 2 and 4 of 6.2). Not built: the `ask_cp.so` plugin of sections 4, 6.1 and 7. How to use VPP: [`VPP.md`](../plans/VPP.md). State machine and CLI: [`DUAL-DATAPLANE.md`](../plans/DUAL-DATAPLANE.md); where this document differs, that one is right. ASK offload uses the external hash, not a CC tree.
 
 This document defines the architecture, design boundaries, and integration interfaces for running the Vector Packet Processing (VPP) engine on NXP QorIQ LS1046A (DPAA1) hardware within VyOS. This specification supersedes all legacy out-of-tree userspace SDK (USDPAA) and proprietary DPDK Poll Mode Driver (PMD) approaches in favor of the modernized **ASK2 (`ask.ko`) dual-dataplane architecture**.
 
@@ -71,8 +61,8 @@ VPP does not execute proprietary polling loops against NXP hardware portals. All
 * When FMan receives a frame from the physical PHY, it DMAs the packet payload directly into a UMEM frame and pushes the Frame Descriptor to a QMan channel polled by the XSK NAPI loop.
 * VPP worker threads consume these buffers via zero-copy (ZC) RX queues, eliminating software data copies entirely.
 
-### 3.2 Line-Rate Performance Targets
-By avoiding buffer copies and userspace QMan locking, the four Cortex-A72 cores on the LS1046A achieve line-rate forwarding on 10GbE interfaces (~2.47 Mpps per port for 64-byte frames) using standard VPP vector sizes (up to 256 packets per cycle).
+### 3.2 Performance
+Measured with both ports in VPP on one core: 5.4 to 9.3 Gbit/s TCP at MTU 1500 (`2026.12.10-0229-frontier`, VPP 25.10, cold boot). Packet rates with small frames have not been measured.
 
 ---
 
@@ -88,13 +78,7 @@ The NXP FMan hardware parser evaluates L2, L3, and L4 headers at line rate befor
 
 ### 4.2 Coarse Classification (CC) Flow Steering
 
-> **[NOTE] Architecture status (2026-08-01):** The ASK S1 offload uses CC-tree
-> classification + kernel SW flowtable (`nf_flowtable`) + manip-chain forwarding.
-> The FE-VM ehash path is retired — it was an experimental dead-end that never
-> worked and was capped at ~1.5 Gbps by DDR bandwidth. Proven ASK throughput:
-> M2 CC pass-through 7.37 Gbps @ 0.16%, M5 CC-tree+nf_flowtable 10.259 Gbps @
-> 0.16%, NXP cdx.ko 8.58 Gbps. The `ask_cp.so` design below is aspirational
-> and would build on the CC-tree mechanism, not FE-VM ehash.
+> **Not built.** A future version would use the external hash of `ask.ko`, not CC tables.
 
 Active, persistent traffic flows (such as established NAT sessions, IPsec tunnels, or BGP-routed elephant flows) are offloaded from VPP software execution into NXP silicon.
 * **Flow Threshold Monitoring:** `ask_cp.so` monitors active forwarding tables. When a flow exceeds a configurable packet-per-second threshold, the plugin initiates a hardware offload request.
@@ -164,7 +148,7 @@ define ask_cp_flow_details {
 | State | VPP Engine | Interface Control | Hardware & Driver State |
 |---|---|---|---|
 | **0: Dormant** | Stopped / Unloaded | Mainline Linux Kernel | Standard DPAA1 netdev driver active; RSS NAPI distributes frames to Linux network stack. |
-| **1: Kernel Offload** | Stopped / Unloaded | Mainline Linux Kernel | `ask.ko` active on the offloaded port(s); CC-tree classification + kernel SW flowtable + manip-chain forwarding (FE-VM ehash retired — experimental dead-end, never worked, ~1.5 Gbps DDR ceiling). |
+| **1: Kernel Offload** | Stopped / Unloaded | Mainline Linux Kernel | `ask.ko` active on the offloaded port(s); external hash with FE opcodes, misses go to the kernel. |
 | **2: VPP Overlay** | Active (`af_xdp`) | VPP on the assigned port(s), Linux elsewhere | BMan pools mapped to XSK UMEM; `ask_cp.so` (future) manages FMan CC flow steering and XDP hints. |
 
 ---
@@ -177,7 +161,7 @@ The integration into VyOS abstracts all low-level VPP and Netlink operations beh
 
 > **ASPIRATIONAL — the `vpp-options` subtree below does not exist.** Settled
 > shipped CLIs: VPP assignment is `set vpp settings interface ethX`
-> (`plans/VPP.md`); ASK offload is `set interfaces ethernet eth<n> offload ask`
+> (`plans/VPP.md`); ASK offload is `set interfaces ethernet eth<n> offload ipv4|ipv6`
 > (per-interface, `plans/DUAL-DATAPLANE.md` §3). The `vpp-options` schema is the
 > design intent for the future `ask_cp.so` plugin and is shown for that
 > implementation's reference only:

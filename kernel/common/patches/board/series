@@ -165,10 +165,7 @@
 101-sfp-rollball-phylink-fallback.patch
 # Upstream-Status: Inappropriate | Risk-Tier: A
 4002-hwmon-ina2xx-add-ina234-support.patch
-# Upstream-Status: Inappropriate | Risk-Tier: A
-4005-phylink-inband-sfp-fallback.patch
 # Upstream-Status: Inappropriate | Risk-Tier: C
-4006-dpaa-xdp-rxq-queue-index.patch
 # Upstream-Status: Inappropriate | Risk-Tier: A
 4007-xhci-ls1046a-dwc3-quirks.patch
 # Upstream-Status: Inappropriate | Risk-Tier: C
@@ -510,3 +507,52 @@
 # AF_XDP zero-copy: drain Tx and flush confirmations on every NAPI poll.
 # Upstream-Status: Inappropriate | Risk-Tier: B
 4025-dpaa-xsk-tx-every-poll.patch
+# mac80211: give monitor vifs an ndo_setup_tc that returns -EOPNOTSUPP. A
+# monitor vif had no hook, so its tc block BIND went to the indirect-offload
+# providers (ask) while the UNBIND after an iftype change went to the data
+# ops' hook: the provider's netdev reference and the core's indirect entry
+# leaked, and unregister_netdevice waited forever on wlan0.
+# Upstream-Status: Pending | Risk-Tier: B
+4026-mac80211-monitor-setup-tc.patch
+# dpaa_eth: a poll that only an XSK wakeup scheduled leaves the QMan portal
+# alone. It ran with the portal interrupt unmasked, so the interrupt could
+# re-enter the DQRR walk and process entries twice.
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4027-dpaa-poll-portal-ownership.patch
+
+# dpaa_eth: keep the NAPI enabled while a port is down and drop its frames. The
+# QMan portal is shared, and a frame for a port with a disabled NAPI left it
+# masked, which stalls every port on that CPU. Also replaces np->down.
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4028-dpaa-napi-enabled-while-port-is-down.patch
+
+# dpaa_eth: an XDP redirect was flushed only if the polling port was also the
+# receiving one. The portal is shared, and after one miss the core never
+# queues that target again. Flush at the redirect.
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4029-dpaa-flush-xdp-redirect-per-frame.patch
+
+# fman_port: fman_port_oh_enable() also sets FMQM_PnC[EN]. Without it an O/H
+# port never dequeues, so FMan -> SEC -> FMan cannot work (T-OA-C2).
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4030-fman-port-oh-queue-interface-enable.patch
+
+# caam: pack struct ipsec_encap_pdb. Its 64-bit IV added a hole that the SEC
+# refuses as an invalid PDB.
+# Upstream-Status: Pending | Risk-Tier: B
+4031-caam-pack-ipsec-encap-pdb.patch
+
+# caam: build esp_sa.c (kernel/common/files), ESP tunnel SAs run entirely by the
+# SEC (T-OA-C2). No caller yet.
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4032-caam-esp-sa.patch
+
+# caam/qi: a response queue for callers with their own request queue, so that
+# esp_sa.c can take packets from a CPU (T-OA-C2).
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4033-caam-qi-own-request-queue.patch
+
+# xfrm: packet offload for a device that only does the crypto. XFRM keeps routes,
+# policies and lifetimes, and never takes over the device's sequence numbers.
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4034-xfrm-packet-offload-crypto-only-device.patch

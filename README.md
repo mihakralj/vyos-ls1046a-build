@@ -11,9 +11,9 @@
 > * If you are looking for Mono's official, vendor-maintained VyOS build using their standard `we-are-mono/ASK` board support package, see **[we-are-mono/vyos](https://github.com/we-are-mono/vyos)** instead.
 > * Please report issues with this build **only** in [this repository's issue tracker](https://github.com/mihakralj/vyos-ls1046a-build/issues) — do not file support requests with Mono or upstream VyOS (`vyos.dev`).
 >
-> **Community & Discussion:** Join the **[VyOS on LS1046A Discord Server](https://discord.gg/TmS6anVKX)** for build discussions, benchmarks, and development updates.
+> **Community & Discussion:** Join the **[VyOS Frontier Discord server](https://discord.gg/QvbbwX3a6Y)** for build discussions, benchmarks, and development updates.
 
-This repo builds VyOS for the aarch64 LS1046A board based on the newest upstream [VyOS rolling sources](https://vyos.net/get/nightly-builds/), shipped as the Frontier release.
+This repo builds VyOS for the aarch64 LS1046A board based on the newest upstream [VyOS rolling sources](https://vyos.net/get/nightly-builds/), shipped as the Frontier release. Frontier comes in two channels: **rolling** (Debian 12, with the kernel and package versions upstream VyOS rolling has at build time) and **trixie** (Debian 13, with the newest kernel and packages). Images are named `vyos-<date>-<HHMM>-rolling-arm64.iso` and `vyos-<date>-<HHMM>-trixie-arm64.iso`.
 
 **This is the first and only VyOS build for bare-metal aarch64 networking hardware targeting support for both ASIC HW-offload *and* VPP.**
 
@@ -38,7 +38,7 @@ The LS1046A SoC uses the Data Path Acceleration Architecture (DPAA1), which defi
 
 | **I want to...**                                   | **Go to...**                                                                                                                                                      |
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Discuss builds, benchmarks & development**       | **[Discord Server](https://discord.gg/TmS6anVKX)**: Community chat (`VyOS on LS1046A`)                                                                            |
+| **Discuss builds, benchmarks & development**       | **[Discord Server](https://discord.gg/QvbbwX3a6Y)**: Community chat (`VyOS Frontier`)                                                                            |
 | **Use VyOS** on the LS1046A board                   | **[INSTALL.md](INSTALL.md)**: Start here                                                                                                                          |
 | **Understand the HW**                              | [HARDWARE.md](HARDWARE.md): Physical HW, boot-chain and known quirks                                                                                              |
 | **Update the Firmware**                            | [FIRMWARE.md](FIRMWARE.md): A *'how-to'* guide                                                                                                                    |
@@ -71,11 +71,11 @@ Built on demand via GitHub Actions (`workflow_dispatch` — trigger "VyOS LS1046
 
 | File                                      | Description                                                                                                                                    |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `*-LS1046A-arm64.iso`                     | **Hybrid ISO** — boot from USB (`dd if=...iso of=/dev/sdX bs=4M`) for live install, or `add system image <url>` to upgrade an installed system |
-| `*-LS1046A-arm64.iso.minisig`             | ISO minisign signature ([verify key](data/vyos-ls1046a.minisign.pub))                                                                          |
-| `*-LS1046A-arm64.iso.sha256`              | ISO SHA256 checksum sidecar                                                                                                                    |
-| `*-LS1046A-arm64.release-manifest.json`   | Pinned input revisions, key package versions, and post-ISO handler/module audit (signed with `.minisig`)                                       |
-| `*-LS1046A-arm64.{packages,modules}.txt`  | Exact installed package list, kernel module list, and `.dpkg-status` snapshot extracted from the ISO                                           |
+| `*-arm64.iso`                     | **Hybrid ISO** — boot from USB (`dd if=...iso of=/dev/sdX bs=4M`) for live install, or `add system image <url>` to upgrade an installed system |
+| `*-arm64.iso.minisig`             | ISO minisign signature ([verify key](data/vyos-ls1046a.minisign.pub))                                                                          |
+| `*-arm64.iso.sha256`              | ISO SHA256 checksum sidecar                                                                                                                    |
+| `*-arm64.release-manifest.json`   | Pinned input revisions, key package versions, and post-ISO handler/module audit (signed with `.minisig`)                                       |
+| `*-arm64.{packages,modules}.txt`  | Exact installed package list, kernel module list, and `.dpkg-status` snapshot extracted from the ISO                                           |
 | `vyos-packages.tar`                       | Built kernel + vyos-1x `.deb` packages                                                                                                         |
 
 ### Verifying a Release
@@ -89,10 +89,10 @@ RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL
 On a clean machine, verify both the checksum and the signature before installing:
 
 ```bash
-sha256sum -c vyos-<version>-LS1046A-arm64.iso.sha256
-minisign -Vm vyos-<version>-LS1046A-arm64.iso \
+sha256sum -c vyos-<version>-arm64.iso.sha256
+minisign -Vm vyos-<version>-arm64.iso \
   -P RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL
-minisign -Vm vyos-<version>-LS1046A-arm64.release-manifest.json \
+minisign -Vm vyos-<version>-arm64.release-manifest.json \
   -P RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL
 ```
 
@@ -100,9 +100,9 @@ minisign -Vm vyos-<version>-LS1046A-arm64.release-manifest.json \
 
 This is, as far as anyone can tell, the only VyOS build targeting bare-metal ARM64 networking hardware with HW offload and VPP. Some highlights from the wreckage:
 
-- **10G SFP+ with VPP kernel bypass.** AF_XDP on eth3/eth4 polls at 2.47M packets/sec. The stock kernel path grinds through ~3-5 Gbps on those same ports. Not a typo.
-- **CAAM hardware crypto & WireGuard fast path (WGFP).** IPsec AES-GCM offload via 3 Job Rings at ~2-3 Gbps encrypted throughput. WireGuard (ChaCha20-Poly1305) cannot use CAAM, so WGFP pairs DPAA1 zero-copy fast-path forwarding with multi-core ARM64 NEON SIMD: on one tunnel, a single TCP stream reaches `1.32` Gbit/s up / `3.24` Gbit/s down, while 4 parallel streams saturate all four cores at `4.70` up / `4.77` down (`4.53-4.75` Gbit/s across 1-4 IPv4/IPv6 tunnels, best of 5; [benchmarks.md](benchmarks.md)).
-- **DPAA1 Frame Manager.** Five-port hardware packet engine handles parsing, core distribution, and buffer management before the CPU sees a single byte. Jumbo frames at 9578 MTU on RJ45. SFP+ ports cap at 3290 MTU under AF_XDP (DPAA1 XDP hard limit on `fsl_dpaa_mac`).
+- **10G SFP+ with VPP kernel bypass.** With eth3 and eth4 in VPP (AF_XDP zero-copy), one VPP core forwards 5.4 to 9.3 Gbit/s TCP at MTU 1500, measured on the test build `2026.12.10-0229-frontier`. VPP on older images, including release `2026.12.07-2151-frontier`, can crash the kernel under load; wait for the next release. See [plans/VPP.md](plans/VPP.md).
+- **CAAM hardware crypto & WireGuard fast path (WGFP).** IPsec uses the CAAM crypto engine through the kernel: AES-GCM reaches `1.61` Gbit/s up / `1.03` down on one tunnel and `2.44` / `1.23` on four. IPsec forwarding itself still runs on the CPU. WireGuard (ChaCha20-Poly1305) cannot use CAAM, so WGFP pairs DPAA1 zero-copy fast-path forwarding with multi-core ARM64 NEON SIMD: on one tunnel, a single TCP stream reaches `1.32` Gbit/s up / `3.24` Gbit/s down, while 4 parallel streams saturate all four cores at `4.70` up / `4.77` down (`4.53-4.75` Gbit/s across 1-4 IPv4/IPv6 tunnels, best of 5; [benchmarks.md](benchmarks.md)).
+- **DPAA1 Frame Manager.** Five-port hardware packet engine handles parsing, core distribution, and buffer management before the CPU sees a single byte. Jumbo frames at 9578 MTU on RJ45. A port in VPP is limited to MTU 1766 with default buffers; kernel and ASK2 ports are not affected.
 - **PTP hardware timestamping.** Nanosecond precision via `ptp_qoriq` on `/dev/ptp0`.
 - **U-Boot direct boot.** `vyos.env` on the ext4 partition selects the active image. No GRUB, no OOM, no overhead. Image upgrades write the file automatically.
 - **~80s cold boot to login prompt.** Single boot, no kexec double-reboot. `CONFIG_DEBUG_PREEMPT` suppressed saves ~20s of cosmetic scheduler spam.
@@ -113,7 +113,7 @@ This is, as far as anyone can tell, the only VyOS build targeting bare-metal ARM
 
 **Zone-based firewall with nftables.** Interfaces join zones; policy applies per zone-pair. `set firewall zone DMZ from LAN firewall name LAN-DMZ-v4` replaces dozens of per-interface rules that multiply combinatorially as you add ports. Anyone who has managed large iptables rule sets knows exactly what that cost feels like.
 
-**VPP userspace dataplane.** VyOS 1.5 ships VPP (Vector Packet Processing): a kernel-bypass data plane that batches 256 packets per poll cycle, reads hardware queues directly, and treats the Frame Manager as a co-processor. Critically, VPP is not all-or-nothing: only interfaces explicitly assigned to VPP use the VPP forwarding path. eth3/eth4 (10G SFP+) go to VPP; eth0-eth2 (RJ45) stay with the kernel for management and routing. VPP is off by default. See [plans/VPP.md](plans/VPP.md). The CAAM crypto engine provides 128 hardware algorithms for IPsec AES-GCM offload at ~2-3 Gbps encrypted.
+**VPP userspace dataplane.** VyOS 1.5 ships VPP (Vector Packet Processing): a kernel-bypass data plane that batches 256 packets per poll cycle, reads hardware queues directly, and treats the Frame Manager as a co-processor. Critically, VPP is not all-or-nothing: only interfaces explicitly assigned to VPP use the VPP forwarding path. eth3/eth4 (10G SFP+) go to VPP; eth0-eth2 (RJ45) stay with the kernel for management and routing. VPP is off by default. See [plans/VPP.md](plans/VPP.md). The CAAM crypto engine accelerates the kernel's IPsec encryption.
 
 **Native containerization via Podman.** Containers are first-class config-tree citizens: image, network, environment variables, volumes, ports, memory limits, all defined with `set container name ...` and committed alongside routing and firewall config. Run AdGuard, a monitoring agent, or a DDNS updater directly on the router. Roll it back if you regret it.
 

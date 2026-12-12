@@ -24,18 +24,25 @@ def function(source, prefix):
     return source[match.start():source.index("\n}\n", match.end()) + 3]
 
 
+def enqueue_functions(source):
+    """Since board patch 4033 caam_qi_enqueue() only calls caam_qi_enqueue_cmd()."""
+    body = function(source, "int caam_qi_enqueue")
+    if "caam_qi_enqueue_cmd(" in body:
+        body = function(source, "int caam_qi_enqueue_cmd") + "\n" + body
+    return body
+
+
 def run(kernel, sanitize, check_pending, check_release, check_eqcr, check_crypto,
         check_init):
     source = (kernel / "drivers/crypto/caam/qi.c").read_text()
     prefixes = [
         "static int kill_fq",
-        "int caam_qi_enqueue",
         "static int empty_caam_fq",
     ]
     if "int caam_drv_ctx_rel_checked(" in source:
         prefixes.append("int caam_drv_ctx_rel_checked")
     prefixes.append("void caam_drv_ctx_rel")
-    body = "\n".join(function(source, prefix) for prefix in prefixes)
+    body = "\n".join([enqueue_functions(source)] + [function(source, prefix) for prefix in prefixes])
     with tempfile.TemporaryDirectory(prefix="caam-qi-ownership-") as directory:
         path = Path(directory)
         (path / "caam_qi_ownership_body.h").write_text(body)
@@ -62,7 +69,7 @@ def run(kernel, sanitize, check_pending, check_release, check_eqcr, check_crypto
             subprocess.run([str(binary)], check=True, timeout=30)
             return
         if check_crypto:
-            enqueue = function(source, "int caam_qi_enqueue")
+            enqueue = enqueue_functions(source)
             if "if (ret == -EBUSY)\n\t\tret = -EAGAIN;" not in enqueue:
                 raise ValueError("CAAM synchronous full-ring return changed")
             alg = (kernel / "drivers/crypto/caam/caamalg_qi.c").read_text()
@@ -83,7 +90,7 @@ def run(kernel, sanitize, check_pending, check_release, check_eqcr, check_crypto
             )
             subprocess.run([str(binary)], check=True, timeout=30)
             return
-        if "qman_enqueue_fqid(" in function(source, "int caam_qi_enqueue"):
+        if "qman_enqueue_fqid(" in enqueue_functions(source):
             flags.append("-DTEST_CAAM_FQID")
         if check_eqcr:
             qman = (kernel / "drivers/soc/fsl/qbman/qman.c").read_text()

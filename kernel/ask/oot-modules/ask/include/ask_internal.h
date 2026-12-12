@@ -98,6 +98,7 @@ struct ask_hw_ucode_version {
 
 struct workqueue_struct;
 extern struct workqueue_struct *ask_ctrl_wq;
+extern struct workqueue_struct *ask_walk_wq;
 
 int  ask_hw_ucode_get_version(struct ask_hw_ucode_version *out);
 int  ask_hw_init(void);
@@ -717,6 +718,9 @@ u8     nat_flags; /* ASK_NATF_* bits from <uapi/linux/ask/ask.h> */
 	/* G10 Phase 2: conntrack mark / HTB classid for CEETM multi-class egress
 	 * steering; software-only metadata, never serialized into the FE key. */
 	u32    ceetm_classid;
+	/* The IPsec SA this flow goes through, 0: none. Software-only. A record for
+	 * such a flow must never name the port's own queue: that sends cleartext. */
+	u64    xfrm_id;
 } __packed;
 
 /*
@@ -1166,6 +1170,9 @@ void ask_flow_set_hw_stats(struct ask_flow *f, u64 hw_packets, u64 hw_bytes,
  */
 typedef int (*ask_flow_walk_fn)(struct ask_flow *f, void *arg);
 int ask_flow_walk(struct ask_flow_table *t, ask_flow_walk_fn fn, void *arg);
+#define ASK_FLOW_WALK_CHUNK 1024
+int ask_flow_walk_resched(struct ask_flow_table *t, ask_flow_walk_fn fn,
+  void *arg, struct mutex *removal_lock);
 
 /* Flush legacy flows; return an error if identified FE owners remain. */
 int ask_flow_flush(struct ask_flow_table *t);
@@ -1327,13 +1334,18 @@ bool ask_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 
 /* ------------------------------------------------------------------------- */
 /* ask_xfrm.c — xfrmdev_ops packet-mode IPsec offload                         */
-/* PR16a fills these in.                                                     */
 /* ------------------------------------------------------------------------- */
 struct xfrm_state;
-int  ask_xfrm_state_eligible(const struct xfrm_state *x);
-int  ask_xfrm_state_add(struct xfrm_state *x);
-int  ask_xfrm_init(void);
-void ask_xfrm_exit(void);
+struct caam_esp_params;
+int  ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p);
+void ask_xfrm_attach(void);
+struct flow_offload_tuple;
+int  ask_xfrm_flow(const struct flow_offload_tuple *t,
+		   const struct flow_offload_tuple *other, u64 *id);
+bool ask_xfrm_id_live(u64 id);
+int  ask_xfrm_flow_fqid(u64 id, u8 in_port, u32 *fqid);
+int  ask_flow_xfrm_flush(void);
+int  ask_hw_ipsec_tx_fqid(struct net_device *dev, u32 *fqid);
 
 /* ------------------------------------------------------------------------- */
 /* ask_caam.c — CAAM QI descriptor sharing                                    */

@@ -241,7 +241,7 @@ cp "$FILES_DIR/fman_pcd_fe_test.c" "$FMAN_DIR/tests/"
 # patch-dpaa-xdp-queue-index.py, patch-xhci-ls1046a-quirks.py) against the
 # kernel tree as a "best-effort" fallback. As of the patch-migration-3way
 # work, those have been converted to proper unified-diff patches that ship
-# under kernel/common/patches/board/ (4005/4006/4007). They are now applied
+# under kernel/common/patches/board/ (4007). They are now applied
 # by the standard PATCHES loop above, with the same --3way safety as every
 # other patch. The patch-dpaa-probe-fix.py SDK patcher likewise became
 # kernel/ask/patches/fixes/4008-sdk-dpaa-probe-fix.patch.

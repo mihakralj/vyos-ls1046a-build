@@ -131,12 +131,24 @@ def verification_path(path=None):
     return path.parent / 'vyos-fan-verified.json'
 
 
-def mark_boot_ready(path=None):
+def mark_boot_ready(path=None, pending=None):
     try:
         fd = os.open(boot_marker(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
         return
     os.close(fd)
+    # A request pending since early boot was timed against BOOT_PENDING_TIMEOUT;
+    # the shorter post-boot timeout starts now, not at boot.
+    pending = PENDING if pending is None else pending
+    if _exists(pending):
+        fd, name = tempfile.mkstemp(prefix=f'.{pending.name}.', dir=pending.parent)
+        try:
+            with os.fdopen(fd, 'w') as output:
+                output.write(str(clock_now()))
+                os.fchmod(output.fileno(), 0o644)
+            os.replace(name, pending)
+        finally:
+            Path(name).unlink(missing_ok=True)
 
 
 def _exists(path):
@@ -235,7 +247,7 @@ def write_verification(values, generation=None, path=None):
                                             'generation': generation, 'updated': clock_now()})
 
 
-def read_verification(values, generation=None, path=None):
+def read_verification(values, generation=None, path=None, allow_stale=False):
     if boot_failure_latched(path):
         raise ValueError('Boot fan configuration failed; successful reboot required')
     if not _exists(boot_marker(path)):
@@ -245,7 +257,8 @@ def read_verification(values, generation=None, path=None):
     data = _read_json(verification_path(path))
     if not isinstance(data, dict) or set(data) != {'sha256', 'generation', 'updated'}:
         raise ValueError('Invalid fan configuration verification')
-    _fresh(data['updated'], VERIFICATION_MAX_AGE, 'Fan configuration verification')
+    if not allow_stale:
+        _fresh(data['updated'], VERIFICATION_MAX_AGE, 'Fan configuration verification')
     if data['generation'] != generation or data['sha256'] != snapshot_digest(values, generation):
         raise ValueError('Fan configuration verification does not match the snapshot')
     return data

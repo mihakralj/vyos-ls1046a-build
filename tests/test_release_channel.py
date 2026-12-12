@@ -1,0 +1,80 @@
+"""-rolling builds exactly upstream's versions; -trixie builds the newest.
+
+versions.lock names the channel. On rolling, CI takes vyos-build and the kernel
+from upstream's rolling branch at build time and builds none of its own
+package versions.
+"""
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bin"))
+
+
+def channel():
+    out = subprocess.run(
+        ["bash", "-c", '. ./versions.lock >/dev/null; echo "${RELEASE_CHANNEL:-trixie}"'],
+        cwd=ROOT, capture_output=True, text=True, check=True)
+    return out.stdout.strip()
+
+
+def test_versions_lock_names_a_channel():
+    assert channel() in ("rolling", "trixie")
+
+
+def test_build_version_carries_the_channel(tmp_path):
+    out, env = tmp_path / "out", tmp_path / "env"
+    subprocess.run(
+        ["bash", "bin/ci-set-version.sh"], cwd=ROOT, check=True, capture_output=True,
+        env={**os.environ, "GITHUB_OUTPUT": str(out), "GITHUB_ENV": str(env),
+             "INPUT_BUILD_BY": "", "INPUT_BUILD_VERSION": "",
+             "REPO_OWNER_ID": "1", "REPO_OWNER": "x"})
+    assert re.search(rf"^build_version=\d{{4}}\.\d\d\.\d\d-\d{{4}}-{channel()}$",
+                     out.read_text(), re.M)
+    assert f"RELEASE_CHANNEL={channel()}\n" in env.read_text()
+
+
+def test_rolling_checks_no_feed_pins():
+    import importlib
+    m = importlib.import_module("ci-verify-iso-manifest")
+    pins = m.read_feed_pins(ROOT)
+    assert (pins == {}) == (channel() == "rolling")
+
+
+def test_own_package_builds_are_trixie_only():
+    s = (ROOT / "bin/ci-build-packages.sh").read_text()
+    block = s[s.index('if [ "$RELEASE_CHANNEL" = trixie ]; then'):]
+    block = block[:block.index("\nfi\n")]
+    for pkg in ("strongswan", "openssh", "wireguard-tools", "squid"):
+        assert f"bin/ci-build-{pkg}.sh" in block, pkg
+        assert s.count(f"bin/ci-build-{pkg}.sh") == 1, pkg
+
+
+def test_trixie_only_vyos1x_patches_exist():
+    s = (ROOT / "bin/ci-setup-vyos1x.sh").read_text()
+    names = re.search(r"TRIXIE_ONLY_PATCHES='([^']*)'", s).group(1).split()
+    assert names
+    for n in names:
+        assert (ROOT / "data" / n).is_file(), n
+
+
+def test_rolling_resolves_vyos_build_and_kernel_from_upstream():
+    wf = (ROOT / ".github/workflows/auto-build.yml").read_text()
+    assert "refs/heads/rolling" in wf
+    assert "vyos_build_commit: ${{ steps.resolve_vyos_build_pin.outputs.vyos_build_commit }}" in wf
+    assert "needs.build_iso.outputs.vyos_build_commit" in wf
+
+
+def test_rolling_builds_vyos1x_rolling_head(monkeypatch):
+    s = (ROOT / "bin/ci-setup-vyos1x.sh").read_text()
+    assert "git ls-remote https://github.com/vyos/vyos-1x.git refs/heads/rolling" in s
+    assert 'echo "VYOS1X_COMMIT=$VYOS1X_COMMIT" >> "${GITHUB_ENV:-/dev/null}"' in s
+    # The manifest records the commit CI resolved, not the trixie pin.
+    import importlib
+    m = importlib.import_module("ci-verify-iso-manifest")
+    monkeypatch.setenv("VYOS1X_COMMIT", "a" * 40)
+    info = m._resolve_vyos1x_pin(ROOT)
+    assert info["pinned_commit"] == "a" * 40 and "commit_date" not in info

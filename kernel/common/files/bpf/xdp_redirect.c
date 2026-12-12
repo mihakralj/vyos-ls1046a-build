@@ -31,9 +31,8 @@ struct {
 SEC("xdp")
 int xdp_redirect_func(struct xdp_md *ctx)
 {
-	/* DPAA1 reports 1 combined channel via ethtool, with
-	 * rx_queue_index always 0 (patch-dpaa-xdp-queue-index.py).
-	 * All frames are redirected to queue_index 0.
+	/* Zero-copy frames carry the socket's queue, 0. A frame that was already
+	 * in a kernel buffer carries its FQID, has no socket here and passes.
 	 */
 	int idx = ctx->rx_queue_index;
 

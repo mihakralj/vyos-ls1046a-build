@@ -352,7 +352,7 @@ find_root() {
     for candidate in "/" "/mnt/root" "/mnt"; do
         if [ -d "${candidate}/boot" ]; then
             n=$(find "${candidate}/boot" -maxdepth 1 -mindepth 1 -type d \
-                \( -name '20*-*-frontier' -o -name '20*-*-rolling' \) 2>/dev/null | wc -l)
+                \( -name '20*-*-frontier' -o -name '20*-*-rolling' -o -name '20*-*-trixie' \) 2>/dev/null | wc -l)
             if [ "$n" -gt 0 ]; then
                 echo "$candidate"
                 return 0
@@ -365,7 +365,7 @@ find_root() {
         [ -z "$mp" ] && continue
         if [ -d "${mp}/boot" ]; then
             n=$(find "${mp}/boot" -maxdepth 1 -mindepth 1 -type d \
-                \( -name '20*-*-frontier' -o -name '20*-*-rolling' \) 2>/dev/null | wc -l)
+                \( -name '20*-*-frontier' -o -name '20*-*-rolling' -o -name '20*-*-trixie' \) 2>/dev/null | wc -l)
             if [ "$n" -gt 0 ]; then
                 echo "$mp"
                 return 0
@@ -378,7 +378,7 @@ find_root() {
 
 detect_latest_image() {
     local root="$1"
-    find "${root}/boot" -maxdepth 1 -mindepth 1 -type d \( -name '20*-*-frontier' -o -name '20*-*-rolling' \) \
+    find "${root}/boot" -maxdepth 1 -mindepth 1 -type d \( -name '20*-*-frontier' -o -name '20*-*-rolling' -o -name '20*-*-trixie' \) \
         -printf '%f\n' 2>/dev/null | sort -r | head -1
 }
 

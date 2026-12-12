@@ -15,7 +15,7 @@ on:
         description: 'Builder identifier (auto: mihakralj@users.noreply.github.com)'
         default: ''
       build_version:
-        description: 'Version number (auto: YYYY.MM.DD-HHMM-frontier)'
+        description: 'Version number (auto: YYYY.MM.DD-HHMM-<channel>)'
         default: ''
       force_clean_caches:
         description: 'Wipe kernel/vyos-1x build caches before building (debug only, default false)'
@@ -27,6 +27,10 @@ on:
         default: false
       kasan:
         description: 'KASAN debug build: generic inline KASAN + vmalloc for board test runs (default false)'
+        type: boolean
+        default: false
+      publish:
+        description: 'trixie only: publish this build as a -trixie release and feed entry (main always publishes)'
         type: boolean
         default: false
 
@@ -112,6 +116,7 @@ jobs:
     uses: ./.github/workflows/auto-build.yml
     permissions:
       contents: write
+      actions: read     # notify reads failed-job logs for the Discord summary
     with:
       runs_on: ARM64-runner2
       BUILD_BY: ${{ github.event.inputs.BUILD_BY }}
@@ -119,6 +124,7 @@ jobs:
       force_clean_caches: ${{ github.event.inputs.force_clean_caches == 'true' }}
       kunit: ${{ github.event.inputs.kunit == 'true' }}
       kasan: ${{ github.event.inputs.kasan == 'true' }}
+      publish: ${{ github.event.inputs.publish == 'true' }}
     secrets:
       MOK_KEY: ${{ secrets.MOK_KEY }}
       MINISIGN_PRIVATE_KEY: ${{ secrets.MINISIGN_PRIVATE_KEY }}

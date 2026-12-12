@@ -30,6 +30,28 @@ Historical change records, newest first. Subheadings (Fixed / Added / Improved /
 
 ### 2.1 Unreleased
 
+Changes on `dpaa1` since release `2026.12.07-2151-frontier`. Test build: `2026.12.10-0229-frontier`. Notes for published releases are on the [GitHub releases page](https://github.com/mihakralj/vyos-ls1046a-build/releases); the entries in 2.1.1 are already part of published releases.
+
+**Fixed**
+- **Kernel crashes while VPP owns a port.** VPP's wakeup could process another CPU's packet queue, and adding a second port could switch VPP to an unsafe copy mode. VPP ports now use zero-copy or the commit fails.
+- **SFP+ port showed link without a partner (#54).** Patch 4005 forced the link up and is removed. Stuck or flapping 10G lanes are now reset automatically (#53, #55).
+- **VPP was accepted on a port with ASK offload.** The commit is now refused before anything changes, also for members of a hardware flowtable.
+- **Deleting `vpn ipsec` together with its VTI interface blocked the commit for 90 seconds** and left strongSwan in a failed state.
+- **Commits failed with "Configuration system temporarily locked"** when the fan daemon held the lock.
+- **`service https api mcp` did not start,** because the image contained the wrong HTTP API package.
+- **Latency peaks of more than 100 ms with very large flow tables.** Full table walks now pause.
+- **Removing a wireless interface could hang** after a traffic mirror had been set on it.
+
+**Changed**
+- Linux 6.18.67.
+- Bond members can keep `offload ipv4` and `offload ipv6`. Traffic through the bond is still forwarded in software.
+
+**Known limits**
+- VPP ports support an MTU of up to 1766 with default buffers. VyOS does not check this yet.
+- A copper SFP+ module (ASF-10G-T) that needed patch 4005 has not been retested yet.
+
+### 2.1.1 Released after 2026.03.21-2144-rolling
+
 **Added**
 - **Factory default enables ASK2 offload (2026-10-16, `c84499e5`).** Fresh installs and live boots get `offload ipv4 ipv6` on eth1–eth4 (not eth0, the management port), a hardware flowtable `FT` over eth1–eth4 with `hardware-offload-delay 500`, and IPv4/IPv6 forward rule 10 → `offload`. `add system image` keeps the existing config.
 - **`caam-check` reports IPsec transform selection (2026-10-16).** A new section 5b shows which driver wins `authenc(hmac(sha256),cbc(aes))`, `rfc4106(gcm(aes))` and related transforms, with priorities and self-test results, plus CAAM debugfs job counters. The check now fails when no CAAM algorithm is registered or a CAAM self-test has not passed. Stale FLAVOR and ASK 1.x sections were removed.

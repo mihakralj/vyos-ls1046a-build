@@ -38,9 +38,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # main carries the default/vpp patch set; dpaa1 additionally carries
-        # the ASK2 CLI patches (vyos-1x-030..034), which exist on NO other
-        # branch. Checking only main is why the 031/034 rot went unnoticed.
+        # main is the published rolling tree; rolling runs ahead of it until the
+        # next release merge, so check both.
         branch: [main, rolling]
     name: "check (${{ matrix.branch }})"
     steps:

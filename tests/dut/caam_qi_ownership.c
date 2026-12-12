@@ -36,7 +36,7 @@ struct qman_fq {
 	u32 flags;
 	enum qman_fq_state state;
 };
-struct qm_fd { dma_addr_t addr; };
+struct qm_fd { dma_addr_t addr; u32 cmd; };
 struct qm_sg_entry { u32 len; };
 struct qm_mcr_queryfq_np { u32 frm_cnt; };
 struct caam_drv_ctx {
@@ -152,9 +152,9 @@ static void refcount_dec(int *ref)
 }
 static int refcount_read(int *ref) { return *ref; }
 
+#define cpu_to_be32(x) htobe32(x)
 #ifdef TEST_CAAM_REAL_QMAN
 #define QM_EQCR_VERB_CMD_ENQUEUE 1
-#define cpu_to_be32(x) htobe32(x)
 #define local_irq_save(flags) do { (flags) = 123; irq_depth++; } while (0)
 #define local_irq_restore(flags) do { assert((flags) == 123); irq_depth--; } while (0)
 
