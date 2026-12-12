@@ -1,0 +1,208 @@
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Sat, 12 Dec 2026 02:00:00 +0000
+Subject: [PATCH] netfilter: flowtable: honour IPsec policy when routing a flow
+
+nft_flow_route() builds the route for the direction opposite to the
+packet with nf_route(), which carries neither protocol nor ports.
+ip_route_output_flow() only consults IPsec policy when flowi4_proto is
+set, and IPv6's output lookup never does, so that route ignores policy.
+
+After an IPsec policy is inserted for one direction of a live flow,
+the flow is torn down, but the uncovered direction's packets re-create
+it at once; the covered direction is then offloaded as a plain route
+and forwarded in plaintext, in software and in hardware.
+
+Look the other direction's policy up with the flow's protocol and
+ports: no policy keeps the route, an SA bundle replaces it (IPsec
+offload), and a policy without an SA, or a block policy, refuses the
+offload. A packet whose own route is queued for an SA is not offloaded
+either.
+
+A source-NATed direction is matched against policy again after NAT,
+with the translated keys (nf_xfrm_me_harder()), and that lookup
+decides. Check it for both directions, at creation and in
+nf_flow_dst_revalidate(): a flow whose translated keys match a policy
+is not offloaded, and NAT combined with IPsec stays in the slow path.
+Plain masqueraded traffic is offloaded as before.
+
+Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+---
+diff --git a/include/net/netfilter/nf_flow_table.h b/include/net/netfilter/nf_flow_table.h
+index 79fd47d..b42ac3d 100644
+--- a/include/net/netfilter/nf_flow_table.h
++++ b/include/net/netfilter/nf_flow_table.h
+@@ -159,6 +159,9 @@ struct flow_offload_tuple {
+ 	};
+ };
+ 
++bool nf_flow_snat_policy_free(struct net *net, const struct nf_conn *ct,
++			      enum ip_conntrack_dir dir, struct dst_entry *dst,
++			      u32 mark, u8 family);
+ bool nf_flow_dst_revalidate(struct flow_offload_tuple *tuple,
+ 			    struct dst_entry *dst);
+ 
+diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
+index c556294..882e93e 100644
+--- a/net/netfilter/nf_flow_table_core.c
++++ b/net/netfilter/nf_flow_table_core.c
+@@ -733,6 +733,10 @@ bool nf_flow_dst_revalidate(struct flow_offload_tuple *tuple,
+ 	       ip_dst_mtu_maybe_forward(&rt->dst, true) == tuple->mtu;
+ 	rcu_read_unlock();
+ 
++	same = same && nf_flow_snat_policy_free(net, flow->ct,
++						 (enum ip_conntrack_dir)dir, &rt->dst,
++						 flow->route_mark, NFPROTO_IPV4);
++
+ 	/* An IPsec policy now covering the flow returns a bundle, not rt. */
+ 	xdst = xfrm_lookup(net, &rt->dst, flowi4_to_flowi(&fl4), NULL, 0);
+ 	if (IS_ERR(xdst)) {
+@@ -748,6 +752,61 @@ bool nf_flow_dst_revalidate(struct flow_offload_tuple *tuple,
+ }
+ EXPORT_SYMBOL_GPL(nf_flow_dst_revalidate);
+ 
++/* A source-NATed direction is matched against IPsec policy again after NAT,
++ * with the translated keys (nf_nat_ipv4_out() -> nf_xfrm_me_harder()); in the
++ * slow path that lookup decides. A flow must not bypass it: true when the
++ * direction is not source-NATed, or when its translated keys match no policy
++ * for @dst. NAT combined with IPsec stays in the slow path, so @dst must also
++ * be a plain route. Takes its own reference on @dst.
++ */
++bool nf_flow_snat_policy_free(struct net *net, const struct nf_conn *ct,
++			      enum ip_conntrack_dir dir, struct dst_entry *dst,
++			      u32 mark, u8 family)
++{
++	const struct nf_conntrack_tuple *t = &ct->tuplehash[dir].tuple;
++	const struct nf_conntrack_tuple *r = &ct->tuplehash[!dir].tuple;
++	struct dst_entry *xdst;
++	struct flowi fl = {};
++	bool free;
++
++	if (nf_inet_addr_cmp(&t->src.u3, &r->dst.u3) &&
++	    t->src.u.all == r->dst.u.all)
++		return true;
++	if (dst_xfrm(dst))
++		return false;
++
++	switch (family) {
++	case NFPROTO_IPV4:
++		fl.u.ip4.saddr = r->dst.u3.ip;
++		fl.u.ip4.daddr = r->src.u3.ip;
++		fl.u.ip4.flowi4_oif = dst->dev->ifindex;
++		fl.u.ip4.flowi4_mark = mark;
++		fl.u.ip4.flowi4_proto = t->dst.protonum;
++		fl.u.ip4.fl4_sport = r->dst.u.all;
++		fl.u.ip4.fl4_dport = r->src.u.all;
++		break;
++	case NFPROTO_IPV6:
++		fl.u.ip6.saddr = r->dst.u3.in6;
++		fl.u.ip6.daddr = r->src.u3.in6;
++		fl.u.ip6.flowi6_oif = dst->dev->ifindex;
++		fl.u.ip6.flowi6_mark = mark;
++		fl.u.ip6.flowi6_proto = t->dst.protonum;
++		fl.u.ip6.fl6_sport = r->dst.u.all;
++		fl.u.ip6.fl6_dport = r->src.u.all;
++		break;
++	default:
++		return false;
++	}
++
++	dst_hold(dst);
++	xdst = xfrm_lookup(net, dst, &fl, NULL, 0);
++	if (IS_ERR(xdst))
++		return false;
++	free = xdst == dst;
++	dst_release(xdst);
++	return free;
++}
++
+ static void nf_flow_offload_gc_step(struct nf_flowtable *flow_table,
+ 				    struct flow_offload *flow, void *data)
+ {
+diff --git a/net/netfilter/nf_flow_table_path.c b/net/netfilter/nf_flow_table_path.c
+index 7a3b795..c5346ac 100644
+--- a/net/netfilter/nf_flow_table_path.c
++++ b/net/netfilter/nf_flow_table_path.c
+@@ -8,6 +8,7 @@
+ #include <linux/netfilter/nf_conntrack_common.h>
+ #include <linux/netfilter/nf_tables.h>
+ #include <net/ip.h>
++#include <net/xfrm.h>
+ #include <net/inet_dscp.h>
+ #include <net/netfilter/nf_tables.h>
+ #include <net/netfilter/nf_tables_core.h>
+@@ -226,6 +227,41 @@ static void nft_dev_forward_path(struct nf_flow_route *route,
+ 	}
+ }
+ 
++/* nf_route() leaves protocol and ports out of the lookup, so IPsec policy
++ * is never consulted for the other direction (ip_route_output_flow() only
++ * calls xfrm_lookup_route() when flowi4_proto is set; IPv6's output lookup
++ * never does). A flow re-created by reply packets after a one-direction
++ * policy insert would then forward the covered direction in plaintext.
++ * Look the policy up with the flow's keys: no policy keeps @dst, an IPsec
++ * bundle replaces it, and a policy that cannot be satisfied (no SA yet,
++ * block) returns an error. As xfrm_lookup(), consumes @dst on error.
++ */
++static struct dst_entry *nft_flow_route_policy(struct net *net,
++						const struct nf_conn *ct,
++						enum ip_conntrack_dir dir,
++						struct flowi *fl,
++						struct dst_entry *dst, u8 pf)
++{
++	const struct nf_conntrack_tuple *t = &ct->tuplehash[!dir].tuple;
++
++	switch (pf) {
++	case NFPROTO_IPV4:
++		fl->u.ip4.flowi4_oif = dst->dev->ifindex;
++		fl->u.ip4.flowi4_proto = t->dst.protonum;
++		fl->u.ip4.fl4_sport = t->src.u.all;
++		fl->u.ip4.fl4_dport = ct->tuplehash[dir].tuple.src.u.all;
++		break;
++	case NFPROTO_IPV6:
++		fl->u.ip6.flowi6_oif = dst->dev->ifindex;
++		fl->u.ip6.flowi6_proto = t->dst.protonum;
++		fl->u.ip6.fl6_sport = t->src.u.all;
++		fl->u.ip6.fl6_dport = ct->tuplehash[dir].tuple.src.u.all;
++		break;
++	}
++
++	return xfrm_lookup(net, dst, fl, NULL, 0);
++}
++
+ int nft_flow_route(const struct nft_pktinfo *pkt, const struct nf_conn *ct,
+ 		   struct nf_flow_route *route, enum ip_conntrack_dir dir,
+ 		   struct nft_flowtable *ft)
+@@ -256,6 +292,10 @@ int nft_flow_route(const struct nft_pktinfo *pkt, const struct nf_conn *ct,
+ 		break;
+ 	}
+ 
++	/* A packet waiting for an SA: its direction must not bypass IPsec. */
++	if (this_dst->flags & DST_XFRM_QUEUE)
++		return -ENOENT;
++
+ 	if (!dst_hold_safe(this_dst))
+ 		return -ENOENT;
+ 
+@@ -265,6 +305,22 @@ int nft_flow_route(const struct nft_pktinfo *pkt, const struct nf_conn *ct,
+ 		return -ENOENT;
+ 	}
+ 
++	other_dst = nft_flow_route_policy(nft_net(pkt), ct, dir, &fl,
++					  other_dst, nft_pf(pkt));
++	if (IS_ERR(other_dst)) {
++		dst_release(this_dst);
++		return -ENOENT;
++	}
++
++	if (!nf_flow_snat_policy_free(nft_net(pkt), ct, dir, this_dst,
++				      pkt->skb->mark, nft_pf(pkt)) ||
++	    !nf_flow_snat_policy_free(nft_net(pkt), ct, !dir, other_dst,
++				      pkt->skb->mark, nft_pf(pkt))) {
++		dst_release(this_dst);
++		dst_release(other_dst);
++		return -ENOENT;
++	}
++
+ 	nft_default_forward_path(route, this_dst, dir);
+ 	nft_default_forward_path(route, other_dst, !dir);
+ 

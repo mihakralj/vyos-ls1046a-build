@@ -209,6 +209,15 @@ struct flowi { struct flowi4 ip4; };
 #define flowi4_to_flowi(f) ((struct flowi *)(f))
 
 static bool iif_rules;
+struct nf_conn;
+enum ip_conntrack_dir { IP_CT_DIR_ORIGINAL, IP_CT_DIR_REPLY };
+static bool snat_policy;	/* the translated keys of a NATed flow match a policy */
+static bool nf_flow_snat_policy_free(struct net *net, const struct nf_conn *ct,
+				     enum ip_conntrack_dir dir,
+				     struct dst_entry *dst, u32 mark, u8 family)
+{
+	return !snat_policy;
+}
 static bool nf_flow_fib4_iif_rules(struct net *net) { (void)net; return iif_rules; }
 static int net_rt_genid;
 static int rt_genid_ipv4(const struct net *net) { (void)net; return net_rt_genid; }
@@ -1041,6 +1050,12 @@ static void test_ipv4_route_revalidation(void)
 	iif_rules = true;
 	assert(!nf_flow_dst_check(t));
 	iif_rules = false;
+
+	/* A NATed flow whose translated keys now match an IPsec policy. */
+	net_rt_genid++;
+	snat_policy = true;
+	assert(!nf_flow_dst_check(t));
+	snat_policy = false;
 
 	/* A killed dst (PMTU or redirect exception, device gone) is not rescued. */
 	route_lookups = 0;
