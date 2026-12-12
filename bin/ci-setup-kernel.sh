@@ -891,6 +891,18 @@ else
     echo "ERROR: $NF_FLOW_REVALIDATE_PATCH missing"; exit 1
 fi
 
+# A flow's route for the direction opposite to the packet was looked up
+# without protocol and ports, so it ignored IPsec policy: after a policy
+# insert, reply packets re-created live flows and the covered direction
+# was offloaded in plaintext. Look the policy up with the flow's keys.
+NF_FLOW_XFRM_ROUTE_PATCH="$COMMON_FIXES_DIR/176-nf-flow-offload-route-honours-ipsec-policy.patch"
+if [ -f "$NF_FLOW_XFRM_ROUTE_PATCH" ]; then
+    echo "### Staging $(basename "$NF_FLOW_XFRM_ROUTE_PATCH") (flow routes honour IPsec policy)"
+    cp "$NF_FLOW_XFRM_ROUTE_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $NF_FLOW_XFRM_ROUTE_PATCH missing"; exit 1
+fi
+
 # Issue #53: LS1046A Lynx 10G SerDes SGMII CDR-lock recovery watchdog.
 # Wires kernel/common/files/drivers/phy/freescale/phy-fsl-lynx-10g-cdr.c into
 # drivers/phy/freescale/{Kconfig,Makefile}.
