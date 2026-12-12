@@ -679,8 +679,9 @@ for package in $packages; do
     # (linux -> $CACHE): they land in $CACHE's parent instead, and
     # build.py's copy_packages() globs the package dir, finds nothing,
     # and prints "Copied generated .deb packages" anyway. Lift them here
-    # so the guard and the cache-staging below see them.
-    if [ -L linux ] && [ "$(readlink -f linux)" = "$(readlink -f "$CACHE")" ]; then
+    # so the guard and the cache-staging below see them. Not on a cache hit: the
+    # parent then holds whatever the last build left, possibly another kernel.
+    if [ "$SKIP_KERNEL_BUILD" -eq 0 ] && [ -L linux ] && [ "$(readlink -f linux)" = "$(readlink -f "$CACHE")" ]; then
       DEB_PARENT="${CACHE%/linux}"
       echo "### Lifting kernel .debs from git-cache parent: $DEB_PARENT"
       cp -v "$DEB_PARENT"/linux-*_arm64.deb . 2>/dev/null || true
@@ -712,7 +713,10 @@ for package in $packages; do
     # signing key). Detect it: the produced .deb version MUST carry the
     # per-build +b<suffix> we requested. If it only has the bare KERNEL-1
     # version, the fresh build did not happen -> FAIL instead of masking.
-    if [ -n "${BUILD_VERSION:-}" ]; then
+    # A cache hit carries the suffix of the build that filled the cache; its key
+    # covers the kernel inputs and the signing cert, and ci-build-iso.sh still
+    # compares the ISO's vmlinuz with the .deb.
+    if [ -n "${BUILD_VERSION:-}" ] && [ "$SKIP_KERNEL_BUILD" -eq 0 ]; then
       EXPECT_SUFFIX="$(printf "%s" "$BUILD_VERSION" | tr -cd '0-9.' | sed 's/^[.]*//;s/[.]*$//')"
       if [ -n "$EXPECT_SUFFIX" ]; then
         PRODUCED=$(find . -maxdepth 1 -name "linux-image-*-vyos_*+b${EXPECT_SUFFIX}_arm64.deb" ! -name '*-dbg*' -print | head -1)
