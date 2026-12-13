@@ -48,7 +48,7 @@ Existing DNS configs need no migration.
 | --- | --- | --- |
 | `list <name>` | Tag matching `[a-z0-9][a-z0-9-]{0,31}`; at most eight named lists, including disabled lists. | None |
 | `list <name> url <https-url>` | Required, including for disabled lists. Direct HTTPS DNS hostname on port 443 (implicit or explicit), path and optional query, at most 2,048 ASCII bytes. No credentials, fragment, IP literal, or characters invalid in an HTTPS URI. | None |
-| `list <name> update-interval <minutes>` | Integer, 5–10,080. The scheduler uses this interval, not the SOA refresh field. | 480 |
+| `list <name> update-interval <hours>` | Integer, 1–168. The scheduler uses this interval, not the SOA refresh field. | 8 |
 | `list <name> max-size <MiB>` | Integer, 1–32. Applies to received wire-body bytes, before parsing. CLI help says MiB (1,048,576 bytes). | 32 |
 | `list <name> disable` | Presence flag. Stops updates and removes the policy from the resolver without discarding compatible accepted data. | Absent |
 | `allow-domain <name>` and `block-domain <name>` | Multi-value. Case-insensitive ASCII DNS names, including IDNA A-labels, with optional final dot; optional complete first-label `*.`. Normalize and deduplicate within each set. At most 4,096 distinct entries across the two sets. | Empty |
@@ -60,7 +60,7 @@ depth, not the base name. To include the base, configure both forms.
 
 ```text
 set service dns forwarding filtering list hagezi-pro url 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/rpz/pro.txt'
-set service dns forwarding filtering list hagezi-pro update-interval '480'
+set service dns forwarding filtering list hagezi-pro update-interval '8'
 set service dns forwarding filtering list hagezi-pro max-size '32'
 set service dns forwarding filtering allow-domain 'needed.example.com'
 set service dns forwarding filtering block-domain 'ads.example.net'
