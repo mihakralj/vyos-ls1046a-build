@@ -1190,6 +1190,7 @@ def _publication_state(runtime):
         data = json.loads(raw)
         if (not isinstance(data['previous'], str) or not data['previous'].isascii()
                 or not isinstance(data['policies'], list)
+                or not isinstance(data.get('token', ''), str)
                 or any(not isinstance(policy, str)
                        or not re.fullmatch(r'frontier-[a-z0-9-]{1,41}', policy)
                        for policy in data['policies'])):
@@ -1298,12 +1299,37 @@ def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
             possible.update(interrupted['policies'])
         before = _local_cache_keys(previous)
         after = _local_cache_keys(candidate)
-        _write_json(publication, {'previous': previous, 'policies': sorted(possible)})
+        check_desired = not configure and old_desired is not None
+        candidate_bytes, previous_bytes = candidate.encode('ascii'), previous.encode('ascii')
+        token = uuid4().hex
+        _write_json(publication, {'previous': previous, 'policies': sorted(possible),
+                                  'token': token})
+        try:
+            _atomic_write(lua_include, candidate_bytes, 0o644)
+        except (FilteringError, OSError):
+            if not interrupted:
+                publication.unlink(missing_ok=True)
+            raise
+
+    # Reload and witness without the lock: a large policy set takes minutes, and
+    # commits and hostsd must not wait for it. Writers recheck ownership below.
+    try:
+        epoch = _reload_and_verify(zones, possible, dump)
+        _wipe_changed_local_cache(before, after)
+        failure = None
+    except (FilteringError, OSError, ValueError) as error:
+        failure = error
+
+    def require_owner(expected):
+        _require_publication(runtime, token, expected, desired_path, config, generation,
+                             check_desired)
+
+    with publication_lock():
+        require_owner(candidate_bytes)
         attempted_manifest = attempted_desired = False
         try:
-            _atomic_write(lua_include, candidate.encode('ascii'), 0o644)
-            epoch = _reload_and_verify(zones, possible, dump)
-            _wipe_changed_local_cache(before, after)
+            if failure is not None:
+                raise failure
             loaded = {zone[0]: Path(zone[1]).name for zone in zones}
             if activate_pending:
                 for name in manifest['pending'].keys() & loaded.keys():
@@ -1324,30 +1350,55 @@ def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
             if configure:
                 attempted_desired = True
                 _save_desired(desired_path, config)
-        except (FilteringError, OSError, ValueError):
+        except (FilteringError, OSError, ValueError) as error:
+            failure = error
             try:
-                _atomic_write(lua_include, previous.encode('ascii'), 0o644)
-                _reload_and_verify(_lua_zones(previous), possible, dump)
-                _wipe_changed_local_cache(after, before)
                 if attempted_manifest:
                     _restore_file(manifest_path, old_manifest)
                 if attempted_desired:
                     _restore_file(desired_path, old_desired)
-                if not interrupted:
-                    publication.unlink()
+                _atomic_write(lua_include, previous_bytes, 0o644)
             except (FilteringError, OSError, ValueError) as restore_error:
-                raise FilteringError(
-                    'RPZ activation failed and restoration could not be verified: '
-                    f'{_safe_error_text(restore_error)}'
-                ) from restore_error
-            raise
-        try:
-            publication.unlink()
-            _prune_store(store, manifest)
-            _prune_zones(runtime, {Path(zone[1]).name for zone in zones})
-        except (OSError, FilteringError) as error:
-            logging.warning('DNS filtering: publication cleanup failed: %s', _safe_error_text(error))
+                raise _restore_failed(restore_error) from restore_error
+        else:
+            try:
+                publication.unlink()
+                _prune_store(store, manifest)
+                _prune_zones(runtime, {Path(zone[1]).name for zone in zones})
+            except (OSError, FilteringError) as error:
+                logging.warning('DNS filtering: publication cleanup failed: %s',
+                                _safe_error_text(error))
+    if failure is None:
         return zones
+    try:
+        _reload_and_verify(_lua_zones(previous), possible, dump)
+    except (FilteringError, OSError, ValueError) as restore_error:
+        raise _restore_failed(restore_error) from restore_error
+    with publication_lock():
+        require_owner(previous_bytes)
+        if not interrupted:
+            publication.unlink()
+    _wipe_changed_local_cache(after, before)
+    raise failure
+
+
+def _restore_failed(error):
+    return FilteringError('RPZ activation failed and restoration could not be verified: '
+                          f'{_safe_error_text(error)}')
+
+
+def _require_publication(runtime, token, expected, desired_path, config, generation,
+                         check_desired):
+    """Refuse to commit or restore once another writer replaced this publication."""
+    barrier = _read_apply_barrier()
+    if barrier and barrier['pid'] != os.getpid():
+        raise ConfigurationChangedError('DNS configuration apply is in progress')
+    if check_desired:
+        _require_current(desired_path, config, generation)
+    journal = _publication_state(runtime)
+    if (journal is None or journal.get('token') != token
+            or _optional_file(Path(runtime) / 'recursor.conf.lua') != expected):
+        raise ConfigurationChangedError('A newer DNS filtering publication replaced this one')
 
 
 def update_list(name, config, store=STORE_DIR, fetch=fetch_url,
@@ -1645,6 +1696,9 @@ def run_worker(store=STORE_DIR, runtime=RUNTIME_DIR, fetch=fetch_url,
         recovering = (_publication_state(runtime) is not None
                       or manifest.get('process_epoch') != epoch)
         pending = bool(manifest['pending'])
+        failures, retry_at = _recovery_backoff(runtime, generation)
+        if recovering and time.monotonic() < retry_at:
+            return {'status': 'recovery-deferred'}
         if recovering:
             name = None
         elif pending:
@@ -1675,6 +1729,7 @@ def run_worker(store=STORE_DIR, runtime=RUNTIME_DIR, fetch=fetch_url,
         history_ready = not config['logging_enable'] or history_listener_ready()
         if recovering:
             reconcile(config, store, runtime, dump, generation=generation, history_ready=history_ready)
+            (runtime / 'recovery.json').unlink(missing_ok=True)
             return {'status': 'reconciled'}
         if not pending:
             result = update_list(name, config, store, fetch, desired_path=desired_path,
@@ -1688,6 +1743,11 @@ def run_worker(store=STORE_DIR, runtime=RUNTIME_DIR, fetch=fetch_url,
     except ConfigurationChangedError:
         return {'status': 'superseded', 'name': name}
     except (OSError, ValueError) as error:
+        if stage == 'recovery':
+            with publication_lock():
+                _write_json(runtime / 'recovery.json', {
+                    'generation': generation, 'failures': min(failures + 1, 1000),
+                    'at': time.monotonic()})
         if name is not None:
             _record_failure(name, error, _url_hash(config['list'][name]), store,
                             desired_path, config, generation, current, activation=stage == 'activation')
@@ -1697,6 +1757,18 @@ def run_worker(store=STORE_DIR, runtime=RUNTIME_DIR, fetch=fetch_url,
         if name is not None:
             with publication_lock():
                 in_flight.unlink(missing_ok=True)
+
+
+def _recovery_backoff(runtime, generation):
+    """Return failed recoveries for this generation and when the next may start."""
+    try:
+        state = json.loads(_optional_file(Path(runtime) / 'recovery.json', 4096) or b'null')
+        if (state is not None and state['generation'] == generation
+                and type(state['failures']) is int and type(state['at']) in (int, float)):
+            return state['failures'], state['at'] + retry_delay(state['failures'])
+    except (KeyError, RecursionError, TypeError, ValueError):
+        logging.warning('DNS filtering: ignoring unreadable recovery back-off state')
+    return 0, 0
 
 
 def _record_worker_error(error):
