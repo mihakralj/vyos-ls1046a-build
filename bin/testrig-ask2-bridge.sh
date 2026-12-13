@@ -153,11 +153,20 @@ status(){
   fe_state
 }
 
+# A quick run for the other DUT (another RIG_NS) uses other generator ports and is no conflict.
+quick_same_ns(){
+  local p
+  for p in $(pgrep -f '[b]ash (.*/)?testrig-offload-quick.sh'); do
+    [ "$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | sed -n 's/^RIG_NS=//p')" = "${RIG_NS:-}" ] && return 0
+  done
+  return 1
+}
+
 preflight(){
   local c=() m1 m2 recs g1a g2a srv
   [ ! -e "$LEASE" ] && [ ! -L "$LEASE" ] || c+=("bridge lease exists: $LEASE (retain for manual recovery)")
   [ ! -e "$JUMBO_LEASE" ] && [ ! -L "$JUMBO_LEASE" ] || c+=("jumbo lease exists: $JUMBO_LEASE")
-  pgrep -f '[b]ash (.*/)?testrig-offload-quick.sh' >/dev/null && c+=("testrig-offload-quick.sh is running")
+  quick_same_ns && c+=("testrig-offload-quick.sh is running")
   d "test -e /sys/module/ask/parameters/bridge_offload" || c+=("DUT lacks /sys/module/ask/parameters/bridge_offload")
   [ "$(dut_mtus)" = "1500 1500" ] || c+=("DUT eth3/eth4 MTUs are not 1500: $(dut_mtus)")
   [ "$(dut_masters)" = "- -" ] || c+=("DUT eth3/eth4 already have a master: $(dut_masters)")
