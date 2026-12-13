@@ -223,8 +223,16 @@ peer and verify its own loaded state before relying on failover.
    the config generation and normalized feed identity before fetching.
    Under the lock recheck the apply barrier, running desired state and
    aggregate budget; discard late results from a disabled, removed or
-   superseded config. Commit, worker publication and hostsd Lua reloads
-   serialize on a shared lock. DNS conf-mode must not call hostsd while
+   superseded config. File writes for commit and worker publication, and
+   hostsd Lua reloads, serialize on a shared lock. The policy reload and
+   witness run outside it, because they take minutes at millions of rules.
+   Before it promotes or restores, a publisher retakes the lock and confirms
+   it still owns the publication: no foreign apply barrier, an unchanged
+   desired generation (worker), its own journal token, and its own include
+   bytes. Otherwise it stops as superseded and writes nothing. hostsd sends
+   `reload-lua-config` only when its own Lua changed, and `reload-zones`
+   only when forward zones changed. It retries an unacknowledged command on
+   the next apply. DNS conf-mode must not call hostsd while
    holding a lock that the hostsd request will acquire. Fence background
    publication across an ordinary DNS apply; ordinary hostsd changes continue
    to use the last stable RPZ include.
@@ -264,6 +272,8 @@ peer and verify its own loaded state before relying on failover.
    config and durable state. Do not trust a runtime witness from another
    process epoch. Restore the last committed include after an interrupted
    publication, verify after Recursor is ready, then resume refreshes.
+   Failed recovery attempts back off on the feed retry schedule (60 s
+   doubling to 30 min) within one config generation; a new commit resets it.
    If no eligible policy can be loaded, DNS still starts and the error is
    visible. Removing the filtering subtree publishes and verifies an empty
    policy before stopping its timer and history; removing DNS forwarding
