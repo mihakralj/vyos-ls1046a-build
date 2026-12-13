@@ -1,15 +1,28 @@
-import importlib.util
+# Copyright VyOS maintainers and contributors <maintainers@vyos.io>
+#
+# This program is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License version 2 or later as
+# published by the Free Software Foundation.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <http://www.gnu.org/licenses/>.
+
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('dns_filtering_op', ROOT / 'src/op_mode/dns_filtering.py')
-op = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(op)
+from helper import prepare_module
+
+ROOT = Path(__file__).resolve().parents[2]
+op = prepare_module(str(ROOT / 'src/op_mode/dns_filtering.py'), 'dns_filtering_op')
 
 CONFIG = op.dns_filtering.normalize_filtering({
-    'list': {'phishing-army': {'url': 'https://example.org/rpz'}},
+    'list': {'example-feed': {'url': 'https://example.org/rpz'}},
     'block_domain': ['example.com'],
 })
 
@@ -53,12 +66,12 @@ class DNSFilteringOpModeTests(unittest.TestCase):
                                  r'Policy matches \(block and allow\)\s+unavailable')
 
     def test_list_detail_prints_the_last_error_as_text(self):
-        record = {'name': 'phishing-army', 'state': 'inactive',
+        record = {'name': 'example-feed', 'state': 'inactive',
                   'last_error': {'code': 'FeedHTTPError', 'message': 'Feed server returned HTTP 404',
                                  'at': 1797183393}}
         with patch.object(op, '_list_records', return_value=[record]):
-            text = op.show_list('phishing-army')
-            raw = op.show_list('phishing-army', raw=True)
+            text = op.show_list('example-feed')
+            raw = op.show_list('example-feed', raw=True)
         self.assertIn('Feed server returned HTTP 404 (FeedHTTPError, 2026-12-13T17:36:33Z)', text)
         self.assertNotIn("{'code'", text)
         self.assertEqual(raw['last_error']['code'], 'FeedHTTPError')

@@ -1,20 +1,30 @@
 #!/usr/bin/env python3
+#
+# Copyright VyOS maintainers and contributors <maintainers@vyos.io>
+#
+# This program is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License version 2 or later as
+# published by the Free Software Foundation.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 import argparse
-import json
 import os
 import re
-import socket
 import subprocess
 import sys
 import time
-from typing import Optional
 
 import vyos.opmode
 from tabulate import tabulate
 
 from vyos import dns_filtering
-from vyos.dns_filter_history import MAX_HISTORY_REPLY
 
 
 def show_sources(raw: bool = False):
@@ -24,19 +34,8 @@ def show_sources(raw: bool = False):
         'Use a direct public HTTPS URL on port 443 (no redirects). Hosts files,',
         'plain domain lists, Adblock syntax and non-QNAME RPZ triggers are not supported.',
         '',
-        'Examples of direct RPZ feeds:',
-        '  HaGeZi Pro: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/rpz/pro.txt',
-        '  OISD Small: https://small.oisd.nl/rpz',
-        '  1Hosts Lite: https://o0.pages.dev/Lite/rpz.txt',
-        '  DNS_Blocking malware:',
-        '    https://raw.githubusercontent.com/nextgridit-team/DNS_Blocking/main/rpz/categories/malware.rpz',
-        '  Phishing Army: https://phishing.army/download/phishing-army-rpz.zone',
-        '',
-        'AdZeroList (https://github.com/eikarna/AdZeroList) publishes a BIND RPZ',
-        'release asset that redirects and is not a complete zone. Use only a',
-        'trusted direct HTTPS source that serves a complete, compatible zone.',
-        '',
-        'Feeds can change. Start with one feed and verify it with',
+        'Use a trusted direct HTTPS source that serves a complete, compatible zone.',
+        'Feeds can change. Start with one feed and verify its status with',
         'show dns forwarding filtering list <name>.',
     ]
     return {'version': 1, 'help': lines} if raw else '\n'.join(lines)
@@ -216,58 +215,6 @@ def show_statistics(raw: bool = False):
     return f'{table}\nScope: {output["counter_scope"]}'
 
 
-def _blocked_history(count: Optional[int] = None, raw: bool = False):
-    if os.environ.get('VYOS_HEADLESS_CLIENT') or not sys.stdin.isatty():
-        raise vyos.opmode.Error('Blocked-query history requires a local interactive CLI session')
-    try:
-        count = 20 if count is None else int(count)
-    except (TypeError, ValueError) as error:
-        raise vyos.opmode.Error('Blocked count must be an integer') from error
-    if not 1 <= count <= 200:
-        raise vyos.opmode.Error('Blocked count must be between 1 and 200')
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-            connection.settimeout(3)
-            connection.connect('/run/vyos-dns-filtering/history.sock')
-            connection.sendall(json.dumps({'count': count}).encode() + b'\n')
-            response = bytearray()
-            deadline = time.monotonic() + 3
-            while len(response) <= MAX_HISTORY_REPLY:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError
-                connection.settimeout(remaining)
-                chunk = connection.recv(4096)
-                if not chunk:
-                    break
-                response.extend(chunk)
-                if b'\n' in chunk:
-                    break
-            else:
-                raise ValueError('history response is oversized')
-        if len(response) > MAX_HISTORY_REPLY or not response.endswith(b'\n'):
-            raise ValueError('history response is incomplete or oversized')
-        data = json.loads(response)
-    except FileNotFoundError as error:
-        raise vyos.opmode.Error('Blocked-query history is disabled or unavailable') from error
-    except (OSError, RecursionError, ValueError) as error:
-        raise vyos.opmode.Error('Blocked-query history is unavailable') from error
-    if (not isinstance(data, dict) or data.get('version') != 1 or not data.get('available')
-            or not isinstance(data.get('events'), list) or len(data['events']) > count):
-        raise vyos.opmode.Error('Blocked-query history is unavailable')
-    events = data.get('events', [])
-    if raw:
-        return data
-    rows = []
-    for event in events:
-        timestamp = _utc(event['timestamp'])
-        rows.append((timestamp, event['qname'], event.get('qtype'),
-                     event['policy'], event.get('client') or 'unknown'))
-    table = tabulate(rows, headers=('Time', 'Query', 'Type', 'Policy', 'Client'))
-    return (table + f'\nVolatile history; collector drops: {data["dropped"]}; '
-            'exporter losses and cache coverage are unknown')
-
-
 def _queue_list(name: str):
     if os.environ.get('VYOS_HEADLESS_CLIENT'):
         raise vyos.opmode.Error('DNS filtering updates must be queued from the local CLI')
@@ -284,21 +231,15 @@ def _queue_list(name: str):
 def _local_command():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='command', required=True)
-    history = commands.add_parser('local-history')
-    history.add_argument('--count', type=int)
-    history.add_argument('--raw', action='store_true')
     queue = commands.add_parser('queue-list')
     queue.add_argument('--name', required=True)
     args = parser.parse_args()
-    if args.command == 'local-history':
-        result = _blocked_history(args.count, args.raw)
-        return json.dumps(result) if args.raw else result
     return _queue_list(args.name)
 
 
 if __name__ == '__main__':
     try:
-        if len(sys.argv) > 1 and sys.argv[1] in ('local-history', 'queue-list'):
+        if len(sys.argv) > 1 and sys.argv[1] == 'queue-list':
             result = _local_command()
         else:
             result = vyos.opmode.run(sys.modules[__name__])

@@ -1,6 +1,0 @@
-[Unit]
-Description=Reserve the loopback PowerDNS filtering event listener
-
-[Socket]
-ListenStream=127.0.0.1:55335
-Backlog=8

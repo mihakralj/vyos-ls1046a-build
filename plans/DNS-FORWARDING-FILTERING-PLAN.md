@@ -4,11 +4,11 @@
 [DNS forwarding filtering specification](../specs/dns-forwarding-filtering-spec.md)
 defines behavior and limits. Ship one Python implementation on `rolling` and
 `trixie`; do not enable filtering in the default configuration. Deliver the
-steps in order, with D5 and D6 required before calling T9806 complete.
+steps in order, with dual-channel qualification required before rollout.
 
 Feed fetches and source parsing run unprivileged; only the coordinator can
-publish policy. Local-rule reloads request targeted cache wipes. Standalone
-ARM64 Recursor probes have verified policy hits, masked history and live
+publish policy. Live policy changes clear the resolver cache after verification.
+Standalone ARM64 Recursor probes have verified policy hits and live
 removal on the rolling and Debian 13 binaries. Image qualification remains
 open, including installed CLI/API authorization, fault recovery, capacity
 and board tests.
@@ -25,10 +25,10 @@ comparing both stacks.
 | `interface-definitions/service_dns_forwarding.xml.in` | Add the `filtering` hierarchy, validators, help and defaults; no migration/version bump for an optional additive subtree. |
 | `src/conf_mode/service_dns_forwarding.py` | Normalize and validate the subtree in `get_config`/`verify`; add a filter-only apply path, generation fencing for mixed commits, and no-network boot preparation. Keep the ordinary DNS path for non-filter changes and service removal. |
 | `data/templates/dns-forwarding/recursor.conf.lua.j2`, `src/services/vyos-hostsd` | Add a stable managed Lua include and coordinate hostsd runtime Lua publication/reload with filtering. Keep root anchors, forward and authority zones, and zone-cache logic intact. The Trixie Recursor-5 compatibility patch remains channel-specific. |
-| `python/vyos/dns_filtering.py`, `src/services/vyos-dns-filtering`, unit files | Install the Python policy coordinator, oneshot worker and timer via normal vyos-1x packaging. D5 adds the separate history decoder, collector and socket. Keep manifests, timer requests and locks out of config.boot. |
+| `python/vyos/dns_filtering.py`, `src/services/vyos-dns-filtering`, unit files | Install the Python policy coordinator, oneshot worker and timer via normal vyos-1x packaging. Keep manifests, timer requests and locks out of config.boot. |
 | `op-mode-definitions/dns-forwarding.xml.in`, `src/op_mode/dns_filtering.py` | Add show/update actions and restricted completion; use the existing dispatch, raw output and permission conventions. Keep existing DNS commands unchanged. |
-| `debian/control` and package registration as required | Declare `python3-dnspython` as a build and runtime dependency. Use the bounded partial protobuf decoder described in the spec. Verify both channels' actual package resources and installed paths. No pip or live-build-only DNS hooks. |
-| `tests/`, `smoketest/scripts/cli/test_service_dns_forwarding.py` | Run the Python host cases separately from upstream nose2 (which adds an op-mode `dns.py` to its import path). Extend the image CLI smoke suite. Use synthetic test zones and deterministic fixtures; don't vendor a production feed. |
+| `debian/control` and package registration as required | Declare `python3-dnspython` as a build and runtime dependency. Verify both channels' actual package resources and installed paths. No pip or live-build-only DNS hooks. |
+| `src/tests/`, `smoketest/scripts/cli/test_service_dns_forwarding.py` | Run host cases with upstream nose2 and extend the image CLI smoke suite. Use synthetic test zones and deterministic fixtures; don't vendor a production feed. |
 
 ## Delivery sequence
 
@@ -46,7 +46,7 @@ comparing both stacks.
   control reload. Verify the live dumped apex and rule count, negative
   lookup for removed zones, timeout command ordering and stable policy
   names on both builds. Test per-list/aggregate counters for cold and cached
-  queries, and tagged/masked protobuf export across reload and disable.
+  queries across reload and disable.
   Record capability differences rather than requiring identical counters.
 - Load a scale fixture at the prototype size and one at the proposed
   aggregate limit. Measure per-generation parsing, reload and dump wall time,
@@ -67,13 +67,10 @@ metrics compatibility table, and usable capacity thresholds.
   include a no-op when filtering is absent. Test empty/removal logic,
   normalized duplicates, bounds, wildcard semantics and errors before
   spelling out integration behavior in the smoke suite.
-- Add the shared publication lock and a short-lived DNS-apply barrier.
-  Hostsd publishes its own Lua and reloads under that lock, never sees a
-  half-written candidate, and continues to use the stable policy during
-  mixed applies. DNS conf-mode releases the lock before synchronous
-  hostsd calls; the barrier prevents a worker from promoting in that
-  interval. Use generation and process identity, not a stale flag file, to
-  recover a barrier left behind by a failed apply.
+- Separate the publication lock from the Recursor reload lock. Hostsd
+  replaces its files atomically and schedules reloads in the background.
+  Fence worker publication during DNS apply with a barrier tied to the
+  applying process identity so a failed apply does not leave a stale flag.
 
 **Exit:** Local-only configuration honors precedence, no URL lookup is
 possible during commit, and listen/allow/forwarding changes still use the
@@ -133,25 +130,7 @@ restart Recursor or advance accepted state.
 one list without restarting DNS, and distinguish an ordinary NXDOMAIN
 from a measured policy evaluation.
 
-### D5 — Opt-in private history (requires D4)
-
-- Package the loopback socket and limited collector. Start and check the
-  socket before enabling export; withdraw export before giving up the
-  socket. Use only tagged response messages from Recursor, explicitly
-  discard non-block and unmanaged policy events, and export only the fields
-  in the spec over a private, authorized local read path.
-- Test log-off, log-on and disable during load, masking before retention,
-  history expiry/size, unknown or malformed frames, loader/collector crash,
-  bind conflicts and queue drops. Verify that raw operational output never
-  bypasses local history authorization: test the existing HTTP/API execution
-  path as well as VyView, rather than assuming an XML stanza restricts it.
-  Verify collection cannot turn off or delay DNS under backpressure.
-
-**Exit:** `blocked` returns only observed, masked policy blocks; no names or
-addresses are written to disk or to journals, and remote clients cannot
-access query history or Recursor management.
-
-### D6 — Dual-channel qualification and rollout (requires D5)
+### D5 — Dual-channel qualification and rollout (requires D4)
 
 | Gate | Evidence to attach |
 | --- | --- |
@@ -160,12 +139,12 @@ access query history or Recursor management.
 | DNS behavior and regressions | Run the extended DNS CLI smoke test on both resulting images. Use explicit cases for pass/block/ordinary NXDOMAIN/DNSSEC, cross-list conflicts, local exceptions, forwarding modes, hostsd changes and filtering-disabled defaults. Record `dig` output, `rec_control` witness, `show` output and Recursor process epoch before/after filter commit, refresh, failure and rollback. Check the effective packet-cache behavior with warm positive and negative entries. |
 | Persistence and recovery | On a spare LS1046A, run warm restart, offline cold reboot, same-channel image transition and a channel switch with the installer copying `/config`. Verify permissions, rehydrated serial/count and query behavior; record whether each boot was cold or warm. Evict or move an unusable test artifact only in a disposable fixture. Exercise a VRRP peer independently; do not assume cache replication. |
 | Capacity and privacy | On the smallest supported LS1046A, run a representative HaGeZi-class list and the admitted upper envelope with other services in use. Keep the Recursor PID, no DNS query failures with an explicit 2 s client deadline during routine reloads, and no OOM or unbounded RSS, disk, or log growth. Compare latency and memory against filtering off; reduce admitted limits if necessary and re-test. Verify no new non-loopback listener, no query data in persistent files/logs and no API exposure. |
-| Operator documentation | Document setup, final HTTPS URLs, source trust, supported RPZ subset, rule order, fail-open first load, stale policy retention, cache commands, boot/VRRP behavior, metrics coverage and history privacy. Include removal/disable and how to operate without a reachable feed. |
+| Operator documentation | Document setup, final HTTPS URLs, source trust, supported RPZ subset, rule order, fail-open first load, stale policy retention, cache commands, boot/VRRP behavior and metrics coverage. Include removal/disable and how to operate without a reachable feed. |
 
 Do not enable a default feed or publish before the gates pass. If an opt-in
 deployment misbehaves, the operator disables the offending list or removes
 `service dns forwarding filtering` and commits; verify policy withdrawal and
-allow older caches to expire or use the existing reset commands. For an image
+allow client caches to expire. For an image
 rollback, use the saved configuration of that image; older images do not
 understand the new subtree. Follow the existing signing/relay procedure on
 release and give the operator the exact install URL. Do not automate the
