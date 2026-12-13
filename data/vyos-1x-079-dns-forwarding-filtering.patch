@@ -500,7 +500,7 @@ index 7fde8a5f9..f4b0d5c8c 100644
      except ConfigError as e:
          print(e)
 diff --git a/src/services/vyos-hostsd b/src/services/vyos-hostsd
-index 89742b431..db9e6d4fc 100755
+index 89742b431..f14679301 100755
 --- a/src/services/vyos-hostsd
 +++ b/src/services/vyos-hostsd
 @@ -241,9 +241,9 @@ import zmq
@@ -514,7 +514,18 @@ index 89742b431..db9e6d4fc 100755
  from vyos.utils.process import process_named_running
  from vyos.template import render
  
-@@ -412,12 +412,11 @@ def pdns_rec_control(command):
+@@ -406,18 +406,23 @@ def validate_schema(data):
+             f'op: "{data["op"]}", type: "{data["type"]}"'))
+ 
+ 
+-def pdns_rec_control(command):
++# rec_control commands whose input changed but have not been acknowledged yet.
++PDNS_REC_PENDING = set()
++
++def pdns_rec_control(command, timeout):
+     if not process_named_running('pdns_recursor'):
+         logger.info(f'pdns_recursor not running, not sending "{command}"')
++        PDNS_REC_PENDING.discard(command)
          return
  
      logger.info(f'Running "rec_control {command}"')
@@ -526,35 +537,61 @@ index 89742b431..db9e6d4fc 100755
 -            f'output: "{ret}"'))
 +    try:
 +        dns_filtering.socket_output(
-+            ['rec_control', f'--socket-dir={PDNS_REC_RUN_DIR}', command], timeout=3)
++            ['rec_control', f'--socket-dir={PDNS_REC_RUN_DIR}', f'--timeout={timeout}',
++             command], timeout=timeout)
++        PDNS_REC_PENDING.discard(command)
 +    except dns_filtering.FilteringError as error:
-+        logger.warning('rec_control %s failed: %s', command, error)
++        logger.warning('rec_control %s failed; retrying on the next apply: %s', command, error)
  
  def make_resolv_conf(state):
      logger.info(f"Writing {RESOLV_CONF_FILE}")
-@@ -583,15 +582,16 @@ def handle_message(msg):
-         else:
-             raise ValueError(f'Operation "{op}" unknown data type "{_type}"')
-     elif op == 'apply':
--        logger.info(f"Applying {STATE['changes']} changes")
--        make_resolv_conf(STATE)
--        make_hosts(STATE)
--        make_pdns_rec_conf(STATE)
+@@ -436,14 +441,22 @@ def make_pdns_rec_conf(state):
+     makedir(PDNS_REC_RUN_DIR, user=PDNS_REC_USER_GROUP, group=PDNS_REC_USER_GROUP)
+     chmod_755(PDNS_REC_RUN_DIR)
+ 
+-    render(PDNS_REC_LUA_CONF_FILE,
+-            'dns-forwarding/recursor.vyos-hostsd.conf.lua.j2',
+-            state, user=PDNS_REC_USER_GROUP, group=PDNS_REC_USER_GROUP)
+-
+-    logger.info(f"Writing {PDNS_REC_ZONES_FILE}")
+-    render(PDNS_REC_ZONES_FILE,
+-            'dns-forwarding/recursor.forward-zones.conf.j2',
+-            state, user=PDNS_REC_USER_GROUP, group=PDNS_REC_USER_GROUP)
++    for path, template, command in (
++            (PDNS_REC_LUA_CONF_FILE, 'dns-forwarding/recursor.vyos-hostsd.conf.lua.j2',
++             'reload-lua-config'),
++            (PDNS_REC_ZONES_FILE, 'dns-forwarding/recursor.forward-zones.conf.j2',
++             'reload-zones')):
++        before = read_optional(path)
++        render(path, template, state, user=PDNS_REC_USER_GROUP, group=PDNS_REC_USER_GROUP)
++        if read_optional(path) != before:
++            PDNS_REC_PENDING.add(command)
++
++def read_optional(path):
++    try:
++        with open(path, 'rb') as source:
++            return source.read()
++    except FileNotFoundError:
++        return None
+ 
+ def set_host_name(state, data):
+     if data['host_name']:
+@@ -587,8 +600,16 @@ def handle_message(msg):
+         make_resolv_conf(STATE)
+         make_hosts(STATE)
+         make_pdns_rec_conf(STATE)
 -        pdns_rec_control('reload-lua-config')
 -        pdns_rec_control('reload-zones')
--        logger.info("Success")
--        result = {'message': f'Applied {STATE["changes"]} changes'}
--        STATE['changes'] = 0
-+        with dns_filtering.publication_lock(timeout=2):
-+            logger.info(f"Applying {STATE['changes']} changes")
-+            make_resolv_conf(STATE)
-+            make_hosts(STATE)
-+            make_pdns_rec_conf(STATE)
-+            pdns_rec_control('reload-lua-config')
-+            pdns_rec_control('reload-zones')
-+            logger.info("Success")
-+            result = {'message': f'Applied {STATE["changes"]} changes'}
-+            STATE['changes'] = 0
- 
-     else:
-         raise ValueError(f"Unknown operation {op}")
++        # reload-lua-config re-parses every DNS filtering policy zone, so send it
++        # only when this Lua changed, serialized with filtering publication.
++        if 'reload-lua-config' in PDNS_REC_PENDING:
++            try:
++                with dns_filtering.publication_lock(timeout=10):
++                    pdns_rec_control('reload-lua-config', timeout=60)
++            except dns_filtering.FilteringError as error:
++                logger.warning('Lua reload deferred to the next apply: %s', error)
++        if 'reload-zones' in PDNS_REC_PENDING:
++            pdns_rec_control('reload-zones', timeout=10)
+         logger.info("Success")
+         result = {'message': f'Applied {STATE["changes"]} changes'}
+         STATE['changes'] = 0
