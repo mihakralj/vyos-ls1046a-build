@@ -179,15 +179,16 @@ and its SOA serial are derived from the rule content. The publisher's
 validated uint32 SOA serial is informational metadata only; publishers may
 reuse or wrap it.
 
-Initial qualification envelope: 600,000 unique rules per feed, 1,000,000
-rules total (including local), and 64 MiB total accepted download size.
-Enforce bounds on input lines, tokens, canonical output, temporary disk
-use and helper RSS as well as aggregate admission. Limit physical lines to
-16 KiB and logical records to 32 KiB; reject NUL and control characters
-other than tab and newline (CRLF is accepted). Release gates must
-measure and set the worker limits and minimum free headroom for a reload
-with both old and new policies resident. An over-budget candidate gets a
-specific error and never evicts another list or the last known-good copy.
+There is no fixed aggregate rule-count limit. Bound each feed at 600,000
+unique rules, all accepted feed downloads at 64 MiB, and enforce the
+per-zone and parser resource limits. Before activation, require estimated
+headroom of 32 MiB plus 256 bytes per rule across both the current and
+candidate managed policies, since both may be resident during reload. This
+is an admission estimate, not a measured memory guarantee; qualify peak
+memory and DNS response time on the smallest supported router. Insufficient
+headroom rejects activation and preserves the last known-good policy.
+Limit physical lines to 16 KiB and logical records to 32 KiB; reject NUL
+and control characters other than tab and newline (CRLF is accepted).
 
 ## 4. Ownership, publication and cache behavior
 
