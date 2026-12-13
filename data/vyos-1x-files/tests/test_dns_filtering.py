@@ -258,6 +258,87 @@ ads.example.feed.example. 60 IN CNAME .
             self.assertEqual(include.read_bytes(), old_include)
             self.assertFalse((runtime / 'publication.json').exists())
 
+    def _local_dump(self, runtime, name):
+        def dump(_policy):
+            zones = dns_filtering._lua_zones((runtime / 'recursor.conf.lua').read_text())
+            apex = Path(zones[0][1]).read_bytes().splitlines()[1].split()[1]
+            return name + b'.' + apex + b' 60 IN CNAME .\n'
+        return dump
+
+    def test_reload_and_witness_run_without_the_publication_lock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'runtime'
+            dns_filtering.prepare(dns_filtering.normalize_filtering({}), store, runtime)
+            candidate = dns_filtering.normalize_filtering({'block_domain': ['new.example']})
+            witness = self._local_dump(runtime, b'new.example')
+
+            def dump(policy):
+                with dns_filtering.publication_lock(timeout=0):
+                    pass
+                return witness(policy)
+
+            with (patch.object(dns_filtering, '_process_epoch', return_value='epoch'),
+                  patch.object(dns_filtering, 'socket_output', return_value=b'')):
+                zones = dns_filtering.reconcile(candidate, store, runtime, dump, configure=True)
+            self.assertEqual([zone[0] for zone in zones], ['frontier-block'])
+            self.assertFalse((runtime / 'publication.json').exists())
+
+    def test_worker_superseded_during_witness_leaves_the_newer_publication(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'runtime'
+            desired, include = runtime / 'desired.json', runtime / 'recursor.conf.lua'
+            config = dns_filtering.normalize_filtering({'block_domain': ['new.example']})
+            dns_filtering.prepare(dns_filtering.normalize_filtering({}), store, runtime)
+            dns_filtering.prepare(config, store, runtime, publish=False)
+            _, generation = dns_filtering._read_snapshot(desired)
+            newer = b'-- newer publication\n'
+            witness = self._local_dump(runtime, b'new.example')
+
+            def dump(policy):
+                result = witness(policy)
+                dns_filtering._write_json(desired, {**config, '_generation': 'f' * 32})
+                dns_filtering._atomic_write(include, newer, 0o644)
+                return result
+
+            with (patch.object(dns_filtering, '_process_epoch', return_value='epoch'),
+                  patch.object(dns_filtering, 'socket_output', return_value=b'') as control):
+                with self.assertRaises(dns_filtering.ConfigurationChangedError):
+                    dns_filtering.reconcile(config, store, runtime, dump, generation=generation)
+            self.assertEqual(include.read_bytes(), newer)
+            reloads = [call for call in control.call_args_list
+                       if 'reload-lua-config' in call.args[0]]
+            self.assertEqual(len(reloads), 1)
+            self.assertNotIn('process_epoch', dns_filtering._load_manifest(store / 'manifest.json'))
+
+    def test_failed_recovery_backs_off_instead_of_reloading_every_tick(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'runtime'
+            config = dns_filtering.normalize_filtering({'block_domain': ['new.example']})
+            dns_filtering.prepare(config, store, runtime)
+            clock = 1_000.0
+            with (patch.object(dns_filtering, '_process_epoch', return_value='epoch'),
+                  patch.object(dns_filtering.time, 'monotonic', side_effect=lambda: clock),
+                  patch.object(dns_filtering, 'reconcile',
+                               side_effect=dns_filtering.FilteringError('witness mismatch')) as attempt):
+                statuses = [dns_filtering.run_worker(store, runtime)['status']]
+                clock += 59
+                statuses.append(dns_filtering.run_worker(store, runtime)['status'])
+                clock += 1
+                statuses.append(dns_filtering.run_worker(store, runtime)['status'])
+                clock += 119
+                statuses.append(dns_filtering.run_worker(store, runtime)['status'])
+            self.assertEqual(statuses, ['recovery-failed', 'recovery-deferred',
+                                        'recovery-failed', 'recovery-deferred'])
+            self.assertEqual(attempt.call_count, 2)
+            with (patch.object(dns_filtering, '_process_epoch', return_value='epoch'),
+                  patch.object(dns_filtering.time, 'monotonic', return_value=clock + 1),
+                  patch.object(dns_filtering, 'reconcile', return_value=[])):
+                self.assertEqual(dns_filtering.run_worker(store, runtime)['status'], 'reconciled')
+            self.assertFalse((runtime / 'recovery.json').exists())
+
     def test_epoch_change_during_witness_never_reports_success(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -371,6 +452,57 @@ ads.example.feed.example. 60 IN CNAME .
             self.assertEqual(set(dns_filtering._load_manifest(store / 'manifest.json')['pending']),
                              {'first'})
 
+    def test_multiple_large_feeds_are_admitted_without_a_fixed_aggregate_rule_cap(self):
+        counts = {
+            'hagezi-pro': 467_562, 'hagezi-tif': 251_428, 'oisd-big': 427_374,
+        }
+        config = {'list': {name: {'url': f'https://example.org/{name}', 'max_size': 1}
+                           for name in counts}}
+        parsed = dns_filtering.parse_rpz_bytes(SAMPLE_RPZ)
+        result = {'download_bytes': len(SAMPLE_RPZ), 'body_sha256': '0' * 64}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'run'
+            manifest_path = store / 'manifest.json'
+            with patch.object(dns_filtering, 'canonical_zone', return_value=('example.', SAMPLE_RPZ)):
+                for name, count in counts.items():
+                    feed = {**parsed, 'rule_count': count}
+                    dns_filtering._store_feed(name, config, result, feed, store, None, None, None)
+            manifest = dns_filtering._load_manifest(manifest_path)
+            zones = dns_filtering._managed_zones(config, manifest, runtime, store,
+                                                include_pending=True, publish=False)
+            self.assertEqual({name: count for name, _, count, _ in zones},
+                             counts)
+            self.assertGreater(sum(count for _, _, count, _ in zones), 1_000_000)
+
+    def test_reload_memory_estimate_counts_current_and_replacement_policies(self):
+        previous = dns_filtering.render_lua([
+            ('old', '/run/old.rpz', 100_000, 'block'),
+        ])
+        candidate = [('new', '/run/new.rpz', 200_000, 'block')]
+        self.assertEqual(
+            dns_filtering._activation_memory_required(previous, candidate),
+            32 * 1024 * 1024 + 256 * 300_000,
+        )
+
+    def test_activation_preserves_previous_policy_when_overlap_headroom_is_low(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'runtime'
+            previous = dns_filtering.normalize_filtering({'block_domain': ['old.example']})
+            candidate = dns_filtering.normalize_filtering({'block_domain': ['new.example']})
+            dns_filtering.prepare(previous, store, runtime)
+            include = runtime / 'recursor.conf.lua'
+            old_include = include.read_bytes()
+            required = 32 * 1024 * 1024 + 256 * 2
+            with (patch.object(dns_filtering, '_available_memory', return_value=required - 1),
+                  patch.object(dns_filtering, '_reload_and_verify') as reload_policy):
+                with self.assertRaisesRegex(dns_filtering.FilteringError, 'memory headroom'):
+                    dns_filtering.reconcile(candidate, store, runtime, activate_pending=True,
+                                            configure=True)
+            reload_policy.assert_not_called()
+            self.assertEqual(include.read_bytes(), old_include)
+
     def test_update_keeps_metadata_and_stores_only_canonical_zone(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = Path(temporary)
@@ -424,6 +556,23 @@ ads.example.feed.example. 60 IN CNAME .
         with self.assertRaisesRegex(dns_filtering.FilteringError, 'could not complete'):
             dns_filtering.socket_output(
                 [sys.executable, '-c', 'import time; time.sleep(5)'], timeout=0.1)
+
+    def test_activation_and_withdrawal_pass_native_control_timeouts(self):
+        def control(argv, _target, timeout, _max_output):
+            options, command = argv[2], argv[3:]
+            self.assertEqual(options, f'--timeout={int(timeout)}')
+            if command == ['dump-rpz', 'frontier-old', '-']:
+                self.assertEqual(timeout, 17.5)
+                raise dns_filtering.FilteringError('rec_control failed: No RPZ zone named frontier-old')
+            self.assertEqual(command, ['reload-lua-config'])
+            self.assertEqual(timeout, 60)
+
+        with (patch.object(dns_filtering, '_process_epoch', return_value='epoch'),
+              patch.object(dns_filtering, '_check_deadline', side_effect=[119, 17.5, 10]),
+              patch.object(dns_filtering, '_control_output', side_effect=control) as output):
+            self.assertEqual(dns_filtering._reload_and_verify(
+                [], {'frontier-old'}, dns_filtering._zone_dump), 'epoch')
+            self.assertEqual(output.call_count, 2)
 
     def test_desired_state_round_trips_maximum_local_rules(self):
         with tempfile.TemporaryDirectory() as temporary:

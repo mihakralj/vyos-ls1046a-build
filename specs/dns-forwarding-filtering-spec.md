@@ -179,15 +179,16 @@ and its SOA serial are derived from the rule content. The publisher's
 validated uint32 SOA serial is informational metadata only; publishers may
 reuse or wrap it.
 
-Initial qualification envelope: 600,000 unique rules per feed, 1,000,000
-rules total (including local), and 64 MiB total accepted download size.
-Enforce bounds on input lines, tokens, canonical output, temporary disk
-use and helper RSS as well as aggregate admission. Limit physical lines to
-16 KiB and logical records to 32 KiB; reject NUL and control characters
-other than tab and newline (CRLF is accepted). Release gates must
-measure and set the worker limits and minimum free headroom for a reload
-with both old and new policies resident. An over-budget candidate gets a
-specific error and never evicts another list or the last known-good copy.
+There is no fixed aggregate rule-count limit. Bound each feed at 600,000
+unique rules, all accepted feed downloads at 64 MiB, and enforce the
+per-zone and parser resource limits. Before activation, require estimated
+headroom of 32 MiB plus 256 bytes per rule across both the current and
+candidate managed policies, since both may be resident during reload. This
+is an admission estimate, not a measured memory guarantee; qualify peak
+memory and DNS response time on the smallest supported router. Insufficient
+headroom rejects activation and preserves the last known-good policy.
+Limit physical lines to 16 KiB and logical records to 32 KiB; reject NUL
+and control characters other than tab and newline (CRLF is accepted).
 
 ## 4. Ownership, publication and cache behavior
 
@@ -222,8 +223,16 @@ peer and verify its own loaded state before relying on failover.
    the config generation and normalized feed identity before fetching.
    Under the lock recheck the apply barrier, running desired state and
    aggregate budget; discard late results from a disabled, removed or
-   superseded config. Commit, worker publication and hostsd Lua reloads
-   serialize on a shared lock. DNS conf-mode must not call hostsd while
+   superseded config. File writes for commit and worker publication, and
+   hostsd Lua reloads, serialize on a shared lock. The policy reload and
+   witness run outside it, because they take minutes at millions of rules.
+   Before it promotes or restores, a publisher retakes the lock and confirms
+   it still owns the publication: no foreign apply barrier, an unchanged
+   desired generation (worker), its own journal token, and its own include
+   bytes. Otherwise it stops as superseded and writes nothing. hostsd sends
+   `reload-lua-config` only when its own Lua changed, and `reload-zones`
+   only when forward zones changed. It retries an unacknowledged command on
+   the next apply. DNS conf-mode must not call hostsd while
    holding a lock that the hostsd request will acquire. Fence background
    publication across an ordinary DNS apply; ordinary hostsd changes continue
    to use the last stable RPZ include.
@@ -263,6 +272,8 @@ peer and verify its own loaded state before relying on failover.
    config and durable state. Do not trust a runtime witness from another
    process epoch. Restore the last committed include after an interrupted
    publication, verify after Recursor is ready, then resume refreshes.
+   Failed recovery attempts back off on the feed retry schedule (60 s
+   doubling to 30 min) within one config generation; a new commit resets it.
    If no eligible policy can be loaded, DNS still starts and the error is
    visible. Removing the filtering subtree publishes and verifies an empty
    policy before stopping its timer and history; removing DNS forwarding
