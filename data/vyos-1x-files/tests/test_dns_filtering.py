@@ -425,6 +425,23 @@ ads.example.feed.example. 60 IN CNAME .
             dns_filtering.socket_output(
                 [sys.executable, '-c', 'import time; time.sleep(5)'], timeout=0.1)
 
+    def test_activation_and_withdrawal_pass_native_control_timeouts(self):
+        def control(argv, _target, timeout, _max_output):
+            options, command = argv[2], argv[3:]
+            self.assertEqual(options, f'--timeout={int(timeout)}')
+            if command == ['dump-rpz', 'frontier-old', '-']:
+                self.assertEqual(timeout, 17.5)
+                raise dns_filtering.FilteringError('rec_control failed: No RPZ zone named frontier-old')
+            self.assertEqual(command, ['reload-lua-config'])
+            self.assertEqual(timeout, 60)
+
+        with (patch.object(dns_filtering, '_process_epoch', return_value='epoch'),
+              patch.object(dns_filtering, '_check_deadline', side_effect=[119, 17.5, 10]),
+              patch.object(dns_filtering, '_control_output', side_effect=control) as output):
+            self.assertEqual(dns_filtering._reload_and_verify(
+                [], {'frontier-old'}, dns_filtering._zone_dump), 'epoch')
+            self.assertEqual(output.call_count, 2)
+
     def test_desired_state_round_trips_maximum_local_rules(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
