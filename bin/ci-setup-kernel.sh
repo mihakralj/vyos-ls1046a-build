@@ -891,6 +891,17 @@ else
     echo "ERROR: $NF_FLOW_XFRM_ROUTE_PATCH missing"; exit 1
 fi
 
+# Linux 7.4's LP5812 driver enables each status LED output without clearing
+# its PWM register, so a value left from before probe stays lit while sysfs
+# reads 0. Clear it at probe. Rolling carries the same fix in its own copy.
+LP5812_PWM_PATCH="$COMMON_FIXES_DIR/177-leds-lp5812-clear-pwm-at-probe.patch"
+if [ -f "$LP5812_PWM_PATCH" ]; then
+    echo "### Staging $(basename "$LP5812_PWM_PATCH") (LP5812 status LED off at probe)"
+    cp "$LP5812_PWM_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $LP5812_PWM_PATCH missing"; exit 1
+fi
+
 # Issue #53: LS1046A Lynx 10G SerDes SGMII CDR-lock recovery watchdog.
 # Wires kernel/common/files/drivers/phy/freescale/phy-fsl-lynx-10g-cdr.c into
 # drivers/phy/freescale/{Kconfig,Makefile}.

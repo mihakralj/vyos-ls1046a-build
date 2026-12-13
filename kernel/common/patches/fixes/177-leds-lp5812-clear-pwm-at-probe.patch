@@ -1,0 +1,74 @@
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Sun, 13 Dec 2026 01:22:25 +0000
+Subject: [PATCH] leds: lp5812: clear manual PWM before enabling outputs
+
+lp5812_register_leds() sets each output's current, selects manual mode
+and enables the output, but never writes its manual PWM register. The
+LED class device starts at brightness 0, so a PWM value left in the chip
+from before probe (boot firmware, or a warm reboot: the driver has no
+shutdown hook) lights the LED while sysfs reports 0, and nothing writes
+it again until userspace changes the brightness.
+
+Write 0 to each configured output's manual PWM register before enabling
+it, so the chip matches the LED class state from probe on.
+
+Set up a channel's outputs before registering its class device, and set
+led->chip before registering too. Otherwise a sysfs brightness write in
+between would be overwritten by the probe's PWM write, leaving sysfs and
+the chip disagreeing again, or would run with led->chip still NULL.
+---
+ drivers/leds/rgb/leds-lp5812.c | 27 ++++++++++++++++++++-------
+ 1 file changed, 20 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/leds/rgb/leds-lp5812.c b/drivers/leds/rgb/leds-lp5812.c
+index 3d38d45..1b32a4d 100644
+--- a/drivers/leds/rgb/leds-lp5812.c
++++ b/drivers/leds/rgb/leds-lp5812.c
+@@ -384,13 +384,10 @@ static int lp5812_register_leds(struct lp5812_led *leds, struct lp5812_chip *chi
+ 	int ret, i, j;
+ 
+ 	for (i = 0; i < num_channels; i++) {
+-		led = &leds[i];
+-		ret = lp5812_init_led(led, chip, i);
+-		if (ret)
+-			goto err_init_led;
+-
+-		led->chip = chip;
+-
++		/*
++		 * Set up the outputs before the class device is registered,
++		 * so no sysfs brightness write can land between the two.
++		 */
+ 		for (j = 0; j < chip->led_config[i].num_colors; j++) {
+ 			ret = lp5812_write(chip,
+ 					   LP5812_AUTO_DC_BASE + chip->led_config[i].led_id[j],
+@@ -404,6 +401,16 @@ static int lp5812_register_leds(struct lp5812_led *leds, struct lp5812_chip *chi
+ 			if (ret)
+ 				goto err_init_led;
+ 
++			/*
++			 * The LED class starts at brightness 0, so make the chip
++			 * agree before the output is enabled: a PWM value set
++			 * before probe would otherwise stay lit.
++			 */
++			ret = lp5812_manual_dc_pwm_control(chip, chip->led_config[i].led_id[j],
++							   0, LP5812_DIMMING_PWM);
++			if (ret)
++				goto err_init_led;
++
+ 			ret = lp5812_set_led_mode(chip, chip->led_config[i].led_id[j],
+ 						  LP5812_MODE_MANUAL);
+ 			if (ret)
+@@ -423,6 +430,12 @@ static int lp5812_register_leds(struct lp5812_led *leds, struct lp5812_chip *chi
+ 			if (ret)
+ 				goto err_init_led;
+ 		}
++
++		led = &leds[i];
++		led->chip = chip;
++		ret = lp5812_init_led(led, chip, i);
++		if (ret)
++			goto err_init_led;
+ 	}
+ 
+ 	return 0;
