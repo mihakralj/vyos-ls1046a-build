@@ -979,10 +979,15 @@ def _managed_zones(config, manifest, runtime=RUNTIME_DIR, store=STORE_DIR,
     return zones
 
 
+def _rec_control_args(timeout, *command):
+    return ['rec_control', '--config-dir=/run/pdns-recursor',
+            f'--timeout={max(1, int(timeout))}', *command]
+
+
 def _zone_dump(policy, timeout=60):
     with tempfile.TemporaryFile() as output:
-        _control_output(['rec_control', '--config-dir=/run/pdns-recursor',
-                         'dump-rpz', policy, '-'], output, timeout, MAX_DUMP_BYTES)
+        _control_output(_rec_control_args(timeout, 'dump-rpz', policy, '-'),
+                        output, timeout, MAX_DUMP_BYTES)
         output.seek(0)
         while line := output.readline(MAX_LINE_LENGTH + 1):
             yield line
@@ -1173,8 +1178,8 @@ def _reload_and_verify(zones, removed, dump):
     epoch = _process_epoch()
     if epoch is None:
         raise FilteringError('PowerDNS Recursor is not ready')
-    socket_output(['rec_control', '--config-dir=/run/pdns-recursor',
-                   'reload-lua-config'], timeout=60)
+    timeout = min(60, _check_deadline(deadline))
+    socket_output(_rec_control_args(timeout, 'reload-lua-config'), timeout=timeout)
     def bounded_dump(policy):
         remaining = _check_deadline(deadline)
         return _zone_dump(policy, min(60, remaining)) if dump is _zone_dump else dump(policy)
