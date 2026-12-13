@@ -102,10 +102,10 @@ def apply_hardware(config):
         current_trigger = trigger.read_text().strip().split()
         if current_trigger != ['none'] and '[none]' not in current_trigger:
             trigger.write_text('none')
-        brightness = path / 'brightness'
+        # Always write: sysfs reads the kernel's cached value, not the chip,
+        # and a PWM value set before the driver probed can still be lit.
         value = int(color[index * 2:index * 2 + 2], 16)
-        if int(brightness.read_text()) != value:
-            brightness.write_text(str(value))
+        (path / 'brightness').write_text(str(value))
 
 
 def apply_state(config=None, allow_default=True, pending=False, post_boot_delete=False, running_default=False):
