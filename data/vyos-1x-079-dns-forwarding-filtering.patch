@@ -1,33 +1,23 @@
-diff --git a/Makefile b/Makefile
-index 1660168a0..de08e06f6 100644
---- a/Makefile
-+++ b/Makefile
-@@ -116,4 +116,5 @@ test: generate-configd-include-json
- 	set -e; python3 -m compileall -q -x '/vmware-tools/scripts/' .
- 	PYTHONPATH=python/ python3 -m nose2 -v
-+	PYTHONPATH=python/ python3 -m unittest discover -v -s tests -p 'test_dns_filter*.py'
- 
- .PHONY: check_scripts_not_executable
 diff --git a/data/templates/dns-forwarding/override.conf.j2 b/data/templates/dns-forwarding/override.conf.j2
-index 9d81a2977..cfe2e417d 100644
+index 9d81a29779650c0caef0dabbacfb71412ebebc65..cfe2e417daea536553b97e861c32c4855775792c 100644
 --- a/data/templates/dns-forwarding/override.conf.j2
 +++ b/data/templates/dns-forwarding/override.conf.j2
 @@ -3,6 +3,7 @@ ConditionPathExists={{ config_file }}
  After=vyos-router.service
- 
+
  [Service]
 +ExecStartPost=-+/bin/sh -c 'test ! -e /run/vyos/dns-filtering/desired.json || /usr/bin/systemctl start --no-block vyos-dns-filtering.service'
  RuntimeDirectoryPreserve=yes
  ExecStart=
  ExecStart=/usr/sbin/pdns_recursor --daemon=no --write-pid=no --disable-syslog --log-timestamp=no --config-dir={{ config_dir }}
 diff --git a/data/templates/dns-forwarding/recursor.conf.lua.j2 b/data/templates/dns-forwarding/recursor.conf.lua.j2
-index 622283ad8..88e0b6ff0 100644
+index 622283ad85a1d0d3ebed790c6c172f4bb5cae2fa..88e0b6ff063e5bb00d4347601549fd1533e7779b 100644
 --- a/data/templates/dns-forwarding/recursor.conf.lua.j2
 +++ b/data/templates/dns-forwarding/recursor.conf.lua.j2
 @@ -7,6 +7,9 @@ dofile("/usr/share/pdns-recursor/lua-config/rootkeys.lua")
  -- Load lua from vyos-hostsd --
  dofile("{{ config_dir }}/recursor.vyos-hostsd.conf.lua")
- 
+
 +-- Load locally generated DNS filtering policy.
 +dofile("/run/vyos/dns-filtering/recursor.conf.lua")
 +
@@ -35,7 +25,7 @@ index 622283ad8..88e0b6ff0 100644
  {% if zone_cache is vyos_defined %}
  {%     set option_mapping = {
 diff --git a/debian/control b/debian/control
-index 43ebe43e8..0da700ae7 100644
+index 43ebe43e845b8bebbe5f8683d51340e176f40e38..0da700ae7abe47d6c549b6aeb99418466e4c820f 100644
 --- a/debian/control
 +++ b/debian/control
 @@ -15,6 +15,7 @@ Build-Depends:
@@ -55,10 +45,10 @@ index 43ebe43e8..0da700ae7 100644
    python3-inotify,
    python3-jinja2,
 diff --git a/interface-definitions/service_dns_forwarding.xml.in b/interface-definitions/service_dns_forwarding.xml.in
-index 08e277ae4..a03aedfec 100644
+index 08e277ae4fbc42e16c202337270fa96a25511b59..f001d495e2cca199e7b5fcfaafaa3e503411f79a 100644
 --- a/interface-definitions/service_dns_forwarding.xml.in
 +++ b/interface-definitions/service_dns_forwarding.xml.in
-@@ -80,6 +80,89 @@
+@@ -80,6 +80,88 @@
                  </properties>
                  <defaultValue>process-no-validate</defaultValue>
                </leafNode>
@@ -69,7 +59,11 @@ index 08e277ae4..a03aedfec 100644
 +                <children>
 +                  <tagNode name="list">
 +                    <properties>
-+                      <help>Named RPZ feed; see 'run show dns forwarding filtering sources'</help>
++                      <help>Named RPZ feed</help>
++                      <valueHelp>
++                        <format>txt</format>
++                        <description>Feed name using lowercase letters, digits, and hyphens</description>
++                      </valueHelp>
 +                      <constraint>
 +                        <regex>[a-z0-9][a-z0-9-]{0,31}</regex>
 +                      </constraint>
@@ -77,10 +71,10 @@ index 08e277ae4..a03aedfec 100644
 +                    <children>
 +                      <leafNode name="url">
 +                        <properties>
-+                          <help>Direct HTTPS RPZ zone URL (SOA, apex NS, and IN CNAME . block rules)</help>
++                          <help>Direct HTTPS URL of an RPZ feed</help>
 +                          <valueHelp>
 +                            <format>txt</format>
-+                            <description>Final HTTPS URL on port 443; no redirects, hosts, plain, or Adblock lists</description>
++                            <description>HTTPS URL on port 443 without redirects</description>
 +                          </valueHelp>
 +                        </properties>
 +                      </leafNode>
@@ -121,38 +115,33 @@ index 08e277ae4..a03aedfec 100644
 +                  <leafNode name="allow-domain">
 +                    <properties>
 +                      <help>Allow a domain or wildcard domain through the RPZ policy</help>
++                      <valueHelp>
++                        <format>txt</format>
++                        <description>Domain name or wildcard such as *.example.com</description>
++                      </valueHelp>
 +                      <multi/>
 +                    </properties>
 +                  </leafNode>
 +                  <leafNode name="block-domain">
 +                    <properties>
 +                      <help>Block a domain or wildcard domain using NXDOMAIN</help>
++                      <valueHelp>
++                        <format>txt</format>
++                        <description>Domain name or wildcard such as *.example.com</description>
++                      </valueHelp>
 +                      <multi/>
 +                    </properties>
 +                  </leafNode>
-+                  <node name="logging">
-+                    <properties>
-+                      <help>Opt-in in-memory blocked-query history</help>
-+                    </properties>
-+                    <children>
-+                      <leafNode name="enable">
-+                        <properties>
-+                          <help>Enable masked blocked-query history</help>
-+                          <valueless/>
-+                        </properties>
-+                      </leafNode>
-+                    </children>
-+                  </node>
 +                </children>
 +              </node>
                <tagNode name="domain">
                  <properties>
                    <help>Domain to forward to a custom DNS server</help>
 diff --git a/op-mode-definitions/dns-forwarding.xml.in b/op-mode-definitions/dns-forwarding.xml.in
-index d25be6009..86f9c8668 100644
+index d25be600968e9e9e0352125bccd0c58029b16323..08329f6513d3a2f838161d92f9ede7cd56c40b4b 100644
 --- a/op-mode-definitions/dns-forwarding.xml.in
 +++ b/op-mode-definitions/dns-forwarding.xml.in
-@@ -56,6 +56,57 @@
+@@ -56,6 +56,40 @@
                  </properties>
                  <command>${vyos_op_scripts_dir}/dns.py show_forwarding_statistics</command>
                </leafNode>
@@ -163,7 +152,7 @@ index d25be6009..86f9c8668 100644
 +                <children>
 +                  <leafNode name="sources">
 +                    <properties>
-+                      <help>Explain RPZ feed format and show example HTTPS sources</help>
++                      <help>Show supported RPZ feed format and HTTPS requirements</help>
 +                    </properties>
 +                    <command>${vyos_op_scripts_dir}/dns_filtering.py show_sources</command>
 +                  </leafNode>
@@ -188,29 +177,12 @@ index d25be6009..86f9c8668 100644
 +                    </properties>
 +                    <command>sudo ${vyos_op_scripts_dir}/dns_filtering.py show_statistics</command>
 +                  </leafNode>
-+                  <node name="blocked">
-+                    <properties>
-+                      <help>Show recent blocked DNS requests</help>
-+                    </properties>
-+                    <command>${vyos_op_scripts_dir}/dns_filtering.py local-history</command>
-+                    <children>
-+                      <tagNode name="count">
-+                        <properties>
-+                          <help>Maximum number of recent requests to show</help>
-+                          <constraint>
-+                            <validator name="numeric" argument="--range 1-200"/>
-+                          </constraint>
-+                        </properties>
-+                        <command>${vyos_op_scripts_dir}/dns_filtering.py local-history --count="$7"</command>
-+                      </tagNode>
-+                    </children>
-+                  </node>
 +                </children>
 +              </node>
              </children>
            </node>
          </children>
-@@ -109,4 +160,38 @@
+@@ -109,4 +143,38 @@
        </node>
      </children>
    </node>
@@ -249,29 +221,93 @@ index d25be6009..86f9c8668 100644
 +    </children>
 +  </node>
  </interfaceDefinition>
+diff --git a/python/vyos/template.py b/python/vyos/template.py
+index d864d228cfc510c403db32b6ce94a9586951ea23..b4ce412f5c248e4455e8bacb24f558daece1e09e 100755
+--- a/python/vyos/template.py
++++ b/python/vyos/template.py
+@@ -16,6 +16,8 @@
+ import functools
+ import json
+ import os
++import stat
++import tempfile
+
+ from vyos.defaults import directories
+ from vyos.utils.dict import dict_search_args
+@@ -187,6 +189,48 @@ def render(
+         file.write(rendered)
+
+
++def render_atomic(
++    destination,
++    template,
++    content,
++    formatter=None,
++    permission=None,
++    user=None,
++    group=None,
++    location=None,
++):
++    """Render a file and replace its destination atomically."""
++    folder = os.path.dirname(destination)
++    makedir(folder, user, group)
++    rendered = render_to_string(template, content, formatter, location).rstrip() + "\n"
++    try:
++        mode = stat.S_IMODE(os.stat(destination).st_mode)
++    except FileNotFoundError:
++        mode = 0o644
++    if permission is not None:
++        mode = permission
++
++    fd, temporary = tempfile.mkstemp(dir=folder)
++    try:
++        with os.fdopen(fd, "w") as output:
++            output.write(rendered)
++            output.flush()
++            os.fchmod(output.fileno(), mode)
++            chown(output.fileno(), user, group)
++            os.fsync(output.fileno())
++        os.replace(temporary, destination)
++        directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
++        try:
++            os.fsync(directory)
++        finally:
++            os.close(directory)
++    finally:
++        try:
++            os.unlink(temporary)
++        except FileNotFoundError:
++            pass
++
++
+ ##################################
+ # Custom template filters follow #
+ ##################################
 diff --git a/smoketest/scripts/cli/test_service_dns_forwarding.py b/smoketest/scripts/cli/test_service_dns_forwarding.py
-index 4cb58c387..19bc5cc45 100755
+index 4cb58c3877bfc0ba2f7b331f1cf0a1efb9adca67..b787998c29f774ad52fcd5f915311c3747806718 100755
 --- a/smoketest/scripts/cli/test_service_dns_forwarding.py
 +++ b/smoketest/scripts/cli/test_service_dns_forwarding.py
 @@ -15,6 +15,7 @@
  # along with this program.  If not, see <http://www.gnu.org/licenses/>.
- 
+
  import re
 +import subprocess
  import unittest
- 
+
  from base_vyostest_shim import VyOSUnitTestSHIM
-@@ -70,6 +71,56 @@ def tearDown(self):
+@@ -70,6 +71,64 @@ def tearDown(self):
          # always forward to base class
          super().tearDown()
- 
+
 +    def test_filtering_reload_and_removal_preserve_resolver(self):
 +        zone = 'dns-filtering.example'
 +        name = f'ads.{zone}'
 +        exception = f'needed.{zone}'
 +        nonexistent = f'missing.{zone}'
++        wildcard_base = f'sub.{zone}'
++        wildcard_name = f'nested.{wildcard_base}'
 +        self.cli_set(base_path + ['allow-from', '127.0.0.1/32'])
-+        for record in ('ads', 'needed'):
++        for record in ('ads', 'needed', 'sub', 'nested.sub'):
 +            self.cli_set(base_path + ['authoritative-domain', zone, 'records',
 +                                      'a', record, 'address', '192.0.2.10'])
 +        self.cli_commit()
@@ -298,39 +334,45 @@ index 4cb58c387..19bc5cc45 100755
 +        previous = pid()
 +        self.assertNotIn(previous, ('0', ''))
 +        check_answer(name, 'NOERROR')
++        check_answer(wildcard_name, 'NOERROR')
 +        self.cli_set(filtering + ['block-domain', name])
 +        self.cli_set(filtering + ['block-domain', exception])
++        self.cli_set(filtering + ['block-domain', f'*.{wildcard_base}'])
 +        self.cli_set(filtering + ['allow-domain', exception])
 +        self.cli_commit()
 +        self.assertEqual(pid(), previous)
-+        self.assertIn(f'{name}.', control('dump-rpz', 'frontier-block', '-'))
++        self.assertIn(f'{name}.', control('dump-rpz', 'vyos-block', '-'))
 +        check_answer(name, 'NXDOMAIN', blocked=True)
 +        check_answer(exception, 'NOERROR')
 +        check_answer(nonexistent, 'NXDOMAIN')
++        check_answer(wildcard_base, 'NOERROR')
++        check_answer(wildcard_name, 'NXDOMAIN', blocked=True)
++        check_answer(name, 'NXDOMAIN', blocked=True)
 +        self.cli_delete(filtering)
 +        self.cli_commit()
 +        self.assertEqual(pid(), previous)
 +        check_answer(name, 'NOERROR')
++        check_answer(wildcard_name, 'NOERROR')
 +        with self.assertRaises(subprocess.CalledProcessError) as error:
-+            control('dump-rpz', 'frontier-block', '-')
-+        self.assertIn('No RPZ zone named frontier-block', error.exception.output)
++            control('dump-rpz', 'vyos-block', '-')
++        self.assertIn('No RPZ zone named vyos-block', error.exception.output)
 +
      def test_basic_forwarding(self):
          # Check basic DNS forwarding settings
          cache_size = '20'
 diff --git a/src/conf_mode/service_dns_forwarding.py b/src/conf_mode/service_dns_forwarding.py
-index 7fde8a5f9..f4b0d5c8c 100644
+index 7fde8a5f91186812341a33c3d823de95c0a9aa89..136c6367a58041f48ab02b0542d9e47beb3773b5 100644
 --- a/src/conf_mode/service_dns_forwarding.py
 +++ b/src/conf_mode/service_dns_forwarding.py
 @@ -13,16 +13,20 @@
  # along with this program.  If not, see <http://www.gnu.org/licenses/>.
- 
+
  import os
 +import subprocess
- 
+
  from sys import exit
  from glob import glob
- 
+
 +from vyos import dns_filtering
  from vyos.config import Config
 +from vyos.configdiff import get_config_diff
@@ -344,8 +386,8 @@ index 7fde8a5f9..f4b0d5c8c 100644
  from vyos.utils.permission import chown
  from vyos import ConfigError
  from vyos import airbag
-@@ -54,6 +58,13 @@ def get_config(config=None):
- 
+@@ -54,6 +58,15 @@ def get_config(config=None):
+
      dns['config_file'] = pdns_rec_config_file
      dns['config_dir'] = os.path.dirname(pdns_rec_config_file)
 +    try:
@@ -354,32 +396,39 @@ index 7fde8a5f9..f4b0d5c8c 100644
 +        raise ConfigError(str(error)) from error
 +
 +    changed_children = set(get_config_diff(conf).node_changed_children(base))
-+    dns['filtering_only'] = changed_children == {'filtering'} and bool(dns_filtering._process_epoch())
- 
++    dns['filtering_only'] = (
++        changed_children == {'filtering'} and dns_filtering.resolver_is_running()
++    )
+
      # some additions to the default dictionary
      if 'system' in dns:
-@@ -280,10 +291,15 @@ def verify(dns):
- 
- 
+@@ -280,15 +293,17 @@ def verify(dns):
+
+
  def generate(dns):
 -    # bail out early - looks like removal from running config
 -    if not dns:
-+    # configd calls generate and apply separately; publish files under apply's barrier.
++    # Publish files under apply's barrier, not between configd's two calls.
 +    return None
 +
 +
 +def _generate_config(dns):
 +    if not dns or dns['filtering_only']:
          return None
- 
+
 +    dns_filtering.ensure_include()
      render(pdns_rec_systemd_override, 'dns-forwarding/override.conf.j2', dns)
- 
+
+-    render(pdns_rec_config_file, 'dns-forwarding/recursor.conf.j2', dns,
+-           user=pdns_rec_user_group, group=pdns_rec_user_group)
+-
      render(pdns_rec_config_file, 'dns-forwarding/recursor.conf.j2', dns,
-@@ -312,21 +328,83 @@ def generate(dns):
- 
+            user=pdns_rec_user_group, group=pdns_rec_user_group)
+
+@@ -312,89 +327,146 @@ def generate(dns):
+
      return None
- 
+
 -def apply(dns):
 +def _systemctl(*args, timeout=30, optional=False):
 +    try:
@@ -393,84 +442,185 @@ index 7fde8a5f9..f4b0d5c8c 100644
 +        return False
 +
 +
-+def _history_stop():
-+    _systemctl('stop', 'vyos-dns-filtering-history.socket',
-+               'vyos-dns-filtering-history.service', timeout=10, optional=True)
-+
-+
-+def _apply_filtering(dns, filtering, previous, history_ready, starting=False):
++def _apply_filtering(dns, filtering, previous, verify_loaded=False):
 +    try:
 +        if dns['filtering_only'] or any(filtering.values()) or previous is not None:
-+            dns_filtering.reconcile(filtering, configure=True, history_ready=history_ready,
-+                                    initial_boot=starting)
++            dns_filtering.reconcile(
++                filtering,
++                configure=True,
++                reload_config=not verify_loaded,
++                verify_loaded=verify_loaded,
++            )
 +    except (OSError, dns_filtering.FilteringError) as error:
 +        if not boot_configuration_complete():
 +            print(f'Warning: DNS filtering verification deferred during boot: {error}')
 +            dns_filtering.defer_boot_verification(filtering)
 +        else:
 +            raise ConfigError(str(error)) from error
-+    if previous and previous.get('logging_enable') and not filtering['logging_enable']:
-+        _history_stop()
 +
 +
 +def _apply(dns):
      systemd_service = 'pdns-recursor.service'
 -    # Reload systemd manager configuration
 -    call('systemctl daemon-reload')
-+    previous = dns_filtering._read_desired()
- 
++    invalid_desired = False
++    try:
++        previous = dns_filtering._read_desired()
++    except dns_filtering.FilteringError as error:
++        print(f'Warning: DNS filtering state is unreadable; repairing it from configuration: {error}')
++        previous = None
++        invalid_desired = True
+
      if not dns:
          # DNS forwarding is removed in the commit
 -        call(f'systemctl stop {systemd_service}')
 +        _systemctl('stop', systemd_service)
-+        if previous is not None:
++        if previous is not None or invalid_desired:
 +            dns_filtering.reconcile(dns_filtering.normalize_filtering({}),
 +                                    reload_config=False, configure=True)
-+            if previous.get('logging_enable'):
-+                _history_stop()
- 
+
          if os.path.isfile(pdns_rec_config_file):
              os.unlink(pdns_rec_config_file)
- 
+
          for zone_filename in glob(f'{pdns_rec_run_dir}/zone.*.conf'):
              os.unlink(zone_filename)
--    else:
 +        return
 +
 +    filtering = dns['filtering_config']
-+    enable_history = filtering['logging_enable']
-+    had_history = bool(previous and previous.get('logging_enable'))
-+    history_ready = enable_history and _systemctl(
-+        'start', 'vyos-dns-filtering-history.service', timeout=12, optional=True)
-+    try:
-+        if dns['filtering_only']:
-+            _apply_filtering(dns, filtering, previous, history_ready)
-+        else:
-+            _systemctl('daemon-reload')
-+            _apply_resolver(dns)
-+            starting = not dns_filtering._process_epoch()
-+            if starting and any(filtering.values()):
-+                with dns_filtering.boot_policy(filtering, history_ready):
++    if dns['filtering_only']:
++        _apply_filtering(dns, filtering, previous)
+     else:
+-        ### first apply vyos-hostsd config
+-        hc = hostsd_client()
+-
+-        # add static nameservers to hostsd so they can be joined with other
+-        # sources
+-        hc.delete_name_servers([hostsd_tag])
+-        if 'name_server' in dns:
+-            # 'name_server' is of the form
+-            # {'192.0.2.1': {'port': 53}, '2001:db8::1': {'port': 853}, ...}
+-            # canonicalize them as ['192.0.2.1:53', '[2001:db8::1]:853', ...]
+-            nslist = [(lambda h, p: f"{bracketize_ipv6(h)}:{p['port']}")(h, p)
+-                      for (h, p) in dns['name_server'].items()]
+-            hc.add_name_servers({hostsd_tag: nslist})
+-
+-        # delete all nameserver tags
+-        hc.delete_name_server_tags_recursor(hc.get_name_server_tags_recursor())
+-
+-        ## add nameserver tags - the order determines the nameserver order!
+-        # our own tag (static)
+-        hc.add_name_server_tags_recursor([hostsd_tag])
+-
+-        if 'system' in dns:
+-            hc.add_name_server_tags_recursor(['system'])
++        _systemctl('daemon-reload')
++        _apply_resolver(dns)
++        starting = not dns_filtering.resolver_is_running()
++        if starting and any(filtering.values()):
++            with dns_filtering.boot_policy(filtering):
++                with dns_filtering.recursor_reload_lock(timeout=30):
 +                    _systemctl('reload-or-restart', systemd_service, timeout=120)
-+            else:
++        else:
++            with dns_filtering.recursor_reload_lock(timeout=30):
 +                _systemctl('reload-or-restart', systemd_service, timeout=120)
-+            _apply_filtering(dns, filtering, previous, history_ready, starting)
-+    except (ConfigError, OSError, VyOSHostsdError, dns_filtering.FilteringError):
-+        if enable_history and not had_history:
-+            _history_stop()
-+        raise
++        if invalid_desired and not any(filtering.values()):
++            dns_filtering.reconcile(filtering, reload_config=False, configure=True)
+         else:
+-            hc.delete_name_server_tags_recursor(['system'])
+-
+-        # add dhcp nameserver tags for configured interfaces
+-        if 'system_name_server' in dns:
+-            for interface in dns['system_name_server']:
+-                # system_name_server key contains both IP addresses and interface
+-                # names (DHCP) to use DNS servers. We need to check if the
+-                # value is an interface name - only if this is the case, add the
+-                # interface based DNS forwarder.
+-                if interface_exists(interface):
+-                    hc.add_name_server_tags_recursor(['dhcp-' + interface,
+-                                                      'dhcpv6-' + interface ])
+-
+-        # add dhcp interfaces
+-        if 'dhcp' in dns:
+-            for interface in dns['dhcp']:
+-                if interface_exists(interface):
+-                    hc.add_name_server_tags_recursor(['dhcp-' + interface,
+-                                                      'dhcpv6-' + interface ])
+-
+-        # hostsd will generate the forward-zones file
+-        # the list and keys() are required as get returns a dict, not list
+-        hc.delete_forward_zones(list(hc.get_forward_zones().keys()))
+-        if 'domain' in dns:
+-            zones = dns['domain']
+-            for domain in zones.keys():
+-                # 'name_server' is of the form
+-                # {'192.0.2.1': {'port': 53}, '2001:db8::1': {'port': 853}, ...}
+-                # canonicalize them as ['192.0.2.1:53', '[2001:db8::1]:853', ...]
+-                zones[domain]['name_server'] = [(lambda h, p: f"{bracketize_ipv6(h)}:{p['port']}")(h, p)
+-                                                for (h, p) in zones[domain]['name_server'].items()]
+-            hc.add_forward_zones(zones)
+-
+-        # hostsd generates NTAs for the authoritative zones
+-        # the list and keys() are required as get returns a dict, not list
+-        hc.delete_authoritative_zones(list(hc.get_authoritative_zones()))
+-        if 'authoritative_zones' in dns:
+-            hc.add_authoritative_zones(list(map(lambda zone: zone['name'], dns['authoritative_zones'])))
+-
+-        # call hostsd to generate forward-zones and its lua-config-file
+-        hc.apply()
+-
+-        ### finally (re)start pdns-recursor
+-        call(f'systemctl reload-or-restart {systemd_service}')
++            _apply_filtering(dns, filtering, previous,
++                             verify_loaded=starting or filtering == previous)
 +
 +
 +def _apply_resolver(dns):
-         ### first apply vyos-hostsd config
-         hc = hostsd_client()
- 
-@@ -393,14 +471,30 @@ def apply(dns):
-         # call hostsd to generate forward-zones and its lua-config-file
-         hc.apply()
- 
--        ### finally (re)start pdns-recursor
--        call(f'systemctl reload-or-restart {systemd_service}')
++    hc = hostsd_client()
++    hc.delete_name_servers([hostsd_tag])
++    if 'name_server' in dns:
++        nameservers = [
++            f"{bracketize_ipv6(host)}:{settings['port']}"
++            for host, settings in dns['name_server'].items()
++        ]
++        hc.add_name_servers({hostsd_tag: nameservers})
++
++    # Tag order determines nameserver precedence.
++    hc.delete_name_server_tags_recursor(hc.get_name_server_tags_recursor())
++    hc.add_name_server_tags_recursor([hostsd_tag])
++    if 'system' in dns:
++        hc.add_name_server_tags_recursor(['system'])
++    else:
++        hc.delete_name_server_tags_recursor(['system'])
++
++    # system_name_server may contain either addresses or DHCP interfaces.
++    for key in ('system_name_server', 'dhcp'):
++        for interface in dns.get(key, []):
++            if interface_exists(interface):
++                hc.add_name_server_tags_recursor([
++                    f'dhcp-{interface}', f'dhcpv6-{interface}',
++                ])
++
++    hc.delete_forward_zones(list(hc.get_forward_zones()))
++    if 'domain' in dns:
++        zones = {
++            domain: {
++                **settings,
++                'name_server': [
++                    f"{bracketize_ipv6(host)}:{server['port']}"
++                    for host, server in settings['name_server'].items()
++                ],
++            }
++            for domain, settings in dns['domain'].items()
++        }
++        hc.add_forward_zones(zones)
++
++    hc.delete_authoritative_zones(list(hc.get_authoritative_zones()))
++    if 'authoritative_zones' in dns:
++        hc.add_authoritative_zones([
++            zone['name'] for zone in dns['authoritative_zones']
++        ])
++    hc.apply()
++
 +
 +def _schedule_filtering_timer(dns):
 +    if dns and any(dns['filtering_config'].values()):
@@ -490,21 +640,20 @@ index 7fde8a5f9..f4b0d5c8c 100644
 +    if dns and any(dns['filtering_config'].values()):
 +        _systemctl('start', '--no-block', 'vyos-dns-filtering.service', optional=True)
 +
- 
+
  if __name__ == '__main__':
      try:
-         c = get_config()
-         verify(c)
--        generate(c)
-         apply(c)
-     except ConfigError as e:
-         print(e)
 diff --git a/src/services/vyos-hostsd b/src/services/vyos-hostsd
-index 89742b431..f14679301 100755
+index 89742b43114c40e9ed83d99a7570f3e193fc956a..10c53808a9c1ec035f4e9ffe5b10c721b987b98f 100755
 --- a/src/services/vyos-hostsd
 +++ b/src/services/vyos-hostsd
-@@ -241,9 +241,9 @@ import zmq
- 
+@@ -237,15 +237,16 @@ import json
+ import traceback
+ import re
+ import logging
++import threading
+ import zmq
+
  from voluptuous import Schema, MultipleInvalid, Required, Any
  from collections import OrderedDict
 +from vyos import dns_filtering
@@ -512,22 +661,27 @@ index 89742b431..f14679301 100755
  from vyos.utils.permission import chmod_755
 -from vyos.utils.process import popen
  from vyos.utils.process import process_named_running
- from vyos.template import render
- 
-@@ -406,18 +406,23 @@ def validate_schema(data):
+-from vyos.template import render
++from vyos.template import render, render_atomic
+
+ debug = True
+
+@@ -406,18 +407,52 @@ def validate_schema(data):
              f'op: "{data["op"]}", type: "{data["type"]}"'))
- 
- 
+
+
 -def pdns_rec_control(command):
 +# rec_control commands whose input changed but have not been acknowledged yet.
-+PDNS_REC_PENDING = set()
++PDNS_REC_PENDING = {}
++PDNS_REC_PENDING_LOCK = threading.Lock()
++PDNS_REC_RELOAD_EVENT = threading.Event()
 +
 +def pdns_rec_control(command, timeout):
      if not process_named_running('pdns_recursor'):
          logger.info(f'pdns_recursor not running, not sending "{command}"')
-+        PDNS_REC_PENDING.discard(command)
-         return
- 
+-        return
++        return True
+
      logger.info(f'Running "rec_control {command}"')
 -    (ret,ret_code) = popen((
 -            f"rec_control --socket-dir={PDNS_REC_RUN_DIR} {command}"))
@@ -539,16 +693,44 @@ index 89742b431..f14679301 100755
 +        dns_filtering.socket_output(
 +            ['rec_control', f'--socket-dir={PDNS_REC_RUN_DIR}', f'--timeout={timeout}',
 +             command], timeout=timeout)
-+        PDNS_REC_PENDING.discard(command)
++        return True
 +    except dns_filtering.FilteringError as error:
 +        logger.warning('rec_control %s failed; retrying on the next apply: %s', command, error)
- 
++        return False
++
++
++def _reload_recursors():
++    while True:
++        PDNS_REC_RELOAD_EVENT.wait()
++        PDNS_REC_RELOAD_EVENT.clear()
++        with PDNS_REC_PENDING_LOCK:
++            pending = dict(PDNS_REC_PENDING)
++        if not pending:
++            continue
++
++        try:
++            with dns_filtering.recursor_reload_lock(timeout=10):
++                if 'reload-lua-config' in pending:
++                    if not pdns_rec_control('reload-lua-config', timeout=60):
++                        continue
++                    with PDNS_REC_PENDING_LOCK:
++                        if PDNS_REC_PENDING.get('reload-lua-config') == pending['reload-lua-config']:
++                            PDNS_REC_PENDING.pop('reload-lua-config', None)
++                if 'reload-zones' in pending:
++                    if not pdns_rec_control('reload-zones', timeout=10):
++                        continue
++                    with PDNS_REC_PENDING_LOCK:
++                        if PDNS_REC_PENDING.get('reload-zones') == pending['reload-zones']:
++                            PDNS_REC_PENDING.pop('reload-zones', None)
++        except dns_filtering.FilteringError as error:
++            logger.warning('Recursor reload deferred to the next apply: %s', error)
+
  def make_resolv_conf(state):
      logger.info(f"Writing {RESOLV_CONF_FILE}")
-@@ -436,14 +441,22 @@ def make_pdns_rec_conf(state):
+@@ -436,14 +471,24 @@ def make_pdns_rec_conf(state):
      makedir(PDNS_REC_RUN_DIR, user=PDNS_REC_USER_GROUP, group=PDNS_REC_USER_GROUP)
      chmod_755(PDNS_REC_RUN_DIR)
- 
+
 -    render(PDNS_REC_LUA_CONF_FILE,
 -            'dns-forwarding/recursor.vyos-hostsd.conf.lua.j2',
 -            state, user=PDNS_REC_USER_GROUP, group=PDNS_REC_USER_GROUP)
@@ -563,9 +745,11 @@ index 89742b431..f14679301 100755
 +            (PDNS_REC_ZONES_FILE, 'dns-forwarding/recursor.forward-zones.conf.j2',
 +             'reload-zones')):
 +        before = read_optional(path)
-+        render(path, template, state, user=PDNS_REC_USER_GROUP, group=PDNS_REC_USER_GROUP)
++        render_atomic(path, template, state, user=PDNS_REC_USER_GROUP,
++                      group=PDNS_REC_USER_GROUP)
 +        if read_optional(path) != before:
-+            PDNS_REC_PENDING.add(command)
++            with PDNS_REC_PENDING_LOCK:
++                PDNS_REC_PENDING[command] = PDNS_REC_PENDING.get(command, 0) + 1
 +
 +def read_optional(path):
 +    try:
@@ -573,25 +757,72 @@ index 89742b431..f14679301 100755
 +            return source.read()
 +    except FileNotFoundError:
 +        return None
- 
+
  def set_host_name(state, data):
      if data['host_name']:
-@@ -587,8 +600,16 @@ def handle_message(msg):
+@@ -587,8 +632,10 @@ def handle_message(msg):
          make_resolv_conf(STATE)
          make_hosts(STATE)
          make_pdns_rec_conf(STATE)
 -        pdns_rec_control('reload-lua-config')
 -        pdns_rec_control('reload-zones')
-+        # reload-lua-config re-parses every DNS filtering policy zone, so send it
-+        # only when this Lua changed, serialized with filtering publication.
-+        if 'reload-lua-config' in PDNS_REC_PENDING:
-+            try:
-+                with dns_filtering.publication_lock(timeout=10):
-+                    pdns_rec_control('reload-lua-config', timeout=60)
-+            except dns_filtering.FilteringError as error:
-+                logger.warning('Lua reload deferred to the next apply: %s', error)
-+        if 'reload-zones' in PDNS_REC_PENDING:
-+            pdns_rec_control('reload-zones', timeout=10)
++        with PDNS_REC_PENDING_LOCK:
++            pending = bool(PDNS_REC_PENDING)
++        if pending:
++            PDNS_REC_RELOAD_EVENT.set()
          logger.info("Success")
          result = {'message': f'Applied {STATE["changes"]} changes'}
          STATE['changes'] = 0
+@@ -620,6 +667,7 @@ if __name__ == '__main__':
+     o_mask = os.umask(0o000)
+     socket.bind(SOCKET_PATH)
+     os.umask(o_mask)
++    threading.Thread(target=_reload_recursors, daemon=True).start()
+
+     while True:
+         #  Wait for next request from client
+diff --git a/src/tests/test_template.py b/src/tests/test_template.py
+index ee0ce783c852928dc6c651ce272d8c8646d6b42e..9fd7259073bfcefe4e464bc0244f8b31498e641a 100644
+--- a/src/tests/test_template.py
++++ b/src/tests/test_template.py
+@@ -12,6 +12,10 @@
+ # You should have received a copy of the GNU General Public License
+ # along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
++import os
++import tempfile
++from pathlib import Path
++
+ import vyos.template
+
+ from vyos.utils.network import interface_exists
+@@ -30,6 +34,29 @@ def test_is_interface(self):
+                 self.assertFalse(vyos.template.is_interface(interface))
+         self.assertFalse(vyos.template.is_interface('non-existent'))
+
++    def test_render_atomic_preserves_mode_and_existing_file_on_render_error(self):
++        with tempfile.TemporaryDirectory() as temporary:
++            root = Path(temporary)
++            template = root / 'template.j2'
++            template.write_text('{{ value }}')
++            destination = root / 'output'
++            destination.write_text('previous\n')
++            destination.chmod(0o640)
++
++            vyos.template.render_atomic(
++                str(destination), template.name, {'value': 'updated'}, location=temporary
++            )
++
++            self.assertEqual(destination.read_text(), 'updated\n')
++            self.assertEqual(os.stat(destination).st_mode & 0o777, 0o640)
++
++            with self.assertRaises(ZeroDivisionError):
++                vyos.template.render_atomic(
++                    str(destination), template.name, {'value': 'broken'},
++                    formatter=lambda _: 1 / 0, location=temporary
++                )
++            self.assertEqual(destination.read_text(), 'updated\n')
++
+     def test_is_ip(self):
+         self.assertTrue(vyos.template.is_ip('192.0.2.1'))
+         self.assertTrue(vyos.template.is_ip('2001:db8::1'))

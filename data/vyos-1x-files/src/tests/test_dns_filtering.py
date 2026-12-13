@@ -1,3 +1,17 @@
+# Copyright VyOS maintainers and contributors <maintainers@vyos.io>
+#
+# This program is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License version 2 or later as
+# published by the Free Software Foundation.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <http://www.gnu.org/licenses/>.
+
 import json
 import os
 import sys
@@ -25,34 +39,35 @@ class DNSFilteringTests(unittest.TestCase):
         self.lock_dir = tempfile.TemporaryDirectory()
         root = Path(self.lock_dir.name)
         self.lock_patch = patch.object(dns_filtering, 'LOCK_FILE', root / 'lock')
+        self.recursor_lock_patch = patch.object(
+            dns_filtering, 'RECURSOR_LOCK_FILE', root / 'recursor.lock')
         self.barrier_patch = patch.object(dns_filtering, 'BARRIER_FILE', root / 'barrier.json')
         self.lock_patch.start()
+        self.recursor_lock_patch.start()
         self.barrier_patch.start()
 
     def tearDown(self):
         self.barrier_patch.stop()
+        self.recursor_lock_patch.stop()
         self.lock_patch.stop()
         self.lock_dir.cleanup()
 
     def test_normalize_configuration_and_defaults(self):
         config = dns_filtering.normalize_filtering({
-            'list': {'hagezi-pro': {'url': 'https://example.org/rpz'}},
+            'list': {'sample-feed': {'url': 'https://example.org/rpz'}},
             'allow_domain': ['Example.COM.', '*.Safe.example'],
             'block_domain': ['bad.example'],
-            'logging': {'enable': None},
         })
-        self.assertEqual(config['list']['hagezi-pro']['update_interval'], 480)
-        self.assertEqual(config['list']['hagezi-pro']['max_size'], 32)
+        self.assertEqual(config['list']['sample-feed']['update_interval'], 480)
+        self.assertEqual(config['list']['sample-feed']['max_size'], 32)
         self.assertEqual(config['allow_domain'], ['*.safe.example', 'example.com'])
-        self.assertTrue(config['logging_enable'])
 
-    def test_prepare_round_trips_enabled_feed_and_history(self):
+    def test_prepare_round_trips_enabled_feed(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             config = {
                 'list': {'enabled': {'url': 'https://example.org/rpz'},
                          'disabled': {'url': 'https://example.org/rpz', 'disable': None}},
-                'logging': {'enable': None},
             }
             normalized = dns_filtering.normalize_filtering(config)
             dns_filtering.prepare(normalized, root / 'store', root / 'run', publish=False)
@@ -160,48 +175,48 @@ ads.example.feed.example. 60 IN CNAME .
 
     def test_local_policy_and_lua_rendering(self):
         apex, zone = dns_filtering.local_zone(
-            ['Example.com', '*.ads.example'], 'frontier-allow', 'allow')
+            ['Example.com', '*.ads.example'], 'vyos-allow', 'allow')
         text = zone.decode()
         self.assertTrue(apex.startswith('rpz-vyos-'))
         self.assertIn('$ORIGIN ' + apex, text)
         self.assertIn('example.com 60 IN CNAME rpz-passthru.', text)
         self.assertIn('*.ads.example 60 IN CNAME rpz-passthru.', text)
         lua = dns_filtering.render_lua([
-            ('frontier-allow', '/run/vyos/dns-filtering/allow.rpz', 2, 'allow'),
-            ('hagezi-pro', '/run/vyos/dns-filtering/hash.rpz', 10, 'block'),
+            ('vyos-allow', '/run/vyos/dns-filtering/allow.rpz', 2, 'allow'),
+            ('sample-feed', '/run/vyos/dns-filtering/hash.rpz', 10, 'block'),
         ])
-        self.assertLess(lua.index('frontier-allow'), lua.index('frontier-hagezi-pro'))
+        self.assertLess(lua.index('vyos-allow'), lua.index('vyos-sample-feed'))
         self.assertIn('extendedErrorCode=15', lua)
         self.assertNotIn('extendedErrorCode', lua.splitlines()[1])
 
     def test_generated_zone_serial_tracks_policy_content(self):
         first = {'serial': 1, 'rules': ['one.example']}
         second = {'serial': 1, 'rules': ['two.example']}
-        _, first_zone = dns_filtering.canonical_zone(first, 'hagezi-pro')
-        _, second_zone = dns_filtering.canonical_zone(second, 'hagezi-pro')
+        _, first_zone = dns_filtering.canonical_zone(first, 'sample-feed')
+        _, second_zone = dns_filtering.canonical_zone(second, 'sample-feed')
         self.assertNotEqual(first_zone, second_zone)
         self.assertNotEqual(first_zone.splitlines()[2], second_zone.splitlines()[2])
 
     def test_validate_active_generation_against_dump_and_removals(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'zone.rpz'
-            apex, data = dns_filtering.local_zone(['example'], 'hagezi-pro', 'block')
+            apex, data = dns_filtering.local_zone(['example'], 'sample-feed', 'block')
             path.write_bytes(data)
 
             def dump(_):
                 return (f'{apex} IN SOA localhost. root.localhost. 1 1 1 1 1\n'
                         f'example.{apex} 60 IN CNAME .\n').encode()
 
-            zones = [('hagezi-pro', path, 1, 'block')]
+            zones = [('sample-feed', path, 1, 'block')]
             dns_filtering._verify_zones(zones, dump)
             with self.assertRaisesRegex(dns_filtering.FilteringError, 'expected 2'):
-                dns_filtering._verify_zones([('hagezi-pro', path, 2, 'block')], dump)
+                dns_filtering._verify_zones([('sample-feed', path, 2, 'block')], dump)
             with self.assertRaisesRegex(dns_filtering.FilteringError, 'requested policy'):
                 dns_filtering._verify_zones(
                     zones, lambda name: dump(name).replace(b'example.', b'wrong.'))
         with self.assertRaisesRegex(dns_filtering.FilteringError, 'still loaded'):
             dns_filtering._verify_removed(
-                'rpzFile("/run/old", {policyName="frontier-old"})',
+                'rpzFile("/run/old", {policyName="vyos-old"})',
                 [], lambda name: b'zone still present')
 
         def control_failure(_name):
@@ -209,14 +224,14 @@ ads.example.feed.example. 60 IN CNAME .
 
         with self.assertRaisesRegex(dns_filtering.FilteringError, 'connection refused'):
             dns_filtering._verify_removed(
-                'rpzFile("/run/old", {policyName="frontier-old"})',
+                'rpzFile("/run/old", {policyName="vyos-old"})',
                 [], control_failure)
 
         def missing(name):
             raise dns_filtering.FilteringError(f'rec_control failed: No RPZ zone named {name}')
 
         dns_filtering._verify_removed(
-            'rpzFile("/run/old", {policyName="frontier-old"})', [], missing)
+            'rpzFile("/run/old", {policyName="vyos-old"})', [], missing)
 
     def test_failed_reload_restores_previous_local_policy_file(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -246,14 +261,15 @@ ads.example.feed.example. 60 IN CNAME .
             include = runtime / 'recursor.conf.lua'
             old_include = include.read_bytes()
             apex = Path(dns_filtering._lua_zones(old_include.decode())[0][1]).read_bytes().splitlines()[1].split()[1]
-            dump = lambda _: b'old.example.' + apex + b' 60 IN CNAME .\n'
+            def dump(_):
+                return b'old.example.' + apex + b' 60 IN CNAME .\n'
             with (patch.object(dns_filtering, '_process_epoch', return_value='epoch'),
                   patch.object(dns_filtering, 'socket_output',
                                side_effect=[dns_filtering.FilteringError('failed'), b'', b'']) as control):
                 with self.assertRaisesRegex(dns_filtering.FilteringError, 'failed'):
                     dns_filtering.reconcile(candidate, store, runtime, dump, configure=True)
-            self.assertEqual(control.call_args.args[0][2:],
-                             ['wipe-cache', 'new.example.', 'old.example.'])
+            self.assertEqual(control.call_args_list[0].args[0][-1], 'reload-lua-config')
+            self.assertEqual(control.call_args_list[-1].args[0][-2:], ['wipe-cache', '.$'])
             self.assertEqual(dns_filtering._read_desired(runtime / 'desired.json'), previous)
             self.assertEqual(include.read_bytes(), old_include)
             self.assertFalse((runtime / 'publication.json').exists())
@@ -281,7 +297,7 @@ ads.example.feed.example. 60 IN CNAME .
             with (patch.object(dns_filtering, '_process_epoch', return_value='epoch'),
                   patch.object(dns_filtering, 'socket_output', return_value=b'')):
                 zones = dns_filtering.reconcile(candidate, store, runtime, dump, configure=True)
-            self.assertEqual([zone[0] for zone in zones], ['frontier-block'])
+            self.assertEqual([zone[0] for zone in zones], ['vyos-block'])
             self.assertFalse((runtime / 'publication.json').exists())
 
     def test_worker_superseded_during_witness_leaves_the_newer_publication(self):
@@ -311,6 +327,97 @@ ads.example.feed.example. 60 IN CNAME .
                        if 'reload-lua-config' in call.args[0]]
             self.assertEqual(len(reloads), 1)
             self.assertNotIn('process_epoch', dns_filtering._load_manifest(store / 'manifest.json'))
+
+    def test_unchanged_policy_verification_releases_publication_lock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'runtime'
+            config = dns_filtering.normalize_filtering({'block_domain': ['local.example']})
+            dns_filtering.prepare(config, store, runtime)
+            witness = self._local_dump(runtime, b'local.example')
+
+            def dump(policy):
+                with dns_filtering.publication_lock(timeout=0):
+                    pass
+                return witness(policy)
+
+            with (patch.object(dns_filtering, '_process_epoch', return_value='epoch'),
+                  patch.object(dns_filtering, 'socket_output') as control):
+                dns_filtering.reconcile(config, store, runtime, dump, configure=True)
+            control.assert_not_called()
+            self.assertFalse((runtime / 'publication.json').exists())
+
+    def test_already_loaded_pending_feed_is_promoted_without_reload(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'runtime'
+            config = dns_filtering.normalize_filtering({
+                'list': {'sample': {'url': 'https://example.org/rpz'}},
+            })
+            dns_filtering.prepare(config, store, runtime)
+            _, generation = dns_filtering._read_snapshot(runtime / 'desired.json')
+            dns_filtering.update_list(
+                'sample', config, store, lambda *_: {'status': 200, 'body': SAMPLE_RPZ},
+                generation=generation,
+            )
+            manifest = dns_filtering._load_manifest(store / 'manifest.json')
+            zones = dns_filtering._managed_zones(
+                config, manifest, runtime, store, include_pending=True,
+            )
+            lines = Path(zones[0][1]).read_text().splitlines()
+            apex = lines[1].split()[1]
+            dumped = ''.join(
+                f'{fields[0]}.{apex} 60 IN CNAME {fields[-1]}\n'
+                for line in lines if len(fields := line.split()) == 5
+                and fields[3] == 'CNAME'
+            ).encode('ascii')
+
+            with (patch.object(dns_filtering, '_process_epoch', return_value='epoch'),
+                  patch.object(dns_filtering, 'socket_output') as control):
+                dns_filtering.reconcile(
+                    config, store, runtime, lambda _: dumped,
+                    activate_pending=True, generation=generation,
+                )
+            control.assert_not_called()
+            manifest = dns_filtering._load_manifest(store / 'manifest.json')
+            self.assertFalse(manifest['pending'])
+            self.assertEqual(manifest['lists']['sample']['process_epoch'], 'epoch')
+
+    def test_hostsd_conversion_does_not_mutate_candidate_configuration(self):
+        from helper import prepare_module
+        from unittest.mock import MagicMock
+
+        forwarding = prepare_module(
+            str(Path(__file__).resolve().parents[1] / 'conf_mode/service_dns_forwarding.py'),
+            'dns_forwarding_conf',
+        )
+        config = {
+            'name_server': {'2001:db8::1': {'port': 853}},
+            'domain': {'example.com': {
+                'name_server': {'192.0.2.1': {'port': 53}},
+                'recursion_desired': None,
+            }},
+            'authoritative_zones': [{'name': 'internal.example'}],
+        }
+        previous = json.loads(json.dumps(config))
+        client = MagicMock()
+        client.get_forward_zones.return_value = {}
+        client.get_authoritative_zones.return_value = []
+        client.get_name_server_tags_recursor.return_value = []
+        with patch.object(forwarding, 'hostsd_client', return_value=client):
+            forwarding._apply_resolver(config)
+
+        self.assertEqual(config, previous)
+        client.add_name_servers.assert_called_once_with({
+            'static': ['[2001:db8::1]:853'],
+        })
+        client.add_forward_zones.assert_called_once_with({
+            'example.com': {
+                'name_server': ['192.0.2.1:53'], 'recursion_desired': None,
+            },
+        })
+        client.add_authoritative_zones.assert_called_once_with(['internal.example'])
+        client.apply.assert_called_once_with()
 
     def test_failed_recovery_backs_off_instead_of_reloading_every_tick(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -351,7 +458,7 @@ ads.example.feed.example. 60 IN CNAME .
                 include = (runtime / 'recursor.conf.lua').read_text()
                 zones = dns_filtering._lua_zones(include)
                 if not zones:
-                    raise dns_filtering.FilteringError('rec_control failed: No RPZ zone named frontier-block')
+                    raise dns_filtering.FilteringError('rec_control failed: No RPZ zone named vyos-block')
                 apex = Path(zones[0][1]).read_bytes().splitlines()[1].split()[1]
                 return b'new.example.' + apex + b' 60 IN CNAME .\n'
 
@@ -378,7 +485,7 @@ ads.example.feed.example. 60 IN CNAME .
             (store / 'objects' / manifest['lists']['one']['object']).write_bytes(b'corrupt')
             with self.assertLogs(level='WARNING'):
                 zones = dns_filtering._managed_zones(config, manifest, runtime, store)
-            self.assertEqual([zone[0] for zone in zones], ['frontier-block', 'two'])
+            self.assertEqual([zone[0] for zone in zones], ['vyos-block', 'two'])
             self.assertEqual(manifest['lists']['one']['last_error']['code'], 'cache-invalid')
 
     def test_oversized_manifest_does_not_prevent_policy_verification(self):
@@ -390,10 +497,9 @@ ads.example.feed.example. 60 IN CNAME .
             path.write_bytes(b' ' * (dns_filtering.MAX_STATE_BYTES + 1))
             config = dns_filtering.normalize_filtering({'block_domain': ['local.example']})
             with (self.assertLogs(level='WARNING'),
-                  patch.object(dns_filtering, '_reload_and_verify', return_value='epoch'),
-                  patch.object(dns_filtering, '_wipe_changed_local_cache')):
+                  patch.object(dns_filtering, '_reload_and_verify', return_value='epoch')):
                 zones = dns_filtering.reconcile(config, store, runtime, configure=True)
-            self.assertEqual([zone[0] for zone in zones], ['frontier-block'])
+            self.assertEqual([zone[0] for zone in zones], ['vyos-block'])
             self.assertEqual(dns_filtering._load_manifest(path)['process_epoch'], 'epoch')
 
     def test_malformed_object_reference_does_not_prevent_cache_pruning(self):
@@ -408,7 +514,7 @@ ads.example.feed.example. 60 IN CNAME .
             self.assertNotIn('broken', manifest['lists'])
             dns_filtering._prune_store(store, manifest)
 
-    def test_withdrawal_wipes_local_cache_before_removing_desired_state(self):
+    def test_withdrawal_flushes_cache_before_removing_desired_state(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             store, runtime = root / 'store', root / 'runtime'
@@ -416,23 +522,20 @@ ads.example.feed.example. 60 IN CNAME .
             dns_filtering.prepare(previous, store, runtime)
             desired = runtime / 'desired.json'
 
-            def wipe(before, after):
-                self.assertEqual(before - after, {('frontier-block', 'local.example')})
+            def reload(*args, flush_cache=False, **kwargs):
+                self.assertTrue(flush_cache)
                 self.assertEqual(dns_filtering._read_desired(desired), previous)
+                return 'epoch'
 
-            with (patch.object(dns_filtering, '_reload_and_verify', return_value='epoch'),
-                  patch.object(dns_filtering, '_wipe_changed_local_cache', side_effect=wipe)):
+            with patch.object(dns_filtering, '_reload_and_verify', side_effect=reload):
                 dns_filtering.reconcile(dns_filtering.normalize_filtering({}), store, runtime,
                                         configure=True)
             self.assertFalse(desired.exists())
 
-    def test_cache_wipe_targets_only_changed_local_names(self):
-        before = {('frontier-block', 'old.example'), ('frontier-block', 'same.example')}
-        after = {('frontier-block', '*.new.example'), ('frontier-block', 'same.example')}
+    def test_policy_cache_flush_covers_all_names(self):
         with patch.object(dns_filtering, 'socket_output') as control:
-            dns_filtering._wipe_changed_local_cache(before, after)
-        self.assertEqual(control.call_args.args[0][2:],
-                         ['wipe-cache', 'new.example.$', 'old.example.'])
+            dns_filtering._flush_policy_cache()
+        self.assertEqual(control.call_args.args[0][-2:], ['wipe-cache', '.$'])
 
     def test_store_rejects_over_budget_update_without_replacing_accepted_data(self):
         settings = {'url': 'https://example.org/rpz', 'max_size': 1}
@@ -454,7 +557,7 @@ ads.example.feed.example. 60 IN CNAME .
 
     def test_multiple_large_feeds_are_admitted_without_a_fixed_aggregate_rule_cap(self):
         counts = {
-            'hagezi-pro': 467_562, 'hagezi-tif': 251_428, 'oisd-big': 427_374,
+            'sample-feed': 467_562, 'hagezi-tif': 251_428, 'oisd-big': 427_374,
         }
         config = {'list': {name: {'url': f'https://example.org/{name}', 'max_size': 1}
                            for name in counts}}
@@ -484,6 +587,10 @@ ads.example.feed.example. 60 IN CNAME .
             dns_filtering._activation_memory_required(previous, candidate),
             32 * 1024 * 1024 + 256 * 300_000,
         )
+        self.assertEqual(
+            dns_filtering._activation_memory_required(previous, candidate, initial_load=True),
+            32 * 1024 * 1024 + 256 * 200_000,
+        )
 
     def test_activation_preserves_previous_policy_when_overlap_headroom_is_low(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -498,8 +605,7 @@ ads.example.feed.example. 60 IN CNAME .
             with (patch.object(dns_filtering, '_available_memory', return_value=required - 1),
                   patch.object(dns_filtering, '_reload_and_verify') as reload_policy):
                 with self.assertRaisesRegex(dns_filtering.FilteringError, 'memory headroom'):
-                    dns_filtering.reconcile(candidate, store, runtime, activate_pending=True,
-                                            configure=True)
+                    dns_filtering.reconcile(candidate, store, runtime, configure=True)
             reload_policy.assert_not_called()
             self.assertEqual(include.read_bytes(), old_include)
 
@@ -507,25 +613,25 @@ ads.example.feed.example. 60 IN CNAME .
         with tempfile.TemporaryDirectory() as temporary:
             store = Path(temporary)
             settings = {'url': 'https://example.org/rpz', 'max_size': 1}
-            config = {'list': {'hagezi-pro': settings}}
+            config = {'list': {'sample-feed': settings}}
 
             def fetch(url, max_bytes, etag, last_modified):
                 self.assertEqual(max_bytes, 1024 * 1024)
                 return {'status': 200, 'body': SAMPLE_RPZ, 'etag': '"v1"',
                         'last_modified': None, 'retry_after': None}
 
-            result = dns_filtering.update_list('hagezi-pro', config, store, fetch)
+            result = dns_filtering.update_list('sample-feed', config, store, fetch)
             self.assertEqual(result['status'], 'accepted')
             self.assertEqual(result['rule_count'], 2)
             manifest = dns_filtering._load_manifest(store / 'manifest.json')
-            entry = manifest['pending']['hagezi-pro']
+            entry = manifest['pending']['sample-feed']
             self.assertEqual(entry['etag'], '"v1"')
             self.assertNotIn('url', entry)
             self.assertEqual((store / 'objects' / entry['object']).read_bytes()[:6], b'$TTL 6')
 
     def test_reconcile_rejects_a_stale_desired_generation_before_activation(self):
         config = dns_filtering.normalize_filtering({
-            'list': {'hagezi-pro': {'url': 'https://example.org/rpz'}},
+            'list': {'sample-feed': {'url': 'https://example.org/rpz'}},
         })
         newer = dns_filtering.normalize_filtering({'block_domain': ['blocked.example']})
         with tempfile.TemporaryDirectory() as temporary:
@@ -561,9 +667,9 @@ ads.example.feed.example. 60 IN CNAME .
         def control(argv, _target, timeout, _max_output):
             options, command = argv[2], argv[3:]
             self.assertEqual(options, f'--timeout={int(timeout)}')
-            if command == ['dump-rpz', 'frontier-old', '-']:
+            if command == ['dump-rpz', 'vyos-old', '-']:
                 self.assertEqual(timeout, 17.5)
-                raise dns_filtering.FilteringError('rec_control failed: No RPZ zone named frontier-old')
+                raise dns_filtering.FilteringError('rec_control failed: No RPZ zone named vyos-old')
             self.assertEqual(command, ['reload-lua-config'])
             self.assertEqual(timeout, 60)
 
@@ -571,7 +677,7 @@ ads.example.feed.example. 60 IN CNAME .
               patch.object(dns_filtering, '_check_deadline', side_effect=[119, 17.5, 10]),
               patch.object(dns_filtering, '_control_output', side_effect=control) as output):
             self.assertEqual(dns_filtering._reload_and_verify(
-                [], {'frontier-old'}, dns_filtering._zone_dump), 'epoch')
+                [], {'vyos-old'}, dns_filtering._zone_dump), 'epoch')
             self.assertEqual(output.call_count, 2)
 
     def test_desired_state_round_trips_maximum_local_rules(self):
@@ -623,13 +729,13 @@ ads.example.feed.example. 60 IN CNAME .
             root = Path(temporary)
             runtime = root / 'run'
             config = {'list': {name: {'url': 'https://example.org/rpz'}
-                               for name in ('hagezi-pro', 'malware')}}
+                               for name in ('sample-feed', 'malware')}}
             dns_filtering.prepare(config, root / 'store', runtime, publish=False)
-            self.assertEqual(dns_filtering.queue_update('hagezi-pro', runtime), 'queued')
-            self.assertEqual(dns_filtering.queue_update('hagezi-pro', runtime), 'already queued')
+            self.assertEqual(dns_filtering.queue_update('sample-feed', runtime), 'queued')
+            self.assertEqual(dns_filtering.queue_update('sample-feed', runtime), 'already queued')
             self.assertEqual(dns_filtering.queue_update('malware', runtime), 'queued')
             queue = json.loads((runtime / 'manual-update.json').read_text(encoding='ascii'))
-            self.assertEqual(queue['names'], ['hagezi-pro', 'malware'])
+            self.assertEqual(queue['names'], ['sample-feed', 'malware'])
 
     def test_manual_spacing_does_not_consume_request_or_starve_due_feed(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -686,14 +792,14 @@ ads.example.feed.example. 60 IN CNAME .
         with tempfile.TemporaryDirectory() as temporary:
             store = Path(temporary)
             settings = {'url': 'https://example.org/rpz', 'max_size': 1}
-            config = {'list': {'hagezi-pro': settings}}
+            config = {'list': {'sample-feed': settings}}
 
             def not_modified(url, max_bytes, etag=None, last_modified=None):
                 return {'status': 304, 'body': b'', 'etag': etag,
                         'last_modified': last_modified, 'retry_after': None}
 
             with self.assertRaisesRegex(dns_filtering.FilteringError, 'without an accepted'):
-                dns_filtering.update_list('hagezi-pro', config, store, not_modified)
+                dns_filtering.update_list('sample-feed', config, store, not_modified)
 
     def test_304_retry_cannot_start_after_the_refresh_deadline(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -716,15 +822,15 @@ ads.example.feed.example. 60 IN CNAME .
         with tempfile.TemporaryDirectory() as temporary:
             store = Path(temporary)
             settings = {'url': 'https://example.org/rpz', 'max_size': 1}
-            config = {'list': {'hagezi-pro': settings}}
+            config = {'list': {'sample-feed': settings}}
 
             def fetch(url, max_bytes, etag=None, last_modified=None):
                 return {'status': 200, 'body': SAMPLE_RPZ, 'etag': '"v1"',
                         'last_modified': None, 'retry_after': None}
 
-            dns_filtering.update_list('hagezi-pro', config, store, fetch)
+            dns_filtering.update_list('sample-feed', config, store, fetch)
             manifest = dns_filtering._load_manifest(store / 'manifest.json')
-            manifest['lists']['hagezi-pro'] = manifest['pending'].pop('hagezi-pro')
+            manifest['lists']['sample-feed'] = manifest['pending'].pop('sample-feed')
             (store / 'manifest.json').write_text(json.dumps(manifest), encoding='ascii')
 
             def not_modified(url, max_bytes, etag=None, last_modified=None):
@@ -732,7 +838,7 @@ ads.example.feed.example. 60 IN CNAME .
                 return {'status': 304, 'body': b'', 'etag': etag,
                         'last_modified': last_modified, 'retry_after': None}
 
-            result = dns_filtering.update_list('hagezi-pro', config, store, not_modified)
+            result = dns_filtering.update_list('sample-feed', config, store, not_modified)
             self.assertEqual(result, {'status': 'unchanged', 'rule_count': 2})
 
     def test_atomic_write_rejects_symlink_parent(self):
@@ -764,11 +870,11 @@ ads.example.feed.example. 60 IN CNAME .
             url = 'https://feed.example/list'
             url_hash = dns_filtering.hashlib.sha256(url.encode()).hexdigest()
             dns_filtering._record_failure(
-                'hagezi-pro', dns_filtering.FilteringError(
+                'sample-feed', dns_filtering.FilteringError(
                     'HTTP 503 from https://feed.example/list?token=secret'),
                 url_hash, Path(temporary))
             entry = dns_filtering._load_manifest(
-                Path(temporary) / 'manifest.json')['lists']['hagezi-pro']
+                Path(temporary) / 'manifest.json')['lists']['sample-feed']
         self.assertEqual(entry['url_hash'], url_hash)
         self.assertEqual(entry['consecutive_failures'], 1)
         self.assertNotIn('secret', entry['last_error']['message'])
