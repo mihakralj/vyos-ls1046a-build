@@ -145,6 +145,10 @@ def show_list(name: str, raw: bool = False):
     record = records[name]
     if raw:
         return {'version': 1, **record}
+    error = record.get('last_error')
+    if error:
+        record = {**record, 'last_error': (f"{error['message']} ({error['code']}, "
+                                           f"{_utc(error.get('at')) or 'time unknown'})")}
     return tabulate([(key.replace('_', ' '), value) for key, value in record.items()],
                     headers=('Field', 'Value'))
 
@@ -163,6 +167,14 @@ def _get_rec_stats():
             key, value = line.split('\t', 1)
             if re.fullmatch(r'[a-z0-9][a-z0-9-]*', key):
                 stats[key] = value
+    # get-all omits the labelled policy-hits counter; "get" returns its total.
+    try:
+        stats['policy-hits'] = dns_filtering.socket_output(
+            ['rec_control', '--config-dir=/run/pdns-recursor', 'get', 'policy-hits'],
+            timeout=10,
+        ).decode('ascii', 'replace').strip()
+    except dns_filtering.FilteringError:
+        pass
     return stats
 
 
@@ -182,16 +194,15 @@ def show_statistics(raw: bool = False):
         count = int(value)
         return count if count <= 0xffffffffffffffff else None
 
-    policy_hits = {name: counter(f'policy-hits-rpz-{dns_filtering._policy_name(name)}')
-                   for name in sorted(config['list'])}
+    # Recursor exposes no per-policy counters on its control socket; report the
+    # native total of policy matches, which includes allow (passthru) matches.
     output = {
-        'version': 1,
+        'version': 2,
         'resolver_epoch': epoch,
         'counter_scope': 'current Recursor process; cache responses may not evaluate RPZ',
         'queries': counter('questions'),
         'block_policy_evaluations': counter('policy-result-nxdomain'),
-        'local_block_policy_hits': counter('policy-hits-rpz-frontier-block'),
-        'per_list_policy_hits': policy_hits,
+        'policy_matches': counter('policy-hits'),
         'lists': sorted(config['list']),
         'available': bool(stats),
     }
@@ -199,8 +210,7 @@ def show_statistics(raw: bool = False):
         return output
     rows = [('Queries', output['queries']),
             ('Block policy evaluations', output['block_policy_evaluations']),
-            ('Local block policy hits', output['local_block_policy_hits'])]
-    rows.extend((f'Policy hits: {name}', count) for name, count in policy_hits.items())
+            ('Policy matches (block and allow)', output['policy_matches'])]
     table = tabulate([(label, 'unavailable' if value is None else value) for label, value in rows],
                      headers=('Counter', 'Value'))
     return f'{table}\nScope: {output["counter_scope"]}'
