@@ -389,13 +389,10 @@ static int lp5812_register_leds(struct lp5812_led *led, struct lp5812_chip *chip
 	int ret, i, j;
 
 	for (i = 0; i < num_channels; i++) {
-		each = led + i;
-		ret = lp5812_init_led(each, chip, i);
-		if (ret)
-			goto err_init_led;
-
-		each->chip = chip;
-
+		/*
+		 * Set up the outputs before the class device is registered,
+		 * so no sysfs brightness write can land between the two.
+		 */
 		for (j = 0; j < chip->led_config[i].num_colors; j++) {
 			ret = lp5812_auto_dc(chip, chip->led_config[i].led_id[j],
 					     chip->led_config[i].max_current[j]);
@@ -405,6 +402,16 @@ static int lp5812_register_leds(struct lp5812_led *led, struct lp5812_chip *chip
 			ret = lp5812_manual_dc_pwm_control(chip, chip->led_config[i].led_id[j],
 							   chip->led_config[i].max_current[j],
 							   LP5812_DIMMING_ANALOG);
+			if (ret)
+				goto err_init_led;
+
+			/*
+			 * The LED class starts at brightness 0, so make the chip
+			 * agree before the output is enabled: a PWM value set
+			 * before probe would otherwise stay lit.
+			 */
+			ret = lp5812_manual_dc_pwm_control(chip, chip->led_config[i].led_id[j],
+							   0, LP5812_DIMMING_PWM);
 			if (ret)
 				goto err_init_led;
 
@@ -428,6 +435,12 @@ static int lp5812_register_leds(struct lp5812_led *led, struct lp5812_chip *chip
 			if (ret)
 				goto err_init_led;
 		}
+
+		each = led + i;
+		each->chip = chip;
+		ret = lp5812_init_led(each, chip, i);
+		if (ret)
+			goto err_init_led;
 	}
 
 	return 0;
