@@ -404,6 +404,53 @@ def test_vyos1x_setup_restores_isolated_nose2_and_keeps_completeness_deps():
         assert f"'{kept}'" not in text and f" {kept} " not in text
 
 
+@pytest.mark.host
+def test_vyos1x_hook_patches_files_before_packaging_adjustments(tmp_path):
+    source = (REPO_ROOT / "bin/ci-setup-vyos1x.sh").read_text(encoding="utf-8")
+    hook = re.search(r"^pre_build_hook = '''\n(.*?)\n'''$", source, re.M | re.S)
+    assert hook
+    # Do not remove the runner's shared cache when executing the hook in a test.
+    script = "\n".join(line for line in hook[1].splitlines()
+                       if not line.lstrip().startswith("rm -f /tmp/xml_cache.json "))
+    upstream = tmp_path / "vyos-1x"
+    (upstream / "data").mkdir(parents=True)
+    (upstream / "debian").mkdir()
+    staging = tmp_path / "ls1046a-patches"
+    staging.mkdir()
+    (staging / "reftree.cache").touch()
+
+    makefile = upstream / "Makefile"
+    control = upstream / "debian/control"
+    original_makefile = "all: clean copyright\n\ntest:\n\tPYTHONPATH=python/ python3 -m nose2 -v\n"
+    original_control = 'Depends:\n pdns-recursor,\n# For "qat"\n vyos-qat,\n# End "qat"\n jool\n'
+    makefile.write_text(original_makefile, encoding="utf-8")
+    control.write_text(original_control, encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=upstream, check=True)
+    subprocess.run(["git", "add", "Makefile", "debian/control"], cwd=upstream, check=True)
+
+    extra_test = "\tPYTHONPATH=python/ python3 -m unittest discover\n"
+    makefile.write_text(original_makefile + extra_test, encoding="utf-8")
+    control.write_text(
+        original_control.replace(" pdns-recursor,\n", " pdns-recursor,\n python3-dnspython,\n"),
+        encoding="utf-8",
+    )
+    patch = subprocess.check_output(["git", "diff", "--binary"], cwd=upstream)
+    (staging / "vyos-1x-079-test.patch").write_bytes(patch)
+    makefile.write_text(original_makefile, encoding="utf-8")
+    control.write_text(original_control, encoding="utf-8")
+
+    result = subprocess.run(["bash", "-c", script], cwd=upstream, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    built_makefile = makefile.read_text(encoding="utf-8")
+    assert "all: clean\n" in built_makefile
+    assert "unshare --net" in built_makefile
+    assert extra_test in built_makefile
+    built_control = control.read_text(encoding="utf-8")
+    assert "python3-dnspython" in built_control
+    assert "vyos-qat" not in built_control
+    assert "jool" in built_control
+
+
 def test_kernel_and_vyos_build_are_pinned():
     lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
     assert re.search(r'^: "\$\{KERNEL_VERSION:=7\.\d+(\.\d+)?(-rc\d+)?\}"', lock, re.M)
