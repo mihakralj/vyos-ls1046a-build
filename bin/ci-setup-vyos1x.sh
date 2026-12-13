@@ -124,16 +124,6 @@ pre_build_hook = '''
   set -ex
   rm -f /tmp/xml_cache.json || sudo rm -f /tmp/xml_cache.json || true
   cp ../ls1046a-patches/reftree.cache data/reftree.cache
-  sed -i 's/all: clean copyright/all: clean/' Makefile
-  # Remove x86/non-LS1046A NIC and QAT sub-packages that ci-build-packages.sh
-  # intentionally does NOT build. accel-ppp-ng, jool (nat64), nat-rtsp (rtsp),
-  # and vyos-ipt-netflow ARE built and shipped for LS1046A (Milestone 1:
-  # T-OA-A1..A3, T-OA-B1), so keep their debian/control dependencies intact.
-  # Strip whole "# For X" / "# End X" guard blocks so the leading comment and
-  # the trailing comment go away together with the body.
-  for blk in 'qat' 'mellanox' 'realtek-r8126' 'realtek-r8152' 'intel-igb' 'intel-ixgbe' 'intel-ixgbevf'; do
-    sed -i "/^# For \"${blk}\"$/,/^# End \"${blk}\"$/d" debian/control
-  done
   # Relax pylint --errors-only to ignore checks added in pylint 3.x that
   # the upstream vyos-builder Docker image (Debian bookworm, pylint 2.16)
   # never enforced.  We're on Debian trixie (pylint 3.3.4) which trips:
@@ -158,12 +148,6 @@ ignore-patterns=.*\\.graphql$,.*\\.tmpl$
 [MESSAGES CONTROL]
 disable=E0602,E0611,E1111,possibly-used-before-assignment,assigning-from-no-return
 PYLINTRC
-  # Upstream Makefile now passes --disable=all --enable=E,F,W0611
-  # --disable=relative-beyond-top-level on the CLI, which overrides .pylintrc's
-  # disable= list, and expanded PYLINT_FILES to src/services/api/{graphql,rest}
-  # and python/vyos/xml_ref/ (which import runtime-only/trixie deps like
-  # ariadne, graphql, makefun, and pydantic v2 model_dump absent on bookworm).
-  sed -i 's|--disable=relative-beyond-top-level|--disable=relative-beyond-top-level,E0401,E0602,E0611,E1101,E1111,possibly-used-before-assignment,assigning-from-no-return|' Makefile
   patch_fail=0
   # Drop a .gitattributes that wires Mergiraf as the merge driver for
   # source-language files. git apply --3way only consults attributes in
@@ -199,6 +183,19 @@ GITATTR
       echo "::error::$(basename $p) failed to apply with --3way — context drift, refresh patch" >&2
       patch_fail=1
     fi
+  done
+  # Keep tracked files in sync with the index until git apply --3way is done.
+  sed -i 's/all: clean copyright/all: clean/' Makefile
+  # Upstream Makefile now passes --disable=all --enable=E,F,W0611
+  # --disable=relative-beyond-top-level on the CLI, which overrides .pylintrc's
+  # disable= list, and expanded PYLINT_FILES to src/services/api/{graphql,rest}
+  # and python/vyos/xml_ref/ (which import runtime-only/trixie deps like
+  # ariadne, graphql, makefun, and pydantic v2 model_dump absent on bookworm).
+  sed -i 's|--disable=relative-beyond-top-level|--disable=relative-beyond-top-level,E0401,E0602,E0611,E1101,E1111,possibly-used-before-assignment,assigning-from-no-return|' Makefile
+  # Strip NIC and QAT packages we do not build. Keep the dependencies on
+  # accel-ppp-ng, jool, nat-rtsp, and vyos-ipt-netflow that the image ships.
+  for blk in 'qat' 'mellanox' 'realtek-r8126' 'realtek-r8152' 'intel-igb' 'intel-ixgbe' 'intel-ixgbevf'; do
+    sed -i "/^# For \"${blk}\"$/,/^# End \"${blk}\"$/d" debian/control
   done
   echo "### VERIFY: VPP patches in source tree"
   grep -c 'fsl_dpa' src/conf_mode/vpp.py || echo "MISSING: fsl_dpa in vpp.py"
