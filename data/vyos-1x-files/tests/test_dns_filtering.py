@@ -371,6 +371,57 @@ ads.example.feed.example. 60 IN CNAME .
             self.assertEqual(set(dns_filtering._load_manifest(store / 'manifest.json')['pending']),
                              {'first'})
 
+    def test_multiple_large_feeds_are_admitted_without_a_fixed_aggregate_rule_cap(self):
+        counts = {
+            'hagezi-pro': 467_562, 'hagezi-tif': 251_428, 'oisd-big': 427_374,
+        }
+        config = {'list': {name: {'url': f'https://example.org/{name}', 'max_size': 1}
+                           for name in counts}}
+        parsed = dns_filtering.parse_rpz_bytes(SAMPLE_RPZ)
+        result = {'download_bytes': len(SAMPLE_RPZ), 'body_sha256': '0' * 64}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'run'
+            manifest_path = store / 'manifest.json'
+            with patch.object(dns_filtering, 'canonical_zone', return_value=('example.', SAMPLE_RPZ)):
+                for name, count in counts.items():
+                    feed = {**parsed, 'rule_count': count}
+                    dns_filtering._store_feed(name, config, result, feed, store, None, None, None)
+            manifest = dns_filtering._load_manifest(manifest_path)
+            zones = dns_filtering._managed_zones(config, manifest, runtime, store,
+                                                include_pending=True, publish=False)
+            self.assertEqual({name: count for name, _, count, _ in zones},
+                             counts)
+            self.assertGreater(sum(count for _, _, count, _ in zones), 1_000_000)
+
+    def test_reload_memory_estimate_counts_current_and_replacement_policies(self):
+        previous = dns_filtering.render_lua([
+            ('old', '/run/old.rpz', 100_000, 'block'),
+        ])
+        candidate = [('new', '/run/new.rpz', 200_000, 'block')]
+        self.assertEqual(
+            dns_filtering._activation_memory_required(previous, candidate),
+            32 * 1024 * 1024 + 256 * 300_000,
+        )
+
+    def test_activation_preserves_previous_policy_when_overlap_headroom_is_low(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'runtime'
+            previous = dns_filtering.normalize_filtering({'block_domain': ['old.example']})
+            candidate = dns_filtering.normalize_filtering({'block_domain': ['new.example']})
+            dns_filtering.prepare(previous, store, runtime)
+            include = runtime / 'recursor.conf.lua'
+            old_include = include.read_bytes()
+            required = 32 * 1024 * 1024 + 256 * 2
+            with (patch.object(dns_filtering, '_available_memory', return_value=required - 1),
+                  patch.object(dns_filtering, '_reload_and_verify') as reload_policy):
+                with self.assertRaisesRegex(dns_filtering.FilteringError, 'memory headroom'):
+                    dns_filtering.reconcile(candidate, store, runtime, activate_pending=True,
+                                            configure=True)
+            reload_policy.assert_not_called()
+            self.assertEqual(include.read_bytes(), old_include)
+
     def test_update_keeps_metadata_and_stores_only_canonical_zone(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = Path(temporary)

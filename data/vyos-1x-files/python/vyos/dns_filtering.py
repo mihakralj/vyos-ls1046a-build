@@ -26,7 +26,6 @@ from uuid import uuid4
 
 MAX_LISTS = 8
 MAX_RULES_PER_LIST = 600_000
-MAX_TOTAL_RULES = 1_000_000
 MAX_TOTAL_DOWNLOAD_BYTES = 64 * 1024 * 1024
 MAX_ZONE_BYTES = 64 * 1024 * 1024
 MAX_DUMP_BYTES = 96 * 1024 * 1024
@@ -862,11 +861,6 @@ def _store_feed(name, config, result, parsed, store, desired_path, generation, n
         if download_bytes + sum(entry.get('download_bytes', 0)
                                 for entry in remaining.values()) > MAX_TOTAL_DOWNLOAD_BYTES:
             raise FilteringError('DNS filtering feeds exceed the aggregate download size limit')
-        total = (sum(len(config.get(key, [])) for key in ('allow_domain', 'block_domain'))
-                 + parsed['rule_count'] + sum(entry.get('rule_count', 0)
-                     for other, entry in remaining.items() if not config['list'][other].get('disable')))
-        if total > MAX_TOTAL_RULES:
-            raise FilteringError('DNS filtering policies exceed the aggregate rule limit')
         _prune_store(store, manifest)
         previous = manifest['lists'].get(name, {})
         attempt = _attempt_metadata(now)
@@ -946,7 +940,6 @@ def _managed_zones(config, manifest, runtime=RUNTIME_DIR, store=STORE_DIR,
         filename = f'{hashlib.sha256(data).hexdigest()}.rpz'
         _atomic_write(runtime / filename, data, 0o644)
         zones.append((label, str(runtime / filename), len(values), action))
-    total = sum(len(config.get(key, [])) for key in ('allow_domain', 'block_domain'))
     for name, settings in sorted(config.get('list', {}).items()):
         if settings.get('disable'):
             continue
@@ -956,8 +949,6 @@ def _managed_zones(config, manifest, runtime=RUNTIME_DIR, store=STORE_DIR,
             continue
         try:
             data = _accepted_artifact(store, entry)
-            if entry['rule_count'] + total > MAX_TOTAL_RULES:
-                raise FilteringError('Accepted DNS filtering policies exceed the aggregate rule limit')
         except (OSError, FilteringError) as error:
             if pending:
                 raise FilteringError(f'Pending zone for {name} cannot be activated') from error
@@ -972,7 +963,6 @@ def _managed_zones(config, manifest, runtime=RUNTIME_DIR, store=STORE_DIR,
         if _optional_file(path, MAX_ZONE_BYTES) != data:
             _atomic_write(path, data, 0o644)
         zones.append((name, str(path), entry['rule_count'], 'block'))
-        total += entry['rule_count']
     if publish:
         lua = render_lua(zones, config.get('logging_enable', False)).encode('ascii')
         _atomic_write(runtime / 'recursor.conf.lua', lua, 0o644)
@@ -1256,6 +1246,12 @@ def _available_memory():
     raise FilteringError('DNS filtering could not determine available memory')
 
 
+def _activation_memory_required(previous, zones):
+    resident_rules = sum(zone[2] for zone in _lua_zones(previous))
+    candidate_rules = sum(zone[2] for zone in zones)
+    return 32 * 1024 * 1024 + 256 * (resident_rules + candidate_rules)
+
+
 def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
               reload_config=True, activate_pending=False, configure=False, generation=None,
               history_ready=True, initial_boot=False):
@@ -1283,7 +1279,7 @@ def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
         zones = _managed_zones(config, manifest, runtime, store, activate_pending, publish=False)
         if activate_pending:
             # The resolver may retain the old policy set while loading the new one.
-            required = 32 * 1024 * 1024 + 256 * sum(zone[2] for zone in zones)
+            required = _activation_memory_required(previous, zones)
             if _available_memory() < required:
                 raise FilteringError('Not enough memory headroom to reload DNS filtering policy')
         candidate = render_lua(zones, history_ready and config.get('logging_enable', False))
