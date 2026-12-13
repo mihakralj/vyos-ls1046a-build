@@ -1,6 +1,23 @@
+# Copyright VyOS maintainers and contributors <maintainers@vyos.io>
+#
+# This library is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Lesser General Public
+# License as published by the Free Software Foundation; either
+# version 2.1 of the License, or (at your option) any later version.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public
+# License along with this library. If not, see <http://www.gnu.org/licenses/>.
+
 import fcntl
 import hashlib
 import http.client
+import importlib
+from importlib.metadata import distribution
 import ipaddress
 import json
 import logging
@@ -44,6 +61,7 @@ STORE_DIR = Path('/config/dns-filtering')
 RUNTIME_DIR = Path('/run/vyos/dns-filtering')
 LUA_INCLUDE = RUNTIME_DIR / 'recursor.conf.lua'
 LOCK_FILE = RUNTIME_DIR / 'publication.lock'
+RECURSOR_LOCK_FILE = RUNTIME_DIR / 'recursor.lock'
 DESIRED_CONFIG = RUNTIME_DIR / 'desired.json'
 BARRIER_FILE = RUNTIME_DIR / 'apply-barrier.json'
 MANIFEST_VERSION = 1
@@ -109,21 +127,29 @@ def _policy_domain(value):
     return name
 
 
+@lru_cache(maxsize=None)
+def _dns_module(name):
+    package_directory = str(distribution('dnspython').locate_file(''))
+    if package_directory in sys.path:
+        sys.path.remove(package_directory)
+    sys.path.insert(0, package_directory)
+    loaded_package = sys.modules.get('dns')
+    if loaded_package is not None and not hasattr(loaded_package, '__path__'):
+        del sys.modules['dns']
+    return importlib.import_module(f'dns.{name}')
+
+
 def normalize_filtering(config):
     if not isinstance(config, dict):
         raise FilteringError('DNS filtering configuration must be a mapping')
     lists = config.get('list', {})
     if not isinstance(lists, dict) or len(lists) > MAX_LISTS:
         raise FilteringError(f'At most {MAX_LISTS} DNS filtering lists are supported')
-    logging = config.get('logging', {})
-    if not isinstance(logging, dict):
-        raise FilteringError('DNS filtering logging configuration must be a mapping')
-    result = {'list': {}, 'allow_domain': [], 'block_domain': [],
-              'logging_enable': config.get('logging_enable', 'enable' in logging) is True}
+    result = {'list': {}, 'allow_domain': [], 'block_domain': []}
     for name, value in lists.items():
         if not isinstance(name, str) or not _SAFE_ID.fullmatch(name):
             raise FilteringError(f'Invalid DNS filtering list name: {name!r}')
-        if name in ('allow', 'block', 'frontier-allow', 'frontier-block'):
+        if name in ('allow', 'block', 'vyos-allow', 'vyos-block'):
             raise FilteringError(f'DNS filtering list name is reserved: {name}')
         if not isinstance(value, dict):
             raise FilteringError(f'Invalid configuration for DNS filtering list {name}')
@@ -205,19 +231,21 @@ def _absolute_name(owner, origin):
 
 @lru_cache(maxsize=256)
 def _zone_ttl(value):
-    from dns import exception, ttl
-
+    dns_exception = _dns_module('exception')
+    dns_ttl = _dns_module('ttl')
     if len(value) > 32:
         raise FilteringError('RPZ contains an invalid TTL')
     try:
-        return ttl.from_text(value)
-    except (exception.DNSException, ValueError) as error:
+        return dns_ttl.from_text(value)
+    except (getattr(dns_exception, 'DNSException'), ValueError) as error:
         raise FilteringError('RPZ contains an invalid TTL') from error
 
 
 def _apex_record(record_type, fields, origin):
-    from dns import exception, name, rdata, rdataclass
-
+    dns_exception = _dns_module('exception')
+    dns_name = _dns_module('name')
+    dns_rdata = _dns_module('rdata')
+    dns_rdataclass = _dns_module('rdataclass')
     count = 7 if record_type == 'SOA' else 1
     if len(fields) != count or any(not re.fullmatch(r'[a-zA-Z0-9.-]+', field)
                                    for field in fields):
@@ -228,10 +256,10 @@ def _apex_record(record_type, fields, origin):
         for field in fields[3:]:
             _zone_ttl(field)
     try:
-        apex = name.from_text(origin + '.')
-        return rdata.from_text(rdataclass.IN, record_type, ' '.join(fields),
-                               origin=apex, relativize=False)
-    except (exception.DNSException, ValueError) as error:
+        apex = dns_name.from_text(origin + '.')
+        return dns_rdata.from_text(dns_rdataclass.IN, record_type, ' '.join(fields),
+                                   origin=apex, relativize=False)
+    except (getattr(dns_exception, 'DNSException'), ValueError) as error:
         raise FilteringError(f'RPZ contains an invalid apex {record_type} record') from error
 
 
@@ -393,7 +421,7 @@ def local_zone(values, zone_name, action):
 
 
 def _policy_name(name):
-    return name if name in ('frontier-allow', 'frontier-block') else f'frontier-{name}'
+    return name if name in ('vyos-allow', 'vyos-block') else f'vyos-{name}'
 
 
 def _safe_error_text(value, limit=300):
@@ -402,7 +430,7 @@ def _safe_error_text(value, limit=300):
     return text[:limit]
 
 
-def render_lua(managed_zones, logging_enable=False):
+def render_lua(managed_zones):
     lines = ['-- Managed by VyOS DNS filtering; do not edit.']
     for zone in managed_zones:
         name, path, count, action = zone
@@ -413,16 +441,7 @@ def render_lua(managed_zones, logging_enable=False):
         if action == 'block':
             options.extend(('extendedErrorCode=15',
                             f'extendedErrorExtra="Blocked by {_policy_name(name)}"'))
-            if logging_enable:
-                options.append('tags={"frontier-dns-block"}')
         lines.append(f'rpzFile("{path}", {{{", ".join(options)}}})')
-    if logging_enable:
-        lines.extend((
-            'setProtobufMasks(24, 56)',
-            'protobufServer("127.0.0.1:55335", {taggedOnly=true, logQueries=false, '
-            'logResponses=true, asyncConnect=true, timeout=1, reconnectWaitTime=1, '
-            'maxQueuedEntries=100})',
-        ))
     return '\n'.join(lines) + '\n'
 
 
@@ -633,6 +652,25 @@ def _directory_fd(path, create=False, mode=0o700):
         os.close(fd)
 
 
+@contextmanager
+def recursor_reload_lock(timeout=LOCK_TIMEOUT):
+    """Serialize changes to the live Recursor configuration."""
+    fd = _lock_file(RECURSOR_LOCK_FILE)
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as error:
+                if time.monotonic() >= deadline:
+                    raise FilteringError('Timed out waiting for a DNS resolver reload') from error
+                time.sleep(0.05)
+        yield
+    finally:
+        os.close(fd)
+
+
 def _check_file(info):
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
             or info.st_mode & 0o022 or info.st_nlink != 1):
@@ -746,9 +784,9 @@ def _prune_store(store, manifest):
     _prune_zones(Path(store) / 'objects', retained)
 
 
-def _lock_file():
-    with _directory_fd(LOCK_FILE.parent, create=True, mode=0o755) as directory:
-        fd = os.open(LOCK_FILE.name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK,
+def _lock_file(path):
+    with _directory_fd(path.parent, create=True, mode=0o755) as directory:
+        fd = os.open(path.name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK,
                      0o600, dir_fd=directory)
         try:
             _check_file(os.fstat(fd))
@@ -760,7 +798,7 @@ def _lock_file():
 
 @contextmanager
 def publication_lock(timeout=LOCK_TIMEOUT):
-    fd = _lock_file()
+    fd = _lock_file(LOCK_FILE)
     try:
         deadline = time.monotonic() + timeout
         while True:
@@ -930,8 +968,8 @@ def _managed_zones(config, manifest, runtime=RUNTIME_DIR, store=STORE_DIR,
     runtime.mkdir(parents=True, exist_ok=True, mode=0o755)
     zones = []
     for label, key, action in (
-        ('frontier-allow', 'allow_domain', 'allow'),
-        ('frontier-block', 'block_domain', 'block'),
+        ('vyos-allow', 'allow_domain', 'allow'),
+        ('vyos-block', 'block_domain', 'block'),
     ):
         values = config.get(key, [])
         if not values:
@@ -964,7 +1002,7 @@ def _managed_zones(config, manifest, runtime=RUNTIME_DIR, store=STORE_DIR,
             _atomic_write(path, data, 0o644)
         zones.append((name, str(path), entry['rule_count'], 'block'))
     if publish:
-        lua = render_lua(zones, config.get('logging_enable', False)).encode('ascii')
+        lua = render_lua(zones).encode('ascii')
         _atomic_write(runtime / 'recursor.conf.lua', lua, 0o644)
     return zones
 
@@ -1002,6 +1040,10 @@ def _process_epoch():
     except (OSError, ValueError):
         return None
     return f'{boot_id}:{pid}:{start_time}'
+
+
+def resolver_is_running():
+    return _process_epoch() is not None
 
 
 def _control_output(argv, target, timeout, max_output):
@@ -1105,44 +1147,21 @@ def _verify_zones(zones, dump=_zone_dump, deadline=None):
 
 
 def _policy_names(lua):
-    return set(re.findall(r'policyName="(frontier-[a-z0-9-]{1,41})"', lua))
+    return set(re.findall(r'policyName="(vyos-[a-z0-9-]{1,41})"', lua))
 
 
 def _lua_zones(lua):
-    return [(policy if policy in ('frontier-allow', 'frontier-block')
-             else policy.removeprefix('frontier-'),
-             filename, int(count), 'allow' if policy == 'frontier-allow' else 'block')
+    return [(policy if policy in ('vyos-allow', 'vyos-block')
+             else policy.removeprefix('vyos-'),
+             filename, int(count), 'allow' if policy == 'vyos-allow' else 'block')
             for filename, policy, count in re.findall(
-                r'rpzFile\("([^"]+)", \{policyName="(frontier-[a-z0-9-]{1,41})", '
+                r'rpzFile\("([^"]+)", \{policyName="(vyos-[a-z0-9-]{1,41})", '
                 r'zoneSizeHint=(\d+)', lua)]
 
 
-def _local_cache_keys(lua):
-    keys = set()
-    for policy, filename, _, _ in _lua_zones(lua):
-        if policy not in ('frontier-allow', 'frontier-block'):
-            continue
-        with Path(filename).open(encoding='ascii') as zone:
-            for line in zone:
-                fields = line.split()
-                if len(fields) == 5 and fields[3] == 'CNAME':
-                    keys.add((policy, fields[0]))
-    return keys
-
-
-def _wipe_changed_local_cache(before, after):
-    changed = {name for _, name in before ^ after}
-    if not changed:
-        return
-    if len(changed) > 256:
-        logging.warning('DNS filtering: too many changed local names; relying on cache expiry')
-        return
-    names = [f'{name[2:]}.$' if name.startswith('*.') else f'{name}.'
-             for name in sorted(changed)]
-    try:
-        socket_output(['rec_control', '--config-dir=/run/pdns-recursor', 'wipe-cache', *names])
-    except FilteringError as error:
-        logging.warning('DNS filtering: targeted cache wipe failed: %s', error)
+def _flush_policy_cache():
+    socket_output(['rec_control', '--config-dir=/run/pdns-recursor', 'wipe-cache', '.$'],
+                  timeout=30)
 
 
 def _verify_removed(previous, current, dump=_zone_dump):
@@ -1163,23 +1182,30 @@ def _verify_removed(previous, current, dump=_zone_dump):
         raise FilteringError(f'Removed RPZ policy {policy} is still loaded')
 
 
-def _reload_and_verify(zones, removed, dump):
-    deadline = time.monotonic() + ACTIVATION_TIMEOUT
-    epoch = _process_epoch()
-    if epoch is None:
-        raise FilteringError('PowerDNS Recursor is not ready')
-    timeout = min(60, _check_deadline(deadline))
-    socket_output(_rec_control_args(timeout, 'reload-lua-config'), timeout=timeout)
-    def bounded_dump(policy):
-        remaining = _check_deadline(deadline)
-        return _zone_dump(policy, min(60, remaining)) if dump is _zone_dump else dump(policy)
+def _reload_and_verify(zones, removed, dump, flush_cache=False,
+                       reload_config=True):
+    with recursor_reload_lock():
+        deadline = time.monotonic() + ACTIVATION_TIMEOUT
+        epoch = _process_epoch()
+        if epoch is None:
+            raise FilteringError('PowerDNS Recursor is not ready')
+        if reload_config:
+            timeout = min(60, _check_deadline(deadline))
+            socket_output(_rec_control_args(timeout, 'reload-lua-config'),
+                          timeout=timeout)
 
-    _verify_zones(zones, bounded_dump, deadline)
-    _verify_removed(removed, zones, bounded_dump)
-    _check_deadline(deadline)
-    if epoch != _process_epoch():
-        raise FilteringError('PowerDNS Recursor epoch changed during policy activation')
-    return epoch
+        def bounded_dump(policy):
+            remaining = _check_deadline(deadline)
+            return _zone_dump(policy, min(60, remaining)) if dump is _zone_dump else dump(policy)
+
+        _verify_zones(zones, bounded_dump, deadline)
+        _verify_removed(removed, zones, bounded_dump)
+        _check_deadline(deadline)
+        if flush_cache:
+            _flush_policy_cache()
+        if epoch != _process_epoch():
+            raise FilteringError('PowerDNS Recursor epoch changed during policy activation')
+        return epoch
 
 
 def _publication_state(runtime):
@@ -1192,7 +1218,7 @@ def _publication_state(runtime):
                 or not isinstance(data['policies'], list)
                 or not isinstance(data.get('token', ''), str)
                 or any(not isinstance(policy, str)
-                       or not re.fullmatch(r'frontier-[a-z0-9-]{1,41}', policy)
+                       or not re.fullmatch(r'vyos-[a-z0-9-]{1,41}', policy)
                        for policy in data['policies'])):
             raise ValueError
         return data
@@ -1247,15 +1273,15 @@ def _available_memory():
     raise FilteringError('DNS filtering could not determine available memory')
 
 
-def _activation_memory_required(previous, zones):
-    resident_rules = sum(zone[2] for zone in _lua_zones(previous))
+def _activation_memory_required(previous, zones, initial_load=False):
+    resident_rules = 0 if initial_load else sum(zone[2] for zone in _lua_zones(previous))
     candidate_rules = sum(zone[2] for zone in zones)
     return 32 * 1024 * 1024 + 256 * (resident_rules + candidate_rules)
 
 
 def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
-              reload_config=True, activate_pending=False, configure=False, generation=None,
-              history_ready=True, initial_boot=False):
+              reload_config=True, verify_loaded=False, activate_pending=False,
+              configure=False, generation=None):
     """Publish and verify one complete managed policy set; restore on failure."""
     runtime = Path(runtime)
     desired_path = runtime / 'desired.json'
@@ -1275,32 +1301,30 @@ def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
         _prune_ineligible(manifest, config, generation)
         actual = (_optional_file(lua_include) or _EMPTY_LUA).decode('ascii')
         interrupted = _publication_state(runtime)
-        previous = (interrupted['previous'] if interrupted else
-                    _EMPTY_LUA.decode('ascii') if initial_boot else actual)
+        previous = interrupted['previous'] if interrupted else actual
         zones = _managed_zones(config, manifest, runtime, store, activate_pending, publish=False)
-        if activate_pending:
-            # The resolver may retain the old policy set while loading the new one.
+        candidate = render_lua(zones)
+        candidate_bytes = candidate.encode('ascii')
+        reload_required = (reload_config and not verify_loaded
+                           and (interrupted is not None or candidate != actual))
+        if reload_required:
             required = _activation_memory_required(previous, zones)
             if _available_memory() < required:
                 raise FilteringError('Not enough memory headroom to reload DNS filtering policy')
-        candidate = render_lua(zones, history_ready and config.get('logging_enable', False))
-        if not reload_config:
-            _atomic_write(lua_include, candidate.encode('ascii'), 0o644)
+        if not reload_config and not verify_loaded:
+            _atomic_write(lua_include, candidate_bytes, 0o644)
             if configure:
                 _save_desired(desired_path, config)
-                if replace_manifest:
-                    _write_json(manifest_path, manifest)
-                    _prune_store(store, manifest)
+                _write_json(manifest_path, manifest)
+                _prune_store(store, manifest)
                 publication.unlink(missing_ok=True)
                 _prune_zones(runtime, {Path(zone[1]).name for zone in zones})
             return zones
         possible = _policy_names(actual) | _policy_names(candidate) | _policy_names(previous)
         if interrupted:
             possible.update(interrupted['policies'])
-        before = _local_cache_keys(previous)
-        after = _local_cache_keys(candidate)
         check_desired = not configure and old_desired is not None
-        candidate_bytes, previous_bytes = candidate.encode('ascii'), previous.encode('ascii')
+        previous_bytes = previous.encode('ascii')
         token = uuid4().hex
         _write_json(publication, {'previous': previous, 'policies': sorted(possible),
                                   'token': token})
@@ -1314,8 +1338,10 @@ def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
     # Reload and witness without the lock: a large policy set takes minutes, and
     # commits and hostsd must not wait for it. Writers recheck ownership below.
     try:
-        epoch = _reload_and_verify(zones, possible, dump)
-        _wipe_changed_local_cache(before, after)
+        epoch = _reload_and_verify(
+            zones, possible, dump, flush_cache=reload_required,
+            reload_config=reload_required,
+        )
         failure = None
     except (FilteringError, OSError, ValueError) as error:
         failure = error
@@ -1371,14 +1397,13 @@ def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
     if failure is None:
         return zones
     try:
-        _reload_and_verify(_lua_zones(previous), possible, dump)
+        _reload_and_verify(_lua_zones(previous), possible, dump, flush_cache=True)
     except (FilteringError, OSError, ValueError) as restore_error:
         raise _restore_failed(restore_error) from restore_error
     with publication_lock():
         require_owner(previous_bytes)
         if not interrupted:
             publication.unlink()
-    _wipe_changed_local_cache(after, before)
     raise failure
 
 
@@ -1475,19 +1500,8 @@ def ensure_include(runtime=RUNTIME_DIR):
                 _atomic_write(include, _EMPTY_LUA, 0o644)
 
 
-def history_listener_ready():
-    try:
-        return subprocess.run(
-            ['systemctl', 'is-active', '--quiet', 'vyos-dns-filtering-history.socket'],
-            check=False, timeout=5).returncode == 0
-    except (OSError, subprocess.TimeoutExpired) as error:
-        logging.warning('DNS filtering: history listener status unavailable: %s',
-                        type(error).__name__)
-        return False
-
-
 @contextmanager
-def boot_policy(config, history_ready, store=STORE_DIR, runtime=RUNTIME_DIR):
+def boot_policy(config, store=STORE_DIR, runtime=RUNTIME_DIR):
     """Offer compatible offline policies before starting a stopped resolver."""
     include = Path(runtime) / 'recursor.conf.lua'
     with publication_lock():
@@ -1498,7 +1512,11 @@ def boot_policy(config, history_ready, store=STORE_DIR, runtime=RUNTIME_DIR):
             logging.warning('DNS filtering: boot cache unavailable: %s', _safe_error_text(error))
             manifest = _empty_manifest()
         zones = _managed_zones(config, manifest, runtime, store, publish=False)
-        lua = render_lua(zones, history_ready and config.get('logging_enable', False))
+        required = _activation_memory_required('', zones, initial_load=True)
+        if _available_memory() < required:
+            zones = [zone for zone in zones if zone[0] in ('vyos-allow', 'vyos-block')]
+            logging.warning('DNS filtering: feed policies deferred at boot due to memory headroom')
+        lua = render_lua(zones)
         _atomic_write(include, lua.encode('ascii'), 0o644)
     started = False
     try:
@@ -1726,9 +1744,8 @@ def run_worker(store=STORE_DIR, runtime=RUNTIME_DIR, fetch=fetch_url,
 
     stage = 'recovery' if recovering else 'activation' if pending else 'download'
     try:
-        history_ready = not config['logging_enable'] or history_listener_ready()
         if recovering:
-            reconcile(config, store, runtime, dump, generation=generation, history_ready=history_ready)
+            reconcile(config, store, runtime, dump, generation=generation)
             (runtime / 'recovery.json').unlink(missing_ok=True)
             return {'status': 'reconciled'}
         if not pending:
@@ -1738,7 +1755,7 @@ def run_worker(store=STORE_DIR, runtime=RUNTIME_DIR, fetch=fetch_url,
                 return {'status': result['status'], 'name': name}
             stage = 'activation'
         zones = reconcile(config, store, runtime, dump, activate_pending=True,
-                          generation=generation, history_ready=history_ready)
+                          generation=generation)
         return {'status': 'active', 'name': name, 'zones': len(zones)}
     except ConfigurationChangedError:
         return {'status': 'superseded', 'name': name}
