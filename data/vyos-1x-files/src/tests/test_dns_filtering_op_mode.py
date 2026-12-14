@@ -14,12 +14,14 @@
 
 import unittest
 from pathlib import Path
+from subprocess import CalledProcessError, CompletedProcess
 from unittest.mock import patch
 
 from helper import prepare_module
 
 ROOT = Path(__file__).resolve().parents[2]
 op = prepare_module(str(ROOT / 'src/op_mode/dns_filtering.py'), 'dns_filtering_op')
+dns = prepare_module(str(ROOT / 'src/op_mode/dns.py'), 'dns_op')
 
 CONFIG = op.dns_filtering.normalize_filtering({
     'list': {'example-feed': {'url': 'https://example.org/rpz'}},
@@ -37,6 +39,31 @@ def control(get_all, policy_hits):
             return policy_hits
         raise AssertionError(f'unexpected control command {argv}')
     return output
+
+
+class DNSForwardingOpModeTests(unittest.TestCase):
+    def setUp(self):
+        config = self.enterContext(patch.object(dns, 'ConfigTreeQuery'))
+        config.return_value.exists.return_value = True
+        self.enterContext(patch.object(dns.os, 'geteuid', return_value=1000))
+
+    @patch('subprocess.run')
+    def test_statistics_read_both_counters_through_the_privileged_control_socket(self, run):
+        run.side_effect = [
+            CompletedProcess([], 0, 'cache-entries\t27\n', ''),
+            CompletedProcess([], 0, '2048\n', ''),
+        ]
+        self.assertEqual(dns.show_forwarding_statistics(raw=True),
+                         {'cache-entries': '27', 'cache-size': '2.00 kbytes'})
+        prefix = ['sudo', '-n', '/usr/bin/rec_control', '--config-dir=/run/pdns-recursor']
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [prefix + ['get-all'], prefix + ['get', 'cache-bytes']])
+
+    @patch('subprocess.run')
+    def test_control_error_includes_native_stderr(self, run):
+        run.side_effect = CalledProcessError(1, [], stderr='Unable to connect: Connection refused\n')
+        with self.assertRaisesRegex(dns.vyos.opmode.Error, 'Connection refused'):
+            dns.show_forwarding_statistics(raw=True)
 
 
 class DNSFilteringOpModeTests(unittest.TestCase):
