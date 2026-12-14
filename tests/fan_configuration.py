@@ -1676,6 +1676,35 @@ def test_chassis_tach_failure_preserves_floor_seek_and_recovers(tmp_path, monkey
     assert fan.read_applied()['mode'] == 'normal'
 
 
+def test_boot_seed_starts_above_a_weak_auxiliary_fan_cliff(tmp_path, monkeypatch):
+    # DUT2's auxiliary fan reads 0 RPM below duty ~128 and only ~960 RPM at MAX.
+    # A seed below that cliff learned the floor through repeated stall/MAX cycles.
+    fan, daemon, _, _ = controller_fixture(tmp_path, monkeypatch, 'fan_pid_boot_seed_test')
+    clock = [fan.clock_now()]
+    monkeypatch.setattr(fan, 'clock_now', lambda: clock[0])
+    monkeypatch.setattr(daemon, 'clock_now', lambda: clock[0])
+    monkeypatch.setattr(daemon.time, 'monotonic', lambda: clock[0])
+    duty = {}
+    monkeypatch.setattr(daemon, 'i2c_write_pwm',
+                        lambda fd, value, reg: duty.__setitem__(reg, value) or True)
+    curves = {0x30: lambda pwm: 35 * pwm, 0x40: lambda pwm: 0 if pwm < 128 else 3 * pwm + 195}
+    monkeypatch.setattr(daemon, 'fan_rpm', lambda fan, fd: curves[fan['duty_reg']](duty.get(fan['duty_reg'], 255)))
+    ctrl = daemon.Controller(1, [{'name': 'fan1', 'duty_reg': 0x30, 'tach_file': 'fan1_input'},
+                                 {'name': 'fan2', 'duty_reg': 0x40, 'tach_file': 'fan2_input'}],
+                             '', {zone.name: f'/fake/{zone.name}' for zone in daemon.ZONES},
+                             {0x30: daemon.FLOOR_START, 0x40: daemon.FLOOR_START})
+    ctrl.next_rescan_t = float('inf')
+    outputs = []
+    for _ in range(60):
+        clock[0] += daemon.TICK_SECONDS
+        fan.write_verification(fan.read_snapshot())
+        outputs.append(ctrl.step()[0])
+    assert all(f['floor_lo'] == daemon.FLOOR_MIN and not f['recovering'] for f in ctrl.fans)
+    assert all(out['fan2'] >= 128 for out in outputs)
+    assert all(out['fan1'] < daemon.PWM_MAX for out in outputs[1:])
+    assert ctrl.fans[0]['floor'] < daemon.FLOOR_START
+
+
 @pytest.mark.parametrize('bad', [0, -1, True, '1000', None])
 def test_ack_rejects_invalid_chassis_rpm(tmp_path, bad):
     fan = load_module()
