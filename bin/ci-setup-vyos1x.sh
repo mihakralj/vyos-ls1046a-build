@@ -122,7 +122,6 @@ ignore-patterns=.*\\.graphql$,.*\\.tmpl$
 [MESSAGES CONTROL]
 disable=E0602,E0611,E1111,E1123,E1136,possibly-used-before-assignment
 PYLINTRC
-  patch_fail=0
   # Drop a .gitattributes that wires Mergiraf as the merge driver for
   # source-language files. git apply --3way only consults attributes in
   # the target tree, so this MUST live inside the upstream clone.
@@ -155,7 +154,7 @@ GITATTR
     fi
     if ! git apply --3way --whitespace=nowarn "$p"; then
       echo "::error::$(basename $p) failed to apply with --3way — context drift, refresh patch" >&2
-      patch_fail=1
+      exit 1
     fi
   done
   # Keep tracked files in sync with the index until git apply --3way is done.
@@ -174,7 +173,7 @@ GITATTR
   grep -c 'min_cpus.*2' python/vyos/vpp/config_resource_checks/resource_defaults.py || echo "MISSING: min_cpus 2 in resource_defaults.py"
   if grep -qE '_dpaa_unbind_ifaces|vpp-dpaa-unbound|DPDK DPAA PMD' src/conf_mode/vpp.py; then
     echo "::error::legacy DPAA PMD unbind path is still present in vpp.py" >&2
-    patch_fail=1
+    exit 1
   fi
   # T-OA-B3: Run the upstream vyos-1x nose2 unit-test suite inside an isolated
   # network namespace (`unshare --net`) so tests/test_utils_network.py's
@@ -185,17 +184,6 @@ GITATTR
   sed -i 's|^\tPYTHONPATH=python/ python3 -m nose2.*|\tunshare --net bash -ec "ip link set lo up \&\& PYTHONPATH=python/ python3 -m nose2 -v"|' Makefile
   echo "### VERIFY: Makefile test target (isolated netns nose2):"
   grep -A2 '^test:' Makefile | head -4
-  # NOTE: a trailing `[ X ] && cmd && exit 1` chain returns 1 when the test
-  # is FALSE (patch_fail=0), and as the LAST statement in the hook that 1
-  # becomes the script's exit status — vyos-build then logs "pre_build_hook
-  # failed" and aborts the rebuild, leaving any stale vyos-1x.deb from a
-  # prior successful run on the self-hosted runner to be picked up by lb
-  # chroot_install (with its un-stripped jool / nat-rtsp deps). Use a
-  # proper if-block and an explicit `exit 0` on the success path.
-  if [ $patch_fail -eq 1 ]; then
-    echo "ERROR: some patches failed — check build output" >&2
-    exit 1
-  fi
   exit 0
 '''
 EOF
