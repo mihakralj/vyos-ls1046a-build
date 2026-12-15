@@ -6,12 +6,15 @@ DEST_DIR="$(mkdir -p "${1:?Usage: ci-build-vyatta-cfg.sh <DEST_DIR>}" && cd "$1"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vyatta-cfg-build.XXXXXX")"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-# Track the moving upstream migration branch used by vyos/vyatta-cfg#155.
-REPO=https://github.com/c-po/vyatta-cfg.git
-REF=move-to-overlayfs
-git clone --quiet --depth=1 --branch "$REF" "$REPO" "$WORK_DIR/src"
+# vyos/vyatta-cfg#155 (overlayfs instead of unionfs-fuse) merged into rolling.
+REPO=https://github.com/vyos/vyatta-cfg.git
+REF=b2f478bea38beb8b104227999ce54af9086e19e9
+git init --quiet "$WORK_DIR/src"
+git -C "$WORK_DIR/src" fetch --quiet --depth=1 "$REPO" "$REF"
+git -C "$WORK_DIR/src" checkout --quiet FETCH_HEAD
 COMMIT="$(git -C "$WORK_DIR/src" rev-parse HEAD)"
-echo "### vyatta-cfg source: $REPO $REF $COMMIT"
+[[ "$COMMIT" == "$REF" ]]
+echo "### vyatta-cfg source: $REPO $COMMIT"
 apt-get build-dep -y "$WORK_DIR/src"
 (
   cd "$WORK_DIR/src"
