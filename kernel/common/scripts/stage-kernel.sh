@@ -116,13 +116,36 @@ fi
 [[ -d "$KSRC" ]] || err "kernel source missing: $KSRC"
 
 # ── Patch application (plan §3.4) ─────────────────────────────────────
+KERNEL_PATCH_SERIES=$(cut -d. -f1-2 <<<"${KVER%%-rc*}")
+case "$KERNEL_PATCH_SERIES" in
+    6.18)
+        NF_FLOW_VLAN_PCP_PATCH="$COMMON_DIR/patches/fixes/180-nf-flow-offload-vlan-ingress-priority.patch"
+        ;;
+    7.3|7.4)
+        NF_FLOW_VLAN_PCP_PATCH="$COMMON_DIR/patches/fixes/181-nf-flow-offload-vlan-priority-7x.patch"
+        ;;
+    *)
+        err "no validated routed VLAN PCP patch for kernel series $KERNEL_PATCH_SERIES"
+        ;;
+esac
+[[ -f "$NF_FLOW_VLAN_PCP_PATCH" ]] || err "missing $NF_FLOW_VLAN_PCP_PATCH"
+
 PATCHES=()
 for sub in vyos board fixes; do
     d="$COMMON_DIR/patches/$sub"
     [[ -d "$d" ]] || continue
-    while IFS= read -r p; do PATCHES+=("$p"); done \
+    while IFS= read -r p; do
+        case "$(basename "$p")" in
+            180-nf-flow-offload-vlan-ingress-priority.patch|\
+            181-nf-flow-offload-vlan-priority-7x.patch)
+                continue
+                ;;
+        esac
+        PATCHES+=("$p")
+    done \
         < <(find "$d" -maxdepth 1 -type f -name '*.patch' | sort)
 done
+PATCHES+=("$NF_FLOW_VLAN_PCP_PATCH")
 (( ${#PATCHES[@]} )) || err "no patches found under $COMMON_DIR/patches"
 
 # Turn $KSRC into a throwaway git repo so that `git apply --3way` has access to
