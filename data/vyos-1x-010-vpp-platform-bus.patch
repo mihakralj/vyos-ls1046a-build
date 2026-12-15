@@ -1,5 +1,5 @@
 diff --git a/data/templates/vpp/startup.conf.j2 b/data/templates/vpp/startup.conf.j2
-index 14a0955e..17881406 100644
+index 14a0955e5..178814063 100644
 --- a/data/templates/vpp/startup.conf.j2
 +++ b/data/templates/vpp/startup.conf.j2
 @@ -74,6 +74,7 @@ plugins {
@@ -20,10 +20,10 @@ index 14a0955e..17881406 100644
          name {{ iface }}
  {%         if iface_config.num_rx_desc is vyos_defined %}
 diff --git a/src/conf_mode/vpp.py b/src/conf_mode/vpp.py
-index a056eade..25d1519b 100644
+index 1472f5665..ed02bda0e 100644
 --- a/src/conf_mode/vpp.py
 +++ b/src/conf_mode/vpp.py
-@@ -142,6 +142,7 @@
+@@ -146,6 +146,7 @@
      '1d0f:ec20',  # Amazon.com, Inc. Elastic Network Adapter (ENA)
  )
  SUPPORTED_DRIVERS = (
@@ -31,7 +31,7 @@ index a056eade..25d1519b 100644
      'hv_netvsc',  # Microsoft Hyper-V network interface card
  )
  
-@@ -352,6 +353,11 @@ def get_config(config=None):
+@@ -360,6 +361,11 @@ def get_config(config=None):
                  'iface_name': removed_iface,
                  'driver': 'dpdk',
              }
@@ -43,7 +43,7 @@ index a056eade..25d1519b 100644
              removed_ifaces.append(to_append)
              # add an interface to a list of interfaces that need
              # to be reinitialized after the commit
-@@ -425,8 +431,12 @@ def get_config(config=None):
+@@ -442,8 +448,12 @@ def get_config(config=None):
          effective_config = config_dict_merge(default_values_effective, effective_config)
          # Buffer normalization (auto → computed)
          _normalize_buffers(effective_config)
@@ -57,7 +57,7 @@ index a056eade..25d1519b 100644
          config['effective'] = effective_config
  
      # Save important info about all interfaces that cannot be retrieved later
-@@ -483,6 +493,16 @@ def get_config(config=None):
+@@ -500,6 +510,16 @@ def get_config(config=None):
                      ['interfaces', 'ethernet', iface, 'mac']
                  )
  
@@ -74,7 +74,7 @@ index a056eade..25d1519b 100644
                  # filter unsupported config nodes
                  iface_filter_eth(conf, iface)
                  set_dependents('ethernet', conf, iface)
-@@ -552,12 +572,7 @@ def get_config(config=None):
+@@ -569,12 +589,7 @@ def get_config(config=None):
                          )
                      if 'zero-copy' in iface_config['xdp_options']:
                          xdp_api_params['mode'] = 'zero-copy'
@@ -88,7 +88,7 @@ index a056eade..25d1519b 100644
                      iface_config['xdp_api_params'] = xdp_api_params
  
          # Enable 'no-multi-seg' only when the buffer data-size can hold the
-@@ -739,7 +754,7 @@ def verify(config):
+@@ -756,7 +771,7 @@ def verify(config):
          if iface_config['driver'] == 'xdp' and 'xdp_options' in iface_config:
              if iface_config['xdp_options']['num_rx_queues'] != 'all':
                  rx_queues = iface_config['xdp_api_params']['rxq_num']
@@ -97,7 +97,7 @@ index a056eade..25d1519b 100644
                  if rx_queues > max_rx_queues:
                      raise ConfigError(
                          f'Maximum supported number of RX queues for interface {iface} is {max_rx_queues}. '
-@@ -797,6 +812,9 @@ def generate(config):
+@@ -814,6 +829,9 @@ def generate(config):
  
  def initialize_interface(iface, driver, iface_config) -> None:
      # DPDK - rescan PCI to use a proper driver
@@ -107,45 +107,39 @@ index a056eade..25d1519b 100644
      if driver == 'dpdk' and iface_config['original_driver'] not in not_pci_drv:
          # 'gve' devices require a specific unbind/bind process instead of a standard PCI rescan.
          if iface_config['original_driver'] == 'gve':
-@@ -897,7 +915,7 @@ def apply(config):
-                     if iface_config['kernel_module'] == 'ena':
-                         control_host.unsafe_noiommu_mode(True)
+@@ -955,9 +973,8 @@ def apply(config):
+                         if iface_config['kernel_module'] == 'ena':
+                             control_host.unsafe_noiommu_mode(True)
  
--                    original_driver = config['persist_config'][iface]['original_driver']
-+                    original_driver = config['persist_config'].get(iface, {}).get('original_driver', '')
-                     effective_ifaces = (
-                         config.get('effective', {})
-                         .get('settings', {})
-@@ -920,8 +938,8 @@ def apply(config):
-                         or override_xdp_to_dpdk
-                     ):
-                         control_host.override_driver(
--                            config['persist_config'][iface]['bus_id'],
--                            config['persist_config'][iface]['dev_id'],
-+                            config['persist_config'].get(iface, {})['bus_id'],
-+                            config['persist_config'].get(iface, {})['dev_id'],
-                             override_drivers[k_module],
-                         )
+-                        original_driver = config['persist_config'][iface][
+-                            'original_driver'
+-                        ]
++                        persist = config['persist_config'].get(iface, {})
++                        original_driver = persist.get('original_driver', '')
+                         effective_ifaces = (
+                             config.get('effective', {})
+                             .get('settings', {})
+@@ -980,8 +997,8 @@ def apply(config):
+                             or override_xdp_to_dpdk
+                         ):
+                             control_host.override_driver(
+-                                config['persist_config'][iface]['bus_id'],
+-                                config['persist_config'][iface]['dev_id'],
++                                persist['bus_id'],
++                                persist['dev_id'],
+                                 override_drivers[k_module],
+                             )
  
-@@ -932,6 +950,8 @@ def apply(config):
- 
-     # Initialize interfaces removed from VPP
-     for iface in config.get('removed_ifaces', []):
-+        # Use .get() for persist_config — it may have been deleted
-+        persist = config['persist_config'].get(iface['iface_name'], {})
-         initialize_interface(
-             iface['iface_name'],
-             iface['driver'],
-@@ -940,7 +960,7 @@ def apply(config):
- 
-         # Remove what is not in the config anymore
-         if iface['iface_name'] not in config.get('settings', {}).get('interface', {}):
--            del config['persist_config'][iface['iface_name']]
-+            config['persist_config'].pop(iface['iface_name'], None)
- 
-     if 'settings' in config and 'interface' in config.get('settings'):
-         interface_rx_mode = config['settings'].get('interface_rx_mode')
-@@ -970,13 +990,13 @@ def apply(config):
+@@ -1003,7 +1020,7 @@ def apply(config):
+             if iface['iface_name'] not in config.get('settings', {}).get(
+                 'interface', {}
+             ):
+-                del config['persist_config'][iface['iface_name']]
++                config['persist_config'].pop(iface['iface_name'], None)
+                 vpp_status.clear_failure(iface['iface_name'])
+     except Exception as e:
+         _record_failure(config, f'failed to {step}: {vpp_status.unwrap_error(e)}')
+@@ -1044,13 +1061,13 @@ def apply(config):
                      # Some cloud NICs fail to load XDP if all RX queues are configured. To avoid this,
                      # we limit the number of queues to half of the maximum supported by the driver.
                      if (
@@ -162,9 +156,9 @@ index a056eade..25d1519b 100644
                          channels = {}
                          if channels_orig.get('rx'):
                              channels = {'rx': max_rx_queues, 'tx': max_rx_queues}
-@@ -1047,8 +1067,12 @@ def apply(config):
-             # there cannot prevent it
-             restart = _start_failure_handler(config)
+@@ -1162,8 +1179,12 @@ def apply(config):
+                         f'Cannot store interfaces to restore: {storage_error}'
+                     )
              for iface, iface_config in config['settings']['interface'].items():
 +                # Skip interfaces without persist_config (e.g., LCP tap interfaces)
 +                persist = config['persist_config'].get(iface, {})
