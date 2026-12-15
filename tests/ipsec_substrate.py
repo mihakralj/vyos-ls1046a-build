@@ -546,19 +546,23 @@ int main(void)
 	union { struct xfrm_algo a; char room[sizeof(struct xfrm_algo) + 32]; } enc = { .a = { "cbc(aes)", 256 } };
 	union { struct xfrm_algo_auth a; char room[sizeof(struct xfrm_algo_auth) + 32]; } auth = {
 		.a = { "hmac(sha256)", 256, 128 } };
+	struct xfrm_algo ctr = { "rfc3686(ctr(aes))", 288 };
+	struct xfrm_algo_auth other_auth = { "hmac(sha384)", 384, 128 };
+	struct xfrm_algo_auth short_icv = { "hmac(sha256)", 256, 96 };
 	struct xfrm_replay_state_esn esn = { .oseq = 7, .seq = 9, .replay_window = 128 };
 	struct caam_esp_params p;
 	struct xfrm_state in, out = {
 		.id = { .proto = IPPROTO_ESP, .spi = htonl(0x1000), .daddr.a4 = inet_addr("192.0.2.2") },
 		.props = { .mode = XFRM_MODE_TUNNEL, .family = AF_INET, .flags = XFRM_STATE_AF_UNSPEC,
 			   .replay_window = 32, .saddr.a4 = inet_addr("192.0.2.1") },
-		.aead = &alg.a, .replay = { .oseq = 3, .seq = 5 }, .if_id = 4, .inner_mode.family = AF_INET,
+		.ealg = &enc.a, .aalg = &auth.a, .replay = { .oseq = 3, .seq = 5 }, .if_id = 4, .inner_mode.family = AF_INET,
 		.xso = { XFRM_DEV_OFFLOAD_OUT, XFRM_DEV_OFFLOAD_PACKET } };
 
 	assert(!ask_xfrm_params(&out, &p));
-	assert(!strcmp(p.cipher, "rfc4106(gcm(aes))") && !p.auth && p.icv_len == 16);
-	assert(p.encap && p.key == (u8 *)alg.a.alg_key && p.key_len == 36 && p.spi == htonl(0x1000) && p.copy_df);
+	assert(!strcmp(p.cipher, "cbc(aes)") && !strcmp(p.auth, "hmac(sha256)") && p.icv_len == 16);
+	assert(p.encap && p.key == (u8 *)enc.a.alg_key && p.key_len == 32 && p.spi == htonl(0x1000) && p.copy_df);
 	assert(p.saddr == inet_addr("192.0.2.1") && p.daddr == inet_addr("192.0.2.2"));
+	assert(p.auth_key == (u8 *)auth.a.alg_key && p.auth_key_len == 32);
 	assert(p.last_seq == 3 && !p.replay_window && !p.out_fqid);
 	in = out; in.if_id = 0; in.xso.dir = XFRM_DEV_OFFLOAD_IN; in.props.flags |= XFRM_STATE_NOPMTUDISC;
 	assert(!ask_xfrm_params(&in, &p) && !p.encap && !p.copy_df && p.last_seq == 5 && p.replay_window == 32);
@@ -570,7 +574,7 @@ int main(void)
 	REFUSE(out, xso.type = XFRM_DEV_OFFLOAD_CRYPTO); REFUSE(out, xso.dir = XFRM_DEV_OFFLOAD_FWD);
 	REFUSE(out, xso.flags = XFRM_DEV_OFFLOAD_FLAG_ACQ); REFUSE(out, id.proto = IPPROTO_AH);
 	REFUSE(out, props.mode = XFRM_MODE_TRANSPORT); REFUSE(out, props.family = AF_INET6);
-	REFUSE(out, inner_mode.family = AF_INET6); REFUSE(out, aead = NULL);
+	REFUSE(out, inner_mode.family = AF_INET6); REFUSE(out, ealg = NULL);
 	for (int bit = 1; bit < 256; bit <<= 1)
 		if (bit != XFRM_STATE_NOPMTUDISC && bit != XFRM_STATE_AF_UNSPEC)
 			REFUSE(out, props.flags |= bit);
@@ -578,11 +582,12 @@ int main(void)
 	REFUSE(out, coaddr = &p); REFUSE(out, tfcpad = 1); REFUSE(out, security = &p); REFUSE(out, mark.m = 1);
 	REFUSE(out, props.smark.m = 1);
 	in.if_id = 4; assert(!ask_xfrm_params(&in, &p)); in.if_id = 0;	/* VTI */
-	out.aead = NULL; out.ealg = &enc.a; REFUSE(out, if_id = 0);	/* encryption without authentication */
-	out.aalg = &auth.a;
-	assert(!ask_xfrm_params(&out, &p) && !strcmp(p.cipher, "cbc(aes)") && !strcmp(p.auth, "hmac(sha256)"));
-	assert(p.key == (u8 *)enc.a.alg_key && p.key_len == 32 && p.icv_len == 16);
-	assert(p.auth_key == (u8 *)auth.a.alg_key && p.auth_key_len == 32);
+	REFUSE(out, aalg = NULL);	/* encryption without authentication */
+	REFUSE(out, aalg = &short_icv);
+	REFUSE(out, aalg = &other_auth);
+	REFUSE(out, ealg = &ctr);
+	out.aead = &alg.a; out.ealg = NULL; out.aalg = NULL;
+	assert(ask_xfrm_params(&out, &p) == -EOPNOTSUPP);	/* GCM remains refused until its board gate */
 	return 0;
 }
 """
