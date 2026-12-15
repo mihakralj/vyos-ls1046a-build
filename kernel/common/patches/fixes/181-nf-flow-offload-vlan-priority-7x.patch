@@ -1,8 +1,10 @@
 diff --git a/net/netfilter/nf_flow_table_ip.c b/net/netfilter/nf_flow_table_ip.c
-index c8c29a9a1684448621d89b776434a10be0dad954..b9819b26e4c7d4d5a2f03dd25e1db6a76c2a06ca 100644
+index bd1e96eb4fdfb803a2e803357b2824403c11455b..065c0ce31e855ecfb93eb83feccf42a388465ea0 100644
 --- a/net/netfilter/nf_flow_table_ip.c
 +++ b/net/netfilter/nf_flow_table_ip.c
-@@ -45,2 +45,19 @@ static int nf_flow_state_check(struct flow_offload *flow, int proto,
+@@ -465,21 +465,46 @@ static bool nf_flow_skb_encap_protocol(struct nf_flowtable_ctx *ctx,
+ 	return ret;
+ }
  
 +static void nf_flow_vlan_set_ingress_priority(struct sk_buff *skb,
 +					      __be16 proto, u16 vlan_tci)
@@ -21,32 +23,46 @@ index c8c29a9a1684448621d89b776434a10be0dad954..b9819b26e4c7d4d5a2f03dd25e1db6a7
 +#endif
 +}
 +
- static void nf_flow_nat_ip_tcp(struct sk_buff *skb, unsigned int thoff,
-@@ -428,2 +445,4 @@ static void nf_flow_encap_pop(struct nf_flowtable_ctx *ctx,
+ static void nf_flow_encap_pop(struct nf_flowtable_ctx *ctx,
+ 			      struct sk_buff *skb,
+ 			      struct flow_offload_tuple_rhash *tuplehash)
+ {
  	struct vlan_hdr *vlan_hdr;
 +	bool set_priority = tuplehash->tuple.l3proto != AF_INET ||
 +		!READ_ONCE(dev_net(skb->dev)->ipv4.sysctl_ip_fwd_update_priority);
  	int i;
-@@ -432,2 +451,5 @@ static void nf_flow_encap_pop(struct nf_flowtable_ctx *ctx,
+ 
+ 	for (i = 0; i < tuplehash->tuple.encap_num; i++) {
  		if (skb_vlan_tag_present(skb)) {
 +			if (set_priority)
 +				nf_flow_vlan_set_ingress_priority(skb, skb->vlan_proto,
 +								  skb_vlan_tag_get(skb));
  			__vlan_hwaccel_clear_tag(skb);
-@@ -438,2 +460,5 @@ static void nf_flow_encap_pop(struct nf_flowtable_ctx *ctx,
+ 			continue;
+ 		}
+ 		switch (skb->protocol) {
+ 		case htons(ETH_P_8021Q):
  			vlan_hdr = (struct vlan_hdr *)skb->data;
 +			if (set_priority)
 +				nf_flow_vlan_set_ingress_priority(skb, skb->protocol,
 +								  ntohs(vlan_hdr->h_vlan_TCI));
  			skb_pull_rcsum(skb, VLAN_HLEN);
-@@ -518,4 +543,4 @@ static int nf_flow_offload_forward(struct nf_flowtable_ctx *ctx,
+ 			vlan_set_encap_proto(skb, vlan_hdr);
+ 			skb_reset_network_header(skb);
+@@ -563,8 +588,8 @@ static int nf_flow_offload_forward(struct nf_flowtable_ctx *ctx,
+ }
+ 
  /* Similar to skb_vlan_push. */
 -static int nf_flow_vlan_push(struct sk_buff *skb, __be16 proto, u16 id,
 -			     u32 needed_headroom)
 +static int nf_flow_vlan_push(struct sk_buff *skb, struct net_device *outdev,
 +			     __be16 proto, u16 id, u32 needed_headroom)
  {
-@@ -538,2 +563,19 @@ static int nf_flow_vlan_push(struct sk_buff *skb, __be16 proto, u16 id,
+ 	if (skb_vlan_tag_present(skb)) {
+ 		struct vlan_hdr *vhdr;
+@@ -583,6 +608,23 @@ static int nf_flow_vlan_push(struct sk_buff *skb, __be16 proto, u16 id,
+ 		skb->protocol = skb->vlan_proto;
+ 		skb_postpush_rcsum(skb, skb->data, VLAN_HLEN);
  	}
 +#if IS_ENABLED(CONFIG_VLAN_8021Q)
 +	rcu_read_lock();
@@ -66,8 +82,14 @@ index c8c29a9a1684448621d89b776434a10be0dad954..b9819b26e4c7d4d5a2f03dd25e1db6a7
 +	rcu_read_unlock();
 +#endif
  	__vlan_hwaccel_put_tag(skb, proto, id);
-@@ -711,3 +753,3 @@ static int nf_flow_encap_push(struct sk_buff *skb,
+ 
+ 	return 0;
+@@ -788,7 +830,7 @@ static int nf_flow_encap_push(struct sk_buff *skb,
+ 		switch (tuple->encap[i].proto) {
+ 		case htons(ETH_P_8021Q):
  		case htons(ETH_P_8021AD):
 -			if (nf_flow_vlan_push(skb, tuple->encap[i].proto,
 +			if (nf_flow_vlan_push(skb, outdev, tuple->encap[i].proto,
  					      tuple->encap[i].id,
+ 					      needed_headroom) < 0)
+ 				return -1;
