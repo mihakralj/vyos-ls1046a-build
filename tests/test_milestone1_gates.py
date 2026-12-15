@@ -441,7 +441,8 @@ def test_vyos1x_setup_restores_isolated_nose2_and_keeps_completeness_deps():
 
 
 @pytest.mark.host
-def test_vyos1x_hook_patches_files_before_packaging_adjustments(tmp_path):
+@pytest.mark.parametrize("broken_patch", [False, True])
+def test_vyos1x_hook_patches_files_before_packaging_adjustments(tmp_path, broken_patch):
     source = (REPO_ROOT / "bin/ci-setup-vyos1x.sh").read_text(encoding="utf-8")
     hook = re.search(r"^pre_build_hook = '''\n(.*?)\n'''$", source, re.M | re.S)
     assert hook
@@ -475,7 +476,16 @@ def test_vyos1x_hook_patches_files_before_packaging_adjustments(tmp_path):
     makefile.write_text(original_makefile, encoding="utf-8")
     control.write_text(original_control, encoding="utf-8")
 
+    if broken_patch:
+        (staging / "vyos-1x-010-broken.patch").write_text("not a patch\n", encoding="utf-8")
     result = subprocess.run(["bash", "-c", script], cwd=upstream, capture_output=True, text=True)
+    if broken_patch:
+        assert result.returncode != 0
+        assert "::error::vyos-1x-010-broken.patch" in result.stderr
+        assert "vyos-1x-079-test.patch" not in result.stderr
+        assert makefile.read_text(encoding="utf-8") == original_makefile
+        assert control.read_text(encoding="utf-8") == original_control
+        return
     assert result.returncode == 0, result.stderr
     built_makefile = makefile.read_text(encoding="utf-8")
     assert "all: clean\n" in built_makefile
