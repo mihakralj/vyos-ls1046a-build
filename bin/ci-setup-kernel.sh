@@ -879,6 +879,32 @@ else
     echo "ERROR: $NF_FLOW_REVALIDATE_PATCH missing"; exit 1
 fi
 
+# P0-3: retain routed VLAN PCP through software flowtable fallback.
+# 6.18 sends through the VLAN device; 7.3/7.4 push VLAN tags in flowtable.
+NF_FLOW_KERNEL_VERSION=$(
+    . kernel/common/scripts/sync-kernel-version.sh
+    printf '%s\n' "$KERNEL_VERSION"
+)
+NF_FLOW_KERNEL_SERIES=$(cut -d. -f1-2 <<<"${NF_FLOW_KERNEL_VERSION%%-rc*}")
+case "$NF_FLOW_KERNEL_SERIES" in
+    6.18)
+        NF_FLOW_VLAN_PCP_PATCH="$COMMON_FIXES_DIR/180-nf-flow-offload-vlan-ingress-priority.patch"
+        ;;
+    7.3|7.4)
+        NF_FLOW_VLAN_PCP_PATCH="$COMMON_FIXES_DIR/181-nf-flow-offload-vlan-priority-7x.patch"
+        ;;
+    *)
+        echo "::error::No validated routed VLAN PCP patch for kernel $NF_FLOW_KERNEL_VERSION"
+        exit 1
+        ;;
+esac
+if [ -f "$NF_FLOW_VLAN_PCP_PATCH" ]; then
+    echo "### Staging $(basename "$NF_FLOW_VLAN_PCP_PATCH") (P0-3 routed VLAN PCP fallback)"
+    cp "$NF_FLOW_VLAN_PCP_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $NF_FLOW_VLAN_PCP_PATCH missing"; exit 1
+fi
+
 # A flow's route for the direction opposite to the packet was looked up
 # without protocol and ports, so it ignored IPsec policy: after a policy
 # insert, reply packets re-created live flows and the covered direction
