@@ -125,6 +125,9 @@ for package in $packages; do
   #                        DTB ships under the same cache key)
   #                      - bin/ci-build-accel-ppp.sh    (its .deb rides in
   #                        the same cache entry)
+  #                      - KUNIT/KASAN values and kernel/ask/kernel-config,
+  #                        kernel/ask/kasan-config (debug kernels get their
+  #                        own entries)
   #
   # Cache scope: every kernel build. The old "excluded when FLAVOR=ask" gate
   # went away with the flavor split (2026-07-26) — it existed for the ASK 1.x
@@ -254,6 +257,12 @@ for package in $packages; do
       # at insmod (image 2323). Hashing the cert busts the kernel cache on any
       # key change so the kernel is rebuilt to embed the current cert.
       cat "$GITHUB_WORKSPACE/ask-persistent-keys/signing_key.x509" 2>/dev/null
+      # Debug kernels (KUnit/lockdep, KASAN) share every source above with the
+      # production kernel; without these a debug build and the next production
+      # build of the same tree reuse one cache entry (run 49709483926 shipped
+      # the KUnit kernel of run 49707485343).
+      printf "KUNIT=%s KASAN=%s\n" "${KUNIT:-false}" "${KASAN:-false}"
+      find "$GITHUB_WORKSPACE/kernel/ask/kernel-config" "$GITHUB_WORKSPACE/kernel/ask/kasan-config" -type f -print0 2>/dev/null | sort -z | xargs -0 cat 2>/dev/null
     } | sha256sum | cut -c1-16)
     KERNEL_CACHE_ROOT="${RUNNER_TOOL_CACHE:-/tmp}/linux-kernel-cache"
     mkdir -p "$KERNEL_CACHE_ROOT"
