@@ -107,6 +107,16 @@ def boot_gate(boot_id, cmdline, ipsec, steer, features, expected_boot, expected_
             "DUT test interface does not offer ESP hardware offload")
 
 
+def xfrm_mib(path=Path("/proc/net/xfrm_stat")):
+    try:
+        values = dict(line.split() for line in path.read_text().splitlines())
+    except FileNotFoundError:
+        raise GateError("XFRM error counters unavailable; CONFIG_XFRM_STATISTICS is required") from None
+    require({"XfrmInStateProtoError", "XfrmInStateSeqError"} <= values.keys(),
+            "expected receive-side XFRM error accounting not available")
+    return values
+
+
 def connection(local, remote, inner, far_inner, hardware, secret):
     return f"""
 connections {{
@@ -273,6 +283,7 @@ class Side:
     def preflight(self):
         a = self.args
         require(os.geteuid() == 0, "root is required in the reserved network context")
+        xfrm_mib()
         tools = ["ip", "ss", "swanctl", "charon-systemd", "ping"]
         if self.hardware:
             tools += ["ethtool"]
@@ -386,9 +397,7 @@ charon-systemd {{ journal {{ default = -1 }} }}
         a = self.args
         require(BOOT_ID.read_text().strip() == self.boot, "endpoint boot changed during the test")
         children = negotiated(self.swan("--list-sas", "--ike", IKE))
-        mib = dict(line.split() for line in Path("/proc/net/xfrm_stat").read_text().splitlines())
-        require({"XfrmInStateProtoError", "XfrmInStateSeqError"} <= mib.keys(),
-                "expected receive-side XFRM error accounting not available")
+        mib = xfrm_mib()
         return {"children": children, "states": state_rows(self.raw_states(), a.local, a.remote),
                 "mib": {k: int(v) for k, v in mib.items() if k.startswith("XfrmIn")}}
 
@@ -671,6 +680,11 @@ def test_boot_gate_rejects_wrong_image_boot_or_offload():
         actual[index] = wrong
         with pytest.raises(GateError):
             boot_gate(*actual)
+
+
+def test_xfrm_mib_requires_error_counters_before_starting():
+    with pytest.raises(GateError, match="CONFIG_XFRM_STATISTICS"):
+        xfrm_mib(Path("/missing/xfrm_stat"))
 
 
 def test_swanctl_version_is_read_without_a_daemon():
