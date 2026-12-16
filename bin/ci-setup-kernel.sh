@@ -3283,6 +3283,8 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # F-339: flow table on an O/H port (IPsec steering, unused unless enabled).
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_339.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_fe_oh_port.py" "$(pwd)" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_fe_oh_port_setup.py" "$(pwd)" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_ask_steer.py" 2>&1
     # F-340: qman_enqueue() reports a full ring instead of dropping the frame.
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_340.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_qman_enqueue_full.py" "$(pwd)" 2>&1
