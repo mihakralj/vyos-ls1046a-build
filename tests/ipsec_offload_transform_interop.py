@@ -51,7 +51,7 @@ import aiohttp
 import pytest
 import pytest_asyncio
 from _flowtable_qos import dut_ping
-from _flowtable_rig import WAN_IP, artifact_dir, command, console_command
+from _flowtable_rig import WAN_IP, artifact_dir, command, console_command, read
 from _flowtable_service_ipsec import xfrm
 from _flowtable_service_ipsec_replay import xfrm_mib
 from _ipsec_inbound_flow_offload import sec_counter
@@ -503,11 +503,11 @@ async def test_packet_offloaded_cbc_expires_during_traffic(interop, splat_window
 
     before_sec = {name: await caam_counter(name)
                   for name in ("ob_rq_encrypted", "ib_rq_decrypted", "qi_congested", "fault_status")}
-    before_mib = xfrm_mib((await command(ctx.target, ctx.session, "cat", "/proc/net/xfrm_stat"))["stdout"])
+    before_mib = xfrm_mib(await read(ctx.target, ctx.session, "/proc/net/xfrm_stat"))
     added = {}
 
     async def state(direction):
-        return (await command(ctx.target, ctx.session, "ip", "-d", "xfrm", "state", "list", "nokeys",
+        return (await command(ctx.target, ctx.session, "ip", "-d", "-s", "xfrm", "state", "list", "nokeys",
                               *ctx.state(direction, spis[direction])))["stdout"].strip()
 
     try:
@@ -549,7 +549,11 @@ async def test_packet_offloaded_cbc_expires_during_traffic(interop, splat_window
         assert peer_in["failures"] == [0, 0, 0], peer_in
         assert sent == EXPIRY_PROBES, result
         assert 0 < received < sent, ("traffic did not continue across SA expiry", result)
-        assert capture.plaintext == 0, ("protected probes appeared on the wire without ESP", capture.plaintext)
+        # The peer's tunnel-mode SA hands each decrypted probe back to this
+        # interface, where the packet socket sees it once more. One probe sent
+        # in clear, before or after expiry, makes the counts differ.
+        assert capture.plaintext == len(frames), (
+            "protected probes appeared on the wire without ESP", capture.plaintext, len(frames))
         assert capture.last_seen is not None
         last_esp_age = capture.last_seen - added["out"]
         # XFRM add_time has one-second granularity, and the runner time is
@@ -563,7 +567,7 @@ async def test_packet_offloaded_cbc_expires_during_traffic(interop, splat_window
             ctx.states[:] = [(agent, held) for agent, held in ctx.states
                              if not (agent is ctx.target and held == identity)]
 
-        after_mib = xfrm_mib((await command(ctx.target, ctx.session, "cat", "/proc/net/xfrm_stat"))["stdout"])
+        after_mib = xfrm_mib(await read(ctx.target, ctx.session, "/proc/net/xfrm_stat"))
         after_sec = {name: await caam_counter(name)
                      for name in ("ob_rq_encrypted", "ib_rq_decrypted", "qi_congested", "fault_status")}
         assert after_sec["ob_rq_encrypted"] > before_sec["ob_rq_encrypted"], (before_sec, after_sec)
@@ -571,8 +575,8 @@ async def test_packet_offloaded_cbc_expires_during_traffic(interop, splat_window
         assert after_sec["qi_congested"] == 0 and after_sec["fault_status"] == before_sec["fault_status"], (
             before_sec, after_sec)
 
-        warnings = await command(
-            ctx.target, ctx.session, "journalctl", "-k", "-b", "--no-pager", "-g",
+        warnings = await console_command(
+            ctx.console, "journalctl", "-q", "-k", "-b", "--no-pager", "-g",
             "ESP SA on FQ.*did not stop|flows of a deleted SA remain", check=False)
         assert warnings["rc"] in (0, 1) and not warnings["stdout"].strip(), warnings
         ctx.record("ipsec-cbc-expiry-under-traffic", {
