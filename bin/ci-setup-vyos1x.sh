@@ -92,25 +92,10 @@ cp -a data/vyos-1x-files "$PATCH_STAGING/"
 # install in lb chroot. Verified failure mode in run 25706953044 (2026-05-12).
 # Literal '''...''' passes the body through verbatim, so bash receives \"
 # unmolested and converts it to " correctly.
-# vyos-1x is PINNED to an upstream commit the data/vyos-1x-* patch stack was
-# regenerated and checked against, so a build is reproducible and upstream
-# drift shows up in patch-rot-check.yml instead of a silent rebuild (the CI
-# cache key once held the literal word "rolling" and hid T3871 for days).
-# 2026-12-06: moved from 908f67c4f to f307bdf31 (rolling HEAD, +175 commits):
-# upstream T9638 superseded 015 (lscpu --json on ARM64) and T9635 superseded
-# 060 (image_installer kdump auto default), both retired; upstream T6513 took
-# interfaces/35-to-36 so our ASK2 migrations moved to 36-to-37/37-to-38
-# (37-to-38 runs both 34-to-35 and 35-to-36 idempotently for upgrades from
-# older LS1046A configs); refreshed 010, 031 (moved ASK/VPP mutex read into
-# get_config for test_configd_inspect), and 059. Move the pin only with the
-# whole stack re-checked (git apply --3way, in order) and a board install
-# verified (eth0 must stay the management port).
-VYOS1X_COMMIT=f307bdf31965576ca0e775dcb071d8309063a7ae
-VYOS1X_COMMIT_DATE=2026-12-03T14:25:06+02:00
-# Both channels build vyos-1x's rolling HEAD at build time (-rolling: what
-# upstream has now; -trixie: the latest). The pin above is the commit the
-# stack was last checked on, for host tests. A patch that no longer applies
-# stops the build (see the apply loop below).
+# Reference for host replay and patch-rot checks, not a build pin or a board
+# qualification. Rolling builds the upstream rolling HEAD resolved below.
+VYOS1X_COMMIT=d76ec78ef2ffde3c3d37042ce3654022cf8bd5e0
+VYOS1X_COMMIT_DATE=2026-12-15T20:53:40+02:00
 VYOS1X_COMMIT=$(git ls-remote https://github.com/vyos/vyos-1x.git refs/heads/rolling | cut -f1)
 [[ "$VYOS1X_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot resolve vyos-1x rolling HEAD"; exit 1; }
 echo "### ${RELEASE_CHANNEL:-trixie}: vyos-1x rolling HEAD $VYOS1X_COMMIT"
@@ -148,7 +133,6 @@ ignore-patterns=.*\\.graphql$,.*\\.tmpl$
 [MESSAGES CONTROL]
 disable=E0602,E0611,E1111,possibly-used-before-assignment,assigning-from-no-return
 PYLINTRC
-  patch_fail=0
   # Drop a .gitattributes that wires Mergiraf as the merge driver for
   # source-language files. git apply --3way only consults attributes in
   # the target tree, so this MUST live inside the upstream clone.
@@ -181,7 +165,7 @@ GITATTR
     fi
     if ! git apply --3way --whitespace=nowarn "$p"; then
       echo "::error::$(basename $p) failed to apply with --3way — context drift, refresh patch" >&2
-      patch_fail=1
+      exit 1
     fi
   done
   # Keep tracked files in sync with the index until git apply --3way is done.
@@ -204,7 +188,7 @@ GITATTR
   grep -c 'min_cpus.*2' python/vyos/vpp/config_resource_checks/resource_defaults.py || echo "MISSING: min_cpus 2 in resource_defaults.py"
   if grep -qE '_dpaa_unbind_ifaces|vpp-dpaa-unbound|DPDK DPAA PMD' src/conf_mode/vpp.py; then
     echo "::error::legacy DPAA PMD unbind path is still present in vpp.py" >&2
-    patch_fail=1
+    exit 1
   fi
   # T-OA-B3: Run the upstream vyos-1x nose2 unit-test suite inside an isolated
   # network namespace (`unshare --net`) so tests/test_utils_network.py's
@@ -215,17 +199,6 @@ GITATTR
   sed -i 's|^\tPYTHONPATH=python/ python3 -m nose2.*|\tunshare --net bash -ec "ip link set lo up \&\& PYTHONPATH=python/ python3 -m nose2 -v"|' Makefile
   echo "### VERIFY: Makefile test target (isolated netns nose2):"
   grep -A2 '^test:' Makefile | head -4
-  # NOTE: a trailing `[ X ] && cmd && exit 1` chain returns 1 when the test
-  # is FALSE (patch_fail=0), and as the LAST statement in the hook that 1
-  # becomes the script's exit status — vyos-build then logs "pre_build_hook
-  # failed" and aborts the rebuild, leaving any stale vyos-1x.deb from a
-  # prior successful run on the self-hosted runner to be picked up by lb
-  # chroot_install (with its un-stripped jool / nat-rtsp deps). Use a
-  # proper if-block and an explicit `exit 0` on the success path.
-  if [ $patch_fail -eq 1 ]; then
-    echo "ERROR: some patches failed — check build output" >&2
-    exit 1
-  fi
   exit 0
 '''
 EOF

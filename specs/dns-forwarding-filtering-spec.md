@@ -35,33 +35,33 @@ evidence that a list is active.
 Excluded from v1: hosts/plain/adblock imports, AXFR/IXFR, IP/client/NS
 triggers, feed-defined actions other than NXDOMAIN, per-client policies,
 automatic HA list replication, forced DNS interception, and external query
-logging. Blocking applies only to clients using this forwarding service; it
+logging or blocked-query history. Blocking applies only to clients using this forwarding service; it
 is not a firewall or a malware-detection guarantee.
 
 ## 2. Configuration and policy
 
 All paths are relative to `service dns forwarding filtering`. Defaults apply
-only inside a configured subtree. No lists, worker, listener or query history
-are enabled by default. Existing DNS configs need no migration.
+only inside a configured subtree. No lists or worker are enabled by default.
+Existing non-filtering DNS configs need no migration.
 
 | Node | Type and validation | Default |
 | --- | --- | --- |
 | `list <name>` | Tag matching `[a-z0-9][a-z0-9-]{0,31}`; at most eight named lists, including disabled lists. | None |
 | `list <name> url <https-url>` | Required, including for disabled lists. Direct HTTPS DNS hostname on port 443 (implicit or explicit), path and optional query, at most 2,048 ASCII bytes. No credentials, fragment, IP literal, or characters invalid in an HTTPS URI. | None |
-| `list <name> update-interval <minutes>` | Integer, 5–10,080. The scheduler uses this interval, not the SOA refresh field. | 480 |
-| `list <name> max-size <MiB>` | Integer, 1–32. Applies to received wire-body bytes, before parsing. CLI help says MiB (1,048,576 bytes). | 32 |
+| `list <name> update-interval <hours>` | Integer, 1–168. The scheduler uses this interval, not the SOA refresh field. | 8 |
+| `list <name> max-size <MiB>` | Integer, 1–32. Applies to received wire-body bytes before parsing. Configured limits, including disabled feeds, must total at most 64 MiB. | 8 |
 | `list <name> disable` | Presence flag. Stops updates and removes the policy from the resolver without discarding compatible accepted data. | Absent |
 | `allow-domain <name>` and `block-domain <name>` | Multi-value. Case-insensitive ASCII DNS names, including IDNA A-labels, with optional final dot; optional complete first-label `*.`. Normalize and deduplicate within each set. At most 4,096 distinct entries across the two sets. | Empty |
-| `logging enable` | Presence flag. Enables only the local, bounded, volatile blocked-response history in §6. | Absent |
 
 Reject empty/root names, bare `*`, partial wildcards, DNS/zonefile escapes,
-non-LDH labels, and names that cannot be represented under the generated
+labels with characters other than ASCII letters, digits, hyphens and
+underscores, and names that cannot be represented under the generated
 zone apex within DNS wire limits. A wildcard matches descendants at any
 depth, not the base name. To include the base, configure both forms.
 
 ```text
 set service dns forwarding filtering list hagezi-pro url 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/rpz/pro.txt'
-set service dns forwarding filtering list hagezi-pro update-interval '480'
+set service dns forwarding filtering list hagezi-pro update-interval '8'
 set service dns forwarding filtering list hagezi-pro max-size '32'
 set service dns forwarding filtering allow-domain 'needed.example.com'
 set service dns forwarding filtering block-domain 'ads.example.net'
@@ -118,8 +118,8 @@ rule and download limits even when they fit individually.
 | [nextgridit-team/DNS_Blocking](https://github.com/nextgridit-team/DNS_Blocking) | [Malware RPZ category](https://raw.githubusercontent.com/nextgridit-team/DNS_Blocking/main/rpz/categories/malware.rpz). The larger combined Security RPZ contains owners outside Frontier's length limit; use the category above. |
 | [Phishing Army](https://phishing.army/downloads/) | [Phishing Army RPZ](https://phishing.army/download/phishing-army-rpz.zone). The file URL uses `/download/`; `/downloads/` is the format index. |
 
-On the router, `show dns forwarding filtering sources` displays the RPZ
-format and feed examples without requiring filtering to be configured.
+On the router, `show dns forwarding filtering sources` describes the
+supported RPZ format without requiring filtering to be configured.
 
 ## 3. Ingestion and scheduling
 
@@ -167,9 +167,10 @@ Accept a bounded DNS master-file subset: ASCII records, UTF-8 comments,
 parenthesized SOA, optional `$TTL` and one opening `$ORIGIN`, one SOA and at
 least one apex NS, and only IN QNAME `CNAME .` policy records. An omitted
 origin with an `@` SOA (the ticket's feed) is valid. Normalize policy owners
-relative to the feed's apex. Reject out-of-zone owners, non-QNAME RPZ
-namespaces, other RR types/actions, unrecognized directives including
-`$INCLUDE`/`$GENERATE`, markup, and a file with no policy entries. Count
+relative to the feed's apex. Skip unsupported well-formed CNAME actions and
+non-QNAME blocking triggers. Reject out-of-zone owners, malformed records,
+unsupported RR types, unrecognized directives including `$INCLUDE`/`$GENERATE`,
+markup, and a file with no supported policy entries. Count
 unique exact or wildcard rules separately; deduplicate identical records.
 Use the distro's `python3-dnspython` for DNS name/RR parsing, with a bounded
 streaming reader, not a full in-memory zone in the coordinator. Generate
@@ -223,19 +224,17 @@ peer and verify its own loaded state before relying on failover.
    the config generation and normalized feed identity before fetching.
    Under the lock recheck the apply barrier, running desired state and
    aggregate budget; discard late results from a disabled, removed or
-   superseded config. File writes for commit and worker publication, and
-   hostsd Lua reloads, serialize on a shared lock. The policy reload and
-   witness run outside it, because they take minutes at millions of rules.
+   superseded config. Conf-mode and the worker serialize publication with
+   a shared lock. Live reloads and policy verification use a separate
+   Recursor lock so the publication lock need not be held during a reload.
    Before it promotes or restores, a publisher retakes the lock and confirms
    it still owns the publication: no foreign apply barrier, an unchanged
    desired generation (worker), its own journal token, and its own include
-   bytes. Otherwise it stops as superseded and writes nothing. hostsd sends
-   `reload-lua-config` only when its own Lua changed, and `reload-zones`
-   only when forward zones changed. It retries an unacknowledged command on
-   the next apply. DNS conf-mode must not call hostsd while
-   holding a lock that the hostsd request will acquire. Fence background
-   publication across an ordinary DNS apply; ordinary hostsd changes continue
-   to use the last stable RPZ include.
+   bytes. Otherwise it stops as superseded and writes nothing. Hostsd
+   replaces its Lua and forward-zone files atomically and queues the
+   corresponding reload only when a file changes. Its background thread
+   retries unacknowledged commands on the next apply. A DNS apply barrier
+   fences background publication during an ordinary DNS commit.
 2. Build a complete immutable runtime generation and publish its include
    atomically at a stable path read by the base DNS Lua template. Preserve
    trust anchors, hostsd and `zone-cache` from the base template. Only the
@@ -276,21 +275,16 @@ peer and verify its own loaded state before relying on failover.
    doubling to 30 min) within one config generation; a new commit resets it.
    If no eligible policy can be loaded, DNS still starts and the error is
    visible. Removing the filtering subtree publishes and verifies an empty
-   policy before stopping its timer and history; removing DNS forwarding
+   policy before stopping its timer; removing DNS forwarding
    also stops Recursor via the existing lifecycle. Neither action may
    permit a stale worker to republish a removed policy.
 
-Do not globally flush caches for routine list refreshes. Before 5.5 the
-packet cache can continue serving old positive or negative answers after a
-successful live policy change, including removal. After local-rule changes
-request targeted wipes for the changed names (a subtree for wildcards), up
-to 256 names per commit. Larger changes, alias dependencies and full-feed
-refreshes rely on normal cache expiry, unless the operator explicitly runs
-the existing `reset dns forwarding domain <name>` or `reset dns forwarding all`
-commands. A failed wipe is a cache warning, not a failed load. Report cache
-behavior, not immediate client-visible convergence. On 5.5 or newer test
-native QNAME cache invalidation separately, including deletion; do not
-assume it clears all older or client-cached answers.
+After verifying a live policy change or rollback, clear the resolver's
+cache with `rec_control wipe-cache '.$'` before reporting it active. A Lua
+reload alone can leave both positive and negative answers in the packet
+cache. A whole-cache wipe covers wildcard and alias dependencies as well as
+feed changes; an unchanged policy does not need a wipe. Treat a failed wipe
+as an activation failure. Client caches are unaffected.
 
 ## 5. Operator contract
 
@@ -299,7 +293,6 @@ show dns forwarding filtering sources
 show dns forwarding filtering lists
 show dns forwarding filtering list hagezi-pro
 show dns forwarding filtering statistics
-show dns forwarding filtering blocked count 20
 update dns forwarding filtering list hagezi-pro
 ```
 
@@ -312,8 +305,7 @@ raw interface. Stable fields:
 | View | Contract |
 | --- | --- |
 | `lists` / `list` | `name`, `state`, `refresh_in_progress`, `refresh_queued`, `rule_count`, `download_bytes`, `zone_bytes`, `loaded_serial` (publisher SOA of the verified artifact), `last_attempt_at`, `last_success_at`, `loaded_at`, `next_refresh_at`, `last_error` (`code`, sanitized `message`, `at`). Null if not known/not applicable. Include effective interval and max size in `list`. `last_success_at` advances on an accepted first load, replacement, unchanged body or valid 304; `loaded_at` changes only when application is verified. |
-| `statistics` | Per-resolver-epoch total `queries`, `block_policy_evaluations` and per-list `policy_hits` when supported, plus the counter scope and cache-coverage caveat. Read native control statistics, including `policy-result-nxdomain` and `policy-hits-rpz-*` where present. Counts are not query histories; cached responses may not increment policy-evaluation counters. Label missing/ambiguous values unavailable, not zero, and do not subtract evaluations from total queries to invent an allowed/answered count. Exclude passthrough from per-feed blocks and separate local blocks where supported. |
-| `blocked` | Only when configured and authorized. Newest first, default `20`, valid range `1..200`. Each observed blocked response records UTC timestamp, escaped QNAME, QTYPE, stable policy/list ID and masked client network. Return collector health and loss/coverage separately from an empty result. |
+| `statistics` | Per-resolver-epoch total `queries`, `block_policy_evaluations` and `policy_matches`, plus the counter scope and cache-coverage caveat (raw schema version 2). Read `get-all` for `questions` and `policy-result-nxdomain`, and `rec_control get policy-hits` for the match total: `get-all` omits that labelled counter, and the control socket has no per-policy counters on 4.8.8 or 5.4.9. The match total includes allow (passthru) matches; label it as block and allow. Counts are not query histories; cached responses may not increment policy-evaluation counters. Label missing/ambiguous values unavailable, not zero, and do not subtract evaluations from total queries to invent an allowed/answered count. |
 | `update` | Return the named queue result (`queued`, `already queued`, or `running`). Never stores URL overrides or claims that a policy has loaded; inspect list status for completion. |
 
 `state` is `disabled`, `pending` (eligible, no verified first load and
@@ -324,7 +316,7 @@ verified). A missing metric is not a missing zone. A failed update that
 retains the old policy still shows the old serial, size and count. Apply
 the same contract to CLI and raw reads. No VyView integration is shipped
 in this repository. Any future integration may consume redacted list and
-statistics data only, not update commands or query history.
+statistics data only, not update commands.
 
 Commit and save the configuration above on an image with T9806. Check
 `show dns forwarding filtering list hagezi-pro` for `active`; a first load
@@ -334,45 +326,15 @@ failure. For maintenance, `set service dns forwarding filtering list
 hagezi-pro disable` withdraws that list but keeps its cache. `delete service
 dns forwarding filtering list hagezi-pro` removes the list and its cache.
 `delete service dns forwarding filtering` removes the entire feature
-configuration. Commit each change; if needed, clear an affected name's
-resolver cache and allow client caches to expire. Repeat setup and verification
+configuration. Commit each change and allow client caches to expire. Repeat setup and verification
 on each VRRP peer; cached policies are not replicated.
-
-## 6. Private, opt-in history
-
-Use Recursor's native tagged response-only protobuf export into a dedicated
-loopback-only, systemd-owned TCP listener. Do not enable a Recursor webserver
-or advertise a new management endpoint. Hold the listener socket while the
-feature is enabled so a collector restart cannot redirect logs to another
-process. Enable export only after verifying the listener is owned by the
-feature. Configure nonblocking/asynchronous reconnect and bounded exporter
-queues. Reject malformed or oversized 16-bit-length frames in a bounded
-unprivileged Python collector, with connection and read limits. Decode just
-the required Recursor protobuf fields with a bounded Python decoder, rather
-than generating or installing a separate schema binding. Keep only
-`NXDOMAIN` policy actions from owned block zones; ordinary NXDOMAIN and
-local allows never appear in the history. Apply IPv4 `/24` and IPv6 `/56`
-masking in Recursor and again before retaining an event. This is a
-best-effort diagnostic stream, not an audit trail or a second source of
-lifetime counters.
-
-Keep at most 1,024 events in RAM and no older than 15 minutes. Do not
-write events to disk, syslog, stdout or crash dumps; clear the ring when
-logging or DNS is disabled or the collector restarts. Serve it only through
-an authorized interactive CLI read path over a private Unix socket. Use
-`set service dns forwarding filtering logging enable` and commit to enable
-it, or delete that node and commit to turn it off and clear the history.
-Collector failures,
-overflows or unsupported export surface as degraded/unavailable history and
-do not block DNS, updates or statistics. Do not expose addresses, names, or
-the history through VyView or a new HTTP API.
 
 ## References
 
 - [T9806 issue and prototype](https://vyos.dev/T9806)
 - [PowerDNS RPZ evaluation, settings and cache behavior](https://doc.powerdns.com/recursor/lua-config/rpz.html)
 - [PowerDNS local control commands and dump caveats](https://doc.powerdns.com/recursor/manpages/rec_control.1.html)
-- [PowerDNS Recursor metrics](https://doc.powerdns.com/recursor/metrics.html) and [protobuf events](https://doc.powerdns.com/recursor/lua-config/protobuf.html)
+- [PowerDNS Recursor metrics](https://doc.powerdns.com/recursor/metrics.html)
 - [Recursor 4.8.8 file loader](https://github.com/PowerDNS/pdns/blob/rec-4.8.8/pdns/rpzloader.cc) and [Recursor 5.4.0 activation](https://github.com/PowerDNS/pdns/blob/rec-5.4.0/pdns/recursordist/rec-main.cc)
 - [VyOS forwarding conf-mode](https://github.com/vyos/vyos-1x/blob/f307bdf31965576ca0e775dcb071d8309063a7ae/src/conf_mode/service_dns_forwarding.py) and [hostsd reload path](https://github.com/vyos/vyos-1x/blob/f307bdf31965576ca0e775dcb071d8309063a7ae/src/services/vyos-hostsd) at the rolling patch baseline
 - [Frontier vyos-1x build and overlay rules](../data/AGENTS.md)

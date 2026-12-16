@@ -21,7 +21,8 @@
 #   5. every flow must finish with data delivered (iperf3 received bytes > 0, no iperf3 error).
 # Every DRAIN_EVERY cycles and at the end: delete the test conntrack entries, then the record count
 # must return to the baseline within DRAIN_S and MURAM `used` must equal the baseline.
-# Every cycle: new kernel errors (journal cursor) stop the run. At the end: pcd-snapshot diff.
+# Every cycle: new kernel errors (journal cursor) stop the run. PASS requires all requested
+# cycles to complete and the final drain and pcd-snapshot diff to pass.
 #
 # The flows are TCP at RATE per flow (default 100M): no flood, as the plan requires. A full
 # gate run is CYCLES=10000 (about 30 s per cycle, ~3.5 days); start with the default 20.
@@ -42,6 +43,7 @@ UP_S=${UP_S:-60}; DOWN_HOLD=${DOWN_HOLD:-1}; DRAIN_EVERY=${DRAIN_EVERY:-10}; DRA
 # a server-side kill waits for the DUT pppd redial (holdoff up to 30 s): its flows must outlast it
 SERVER_TRAFFIC_S=${SERVER_TRAFFIC_S:-$((TRAFFIC_S+UP_S))}
 RUN_ON=${RUN_ON:-agent}; RIG_NS=${RIG_NS:-}
+[[ $CYCLES =~ ^[1-9][0-9]*$ ]] || { echo "CYCLES must be a positive decimal integer" >&2; exit 2; }
 case $MODE in client|server|mix|kill) ;; *) echo "MODE must be client, server, mix or kill" >&2; exit 2 ;; esac
 [ "$TRAFFIC_S" -ge $((4+2*HW_WIN+DOWN_HOLD+15)) ] || { echo "TRAFFIC_S too short for proof + flap + reconnect" >&2; exit 2; }
 [ "$RUN_ON" = dell2 ] || rig_require GEN2
@@ -159,7 +161,7 @@ echo "baseline: records $base_recs, MURAM used $base_muram, session $(sid), mode
 servers
 
 printf '%5s %6s %-6s %-9s %-9s %8s %8s %5s %5s %7s %4s %s\n' cycle t_s how sid_pre sid_post hw_pre hw_post r_up r_dn muram err note
-t0=$(date +%s); stop=""; reused=0; changed=0
+t0=$(date +%s); stop=""; reused=0; changed=0; completed=0
 for c in $(seq 1 "$CYCLES"); do
   note=""
   how=client; { [ "$MODE" = server ] || { [ "$MODE" = mix ] && [ $((c % SERVER_EVERY)) = 0 ]; }; } && how=server
@@ -201,8 +203,12 @@ for c in $(seq 1 "$CYCLES"); do
     [ "${ko_w:-0}" -gt 0 ] 2>/dev/null || stop=${stop:-"no kernel forwarding while pppoe_offload=0"}
     [ "$s0" = "$s1" ] || stop=${stop:-"session ID changed across the kill switch"}
   fi
-  [ -n "$stop" ] && { echo "STOP at cycle $c: $stop"; FAILS=$((FAILS+1)); break; }
+  [ -z "$stop" ] || break
+  completed=$c
 done
+[ -z "$stop" ] || echo "STOP at cycle $c: $stop"
+echo "cycles completed: $completed/$CYCLES"
+[ "$completed" = "$CYCLES" ] || FAILS=$((FAILS+1))
 echo "session IDs: changed on $changed cycle(s), same ID on $reused cycle(s)"
 
 echo "== final drain"

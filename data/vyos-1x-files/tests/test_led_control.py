@@ -226,6 +226,22 @@ class LedTests(unittest.TestCase):
             self.assertEqual((path / 'trigger').read_text(), 'none')
             self.assertEqual((path / 'brightness').read_text(), str(value))
 
+    def test_off_writes_even_when_sysfs_reads_zero(self):
+        # sysfs brightness is the kernel's cached value, not the chip's: after
+        # probe it reads 0 while a PWM value set before Linux can still be lit.
+        self.devices()
+        written = []
+        real = Path.write_text
+
+        def record(path, text, *args, **kwargs):
+            if path.name == 'brightness':
+                written.append((path.parent.name, text))
+            return real(path, text, *args, **kwargs)
+
+        with patch.object(Path, 'write_text', autospec=True, side_effect=record):
+            led.apply_state({'mode': 'off'})
+        self.assertEqual(sorted(written), sorted((f'status:{c}', '0') for c in led.CHANNELS))
+
     def test_off_and_transition_to_auto(self):
         self.devices()
         led.apply_state({'mode': 'off'})
@@ -993,11 +1009,21 @@ class LedTests(unittest.TestCase):
         self.assertEqual(json.loads(self.state.read_text()), {'mode': 'auto'})
         self.assertEqual((self.leds / 'status:red' / 'trigger').read_text(), 'timer')
 
-    def test_unchanged_fixed_state_does_not_rewrite_sysfs(self):
+    def test_unchanged_fixed_state_reasserts_brightness_only(self):
         self.devices()
         led.apply_state({'mode': 'fixed', 'color': '12345678'})
-        with patch.object(Path, 'write_text', side_effect=AssertionError('unexpected sysfs write')):
+        written = []
+        real = Path.write_text
+
+        def record(path, text, *args, **kwargs):
+            if path.name != 'brightness':
+                raise AssertionError(f'unexpected write to {path}')
+            written.append((path.parent.name, text))
+            return real(path, text, *args, **kwargs)
+
+        with patch.object(Path, 'write_text', autospec=True, side_effect=record):
             led.apply_state()
+        self.assertEqual(written, [(f'status:{c}', str(v)) for c, v in zip(led.CHANNELS, (18, 52, 86, 120))])
 
     def test_rollback_failure_reports_both_errors(self):
         self.devices()

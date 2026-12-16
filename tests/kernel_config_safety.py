@@ -196,3 +196,37 @@ def test_dev_build_rejects_unresolved_stage_only_config(tmp_path):
     assert result.returncode != 0
     assert "STAGE_ONLY=1 cannot be used for a kernel build" in result.stderr
     assert "unexpected staging" not in result.stderr
+
+
+PACKAGES = SETUP.parent / "ci-build-packages.sh"
+
+
+def kernel_cache_hash(workspace, **env):
+    source = PACKAGES.read_text()
+    block = "KERNEL_HASH=$( {" + source.split("KERNEL_HASH=$( {", 1)[1].split(
+        "| sha256sum | cut -c1-16)", 1)[0] + "| sha256sum | cut -c1-16)"
+    result = subprocess.run(
+        ["bash", "-c", block + '\nprintf %s "$KERNEL_HASH"'],
+        env={"PATH": os.environ["PATH"], "GITHUB_WORKSPACE": str(workspace), **env},
+        text=True, capture_output=True, check=True,
+    )
+    return result.stdout
+
+
+def test_kernel_cache_key_separates_debug_builds(tmp_path):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin/ci-build-packages.sh").write_text(PACKAGES.read_text())
+    for name in ("kernel-config/90-kunit.config", "kasan-config/91-kasan.config"):
+        (tmp_path / "kernel/ask" / name).parent.mkdir(parents=True)
+        (tmp_path / "kernel/ask" / name).write_text("CONFIG_A=y\n")
+    keys = {
+        (kunit, kasan): kernel_cache_hash(tmp_path, KUNIT=kunit, KASAN=kasan)
+        for kunit in ("false", "true") for kasan in ("false", "true")
+    }
+    assert len(set(keys.values())) == 4, keys
+    assert kernel_cache_hash(tmp_path) == keys[("false", "false")]
+
+    for name in ("kernel-config/90-kunit.config", "kasan-config/91-kasan.config"):
+        before = kernel_cache_hash(tmp_path, KUNIT="true", KASAN="true")
+        (tmp_path / "kernel/ask" / name).write_text("CONFIG_B=y\n")
+        assert kernel_cache_hash(tmp_path, KUNIT="true", KASAN="true") != before, name

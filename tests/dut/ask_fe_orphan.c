@@ -1,4 +1,4 @@
-/* Host mocks for ask.ko's retained FE-delete owner (F-269 caller side). */
+/* Host mocks for ask.ko's retained FE-delete owner and G3 global revocation. */
 #include <assert.h>
 #include <errno.h>
 #include <pthread.h>
@@ -18,6 +18,7 @@ typedef struct { int counter; } atomic_t;
 #define ATOMIC_INIT(v) { (v) }
 static void atomic_inc(atomic_t *a) { a->counter++; }
 static int atomic_read(const atomic_t *a) { return a->counter; }
+static void atomic_set(atomic_t *a, int v) { a->counter = v; }
 
 struct list_head { struct list_head *next, *prev; };
 #define LIST_HEAD(n) struct list_head n = { &(n), &(n) }
@@ -184,6 +185,7 @@ static void ask_fe_build_key_dual(const struct ask_flow_key *key,
 static int del_rc[256], del_calls[256], add_calls;
 static bool replacement_present[256];
 static u64 replacement_token[256];
+static void (*before_fe_delete)(void);
 static int fman_pcd_fe_flow_del_identified(struct fman *fm, u8 port, u8 *k,
 					   u8 len, u64 token)
 {
@@ -191,6 +193,8 @@ static int fman_pcd_fe_flow_del_identified(struct fman *fm, u8 port, u8 *k,
 	assert(len == ASK_FE_KEY_SIZE_DUAL);
 	assert(owner_guard);
 	lockdep_assert_held(owner_guard);
+	if (before_fe_delete)
+		before_fe_delete();
 	del_calls[k[0]]++;
 	if (pause_delete && k[0] == 3)
 		pause_operation();
@@ -236,7 +240,7 @@ struct ask_flow {
 	bool hw_backed;
 	int hw_fallback_rc;	/* why a software-fallback record has no FE entry */
 };
-struct ask_flow_table { int unused; };
+struct ask_flow_table { atomic_t num_hw_backed; };
 static struct ask_flow_table flush_table;
 static struct ask_flow flush_flow;
 static bool flush_owner_present;
@@ -335,6 +339,8 @@ static int ask_flow_remove_owned_identified(struct ask_flow_table *t, u64 cookie
 	delete_calls_at_removal = del_calls[flush_flow.key.id];
 	sw_removals++;
 	flush_owner_present = false;
+	if (flush_flow.hw_backed)
+		atomic_set(&t->num_hw_backed, 0);
 	return 0;
 }
 
@@ -393,6 +399,129 @@ static int nf_flow_table_revoke_match(struct net *net,
 
 #include "ask_fe_flush_body.h"
 #include "ask_fe_nat_frag_flush_body.h"
+
+/* G3 fixture has one tracked owner and a successful software-only sweep. */
+struct xarray { unsigned long cookie; };
+static struct xarray ask_flow_owner_block;
+#define xa_for_each(xa, index, entry) \
+	for ((index) = (xa)->cookie; (index) && ((entry) = (xa)); (index) = 0)
+static void xa_erase(struct xarray *xa, unsigned long cookie)
+{
+	assert(xa->cookie == cookie);
+	xa->cookie = 0;
+}
+static u64 ask_flow_gen_current(struct ask_flow_table *t, u64 cookie)
+{
+	assert(t == &flush_table && cookie == flush_flow.cookie);
+	return current_generation;
+}
+
+#define U32_MAX UINT32_MAX
+#define U64_MAX UINT64_MAX
+#define EXPORT_SYMBOL_GPL(sym)
+#define DEFINE_SPINLOCK(n) DEFINE_MUTEX(n)
+#define spin_lock_bh(m) mutex_lock(m)
+#define spin_unlock_bh(m) mutex_unlock(m)
+enum ask_g3_subsys { ASK_G3_FIB, ASK_G3_DEV, ASK_G3_FDB };
+struct sk_buff;
+struct genl_info;
+
+static unsigned int pending_drains, sw_sweeps;
+static void ask_flow_pending_drain_all(void)
+{
+	assert(nf_fence_depth == 1 && nf_fence_rcu_syncs > 0);
+	pending_drains++;
+}
+static int nf_flow_table_revoke_all(struct net *net, bool wait_hw,
+				    unsigned int *unresolved)
+{
+	assert(net == &init_net && wait_hw);
+	sw_sweeps++;
+	assert(pending_drains == sw_sweeps);
+	return nf_flow_table_revoke_match(net, NULL, NULL, wait_hw, unresolved);
+}
+static int dpaa_wgfp_policy_revoke(void) { return 0; }
+
+#include "ask_fe_g3_body.h"
+
+static void check_g3_fenced_before_delete(void)
+{
+	assert(sw_sweeps == 1 && nf_fence_depth == 1);
+	assert(ask_flow_policy_admission_fenced());
+	assert(ask_policy_epoch_snapshot(NULL) == -EAGAIN);
+}
+
+static void check_g3_flush_flows(bool fail_delete)
+{
+	const u8 id = 16;
+	u64 before, after;
+	u8 state;
+	u32 unresolved;
+
+	flush_flow = (struct ask_flow) {
+		.key = { .port_id = 0x10, .id = id, .nat_flags = ASK_NATF_SNAT },
+		.cookie = 16, .fe_token = 160, .generation = 4,
+		.hw_backed = true,
+	};
+	flush_owner_present = true;
+	current_generation = flush_flow.generation;
+	ask_flow_owner_block.cookie = flush_flow.cookie;
+	atomic_set(&flush_table.num_hw_backed, 1);
+	replacement_present[id] = true;
+	replacement_token[id] = flush_flow.fe_token;
+	del_rc[id] = fail_delete ? -ETIMEDOUT : 0;
+	allocator_expect_lock = false;
+	before_fe_delete = check_g3_fenced_before_delete;
+
+	assert(ask_policy_epoch_snapshot(&before) == 0);
+	assert(ask_genl_flush_flows_doit(NULL, NULL) == (fail_delete ? -EBUSY : 0));
+	assert(sw_sweeps == 1 && del_calls[id] == 1 && pending_drops == 1);
+	assert(nf_fence_depth_at_revoke == 1);
+	ask_policy_get_telemetry(&after, &state, &unresolved);
+	assert(after > before && !ask_policy_epoch_is_current(before));
+
+	if (!fail_delete) {
+		assert(state == ASK_REVOKE_RETIRED && unresolved == 0);
+		assert(!replacement_present[id] && !flush_owner_present);
+		assert(!ask_flow_owner_block.cookie && generation_releases == 1);
+		assert(nf_fence_depth == 0 && !ask_flow_policy_admission_fenced());
+		assert(ask_policy_epoch_snapshot(NULL) == 0);
+	} else {
+		struct ask_fe_orphan *orphan;
+		struct fman_pcd_fe_flow_action action = { .owner_token = 161 };
+
+		assert(state == ASK_REVOKE_UNRESOLVED && unresolved > 0);
+		assert(nf_fence_depth == 1 && ask_flow_policy_admission_fenced());
+		assert(ask_policy_epoch_snapshot(NULL) == -EBUSY);
+		assert(replacement_present[id] && replacement_token[id] == flush_flow.fe_token);
+		assert(flush_owner_present && generation_tombstoned && !sw_removals);
+		assert(ask_flow_owner_block.cookie == flush_flow.cookie && !generation_releases);
+		assert(ask_fe_orphan_count == 1 && module_refs == 1);
+		orphan = list_entry(ask_fe_orphans.next, struct ask_fe_orphan, node);
+		assert(orphan->cookie == flush_flow.cookie && orphan->fe_token == flush_flow.fe_token);
+		assert(orphan->port_id == flush_flow.key.port_id);
+		ask_fe_build_key_dual(&flush_flow.key, action.key);
+		assert(!memcmp(orphan->k, action.key, sizeof(orphan->k)));
+		assert(ask_fe_flow_publish(&the_fman, flush_flow.key.port_id, action.key, &action) == -EBUSY);
+		assert(!add_calls);
+
+		/* Removing the injected error isn't settlement of the retained owner. */
+		del_rc[id] = 0;
+		assert(ask_genl_flush_flows_doit(NULL, NULL) == -EBUSY);
+		ask_policy_get_telemetry(NULL, &state, &unresolved);
+		assert(state == ASK_REVOKE_UNRESOLVED && unresolved > 0);
+		assert(sw_sweeps == 2 && del_calls[id] == 1 && ask_fe_orphan_count == 1);
+		assert(nf_fence_depth == 1 && ask_flow_policy_admission_fenced());
+		assert(ask_policy_epoch_snapshot(NULL) == -EBUSY);
+		assert(!ask_policy_epoch_is_current(after));
+
+		/* Fixture disposal only; not a reconciliation or restart test. */
+		ask_fe_orphan_exit();
+		ask_policy_revoke_exit();
+	}
+	assert(!live_allocs && !module_refs);
+	printf("g3-%s-delete: OK\n", fail_delete ? "failed" : "clean");
+}
 
 static int collect_flush_flow(struct ask_flow *f, void *arg)
 {
@@ -865,6 +994,14 @@ int main(int argc, char **argv)
 	unsigned int warnings;
 
 	owner_guard = &ask_fe_orphan_lock;
+	if (argc == 2 && !strcmp(argv[1], "g3-clean-delete")) {
+		check_g3_flush_flows(false);
+		return 0;
+	}
+	if (argc == 2 && !strcmp(argv[1], "g3-failed-delete")) {
+		check_g3_flush_flows(true);
+		return 0;
+	}
 	if (argc > 1 && !strcmp(argv[1], "sw-remove-failure")) {
 		check_vlan_mismatch_with_sw_failure();
 		return 0;
