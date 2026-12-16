@@ -197,6 +197,23 @@ if [ "${KUNIT:-false}" = "true" ]; then
     file "$OOT_DIR/tests/ask_kunit.ko"
 fi
 
+if ! MODINFO="$(readelf -p .modinfo "$OOT_DIR/ask.ko")" ||
+   ! grep -q '[[:space:]]vermagic=' <<< "$MODINFO"; then
+    echo "FATAL: could not read ask.ko parameter metadata" >&2
+    exit 1
+fi
+for fault in fault_cookie_nth fault_fe_delete_tcp; do
+    if grep -q "[[:space:]]parmtype=${fault}:" <<< "$MODINFO"; then
+        [ "${KUNIT:-false}" = "true" ] || {
+            echo "FATAL: production ask.ko exposes $fault" >&2
+            exit 1
+        }
+    elif [ "${KUNIT:-false}" = "true" ]; then
+        echo "FATAL: debug ask.ko is missing $fault" >&2
+        exit 1
+    fi
+done
+
 # Sign every produced .ko (just `ask.ko` for now; future PRs add
 # ask_bridge.ko under the same Kbuild).
 #
