@@ -11,8 +11,10 @@ ASK_WAN_NETNS for a dedicated peer namespace. Example:
     --dut-inner 198.18.238.1 --peer-inner 198.18.238.2 \
     --cold-boot-id <operator-attested-boot-uuid> --image /boot/<test-image>
 
-The operator must cold power-cycle the named test image with ask.ipsec=1,
-steering off and IPv4 offload on the DUT test port. A boot UUID binds the
+The operator must cold power-cycle the named test image with ask.ipsec=1
+(kernel command line, or `options ask ipsec=1 ipsec_ports=<mask>` in
+/etc/modprobe.d), steering off and IPv4 offload on the DUT test port.
+`ask.ipsec_ports` limits the offer to the test port's FMan RX port ID. A boot UUID binds the
 attestation to one boot; Linux cannot independently prove a cold power cycle.
 Reserve both endpoint network contexts exclusively. Pre-provision directly
 connected outer addresses on the named ports and inner /32s on loopback,
@@ -91,8 +93,10 @@ def boot_gate(boot_id, cmdline, ipsec, steer, features, expected_boot, expected_
     args = cmdline.split()
     require([a for a in args if a.startswith("vyos-union=")] == [f"vyos-union={expected_image}"],
             "DUT is not running the requested VyOS test image")
-    require([a for a in args if a.startswith("ask.ipsec=")] == ["ask.ipsec=1"] and ipsec == "Y",
-            "DUT must boot with ask.ipsec=1 and expose it as enabled")
+    # The parameter is 0444, so Y was set when ask.ko loaded in this boot, from the
+    # command line or from /etc/modprobe.d; a contradicting command line is refused.
+    require([a for a in args if a.startswith("ask.ipsec=")] in ([], ["ask.ipsec=1"]) and ipsec == "Y",
+            "DUT must load ask.ko with ipsec=1 and expose it as enabled")
     require(steer == "N", "DUT IPsec steering must be off for Phase 1")
     require(re.search(r"^\s*esp-hw-offload:\s+on\b", features, re.M),
             "DUT test interface does not offer ESP hardware offload")
@@ -654,7 +658,9 @@ def test_boot_gate_rejects_wrong_image_boot_or_offload():
     good = ["current-boot", "boot=live vyos-union=/boot/w11 ask.ipsec=1",
             "Y", "N", "esp-hw-offload: on", "current-boot", "/boot/w11"]
     boot_gate(*good)
+    boot_gate(*([good[0], "boot=live vyos-union=/boot/w11"] + good[2:]))
     for index, wrong in ((0, "later-boot"), (1, "vyos-union=/boot/other ask.ipsec=1"),
+                         (1, "vyos-union=/boot/w11 ask.ipsec=0"),
                          (2, "N"), (3, "Y"), (4, "esp-hw-offload: off")):
         actual = good.copy()
         actual[index] = wrong
