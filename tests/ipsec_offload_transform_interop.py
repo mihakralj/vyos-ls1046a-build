@@ -1,16 +1,11 @@
-"""Every ESP transform the offload admits, against a software peer.
+"""ESP packet offload admission and interoperability against a software peer.
 
-The adapter admits each transform below for packet offload (cdx's algorithm
-table, control_ipsec.c), and SEC runs each through a descriptor of its own: a
-cipher and an authenticator with their own key and ICV sizes, or a combined
-mode whose salt or nonce trails the key. The traffic suites carry CBC with
-HMAC-SHA256 and GCM. Nothing else checks the rest against a real peer, so any
-of them could install, report itself offloaded, and then emit frames no peer
-accepts or refuse every frame a peer sends. Packet offload has no software
-fallback, so a deployment that negotiates such a transform loses the tunnel
-without any error.
+The initial admission gate allows AES-CBC with HMAC-SHA-256 and a 128-bit ICV.
+The remaining transform descriptions are qualification candidates, not an
+allow-list. Explicit packet offload must refuse them until they are qualified;
+the automatic software retry has its own test.
 
-Per transform, the DUT installs a tunnel-mode SA pair with packet offload on
+For each admitted transform, the DUT installs a tunnel-mode SA pair with packet offload on
 the WAN port, and the WAN host installs the mirror in software. Linux's own ESP
 is the reference. The DUT pings the peer's inner address, and the case proves:
 
@@ -33,9 +28,7 @@ Each transform and each direction gets its own key, and no key is one repeated
 byte. A repeated byte hides a key, salt or nonce read from the wrong offset,
 and one key for both directions hides a direction using the other SA's key.
 
-Out of scope: GCM at ICV 8 and 16 with a 128-bit key, whose forwarded traffic
-flowtable_service_ipsec_replay.py carries, and GMAC, which the offload
-refuses and which has a test of its own.
+The GCM descriptor qualification and GMAC refusal also have separate gates.
 
 The file builds the inner addresses, the routes between them, the NAT
 exemption and the policies once. Each case adds and removes only its SAs.
@@ -43,28 +36,28 @@ exemption and the policies once. Each case adds and removes only its SAs.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import socket
 import struct
 import threading
+from dataclasses import dataclass
+from pathlib import Path
 
 import aiohttp
 import pytest
 import pytest_asyncio
 
+from _flowtable_qos import dut_ping
+from _flowtable_rig import WAN_IP, artifact_dir, command
+from _flowtable_service_ipsec import xfrm
+from _flowtable_service_ipsec_replay import xfrm_mib
+from _ipsec_inbound_flow_offload import sec_counter
+from _topology import TARGET_WAN_IF
 from ask_orch.client import Agent
 from ask_orch.uart import Console
-from _topology import TARGET_WAN_IF
-from _flowtable_rig import (artifact_dir, WAN_IP, command)
-from _flowtable_qos import (dut_ping)
-from _flowtable_service_ipsec import (xfrm)
-from _flowtable_service_ipsec_replay import (xfrm_mib)
-from _ipsec_inbound_flow_offload import (sec_counter)
 
 pytestmark = [
     # The fixture's aiohttp session belongs to the loop that built it, and the
@@ -150,7 +143,10 @@ TRANSFORMS = {
     # SEC's other two HMAC lengths: SHA-1 and MD5 untruncated.
     "cbc-sha1-160": Transform("cbc(aes)", 16, 160, "hmac(sha1)", 20),
     "cbc-md5-128": Transform("cbc(aes)", 16, 128, "hmac(md5)", 16),
+    "cbc192-sha256": Transform("cbc(aes)", 24, 128, "hmac(sha256)", 32),
 }
+ADMITTED = ("cbc128-sha256", "cbc192-sha256", "cbc256-sha256")
+REFUSED = ("rfc4106-icv12", "ctr-sha256", "cbc-sha384")
 
 
 def spi(case, direction):
@@ -395,7 +391,7 @@ async def interop(target_agent):
             assert not failures, ("interop teardown failed", failures)
 
 
-@pytest.mark.parametrize("case", list(TRANSFORMS))
+@pytest.mark.parametrize("case", ADMITTED)
 async def test_ipsec_offload_transform_interop(interop, case, splat_window):
     """One offloaded transform carries a tunnel both ways with a Linux
     software peer.
@@ -473,4 +469,26 @@ async def test_ipsec_offload_transform_interop(interop, case, splat_window):
         states = {host: found["states"] for host, found in leftovers.items() if found["states"]}
         if states:
             failures.append(states)
+        assert not failures, ("the case's SAs were not removed", failures)
+
+
+@pytest.mark.parametrize("case", REFUSED)
+async def test_ipsec_unqualified_transform_is_refused(interop, case, splat_window):
+    ctx = interop
+    try:
+        for direction in ("out", "in"):
+            identity = ctx.state(direction, spi(case, direction))
+            window = ["replay-window", "32"] if direction == "in" else []
+            options = ["mode", "tunnel", "reqid", REQIDS[direction],
+                       *TRANSFORMS[case].algorithms(case, direction), *window]
+            result = await command(ctx.target, ctx.session, "ip", "xfrm", "state", "add",
+                                   *identity, *options, "offload", "packet", "dev", TARGET_WAN_IF,
+                                   "dir", direction, check=False, quiet=True)
+            if result["rc"] == 0:
+                ctx.states.append((ctx.target, identity))
+            assert result["rc"] != 0, (case, direction, "unqualified SA entered hardware")
+            assert "ask: the SEC cannot run this kind of SA" in result["stdout"] + result["stderr"], (
+                case, direction, "driver suite refusal not observed", result["rc"])
+    finally:
+        failures = await ctx.remove_states()
         assert not failures, ("the case's SAs were not removed", failures)
