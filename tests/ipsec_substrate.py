@@ -177,9 +177,10 @@ static void common(const u32 *d, int pdb_words, int key_words, bool hmac, int sp
 	assert(W(at - key_words) == 0x00010203);
 	if (eth) {	/* RM tables 7-18, 7-30 and 7-47: 14 bytes to Math 0, on to the output FIFO, to the output */
 		assert(W(at) == (0x18000000u | 3u << 25 | 0x38 << 16 | 14));
-		assert(W(at + 1) == (0x78000000 | 1 << 24 | 4 << 20 | 2 << 16 | 14));
-		assert(W(at + 2) == (0x68000000 | 0x30 << 16 | 14));
-		at += 3;
+		assert(W(at + 1) == 0xa1001001);	/* wait for that load, RM 7.10 */
+		assert(W(at + 2) == (0x78000000 | 1 << 24 | 4 << 20 | 2 << 16 | 14));
+		assert(W(at + 3) == (0x68000000 | 0x30 << 16 | 14));
+		at += 4;
 	}
 	assert(W(at) == (CMD_OPERATION | 0x00110000 | op));
 	/* Every job stores the whole PDB back, after the protocol. */
@@ -605,6 +606,7 @@ STEER_HARNESS = r"""
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 typedef uint8_t u8; typedef uint32_t u32; typedef uint64_t u64;
 enum { FLOW_OFFLOAD_XMIT_NEIGH, FLOW_OFFLOAD_XMIT_XFRM, FLOW_OFFLOAD_XMIT_DIRECT };
@@ -623,7 +625,7 @@ struct net_device { int ifindex; unsigned int mtu; };
 struct xfrm_state { struct { int type, dir; struct net_device *dev; unsigned long offload_handle; } xso; };
 struct dst_entry { struct xfrm_state *xfrm; struct dst_entry *child, *path; struct net_device *dev; };
 struct rtable { struct dst_entry dst; int rt_gw_family; };
-struct flow_offload_tuple { int xmit_type, l3proto, iifidx; struct dst_entry *dst_cache; };
+struct flow_offload_tuple { int xmit_type, l3proto, iifidx; struct dst_entry *dst_cache; int l4proto; };
 struct caam_esp_sa { u32 fqid; };
 struct ask_xfrm_sa { struct ask_xfrm_sa *next; struct caam_esp_sa *sec; u64 id; };
 static struct ask_xfrm_sa *ask_xfrm_sas;
@@ -646,7 +648,7 @@ int main(void)
 	struct xfrm_state x = { { XFRM_DEV_OFFLOAD_PACKET, XFRM_DEV_OFFLOAD_OUT, &wan, (unsigned long)&sa } };
 	struct rtable path = { { .dev = &wan }, AF_INET };
 	struct dst_entry bundle = { &x, &path.dst, &path.dst, &wan };
-	struct flow_offload_tuple out = { FLOW_OFFLOAD_XMIT_XFRM, NFPROTO_IPV4, 3, &bundle };
+	struct flow_offload_tuple out = { FLOW_OFFLOAD_XMIT_XFRM, NFPROTO_IPV4, 3, &bundle, IPPROTO_TCP };
 	struct flow_offload_tuple back = { FLOW_OFFLOAD_XMIT_DIRECT, NFPROTO_IPV4, 7, NULL };
 	struct flow_offload_tuple plain = { FLOW_OFFLOAD_XMIT_DIRECT, NFPROTO_IPV4, 3, NULL };
 	u64 id = 1;
@@ -663,6 +665,7 @@ int main(void)
 #define REFUSE(lvalue, value) do { __typeof__(lvalue) old = lvalue; lvalue = value; \
 	assert(ask_xfrm_flow(&out, &back, &id) < 0 && !id); lvalue = old; } while (0)
 	REFUSE(out.l3proto, NFPROTO_IPV6);
+	REFUSE(out.l4proto, IPPROTO_UDP);	/* FMan would split a large packet before the SEC */
 	REFUSE(out.dst_cache, NULL);
 	REFUSE(bundle.xfrm, NULL);
 	REFUSE(path.dst.xfrm, &x);		/* a second transform */
@@ -702,6 +705,7 @@ def test_only_flows_of_a_steerable_sa_are_steered(tmp_path):
 @pytest.mark.parametrize("old, new", [
     ("other->xmit_type == FLOW_OFFLOAD_XMIT_XFRM ? -EOPNOTSUPP : 0", "0"),
     ("!ask_ipsec_steer || ", ""),
+    ("t->l4proto != IPPROTO_TCP", "false"),
     ("xfrm_dst_child(t->dst_cache)->xfrm || ", ""),
     ("caam_esp_sa_fqid(sa->sec) && x->xso.dev &&", "x->xso.dev &&"),
     ("!= steer.icid", "< 0"),
@@ -710,6 +714,8 @@ def test_only_flows_of_a_steerable_sa_are_steered(tmp_path):
 def test_the_steering_test_notices_known_mistakes(tmp_path, old, new):
     source = steer_source(XFRM.read_text())
     assert old in source
+    (tmp_path / "driver.h").write_text(source)
+    build_and_run(tmp_path, STEER_HARNESS)  # or a harness that does not build would pass
     (tmp_path / "driver.h").write_text(source.replace(old, new))
     with pytest.raises((AssertionError, subprocess.CalledProcessError)):
         build_and_run(tmp_path, STEER_HARNESS)

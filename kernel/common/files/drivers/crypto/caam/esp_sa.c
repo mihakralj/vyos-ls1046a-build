@@ -162,6 +162,12 @@ static void esp_build_tail(u32 *desc, const struct caam_esp_params *p, const str
 	set_jump_tgt_here(desc, skip);
 	if (p->out_fqid) {	/* copy the Ethernet header, the protocol starts behind it */
 		append_seq_load(desc, ETH_HLEN, ESP_MATH0_BYTES);
+		/*
+		 * A load only starts a transfer (RM 7.10). If the protocol starts before
+		 * it ends, the outer header can get a wrong length, and the SEC reports
+		 * no error.
+		 */
+		append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
 		append_move(desc, MOVE_SRC_MATH0 | MOVE_DEST_OUTFIFO | MOVE_WAITCOMP | ETH_HLEN);
 		append_seq_fifo_store(desc, FIFOST_TYPE_MESSAGE_DATA, ETH_HLEN);
 	}
