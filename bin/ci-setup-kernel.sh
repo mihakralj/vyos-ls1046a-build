@@ -1074,6 +1074,8 @@ scripts/config --set-val CONFIG_CRYPTO_DEV_FSL_CAAM_CRYPTO_API y
 scripts/config --set-val CONFIG_CRYPTO_DEV_FSL_CAAM_CRYPTO_API_QI y
 scripts/config --set-val CONFIG_CRYPTO_DEV_FSL_CAAM_CRYPTO_API_DESC y
 scripts/config --set-val CONFIG_CRYPTO_DEV_FSL_CAAM_AHASH_API_DESC y
+# The upstream networking fragment disables these IPsec error counters.
+scripts/config --enable CONFIG_XFRM_STATISTICS
 scripts/config --disable CONFIG_DEBUG_PREEMPT
 # Linux 7.x has no PREEMPT_NONE on arm64. Lazy is its default and preempts least.
 scripts/config --disable CONFIG_PREEMPT
