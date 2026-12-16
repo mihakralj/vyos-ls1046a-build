@@ -48,7 +48,7 @@ Keep the lean model (kernel-authoritative ingest, one intent, one FE record buil
 ### 2.3 IPsec ESP (T-M6-4): heavier, SEC/CAAM path
 
 - **Vendor:** `cdx_esp4/6_cc`, 15 FCI SA commands, a `cmm` XFRM listener and CAAM; `FPP_CMD_IPSEC_SA_ACTION_OFFLOAD`; `qm sec_rate`; `query secfailstats`.
-- **ASK2:** FMan→SEC→FMan (`ASK2-IPSEC-OFFLOAD-PLAN.md` §2c). It needs an SA object (not a flow), a CAAM shared/job descriptor and an ESP FE action routing FE→SEC→TX. Start with AES-GCM and a 16-byte ICV, the format that ran on silicon (§2f there), and advertise `NETIF_F_HW_ESP` last, after a sustained load test.
+- **ASK2:** FMan→SEC→FMan (`ASK2-IPSEC-OFFLOAD-PLAN.md` §2c). It needs an SA object (not a flow), a CAAM shared/job descriptor and an ESP FE action routing FE→SEC→TX. Offer AES-CBC with HMAC-SHA-256-128 first. AES-GCM-16 ran on silicon only in a fixed-key bench test (§2f there) and stays refused until the A24a descriptor gate passes (`ASK2-MASTER-PLAN.md` §3.3 W1-0, W1-1g). Advertise `NETIF_F_HW_ESP` last, after a sustained load test.
 - **Kernel authority:** XFRM `xfrmdev_ops`. Never infer SAs from conntrack.
 - **Owner:** `plans/ASK2-IPSEC-OFFLOAD-PLAN.md`.
 

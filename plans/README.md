@@ -39,6 +39,7 @@ Last consolidated: 2026-12-10. Completed ASK2 work and old result tables are arc
 | [`ASK-ISO-BUILD-AND-INSTALL.md`](ASK-ISO-BUILD-AND-INSTALL.md) | Building (CI preferred, §5a deploy recipe), publishing to lxc200, installing on the board. |
 | [`DEV-LOOP.md`](DEV-LOOP.md) | Local TFTP dev loop. Throwaway experiments only; board images come from CI. |
 | [`TA-2026-07-18-002-patch-architecture.md`](TA-2026-07-18-002-patch-architecture.md) | Patch architecture authority: the three layers, the canonical branch, risk tiers, §17 tripwires. |
+| [`FDO-RENAMING-PLAN.md`](FDO-RENAMING-PLAN.md) | ASK2 → FDO naming migration: collision inventory, compatibility contract, phased execution and risk gates. |
 | [`DNS-FORWARDING-FILTERING-PLAN.md`](DNS-FORWARDING-FILTERING-PLAN.md) | T9806: Python implementation and both-channel qualification for native Recursor blocklists; the [specification](../specs/dns-forwarding-filtering-spec.md) defines the CLI and behavior. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Manual changelog (newest first). |
 

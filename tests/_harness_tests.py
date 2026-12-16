@@ -1,20 +1,26 @@
 """Host-only regression checks for the imported harness's lab adapter."""
 
-import json
 import io
+import json
 import re
 import shlex
 import subprocess
 import zipfile
-from urllib.parse import unquote
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import unquote
 
 import pytest
-
-from ask_orch.lab import Bench, Endpoint, RunResult, SUITE_ROOT, source_archive, temporary_wan_vlan
-from ask_orch.serial import SSHSession
+from ask_orch.lab import (
+    SUITE_ROOT,
+    Bench,
+    Endpoint,
+    RunResult,
+    source_archive,
+    temporary_wan_vlan,
+)
 from ask_orch.pytest_plugin import backend_requirements, pytest_runtest_setup
+from ask_orch.serial import SSHSession
 from run_test import command, parse_arguments, remote_command, trusted_host_keys
 
 pytestmark = pytest.mark.host
@@ -150,6 +156,26 @@ def test_runner_requires_explicit_execution():
 def test_pytest_filter_values_are_not_runner_positionals(argv, selection):
     args, extra = parse_arguments(argv)
     assert args.suite == "dut" and extra == selection
+
+
+def test_targeted_test_file_is_selected_on_local_and_remote_runners():
+    args, extra = parse_arguments([
+        "--dut", "dut1", "--run", "--test-file", "flowtable_ipv6.py",
+        "-k", "test_fragment_id_pair_guard",
+    ])
+    target = str(SUITE_ROOT / "flowtable_ipv6.py")
+    local, _ = command("dut", {"ASK_LAB_EXECUTE": "1"}, executable="python",
+                       test_files=args.test_file)
+    assert target in local and str(SUITE_ROOT) not in local
+
+    argv = remote_command(Bench.load("dut1"), Path("/tmp/runner"), Path("/tmp/suite"),
+                          extra, test_files=args.test_file)
+    remote = shlex.split(argv[-1])
+    assert remote[-10:] == [
+        "/tmp/runner/.venv/bin/python", "/tmp/suite/run_test.py",
+        "--dut", "dut1", "--run", "--test-file", "flowtable_ipv6.py",
+        "--on-runner", "-k", "test_fragment_id_pair_guard",
+    ]
 
 
 @pytest.mark.parametrize("filename,capabilities", [
