@@ -1,4 +1,4 @@
-"""Verify the synthetic G3 delete fault is isolated to debug builds."""
+"""Verify ASK FE faults are scoped one-shots compiled out of production."""
 
 from pathlib import Path
 import subprocess
@@ -9,17 +9,128 @@ pytestmark = pytest.mark.host
 SOURCE = Path(__file__).resolve().parents[1] / "kernel/ask/oot-modules/ask/ask_flow_offload.c"
 
 
+def _function(source, name):
+    start = source.rindex(f"static int {name}(")
+    return source[start:source.index("\n}", start) + 2]
+
+
+def _faults(source):
+    start = source.index("#ifdef CONFIG_NET_ASK_DEBUG_FS\nstatic unsigned int ask_fault_fe_add_tcp;")
+    return source[start:source.index("\n#endif", start) + len("\n#endif")] + "\n"
+
+
 @pytest.mark.parametrize("debug", [False, True], ids=["production", "debug"])
-def test_delete_fault_is_scoped_and_leaves_matching_record_untouched(tmp_path, debug):
+def test_add_fault_refuses_before_publication(tmp_path, debug):
     source = SOURCE.read_text()
-    start = source.index("/* G3 fault injection:")
-    end = source.index("\n}", source.index("static int ask_fe_flow_remove(", start)) + 2
-    (tmp_path / "remove.h").write_text(source[start:end])
+    (tmp_path / "install.h").write_text(_faults(source) + _function(source, "ask_flow_fe_install"))
     harness = tmp_path / "test.c"
     harness.write_text(r"""
 #include <arpa/inet.h>
 #include <assert.h>
 #include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef uint8_t u8;
+typedef uint32_t u32;
+typedef uint64_t u64;
+struct ask_flow_key { u8 port_id, l4_proto; uint16_t dport; };
+struct net_device { int unused; };
+static unsigned int inserts;
+static int sink_rc;
+#define lockdep_assert_held(...) ((void)0)
+#define ask_pr_warn(...) ((void)cookie)
+#define ask_hw_get_enq_fe_off() 42UL
+static int ask_hw_flow_get_sink_fqid(u32 hw_id, u32 *fqid)
+{
+    assert(hw_id == 7);
+    *fqid = 23;
+    return sink_rc;
+}
+
+static int ask_fe_flow_insert(const struct ask_flow_key *key, unsigned long enq,
+                              u32 fqid, const struct net_device *dev, u64 token)
+{
+    assert(key && enq == 42 && fqid == 23 && !dev && token == 13);
+    inserts++;
+    return 0;
+}
+
+#ifdef CONFIG_NET_ASK_DEBUG_FS
+#define module_param_named(...)
+#define MODULE_PARM_DESC(...)
+#define cmpxchg(ptr, old, new) __sync_val_compare_and_swap((ptr), (old), (new))
+#else
+#define module_param_named(...) _Static_assert(0, "FE fault exposed in production")
+#define MODULE_PARM_DESC(...)
+#endif
+#include "install.h"
+
+static int install(const struct ask_flow_key *key)
+{
+    return ask_flow_fe_install(key, 7, NULL, 11, 13);
+}
+
+int main(void)
+{
+    struct ask_flow_key key = {.port_id = 0x10, .l4_proto = IPPROTO_TCP,
+                               .dport = htons(5288)};
+    assert(!install(&key) && inserts == 1);
+#ifdef CONFIG_NET_ASK_DEBUG_FS
+    (void)ask_fault_fe_delete_tcp;
+    struct ask_flow_key zero = {.l4_proto = IPPROTO_TCP};
+    assert(!ask_fe_fault_tcp(&ask_fault_fe_add_tcp, &zero));
+    ask_fault_fe_add_tcp = (0x10u << 16) | 5288;
+    key.port_id = 0x11;
+    assert(!install(&key));
+    key.port_id = 0x10;
+    key.dport = htons(5289);
+    assert(!install(&key));
+    key.dport = htons(5288);
+    key.l4_proto = IPPROTO_UDP;
+    assert(!install(&key));
+    key.l4_proto = IPPROTO_TCP;
+    sink_rc = -ENODEV;
+    assert(install(&key) == -EAGAIN && ask_fault_fe_add_tcp != 0 && inserts == 4);
+    sink_rc = 0;
+    assert(install(&key) == -EAGAIN && ask_fault_fe_add_tcp == 0 && inserts == 4);
+    assert(!install(&key) && inserts == 5);
+#endif
+    return 0;
+}
+""")
+    _compile_and_run(harness, debug)
+
+    for call in ("rc = ask_flow_fe_install(key, hw_id,",
+                 "rc = ask_flow_fe_install(&key, hw_id,"):
+        start = source.index(call)
+        rollback = source[start:source.index("return rc;", start)]
+        assert "ask_flow_withdraw_owned(" in rollback
+        assert "rc != -EAGAIN," in rollback
+
+
+def _compile_and_run(harness, debug):
+    binary = harness.with_suffix("")
+    subprocess.run(
+        ["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+         *(["-DCONFIG_NET_ASK_DEBUG_FS"] if debug else []),
+         str(harness), "-o", str(binary)],
+        check=True,
+    )
+    subprocess.run([str(binary)], check=True, timeout=30)
+
+
+@pytest.mark.parametrize("debug", [False, True], ids=["production", "debug"])
+def test_delete_fault_is_scoped_and_leaves_matching_record_untouched(tmp_path, debug):
+    source = SOURCE.read_text()
+    (tmp_path / "remove.h").write_text(_faults(source) + _function(source, "ask_fe_flow_remove"))
+    harness = tmp_path / "test.c"
+    harness.write_text(r"""
+#include <arpa/inet.h>
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef uint8_t u8;
@@ -53,6 +164,7 @@ int main(void)
                                .dport = htons(5288)};
     assert(!ask_fe_flow_remove(&key, 1));
 #ifdef CONFIG_NET_ASK_DEBUG_FS
+    (void)ask_fault_fe_add_tcp;
     ask_fault_fe_delete_tcp = (0x10u << 16) | 5288;
     key.port_id = 0x11;
     assert(!ask_fe_flow_remove(&key, 2));
@@ -71,11 +183,4 @@ int main(void)
     return 0;
 }
 """)
-    binary = tmp_path / "test"
-    subprocess.run(
-        ["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
-         *(["-DCONFIG_NET_ASK_DEBUG_FS"] if debug else []),
-         str(harness), "-o", str(binary)],
-        check=True,
-    )
-    subprocess.run([str(binary)], check=True, timeout=30)
+    _compile_and_run(harness, debug)
