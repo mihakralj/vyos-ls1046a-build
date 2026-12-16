@@ -1,13 +1,5 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Miha Kralj <miha.kralj@outlook.com>
-Date: Thu, 10 Dec 2026 15:30:00 +0000
-Subject: [PATCH] Use raw strings for regular expressions
-
-Python 3.12 and later print a SyntaxWarning for \d in a plain string, which
-every `show interfaces` command showed.
----
 diff --git a/python/vyos/firewall.py b/python/vyos/firewall.py
-index f1ee48b6e..412f4315c 100755
+index f1ee48b6e546aa7647469e75b657c906695fd6f2..412f4315c7131969491aa4b36b01258d3ad2f351 100755
 --- a/python/vyos/firewall.py
 +++ b/python/vyos/firewall.py
 @@ -79,7 +79,7 @@ def find_nftables_rule(table, chain, rule_matches=[]):
@@ -20,10 +12,10 @@ index f1ee48b6e..412f4315c 100755
                  return handle_search[1]
      return None
 diff --git a/python/vyos/ifconfig/interface.py b/python/vyos/ifconfig/interface.py
-index 1161e1cff..dbdc394a1 100644
+index dfaf83e8f3b5ded0ceaaed00c1afa65c711473cf..d743da2a00c2c26124aa89d7401f059505415516 100644
 --- a/python/vyos/ifconfig/interface.py
 +++ b/python/vyos/ifconfig/interface.py
-@@ -749,7 +749,7 @@ def _cleanup_mss_rules(self, table, ifname):
+@@ -749,7 +749,7 @@ class Interface(Control):
          results = self._cmdl(['nft', '-a', 'list', 'chain'] + table + ['VYOS_TCP_MSS']).split("\n")
          for line in results:
              if f'oifname "{ifname}"' in line:
@@ -31,14 +23,14 @@ index 1161e1cff..dbdc394a1 100644
 +                handle_search = re.search(r'handle (\d+)', line)
                  if handle_search:
                      self._cmdl(['nft', 'delete', 'rule'] + table + ['VYOS_TCP_MSS', 'handle', handle_search[1]])
- 
+
 diff --git a/python/vyos/range_regex.py b/python/vyos/range_regex.py
-index 7ee9c6f08..e2c2f59b0 100644
+index 7ee9c6f081e2d04eb3a93c21c9dcb37b68335b2b..e2c2f59b0d067e1319daa15401f82fbc8b4ec361 100644
 --- a/python/vyos/range_regex.py
 +++ b/python/vyos/range_regex.py
 @@ -49,7 +49,7 @@ def bounded_regex_for_range(min_, max_):
      return r'\b({})\b'.format(regex_for_range(min_, max_))
- 
+
  def regex_for_range(min_, max_):
 -    """
 +    r"""
@@ -46,11 +38,11 @@ index 7ee9c6f08..e2c2f59b0 100644
      '1[2-9]|[2-9]\d|[1-2]\d{2}|3[0-3]\d|34[0-5]'
      """
 diff --git a/src/conf_mode/system_flow-accounting.py b/src/conf_mode/system_flow-accounting.py
-index 766e8cb1e..b52744532 100644
+index 766e8cb1ebd9f86428df0e48bfc949e89c358b7f..b52744532a4b5e38403b7cbb4ec5ee0ef3663e9a 100644
 --- a/src/conf_mode/system_flow-accounting.py
 +++ b/src/conf_mode/system_flow-accounting.py
 @@ -158,8 +158,8 @@ def verify(flow_config):
- 
+
      # Check if engine-id compatible with selected protocol version
      if 'engine_id' in flow_config['netflow']:
 -        v5_filter = '^(\d|[1-9]\d|1\d{2}|2[0-4]\d|25[0-5]):(\d|[1-9]\d|1\d{2}|2[0-4]\d|25[0-5])$'
@@ -59,12 +51,12 @@ index 766e8cb1e..b52744532 100644
 +        v9v10_filter = r'^(\d|[1-9]\d{1,8}|[1-3]\d{9}|4[01]\d{8}|42[0-8]\d{7}|429[0-3]\d{6}|4294[0-8]\d{5}|42949[0-5]\d{4}|429496[0-6]\d{3}|4294967[01]\d{2}|42949672[0-8]\d|429496729[0-5])$'
          engine_id = flow_config['netflow']['engine_id']
          version = flow_config['netflow']['version']
- 
+
 diff --git a/src/conf_mode/vpn_ipsec.py b/src/conf_mode/vpn_ipsec.py
-index c57dfc4d1..763ef2a76 100644
+index 10f24d32687f6dc4bbc87ff9dd40cb2f139399f5..703e343017457306088f2551beb1d4ebbc240a8d 100644
 --- a/src/conf_mode/vpn_ipsec.py
 +++ b/src/conf_mode/vpn_ipsec.py
-@@ -604,7 +604,7 @@ def verify(ipsec):
+@@ -635,7 +635,7 @@ def verify(ipsec):
          for peer, peer_conf in ipsec['site_to_site']['peer'].items():
              has_default_esp = False
              # Peer name it is swanctl connection name and shouldn't contain dots or colons, T4118
@@ -72,9 +64,9 @@ index c57dfc4d1..763ef2a76 100644
 +            if bool(re.search(r':|\.', peer)):
                  raise ConfigError(f'Incorrect peer name "{peer}" '
                                    f'Peer name can contain alpha-numeric letters, hyphen and underscore')
- 
+
 diff --git a/src/op_mode/interfaces.py b/src/op_mode/interfaces.py
-index 20cc3f942..e6eeabe90 100755
+index 20cc3f942a4aa2246fe6da470d93911dde221723..e6eeabe90ba1185b7af9782ce47cf8c41a6a5080 100755
 --- a/src/op_mode/interfaces.py
 +++ b/src/op_mode/interfaces.py
 @@ -444,7 +444,7 @@ def _format_show_data(data: list):
@@ -95,16 +87,3 @@ index 20cc3f942..e6eeabe90 100755
          print(out)
          ts = intf.get('counters_last_clear', 0)
          if ts:
-diff --git a/src/op_mode/show_acceleration.py b/src/op_mode/show_acceleration.py
-index 05c591356..622cddedd 100755
---- a/src/op_mode/show_acceleration.py
-+++ b/src/op_mode/show_acceleration.py
-@@ -48,7 +48,7 @@ def show_qat_status():
- def get_qat_devices():
-     data_st, err = popen('/etc/init.d/qat_service status', decode='utf-8')
-     if not err:
--        elm_lst = re.findall('qat_dev\d', data_st)
-+        elm_lst = re.findall(r'qat_dev\d', data_st)
-         print('\n'.join(elm_lst))
- 
- # Return QAT path in sysfs

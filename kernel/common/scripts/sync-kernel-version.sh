@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # sync-kernel-version.sh — resolve KERNEL_VERSION / KERNEL_SERIES / KERNEL_REVISION.
 #
-# The value is the pin in versions.lock unless KERNEL_VERSION is already set in
-# the environment, which always wins.
+# CI exports the resolved upstream version. Without that, use the offline
+# version in versions.lock.
 #
 # Source it:   . kernel/common/scripts/sync-kernel-version.sh
 # Or run it:   bash kernel/common/scripts/sync-kernel-version.sh   # prints values
@@ -28,7 +28,7 @@ fi
 if [[ -n "${KERNEL_VERSION:-}" ]]; then
     _SOURCE="env"
 else
-    _SOURCE="kernel.org (latest 7.x)"
+    _SOURCE="versions.lock (offline default)"
 fi
 
 # shellcheck source=../../../versions.lock

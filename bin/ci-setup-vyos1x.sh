@@ -84,10 +84,10 @@ cp -a data/vyos-1x-files "$PATCH_STAGING/"
 # install in lb chroot. Verified failure mode in run 25706953044 (2026-05-12).
 # Literal '''...''' passes the body through verbatim, so bash receives \"
 # unmolested and converts it to " correctly.
-# vyos-1x is pinned in versions.lock; an explicit VYOS1X_COMMIT still wins.
+# CI supplies the resolved upstream SHA; the lock contains the offline fallback.
 . ./versions.lock
-[ -n "$VYOS1X_COMMIT" ] || { echo "ERROR: VYOS1X_COMMIT not set in versions.lock" >&2; exit 1; }
-echo "### Pinned vyos-1x: ${VYOS1X_COMMIT}"
+[[ "$VYOS1X_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::VYOS1X_COMMIT must be a full commit SHA" >&2; exit 1; }
+echo "### Resolved vyos-1x: ${VYOS1X_COMMIT}"
 cat > "$VYOS1X_BUILD/package.toml" <<'EOF'
 [[packages]]
 name = "vyos-1x"
