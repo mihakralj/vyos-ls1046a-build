@@ -43,15 +43,15 @@ import re
 import socket
 import struct
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import aiohttp
 import pytest
 import pytest_asyncio
-
 from _flowtable_qos import dut_ping
-from _flowtable_rig import WAN_IP, artifact_dir, command
+from _flowtable_rig import WAN_IP, artifact_dir, command, console_command
 from _flowtable_service_ipsec import xfrm
 from _flowtable_service_ipsec_replay import xfrm_mib
 from _ipsec_inbound_flow_offload import sec_counter
@@ -73,6 +73,8 @@ DUT_INNER, PEER_INNER = "198.18.109.3", "198.18.109.2"
 REQIDS = {"out": "49601", "in": "49602"}
 SPI_BASE = 0xB1090000
 COUNT = 8
+EXPIRY_SECONDS = 20
+EXPIRY_PROBES = 1600
 # The adapter's accounting pass publishes SEC's per-SA figures about once a
 # second, so a few passes are allowed for.
 ACCOUNTING_SECONDS = 5
@@ -191,9 +193,12 @@ class EspCapture:
     sequence number and the IV that follows it. A raw socket on the peer's
     interface, which is this host's."""
 
-    def __init__(self, ifname, source, spi, iv_size):
+    def __init__(self, ifname, source, spi, iv_size, *, check_plaintext=False):
         self.source, self.spi, self.iv_size = socket.inet_aton(source), spi, iv_size
         self.frames = []
+        self.check_plaintext = check_plaintext
+        self.plaintext = 0
+        self.last_seen = None
         self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800))
         self.sock.bind((ifname, 0))
         self.sock.settimeout(0.1)
@@ -205,15 +210,23 @@ class EspCapture:
         while not self.done.is_set():
             try:
                 frame = self.sock.recv(128)
-            except socket.timeout:
+            except TimeoutError:
                 continue
             ip = frame[14:]
-            if len(ip) < 20 or ip[0] >> 4 != 4 or ip[9] != 50 or ip[12:16] != self.source:
+            if len(ip) < 20 or ip[0] >> 4 != 4:
+                continue
+            if (self.check_plaintext and ip[9] == socket.IPPROTO_ICMP
+                    and ip[12:20] == socket.inet_aton(DUT_INNER) + socket.inet_aton(PEER_INNER)):
+                self.plaintext += 1
+            if ip[9] != socket.IPPROTO_ESP or ip[12:16] != self.source:
                 continue
             esp = ip[(ip[0] & 0xf) * 4:]
+            if len(esp) < 8 + self.iv_size:
+                continue
             spi, seq = struct.unpack(">II", esp[:8])
             if spi == self.spi:
                 self.frames.append((seq, esp[8:8 + self.iv_size]))
+                self.last_seen = time.monotonic()
 
     def stop(self):
         self.done.set()
@@ -272,7 +285,8 @@ class Interop:
         """`ip -s xfrm state` figures for one SA on either host: what went
         through it, and its replay-window, replay and integrity failures where
         the state shows them."""
-        text = (await command(agent, self.session, "ip", "-s", "xfrm", "state", "get", *identity))["stdout"]
+        text = (await command(agent, self.session, "ip", "-s", "xfrm", "state", "list",
+                              "nokeys", *identity))["stdout"]
         current = re.search(r"lifetime current:\s*(\d+)\(bytes\), (\d+)\(packets\)", text)
         assert current, text
         stats = re.search(r"stats:\s*replay-window (\d+) replay (\d+) failed (\d+)", text)
@@ -470,6 +484,112 @@ async def test_ipsec_offload_transform_interop(interop, case, splat_window):
         if states:
             failures.append(states)
         assert not failures, ("the case's SAs were not removed", failures)
+
+
+@pytest.mark.ask2
+@pytest.mark.portable
+@pytest.mark.backend("ask2")
+async def test_packet_offloaded_cbc_expires_during_traffic(interop, splat_window):
+    """Hard expiry removes both active CBC SAs while ESP traffic is flowing."""
+    ctx = interop
+    case = "cbc128-sha256"
+    transform = TRANSFORMS[case]
+    spis = {direction: spi(case, direction) for direction in ("out", "in")}
+    caam_root = "/sys/kernel/debug/1700000.crypto/ctl"
+
+    async def caam_counter(name):
+        result = await console_command(ctx.console, "cat", f"{caam_root}/{name}")
+        return int(result["stdout"].strip())
+
+    before_sec = {name: await caam_counter(name)
+                  for name in ("ob_rq_encrypted", "ib_rq_decrypted", "qi_congested", "fault_status")}
+    before_mib = xfrm_mib((await command(ctx.target, ctx.session, "cat", "/proc/net/xfrm_stat"))["stdout"])
+    added = {}
+
+    async def state(direction):
+        return (await command(ctx.target, ctx.session, "ip", "-d", "xfrm", "state", "list", "nokeys",
+                              *ctx.state(direction, spis[direction])))["stdout"].strip()
+
+    try:
+        for direction in ("out", "in"):
+            identity = ctx.state(direction, spis[direction])
+            crypto = ["mode", "tunnel", "reqid", REQIDS[direction],
+                      *transform.algorithms(case, direction)]
+            peer_window = ["replay-window", "32"] if direction == "out" else []
+            dut_window = ["replay-window", "32"] if direction == "in" else []
+            await ctx.add_state(ctx.wan, identity, *crypto, *peer_window)
+            await ctx.add_state(ctx.target, identity, *crypto, *dut_window,
+                                "limit", "time-hard", str(EXPIRY_SECONDS),
+                                "offload", "packet", "dev", TARGET_WAN_IF, "dir", direction)
+            added[direction] = time.monotonic()
+
+        for direction in ("out", "in"):
+            shown = await state(direction)
+            assert transform.cipher in shown, shown
+            assert f"hard {EXPIRY_SECONDS}(sec)" in shown, shown
+            assert re.search(rf"crypto offload parameters: dev {TARGET_WAN_IF} dir {direction} mode packet",
+                             shown), shown
+
+        capture = EspCapture(ctx.wan_if, ctx.outer, spis["out"], transform.iv_size, check_plaintext=True)
+        try:
+            result = await console_command(
+                ctx.console, "ping", "-n", "-q", "-I", DUT_INNER, "-s", "1200",
+                "-i", "0.02", "-c", str(EXPIRY_PROBES), "-W", "1", PEER_INNER,
+                check=False, timeout=70,
+            )
+        finally:
+            frames = capture.stop()
+
+        counts = re.search(r"(\d+) packets transmitted, (\d+) (?:packets )?received", result["stdout"])
+        assert counts, result
+        sent, received = map(int, counts.groups())
+        peer_in = await ctx.figures(ctx.wan, ctx.state("out", spis["out"]))
+        assert 100 <= len(frames) < sent and peer_in["packets"] == len(frames), (
+            "traffic did not exercise the offloaded SA before hard expiry", sent, peer_in, len(frames))
+        assert peer_in["failures"] == [0, 0, 0], peer_in
+        assert sent == EXPIRY_PROBES, result
+        assert 0 < received < sent, ("traffic did not continue across SA expiry", result)
+        assert capture.plaintext == 0, ("protected probes appeared on the wire without ESP", capture.plaintext)
+        assert capture.last_seen is not None
+        last_esp_age = capture.last_seen - added["out"]
+        # XFRM add_time has one-second granularity, and the runner time is
+        # sampled after the netlink command acknowledges.
+        assert EXPIRY_SECONDS - 2 <= last_esp_age <= EXPIRY_SECONDS + 2, last_esp_age
+
+        for direction in ("out", "in"):
+            identity = ctx.state(direction, spis[direction])
+            remaining = await state(direction)
+            assert not remaining, ("SA still installed after its hard timer", direction, remaining)
+            ctx.states[:] = [(agent, held) for agent, held in ctx.states
+                             if not (agent is ctx.target and held == identity)]
+
+        after_mib = xfrm_mib((await command(ctx.target, ctx.session, "cat", "/proc/net/xfrm_stat"))["stdout"])
+        after_sec = {name: await caam_counter(name)
+                     for name in ("ob_rq_encrypted", "ib_rq_decrypted", "qi_congested", "fault_status")}
+        assert after_sec["ob_rq_encrypted"] > before_sec["ob_rq_encrypted"], (before_sec, after_sec)
+        assert after_sec["ib_rq_decrypted"] > before_sec["ib_rq_decrypted"], (before_sec, after_sec)
+        assert after_sec["qi_congested"] == 0 and after_sec["fault_status"] == before_sec["fault_status"], (
+            before_sec, after_sec)
+
+        warnings = await command(
+            ctx.target, ctx.session, "journalctl", "-k", "-b", "--no-pager", "-g",
+            "ESP SA on FQ.*did not stop|flows of a deleted SA remain", check=False)
+        assert warnings["rc"] in (0, 1) and not warnings["stdout"].strip(), warnings
+        ctx.record("ipsec-cbc-expiry-under-traffic", {
+            "hard_lifetime_s": EXPIRY_SECONDS, "ping": {"sent": sent, "received": received},
+            "captured_esp": len(frames), "peer_inbound": peer_in,
+            "last_esp_age_s": round(last_esp_age, 3), "plaintext": capture.plaintext,
+            "sec_counters_before": before_sec, "sec_counters_after": after_sec,
+            "xfrm_in_expired_delta": int(after_mib["XfrmInStateExpired"]) - int(before_mib["XfrmInStateExpired"]),
+            "xfrm_out_expired_delta": int(after_mib["XfrmOutStateExpired"]) - int(before_mib["XfrmOutStateExpired"]),
+        })
+    finally:
+        failures = await ctx.remove_states()
+        leftovers = await ctx.leftovers()
+        states = {host: found["states"] for host, found in leftovers.items() if found["states"]}
+        if states:
+            failures.append(states)
+        assert not failures, ("the expiry test's SAs were not removed", failures)
 
 
 @pytest.mark.parametrize("case", REFUSED)
