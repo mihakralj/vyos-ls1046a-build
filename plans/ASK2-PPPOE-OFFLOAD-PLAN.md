@@ -51,7 +51,7 @@ produces IPv6 PTB in the tested configuration. Keep MSS clamping recommended.
 The old single-session flap and fragmentation probes are archived successes,
 not substitutes for the unrun 10,000-cycle/exhaustion gates.
 
-**10,000-cycle lifecycle gate: IN PROGRESS (launched 2026-10-20 15:15 UTC).** DUT2 `.158`,
+**Historical 10,000-cycle lifecycle attempt (launched 2026-10-20 15:15 UTC).** DUT2 `.158`,
 image `2026.10.20-1310-rolling`, 6.18.57-vyos. Boot type: the 14:04 UTC cold boot, which
 had already carried the F-269 shared-bucket and regression runs. Records and MURAM were
 back at baseline (0 / 52922) before launch, but the boot was not pristine. Driver:
@@ -59,12 +59,11 @@ back at baseline (0 / 52922) before launch, but the boot was not pristine. Drive
 `~/testrig/launch-churn-158.sh` (PID 475816). Log:
 `dell2:~/testrig/out/pppoe-churn-158-10k-1020-1515.log`. Concentrator:
 `ask2-pppoe-server-n106.service`. Cycles 1–10 passed, including server-side cycles 5 and 10
-and the first drain (recs 0, MURAM 52922, err 0). A cycle takes about 48 s, so the run should
-finish around 2026-10-26. Check progress with `tail ~/testrig/out/pppoe-churn-158-10k-1020-1515.log`
-on dell2.
+and the first drain (recs 0, MURAM 52922, err 0). A cycle took about 48 s.
+This plan does not record completion of that attempt.
 
 The session-lifecycle driver is `bin/testrig-pppoe-churn.sh` (ASK2 only; run
-on gen2 with `RUN_ON=gen2`). Each cycle runs 100 Mbit/s TCP per flow for v4/v6
+on gen2 with `RUN_ON=dell2`). Each cycle runs 100 Mbit/s TCP per flow for v4/v6
 encap and decap, requires hardware hits (per-record `pkt_count` growth in
 `fe_ehash_stats`) before the flap and again after the reconnect on the same
 flows, and requires every flow to deliver data. `MODE=client` flaps with
@@ -72,8 +71,11 @@ flows, and requires every flow to deliver data. `MODE=client` flaps with
 lets the DUT redial (holdoff 30 s); `MODE=mix` (default) makes every
 `SERVER_EVERY`-th cycle server-side. Every `DRAIN_EVERY` cycles and at the
 end it deletes the test conntrack entries and requires records and MURAM
-`used` back at baseline, then a clean `pcd-snapshot diff`. The gate run is
-`CYCLES=10000` (about 30–130 s per cycle, several days) after a cold boot.
+`used` back at baseline, then a clean `pcd-snapshot diff`. After a cold boot,
+run `RUN_ON=dell2 MODE=mix CYCLES=10000 bin/testrig-pppoe-churn.sh` (about 30–130 s per
+cycle, several days). Preserve the full log and require `cycles completed:
+10000/10000`, final `PASS`, and exit status 0. An early stop fails even if the
+final drain is clean; a partial run is not gate evidence.
 The concentrator assigns a new DUT address per session (10.99.50.10, .11,
 .12, …); only `10.99.50.1` is stable. `MODE=kill` does not flap the session:
 it toggles `ask.pppoe_offload` 1→0→1 under traffic and requires zero records
