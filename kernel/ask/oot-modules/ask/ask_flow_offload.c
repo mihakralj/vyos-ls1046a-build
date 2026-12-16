@@ -3441,6 +3441,16 @@ static int ask_fe_flow_insert(const struct ask_flow_key *key,
 	return rc;
 }
 
+/* G3 fault injection: use one TCP flow on an isolated rig. The retained
+ * record can forward until a cold boot; do not tear down the port first.
+ */
+#ifdef CONFIG_NET_ASK_DEBUG_FS
+static unsigned int ask_fault_fe_delete_tcp;
+module_param_named(fault_fe_delete_tcp, ask_fault_fe_delete_tcp, uint, 0600);
+MODULE_PARM_DESC(fault_fe_delete_tcp,
+		 "Debug only: fail one TCP FE delete at (ingress hwport << 16) | dport; 0=off. Cold boot after use.");
+#endif
+
 /*
  * Fix B: remove exactly the one FE-VM silicon record for @key. Builds the
  * identical EKFC key ask_fe_flow_insert() used (including the F-163
@@ -3471,6 +3481,14 @@ static int ask_fe_flow_remove(const struct ask_flow_key *key, u64 fe_token)
 		ask_fe_build_key_dual(key, k);
 		klen = ASK_FE_KEY_SIZE_DUAL;
 	}
+#ifdef CONFIG_NET_ASK_DEBUG_FS
+	if (key->l4_proto == IPPROTO_TCP && key->dport) {
+		u32 match = ((u32)key->port_id << 16) | ntohs(key->dport);
+
+		if (cmpxchg(&ask_fault_fe_delete_tcp, match, 0) == match)
+			return -ETIMEDOUT;
+	}
+#endif
 	/* Phase 1 (per-port tables) + F-323 (G4 class dispatch): pass ingress
 	 * hw port and key->table_idx (0 = primary 50B, 1..3 = G4 class). */
 	return fman_pcd_fe_class_flow_del_identified(fm, key->port_id,
