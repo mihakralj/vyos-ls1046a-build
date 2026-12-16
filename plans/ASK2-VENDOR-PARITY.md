@@ -10,8 +10,11 @@ backlog. Completed and provisional single-run tables were moved verbatim to
 
 These are source observations from the CDX reference tree at `26cbe25e`,
 not live dumps from `mono-1.7.2`. The historical OpenWrt and OPNsense runs
-below cannot prove these paths: DUT2 now runs ASK2. Keep P0-7 open until
-the release capability map and the missing capture evidence are complete.
+below cannot prove these paths: DUT2 now runs ASK2. The release capability
+map follows in the next section. P0-7 stays open only for live capture
+evidence: no board runs a vendor stack, because DUT2 ran vendor ASK 1.7.1
+until it was reinstalled with ASK2, so every capture proof below is still
+source-only.
 C paths below are relative to `kernel/flavors/ask/sources/cdx/cdx-5.03.1/`;
 `userspace/` paths are relative to `kernel/flavors/ask/`.
 
@@ -22,6 +25,62 @@ C paths below are relative to `kernel/flavors/ask/sources/cdx/cdx-5.03.1/`;
 | G11: 4in6 / 6in4 | `cdx_ehash.c:2353–2475` emits `INSERT_L3_HDR` for `TNL_MODE_4O6` and `TNL_MODE_6O4`, rejecting other modes in that builder, and `REMOVE_FIRST_IP_HDR` for decap. The IPv4 hook in `userspace/dpa_app/files/etc/cdx_sp.xml` follows next-protocol `0x29` into IPv6. | `ip6_tunnel` / `sit` own mode, endpoints and lifetimes; route/neighbour and flowtable own forwarding intent. Verify the inner/outer key, ingress dispatch and options/MTU fallback. This builder does not establish support for GRE or other tunnel modes. |
 | G6: IPv4/IPv6 multicast | `cdx_ehash.c:559–573` selects distinct v4/v6 multicast tables. `dpa_control_mc.c:899–911` maintains a listener list and first member flow address in the replication parameters. | IPv4/IPv6 MFC own routed replication; bridge MDB and switchdev own bridged replication. Verify keys, listener update/removal, resource limits and the number of copies observed on the wire. |
 | W3-4: PPPoE relay | The PPPoE hook in `userspace/dpa_app/files/etc/cdx_sp.xml:5–20` sends non-LCP traffic through `ccbase + 0x30` to the FMC relay table and sends LCP to the CPU. `cdx_ehash.c:1376` resolves `PPPOE_RELAY_TABLE`. | Relay session ownership and invalidation are unresolved. Read back the live table's match and rewrite semantics before assigning an owner or reusing this layout. Ordinary PPPoE encap/decap and session bridging do not prove relay. |
+
+## Vendor release capability map (P0-7)
+
+The vendor release is the `we-are-mono/ASK` tag `mono-1.7.2` (commit
+`ff512e35`, "ASK 1.7.2 (lines: 6.12, 6.18)"). Paths in this section are
+relative to that tag (`https://github.com/we-are-mono/ASK/blob/mono-1.7.2/`).
+The release replaces CMM, FCI, `auto_bridge`, `fmc`, `fmlib` and `dpa_app`
+with an `nf_flowtable` adapter (`ask_flowtable.ko`) over `cdx.ko` and
+microcode 210.10.1 (`README.md:22-36`). The classifier is built in `cdx`
+module init (`docs/in-kernel-pcd.md:1-30`), and the declared supported scope
+is the table in `docs/flowtable/README.md:50-65`. Every row there, and every
+retired CMM subsystem in `docs/flowtable/cmm-porting-roadmap.md`, maps below
+to an ASK2 §1.2 row or an evidenced no-goal. A feature the vendor documents
+as unbuilt or unintegrated is a no-goal for parity, not a gap.
+
+| Vendor feature | Vendor evidence | ASK2 §1.2 row or no-goal | ASK2 status |
+|---|---|---|---|
+| Routed IPv4/IPv6 unicast, SNAT/MASQUERADE/DNAT, hairpin and double NAT v4, IPv6 SNAT/DNAT | `docs/flowtable/README.md:54`, `:61`; `cdx/cdx_ehash.c` NAT rewrite builders | Baseline (no §1.2 row) | Closed |
+| Automatic flowtable membership and offload policy (`ask-flowtable`, `/etc/ask/offload.conf`, FTP/SIP/PPTP control excluded) | `README.md:27`; `docs/flowtable/policy.md:13`, `:41-42` | Baseline; §3.1 G1 | Closed (G1) |
+| Flow capacity: 32,768 directions, at most 40 ports | `docs/flowtable/README.md:53`; `docs/flowtable/capacity.md` | Baseline; §3.1 G8 | Closed (G8; ASK2 budget is larger) |
+| Lifetime, firewall-ordering revocation, automatic recovery, datapath restart and unproven-delete recovery | `docs/flowtable/README.md:63-64`; `docs/flowtable/policy.md:79`, `:206`; `docs/flowtable/architecture.md:1118-1135`; `docs/flowtable/resilience.md` | Baseline; §3.1 G3 | G3 closed (P0-8); same-boot recovery after an unproven delete open |
+| Interface counter fold and `/proc/ask_flowtable` | `docs/flowtable/README.md:57`; `docs/flowtable/statistics.md`; `docs/flowtable/procfs.md`; `cmm-porting-roadmap.md:44` | Baseline (no §1.2 row) | Closed (`ask_stats.c`, see [`ASK2-VENDOR-ASK-REVIEW.md`](ASK2-VENDOR-ASK-REVIEW.md) §3) |
+| IPsec ESP packet offload through `xfrmdev_ops`: tunnel and transport mode, IPv4/IPv6 outer, IPv4-only NAT-T, CBC/CTR plus HMAC, GCM (ICV 8/12/16) admitted, GMAC refused, ESN; `PREEMPTIVE_CHECKS_ON_IPSEC_PKT` | `docs/flowtable/ipsec.md:259-300`; `cdx/cdx_ehash.c:2997`; `cmm-porting-roadmap.md:41` | IPsec ESP (G9) | Open (G9, W1) |
+| Bridged multicast: MDB snooping, `(S,G)` learned from traffic, MAC-qualified key | `docs/flowtable/multicast.md`; `docs/flowtable/multicast-hardware.md`; `cdx/cdx_ehash.c:3286` `REPLICATE_PKT` | Multicast (G6) | Open (G6, W3-5) |
+| Routed IPv4/IPv6 multicast from ipmr/ip6mr MFC (default table), per-member `UPDATE_TTL`/`UPDATE_HOPLIMIT`; limits: at most eight listeners, link-local groups refused | `docs/flowtable/README.md:59`; `docs/flowtable/multicast-routed.md`; `docs/flowtable/multicast.md:437`; `cdx/cdx_ehash.c:982-996`; `cdx/dpa_control_mc.c:1117-1118`; `cmm-porting-roadmap.md:42` | Multicast (G6) | Open (G6, W3-5); eight-listener cap is the vendor ceiling |
+| Bridge L2 learner: IPv4/IPv6 unicast between two ports in the Ethernet table; ARP, other EtherTypes and 802.1ad stay in software | `docs/flowtable/README.md:58`; `docs/flowtable/bridge.md:568-573` | Bridge (G5) | G5a/G5b closed; B7b paired parity/capacity open (W2-2) |
+| PPPoE-session frame bridging | Not carried: `docs/flowtable/bridge.md:570-573` (non-IP EtherTypes stay in software) | No-goal for parity: the vendor release does not bridge PPPoE session frames in hardware | Bridge-row tail is beyond parity |
+| Bridge MACVLAN | Declined: `docs/flowtable/bridge.md:577`; `docs/flowtable/README.md:88`; `cmm-porting-roadmap.md:51-61` | No-goal (§1.2 exclusion paragraph) | Excluded |
+| Classifier built in module init: 7 ports, 25 KeyGen schemes, 91 hash tables, one CC tree per port | `docs/in-kernel-pcd.md:1-30` | Multi-table dispatch (G4) | Kernel closed; consumer tail open |
+| 802.1Q encap/decap, up to two stacked tags (`NF_FLOW_TABLE_ENCAP_MAX`); key is port plus 5-tuple, no tag; `INSERT_VLAN_HDR`, `STRIP_ALL_VLAN_HDRS` | `docs/flowtable/README.md:55`; `docs/flowtable/vlan.md:139-165`; `docs/flowtable/architecture.md:195`; `cdx/cdx_ehash.c:2354`, `:2541` | VLAN (G12) | Open (W3-1/W3-2); P0-3 PCP≠0 fallback is separate |
+| 802.1ad S-tag and bond encapsulation | Declined: `docs/flowtable/README.md:55`; `docs/flowtable/vlan.md:139-165` | No-goal for parity (VLAN row 802.1ad clause is beyond the vendor release) | Beyond parity |
+| VLAN PCP/DEI reproduction and DSCP→PCP map | PCP/DEI not reproduced (`docs/flowtable/vlan.md:154-156`); FCI plane, `control_tx.c` and the DSCP-to-PCP map removed (`docs/flowtable/qos.md:6-7`); present only in legacy CDX 5.03.1 (table above) | VLAN (G12) DSCP→PCP clause: beyond `mono-1.7.2` parity, legacy-CDX capability | Open as beyond-parity work (W3-1) |
+| PPPoE session encap/decap, one outermost session; `INSERT_PPPoE_HDR`, `STRIP_PPPoE_HDR`; four-deep counter pool; PPPoE over QinQ declined | `docs/flowtable/README.md:56`; `docs/flowtable/pppoe.md:267`; `cdx/cdx_ehash.c:2257`, `:2438` | PPPoE (G2) | G2 quick gate closed; soak and paired parity open (W2-1) |
+| PPPoE relay (session-to-session) | Deleted as dead code and not reintroduced: `docs/flowtable/pppoe.md:450-452`, `:440-441`; no relay opcode or table in `cdx/cdx_ehash.c` | No-goal for `mono-1.7.2` parity; legacy CDX 5.03.1 relay is the only evidence (table above) | W3-4 is beyond parity |
+| 6in4 (`sit`, protocol 41) and 4in6 (`ip6_tnl` ipip6, next header 4) through `ndo_fill_forward_path`; `INSERT_L3_HDR`, `REMOVE_FIRST_IP_HDR`; outer DF not reproduced | `docs/flowtable/tunnels.md:1-16`, `:201`, `:350-376`, `:435`; `cdx/cdx_ehash.c:2866-2925`; `cmm-porting-roadmap.md:43` | Tunnels (G11) | Open (W3-3) |
+| EtherIP, GRE/IPv6 and routed multicast through a tunnel | Out of scope: `docs/flowtable/tunnels.md:1-16`, `:439` | No-goal (§1.2 exclusion paragraph covers GRE-over-IPv6) | Excluded |
+| Transit ESP v4/v6 and GRE, IPIP, 6in4 over IPv4, untranslated, keyed on address pair plus protocol in the 3-tuple tables shared with multicast | `docs/flowtable/README.md:54`; `docs/flowtable/transit.md:1-44` | Tunnels (G11) "other modes require vendor datapath proof" clause; no §1.2 row names transit | Open: scope decision needed (ASK2 admits TCP/UDP only, `ask_flow_offload.c:5890-5892`) |
+| QoS: class mark to hardware, CEETM/HTB through `ndo_setup_tc`, WRED, DSCP→FQ map (`skbedit priority`), DSCP remarking, ingress-policer selection, exception and SEC rates through devlink trap policers | `docs/flowtable/qos.md` §6 (`:988`), §8 (`:1515`), §9 (`:1994`), §10 (`:2195`), §11 (`:2457`); `cmm-porting-roadmap.md:40` | QoS (G10) | Closed; Phase 4b (`QM_EXPT_RATE`) optional. DSCP remarking and trap policers not separately evidenced in ASK2 |
+| Parser safety: soft-parser SYN/FIN/RST punt, hop-limit check, IPv4 options and hop-by-hop punt | `docs/flowtable/architecture.md:366-388`; `docs/flowtable/ipv6.md:16` | Parser safety | Mostly closed; W1-4 (IKE/NAT-T control separation) open |
+| Oversize IPv4 UDP through the offline-port fragmenter (`dpa-fman0-oh@4`); other oversize directions and outer fragments to software; no IP reassembly | `docs/flowtable/architecture.md:244-267`; `docs/flowtable/transit.md:41`; `cdx/cdx_detour.c`; no reassembly source in the tag | Fragments | Open policy gate (T-M6-FR); ASK2 uses receive-port fragmentation (`F-262`) |
+| NAT64/SIIT encoder (`NATPT_4to6`, `NATPT_6to4`) | `docs/flowtable/nat64.md:1-20`, `:37-75`; `cdx/cdx_ehash.c:2712`, `:2724`; no translator integrated (`docs/flowtable/nat64.md:486`) | No-goal for parity (§1.2 NAT46/64 clause); software translation is T-OA-A1 | Excluded from hardware parity |
+| Wi-Fi egress through the Wi-Fi offline port and per-VAP FQs; ingress not built | `docs/flowtable/wifi.md:1-16`, `:391`; `cdx/ask_flowtable_wifi.c`; `cmm-porting-roadmap.md:46` | No-goal (§1.2 exclusion paragraph) | Excluded |
+| RTP relay and socket 3-tuple acceleration | Retired, not ported: `cmm-porting-roadmap.md:45`, `:47` | No-goal (§1.2 exclusion paragraph) | Excluded |
+| WireGuard fastpath (seal/open queues, `IF_TYPE_WG`) | `cdx/cdx_wg.c:2-35`; `patches/kernel/6.18/180-wireguard-fastpath.patch` | Not a §1.2 row; ASK2 WGFP is §4.8 / T-OA-D4 | Tracked outside §1.2 |
+| EMC2305 fan control and SFP port LEDs | `docs/fan-control.md:1-6`; `docs/sfp-leds.md:1-6` | No-goal for ASK (board support, `board/`) | Not an offload feature |
+
+G12 is unblocked: the vendor parity target is at most two stacked 802.1Q
+tags with an untagged key, and 802.1ad and DSCP→PCP are beyond the vendor
+release. G11 is unblocked: the 6in4/4in6 datapath, opcodes and kernel owners
+(`sit`, `ip6_tnl`) are recorded. PPPoE relay and PPPoE-session bridging are
+no-goals for parity. Three §1.2 statements disagree with the release and
+need an owner decision before they are edited: §1.2 calls IPsec transport
+mode and NAT46/64 not established vendor capabilities, but `ipsec.md`
+documents transport mode and `nat64.md` an encoder proved by a test client;
+§1.2 excludes Wi-Fi, which the vendor delivers for egress. Transit ESP, GRE,
+IPIP and 6in4 have no §1.2 row.
 
 ## Historical `.106` rig: OPNsense
 
