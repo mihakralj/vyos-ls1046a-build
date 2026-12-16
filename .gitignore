@@ -101,11 +101,22 @@ ASK/fci/lib/src/*.la
 *.log
 /manifest.json
 /packages/
-.agents/local.md
+# AI/agent instructions, skills, configs, and memory tooling (kept local only)
+**/AGENTS.md
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+plans/archive/AGENTS-legacy.md
+.agents/
+.claude/
+.github/skills/
+.mcp.json
+bin/qdrant-reconcile.sh
+tests/qdrant_reconcile.py
 .clinerules/
 .clinehooks/
 .clineskills/
-.clineworkflows/.vscode/
+.clineworkflows/
 
 # Per-developer VS Code editor settings
 .vscode/
