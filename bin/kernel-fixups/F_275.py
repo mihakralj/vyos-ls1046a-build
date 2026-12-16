@@ -110,11 +110,19 @@ source = replace_once(
     "\tINIT_DELAYED_WORK(&pool->retry, xp_retry_deferred);\n",
     SOURCE,
 )
+# v7.4-rc7 zero-initializes the netdev_bpf (rc6 and earlier do not); keep
+# whichever declaration upstream carries.
+BPF_DECL = (
+    "\tstruct netdev_bpf bpf = {};\n"
+    if "static void xp_disable_drv_zc(struct xsk_buff_pool *pool)\n"
+    "{\n\tstruct netdev_bpf bpf = {};\n" in source
+    else "\tstruct netdev_bpf bpf;\n"
+)
 source = replace_once(
     source,
     "static void xp_disable_drv_zc(struct xsk_buff_pool *pool)\n"
     "{\n"
-    "\tstruct netdev_bpf bpf;\n"
+    f"{BPF_DECL}"
     "\tint err;\n\n"
     "\tASSERT_RTNL();\n\n"
     "\tif (pool->umem->zc) {\n"
@@ -130,7 +138,7 @@ source = replace_once(
     "the legacy cleanup behavior. */\n"
     "static int xp_disable_drv_zc(struct xsk_buff_pool *pool)\n"
     "{\n"
-    "\tstruct netdev_bpf bpf;\n"
+    f"{BPF_DECL}"
     "\tint err;\n\n"
     "\tASSERT_RTNL();\n\n"
     "\tif (!pool->umem->zc)\n"
