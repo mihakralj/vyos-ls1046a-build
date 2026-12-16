@@ -174,3 +174,59 @@ def test_refusal_matcher_counts_only_the_armed_port_and_dport():
     assert refusal_times_ns(log, 0x10, 5397) == [1264831872000]
     assert refusals(log, 0x11, 5397) == 1
     assert refusals(log, 0x10, 5398) == 0
+
+
+COOKIE_KNOB = "/sys/module/ask/parameters/fault_cookie_nth"
+
+
+@pytest.mark.portable
+@pytest.mark.ask2
+def test_cookie_allocation_failure_keeps_flow_in_software(lab_report):
+    """`fault_cookie_nth=1` fails every cookie allocation while armed (global)."""
+    bench = _bench()
+    dut, lan, wan = (bench.endpoint(r) for r in ("dut", "lan", "wan"))
+    if dut.execute(["test", "-w", COOKIE_KNOB]).rc:
+        pytest.skip("cookie fault needs a kunit=true (debug) image")
+    _assert_armed(bench)
+    src, dst, sport, dport, armed_s = bench.lan["address"], bench.wan["address"], SPORT + 1, DPORT + 1, 3
+    assert _run(dut, "cat", COOKIE_KNOB).strip() == "0", "cookie fault already armed"
+    base_info, base_muram = _info(dut), _muram(dut)
+    errors = ["dmesg", "--level=err,crit,alert,emerg"]
+    base_errors = _run(dut, *errors)
+    armed, disarmed = [], []
+    _run(dut, "sh", "-c", f"echo 1 > {COOKIE_KNOB}")
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            server = pool.submit(wan.execute, ["python3", "-c", SERVER, dst, str(dport)],
+                                 timeout=SECONDS + 40)
+            time.sleep(1.5)
+            client = pool.submit(lan.execute, ["python3", "-c", CLIENT, src, dst, str(sport),
+                                               str(dport), str(SECONDS)], timeout=SECONDS + 30)
+            end = time.monotonic() + armed_s
+            while time.monotonic() < end:
+                armed.append(_tuple_flows(dut, src, dst, sport, dport))
+                time.sleep(0.25)
+            _run(dut, "sh", "-c", f"echo 0 > {COOKIE_KNOB}")
+            while not client.done():
+                disarmed.append(_tuple_flows(dut, src, dst, sport, dport))
+                time.sleep(0.25)
+            sent, got = client.result(), server.result()
+    finally:
+        _run(dut, "sh", "-c", f"echo 0 > {COOKIE_KNOB}")
+    assert sent.rc == 0 and got.rc == 0, (sent.stdout, got.stdout)
+    sent, got = json.loads(sent.stdout.strip().splitlines()[-1]), json.loads(got.stdout.strip().splitlines()[-1])
+    time.sleep(3)
+    end_info, end_muram = _info(dut), _muram(dut)
+    record("p0-6-cookie-result", {
+        "armed_samples": armed, "retry_after_disarm": any(f.get("offloaded") for s in disarmed for f in s),
+        "info_before": base_info, "info_after": end_info, "muram_before": base_muram,
+        "muram_after": end_muram, "sent": sent, "received": got,
+    })
+
+    assert armed and not any(f.get("offloaded") for s in armed for f in s), armed
+    assert sent == {k: got[k] for k in ("bytes", "sha256")}, (sent, got)
+    assert _run(dut, "cat", COOKIE_KNOB).strip() == "0"
+    assert end_info["num-flows"] == base_info["num-flows"], (base_info, end_info)
+    assert end_info["unresolved-flows"] == 0, end_info
+    assert end_muram == base_muram, (base_muram, end_muram)
+    assert _run(dut, *errors) == base_errors, "new kernel errors during the cookie fault"
