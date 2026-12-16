@@ -1109,6 +1109,8 @@ scripts/config --set-val CONFIG_CRYPTO_DEV_FSL_CAAM_CRYPTO_API y
 scripts/config --set-val CONFIG_CRYPTO_DEV_FSL_CAAM_CRYPTO_API_QI y
 scripts/config --set-val CONFIG_CRYPTO_DEV_FSL_CAAM_CRYPTO_API_DESC y
 scripts/config --set-val CONFIG_CRYPTO_DEV_FSL_CAAM_AHASH_API_DESC y
+# The upstream networking fragment disables these IPsec error counters.
+scripts/config --enable CONFIG_XFRM_STATISTICS
 scripts/config --disable CONFIG_DEBUG_PREEMPT
 scripts/config --set-val CONFIG_NEW_LEDS y
 scripts/config --set-val CONFIG_LEDS_CLASS y
