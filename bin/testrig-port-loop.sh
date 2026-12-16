@@ -1,17 +1,21 @@
 #!/bin/bash
-# testrig-port-loop.sh: P4 per-port loop on one ASK2 DUT port (eth3 or eth4 only).
+# testrig-port-loop.sh: P4 per-port loop on one ASK2 DUT port (eth1, eth2, eth3 or eth4).
 # Idempotent engage, MTU steps, link down/up, N-cycle disengage/engage churn with a
 # ping running, then ask-check, MURAM and pcd-snapshot against the engaged baseline.
 #   DUT=vyos@192.168.1.185 PORT=eth3 CYCLES=100 PEER=10.99.1.112 bash bin/testrig-port-loop.sh
+# The 1G ports have no default peer; pass the link partner's IPv6 link-local address as PEER.
 # Never run on eth0 (SSH lifeline) and never while the A8 soak owns the DUT.
 set -u
 . "$(dirname "$0")/testrig-env.sh"
 DUT=${DUT:-${ASK2_DUT:-vyos@192.168.1.185}}; PORT=${PORT:-eth3}; CYCLES=${CYCLES:-100}
 case $PORT in
+  eth1) HW=0x0d ;;
+  eth2) HW=0x09 ;;
   eth3) HW=0x10; PEER=${PEER:-10.99.1.112} ;;
   eth4) HW=0x11; PEER=${PEER:-10.99.2.113} ;;
-  *) echo "PORT must be eth3 or eth4" >&2; exit 2 ;;
+  *) echo "PORT must be eth1, eth2, eth3 or eth4" >&2; exit 2 ;;
 esac
+[ -n "${PEER:-}" ] || { echo "set PEER for $PORT" >&2; exit 2; }
 KEY=${RIG_KEY:-$HOME/.ssh/vyos_key}
 d(){ ssh -n -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 "$DUT" "$@"; }
 fail=0
