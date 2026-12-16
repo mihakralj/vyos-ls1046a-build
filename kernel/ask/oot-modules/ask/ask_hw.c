@@ -1413,17 +1413,22 @@ EXPORT_SYMBOL_GPL(ask_hw_ucode_get_version);
 
 /*
  * T-M6-A4 fault injection: fail every Nth cookie allocation (0 = off, the
- * default) so the board can prove a failed insert leaves no partial record.
+ * default) on debug images so a failed insert can be tested for cleanup.
  */
+#ifdef CONFIG_NET_ASK_DEBUG_FS
 static unsigned int ask_fault_cookie_nth;
 module_param_named(fault_cookie_nth, ask_fault_cookie_nth, uint, 0644);
 MODULE_PARM_DESC(fault_cookie_nth,
 		 "Fault injection: fail every Nth flow cookie allocation (0=off)");
 static atomic_t ask_fault_cookie_cnt = ATOMIC_INIT(0);
+#endif
 
 u32 ask_hw_cookie_alloc(struct ask_hw_pcd *h,
 			const struct ask_hw_flow_cookie *src)
 {
+#ifdef CONFIG_NET_ASK_DEBUG_FS
+	unsigned int nth = READ_ONCE(ask_fault_cookie_nth);
+#endif
 	struct ask_hw_flow_cookie *entry;
 	u32 cookie = 0;
 	int rc;
@@ -1431,9 +1436,10 @@ u32 ask_hw_cookie_alloc(struct ask_hw_pcd *h,
 	if (!h || !src)
 		return 0;
 
-	if (ask_fault_cookie_nth &&
-	    !(atomic_inc_return(&ask_fault_cookie_cnt) % ask_fault_cookie_nth))
+#ifdef CONFIG_NET_ASK_DEBUG_FS
+	if (nth && !(atomic_inc_return(&ask_fault_cookie_cnt) % nth))
 		return 0;
+#endif
 
 	/* F-113: Use kmem_cache for O(1) alloc under flow churn.
 	 * Falls back to kzalloc if cache creation failed at bringup. */
