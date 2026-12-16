@@ -83,6 +83,21 @@ static bool ask_ipsec;
 module_param_named(ipsec, ask_ipsec, bool, 0444);
 MODULE_PARM_DESC(ipsec, "Offer IPsec packet offload on the FMan ports (test only)");
 
+/*
+ * strongSwan installs IKE bypass policies on every UP interface that offers ESP
+ * offload, so a test must be able to keep the management port out.
+ */
+static unsigned long ask_ipsec_ports;
+module_param_named(ipsec_ports, ask_ipsec_ports, ulong, 0444);
+MODULE_PARM_DESC(ipsec_ports, "With ipsec: bitmask of FMan RX port IDs that offer it (0: all)");
+
+static bool ask_xfrm_port_offered(unsigned long mask, u8 port)
+{
+	if (!mask)
+		return true;
+	return port < BITS_PER_LONG && (mask & (1UL << port));
+}
+
 struct ask_xfrm_sa {
 	struct list_head list;
 	struct work_struct work;
@@ -514,7 +529,8 @@ void ask_xfrm_attach(void)
 		return;
 	rtnl_lock();
 	for_each_netdev(&init_net, dev) {
-		if (dev->xfrmdev_ops || ask_hw_dev_port(dev, &port))
+		if (dev->xfrmdev_ops || ask_hw_dev_port(dev, &port) ||
+		    !ask_xfrm_port_offered(ask_ipsec_ports, port))
 			continue;
 		dev->xfrmdev_ops = &ask_xfrmdev_ops;
 		/* All three, or the next feature update clears the bit. */

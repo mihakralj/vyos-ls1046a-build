@@ -728,3 +728,36 @@ def test_every_ipsec_record_names_the_sa_queue_or_fails():
     assert len(re.findall(r"= fman_pcd_fe_flow_add\(", text)) == 1
     replace = re.search(r"^static int ask_flow_offload_replace\([^;{]*\)\n\{.*?^}\n", text, re.M | re.S).group()
     assert replace.index("ask_flow_cookie_xfrm(") < replace.index("ask_flow_gen_next(")
+
+
+def test_ipsec_offer_can_exclude_the_management_port(tmp_path):
+    source = XFRM.read_text()
+    start = source.index("static bool ask_xfrm_port_offered(")
+    helper = source[start:source.index("\n}", start) + 2]
+    attach = source[source.index("void ask_xfrm_attach(void)"):]
+    attach = attach[:attach.index("\n}") + 2]
+    assert "!ask_xfrm_port_offered(ask_ipsec_ports, port)" in attach
+    assert "module_param_named(ipsec_ports, ask_ipsec_ports, ulong, 0444)" in source
+    harness = tmp_path / "ports.c"
+    harness.write_text(r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+typedef uint8_t u8;
+#define BITS_PER_LONG (8 * (int)sizeof(long))
+""" + helper + r"""
+int main(void)
+{
+    for (unsigned int p = 0; p < 64; p++)
+        assert(ask_xfrm_port_offered(0, p));
+    assert(ask_xfrm_port_offered(1UL << 0x11, 0x11));
+    assert(!ask_xfrm_port_offered(1UL << 0x11, 0x10));
+    assert(!ask_xfrm_port_offered(1UL << 0x11, 0x0c));
+    assert(!ask_xfrm_port_offered(1UL << 0x11, 200));
+    return 0;
+}
+""")
+    binary = tmp_path / "ports"
+    subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", str(harness), "-o", str(binary)],
+                   check=True)
+    subprocess.run([str(binary)], check=True, timeout=10)
