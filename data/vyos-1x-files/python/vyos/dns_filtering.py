@@ -44,6 +44,7 @@ from uuid import uuid4
 MAX_LISTS = 8
 MAX_RULES_PER_LIST = 600_000
 MAX_TOTAL_DOWNLOAD_BYTES = 64 * 1024 * 1024
+MAX_TOTAL_DOWNLOAD_MIB = MAX_TOTAL_DOWNLOAD_BYTES // (1024 * 1024)
 MAX_ZONE_BYTES = 64 * 1024 * 1024
 MAX_DUMP_BYTES = 96 * 1024 * 1024
 MAX_HELPER_MEMORY = 176 * 1024 * 1024
@@ -62,16 +63,18 @@ RUNTIME_DIR = Path('/run/vyos/dns-filtering')
 LUA_INCLUDE = RUNTIME_DIR / 'recursor.conf.lua'
 LOCK_FILE = RUNTIME_DIR / 'publication.lock'
 RECURSOR_LOCK_FILE = RUNTIME_DIR / 'recursor.lock'
+APPLY_BARRIER_LOCK_FILE = RUNTIME_DIR / 'apply-barrier.lock'
 DESIRED_CONFIG = RUNTIME_DIR / 'desired.json'
 BARRIER_FILE = RUNTIME_DIR / 'apply-barrier.json'
 MANIFEST_VERSION = 1
+DESIRED_CONFIG_VERSION = 1
 MAX_STATE_BYTES = 256 * 1024
 MAX_DESIRED_BYTES = 2 * 1024 * 1024
 _EMPTY_LUA = b'-- Managed by VyOS DNS filtering; do not edit.\n'
 _SAFE_ID = re.compile(r'[a-z0-9][a-z0-9-]{0,31}\Z')
 _OBJECT = re.compile(r'[0-9a-f]{64}\.rpz\Z')
 _CONTROL = re.compile(r'[\x00-\x08\x0b-\x1f\x7f]')
-_DNS_LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z')
+_DNS_LABEL = re.compile(r'[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\Z')
 _URI_PATH = re.compile(r"/[A-Za-z0-9._~!$&'()*+,;=:@/%-]*\Z")
 _URI_QUERY = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@/%?-]*\Z")
 _APEX_PREFIX = 'rpz-vyos-'
@@ -97,6 +100,10 @@ class ConfigurationChangedError(FilteringError):
 
 class CorruptManifestError(FilteringError):
     """The durable cache metadata cannot be used."""
+
+
+class IncludeRestoreError(FilteringError):
+    """The policy include may hold an unverified candidate."""
 
 
 class FeedHTTPError(FilteringError):
@@ -139,7 +146,7 @@ def _dns_module(name):
     return importlib.import_module(f'dns.{name}')
 
 
-def normalize_filtering(config):
+def normalize_filtering(config, enforce_aggregate_limit=True):
     if not isinstance(config, dict):
         raise FilteringError('DNS filtering configuration must be a mapping')
     lists = config.get('list', {})
@@ -156,7 +163,7 @@ def normalize_filtering(config):
         url = normalize_url(value.get('url'))
         try:
             interval = int(value.get('update_interval', value.get('update-interval', 8)))
-            max_size = int(value.get('max_size', value.get('max-size', 32)))
+            max_size = int(value.get('max_size', value.get('max-size', 8)))
         except (TypeError, ValueError) as error:
             raise FilteringError(f'Invalid refresh interval or max-size for {name}') from error
         if not 1 <= interval <= 168:
@@ -167,6 +174,17 @@ def normalize_filtering(config):
             'url': url, 'update_interval': interval, 'max_size': max_size,
             'disable': 'disable' in value and value['disable'] is not False,
         }
+        if '_pre_migration_max_size' in value:
+            previous_limit = value['_pre_migration_max_size']
+            if type(previous_limit) is not int or not max_size < previous_limit <= 32:
+                raise FilteringError(f'Invalid pre-migration max-size for {name}')
+            result['list'][name]['_pre_migration_max_size'] = previous_limit
+    if (enforce_aggregate_limit
+            and sum(settings['max_size'] for settings in result['list'].values())
+            > MAX_TOTAL_DOWNLOAD_MIB):
+        raise FilteringError(
+            f'Configured DNS filtering list limits exceed the aggregate download limit '
+            f'of {MAX_TOTAL_DOWNLOAD_MIB} MiB')
     for key in ('allow_domain', 'block_domain'):
         values = config.get(key, config.get(key.replace('_', '-'), []))
         if values is None:
@@ -247,7 +265,7 @@ def _apex_record(record_type, fields, origin):
     dns_rdata = _dns_module('rdata')
     dns_rdataclass = _dns_module('rdataclass')
     count = 7 if record_type == 'SOA' else 1
-    if len(fields) != count or any(not re.fullmatch(r'[a-zA-Z0-9.-]+', field)
+    if len(fields) != count or any(not re.fullmatch(r'[a-zA-Z0-9_.-]+', field)
                                    for field in fields):
         raise FilteringError(f'RPZ contains an invalid apex {record_type} record')
     if record_type == 'SOA':
@@ -263,6 +281,19 @@ def _apex_record(record_type, fields, origin):
         raise FilteringError(f'RPZ contains an invalid apex {record_type} record') from error
 
 
+def _validate_cname_target(target, origin):
+    dns_exception = _dns_module('exception')
+    dns_name = _dns_module('name')
+    dns_rdata = _dns_module('rdata')
+    dns_rdataclass = _dns_module('rdataclass')
+    try:
+        apex = dns_name.from_text(f'{origin}.')
+        dns_rdata.from_text(dns_rdataclass.IN, 'CNAME', target, origin=apex,
+                            relativize=False)
+    except (getattr(dns_exception, 'DNSException'), ValueError) as error:
+        raise FilteringError('RPZ contains an invalid CNAME target') from error
+
+
 def parse_rpz(stream, max_size=32 * 1024 * 1024):
     """Parse the deliberately narrow DNS master-file RPZ subset in T9806."""
     origin = None
@@ -274,6 +305,7 @@ def parse_rpz(stream, max_size=32 * 1024 * 1024):
     size = 0
     logical = ''
     parens = 0
+    skipped_records = 0
     while raw := stream.readline(MAX_LINE_LENGTH + 1):
         lines += 1
         if lines > MAX_LINES:
@@ -293,9 +325,13 @@ def parse_rpz(stream, max_size=32 * 1024 * 1024):
             raise FilteringError('RPZ master-file records must contain ASCII data')
         if not line.strip():
             continue
-        parens += line.count('(') - line.count(')')
-        if parens < 0:
-            raise FilteringError('RPZ has unbalanced parentheses')
+        for char in line:
+            if char == '(':
+                parens += 1
+            elif char == ')':
+                parens -= 1
+                if parens < 0:
+                    raise FilteringError('RPZ has unbalanced parentheses')
         logical = (logical + ' ' + line.strip()) if logical else line
         logical = logical.replace('(', ' ').replace(')', ' ')
         if len(logical) > MAX_RECORD_LENGTH:
@@ -364,10 +400,17 @@ def parse_rpz(stream, max_size=32 * 1024 * 1024):
             _apex_record(record_type, fields, origin)
             have_ns = True
         elif record_type == 'CNAME':
-            if len(fields) != 1 or fields[0] != '.':
-                raise FilteringError('Only RPZ CNAME . block actions are supported')
-            if owner_name == '@' or owner_name.rsplit('.', 1)[-1] in _RPZ_SUFFIXES:
+            if len(fields) != 1:
+                raise FilteringError('RPZ contains an invalid CNAME record')
+            if owner_name == '@':
                 raise FilteringError('RPZ meta policy triggers are not supported')
+            _validate_cname_target(fields[0], origin)
+            if fields[0] != '.':
+                skipped_records += 1
+                continue
+            if owner_name.rsplit('.', 1)[-1] in _RPZ_SUFFIXES:
+                skipped_records += 1
+                continue
             if len(owner_name) > _MAX_POLICY_NAME:
                 raise FilteringError('RPZ policy owner is too long')
             rules.add(owner_name)
@@ -380,7 +423,7 @@ def parse_rpz(stream, max_size=32 * 1024 * 1024):
     if origin is None or serial is None or not have_ns or not rules:
         raise FilteringError('RPZ requires an SOA, an apex NS, and at least one policy record')
     return {'origin': origin, 'serial': serial, 'rules': sorted(rules),
-            'rule_count': len(rules)}
+            'rule_count': len(rules), 'skipped_records': skipped_records}
 
 
 def parse_rpz_bytes(data, max_size=32 * 1024 * 1024):
@@ -724,6 +767,20 @@ def _atomic_write(path, data, mode=0o600):
                 pass
 
 
+def _write_include(path, data, previous):
+    """Write a policy include, restoring the previous one if the write fails late."""
+    try:
+        _atomic_write(path, data, 0o644)
+    except (FilteringError, OSError) as error:
+        try:
+            _restore_file(path, previous, 0o644)
+        except (FilteringError, OSError) as restore_error:
+            raise IncludeRestoreError(
+                'DNS filtering policy include could not be restored: '
+                f'{_safe_error_text(restore_error)}') from error
+        raise
+
+
 def _write_json(path, data):
     _atomic_write(path, (json.dumps(data, sort_keys=True, separators=(',', ':')) + '\n').encode())
 
@@ -814,6 +871,24 @@ def publication_lock(timeout=LOCK_TIMEOUT):
         os.close(fd)
 
 
+@contextmanager
+def _apply_barrier_lock(timeout=ACTIVATION_TIMEOUT + LOCK_TIMEOUT):
+    fd = _lock_file(APPLY_BARRIER_LOCK_FILE)
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as error:
+                if time.monotonic() >= deadline:
+                    raise FilteringError('Timed out waiting for a DNS configuration apply') from error
+                time.sleep(0.05)
+        yield
+    finally:
+        os.close(fd)
+
+
 def _process_start_time(pid):
     with open(f'/proc/{pid}/stat', encoding='ascii') as status:
         raw = status.read()
@@ -827,27 +902,39 @@ def _boot_id():
     return Path('/proc/sys/kernel/random/boot_id').read_text(encoding='ascii').strip()
 
 
-def _read_apply_barrier():
+def _parse_apply_barrier(raw):
     try:
-        raw = _optional_file(BARRIER_FILE)
-        if raw is None:
-            return None
         barrier = json.loads(raw)
         pid = barrier['pid']
         start_time = barrier['start_time']
         boot_id = barrier['boot_id']
-        if not isinstance(pid, int) or not isinstance(start_time, str) or not isinstance(boot_id, str):
+        token = barrier['token']
+        if (type(pid) is not int or not isinstance(start_time, str)
+                or not isinstance(boot_id, str) or not isinstance(token, str)):
             raise ValueError
     except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
         raise FilteringError('DNS filtering apply barrier is corrupt') from error
+    return barrier
+
+
+def _read_apply_barrier():
+    raw = _optional_file(BARRIER_FILE)
+    if raw is None:
+        return None
+    fd = _lock_file(APPLY_BARRIER_LOCK_FILE)
     try:
-        active = (boot_id == _boot_id() and _process_start_time(pid) == start_time)
-    except (OSError, ValueError):
-        active = False
-    if active:
-        return barrier
-    BARRIER_FILE.unlink(missing_ok=True)
-    return None
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return _parse_apply_barrier(raw)
+        BARRIER_FILE.unlink(missing_ok=True)
+        return None
+    finally:
+        os.close(fd)
+
+
+def apply_in_progress():
+    return _read_apply_barrier() is not None
 
 
 @contextmanager
@@ -855,18 +942,24 @@ def apply_barrier():
     """Prevent worker publication while conf-mode and hostsd apply DNS changes."""
     pid = os.getpid()
     start_time = _process_start_time(pid)
-    with publication_lock():
-        current = _read_apply_barrier()
-        if current and current['pid'] != pid:
-            raise FilteringError('Another DNS configuration apply is in progress')
-        _write_json(BARRIER_FILE, {'pid': pid, 'start_time': start_time, 'boot_id': _boot_id()})
-    try:
-        yield
-    finally:
-        with publication_lock():
-            current = _read_apply_barrier()
-            if current and current['pid'] == pid and current['start_time'] == start_time:
+    token = uuid4().hex
+    with _apply_barrier_lock():
+        # Drain a worker reload before publishing the barrier. Both reload
+        # admission and barrier entry take the resolver lock before publication.
+        with recursor_reload_lock(timeout=ACTIVATION_TIMEOUT + LOCK_TIMEOUT):
+            with publication_lock():
                 BARRIER_FILE.unlink(missing_ok=True)
+                _write_json(BARRIER_FILE, {
+                    'pid': pid, 'start_time': start_time, 'boot_id': _boot_id(),
+                    'token': token,
+                })
+        try:
+            yield
+        finally:
+            with publication_lock():
+                raw = _optional_file(BARRIER_FILE)
+                if raw is not None and _parse_apply_barrier(raw)['token'] == token:
+                    BARRIER_FILE.unlink(missing_ok=True)
 
 
 def _require_current(desired_path, expected_config, generation):
@@ -957,9 +1050,12 @@ def _url_hash(settings):
     return hashlib.sha256(settings['url'].encode('ascii')).hexdigest()
 
 
-def _eligible(entry, settings):
+def _eligible(entry, settings, *, pending=False):
+    max_size = settings['max_size']
+    if not pending:
+        max_size = settings.get('_pre_migration_max_size', max_size)
     return (entry.get('url_hash') == _url_hash(settings)
-            and 0 < entry.get('download_bytes', 0) <= settings['max_size'] * 1024 * 1024)
+            and 0 < entry.get('download_bytes', 0) <= max_size * 1024 * 1024)
 
 
 def _managed_zones(config, manifest, runtime=RUNTIME_DIR, store=STORE_DIR,
@@ -983,7 +1079,7 @@ def _managed_zones(config, manifest, runtime=RUNTIME_DIR, store=STORE_DIR,
             continue
         pending = include_pending and name in manifest['pending']
         entry = manifest['pending' if pending else 'lists'].get(name, {})
-        if not entry.get('object') or not _eligible(entry, settings):
+        if not entry.get('object') or not _eligible(entry, settings, pending=pending):
             continue
         try:
             data = _accepted_artifact(store, entry)
@@ -1185,6 +1281,12 @@ def _verify_removed(previous, current, dump=_zone_dump):
 def _reload_and_verify(zones, removed, dump, flush_cache=False,
                        reload_config=True):
     with recursor_reload_lock():
+        # A configuration apply may have started after the caller released the
+        # publication lock; it owns the resolver until it finishes.
+        with publication_lock():
+            barrier = _read_apply_barrier()
+        if barrier and barrier['pid'] != os.getpid():
+            raise ConfigurationChangedError('DNS configuration apply is in progress')
         deadline = time.monotonic() + ACTIVATION_TIMEOUT
         epoch = _process_epoch()
         if epoch is None:
@@ -1233,6 +1335,25 @@ def _restore_file(path, data, mode=0o600):
         _atomic_write(path, data, mode)
 
 
+def _publish_offline(include, candidate, previous, state):
+    _write_include(include, candidate, previous)
+    restore = [(include, previous, 0o644)]
+    try:
+        for path, old, save in state:
+            restore.append((path, old, 0o600))
+            save()
+    except (FilteringError, OSError):
+        failures = []
+        for path, data, mode in restore:
+            try:
+                _restore_file(path, data, mode)
+            except (FilteringError, OSError) as error:
+                failures.append(f'{path.name}: {_safe_error_text(error)}')
+        if failures:
+            raise FilteringError('Offline DNS filtering rollback failed: ' + '; '.join(failures))
+        raise
+
+
 def _recover_manifest(path):
     try:
         return _load_manifest(path)
@@ -1256,11 +1377,12 @@ def _publication_manifest(path):
 
 def _prune_ineligible(manifest, config, generation=None):
     for section in ('lists', 'pending'):
+        pending = section == 'pending'
         for name, entry in list(manifest[section].items()):
             settings = config.get('list', {}).get(name)
             if (not settings or entry.get('url_hash') != _url_hash(settings)
-                    or (entry.get('object') and not _eligible(entry, settings))
-                    or (section == 'pending' and (not entry.get('object')
+                    or (entry.get('object') and not _eligible(entry, settings, pending=pending))
+                    or (pending and (not entry.get('object')
                         or settings.get('disable') or entry.get('generation') != generation))):
                 del manifest[section][name]
 
@@ -1279,10 +1401,36 @@ def _activation_memory_required(previous, zones, initial_load=False):
     return 32 * 1024 * 1024 + 256 * (resident_rules + candidate_rules)
 
 
+def _check_reload_memory_locked(runtime):
+    raw = _optional_file(Path(runtime) / 'recursor.conf.lua', MAX_DESIRED_BYTES)
+    try:
+        current = (raw or _EMPTY_LUA).decode('ascii')
+    except UnicodeDecodeError as error:
+        raise FilteringError('DNS filtering policy include is not valid ASCII') from error
+    publication = _publication_state(runtime)
+    previous = publication['previous'] if publication else current
+    zones = _lua_zones(current)
+    if zones and _available_memory() < _activation_memory_required(previous, zones):
+        raise FilteringError('Not enough memory headroom to reload DNS filtering policy')
+
+
+def check_reload_memory(runtime=RUNTIME_DIR):
+    with publication_lock():
+        _check_reload_memory_locked(runtime)
+
+
+@contextmanager
+def recursor_reload_guard(runtime=RUNTIME_DIR):
+    """Keep the policy include stable from memory admission through reload."""
+    with publication_lock():
+        _check_reload_memory_locked(runtime)
+        yield
+
+
 def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
               reload_config=True, verify_loaded=False, activate_pending=False,
               configure=False, generation=None):
-    """Publish and verify one complete managed policy set; restore on failure."""
+    """Verify the include loaded by the service, or publish and verify a new one."""
     runtime = Path(runtime)
     desired_path = runtime / 'desired.json'
     manifest_path = Path(store) / 'manifest.json'
@@ -1299,11 +1447,21 @@ def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
             raise FilteringError('DNS filtering desired configuration is missing')
         manifest, old_manifest, replace_manifest = _publication_manifest(manifest_path)
         _prune_ineligible(manifest, config, generation)
-        actual = (_optional_file(lua_include) or _EMPTY_LUA).decode('ascii')
+        actual_bytes = _optional_file(lua_include)
+        actual = (actual_bytes or _EMPTY_LUA).decode('ascii')
         interrupted = _publication_state(runtime)
         previous = interrupted['previous'] if interrupted else actual
         zones = _managed_zones(config, manifest, runtime, store, activate_pending, publish=False)
-        candidate = render_lua(zones)
+        incomplete = False
+        if verify_loaded:
+            if actual_bytes is None:
+                raise FilteringError('The loaded DNS filtering include is missing')
+            supplied = _lua_zones(actual)
+            incomplete = supplied != zones
+            zones = supplied
+            candidate = actual
+        else:
+            candidate = render_lua(zones)
         candidate_bytes = candidate.encode('ascii')
         reload_required = (reload_config and not verify_loaded
                            and (interrupted is not None or candidate != actual))
@@ -1312,13 +1470,21 @@ def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
             if _available_memory() < required:
                 raise FilteringError('Not enough memory headroom to reload DNS filtering policy')
         if not reload_config and not verify_loaded:
-            _atomic_write(lua_include, candidate_bytes, 0o644)
+            state = ()
             if configure:
-                _save_desired(desired_path, config)
-                _write_json(manifest_path, manifest)
-                _prune_store(store, manifest)
-                publication.unlink(missing_ok=True)
-                _prune_zones(runtime, {Path(zone[1]).name for zone in zones})
+                state = (
+                    (manifest_path, old_manifest, lambda: _write_json(manifest_path, manifest)),
+                    (desired_path, old_desired, lambda: _save_desired(desired_path, config)),
+                )
+            _publish_offline(lua_include, candidate_bytes, actual_bytes, state)
+            if configure:
+                try:
+                    publication.unlink(missing_ok=True)
+                    _prune_store(store, manifest)
+                    _prune_zones(runtime, {Path(zone[1]).name for zone in zones})
+                except (OSError, FilteringError) as error:
+                    logging.warning('DNS filtering: publication cleanup failed: %s',
+                                    _safe_error_text(error))
             return zones
         possible = _policy_names(actual) | _policy_names(candidate) | _policy_names(previous)
         if interrupted:
@@ -1328,12 +1494,16 @@ def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
         token = uuid4().hex
         _write_json(publication, {'previous': previous, 'policies': sorted(possible),
                                   'token': token})
-        try:
-            _atomic_write(lua_include, candidate_bytes, 0o644)
-        except (FilteringError, OSError):
-            if not interrupted:
-                publication.unlink(missing_ok=True)
-            raise
+        if not verify_loaded:
+            try:
+                _write_include(lua_include, candidate_bytes, actual_bytes)
+            except IncludeRestoreError:
+                # Keep the journal so recovery reloads the previous policy set.
+                raise
+            except (FilteringError, OSError):
+                if not interrupted:
+                    publication.unlink(missing_ok=True)
+                raise
 
     # Reload and witness without the lock: a large policy set takes minutes, and
     # commits and hostsd must not wait for it. Writers recheck ownership below.
@@ -1359,18 +1529,23 @@ def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
             loaded = {zone[0]: Path(zone[1]).name for zone in zones}
             if activate_pending:
                 for name in manifest['pending'].keys() & loaded.keys():
-                    manifest['lists'][name] = manifest['pending'].pop(name)
+                    if manifest['pending'][name]['object'] == loaded[name]:
+                        manifest['lists'][name] = manifest['pending'].pop(name)
             now = int(time.time())
             last_loaded = {zone[0]: Path(zone[1]).name for zone in _lua_zones(previous)}
             for name, entry in manifest['lists'].items():
-                if name in loaded:
+                if name in loaded and entry.get('object') == loaded[name]:
                     if (not entry.get('loaded_at') or entry.get('process_epoch') != epoch
                             or last_loaded.get(name) != loaded[name]):
                         entry['loaded_at'] = now
                     entry['process_epoch'] = epoch
                 else:
                     entry.pop('process_epoch', None)
-            manifest['process_epoch'] = epoch
+            if incomplete:
+                # Leave the resolver marked unverified so the worker loads the rest.
+                manifest.pop('process_epoch', None)
+            else:
+                manifest['process_epoch'] = epoch
             attempted_manifest = True
             _write_json(manifest_path, manifest)
             if configure:
@@ -1386,7 +1561,8 @@ def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
                 _atomic_write(lua_include, previous_bytes, 0o644)
             except (FilteringError, OSError, ValueError) as restore_error:
                 raise _restore_failed(restore_error) from restore_error
-        else:
+        # An incomplete witness cannot retire the rollback journal or its zone files.
+        if failure is None and not (incomplete and interrupted):
             try:
                 publication.unlink()
                 _prune_store(store, manifest)
@@ -1398,6 +1574,9 @@ def reconcile(config, store=STORE_DIR, runtime=RUNTIME_DIR, dump=_zone_dump,
         return zones
     try:
         _reload_and_verify(_lua_zones(previous), possible, dump, flush_cache=True)
+    except ConfigurationChangedError:
+        # The journal stays; the configuration apply restores from it.
+        raise
     except (FilteringError, OSError, ValueError) as restore_error:
         raise _restore_failed(restore_error) from restore_error
     with publication_lock():
@@ -1476,10 +1655,15 @@ def update_list(name, config, store=STORE_DIR, fetch=fetch_url,
     rules = parsed.get('rules')
     if (not isinstance(rules, list) or not 0 < len(rules) <= MAX_RULES_PER_LIST
             or parsed.get('rule_count') != len(rules)
+            or type(parsed.get('skipped_records')) is not int
+            or parsed['skipped_records'] < 0
             or type(parsed.get('serial')) is not int or not 0 <= parsed['serial'] <= 0xffffffff
             or not all(_valid_policy_domain(rule) for rule in rules)
             or any(previous >= current for previous, current in pairwise(rules))):
         raise FilteringError('Feed helper returned invalid policy owners')
+    if parsed['skipped_records']:
+        logging.warning('DNS filtering feed %s ignored %d unsupported RPZ record(s)',
+                        name, parsed['skipped_records'])
     changed = _store_feed(name, config, result, parsed, store, desired_path, generation, now)
     return {'status': 'accepted' if changed else 'unchanged', 'rule_count': parsed['rule_count'],
             'serial': parsed['serial']}
@@ -1502,8 +1686,10 @@ def ensure_include(runtime=RUNTIME_DIR):
 
 @contextmanager
 def boot_policy(config, store=STORE_DIR, runtime=RUNTIME_DIR):
-    """Offer compatible offline policies before starting a stopped resolver."""
-    include = Path(runtime) / 'recursor.conf.lua'
+    """Stage policies for startup without losing the rollback baseline."""
+    runtime = Path(runtime)
+    include = runtime / 'recursor.conf.lua'
+    publication = runtime / 'publication.json'
     with publication_lock():
         previous = _optional_file(include)
         try:
@@ -1512,12 +1698,28 @@ def boot_policy(config, store=STORE_DIR, runtime=RUNTIME_DIR):
             logging.warning('DNS filtering: boot cache unavailable: %s', _safe_error_text(error))
             manifest = _empty_manifest()
         zones = _managed_zones(config, manifest, runtime, store, publish=False)
-        required = _activation_memory_required('', zones, initial_load=True)
-        if _available_memory() < required:
-            zones = [zone for zone in zones if zone[0] in ('vyos-allow', 'vyos-block')]
+        local = [zone for zone in zones if zone[0] in ('vyos-allow', 'vyos-block')]
+        if len(local) < len(zones) and _available_memory() < _activation_memory_required(
+                '', zones, initial_load=True):
+            zones = local
             logging.warning('DNS filtering: feed policies deferred at boot due to memory headroom')
         lua = render_lua(zones)
-        _atomic_write(include, lua.encode('ascii'), 0o644)
+        candidate = lua.encode('ascii')
+        journaled = candidate != previous and _publication_state(runtime) is None
+        if journaled:
+            baseline = (previous or _EMPTY_LUA).decode('ascii')
+            _write_json(publication, {
+                'previous': baseline,
+                'policies': sorted(_policy_names(baseline) | _policy_names(lua)),
+            })
+        try:
+            _write_include(include, candidate, previous)
+        except IncludeRestoreError:
+            raise
+        except (FilteringError, OSError):
+            if journaled:
+                publication.unlink()
+            raise
     started = False
     try:
         yield
@@ -1526,6 +1728,23 @@ def boot_policy(config, store=STORE_DIR, runtime=RUNTIME_DIR):
         if not started:
             with publication_lock():
                 _restore_file(include, previous, 0o644)
+                if journaled:
+                    publication.unlink()
+
+
+def restore_journaled_policy(runtime=RUNTIME_DIR, dump=_zone_dump):
+    """Reload the journaled baseline after a failed apply left a staged include live."""
+    runtime = Path(runtime)
+    with publication_lock():
+        journal = _publication_state(runtime)
+        if journal is None:
+            return False
+        previous = journal['previous']
+        _atomic_write(runtime / 'recursor.conf.lua', previous.encode('ascii'), 0o644)
+        possible = set(journal['policies']) | _policy_names(previous)
+    # The journal stays until a later publication verifies the desired policy.
+    _reload_and_verify(_lua_zones(previous), possible, dump, flush_cache=True)
+    return True
 
 
 def defer_boot_verification(config, runtime=RUNTIME_DIR):
@@ -1537,7 +1756,7 @@ def defer_boot_verification(config, runtime=RUNTIME_DIR):
             _write_json(runtime / 'publication.json', {
                 'previous': _EMPTY_LUA.decode('ascii'), 'policies': sorted(_policy_names(lua)),
             })
-        _write_json(runtime / 'desired.json', {**config, '_generation': uuid4().hex})
+        _write_json(runtime / 'desired.json', _desired_snapshot(config, uuid4().hex))
 
 
 def prepare(config, store=STORE_DIR, runtime=RUNTIME_DIR, publish=True):
@@ -1545,7 +1764,7 @@ def prepare(config, store=STORE_DIR, runtime=RUNTIME_DIR, publish=True):
     runtime = Path(runtime)
     ensure_include(runtime)
     with publication_lock():
-        _write_json(runtime / 'desired.json', {**normalized, '_generation': uuid4().hex})
+        _write_json(runtime / 'desired.json', _desired_snapshot(normalized, uuid4().hex))
         if publish:
             manifest = _recover_manifest(Path(store) / 'manifest.json')
             return _managed_zones(normalized, manifest, runtime, store)
@@ -1643,16 +1862,70 @@ def _record_failure(name, error, url_hash=None, store=STORE_DIR, desired_path=No
             _prune_store(store, manifest)
 
 
-def _read_snapshot(path=DESIRED_CONFIG):
+def _desired_snapshot(config, generation):
+    return {
+        **config,
+        '_generation': generation,
+        '_schema_version': DESIRED_CONFIG_VERSION,
+    }
+
+
+def _fit_legacy_aggregate_limit(config):
+    limits = {name: settings['max_size'] for name, settings in config['list'].items()}
+    total = sum(limits.values())
+    if total <= MAX_TOTAL_DOWNLOAD_MIB:
+        return config, False
+
+    available = MAX_TOTAL_DOWNLOAD_MIB - len(limits)
+    weight_total = total - len(limits)
+    fitted = {name: 1 + (limit - 1) * available // weight_total
+              for name, limit in limits.items()}
+    remaining = MAX_TOTAL_DOWNLOAD_MIB - sum(fitted.values())
+    order = sorted(
+        limits,
+        key=lambda name: (-((limits[name] - 1) * available % weight_total), name),
+    )
+    for name in order:
+        if not remaining:
+            break
+        if fitted[name] < limits[name]:
+            fitted[name] += 1
+            remaining -= 1
+
+    lists = {}
+    for name, settings in config['list'].items():
+        lists[name] = {**settings, 'max_size': fitted[name]}
+        if fitted[name] < limits[name]:
+            lists[name]['_pre_migration_max_size'] = limits[name]
+    return {**config, 'list': lists}, True
+
+
+def _read_snapshot(path=DESIRED_CONFIG, migrate=False):
     raw = _optional_file(path, MAX_DESIRED_BYTES)
     if raw is None:
         return None, None
     try:
         data = json.loads(raw)
-        config = normalize_filtering(data)
+        if not isinstance(data, dict):
+            raise ValueError
         generation = data.get('_generation')
         if generation is not None and not (isinstance(generation, str)
                                            and re.fullmatch(r'[0-9a-f]{32}', generation)):
+            raise ValueError
+        version = data.get('_schema_version')
+        if version is None:
+            config = normalize_filtering(data, enforce_aggregate_limit=False)
+            config, limits_changed = _fit_legacy_aggregate_limit(config)
+            if migrate:
+                generation = generation or uuid4().hex
+                _write_json(path, _desired_snapshot(config, generation))
+                if limits_changed:
+                    logging.warning(
+                        'DNS filtering: migrated legacy feed limits to fit the %s MiB '
+                        'aggregate download limit', MAX_TOTAL_DOWNLOAD_MIB)
+        elif type(version) is int and version == DESIRED_CONFIG_VERSION:
+            config = normalize_filtering(data)
+        else:
             raise ValueError
     except (RecursionError, ValueError) as error:
         raise FilteringError('DNS filtering desired configuration is unreadable') from error
@@ -1665,7 +1938,7 @@ def _read_desired(path=DESIRED_CONFIG):
 
 def _save_desired(path, config):
     if any(config.values()):
-        _write_json(path, {**config, '_generation': uuid4().hex})
+        _write_json(path, _desired_snapshot(config, uuid4().hex))
     else:
         Path(path).unlink(missing_ok=True)
 
@@ -1697,7 +1970,7 @@ def run_worker(store=STORE_DIR, runtime=RUNTIME_DIR, fetch=fetch_url,
     in_flight = runtime / 'in-flight.json'
     current = int(time.time() if now is None else now)
     with publication_lock():
-        config, generation = _read_snapshot(desired_path)
+        config, generation = _read_snapshot(desired_path, migrate=True)
         if not config or not any(config.values()):
             return {'status': 'unconfigured'}
         try:

@@ -12,10 +12,12 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
+from contextlib import contextmanager
 import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -42,11 +44,15 @@ class DNSFilteringTests(unittest.TestCase):
         self.recursor_lock_patch = patch.object(
             dns_filtering, 'RECURSOR_LOCK_FILE', root / 'recursor.lock')
         self.barrier_patch = patch.object(dns_filtering, 'BARRIER_FILE', root / 'barrier.json')
+        self.barrier_lock_patch = patch.object(
+            dns_filtering, 'APPLY_BARRIER_LOCK_FILE', root / 'apply-barrier.lock')
         self.lock_patch.start()
         self.recursor_lock_patch.start()
         self.barrier_patch.start()
+        self.barrier_lock_patch.start()
 
     def tearDown(self):
+        self.barrier_lock_patch.stop()
         self.barrier_patch.stop()
         self.recursor_lock_patch.stop()
         self.lock_patch.stop()
@@ -59,8 +65,115 @@ class DNSFilteringTests(unittest.TestCase):
             'block_domain': ['bad.example'],
         })
         self.assertEqual(config['list']['sample-feed']['update_interval'], 8)
-        self.assertEqual(config['list']['sample-feed']['max_size'], 32)
+        self.assertEqual(config['list']['sample-feed']['max_size'], 8)
         self.assertEqual(config['allow_domain'], ['*.safe.example', 'example.com'])
+
+    def test_normalize_rejects_per_list_limits_over_the_aggregate_budget(self):
+        config = {
+            'list': {f'list-{i}': {'url': f'https://example.org/{i}'}
+                     for i in range(dns_filtering.MAX_LISTS)}
+        }
+        normalized = dns_filtering.normalize_filtering(config)
+        self.assertEqual(
+            sum(settings['max_size'] for settings in normalized['list'].values()),
+            dns_filtering.MAX_TOTAL_DOWNLOAD_MIB)
+        config['list']['list-0']['max_size'] = 9
+        with self.assertRaisesRegex(dns_filtering.FilteringError, 'aggregate download limit'):
+            dns_filtering.normalize_filtering(config)
+
+    def _cache_large_feed(self, name, config, store):
+        manifest_path = store / 'manifest.json'
+        result = {
+            'download_bytes': 25 * 1024 * 1024,
+            'body_sha256': 'a' * 64,
+            'etag': '"large"',
+        }
+        parsed = dns_filtering.parse_rpz_bytes(SAMPLE_RPZ, len(SAMPLE_RPZ))
+        dns_filtering._store_feed(name, config, result, parsed, store, None, None, None)
+        manifest = dns_filtering._load_manifest(manifest_path)
+        manifest['lists'][name] = manifest['pending'].pop(name)
+        dns_filtering._write_json(manifest_path, manifest)
+        return manifest['lists'][name]['object']
+
+    def test_legacy_desired_snapshot_migrates_limits_without_withdrawing_cached_feed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'run'
+            runtime.mkdir()
+            path = runtime / 'desired.json'
+            generation = 'a' * 32
+            legacy = {
+                'list': {
+                    f'list-{index}': {
+                        'url': f'https://example.org/{index}',
+                        'update_interval': 8,
+                        'max_size': 32,
+                        'disable': False,
+                    }
+                    for index in range(3)
+                },
+                'allow_domain': [],
+                'block_domain': [],
+                '_generation': generation,
+            }
+            accepted = self._cache_large_feed('list-0', legacy, store)
+            path.write_text(json.dumps(legacy))
+
+            with self.assertLogs(level='WARNING'):
+                config, migrated_generation = dns_filtering._read_snapshot(
+                    path, migrate=True)
+
+            self.assertEqual(migrated_generation, generation)
+            self.assertEqual(
+                sum(item['max_size'] for item in config['list'].values()),
+                dns_filtering.MAX_TOTAL_DOWNLOAD_MIB)
+            persisted = json.loads(path.read_text())
+            self.assertEqual(persisted['_schema_version'],
+                             dns_filtering.DESIRED_CONFIG_VERSION)
+            self.assertEqual(dns_filtering._read_snapshot(path), (config, generation))
+            zones = dns_filtering.reconcile(config, store, runtime,
+                                            reload_config=False, generation=generation)
+            self.assertEqual([Path(zone[1]).name for zone in zones], [accepted])
+
+            def fetch(url, max_bytes, etag, last_modified):
+                self.assertEqual(max_bytes, config['list']['list-0']['max_size'] * 1024 * 1024)
+                return {'status': 200, 'body': SAMPLE_RPZ + b'new.example CNAME .\n'}
+
+            result = dns_filtering.update_list('list-0', config, store, fetch,
+                                               desired_path=path, generation=generation)
+            self.assertEqual(result['status'], 'accepted')
+            manifest = dns_filtering._load_manifest(store / 'manifest.json')
+            self.assertEqual(manifest['lists']['list-0']['object'], accepted)
+            self.assertIn('list-0', manifest['pending'])
+
+    def test_default_and_explicit_reductions_both_drop_oversized_cached_feed(self):
+        settings = {'url': 'https://example.org/rpz'}
+        for limit in ({}, {'max_size': 8}):
+            with self.subTest(limit=limit), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                store, runtime = root / 'store', root / 'run'
+                previous = dns_filtering.normalize_filtering({
+                    'list': {'sample': {**settings, 'max_size': 32}},
+                })
+                self._cache_large_feed('sample', previous, store)
+                dns_filtering.reconcile(previous, store, runtime,
+                                        reload_config=False, configure=True)
+                config = dns_filtering.normalize_filtering({
+                    'list': {'sample': {**settings, **limit}},
+                })
+
+                def not_modified(url, max_bytes, etag, last_modified):
+                    self.assertIsNone(etag)
+                    return {'status': 304, 'body': b''}
+
+                with self.assertRaisesRegex(dns_filtering.FilteringError,
+                                            '304 without an accepted local copy'):
+                    dns_filtering.update_list('sample', config, store, not_modified)
+                zones = dns_filtering.reconcile(config, store, runtime,
+                                                reload_config=False, configure=True)
+                self.assertEqual(zones, [])
+                self.assertNotIn('sample', dns_filtering._load_manifest(
+                    store / 'manifest.json')['lists'])
 
     def test_prepare_round_trips_enabled_feed(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -75,7 +188,7 @@ class DNSFilteringTests(unittest.TestCase):
                              normalized)
 
     def test_normalize_rejects_bad_names_url_and_resource_limits(self):
-        for name in ('', '.', '*..example', 'bad..example', 'a_b.example', '-bad.example'):
+        for name in ('', '.', '*..example', 'bad..example', '-bad.example'):
             with self.subTest(name=name), self.assertRaises(dns_filtering.FilteringError):
                 dns_filtering._domain(name)
         for name in ('example..', 'www.example...'):
@@ -122,6 +235,15 @@ class DNSFilteringTests(unittest.TestCase):
         with self.assertRaisesRegex(dns_filtering.FilteringError, 'too long'):
             dns_filtering.parse_rpz_bytes(SAMPLE_RPZ + f'{name} CNAME .\n'.encode())
 
+    def test_underscored_policy_owners_are_supported(self):
+        config = dns_filtering.normalize_filtering({
+            'block_domain': ['_dmarc.example.com'],
+        })
+        self.assertEqual(config['block_domain'], ['_dmarc.example.com'])
+        parsed = dns_filtering.parse_rpz_bytes(
+            SAMPLE_RPZ + b'_dmarc.example.com CNAME .\n')
+        self.assertIn('_dmarc.example.com', parsed['rules'])
+
     def test_parse_ticket_style_rpz_and_deduplicate(self):
         parsed = dns_filtering.parse_rpz_bytes(SAMPLE_RPZ)
         self.assertEqual(parsed['origin'], '')
@@ -159,9 +281,18 @@ ads.example.feed.example. 60 IN CNAME .
         self.assertEqual(parsed['serial'], 42)
         self.assertEqual(parsed['rules'], ['ads.example'])
 
+    def test_parser_skips_and_counts_valid_unsupported_cname_records(self):
+        parsed = dns_filtering.parse_rpz_bytes(SAMPLE_RPZ + b"""\
+passthru.example CNAME rpz-passthru.
+wildcard.example CNAME *.
+192.0.2.32.rpz-ip CNAME .
+""")
+        self.assertEqual(parsed['rules'], ['*.trackers.example', 'ads.example'])
+        self.assertEqual(parsed['skipped_records'], 3)
+
     def test_parser_rejects_untrusted_or_unsupported_zone_features(self):
         invalid = (
-            SAMPLE_RPZ.replace(b'CNAME .', b'CNAME sink.example.'),
+            SAMPLE_RPZ.replace(b'CNAME .', b'CNAME bad..target.'),
             SAMPLE_RPZ.replace(b'NS localhost.', b'NS localhost.\n$INCLUDE /etc/passwd'),
             SAMPLE_RPZ.replace(b'@ SOA', b'bad.example SOA'),
             SAMPLE_RPZ.replace(b'@ SOA', b'@ SOA').replace(b'1797116460', b'4294967296'),
@@ -170,11 +301,11 @@ ads.example.feed.example. 60 IN CNAME .
             b'$TTL 60\n@ SOA localhost. root.localhost. 1 1 1 1 1\n'
             b'@ NS localhost.\n' + b'x' * (dns_filtering.MAX_LINE_LENGTH + 1),
             SAMPLE_RPZ + b'@ CNAME .\n',
-            SAMPLE_RPZ + b'192.0.2.32.rpz-ip CNAME .\n',
             SAMPLE_RPZ.replace(b'28800', b'not-a-timer'),
             SAMPLE_RPZ.replace(b'NS localhost.', b'NS <markup>'),
             SAMPLE_RPZ.replace(b'CNAME .', b'IN IN CNAME .'),
             SAMPLE_RPZ.replace(b'CNAME .', b'CNAME\r .'),
+            SAMPLE_RPZ + b'stray.example CNAME . )(\n',
         )
         for data in invalid:
             with self.subTest(data=data[:60]), self.assertRaises(dns_filtering.FilteringError):
@@ -243,20 +374,234 @@ ads.example.feed.example. 60 IN CNAME .
     def test_failed_reload_restores_previous_local_policy_file(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            runtime = root / 'runtime'
-            manifest = dns_filtering._load_manifest(root / 'store' / 'manifest.json')
-            old_config = {'block_domain': ['old.example']}
-            old_zones = dns_filtering._managed_zones(old_config, manifest, runtime)
-            old_file = Path(old_zones[0][1])
-            old_content = old_file.read_bytes()
-            apex = old_content.splitlines()[1].split()[1]
-            with patch.object(dns_filtering, 'socket_output',
-                              side_effect=[dns_filtering.FilteringError('failed'), b'']):
-                with self.assertRaisesRegex(dns_filtering.FilteringError, 'failed'):
+            store, runtime = root / 'store', root / 'runtime'
+            include = runtime / 'recursor.conf.lua'
+            dns_filtering.prepare(dns_filtering.normalize_filtering(
+                {'block_domain': ['old.example']}), store, runtime)
+            previous = include.read_bytes()
+            refused = dns_filtering.FilteringError('activation refused')
+            seen = []
+
+            def control_output(args, timeout):
+                if args[-1] == 'reload-lua-config':
+                    seen.append(include.read_bytes())
+                    if len(seen) == 1:
+                        raise refused
+                return b''
+
+            with (patch.object(dns_filtering, '_process_epoch', return_value='epoch'),
+                  patch.object(dns_filtering, '_available_memory', return_value=64 << 20),
+                  patch.object(dns_filtering, 'socket_output',
+                               side_effect=control_output) as control):
+                with self.assertRaises(dns_filtering.FilteringError) as raised:
                     dns_filtering.reconcile(
-                        {'block_domain': ['new.example']}, root / 'store', runtime,
-                        dump=lambda _policy: b'old.example.' + apex + b' 60 IN CNAME .\n')
-            self.assertEqual(old_file.read_bytes(), old_content)
+                        dns_filtering.normalize_filtering({'block_domain': ['new.example']}),
+                        store, runtime, self._local_dump(runtime, b'old.example'),
+                        configure=True)
+            self.assertIs(raised.exception, refused)
+            self.assertEqual(include.read_bytes(), previous)
+            self.assertEqual(len(seen), 2)
+            candidate_zone = Path(dns_filtering._lua_zones(seen[0].decode())[0][1])
+            self.assertIn(b'new.example', candidate_zone.read_bytes())
+            self.assertEqual(seen[1], previous)
+            commands = [arg for call in control.call_args_list for arg in call.args[0]
+                        if arg in ('reload-lua-config', 'wipe-cache')]
+            self.assertEqual(commands, ['reload-lua-config', 'reload-lua-config', 'wipe-cache'])
+
+    def _fail_include_write(self, include, restore_fails=False):
+        real_write = dns_filtering._atomic_write
+        writes = []
+
+        def write(path, data, mode=0o600):
+            if Path(path) != include:
+                return real_write(path, data, mode)
+            writes.append(data)
+            if len(writes) == 1:
+                real_write(path, data, mode)
+                raise OSError('directory sync failed')
+            if restore_fails:
+                raise OSError('restore failed')
+            return real_write(path, data, mode)
+        return write
+
+    def test_late_include_write_failure_restores_previous_policy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'runtime'
+            include = runtime / 'recursor.conf.lua'
+            dns_filtering.prepare(dns_filtering.normalize_filtering(
+                {'block_domain': ['old.example']}), store, runtime)
+            previous = include.read_bytes()
+            candidate = dns_filtering.normalize_filtering({'block_domain': ['new.example']})
+            for reload_config in (True, False):
+                with (patch.object(dns_filtering, '_available_memory', return_value=64 << 20),
+                      patch.object(dns_filtering, '_atomic_write',
+                                   side_effect=self._fail_include_write(include)),
+                      patch.object(dns_filtering, 'socket_output') as control):
+                    with self.assertRaisesRegex(OSError, 'directory sync'):
+                        dns_filtering.reconcile(candidate, store, runtime, configure=True,
+                                                reload_config=reload_config)
+                control.assert_not_called()
+                self.assertEqual(include.read_bytes(), previous)
+                self.assertFalse((runtime / 'publication.json').exists())
+
+    def test_unrestorable_include_keeps_the_recovery_journal(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'runtime'
+            include = runtime / 'recursor.conf.lua'
+            dns_filtering.prepare(dns_filtering.normalize_filtering(
+                {'block_domain': ['old.example']}), store, runtime)
+            previous = include.read_text()
+            candidate = dns_filtering.normalize_filtering({'block_domain': ['new.example']})
+            with (patch.object(dns_filtering, '_available_memory', return_value=64 << 20),
+                  patch.object(dns_filtering, '_atomic_write',
+                               side_effect=self._fail_include_write(include, True)),
+                  patch.object(dns_filtering, 'socket_output') as control):
+                with self.assertRaises(dns_filtering.IncludeRestoreError):
+                    dns_filtering.reconcile(candidate, store, runtime, configure=True)
+            control.assert_not_called()
+            self.assertEqual(dns_filtering._publication_state(runtime)['previous'], previous)
+
+    def test_offline_withdrawal_restores_publication_on_state_write_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'runtime'
+            previous = dns_filtering.normalize_filtering({'block_domain': ['old.example']})
+            candidate = dns_filtering.normalize_filtering({})
+            dns_filtering.prepare(previous, store, runtime)
+            store.mkdir()
+            manifest = store / 'manifest.json'
+            manifest.write_text(json.dumps(dns_filtering._empty_manifest(), indent=2))
+            paths = [runtime / 'recursor.conf.lua', runtime / 'desired.json', manifest]
+            old = [path.read_bytes() for path in paths]
+            save_desired = dns_filtering._save_desired
+            write_json = dns_filtering._write_json
+
+            def fail_manifest(path, data):
+                write_json(path, data)
+                raise OSError('manifest write failed')
+
+            def fail_desired(path, config):
+                save_desired(path, config)
+                raise OSError('desired state write failed')
+
+            for name, fail in (('_write_json', fail_manifest), ('_save_desired', fail_desired)):
+                with self.subTest(operation=name), patch.object(dns_filtering, name, fail):
+                    with self.assertRaisesRegex(OSError, 'write failed'):
+                        dns_filtering.reconcile(candidate, store, runtime, configure=True,
+                                                reload_config=False)
+                    self.assertEqual([path.read_bytes() for path in paths], old)
+
+    def test_worker_reload_yields_to_a_configuration_apply(self):
+        barrier = {'pid': os.getpid() + 1, 'start_time': '0', 'boot_id': 'boot'}
+        with (patch.object(dns_filtering, '_read_apply_barrier', return_value=barrier),
+              patch.object(dns_filtering, '_process_epoch', return_value='epoch'),
+              patch.object(dns_filtering, 'socket_output') as control):
+            with self.assertRaises(dns_filtering.ConfigurationChangedError):
+                dns_filtering._reload_and_verify([], [], lambda _: b'')
+        control.assert_not_called()
+
+    def test_failed_startup_withdrawal_restores_previous_policy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'runtime'
+            previous = dns_filtering.normalize_filtering({'block_domain': ['old.example']})
+            candidate = dns_filtering.normalize_filtering({})
+            dns_filtering.prepare(previous, store, runtime)
+            include = runtime / 'recursor.conf.lua'
+            before = include.read_bytes()
+            with dns_filtering.boot_policy(candidate, store, runtime):
+                self.assertEqual(dns_filtering._lua_zones(include.read_text()), [])
+            active = include.read_bytes()
+            write_json = dns_filtering._write_json
+
+            def write(path, data):
+                if path == store / 'manifest.json':
+                    raise OSError('manifest write failed')
+                return write_json(path, data)
+
+            with (patch.object(dns_filtering, '_write_json', side_effect=write),
+                  patch.object(dns_filtering, '_reload_and_verify', return_value='epoch') as verify):
+                with self.assertRaisesRegex(OSError, 'manifest write failed'):
+                    dns_filtering.reconcile(candidate, store, runtime, configure=True,
+                                            verify_loaded=True)
+            self.assertEqual(verify.call_args_list[0].args[0], dns_filtering._lua_zones(active.decode()))
+            self.assertFalse(verify.call_args_list[0].kwargs['reload_config'])
+            self.assertEqual(verify.call_args_list[1].args[0], dns_filtering._lua_zones(before.decode()))
+            self.assertTrue(verify.call_args_list[1].kwargs['flush_cache'])
+            self.assertEqual(include.read_bytes(), before)
+            self.assertEqual(dns_filtering._read_desired(runtime / 'desired.json'), previous)
+
+    def test_failed_startup_withdrawal_before_journal_restores_previous_policy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'runtime'
+            previous = dns_filtering.normalize_filtering({'block_domain': ['old.example']})
+            candidate = dns_filtering.normalize_filtering({})
+            dns_filtering.prepare(previous, store, runtime)
+            include = runtime / 'recursor.conf.lua'
+            before = include.read_bytes()
+            with dns_filtering.boot_policy(candidate, store, runtime):
+                pass
+            write_json = dns_filtering._write_json
+
+            def write(path, data):
+                if path == runtime / 'publication.json':
+                    raise OSError('journal write failed')
+                return write_json(path, data)
+
+            with patch.object(dns_filtering, '_write_json', side_effect=write):
+                with self.assertRaisesRegex(OSError, 'journal write failed'):
+                    dns_filtering.reconcile(candidate, store, runtime, configure=True,
+                                            verify_loaded=True)
+            self.assertEqual(dns_filtering._lua_zones(include.read_text()), [])
+
+            with patch.object(dns_filtering, '_reload_and_verify', return_value='epoch') as verify:
+                self.assertTrue(dns_filtering.restore_journaled_policy(runtime))
+            self.assertEqual(include.read_bytes(), before)
+            self.assertEqual(verify.call_args.args[0], dns_filtering._lua_zones(before.decode()))
+            self.assertIn('vyos-block', verify.call_args.args[1])
+            self.assertTrue(verify.call_args.kwargs['flush_cache'])
+            self.assertEqual(dns_filtering._read_desired(runtime / 'desired.json'), previous)
+
+    def test_feeds_deferred_at_boot_are_left_for_the_worker(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'runtime'
+            config = dns_filtering.normalize_filtering({
+                'block_domain': ['local.example'],
+                'list': {'sample': {'url': 'https://example.org/rpz'}},
+            })
+            dns_filtering.prepare(config, store, runtime)
+            dns_filtering.update_list(
+                'sample', config, store, lambda *_: {'status': 200, 'body': SAMPLE_RPZ})
+            manifest = dns_filtering._load_manifest(store / 'manifest.json')
+            manifest['lists']['sample'] = manifest['pending'].pop('sample')
+            dns_filtering._write_json(store / 'manifest.json', manifest)
+
+            with patch.object(dns_filtering, '_available_memory', return_value=0):
+                with dns_filtering.boot_policy(config, store, runtime):
+                    pass
+            include = runtime / 'recursor.conf.lua'
+            supplied = include.read_text()
+            self.assertEqual([zone[0] for zone in dns_filtering._lua_zones(supplied)],
+                             ['vyos-block'])
+
+            with (patch.object(dns_filtering, '_process_epoch', return_value='epoch'),
+                  patch.object(dns_filtering, 'socket_output') as control):
+                for operation in ('startup', 'forwarding-only apply'):
+                    with self.subTest(operation=operation):
+                        zones = dns_filtering.reconcile(
+                            config, store, runtime, self._local_dump(runtime, b'local.example'),
+                            verify_loaded=True, configure=True)
+                        self.assertEqual([zone[0] for zone in zones], ['vyos-block'])
+                        self.assertEqual(include.read_text(), supplied)
+            control.assert_not_called()
+            self.assertEqual(dns_filtering._read_desired(runtime / 'desired.json'), config)
+            manifest = dns_filtering._load_manifest(store / 'manifest.json')
+            self.assertNotIn('process_epoch', manifest)
+            self.assertNotIn('process_epoch', manifest['lists']['sample'])
 
     def test_failed_configuration_keeps_previous_desired_state(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -280,6 +625,46 @@ ads.example.feed.example. 60 IN CNAME .
             self.assertEqual(dns_filtering._read_desired(runtime / 'desired.json'), previous)
             self.assertEqual(include.read_bytes(), old_include)
             self.assertFalse((runtime / 'publication.json').exists())
+
+    def test_verify_only_preserves_interrupted_feed_rollback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store, runtime = root / 'store', root / 'runtime'
+            config = dns_filtering.normalize_filtering({
+                'list': {'sample': {'url': 'https://example.org/rpz'}},
+            })
+            dns_filtering.prepare(config, store, runtime)
+            _, generation = dns_filtering._read_snapshot(runtime / 'desired.json')
+            manifest_path = store / 'manifest.json'
+            include = runtime / 'recursor.conf.lua'
+
+            def refresh(body):
+                dns_filtering.update_list(
+                    'sample', config, store, lambda *_: {'status': 200, 'body': body},
+                    generation=generation)
+                return dns_filtering._load_manifest(manifest_path)
+
+            manifest = refresh(SAMPLE_RPZ)
+            accepted = manifest['pending'].pop('sample')
+            manifest['lists']['sample'] = accepted
+            dns_filtering._write_json(manifest_path, manifest)
+            dns_filtering._managed_zones(config, manifest, runtime, store)
+            previous = include.read_text()
+            manifest = refresh(SAMPLE_RPZ + b'new.example CNAME .\n')
+            dns_filtering._write_json(runtime / 'publication.json', {
+                'previous': previous, 'policies': ['vyos-sample'],
+            })
+            supplied = dns_filtering._managed_zones(
+                config, manifest, runtime, store, include_pending=True)
+
+            with patch.object(dns_filtering, '_reload_and_verify', return_value='epoch') as verify:
+                dns_filtering.reconcile(config, store, runtime, configure=True, verify_loaded=True)
+            self.assertEqual(verify.call_args.args[0], supplied)
+            self.assertEqual(dns_filtering._publication_state(runtime)['previous'], previous)
+            self.assertTrue((runtime / accepted['object']).is_file())
+            manifest = dns_filtering._load_manifest(manifest_path)
+            self.assertEqual(manifest['lists']['sample']['object'], accepted['object'])
+            self.assertNotIn('process_epoch', manifest)
 
     def _local_dump(self, runtime, name):
         def dump(_policy):
@@ -424,7 +809,182 @@ ads.example.feed.example. 60 IN CNAME .
             },
         })
         client.add_authoritative_zones.assert_called_once_with(['internal.example'])
-        client.apply.assert_called_once_with()
+        client.apply.assert_called_once_with(defer_recursor_reload=True)
+
+    def test_hostsd_lua_reload_is_deferred_and_memory_checked(self):
+        from contextlib import nullcontext
+        from helper import prepare_module
+
+        hostsd = prepare_module(
+            str(Path(__file__).resolve().parents[1] / 'services/vyos-hostsd'),
+            'dns_filtering_hostsd_test',
+        )
+        pending = {'reload-lua-config': 1}
+        with (patch.object(hostsd.dns_filtering, 'apply_in_progress', return_value=True),
+              patch.object(hostsd.dns_filtering, 'recursor_reload_guard') as guard,
+              patch.object(hostsd, 'pdns_rec_control') as reload):
+            self.assertFalse(hostsd._run_pending_reloads(pending))
+        guard.assert_not_called()
+        reload.assert_not_called()
+
+        with (patch.object(hostsd.dns_filtering, 'apply_in_progress', return_value=False),
+              patch.object(hostsd.dns_filtering, 'recursor_reload_guard',
+                           side_effect=dns_filtering.FilteringError('low memory')) as guard,
+              patch.object(hostsd, 'pdns_rec_control') as reload):
+            self.assertFalse(hostsd._run_pending_reloads(pending))
+        guard.assert_called_once_with()
+        reload.assert_not_called()
+
+        hostsd.PDNS_REC_PENDING.clear()
+        hostsd.PDNS_REC_PENDING.update(pending)
+        with (patch.object(hostsd.dns_filtering, 'apply_in_progress', return_value=False),
+              patch.object(hostsd.dns_filtering, 'recursor_reload_guard',
+                           return_value=nullcontext()) as guard,
+              patch.object(hostsd, 'pdns_rec_control', return_value=True) as reload):
+            self.assertTrue(hostsd._run_pending_reloads(pending))
+        guard.assert_called_once_with()
+        reload.assert_called_once_with('reload-lua-config', timeout=60)
+        self.assertNotIn('reload-lua-config', hostsd.PDNS_REC_PENDING)
+
+    def test_hostsd_acknowledges_only_reload_generations_included_by_config_apply(self):
+        from helper import prepare_module
+
+        hostsd = prepare_module(
+            str(Path(__file__).resolve().parents[1] / 'services/vyos-hostsd'),
+            'dns_filtering_hostsd_ack_test',
+        )
+        hostsd.validate_schema({
+            'op': 'ack_recursor_reload',
+            'reloads': {'reload-lua-config': 4},
+            'instance': hostsd.PDNS_REC_INSTANCE,
+        })
+        hostsd.validate_schema({'op': 'ack_recursor_reload', 'reloads': {},
+                                'instance': hostsd.PDNS_REC_INSTANCE})
+        hostsd.PDNS_REC_PENDING.clear()
+        hostsd.PDNS_REC_RELOAD_SEQUENCE = 0
+        hostsd._queue_recursor_reload('reload-lua-config')
+        included = dict(hostsd.PDNS_REC_PENDING)
+        hostsd._queue_recursor_reload('reload-lua-config')
+        newer = hostsd.PDNS_REC_PENDING['reload-lua-config']
+
+        hostsd._acknowledge_recursor_reload(included, hostsd.PDNS_REC_INSTANCE)
+        self.assertEqual(hostsd.PDNS_REC_PENDING['reload-lua-config'], newer)
+        hostsd._acknowledge_recursor_reload(
+            {'reload-lua-config': newer}, hostsd.PDNS_REC_INSTANCE)
+        self.assertFalse(hostsd.PDNS_REC_PENDING)
+        hostsd._queue_recursor_reload('reload-lua-config')
+        hostsd._acknowledge_recursor_reload(
+            {'reload-lua-config': hostsd.PDNS_REC_PENDING['reload-lua-config']},
+            'stale-instance')
+        self.assertIn('reload-lua-config', hostsd.PDNS_REC_PENDING)
+
+    def test_hostsd_accepts_apply_with_or_without_deferral(self):
+        from voluptuous import MultipleInvalid
+        from helper import prepare_module
+
+        hostsd = prepare_module(
+            str(Path(__file__).resolve().parents[1] / 'services/vyos-hostsd'),
+            'dns_filtering_hostsd_apply_test',
+        )
+        hostsd.validate_schema({'op': 'apply'})
+        hostsd.validate_schema({'op': 'apply', 'defer_recursor_reload': True})
+        with self.assertRaises(MultipleInvalid):
+            hostsd.validate_schema({'op': 'apply', 'defer_recursor_reload': 'yes'})
+        with tempfile.TemporaryDirectory() as temporary:
+            hostsd.STATE_FILE = Path(temporary) / 'missing' / 'state.json'
+            hostsd.PDNS_REC_PENDING.clear()
+            self.assertEqual(
+                hostsd.handle_message({
+                    'op': 'ack_recursor_reload',
+                    'reloads': {},
+                    'instance': hostsd.PDNS_REC_INSTANCE,
+                }),
+                {'message': 'Acknowledged recursor reload'},
+            )
+
+    def test_conf_mode_acknowledges_deferred_hostsd_reloads_after_resolver_apply(self):
+        from contextlib import nullcontext
+        from helper import prepare_module
+        from unittest.mock import MagicMock
+
+        forwarding = prepare_module(
+            str(Path(__file__).resolve().parents[1] / 'conf_mode/service_dns_forwarding.py'),
+            'dns_forwarding_ack_test',
+        )
+        client = MagicMock()
+        reloads = {'reload-lua-config': 12}
+        reload_instance = 'hostsd-instance'
+        config = {
+            'filtering_only': False,
+            'filtering_config': dns_filtering.normalize_filtering({}),
+        }
+        events = []
+        client.acknowledge_recursor_reload.side_effect = (
+            lambda *_: events.append('acknowledge'))
+
+        def systemctl(*args, **_):
+            events.append(('systemctl', args))
+
+        def apply_resolver(*_):
+            events.append('apply-resolver')
+            return client, reloads, reload_instance
+
+        with (patch.object(forwarding.dns_filtering, '_read_desired', return_value=None),
+              patch.object(forwarding, '_systemctl', side_effect=systemctl),
+              patch.object(forwarding, '_apply_resolver', side_effect=apply_resolver),
+              patch.object(forwarding.dns_filtering, 'resolver_is_running', return_value=True),
+              patch.object(forwarding.dns_filtering, 'recursor_reload_lock',
+                           side_effect=lambda **_: nullcontext())):
+            forwarding._apply(config)
+        client.acknowledge_recursor_reload.assert_called_once_with(reloads, reload_instance)
+        restart = ('systemctl', ('reload-or-restart', 'pdns-recursor.service'))
+        self.assertLess(events.index('apply-resolver'), events.index(restart))
+        self.assertGreater(events.index('acknowledge'), events.index(restart))
+
+        events.clear()
+
+        def fail_restart(*args, **_):
+            events.append(('systemctl', args))
+            if args[0] == 'reload-or-restart':
+                raise forwarding.ConfigError('resolver restart failed')
+
+        with (patch.object(forwarding.dns_filtering, '_read_desired', return_value=None),
+              patch.object(forwarding, '_systemctl', side_effect=fail_restart),
+              patch.object(forwarding, '_apply_resolver', side_effect=apply_resolver),
+              patch.object(forwarding.dns_filtering, 'resolver_is_running', return_value=True),
+              patch.object(forwarding.dns_filtering, 'recursor_reload_lock',
+                           side_effect=lambda **_: nullcontext())):
+            with self.assertRaisesRegex(forwarding.ConfigError, 'resolver restart failed'):
+                forwarding._apply(config)
+        self.assertNotIn('acknowledge', events)
+
+    def test_startup_policy_rolls_back_if_deferral_state_cannot_be_saved(self):
+        from contextlib import nullcontext
+        from helper import prepare_module
+
+        forwarding = prepare_module(
+            str(Path(__file__).resolve().parents[1] / 'conf_mode/service_dns_forwarding.py'),
+            'dns_forwarding_startup_rollback_test',
+        )
+        config = {
+            'filtering_only': False,
+            'filtering_config': dns_filtering.normalize_filtering({
+                'block_domain': ['blocked.example'],
+            }),
+        }
+        with (patch.object(forwarding.dns_filtering, '_read_desired', return_value=None),
+              patch.object(forwarding, '_systemctl'),
+              patch.object(forwarding, '_apply_resolver',
+                           return_value=(None, {}, 'instance')),
+              patch.object(forwarding.dns_filtering, 'resolver_is_running', return_value=False),
+              patch.object(forwarding.dns_filtering, 'boot_policy',
+                           side_effect=lambda *_: nullcontext()),
+              patch.object(forwarding, '_apply_filtering',
+                           side_effect=OSError('deferred state is unwritable')),
+              patch.object(forwarding, '_restore_startup_policy') as restore):
+            with self.assertRaisesRegex(OSError, 'deferred state is unwritable'):
+                forwarding._apply(config)
+        restore.assert_called_once()
 
     def test_failed_recovery_backs_off_instead_of_reloading_every_tick(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -599,6 +1159,55 @@ ads.example.feed.example. 60 IN CNAME .
             32 * 1024 * 1024 + 256 * 200_000,
         )
 
+    def test_hostsd_reload_memory_check_includes_resident_and_reloaded_zones(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime = Path(temporary)
+            include = dns_filtering.render_lua([
+                ('sample', '/run/sample.rpz', 10_000, 'block'),
+            ])
+            (runtime / 'recursor.conf.lua').write_text(include, encoding='ascii')
+            required = dns_filtering._activation_memory_required(
+                include, dns_filtering._lua_zones(include))
+            with patch.object(dns_filtering, '_available_memory', return_value=required - 1):
+                with self.assertRaisesRegex(dns_filtering.FilteringError, 'memory headroom'):
+                    dns_filtering.check_reload_memory(runtime)
+            with patch.object(dns_filtering, '_available_memory', return_value=required):
+                dns_filtering.check_reload_memory(runtime)
+
+            empty_runtime = runtime / 'empty'
+            empty_runtime.mkdir()
+            with patch.object(dns_filtering, '_available_memory',
+                              side_effect=AssertionError('no RPZ reload needs a memory check')):
+                dns_filtering.check_reload_memory(empty_runtime)
+
+    def test_hostsd_reload_memory_guard_counts_policy_before_staged_include(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime = Path(temporary)
+            previous = dns_filtering.render_lua([
+                ('sample', '/run/old.rpz', 500_000, 'block'),
+            ])
+            candidate = dns_filtering.render_lua([
+                ('sample', '/run/new.rpz', 1_000, 'block'),
+            ])
+            (runtime / 'recursor.conf.lua').write_text(candidate, encoding='ascii')
+            (runtime / 'publication.json').write_text(json.dumps({
+                'previous': previous,
+                'policies': ['vyos-sample'],
+            }), encoding='ascii')
+            zones = dns_filtering._lua_zones(candidate)
+            required = dns_filtering._activation_memory_required(previous, zones)
+
+            with patch.object(dns_filtering, '_available_memory',
+                              return_value=required - 1):
+                with self.assertRaisesRegex(dns_filtering.FilteringError,
+                                            'memory headroom'):
+                    with dns_filtering.recursor_reload_guard(runtime):
+                        self.fail('staged policy was incorrectly admitted')
+
+            with patch.object(dns_filtering, '_available_memory', return_value=required):
+                with dns_filtering.recursor_reload_guard(runtime):
+                    pass
+
     def test_activation_preserves_previous_policy_when_overlap_headroom_is_low(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -652,10 +1261,84 @@ ads.example.feed.example. 60 IN CNAME .
                     config, root / 'store', runtime,
                     dump=lambda _name: self.fail('stale policy must not be loaded'))
 
-    def test_apply_barrier_is_active_only_for_its_process_epoch(self):
+    def test_apply_barrier_is_active_only_while_its_transaction_lock_is_held(self):
         with dns_filtering.apply_barrier():
             barrier = dns_filtering._read_apply_barrier()
             self.assertEqual(barrier['pid'], os.getpid())
+            self.assertTrue(barrier['token'])
+        self.assertIsNone(dns_filtering._read_apply_barrier())
+
+    def test_apply_barrier_recovers_stale_and_corrupt_markers(self):
+        marker = dns_filtering.BARRIER_FILE
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        dns_filtering._write_json(marker, {
+            'pid': os.getpid(), 'start_time': '1', 'boot_id': 'boot', 'token': 'stale',
+        })
+        self.assertIsNone(dns_filtering._read_apply_barrier())
+        self.assertFalse(marker.exists())
+
+        with self.assertRaisesRegex(dns_filtering.FilteringError, 'barrier is corrupt'):
+            with dns_filtering.apply_barrier():
+                marker.write_bytes(b'{')
+        self.assertTrue(marker.exists())
+        self.assertIsNone(dns_filtering._read_apply_barrier())
+        self.assertFalse(marker.exists())
+
+    def test_apply_barrier_cleanup_lock_failure_does_not_block_future_workers(self):
+        real_lock = dns_filtering.publication_lock
+        calls = 0
+
+        @contextmanager
+        def fail_cleanup_lock(timeout=dns_filtering.LOCK_TIMEOUT):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise dns_filtering.FilteringError('cleanup lock failed')
+            with real_lock(timeout):
+                yield
+
+        with patch.object(dns_filtering, 'publication_lock', fail_cleanup_lock):
+            with self.assertRaisesRegex(dns_filtering.FilteringError, 'cleanup lock failed'):
+                with dns_filtering.apply_barrier():
+                    pass
+        self.assertTrue(dns_filtering.BARRIER_FILE.exists())
+        self.assertIsNone(dns_filtering._read_apply_barrier())
+        self.assertFalse(dns_filtering.BARRIER_FILE.exists())
+
+    def test_apply_barrier_waits_for_reload_admission_lock(self):
+        lock_requested = threading.Event()
+        allow_lock = threading.Event()
+        barrier_entered = threading.Event()
+        failures = []
+
+        @contextmanager
+        def held_reload_lock(timeout):
+            self.assertEqual(timeout, dns_filtering.ACTIVATION_TIMEOUT
+                             + dns_filtering.LOCK_TIMEOUT)
+            lock_requested.set()
+            if not allow_lock.wait(5):
+                raise TimeoutError('test did not release reload lock')
+            yield
+
+        def apply():
+            try:
+                with dns_filtering.apply_barrier():
+                    barrier_entered.set()
+            except Exception as error:
+                failures.append(error)
+
+        with patch.object(dns_filtering, 'recursor_reload_lock', held_reload_lock):
+            worker = threading.Thread(target=apply)
+            worker.start()
+            self.assertTrue(lock_requested.wait(5))
+            self.assertIsNone(dns_filtering._read_apply_barrier())
+            self.assertFalse(barrier_entered.is_set())
+            allow_lock.set()
+            self.assertTrue(barrier_entered.wait(5))
+            worker.join(timeout=5)
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(failures, [])
         self.assertIsNone(dns_filtering._read_apply_barrier())
 
     def test_publication_lock_and_control_output_have_deadlines(self):
