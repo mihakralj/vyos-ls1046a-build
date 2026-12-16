@@ -135,10 +135,24 @@ def _hardware_delta(before, after):
     return sum(f["packets"] - previous.get(f["id"], 0) for f in after)
 
 
+def _path_deltas(before_counters, after_counters, before_flows, after_flows, sport):
+    return {
+        "ingress": after_counters[f"i{sport}"] - before_counters[f"i{sport}"],
+        "forward": after_counters[f"s{sport}"] - before_counters[f"s{sport}"],
+        "hardware": _hardware_delta(before_flows, after_flows),
+    }
+
+
 def _decode_counters(output):
     nft = json.loads(output)
     return {item["counter"]["name"]: item["counter"]["packets"]
             for item in nft["nftables"] if "counter" in item}
+
+
+def _priority_delta_matches(priority_delta, pcp, packets):
+    return priority_delta == {
+        priority: packets if priority == pcp else 0 for priority in range(8)
+    }
 
 
 def _counters(dut):
@@ -202,7 +216,8 @@ def _measure(lan, dut, receiver, nic, sport, pcps, label, settle=0,
         frames = sniffer.stop() if sniffer.running else []
         record(f"pcp-{label}-capture", [bytes(frame).hex() for frame in frames])
     after_counters = _counters(dut)
-    forward_hook = after_counters[f"s{sport}"] - before_counters[f"s{sport}"]
+    path = _path_deltas(before_counters, after_counters, before_flows, [], sport)
+    forward_hook = path["forward"]
     priority_delta = {
         priority: after_counters[f"prio{priority}"] - before_counters[f"prio{priority}"]
         for priority in range(8)
@@ -210,24 +225,27 @@ def _measure(lan, dut, receiver, nic, sport, pcps, label, settle=0,
     deadline = time.monotonic() + 8
     while True:
         after = _snapshot(dut, sport)
-        hardware = _hardware_delta(before_flows, after)
-        if forward_hook + hardware >= len(expected) or time.monotonic() >= deadline:
+        path = _path_deltas(before_counters, after_counters, before_flows, after, sport)
+        if path["ingress"] + path["hardware"] >= len(expected) or time.monotonic() >= deadline:
             break
         time.sleep(0.25)
     record(f"pcp-{label}-path", {
         "before": {"forward_hook": before_counters[f"s{sport}"],
+                   "ingress_hook": before_counters[f"i{sport}"],
                    "skb_priority": {priority: before_counters[f"prio{priority}"]
                                     for priority in range(8)},
                    "flows": before_flows},
         "after_flows": after,
+        "ingress_hook": path["ingress"],
         "forward_hook": forward_hook,
         "skb_priority": priority_delta,
-        "hardware": hardware,
+        "hardware": path["hardware"],
     })
     path_error = None
-    if forward_hook < 0 or hardware < 0 or forward_hook + hardware != len(expected):
-        path_error = ("incomplete path attribution (nft FORWARD vs ASK2 hits)",
-                      label, forward_hook, hardware)
+    if (path["ingress"] < 0 or forward_hook < 0 or path["hardware"] < 0 or
+            path["ingress"] + path["hardware"] != len(expected)):
+        path_error = ("incomplete path attribution (nft ingress vs ASK2 hits)",
+                      label, path["ingress"], forward_hook, path["hardware"])
         if not defer_failures:
             raise AssertionError(path_error)
     try:
@@ -240,7 +258,7 @@ def _measure(lan, dut, receiver, nic, sport, pcps, label, settle=0,
     else:
         record(f"pcp-{label}-wire", wire)
         wire_error = None
-    return forward_hook, hardware, path_error, wire_error
+    return forward_hook, path["hardware"], path_error, wire_error, priority_delta
 
 
 def _clear_tuple(dut, ct, sport):
@@ -294,10 +312,15 @@ def test_routed_vlan_pcp_fallback(lab_report):
             cleanup.callback(_clear_tuple, dut, ct, sport)
         match = f'iifname "{dut_lan}" ip saddr {LAN} ip daddr {WAN} udp dport {DPORT}'
         rules = [
+            (f'add chain inet {TABLE} ingress {{ type filter hook ingress '
+             f'device "{lan_port}" priority -10; policy accept; }}'),
             f"add chain inet {TABLE} forward {{ type filter hook forward priority -5; policy accept; }}",
         ]
         for sport in all_sports:
             rules.extend([
+                f"add counter inet {TABLE} i{sport}",
+                (f"add rule inet {TABLE} ingress ip saddr {LAN} ip daddr {WAN} "
+                 f"udp sport {sport} udp dport {DPORT} counter name i{sport}"),
                 f"add counter inet {TABLE} s{sport}",
                 f"add rule inet {TABLE} forward {match} udp sport {sport} counter name s{sport}",
             ])
@@ -321,12 +344,15 @@ def test_routed_vlan_pcp_fallback(lab_report):
             # With no test flowtable installed, confirm normal forwarding
             # preserves the ingress priority before testing the ASK fast path.
             for pcp, sport in enumerate(no_flowtable_sports):
-                forward_hook, hw, path_error, wire_error = _measure(
+                forward_hook, hw, path_error, wire_error, priority_delta = _measure(
                     lan, dut, receiver, nic, sport, [pcp], f"no-flowtable-pcp-{pcp}",
                     defer_failures=True)
                 if path_error or (forward_hook, hw) != (1, 0):
                     mismatches.append((f"no-flowtable-pcp-{pcp}", "path",
                                        path_error, forward_hook, hw))
+                if not _priority_delta_matches(priority_delta, pcp, 1):
+                    mismatches.append((f"no-flowtable-pcp-{pcp}", "forward-priority",
+                                       priority_delta))
                 if wire_error:
                     mismatches.append((f"no-flowtable-pcp-{pcp}", "wire", wire_error))
 
@@ -352,7 +378,7 @@ def test_routed_vlan_pcp_fallback(lab_report):
             # Start the control on a settled hardware counter so late warmup
             # hits cannot be misattributed to measured probes.
             time.sleep(3)
-            forward_hook, hw, path_error, wire_error = _measure(
+            forward_hook, hw, path_error, wire_error, _ = _measure(
                 lan, dut, receiver, nic, SPORT, [0, 0], "control")
             assert path_error is None, path_error
             assert wire_error is None, ("PCP-0 control wire mismatch", wire_error)
@@ -360,7 +386,7 @@ def test_routed_vlan_pcp_fallback(lab_report):
                 "PCP-0 control did not use ASK2", forward_hook, hw)
             # Probe the exact PCP-0 tuple; a key that ignores priority can
             # misforward a later PCP!=0 packet even if fresh tuples fall back.
-            _, _, path_error, wire_error = _measure(
+            _, _, path_error, wire_error, _ = _measure(
                 lan, dut, receiver, nic, SPORT, range(1, 8), "established",
                 defer_failures=True)
             if path_error:
@@ -368,7 +394,7 @@ def test_routed_vlan_pcp_fallback(lab_report):
             if wire_error:
                 mismatches.append(("established", "wire", wire_error))
             for pcp in range(1, 8):
-                _, _, path_error, wire_error = _measure(
+                _, _, path_error, wire_error, _ = _measure(
                     lan, dut, receiver, nic, SPORT + pcp, [pcp] * 5,
                     f"fresh-{pcp}", settle, defer_failures=True)
                 if path_error:
@@ -376,6 +402,26 @@ def test_routed_vlan_pcp_fallback(lab_report):
                 if wire_error:
                     mismatches.append((f"fresh-{pcp}", "wire", wire_error))
             assert not mismatches, ("PCP wire mismatch", mismatches)
+
+
+@pytest.mark.host
+def test_pcp_forward_priority_oracle_rejects_the_wrong_bucket():
+    correct = {priority: int(priority == 3) for priority in range(8)}
+    wrong = {priority: int(priority == 0) for priority in range(8)}
+
+    assert _priority_delta_matches(correct, 3, 1)
+    assert not _priority_delta_matches(wrong, 3, 1)
+
+
+@pytest.mark.host
+def test_pcp_path_accounting_includes_software_flowtable_ingress():
+    sport = SPORT + 1
+    before = {f"i{sport}": 10, f"s{sport}": 4}
+    after = {f"i{sport}": 15, f"s{sport}": 5}
+    path = _path_deltas(before, after, [], [], sport)
+
+    assert path == {"ingress": 5, "forward": 1, "hardware": 0}
+    assert path["ingress"] + path["hardware"] == 5
 
 
 @pytest.mark.host
