@@ -45,7 +45,7 @@ index 43ebe43e845b8bebbe5f8683d51340e176f40e38..0da700ae7abe47d6c549b6aeb9941846
    python3-inotify,
    python3-jinja2,
 diff --git a/interface-definitions/service_dns_forwarding.xml.in b/interface-definitions/service_dns_forwarding.xml.in
-index 08e277ae4fbc42e16c202337270fa96a25511b59..f001d495e2cca199e7b5fcfaafaa3e503411f79a 100644
+index 08e277ae4fbc42e16c202337270fa96a25511b59..450f6d4773fa6ef3e1763a3d4a4579bbcb8207e9 100644
 --- a/interface-definitions/service_dns_forwarding.xml.in
 +++ b/interface-definitions/service_dns_forwarding.xml.in
 @@ -80,6 +80,88 @@
@@ -93,7 +93,7 @@ index 08e277ae4fbc42e16c202337270fa96a25511b59..f001d495e2cca199e7b5fcfaafaa3e50
 +                      </leafNode>
 +                      <leafNode name="max-size">
 +                        <properties>
-+                          <help>Maximum downloaded feed size in MiB</help>
++                          <help>Maximum feed download size; all configured limits total at most 64 MiB</help>
 +                          <valueHelp>
 +                            <format>u32:1-32</format>
 +                            <description>Maximum feed download size in MiB</description>
@@ -102,7 +102,7 @@ index 08e277ae4fbc42e16c202337270fa96a25511b59..f001d495e2cca199e7b5fcfaafaa3e50
 +                            <validator name="numeric" argument="--range 1-32"/>
 +                          </constraint>
 +                        </properties>
-+                        <defaultValue>32</defaultValue>
++                        <defaultValue>8</defaultValue>
 +                      </leafNode>
 +                      <leafNode name="disable">
 +                        <properties>
@@ -221,6 +221,25 @@ index d25be600968e9e9e0352125bccd0c58029b16323..08329f6513d3a2f838161d92f9ede7cd
 +    </children>
 +  </node>
  </interfaceDefinition>
+diff --git a/python/vyos/hostsd_client.py b/python/vyos/hostsd_client.py
+index f31ef51cf39bfa532f3e24f775b25921065cd0c3..e9ca19adff68c4ea1e7d325074c5d14b5eb1bbb4 100644
+--- a/python/vyos/hostsd_client.py
++++ b/python/vyos/hostsd_client.py
+@@ -126,6 +126,13 @@ def set_host_name(self, host_name, domain_name):
+         }
+         self._communicate(msg)
+
+-    def apply(self):
++    def apply(self, defer_recursor_reload=False):
+         msg = {'op': 'apply'}
++        if defer_recursor_reload:
++            msg['defer_recursor_reload'] = True
++        response = self._communicate(msg)
++        return response
++
++    def acknowledge_recursor_reload(self, reloads, instance):
++        msg = {'op': 'ack_recursor_reload', 'reloads': reloads, 'instance': instance}
+         return self._communicate(msg)
 diff --git a/python/vyos/template.py b/python/vyos/template.py
 index d864d228cfc510c403db32b6ce94a9586951ea23..b4ce412f5c248e4455e8bacb24f558daece1e09e 100755
 --- a/python/vyos/template.py
@@ -284,7 +303,7 @@ index d864d228cfc510c403db32b6ce94a9586951ea23..b4ce412f5c248e4455e8bacb24f558da
  # Custom template filters follow #
  ##################################
 diff --git a/smoketest/scripts/cli/test_service_dns_forwarding.py b/smoketest/scripts/cli/test_service_dns_forwarding.py
-index 4cb58c3877bfc0ba2f7b331f1cf0a1efb9adca67..b787998c29f774ad52fcd5f915311c3747806718 100755
+index 4cb58c3877bfc0ba2f7b331f1cf0a1efb9adca67..2e80bae56f7f5504355028e5059fc13fd9df71c4 100755
 --- a/smoketest/scripts/cli/test_service_dns_forwarding.py
 +++ b/smoketest/scripts/cli/test_service_dns_forwarding.py
 @@ -15,6 +15,7 @@
@@ -295,19 +314,34 @@ index 4cb58c3877bfc0ba2f7b331f1cf0a1efb9adca67..b787998c29f774ad52fcd5f915311c37
  import unittest
 
  from base_vyostest_shim import VyOSUnitTestSHIM
-@@ -70,6 +71,64 @@ def tearDown(self):
-         # always forward to base class
-         super().tearDown()
+@@ -58,17 +59,102 @@ def setUp(self):
+             self.cli_set(base_path + ['listen-address', address])
 
+     def tearDown(self):
+-        # Check for running process
+-        self.assertTrue(process_named_running(PROCESS_NAME))
+-
+-        # Delete DNS forwarding configuration
+-        self.cli_delete(base_path)
++        was_running = process_named_running(PROCESS_NAME)
++        try:
++            self.cli_delete(base_path)
++            self.cli_commit()
++            self.assertFalse(process_named_running(PROCESS_NAME))
++            self.assertTrue(was_running)
++        finally:
++            super().tearDown()
++
 +    def test_filtering_reload_and_removal_preserve_resolver(self):
 +        zone = 'dns-filtering.example'
 +        name = f'ads.{zone}'
++        underscored_name = f'_dmarc.{zone}'
 +        exception = f'needed.{zone}'
 +        nonexistent = f'missing.{zone}'
 +        wildcard_base = f'sub.{zone}'
 +        wildcard_name = f'nested.{wildcard_base}'
 +        self.cli_set(base_path + ['allow-from', '127.0.0.1/32'])
-+        for record in ('ads', 'needed', 'sub', 'nested.sub'):
++        for record in ('ads', '_dmarc', 'needed', 'sub', 'nested.sub'):
 +            self.cli_set(base_path + ['authoritative-domain', zone, 'records',
 +                                      'a', record, 'address', '192.0.2.10'])
 +        self.cli_commit()
@@ -323,7 +357,7 @@ index 4cb58c3877bfc0ba2f7b331f1cf0a1efb9adca67..b787998c29f774ad52fcd5f915311c37
 +
 +        def control(*args):
 +            return subprocess.check_output(
-+                ['rec_control', f'--config-dir={PDNS_REC_RUN_DIR}', *args],
++                ['sudo', '-n', 'rec_control', f'--config-dir={PDNS_REC_RUN_DIR}', *args],
 +                stderr=subprocess.STDOUT, text=True, timeout=10)
 +
 +        def pid():
@@ -336,13 +370,16 @@ index 4cb58c3877bfc0ba2f7b331f1cf0a1efb9adca67..b787998c29f774ad52fcd5f915311c37
 +        check_answer(name, 'NOERROR')
 +        check_answer(wildcard_name, 'NOERROR')
 +        self.cli_set(filtering + ['block-domain', name])
++        self.cli_set(filtering + ['block-domain', underscored_name])
 +        self.cli_set(filtering + ['block-domain', exception])
 +        self.cli_set(filtering + ['block-domain', f'*.{wildcard_base}'])
 +        self.cli_set(filtering + ['allow-domain', exception])
 +        self.cli_commit()
 +        self.assertEqual(pid(), previous)
 +        self.assertIn(f'{name}.', control('dump-rpz', 'vyos-block', '-'))
++        self.assertIn(f'{underscored_name}.', control('dump-rpz', 'vyos-block', '-'))
 +        check_answer(name, 'NXDOMAIN', blocked=True)
++        check_answer(underscored_name, 'NXDOMAIN', blocked=True)
 +        check_answer(exception, 'NOERROR')
 +        check_answer(nonexistent, 'NXDOMAIN')
 +        check_answer(wildcard_base, 'NOERROR')
@@ -357,11 +394,40 @@ index 4cb58c3877bfc0ba2f7b331f1cf0a1efb9adca67..b787998c29f774ad52fcd5f915311c37
 +            control('dump-rpz', 'vyos-block', '-')
 +        self.assertIn('No RPZ zone named vyos-block', error.exception.output)
 +
++        self.cli_set(filtering + ['block-domain', name])
++        self.cli_commit()
++        check_answer(name, 'NXDOMAIN', blocked=True)
++        subprocess.run(['sudo', '-n', 'systemctl', 'stop', 'pdns-recursor.service'],
++                       check=True, timeout=30)
++        self.assertEqual(pid(), '0')
++        self.cli_delete(filtering)
++        self.cli_commit()
++        self.assertNotIn(pid(), ('0', ''))
++        check_answer(name, 'NOERROR')
++        with self.assertRaises(subprocess.CalledProcessError) as error:
++            control('dump-rpz', 'vyos-block', '-')
++        self.assertIn('No RPZ zone named vyos-block', error.exception.output)
++
++    def test_filtering_list_limits_fit_the_aggregate_download_budget(self):
++        list_path = base_path + ['filtering', 'list']
++        for index in range(8):
++            entry = list_path + [f'feed-{index}']
++            self.cli_set(entry + ['url', 'https://example.org/rpz'])
++            self.cli_set(entry + ['disable'])
+         self.cli_commit()
+
+-        # Check for running process
+-        self.assertFalse(process_named_running(PROCESS_NAME))
+-        # always forward to base class
+-        super().tearDown()
++        self.cli_set(list_path + ['feed-0', 'max-size', '9'])
++        with self.assertRaises(ConfigSessionError):
++            self.cli_commit()
+
      def test_basic_forwarding(self):
          # Check basic DNS forwarding settings
-         cache_size = '20'
 diff --git a/src/conf_mode/service_dns_forwarding.py b/src/conf_mode/service_dns_forwarding.py
-index 7fde8a5f91186812341a33c3d823de95c0a9aa89..136c6367a58041f48ab02b0542d9e47beb3773b5 100644
+index 7fde8a5f91186812341a33c3d823de95c0a9aa89..71c209003612b35fa131548a1175b12265f49d01 100644
 --- a/src/conf_mode/service_dns_forwarding.py
 +++ b/src/conf_mode/service_dns_forwarding.py
 @@ -13,16 +13,20 @@
@@ -386,7 +452,7 @@ index 7fde8a5f91186812341a33c3d823de95c0a9aa89..136c6367a58041f48ab02b0542d9e47b
  from vyos.utils.permission import chown
  from vyos import ConfigError
  from vyos import airbag
-@@ -54,6 +58,15 @@ def get_config(config=None):
+@@ -54,6 +58,19 @@ def get_config(config=None):
 
      dns['config_file'] = pdns_rec_config_file
      dns['config_dir'] = os.path.dirname(pdns_rec_config_file)
@@ -395,14 +461,18 @@ index 7fde8a5f91186812341a33c3d823de95c0a9aa89..136c6367a58041f48ab02b0542d9e47b
 +    except dns_filtering.FilteringError as error:
 +        raise ConfigError(str(error)) from error
 +
-+    changed_children = set(get_config_diff(conf).node_changed_children(base))
++    diff = get_config_diff(conf)
++    changed_children = set(diff.node_changed_children(base))
++    # _apply_resolver also reads system name-server (DHCP interface tags), so
++    # the filtering-only shortcut must not hide a change there.
 +    dns['filtering_only'] = (
-+        changed_children == {'filtering'} and dns_filtering.resolver_is_running()
++        changed_children == {'filtering'}
++        and not diff.is_node_changed(['system', 'name-server'])
 +    )
 
      # some additions to the default dictionary
      if 'system' in dns:
-@@ -280,15 +293,17 @@ def verify(dns):
+@@ -280,15 +297,17 @@ def verify(dns):
 
 
  def generate(dns):
@@ -425,7 +495,7 @@ index 7fde8a5f91186812341a33c3d823de95c0a9aa89..136c6367a58041f48ab02b0542d9e47b
      render(pdns_rec_config_file, 'dns-forwarding/recursor.conf.j2', dns,
             user=pdns_rec_user_group, group=pdns_rec_user_group)
 
-@@ -312,89 +327,146 @@ def generate(dns):
+@@ -312,89 +331,163 @@ def generate(dns):
 
      return None
 
@@ -442,17 +512,16 @@ index 7fde8a5f91186812341a33c3d823de95c0a9aa89..136c6367a58041f48ab02b0542d9e47b
 +        return False
 +
 +
-+def _apply_filtering(dns, filtering, previous, verify_loaded=False):
++def _apply_filtering(filtering, verify_loaded=False):
 +    try:
-+        if dns['filtering_only'] or any(filtering.values()) or previous is not None:
-+            dns_filtering.reconcile(
-+                filtering,
-+                configure=True,
-+                reload_config=not verify_loaded,
-+                verify_loaded=verify_loaded,
-+            )
++        dns_filtering.reconcile(
++            filtering,
++            configure=True,
++            reload_config=not verify_loaded,
++            verify_loaded=verify_loaded,
++        )
 +    except (OSError, dns_filtering.FilteringError) as error:
-+        if not boot_configuration_complete():
++        if any(filtering.values()) and not boot_configuration_complete():
 +            print(f'Warning: DNS filtering verification deferred during boot: {error}')
 +            dns_filtering.defer_boot_verification(filtering)
 +        else:
@@ -464,6 +533,7 @@ index 7fde8a5f91186812341a33c3d823de95c0a9aa89..136c6367a58041f48ab02b0542d9e47b
 -    # Reload systemd manager configuration
 -    call('systemctl daemon-reload')
 +    invalid_desired = False
++    hostsd_reload = None
 +    try:
 +        previous = dns_filtering._read_desired()
 +    except dns_filtering.FilteringError as error:
@@ -488,7 +558,7 @@ index 7fde8a5f91186812341a33c3d823de95c0a9aa89..136c6367a58041f48ab02b0542d9e47b
 +
 +    filtering = dns['filtering_config']
 +    if dns['filtering_only']:
-+        _apply_filtering(dns, filtering, previous)
++        _apply_filtering(filtering)
      else:
 -        ### first apply vyos-hostsd config
 -        hc = hostsd_client()
@@ -513,19 +583,7 @@ index 7fde8a5f91186812341a33c3d823de95c0a9aa89..136c6367a58041f48ab02b0542d9e47b
 -
 -        if 'system' in dns:
 -            hc.add_name_server_tags_recursor(['system'])
-+        _systemctl('daemon-reload')
-+        _apply_resolver(dns)
-+        starting = not dns_filtering.resolver_is_running()
-+        if starting and any(filtering.values()):
-+            with dns_filtering.boot_policy(filtering):
-+                with dns_filtering.recursor_reload_lock(timeout=30):
-+                    _systemctl('reload-or-restart', systemd_service, timeout=120)
-+        else:
-+            with dns_filtering.recursor_reload_lock(timeout=30):
-+                _systemctl('reload-or-restart', systemd_service, timeout=120)
-+        if invalid_desired and not any(filtering.values()):
-+            dns_filtering.reconcile(filtering, reload_config=False, configure=True)
-         else:
+-        else:
 -            hc.delete_name_server_tags_recursor(['system'])
 -
 -        # add dhcp nameserver tags for configured interfaces
@@ -570,8 +628,35 @@ index 7fde8a5f91186812341a33c3d823de95c0a9aa89..136c6367a58041f48ab02b0542d9e47b
 -
 -        ### finally (re)start pdns-recursor
 -        call(f'systemctl reload-or-restart {systemd_service}')
-+            _apply_filtering(dns, filtering, previous,
-+                             verify_loaded=starting or filtering == previous)
++        _systemctl('daemon-reload')
++        hostsd_reload = _apply_resolver(dns)
++        manage_filtering = any(filtering.values()) or previous is not None or invalid_desired
++        with dns_filtering.recursor_reload_lock(timeout=30):
++            starting = not dns_filtering.resolver_is_running()
++            if starting and manage_filtering:
++                with dns_filtering.boot_policy(filtering):
++                    _systemctl('reload-or-restart', systemd_service, timeout=120)
++            else:
++                _systemctl('reload-or-restart', systemd_service, timeout=120)
++        if manage_filtering:
++            try:
++                _apply_filtering(filtering, verify_loaded=starting or filtering == previous)
++            except (ConfigError, OSError) as error:
++                if starting:
++                    _restore_startup_policy(error)
++                raise
++        if hostsd_reload is not None:
++            client, reloads, reload_instance = hostsd_reload
++            client.acknowledge_recursor_reload(reloads, reload_instance)
++
++
++def _restore_startup_policy(error):
++    # Recursor started with the staged include; put the journaled policy back.
++    try:
++        dns_filtering.restore_journaled_policy()
++    except (OSError, ValueError, dns_filtering.FilteringError) as restore_error:
++        raise ConfigError(f'{error}; previous DNS filtering policy could not be '
++                          f'restored: {restore_error}') from restore_error
 +
 +
 +def _apply_resolver(dns):
@@ -619,7 +704,8 @@ index 7fde8a5f91186812341a33c3d823de95c0a9aa89..136c6367a58041f48ab02b0542d9e47b
 +        hc.add_authoritative_zones([
 +            zone['name'] for zone in dns['authoritative_zones']
 +        ])
-+    hc.apply()
++    result = hc.apply(defer_recursor_reload=True)
++    return hc, result.get('pending_reloads', {}), result.get('reload_instance')
 +
 +
 +def _schedule_filtering_timer(dns):
@@ -632,6 +718,8 @@ index 7fde8a5f91186812341a33c3d823de95c0a9aa89..136c6367a58041f48ab02b0542d9e47b
 +def apply(dns):
 +    try:
 +        with dns_filtering.apply_barrier():
++            if dns and dns['filtering_only'] and not dns_filtering.resolver_is_running():
++                dns['filtering_only'] = False
 +            _generate_config(dns)
 +            _apply(dns)
 +            _schedule_filtering_timer(dns)
@@ -644,17 +732,19 @@ index 7fde8a5f91186812341a33c3d823de95c0a9aa89..136c6367a58041f48ab02b0542d9e47b
  if __name__ == '__main__':
      try:
 diff --git a/src/services/vyos-hostsd b/src/services/vyos-hostsd
-index 89742b43114c40e9ed83d99a7570f3e193fc956a..10c53808a9c1ec035f4e9ffe5b10c721b987b98f 100755
+index 89742b43114c40e9ed83d99a7570f3e193fc956a..87f79f6d1db09f195e756bf19b2aeb7dd82d3fc3 100755
 --- a/src/services/vyos-hostsd
 +++ b/src/services/vyos-hostsd
-@@ -237,15 +237,16 @@ import json
+@@ -237,15 +237,17 @@ import json
  import traceback
  import re
  import logging
 +import threading
++from uuid import uuid4
  import zmq
 
- from voluptuous import Schema, MultipleInvalid, Required, Any
+-from voluptuous import Schema, MultipleInvalid, Required, Any
++from voluptuous import Schema, MultipleInvalid, Optional, Required, Any
  from collections import OrderedDict
 +from vyos import dns_filtering
  from vyos.utils.file import makedir
@@ -666,7 +756,42 @@ index 89742b43114c40e9ed83d99a7570f3e193fc956a..10c53808a9c1ec035f4e9ffe5b10c721
 
  debug = True
 
-@@ -406,18 +407,52 @@ def validate_schema(data):
+@@ -287,12 +289,15 @@ STATE = {
+
+ # the base schema that every received message must be in
+ base_schema = Schema({
+-    Required('op'): Any('add', 'delete', 'set', 'get', 'apply'),
++    Required('op'): Any('add', 'delete', 'set', 'get', 'apply', 'ack_recursor_reload'),
+     'type': Any('name_servers',
+         'name_server_tags_recursor', 'name_server_tags_system',
+         'forward_zones', 'authoritative_zones', 'search_domains',
+         'hosts', 'host_name'),
+     'data': Any(list, dict),
++    'defer_recursor_reload': bool,
++    'reloads': {str: int},
++    'instance': str,
+     'tag': str,
+     'tag_regex': str
+     })
+@@ -390,9 +395,15 @@ msg_schema_map = {
+         'set': host_name_add_schema
+         },
+     None: {
+-        'apply': op_schema
+-        }
++        'apply': op_schema.extend({
++            Optional('defer_recursor_reload'): bool,
++        }),
++        'ack_recursor_reload': op_schema.extend({
++            'instance': str,
++            'reloads': {Optional(str): int},
++        }, required=True),
+     }
++}
+
+ def validate_schema(data):
+     base_schema(data)
+@@ -406,28 +417,120 @@ def validate_schema(data):
              f'op: "{data["op"]}", type: "{data["type"]}"'))
 
 
@@ -675,6 +800,28 @@ index 89742b43114c40e9ed83d99a7570f3e193fc956a..10c53808a9c1ec035f4e9ffe5b10c721
 +PDNS_REC_PENDING = {}
 +PDNS_REC_PENDING_LOCK = threading.Lock()
 +PDNS_REC_RELOAD_EVENT = threading.Event()
++PDNS_REC_RETRY_MAX = 60
++PDNS_REC_RELOAD_COMMANDS = (('reload-lua-config', 60), ('reload-zones', 10))
++PDNS_REC_RENDER_RETRY = set()
++PDNS_REC_RELOAD_SEQUENCE = 0
++PDNS_REC_INSTANCE = uuid4().hex
++
++def _queue_recursor_reload(command):
++    global PDNS_REC_RELOAD_SEQUENCE
++    with PDNS_REC_PENDING_LOCK:
++        PDNS_REC_RELOAD_SEQUENCE += 1
++        PDNS_REC_PENDING[command] = PDNS_REC_RELOAD_SEQUENCE
++
++def _acknowledge_recursor_reload(reloads, instance):
++    if instance != PDNS_REC_INSTANCE:
++        logger.info('Ignoring recursor reload acknowledgement from an old hostsd instance')
++        return
++    with PDNS_REC_PENDING_LOCK:
++        for command, sequence in reloads.items():
++            if PDNS_REC_PENDING.get(command) == sequence:
++                PDNS_REC_PENDING.pop(command, None)
++        if PDNS_REC_PENDING:
++            PDNS_REC_RELOAD_EVENT.set()
 +
 +def pdns_rec_control(command, timeout):
      if not process_named_running('pdns_recursor'):
@@ -695,62 +842,104 @@ index 89742b43114c40e9ed83d99a7570f3e193fc956a..10c53808a9c1ec035f4e9ffe5b10c721
 +             command], timeout=timeout)
 +        return True
 +    except dns_filtering.FilteringError as error:
-+        logger.warning('rec_control %s failed; retrying on the next apply: %s', command, error)
++        logger.warning('rec_control %s failed: %s', command, error)
 +        return False
 +
 +
++def _run_pending_reloads(pending):
++    """Send each pending command once; return False if any must be retried."""
++    done = True
++    for command, timeout in PDNS_REC_RELOAD_COMMANDS:
++        if command not in pending:
++            continue
++        if command == 'reload-lua-config':
++            try:
++                if dns_filtering.apply_in_progress():
++                    done = False
++                    continue
++                with dns_filtering.recursor_reload_guard():
++                    reloaded = pdns_rec_control(command, timeout=timeout)
++            except (OSError, dns_filtering.FilteringError) as error:
++                logger.warning('Deferring recursor Lua reload: %s', error)
++                done = False
++                continue
++        else:
++            reloaded = pdns_rec_control(command, timeout=timeout)
++        if not reloaded:
++            done = False
++            continue
++        with PDNS_REC_PENDING_LOCK:
++            if PDNS_REC_PENDING.get(command) == pending[command]:
++                PDNS_REC_PENDING.pop(command, None)
++    return done
++
++
 +def _reload_recursors():
++    retry = None
 +    while True:
-+        PDNS_REC_RELOAD_EVENT.wait()
++        PDNS_REC_RELOAD_EVENT.wait(retry)
 +        PDNS_REC_RELOAD_EVENT.clear()
 +        with PDNS_REC_PENDING_LOCK:
 +            pending = dict(PDNS_REC_PENDING)
 +        if not pending:
++            retry = None
 +            continue
 +
 +        try:
 +            with dns_filtering.recursor_reload_lock(timeout=10):
-+                if 'reload-lua-config' in pending:
-+                    if not pdns_rec_control('reload-lua-config', timeout=60):
-+                        continue
-+                    with PDNS_REC_PENDING_LOCK:
-+                        if PDNS_REC_PENDING.get('reload-lua-config') == pending['reload-lua-config']:
-+                            PDNS_REC_PENDING.pop('reload-lua-config', None)
-+                if 'reload-zones' in pending:
-+                    if not pdns_rec_control('reload-zones', timeout=10):
-+                        continue
-+                    with PDNS_REC_PENDING_LOCK:
-+                        if PDNS_REC_PENDING.get('reload-zones') == pending['reload-zones']:
-+                            PDNS_REC_PENDING.pop('reload-zones', None)
-+        except dns_filtering.FilteringError as error:
-+            logger.warning('Recursor reload deferred to the next apply: %s', error)
++                done = _run_pending_reloads(pending)
++        except (OSError, dns_filtering.FilteringError) as error:
++            logger.warning('Recursor reload lock unavailable: %s', error)
++            done = False
++        if done:
++            retry = None
++        else:
++            retry = min(retry * 2, PDNS_REC_RETRY_MAX) if retry else 1
++            logger.warning('Retrying recursor reload in %d seconds', retry)
 
  def make_resolv_conf(state):
      logger.info(f"Writing {RESOLV_CONF_FILE}")
-@@ -436,14 +471,24 @@ def make_pdns_rec_conf(state):
+     render(RESOLV_CONF_FILE, 'vyos-hostsd/resolv.conf.j2', state,
+             user='root', group='root')
+
++def _render_recursor_input(path, template, state, renderer, owner, command):
++    before = read_optional(path)
++    retry = path in PDNS_REC_RENDER_RETRY
++    # A failed render may already have replaced the destination.
++    PDNS_REC_RENDER_RETRY.add(path)
++    renderer(path, template, state, user=owner, group=owner)
++    if retry or read_optional(path) != before:
++        _queue_recursor_reload(command)
++    PDNS_REC_RENDER_RETRY.remove(path)
++
+ def make_hosts(state):
+     logger.info(f"Writing {HOSTS_FILE}")
+-    render(HOSTS_FILE, 'vyos-hostsd/hosts.j2', state,
+-            user='root', group='root')
++    # Recursor serves /etc/hosts (export-etc-hosts) and rereads it only on reload-zones.
++    _render_recursor_input(HOSTS_FILE, 'vyos-hostsd/hosts.j2', state,
++                           render, 'root', 'reload-zones')
+
+ def make_pdns_rec_conf(state):
+     logger.info(f"Writing {PDNS_REC_LUA_CONF_FILE}")
+@@ -436,14 +539,19 @@ def make_pdns_rec_conf(state):
      makedir(PDNS_REC_RUN_DIR, user=PDNS_REC_USER_GROUP, group=PDNS_REC_USER_GROUP)
      chmod_755(PDNS_REC_RUN_DIR)
 
 -    render(PDNS_REC_LUA_CONF_FILE,
 -            'dns-forwarding/recursor.vyos-hostsd.conf.lua.j2',
 -            state, user=PDNS_REC_USER_GROUP, group=PDNS_REC_USER_GROUP)
--
--    logger.info(f"Writing {PDNS_REC_ZONES_FILE}")
--    render(PDNS_REC_ZONES_FILE,
--            'dns-forwarding/recursor.forward-zones.conf.j2',
--            state, user=PDNS_REC_USER_GROUP, group=PDNS_REC_USER_GROUP)
 +    for path, template, command in (
 +            (PDNS_REC_LUA_CONF_FILE, 'dns-forwarding/recursor.vyos-hostsd.conf.lua.j2',
 +             'reload-lua-config'),
 +            (PDNS_REC_ZONES_FILE, 'dns-forwarding/recursor.forward-zones.conf.j2',
 +             'reload-zones')):
-+        before = read_optional(path)
-+        render_atomic(path, template, state, user=PDNS_REC_USER_GROUP,
-+                      group=PDNS_REC_USER_GROUP)
-+        if read_optional(path) != before:
-+            with PDNS_REC_PENDING_LOCK:
-+                PDNS_REC_PENDING[command] = PDNS_REC_PENDING.get(command, 0) + 1
-+
++        _render_recursor_input(path, template, state, render_atomic, PDNS_REC_USER_GROUP, command)
+
+-    logger.info(f"Writing {PDNS_REC_ZONES_FILE}")
+-    render(PDNS_REC_ZONES_FILE,
+-            'dns-forwarding/recursor.forward-zones.conf.j2',
+-            state, user=PDNS_REC_USER_GROUP, group=PDNS_REC_USER_GROUP)
 +def read_optional(path):
 +    try:
 +        with open(path, 'rb') as source:
@@ -760,23 +949,48 @@ index 89742b43114c40e9ed83d99a7570f3e193fc956a..10c53808a9c1ec035f4e9ffe5b10c721
 
  def set_host_name(state, data):
      if data['host_name']:
-@@ -587,8 +632,10 @@ def handle_message(msg):
-         make_resolv_conf(STATE)
-         make_hosts(STATE)
-         make_pdns_rec_conf(STATE)
+@@ -583,15 +691,27 @@ def handle_message(msg):
+         else:
+             raise ValueError(f'Operation "{op}" unknown data type "{_type}"')
+     elif op == 'apply':
++        defer_recursor_reload = msg.get('defer_recursor_reload', False)
+         logger.info(f"Applying {STATE['changes']} changes")
+-        make_resolv_conf(STATE)
+-        make_hosts(STATE)
+-        make_pdns_rec_conf(STATE)
 -        pdns_rec_control('reload-lua-config')
 -        pdns_rec_control('reload-zones')
-+        with PDNS_REC_PENDING_LOCK:
-+            pending = bool(PDNS_REC_PENDING)
-+        if pending:
-+            PDNS_REC_RELOAD_EVENT.set()
++        try:
++            make_resolv_conf(STATE)
++            make_hosts(STATE)
++            make_pdns_rec_conf(STATE)
++        finally:
++            with PDNS_REC_PENDING_LOCK:
++                if PDNS_REC_PENDING:
++                    PDNS_REC_RELOAD_EVENT.set()
          logger.info("Success")
-         result = {'message': f'Applied {STATE["changes"]} changes'}
+-        result = {'message': f'Applied {STATE["changes"]} changes'}
++        with PDNS_REC_PENDING_LOCK:
++            pending_reloads = dict(PDNS_REC_PENDING) if defer_recursor_reload else {}
++        result = {'message': f'Applied {STATE["changes"]} changes',
++                  'pending_reloads': pending_reloads,
++                  'reload_instance': PDNS_REC_INSTANCE}
          STATE['changes'] = 0
-@@ -620,6 +667,7 @@ if __name__ == '__main__':
++    elif op == 'ack_recursor_reload':
++        _acknowledge_recursor_reload(get_option(msg, 'reloads'),
++                                     get_option(msg, 'instance'))
++        return {'message': 'Acknowledged recursor reload'}
+
+     else:
+         raise ValueError(f"Unknown operation {op}")
+@@ -620,6 +740,11 @@ if __name__ == '__main__':
      o_mask = os.umask(0o000)
      socket.bind(SOCKET_PATH)
      os.umask(o_mask)
++    # Files survive a daemon restart, but their reload acknowledgements do not.
++    for command, _ in PDNS_REC_RELOAD_COMMANDS:
++        _queue_recursor_reload(command)
++    PDNS_REC_RELOAD_EVENT.set()
 +    threading.Thread(target=_reload_recursors, daemon=True).start()
 
      while True:
