@@ -42,19 +42,20 @@ is not a firewall or a malware-detection guarantee.
 
 All paths are relative to `service dns forwarding filtering`. Defaults apply
 only inside a configured subtree. No lists or worker are enabled by default.
-Existing DNS configs need no migration.
+Existing non-filtering DNS configs need no migration.
 
 | Node | Type and validation | Default |
 | --- | --- | --- |
 | `list <name>` | Tag matching `[a-z0-9][a-z0-9-]{0,31}`; at most eight named lists, including disabled lists. | None |
 | `list <name> url <https-url>` | Required, including for disabled lists. Direct HTTPS DNS hostname on port 443 (implicit or explicit), path and optional query, at most 2,048 ASCII bytes. No credentials, fragment, IP literal, or characters invalid in an HTTPS URI. | None |
 | `list <name> update-interval <hours>` | Integer, 1–168. The scheduler uses this interval, not the SOA refresh field. | 8 |
-| `list <name> max-size <MiB>` | Integer, 1–32. Applies to received wire-body bytes, before parsing. CLI help says MiB (1,048,576 bytes). | 32 |
+| `list <name> max-size <MiB>` | Integer, 1–32. Applies to received wire-body bytes before parsing. Configured limits, including disabled feeds, must total at most 64 MiB. | 8 |
 | `list <name> disable` | Presence flag. Stops updates and removes the policy from the resolver without discarding compatible accepted data. | Absent |
 | `allow-domain <name>` and `block-domain <name>` | Multi-value. Case-insensitive ASCII DNS names, including IDNA A-labels, with optional final dot; optional complete first-label `*.`. Normalize and deduplicate within each set. At most 4,096 distinct entries across the two sets. | Empty |
 
 Reject empty/root names, bare `*`, partial wildcards, DNS/zonefile escapes,
-non-LDH labels, and names that cannot be represented under the generated
+labels with characters other than ASCII letters, digits, hyphens and
+underscores, and names that cannot be represented under the generated
 zone apex within DNS wire limits. A wildcard matches descendants at any
 depth, not the base name. To include the base, configure both forms.
 
@@ -166,9 +167,10 @@ Accept a bounded DNS master-file subset: ASCII records, UTF-8 comments,
 parenthesized SOA, optional `$TTL` and one opening `$ORIGIN`, one SOA and at
 least one apex NS, and only IN QNAME `CNAME .` policy records. An omitted
 origin with an `@` SOA (the ticket's feed) is valid. Normalize policy owners
-relative to the feed's apex. Reject out-of-zone owners, non-QNAME RPZ
-namespaces, other RR types/actions, unrecognized directives including
-`$INCLUDE`/`$GENERATE`, markup, and a file with no policy entries. Count
+relative to the feed's apex. Skip unsupported well-formed CNAME actions and
+non-QNAME blocking triggers. Reject out-of-zone owners, malformed records,
+unsupported RR types, unrecognized directives including `$INCLUDE`/`$GENERATE`,
+markup, and a file with no supported policy entries. Count
 unique exact or wildcard rules separately; deduplicate identical records.
 Use the distro's `python3-dnspython` for DNS name/RR parsing, with a bounded
 streaming reader, not a full in-memory zone in the coordinator. Generate
