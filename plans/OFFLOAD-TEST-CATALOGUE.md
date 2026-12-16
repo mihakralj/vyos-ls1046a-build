@@ -168,8 +168,35 @@ unsupported configurations and missing drivers are recorded as `BLOCKED`,
 | V10 | VLAN translate IPv6 bidirectional | `bin/testrig-parity-bidir.sh vlan-v6` | Gbit/s | HW both directions; ASK2 >= vendor | HW | HW | HW | 1/5/10 | 10x10 2149 2026-10-17 |
 | V11 | VLAN<->port IPv4 bidirectional | `bin/testrig-parity-bidir.sh vlanport-v4` | Gbit/s | HW both directions; ASK2 >= vendor | HW | HW | HW | 1/5/10 | 10x10 2149 2026-10-17 |
 | V12 | VLAN<->port IPv6 bidirectional | `bin/testrig-parity-bidir.sh vlanport-v6` | Gbit/s | HW both directions; ASK2 >= vendor | HW-open | HW | HW | 1/5/10 | -0.70% FAIL in both 10x10 campaigns |
-| V13 | Routed tagged frames with PCP != 0 (PCP preserved or clean SW fallback) | TBD (scapy PCP 5 over vlan-v4) | - | frames delivered intact; PCP as configured; no stale record | open | - | - | 0/1/1 | needs board proof (master plan 1.2) |
+| V13 | Routed tagged frames with PCP != 0 (PCP preserved or clean SW fallback) | `tests/ask_vlan_pcp.py::test_routed_vlan_pcp_fallback` | frames per PCP, forward-hook/FMan hit deltas | PCP 1–7 unchanged on the egress wire; all probes accounted for; no stale record | FAIL | - | - | 0/1/1 | DUT1 warm: sysctl 1 rewrites ingress priority from TOS; test-only sysctl 0 restored 1; no-flowtable PCP 0–7 then passed; PCP-0 ASK control passed; established/fresh flowtable probes still emit PCP 0 or mix PCP 2/0 with incomplete path accounting; clean teardown and ask-check 43/45 |
 <!-- END TABLE:vlan -->
+
+**V13 (P0-3/G12).** On a cold-booted DUT1 with ASK2 armed and the standard
+two-generator rig, run:
+
+```sh
+tests/.venv/bin/python tests/run_test.py --dut dut1 --run -k test_routed_vlan_pcp_fallback
+```
+
+The test owns temporary VLANs 3911 and 3912 on the data ports and both
+generators. Keep those VLANs and `198.18.71.0/24`–`198.18.72.0/24` free of
+overlaps, NAT and firewall drops; both links must pass the temporary tags.
+The runner needs native Scapy packet capture on the WAN parent and the DUT
+needs `nft`, `conntrack` and ASK2 `ynl dump-flows`. The scratch DUT VIFs map
+PCP to skb priority and back; Linux routing alone need not preserve PCP when
+these mappings are absent. The test records `ip_forward_update_priority`,
+temporarily sets it to `0` to isolate VLAN PCP handling from IPv4's TOS-to-
+priority rewrite, and restores the original value during teardown. This gate
+does not assert the product's default TOS/DSCP precedence.
+
+The probes are echoed UDP rather than ICMP so they can establish a flow that
+the production nft flowtable can offer to hardware. PCP 0 must first prove
+hardware hits. Then send PCP 1–7 on that same tuple and on fresh tuples, using
+sequence-tagged payloads and physical WAN captures to catch loss, duplicates
+and PCP rewrites. The matching Linux `FORWARD` counter plus ASK2's per-flow
+hardware hit delta must account for every captured request; an installed but
+idle hardware record is not hit evidence. Retain the `pcp-*-capture`,
+`pcp-*-path` and `pcp-*-wire` artifacts with the board result.
 
 ### 3.4 Feature combinations
 

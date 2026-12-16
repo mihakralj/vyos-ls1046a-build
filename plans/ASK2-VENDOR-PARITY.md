@@ -1,20 +1,37 @@
 # ASK2 vs NXP ASK: current parity evidence
 
-**Updated 2026-10-18. Full feature parity is not reached.** The authoritative gap
+**Full feature parity is not reached.** The authoritative gap
 inventory and task order are in [`ASK2-MASTER-PLAN.md`](ASK2-MASTER-PLAN.md)
 §1.2/§3/§4. This file owns comparison evidence, not another implementation
 backlog. Completed and provisional single-run tables were moved verbatim to
 [`archive/ASK2-VENDOR-PARITY-2026-10-15.md`](archive/ASK2-VENDOR-PARITY-2026-10-15.md).
 
-## Current `.106` rig: OPNsense
+## Wave 3 vendor datapath evidence (P0-7)
 
-On 2026-10-16, `.106` is running OPNsense 26.7.7 on the custom
+These are source observations from the CDX reference tree at `26cbe25e`,
+not live dumps from `mono-1.7.2`. The historical OpenWrt and OPNsense runs
+below cannot prove these paths: DUT2 now runs ASK2. Keep P0-7 open until
+the release capability map and the missing capture evidence are complete.
+C paths below are relative to `kernel/flavors/ask/sources/cdx/cdx-5.03.1/`;
+`userspace/` paths are relative to `kernel/flavors/ask/`.
+
+| Gate | Vendor source evidence | Linux owner and remaining proof |
+|---|---|---|
+| G12: DSCP→PCP | `control_tx.c` accepts `DSCP_VLANPCP_MAP_CFG` for the one enabled physical egress port. `cdx_ehash.c:279` updates the DSCP-indexed MURAM map using `ExternalHashSetDscpVlanpcpMapCfg`; `create_vlan_ins_hm()` passes the map-enable bit 30 to `INSERT_VLAN_HDR`. `devman.c:773` also inserts a priority tag when the enabled egress has no VLAN header. | VLAN `egress-qos-map` and DSCP-to-priority policy own the result, not CDX port-global state. Capture tagged versus initially untagged egress and identify which tag the opcode updates in a stack. P0-3 software fallback is a separate gate. |
+| G12: QinQ | `cdx_ehash.c:1772–1793` uses the full egress header count, TPIDs and TCIs to build one `INSERT_VLAN_HDR` action. `control_bridge.c:322` records an S-tag in the bridge rule. | Routed VLAN netdevices or bridge VLAN state own the tag stack. Verify both ingress tags are distinguished and both egress tags match on the wire, for routing and then bridging. A stacked egress builder is not proof of the ingress key. |
+| G11: 4in6 / 6in4 | `cdx_ehash.c:2353–2475` emits `INSERT_L3_HDR` for `TNL_MODE_4O6` and `TNL_MODE_6O4`, rejecting other modes in that builder, and `REMOVE_FIRST_IP_HDR` for decap. The IPv4 hook in `userspace/dpa_app/files/etc/cdx_sp.xml` follows next-protocol `0x29` into IPv6. | `ip6_tunnel` / `sit` own mode, endpoints and lifetimes; route/neighbour and flowtable own forwarding intent. Verify the inner/outer key, ingress dispatch and options/MTU fallback. This builder does not establish support for GRE or other tunnel modes. |
+| G6: IPv4/IPv6 multicast | `cdx_ehash.c:559–573` selects distinct v4/v6 multicast tables. `dpa_control_mc.c:899–911` maintains a listener list and first member flow address in the replication parameters. | IPv4/IPv6 MFC own routed replication; bridge MDB and switchdev own bridged replication. Verify keys, listener update/removal, resource limits and the number of copies observed on the wire. |
+| W3-4: PPPoE relay | The PPPoE hook in `userspace/dpa_app/files/etc/cdx_sp.xml:5–20` sends non-LCP traffic through `ccbase + 0x30` to the FMC relay table and sends LCP to the CPU. `cdx_ehash.c:1376` resolves `PPPOE_RELAY_TABLE`. | Relay session ownership and invalidation are unresolved. Read back the live table's match and rewrite semantics before assigning an owner or reusing this layout. Ordinary PPPoE encap/decap and session bridging do not prove relay. |
+
+## Historical `.106` rig: OPNsense
+
+On 2026-10-16, `.106` ran OPNsense 26.7.7 on the custom
 FreeBSD 15.1-RELEASE-p4 `MONO-GATEWAY` kernel, not the OpenWrt image used
-in the completed campaign below. CDX/FCI/auto_bridge and CMM are present.
+in the completed campaign below. CDX/FCI/auto_bridge and CMM were present.
 Keep future OPNsense measurements separate from the historical OpenWrt
 baseline; loaded modules alone do not prove hardware forwarding.
 On 2026-10-18 the vendor updated `.106` to `mono-gateway` 26.7.7_8; the
-current OPNS results are the [26.7.7_8 battery](#opnsense-106-full-battery-on-2677_8-2026-10-18).
+OPNsense results are the [26.7.7_8 battery](#opnsense-106-full-battery-on-2677_8-2026-10-18).
 
 The test interfaces are saved in OPNsense `/conf/config.xml`, including
 IP Alias virtual addresses for the harness's pinned `.185` gateways.

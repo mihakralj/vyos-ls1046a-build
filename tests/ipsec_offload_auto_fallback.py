@@ -1,7 +1,7 @@
 """A child SA strongSwan installs with `hw_offload = auto` is either offloaded
 whole or works in software.
 
-strongSwan 6.0.3's kernel-netlink backend treats every SA and policy of a
+strongSwan 6.0.7's kernel-netlink backend treats every SA and policy of a
 child SA on its own. It installs the inbound SA, then the outbound one, then
 the policies, each bound to the device that holds the local address. An SA
 the kernel refuses with packet offload it retries as crypto offload, which the
@@ -35,11 +35,11 @@ import asyncio
 
 import pytest
 
-from ask_orch.uart import Console
+from _flowtable_rig import artifact_dir, console_command, read
+from _flowtable_service_ipsec_replay import xfrm_mib
+from _ipsec_inbound_flow_offload import crypto
 from _topology import TARGET_WAN_IF
-from _flowtable_rig import (artifact_dir, console_command, read)
-from _flowtable_service_ipsec_replay import (xfrm_mib)
-from _ipsec_inbound_flow_offload import (crypto)
+from ask_orch.uart import Console
 
 # Addresses from the RFC 2544 benchmarking block (198.18.0.0/15), distinct from
 # every other IPsec file's.

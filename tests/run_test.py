@@ -9,8 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ask_orch.lab import Bench, SUITE_ROOT, source_archive
-
+from ask_orch.lab import SUITE_ROOT, Bench, source_archive
 
 DEFAULT_RUNNER_ROOT = Path("/tmp/ask-tests-runner")
 
@@ -19,7 +18,8 @@ def trusted_host_keys(bench):
     output = []
     for role in ("dut", "lan", "wan"):
         host = bench.endpoint(role).host
-        result = subprocess.run(["ssh-keygen", "-F", host], capture_output=True, text=True, timeout=10)
+        result = subprocess.run(["ssh-keygen", "-F", host], capture_output=True, text=True,
+                                timeout=10, check=False)
         if result.returncode:
             raise RuntimeError(f"no trusted SSH host key for {host}; verify it on the launcher first")
         output.append(result.stdout)
@@ -73,7 +73,7 @@ subprocess.run([str(python), "-m", "pip", "check"], check=True)
         raise RuntimeError("dell2 runner preparation failed")
 
 
-def remote_command(bench, root, suite, extra, digest=""):
+def remote_command(bench, root, suite, extra, digest="", test_files=()):
     protected = {"ASK_TRANSPORT", "ASK_LAB_DUT", "ASK_DUT_KIND", "ASK_RUNNER_ROLE",
                  "ASK_RUNNER_NETNS", "ASK_SUITE_SHA256", "ASK_SSH_KNOWN_HOSTS"}
     settings = {name: value for name, value in os.environ.items()
@@ -83,7 +83,9 @@ def remote_command(bench, root, suite, extra, digest=""):
                      "ASK_SUITE_SHA256": digest, "ASK_SSH_KNOWN_HOSTS": str(suite / "known_hosts")})
     argv = ["env", *(f"{key}={value}" for key, value in settings.items()),
             str(root / ".venv/bin/python"), str(suite / "run_test.py"),
-            "--dut", bench.target, "--run", "--on-runner", *extra]
+            "--dut", bench.target, "--run",
+            *(arg for path in test_files for arg in ("--test-file", str(path))),
+            "--on-runner", *extra]
     return bench.endpoint("wan").command(argv, forward_agent=True)
 
 
@@ -95,7 +97,7 @@ def remove_stage(bench, suite):
         raise RuntimeError("dell2 staged-suite cleanup failed: " + result.stdout)
 
 
-def command(suite, environ, executable=sys.executable):
+def command(suite, environ, executable=sys.executable, test_files=()):
     root = Path(__file__).resolve().parent
     env = dict(environ)
     for short, names in {
@@ -109,7 +111,8 @@ def command(suite, environ, executable=sys.executable):
         raise ValueError("this import contains the DUT suite, not upstream host/startup suites")
     env["PYTHONPATH"] = str(root)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    argv = [executable, "-B", "-m", "pytest", "-c", str(root / "pyproject.toml"), str(root)]
+    targets = [str(root / path) for path in test_files] if test_files else [str(root)]
+    argv = [executable, "-B", "-m", "pytest", "-c", str(root / "pyproject.toml"), *targets]
     if env.get("ASK_LAB_EXECUTE") != "1":
         argv.append("--collect-only")
     else:
@@ -128,6 +131,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--dut", choices=("dut1", "dut2", "185", "106", "both"), default="dut1")
     parser.add_argument("--bench", type=Path)
     parser.add_argument("--runner-root", type=Path, default=DEFAULT_RUNNER_ROOT)
+    parser.add_argument("--test-file", type=Path, action="append", default=[])
     parser.add_argument("--on-runner", action="store_true", help=argparse.SUPPRESS)
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--preflight", action="store_true")
@@ -145,6 +149,9 @@ def parse_arguments(argv=None):
 def main():
     args, extra = parse_arguments()
     status = 0
+    for path in args.test_file:
+        if path.is_absolute() or ".." in path.parts or not (SUITE_ROOT / path).is_file():
+            raise ValueError(f"test file must be a file under tests/: {path}")
     for target in (("dut1", "dut2") if args.dut == "both" else (args.dut,)):
         bench = Bench.load(target, args.bench)
         if args.preflight:
@@ -160,15 +167,16 @@ def main():
                     break
                 print(f"Running {bench.target} on dell2 ({bench.dut['namespace'] or 'root namespace'})",
                       flush=True)
-                result = subprocess.run(remote_command(bench, args.runner_root, suite, extra, digest))
+                result = subprocess.run(remote_command(
+                    bench, args.runner_root, suite, extra, digest, args.test_file), check=False)
                 status = max(status, result.returncode)
             finally:
                 remove_stage(bench, suite)
             continue
         env = bench.environment(os.environ)
         env["ASK_LAB_EXECUTE"] = "1" if args.run else "0"
-        argv, env = command(args.suite, env)
-        status = max(status, subprocess.run([*argv, *extra], env=env).returncode)
+        argv, env = command(args.suite, env, test_files=args.test_file)
+        status = max(status, subprocess.run([*argv, *extra], env=env, check=False).returncode)
     return status
 
 
