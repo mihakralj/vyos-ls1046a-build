@@ -380,6 +380,9 @@ jobs:
           # additionally compiles ask_kunit.ko. Production builds never set
           # this and stay byte-identical.
           KUNIT: ${{ inputs.kunit }}
+          # KASAN reaches build-kernel.sh's post-defconfig block and the kernel
+          # cache key here; without it a KASAN build reuses the production kernel.
+          KASAN: ${{ inputs.kasan }}
           # F-217/kernel-skew fix: the kernel .deb is versioned KERNEL_VERSION-1
           # with no build id, so a rebuilt kernel keeps the SAME apt version and
           # the persistent chroot's apt install is a no-op -> the ISO shipped the
