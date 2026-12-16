@@ -43,15 +43,11 @@ if [ -d "${CACHE_DIR}/.git" ] && [ "$FORCE" != "1" ]; then
     echo "### Updating kernel git cache at $CACHE_DIR"
     cd "$CACHE_DIR"
     # Check if we're on the right tag
-    CURRENT=$(git tag --points-at HEAD 2>/dev/null | grep "^${TAG}" || true)
-    if [ -z "$CURRENT" ]; then
+    if ! git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}" >/dev/null; then
         echo "### Fetching ${TAG}..."
-        git fetch --depth=1 origin tag "$TAG" 2>/dev/null || true
-        git checkout -f "$TAG" 2>/dev/null || \
-            git checkout -f "refs/tags/${TAG}" 2>/dev/null || true
-    else
-        echo "### Already at ${TAG}"
+        git fetch --depth=1 origin tag "$TAG"
     fi
+    git checkout -f --detach "refs/tags/${TAG}"
     # Ensure blob objects are available for git apply --3way.
     # A shallow clone (--depth=1) only has the tree and commit objects,
     # not the individual file blobs referenced by patch index lines.
@@ -71,6 +67,11 @@ else
     cd "$CACHE_DIR"
     git fetch --unshallow 2>/dev/null || git fetch --depth=100000 2>/dev/null || true
     echo "### Clone depth: $(git rev-list --count HEAD 2>/dev/null || echo unknown)"
+fi
+
+if [ "$(git rev-parse HEAD)" != "$(git rev-parse "refs/tags/${TAG}^{commit}")" ]; then
+    echo "::error::Kernel checkout is not at the resolved tag ${TAG}" >&2
+    exit 1
 fi
 
 echo "### Kernel git cache ready: $(cd "$CACHE_DIR" && git describe --tags)"

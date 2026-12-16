@@ -1115,7 +1115,7 @@ Publish gates for -trixie, the same as -rolling: the link-flap fix verified on a
 
 | ID | Work | Done when |
 |---|---|---|
-| TX-1 | **Reproducible inputs.** `versions.lock` pins the kernel, vyos-build, strongSwan, OpenSSH and wireguard-tools (done). Still open: VyOS repository packages (`FEED_PACKAGE_PINS` as on `rolling`) and the Debian package snapshot the image is built from | Two builds from one commit give the same package list |
+| TX-1 | **Current inputs, exact provenance.** Trixie CI resolves the latest kernel and source revisions at build start, installs current APT packages into a fresh rootfs, and records the exact installed versions in the signed ISO manifest. `versions.lock` is the offline development fallback | A version change alone is not a failure; patch, package, module, and staged-package compatibility remain hard gates |
 | TX-2 | **Build host independence.** CI runs inside a hand-made Debian 13 tree at `/mnt/builds/trixie-work/builder` that no script recreates | A script builds that tree from scratch, and a build from the recreated tree passes |
 | TX-3 | **Full VyOS smoketests.** Every file that fails on `trixie` but passes on `rolling` is fixed. Files that fail on both are tracked in §5 | Smoketest summary on the exact image, compared file by file with `rolling` |
 | TX-4 | **Debian 13 defaults.** Settings and permissions that Debian 13 moved between packages (found so far: sysctl protections, `ping` capability, HAProxy reload, group IDs, login records) | `sysctl -a`, file capabilities, users and groups and enabled units match `rolling` except for listed, intended differences |

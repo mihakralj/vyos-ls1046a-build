@@ -60,14 +60,9 @@ on:
         required: false
 
 env:
-  # Reuse the populated ISO-build chroot across runs on this persistent
-  # self-hosted runner instead of a full debootstrap+dpkg-unpack every
-  # time (see data/vyos-build-010-persist-chroot.patch, bin/ci-build-iso.sh).
-  # Must be visible here, not just in ci-build-iso.sh: the "Unmount stale
-  # chroot bind-mounts" step below unconditionally rm -rf's build/chroot
-  # before build-vyos-image ever runs, which would otherwise defeat this
-  # every time regardless of the Python-side persist_chroot check.
-  VYOS_PERSIST_CHROOT: "1"
+  # Resolve APT packages and dependencies into a fresh rootfs on every trixie
+  # run. Compiled package caches are separate and still keyed by source.
+  VYOS_PERSIST_CHROOT: "0"
   DEBIAN_DIST: trixie
   DEBIAN_MIRROR: http://deb.debian.org/debian/
   DEBIAN_SECURITY_MIRROR: http://deb.debian.org/debian-security
@@ -131,6 +126,8 @@ jobs:
       image_name: ${{ steps.build_iso.outputs.image_name }}
       kernel_version: ${{ steps.resolve_kernel_version.outputs.kernel_version }}
       kernel_revision: ${{ steps.resolve_kernel_version.outputs.kernel_revision }}
+      vyos_build_commit: ${{ steps.resolve_inputs.outputs.vyos_build_commit }}
+      vyos_1x_commit: ${{ steps.resolve_inputs.outputs.vyos_1x_commit }}
 
     steps:
       - name: Verify Hardware
@@ -255,21 +252,16 @@ jobs:
           REPO_OWNER: ${{ github.repository_owner }}
         run: bin/ci-set-version.sh
 
-      - name: Read the pinned vyos-build commit
-        id: resolve_vyos_build_pin
-        run: |
-          . ./versions.lock
-          [ -n "${VYOS_BUILD_COMMIT:-}" ] || { echo "::error::VYOS_BUILD_COMMIT not set in versions.lock"; exit 1; }
-          echo "vyos_build_commit=${VYOS_BUILD_COMMIT}" >> "$GITHUB_OUTPUT"
-          echo "### Pinned vyos-build commit: ${VYOS_BUILD_COMMIT}"
+      - name: Resolve current trixie source inputs
+        id: resolve_inputs
+        run: python3 bin/ci-resolve-trixie-inputs.py
 
       - name: Checkout vyos-build repo
         uses: actions/checkout@v6
         with:
           repository: vyos/vyos-build
           path: vyos-build
-          ref: ${{ steps.resolve_vyos_build_pin.outputs.vyos_build_commit }}
-          # Pinned in versions.lock; update it deliberately.
+          ref: ${{ steps.resolve_inputs.outputs.vyos_build_commit }}
           # vyos-build/build/ (chroot, live-build's own package cache,
           # .build/ stage markers) is gitignored — actions/checkout's
           # default clean:true runs `git clean -ffdx` on EVERY run, which
@@ -367,7 +359,7 @@ jobs:
       - name: Clone Linux Kernel (git repo, not tarball)
         run: |
           KVER="${{ steps.resolve_kernel_version.outputs.kernel_version }}"
-          echo "### Cloning kernel v${KVER} (source of truth: vyos-build/data/defaults.toml)"
+          echo "### Cloning resolved kernel v${KVER}"
           bin/clone-kernel.sh "${KVER}"
           # The clone goes to vyos-build/scripts/package-build/linux-kernel/linux/
           # build.py skips the tarball download when this directory exists.
@@ -491,24 +483,19 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - name: Read the pinned vyos-build commit
-        id: publish_vyos_build_pin
-        run: |
-          . ./versions.lock
-          [ -n "${VYOS_BUILD_COMMIT:-}" ] || { echo "::error::VYOS_BUILD_COMMIT not set in versions.lock"; exit 1; }
-          echo "vyos_build_commit=${VYOS_BUILD_COMMIT}" >> "$GITHUB_OUTPUT"
       - name: Clone vyos-build repo
         uses: actions/checkout@v6
         with:
           repository: vyos/vyos-build
           path: vyos-build
-          ref: ${{ steps.publish_vyos_build_pin.outputs.vyos_build_commit }}
+          ref: ${{ needs.build_iso.outputs.vyos_build_commit }}
           fetch-depth: 0
       - name: Clone vyos-1x source code
         uses: actions/checkout@v6
         with:
           repository: vyos/vyos-1x
           path: vyos-1x
+          ref: ${{ needs.build_iso.outputs.vyos_1x_commit }}
           fetch-depth: 0
 
       - id: commit_ids
@@ -541,7 +528,7 @@ jobs:
           repo: "vyos-1x"
           fetchReviewers: false
           fromTag: ${{ steps.commit_ids.outputs.CHANGELOG_COMMIT_VYOS_1X }}
-          toTag: HEAD
+          toTag: ${{ needs.build_iso.outputs.vyos_1x_commit }}
           configurationJson: |
             {
               "categories": [{"title": "", "labels": []}],
@@ -557,7 +544,7 @@ jobs:
           repo: "vyos-build"
           fetchReviewers: false
           fromTag: ${{ steps.commit_ids.outputs.CHANGELOG_COMMIT_VYOS_BUILD }}
-          toTag: HEAD
+          toTag: ${{ needs.build_iso.outputs.vyos_build_commit }}
           configurationJson: |
             {
               "categories": [{"title": "", "labels": []}],

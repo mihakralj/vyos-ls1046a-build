@@ -1,9 +1,8 @@
-# versions.lock: pinned upstream inputs for the trixie branch.
+# versions.lock: offline/dev defaults and kernel build settings for trixie.
 #
-# Every build uses exactly these versions, so a rebuild gives the same image and
-# an upstream change never reaches the image without a commit here. An explicit
-# env var still wins for a one-off build (e.g. `KERNEL_VERSION=7.4-rc7 bash ...`).
-# vyos-1x is pinned too: its rolling branch moves daily and broke the patch stack.
+# Release CI resolves current upstream sources in bin/ci-resolve-trixie-inputs.py
+# and exports exact values that take precedence over these offline defaults.
+# Kernel patch tooling can still replay the known base without network resolution.
 
 : "${KERNEL_VERSION:=7.4-rc6}"
 # Series is X.Y for both X.Y.Z and X.Y[.Z]-rcN.
@@ -17,7 +16,7 @@ unset _vl_kbase
 : "${VYOS_BUILD_REF:=rolling}"
 : "${VYOS_BUILD_COMMIT:=bb7236d4f2e047a1992fe7a007bed2dcbe134a3d}"
 : "${VYOS1X_REF:=rolling}"
-: "${VYOS1X_COMMIT:=b19582e1071f6d30a4de759b3287fd107a6c0079}"
+: "${VYOS1X_COMMIT:=6f7a6f93cb539a4cf4545eddade47cbfee0d92ce}"
 export VYOS_BUILD_REF VYOS_BUILD_COMMIT VYOS1X_REF VYOS1X_COMMIT
 
 : "${STRONGSWAN_TAG:=debian/6.2.0-2}"
@@ -34,20 +33,6 @@ export OPENSSH_COMMIT OPENSSH_DEB_VER OPENSSH_PKG_VER
 : "${WIREGUARD_TOOLS_COMMIT:=6d5a599288e7b3cd732d7984e0ccee1cf0e4433c}"
 : "${WIREGUARD_TOOLS_PKG_VER:=1.0.20260223-2+vyos0}"
 export WIREGUARD_TOOLS_TAG WIREGUARD_TOOLS_COMMIT WIREGUARD_TOOLS_PKG_VER
-
-# Packages taken from the VyOS repository. The image check fails when the repository
-# serves another version: review the change, then update the pin.
-: "${FEED_PACKAGE_PINS:=
-vpp=25.10.0-72~vyos20261215122215.e86f43c4e
-frr=10.7.1-0
-iproute2=6.18.0-1
-nftables=1.0.9-1
-libnftnl11=1.2.6-2
-ethtool=1:6.10-1
-libbpf1=1:1.7.0-1~exp1
-libxdp1=1.5.4-1
-}"
-export FEED_PACKAGE_PINS
 
 : "${DEBIAN_DIST:=trixie}"
 export DEBIAN_DIST

@@ -71,6 +71,12 @@ REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
     "nat-rtsp",
     "vyos-ipt-netflow",
     "vpp",
+    "iproute2",
+    "nftables",
+    "libnftnl11",
+    "ethtool",
+    "libbpf1",
+    "libxdp1",
     "strongswan",
     "strongswan-swanctl",
     "charon-systemd",
@@ -379,26 +385,6 @@ def verify_rootfs_state(
     return errors, report
 
 
-def read_feed_pins(workspace: Path) -> Dict[str, str]:
-    """Return FEED_PACKAGE_PINS of versions.lock as {package: version}."""
-    text = (workspace / "versions.lock").read_text(encoding="utf-8")
-    m = re.search(r'^: "\$\{FEED_PACKAGE_PINS:=([^}]*)\}"', text, re.M)
-    pins = dict(line.split("=", 1) for line in m.group(1).split()) if m else {}
-    if not pins:
-        sys.exit("::error::FEED_PACKAGE_PINS missing from versions.lock")
-    return pins
-
-
-def check_feed_pins(installed_pkgs: Dict[str, str], pins: Dict[str, str]) -> List[str]:
-    """TX-1: packages from the VyOS repository must have exactly the version in versions.lock."""
-    return [
-        f"FEED package '{pkg}' is '{installed_pkgs.get(pkg)}', versions.lock has "
-        f"'{want}'. Review the change, then update FEED_PACKAGE_PINS"
-        for pkg, want in pins.items()
-        if installed_pkgs.get(pkg) != want
-    ]
-
-
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -421,11 +407,11 @@ def _git_cmd(repo: Path, *args: str) -> str:
         return ""
 
 
-def _resolve_vyos1x_pin(workspace: Path) -> Dict[str, object]:
-    # No pin: record the rolling commit the build actually checked out.
-    pin = ""
+def _vyos1x_revision(workspace: Path) -> Dict[str, object]:
     v1x_repo = workspace / "vyos-build/scripts/package-build/vyos-1x/vyos-1x"
-    if (v1x_repo / ".git").exists():
+    # Cache hits can reuse the package without checking out its source.
+    pin = os.environ.get("VYOS1X_COMMIT", "")
+    if not pin and (v1x_repo / ".git").exists():
         pin = _git_cmd(v1x_repo, "rev-parse", "HEAD")
     info: Dict[str, object] = {"resolved_commit": pin}
     iso_date = ""
@@ -555,8 +541,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         errors, audit_report = verify_rootfs_state(
             installed_pkgs, available_kmods, rootfs_files, handler_kmods, staged_versions
         )
-        errors += check_feed_pins(installed_pkgs, read_feed_pins(args.workspace))
-        audit_report["error_count"] = len(errors)
         # Write artifacts alongside the ISO (even on failure, for forensics)
         (args.out_dir / f"{args.prefix}.dpkg-status").write_text(dpkg_text, encoding="utf-8")
         (args.out_dir / f"{args.prefix}.packages.txt").write_text(
@@ -612,9 +596,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "repo_commit": _git_cmd(args.workspace, "rev-parse", "HEAD"),
                 "repo_branch": _git_cmd(args.workspace, "rev-parse", "--abbrev-ref", "HEAD"),
                 "vyos_build_commit": _git_cmd(vyos_build_repo, "rev-parse", "HEAD"),
-                "vyos_1x": _resolve_vyos1x_pin(args.workspace),
+                "vyos_1x": _vyos1x_revision(args.workspace),
+                "package_source_commits": {
+                    package: os.environ[var]
+                    for package, var in (
+                        ("strongswan", "STRONGSWAN_COMMIT"),
+                        ("openssh", "OPENSSH_COMMIT"),
+                        ("wireguard-tools", "WIREGUARD_TOOLS_COMMIT"),
+                    )
+                    if var in os.environ
+                },
             },
             "key_packages": key_pkgs,
+            "installed_packages": installed_pkgs,
             "audit": audit_report,
         }
         manifest_path = args.out_dir / f"{args.prefix}.release-manifest.json"

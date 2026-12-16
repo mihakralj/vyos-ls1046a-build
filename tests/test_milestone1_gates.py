@@ -5,7 +5,7 @@ Covers:
   - T-OA-A4 / T-OA-B2: Static handler-to-backend audit & post-ISO manifest gate
   - T-OA-B1: Required-package gate (positive + per-package negative tests)
   - T-OA-B3: Isolated netns nose2 vyos-1x unit-test restoration
-  - T-OA-B4: Pinned vyos-build commit consistency in versions.lock & auto-build.yml
+  - T-OA-B4: Per-build upstream resolution and release provenance
   - T-OA-B6 / T-OA-A5: Exact-ISO qualification record validation
   - T-OA-B7: README minisign public key & fingerprint match data/vyos-ls1046a.minisign.pub
 """
@@ -90,6 +90,17 @@ STAGED_VERSIONS = {
     "haproxy": "3.4.9-1",
 }
 
+FEED_VERSIONS = {
+    "vpp": "25.10.0-72",
+    "frr": "10.7.1-0",
+    "iproute2": "6.18.0-1",
+    "nftables": "1.0.9-1",
+    "libnftnl11": "1.2.6-2",
+    "ethtool": "1:6.10-1",
+    "libbpf1": "1:1.7.0-1~exp1",
+    "libxdp1": "1.5.4-1",
+}
+
 
 @pytest.fixture
 def iso_manifest_module(monkeypatch):
@@ -109,7 +120,7 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         ("nat-rtsp", "0.0+5aeee02-vyos"),
         ("vyos-ipt-netflow", "2.6+6135551-vyos"),
         *STAGED_VERSIONS.items(),
-        *_load_module("ci_verify_iso_manifest_pins", REPO_ROOT / "bin/ci-verify-iso-manifest.py").read_feed_pins(REPO_ROOT).items(),
+        *FEED_VERSIONS.items(),
         ("suricata", "7.0.10-1"),
         *((p, "1") for p in ("e2fsprogs", "util-linux-extra", "wtmpdb", "libpam-wtmpdb",
                              "lastlog2", "libpam-lastlog2", "openssl-provider-fips")),
@@ -160,26 +171,26 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
     )
 
 
-def test_iso_manifest_gate_rejects_feed_package_drift(tmp_path, iso_manifest_module):
-    # TX-1: packages from the VyOS repository may change only with a commit here.
+def test_iso_manifest_gate_accepts_and_records_new_feed_version(tmp_path, iso_manifest_module):
     mod = iso_manifest_module
-    pins = mod.read_feed_pins(REPO_ROOT)
-    assert {"vpp", "frr", "iproute2", "nftables", "libbpf1", "libxdp1"} <= set(pins)
-    assert mod.check_feed_pins(dict(pins), pins) == []
-
-    errs = mod.check_feed_pins({**pins, "vpp": "25.10.0-99"}, pins)
-    assert len(errs) == 1 and "'vpp'" in errs[0] and "25.10.0-99" in errs[0]
-    assert len(mod.check_feed_pins({k: v for k, v in pins.items() if k != "frr"}, pins)) == 1
-
     rootfs = tmp_path / "rootfs"
+    out = tmp_path / "out"
     _make_complete_rootfs(rootfs)
     status_p = rootfs / "var/lib/dpkg/status"
-    status_p.write_text(status_p.read_text().replace(pins["vpp"], "25.10.0-99"))
-    assert mod.main(["--rootfs-dir", str(rootfs), "--out-dir", str(tmp_path / "out"),
-                     "--prefix", "vyos-drift", "--workspace", str(REPO_ROOT)]) == 1
-    (tmp_path / "versions.lock").write_text("")
-    with pytest.raises(SystemExit):
-        mod.read_feed_pins(tmp_path)
+    status_p.write_text(status_p.read_text().replace(FEED_VERSIONS["vpp"], "25.10.0-99"))
+    assert mod.main(["--rootfs-dir", str(rootfs), "--out-dir", str(out),
+                     "--prefix", "vyos-new-feed", "--workspace", str(REPO_ROOT)]) == 0
+    manifest = json.loads((out / "vyos-new-feed.release-manifest.json").read_text())
+    assert manifest["installed_packages"]["vpp"] == "25.10.0-99"
+    assert manifest["installed_packages"]["ethtool"] == FEED_VERSIONS["ethtool"]
+
+    status_p.write_text(status_p.read_text().replace(
+        f"Package: ethtool\nStatus: install ok installed\nVersion: {FEED_VERSIONS['ethtool']}\n", ""
+    ))
+    assert mod.main(["--rootfs-dir", str(rootfs), "--out-dir", str(out),
+                     "--prefix", "vyos-missing-feed", "--workspace", str(REPO_ROOT)]) == 1
+    manifest = json.loads((out / "vyos-missing-feed.release-manifest.json").read_text())
+    assert any("ethtool" in error for error in manifest["audit"]["errors"])
 
 
 def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, iso_manifest_module):
@@ -280,15 +291,6 @@ def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path, iso_mani
     assert "STOCK package 'vyos-http-api-tools'" in errs and "+mcp" in errs
 
 
-def test_strongswan_pin_and_patches_present():
-    lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
-    assert 'STRONGSWAN_TAG:=debian/6.2.0-2' in lock
-    assert 'STRONGSWAN_COMMIT:=d279b9847284fccba40b9764256baf92cc2ae637' in lock
-    assert 'STRONGSWAN_PKG_VER:=6.2.0-2+vyos0' in lock
-    patches = sorted((REPO_ROOT / "data/strongswan-patches").glob("*.patch"))
-    assert len(patches) == 6
-
-
 def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path, iso_manifest_module):
     mod = iso_manifest_module
     rootfs = tmp_path / "rootfs"
@@ -310,13 +312,8 @@ def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path, iso_manifest_mo
     assert "VERSION MISMATCH for staged package 'openssh-server'" in errs
 
 
-def test_openssh_pin_and_pq_kex_patch_present():
-    lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
-    assert 'OPENSSH_COMMIT:=9445cf858d795b70cc8289d816f0f0e4d5cef06d' in lock
-    assert 'OPENSSH_PKG_VER:=1:10.6p2-1+vyos0' in lock
+def test_openssh_pq_kex_patch_present():
     patch = (REPO_ROOT / "data/vyos-1x-066-ssh-pq-kex.patch").read_text(encoding="utf-8")
-    assert 'WIREGUARD_TOOLS_COMMIT:=6d5a599288e7b3cd732d7984e0ccee1cf0e4433c' in lock
-    assert 'WIREGUARD_TOOLS_PKG_VER:=1.0.20260223-2+vyos0' in lock
     assert "mlkem768x25519-sha256" in patch
     assert "sntrup761x25519-sha512@openssh.com" in patch
 
@@ -461,22 +458,52 @@ def test_vyos1x_hook_patches_files_before_packaging_adjustments(tmp_path, broken
     assert "jool" in built_control
 
 
-def test_kernel_and_vyos_build_are_pinned():
-    lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
-    assert re.search(r'^: "\$\{KERNEL_VERSION:=7\.\d+(\.\d+)?(-rc\d+)?\}"', lock, re.M)
-    assert "kernel.org" not in lock and "ls-remote" not in lock, "versions.lock must not resolve anything"
-    m = re.search(r'^: "\$\{VYOS_BUILD_COMMIT:=([0-9a-f]{40})\}"', lock, re.M)
-    assert m, "versions.lock must pin VYOS_BUILD_COMMIT to a 40-hex commit SHA"
-    assert re.search(r'^: "\$\{VYOS1X_COMMIT:=[0-9a-f]{40}\}"', lock, re.M), \
-        "versions.lock must pin VYOS1X_COMMIT: upstream rolling broke the patch stack"
-    setup = (REPO_ROOT / "bin/ci-setup-vyos1x.sh").read_text(encoding="utf-8")
-    assert "ls-remote" not in setup and ". ./versions.lock" in setup
-
+def test_publish_uses_resolved_sources_and_signed_manifest():
     wf = (REPO_ROOT / ".github/workflows/auto-build.yml").read_text(encoding="utf-8")
-    assert "resolve_vyos_build_pin.outputs.vyos_build_commit" in wf
-    assert "publish_vyos_build_pin.outputs.vyos_build_commit" in wf
+    for package in ("vyos_build", "vyos_1x"):
+        assert f"steps.resolve_inputs.outputs.{package}_commit" in wf
+        assert f"ref: ${{{{ needs.build_iso.outputs.{package}_commit }}}}" in wf
     assert "release-manifest.json.minisig" in wf
     assert ".sha256" in wf
+
+
+def test_trixie_resolver_selects_numeric_kernel_and_peeled_debian_tags(tmp_path, monkeypatch):
+    mod = _load_module("ci_resolve_trixie_inputs", REPO_ROOT / "bin/ci-resolve-trixie-inputs.py")
+
+    def fetch(*args):
+        if args[0] == "curl":
+            return json.dumps({"releases": [
+                {"moniker": "stable", "version": "7.4.10"},
+                {"moniker": "mainline", "version": "7.5-rc12"},
+                {"moniker": "mainline", "version": "7.5-rc9"},
+                {"moniker": "linux-next", "version": "next-20261216"},
+            ]})
+        if args[-1] == "refs/heads/rolling":
+            sha = "1" * 40 if args[-2].endswith("vyos-build.git") else "2" * 40
+            return f"{sha}\trefs/heads/rolling\n"
+        versions = {
+            "strongswan.git": ("6.2.0-9", "6.2.0-10"),
+            "openssh.git": ("1%10.6p2-1", "1%10.7p1-1"),
+            "wireguard.git": ("1.0.20210914-2", "1.0.20260223-2"),
+        }
+        old, new = versions[args[-2].split("/")[-1]]
+        refs = {old: "3", new: "4", f"{new}^{{}}": "5", f"{new}_bpo13+1": "6"}
+        return "".join(f"{sha * 40}\trefs/tags/debian/{tag}\n" for tag, sha in refs.items())
+
+    monkeypatch.setattr(mod, "fetch", fetch)
+    env, out = tmp_path / "env", tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_ENV", str(env))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    mod.main()
+    values = dict(line.split("=", 1) for line in env.read_text().splitlines())
+    assert values["KERNEL_VERSION"] == "7.5-rc12"
+    assert values["STRONGSWAN_TAG"] == "debian/6.2.0-10"
+    assert values["OPENSSH_DEB_VER"] == "1:10.7p1-1"
+    assert values["OPENSSH_COMMIT"] == "5" * 40
+    assert values["WIREGUARD_TOOLS_PKG_VER"] == "1.0.20260223-2+vyos0"
+    assert out.read_text().splitlines() == [
+        "vyos_build_commit=" + "1" * 40, "vyos_1x_commit=" + "2" * 40,
+    ]
 
 
 # ── T-OA-B6 / T-OA-A5: Exact-ISO qualification validator ───────────────────────
@@ -560,7 +587,7 @@ def test_strongswan_starter_not_shipped():
     assert re.search(r"^\s+strongswan-starter\s*$", pick, re.M)
 
 
-def test_ci_review_invariants_strongswan_nose2_and_manifest_age():
+def test_ci_review_invariants_strongswan_nose2_and_manifest_age(monkeypatch, tmp_path):
     # Fix #1: strongswan-charon conflicts with charon-systemd in packages.chroot
     ss = (REPO_ROOT / "bin/ci-build-strongswan.sh").read_text(encoding="utf-8")
     assert re.search(r"^\s+strongswan-charon\s*$", ss, re.M) is None
@@ -579,12 +606,11 @@ def test_ci_review_invariants_strongswan_nose2_and_manifest_age():
     main_block, vyos_block = v1x_deps.split("# VyOS-repo-only packages", 1)
     assert "python3-nose2" in main_block and "python3-nose2" not in vyos_block
 
-    # Fix #4: no vyos-1x pin — without a vyos-1x/.git checkout nothing is resolved.
+    # A cached build need not leave an upstream checkout, but provenance must
+    # still record the source SHA that keyed the cache.
     mod = _load_module("ci_verify_iso_manifest_age", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    info = mod._resolve_vyos1x_pin(REPO_ROOT)
-    assert "pinned_commit" not in info
-    if info.get("resolved_commit"):
-        assert re.fullmatch(r"[0-9a-f]{40}", str(info["resolved_commit"]))
+    monkeypatch.setenv("VYOS1X_COMMIT", "1" * 40)
+    assert mod._vyos1x_revision(tmp_path) == {"resolved_commit": "1" * 40}
 
     # Fix #6: ci-build-oot-kmods.sh exports LOCALVERSION for standalone runs
     oot = (REPO_ROOT / "bin/ci-build-oot-kmods.sh").read_text(encoding="utf-8")
