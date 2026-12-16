@@ -315,6 +315,12 @@ int ask_xfrm_flow(const struct flow_offload_tuple *t, const struct flow_offload_
 		return other->xmit_type == FLOW_OFFLOAD_XMIT_XFRM ? -EOPNOTSUPP : 0;
 	if (!ask_ipsec_steer || t->l3proto != NFPROTO_IPV4 || !t->dst_cache)
 		return -EOPNOTSUPP;
+	/*
+	 * FMan would split a packet above the tunnel's MTU before the SEC, which cannot
+	 * read the result. With DF it goes to the CPU instead, and TCP sets DF.
+	 */
+	if (t->l4proto != IPPROTO_TCP)
+		return -EOPNOTSUPP;
 	x = dst_xfrm(t->dst_cache);
 	if (!x || xfrm_dst_child(t->dst_cache)->xfrm || x->xso.type != XFRM_DEV_OFFLOAD_PACKET ||
 	    x->xso.dir != XFRM_DEV_OFFLOAD_OUT)
