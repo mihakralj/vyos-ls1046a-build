@@ -13,9 +13,9 @@
       "nic": "enp1s0f0np0"
     },
     "dut2": {
-      "kind": "vendor",
+      "kind": "ask2",
       "host": "192.168.1.106",
-      "user": "root",
+      "user": "vyos",
       "identity": "~/.ssh/vyos_key",
       "lan_if": "eth3",
       "wan_if": "eth4",
