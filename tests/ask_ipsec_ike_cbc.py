@@ -88,6 +88,11 @@ def run(*argv, timeout=5):
     return result.stdout
 
 
+def swanctl_version(text):
+    found = re.search(r"^strongSwan (\d+\.\d+\.\d+) swanctl$", text, re.M)
+    return found[1] if found else None
+
+
 def boot_gate(boot_id, cmdline, ipsec, steer, features, expected_boot, expected_image):
     require(boot_id == expected_boot, "DUT boot UUID does not match the operator's cold boot")
     args = cmdline.split()
@@ -293,11 +298,11 @@ class Side:
             if source == a.local:
                 require(not route.get("gateway"), "outer ESP peer must be directly connected")
         self.idle()
-        swan = run("swanctl", "--version")
-        version = re.search(r"strongSwan swanctl (\d+\.\d+\.\d+)", swan)
+        # `swanctl --version` needs a running daemon; `--help` names the local build.
+        version = swanctl_version(run("swanctl", "--help"))
         require(version is not None, "unable to identify strongSwan version")
-        require(self.hardware or version[1].startswith("6.1."), "W1-1 requires a strongSwan 6.1 peer")
-        return {"boot_id": self.boot, "kernel": os.uname().release, "strongswan": version[1],
+        require(self.hardware or version.startswith("6.1."), "W1-1 requires a strongSwan 6.1 peer")
+        return {"boot_id": self.boot, "kernel": os.uname().release, "strongswan": version,
                 "image": a.image if self.hardware else None}
 
     def swan(self, op, *args, timeout=5):
@@ -666,6 +671,11 @@ def test_boot_gate_rejects_wrong_image_boot_or_offload():
         actual[index] = wrong
         with pytest.raises(GateError):
             boot_gate(*actual)
+
+
+def test_swanctl_version_is_read_without_a_daemon():
+    assert swanctl_version("strongSwan 6.1.0 swanctl\nloaded plugins: aesni random\nusage:\n") == "6.1.0"
+    assert swanctl_version("error: connecting to 'default' URI failed\n") is None
 
 
 def test_offload_scope_refuses_global_ike_bypass_on_management(monkeypatch):
