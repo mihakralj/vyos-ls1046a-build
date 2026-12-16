@@ -24,6 +24,7 @@ dependency setup, safe invocation and existing image/TFTP tools.
 | [golden/](golden/) | Original expected results and kernel-log allowlist |
 | [requirements.txt](requirements.txt) | Pinned Python dependencies |
 | [_harness_tests.py](_harness_tests.py) | Host-only adapter regressions; run explicitly |
+| [ask_fe_orphan.py](ask_fe_orphan.py) | Host FE ownership and G3 failed-delete regressions; run explicitly |
 
 ## Coverage Boundaries
 
@@ -40,6 +41,12 @@ dependency setup, safe invocation and existing image/TFTP tools.
 The original directory contains 549 collected cases. Nine portable checks were
 added without deleting those scenarios. Host adapter checks are separate from
 hardware coverage and are not counted as DUT proofs.
+
+The G3 host cases in `ask_fe_orphan.py` exercise the `FLUSH_FLOWS` handler,
+policy sweep and FE owner-retention code with a mocked FMan delete. The
+timeout case must report `UNRESOLVED`, preserve the owner and refuse
+re-admission after another flush. The clean control must report `RETIRED`.
+This does not test wire containment, restart persistence or silicon faults.
 
 Changing a DUT address is not a backend port. In particular, `/proc/cdx_flowtable`,
 native generation cookies, CDX ioctl layouts and allocator fault controls have

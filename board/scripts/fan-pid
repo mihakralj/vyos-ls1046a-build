@@ -126,13 +126,15 @@ PWM_MAX      = 255   # full speed
 PWM_DEADBAND = 3     # don't write to sysfs for changes smaller than this
 
 # ---------- Per-fan floor seek ---------------------------------------------------
-# Tach-capable fans start above the expected floor and seek 590 RPM whenever
-# thermal demand is low. FAR descent is fast; NEAR descent requires flat RPM.
+# Tach-capable fans start at the calibration ceiling and seek 590 RPM whenever
+# thermal demand is low, so a weak fan never has to climb past its cliff through
+# repeated stalls. FAR descent is fast; NEAR descent requires flat RPM.
 # A stall learns a hard lower bound, bumps the floor, kicks once, then ignores
-# coast-down RPM. Measured fan2 cliff: duty 64=530 RPM, 61=502, 58=480/stalled.
+# coast-down RPM. Measured cliffs: DUT1 fan2 duty 58 stalled; DUT2 fan2 reads
+# 0 RPM below ~128 and only ~960 RPM at MAX.
 FLOOR_MIN = 20
 FLOOR_MAX = 160
-FLOOR_START = 96
+FLOOR_START = FLOOR_MAX
 
 SEEK_TARGET_RPM = 590
 SEEK_DEADBAND = 60

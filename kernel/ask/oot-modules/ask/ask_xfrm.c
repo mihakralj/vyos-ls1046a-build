@@ -42,7 +42,11 @@ int ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 	if (x->id.proto != IPPROTO_ESP || x->props.mode != XFRM_MODE_TUNNEL ||
 	    x->props.family != AF_INET || x->inner_mode.family != AF_INET)
 		return -EOPNOTSUPP;
-	if (!x->aead && (!x->ealg || !x->aalg))
+	/* Only the initial board-test suite; leave AEAD off until its SEC gate passes. */
+	if (x->aead || !x->ealg || !x->aalg ||
+	    strcmp(x->ealg->alg_name, "cbc(aes)") ||
+	    strcmp(x->aalg->alg_name, "hmac(sha256)") ||
+	    x->aalg->alg_trunc_len != 128)
 		return -EOPNOTSUPP;
 	if (x->props.flags & ~(XFRM_STATE_NOPMTUDISC | XFRM_STATE_AF_UNSPEC) ||
 	    x->props.extra_flags || x->encap || x->calg || x->coaddr || x->tfcpad || x->security)
@@ -56,22 +60,14 @@ int ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 		.saddr = x->props.saddr.a4,
 		.daddr = x->id.daddr.a4,
 		.copy_df = !(x->props.flags & XFRM_STATE_NOPMTUDISC),
+		.cipher = x->ealg->alg_name,
+		.key = (const u8 *)x->ealg->alg_key,
+		.key_len = x->ealg->alg_key_len / 8,
+		.auth = x->aalg->alg_name,
+		.auth_key = (const u8 *)x->aalg->alg_key,
+		.auth_key_len = x->aalg->alg_key_len / 8,
+		.icv_len = x->aalg->alg_trunc_len / 8,
 	};
-	/* caam_esp_sa_create() knows which algorithms the SEC has. */
-	if (x->aead) {
-		p->cipher = x->aead->alg_name;
-		p->key = (const u8 *)x->aead->alg_key;
-		p->key_len = x->aead->alg_key_len / 8;
-		p->icv_len = x->aead->alg_icv_len / 8;
-	} else {
-		p->cipher = x->ealg->alg_name;
-		p->key = (const u8 *)x->ealg->alg_key;
-		p->key_len = x->ealg->alg_key_len / 8;
-		p->auth = x->aalg->alg_name;
-		p->auth_key = (const u8 *)x->aalg->alg_key;
-		p->auth_key_len = x->aalg->alg_key_len / 8;
-		p->icv_len = x->aalg->alg_trunc_len / 8;
-	}
 	/* Windows above 32 use replay_esn without extended sequence numbers too. */
 	if (encap) {
 		p->last_seq = esn ? esn->oseq : x->replay.oseq;
@@ -86,6 +82,21 @@ int ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 static bool ask_ipsec;
 module_param_named(ipsec, ask_ipsec, bool, 0444);
 MODULE_PARM_DESC(ipsec, "Offer IPsec packet offload on the FMan ports (test only)");
+
+/*
+ * strongSwan installs IKE bypass policies on every UP interface that offers ESP
+ * offload, so a test must be able to keep the management port out.
+ */
+static unsigned long ask_ipsec_ports;
+module_param_named(ipsec_ports, ask_ipsec_ports, ulong, 0444);
+MODULE_PARM_DESC(ipsec_ports, "With ipsec: bitmask of FMan RX port IDs that offer it (0: all)");
+
+static bool ask_xfrm_port_offered(unsigned long mask, u8 port)
+{
+	if (!mask)
+		return true;
+	return port < BITS_PER_LONG && (mask & (1UL << port));
+}
 
 struct ask_xfrm_sa {
 	struct list_head list;
@@ -518,7 +529,8 @@ void ask_xfrm_attach(void)
 		return;
 	rtnl_lock();
 	for_each_netdev(&init_net, dev) {
-		if (dev->xfrmdev_ops || ask_hw_dev_port(dev, &port))
+		if (dev->xfrmdev_ops || ask_hw_dev_port(dev, &port) ||
+		    !ask_xfrm_port_offered(ask_ipsec_ports, port))
 			continue;
 		dev->xfrmdev_ops = &ask_xfrmdev_ops;
 		/* All three, or the next feature update clears the bit. */

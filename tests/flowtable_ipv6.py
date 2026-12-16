@@ -8,18 +8,50 @@ reached the wire rather than just the rule.
 """
 from __future__ import annotations
 
-from _flowtable_ipv6 import HAIRPIN_DPORT, HAIRPIN_MAPPED, HAIRPIN_PUBLIC, HAIRPIN_SPORT
-
-from _flowtable_ipv6 import (Echo, HAIRPIN, HAIRPIN_GATEWAY, NAT_TABLE, PORTS, PayloadEcho, SNAT_PORT, _assert_pair, _drive, _drop_tables, _endpoint, _hairpin_exchange, _hardware_delta, _nft, _offload_table, _settle, _split_endpoint, _tcp_connection, _udp_exchange)
-
+import ast
 import asyncio
 import json
 import socket
 
 import pytest
 
-from _topology import DUT_IPV6_LAN, DUT_IPV6_WAN, LAN_IPV6, LAN_NIC, TARGET_LAN_IF, TARGET_WAN_IF, VIRT_IPV6, WAN_IPV6, lan_run_python
+from _flowtable_ipv6 import (
+    HAIRPIN,
+    HAIRPIN_DPORT,
+    HAIRPIN_GATEWAY,
+    HAIRPIN_MAPPED,
+    HAIRPIN_PUBLIC,
+    HAIRPIN_SPORT,
+    NAT_TABLE,
+    PORTS,
+    SNAT_PORT,
+    Echo,
+    PayloadEcho,
+    _assert_pair,
+    _drive,
+    _drop_tables,
+    _endpoint,
+    _hairpin_exchange,
+    _hardware_delta,
+    _nft,
+    _offload_table,
+    _settle,
+    _split_endpoint,
+    _tcp_connection,
+    _udp_exchange,
+)
 from _flowtable_rig import command, read
+from _topology import (
+    DUT_IPV6_LAN,
+    DUT_IPV6_WAN,
+    LAN_IPV6,
+    LAN_NIC,
+    TARGET_LAN_IF,
+    TARGET_WAN_IF,
+    VIRT_IPV6,
+    WAN_IPV6,
+    lan_run_python,
+)
 
 JUMBO = 9000
 

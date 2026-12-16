@@ -1265,6 +1265,28 @@ static int ask_fe_flow_remove(const struct ask_flow_key *key, u64 fe_token);
 static int ask_fe_flow_remove_retain(const struct ask_flow_key *key,
 				     u64 cookie, u64 fe_token, const char *what);
 
+#ifdef CONFIG_NET_ASK_DEBUG_FS
+static unsigned int ask_fault_fe_add_tcp;
+module_param_named(fault_fe_add_tcp, ask_fault_fe_add_tcp, uint, 0600);
+MODULE_PARM_DESC(fault_fe_add_tcp,
+		 "Debug only: refuse one TCP FE install at (ingress hwport << 16) | dport; 0=off.");
+
+static unsigned int ask_fault_fe_delete_tcp;
+module_param_named(fault_fe_delete_tcp, ask_fault_fe_delete_tcp, uint, 0600);
+MODULE_PARM_DESC(fault_fe_delete_tcp,
+		 "Debug only: fail one TCP FE delete at (ingress hwport << 16) | dport; 0=off. Cold boot after use.");
+
+static bool ask_fe_fault_tcp(unsigned int *fault, const struct ask_flow_key *key)
+{
+	unsigned int match;
+
+	if (key->l4_proto != IPPROTO_TCP || !key->dport)
+		return false;
+	match = ((u32)key->port_id << 16) | ntohs(key->dport);
+	return cmpxchg(fault, match, 0) == match;
+}
+#endif
+
 /*
  * Install the FE-VM record for an already-published cookie. Single copy of
  * the sink-FQID lookup + insert shared by REPLACE and the neigh/pending
@@ -1291,6 +1313,14 @@ static int ask_flow_fe_install(const struct ask_flow_key *key, u32 hw_id,
 			    cookie, rc, tx_fqid);
 		return -EAGAIN;
 	}
+#ifdef CONFIG_NET_ASK_DEBUG_FS
+	if (ask_fe_fault_tcp(&ask_fault_fe_add_tcp, key)) {
+		ask_pr_warn("flow_offload: injected FE install refusal cookie=0x%llx hw_port=0x%02x dport=%u\n",
+			    cookie, key->port_id, ntohs(key->dport));
+		/* No FE record was published: roll back only the ASK owner. */
+		return -EAGAIN;
+	}
+#endif
 	/* VLAN flows use the same ehash record path; ask_fe_flow_insert()
 	 * populates the VLAN opcode fields when key->vlan_edit_flags is set. */
 	return ask_fe_flow_insert(key, ask_hw_get_enq_fe_off(), tx_fqid,
@@ -3451,6 +3481,11 @@ static int ask_fe_flow_remove(const struct ask_flow_key *key, u64 fe_token)
 		ask_fe_build_key_dual(key, k);
 		klen = ASK_FE_KEY_SIZE_DUAL;
 	}
+#ifdef CONFIG_NET_ASK_DEBUG_FS
+	/* A retained record can still forward until a cold boot. */
+	if (ask_fe_fault_tcp(&ask_fault_fe_delete_tcp, key))
+		return -ETIMEDOUT;
+#endif
 	/* Phase 1 (per-port tables) + F-323 (G4 class dispatch): pass ingress
 	 * hw port and key->table_idx (0 = primary 50B, 1..3 = G4 class). */
 	return fman_pcd_fe_class_flow_del_identified(fm, key->port_id,
