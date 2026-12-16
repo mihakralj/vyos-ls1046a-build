@@ -6,7 +6,7 @@
 #   - after the flows close and age out: num-flows 0, MURAM used and pcd-snapshot equal to the baseline, no new
 #     kernel errors, ask-check without FAIL
 #   NTH="2 3 7" STREAMS=16 DUR=20 bash bin/testrig-a4-fault.sh
-# Needs the rig to itself (eth3/eth4, dell1 -> dell2); never eth0.
+# Requires a KUnit/debug image and exclusive use of the eth3/eth4 rig; never eth0.
 set -u
 . "$(dirname "$0")/testrig-env.sh"
 DUT=${DUT:-${ASK2_DUT:?set ASK2_DUT}} GEN1=${GEN1:?set GEN1} GEN2=${GEN2:?set GEN2}
@@ -20,10 +20,12 @@ used(){ d "sudo cat /sys/kernel/debug/fman_pcd/0/muram_budget | awk '/^used/{pri
 kerr(){ d "sudo dmesg | grep -ciE '\\boops\\b|BUG:|WARNING:|call trace'"; }
 info(){ d "sudo ynl --family ask --do get-info --json '{}'" | python3 -c "import ast,sys; i=ast.literal_eval(sys.stdin.read())['info']; print(i['num-flows'], i['fallback']['hw-error'], sum(i['fallback'].values()))"; }
 hwct(){ d "sudo conntrack -L -p tcp --dport $PORT 2>/dev/null | grep -c HW_OFFLOAD"; }
-inj(){ d "echo $1 | sudo tee /sys/module/ask/parameters/fault_cookie_nth >/dev/null"; }
-trap 'inj 0' EXIT
+knob=/sys/module/ask/parameters/fault_cookie_nth
+inj(){ d "echo $1 | sudo tee '$knob' >/dev/null"; }
 
-[ "$(d 'cat /sys/module/ask/parameters/fault_cookie_nth')" = 0 ] || { echo "fault_cookie_nth is not 0 at start" >&2; exit 2; }
+initial=$(d "cat '$knob'") || { echo "Cannot read fault_cookie_nth; use a KUnit/debug image" >&2; exit 2; }
+[ "$initial" = 0 ] || { echo "fault_cookie_nth is not 0 at start" >&2; exit 2; }
+trap 'inj 0' EXIT
 echo "== baseline"
 d "sudo ask-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
 d "sudo pcd-snapshot capture -o /tmp/a4-base.json >/dev/null 2>&1"
