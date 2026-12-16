@@ -11,7 +11,14 @@ table:
   - the workspace of fman_pcd_fe_port_set(), unchanged.
   - flows through the existing fman_pcd_fe_flow_add()/_del().
 The port must be configured, initialised and disabled, both for attach and for
-detach. Two more functions read the ICIDs of FMan ports and CPU portals: steering
+detach.
+
+fman_pcd_fe_oh_start() also writes NXP's O/H settings for this use
+(fman_port_oh_adv_offload()). Without them good frames are lost to DMA bus errors
+and frames the SEC refused are enqueued like good ones. With them the port drops
+refused frames and releases their buffers; fman_pcd_fe_oh_discards() counts them.
+
+Two more functions read the ICIDs of FMan ports and CPU portals: steering
 is safe only where they are equal. Nothing calls any of this unless IPsec
 steering is enabled.
 
@@ -291,6 +298,7 @@ EXPORT_SYMBOL_GPL(fman_pcd_fe_oh_detach);
  * Set up an unused O/H port with a flow table and start it. miss_fqid also gets
  * the port's error frames. Frames for the port go to queues on *channel.
  */
+/* F-339-START-BEGIN */
 int fman_pcd_fe_oh_start(struct fman *fm, u8 hw_port_id, u32 miss_fqid, u32 *channel)
 {
 	struct fman_port *port;
@@ -303,7 +311,11 @@ int fman_pcd_fe_oh_start(struct fman *fm, u8 hw_port_id, u32 miss_fqid, u32 *cha
 	if (err)
 		return err;
 	*channel = fman_port_get_qman_channel_id(port);
-	err = fman_port_oh_enable(port, true);
+	err = fman_port_oh_adv_offload(port, (void __iomem *)
+			fman_muram_offset_to_vbase(fman_get_muram(fm),
+						   fman_port_get_params_page(port)));
+	if (!err)
+		err = fman_port_oh_enable(port, true);
 	if (err) {
 		fman_port_oh_enable(port, false);
 		fman_pcd_fe_oh_detach(fm, hw_port_id);
@@ -311,6 +323,16 @@ int fman_pcd_fe_oh_start(struct fman *fm, u8 hw_port_id, u32 miss_fqid, u32 *cha
 	return err;
 }
 EXPORT_SYMBOL_GPL(fman_pcd_fe_oh_start);
+
+/* Frames a started O/H port has dropped for their status, modulo 2^32. */
+u32 fman_pcd_fe_oh_discards(struct fman *fm, u8 hw_port_id)
+{
+	struct fman_port *port = fman_port_lookup_oh(fm, hw_port_id);
+
+	return port ? fman_port_oh_discards(port) : 0;
+}
+EXPORT_SYMBOL_GPL(fman_pcd_fe_oh_discards);
+/* F-339-START-END */
 
 /* The ICID in the descriptors of frames that @hw_port_id enqueues (FMBM_SPICID). */
 int fman_pcd_port_icid(struct fman *fm, u8 hw_port_id)
@@ -359,6 +381,72 @@ struct fman_port *fman_port_oh_prepare(struct fman *fm, u8 port_id, u32 fqid)
 }
 """
 
+ADV_OLD = "EXPORT_SYMBOL_GPL(fman_port_adv_offload);\n"
+ADV_NEW = ADV_OLD + r"""
+/* F-339-PORT-BEGIN */
+/*
+ * NXP's settings for an O/H port with flow tables: FM_PORT_Init(), FM_PORT_SetPCD(),
+ * FM_PORT_ConfigureMuramPage() and FM_RFSDM_DEFAULT of its SDK. They replace what
+ * init_bmi_oh() and init_qmi() wrote. The port must be disabled; @page is its
+ * FM_CTL parameter page.
+ *
+ * The classifier only marks a frame that the SEC refused (CLS_DISCARD). The discard
+ * mask makes the BMI drop it; with OP_FIX_EN and the page's discard mask the
+ * microcode releases its buffer, which is lost otherwise. EBD in FMBM_OPP is no
+ * substitute: it releases the buffers of good frames as well.
+ */
+int fman_port_oh_adv_offload(struct fman_port *port, void __iomem *page)
+{
+	struct fman_port_oh_bmi_regs __iomem *bmi;
+	u32 __iomem *pp = page;
+	int i;
+
+	if (!port || !page || port->port_type != FMAN_PORT_TYPE_OH)
+		return -EINVAL;
+	bmi = &port->bmi_regs->oh;
+	if (ioread32be(&bmi->fmbm_ocfg) & BMI_PORT_CFG_EN)
+		return -EBUSY;
+	{
+		const struct {
+			u32 __iomem *reg;
+			u32 val;
+		} set[] = {
+			{ pp + FMAN_PP_MISC_OFF / 4, FMAN_PP_MISC_ALWAYS_ON |
+			  FMAN_PP_OFFLOAD_SUPPORT_EN | 0x80000000 },	/* OP_FIX_EN */
+			{ pp + 0x50 / 4, 0x00440000 },		/* after the fetch: parser */
+			{ &port->qmi_regs->fmqm_pndn, 0x00000018 }, /* FM_CTL: PRE_BMI_FETCH_FULL_FRAME */
+			{ &bmi->fmbm_ofne, 0x00000012 },	/* FM_CTL: POST_BMI_FETCH */
+			{ &bmi->fmbm_ofene, 0x00000022 },	/* FM_CTL: POST_BMI_ENQ */
+			{ &bmi->fmbm_ocmne, 0x0000000e },	/* FM_CTL: POP_TO_N_STEP */
+			{ &bmi->fmbm_ofca, 0x820c0000 },	/* ORDER, SYNC, MR = MA | DEAS */
+			{ &bmi->fmbm_ofsdm, 0x010ee3e8 },	/* discard: FM_RFSDM_DEFAULT */
+			{ &bmi->fmbm_ofsem, 0x06600000 },	/* error queue: the rest */
+			{ pp + FMAN_PP_ERRDISC_OFF / 4, 0x076ee3e8 }, /* both */
+			{ pp + 0x48 / 4, 0x010ee3e8 },		/* discardMask: as fmbm_ofsdm */
+			{ &bmi->fmbm_ostc, 0x80000000 },	/* count */
+		};
+
+		for (i = 0; i < ARRAY_SIZE(set); i++)
+			iowrite32be(set[i].val, set[i].reg);
+		for (i = 0; i < ARRAY_SIZE(set); i++) {
+			if (ioread32be(set[i].reg) == set[i].val)
+				continue;
+			dev_err(port->dev, "F-339: O/H setting %d reads 0x%08x, not 0x%08x\n",
+				i, ioread32be(set[i].reg), set[i].val);
+			return -EIO;
+		}
+	}
+	return 0;
+}
+
+/* Frames dropped for their status (FMBM_OFFC). */
+u32 fman_port_oh_discards(struct fman_port *port)
+{
+	return port->bmi_regs ? ioread32be(&port->bmi_regs->oh.fmbm_offc) : 0;
+}
+/* F-339-PORT-END */
+"""
+
 QMAN_OLD = "int qman_is_probed(void)\n"
 QMAN_NEW = r"""/*
  * F-339: the ICID in the descriptors of frames that a software portal enqueues
@@ -399,13 +487,16 @@ EDITS = {
         "int fman_pcd_fe_oh_start(struct fman *fm, u8 hw_port_id, u32 miss_fqid, u32 *channel);\n"
         "int fman_pcd_fe_oh_attach(struct fman *fm, u8 hw_port_id, u32 miss_fqid);\n"
         "int fman_pcd_fe_oh_detach(struct fman *fm, u8 hw_port_id);\n"
+        "u32 fman_pcd_fe_oh_discards(struct fman *fm, u8 hw_port_id);\n"
         "int fman_pcd_port_icid(struct fman *fm, u8 hw_port_id);\n", 1)],
-    FMAN + "fman_port.c": [(PORT_OLD, PORT_NEW, 1)],
+    FMAN + "fman_port.c": [(PORT_OLD, PORT_NEW, 1), (ADV_OLD, ADV_NEW, 1)],
     FMAN + "fman_port.h": [(
         "int fman_port_oh_enable(struct fman_port *port, bool enable);\n",
         "int fman_port_oh_enable(struct fman_port *port, bool enable);\n"
         "/* F-339 */\n"
-        "struct fman_port *fman_port_oh_prepare(struct fman *fm, u8 port_id, u32 fqid);\n", 1)],
+        "struct fman_port *fman_port_oh_prepare(struct fman *fm, u8 port_id, u32 fqid);\n"
+        "int fman_port_oh_adv_offload(struct fman_port *port, void __iomem *page);\n"
+        "u32 fman_port_oh_discards(struct fman_port *port);\n", 1)],
     "drivers/soc/fsl/qbman/qman_ccsr.c": [(QMAN_OLD, QMAN_NEW, 1)],
     "include/soc/fsl/qman.h": [(
         "u16 qman_affine_channel(int cpu);\n",
