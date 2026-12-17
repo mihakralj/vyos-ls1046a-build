@@ -3,7 +3,7 @@
  * ESP tunnel SAs run by the SEC's protocol engine. CPUs use caam_esp_output()
  * and caam_esp_input(). An outbound SA can also have a queue for FMan, whose
  * results the SEC enqueues to out_fqid: both share the SA's sequence numbers.
- * Only an IPv4 outer header and 32-bit sequence numbers. Ciphers: see esp_sa.c.
+ * IPv4 and IPv6 outer headers. Ciphers: see esp_sa.c.
  */
 #ifndef __SOC_FSL_CAAM_ESP_H
 #define __SOC_FSL_CAAM_ESP_H
@@ -24,9 +24,15 @@ struct caam_esp_params {
 	unsigned int auth_key_len;
 	unsigned int icv_len;	/* in bytes */
 	__be32 spi;		/* encap */
-	__be32 saddr, daddr;	/* encap: outer header */
-	bool copy_df;		/* encap: the outer DF bit follows the inner one */
-	u32 last_seq;		/* encap: last number sent, 0 for a new SA */
+	bool outer_v6;		/* outer header is IPv6 (saddr6/daddr6) */
+	u8 inner_family;	/* AF_INET or AF_INET6; 0 treats PDB default as IPv4 */
+	__be32 saddr, daddr;	/* encap: outer IPv4 header */
+	__be32 saddr6[4], daddr6[4];	/* encap: outer IPv6 header */
+	bool copy_df;		/* encap: the outer DF bit follows the inner one (IPv4) */
+	bool esn;		/* Extended Sequence Numbers (RFC 4303 / 4304) */
+	bool natt;		/* RFC 3948 UDP encapsulation (IPPROTO_UDP) */
+	__be16 sport, dport;	/* natt: outer UDP source & destination ports */
+	u64 last_seq;		/* encap: last number sent, 0 for a new SA */
 	unsigned int replay_window;	/* decap: 0, 32, 64 or 128 */
 	/* A queue for frames from FMan. 0: none. */
 	u32 out_fqid;		/* results, failed ones too: check fd->status */
@@ -48,7 +54,7 @@ struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p);
 /* FMan's queue, 0 without one. */
 u32 caam_esp_sa_fqid(const struct caam_esp_sa *sa);
 /* Last sequence number sent or highest one received. */
-u32 caam_esp_sa_seq(const struct caam_esp_sa *sa);
+u64 caam_esp_sa_seq(const struct caam_esp_sa *sa);
 /*
  * Sleeps, normally for milliseconds, at worst for about 35 s. The caller has
  * stopped all producers first. An error means the SEC may still use the SA:
