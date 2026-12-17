@@ -11,7 +11,7 @@ import time
 
 COLUMNS = tuple(f"{direction}-v{family}" for direction in ("up", "down", "bidir")
                 for family in (4, 6))
-BOARDS = ("ask2", "vendor")
+BOARDS = ("fdo", "vendor")
 
 
 def read_pair(path):
@@ -30,7 +30,7 @@ def status(directory):
     repetitions = plan["repetitions"]
     if repetitions != 3 or profile["repetitions"] != repetitions:
         raise ValueError("battery must use the recorded best-of-three profile")
-    if plan["platforms"] != {"ask2": "VyOS", "vendor": "OpenWrt"}:
+    if plan["platforms"] != {"fdo": "VyOS", "vendor": "OpenWrt"}:
         raise ValueError("unexpected DUT platforms")
     scheduled = {(t["row"], t["column"], t["rep"], t["board"]): t
                  for t in plan["trials"]}
@@ -82,7 +82,7 @@ def status(directory):
         for board in BOARDS:
             results[board].append(name.ljust(17) + "".join(f"{value:>13}" for value in values[board]))
     lines = ["Gbit/s: max so far (n/3); n < 3 is provisional. B = blocked; * = not all HW-estimated.", ""]
-    for board, label in (("ask2", "DUT1 VyOS"), ("vendor", "DUT2 OpenWrt")):
+    for board, label in (("fdo", "DUT1 VyOS"), ("vendor", "DUT2 OpenWrt")):
         lines += [label, "Flow type             Upload                    Download                  Bidir",
                   "                         v4           v6           v4           v6           v4           v6",
                   *results[board], ""]

@@ -1,8 +1,8 @@
 #!/bin/sh
-# ask-vendor-ladder-sampler.sh: busybox/ash port of bin/ask2-ladder-sampler.py for the vendor (ask-flowtable/cdx)
+# ask-vendor-ladder-sampler.sh: busybox/ash port of bin/fdo-ladder-sampler.py for the vendor (ask-flowtable/cdx)
 # DUT, which has no python3. One line per second on the DUT until killed; run as root (copied by testrig-flow-ladder.sh).
 #
-# Columns match bin/ask2-ladder-sampler.py: epoch phase offloaded_flows cpu_busy_pct running blocked
+# Columns match bin/fdo-ladder-sampler.py: epoch phase offloaded_flows cpu_busy_pct running blocked
 # kpath_pps ct_entries ct_inserts_per_s load1 kworkers
 #   offloaded_flows   `ask-flowtable status` backend.entries / 2 (directions -> bidirectional flows)
 #   cpu_busy_pct      all-CPU busy share of the last second (/proc/stat)

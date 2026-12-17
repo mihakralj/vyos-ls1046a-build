@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 adaptive RX alignment (2026-11-08).
+ * FDO adaptive RX alignment (2026-11-08).
  *
  * FMan falls behind -- mEMAC RX FIFO overflow on every port at once -- when
  * offloaded frames leave at a start address that is not 8-byte aligned. RX

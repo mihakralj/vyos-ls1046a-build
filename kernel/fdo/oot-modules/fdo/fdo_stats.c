@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - stats subsystem.
+ * FDO - stats subsystem.
  *
- * Per-interface ASK2 hardware-offload bandwidth accounting (Design 2).
+ * Per-interface FDO hardware-offload bandwidth accounting (Design 2).
  *
  * The FMan FE engine forwards offloaded flows entirely in silicon, so the
  * DPAA netdev software per-CPU counters (dpaa_get_stats64) never see them and
  * /proc/net/dev — and tools such as btop that read it — under-report offloaded
- * throughput. ask.ko already reads each offloaded flow's absolute silicon
+ * throughput. fdo.ko already reads each offloaded flow's absolute silicon
  * counters on the nf_flowtable stats poll (FLOW_CLS_STATS, see
  * fdo_flow_offload.c) and computes per-poll deltas; those same deltas are
  * attributed here to the flow's ingress (RX) and egress (TX) interface.

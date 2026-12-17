@@ -82,7 +82,7 @@ A pool has two distinct low states:
   frames** or halt before it runs the pool dry (see [`fman.md`](fman.md) §6).
 - FBPR low-watermark (`FBPR_FP_LWIT`) raises `FLWI` when the *backing* FBPR free pool runs low.
 
-> **ASK2:** offloaded RX uses BMan pools for frame buffers. **Pool sizing is a correctness issue**:
+> **FDO:** offloaded RX uses BMan pools for frame buffers. **Pool sizing is a correctness issue**:
 > under-provisioned pools → out-of-buffer discards (counted in `FMBM_RODC` when BMI statistics are
 > enabled) that look like silent packet loss. `FMBM_RFDC` is the generic RX frame-discard counter,
 > not a substitute for `FMBM_RODC`. Wire HW depletion thresholds so the MAC pauses rather than
@@ -125,9 +125,9 @@ ECC DRAM and clean shutdown matter on this board.
 
 ---
 
-## 7. ASK2 relevance
+## 7. FDO relevance
 
-| BMan facility | ASK2 use |
+| BMan facility | FDO use |
 |---|---|
 | 64 pools | RX frame buffers per port/profile; the FMan storage profile picks ≤4 pools/profile ([`fman.md`](fman.md) §6) |
 | Depletion → DCP signals | drives MAC pause; prevents silent offload drops |

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Bridge B7b gate (plans/ASK2-BRIDGE-OFFLOAD-PLAN.md §6.1): access<->trunk VLAN pop/push on a
+# Bridge B7b gate (plans/FDO-BRIDGE-OFFLOAD-PLAN.md §6.1): access<->trunk VLAN pop/push on a
 # VLAN-filtering bridge. eth3 = access port (VID 30 PVID untagged), eth4 = trunk (VID 30 tagged).
 # Rows: push (untagged in on eth3, tagged VID 30 out on eth4) and pop (tagged in on eth4, untagged
 # out on eth3) for IPv4 and IPv6 with hit counters and wire captures (tag present/absent, TTL and
@@ -15,7 +15,7 @@ set -u
 RUN_ON=${RUN_ON:-agent}
 FAILS=0
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
-DUTH=${DUT:-${ASK2_DUT:-vyos@192.168.1.185}}
+DUTH=${DUT:-${FDO_DUT:-vyos@192.168.1.185}}
 DUT="ssh -n $SSHO ${RIG_SSHK:--i $HOME/.ssh/vyos_key} $DUTH"
 D1="ssh -n $SSHO $RIG_SSHK ${GEN1:-admin@192.168.1.112}"
 if [ "$RUN_ON" = dell2 ]; then
@@ -25,7 +25,7 @@ else
 fi
 NS=${NS-}; IF=${IF:-${GEN_IF:-enp1s0f0np0}}; N=20; VID=30
 NX=""; [ -n "$NS" ] && NX="ip netns exec $NS"
-P=/sys/module/ask/parameters; PCD=/sys/kernel/debug/fman_pcd/0; BR=br-b7
+P=/sys/module/fdo/parameters; PCD=/sys/kernel/debug/fman_pcd/0; BR=br-b7
 
 dut(){ $DUT "$1"; }
 gmac(){ $1 "sudo $NX cat /sys/class/net/$IF/address"; }

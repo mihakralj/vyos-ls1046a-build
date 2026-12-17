@@ -670,4 +670,4 @@ CONFIG_NLS_UTF8=y               # FAT UTF-8
 - [LS1046A board Getting Started](https://github.com/we-are-mono/meta-mono/blob/master/gateway-development-kit/getting-started.md) -- factory setup, serial console, Recovery Linux
 - [LS1046A board Hardware Description](https://github.com/we-are-mono/meta-mono/blob/master/gateway-development-kit/hardware-description.md) -- port pinouts, GPIO, M.2, fan headers
 - [nix repo (Mono NixOS build)](https://github.com/nicator-company/nix) -- official DTS source, kernel patches (FMan ethernet-alias ordering, INA234 hwmon), defconfig
-- [OpenWRT-ASK (Mono OpenWrt fork)](https://github.com/nicator-company/OpenWRT-ASK) -- NXP SDK DPAA driver, SDK DTS overlays, upgrade scripts
+- [OpenWRT-ASK (Mono OpenWrt fork)](https://github.com/nicator-company/OpenWRT-ASK) -- NXP SDK DPAA driver (NXP ASK), SDK DTS overlays, upgrade scripts

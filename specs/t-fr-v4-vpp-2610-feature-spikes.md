@@ -1,6 +1,6 @@
 # T-FR-V4: VPP 26.10 New Feature Spike Memos
 
-Evaluated by source inspection of FDio VPP `stable/2610` (`69027bb0929940ae153b3267b9c5c195c0c5a543`, `/mnt/builds/ask2-review/vpp2610/vpp-stable-2610/src/plugins/`). No board tests have been run yet; all decisions below are source-based gates ahead of `T-FR-V3`.
+Evaluated by source inspection of FDio VPP `stable/2610` (`69027bb0929940ae153b3267b9c5c195c0c5a543`, `/mnt/builds/ask2-review/vpp2610/vpp-stable-2610/src/plugins/`; ASK2 in this historical record = FDO). No board tests have been run yet; all decisions below are source-based gates ahead of `T-FR-V3`.
 
 ---
 

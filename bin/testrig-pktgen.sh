@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# testrig-pktgen.sh — ASK2 Phase 0.4 UDP line-rate harness (A2 64 B/IMIX, UDP vlan<->vlan, flow scale).
+# testrig-pktgen.sh — FDO Phase 0.4 UDP line-rate harness (A2 64 B/IMIX, UDP vlan<->vlan, flow scale).
 # Generator: kernel pktgen on dell1's X710 (THREADS TX threads/queues, pps rate control, IMIX).
 # Counting: X710 MAC counters, port.tx_unicast on dell1 and port.rx_unicast on dell2, so neither
 # host's socket path limits the result (the 2026-10-04 Python receiver and ConnectX-3 5.9 Mpps TX
@@ -7,13 +7,13 @@
 #
 # Each trial first primes the flow (dell1 sends, dell2 answers the address it saw, dell1 sends
 # again) so conntrack is ESTABLISHED and the DUT offloads it, also through NAT. The DUT-side HW
-# share is reported: ask2 = fe_ehash_stats pkt_count growth / sent; vendor = 1 - frames handed to
+# share is reported: fdo = fe_ehash_stats pkt_count growth / sent; vendor = 1 - frames handed to
 # the kernel (ethtool -S eth3 'rx packets [TOTAL]') / sent.
 #
 # Usage (control host; rig per bin/testrig-dell-net.sh, hosts and key per bin/testrig-env.sh):
-#   DUT_KIND=ask2|vendor bin/testrig-pktgen.sh trial PATH SIZE PPS SECS  one run, PPS 0 = as fast as possible
-#   DUT_KIND=ask2|vendor bin/testrig-pktgen.sh a2 PATH SIZE              max rate at <= LOSS % loss, then median of 3
-#   DUT_KIND=ask2|vendor bin/testrig-pktgen.sh flows PATH N PPS          N single-packet flows (distinct UDP sports)
+#   DUT_KIND=fdo|vendor bin/testrig-pktgen.sh trial PATH SIZE PPS SECS   one run, PPS 0 = as fast as possible
+#   DUT_KIND=fdo|vendor bin/testrig-pktgen.sh a2 PATH SIZE               max rate at <= LOSS % loss, then median of 3
+#   DUT_KIND=fdo|vendor bin/testrig-pktgen.sh flows PATH N PPS           N single-packet flows (distinct UDP sports)
 # PATH: port-v4 port-v6 vlan-v4 vlan-v6.  SIZE: wire bytes incl. FCS (pktgen floor: 64 v4, 82 v6) or imix
 # (7:4:1 of 64/570/1518).  Env: LOSS (0.001 %), TRIAL (10 s), STEPS (7), THREADS (4), BURST (32, only for
 # PPS 0: pktgen's ratep with burst > 1 overshoots and sends line-rate micro-bursts), OUT (csv).
@@ -22,7 +22,7 @@
 #             conntrack sees both directions and the DUT offloads them. port-v6 is refused (NAT66 on eth4).
 #   FLOWS=N   N flows (UDP source ports 10000..10000+N-1, dport 9000) instead of one (9000 -> 9000).
 #             One-directional runs with FLOWS > 1 are never primed, so they stay on the kernel path.
-#   NOPRIME=1 skip priming of the single flow: it stays on the kernel path (the miss path when ASK is engaged).
+#   NOPRIME=1 skip priming of the single flow: it stays on the kernel path (the miss path when FDO is engaged).
 #             With BIDIR=1, dell2 sends its own flows (sports as dell1, dport 9001) instead of the reverse
 #             tuples and nothing is warmed, so both directions stay on the kernel path.
 #             FLOWS > 50000: UDP sport and dport both vary (SPS x (SPS+1) >= FLOWS combinations; pktgen steps the
@@ -42,7 +42,8 @@ set -u
 . "$(dirname "$0")/testrig-env.sh"
 rig_require GEN1 GEN2
 SPS=1; DPSPAN=1   # UDP source / destination port spans of the flow set (see trial)
-DUT_KIND=${DUT_KIND:-ask2}; LOSS=${LOSS:-0.001}; TRIAL=${TRIAL:-10}; STEPS=${STEPS:-7}
+DUT_KIND=${DUT_KIND:-fdo}; LOSS=${LOSS:-0.001}; TRIAL=${TRIAL:-10}; STEPS=${STEPS:-7}
+if [ "$DUT_KIND" = ask2 ]; then DUT_KIND=fdo; fi
 THREADS=${THREADS:-4}; BURST=${BURST:-32}; BIDIR=${BIDIR:-0}; FLOWS=${FLOWS:-1}; NOPRIME=${NOPRIME:-0}; DRY=${DRY:-0}
 OUT=${OUT:-$RIG_OUT/pktgen-$DUT_KIND-$(date +%Y%m%d).csv}; mkdir -p "$(dirname "$OUT")"
 SSHO="-o BatchMode=yes -o ConnectTimeout=8 $RIG_SSHK"
@@ -50,7 +51,7 @@ D1="ssh -n $SSHO $GEN1"; D2="ssh -n $SSHO $GEN2"; D1S="ssh $SSHO $GEN1"; D2S="ss
 if [ "$DUT_KIND" = vendor ]; then
   DUT=${DUT:-$(rig_dut vendor)} || exit 2; IF=$GEN_IF_NS; NS="sudo ip netns exec $VENDOR_NS"
 else
-  DUT=${DUT:-$(rig_dut ask2)} || exit 2; IF=$GEN_IF; NS="sudo"
+  DUT=${DUT:-$(rig_dut fdo)} || exit 2; IF=$GEN_IF; NS="sudo"
 fi
 dut(){ local c=$1; [ "$DUT_KIND" = vendor ] && c=${c//sudo /}; ssh -n $SSHO $DUT "$c"; }
 

@@ -234,9 +234,9 @@ def run_rig(tmp_path, script, extra, operation="run", cells=None):
         "TESTRIG_ENV": str(tmp_path / "no-testrig-env"),
         "GEN1": "admin@192.168.1.112",
         "GEN2": "admin@192.168.1.113",
-        "ASK2_DUT": "vyos@192.168.1.185",
+        "FDO_DUT": "vyos@192.168.1.185",
         "DUT": "vyos@192.168.1.185",
-        "DUT_KIND": "ask2",
+        "DUT_KIND": "fdo",
         "RIG_KEY": "",
         "RIG_NS": "",
         "WG_SKIP_SERVERS": "1",
@@ -317,7 +317,7 @@ def test_single_scoped_notrack_uses_selected_outer_peer(tmp_path, outer, peer, d
 
 
 @pytest.mark.parametrize(("script", "role"), [(SINGLE, "far"), (MULTI, "f0")])
-@pytest.mark.parametrize("kind", ["ask2", "vendor"])
+@pytest.mark.parametrize("kind", ["fdo", "vendor"])
 def test_eth3_places_far_tunnel_on_dell1(tmp_path, script, role, kind):
     result, commands = run_rig(tmp_path, script, {
         "DUT_KIND": kind, "WG_PORT": "eth3", "TUNNELS": "2",
@@ -439,7 +439,7 @@ def test_single_teardown_refuses_an_external_binding_using_its_link(tmp_path):
 
 
 @pytest.mark.parametrize("script", [SINGLE, MULTI])
-def test_software_ask2_rig_requires_the_atomic_reservation(tmp_path, script):
+def test_software_fdo_rig_requires_the_atomic_reservation(tmp_path, script):
     result, commands = run_rig(tmp_path, script, {
         "FAKE_WGFP_MISSING": "1", "FAKE_LEASE_MISSING": "1", "TUNNELS": "2",
     })
@@ -452,7 +452,7 @@ def test_software_ask2_rig_requires_the_atomic_reservation(tmp_path, script):
 
 
 @pytest.mark.parametrize("script", [SINGLE, MULTI])
-def test_software_vendor_rig_does_not_require_ask2_reservation(tmp_path, script):
+def test_software_vendor_rig_does_not_require_fdo_reservation(tmp_path, script):
     result, commands = run_rig(tmp_path, script, {
         "DUT_KIND": "vendor", "FAKE_WGFP_MISSING": "1",
         "FAKE_LEASE_MISSING": "1", "TUNNELS": "2",
@@ -655,9 +655,9 @@ elif args[:2] == ["link", "del"]:
         "TESTRIG_ENV": str(tmp_path / "no-testrig-env"),
         "GEN1": "admin@192.168.1.112",
         "GEN2": "admin@192.168.1.113",
-        "ASK2_DUT": "vyos@192.168.1.185",
+        "FDO_DUT": "vyos@192.168.1.185",
         "DUT": "vyos@192.168.1.185",
-        "DUT_KIND": "ask2",
+        "DUT_KIND": "fdo",
         "RIG_KEY": "",
         "RIG_NS": "",
         "FAKE_SSH_LOG": str(tmp_path / "ssh.log"),
@@ -1118,7 +1118,7 @@ def test_invalid_client_timeout_fails_before_remote_operations(tmp_path, script)
     assert not commands
 
 
-@pytest.mark.parametrize("kind", ["ask2", "vendor"])
+@pytest.mark.parametrize("kind", ["fdo", "vendor"])
 def test_stalled_single_dut_stats_fail_closed_and_release_lease(tmp_path, kind):
     result, _ = run_rig(tmp_path, SINGLE, {
         "DUT_KIND": kind, "DIRS": "up", "WG_STATS_TIMEOUT": "4", "FAKE_STAT_HANG": "1",
@@ -1942,8 +1942,8 @@ echo "measurement complete"
 """
 
 
-# runner calls of one ASK2 matrix: 1T, 2T, 4T and the IPv6-inner 2T/4T rows (WG_INNER6 defaults on)
-ASK2_MATRIX_RUNS = 5
+# runner calls of one FDO matrix: 1T, 2T, 4T and the IPv6-inner 2T/4T rows (WG_INNER6 defaults on)
+FDO_MATRIX_RUNS = 5
 
 
 def run_matrix(tmp_path, target, extra=None):
@@ -2023,7 +2023,7 @@ def test_matrix_uses_owned_scoped_nft_table_without_changing_vyos_config(tmp_pat
     assert any(f"nft -a list table inet {table}" in command for command in commands)
     assert sum("nft delete table inet handle 42" in command for command in commands) == 1
     assert not any("conntrack ignore" in command or "sysctl" in command for command in commands)
-    assert len(rigs) == ASK2_MATRIX_RUNS and all("vyos@192.168.1.185 ask2" in rig for rig in rigs)
+    assert len(rigs) == FDO_MATRIX_RUNS and all("vyos@192.168.1.185 fdo" in rig for rig in rigs)
     assert "ip6 saddr 2001:db8:2::10 ip6 daddr 2001:db8:2::1 udp sport 51820-51833 udp dport 51820-51833 notrack" in setup
     assert not list((tmp_path / "out").glob("*/nft-pending"))
     for cell in ("t1", "t2", "t4", "t2v6", "t4v6"):
@@ -2032,7 +2032,7 @@ def test_matrix_uses_owned_scoped_nft_table_without_changing_vyos_config(tmp_pat
         assert published.samefile(next((tmp_path / "out").glob(f"wgtest-185-*/{cell}.csv")))
 
 
-@pytest.mark.parametrize(("target", "runs"), [("185", ASK2_MATRIX_RUNS), ("106", 3)])
+@pytest.mark.parametrize(("target", "runs"), [("185", FDO_MATRIX_RUNS), ("106", 3)])
 def test_matrix_defaults_to_dell1_on_encrypted_leg(tmp_path, target, runs):
     result, commands, rigs = run_matrix(tmp_path, target, {"WG_PORT": None})
     assert result.returncode == 0, result.stdout + result.stderr
@@ -2050,7 +2050,7 @@ def test_matrix_uses_mirrored_outer_endpoints_for_eth3(tmp_path):
     setup = next(command for command in commands if "nft 'add chain" in command)
     assert "ip saddr 192.0.2.10 ip daddr 192.0.2.1" in setup
     assert "ip6 saddr 2001:db8:1::10 ip6 daddr 2001:db8:1::1" in setup
-    assert len(rigs) == ASK2_MATRIX_RUNS
+    assert len(rigs) == FDO_MATRIX_RUNS
 
 
 def test_vendor_matrix_supports_mirrored_outer_peer(tmp_path):
@@ -2065,7 +2065,7 @@ def test_matrix_records_and_propagates_opt_in_generator_qdisc(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     metadata = list((tmp_path / "out").glob("*/generator-qdisc.txt"))
     assert len(metadata) == 1 and metadata[0].read_text() == "fq\n"
-    assert len(rigs) == ASK2_MATRIX_RUNS and all("qdisc=fq" in rig for rig in rigs)
+    assert len(rigs) == FDO_MATRIX_RUNS and all("qdisc=fq" in rig for rig in rigs)
 
 
 def test_matrix_does_not_write_global_wgfp_modes(tmp_path):
@@ -2074,7 +2074,7 @@ def test_matrix_does_not_write_global_wgfp_modes(tmp_path):
         "FAKE_MATRIX_FAIL": "rx_moved",
     })
     assert result.returncode == 0, result.stdout + result.stderr
-    assert len(rigs) == ASK2_MATRIX_RUNS
+    assert len(rigs) == FDO_MATRIX_RUNS
     assert not any("tee /sys/module/wireguard/parameters/wgfp_rx" in command
                    for command in commands)
 
@@ -2289,7 +2289,7 @@ def test_matrix_rejects_incomplete_iperf_intervals(tmp_path):
     result, commands, rigs = run_matrix(tmp_path, "185", {"FAKE_MATRIX_FAIL": "short"})
     assert result.returncode != 0
     assert "incomplete steady window" in result.stderr
-    assert len(rigs) == ASK2_MATRIX_RUNS
+    assert len(rigs) == FDO_MATRIX_RUNS
     assert any("nft delete table" in command for command in commands)
 
 
@@ -2297,14 +2297,14 @@ def test_matrix_rejects_csv_that_disagrees_with_iperf(tmp_path):
     result, commands, rigs = run_matrix(tmp_path, "185", {"FAKE_MATRIX_FAIL": "mismatch"})
     assert result.returncode != 0
     assert "differs from its iperf JSON" in result.stderr
-    assert len(rigs) == ASK2_MATRIX_RUNS
+    assert len(rigs) == FDO_MATRIX_RUNS
     assert any("nft delete table" in command for command in commands)
 
 
 def test_matrix_retains_complete_zero_rate_measurements(tmp_path):
     result, _, rigs = run_matrix(tmp_path, "185", {"FAKE_MATRIX_FAIL": "zero"})
     assert result.returncode == 0, result.stderr
-    assert len(rigs) == ASK2_MATRIX_RUNS
+    assert len(rigs) == FDO_MATRIX_RUNS
 
 
 @pytest.mark.parametrize(("failure", "message"), [
@@ -2318,7 +2318,7 @@ def test_matrix_validates_each_ipv6_inner_measurement_and_counter(tmp_path, fail
     })
     assert result.returncode != 0
     assert message.lower() in result.stderr.lower()
-    assert len(rigs) == (4 if failure == "missing_counter" else ASK2_MATRIX_RUNS)
+    assert len(rigs) == (4 if failure == "missing_counter" else FDO_MATRIX_RUNS)
     assert any("nft delete table" in command for command in commands)
 
 
@@ -2378,7 +2378,7 @@ def run_preflight(tmp_path, which, conflict=""):
         fake.write_text(content)
         fake.chmod(0o755)
     env = os.environ | {"PATH": f"{tmp_path}:{os.environ['PATH']}", "FAKE_CONFLICT": conflict}
-    args = ["ask2", "0", "0"] if which == 0 else ["-", "1"]
+    args = ["fdo", "0", "0"] if which == 0 else ["-", "1"]
     if conflict == "fw4":
         args = ["vendor", "0", "0"]
     return subprocess.run(
@@ -2436,7 +2436,7 @@ def test_matrix_preflights_accept_empty_resources(tmp_path, which):
 def test_matrix_runs_every_tunnel_over_ipv6_outer(tmp_path):
     result, commands, rigs = run_matrix(tmp_path, "185", {"OUTER": "6"})
     assert result.returncode == 0, result.stdout + result.stderr
-    assert len(rigs) == ASK2_MATRIX_RUNS and all(rig.endswith("outer=6") for rig in rigs)
+    assert len(rigs) == FDO_MATRIX_RUNS and all(rig.endswith("outer=6") for rig in rigs)
 
 
 def test_matrix_rejects_unknown_outer_family(tmp_path):

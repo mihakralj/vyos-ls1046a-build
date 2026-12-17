@@ -1,9 +1,9 @@
-# FMan KeyGen Flow-Key Architecture for ASK2 (LS1046A / DPAA1)
+# FMan KeyGen Flow-Key Architecture for FDO (formerly ASK2) (LS1046A / DPAA1)
 
 **Status:** v6.1 — FE-VM ehash path UN-RETIRED (2026-08-05): the real vendor `cdx.ko` driver's production classification path IS external-hash, not CC-tree-only. See §1.2a. **F-163's PORT_ID key field (2026-08-05) is corrected 2026-08-06: it was based on a false analogy to vendor's GEC-based mechanism and should be reverted for this branch's non-shared, single-port ehash tables — see §4.3a correction.**
 **Branch:** dpaa1
-**Changes since v5.0:** §1.2's "dead end / not the vendor architecture" verdict is corrected. Reading the genuine vendor `cdx.ko` source (`kernel/flavors/ask/sources/cdx/cdx-5.03.1/`, nxp-sdk branch — not the lf-6.6.y/lf-5.4 SDK archives this doc previously relied on) shows `cmm`'s connection-tracker inserts every accelerated flow via `insert_entry_in_classif_table()` → `fill_key_info()` → `ExternalHashTableAddKey()` — i.e. the vendor's real production hardware-offload path for TCP/UDP/ESP flows is external-hash, matching this branch's own (previously retired) Fork-B mechanism. `fill_key_info()`'s key layout is `portid(1B)|SIP(4B)|DIP(4B)|PROTO(1B)|SPORT(2B)|DPORT(2B)` = 14 bytes (`union dpa_key`, `cdx_common.h`), with a leading port-ID byte no EKFC hypothesis on this branch had ever included. KeyGen already has a matching field for it, `KG_SCH_KN_PORT_ID` (bit 31, §4.1) — never previously added to this branch's EKFC. Since bit 31 is the highest bit and the EKFC assembly order was independently silicon-confirmed MSB-first descending (§3.4, 2026-07-13), adding it produces exactly the vendor's byte layout. Fixed as F-163: `ask_flow_key` gained a `port_id` field, `ask_fe_build_key()`/`_v6()` (`kernel/ask/oot-modules/ask/ask_flow_offload.c`) now prefix it, `ASK_FE_KEY_SIZE`/`_V6` bumped 13/37→14/38. **Caveat carried forward:** `cmm`'s conntrack ingestion has a separate, confirmed-broken bug on the currently deployed `.106` image (Layer 3b, `arch/fman-microcode-210-programming-reference.md` §3.2) — the vendor's ehash insertion call was read from source, not observed live-firing on that specific board image. The key-format finding stands on source evidence independent of that bug. All EKFC extraction-order, CRC-64, CONT_LOOKUP AD format, match-row key+mask format, and mask-semantics facts preserved from v5.0/v4.1; CC-tree pass-through's own performance numbers (M2/M5, cdx.ko 8.58 Gbps) are unaffected by this correction — see §1.2a for how the two mechanisms coexist.
-**Scope:** FMan KeyGen EKFC extraction, FE-VM dispatch, CC-tree flow-offload architecture, and the software/silicon contract that ASK2 must satisfy.
+**Changes since v5.0:** §1.2's "dead end / not the vendor architecture" verdict is corrected. Reading the genuine vendor `cdx.ko` source (`kernel/flavors/ask/sources/cdx/cdx-5.03.1/`, nxp-sdk branch — not the lf-6.6.y/lf-5.4 SDK archives this doc previously relied on) shows `cmm`'s connection-tracker inserts every accelerated flow via `insert_entry_in_classif_table()` → `fill_key_info()` → `ExternalHashTableAddKey()` — i.e. the vendor's real production hardware-offload path for TCP/UDP/ESP flows is external-hash, matching this branch's own (previously retired) Fork-B mechanism. `fill_key_info()`'s key layout is `portid(1B)|SIP(4B)|DIP(4B)|PROTO(1B)|SPORT(2B)|DPORT(2B)` = 14 bytes (`union dpa_key`, `cdx_common.h`), with a leading port-ID byte no EKFC hypothesis on this branch had ever included. KeyGen already has a matching field for it, `KG_SCH_KN_PORT_ID` (bit 31, §4.1) — never previously added to this branch's EKFC. Since bit 31 is the highest bit and the EKFC assembly order was independently silicon-confirmed MSB-first descending (§3.4, 2026-07-13), adding it produces exactly the vendor's byte layout. Fixed as F-163: `fdo_flow_key` (formerly ASK2 `ask_flow_key`) gained a `port_id` field, `fdo_fe_build_key()`/`_v6()` (`kernel/fdo/oot-modules/fdo/fdo_flow_offload.c`) now prefix it, `FDO_FE_KEY_SIZE`/`_V6` bumped 13/37→14/38. **Caveat carried forward:** `cmm`'s conntrack ingestion has a separate, confirmed-broken bug on the currently deployed `.106` image (Layer 3b, `arch/fman-microcode-210-programming-reference.md` §3.2) — the vendor's ehash insertion call was read from source, not observed live-firing on that specific board image. The key-format finding stands on source evidence independent of that bug. All EKFC extraction-order, CRC-64, CONT_LOOKUP AD format, match-row key+mask format, and mask-semantics facts preserved from v5.0/v4.1; CC-tree pass-through's own performance numbers (M2/M5, cdx.ko 8.58 Gbps) are unaffected by this correction — see §1.2a for how the two mechanisms coexist.
+**Scope:** FMan KeyGen EKFC extraction, FE-VM dispatch, CC-tree flow-offload architecture, and the software/silicon contract that FDO must satisfy.
 **References:**
 - `drivers/net/ethernet/freescale/fman/fman_keygen.c` (mainline, NXP 2017) — EKFC register definitions, KGSE indirect-write protocol
 - `drivers/net/ethernet/freescale/fman/fman.c` — FMan top-level, CCSR map, IRQ dispatch
@@ -12,7 +12,7 @@
 - NXP LSDK 5.4 `999-layerscape-ask-kernel` patch — production-proven FE-VM ehash reference (CRC64, bucket/index, record layout)
 - `http://www.nxp.com/assets/documents/data/en/white-papers/QORIQDPAAWP.pdf` — DPAA architectural overview
 - `kernel/common/patches/board/0108-fman-pcd-cc-pack-key-kg-emitted-composite.patch` — CC comparator uses KG-emitted composite, not re-extracted canonical
-- `plans/ASK2-MASTER-PLAN.md` — binding architectural decisions, M2–M8 gates, live TODO
+- `plans/FDO-MASTER-PLAN.md` — binding architectural decisions, M2–M8 gates, live TODO
 
 ---
 
@@ -114,7 +114,7 @@ The KeyGen Scheme Entry (`struct fman_kg_scheme_regs`, offsets 0x100–0x158) ex
 - **Register:** `kgse_ekfc`, offset 0x104
 - **Mechanism:** A 32-bit bitmask. Each set bit selects a field the hard parser has already decoded. The silicon reads the field's value from the Parse Result by offset, not by re-parsing. Extraction is a scatter-gather against a pre-populated table.
 - **Key property:** The assembly order — the sequence in which fields land in the key buffer — is **fixed in silicon**. Software selects *which* fields are extracted; it cannot control *where* they appear relative to each other. This is the fundamental constraint of EKFC.
-- **Used by:** mainline DPAA1 RSS hashing (`DEFAULT_HASH_KEY_EXTRACT_FIELDS`), ASK2 flow offload
+- **Used by:** mainline DPAA1 RSS hashing (`DEFAULT_HASH_KEY_EXTRACT_FIELDS`), FDO flow offload
 
 ### 2.2 GEC — Generic Extract Commands
 
@@ -125,14 +125,14 @@ The KeyGen Scheme Entry (`struct fman_kg_scheme_regs`, offsets 0x100–0x158) ex
 
 ### 2.3 Decision: EKFC Only
 
-ASK2 uses EKFC exclusively. `kgse_gec[]` stays zero. Rationale:
+FDO uses EKFC exclusively. `kgse_gec[]` stays zero. Rationale:
 
-1. Every field ASK2 needs for an IPv4 5-tuple (IPSRC1, IPDST1, PTYPE1, L4PSRC, L4PDST) is a hard-parser known field with a defined EKFC bit.
+1. Every field FDO needs for an IPv4 5-tuple (IPSRC1, IPDST1, PTYPE1, L4PSRC, L4PDST) is a hard-parser known field with a defined EKFC bit.
 2. GEC adds per-frame pipeline latency (five byte-range copies on every frame at ~32 Mpps aggregate) that is permanent and cumulative.
 3. The EKFC order problem (§3) is a one-time engineering cost paid at development time. Paying GEC latency to avoid it would be a permanent per-frame cost in production.
 4. A combined mode (EKFC prefix + GEC suffix) makes key length a function of both mechanisms, with the EKFC prefix length varying by L3 protocol (4 bytes for IPv4, 16 for IPv6). The NXP SDK does not use combined mode for its primary classification path either.
 
-**Consequence:** ASK2's EKFC key order will differ from the NXP SDK's FMC/GEC key order. This is expected and correct. Both produce the same five fields (same information content) in different byte orders. The software serialiser must match the silicon's EKFC order, not the SDK's FMC order.
+**Consequence:** FDO's EKFC key order will differ from the NXP SDK's FMC/GEC key order. This is expected and correct. Both produce the same five fields (same information content) in different byte orders. The software serialiser must match the silicon's EKFC order, not the SDK's FMC order.
 
 ## 3. EKFC Key Buffer Assembly
 
@@ -211,7 +211,7 @@ The serialiser walks the same table. If the order changes, the serialiser does n
 
 ```c
 int fman_pcd_key_serialize_v4(const struct fman_pcd *pcd,
-                               const struct ask_hw_flow_key_v4 *k,
+                               const struct fdo_hw_flow_key_v4 *k,
                                u8 *buf, size_t buf_len)
 {
     size_t off = 0;
@@ -246,11 +246,11 @@ Field: PORT  SIP────────  DIP────────  PROTO  SP
 ```
 PORT_ID = `0x00` for eth4/port 0x11 (NOT raw hw_port_id `0x11`). HW-confirmed via 184,320-candidate CRC-64 brute force (2026-08-06), 16-candidate batch test (2026-08-07), and independent re-confirmation via passive `hash_probe` (2026-08-08). The old 13-byte `0x001C0006` layout below is the historical 2026-07-13 finding — correct for what it tested (byte order), superseded by the PORT_ID requirement.
 
-The software-side serializers in `ask_flow_offload.c` (ehash path) and `fman_pcd_key_serialize_v4()` already use this order.
+The software-side serializers in `fdo_flow_offload.c` (ehash path) and `fman_pcd_key_serialize_v4()` already use this order.
 
 **[NOTE]** This settlement covers the **EHASH/DDR workspace key** — verified via hardware CRC-64 hash match. The **CC CONT_LOOKUP comparator** uses the KG-emitted composite (patch 0108, §1.3), which is a 16-byte layout `[SIP(4)|DIP(4)|SPI(4)=0|SPORT(2)|DPORT(2)]` — structurally different from the 13-byte EKFC extraction. Do not assume the two settlements describe the same byte layout.
 
-**[NOTE — F-163, 2026-08-05]** The 13-byte layout above predates the PORT_ID field (§4.3a). It remains the correct, silicon-verified byte order for the five fields it covers; PORT_ID is a new 14th byte prepended at offset 0, not a revision of the existing five. The MSB-first-descending rule this settlement established is exactly what predicts PORT_ID's position (bit 31 > bit 20, so it sorts first) — the extension follows from this settlement, it does not contradict it. `ask_fe_build_key()`/`ask_fe_build_key_v6()` (`kernel/ask/oot-modules/ask/ask_flow_offload.c`) implement the extended 14/38-byte layout; the kunit reference vector in `tests/ask_test_flow_offload.c` was updated to match (with a test-fixture `0x11` PORT_ID byte, not an independent silicon capture of that field specifically).
+**[NOTE — F-163, 2026-08-05]** The 13-byte layout above predates the PORT_ID field (§4.3a). It remains the correct, silicon-verified byte order for the five fields it covers; PORT_ID is a new 14th byte prepended at offset 0, not a revision of the existing five. The MSB-first-descending rule this settlement established is exactly what predicts PORT_ID's position (bit 31 > bit 20, so it sorts first) — the extension follows from this settlement, it does not contradict it. `fdo_fe_build_key()`/`fdo_fe_build_key_v6()` (`kernel/fdo/oot-modules/fdo/fdo_flow_offload.c`) implement the extended 14/38-byte layout; the kunit reference vector in `tests/fdo_test_flow_offload.c` was updated to match (with a test-fixture `0x11` PORT_ID byte, not an independent silicon capture of that field specifically).
 
 **[CORRECTION — 2026-08-05]** F-163's rationale text (and this session's initial write-up) described the MSB-first-descending order as "independently silicon-confirmed" without citing *why* the silicon behaves that way — that mechanism was actually already identified on 2026-07-12 ("FMan KeyGen EKFC Extraction Byte Order — Definitive Answer") but never cross-referenced from this doc until now. The NXP SDK's `fm_kg.c` (`sdk_fman/Peripherals/FM/Pcd/`) sorts extracted fields by `GetKnownFieldId(bitMask)` — a leading-zero-count from bit 31, so the highest set EKFC bit gets the *lowest* ID and sorts first. This is the actual mechanism behind the empirical MSB-first result in §3.4, and it independently assigns `KG_SCH_KN_PORT_ID` (bit 31) **ID 0 — the first field, ahead of every other bit including IPSRC1's ID 11.** In other words: the 2026-07-12 entry already contained everything needed to predict PORT_ID's position three weeks before F-163 added the bit — it was simply never acted on. **Caveat carried over from that same entry, not yet independently resolved:** the genuine vendor `cdx.ko`/`dpa_app` configures its own KeyGen scheme via FMC/GEC (software-declared byte ranges), not EKFC, and `fill_key_info()`'s `portid` byte is written by software at insert time, not extracted by any hardware field — so this specific mechanism (EKFC `KG_SCH_KN_PORT_ID` causing *silicon's real-time lookup key* to also carry portid first) has not been directly observed on the vendor's own scheme, only inferred by analogy to §2.3's already-established "EKFC and FMC/GEC carry the same information content in different byte orders" design decision. Silicon confirmation of this specific bit is still open (task tracked as wiring FE_ENTER live, see `arch/fman-microcode-210-programming-reference.md` §10.5a).
 
@@ -327,7 +327,7 @@ Bit  Mask        Constant              Width        Field
 
 ### 4.3 Field Selection Rationale
 
-**Target EKFC for ASK2 IPv4 5-tuple:**
+**Target EKFC for FDO IPv4 5-tuple:**
 
 ```
 EKFC = 0x001C0006
@@ -349,7 +349,7 @@ EKFC = 0x801C0006
 
 Six fields, 14 bytes for IPv4. `KG_SCH_KN_PORT_ID` (bit 31) was not part of any prior EKFC hypothesis on this branch (F-159's 0x001C0006, F-161's board-confirmed 0x00180006 for the *separate* cc_test/CC-tree scheme). It is required because the real vendor `cdx.ko` external-hash key always carries a leading ingress-port-id byte (§1.2a) — without it, this branch's ehash records can never byte-match what a vendor-equivalent silicon extraction would produce. Being the highest set bit, PORT_ID lands at buffer offset 0 under the already-confirmed MSB-first descending assembly order (§3.4), ahead of SIP/DIP/PROTO/SPORT/DPORT — exactly the vendor's layout.
 
-**Scope note:** this is the ehash-path scheme (Fork-B, `kernel/ask/oot-modules/ask/ask_flow_offload.c`). It is a *different* KeyGen scheme from cc_test's bare exact-match scheme (F-161's board-confirmed `0x00180006` on hwport 0x11's scheme4) — the two must not be conflated; adding PORT_ID here does not change cc_test's CC-tree EKFC.
+**Scope note:** this is the ehash-path scheme (Fork-B, `kernel/fdo/oot-modules/fdo/fdo_flow_offload.c`). It is a *different* KeyGen scheme from cc_test's bare exact-match scheme (F-161's board-confirmed `0x00180006` on hwport 0x11's scheme4) — the two must not be conflated; adding PORT_ID here does not change cc_test's CC-tree EKFC.
 
 **[CORRECTION — 2026-08-06, SUPERSEDED 2026-08-07/08]** The paragraph below (originally written 2026-08-06) concluded the 13-byte key was "correct as-is" and F-163 should be reverted. That conclusion rested on a since-corrected misreading that `<combine portid="true">` was a GEC/`kgse_gec[]` mechanism — reading vendor's real FMC source (`FMCPCDReader.cpp`/`FMCPCDModel.cpp`/`FMCCModelOutput.cpp`, 2026-08-07) proved `<combine>` builds the KeyGen "extractedOrs"/OR-Data-Vector array (FQID-only), a structurally different mechanism from `KG_SCH_KN_PORT_ID` (EKFC bit 31), which genuinely IS part of the raw comparison key. The 14-byte `PORT_ID|SIP|DIP|PROTO|SPORT|DPORT` format (`EKFC=0x801C0006`, `PORT_ID=0x00` for eth4/port 0x11) is HW-confirmed correct via CRC-64 hash match 3 independent times (2026-08-06 brute force, 2026-08-07 batch test, 2026-08-08 independent re-confirmation). **A properly-EKFC-synced 14-byte key still does not HIT** — PORT_ID/key-format is a CLOSED lead, not the open one. The original 2026-08-06 text is preserved below as the historical record of that intermediate conclusion; do not act on it.
 
@@ -358,15 +358,15 @@ Six fields, 14 bytes for IPv4. `KG_SCH_KN_PORT_ID` (bit 31) was not part of any 
 1. **Board measurement (annotation-hash-match, finally executed 2026-08-06):** captured the real hardware CRC-64 for a known frame on eth4 via `hash_probe`, then brute-forced every plausible key layout (120 field orderings × 6 insertion positions × 256 candidate PORT_ID values = 184,320 combinations) against it. Unique match: `KG_SCH_KN_PORT_ID` extracts `0x00` for eth4, not the raw hw_port_id (`0x11`) this section assumed.
 2. **Vendor's real mechanism, found in the official `/etc/cdx_pcd.xml` (RSR 10.3.0.B1, cross-referenced 2026-08-06):** every distribution's portid byte comes from a `<combine portid="true" offset="16" mask="0xF"/>` NetPCD directive — a **GEC** (Generic Extract Command) software-combine operation, a different register block (`kgse_gec[8]`) from `kgse_ekfc` entirely. Vendor never uses `KG_SCH_KN_PORT_ID` for this. The analogy this section built F-163 on does not hold.
 
-`plans/archive/ASK2-MASTER-PLAN-2026-10-15.md` §2 decision 1 ("EKFC-only, no GEC") means this branch cannot replicate vendor's mechanism regardless of which EKFC value is chosen — but it also doesn't need to: vendor needs portid to disambiguate collisions in `shared="true"` tables serving many ports/schemes at once, while this branch's `fe_ehash` tables are per-scheme, not shared. There is no collision to disambiguate. **The 13-byte key (§3.4, no PORT_ID, `EKFC=0x001C0006`) is correct as-is** — it remains the most rigorously silicon-validated key format this project has (2026-07-13 hardware CRC-64 match, independently re-confirmed 2026-08-06). F-163 (`f212c701`) should be reverted or gated off for the current single-port ehash design; revisit §4.3a's 14-byte/PORT_ID/GEC approach only if this project ever builds genuinely shared multi-scheme tables. Full writeup: `arch/fman-microcode-210-programming-reference.md` §10.5a.
+`plans/archive/ASK2-MASTER-PLAN-2026-10-15.md` (ASK2 in this historical record = FDO) §2 decision 1 ("EKFC-only, no GEC") means this branch cannot replicate vendor's mechanism regardless of which EKFC value is chosen — but it also doesn't need to: vendor needs portid to disambiguate collisions in `shared="true"` tables serving many ports/schemes at once, while this branch's `fe_ehash` tables are per-scheme, not shared. There is no collision to disambiguate. **The 13-byte key (§3.4, no PORT_ID, `EKFC=0x001C0006`) is correct as-is** — it remains the most rigorously silicon-validated key format this project has (2026-07-13 hardware CRC-64 match, independently re-confirmed 2026-08-06). F-163 (`f212c701`) should be reverted or gated off for the current single-port ehash design; revisit §4.3a's 14-byte/PORT_ID/GEC approach only if this project ever builds genuinely shared multi-scheme tables. Full writeup: `arch/fman-microcode-210-programming-reference.md` §10.5a.
 
 **SUPERSEDED 2026-08-07/08:** The `<combine>` = GEC premise above was wrong (see correction at top of this block). The 14-byte `PORT_ID|SIP|DIP|PROTO|SPORT|DPORT` format (`EKFC=0x801C0006`, `PORT_ID=0x00`) is HW-confirmed correct. The 13-byte format is not "correct as-is"; it is superseded. F-163 should NOT be reverted.
 
 ### 4.4 Fields Explicitly Excluded
 
-- **IPSEC_SPI (bit 9):** On non-IPsec frames the parser has no SPI offset in the Parse Result. The extraction reads whatever byte range the SPI slot happens to point at — for TCP, header bytes that vary per connection. The resulting key is unpredictable. ASK2 v1.0 does not offload IPsec flows; bit 9 must remain clear.
+- **IPSEC_SPI (bit 9):** On non-IPsec frames the parser has no SPI offset in the Parse Result. The extraction reads whatever byte range the SPI slot happens to point at — for TCP, header bytes that vary per connection. The resulting key is unpredictable. FDO v1.0 does not offload IPsec flows; bit 9 must remain clear.
 - **IPSEC_NH (bit 8):** Same vulnerability. Must remain clear.
-- **MACDST/MACSRC (bits 30/29):** ASK2 classifies at L3/L4, not L2. Including MACs adds 12 bytes to the key and ties flows to a specific Ethernet peer. Excluded.
+- **MACDST/MACSRC (bits 30/29):** FDO classifies at L3/L4, not L2. Including MACs adds 12 bytes to the key and ties flows to a specific Ethernet peer. Excluded.
 - **VLAN TCI (bits 28/27):** Out of scope for v1.0. Can be added later if per-VLAN flow isolation is required.
 
 ### 4.5 EKDV Default Substitution
@@ -379,7 +379,7 @@ When EKFC requests a field the parser did not populate (e.g. L4 ports on a non-T
 | L4PSRC, L4PDST | `kgse_dv1` | bits [9:8] | `0x0B0B0B0B` |
 | PTYPE1 | *(none)* | *(no slot)* | undocumented |
 
-**PTYPE1 has no default-value slot.** On a non-IP frame that somehow reaches a PTYPE1-enabled scheme, the silicon writes an undocumented value (likely `0x00` for "no IP header decoded"). ASK2 gates the FE path on the parser's IPv4 indication, so non-IP frames do not reach the FE. The flow-insert path rejects `proto == 0` as an additional guard: no inserted flow carries `proto == 0`, so even if a non-IP frame slips through, its key cannot match any entry.
+**PTYPE1 has no default-value slot.** On a non-IP frame that somehow reaches a PTYPE1-enabled scheme, the silicon writes an undocumented value (likely `0x00` for "no IP header decoded"). FDO gates the FE path on the parser's IPv4 indication, so non-IP frames do not reach the FE. The flow-insert path rejects `proto == 0` as an additional guard: no inserted flow carries `proto == 0`, so even if a non-IP frame slips through, its key cannot match any entry.
 
 ## 5. KG Scheme Register Programming
 
@@ -425,7 +425,7 @@ Step 6 is not performed by the mainline driver but is essential for correctness:
 
 ### 5.3 Scheme Mode
 
-For ASK2 AC_CC (FE-VM dispatch):
+For FDO AC_CC (FE-VM dispatch):
 
 ```
 kgse_mode = 0x80000006
@@ -448,7 +448,7 @@ Reference: `fman_keygen.c` lines 569–583.
 
 `kgse_hc` configures FQID distribution only. It does **not** select a hash algorithm. The KeyGen hash algorithm is fixed in silicon: CRC-64, ECMA-182, reflected polynomial `0xC96C5795D7870F42`, seed `~0ULL`, no final XOR.
 
-For ASK2 (ehash lookup, not FQID distribution):
+For FDO (ehash lookup, not FQID distribution):
 - `hash_fqid_count` is irrelevant (FQ distribution is not used); set to 1
 - `hashShift = 0` (use full 64-bit hash result for bucket derivation)
 - `symmetric = false` (direction-distinct flows — what conntrack wants)
@@ -478,7 +478,7 @@ BMI RX → KeyGen (AC_CC: mode=0x80000006, ccbs=0)
 
 1. **The FE-VM requires the per-port workspace pool** (`FmPortSetFESupport`, params page `+0x54`/`+0x58`) — never ported until F-072 (2026-07-15). Every pre-F-072 FE-VM frame carved its workspace at a garbage MURAM offset, corrupting MURAM cumulatively (BMI stall, port deafness, disengage crash). All pre-F-072 FE-VM delivery results are void. Gate A (2026-07-15): pool armed, 600-frame MISS flood survived, first clean disengage in program history.
 2. **The FE-VM has no viable kernel-delivery terminal.** Three ENQ variants failed on silicon: F-070 NIA-mode (fqidEn=0, w1=0x00500002 — zero sustained delivery), F-073 vendor encoding (same), F-073B (fqidEn=1 with FQID written to the DDR miss context — wrong memory space; the ENQ reads the MURAM workspace, not the DDR context). EXIT-DEALLOCATE drops the frame (proven: 100% ping loss); EXIT-without-DEALLOCATE leaves the frame stranded in the BMI FIFO (no scheme-NIA fallback exists in AC_CC mode — watchdog reset).
-3. **The vendor never asks the FE-VM to deliver MISS frames.** The production CDX/ASK topology (RSR 10.3.0.B1 `cdx_pcd.xml` + 999-patch) resolves MISS at the CC-lookup layer, falling through to the KG-computed distribution FQID. The FE-VM opcode machinery executes only on HIT.
+3. **The vendor never asks the FE-VM to deliver MISS frames.** The production CDX / NXP ASK topology (RSR 10.3.0.B1 `cdx_pcd.xml` + 999-patch) resolves MISS at the CC-lookup layer, falling through to the KG-computed distribution FQID. The FE-VM opcode machinery executes only on HIT.
 
 The CONT_LOOKUP pass-through (numKeys=0 → miss-AD → kernel FQ) is silicon-proven: build 28809182051 (2026-07-06) — ping 3/3, **zero QMan errors**, clean disengage; M2 gate **7.37 Gbps / 0.16% CPU**. The group table costs 2–3 extra MURAM fetches per frame; that cost buys the only proven MISS→kernel mechanism on 210.10.1.
 

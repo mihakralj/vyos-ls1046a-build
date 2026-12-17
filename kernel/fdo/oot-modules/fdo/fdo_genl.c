@@ -6,12 +6,12 @@
  * PR5 (M1.1) wires the remaining 7 UAPI commands as enumerated stubs
  * that log + return -EOPNOTSUPP via printk_ratelimited, so that
  * `genl ctrl-list -f fdo` enumerates all 8 ops and userspace tooling
- * (askd, ask-cli) can introspect what this build supports without
+ * (ynl, vyos-offload-fdo) can introspect what this build supports without
  * trial-and-error round-trips. Each later PR replaces the eopnotsupp
  * wiring with the real handler when its subsystem lands (PR7: flows,
  * PR16a: SAs, plus dedicated PRs for SET_POLICER / GET_MURAM).
  *
- * See specs/ask2-rewrite-spec.md §7 for the protocol design.
+ * See specs/fdo-rewrite-spec.md §7 for the protocol design.
  */
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -93,7 +93,7 @@ int            err;
 int fdo_genl_dump_one_cb(struct fdo_flow *f, void *arg);
 
 /* ------------------------------------------------------------------------- */
-/* Per-op generic-netlink dispatch table (ASK2-MASTER-PLAN §4.7).            */
+/* Per-op generic-netlink dispatch table (FDO-MASTER-PLAN §4.7).            */
 /*                                                                            */
 /* Full genl_ops with per-op .policy / .maxattr under strict validation      */
 /* (.validate = 0) so each command validates against its own attribute set   */
@@ -374,7 +374,7 @@ err:
 /*                                                                            */
 /* Returns the FMan PCD MURAM budget as a nested FDO_ATTR_MURAM set.           */
 /* Production equivalent of the fman_pcd debugfs muram_budget node: the        */
-/* "no debugfs in production" plan (plans/ASK2-PRODUCTION-ARCHITECTURE.md)     */
+/* "no debugfs in production" plan (plans/FDO-PRODUCTION-ARCHITECTURE.md)     */
 /* requires this info be reachable over genl, not /sys/kernel/debug.           */
 /*                                                                            */
 /* The kernel-side data already exists (fman_pcd_get_muram_budget() +          */
@@ -462,7 +462,7 @@ err:
 /* committed burst. The genl request carries a nested FDO_ATTR_POLICER set    */
 /* (port-id, rate-bps, burst-bytes) per kernel/fdo/uapi/fdo.yaml.             */
 /*                                                                            */
-/* Phase 1 (plans/ASK2-PRODUCTION-ARCHITECTURE.md): genl is the production    */
+/* Phase 1 (plans/FDO-PRODUCTION-ARCHITECTURE.md): genl is the production    */
 /* control surface; this replaces any future debugfs policer knob. The        */
 /* implementation is a thin wire of the already-exported kernel API — no      */
 /* silicon encode logic lives in fdo.ko.                                      */
@@ -501,7 +501,7 @@ fdo_pr_info("genl family unregistered\n");
 /* PR5 stub doit/dumpit shared by the seven not-yet-implemented commands.    */
 /*                                                                            */
 /* The ratelimit (printk_ratelimited default: 10 messages per 5s) is          */
-/* deliberately generous so a misconfigured askd hammering an unsupported    */
+/* deliberately generous so a misconfigured caller hammering an unsupported  */
 /* command does not flood dmesg, but the FIRST hit is always visible. PRs    */
 /* that implement a command MUST replace its eopnotsupp doit/dumpit wiring   */
 /* with the real handler — the ratelimit hides duplicates but never the      */

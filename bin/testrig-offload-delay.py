@@ -12,16 +12,16 @@ share of the flow:
   A flow that never shows a software-rate burst (vendor cmm offloads within the first frames) reports
   delay_s 0.0 with its kernel_frames count.
 
-Kernel RX counter: ASK2 (.185) /sys/class/net/eth3/statistics/rx_packets; vendor (.106 OpenWrt)
+Kernel RX counter: FDO (.185) /sys/class/net/eth3/statistics/rx_packets; vendor (.106 OpenWrt)
 `ethtool -S eth3` "rx packets [TOTAL]" (the netdev counter also counts fast-path frames there).
 
---method pcap (ask2 only) counts kernel-received frames with tcpdump on eth3 (-Q in, filtered on the trial's source
-port) instead of the netdev counter. Use it whenever the delay may be short: ASK2 folds the silicon counters of
+--method pcap (fdo only) counts kernel-received frames with tcpdump on eth3 (-Q in, filtered on the trial's source
+port) instead of the netdev counter. Use it whenever the delay may be short: FDO folds the silicon counters of
 offloaded flows into rx_packets in ~3 s batches, and those jumps look like a software burst. Frames forwarded in
 hardware never reach the tap, so delay = last kernel frame - first kernel frame and kernel_frames = frames seen.
 
-Usage: bin/testrig-offload-delay.py [--kind ask2|vendor] [--proto tcp|udp] [--v6] [--trials N] [--rate 200M] [--method counter|pcap]
-Defaults match the quick protocol rig: ask2 = vyos@192.168.1.185, vendor = root@192.168.1.106 + netns n106.
+Usage: bin/testrig-offload-delay.py [--kind fdo|vendor] [--proto tcp|udp] [--v6] [--trials N] [--rate 200M] [--method counter|pcap]
+Defaults match the quick protocol rig: fdo = vyos@192.168.1.185, vendor = root@192.168.1.106 + netns n106.
 """
 import argparse, json, os, random, statistics, subprocess, sys, time
 
@@ -65,7 +65,7 @@ def analyse(samples):
     off = next((t for t, v in pps if t > on + 0.3 and v < lo and t + HOLD_S <= end
                 and all(w < lo for u, w in pps if t <= u <= t + HOLD_S)), None)
     if off is not None:
-        # ASK2 folds the silicon counters of offloaded flows into eth3's rx_packets in 3 s batches, so
+        # FDO folds the silicon counters of offloaded flows into eth3's rx_packets in 3 s batches, so
         # only the span from the first software burst to the hand-over is the kernel's own traffic
         frames = max(0, round(sum(n for t, n, dt in d if on - 0.1 <= t <= off + 0.05) - base * (off - on)))
     return dict(base_pps=round(base), sw_pps=round(peak), kernel_frames=frames,
@@ -97,7 +97,7 @@ def pcap_trial(a, dut, src, dst, n):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--kind', default='ask2', choices=['ask2', 'vendor'])
+    ap.add_argument('--kind', default='fdo', choices=['fdo', 'ask2', 'vendor'])
     ap.add_argument('--proto', default='tcp', choices=['tcp', 'udp'])
     ap.add_argument('--v6', action='store_true')
     ap.add_argument('--trials', type=int, default=5)
@@ -108,12 +108,14 @@ def main():
     ap.add_argument('--out')
     ap.add_argument('--dump', help='write the raw samples of each trial to FILE (JSON lines)')
     a = ap.parse_args()
+    if a.kind == 'ask2':
+        a.kind = 'fdo'
     dut = a.dut or ('root@192.168.1.106' if a.kind == 'vendor' else 'vyos@192.168.1.185')
     ns = 'sudo ip netns exec n106 ' if a.kind == 'vendor' else ''
     src, dst = ('fd99:1::112', 'fd99:2::113') if a.v6 else ('10.99.1.112', '10.99.2.113')
     res = []
-    if a.method == 'pcap' and a.kind != 'ask2':
-        sys.exit('--method pcap is ask2 only')
+    if a.method == 'pcap' and a.kind != 'fdo':
+        sys.exit('--method pcap is fdo only')
     for n in range(a.trials):
         if a.method == 'pcap':
             res.append(pcap_trial(a, dut, src, dst, n))

@@ -40,7 +40,7 @@ on:
         required: false
         default: false
       kunit:
-        description: 'KUnit debug build (opt-in): enable CONFIG_KUNIT + FMan PCD suites in the kernel (they run at boot and emit KTAP), compile the ask_kunit.ko OOT test harness, and enable CONFIG_DEBUG_LIST/PROVE_RCU/PROVE_LOCKING for ASK2 invariant stress (CR-004, CR-009, CR-010). Production images must leave this false — none of this is applied to production builds.'
+        description: 'KUnit debug build (opt-in): enable CONFIG_KUNIT + FMan PCD suites in the kernel (they run at boot and emit KTAP), compile the fdo_kunit.ko OOT test harness, and enable CONFIG_DEBUG_LIST/PROVE_RCU/PROVE_LOCKING for FDO invariant stress (CR-004, CR-009, CR-010). Production images must leave this false — none of this is applied to production builds.'
         type: boolean
         required: false
         default: false
@@ -97,9 +97,9 @@ jobs:
     runs-on: ${{ inputs.runs_on || 'ARM64-runner2' }}
     permissions:
       contents: write
-    # Single-image build: there is one ISO. The ask.ko / VPP dataplanes ship
+    # Single-image build: there is one ISO. The fdo.ko / VPP dataplanes ship
     # dormant in it and are switched at runtime (set interfaces ethernet ethN
-    # offload ask / set vpp settings), not selected at build time. The FLAVOR
+    # offload ipv4|ipv6 / set vpp settings), not selected at build time. The FLAVOR
     # env var was removed 2026-07-26. See plans/DUAL-DATAPLANE.md.
     # No `container:` — the workflow runs its build steps in the persistent Trixie
     # chroot on the native ARM64 runner, avoiding a Docker dependency while keeping
@@ -320,13 +320,9 @@ jobs:
           python3 bin/test-fixups.sh
           bin/ci-setup-kernel.sh
 
-      # ASK2 (rewrite-in-progress): the legacy ASK 1.x build steps
-      # (Consume prebuilt ASK kernel, Setup ASK fast-path kernel) were
-      # removed on the ask20 branch. Until ASK2 components land
-      # (ask.ko, ask_bridge.ko, askd, ask-load, libask_fci) per
-      # specs/ask2-rewrite-spec.md, the single image ships
-      # without ASK userspace or an SDK kernel; ASK engages at runtime
-      # (set system offload ask) once those components are built in.
+      # FDO (formerly ASK2): the legacy NXP ASK 1.x build steps were removed;
+      # FDO (fdo.ko) per specs/fdo-rewrite-spec.md engages at runtime
+      # (set interfaces ethernet ethN offload ipv4|ipv6).
 
       - name: Compile Mono DTB from DTS (always rebuild from source)
         run: bin/ci-compile-mono-dtb.sh
@@ -368,8 +364,8 @@ jobs:
         env:
           # KUnit debug build (opt-in): forwarded to ci-setup-kernel.sh's
           # injected post-defconfig block (kernel CONFIG_KUNIT etc.) and to
-          # bin/ci-build-packages.sh -> kernel/ask/.../ci-build.sh which
-          # additionally compiles ask_kunit.ko. Production builds never set
+          # bin/ci-build-packages.sh -> kernel/fdo/.../ci-build.sh which
+          # additionally compiles fdo_kunit.ko. Production builds never set
           # this and stay byte-identical.
           KUNIT: ${{ inputs.kunit }}
           # KASAN reaches build-kernel.sh's post-defconfig block and the kernel
@@ -379,7 +375,7 @@ jobs:
           # with no build id, so a rebuilt kernel keeps the SAME apt version and
           # the persistent chroot's apt install is a no-op -> the ISO shipped the
           # PREVIOUS run's vmlinuz (stale kernel + old signing key) against a
-          # fresh squashfs/ask.ko. Expose BUILD_VERSION so bindeb-pkg can embed a
+          # fresh squashfs/fdo.ko. Expose BUILD_VERSION so bindeb-pkg can embed a
           # monotonic per-build suffix and force apt to upgrade every run.
           BUILD_VERSION: ${{ steps.set_env_variables.outputs.build_version }}
         run: bin/ci-build-packages.sh

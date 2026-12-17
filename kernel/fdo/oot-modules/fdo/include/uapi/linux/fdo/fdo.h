@@ -12,7 +12,7 @@
  * that matters: the legacy stack made userspace push flows; the modern
  * stack lets the kernel pull them through standard infrastructure.
  *
- * See specs/ask2-rewrite-spec.md §7 for the full protocol.
+ * See specs/fdo-rewrite-spec.md §7 for the full protocol.
  */
 #ifndef _UAPI_LINUX_FDO_H
 #define _UAPI_LINUX_FDO_H

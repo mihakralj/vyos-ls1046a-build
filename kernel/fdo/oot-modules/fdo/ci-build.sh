@@ -41,7 +41,7 @@ PKG_DIR="${2:?PKG_DIR required as \$2}"
 # bindeb-pkg chain has wiped Module.symvers from the original kernel
 # source dir. The snapshot is created by build-kernel.sh AFTER bindeb-pkg
 # successfully produces linux-headers-*-vyos_*_arm64.deb (see the
-# "ASK2 v2 post-bindeb-pkg headers snapshot" block injected by
+# "FDO v2 post-bindeb-pkg headers snapshot" block injected by
 # bin/ci-setup-kernel.sh).
 #
 # Snapshot layout:
@@ -225,9 +225,9 @@ done
 # ${GITHUB_WORKSPACE}/ask-persistent-keys path). Image 2323 had same CN but
 # different SKIDs and failed at insmod with "Key was rejected by service".
 PERSISTENT_X509="${GITHUB_WORKSPACE:?GITHUB_WORKSPACE required}/ask-persistent-keys/signing_key.x509"
-[ -f "$PERSISTENT_X509" ] || { echo "FATAL: persistent ASK signing cert missing: $PERSISTENT_X509"; exit 1; }
+[ -f "$PERSISTENT_X509" ] || { echo "FATAL: persistent module signing cert missing: $PERSISTENT_X509"; exit 1; }
 if ! cmp -s "$PERSISTENT_X509" "$KSRC/certs/signing_key.x509"; then
-    echo "FATAL: ASK signing cert mismatch: persistent=$PERSISTENT_X509 snapshot=$KSRC/certs/signing_key.x509"
+    echo "FATAL: module signing cert mismatch: persistent=$PERSISTENT_X509 snapshot=$KSRC/certs/signing_key.x509"
     exit 1
 fi
 ASK_SIGNER_SKID=$(openssl x509 -in "$PERSISTENT_X509" -inform DER -noout \

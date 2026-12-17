@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - kunit suite for fdo_flow.c (PR7 / M1.3)
+ * FDO - kunit suite for fdo_flow.c (PR7 / M1.3)
  *
  * Validates the rhashtable + RCU + u64_stats_sync software flow table
  * without touching hardware. Each test creates its own fdo_flow_table
@@ -502,7 +502,7 @@ static void fdo_flow_test_default_table_unused_until_init(struct kunit *test)
 {
 /*
  * The module init wires fdo_flow_init() which populates the
- * default table — but in the kunit harness ask.ko's module_init
+ * default table — but in the kunit harness fdo.ko's module_init
  * has not run, so fdo_flow_default_table() returns NULL. This is
  * a contract test: every genl handler that consumes
  * fdo_flow_default_table() MUST cope with a NULL return without
@@ -525,7 +525,7 @@ KUNIT_SUCCEED(test);
 
 /*
  * Regression guard for the hw_flow_id namespace collision (consolidated in
- * plans/ASK2-MASTER-PLAN.md §9, fixed 2026-07-26).
+ * plans/FDO-MASTER-PLAN.md §9, fixed 2026-07-26).
  *
  * SW-fallback ids and real HW cookies share one u32 space and both start at
  * 1: xa_alloc(..., XA_LIMIT(1, U32_MAX), ...) hands out 1, 2, 3... for real

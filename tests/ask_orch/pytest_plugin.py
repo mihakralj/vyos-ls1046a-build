@@ -88,6 +88,9 @@ def pytest_configure(config):
             "ASK_TARGET_IP",
             "ASK_LAB_DUT",
             "ASK_DUT_KIND",
+            "FDO_DUT",
+            "FDO_KIND",
+            "FDO_INCLUDE_NON_FDO",
             "ASK_RUNNER_ROLE",
             "ASK_RUNNER_NETNS",
             "ASK_SUITE_SHA256",
@@ -131,6 +134,19 @@ def pytest_configure(config):
 @pytest.hookimpl(optionalhook=True)
 def pytest_configure_node(node):
     node.workerinput["ask_run_dir"] = str(node.config._ask_run_dir)
+
+
+def _resolve_include_non_fdo():
+    fdo_inc = os.environ.get("FDO_INCLUDE_NON_FDO", "")
+    for old_name in ("ASK_INCLUDE_NON_ASK", "ASK_INCLUDE_NON_FDO"):
+        old_val = os.environ.get(old_name, "")
+        if fdo_inc and old_val and fdo_inc != old_val:
+            raise ValueError(
+                f"Conflicting FDO_INCLUDE_NON_FDO={fdo_inc!r} and {old_name}={old_val!r}"
+            )
+        if not fdo_inc and old_val:
+            fdo_inc = old_val
+    return fdo_inc
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
@@ -182,13 +198,21 @@ def pytest_collection_modifyitems(config, items):
                     func_only=True,
                 )
             )
-    # Only tests that exercise ASK2 are kept. The imported upstream scenarios
+    # Only tests that exercise FDO are kept. The imported upstream scenarios
     # need the DUT UART agent and CDX/KASAN interfaces; the generic checks do
-    # not touch the offload. ASK_INCLUDE_NON_ASK=1 restores them for collection.
-    if os.environ.get("ASK_INCLUDE_NON_ASK") != "1":
-        dropped = [item for item in items if not item.get_closest_marker("ask2")]
+    # not touch the offload. FDO_INCLUDE_NON_FDO=1 (fallback ASK_INCLUDE_NON_ASK=1)
+    # restores them for collection.
+    fdo_inc = _resolve_include_non_fdo()
+    if fdo_inc != "1":
+        dropped = [
+            item for item in items
+            if not (item.get_closest_marker("fdo") or item.get_closest_marker("ask2"))
+        ]
         if dropped:
-            items[:] = [item for item in items if item.get_closest_marker("ask2")]
+            items[:] = [
+                item for item in items
+                if (item.get_closest_marker("fdo") or item.get_closest_marker("ask2"))
+            ]
             config.hook.pytest_deselected(items=dropped)
     # pytest applies -k/-m inside this hook. Mark first; validate only the
     # remaining selection so `-m host -n auto` never reserves the bench.

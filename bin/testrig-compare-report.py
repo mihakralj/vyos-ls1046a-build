@@ -32,9 +32,9 @@ def cell(r):
 
 def main(d):
     summ, lat, cps = load(d)
-    out = [f'# ASK2 vs NXP ASK on the Mono DK ({os.path.basename(d)})', '']
+    out = [f'# FDO vs NXP ASK on the Mono DK ({os.path.basename(d)})', '']
     out += ['## Stateful firewall, offloaded (8k sessions, both directions, PDR ≤ 0.5 %, mean of 3)', '',
-            '| Size | cmm as shipped | ASK master tuned | ASK2 | ASK2 HW share | ASK2 MAC RX drops eth3 / eth4 |',
+            '| Size | cmm as shipped | ASK master tuned | FDO | FDO HW share | FDO MAC RX drops eth3 / eth4 |',
             '|---|---|---|---|---|---|']
     for s in ('64', '570', '1518', 'imix'):
         r = summ.get(('firewall', s))
@@ -45,7 +45,7 @@ def main(d):
     for label, title in (('offloaded', 'Latency, firewall offloaded'), ('kernel', 'Latency, routing on the kernel path')):
         rows = [x for x in lat if x.get('path') == label]
         out += ['', f'## {title} (µs, p50 / p99)', '',
-                '| Load | ASK master tuned, eth3→eth4 | ASK2 per direction (half RTT) | ASK2 round trip | ASK2 probes ok / lost |',
+                '| Load | ASK master tuned, eth3→eth4 | FDO per direction (half RTT) | FDO round trip | FDO probes ok / lost |',
                 '|---|---|---|---|---|']
         for x in rows:
             l = x['load_pct']
@@ -55,12 +55,12 @@ def main(d):
         if not rows:
             out.append('| | | not measured | | |')
     out += ['', '## Kernel path, not offloaded (PDR ≤ 0.5 %)', '',
-            '| Test | ASK master tuned | ASK2, ASK disengaged | ASK2, ASK engaged (miss path) |', '|---|---|---|---|']
+            '| Test | ASK master tuned | FDO, FDO disengaged | FDO, FDO engaged (miss path) |', '|---|---|---|---|']
     for kind, s, name in (('bidir', '64', 'Routing, 64 B'), ('bidir', 'imix', 'Routing, IMIX'), ('1flow', '64', 'Routing, 1 flow')):
         out.append(f"| {name} | {THEIR_KPATH[(kind, s)]} | {cell(summ.get((f'kpath-off-{kind}', s)))} "
                    f"| {cell(summ.get((f'kpath-engaged-{kind}', s)))} |")
     out += ['', '## Connections (stateful firewall)', '',
-            '| Test | ASK master tuned | ASK2 achieved | failed | held alive | client retransmits | DUT conntrack drops / after | Verdict |',
+            '| Test | ASK master tuned | FDO achieved | failed | held alive | client retransmits | DUT conntrack drops / after | Verdict |',
             '|---|---|---|---|---|---|---|---|']
     for x in cps:
         ok = x['failed'] == 0 and x['hold_alive'] == x['hold'] and x['cps'] >= 0.99 * x['rate'] and x['client_retrans_pct'] <= 0.1

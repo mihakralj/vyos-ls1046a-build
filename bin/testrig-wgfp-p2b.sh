@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# testrig-wgfp-p2b.sh — P2b-1 real-peer fast path throughput (plans/ASK2-WIREGUARD-FASTPATH-PLAN.md).
+# testrig-wgfp-p2b.sh — P2b-1 real-peer fast path throughput (plans/FDO-WIREGUARD-FASTPATH-PLAN.md).
 # Prereq: image with patches 4013-4017, a live tunnel (KEEP=1 bin/testrig-wireguard.sh setup wg-v4), cold boot.
 # 4 TCP flows dell1 (cport 41001+k) -> dell2 wg0:5241+k are steered by ehash records to the 4 sink FQs; the
 # wireguard hook seals them with the real peer keypair. Env: DUR=20 FLOWS=4 TBLS="0 2 3" OUT=csv

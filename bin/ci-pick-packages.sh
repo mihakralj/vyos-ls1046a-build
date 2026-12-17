@@ -60,7 +60,7 @@ ls -alh packages
 
 ### Validate critical packages are present — no silent fallback to upstream
 #
-# ASK2 (rewrite-in-progress): the legacy ASK-consume branch
+# FDO (rewrite-in-progress): the legacy ASK-consume branch
 # (ASK_KERNEL_TAG → packages.chroot/) was removed on the ask20 branch.
 # The kernel is always built locally and staged under packages/.
 KERNEL_PKGS=$(find packages -name 'linux-image-*.deb' ! -name '*-dbg*' | wc -l)
@@ -86,8 +86,8 @@ echo "### Package validation OK: $KERNEL_PKGS kernel image package(s) in package
 # only discover the omission after USB-booting the device. fdo.ko is built
 # unconditionally in every single-image build (the ask-only gate was retired
 # 2026-06-14) and ships dormant; see bin/ci-build-packages.sh.
-ASK_MOD_PKGS=$(find packages -name 'vyos-fdo-modules-*.deb' | wc -l)
-if [ "$ASK_MOD_PKGS" -eq 0 ]; then
+FDO_MOD_PKGS=$(find packages -name 'vyos-fdo-modules-*.deb' | wc -l)
+if [ "$FDO_MOD_PKGS" -eq 0 ]; then
     echo ""
     echo "###############################################################"
     echo "### FATAL: no vyos-fdo-modules-*.deb in packages/           ###"
@@ -96,7 +96,7 @@ if [ "$ASK_MOD_PKGS" -eq 0 ]; then
     echo ""
     exit 1
 fi
-echo "### FDO OOT validation OK: $ASK_MOD_PKGS FDO OOT module .deb(s) in packages/"
+echo "### FDO OOT validation OK: $FDO_MOD_PKGS FDO OOT module .deb(s) in packages/"
 find packages -name 'vyos-fdo-modules-*.deb' -exec ls -lh {} \;
 
 ### T-OA-B1: Enforce full required-package gate across all locally built .debs

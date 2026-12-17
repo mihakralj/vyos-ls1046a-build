@@ -38,7 +38,7 @@ done
 TOKEN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 [[ $TOKEN =~ ^[0-9a-f]{32}$ ]] || { echo "ERROR: cannot generate owner token" >&2; exit 1; }
 BR="brt${TOKEN:0:8}"
-OWNER="ask2wan-${TOKEN:0:16}-br"
+OWNER="fdowan-${TOKEN:0:16}-br"
 TEMP="wn${TOKEN:0:10}"
 SERVER_DIR="/tmp/wgrig-srv-$TOKEN-br"
 LEASE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/testrig-dut2-bridge"

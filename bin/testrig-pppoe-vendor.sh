@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PPPoE session on the OpenWrt vendor DUT for the pppoe-* cells of testrig-offload-quick.sh.
-# Same shape as the ASK2 rig (the ASK2 session is gen1 root ns <-> ASK2 DUT eth3 as pppoe10):
+# Same shape as the FDO rig (the FDO session is gen1 root ns <-> FDO DUT eth3 as pppoe10):
 #   up      pppoe-server inside gen1's VENDOR_NS netns (port facing the vendor DUT) and a runtime pppd
 #           client on the vendor DUT eth3 named pppoe10; the /etc/ppp/ip-up.d + ipv6-up.d hooks on gen1 run
 #           in pppd's netns, so they build the table-150 policy routes for that session by themselves.
@@ -25,9 +25,9 @@ status(){
 
 up(){
   if ! $D1 "test -f $SRV_PID && sudo kill -0 \$(cat $SRV_PID) 2>/dev/null"; then
-    $D1 "sudo ip netns exec $NS /usr/sbin/pppoe-server -k -g $PPPOE_PLUGIN -I $D1_IF -L 10.99.50.1 -R 10.99.50.10 -N 10 -C ASK2-TESTRIG-VENDOR -X $SRV_PID -O /etc/ppp/pppoe-server-options" || { echo "pppoe-server start failed"; return 1; }
+    $D1 "sudo ip netns exec $NS /usr/sbin/pppoe-server -k -g $PPPOE_PLUGIN -I $D1_IF -L 10.99.50.1 -R 10.99.50.10 -N 10 -C FDO-TESTRIG-VENDOR -X $SRV_PID -O /etc/ppp/pppoe-server-options" || { echo "pppoe-server start failed"; return 1; }
   fi
-  # same credentials as the ASK2 session; read from the server's secrets file, not echoed
+  # same credentials as the FDO session; read from the server's secrets file, not echoed
   local pw; pw=$($D1 "sudo awk -v u='$PPPOE_USER' '{n=\$1; gsub(/\"/, \"\", n)} n == u {print \$3}' /etc/ppp/chap-secrets" | tr -d '"')
   [ -n "$pw" ] || { echo "no $PPPOE_USER secret in gen1's /etc/ppp/chap-secrets"; return 1; }
   if ! $V "ip link show $IFN >/dev/null 2>&1"; then
@@ -37,7 +37,7 @@ up(){
   $V "ip -4 addr show $IFN | grep -q 'peer 10.99.50.1'" || { echo "session did not come up; see the DUT /tmp/pppoe10.log"; $V "tail -15 /tmp/pppoe10.log"; return 1; }
   $V "ip -6 route replace fd99:50::/64 dev $IFN"
   # fw4's forward chain only knows the lab zone ports; without this rule pppoe10 traffic hits handle_reject
-  $V "nft -a list chain inet fw4 forward | grep -q ask2q-pppoe || { nft insert rule inet fw4 forward iifname $IFN accept comment ask2q-pppoe; nft insert rule inet fw4 forward oifname $IFN accept comment ask2q-pppoe; }"
+  $V "nft -a list chain inet fw4 forward | grep -q fdoq-pppoe || { nft insert rule inet fw4 forward iifname $IFN accept comment fdoq-pppoe; nft insert rule inet fw4 forward oifname $IFN accept comment fdoq-pppoe; }"
   status
   $V "ping -c2 -W2 10.99.50.1 >/dev/null 2>&1" && echo "ping v4 ok" || echo "ping v4 FAILED"
   $D1 "sudo ip netns exec $NS ping -c2 -W2 -I 10.99.50.1 10.99.2.113 >/dev/null 2>&1" && echo "gen1->gen2 over the session v4 ok" || echo "gen1->gen2 v4 FAILED"
@@ -45,7 +45,7 @@ up(){
 }
 
 down(){
-  $V "for h in \$(nft -a list chain inet fw4 forward | sed -n 's/.*ask2q-pppoe.*# handle \\([0-9]*\\)/\\1/p'); do nft delete rule inet fw4 forward handle \$h; done; true"
+  $V "for h in \$(nft -a list chain inet fw4 forward | sed -n 's/.*fdoq-pppoe.*# handle \\([0-9]*\\)/\\1/p'); do nft delete rule inet fw4 forward handle \$h; done; true"
   $V "p=\$(pidof pppd); [ -n \"\$p\" ] && kill \$p; sleep 2; ip link show $IFN 2>&1 | head -1"
   $D1 "test -f $SRV_PID && sudo kill \$(cat $SRV_PID); sleep 1; sudo ip netns exec $NS ip -br link | grep -c ppp"
 }

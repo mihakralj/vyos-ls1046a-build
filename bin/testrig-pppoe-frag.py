@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""1500 -> 1492 fragmentation probe across the PPPoE session (ASK2 or vendor DUT).
+"""1500 -> 1492 fragmentation probe across the PPPoE session (FDO or vendor DUT).
 
 dell2 sends N UDP datagrams that are exactly 1500 bytes of IP (LAN MTU), through the DUT, into the
 PPPoE session toward dell1 (MTU 1492). The DUT must fragment (or punt). Three cases:
@@ -13,12 +13,12 @@ DUT FragCreates is printed for information only: the vendor's patched kernel cou
 fragmentation there too, so it does not separate software from hardware.
 
 Concurrent flows: run two copies with INSTANCE=0 and INSTANCE=1 (distinct ports and 5-tuples).
-Usage: bin/testrig-pppoe-frag.py ask2|vendor [count] [pps] [case,case,...]
+Usage: bin/testrig-pppoe-frag.py fdo|ask2|vendor [count] [pps] [case,case,...]
 Cases: v4-j2000/3000/3500 and v6-j2000/3000/3500 (jumbo ingress; set MTU 3600 on the LAN port and gen2 first), ctl-v4-1000 ctl-v6-1000 (controls that need no fragmentation), v4-dfclear v4-dfset v6, and the
 -warm variants, which first offload the flow with small datagrams so the oversize ones hit a live record.
-Needs the PPPoE session up (ASK2: dell1 root ns, or RIG_NS=<netns> for the second DUT; vendor:
+Needs the PPPoE session up (FDO: dell1 root ns, or RIG_NS=<netns> for the second DUT; vendor:
 bin/testrig-pppoe-vendor.sh up).
-Hosts and key: bin/testrig-env.sh (GEN1, GEN2, ASK2_DUT, VENDOR_DUT, RIG_KEY, VENDOR_NS); RUN_ON=gen2 runs
+Hosts and key: bin/testrig-env.sh (GEN1, GEN2, FDO_DUT, VENDOR_DUT, RIG_KEY, VENDOR_NS); RUN_ON=gen2 runs
 the gen2 side locally.
 """
 import subprocess
@@ -32,7 +32,9 @@ import testrig_env  # noqa: E402
 KIND = sys.argv[1] if len(sys.argv) > 1 else ""
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 6000
 PPS = int(sys.argv[3]) if len(sys.argv) > 3 else 500
-if KIND not in ("ask2", "vendor"):
+if KIND == "ask2":
+    KIND = "fdo"
+if KIND not in ("fdo", "vendor"):
     sys.exit(__doc__)
 
 CFG = testrig_env.load()
@@ -45,9 +47,9 @@ if KIND == "vendor":
     NS = f"sudo ip netns exec {CFG['VENDOR_NS']} "
     DUT = testrig_env.require(CFG, "VENDOR_DUT")
 else:
-    # RIG_NS: the generator ports facing this DUT live in that netns (second ASK2 DUT)
+    # RIG_NS: the generator ports facing this DUT live in that netns (second FDO DUT)
     NS = f"sudo ip netns exec {os.environ['RIG_NS']} " if os.environ.get("RIG_NS") else ""
-    DUT = testrig_env.require(CFG, "ASK2_DUT")
+    DUT = testrig_env.require(CFG, "FDO_DUT")
 # INSTANCE=n shifts the receiver port and the warm source ports so several instances can run at once
 # (concurrent-flow case); the per-instance share/reasm figures then include the other instances' frames.
 INST = int(os.environ.get("INSTANCE", "0"))
@@ -208,7 +210,7 @@ CASES = [("ctl-v4-1000", "4", "dfclear", "10.99.50.1", 972),  # control: fits th
          ("v6", "6", "default", "fd99:50::1", 1452),
          ("v4-dfclear-warm", "4", "dfclear", "10.99.50.1", 1472, 5990),  # flow already offloaded
          ("v6-warm", "6", "default", "fd99:50::1", 1452, 5991),
-         # R1 jumbo ingress: the LAN port and gen2 need MTU >= the IP size first (ASK range is 1280-3600)
+         # R1 jumbo ingress: the LAN port and gen2 need MTU >= the IP size first (FDO range is 1280-3600)
          ("v4-j2000", "4", "dfclear", "10.99.50.1", 1972), ("v6-j2000", "6", "default", "fd99:50::1", 1952),
          ("v4-j3000", "4", "dfclear", "10.99.50.1", 2972), ("v6-j3000", "6", "default", "fd99:50::1", 2952),
          ("v4-j3500", "4", "dfclear", "10.99.50.1", 3472), ("v6-j3500", "6", "default", "fd99:50::1", 3452)]

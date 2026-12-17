@@ -13,8 +13,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testrig-env.sh"
 . "$HERE/testrig-parity-profile.sh"
 export RIG_PARITY=1 PARITY_MTU=9000
-rig_require GEN1 GEN2 ASK2_DUT VENDOR_DUT PARITY_REFERENCE_DIR \
-  PARITY_ASK2_COLD_BOOT_ID PARITY_VENDOR_COLD_BOOT_ID \
+rig_require GEN1 GEN2 FDO_DUT VENDOR_DUT PARITY_REFERENCE_DIR \
+  PARITY_FDO_COLD_BOOT_ID PARITY_VENDOR_COLD_BOOT_ID \
   BR_G1_IPV4 BR_G2_IPV4 BR_G1_IPV6 BR_G2_IPV6 \
   JUMBO_G1_VLAN4 JUMBO_G2_VLAN4 JUMBO_G1_VLAN6 JUMBO_G2_VLAN6 JUMBO_BPID
 
@@ -66,7 +66,7 @@ flock -n 9 || fail "a DUT2 matrix adapter owns the rig"
 if pgrep -f '[b]ash (.*/)?testrig-offload-quick.sh' >/dev/null; then
   fail "another quick harness is running"
 fi
-LEASE="${XDG_STATE_HOME:-$HOME/.local/state}/testrig-ask2-jumbo/lease"
+LEASE="${XDG_STATE_HOME:-$HOME/.local/state}/testrig-fdo-jumbo/lease"
 [[ ! -e $LEASE && ! -L $LEASE ]] || fail "a VyOS jumbo lease already exists: $LEASE"
 
 umask 077
@@ -75,7 +75,7 @@ python3 "$HERE/testrig_parity.py" profile "$RUN_DIR/protocol.json"
 python3 "$HERE/testrig_jumbo_parity.py" reference "$PARITY_REFERENCE_DIR/protocol.json"
 sha256sum --check "$PARITY_REFERENCE_DIR/harness.sha256" > "$RUN_DIR/reference-hashes.txt" ||
   fail "reference harness changed"
-sha256sum "$HERE"/testrig{-paired-jumbo.sh,-ask2-9k.sh,-vendor-jumbo.sh,-jumbo-snapshot.sh,-vendor-mtu.sh,-vendor-jumbo-nft.sh,-gen-tune.sh,-offload-quick.sh,-parity-profile.sh,-env.sh,_parity.py,_jumbo_parity.py,_iperf.py,_wg_validation.py,-wg-server.py,-wgfp-stop.py} \
+sha256sum "$HERE"/testrig{-paired-jumbo.sh,-fdo-9k.sh,-vendor-jumbo.sh,-jumbo-snapshot.sh,-vendor-mtu.sh,-vendor-jumbo-nft.sh,-gen-tune.sh,-offload-quick.sh,-parity-profile.sh,-env.sh,_parity.py,_jumbo_parity.py,_iperf.py,_wg_validation.py,-wg-server.py,-wgfp-stop.py} \
   > "$RUN_DIR/harness.sha256"
 python3 "$HERE/testrig_jumbo_parity.py" schedule "$RUN_DIR" "$@" > "$RUN_DIR/schedule.tsv"
 sha256sum "$RUN_DIR"/{protocol.json,battery.json,schedule.tsv} >> "$RUN_DIR/harness.sha256"
@@ -86,21 +86,21 @@ python3 "$HERE/testrig_parity.py" compare \
   "$RUN_DIR/baseline/gen1-before.json" "$RUN_DIR/baseline/gen2-before.json" --mtu 1500 \
   --baseline "$PARITY_REFERENCE_DIR/gen1-before.json" "$PARITY_REFERENCE_DIR/gen2-before.json"
 
-config=$("${SSH[@]}" "$ASK2_DUT" '/bin/vbash -ic "show configuration commands"')
+config=$("${SSH[@]}" "$FDO_DUT" '/bin/vbash -ic "show configuration commands"')
 if grep -Eq "^set interfaces ethernet eth[34] address '?dhcp(v6)?'?$" <<<"$config"; then
   fail "VyOS traffic ports still have DHCP configured"
 fi
-"${SSH[@]}" "$ASK2_DUT" '
+"${SSH[@]}" "$FDO_DUT" '
 for e in 3 4; do
   state=$(systemctl is-active dhclient@eth$e)
   [ "$state" = inactive ] || { echo "eth$e dhclient state: $state" >&2; exit 1; }
 done'
-[[ $("${SSH[@]}" "$ASK2_DUT" 'sudo -n cat /sys/module/wireguard/parameters/wgfp_peer') = off ]] ||
+[[ $("${SSH[@]}" "$FDO_DUT" 'sudo -n cat /sys/module/wireguard/parameters/wgfp_peer') = off ]] ||
   fail "WGFP is bound; do not start a routed battery"
 boots=()
-for board in ask2 vendor; do
-  dut=$ASK2_DUT
-  cold=$PARITY_ASK2_COLD_BOOT_ID
+for board in fdo vendor; do
+  dut=$FDO_DUT
+  cold=$PARITY_FDO_COLD_BOOT_ID
   if [[ $board = vendor ]]; then dut=$VENDOR_DUT; cold=$PARITY_VENDOR_COLD_BOOT_ID; fi
   boot=$("${SSH[@]}" "$dut" 'cat /proc/sys/kernel/random/boot_id')
   [[ $boot =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ &&
@@ -111,7 +111,7 @@ for board in ask2 vendor; do
   "${SSH[@]}" "$dut" 'cat /etc/os-release' > "$RUN_DIR/platform-$board.txt"
   cmp -s "$PARITY_REFERENCE_DIR/platform-$board.txt" "$RUN_DIR/platform-$board.txt" ||
     fail "$board operating system differs from the reference battery"
-  if [[ $board = ask2 ]]; then
+  if [[ $board = fdo ]]; then
     grep -q '^ID=vyos$' "$RUN_DIR/platform-$board.txt" || fail "DUT1 must be VyOS"
   else
     grep -Eq '^ID="?openwrt"?$|^ID_LIKE=.*openwrt' "$RUN_DIR/platform-$board.txt" ||
@@ -134,7 +134,7 @@ cat /proc/sys/net/core/rps_sock_flow_entries' > "$RUN_DIR/controls-$board.txt"
 done
 
 check_boots(){
-  [[ $("${SSH[@]}" "$ASK2_DUT" 'cat /proc/sys/kernel/random/boot_id') = "${boots[0]}" &&
+  [[ $("${SSH[@]}" "$FDO_DUT" 'cat /proc/sys/kernel/random/boot_id') = "${boots[0]}" &&
      $("${SSH[@]}" "$VENDOR_DUT" 'cat /proc/sys/kernel/random/boot_id') = "${boots[1]}" ]] ||
     { echo "ERROR: a DUT rebooted; paired jumbo is incomplete" >&2; return 1; }
 }
@@ -145,10 +145,10 @@ check_hashes(){
 }
 check_nat(){
   local tables
-  tables=$("${SSH[@]}" "$ASK2_DUT" 'sudo -n nft list tables') ||
+  tables=$("${SSH[@]}" "$FDO_DUT" 'sudo -n nft list tables') ||
     { echo "ERROR: cannot inspect VyOS NAT ownership" >&2; return 1; }
-  if grep -Eq '^table (ip|ip6) ask2q$' <<<"$tables"; then
-    echo "ERROR: foreign or uncleared ask2q table; preserve the lease" >&2
+  if grep -Eq '^table (ip|ip6) fdoq$' <<<"$tables"; then
+    echo "ERROR: foreign or uncleared fdoq table; preserve the lease" >&2
     return 1
   fi
 }
@@ -200,7 +200,7 @@ check_boots
 check_hashes
 check_nat
 check_sockets
-bash "$HERE/testrig-ask2-9k.sh" preflight
+bash "$HERE/testrig-fdo-9k.sh" preflight
 RIG_INHERIT_LOCK=1 REPS=1 WG_REPS=1 OUTDIR="$RUN_DIR/vendor-preflight" \
   bash "$HERE/testrig-vendor-jumbo.sh" preflight-routed
 check_boots
@@ -220,7 +220,7 @@ lease_token=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
   fail "cannot generate ownership tokens"
 server_directory="/tmp/wgrig-srv-$token-jumbo"
 printf 'server=%s\nlease=%s\n' "$server_directory" "$lease_token" > "$RUN_DIR/owners.txt"
-ask_state=none
+fdo_state=none
 finished=0
 
 server_call(){
@@ -260,25 +260,25 @@ stop_servers(){
   done
   [[ $clean = 1 ]]
 }
-restore_ask(){
-  [[ $ask_state != none ]] || return 0
+restore_fdo(){
+  [[ $fdo_state != none ]] || return 0
   if [[ ! -e $LEASE && ! -L $LEASE ]]; then
-    [[ $ask_state = starting ]] ||
+    [[ $fdo_state = starting ]] ||
       { echo "ERROR: owned VyOS jumbo lease disappeared" >&2; return 1; }
-    ask_state=none
+    fdo_state=none
     return 0
   fi
   check_boots && check_nat && check_sockets || return 1
-  RIG_ASK2_JUMBO_TOKEN=$lease_token bash "$HERE/testrig-ask2-9k.sh" down || return 1
+  RIG_FDO_JUMBO_TOKEN=$lease_token bash "$HERE/testrig-fdo-9k.sh" down || return 1
   [[ ! -e $LEASE && ! -L $LEASE ]] ||
     { echo "ERROR: VyOS jumbo lease remains after cleanup" >&2; return 1; }
-  ask_state=none
+  fdo_state=none
 }
 cleanup(){
   local status=$? clean=1
   trap - EXIT INT TERM
   stop_servers || clean=0
-  if [[ $clean = 1 ]]; then restore_ask || clean=0; fi
+  if [[ $clean = 1 ]]; then restore_fdo || clean=0; fi
   if [[ $clean != 1 ]]; then
     echo "ERROR: cleanup is uncertain; preserve $RUN_DIR/owners.txt and inspect the lease" >&2
     status=1
@@ -292,32 +292,32 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-run_ask(){
+run_fdo(){
   local row=$1 rep=$2 column cell bidir stem snapshot
-  snapshot=$RUN_DIR/ask2-$row-r$rep-snapshot
+  snapshot=$RUN_DIR/fdo-$row-r$rep-snapshot
   mkdir "$snapshot"
   check_sockets
-  ask_state=starting
-  RIG_ASK2_JUMBO_TOKEN=$lease_token bash "$HERE/testrig-ask2-9k.sh" up
-  ask_state=owned
+  fdo_state=starting
+  RIG_FDO_JUMBO_TOKEN=$lease_token bash "$HERE/testrig-fdo-9k.sh" up
+  fdo_state=owned
   start_server 0
   start_server 1
   "$HERE/testrig-jumbo-snapshot.sh" "$snapshot" before
-  python3 "$HERE/testrig_jumbo_parity.py" check-snapshot "$RUN_DIR" "$row" "$rep" ask2 before
-  python3 "$HERE/testrig_jumbo_parity.py" cells "$row" > "$RUN_DIR/ask2-$row-r$rep-cells.tsv"
+  python3 "$HERE/testrig_jumbo_parity.py" check-snapshot "$RUN_DIR" "$row" "$rep" fdo before
+  python3 "$HERE/testrig_jumbo_parity.py" cells "$row" > "$RUN_DIR/fdo-$row-r$rep-cells.tsv"
   while IFS=$'\t' read -r column cell bidir; do
     check_boots
     check_nat
-    stem=$RUN_DIR/ask2-$row-$column-r$rep
-    echo "##### $(date -u +%FT%TZ) row=$row rep=$rep board=ask2 column=$column"
-    DUT_KIND=ask2 DUT=$ASK2_DUT RIG_NS='' BIDIR=$bidir OUT=$stem.csv J=$stem-json \
+    stem=$RUN_DIR/fdo-$row-$column-r$rep
+    echo "##### $(date -u +%FT%TZ) row=$row rep=$rep board=fdo column=$column"
+    DUT_KIND=fdo DUT=$FDO_DUT RIG_NS='' BIDIR=$bidir OUT=$stem.csv J=$stem-json \
       bash "$HERE/testrig-offload-quick.sh" "$cell"
-  done < "$RUN_DIR/ask2-$row-r$rep-cells.tsv"
+  done < "$RUN_DIR/fdo-$row-r$rep-cells.tsv"
   stop_servers
   "$HERE/testrig-jumbo-snapshot.sh" "$snapshot" after
-  python3 "$HERE/testrig_jumbo_parity.py" check-snapshot "$RUN_DIR" "$row" "$rep" ask2 after
-  restore_ask
-  printf 'boot=%s\n' "${boots[0]}" > "$RUN_DIR/ask2-$row-r$rep.complete"
+  python3 "$HERE/testrig_jumbo_parity.py" check-snapshot "$RUN_DIR" "$row" "$rep" fdo after
+  restore_fdo
+  printf 'boot=%s\n' "${boots[0]}" > "$RUN_DIR/fdo-$row-r$rep.complete"
 }
 run_vendor(){
   local row=$1 rep=$2 snapshot output
@@ -341,7 +341,7 @@ while IFS=$'\t' read -r row rep board; do
   check_boots
   check_hashes
   case $board in
-    ask2) run_ask "$row" "$rep" ;;
+    fdo) run_fdo "$row" "$rep" ;;
     vendor) run_vendor "$row" "$rep" ;;
     *) fail "invalid scheduled board: $board" ;;
   esac

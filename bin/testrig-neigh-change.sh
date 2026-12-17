@@ -1,5 +1,5 @@
 #!/bin/bash
-# testrig-neigh-change.sh: P4 neighbour-change test on the ASK2 DUT (eth3 -> eth4 routed flow).
+# testrig-neigh-change.sh: P4 neighbour-change test on the FDO DUT (eth3 -> eth4 routed flow).
 # gen1 -> gen2 iperf3 runs through the DUT while the DUT's neighbour entry for gen2 is
 #   (1) flushed (re-resolve), (2) pointed at a wrong MAC (traffic must stop), then
 #   (3) restored (traffic must resume through a rebuilt record, hardware-hit again).
@@ -8,7 +8,7 @@
 # Never run while the A8 soak owns the rig.
 set -u
 . "$(dirname "$0")/testrig-env.sh"
-DUT=${DUT:-$(rig_dut ask2)} || exit 2
+DUT=${DUT:-$(rig_dut fdo)} || exit 2
 rig_require GEN1
 GEN2_IP=${GEN2_IP:-10.99.2.113}; SRC_IP=${SRC_IP:-10.99.1.112}; OUTIF=${OUTIF:-eth4}
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
@@ -57,5 +57,5 @@ g1 "pkill iperf3" >/dev/null 2>&1
 sleep 2
 chk muram-after "$(used)" "$BASE"
 chk kernel-errors "$(kerr)" "$K0"
-d "sudo ask-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
+d "sudo fdo-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
 echo "RESULT neigh-change failures=$fail"; exit $((fail>0))

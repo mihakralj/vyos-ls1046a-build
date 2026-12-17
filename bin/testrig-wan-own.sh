@@ -1,5 +1,5 @@
 #!/bin/sh
-# Owned resources for bin/testrig-ask2-wan.sh, run as root on the DUT or a generator (sh -s over ssh).
+# Owned resources for bin/testrig-fdo-wan.sh, run as root on the DUT or a generator (sh -s over ssh).
 # Every create refuses an existing resource and leaves an ownership marker; every delete removes only a
 # resource that still carries the marker, treats an absent one as done, and refuses anything else.
 #   link-create <name> <owner> <ip-link-add args...>   create under a temp name, add altname <owner>, rename
@@ -22,7 +22,7 @@ case $op in
   link-create)
     [ "$#" -ge 3 ] || rc=2 die "link-create <name> <owner> <ip-link-add args...>"
     name=$1 owner=$2; shift 2
-    valid '^[A-Za-z0-9_.-]{1,15}$' "$name"; valid '^ask2wan-[0-9a-f]{16}-[a-z0-9]+$' "$owner"
+    valid '^[A-Za-z0-9_.-]{1,15}$' "$name"; valid '^fdowan-[0-9a-f]{16}-[a-z0-9]+$' "$owner"
     tmp="wn$(printf '%s' "$owner" | cut -c9-18)"
     if link_exists "$name" || link_exists "$tmp" || link_owned "$owner"; then rc=10 die "link $name/$tmp/$owner already exists"; fi
     ip link add "$tmp" "$@" || die "link creation outcome uncertain; lease retained"
@@ -35,7 +35,7 @@ case $op in
   link-delete)
     [ "$#" -eq 2 ] || rc=2 die "link-delete <name> <owner>"
     name=$1 owner=$2
-    valid '^[A-Za-z0-9_.-]{1,15}$' "$name"; valid '^ask2wan-[0-9a-f]{16}-[a-z0-9]+$' "$owner"
+    valid '^[A-Za-z0-9_.-]{1,15}$' "$name"; valid '^fdowan-[0-9a-f]{16}-[a-z0-9]+$' "$owner"
     tmp="wn$(printf '%s' "$owner" | cut -c9-18)"
     if link_owned "$owner"; then ip link del "$owner"
     elif link_exists "$name"; then die "$name exists without ownership name $owner; refusing"; fi
@@ -55,7 +55,7 @@ case $op in
   rundir-create|rundir-delete)
     [ "$#" -eq 2 ] || rc=2 die "$op <dir> <owner>"
     dir=$1 owner=$2
-    valid '^/var/lib/ask2-wan-[0-9a-f]{16}$' "$dir"; valid '^ask2wan-[0-9a-f]{16}-[a-z0-9]+$' "$owner"
+    valid '^/var/lib/fdo-wan-[0-9a-f]{16}$' "$dir"; valid '^fdowan-[0-9a-f]{16}-[a-z0-9]+$' "$owner"
     if [ "$op" = rundir-create ]; then
       mkdir -m 700 "$dir" || rc=10 die "cannot create $dir (exists?)"
       printf '%s\n' "$owner" > "$dir/owner"
@@ -77,7 +77,7 @@ case $op in
   service-stop)
     [ "$#" -eq 2 ] || rc=2 die "service-stop <unit> <boot-id>"
     unit=$1 boot=$2
-    valid '^ask2wan-[0-9a-f]{16}\.service$' "$unit"
+    valid '^fdowan-[0-9a-f]{16}\.service$' "$unit"
     valid '^[0-9a-f-]{36}$' "$boot"
     [ "$(cat /proc/sys/kernel/random/boot_id)" = "$boot" ] ||
       die "generator boot changed since service $unit was created"

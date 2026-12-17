@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# testrig-wgfp-soak.sh — WireGuard fast path robustness gates (plans/ASK2-WIREGUARD-FASTPATH-PLAN.md, A3).
+# testrig-wgfp-soak.sh — WireGuard fast path robustness gates (plans/FDO-WIREGUARD-FASTPATH-PLAN.md, A3).
 # Usage: bin/testrig-wgfp-soak.sh overload|soak
 #   overload  P2a lab seal unpaced (sinks saturated: ~850k pkt/s offered, ~500k sealed) while dell1 pings dell2
 #             through the same ingress port (eth3). Without sink tail drop the backlog drains eth3's buffer pool and
@@ -15,11 +15,11 @@ set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/testrig-env.sh"
 RUN_ON=${RUN_ON:-agent}
-rig_require ASK2_DUT GEN1
+rig_require FDO_DUT GEN1
 [ "$RUN_ON" = dell2 ] || rig_require GEN2
 MODE=${1:-}; DUR=${DUR:-600}; PORT_BASE=${PORT_BASE:-5241}
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
-dut(){ ssh -n $SSHO $RIG_SSHK "$ASK2_DUT" "$1"; }
+dut(){ ssh -n $SSHO $RIG_SSHK "$FDO_DUT" "$1"; }
 D1="ssh -n $SSHO $RIG_SSHK $GEN1"
 if [ "$RUN_ON" = dell2 ]; then
   D2="bash -c"
@@ -31,7 +31,7 @@ LEASE_TOKEN=${WG_LEASE_TOKEN:-$(cat "${WG_STATE_PATH:-/tmp/wg-rig}.single-lease/
 DBG=/sys/kernel/debug/dpaa_wgfp
 bp(){
   case "$1" in eth3|eth4) ;; *) echo "invalid pool interface: $1" >&2; return 2;; esac
-  ssh $SSHO $RIG_SSHK "$ASK2_DUT" sudo -n python3 - "$1" \
+  ssh $SSHO $RIG_SSHK "$FDO_DUT" sudo -n python3 - "$1" \
     < "$SCRIPT_DIR/bman-pool-count.py"
 }
 bp_accounted(){

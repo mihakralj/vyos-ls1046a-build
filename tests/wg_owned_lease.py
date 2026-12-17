@@ -15,7 +15,7 @@ def lease_env(tmp_path):
         "WG_LEASE_DIR": str(tmp_path / "lease"),
         "WG_LEASE_KIND": "multi",
         "WG_LEASE_COUNT": "2",
-        "DUT_KIND": "ask2",
+        "DUT_KIND": "fdo",
         "DUT": "vyos@192.0.2.1",
         "GEN1": "admin@192.0.2.2",
         "GEN2": "admin@192.0.2.3",

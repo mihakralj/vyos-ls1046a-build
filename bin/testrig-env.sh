@@ -6,7 +6,7 @@
 # management targets have no defaults, and a driver that needs one stops with a clear message.
 #
 #   GEN1, GEN2           SSH targets (user@host) of generator 1 (DUT eth3 side) and 2 (DUT eth4 side)
-#   ASK2_DUT             SSH target of the VyOS/ASK2 DUT                       (DUT_KIND=ask2)
+#   FDO_DUT              SSH target of the VyOS/FDO DUT                        (DUT_KIND=fdo; legacy alias ASK2_DUT)
 #   VENDOR_DUT           SSH target of the OpenWrt or OPNsense NXP ASK DUT    (DUT_KIND=vendor|opnsense)
 #   RIG_KEY              SSH private key for all rig hosts (empty: ssh defaults / agent)
 #   RIG_OUT              result directory (default ~/testrig/out)
@@ -34,6 +34,23 @@ _testrig_load(){
 TESTRIG_ENV_FILE=${TESTRIG_ENV:-$HOME/.config/testrig.env}
 [ -r "$TESTRIG_ENV_FILE" ] && _testrig_load "$TESTRIG_ENV_FILE"
 
+_rig_resolve_compat(){
+  local new_name=$1 old_name=$2 new_val old_val
+  new_val=$(printenv "$new_name" || true)
+  old_val=$(printenv "$old_name" || true)
+  if [ -n "$new_val" ] && [ -n "$old_val" ] && [ "$new_val" != "$old_val" ]; then
+    echo "ERROR: conflicting $new_name ($new_val) and $old_name ($old_val)" >&2
+    exit 2
+  fi
+  if [ -z "$new_val" ] && [ -n "$old_val" ]; then
+    export "$new_name=$old_val"
+  fi
+}
+_rig_resolve_compat FDO_DUT ASK2_DUT
+_rig_resolve_compat FDO_KIND ASK2_KIND
+_rig_resolve_compat RIG_FDO_JUMBO_TOKEN RIG_ASK2_JUMBO_TOKEN
+_rig_resolve_compat PARITY_FDO_COLD_BOOT_ID PARITY_ASK2_COLD_BOOT_ID
+
 export RIG_KEY=${RIG_KEY:-} RIG_OUT=${RIG_OUT:-$HOME/testrig/out}
 export GEN_IF=${GEN_IF:-enp1s0f0np0} GEN_IF_NS=${GEN_IF_NS:-enp1s0f1np1} VENDOR_NS=${VENDOR_NS:-n106}
 export PPPOE_USER=${PPPOE_USER:-pppoe-test} PPPOE_PLUGIN=${PPPOE_PLUGIN:-/usr/lib/pppd/2.5.2/rp-pppoe.so}
@@ -51,7 +68,7 @@ rig_require(){
 # rig_dut KIND: the DUT SSH target for a DUT_KIND
 rig_dut(){
   case $1 in
-    ask2) rig_require ASK2_DUT; echo "$ASK2_DUT" ;;
+    fdo|ask2) rig_require FDO_DUT; echo "$FDO_DUT" ;;
     *) rig_require VENDOR_DUT; echo "$VENDOR_DUT" ;;
   esac
 }

@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * ASK2 internal API.
+ * FDO internal API.
  *
  * Forward declarations and module-private function signatures shared
  * between the .c files inside fdo.ko. Anything exposed to userspace
  * lives in include/uapi/linux/fdo/fdo.h instead.
  *
- * See specs/ask2-rewrite-spec.md for the full architecture.
+ * See specs/fdo-rewrite-spec.md for the full architecture.
  */
 #ifndef _FDO_INTERNAL_H
 #define _FDO_INTERNAL_H
@@ -81,7 +81,7 @@ int fdo_genl_eopnotsupp_dumpit(struct sk_buff *skb,
 /* blob that U-Boot loads from the SPI "fman-ucode" partition into            */
 /* FMan IRAM at boot, and which is also re-published in the device            */
 /* tree at /soc/fman@<addr>/fman-firmware/fsl,firmware. See                   */
-/* specs/ask2-rewrite-spec.md §12.8 for the rationale (the standard           */
+/* specs/fdo-rewrite-spec.md §12.8 for the rationale (the standard            */
 /* NXP 210.x QEF microcode does not implement the spec §12.2 host             */
 /* command opcode dispatcher; the version is therefore derived from           */
 /* the loaded blob, not from a runtime opcode 0x01).                          */
@@ -91,7 +91,7 @@ struct fdo_hw_ucode_version {
         u8  major;           /* "10"  in "210.10.1" */
         u8  minor;           /* "1"   in "210.10.1" */
         u16 patch;           /* always 0 for stock NXP QEF; reserved for
-                              * a hypothetical custom ASK2 microcode */
+                              * a hypothetical custom FDO microcode */
         char description[64];/* full QEF description string,
                               * e.g. "Microcode version 210.10.1 for LS1043 r1.0" */
 };
@@ -108,8 +108,8 @@ void fdo_hw_exit(void);
 /*
  * M1 coarse dataplane mode-switch (control-plane plumbing).
  *
- * fdo_hw_offload_engage()/_disengage() are the ask.ko-side wrappers the
- * debugfs trigger (and, in M7, the `set system offload ask` op-mode) calls
+ * fdo_hw_offload_engage()/_disengage() are the fdo.ko-side wrappers the
+ * debugfs trigger (and, in M7, the `set interfaces ethernet eth<n> offload fdo` op-mode) calls
  * to flip one FMan RX port between the mainline RSS path (S0) and the AC_CC
  * classifier path (S1).  They forward to the board-exported coarse API
  * fman_pcd_offload_engage()/_disengage() (board patch 0129), guarded by a
@@ -178,7 +178,7 @@ void fdo_hw_prewarm_egress_fq(u8 hw_port_id);
 /*
  * PR14g-body-1 (M2.5g) - FMan PCD bring-up cache.
  *
- * struct fdo_hw_pcd holds the per-FMan PCD handles that ask.ko owns
+ * struct fdo_hw_pcd holds the per-FMan PCD handles that fdo.ko owns
  * for the lifetime of the module: the PCD subsystem handle resolved
  * from DT, a single CC tree (group-count = 1), the per-proto CC nodes
  * that the dispatch layer (PR14g-body-2) populates with exact-match
@@ -196,7 +196,7 @@ void fdo_hw_prewarm_egress_fq(u8 hw_port_id);
  * fman driver not bound, MURAM exhaustion), fdo_hw_pcd_bringup()
  * logs a single warn and returns 0.  fdo_hw_pcd_get() then returns
  * NULL and the body-2 dispatcher falls back to software-only mode
- * (existing fake_hw_id_seq atomic in fdo_flow.c).  This keeps ask.ko
+ * (existing fake_hw_id_seq atomic in fdo_flow.c).  This keeps fdo.ko
  * loadable on non-DPAA hosts and on DPAA hosts where the PCD chain
  * has been disabled for diagnostics.
  *
@@ -224,7 +224,7 @@ void fdo_hw_pcd_teardown(void);
 
 /*
  * Accessor for the body-2 dispatcher.  Returns NULL if bring-up did not
- * complete (either by failure or because ask.ko is running on a host
+ * complete (either by failure or because fdo.ko is running on a host
  * without DPAA).  Callers MUST treat NULL as the "software-only mode"
  * signal - it is the expected return on non-DPAA platforms.
  *
@@ -392,9 +392,9 @@ struct fman_pcd_cc_node;
 struct fman_pcd_manip;
 
 /*
- * ASK2 board-substrate per-flow cookie (2026-06-15, updated 2026-07-27).
+ * FDO board-substrate per-flow cookie (2026-06-15, updated 2026-07-27).
  *
- * Supersedes the PR14j/PR14x ASK-flavor MANIP-chain bookkeeping.  The
+ * Supersedes the PR14j/PR14x legacy ASK 1.x-flavor MANIP-chain bookkeeping.  The
  * old model owned per-flow fman_pcd_manip handles (RMV_ETHERNET +
  * INSRT_GENERIC + FIELD_UPDATE_IPV4_FORWARD) via the deprecated
  * <linux/fsl/fman_pcd.h> API and cost ~3 HMTD allocations PER FLOW —
@@ -490,7 +490,7 @@ int  fdo_hw_flow_preflight(const struct fdo_flow_key *key,
 int  fdo_hw_flow_family_ok(u8 hw_port_id, const struct fdo_flow_key *key);
 int fdo_hw_flow_policy_snapshot(u64 *seq);
 bool fdo_hw_flow_policy_current(const struct fdo_flow_key *key);
-/* Successful begin holds the PCD mutex and an ASK module reference. */
+/* Successful begin holds the PCD mutex and an FDO module reference. */
 int fdo_hw_flow_publish_begin(const struct fdo_flow_key *key, unsigned long enq_off,
 			      struct fdo_hw_pcd **guard, struct fman **fm);
 bool fdo_hw_tx_fqid_live_locked(struct fdo_hw_pcd *guard, u32 tx_fqid);
@@ -543,7 +543,7 @@ bool fdo_hw_dev_has_soft_qdisc(u32 ifindex);
 bool fdo_hw_set_dev_soft_qdisc(u32 ifindex, bool soft);
 
 /* ------------------------------------------------------------------------- */
-/* ask_genl_attr.c — nla_policy tables shared across nested attribute sets    */
+/* fdo_genl_attr.c — nla_policy tables shared across nested attribute sets    */
 /* ------------------------------------------------------------------------- */
 extern const struct nla_policy fdo_top_policy[];
 extern const struct nla_policy fdo_fallback_policy[];
@@ -683,7 +683,7 @@ u8     nat_flags; /* FDO_NATF_* bits from <uapi/linux/fdo/fdo.h> */
 	 * opcode. The vendor insert_remove_vlan_hm() writes the real ingress
 	 * VID into en_ehash_strip_all_vlan_hdrs.vlan_id[0] (outer-first, be16)
 	 * and leaves op_flags=0 (VALIDATE) for a routed tagged POP; only bridge
-	 * flows with no tag set OP_SKIP_VLAN_VALIDATE. ASK2 previously emitted a
+	 * flows with no tag set OP_SKIP_VLAN_VALIDATE. FDO previously emitted a
 	 * zero VID + SKIP, which left the 0x12 strip's parse geometry
 	 * inconsistent and silently dropped bulk POP frames on silicon. Sourced
 	 * from the ingress VLAN vif (vlan_dev_vlan_id) since the flowtable POP
@@ -1065,7 +1065,7 @@ atomic_t num_flows;
 /*
  * Count of entries with fdo_flow::hw_backed set. Lets the neigh
  * stale-MAC path skip its full-table walk outright when nothing is
- * offloaded — the common case whenever ASK is disengaged, where every
+ * offloaded — the common case whenever FDO is disengaged, where every
  * ARP/ND update would otherwise walk the entire table to match zero
  * flows. Advisory: read without the rht lock purely as a fast-path
  * skip, so a stale read costs at most one redundant (or skipped-then-
@@ -1328,7 +1328,7 @@ return l3_proto == FDO_FLOW_L3_IPV6 ? 16 : 4;
 #define FDO_FE_KEY_SIZE 14
 #define FDO_FE_KEY_SIZE_V6 38
 /*
- * Dual-lane 50-byte key (specs/ask2-ipv6-dual-lane-key-design.md, silicon-proven
+ * Dual-lane 50-byte key (specs/fdo-ipv6-dual-lane-key-design.md, silicon-proven
  * 2026-08-21). One fixed-width key carries BOTH families so a single match-all
  * AC_CC scheme + one per-port table serve v4 and v6 with no parser LCV split.
  * Layout (matches the F-224 GEC extraction order exactly):
@@ -1449,7 +1449,7 @@ void fdo_op_exit(void);
 /* the fdo_hostcmd encoder layer. v1.3 Phase 3 deleted that opcode/encoder    */
 /* layer (the Path A architecture talks to FMan via fman_pcd_cc_node_* and    */
 /* fman_pcd_manip_* directly, not via a wire-format command channel), but    */
-/* the flag-bit values themselves remain the ask.ko-internal ABI between     */
+/* the flag-bit values themselves remain the fdo.ko-internal ABI between     */
 /* fdo_flow_offload (which parses nft / netfilter actions into a flag        */
 /* bitmask) and fdo_hw (which consumes the bitmask to decide which          */
 /* PCD manip variants to arm). The numeric values are arbitrary — no on-     */
@@ -1466,7 +1466,7 @@ void fdo_op_exit(void);
 #define FDO_ACT_TO_OP               (1U << 7)
 
 /* ------------------------------------------------------------------------- */
-/* fdo_stats.c — per-interface ASK2 HW-offload bandwidth accounting (Design 2) */
+/* fdo_stats.c — per-interface FDO HW-offload bandwidth accounting (Design 2) */
 /*                                                                            */
 /* Offloaded flows are forwarded by the FMan FE engine, bypassing the DPAA    */
 /* netdev software counters, so /proc/net/dev under-reports offloaded         */

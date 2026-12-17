@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# PPPoE session-lifecycle churn under traffic (plans/ASK2-PPPOE-OFFLOAD-PLAN.md, gate A8
+# PPPoE session-lifecycle churn under traffic (plans/FDO-PPPOE-OFFLOAD-PLAN.md, gate A8
 # "Session lifecycle": 10,000 connect/reconnect/disconnect cycles, no stale records or mappings).
-# ASK2 DUT only. The rig must already carry the PPPoE session used by the quick harness:
+# FDO DUT only. The rig must already carry the PPPoE session used by the quick harness:
 # DUT pppoe10 (source-interface eth3, address assigned per session) <-> gen1 concentrator
 # 10.99.50.1 / fd99:50::1, gen2 behind DUT eth4 (10.99.2.113 / fd99:2::113), return routes in
 # place (plans archive §3a).
@@ -14,7 +14,7 @@
 #      ppp@pppoe10 on the DUT (what `disconnect`/`connect interface` do); MODE=server: kill the
 #      concentrator's pppd for this session, the DUT pppd redials by itself; MODE=mix: every
 #      SERVER_EVERY-th cycle is a server-side kill, the rest client-side; MODE=kill: no flap, the
-#      ask.pppoe_offload kill switch goes 1 -> 0 (records must drop to the baseline, no hardware
+#      fdo.pppoe_offload kill switch goes 1 -> 0 (records must drop to the baseline, no hardware
 #      hits and kernel forwarding on pppoe10 while off) -> 1 on the same session (same SID);
 #   4. hardware proof after the reconnect (new session ID, same TCP flows): records must be
 #      rebuilt and hit again, otherwise the flows are stuck on stale state or fell to software;
@@ -36,7 +36,7 @@
 # Exit: 0 PASS, 1 FAIL, 2 setup error.
 set -u
 . "$(dirname "$0")/testrig-env.sh"
-rig_require ASK2_DUT GEN1
+rig_require FDO_DUT GEN1
 CYCLES=${CYCLES:-20}; MODE=${MODE:-mix}; SERVER_EVERY=${SERVER_EVERY:-5}
 FAMILIES=${FAMILIES:-"4 6"}; RATE=${RATE:-100M}; TRAFFIC_S=${TRAFFIC_S:-30}; HW_WIN=${HW_WIN:-3}
 UP_S=${UP_S:-60}; DOWN_HOLD=${DOWN_HOLD:-1}; DRAIN_EVERY=${DRAIN_EVERY:-10}; DRAIN_S=${DRAIN_S:-30}
@@ -49,7 +49,7 @@ case $MODE in client|server|mix|kill) ;; *) echo "MODE must be client, server, m
 [ "$RUN_ON" = dell2 ] || rig_require GEN2
 
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
-DUT="ssh -n $SSHO $RIG_SSHK $ASK2_DUT"
+DUT="ssh -n $SSHO $RIG_SSHK $FDO_DUT"
 D1="ssh -n $SSHO $RIG_SSHK $GEN1"; D2="ssh -n $SSHO $RIG_SSHK ${GEN2:-}"
 [ "$RUN_ON" = dell2 ] && D2="bash -c"
 if [ -n "$RIG_NS" ]; then
@@ -60,7 +60,7 @@ if [ -n "$RIG_NS" ]; then
   D1=nsd1; D2=nsd2
 fi
 PCD=/sys/kernel/debug/fman_pcd/0; IFN=pppoe10; UNIT=ppp@pppoe10.service
-KSW=/sys/module/ask/parameters/pppoe_offload
+KSW=/sys/module/fdo/parameters/pppoe_offload
 ERR='F-256|SYNC timed out|DMA bus error|WARNING:|BUG:|Oops|circular locking|inconsistent lock|suspicious RCU|re-engage failed|RX-deaf|Err FD'
 TAG=pppoe-churn-$$; FAILS=0
 
@@ -145,7 +145,7 @@ trap cleanup EXIT
 
 # preflight
 dut 'uname -r; grep -o "vyos-union=[^ ]*" /proc/cmdline; uptime' || exit 2
-[ "$(dut "cat /sys/module/ask/parameters/pppoe_offload")" = Y ] || { echo "ask.pppoe_offload is not Y"; exit 2; }
+[ "$(dut "cat $KSW")" = Y ] || { echo "fdo.pppoe_offload is not Y"; exit 2; }
 session_up || { echo "$IFN is not up with peer 10.99.50.1"; exit 2; }
 dut "sudo sh -c 'command -v conntrack' >/dev/null" || { echo "conntrack(8) missing on the DUT"; exit 2; }
 for f in $FAMILIES; do

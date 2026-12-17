@@ -6,7 +6,7 @@
 #   bin/testrig-udp-sweep.sh
 set -u
 . "$(dirname "$0")/testrig-env.sh"
-DUT=${DUT:-$(rig_dut ask2)} || exit 2
+DUT=${DUT:-$(rig_dut fdo)} || exit 2
 rig_require GEN1; rig_require GEN2
 MTU=${MTU:-2500}; SIZES=${SIZES:-"1472 1473 1480 1500 1800 2000 2400"}
 GEN2_IP=${GEN2_IP:-10.99.2.113}; SRC_IP=${SRC_IP:-10.99.1.112}

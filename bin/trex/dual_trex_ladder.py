@@ -4,25 +4,24 @@ one DUT port), timed on the DUT's own clock. Run it through bin/testrig-dual-tre
 starts TRex.
 
 Per flow count and rep: start a 10 Hz sampler on the DUT (offloaded directions, nf_conntrack_count), wait until the DUT
-has drained, hold N bidirectional UDP flows (bin/trex/ask2_udp.py, 64 B) at --hold per side until >= 99.5 % are
+has drained, hold N bidirectional UDP flows (bin/trex/fdo_udp.py, 64 B) at --hold per side until >= 99.5 % are
 offloaded or --max-hold s, stop, run a --trial-s trial at --trial per side. From the samples: t_first_hw and t_full,
 both counted from the sample where conntrack jumps (the first packets). A remote poll that stamps the time before a
 slow read (the earlier dual-TRex harness: ssh + python + YNL, ~1 s) has 1-2 s resolution and reads early; this
 does not, and both DUT kinds are timed the same way. Sampler cost: ~3 % of the four CPUs on either DUT.
 
-Usage: dual_trex_ladder.py --s1 HOST --s2 HOST --dut USER@HOST --kind ask2|vendor [--key FILE] [--reps N] FLOWS...
+Usage: dual_trex_ladder.py --s1 HOST --s2 HOST --dut USER@HOST --kind fdo|ask2|vendor [--key FILE] [--reps N] FLOWS...
 """
 import argparse, json, os, subprocess, sys, time
 sys.path.insert(0, "/opt/trex/automation/trex_control_plane/interactive")
 from trex.stl.api import STLClient, STLProfile
 
-PROFILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ask2_udp.py")
-GEN_IP = ("10.99.1.112", "10.99.2.113")   # gen1 -> DUT eth3, gen2 -> DUT eth4 (ask2_udp.py addresses)
+PROFILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fdo_udp.py")
+GEN_IP = ("10.99.1.112", "10.99.2.113")   # gen1 -> DUT eth3, gen2 -> DUT eth4 (fdo_udp.py addresses)
 MAX_S = 600                                # sampler exits by itself after this, whatever happens here
 
 # Each sampler prints "monotonic_s offloaded_directions ct_count" ~10 times a second.
-SAMPLER = {
-    "ask2": ("/tmp/ladsamp.py", "sudo ", "python3", f"""import sys, time
+_FDO_SAMPLER = ("/tmp/ladsamp.py", "sudo ", "python3", f"""import sys, time
 sys.path.insert(0, "/usr/share/ynl")
 from pyynl.lib import YnlFamily
 y = YnlFamily("/usr/share/ynl/specs/fdo.yaml", "")
@@ -32,7 +31,10 @@ while time.monotonic() < end:
     ct = open("/proc/sys/net/netfilter/nf_conntrack_count").read().strip()
     print(f"{{time.monotonic():.2f}} {{n}} {{ct}}", flush=True)
     time.sleep(0.1)
-"""),
+""")
+SAMPLER = {
+    "fdo": _FDO_SAMPLER,
+    "ask2": _FDO_SAMPLER,
     # OpenWrt: no python3 and busybox has no sub-second sleep; ucode has sleep(ms). /proc/uptime is CLOCK_BOOTTIME.
     "vendor": ("/tmp/ladsamp.uc", "", "ucode", f"""import {{ popen, readfile, stdout }} from 'fs';
 let end = time() + {MAX_S};

@@ -49,7 +49,7 @@ apt-get install -y \
   libnftnl-dev libnl-nf-3-dev libnl-genl-3-dev libpopt-dev libpcap-dev libbpf-dev \
   libreadline-dev liblua5.3-dev libpcre2-dev libxtables-dev libsnmp-dev snmpd \
   `# Toolchains used by sub-package builds (accel-ppp, jool, nat-rtsp, ipt-netflow,` \
-  `# strongswan 6.1.0; ASK2 components declare their own deps here).` \
+  `# strongswan 6.1.0; FDO components declare their own deps here).` \
   autoconf automake libtool pkg-config bubblewrap clang llvm cmake bison byacc flex \
   dh-apparmor gperf libcap-dev libcurl4-openssl-dev libgcrypt20-dev libiptc-dev \
   libpam0g-dev libssl-dev libtss2-dev \

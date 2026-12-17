@@ -1,7 +1,7 @@
 {
   "duts": {
     "dut1": {
-      "kind": "ask2",
+      "kind": "fdo",
       "host": "192.168.1.185",
       "user": "vyos",
       "identity": "~/.ssh/vyos_key",
@@ -13,7 +13,7 @@
       "nic": "enp1s0f0np0"
     },
     "dut2": {
-      "kind": "ask2",
+      "kind": "fdo",
       "host": "192.168.1.106",
       "user": "vyos",
       "identity": "~/.ssh/vyos_key",

@@ -269,7 +269,7 @@ if [ -f vyos-build/data/defaults.toml ]; then
 
 fi
 
-### Pin kernel_version to the ASK kernel.
+### Pin kernel_version to the staged VyOS kernel.
 #
 # vyos-build/data/defaults.toml carries upstream VyOS's current kernel
 # choice (as of 2026-05-06: 6.18.26). The default is consumed by
@@ -279,41 +279,40 @@ fi
 # `linux-image-<kernel_version>-<flavour>` (i.e. linux-image-6.18.26-vyos)
 # from the configured mirrors during `lb chroot_linux-image`.
 #
-# We ship the ASK kernel (6.6.137-askN) as a prebuilt .deb staged into
-# packages.chroot/ by ci-consume-ask-kernel.sh. The flavour suffix on
+# We ship the board kernel (e.g. 6.18.x-vyos) as a prebuilt .deb staged into
+# packages.chroot/. The flavour suffix on
 # our .deb is `-vyos` to match what build-vyos-image expects, so the
 # only mismatch is the version number in the template.
 #
-# Read the kernel version from the staged .deb (this self-adjusts when
-# a new askN release is published) and rewrite kernel_version in
+# Read the kernel version from the staged .deb and rewrite kernel_version in
 # defaults.toml so build-vyos-image renders
-# `linux-image-6.6.137` and live-build resolves
-# `linux-image-6.6.137-vyos` against our packages.chroot/ .deb instead
-# of asking the Debian/VyOS mirrors for 6.18.26-vyos (which doesn't
+# `linux-image-<ver>` and live-build resolves
+# `linux-image-<ver>-vyos` against our packages.chroot/ .deb instead
+# of asking the Debian/VyOS mirrors for upstream's version (which doesn't
 # exist there).
 PKG_CHROOT="vyos-build/data/live-build-config/packages.chroot"
 if [ -d "$PKG_CHROOT" ]; then
-  ASK_KERNEL_DEB=$(find "$PKG_CHROOT" -maxdepth 1 -name 'linux-image-*-vyos_*_arm64.deb' ! -name '*-dbg*' 2>/dev/null | head -1 || true)
+  VYOS_KERNEL_DEB=$(find "$PKG_CHROOT" -maxdepth 1 -name 'linux-image-*-vyos_*_arm64.deb' ! -name '*-dbg*' 2>/dev/null | head -1 || true)
 else
-  ASK_KERNEL_DEB=
+  VYOS_KERNEL_DEB=
 fi
-if [ -n "$ASK_KERNEL_DEB" ]; then
+if [ -n "$VYOS_KERNEL_DEB" ]; then
   # linux-image-6.18.62-1-vyos_6.18.62-1+b..._arm64.deb -> 6.18.62 and 1
   # (T9591 revision; an older linux-image-6.6.137-vyos_* name has none)
-  ASK_KVER=$(basename "$ASK_KERNEL_DEB" | sed -E 's/^linux-image-([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+-)?vyos_.*$/\1/')
-  ASK_KREV=$(basename "$ASK_KERNEL_DEB" | sed -nE 's/^linux-image-[0-9]+\.[0-9]+\.[0-9]+-([0-9]+)-vyos_.*$/\1/p')
-  if [ -n "$ASK_KVER" ] && [ "$ASK_KVER" != "$(basename "$ASK_KERNEL_DEB")" ]; then
-    echo "### Pinning defaults.toml kernel_version -> $ASK_KVER${ASK_KREV:+, kernel_revision -> $ASK_KREV} (from $(basename "$ASK_KERNEL_DEB"))"
-    sed -i -E "s/^(\\s*kernel_version\\s*=\\s*)\"[^\"]+\"/\\1\"$ASK_KVER\"/" \
+  VYOS_KVER=$(basename "$VYOS_KERNEL_DEB" | sed -E 's/^linux-image-([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+-)?vyos_.*$/\1/')
+  VYOS_KREV=$(basename "$VYOS_KERNEL_DEB" | sed -nE 's/^linux-image-[0-9]+\.[0-9]+\.[0-9]+-([0-9]+)-vyos_.*$/\1/p')
+  if [ -n "$VYOS_KVER" ] && [ "$VYOS_KVER" != "$(basename "$VYOS_KERNEL_DEB")" ]; then
+    echo "### Pinning defaults.toml kernel_version -> $VYOS_KVER${VYOS_KREV:+, kernel_revision -> $VYOS_KREV} (from $(basename "$VYOS_KERNEL_DEB"))"
+    sed -i -E "s/^(\\s*kernel_version\\s*=\\s*)\"[^\"]+\"/\\1\"$VYOS_KVER\"/" \
       vyos-build/data/defaults.toml
-    [ -z "$ASK_KREV" ] || sed -i -E "s/^(\\s*kernel_revision\\s*=\\s*)\"[^\"]+\"/\\1\"$ASK_KREV\"/" \
+    [ -z "$VYOS_KREV" ] || sed -i -E "s/^(\\s*kernel_revision\\s*=\\s*)\"[^\"]+\"/\\1\"$VYOS_KREV\"/" \
       vyos-build/data/defaults.toml
     grep -E '^\s*kernel_version\s*=' vyos-build/data/defaults.toml || true
   else
-    echo "WARN: Could not parse kernel version from $(basename "$ASK_KERNEL_DEB"); leaving defaults.toml alone"
+    echo "WARN: Could not parse kernel version from $(basename "$VYOS_KERNEL_DEB"); leaving defaults.toml alone"
   fi
 else
-  echo "### No ASK kernel .deb staged in $PKG_CHROOT — leaving defaults.toml kernel_version untouched"
+  echo "### No staged kernel .deb in $PKG_CHROOT — leaving defaults.toml kernel_version untouched"
 fi
 sed -i 's/ttyAMA0/ttyS0/g' \
   vyos-build/data/live-build-config/hooks/live/01-live-serial.binary \
@@ -393,7 +392,7 @@ fi
 # (/var/lib/shim-signed/mok, build-vyos-image), so a private key staged here
 # ships in the ISO. Only 93-sb-sign-kernel's sbsign used the .key, and 007
 # skips that; the kernel build reads only *.pem from this dir and signs
-# modules with the ASK persistent key. Upstream's hook now fails the build on
+# modules with the persistent signing key. Upstream's hook now fails the build on
 # any private key in the chroot ("Found private key - bailing out").
 rm -f vyos-build/data/certificates/*.key
 if [ -f board/mok/MOK.pem ]; then
@@ -603,9 +602,9 @@ chmod +x "$CHROOT/usr/local/bin/fan-check"
 ### registrations sourced from CAAM, /dev/hwrng status with current_source,
 ### and CDX <-> SEC FQ wiring health. Exit 0 healthy /
 ### non-zero on fault — usable as a Nagios/monit probe. Mirrors
-### sfp-check / fan-check / ask-check style. Board-generic at install
+### sfp-check / fan-check / fdo-check style. Board-generic at install
 ### time (CAAM is the same SEC 5.4 block on every LS1046A board); the
-### script's section 7 is the only ASK-specific check and self-skips on
+### script's section 7 is the only FDO-specific check and self-skips on
 ### default/vpp where cdx/dpa_ipsec are absent.
 cp board/scripts/caam-check "$CHROOT/usr/local/bin/caam-check"
 chmod +x "$CHROOT/usr/local/bin/caam-check"
@@ -688,7 +687,7 @@ chmod +x "$CHROOT/usr/local/bin/firmware-check"
 cp board/scripts/support-bundle "$CHROOT/usr/local/bin/support-bundle"
 chmod +x "$CHROOT/usr/local/bin/support-bundle"
 
-### ASK2 reversible-mode-switch gate: `pcd-snapshot` (Python 3) captures and
+### FDO reversible-mode-switch gate: `pcd-snapshot` (Python 3) captures and
 ### diffs the FMan PCD silicon state that the S0<->S1 dataplane mode-switch
 ### (DUAL-DATAPLANE.md M1) mutates — KeyGen schemes (RSS vs AC_CC, read via
 ### the KG indirect Action Register), per-port BMI next-engine bind
@@ -793,7 +792,7 @@ chmod +x "$CHROOT/usr/local/bin/fman-fq-qdisc"
 cp board/systemd/fman-fq-qdisc.service "$CHROOT/etc/systemd/system/fman-fq-qdisc.service"
 cp board/systemd/fman-fq-qdisc.tmpfiles "$CHROOT/usr/lib/tmpfiles.d/fman-fq-qdisc.conf"
 
-### SFP TX_DISABLE handling: ASK2 will reuse mainline phylink's SFP
+### SFP TX_DISABLE handling: FDO reuses mainline phylink's SFP
 ### state machine (sfp_state_machine() drives TX_DISABLE via gpiod) — no
 ### legacy SDK-only helper script is needed any more. The previous
 ### sfp-tx-enable-sdk.{sh,service,tmpfiles} files were deleted on
@@ -816,29 +815,18 @@ cp data/hooks/96-enable-services.chroot "$HOOKS/96-enable-services.chroot"
 chmod +x "$HOOKS/96-enable-services.chroot"
 
 ### ====================================================================
-### ASK2 userspace components (modern rewrite — NOT YET IMPLEMENTED)
+### FDO userspace/OOT packaging notes
 ### ====================================================================
 # The legacy ASK 1.x userspace stack (dpa_app, cmm, fmc, libcli/libcmm/libfci,
 # libnfnetlink/libnetfilter-conntrack forks, CDX/FMC config XMLs, ASK module
-# loader/health scripts, 97-ask-userspace chroot hook) was deleted on
-# 2026-05-12 as part of the ASK2 modern rewrite (branch ask20).
+# loader/health scripts, 97-ask-userspace chroot hook) was retired in favor of
+# FDO's native kernel/netlink/VyOS-CLI stack (specs/fdo-architecture-spec.md):
+#   - fdo.ko (OOT kernel module under kernel/fdo/oot-modules/fdo/)
+#   - board/scripts/{fdo-check,vyos-offload-fdo,fdo-ipfix-exporter.py,pcd-snapshot}
+#   - /usr/share/ynl/specs/fdo.yaml
 #
-# ASK2 will ship its own userspace components per
-# specs/ask2-rewrite-spec.md §§4–9:
-#   - askd            — connection manager / decision engine (replaces cmm)
-#   - ask-load        — XML→FMC compiler one-shot       (replaces dpa_app)
-#   - libask_fci.so.1 — generic-netlink wrapper library (replaces libfci)
-#   - ask.ko + ask_bridge.ko — OOT kernel modules       (replace cdx.ko + auto_bridge.ko)
-#
-# Operator-visible compatibility surfaces preserved per spec §18:
-#   /etc/cdx_cfg.xml, /etc/cdx_pcd.xml, /etc/cdx_sp.xml — same schemas
-#   /dev/cdx_ctrl       — symlink to /dev/ask_ctrl (legacy ioctl shim)
-#   libfci.so.1 SONAME  — symlink to libask_fci.so.1
-#   /etc/config/fastforward — same ALG-exclusion list format
-#
-# Until those components are authored, ASK2 userspace staging is skipped
-# entirely. The single image boots a vanilla VyOS userspace; the only
-# ASK-specific artifact present is the dormant ask.ko (+ its autoload hook).
+# Single-release compatibility wrappers (`ask-check`, `vyos-offload-ask`,
+# `ask-ipfix-exporter`) remain installed alongside the canonical FDO binaries.
 
 # M0.3: stage the chroot hook that auto-loads fdo.ko at boot via
 # /etc/modules-load.d/fdo.conf. The vyos-fdo-modules-*.deb (built by

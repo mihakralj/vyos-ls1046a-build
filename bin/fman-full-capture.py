@@ -4,7 +4,7 @@
 # fman-full-capture.py — single-pass, structured (JSON) silicon-state
 # capture for cross-board FMan v3 comparison (dpaa1 `.185`, NXP-ASK
 # `.106`, and any third 210.10.1/108.x board). Superset of
-# ask-pcd-regdump.py (BMI Rx port + KG schemes) + kg-scheme-read.py
+# fdo-pcd-regdump.py (BMI Rx port + KG schemes) + kg-scheme-read.py
 # (subsumed) + muram-mmap-dump.py (wrapped for a targeted region), plus
 # FPM registers, which no existing tool captures at all.
 #
@@ -19,7 +19,7 @@
 # gives a clean structural diff.
 #
 # SCOPE, STATED PLAINLY:
-#   - BMI Rx port registers: yes (same field list as ask-pcd-regdump.py).
+#   - BMI Rx port registers: yes (same field list as fdo-pcd-regdump.py).
 #   - KG global + all 32 scheme registers: yes (full field list,
 #     superset of kg-scheme-read.py which omits kgse_gec[]/mv/ccbs).
 #   - FPM registers: yes, NEW — no existing tool reads these at all.
@@ -40,7 +40,7 @@
 # see muram-mmap-dump.py's docstring for why plain read()/dd doesn't
 # work against MURAM specifically). Read-only towards MURAM. The KG
 # indirect-read protocol necessarily writes the KGAR trigger register
-# (same as ask-pcd-regdump.py/kg-scheme-read.py) but never writes scheme
+# (same as fdo-pcd-regdump.py/kg-scheme-read.py) but never writes scheme
 # content — established safe by extensive use this project.
 #
 # Usage:

@@ -1,12 +1,12 @@
 #!/bin/bash
-# testrig-dell-net.sh — persistent data-plane networking for the ASK2 test rig generators (2026-10-09).
+# testrig-dell-net.sh — persistent data-plane networking for the FDO test rig generators (2026-10-09).
 # Run ON each generator as root: `sudo bash testrig-dell-net.sh gen1|gen2` (dell1|dell2 accepted). Idempotent.
 #
 # Wiring (two-port NIC per generator; the names are the defaults, override with GEN_IF / GEN_IF_NS / GEN_DIRECT_IF):
-#   gen1 p1 enp1s0f0np0 -> ASK2 DUT eth3      gen2 p1 enp1s0f0np0 -> ASK2 DUT eth4
-#   gen1 p2 enp1s0f1np1 -> vendor DUT eth3    gen2 p2 enp1s0f1np1 -> vendor DUT eth4
+#   gen1 p1 enp1s0f0np0 -> FDO DUT eth3      gen2 p1 enp1s0f0np0 -> FDO DUT eth4
+#   gen1 p2 enp1s0f1np1 -> vendor DUT eth3   gen2 p2 enp1s0f1np1 -> vendor DUT eth4
 #   gen1 enp2s0 <-> gen2 enp2s0   (optional direct link, no DUT; WireGuard ceiling cell only)
-# Both DUTs use the same data-plane addresses, so the ASK2 paths live in the root namespace
+# Both DUTs use the same data-plane addresses, so the FDO paths live in the root namespace
 # (NetworkManager profiles) and the vendor paths in netns n106 (systemd unit), with identical
 # addresses. Run vendor tests as `sudo ip netns exec n106 ...`; the drivers do that when RIG_NS /
 # VENDOR_NS is n106 (the name is only a label; keep VENDOR_NS=n106 with this script). The management
@@ -22,11 +22,11 @@ case $ROLE in
   dell2) ME=113; LAN=2;  VID=20; GW=2;  PEER=1;  PEERV=10; TBL=120; PRIO=12000 ;;
   *) echo "role must be gen1 or gen2"; exit 2 ;;
 esac
-V=$P1.$VID; VN=$P2.$VID   # VLAN on the root (ASK2) and n106 (vendor) port
+V=$P1.$VID; VN=$P2.$VID   # VLAN on the root (FDO) and n106 (vendor) port
 
 # --- NIC tuning, applied at every device add (boot) and now ----------------------------------
 cat > /etc/udev/rules.d/80-lab-nic-tune.rules <<'EOF'
-# ASK2 test rig: bigger rings; X710 firmware LLDP agent off (it consumes LLDP and can reset links).
+# FDO test rig: bigger rings; X710 firmware LLDP agent off (it consumes LLDP and can reset links).
 ACTION=="add", SUBSYSTEM=="net", DRIVERS=="i40e", RUN+="/usr/sbin/ethtool -G $name rx 4096 tx 4096", RUN+="/usr/sbin/ethtool --set-priv-flags $name disable-fw-lldp on"
 ACTION=="add", SUBSYSTEM=="net", DRIVERS=="mlx4_core", RUN+="/usr/sbin/ethtool -G $name rx 4096 tx 4096"
 EOF
@@ -113,7 +113,7 @@ chmod 755 /usr/local/sbin/lab-n106-setup
 
 cat > /etc/systemd/system/lab-n106.service <<'EOF'
 [Unit]
-Description=ASK2 test rig: netns n106 with the port facing the vendor DUT
+Description=FDO test rig: netns n106 with the port facing the vendor DUT
 After=systemd-udev-settle.service NetworkManager.service
 Wants=systemd-udev-settle.service
 
@@ -127,7 +127,7 @@ WantedBy=multi-user.target
 EOF
 cat > /etc/systemd/system/lab-n106-iperf3.service <<'EOF'
 [Unit]
-Description=ASK2 test rig: iperf3 server (5201) inside netns n106
+Description=FDO test rig: iperf3 server (5201) inside netns n106
 BindsTo=lab-n106.service
 After=lab-n106.service
 
@@ -140,11 +140,11 @@ Restart=on-failure
 [Install]
 WantedBy=multi-user.target
 EOF
-# iperf2 servers (port 5001, dual-stack) for testrig-combo-matrix.sh: root ns (ASK2) and n106 (vendor).
+# iperf2 servers (port 5001, dual-stack) for testrig-combo-matrix.sh: root ns (FDO) and n106 (vendor).
 # Persistent so a dell reboot never leaves the matrix without a server (it used to be nohup'd).
 cat > /etc/systemd/system/lab-iperf2.service <<'EOF2'
 [Unit]
-Description=ASK2 test rig: iperf2 server (5001, -V) in the root namespace
+Description=FDO test rig: iperf2 server (5001, -V) in the root namespace
 After=network-online.target
 
 [Service]
@@ -163,18 +163,23 @@ systemctl daemon-reload
 systemctl enable --now lab-n106.service lab-n106-iperf3.service lab-iperf2.service lab-n106-iperf2.service >/dev/null 2>&1
 systemctl restart lab-n106.service
 
-# --- dell1: PPPoE server follows the ASK2 DUT eth3 port ------------------------------------------
-if [ $ROLE = dell1 ] && [ -f /etc/systemd/system/ask2-pppoe-server.service ]; then
-  sed -i "s/ -I [^ ]* / -I $P1 /" /etc/systemd/system/ask2-pppoe-server.service
+# --- dell1: PPPoE server follows the FDO DUT eth3 port -------------------------------------------
+PPPOE_SVC=""
+for _cand in fdo-pppoe-server.service ask2-pppoe-server.service; do
+  if [ -f "/etc/systemd/system/$_cand" ]; then PPPOE_SVC="$_cand"; break; fi
+done
+if [ "$ROLE" = dell1 ] && [ -n "$PPPOE_SVC" ]; then
+  sed -i "s/ -I [^ ]* / -I $P1 /" "/etc/systemd/system/$PPPOE_SVC"
   systemctl daemon-reload
-  systemctl restart ask2-pppoe-server.service
+  systemctl restart "$PPPOE_SVC"
 fi
-# A second ASK2 DUT cabled to the n106 port (DUT2 eth3) gets its own concentrator in that netns:
+# A second FDO DUT cabled to the n106 port (DUT2 eth3) gets its own concentrator in that netns:
 # same pool/options, separate pidfile, bound to lab-n106 so it follows the namespace lifecycle.
-if [ $ROLE = dell1 ] && [ -f /etc/systemd/system/ask2-pppoe-server.service ]; then
-  cat > /etc/systemd/system/ask2-pppoe-server-n106.service <<EOF3
+if [ "$ROLE" = dell1 ] && [ -n "$PPPOE_SVC" ]; then
+  PPPOE_N106_SVC="${PPPOE_SVC%.service}-n106.service"
+  cat > "/etc/systemd/system/$PPPOE_N106_SVC" <<EOF3
 [Unit]
-Description=ASK2 test-rig PPPoE access concentrator (dell1 netns n106, facing DUT2 eth3)
+Description=FDO test-rig PPPoE access concentrator (dell1 netns n106, facing DUT2 eth3)
 After=lab-n106.service
 BindsTo=lab-n106.service
 
@@ -182,7 +187,7 @@ BindsTo=lab-n106.service
 Type=forking
 NetworkNamespacePath=/run/netns/n106
 PIDFile=/var/run/pppoe-server-n106.pid
-ExecStart=/usr/sbin/pppoe-server -k -g /usr/lib/pppd/2.5.2/rp-pppoe.so -I $P2 -L 10.99.50.1 -R 10.99.50.10 -N 10 -C ASK2-TESTRIG -X /var/run/pppoe-server-n106.pid -O /etc/ppp/pppoe-server-options
+ExecStart=/usr/sbin/pppoe-server -k -g /usr/lib/pppd/2.5.2/rp-pppoe.so -I $P2 -L 10.99.50.1 -R 10.99.50.10 -N 10 -C FDO-TESTRIG -X /var/run/pppoe-server-n106.pid -O /etc/ppp/pppoe-server-options
 Restart=on-failure
 RestartSec=3
 
@@ -190,7 +195,7 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF3
   systemctl daemon-reload
-  systemctl enable ask2-pppoe-server-n106.service >/dev/null 2>&1
-  systemctl restart ask2-pppoe-server-n106.service
+  systemctl enable "$PPPOE_N106_SVC" >/dev/null 2>&1
+  systemctl restart "$PPPOE_N106_SVC"
 fi
 echo "$ROLE: done"

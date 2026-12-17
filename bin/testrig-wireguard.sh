@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # testrig-wireguard.sh — WireGuard throughput harness for the dell1 / DUT / dell2 10G rig.
 #
-# ChaCha20-Poly1305 runs in software, using NEON on the A72. On ASK2, WGFP=1 can
+# ChaCha20-Poly1305 runs in software, using NEON on the A72. On FDO, WGFP=1 can
 # accelerate eligible forwarding and outer receive paths. The tunnel terminates
 # on the DUT; the far end is dell2:
 #
@@ -38,12 +38,12 @@
 #   DIRS="up down bidir" STREAMS=4 DUR=30 bin/testrig-wireguard.sh run wg-v4
 #   MODE=udp LEN=1280 RATE=800M bin/testrig-wireguard.sh run wg-v4
 # Env: WG_NOTRACK=1 (UDP port), 2 (all traffic), 3 (exact outer peer tuple).
-#      DUT_KIND=ask2|vendor   (vendor = OpenWrt NXP ASK; RIG_NS=$VENDOR_NS is implied). Hosts and key: bin/testrig-env.sh
+#      DUT_KIND=fdo|vendor    (vendor = OpenWrt NXP ASK; RIG_NS=$VENDOR_NS is implied; legacy alias: ask2). Hosts and key: bin/testrig-env.sh
 #      WG_PORT=eth4|eth3 (the DUT port that carries the encrypted leg; default eth4)
 #      REPS (repeat each cell/direction, summary mean/min/max/sd), DUT, DIRS, DUR, STEADY_FROM, MEASURE_TO (default DUR-1), STREAMS, WGMTU, OUTER=4|6, MODE=tcp|udp, LEN, RATE, OUT, KEEP
 #      WG_SKIP_SERVERS=1 leaves iperf servers untouched. For run, also set
 #      WG_EXTERNAL_IPERF=1 and provide the server on WG_IPERF_PORT (default 5231).
-#      ASK2 software and WGFP runs both require the exclusive wgfp_peer_lease reservation.
+#      FDO software and WGFP runs both require the exclusive wgfp_peer_lease reservation.
 #      WGFP_COUNTER_LOG=<path> gates each attempt and a post-run settle sample;
 #      guarded runs stop rather than retrying a failed attempt.
 #      Complete TCP stalls are retained as zero-rate evidence, not retried.
@@ -60,7 +60,8 @@ if [ "${RIG_PARITY:-0}" = 1 ]; then . "$HERE/testrig-parity-profile.sh" || exit 
 . "$(dirname "$0")/testrig-wgfp-counters.sh"
 . "$(dirname "$0")/testrig-wg-lease.sh"
 . "$(dirname "$0")/testrig-wg-resource.sh"
-DUT_KIND=${DUT_KIND:-ask2}
+DUT_KIND=${DUT_KIND:-fdo}
+if [ "$DUT_KIND" = ask2 ]; then DUT_KIND=fdo; fi
 DUT=${DUT:-$(rig_dut "$DUT_KIND")} || exit 2
 if [ "$DUT_KIND" = vendor ]; then RIG_NS=${RIG_NS:-$VENDOR_NS}; else RIG_NS=${RIG_NS:-}; fi
 DIRS=${DIRS:-"up down"}; DUR=${DUR:-30}; STEADY_FROM=${STEADY_FROM:-10}; STREAMS=${STREAMS:-4}
@@ -227,7 +228,7 @@ wg_dut_up(){
     case $WG_THREADED in 0|1) ;; *) echo "WG_THREADED must be 0 or 1" >&2; return 1;; esac
     dut "echo $WG_THREADED | sudo tee /sys/class/net/wg0/threaded >/dev/null && echo wg0 threaded=\$(cat /sys/class/net/wg0/threaded)" >&2 || return 1
   fi
-  # WG_NAPI_CPU=N pins the threaded-NAPI kthread (napi/wg0-*) of wg0 to CPU N (ASK2 only; the thread otherwise floats)
+  # WG_NAPI_CPU=N pins the threaded-NAPI kthread (napi/wg0-*) of wg0 to CPU N (FDO only; the thread otherwise floats)
   if [ -n "${WG_NAPI_CPU:-}" ]; then
     [[ $WG_NAPI_CPU =~ ^[0-9]+$ ]] || { echo "WG_NAPI_CPU must be a CPU number" >&2; return 1; }
     dut "for p in \$(pgrep -f 'napi/wg0'); do sudo taskset -cp $WG_NAPI_CPU \$p >/dev/null || exit 1; done; echo napi/wg0 pinned to cpu$WG_NAPI_CPU: \$(pgrep -f 'napi/wg0' | wc -l) 'thread(s)'" >&2 || return 1
@@ -489,7 +490,7 @@ run_cell(){
   local name=$1 a=$2 b=$3 fam=$4 kind=$5 dir flag tag win attempt skip_ehash=0
   name=$name$PORTSUF   # the encrypted-leg port is part of the cell identity (CSV, JSON file names)
   local NSC="$NSX"; [ "$kind" = direct ] && NSC="sudo"   # direct pair uses root namespaces
-  if [ "$DUT_KIND" = ask2 ] && [ "${WGFP:-0}" = 1 ]; then skip_ehash=1; fi
+  if [ "$DUT_KIND" = fdo ] && [ "${WGFP:-0}" = 1 ]; then skip_ehash=1; fi
   if ! $D1 "$NSC ping -c3 -W2 -i 0.3 -I $a $b >/dev/null 2>&1"; then
     printf '%-12s %s\n' "$name" "SKIP (no path $a -> $b)"; echo "$(date +%H:%M:%S),$name,-,0,0,0,0,0,0,0,0,SKIP,-" >> "$OUT"
     if [ "${WG_SKIP_SERVERS:-0}" = 1 ]; then return 1; else return 0; fi
@@ -611,11 +612,11 @@ envrec(){
        echo "rps_eth3: $(cat /sys/class/net/eth3/queues/rx-0/rps_cpus 2>/dev/null) uptime: $(cut -d. -f1 /proc/uptime)s"' 2>/dev/null
 }
 ENVTXT=$(envrec); echo "$ENVTXT"
-if [ "$DUT_KIND" = ask2 ] && [ "${WGFP:-0}" = 1 ]; then
+if [ "$DUT_KIND" = fdo ] && [ "${WGFP:-0}" = 1 ]; then
   echo "WGFP: skipping FE ehash debugfs sampling during traffic (global fe_lock)"
 fi
 if echo "$ENVTXT" | grep -q -E "lockdep: PRESENT|PROVE_LOCKING=y|DEBUG_SPINLOCK=y"; then
-  echo "REFUSING: DUT kernel has lock debugging enabled; numbers would be invalid (plans/archive/ask2-wireguard-plan.md 2.1)." >&2; exit 5
+  echo "REFUSING: DUT kernel has lock debugging enabled; numbers would be invalid (plans/FDO-WIREGUARD-FASTPATH-PLAN.md)." >&2; exit 5
 fi
 wgfp_require_unbound || exit 4
 wg_lease_begin || exit 4

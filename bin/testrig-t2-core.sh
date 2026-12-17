@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# T2 core battery: paired ASK2 + vendor runs of the TCP cells that have a driver and are safe to repeat.
+# T2 core battery: paired FDO + vendor runs of the TCP cells that have a driver and are safe to repeat.
 # Run on gen2 (detached, with a log). Usage: REPS=10 bin/testrig-t2-core.sh [bidir|oneway|all]
 #   bidir  : the 8 testrig-parity-bidir.sh cells (R05 R06 N05 N06 V09-V12)
 #   oneway : unicast/nat/vlan/vlanport/nat-vlan, v4+v6, both directions (R01-R04 N01-N04 V01-V08 C01 C02)
@@ -8,7 +8,7 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testrig-env.sh"
-rig_require GEN1 ASK2_DUT VENDOR_DUT
+rig_require GEN1 FDO_DUT VENDOR_DUT
 REPS=${REPS:-10}
 PHASE=${1:-all}
 TAG=${TAG:-t2-$(date -u +%Y%m%dT%H%M%SZ)}
@@ -22,12 +22,12 @@ ONEWAY_CELLS=(unicast-v4 unicast-v4-rev unicast-v6 unicast-v6-rev nat-v4 nat-v4-
               nat-vlan-v4 nat-vlan-v6)
 
 one() { # board cell rep bidir(0|1)
-    local board=$1 cell=$2 rep=$3 bidir=$4 kind=${ASK2_KIND:-ask2} dut=$ASK2_DUT ns=
+    local board=$1 cell=$2 rep=$3 bidir=$4 kind=${FDO_KIND:-fdo} dut=$FDO_DUT ns=
     [[ $board = vendor ]] && { kind=vendor; dut=$VENDOR_DUT; ns=$VENDOR_NS; }
     local stem=$RUN_DIR/$board-$cell$([[ $bidir = 1 ]] && echo -bidir)-r$rep
     echo "##### $(date -u +%FT%TZ) board=$board cell=$cell bidir=$bidir rep=$rep"
     DUT_KIND=$kind DUT=$dut RIG_NS=$ns BIDIR=$([[ $bidir = 1 ]] && echo 1 || echo 0) OUT=$stem.csv J=$stem-json \
-        SAMPLE=$([[ $board = ask2 ]] && echo 1 || echo 0) \
+        SAMPLE=$([[ $board = fdo ]] && echo 1 || echo 0) \
         bash "$HERE/testrig-offload-quick.sh" "$cell" || echo "FAILED board=$board cell=$cell rep=$rep" >> "$RUN_DIR/failures.log"
 }
 
@@ -35,7 +35,7 @@ run_phase() { # bidir-flag cells...
     local bidir=$1; shift
     local rep cell board boards
     for ((rep = 1; rep <= REPS; rep++)); do
-        boards=(ask2 vendor); (( rep % 2 == 1 )) || boards=(vendor ask2)
+        boards=(fdo vendor); (( rep % 2 == 1 )) || boards=(vendor fdo)
         for cell in "$@"; do
             for board in "${boards[@]}"; do
                 [[ -z ${ONLY_BOARD:-} || $ONLY_BOARD = "$board" ]] || continue
@@ -45,8 +45,9 @@ run_phase() { # bidir-flag cells...
     done
 }
 
-# ASK2_KIND=opnsense ASK2_DUT=root@<opns> ONLY_BOARD=ask2 runs an OPNsense DUT cabled to the ASK2 (root-namespace) ports.
+# FDO_KIND=opnsense FDO_DUT=root@<opns> ONLY_BOARD=fdo runs an OPNsense DUT cabled to the FDO (root-namespace) ports.
 # ONLY_BOARD=vendor ONLY_CELLS="a b" reruns a subset (e.g. cells that failed)
+[[ ${ONLY_BOARD:-} = ask2 ]] && ONLY_BOARD=fdo
 [[ -n ${ONLY_CELLS:-} ]] && { read -ra BIDIR_CELLS <<< "$ONLY_CELLS"; ONEWAY_CELLS=("${BIDIR_CELLS[@]}"); }
 
 exec 9>"$RIG_OUT/t2-core.lock"

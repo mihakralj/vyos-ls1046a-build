@@ -4,7 +4,7 @@
 #   2, 4 tunnels : bin/testrig-wireguard-multi.sh (2 TCP streams per tunnel, one tunnel set per row)
 #   each x up / down / bidir, IPv4 inner, MTU 1420, 30 s runs (first 10 s discarded)
 #   OUTER=6 supported: every tunnel runs over IPv6 between the DUT and the selected far generator (use a separate TAG).
-# Usage: bin/wg-matrix.sh 70|106|185   Env: REPS1=5 REPSN=3 WG_PORT=eth3|eth4 WG_GEN_QDISC=default|fq DUR=30 STEADY_FROM=10 OUTDIR=/mnt/builds/ask2-review/oracle
+# Usage: bin/wg-matrix.sh 70|106|185   Env: REPS1=5 REPSN=3 WG_PORT=eth3|eth4 WG_GEN_QDISC=default|fq DUR=30 STEADY_FROM=10 OUTDIR=${RIG_OUT}
 # The rig creates tunnels outside VyOS config. On .185, a temporary nft table
 # untracks only this rig's outer UDP traffic; existing VyOS configuration is untouched.
 # The current .70 has no fw4 forward chain; use WG_SKIP_FW4=1 only if its
@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 . bin/testrig-wgfp-modes.sh
 WHO=${1:?usage: wg-matrix.sh 70|106|185}
 REPS1=${REPS1:-5}; REPSN=${REPSN:-3}; DUR=${DUR:-30}; STEADY_FROM=${STEADY_FROM:-10}
-OUTDIR=${OUTDIR:-/mnt/builds/ask2-review/oracle}; TAG=${TAG:-wgfull}
+OUTDIR=${OUTDIR:-$RIG_OUT}; TAG=${TAG:-wgfull}
 export DUR STEADY_FROM
 if ! [[ $TAG =~ ^[a-zA-Z0-9._-]+$ ]] || [ "$TAG" = . ] || [ "$TAG" = .. ]; then
   echo "TAG must be a simple filename component" >&2; exit 2
@@ -32,10 +32,10 @@ rig_require GEN1 GEN2
 case $WHO in
   70)  export DUT_KIND=vendor DUT="${DUT:-root@192.168.1.70}" ;;
   106) export DUT_KIND=vendor DUT="${DUT:-root@192.168.1.106}" ;;
-  185) export DUT_KIND=ask2 DUT="${DUT:-vyos@192.168.1.185}" ;;
+  185) export DUT_KIND=fdo DUT="${DUT:-vyos@192.168.1.185}" ;;
   *) echo "70, 106 or 185" >&2; exit 2 ;;
 esac
-if [ "$DUT_KIND" = ask2 ]; then WG_INNER6=${WG_INNER6:-1}; else WG_INNER6=${WG_INNER6:-0}; fi
+if [ "$DUT_KIND" = fdo ]; then WG_INNER6=${WG_INNER6:-1}; else WG_INNER6=${WG_INNER6:-0}; fi
 case $WG_INNER6 in 0|1) ;; *) echo "WG_INNER6 must be 0 or 1" >&2; exit 2 ;; esac
 if [ "$DUT_KIND" = vendor ]; then export RIG_NS=${RIG_NS:-$VENDOR_NS}; else export RIG_NS=${RIG_NS:-}; fi
 if [ -n "$RIG_NS" ] && ! [[ $RIG_NS =~ ^[a-zA-Z0-9_.-]+$ ]]; then
@@ -65,11 +65,11 @@ if [ -n "$extra" ] || ! [[ $WG_GEN4 =~ ^[0-9.]+$ && $WG_DUT4 =~ ^[0-9.]+$ &&
 fi
 case ${OUTER:-4} in 4|6) export OUTER=${OUTER:-4} ;; *) echo "OUTER must be 4 or 6" >&2; exit 2 ;; esac
 if [ "$DUT_KIND" = vendor ] && [ "${WGFP:-0}" = 1 ]; then
-  echo "WGFP is available only on the ASK2 DUT" >&2; exit 2
+  echo "WGFP is available only on the FDO DUT" >&2; exit 2
 fi
 wgfp_validate_modes || exit 2
 if [ "${WG_NOTRACK:-0}" != 0 ]; then
-  echo "Leave WG_NOTRACK unset for the matrix; ASK2 applies its own scoped rules" >&2; exit 2
+  echo "Leave WG_NOTRACK unset for the matrix; FDO applies its own scoped rules" >&2; exit 2
 fi
 if [ "${KEEP:-0}" = 1 ]; then
   echo "KEEP=1 is not supported by the matrix" >&2; exit 2
@@ -245,7 +245,7 @@ mkdir -p "$J"
 echo "Per-run artifacts: $run_dir"
 echo "Encrypted WireGuard leg: $WG_PORT"
 echo "Generator tunnel qdisc: $WG_GEN_QDISC (no explicit iperf rate cap added)"
-if [ "$DUT_KIND" = ask2 ]; then
+if [ "$DUT_KIND" = fdo ]; then
   printf '%s\n%s\n' "$TABLE" "$TABLE_TOKEN" > "$run_dir/nft-pending"
   TABLE_MAY_EXIST=1
   "${SSH[@]}" -n "$DUT" "sudo -n nft 'create table inet $TABLE { comment \"$TABLE_TOKEN\"; }'"
@@ -262,7 +262,7 @@ for A in 2 4; do
   echo "##### $WHO: $A tunnels, 2 streams each, $REPSN reps"
   INNER=4 REPS=$REPSN DIRS="up down bidir" TUNNELS=$A ACTIVE=$A OUT=$run_dir/t$A.csv run_checked bin/testrig-wireguard-multi.sh run
 done
-# WG_INNER6=1 (default on the ASK2 DUT): the same 2/4-tunnel cells with IPv6 inside the tunnels (outer stays IPv4)
+# WG_INNER6=1 (default on the FDO DUT): the same 2/4-tunnel cells with IPv6 inside the tunnels (outer stays IPv4)
 if [ "$WG_INNER6" = 1 ]; then
   for A in 2 4; do
     echo "##### $WHO: $A tunnels, IPv6 inner, 2 streams each, $REPSN reps"

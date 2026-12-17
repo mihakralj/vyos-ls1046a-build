@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # testrig-serdes-cdr-soak.sh — LS1046A Lynx 10G SerDes SGMII CDR-lock uptime soak (issue #53).
 #
-# Runs independently on dell2 (or any host with SSH access to ASK2_DUT).
+# Runs independently on dell2 (or any host with SSH access to FDO_DUT).
 # Periodically polls /sys/devices/platform/soc/1e{a,b}0000.serdes/status,
 # interface states, and kernel errors for DURATION seconds (default: 43200 = 12 h;
 # DURATION=0 runs continuously until SIGTERM/SIGINT).
@@ -9,7 +9,7 @@
 # Usage:
 #   DURATION=43200 INTERVAL=60 bin/testrig-serdes-cdr-soak.sh
 # Env:
-#   ASK2_DUT, RIG_KEY, RIG_OUT (from bin/testrig-env.sh)
+#   FDO_DUT, RIG_KEY, RIG_OUT (from bin/testrig-env.sh)
 #   DURATION  seconds to run (default 43200; 0 = run until stopped)
 #   INTERVAL  poll interval in seconds (default 60)
 #   OUT_CSV   optional CSV output path
@@ -20,7 +20,7 @@ set -u
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/testrig-env.sh"
-rig_require ASK2_DUT
+rig_require FDO_DUT
 
 DURATION=${DURATION:-43200}
 INTERVAL=${INTERVAL:-60}
@@ -31,18 +31,18 @@ OUT_CSV=${OUT_CSV:-${RIG_OUT}/serdes-cdr-soak-$(date +%Y%m%d-%H%M%S).csv}
 mkdir -p "$(dirname "$OUT_CSV")" || exit 2
 
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
-dut(){ ssh -n $SSHO $RIG_SSHK "$ASK2_DUT" "$1"; }
+dut(){ ssh -n $SSHO $RIG_SSHK "$FDO_DUT" "$1"; }
 
 SD1=/sys/devices/platform/soc/1ea0000.serdes/status
 SD2=/sys/devices/platform/soc/1eb0000.serdes/status
 ERR_RE='BUG:|Oops|Call trace|Kernel panic|serdes.*did not relock'
 
 # Preflight: confirm driver is bound on both SerDes blocks
-boot_id=$(dut 'cat /proc/sys/kernel/random/boot_id') || { echo "ABORT: cannot reach $ASK2_DUT" >&2; exit 2; }
+boot_id=$(dut 'cat /proc/sys/kernel/random/boot_id') || { echo "ABORT: cannot reach $FDO_DUT" >&2; exit 2; }
 kver=$(dut 'uname -r') || exit 2
-dut "test -r $SD1 && test -r $SD2" || { echo "ABORT: $SD1 or $SD2 missing on $ASK2_DUT (driver not loaded?)" >&2; exit 2; }
+dut "test -r $SD1 && test -r $SD2" || { echo "ABORT: $SD1 or $SD2 missing on $FDO_DUT (driver not loaded?)" >&2; exit 2; }
 
-echo "serdes-cdr-soak: dut=$ASK2_DUT kernel=$kver boot_id=$boot_id duration=${DURATION}s interval=${INTERVAL}s"
+echo "serdes-cdr-soak: dut=$FDO_DUT kernel=$kver boot_id=$boot_id duration=${DURATION}s interval=${INTERVAL}s"
 echo "csv: $OUT_CSV"
 echo "ts,elapsed_s,boot_id,sd,lane,mon,sgmii,gcr0,recr1,tcsr3,cdr_lck,resets,ok,fail,glitches,backoff" > "$OUT_CSV"
 

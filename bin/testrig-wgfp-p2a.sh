@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # testrig-wgfp-p2a.sh — WireGuard fast path phase P2a: real in-place ChaCha20-Poly1305 seal + header build +
-# transmit through the DPAA queues, no sk_buff (plans/ASK2-WIREGUARD-FASTPATH-PLAN.md).
+# transmit through the DPAA queues, no sk_buff (plans/FDO-WIREGUARD-FASTPATH-PLAN.md).
 #
 # Needs an image with kernel patches 4013-4015. dell1 pktgen sends UDP flows 10.99.1.112:10000+k -> 10.99.2.113:9000 into
 # eth3; ehash records steer them to the per-CPU sinks; the wireguard module's lab hook seals each frame with a fixed
@@ -15,7 +15,7 @@ set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/testrig-env.sh"
 RUN_ON=${RUN_ON:-agent}
-rig_require ASK2_DUT
+rig_require FDO_DUT
 [ "$RUN_ON" = dell2 ] || rig_require GEN2
 SINKS=${SINKS:-4}; FLOWS=${FLOWS:-16}; SIZE=${SIZE:-1438}; SECS=${SECS:-8}; RCV_IDX=${RCV_IDX:-7}
 PPS_LIST=${PPS_LIST:-"100000 200000 300000 400000 500000 0"}
@@ -24,7 +24,7 @@ TBLS=${TBLS:-"0 2 3"}
 OUT=${OUT:-${RIG_OUT}/wgfp-p2a-$(date +%Y%m%d-%H%M).csv}
 mkdir -p "$(dirname "$OUT")" || exit 1
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
-dut(){ ssh -n $SSHO $RIG_SSHK "$ASK2_DUT" "$1"; }
+dut(){ ssh -n $SSHO $RIG_SSHK "$FDO_DUT" "$1"; }
 if [ "$RUN_ON" = dell2 ]; then
   D2="bash -c"
 else
@@ -78,7 +78,7 @@ for pps in $PPS_LIST; do
   if [ $first = 1 ]; then   # capture a few sealed packets at the first (lowest) rate
     $D2 "sudo rm -f /tmp/wgp.pcap; sudo timeout $((SECS+6)) tcpdump -nn -i $D2IF -c 4 -w /tmp/wgp.pcap udp port 51820 >/dev/null 2>&1 &" ; sleep 1
   fi
-  res=$(DUT_KIND=ask2 FLOWS=$FLOWS THREADS=4 "$SCRIPT_DIR/testrig-pktgen.sh" trial port-v4 $SIZE $pps $SECS 2>&1 | tail -1)
+  res=$(DUT_KIND=fdo FLOWS=$FLOWS THREADS=4 "$SCRIPT_DIR/testrig-pktgen.sh" trial port-v4 $SIZE $pps $SECS 2>&1 | tail -1)
   sleep 1
   s1=$(sealed); r1=$(d2rx); x1=$(xmitfail); c1=$(cpustat)
   off=$(echo "$res" | sed -n 's/.*offered=\([0-9]*\).*/\1/p'); tx=$(echo "$res" | sed -n 's/.* tx=\([0-9]*\).*/\1/p')

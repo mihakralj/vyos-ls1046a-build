@@ -8,7 +8,7 @@
 
 This is the PCD pipeline ARCHITECTURE doc. Historically (through 2026-07-24/M5) the **CC-tree + kernel
 SW flowtable + manip-chain** forward path was the shipping HW-offload mechanism; per the correction
-above, CC-tree's insert path no longer exists in `ask.ko`. The **FE-VM ehash HIT path (Fork-B)** is the
+above, CC-tree's insert path no longer exists in `fdo.ko` (formerly ASK2 `ask.ko`). The **FE-VM ehash HIT path (Fork-B)** is the
 only insert path currently wired — un-retired 2026-08-05 (F-163) but still without a confirmed HIT. The
 only real ehash HIT was RCCB→FE_ENTER direct (2026-07-04, keysize=8 ICMP). Read the sections below as
 describing silicon capability and the *intended* architecture, not a currently-functioning production
@@ -34,7 +34,7 @@ flowchart LR
     PL --> Q
 ```
 
-| PCD stage | RM § | Driven by source file | ASK2 use |
+| PCD stage | RM § | Driven by source file | FDO use |
 |---|---|---|---|
 | Parser | 5.9 | `fman_pcd_prs.c` | identify L2/L3/L4 + offsets for the flow key |
 | KeyGen | 5.10 | `fman_pcd_kg.c` | exact-match scheme (match_vector≠0) → flow FQID |
@@ -86,7 +86,7 @@ The two fields that drive distribution: **CPID** (selects a classification plan)
 - **32 schemes** (SC0–SC31), **256 classification plans** (32 groups × 8). All scheme/plan/port-partition
   config is written *indirectly* via `FMKG_AR` (GO + SEL + NUM + RW + WSEL + HPORTID) — atomic R/W.
 
-### Scheme selection (the match-vector path ASK2 relies on)
+### Scheme selection (the match-vector path FDO relies on)
 
 ```mermaid
 flowchart TD
@@ -152,15 +152,15 @@ MURAM-resident tables. This is the **SHIPPING HW-offload flow table** — the pr
 ### Architecture: CC-tree + kernel SW flowtable
 
 > **⚠ CORRECTION (2026-08-04):** the "production" framing below describes the 2026-08-01 architectural
-> *decision*, not current code. `ask.ko`'s CC-tree insert path was deleted by CR-007 (`dd364494`,
+> *decision*, not current code. `fdo.ko`'s CC-tree insert path was deleted by CR-007 (`dd364494`,
 > 2026-07-27) and never restored — see the AI READING INSTRUCTION banner at the top of this file for
 > the full evidence trail. Currently no live path installs CC-tree entries.
 
 **[SPEC]** The production PCD forward path is a two-tier architecture (as of the 2026-08-01 decision;
-**CC-tree's insert path is not currently implemented in `ask.ko`, see correction above**):
+**CC-tree's insert path is not currently implemented in `fdo.ko`, see correction above**):
 
 1. **CC-tree (HW):** exact-match tables in MURAM, ≤3 nested lookups, ≤255 entries per table. First
-   packet of a flow misses → CPU slow path → `ask.ko` installs a CC entry. Subsequent packets match
+   packet of a flow misses → CPU slow path → `fdo.ko` installs a CC entry. Subsequent packets match
    in silicon (parse → match → NAT/TTL/cksum → police → egress), never touching a core.
 2. **Kernel nf_flowtable (SW):** the long tail. CC-tree caps at ~8 nodes (~2000+ flows) due to 64 KiB
    MURAM budget. Flows beyond the CC-tree capacity are handled by the kernel software flowtable.
@@ -172,7 +172,7 @@ real production path **is** external-hash; key format corrected to the 14-byte P
 byte-correct-MISS test never exercised the chain (F-165 scaffold-overwrite), so the question is
 open, not closed. The only real ehash HIT was RCCB→FE_ENTER direct (2026-07-04, keysize=8 ICMP).
 The CC-tree path described above is the *intended* classifier; it is not currently wired in
-`ask.ko` and its `cc_test` harness is architecturally broken (F-159–F-162). See
+`fdo.ko` and its `cc_test` harness is architecturally broken (F-159–F-162). See
 `fman-fe-ehash.md` for the FE/ehash mechanics.
 
 ### Proven throughput
@@ -181,11 +181,11 @@ The CC-tree path described above is the *intended* classifier; it is not current
 |---|---|---|---|
 | M2 pass-through | 7.37 Gbps | 0.16% | No CC, no manip — raw FMan forwarding (MISS→kernel; **not offload**) |
 | M5 "CC-tree + SW flowtable" | 10.259 Gbps | 0.16% | **Mechanism unresolved** — most likely kernel `nf_flowtable` SW forwarding; no HW classification confirmed (`no-confirmed-hw-hit-ever`) |
-| NXP cdx.ko (reference) | 8.58 Gbps | — | Legacy ASK 1.x CDX stack |
+| NXP cdx.ko (reference) | 8.58 Gbps | — | Legacy NXP ASK 1.x CDX stack |
 
 ### Hard limits (memorise these — they bound the offload)
 
-| Limit | Value | Consequence for ASK2 |
+| Limit | Value | Consequence for FDO |
 |---|---|---|
 | CC tree roots / port | **16** (4-bit `CCO`) | ≤16 independent classification entry points per port |
 | Entries / match table | **255 valid** (+1 mismatch) | a single table caps at 255 flows |
@@ -250,10 +250,10 @@ MURAM.
 | **0x0E** | **Local TCP/UDP update** — src/dst port | **incremental L4 checksum** (skipped if original==0) |
 | 0x16+ | Local L3 insert (tunnel header) | — |
 
-This block **is** ASK2's inline NAT: 0x0C rewrites IP addr + decrements TTL + fixes the IP checksum
+This block **is** FDO's inline NAT: 0x0C rewrites IP addr + decrements TTL + fixes the IP checksum
 automatically; 0x0E rewrites L4 ports + fixes the L4 checksum incrementally.
 
-> ⚠ **[BUG] Risk #13 (ASK2 spec §16 / §13.3 — `muram.md`):** each manip chain must total **≤ 1 KiB
+> ⚠ **[BUG] Risk #13 (FDO spec §16 / §13.3 — `muram.md`):** each manip chain must total **≤ 1 KiB
 > MURAM**. On the board after PR14z21, `fman_pcd_manip_chain_create(3 manips)` failed `-ENOMEM` (errno
 > 12) **327×** while `gen_pool` still had ~320 KiB free → needs instrumentation. `fman_pcd_manip.c`
 > must budget AD entries (≤4/chain) and MURAM carefully. See [`muram.md`](muram.md).
@@ -274,14 +274,14 @@ automatically; 0x0E rewrites L4 ports + fixes the L4 checksum incrementally.
 - **Init gotchas:** set `CTS`/`PTS_ETS` = `0xFFFFFFFF` (full bucket), `LTS` = 0 — hardware
   auto-calibrates on the first packet. Partial writes (`PWSEL`) let you bulk-init many profiles.
 
-ASK2 uses RFC-4115 for per-flow rate limiting; the YELLOW/RED NIAs map to mark/drop policy.
+FDO uses RFC-4115 for per-flow rate limiting; the YELLOW/RED NIAs map to mark/drop policy.
 
 ---
 
 ## 6. Replicator (`fman_pcd_replic.c`)
 
 Frame replication (multicast / mirror) is built on CC AD chaining: an AD fans a frame to multiple
-egress FQs. In ASK2 this backs the **OP2 bridge-flood** path (replicate to all bridge member ports).
+egress FQs. In FDO this backs the **OP2 bridge-flood** path (replicate to all bridge member ports).
 The RM treats replication as a CC/Manip construct rather than a separate register block, so its limits
 are the CC/AD limits above (16-byte ADs, MURAM budget).
 
@@ -310,7 +310,7 @@ are the CC/AD limits above (16-byte ADs, MURAM budget).
 | CC IC-Index | ≤ 4096 ADs (12-bit GMASK) | §5.12 p.1033 |
 | CC AD size | 16 B | §5.12 |
 | HMCD table | ≤ 256 B | §5.12.10 |
-| Manip MURAM / chain | ≤ 1 KiB (Risk #13) | ASK2 spec §13.3 |
+| Manip MURAM / chain | ≤ 1 KiB (Risk #13) | FDO spec §13.3 |
 | **CC-tree scale** | **~8 nodes → ~2000+ flows** | 64 KiB MURAM budget |
 | **SW flowtable** | **kernel nf_flowtable** | long tail beyond CC-tree capacity |
 
@@ -331,12 +331,12 @@ flowchart TD
     MANIP --> PLCR["Policer (RFC-4115)<br/>GREEN/YELLOW/RED"]
     PLCR -->|GREEN/YELLOW| ENQ[enqueue egress FQID → QMan]
     PLCR -->|RED| DROP[discard]
-    MISS --> CPU["CPU slow path:<br/>ask.ko installs CC entry<br/>OR kernel nf_flowtable"]
+    MISS --> CPU["CPU slow path:<br/>fdo.ko installs CC entry<br/>OR kernel nf_flowtable"]
     CPU -.programs.-> LOOKUP
 ```
 
-**[SPEC]** This is the whole ASK2 thesis: **first packet misses the CC table → goes to the CPU →
-`ask.ko` installs a flow entry → every subsequent packet of that flow stays in silicon** (parse →
+**[SPEC]** This is the whole FDO (formerly ASK2) thesis: **first packet misses the CC table → goes to the CPU →
+`fdo.ko` installs a flow entry → every subsequent packet of that flow stays in silicon** (parse →
 match → NAT/TTL/cksum → police → egress), never touching a core. Flows beyond CC-tree capacity (~2000+)
 fall back to the kernel nf_flowtable software path.
 
@@ -347,13 +347,13 @@ path; 14-byte PORT_ID key) — it has no confirmed HIT on this branch yet, but t
 
 ### 8a. Component ownership at a glance (2026-08-04)
 
-The diagram above shows the silicon pipeline; `software-stack-ask.md` §9 covers the `ask.ko`
+The diagram above shows the silicon pipeline; `software-stack-fdo.md` §9 covers the `fdo.ko`
 orchestration side. This table is the single place both are tied together — which component
 performs which packet-flow task, and in which domain:
 
 > **⚠ CORRECTION (2026-08-04):** this table describes the intended/silicon-capable division of labor,
-> not `ask.ko`'s current wiring. The row below marked † is not exercised by any live insert path today
-> — `ask.ko`'s only wired mechanism is FE-VM ehash (`ask_fe_flow_insert()` →
+> not `fdo.ko`'s current wiring. The row below marked † is not exercised by any live insert path today
+> — `fdo.ko`'s only wired mechanism is FE-VM ehash (`fdo_fe_flow_insert()` →
 > `fman_pcd_ehash_add_key()`), proven to never dispatch a HIT. See the AI READING INSTRUCTION banner.
 
 | Task | Component | Domain |
@@ -365,19 +365,19 @@ performs which packet-flow task, and in which domain:
 | **HIT-path header rewrite + forward** | Header Manip engine (manip chain) | Silicon |
 | **MISS-path kernel handoff** | CC engine's miss-AD → port's default FQ | Silicon → kernel boundary |
 | Kernel forwarding for MISS frames | NAPI / netfilter / `nf_flowtable` | Linux kernel (stock) |
-| Decides which flows become CC-tree entries (†not currently wired) | `ask.ko` / `ask_flow_offload.c` | Kernel (custom OOT) |
-| Keeps HIT-path rewrites current on neighbor change | `ask_neigh.c` (part of `ask.ko`) | Kernel (custom OOT) |
-| Engage/disengage per interface | VyOS CLI + `vyos-offload-ask` | Userspace control plane |
+| Decides which flows become CC-tree entries (†not currently wired) | `fdo.ko` / `fdo_flow_offload.c` | Kernel (custom OOT) |
+| Keeps HIT-path rewrites current on neighbor change | `fdo_neigh.c` (part of `fdo.ko`) | Kernel (custom OOT) |
+| Engage/disengage per interface | VyOS CLI + `vyos-offload-fdo` | Userspace control plane |
 
 Note KG (hashing/extraction) and CC (the HIT/MISS compare) are separate silicon blocks with
 separate roles — KG never decides HIT/MISS, it only produces the bytes CC compares against. **† As of
-2026-08-04, `ask.ko` currently drives FE-VM ehash instead of CC-tree for flow insert (CR-007 deleted the
+2026-08-04, `fdo.ko` currently drives FE-VM ehash instead of CC-tree for flow insert (CR-007 deleted the
 CC-tree insert path 2026-07-27); ehash is proven to never dispatch a HIT. Neither mechanism is
 currently both wired and working.**
 
 ---
 
-## 9. Source-file map (ASK2 `fman_pcd` subsystem, spec §13)
+## 9. Source-file map (FDO `fman_pcd` subsystem, spec §13)
 
 | File | Owns | Key RM section here |
 |---|---|---|
@@ -389,9 +389,9 @@ currently both wired and working.**
 | `fman_pcd_plcr.c` | RFC-4115 policer profiles | §5 |
 | `fman_pcd_replic.c` | multicast / OP2 flood | §6 |
 
-Exposed to `ask.ko` via `<linux/fsl/fman_pcd.h>` (shared-board patches `0092` / `0097–0100`,
-`CONFIG_FSL_FMAN_PCD=y`). See [`software-stack-ask.md`](software-stack-ask.md) and
-[`../specs/ask2-rewrite-spec.md`](../specs/ask2-rewrite-spec.md) §13.
+Exposed to `fdo.ko` via `<linux/fsl/fman_pcd.h>` (shared-board patches `0092` / `0097–0100`,
+`CONFIG_FSL_FMAN_PCD=y`). See [`software-stack-fdo.md`](software-stack-fdo.md) and
+[`../specs/fdo-rewrite-spec.md`](../specs/fdo-rewrite-spec.md) §13.
 
 *Related: [`muram.md`](muram.md) (where these tables physically live + the -ENOMEM risk),
 [`qman-ceetm.md`](qman-ceetm.md) (where the chosen FQID goes next),

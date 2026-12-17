@@ -143,7 +143,7 @@ int  keygen_scheme_setup(struct fman_keygen *keygen, u8 scheme_id, bool enable);
 int  keygen_bind_port_to_schemes(struct fman_keygen *keygen, u8 scheme_id, bool bind);             /* [?] */
 ```
 
-**[SPEC]** `keygen_scheme_setup` / `keygen_bind_port_to_schemes` — mainline `fman_keygen.c` internals demoted to `EXPORT_SYMBOL_GPL` so the PCD layer can flip a scheme's next-engine (RSS ↔ AC_CC ↔ PLCR) and rebind ports without duplicating the FMKG_AR indirect-write protocol (microcode reference §4.1). **Plumbing, not consumer API** — wrapper bodies call them; bridges and `ask.ko` MUST NOT. **[?]** Exact signatures inferred — verify against the header before use.
+**[SPEC]** `keygen_scheme_setup` / `keygen_bind_port_to_schemes` — mainline `fman_keygen.c` internals demoted to `EXPORT_SYMBOL_GPL` so the PCD layer can flip a scheme's next-engine (RSS ↔ AC_CC ↔ PLCR) and rebind ports without duplicating the FMKG_AR indirect-write protocol (microcode reference §4.1). **Plumbing, not consumer API** — wrapper bodies call them; bridges and `fdo.ko` MUST NOT. **[?]** Exact signatures inferred — verify against the header before use.
 
 **[SPEC]** `fman_pcd_kg_scheme_create(pcd, params)` — allocate and program one KeyGen scheme from `struct fman_pcd_kg_scheme_params` (EKFC extract mask, match vector, FQID base+range, hash mask/shift/symmetric, next-engine). Returns a `struct fman_pcd_kg_scheme *` handle or `ERR_PTR`. Returns `-EOPNOTSUPP` if a requested extract offset is not in the whitelisted known-field set (see §16 IPSEC_SPI defect).
 
@@ -377,7 +377,7 @@ int  dpaa_register_flow_offload_handler  (/* handler */);            /* [?] */
 void dpaa_unregister_flow_offload_handler(/* handler */);            /* [?] */
 ```
 
-**[SPEC]** The consumer-side bridge `ask.ko` (and any future flavor module) uses: `dpaa_fman_get_caps`/`dpaa_fman_caps_log` (capability query/report per §3), `dpaa_get_rx_fman_port` (netdev → RX `struct fman_port *` resolution — the §12 primitives all need it), `dpaa_get_tx_fqid` (the port's kernel TX FQID for egress targeting — see rule T8 on FQ direction), and the paired RCU registration surfaces `dpaa_register/unregister_flavor_ops` (datapath ops table) and `dpaa_register/unregister_flow_offload_handler` (`nf_flow_table`/`TC_SETUP_FT` delivery into the offload module). Registration pairs obey rule C1 (unregister is NULL-safe and idempotent). **[?]** Signatures reconstructed from call sites — verify each against the header before use.
+**[SPEC]** The consumer-side bridge `fdo.ko` (and any future flavor module) uses: `dpaa_fman_get_caps`/`dpaa_fman_caps_log` (capability query/report per §3), `dpaa_get_rx_fman_port` (netdev → RX `struct fman_port *` resolution — the §12 primitives all need it), `dpaa_get_tx_fqid` (the port's kernel TX FQID for egress targeting — see rule T8 on FQ direction), and the paired RCU registration surfaces `dpaa_register/unregister_flavor_ops` (datapath ops table) and `dpaa_register/unregister_flow_offload_handler` (`nf_flow_table`/`TC_SETUP_FT` delivery into the offload module). Registration pairs obey rule C1 (unregister is NULL-safe and idempotent). **[?]** Signatures reconstructed from call sites — verify each against the header before use.
 
 ### 14.3 CAAM QI Share (patch `0134`, dormant)
 
@@ -386,7 +386,7 @@ int  caam_qi_ext_consumer_register(/* dev, ops */);   /* [?] full signature */
 void caam_qi_ext_consumer_release (/* handle */);     /* [?] */
 ```
 
-**[SPEC]** The SEC 5.4 QI (QMan-interface) descriptor-sharing surface for the M5 HW-IPsec milestone: an external consumer (`ask_xfrm.c`/`ask_caam.c`) registers to share CAAM's QI frame queues for FMan-targeted crypto dequeue without core involvement. Compiled, exported, and **dormant — never exercised on silicon**; treat as bring-up-grade (rule C2 readback discipline applies doubly). Register/release form a C1 pair. **[?]** Full signatures not yet captured — verify against the patch before first use.
+**[SPEC]** The SEC 5.4 QI (QMan-interface) descriptor-sharing surface for the M5 HW-IPsec milestone: an external consumer (`fdo_xfrm.c`/`fdo_caam.c`) registers to share CAAM's QI frame queues for FMan-targeted crypto dequeue without core involvement. Compiled, exported, and **dormant — never exercised on silicon**; treat as bring-up-grade (rule C2 readback discipline applies doubly). Register/release form a C1 pair. **[?]** Full signatures not yet captured — verify against the patch before first use.
 
 ### 14.4 QMan-CEETM Shaper (cross-reference)
 

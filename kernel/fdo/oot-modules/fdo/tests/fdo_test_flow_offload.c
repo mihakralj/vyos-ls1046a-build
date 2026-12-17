@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - kunit suite for fdo_flow_offload.c (PR8 / M1.4)
+ * FDO - kunit suite for fdo_flow_offload.c (PR8 / M1.4)
  *
  * Drives the FLOW_CLS_REPLACE / DESTROY / STATS dispatcher in
  * fdo_flow_offload_setup_tc_block_cb() directly, bypassing the
@@ -47,7 +47,7 @@
  * and classify_dir cases remain KUnit-runnable.
  *
  * The suite uses ->suite_init / ->suite_exit to bring up and tear
- * down the default fdo_flow_table — neither ask.ko's module_init nor
+ * down the default fdo_flow_table — neither fdo.ko's module_init nor
  * fdo_flow_offload_init() runs in the kunit harness, but the
  * dispatcher needs a populated default table to insert into.
  *
@@ -668,7 +668,7 @@ KUNIT_EXPECT_NULL(test, fdo_flow_lookup(t, 0xCAFE07));
 /* ------------------------------------------------------------------------- */
 /* suite lifecycle                                                            */
 /*                                                                            */
-/* ask.ko's module_init is not invoked in the kunit harness, so we manually   */
+/* fdo.ko's module_init is not invoked in the kunit harness, so we manually   */
 /* bring up the default flow table here. fdo_flow_init() is NOT itself       */
 /* idempotent (it would re-init the rhashtable in place), so we gate on a    */
 /* file-static flag so this suite can run standalone or stacked behind        */

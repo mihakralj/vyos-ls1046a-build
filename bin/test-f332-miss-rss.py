@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 HARNESS = ROOT / "tests" / "dut" / "fman_miss_rss.c"
-ASK_HW_C = ROOT / "kernel" / "fdo" / "oot-modules" / "fdo" / "fdo_hw.c"
+FDO_HW_C = ROOT / "kernel" / "fdo" / "oot-modules" / "fdo" / "fdo_hw.c"
 
 KG_INT_H = Path("drivers/net/ethernet/freescale/fman/fman_keygen_internal.h")
 KG_C = Path("drivers/net/ethernet/freescale/fman/fman_keygen.c")
@@ -35,7 +35,7 @@ def check_tree(ktree: Path) -> None:
     pcd_kg = (ktree / PCD_KG_C).read_text()
     pcd_int = (ktree / PCD_INT_H).read_text()
     pcd_c = (ktree / PCD_C).read_text()
-    fdo_hw = ASK_HW_C.read_text()
+    fdo_hw = FDO_HW_C.read_text()
 
     assert "bool miss_rss;" in kg_int, "struct keygen_scheme missing miss_rss"
     assert "fman_pcd_kg_port_get_miss_rss_scheme(" in pcd_int, "missing get_miss_rss_scheme decl"

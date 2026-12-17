@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0
 #
-# verify-hw-offload.sh — ASK2 PR14u (M2.5u) HW_OFFLOAD verification.
+# verify-hw-offload.sh — FDO PR14u (M2.5u) HW_OFFLOAD verification.
 #
-# Companion to bin/verify-ask-flow-offload.sh — that harness measures
+# Companion to bin/verify-fdo-flow-offload.sh — that harness measures
 # end-to-end throughput vs CPU; this harness inspects the silicon
 # state to confirm flows are actually being offloaded into the FMan
 # PCD chain rather than processed in software.
@@ -12,7 +12,7 @@
 #
 #   1. Did the OH-port pool come up?      (dmesg "PR14s OH-port pool
 #                                          ready (claimed N/6 ports)")
-#   2. How many flows did ask.ko insert
+#   2. How many flows did fdo.ko insert
 #      into silicon vs SW-fallback?       (dmesg counts of
 #                                          "hw_insert OK" vs
 #                                          "hw_insert=-EOPNOTSUPP / -ENODEV
@@ -61,15 +61,15 @@ hdr() {
 }
 
 # ----------------------------------------------------------------------------
-# 1. ask.ko load + OH-port pool status
+# 1. fdo.ko load + OH-port pool status
 # ----------------------------------------------------------------------------
 
-hdr "1. ask.ko / FMan PCD bring-up"
+hdr "1. fdo.ko / FMan PCD bring-up"
 
-ASK_LOADED=$(run "lsmod | grep -c '^ask '" || echo 0)
-echo "ask.ko loaded: $ASK_LOADED"
-if [[ "$ASK_LOADED" == "0" ]]; then
-        echo "FATAL: ask.ko is not loaded"
+FDO_LOADED=$(run "lsmod | grep -c '^fdo '" || echo 0)
+echo "fdo.ko loaded: $FDO_LOADED"
+if [[ "$FDO_LOADED" == "0" ]]; then
+        echo "FATAL: fdo.ko is not loaded"
         exit 2
 fi
 
@@ -93,7 +93,7 @@ DMESG=$(run "sudo -n dmesg | tail -n $DMESG_LINES" || true)
 
 count() { echo "$DMESG" | grep -cE "$1" || true; }
 
-HW_OK=$(count 'ask: flow: hw_insert OK')
+HW_OK=$(count 'fdo: flow: hw_insert OK')
 SW_NODEV=$(count 'hw_insert=-19 \(SW-fallback\)')        # -ENODEV
 SW_NOSPC=$(count 'hw_insert=-28 \(SW-fallback\)')        # -ENOSPC (PR14s pool empty)
 SW_NOSUP=$(count 'hw_insert=-95 \(SW-fallback\)')        # -EOPNOTSUPP
@@ -135,19 +135,19 @@ if [[ "$CT_OFFLOAD" -gt 0 ]]; then
 fi
 
 # ----------------------------------------------------------------------------
-# 4. Optional: ask debugfs (only present if CONFIG_DEBUG_FS=y + ask_debugfs)
+# 4. Optional: fdo debugfs (only present if CONFIG_DEBUG_FS=y + fdo_debugfs)
 # ----------------------------------------------------------------------------
 
-hdr "4. /sys/kernel/debug/ask (if present)"
+hdr "4. /sys/kernel/debug/fdo (if present)"
 
-DEBUGFS=$(run "ls /sys/kernel/debug/ask 2>/dev/null" || true)
+DEBUGFS=$(run "ls /sys/kernel/debug/fdo 2>/dev/null" || true)
 if [[ -z "$DEBUGFS" ]]; then
-        echo "  (not present — debugfs disabled or ask_debugfs not wired)"
+        echo "  (not present — debugfs disabled or fdo_debugfs not wired)"
 else
         echo "$DEBUGFS"
         for f in $DEBUGFS; do
                 printf '\n  --- %s ---\n' "$f"
-                run "cat /sys/kernel/debug/ask/$f 2>/dev/null | head -40" || true
+                run "cat /sys/kernel/debug/fdo/$f 2>/dev/null | head -40" || true
         done
 fi
 

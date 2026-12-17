@@ -17,7 +17,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . bin/testrig-env.sh
-DUT=${DUT:-${ASK2_DUT:?set ASK2_DUT}} REPS=${REPS:-3} DUR=${DUR:-10}
+rig_require FDO_DUT
+DUT=${DUT:-$FDO_DUT} REPS=${REPS:-3} DUR=${DUR:-10}
 export DUT REPS DUR MODE=plain DISENGAGE=${DISENGAGE:-0}
 BASE=${OUT:-$RIG_OUT/ipsec-crypto-$(date -u +%Y%m%d-%H%M%S)}
 SSHO=(-o BatchMode=yes -o ConnectTimeout=8 -o IdentitiesOnly=yes ${RIG_KEY:+-i "$RIG_KEY"})

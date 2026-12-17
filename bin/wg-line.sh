@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# wg-line.sh — ASK2-only WireGuard line: up / down / bidir x inner IPv4 / IPv6, six medians on one line.
+# wg-line.sh — FDO-only WireGuard line: up / down / bidir x inner IPv4 / IPv6, six medians on one line.
 #   1 tunnel, 4 TCP streams, MTU 1420, 30 s runs (first 10 s discarded), a fresh tunnel every rep
-#   (bin/wg-parity.sh ask2 does the runs; no vendor DUT is touched).
+#   (bin/wg-parity.sh fdo does the runs; no vendor DUT is touched).
 # Usage: [WGFP=1] [REPS=3] [PORT=eth4] bin/wg-line.sh
 #   WGFP=1 binds the fast path for the run (mode "wgfp"), otherwise the software path (mode "sw").
 #   PORT is the DUT port carrying the encrypted leg (eth4 default, eth3 mirrors the topology).
@@ -10,15 +10,15 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testrig-env.sh"
-rig_require ASK2_DUT
+rig_require FDO_DUT
 PORT=${PORT:-eth4}
 OUTDIR=${OUTDIR:-$RIG_OUT}
 MODE=sw; [ "${WGFP:-0}" = 1 ] && MODE=wgfp
 TAG=wgline-$(date +%Y%m%d-%H%M)-$MODE
-IMG=$(ssh -o BatchMode=yes $RIG_SSHK "$ASK2_DUT" "tr ' ' '\n' </proc/cmdline | sed -n 's#^vyos-union=/boot/##p'")
+IMG=$(ssh -o BatchMode=yes $RIG_SSHK "$FDO_DUT" "tr ' ' '\n' </proc/cmdline | sed -n 's#^vyos-union=/boot/##p'")
 [ -n "$IMG" ] || IMG=unknown-image
 export OUTDIR
-PORTS=$PORT TAG=$TAG CELLS="wg-v4 wg-v6" DIRS="up down bidir" "$HERE/wg-parity.sh" ask2 || exit
+PORTS=$PORT TAG=$TAG CELLS="wg-v4 wg-v6" DIRS="up down bidir" "$HERE/wg-parity.sh" fdo || exit
 CSV=$OUTDIR/$TAG-185-$PORT.csv
 [ -s "$CSV" ] || { echo "no results in $CSV" >&2; exit 1; }
 HIST=$OUTDIR/wg-line.txt

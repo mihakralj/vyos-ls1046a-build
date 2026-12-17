@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 WGFP = ROOT / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_wgfp.c"
-ASK = ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
+FDO = ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
 HARNESS = ROOT / "tests/dut"
 
 
@@ -148,7 +148,7 @@ def run(kernel, controls, fq_only=False):
     dpaa = (kernel / "drivers/net/ethernet/freescale/dpaa/dpaa_eth.c").read_text()
     qman = (kernel / "drivers/soc/fsl/qbman/qman.c").read_text()
     wgfp = WGFP.read_text()
-    ask = ASK.read_text()
+    fdo = FDO.read_text()
     check_qman_model(qman)
     check_namespace_move(kernel)
     check_dpaa_cleanup_callers(dpaa, require_retention=fq_only)
@@ -158,8 +158,8 @@ def run(kernel, controls, fq_only=False):
         (path / "qman_wgfp_body.h").write_text(
             function(wgfp, "int dpaa_wgfp_egress")
         )
-        (path / "ask_oif_body.h").write_text(
-            function(ask, "static int fdo_hw_resolve_oif_fqid")
+        (path / "fdo_oif_body.h").write_text(
+            function(fdo, "static int fdo_hw_resolve_oif_fqid")
         )
         (path / "qman_destroy_body.h").write_text(
             function(qman, "void qman_destroy_fq")

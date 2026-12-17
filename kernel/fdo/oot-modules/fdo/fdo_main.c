@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * fdo_main.c — module init/exit for ASK2
+ * fdo_main.c — module init/exit for FDO
  *
  * PR1 (M0.1) skeleton: registers the generic-netlink family and the
  * subordinate subsystems (which are all stubs at this point). Any
  * subsystem that fails on init causes a clean teardown of the previous
  * ones — strict reverse-order unwind via goto labels.
  *
- * See specs/ask2-rewrite-spec.md §4.2 for the full module layout
- * and plans/ASK2-IMPLEMENTATION.md for the PR breakdown.
+ * See specs/fdo-rewrite-spec.md §4.2 for the full module layout
+ * and plans/archive/ASK2-IMPLEMENTATION.md for the PR breakdown.
  */
 #include <linux/init.h>
 #include <linux/kernel.h>
@@ -18,7 +18,7 @@
 
 #include "include/fdo_internal.h"
 
-/* Dedicated high-priority unbound workqueue for ASK2 control/teardown work so
+/* Dedicated high-priority unbound workqueue for FDO control/teardown work so
  * 4-core NAPI/softirq saturation cannot starve the bridge, stats, pending-poll,
  * qdisc or align workers. Intentionally omits WQ_MEM_RECLAIM (workers take
  * RTNL); so does fdo_walk_wq. */

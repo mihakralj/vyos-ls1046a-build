@@ -32,7 +32,7 @@ def main():
     core = (netfilter / "nf_flow_table_core.c").read_text()
     nft = (netfilter / "nf_tables_api.c").read_text()
     rhashtable = (args.kernel_source / "lib/rhashtable.c").read_text()
-    ask = (ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c").read_text()
+    fdo = (ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c").read_text()
     parts = (
         section(offload, "static void nf_flow_offload_init(",
                 "static void flow_offload_hw_close_fixup("),
@@ -64,34 +64,34 @@ def main():
         work = Path(directory)
         (work / "nf_flow_withdrawal_body.h").write_text("\n".join(parts))
         (work / "nf_flow_destroy_body.h").write_text("\n".join(destroy_parts))
-        echo_start = ask.index(" * T-M6-8 FIX:")
-        echo = section(ask[echo_start:], "\n\tif (have_meta_iif) {",
+        echo_start = fdo.index(" * T-M6-8 FIX:")
+        echo = section(fdo[echo_start:], "\n\tif (have_meta_iif) {",
                        "\n\t/*\n\t * T-M6-8b: re-resolve egress_dev")
-        (work / "ask_echo_filter_body.h").write_text(echo)
-        dedup = section(ask, "\n\t{\n\t\tstruct fdo_flow *existing;",
+        (work / "fdo_echo_filter_body.h").write_text(echo)
+        dedup = section(fdo, "\n\t{\n\t\tstruct fdo_flow *existing;",
                         "\n\t/*\n\t * T-M6-A3: claim ownership")
-        (work / "ask_dedup_body.h").write_text(dedup)
-        delay = section(ask, "static bool fdo_offload_too_young(",
+        (work / "fdo_dedup_body.h").write_text(dedup)
+        delay = section(fdo, "static bool fdo_offload_too_young(",
                         "\n/*\n * S6 static volume gate")
-        (work / "ask_delay_body.h").write_text(delay)
-        replace = section(ask, "static int fdo_flow_offload_replace(",
+        (work / "fdo_delay_body.h").write_text(delay)
+        replace = section(fdo, "static int fdo_flow_offload_replace(",
                           "\nstatic int fdo_flow_offload_destroy(")
-        retained = section(ask, "static int fdo_flow_retained_owner(",
+        retained = section(fdo, "static int fdo_flow_retained_owner(",
                            "\nstatic int fdo_flow_offload_replace(")
-        (work / "ask_retained_body.h").write_text(retained)
+        (work / "fdo_retained_body.h").write_text(retained)
         early_delay = section(replace, "\n\trc = fdo_flow_retained_owner(t, f);",
                               "\n\trc = fdo_hw_flow_policy_snapshot(")
         if not (early_delay.index("fdo_flow_retained_owner(") <
                 early_delay.index("fdo_offload_too_young(")):
-            raise RuntimeError("ASK retained-owner check must precede the delay")
+            raise RuntimeError("FDO retained-owner check must precede the delay")
         if not replace.index(early_delay) < replace.index(echo) < replace.index(dedup):
-            raise RuntimeError("ASK REPLACE ordering changed; update the harness")
-        destroy = section(ask, "static int fdo_flow_offload_destroy(",
+            raise RuntimeError("FDO REPLACE ordering changed; update the harness")
+        destroy = section(fdo, "static int fdo_flow_offload_destroy(",
                           "\n/*\n * T-M8-3:")
         if destroy.index("xa_erase(&fdo_offload_first_seen") > destroy.index(
                 "fdo_flow_gen_tombstone("):
-            raise RuntimeError("ASK DESTROY ordering changed; update the harness")
-        (work / "ask_early_delay_body.h").write_text(early_delay)
+            raise RuntimeError("FDO DESTROY ordering changed; update the harness")
+        (work / "fdo_early_delay_body.h").write_text(early_delay)
         binary = work / "nf-flow-withdrawal"
         subprocess.run(
             [*shlex.split(os.environ.get("HOSTCC", "cc")),

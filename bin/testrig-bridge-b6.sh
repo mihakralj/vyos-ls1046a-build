@@ -1,5 +1,5 @@
 #!/bin/bash
-# Bridge B6/B7a gate (plans/ASK2-BRIDGE-OFFLOAD-PLAN.md §13.30, §13.32): learned-MAC and
+# Bridge B6/B7a gate (plans/FDO-BRIDGE-OFFLOAD-PLAN.md §13.30, §13.32): learned-MAC and
 # VLAN-aware bridge offload on .185. Records are per flow (ingress port, DA, SA, TCI, EtherType)
 # and come from forwarded traffic, so every
 # check warms the flows first. Rows: hits and misses, the FDB "offload"/"extern_learn" flags,
@@ -8,7 +8,7 @@
 # B7a rows (VLAN=0 skips them): tagged frames on a non-filtering bridge (and a PCP 5 record, a vif
 # that takes the VLAN away from the bridge), then a VLAN-filtering bridge with access, trunk,
 # filtered and access->trunk (before the destination is learned in that VLAN) pairs.
-# Needs an ask.ko with B6, eth3/eth4 engaged at boot, a cold boot. Builds the bridge with ip(8)
+# Needs an fdo.ko with B6, eth3/eth4 engaged at boot, a cold boot. Builds the bridge with ip(8)
 # outside the VyOS config: it deletes eth3.10/eth4.20 and the eth3/eth4 addresses, so REBOOT the
 # DUT afterwards. Static FDB entries mark their MAC as user-added until reboot (never taken over),
 # so run this on a fresh boot.
@@ -21,8 +21,8 @@ DUT="ssh -n $SSHO -i $HOME/.ssh/vyos_key $DUTH"
 D1="ssh -n $SSHO ${GEN1:-admin@192.168.1.112}"; D2="ssh -n $SSHO ${GEN2:-admin@192.168.1.113}"
 NS=${NS:-}; IF=${IF:-enp1s0f0np0}; UNK=02:00:00:aa:bb:02; N=20
 NX=""; [ -n "$NS" ] && NX="ip netns exec $NS"
-P=/sys/module/ask/parameters/bridge_offload; PCD=/sys/kernel/debug/fman_pcd/0; BR=br-b6
-FAM="sudo /usr/local/bin/vyos-offload-ask --port 0x10 family"
+P=/sys/module/fdo/parameters/bridge_offload; PCD=/sys/kernel/debug/fman_pcd/0; BR=br-b6
+FAM="sudo /usr/local/bin/vyos-offload-fdo --port 0x10 family"
 
 dut(){ $DUT "$1"; }
 M1=$($D1 "sudo $NX cat /sys/class/net/$IF/address")
@@ -132,7 +132,7 @@ if [ "${VLAN:-1}" = 1 ]; then
   row t10-filtered "$D1" $M1 $M2 t10   eth3 "$D2" unicast 0
   # VID 30 has no learned destination yet; pop/push admission is tested by the B7b harness.
   # The two eth3->eth4 untagged records die; that was the last record of SA M1 (eth3, VID 1), so
-  # its taken-over FDB entry is handed back by deleting it (ask_bridge_sa_release), which takes
+  # its taken-over FDB entry is handed back by deleting it (fdo_bridge_sa_release), which takes
   # the eth4->eth3 untagged records (DA M1, VID 1) and then M2's entry with it. M1's untagged
   # frames are VLAN 30 now, so a VID 1 binding for it is stale anyway. Only the VID 20 pair stays.
   dut "sudo bridge vlan add dev eth3 vid 30 pvid untagged; sudo bridge vlan add dev eth4 vid 30"

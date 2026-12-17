@@ -7,19 +7,19 @@ Evaluated against the `trixie` Linux `7.4-rc6` source tree (`/mnt/builds/lsf-wor
 ## Spike 1: Upstream `nf_flowtable` Tunnel Descriptors (`struct flow_offload_tunnel`)
 
 - **Source check (`include/net/netfilter/nf_flow_table.h:110-156, 237-240`):** Linux 7.4-rc6 carries `struct flow_offload_tunnel` (`src_v4`/`dst_v4` or `src_v6`/`dst_v6`, `inner_proto`, `encap_proto`) with `tun_num` / `num_tuns` (up to 2) directly in `struct flow_offload_tuple` and `struct flow_offload_tuple_rhash`.
-- **Assessment against ASK2 tunnel gaps (G11 / W3-3):**
-  - Eliminates the need for out-of-tree `ndo_fill_forward_path` hacks to recover outer 6in4 (`sit`) / 4in6 (`ip6_tnl`) endpoints inside `ask_flow_offload.c`.
-  - Requires `ask.ko` to inspect `tun_num` explicitly: currently `ask.ko` must reject `tun_num > 0` until W3-3 (`INSERT_L3_HDR` `0x44` / `REMOVE_FIRST_IP_HDR` `0x19` + soft-parser arena) is implemented, so tunnelled flows never silently program a plain L3 record.
-- **Decision:** **GO (as the Linux 7.x admission interface for W3-3).** Keep `tun_num > 0` rejected in `ask.ko` today; build W3-3 (`sit`/`ip6_tnl`) directly on `struct flow_offload_tunnel` on `trixie` once W1-6 settles.
+- **Assessment against FDO tunnel gaps (G11 / W3-3):**
+  - Eliminates the need for out-of-tree `ndo_fill_forward_path` hacks to recover outer 6in4 (`sit`) / 4in6 (`ip6_tnl`) endpoints inside `fdo_flow_offload.c`.
+  - Requires `fdo.ko` to inspect `tun_num` explicitly: currently `fdo.ko` must reject `tun_num > 0` until W3-3 (`INSERT_L3_HDR` `0x44` / `REMOVE_FIRST_IP_HDR` `0x19` + soft-parser arena) is implemented, so tunnelled flows never silently program a plain L3 record.
+- **Decision:** **GO (as the Linux 7.x admission interface for W3-3).** Keep `tun_num > 0` rejected in `fdo.ko` today; build W3-3 (`sit`/`ip6_tnl`) directly on `struct flow_offload_tunnel` on `trixie` once W1-6 settles.
 
 ---
 
 ## Spike 2: `XFRM_MSG_MIGRATE_STATE` (Linux 7.2+ / strongSwan 6.x)
 
 - **Source check (`include/uapi/linux/xfrm.h:231`, `net/xfrm/xfrm_user.c:3183, 3589, 3839`):** Linux 7.4-rc6 implements `XFRM_MSG_MIGRATE_STATE` (`xfrm_do_migrate_state`), allowing per-SA endpoint/address migration (MOBIKE / NAT-T roaming) without tearing down and recreating the entire XFRM policy/SA pair.
-- **Assessment against ASK2 IPsec offload (`xfrmdev_ops` + CAAM):**
+- **Assessment against FDO IPsec offload (`xfrmdev_ops` + CAAM):**
   - `xfrm_state_migrate()` updates outer addresses on an existing `xfrm_state` in place or clones it; a hardware-offloaded SA (`x->xso`) has its outer IP/NAT-T header baked into the CAAM shared descriptor and FMan ehash record.
-  - Unless `dpaa_xfrm` / `ask.ko` intercepts migration (or refuses offload on migrating SAs so they fall back cleanly to software until rekey), an in-place address update would leave stale outer IPs in hardware.
+  - Unless `dpaa_xfrm` / `fdo.ko` intercepts migration (or refuses offload on migrating SAs so they fall back cleanly to software until rekey), an in-place address update would leave stale outer IPs in hardware.
 - **Decision:** **CONDITIONAL GO (exercise in `T-FR-N2` on 7.4 after W1-6).** Verify `CONFIG_XFRM_MIGRATE=y` on `trixie`, test strongSwan 6.2.0 MOBIKE migration over software CAAM first, and require explicit SA-rebind or offload-withdrawal handling before enabling migration on hardware-offloaded IPsec SAs.
 
 ---

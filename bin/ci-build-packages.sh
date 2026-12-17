@@ -125,14 +125,14 @@ for package in $packages; do
   #                        DTB ships under the same cache key)
   #                      - bin/ci-build-accel-ppp.sh    (its .deb rides in
   #                        the same cache entry)
-  #                      - KUNIT/KASAN values and kernel/ask/kernel-config,
-  #                        kernel/ask/kasan-config (debug kernels get their
+  #                      - KUNIT/KASAN values and kernel/fdo/kernel-config,
+  #                        kernel/fdo/kasan-config (debug kernels get their
   #                        own entries)
   #
   # Cache scope: every kernel build. The old "excluded when FLAVOR=ask" gate
   # went away with the flavor split (2026-07-26) — it existed for the ASK 1.x
   # SDK userspace tree (cmm, dpa_app, fci, cdx, auto_bridge) that had to be
-  # built against $KSRC, and that tree no longer exists. ASK2's ask.ko is an
+  # built against $KSRC, and that tree no longer exists. FDO's fdo.ko is an
   # OOT module whose .deb is cached alongside the kernel .debs (see the OOT
   # sources in KERNEL_HASH below). ASK_KERNEL_TAG mode (which consumes a
   # prebuilt kernel from a frozen release) stays excluded — there is no
@@ -173,7 +173,7 @@ for package in $packages; do
   KERNEL_CACHE_KEY=""
   KERNEL_CACHE_HIT_DIR=""
   if [ "$package" == "linux-kernel" ] && [ -z "${ASK_KERNEL_TAG:-}" ]; then
-    # F-217: generate the ONE persistent ASK signing key BEFORE computing the
+    # F-217: generate the ONE persistent module signing key BEFORE computing the
     # kernel cache hash. Previously the key was generated only inside
     # build-kernel.sh (after cache lookup) under the kernel-source CWD, while
     # OOT signing read a different package-dir key. Generate at the absolute
@@ -189,9 +189,9 @@ for package in $packages; do
       cp -p "$ASK_KEY_STORE/signing_key.pem" "$ASK_PERSIST_PEM"
     fi
     if [ ! -f "$ASK_PERSIST_PEM" ]; then
-      echo "I: ASK2 F-217 — generating persistent module signing key at $ASK_PERSIST_PEM"
+      echo "I: FDO F-217 — generating persistent module signing key at $ASK_PERSIST_PEM"
       openssl req -new -nodes -utf8 -sha512 -days 36500 -batch -x509 \
-        -config <(printf '%s\n' '[req]' 'distinguished_name=req_dn' 'prompt=no' 'x509_extensions=req_ext' '[req_dn]' 'CN=ASK2 persistent module signing key' '[req_ext]' 'basicConstraints=critical,CA:FALSE' 'keyUsage=digitalSignature' 'subjectKeyIdentifier=hash' 'authorityKeyIdentifier=keyid') \
+        -config <(printf '%s\n' '[req]' 'distinguished_name=req_dn' 'prompt=no' 'x509_extensions=req_ext' '[req_dn]' 'CN=FDO persistent module signing key' '[req_ext]' 'basicConstraints=critical,CA:FALSE' 'keyUsage=digitalSignature' 'subjectKeyIdentifier=hash' 'authorityKeyIdentifier=keyid') \
         -keyout "$ASK_PERSIST_PEM" -out "$ASK_PERSIST_PEM"
     fi
     if [ ! -f "$ASK_PERSIST_X509" ] || [ "$ASK_PERSIST_PEM" -nt "$ASK_PERSIST_X509" ]; then
@@ -201,7 +201,7 @@ for package in $packages; do
     install -m 600 -p "$ASK_PERSIST_PEM" "$ASK_KEY_STORE/signing_key.pem"
     ASK_PERSIST_SKID=$(openssl x509 -in "$ASK_PERSIST_X509" -inform DER -noout \
       -ext subjectKeyIdentifier 2>/dev/null | tail -1 | tr -d ' ')
-    echo "I: ASK2 F-217 — cache-key signing SKID=${ASK_PERSIST_SKID:-unknown}"
+    echo "I: FDO F-217 — cache-key signing SKID=${ASK_PERSIST_SKID:-unknown}"
 
     KVER=$(awk -F'"' '/^kernel_version/ {print $2}' "$GITHUB_WORKSPACE/vyos-build/data/defaults.toml" 2>/dev/null | head -1)
     # T9591: the release string carries kernel_revision (6.18.62-1-vyos); a
@@ -231,7 +231,7 @@ for package in $packages; do
       # ci-setup-kernel.sh's *invocation* of F_115.py was hashed, not
       # F_115.py itself). Hash the whole directory so ANY fixup edit busts
       # the cache.
-      # Tracked files only: __pycache__ and the previous run's ASK objects
+      # Tracked files only: __pycache__ and the previous run's FDO objects
       # changed the key on every run, so the kernel never came from cache.
       git -C "$GITHUB_WORKSPACE" ls-files -z -- bin/kernel-fixups | (cd "$GITHUB_WORKSPACE" && xargs -0 -r cat)
       cat "$GITHUB_WORKSPACE/bin/ci-setup-kernel.sh" 2>/dev/null
@@ -619,7 +619,7 @@ for package in $packages; do
   # wrote them to the parent of the kernel source tree; the previous
   # ci-setup-kernel.sh injection ran BEFORE bindeb-pkg and could not find the .debs).
   if [ "$package" == "linux-kernel" ]; then
-    ASK_SNAP_DIR="./oot-kernel-snapshot"
+    FDO_SNAP_DIR="./oot-kernel-snapshot"
     # F-217 fix: MUST be the SAME absolute path the kernel key-gen used
     # (ci-setup-kernel.sh injects ASK_KEY_DIR=${GITHUB_WORKSPACE}/ask-persistent-keys
     # into build-kernel.sh). The old "./ask-persistent-keys" resolved to the
@@ -631,52 +631,52 @@ for package in $packages; do
     ASK_KEY_X509="$ASK_KEY_DIR/signing_key.x509"
     KERNEL_DIR="linux"
     if [ -d "$ASK_KEY_DIR" ]; then
-      ASK_HEADERS_DEB=$(ls ./linux-headers-*-vyos_*_arm64.deb 2>/dev/null | head -1 || true)
-      if [ -z "$ASK_HEADERS_DEB" ]; then
+      FDO_HEADERS_DEB=$(ls ./linux-headers-*-vyos_*_arm64.deb 2>/dev/null | head -1 || true)
+      if [ -z "$FDO_HEADERS_DEB" ]; then
         DEB_PARENT="${CACHE%/linux}"
-        ASK_HEADERS_DEB=$(ls "$DEB_PARENT"/linux-headers-*-vyos_*_arm64.deb 2>/dev/null | head -1 || true)
+        FDO_HEADERS_DEB=$(ls "$DEB_PARENT"/linux-headers-*-vyos_*_arm64.deb 2>/dev/null | head -1 || true)
       fi
-      if [ -n "$ASK_HEADERS_DEB" ] && [ -f "$ASK_KEY_PEM" ]; then
-        echo "I: ASK2 v2 — extracting $ASK_HEADERS_DEB into $ASK_SNAP_DIR/extracted/"
-        rm -rf "$ASK_SNAP_DIR"
-        mkdir -p "$ASK_SNAP_DIR/extracted"
-        dpkg-deb -x "$ASK_HEADERS_DEB" "$ASK_SNAP_DIR/extracted"
-        ASK_KSRC=$(find "$ASK_SNAP_DIR/extracted/usr/src" -maxdepth 1 -type d -name 'linux-headers-*' 2>/dev/null | head -1)
-        if [ -n "$ASK_KSRC" ]; then
-          ln -sfn "$(readlink -f "$ASK_KSRC")" "$ASK_SNAP_DIR/ksrc"
-          mkdir -p "$ASK_KSRC/certs"
-          cp "$ASK_KEY_PEM"  "$ASK_KSRC/certs/signing_key.pem"
-          cp "$ASK_KEY_X509" "$ASK_KSRC/certs/signing_key.x509"
+      if [ -n "$FDO_HEADERS_DEB" ] && [ -f "$ASK_KEY_PEM" ]; then
+        echo "I: FDO v2 — extracting $FDO_HEADERS_DEB into $FDO_SNAP_DIR/extracted/"
+        rm -rf "$FDO_SNAP_DIR"
+        mkdir -p "$FDO_SNAP_DIR/extracted"
+        dpkg-deb -x "$FDO_HEADERS_DEB" "$FDO_SNAP_DIR/extracted"
+        FDO_KSRC=$(find "$FDO_SNAP_DIR/extracted/usr/src" -maxdepth 1 -type d -name 'linux-headers-*' 2>/dev/null | head -1)
+        if [ -n "$FDO_KSRC" ]; then
+          ln -sfn "$(readlink -f "$FDO_KSRC")" "$FDO_SNAP_DIR/ksrc"
+          mkdir -p "$FDO_KSRC/certs"
+          cp "$ASK_KEY_PEM"  "$FDO_KSRC/certs/signing_key.pem"
+          cp "$ASK_KEY_X509" "$FDO_KSRC/certs/signing_key.x509"
           # F-217 fix: assert the snapshot signing key is byte-identical to the
           # persistent key vmlinux embedded. If these ever diverge again, fail
           # the build here instead of shipping an fdo.ko the kernel rejects.
-          if ! cmp -s "$ASK_KEY_X509" "$ASK_KSRC/certs/signing_key.x509"; then
-            echo "::error::ASK2 F-217: snapshot signing key differs from persistent key ($ASK_KEY_X509)"
+          if ! cmp -s "$ASK_KEY_X509" "$FDO_KSRC/certs/signing_key.x509"; then
+            echo "::error::FDO F-217: snapshot signing key differs from persistent key ($ASK_KEY_X509)"
             exit 1
           fi
           ASK_KEY_SKID=$(openssl x509 -in "$ASK_KEY_X509" -inform DER -noout \
             -ext subjectKeyIdentifier 2>/dev/null | tail -1 | tr -d ' ')
-          echo "I: ASK2 F-217 — persistent signing key SKID=${ASK_KEY_SKID:-unknown}"
+          echo "I: FDO F-217 — persistent signing key SKID=${ASK_KEY_SKID:-unknown}"
           if [ -d "${KERNEL_DIR}/include/linux/fsl" ]; then
-            mkdir -p "$ASK_KSRC/include/linux/fsl"
-            cp -av "${KERNEL_DIR}/include/linux/fsl/." "$ASK_KSRC/include/linux/fsl/" 2>&1 | tail -5 || true
-            echo "I: ASK2 v2 — copied include/linux/fsl/ headers into snapshot"
+            mkdir -p "$FDO_KSRC/include/linux/fsl"
+            cp -av "${KERNEL_DIR}/include/linux/fsl/." "$FDO_KSRC/include/linux/fsl/" 2>&1 | tail -5 || true
+            echo "I: FDO v2 — copied include/linux/fsl/ headers into snapshot"
           fi
           for f in qman.h bman.h; do
             if [ -f "${KERNEL_DIR}/include/soc/fsl/$f" ]; then
-              mkdir -p "$ASK_KSRC/include/soc/fsl"
-              cp "${KERNEL_DIR}/include/soc/fsl/$f" "$ASK_KSRC/include/soc/fsl/$f"
-              echo "I: ASK2 v2 — copied include/soc/fsl/$f into snapshot"
+              mkdir -p "$FDO_KSRC/include/soc/fsl"
+              cp "${KERNEL_DIR}/include/soc/fsl/$f" "$FDO_KSRC/include/soc/fsl/$f"
+              echo "I: FDO v2 — copied include/soc/fsl/$f into snapshot"
             fi
           done
-          touch "$ASK_SNAP_DIR/.done"
-          echo "I: ASK2 v2 — snapshot ready: $ASK_SNAP_DIR/ksrc -> $ASK_KSRC"
-          ls -la "$ASK_KSRC/Module.symvers" "$ASK_KSRC/scripts/sign-file" "$ASK_KSRC/certs/signing_key.pem" 2>&1 || true
+          touch "$FDO_SNAP_DIR/.done"
+          echo "I: FDO v2 — snapshot ready: $FDO_SNAP_DIR/ksrc -> $FDO_KSRC"
+          ls -la "$FDO_KSRC/Module.symvers" "$FDO_KSRC/scripts/sign-file" "$FDO_KSRC/certs/signing_key.pem" 2>&1 || true
         else
-          echo "WARNING: ASK2 v2 — extracted .deb but no usr/src/linux-headers-* dir found"
+          echo "WARNING: FDO v2 — extracted .deb but no usr/src/linux-headers-* dir found"
         fi
       else
-        echo "WARNING: ASK2 v2 — snapshot skipped: ASK_HEADERS_DEB='$ASK_HEADERS_DEB' ASK_KEY_PEM='$ASK_KEY_PEM'"
+        echo "WARNING: FDO v2 — snapshot skipped: FDO_HEADERS_DEB='$FDO_HEADERS_DEB' ASK_KEY_PEM='$ASK_KEY_PEM'"
       fi
     fi
   fi
@@ -879,26 +879,26 @@ for package in $packages; do
     # substrate — the dead ask-flavor in-tree patches stay unapplied — so it
     # compiles in the default build. The operator engages the datapath at
     # runtime per plans/DUAL-DATAPLANE.md.
-    ASK_OOT_BUILDER="$GITHUB_WORKSPACE/kernel/fdo/oot-modules/fdo/ci-build.sh"
-    if [ -n "$KSRC" ] && [ -x "$ASK_OOT_BUILDER" ]; then
-      KSRC_ABS_ASK="$(cd "$KSRC" && pwd)"
+    FDO_OOT_BUILDER="$GITHUB_WORKSPACE/kernel/fdo/oot-modules/fdo/ci-build.sh"
+    if [ -n "$KSRC" ] && [ -x "$FDO_OOT_BUILDER" ]; then
+      KSRC_ABS_FDO="$(cd "$KSRC" && pwd)"
       echo "### single-image: building FDO OOT kernel modules (fdo.ko, dormant)"
       # F-069a-FIX: change extern→definition in dpaa_eth.c so the linker
       # can resolve fman_pcd_ic_vaddr.  Both ci-setup-kernel.sh fixups
       # and build-kernel.sh inject extern declarations; exactly one
       # compilation unit must provide the definition.
-      if [ -f "$KSRC_ABS_ASK/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c" ]; then
-        sed -i 's/^extern void \*fman_pcd_ic_vaddr;$/void *fman_pcd_ic_vaddr;/' "$KSRC_ABS_ASK/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c"
-        sed -i 's/^extern void \*fman_pcd_ic_buf_base;$/void *fman_pcd_ic_buf_base;/' "$KSRC_ABS_ASK/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c"
+      if [ -f "$KSRC_ABS_FDO/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c" ]; then
+        sed -i 's/^extern void \*fman_pcd_ic_vaddr;$/void *fman_pcd_ic_vaddr;/' "$KSRC_ABS_FDO/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c"
+        sed -i 's/^extern void \*fman_pcd_ic_buf_base;$/void *fman_pcd_ic_buf_base;/' "$KSRC_ABS_FDO/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c"
         echo "### F-069a-FIX: extern→definition in dpaa_eth.c"
       fi
       # F-094-FIX: ensure the OOT module's kernel header snapshot has the
       # struct definition and updated signature.  The ci-setup-kernel.sh
       # fixups target the main kernel tree, but the OOT module builds
       # against the snapshot at oot-kernel-snapshot/extracted/.
-      # Snapshot lives in this package dir (ASK_SNAP_DIR=${CWD}/oot-kernel-snapshot
+      # Snapshot lives in this package dir (FDO_SNAP_DIR=${CWD}/oot-kernel-snapshot
       # in the injected build-kernel.sh block), NOT next to the physical
-      # kernel tree — on the git-cache path KSRC_ABS_ASK/.. is the cache root.
+      # kernel tree — on the git-cache path KSRC_ABS_FDO/.. is the cache root.
       SNAP_HDR=$(ls ./oot-kernel-snapshot/extracted/usr/src/linux-headers-*/include/linux/fsl/fman_pcd.h 2>/dev/null | head -1) || true
       if [ -f "$SNAP_HDR" ]; then
         if ! grep -q 'struct fman_pcd_fe_flow_action {' "$SNAP_HDR"; then
@@ -917,13 +917,13 @@ for package in $packages; do
       # on BOTH paths; the absolute physical path (git-cache path) would
       # make it look for the snapshot inside ~/kernel-git-cache/.
       ARCH=arm64 CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}" \
-        "$ASK_OOT_BUILDER" "$KSRC" "$(pwd)"
+        "$FDO_OOT_BUILDER" "$KSRC" "$(pwd)"
       echo "### FDO OOT module .deb(s) in package dir:"
       ls -lh vyos-fdo-modules-*.deb 2>/dev/null || { echo "FATAL: no vyos-fdo-modules-*.deb produced"; exit 1; }
     else
       echo "FATAL: cannot build FDO OOT modules:"
       echo "FATAL:   KSRC='$KSRC'"
-      echo "FATAL:   ASK_OOT_BUILDER='$ASK_OOT_BUILDER' (must be executable)"
+      echo "FATAL:   FDO_OOT_BUILDER='$FDO_OOT_BUILDER' (must be executable)"
       exit 1
     fi
 
@@ -1058,7 +1058,7 @@ for package in $packages; do
 
   if [ "$package" == "linux-kernel" ]; then
     # Free the ~10GB kernel build tree (linux-6.18.x/) BEFORE the ISO phase.
-    # All tree-dependent work (DTB build, ASK2 OOT modules, accel-ppp-ng,
+    # All tree-dependent work (DTB build, FDO OOT modules, accel-ppp-ng,
     # cache population) has already completed above; only the .debs in the
     # package dir and the staged DTB are needed downstream (Pick Packages /
     # ci-build-iso.sh). Without this, a cold kernel build (~14GB transient
@@ -1119,9 +1119,6 @@ if [ "${BUILD_VPP_2610:-0}" = "1" ]; then
     "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
 fi
 
-### ASK2 (rewrite-in-progress): the legacy ASK-consume mode userspace
-### rebuild block was removed on the ask20 branch along with
-### ci-consume-ask-kernel.sh and ci-build-ask-userspace.sh. The ASK2
-### userspace stack (askd, ask-load, libask_fci) will be built by new
-### scripts under bin/ci-build-ask-*.sh once the components land per
-### specs/ask2-rewrite-spec.md.
+### FDO note: the legacy ASK-consume mode userspace rebuild block was removed
+### along with ci-consume-ask-kernel.sh and ci-build-ask-userspace.sh. FDO
+### uses native VyOS CLI / Netlink / YNL per specs/fdo-architecture-spec.md.

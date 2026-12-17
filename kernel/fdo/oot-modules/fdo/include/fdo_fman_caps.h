@@ -5,7 +5,7 @@
  *
  * THIS IS A FAITHFUL COPY of the subset of
  *   drivers/net/ethernet/freescale/dpaa/dpaa_fman_caps.h
- * that ask.ko consumes.  The in-tree header is assembled at build time by
+ * that fdo.ko consumes.  The in-tree header is assembled at build time by
  * the unconditional COMMON-board patch series and is NOT shipped in the
  * linux-headers snapshot the OOT build compiles against (a bindeb-pkg
  * headers package carries only build scaffolding — include/, scripts/,
@@ -186,8 +186,8 @@ int  fman_hm_vlan_route_put(struct fman *fm, u8 port_id, u32 handle);
 /**
  * fman_pcd_offload_engage - flip ONE RX port S0 (mainline RSS) -> S1 (AC_CC).
  *
- * The single coarse entry ask.ko calls to engage hardware offload on a port.
- * Resolves the PCD internally from @fm (so ask.ko mirrors only this prototype,
+ * The single coarse entry fdo.ko calls to engage hardware offload on a port.
+ * Resolves the PCD internally from @fm (so fdo.ko mirrors only this prototype,
  * never the in-kernel CC spec struct), installs a benign single-key CC tree
  * and grafts the port's KeyGen scheme onto it (KGSE_CCBS) - the exact
  * reversible sequence proven by the cc_test harness (board 0107) and the 100x
@@ -233,7 +233,7 @@ int  fman_pcd_fe_flow_get_stats(struct fman *fm, u8 hw_port_id,
 unsigned long fman_pcd_fe_enq_get_offset(struct fman *fm);
 
 /* T-M6-8 R4c (board patch 0121i): Return the MURAM offset of the engaged
- * port's FE_ENTER root AD, or 0 if the FE path is not engaged. ask.ko passes
+ * port's FE_ENTER root AD, or 0 if the FE path is not engaged. fdo.ko passes
  * this as fman_cc_static_tree.miss_fe_off so a CC miss continues into the
  * enhanced-external-hash routed/NAT path (unified CC front-end). */
 unsigned long fman_pcd_fe_root_get_offset(struct fman *fm);

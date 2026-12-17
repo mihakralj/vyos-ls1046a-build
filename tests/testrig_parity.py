@@ -67,7 +67,7 @@ def snapshot():
             "qdiscs": [{"kind": "fq", "options": {"limit": 10000}}] * 8,
             "link": "Speed: 10000Mb/s\nDuplex: Full\nLink detected: yes"}
     return {"kernel": "test", "iperf": "iperf 3.22", "iperf_sha256": "a" * 64,
-            "ports": {"ask2": copy.deepcopy(port), "vendor": copy.deepcopy(port)}}
+            "ports": {"fdo": copy.deepcopy(port), "vendor": copy.deepcopy(port)}}
 
 
 def test_equal_port_conditions_are_accepted_without_comparing_mac_addresses():
@@ -141,11 +141,11 @@ def test_battery_pairs_each_row_repetition_vyos_first_then_openwrt():
     assert [trial["row"] for trial in trials] == ["unicast"] * 36 + ["nat"] * 36
     for offset in range(0, len(trials), 12):
         group = trials[offset:offset + 12]
-        assert [trial["board"] for trial in group] == ["ask2"] * 6 + ["vendor"] * 6
+        assert [trial["board"] for trial in group] == ["fdo"] * 6 + ["vendor"] * 6
         assert [trial["column"] for trial in group[:6]] == [
             "up-v4", "up-v6", "down-v4", "down-v6", "bidir-v4", "bidir-v6"]
         assert all(trial["rep"] == group[0]["rep"] for trial in group)
-    assert plan["platforms"] == {"ask2": "VyOS", "vendor": "OpenWrt"}
+    assert plan["platforms"] == {"fdo": "VyOS", "vendor": "OpenWrt"}
 
 
 def test_battery_records_unsafe_rows_without_scheduling_their_traffic():
@@ -177,7 +177,7 @@ def test_battery_never_reports_best_of_two_as_best_of_three(tmp_path):
     for column in ("up-v4", "up-v6", "down-v4", "down-v6", "bidir-v4", "bidir-v6"):
         for rep in (1, 2):
             pair = {"measurements": [{"board": board, "gbps": 9.0}
-                                     for board in ("ask2", "vendor")]}
+                                     for board in ("fdo", "vendor")]}
             (tmp_path / f"pair-unicast-{column}-r{rep}.json").write_text(json.dumps(pair))
     result = module.battery_report(tmp_path)
     assert result[0]["status"] == "pending"
@@ -221,12 +221,12 @@ case "$*" in
   *" snapshot "*) cat "$SNAPSHOT";;
   *"cat /etc/os-release"*)
     case "$*" in
-      *test@ask2*) echo ID=vyos;;
+      *test@fdo*) echo ID=vyos;;
       *) echo 'ID=mono'; echo 'ID_LIKE="lede openwrt"';;
     esac;;
   *wgfp_peer*) echo off;;
   *"nft list tables"*)
-    if [ "${MOCK_FOREIGN_NAT:-0}" = 1 ]; then echo "table ip ask2q"; fi;;
+    if [ "${MOCK_FOREIGN_NAT:-0}" = 1 ]; then echo "table ip fdoq"; fi;;
   *" identity "*) echo 123:456:5278;;
   *"123 456 server"*) [ "${MOCK_CLEANUP_FAIL:-0}" != 1 ] || exit 1;;
   *"/proc/sys/kernel/random/boot_id"*)
@@ -289,7 +289,7 @@ pathlib.Path(env["OUT"]).write_text(
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "TESTRIG_ENV": str(tmp_path / "no-config"), "RIG_KEY": "",
         "GEN1": "test@g1", "GEN2": "test@g2",
-        "ASK2_DUT": "test@ask2", "VENDOR_DUT": "test@vendor",
+        "FDO_DUT": "test@fdo", "VENDOR_DUT": "test@vendor",
         "RIG_OUT": str(tmp_path / "rig-state"), "RUN_DIR": str(output), "REPS": "2",
         "CALLS": str(tmp_path / "calls"), "BOOTS": str(tmp_path / "boots"),
         "SNAPSHOT": str(snapshot_path), "TRIAL": str(trial_path),
@@ -308,7 +308,7 @@ def test_paired_runner_alternates_and_retains_zero_software_trials(paired_runner
     result = run(cell)
     assert result.returncode == 0, result.stderr
     order = [json.loads(line) for line in (work / "order").read_text().splitlines()]
-    assert [item["DUT_KIND"] for item in order] == ["ask2", "vendor", "vendor", "ask2"]
+    assert [item["DUT_KIND"] for item in order] == ["fdo", "vendor", "vendor", "fdo"]
     keys = ("DUT_KIND", "DUR", "STREAMS", "REPS", "SAMPLE", "DUT_TRACE", "RUN_ON")
     assert all({key: item[key] for key in keys} | {"DUT_KIND": "same"} == {
         "DUT_KIND": "same", "DUR": "32", "STREAMS": "8", "REPS": "2",
@@ -370,7 +370,7 @@ def test_row_battery_runs_three_vyos_then_openwrt_groups_and_owns_servers(paired
     result = run("--battery", row, REPS="3")
     assert result.returncode == 0, result.stderr
     order = [json.loads(line) for line in (work / "order").read_text().splitlines()]
-    assert [item["DUT_KIND"] for item in order] == (["ask2"] * 6 + ["vendor"] * 6) * 3
+    assert [item["DUT_KIND"] for item in order] == (["fdo"] * 6 + ["vendor"] * 6) * 3
     assert all(item["RIG_PRESERVE_RPS"] == "1" and item["IPERF_PORT"] == "5278" for item in order)
     assert len(list(output.glob("pair-*.json"))) == 18
     matrix = json.loads((output / "matrix.json").read_text())
@@ -395,7 +395,7 @@ def test_row_battery_keeps_gated_rows_explicitly_partial(paired_runner):
 
 
 @pytest.mark.parametrize("setting,message", [
-    ("MOCK_FOREIGN_NAT", "foreign ask2q"),
+    ("MOCK_FOREIGN_NAT", "foreign fdoq"),
     ("MOCK_QUICK_FAIL", ""),
     ("MOCK_CLEANUP_FAIL", "cleanup is uncertain"),
 ])

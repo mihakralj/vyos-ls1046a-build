@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
-/* Host counterexamples for the extracted WGFP and ASK egress caches. */
+/* Host counterexamples for the extracted WGFP and FDO egress caches. */
 #include <assert.h>
 #include <errno.h>
 #include <stdbool.h>
@@ -158,7 +158,7 @@ static void dev_put(struct net_device *dev) {}
 static bool is_vlan_dev(struct net_device *dev) { return false; }
 static struct net_device *vlan_dev_real_dev(struct net_device *dev) { return dev; }
 
-#include "ask_oif_body.h"
+#include "fdo_oif_body.h"
 
 static void reset_egress(void)
 {
@@ -207,7 +207,7 @@ static int check_wgfp_reused_index(void)
 	return 0;
 }
 
-static int check_ask_reused_index(void)
+static int check_fdo_reused_index(void)
 {
 	struct net_device old = { .ifindex = 5, .name = "old-dpaa", .dpaa = true, .running = true, .reg_state = NETREG_REGISTERED };
 	struct net_device virtual = { .ifindex = 5, .name = "veth", .dpaa = false, .running = true, .reg_state = NETREG_REGISTERED };
@@ -218,12 +218,12 @@ static int check_ask_reused_index(void)
 	memset(&hardware, 0, sizeof(hardware));
 	lookup_dev = &virtual;
 	if (fdo_hw_resolve_oif_fqid(5, 0, 0, &after_move, false, NULL) >= 0) {
-		puts("ASK cold non-DPAA control: FAILED");
+		puts("FDO cold non-DPAA control: FAILED");
 		return 1;
 	}
 	lookup_dev = &old;
 	if (fdo_hw_resolve_oif_fqid(5, 0, 0, &old_fqid, true, NULL)) {
-		puts("ASK physical egress allocation control: FAILED");
+		puts("FDO physical egress allocation control: FAILED");
 		return 1;
 	}
 
@@ -234,17 +234,17 @@ static int check_ask_reused_index(void)
 #endif
 	rc = fdo_hw_resolve_oif_fqid(5, 0, 0, &after_move, false, NULL);
 	if (!rc) {
-		printf("ASK reused ifindex: NOT CONTAINED (non-DPAA device returned FQ %u%s)\n",
+		printf("FDO reused ifindex: NOT CONTAINED (non-DPAA device returned FQ %u%s)\n",
 		       after_move, after_move == old_fqid ? " from old device" : "");
 		return 1;
 	}
-	puts("ASK reused ifindex: non-DPAA device refused");
+	puts("FDO reused ifindex: non-DPAA device refused");
 	return 0;
 }
 
 int main(void)
 {
-	int failures = check_wgfp_reused_index() + check_ask_reused_index();
+	int failures = check_wgfp_reused_index() + check_fdo_reused_index();
 
 	printf("Egress characterization: %d uncontained case(s)\n", failures);
 	return failures ? 1 : 0;

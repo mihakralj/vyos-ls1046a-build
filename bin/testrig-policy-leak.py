@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Request-to-containment leakage of an offloaded flow after a policy change (ASK2 plan Priority 1, §3.1.1).
+"""Request-to-containment leakage of an offloaded flow after a policy change (FDO plan Priority 1, §3.1.1).
 
 Runs on dell2 (the receiver, 10.99.2.113 behind the DUT's eth4). dell1 (10.99.1.112, behind eth3) sends a
 sequence-numbered UDP stream at RATE packets/s through the DUT; dell2 sends a REV_RATE reverse stream stamped with
@@ -13,8 +13,8 @@ flight). A pass is 0 leaked packets in both directions.
 
 Scenarios:
   commit  VyOS firewall commit adding forward rule 5 'drop udp dport PORT' (production path: the vyos_filter table,
-          and its flowtable, are deleted and recreated, so the flow block unbinds and ask.ko withdraws its records)
-  flush   nft insert of the same drop rule into the live chain, then ynl ask flush-flows (the revocation API)
+          and its flowtable, are deleted and recreated, so the flow block unbinds and fdo.ko withdraws its records)
+  flush   nft insert of the same drop rule into the live chain, then ynl fdo flush-flows (the revocation API)
   ctl     nft insert only: a positive control. The flowtable keeps bypassing the new rule, so this must leak;
           if it does not, the test cannot see a bypass and the other results mean nothing.
 

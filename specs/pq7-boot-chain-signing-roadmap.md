@@ -28,7 +28,7 @@ Do not propose or implement a dual-signature boot-chain scheme today. No verifie
 Linux 7.4-rc6 already includes `CONFIG_MODULE_SIG_KEY_TYPE_MLDSA_65` / `_87` and `CONFIG_CRYPTO_MLDSA`, and the `trixie` builder ships OpenSSL `3.5.9` (`CONFIG_OPENSSL_SUPPORTS_ML_DSA=y`). Because the running kernel is both the builder-controlled signer and the runtime verifier, module signing can migrate to ML-DSA-65 or ML-DSA-87 on `trixie` without touching U-Boot. Prerequisites before any change:
 
 1. Generate a separate ML-DSA module-signing key (keep `MOK.pem` intact for `rolling` / 6.18 compatibility).
-2. Test `CONFIG_MODULE_SIG_KEY_TYPE_MLDSA_65=y` and `CONFIG_PKCS7_WAIVE_AUTHATTRS_REJECTION_FOR_MLDSA=y` in a full `trixie` CI build covering all out-of-tree modules (`ask.ko`, `jool`, `accel-ppp`, `ipt_NETFLOW`).
+2. Test `CONFIG_MODULE_SIG_KEY_TYPE_MLDSA_65=y` and `CONFIG_PKCS7_WAIVE_AUTHATTRS_REJECTION_FOR_MLDSA=y` in a full `trixie` CI build covering all out-of-tree modules (`fdo.ko`, `jool`, `accel-ppp`, `ipt_NETFLOW`).
 3. Verify cold-boot module loading under `CONFIG_MODULE_SIG_FORCE=y` on a DUT.
 
 ### ISO and manifest signing (`minisign` + ML-DSA dual signature): **FUTURE GO (once both channels ship OpenSSL 3.5+)**

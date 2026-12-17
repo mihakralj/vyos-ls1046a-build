@@ -63,7 +63,7 @@ def test_guard_logic():
         'br1': {'member': {'interface': {'eth1': {}}}},
     }
 
-    # --- Combination A: Passive Suricata vs ASK2 hardware offload ---
+    # --- Combination A: Passive Suricata vs FDO hardware offload ---
     # 1. Direct ethernet offload conflict rejected
     assert_raises(
         ConfigError,

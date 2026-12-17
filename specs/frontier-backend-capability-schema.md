@@ -4,16 +4,16 @@
 
 Define a single platform-independent capability, state, counter, and fallback contract shared by VyOS CLI operational commands, VyView (read-only GUI), and CI/qualification tooling across all Frontier dataplane backends:
 
-- **LS1046A ASK2 (`ask2-dpaa1`)** — reference out-of-tree backend (`ask.ko` + FMan PCD/FE-VM + WGFP + CAAM)
+- **LS1046A FDO (`fdo-dpaa1`, formerly ASK2)** — reference out-of-tree backend (`fdo.ko` + FMan PCD/FE-VM + WGFP + CAAM)
 - **Upstream `nf_flowtable` HW offload** (e.g., MediaTek MT7988A PPE, switchdev NICs)
 - **VPP AF_XDP / DPDK (`vpp-afxdp`, `vpp-dpdk`)** — userspace dataplane
 - **Linux kernel software path (`kernel-sw`)** — universal fallback
 
-ASK2 behavior does not change; `ask.ko` and `ask-check` map onto this schema without altering dataplane code.
+FDO behavior does not change; `fdo.ko` and `fdo-check` map onto this schema without altering dataplane code.
 
 ## Ownership boundaries
 
-1. **One dataplane owner per physical port at any instant** (enforced by `plans/DUAL-DATAPLANE.md`): a port is owned by either `kernel-sw`, a hardware offload backend (`ask2-dpaa1`, `mtk-ppe`, etc.), or `vpp-*`, never two simultaneously.
+1. **One dataplane owner per physical port at any instant** (enforced by `plans/DUAL-DATAPLANE.md`): a port is owned by either `kernel-sw`, a hardware offload backend (`fdo-dpaa1`, `mtk-ppe`, etc.), or `vpp-*`, never two simultaneously.
 2. **Linux kernel networking tables remain the source of truth** for routing (FIB), neighbours (ARP/ND), conntrack, firewall policy, bridge FDB/MDB, VLAN/PPPoE/tunnel netdevs, and XFRM SAs. Hardware backends are derived caches that must withdraw on kernel state change.
 3. **Fail-closed fallback**: any packet class, encapsulation, MTU, or resource limit not supported by the active backend must stay on or return cleanly to `kernel-sw` with a machine-readable `fallback_reason`. Silent drops are defects, never valid fallbacks.
 
@@ -24,8 +24,8 @@ ASK2 behavior does not change; `ask.ko` and `ask-check` map onto this schema wit
   "schema_version": 1,
   "board_id": "ls1046a",
   "backend": {
-    "id": "ask2-dpaa1",
-    "driver": "ask",
+    "id": "fdo-dpaa1",
+    "driver": "fdo",
     "version": "2.1.0",
     "firmware": "fman-ucode-210.10.1",
     "state": "active"
@@ -34,7 +34,7 @@ ASK2 behavior does not change; `ask.ko` and `ask-check` map onto this schema wit
     {
       "ifname": "eth3",
       "driver": "fsl_dpa",
-      "owner": "ask2-dpaa1",
+      "owner": "fdo-dpaa1",
       "state": "active",
       "max_offload_mtu": 9000,
       "families": ["ipv4", "ipv6"],
@@ -99,7 +99,7 @@ ASK2 behavior does not change; `ask.ko` and `ask-check` map onto this schema wit
 
 | Backend | Primary source | Capability producer |
 |---|---|---|
-| `ask2-dpaa1` | `ask` genl (`dump-flows`, `get-info`), `/sys/kernel/debug/fman_pcd/`, `ethtool -S` | `ask-check` / VyOS op-mode adapter |
+| `fdo-dpaa1` | `fdo` genl (`dump-flows`, `get-info`), `/sys/kernel/debug/fman_pcd/`, `ethtool -S` | `fdo-check` / VyOS op-mode adapter |
 | `vpp-afxdp` / `vpp-dpdk` | VPP API (`show hardware-interfaces`, `show runtime`, `show buffers`) | VyOS VPP op-mode adapter |
 | `mtk-ppe` / `switchdev` | `nft list flowtables`, `tc -s`, `devlink`, `/sys/kernel/debug/ppe0/` | Generic `nf_flowtable` adapter |
 | `kernel-sw` | `ip -s link`, `/proc/net/nf_conntrack` | Base Linux adapter (all offload features report `unsupported`) |
