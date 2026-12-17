@@ -91,8 +91,7 @@ fi
 #   "Error -ENOENT writing to proc file to set sysctl parameter
 #    'net.core.default_qdisc=fq'"
 # and the qdisc silently stays at pfifo_fast. The pinned ASK kernel
-# (kernel-6.6.137-askN release tarball) also ships =y for the same reason —
-# see AGENTS.md.
+# (kernel-6.6.137-askN release tarball) also ships =y for the same reason.
 NS_FRAG=vyos-build/scripts/package-build/linux-kernel/config/13-net-sched.config
 if [ -f "$NS_FRAG" ]; then
     echo "### Forcing CONFIG_NET_SCH_FQ=y in $NS_FRAG (was =m → ENOENT at boot)"
@@ -700,18 +699,6 @@ fi
 # M2 dispatch experiment — the only encoding that genuinely enters the FE VM
 # terminal disposition a bare exact-match leaf lacks (M3-3b iter-50 park).
 # 0133: D9-B (M2 activate) — adds AC_CC keygen_scheme_setup branch (board 0133 v1); arm function now in 0132 v3
-# 0134: CAAM/QI descriptor sharing for ASK2 IPsec HW offload (spec §8.1, PR10).
-# Adds caam_qi_ext_consumer_register()/_release() to drivers/crypto/caam/qi.c +
-# the ext_lock/ext_active fields in struct caam_drv_ctx (qi.h) + the new header
-# include/linux/crypto/caam_qi_share.h, so a future in-kernel consumer (ask.ko's
-# CAAM/xfrm datapath) can dequeue completed CAAM frames from a chosen sink FQID.
-# Forward-ported VERBATIM from kernel/ask/patches/0001-caam-qi-share.patch,
-# which was NEVER staged after the 2026-06-14 flavor collapse killed the dead
-# ask-only gate. Touches ONLY drivers/crypto/caam/* + a new header — zero
-# overlap with the FMan PCD board patches, so apply order is irrelevant. Exports
-# the symbols EXPORT_SYMBOL_GPL but they stay dormant (no caller until the CAAM
-# datapath lands). This cp line is MANDATORY — the staging-completeness guard
-# below fails the build if any board/*.patch lacks one.
 # 0135: FE-VM context builder — port of lf-5.4 LSDK FmPcdCcBuildContextByFE().
 # Adds fman_pcd_fe_context_build() + struct fman_pcd_fe_context_params (the
 # centralized per-FE context writer the SDK calls at 999-patch line 8954).
@@ -929,6 +916,17 @@ else
     echo "ERROR: $NF_FLOW_XFRM_ROUTE_PATCH missing"; exit 1
 fi
 
+# W1-5: guard NF_INET_INGRESS flowtable hooks against sec_path / active
+# XFRM_POLICY_FWD bypass (A280) and trim Ethernet padding before
+# nf_flow_xmit_xfrm() (fixes XfrmOutStateProtoError on short TCP ACKs).
+NF_FLOW_XFRM_INGRESS_PATCH="$COMMON_FIXES_DIR/177-nf-flow-offload-xfrm-ingress-and-trim.patch"
+if [ -f "$NF_FLOW_XFRM_INGRESS_PATCH" ]; then
+    echo "### Staging $(basename "$NF_FLOW_XFRM_INGRESS_PATCH") (XFRM ingress guard + padding trim)"
+    cp "$NF_FLOW_XFRM_INGRESS_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $NF_FLOW_XFRM_INGRESS_PATCH missing"; exit 1
+fi
+
 # Issue #53: LS1046A Lynx 10G SerDes SGMII CDR-lock recovery watchdog.
 # Wires kernel/common/files/drivers/phy/freescale/phy-fsl-lynx-10g-cdr.c into
 # drivers/phy/freescale/{Kconfig,Makefile}.
@@ -1095,8 +1093,7 @@ scripts/config --set-val CONFIG_SPI_FSL_QUADSPI y
 scripts/config --disable CONFIG_EFI_ZBOOT
 # CAAM (NXP SEC 5.4) hardware crypto built-in for ASK2 IPsec offload (spec §8.1).
 # vyos_defconfig ships these tristate symbols as =m; force =y so the CAAM/QI
-# backend is present at FMan bring-up and patch 0134's
-# caam_qi_ext_consumer_register/_release are compiled-in + EXPORT_SYMBOL_GPL'd
+# backend and esp_sa.c are compiled-in and present at FMan bring-up
 # (a =m caam_jr would force fragile module load-order coupling with ask.ko).
 # CONFIG_CRYPTO_DEV_FSL_CAAM_CRYPTO_API_QI is the symbol that compiles qi.c
 # (caam_jr-$(..._CRYPTO_API_QI) += qi.o); the patch's edits and exports live
@@ -1949,7 +1946,7 @@ fi
 # inversion) and leaked orphaned records at teardown. It touches no
 # datapath; muram_budget is the authoritative accounting. Removed
 # entirely (fixup + manifest + invocation) rather than repaired, per the
-# plan's "fix or remove" bar. See qdrant + plan §4.2.
+# plan's "fix or remove" bar (see plan §4.2).
 
 # F-134: Reorder __fman_pcd_fe_arm_disengage — KG disarm BEFORE MURAM free.
 # Fixes the second-cycle disengage hang (bus lockup from BMI dereferencing
@@ -2035,7 +2032,7 @@ fi
 : # with no ctx->cpu dereference, and no other patch/fixup introduces the
 : # bad `struct fman_ddr_region *ctx` retype F_098 guarded against. The
 : # fixup body only fired `if "ctx->cpu" in src`, which is never true in the
-: # current tree, so it was a permanent no-op. S0 qdrant-gated.
+: # current tree, so it was a permanent no-op.
 
 : # F-116 folded into patch 0153 (FE-VM flow-delete NULL guards).
 : # Phase 2 fold 2026-08-18: the two NULL guards (fman_pcd_ehash_flow_clear_all
