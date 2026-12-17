@@ -721,6 +721,12 @@ u8     nat_flags; /* ASK_NATF_* bits from <uapi/linux/ask/ask.h> */
 	/* The IPsec SA this flow goes through, 0: none. Software-only. A record for
 	 * such a flow must never name the port's own queue: that sends cleartext. */
 	u64    xfrm_id;
+	/* W1-5: inbound IPsec SA this flow came through (installed in O/H 0x05's
+	 * table keyed by in_xfrm_tag), 0: none. xfrm_policy_epoch fences all flows
+	 * (plain, outbound, inbound) against XFRM_POLICY_FWD changes. */
+	u64    in_xfrm_id;
+	u64    xfrm_policy_epoch;
+	u16    in_xfrm_tag;
 } __packed;
 
 /*
@@ -1001,7 +1007,7 @@ unsigned long hw_scan_jiffies;
  * stale neighbour-rebuild worker, or a duplicate pending replay can act on a
  * cookie that now belongs to a NEWER flow — deleting or resurrecting the wrong
  * flow (CR-004), or leaving an orphan silicon record if a DESTROY races the
- * post-publish FE install (a MURAM-leak class per AGENTS.md S6).
+ * post-publish FE install (a MURAM-leak class).
  *
  * A boot-unique generation plus a tombstone protects these operations:
  *  - REPLACE claims a new generation and clears any tombstone.
@@ -1335,17 +1341,26 @@ bool ask_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 /* ------------------------------------------------------------------------- */
 /* ask_xfrm.c — xfrmdev_ops packet-mode IPsec offload                         */
 /* ------------------------------------------------------------------------- */
+#define ASK_IPSEC_OH_PORT	0x05
+#define ASK_FE_KEY_SIZE_G4_ESP	49
+
 struct xfrm_state;
 struct caam_esp_params;
 int  ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p);
 void ask_xfrm_attach(void);
 struct flow_offload_tuple;
 int  ask_xfrm_flow(const struct flow_offload_tuple *t,
-		   const struct flow_offload_tuple *other, u64 *id);
+		   const struct flow_offload_tuple *other, u64 *id,
+		   u64 *in_id, u16 *in_tag, u64 *policy_epoch);
 bool ask_xfrm_id_live(u64 id);
+bool ask_xfrm_in_id_live(u64 id);
+int  ask_xfrm_in_flow_check(u64 id, u16 tag, u64 policy_epoch);
 int  ask_xfrm_flow_fqid(u64 id, u8 in_port, u32 *fqid);
+int  ask_xfrm_port_quiesce(u8 hw_port_id);
 int  ask_flow_xfrm_flush(void);
+int  ask_flow_xfrm_flush_all(bool policy_change);
 int  ask_hw_ipsec_tx_fqid(struct net_device *dev, u32 *fqid);
+int  ask_hw_g4_esp_ensure(u8 hw_port_id, u8 *class_idx_out);
 
 /* ------------------------------------------------------------------------- */
 /* ask_caam.c — CAAM QI descriptor sharing                                    */

@@ -16,6 +16,7 @@
 #include "sg_sw_qm.h"
 #include <linux/dma-mapping.h>
 #include <linux/if_ether.h>
+#include <linux/if_vlan.h>
 #include <linux/ip.h>
 #include <linux/ipv6.h>
 #include <net/esp.h>
@@ -28,6 +29,9 @@
 #define ESP_DPOVRD		BIT(31)				/* RM table 9-26 */
 #define ESP_DPOVRD_HDRLEN_SHIFT	16
 #define ESP_MATH0_BYTES		(LDST_CLASS_DECO | 0x38 << LDST_SRCDST_SHIFT)	/* RM table 7-18 */
+#define ESP_MATH1_BYTES		(LDST_CLASS_DECO | 0x39 << LDST_SRCDST_SHIFT)
+#define ESP_MATH2_BYTES		(LDST_CLASS_DECO | 0x3a << LDST_SRCDST_SHIFT)
+#define ESP_PDBOPTS_TECN	0x20				/* RM table 9-19: RFC 6040 ECN decap */
 #define ESP_CSTA_IDLE		BIT(1)
 #define ESP_TAILDROP		(512 * 1024)	/* bytes waiting for one SA */
 
@@ -49,6 +53,7 @@ struct caam_esp_sa {
 	struct qman_fq fq;		/* from CPUs */
 	struct qman_fq fman_fq;
 	bool eth;			/* has fman_fq: all its frames start with Ethernet */
+	u16 vlan_tag;			/* decap with fman_fq: private 802.1Q SA tag */
 	struct device *jrdev;
 	struct esp_hwdesc *hw;		/* coherent; holds the key */
 	dma_addr_t hw_dma;
@@ -64,7 +69,9 @@ struct esp_job {
 	dma_addr_t dma;
 	unsigned int dma_len, out_len;
 	u8 iv_len;
-	struct iphdr iph;		/* encap: the outer header XFRM built */
+	bool has_mac;			/* decap with vlan_tag: in/out start at nh - 14 / nh - 18 */
+	u8 mac[ETH_HLEN + VLAN_HLEN];	/* original L2 bytes [nh-18..nh-1] restored on CPU decap */
+	struct iphdr iph;		/* encap: outer header; decap w/ tag: saved outer iph */
 };
 
 /* esp_build_begin: tests/ipsec_substrate.py compiles the code up to esp_build_end */
@@ -161,15 +168,33 @@ static void esp_build_tail(u32 *desc, const struct caam_esp_params *p, const str
 	append_key_as_imm(desc, p->key, s->key_len, s->key_len, CLASS_1 | KEY_DEST_CLASS_REG);
 	set_jump_tgt_here(desc, skip);
 	if (p->out_fqid) {	/* copy the Ethernet header, the protocol starts behind it */
-		append_seq_load(desc, ETH_HLEN, ESP_MATH0_BYTES);
-		/*
-		 * A load only starts a transfer (RM 7.10). If the protocol starts before
-		 * it ends, the outer header can get a wrong length, and the SEC reports
-		 * no error.
-		 */
-		append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
-		append_move(desc, MOVE_SRC_MATH0 | MOVE_DEST_OUTFIFO | MOVE_WAITCOMP | ETH_HLEN);
-		append_seq_fifo_store(desc, FIFOST_TYPE_MESSAGE_DATA, ETH_HLEN);
+		if (p->vlan_tag) {
+			/* Decap for O/H port: assemble DMAC+SMAC (12B), private 802.1Q tag
+			 * (4B), and EtherType (2B) contiguously in Math0..2 (RM 7.7.6).
+			 */
+			u8 vlan[4] = { 0x81, 0x00, p->vlan_tag >> 8, p->vlan_tag & 0xff };
+
+			append_seq_load(desc, 2 * ETH_ALEN, ESP_MATH0_BYTES);
+			append_seq_load(desc, 2, ESP_MATH2_BYTES);
+			append_load_as_imm(desc, vlan, sizeof(vlan),
+					   ESP_MATH1_BYTES | (4 << LDST_OFFSET_SHIFT));
+			append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
+			append_move(desc, MOVE_SRC_MATH0 | MOVE_DEST_OUTFIFO | MOVE_WAITCOMP |
+				    (ETH_HLEN + VLAN_HLEN));
+			append_seq_fifo_store(desc, FIFOST_TYPE_MESSAGE_DATA,
+					      ETH_HLEN + VLAN_HLEN);
+		} else {
+			append_seq_load(desc, ETH_HLEN, ESP_MATH0_BYTES);
+			/*
+			 * A load only starts a transfer (RM 7.10). If the protocol starts before
+			 * it ends, the outer header can get a wrong length, and the SEC reports
+			 * no error.
+			 */
+			append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
+			append_move(desc, MOVE_SRC_MATH0 | MOVE_DEST_OUTFIFO | MOVE_WAITCOMP |
+				    ETH_HLEN);
+			append_seq_fifo_store(desc, FIFOST_TYPE_MESSAGE_DATA, ETH_HLEN);
+		}
 	}
 	append_operation(desc, optype | ESP_PCLID_TUNNEL | proto);
 	append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
@@ -234,7 +259,7 @@ static void esp_build_encap(u32 *desc, const struct caam_esp_params *p, const st
 static void esp_build_decap(u32 *desc, const struct caam_esp_params *p, const struct esp_suite *s)
 {
 	struct ipsec_decap_pdb *pdb = (void *)(desc + 1);
-	u32 options = sizeof(struct iphdr) << PDBHDRLEN_ESP_DECAP_SHIFT;
+	u32 options = (sizeof(struct iphdr) << PDBHDRLEN_ESP_DECAP_SHIFT) | ESP_PDBOPTS_TECN;
 
 	switch (p->replay_window) {
 	case 32:
@@ -257,8 +282,14 @@ static void esp_build_decap(u32 *desc, const struct caam_esp_params *p, const st
 
 static int esp_check(const struct caam_esp_params *p)
 {
-	if (p->out_fqid && (!p->encap || p->buf_size <= CAAM_ESP_HEADROOM || p->buf_size & 1))
+	if (p->out_fqid) {
+		if (p->buf_size <= CAAM_ESP_HEADROOM || p->buf_size & 1)
+			return -EINVAL;
+		if (p->encap ? p->vlan_tag : (!p->vlan_tag || p->vlan_tag > 4094))
+			return -EINVAL;
+	} else if (p->vlan_tag) {
 		return -EINVAL;
+	}
 	/* The SEC never sends the all-ones number (RM table 9-2). */
 	if (p->encap)
 		return p->last_seq >= U32_MAX - 1 ? -EOVERFLOW : 0;
@@ -356,6 +387,7 @@ struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p)
 	}
 	sa->encap = p->encap;
 	sa->eth = p->out_fqid;
+	sa->vlan_tag = p->vlan_tag;
 	sa->icv_len = p->icv_len;
 	sa->iv_len = suite.cipher->proto == OP_PCL_IPSEC_AES_CBC ? 16 : 8;
 	sa->block_len = suite.cipher->salt_len ? 4 : sa->iv_len;
@@ -574,7 +606,14 @@ static void esp_input_job_done(struct caam_drv_req *req, u32 status)
 	u8 inner;
 
 	if (!status) {
-		__skb_pull(skb, sizeof(struct ip_esp_hdr) + job.iv_len);
+		if (job.has_mac) {
+			/* SEC wrote 18B L2+VLAN at [nh - 18 .. nh - 1] and inner IP at nh. */
+			memcpy(skb_network_header(skb) - (ETH_HLEN + VLAN_HLEN),
+			       job.mac, ETH_HLEN + VLAN_HLEN);
+			__skb_push(skb, sizeof(struct iphdr));
+		} else {
+			__skb_pull(skb, sizeof(struct ip_esp_hdr) + job.iv_len);
+		}
 		len = esp_inner_len(skb->data, job.out_len, &inner);
 		if (len) {
 			nexthdr = inner;
@@ -584,11 +623,18 @@ static void esp_input_job_done(struct caam_drv_req *req, u32 status)
 		} else {
 			nexthdr = -EINVAL;
 		}
-	} else if ((status & JRSTA_SSRC_MASK) == JRSTA_SSRC_CCB_ERROR &&
-		   (status & JRSTA_CCBERR_ERRID_MASK) == JRSTA_CCBERR_ERRID_ICVCHK) {
-		nexthdr = -EBADMSG;
 	} else {
-		nexthdr = -EINVAL;
+		if (job.has_mac) {
+			/* Restore outer L2/IP clobbered by SEC so XFRM audit sees intact hdr. */
+			memcpy(skb_network_header(skb) - (ETH_HLEN + VLAN_HLEN),
+			       job.mac, ETH_HLEN + VLAN_HLEN);
+			memcpy(ip_hdr(skb), &job.iph, sizeof(job.iph));
+		}
+		if ((status & JRSTA_SSRC_MASK) == JRSTA_SSRC_CCB_ERROR &&
+		    (status & JRSTA_CCBERR_ERRID_MASK) == JRSTA_CCBERR_ERRID_ICVCHK)
+			nexthdr = -EBADMSG;
+		else
+			nexthdr = -EINVAL;
 	}
 	local_bh_disable();
 	xfrm_input_resume(skb, nexthdr);
@@ -604,13 +650,15 @@ static void esp_input_job_done(struct caam_drv_req *req, u32 status)
 static int esp_submit(struct caam_esp_sa *sa, struct esp_job *job, u8 *in, unsigned int in_len,
 		      u8 *out, u32 cmd)
 {
-	unsigned int eth = sa->eth ? ETH_HLEN : 0, out_len = job->out_len + eth;
+	unsigned int in_eth = sa->eth ? ETH_HLEN : 0;
+	unsigned int out_eth = sa->eth ? (sa->vlan_tag ? ETH_HLEN + VLAN_HLEN : ETH_HLEN) : 0;
+	unsigned int out_len = job->out_len + out_eth;
 	u8 *start, *end;
 	int ret;
 
-	in -= eth;
-	in_len += eth;
-	out -= eth;
+	in -= in_eth;
+	in_len += in_eth;
+	out -= out_eth;
 	start = min(in, out);
 	end = max(in + in_len, out + out_len);
 
@@ -667,13 +715,18 @@ EXPORT_SYMBOL_GPL(caam_esp_output);
 int caam_esp_input(struct caam_esp_sa *sa, struct sk_buff *skb)
 {
 	unsigned int hlen = sizeof(struct ip_esp_hdr) + sa->iv_len;
+	unsigned int head = sizeof(struct iphdr) +
+			    (sa->eth ? ETH_HLEN + (sa->vlan_tag ? VLAN_HLEN : 0) : 0);
 	struct esp_job *job;
+	u8 *out;
 
 	/* The SA's descriptor skips an outer header without options. */
 	if (skb_network_offset(skb) != -(int)sizeof(struct iphdr) ||
 	    skb->len < hlen + sizeof(struct iphdr) + 2 + sa->icv_len)
 		return -EINVAL;
-	if (skb_linearize_cow(skb))
+	if (skb_linearize_cow(skb) ||
+	    (sa->eth && skb_headroom(skb) < head &&
+	     pskb_expand_head(skb, SKB_DATA_ALIGN(ETH_HLEN + VLAN_HLEN), 0, GFP_ATOMIC)))
 		return -ENOMEM;
 	job = qi_cache_alloc(GFP_ATOMIC);
 	if (!job)
@@ -681,8 +734,17 @@ int caam_esp_input(struct caam_esp_sa *sa, struct sk_buff *skb)
 	job->skb = skb;
 	job->iv_len = sa->iv_len;
 	job->out_len = skb->len - hlen - sa->icv_len;
+	job->has_mac = sa->eth && sa->vlan_tag;
+	if (job->has_mac) {
+		memcpy(job->mac, skb_network_header(skb) - (ETH_HLEN + VLAN_HLEN),
+		       ETH_HLEN + VLAN_HLEN);
+		job->iph = *ip_hdr(skb);
+		out = skb_network_header(skb);
+	} else {
+		out = skb->data + hlen;
+	}
 	job->req.cbk = esp_input_job_done;
 	return esp_submit(sa, job, skb_network_header(skb), skb->len + sizeof(struct iphdr),
-			  skb->data + hlen, 0);
+			  out, 0);
 }
 EXPORT_SYMBOL_GPL(caam_esp_input);

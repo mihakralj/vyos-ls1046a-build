@@ -821,13 +821,14 @@ static int ask_pppoe_session_finish_withdrawal(u64 epoch)
 static bool ask_flow_pending_eligible(const struct ask_flow_pending *p)
 {
 	u8 flags = p->key.vlan_edit_flags;
+	u8 vlan_flags = p->key.in_xfrm_id ? (flags & ~ASK_VLANF_POP) : flags;
 
 	lockdep_assert_held(&ask_flow_lifecycle_lock);
 	if (!ask_hw_flow_policy_current(&p->key))
 		return false;
 	if (!ask_policy_epoch_is_current(p->policy_epoch))
 		return false;
-	if ((flags & (ASK_VLANF_POP | ASK_VLANF_PUSH)) &&
+	if ((vlan_flags & (ASK_VLANF_POP | ASK_VLANF_PUSH)) &&
 	    (!ask_hw_vlan_offload_armed() ||
 	     p->vlan_epoch != ask_vlan_pending_epoch))
 		return false;
@@ -840,6 +841,15 @@ static bool ask_flow_pending_eligible(const struct ask_flow_pending *p)
 	if (p->key.l3_proto == ASK_FLOW_L3_IPV4 && p->key.nat_flags &&
 	    (!ask_hw_nat44_offload_armed() ||
 	     p->nat44_epoch != ask_nat44_pending_epoch))
+		return false;
+	if (p->key.xfrm_id && !ask_xfrm_id_live(p->key.xfrm_id))
+		return false;
+	if (p->key.xfrm_policy_epoch &&
+	    p->key.xfrm_policy_epoch != xfrm_fwd_policy_epoch())
+		return false;
+	if (p->key.in_xfrm_id &&
+	    ask_xfrm_in_flow_check(p->key.in_xfrm_id, p->key.in_xfrm_tag,
+				   p->key.xfrm_policy_epoch))
 		return false;
 	return true;
 }
@@ -881,7 +891,11 @@ static int ask_flow_pending_invalidate(u64 *epoch, u8 flags)
 	++*epoch;
 	spin_lock_bh(&ask_flow_pending_lock);
 	list_for_each_entry_safe(p, tmp, &ask_flow_pending_list, node) {
-		if (!(p->key.vlan_edit_flags & flags))
+		u8 pflags = p->key.in_xfrm_id ?
+			    (p->key.vlan_edit_flags & ~ASK_VLANF_POP) :
+			    p->key.vlan_edit_flags;
+
+		if (!(pflags & flags))
 			continue;
 		list_del(&p->node);
 		ask_flow_pending_count--;
@@ -1151,7 +1165,7 @@ static int ask_flow_pending_enqueue(u64 cookie,
 		 */
 		/* F-323/G5b: resample G4 UDP class index in case the port
 		 * attached/detached a class while this flow waited for neigh. */
-		if (p->key.l4_proto == IPPROTO_UDP)
+		if (p->key.l4_proto == IPPROTO_UDP && !p->key.in_xfrm_id)
 			p->key.table_idx = ask_hw_get_udp_class(p->key.port_id);
 		/* Publish the SW entry AND the FE ehash record, like REPLACE. */
 		rc = ask_neigh_republish_fenced(t, p->cookie, &p->key, p->oif,
@@ -1675,7 +1689,7 @@ bool ask_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 		}
 		/* F-323/G5b: resample G4 UDP class index after withdrawing
 		 * old_key so SW+HW stay synchronized with current class state. */
-		if (fx->key.l4_proto == IPPROTO_UDP)
+		if (fx->key.l4_proto == IPPROTO_UDP && !fx->key.in_xfrm_id)
 			fx->key.table_idx = ask_hw_get_udp_class(fx->key.port_id);
 		rc = ask_neigh_republish(t, fx->cookie, &fx->key, fx->oif,
 					 fx->action_flags, fx->dir,
@@ -1879,7 +1893,7 @@ static void ask_flow_pending_poll_fn(struct work_struct *work)
 		}
 		/* F-323/G5b: resample G4 UDP class index in case the port
 		 * attached/detached a class while this flow waited for neigh. */
-		if (p->key.l4_proto == IPPROTO_UDP)
+		if (p->key.l4_proto == IPPROTO_UDP && !p->key.in_xfrm_id)
 			p->key.table_idx = ask_hw_get_udp_class(p->key.port_id);
 		/* Publish the SW entry AND the FE ehash record, like REPLACE. */
 		rc = ask_neigh_republish_fenced(t, p->cookie, &p->key, p->oif,
@@ -2865,7 +2879,7 @@ static bool ask_z11_other_src_v6(unsigned long cookie, int *out_dir,
  * the shift emitted 9C AD — the bytes backwards. Insert and delete shared the
  * bug, so they agreed with each other and software-only tests passed, but
  * neither agreed with the key the KeyGen actually extracts. Silicon-verified
- * reference (Qdrant 2026-07-13, pre-PORT_ID 13-byte capture):
+ * reference (2026-07-13, pre-PORT_ID 13-byte capture):
  * 0a63026a 0a6302b9 06 ad9c d903.
  *
  * One builder for insert, delete and tests so the two can never diverge again.
@@ -3004,8 +3018,10 @@ static atomic_t ask_fe_orphan_retained = ATOMIC_INIT(0);
 static u8 ask_fe_key_cap_mask(const struct ask_flow_key *key)
 {
 	u8 mask = 0;
+	u8 vflags = key->in_xfrm_id ? (key->vlan_edit_flags & ~ASK_VLANF_POP) :
+				       key->vlan_edit_flags;
 
-	if (key->vlan_edit_flags & (ASK_VLANF_POP | ASK_VLANF_PUSH))
+	if (vflags & (ASK_VLANF_POP | ASK_VLANF_PUSH))
 		mask |= ASK_FE_CAP_VLAN;
 	if (key->vlan_edit_flags &
 	    (ASK_VLANF_PPPOE_STRIP | ASK_VLANF_PPPOE_INSERT))
@@ -3052,6 +3068,12 @@ static bool ask_fe_orphan_present_locked(u8 port_id,
 	return false;
 }
 
+/* W1-5: inbound steered IPsec records live on O/H 0x05, not the WAN RX port. */
+static inline u8 ask_flow_hw_port(const struct ask_flow_key *key)
+{
+	return key->in_xfrm_id ? ASK_IPSEC_OH_PORT : key->port_id;
+}
+
 /*
  * Delete the FE record for @key; on failure keep its FE key as an orphan.
  * Returns -ESTALE when a different FE owner has replaced this one, or
@@ -3063,14 +3085,16 @@ static int ask_fe_flow_remove_retain(const struct ask_flow_key *key,
 {
 	struct ask_fe_orphan *o;
 	u8 k[ASK_FE_KEY_SIZE_DUAL];
+	u8 hw_port;
 	int rc;
 
 	if (!key)
 		return -EINVAL;
+	hw_port = ask_flow_hw_port(key);
 	ask_fe_build_key_dual(key, k);
 	mutex_lock(&ask_fe_orphan_lock);
-	if (ask_fe_emergency[key->port_id].emergency ||
-	    ask_fe_orphan_present_locked(key->port_id, k)) {
+	if (ask_fe_emergency[hw_port].emergency ||
+	    ask_fe_orphan_present_locked(hw_port, k)) {
 		mutex_unlock(&ask_fe_orphan_lock);
 		return -EAGAIN;
 	}
@@ -3090,17 +3114,17 @@ static int ask_fe_flow_remove_retain(const struct ask_flow_key *key,
 	/* The orphan owns the module pin until recovery or forced teardown. */
 	o = kzalloc(sizeof(*o), GFP_KERNEL);
 	if (!o) {
-		o = &ask_fe_emergency[key->port_id];
+		o = &ask_fe_emergency[hw_port];
 		o->emergency = true;
 		o->cap_mask = ASK_FE_CAP_ALL;
 		pr_err_ratelimited("ask: flow_offload: %s FE delete failed cookie=0x%llx rc=%d; no memory, port 0x%02x quarantined (hardware may still forward)\n",
-				   what, cookie, rc, key->port_id);
+				   what, cookie, rc, hw_port);
 	} else {
 		o->cap_mask = ask_fe_key_cap_mask(key);
 	}
 	o->cookie = cookie;
 	o->fe_token = fe_token;
-	o->port_id = key->port_id;
+	o->port_id = hw_port;
 	memcpy(o->k, k, sizeof(o->k));
 	list_add_tail(&o->node, &ask_fe_orphans);
 	ask_fe_orphan_count++;
@@ -3235,11 +3259,13 @@ static int ask_fe_flow_insert(const struct ask_flow_key *key,
 	struct fman *fm;
 	int rc, table_idx;
 	u8 key_buf[ASK_FE_KEY_SIZE_DUAL];
+	u8 hw_port;
 
 	if (!key || !fe_token) {
 		ask_pr_warn("fe_flow_insert: missing key or FE owner token\n");
 		return -EINVAL;
 	}
+	hw_port = ask_flow_hw_port(key);
 
 	rc = ask_hw_flow_family_ok(key->port_id, key);
 	if (rc)
@@ -3353,8 +3379,10 @@ static int ask_fe_flow_insert(const struct ask_flow_key *key,
 		     !ask_pppoe_sessions_usable() ||
 		     !ask_pppoe_path_current(key)))
 			return -EOPNOTSUPP;
-		/* Require the VLAN gate on the ingress port. */
-		if ((key->vlan_edit_flags & (ASK_VLANF_POP | ASK_VLANF_PUSH)) &&
+		/* Require the VLAN gate on the ingress port for real VLAN edits
+		 * (not the internal SEC SA-tag strip on inbound IPsec flows). */
+		if (((key->vlan_edit_flags & ASK_VLANF_PUSH) ||
+		     ((key->vlan_edit_flags & ASK_VLANF_POP) && !key->in_xfrm_id)) &&
 		    !ask_hw_vlan_offload_armed_port(key->port_id))
 			return -EOPNOTSUPP;
 		/* Push-only (untagged ingress -> tagged egress) grows the frame
@@ -3426,9 +3454,32 @@ static int ask_fe_flow_insert(const struct ask_flow_key *key,
 			return rc;
 		}
 	}
+	if (key->xfrm_policy_epoch &&
+	    key->xfrm_policy_epoch != xfrm_fwd_policy_epoch()) {
+		ask_hw_flow_publish_end(guard);
+		return -ESTALE;
+	}
+	if (key->in_xfrm_id) {
+		if ((action.tx_fqid & 0x00F00000U) == 0x00F00000U) {
+			ask_hw_flow_publish_end(guard);
+			return -EOPNOTSUPP;
+		}
+		rc = ask_xfrm_in_flow_check(key->in_xfrm_id, key->in_xfrm_tag,
+					    key->xfrm_policy_epoch);
+		if (rc) {
+			ask_hw_flow_publish_end(guard);
+			return rc;
+		}
+	}
 	/* F-323: re-validate G4 class binding in both directions under h->lock
-	 * (closes engage/disengage/pending/neigh-rebuild races). */
-	if (key->l4_proto == IPPROTO_UDP) {
+	 * (closes engage/disengage/pending/neigh-rebuild races). O/H 0x05 only
+	 * carries primary row 0 (no G4 UDP class). */
+	if (key->in_xfrm_id) {
+		if (key->table_idx) {
+			ask_hw_flow_publish_end(guard);
+			return -EINVAL;
+		}
+	} else if (key->l4_proto == IPPROTO_UDP) {
 		if (key->table_idx != ask_hw_get_udp_class(key->port_id)) {
 			ask_hw_flow_publish_end(guard);
 			return -EAGAIN;
@@ -3438,15 +3489,15 @@ static int ask_fe_flow_insert(const struct ask_flow_key *key,
 		return -EINVAL;
 	}
 	ask_pr_dbg("F-195 flow-add call fm=%px action=%px hw_port=0x%02x table_idx=%d key_size=%u sizeof_action=%zu key_size_off=%zu key=%*phN\n",
-		   fm, &action, key->port_id, table_idx, action.key_size,
+		   fm, &action, hw_port, table_idx, action.key_size,
 		   sizeof(action),
 		   offsetof(struct fman_pcd_fe_flow_action, key_size),
 		   action.key_size, action.key);
-	rc = ask_fe_flow_publish(fm, key->port_id, key_buf, &action);
+	rc = ask_fe_flow_publish(fm, hw_port, key_buf, &action);
 	ask_hw_flow_publish_end(guard);
 	if (rc)
 		ask_pr_warn("F-195 flow-add return=%d fm=%px action=%px hw_port=0x%02x table_idx=%d key_size=%u\n",
-			    rc, fm, &action, key->port_id, table_idx,
+			    rc, fm, &action, hw_port, table_idx,
 			    action.key_size);
 	return rc;
 }
@@ -3486,9 +3537,9 @@ static int ask_fe_flow_remove(const struct ask_flow_key *key, u64 fe_token)
 	if (ask_fe_fault_tcp(&ask_fault_fe_delete_tcp, key))
 		return -ETIMEDOUT;
 #endif
-	/* Phase 1 (per-port tables) + F-323 (G4 class dispatch): pass ingress
-	 * hw port and key->table_idx (0 = primary 50B, 1..3 = G4 class). */
-	return fman_pcd_fe_class_flow_del_identified(fm, key->port_id,
+	/* Phase 1 (per-port tables) + F-323 (G4 class dispatch) + W1-5 (O/H 0x05):
+	 * pass hw_port and key->table_idx (0 = primary 50B, 1..3 = G4 class). */
+	return fman_pcd_fe_class_flow_del_identified(fm, ask_flow_hw_port(key),
 						     key->table_idx, k, klen,
 						     FMAN_PCD_FE_OWNER_ASK,
 						     fe_token);
@@ -3842,11 +3893,16 @@ static u16 ask_flow_cookie_mtu(unsigned long cookie)
 }
 
 /* See ask_xfrm_flow(). */
-static int ask_flow_cookie_xfrm(unsigned long cookie, u64 *id)
+static int ask_flow_cookie_xfrm(unsigned long cookie, u64 *out_id,
+				u64 *in_id, u16 *in_tag, u64 *in_epoch)
 {
 	const struct flow_offload_tuple *t;
 	const struct flow_offload *flow;
 
+	*out_id = 0;
+	*in_id = 0;
+	*in_tag = 0;
+	*in_epoch = 0;
 	if (!cookie || !virt_addr_valid((void *)cookie))
 		return 0;
 	t = (const struct flow_offload_tuple *)cookie;
@@ -3854,7 +3910,8 @@ static int ask_flow_cookie_xfrm(unsigned long cookie, u64 *id)
 		return 0;
 	flow = container_of(container_of(t, struct flow_offload_tuple_rhash, tuple),
 			    struct flow_offload, tuplehash[t->dir]);
-	return ask_xfrm_flow(t, &flow->tuplehash[!t->dir].tuple, id);
+	return ask_xfrm_flow(t, &flow->tuplehash[!t->dir].tuple,
+			     out_id, in_id, in_tag, in_epoch);
 }
 
 /* G10 Phase 2: read conntrack mark for symmetric SW/HW CEETM class steering. */
@@ -4038,28 +4095,111 @@ static int __ask_flow_flush_matching(int (*collect)(struct ask_flow *, void *),
 
 static int ask_vlan_collect(struct ask_flow *f, void *arg)
 {
-	if (!f->hw_backed ||
-	    !(f->key.vlan_edit_flags & (ASK_VLANF_POP | ASK_VLANF_PUSH)))
+	u8 vflags = f->key.in_xfrm_id ? (f->key.vlan_edit_flags & ~ASK_VLANF_POP) :
+					f->key.vlan_edit_flags;
+
+	if (!f->hw_backed || !(vflags & (ASK_VLANF_POP | ASK_VLANF_PUSH)))
 		return 0;
 	return ask_collect_flush_victim(f, arg);
 }
 
-static int ask_xfrm_collect(struct ask_flow *f, void *arg)
+static int ask_xfrm_collect_dead(struct ask_flow *f, void *arg)
 {
-	if (!f->key.xfrm_id || ask_xfrm_id_live(f->key.xfrm_id))
+	bool dead = false;
+
+	if (f->key.xfrm_id && !ask_xfrm_id_live(f->key.xfrm_id))
+		dead = true;
+	if (f->key.in_xfrm_id && !ask_xfrm_in_id_live(f->key.in_xfrm_id))
+		dead = true;
+	if (!dead)
 		return 0;
 	return ask_collect_flush_victim(f, arg);
 }
 
-/* 0: no hardware record sends to a deleted SA any more, nor will one. */
-int ask_flow_xfrm_flush(void)
+static int ask_xfrm_collect_policy(struct ask_flow *f, void *arg)
+{
+	u64 cur_epoch = xfrm_fwd_policy_epoch();
+	bool drop = false;
+
+	if (f->key.xfrm_id && !ask_xfrm_id_live(f->key.xfrm_id))
+		drop = true;
+	if (f->key.in_xfrm_id)
+		drop = true;
+	if (f->key.xfrm_policy_epoch && f->key.xfrm_policy_epoch != cur_epoch)
+		drop = true;
+	if (!drop)
+		return 0;
+	return ask_collect_flush_victim(f, arg);
+}
+
+static bool ask_fe_oh_orphan_present(void)
+{
+	struct ask_fe_orphan *o;
+	bool present = false;
+
+	mutex_lock(&ask_fe_orphan_lock);
+	if (ask_fe_emergency[ASK_IPSEC_OH_PORT].emergency) {
+		present = true;
+	} else {
+		list_for_each_entry(o, &ask_fe_orphans, node) {
+			if (o->port_id == ASK_IPSEC_OH_PORT) {
+				present = true;
+				break;
+			}
+		}
+	}
+	mutex_unlock(&ask_fe_orphan_lock);
+	return present;
+}
+
+static void ask_flow_pending_drop_xfrm(bool policy_change)
+{
+	struct ask_flow_pending *p, *tmp;
+	u64 cur_epoch = xfrm_fwd_policy_epoch();
+
+	lockdep_assert_held(&ask_flow_lifecycle_lock);
+	spin_lock_bh(&ask_flow_pending_lock);
+	list_for_each_entry_safe(p, tmp, &ask_flow_pending_list, node) {
+		bool drop = false;
+
+		if (p->key.xfrm_id && !ask_xfrm_id_live(p->key.xfrm_id))
+			drop = true;
+		if (p->key.in_xfrm_id &&
+		    (policy_change || !ask_xfrm_in_id_live(p->key.in_xfrm_id)))
+			drop = true;
+		if (policy_change && p->key.xfrm_policy_epoch &&
+		    p->key.xfrm_policy_epoch != cur_epoch)
+			drop = true;
+		if (!drop)
+			continue;
+		list_del(&p->node);
+		ask_flow_pending_count--;
+		kfree(p);
+	}
+	spin_unlock_bh(&ask_flow_pending_lock);
+}
+
+/* 0: no hardware record sends to a deleted SA or uses a stale inbound tag. */
+int ask_flow_xfrm_flush_all(bool policy_change)
 {
 	int rc;
 
 	mutex_lock(&ask_flow_lifecycle_lock);
-	rc = __ask_flow_flush_matching(ask_xfrm_collect, "IPsec SA deleted", true, NULL);
+	ask_flow_pending_drop_xfrm(policy_change);
+	rc = __ask_flow_flush_matching(policy_change ? ask_xfrm_collect_policy :
+						       ask_xfrm_collect_dead,
+				       policy_change ? "IPsec FWD policy changed" :
+						       "IPsec SA deleted",
+				       true, NULL);
+	if (!rc && ask_fe_oh_orphan_present())
+		rc = -EBUSY;
 	mutex_unlock(&ask_flow_lifecycle_lock);
 	return rc;
+}
+
+int ask_flow_xfrm_flush(void)
+{
+	return ask_flow_xfrm_flush_all(false);
 }
 
 static int __ask_flow_capability_flush(int (*collect)(struct ask_flow *, void *),
@@ -4986,7 +5126,8 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 	}
 	key.family_policy_seq = family_policy_seq;
 	is_v6 = (key.l3_proto == ASK_FLOW_L3_IPV6);
-	rc = ask_flow_cookie_xfrm(f->cookie, &key.xfrm_id);
+	rc = ask_flow_cookie_xfrm(f->cookie, &key.xfrm_id, &key.in_xfrm_id,
+				  &key.in_xfrm_tag, &key.xfrm_policy_epoch);
 	if (rc) {
 		ask_fallback_inc(ASK_FALLBACK_UNSUPPORTED_ACTION);
 		return rc;
@@ -5100,7 +5241,7 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 				 * sibling) callbacks sharing true_iif's physical
 				 * port pay the subnet-walk cost.
 				 */
-				if (ingress_dev) {
+				if (ingress_dev && !key.in_xfrm_id) {
 					struct net_device *my_phys =
 						is_vlan_dev(ingress_dev) ?
 						vlan_dev_real_dev(ingress_dev) : ingress_dev;
@@ -5144,6 +5285,13 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 
 	/* NAT can change which policy applies, and the SEC copies 14 bytes of Ethernet. */
 	if (key.xfrm_id && (key.nat_flags || pppoe || key.vlan_edit_flags & ~ASK_VLANF_POP)) {
+		ask_fallback_inc(ASK_FALLBACK_UNSUPPORTED_ACTION);
+		return -EOPNOTSUPP;
+	}
+	/* Inbound steered IPsec uses ASK_VLANF_POP for the private SEC SA-tag shim;
+	 * reject NAT, PPPoE, and real ingress VLAN POP. */
+	if (key.in_xfrm_id && (key.nat_flags || pppoe ||
+			       (key.vlan_edit_flags & ~ASK_VLANF_PUSH))) {
 		ask_fallback_inc(ASK_FALLBACK_UNSUPPORTED_ACTION);
 		return -EOPNOTSUPP;
 	}
@@ -5246,6 +5394,12 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 					    f->cookie, key.iif, &peer_v4);
 			return -EOPNOTSUPP;
 		}
+	}
+	/* W1-5: SEC tags inbound decrypted frames with sa->vlan_tag (1..4094).
+	 * Key the O/H 0x05 record on that tag (A280) and strip it inline. */
+	if (key.in_xfrm_id) {
+		key.vlan_ingress_vid = key.in_xfrm_tag;
+		key.vlan_edit_flags |= ASK_VLANF_POP;
 	}
 
 	memcpy(&dst_ip, &key.dst_ip[0], 4);
@@ -5818,6 +5972,16 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 					 * flow into a 1500 LAN needs no check. */
 					if (key.vlan_edit_flags & ASK_VLANF_PPPOE_STRIP)
 						in_mtu -= PPPOE_SES_HLEN;
+					if (key.in_xfrm_id && emtu && emtu < in_mtu) {
+						/* O/H 0x05 PREEMPTIVE_CHECKS (05) punts
+						 * DF=1 oversize to fmbm_oefqid (drop);
+						 * keep MTU-constrained inbound flows in SW
+						 * so Linux generates ICMP Frag-Needed. */
+						if (true_iif_dev)
+							dev_put(true_iif_dev);
+						ask_fallback_inc(ASK_FALLBACK_UNSUPPORTED_ACTION);
+						return -EOPNOTSUPP;
+					}
 					if (emtu && emtu < in_mtu)
 						key.egress_mtu = emtu;
 				}
@@ -5869,8 +6033,9 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 				/* F-323 (G4): sample active UDP class AFTER port-bind
 				 * (which may lazily engage the port and attach G4).
 				 * The 49B G4 UDP key includes VLAN1 TCI + PPPoE SID so
-				 * all routed UDP flows (plain/NAT/VLAN/PPPoE) route here. */
-				if (key.l4_proto == IPPROTO_UDP)
+				 * all routed UDP flows (plain/NAT/VLAN/PPPoE) route here.
+				 * O/H 0x05 carries only primary row 0 (no G4 UDP class). */
+				if (key.l4_proto == IPPROTO_UDP && !key.in_xfrm_id)
 					key.table_idx = ask_hw_get_udp_class(pid);
 			} else if (prc != -ENODEV && prc != -ERANGE) {
 				ask_pr_dbg("flow_offload: REPLACE port-id resolve(%s) failed: %d\n",
@@ -6312,7 +6477,7 @@ static bool ask_fe_flow_refresh_hw_stats(struct ask_flow_table *t, u64 cookie,
 	struct fman *fm;
 	u64 generation, fe_token;
 	bool cached;
-	u8 port_id;
+	u8 port_id, hw_port;
 
 	*d_packets = 0;
 	*d_bytes = 0;
@@ -6327,6 +6492,7 @@ static bool ask_fe_flow_refresh_hw_stats(struct ask_flow_table *t, u64 cookie,
 	*is_hw_backed = true;
 	key = fl->key;          /* value copy; safe to use after unlock */
 	port_id = fl->key.port_id;
+	hw_port = ask_flow_hw_port(&key);
 	generation = fl->generation;
 	fe_token = fl->fe_token;
 	cached = ask_stats_scan_fresh(fl, &hw_pkts, &hw_bytes);
@@ -6348,7 +6514,7 @@ static bool ask_fe_flow_refresh_hw_stats(struct ask_flow_table *t, u64 cookie,
 			ask_fe_build_key_dual(&key, kbuf);
 			klen = ASK_FE_KEY_SIZE_DUAL;
 		}
-		if (fman_pcd_fe_class_flow_get_stats_identified(fm, port_id,
+		if (fman_pcd_fe_class_flow_get_stats_identified(fm, hw_port,
 								key.table_idx,
 								kbuf, klen,
 								FMAN_PCD_FE_OWNER_ASK,
@@ -6357,6 +6523,11 @@ static bool ask_fe_flow_refresh_hw_stats(struct ask_flow_table *t, u64 cookie,
 								&hw_bytes,
 								NULL) != 0)
 			return false;
+	}
+	if (key.in_xfrm_id) {
+		u64 shim = hw_pkts * VLAN_HLEN;
+
+		hw_bytes = hw_bytes > shim ? hw_bytes - shim : 0;
 	}
 
 	/*
@@ -6384,11 +6555,14 @@ static bool ask_fe_flow_refresh_hw_stats(struct ask_flow_table *t, u64 cookie,
 		 * flow's ingress interface (RX) and egress interface (TX).
 		 * Runs OUTSIDE RCU so the lazy xarray entry create inside
 		 * ask_port_stats_add() may allocate with GFP_KERNEL.
+		 * Inbound steered IPsec already counted outer ESP on WAN RX.
 		 */
-		ask_port_stats_add(rx_ifindex, *d_packets, *d_bytes, 0, 0);
+		if (!key.in_xfrm_id)
+			ask_port_stats_add(rx_ifindex, *d_packets, *d_bytes, 0, 0);
 		ask_port_stats_add(tx_ifindex, 0, 0, *d_packets, *d_bytes);
 		/* Adaptive RX alignment: bytes per ingress port and edit class. */
-		ask_align_account(port_id, key.vlan_edit_flags, *d_bytes);
+		if (!key.in_xfrm_id)
+			ask_align_account(port_id, key.vlan_edit_flags, *d_bytes);
 		return true;
 	}
 	rcu_read_unlock();
