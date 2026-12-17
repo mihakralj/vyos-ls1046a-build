@@ -10,8 +10,8 @@
 # SUPERSEDED NOTE (2026-08-08): the 13-byte no-PORT_ID key this script used
 # before is stale. HW-confirmed correct format is 14 bytes with PORT_ID=0x00
 # prepended (EKFC=0x801C0006), independently CRC-64-matched 3 times
-# (2026-08-06, 2026-08-07, 2026-08-08). See AGENTS.md §S6 "Target EKFC" and
-# plans/ASK2-MASTER-PLAN.md §1.3. This still does not produce a HIT (open,
+# (2026-08-06, 2026-08-07, 2026-08-08). See plans/ASK2-MASTER-PLAN.md §1.3
+# and specs/fman-keygen-flow-key-spec.md. This still does not produce a HIT (open,
 # unrelated question, tracked in decomp/hitmiss-path.md) — this script
 # verifies wiring/key-format, not the open failure itself.
 #

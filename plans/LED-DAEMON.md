@@ -557,8 +557,8 @@ Files land in the repo as:
 
 Wiring in `bin/ci-setup-vyos-build.sh`: copy `data/hooks/97-monoled.chroot`
 into `vyos-build/data/live-build-config/hooks/live/` exactly the way
-`98-fancontrol.chroot` already is (per the AGENTS.md "chroot hooks do
-NOT auto-apply" rule), and copy `board/scripts/monoledd` into
+`98-fancontrol.chroot` already is (chroot hooks do
+NOT auto-apply), and copy `board/scripts/monoledd` into
 `$CHROOT/usr/local/sbin/`, alongside the existing `led` block.
 
 ## 2.8 Out of scope for v1

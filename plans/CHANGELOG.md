@@ -148,7 +148,7 @@ Changes on `dpaa1` since release `2026.12.07-2151-frontier`. Test build: `2026.1
 - **Default port ownership**: All ports (eth0–eth4, including SFP+ eth3/eth4) start under kernel `fsl_dpa` at boot. Only ports explicitly assigned via `set vpp settings interface ethX` in VyOS config are handed to VPP on next apply/reboot. Changing port assignment takes effect immediately on commit (rebind path) or after reboot (unbind path).
 - Renamed `boot.efi.md` → `UBOOT.md`, stripped duplicated content (kept unique U-Boot/MTD/clock data)
 - CHANGELOG.md now manually maintained — CI no longer overwrites it (upstream changes go to GitHub release body only)
-- Updated PORTING.md, README.md, AGENTS.md with cross-repo findings from nix/OpenWrt
+- Updated PORTING.md and README.md with cross-repo findings from nix/OpenWrt
 - Kexec masking moved from `includes.chroot` symlinks to chroot hook (`99-mask-services.chroot`)
 
 **Added**
@@ -225,7 +225,6 @@ Changes on `dpaa1` since release `2026.12.07-2151-frontier`. Test build: `2026.1
 - `CONFIG_PCS_LYNX=y` — Lynx PCS driver for SGMII/QSGMII link
 
 **Changed**
-- AGENTS.md updated with MDIO dependency gotcha
 
 ### 2.6 2026.03.20-1911-rolling / 2026.03.20-1654-rolling
 
@@ -239,7 +238,6 @@ Changes on `dpaa1` since release `2026.12.07-2151-frontier`. Test build: `2026.1
 ### 2.7 2026.03.20-1516-rolling
 
 **Added**
-- AGENTS.md — non-obvious project rules for AI assistants and contributors
 
 ### 2.8 2026.03.20-0619-rolling
 

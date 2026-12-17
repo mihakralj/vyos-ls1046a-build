@@ -2,9 +2,7 @@ name: VyOS LS1046A build (self-hosted)
 
 # Start Azure ARM64 VM (idempotent) → build on self-hosted runner.
 # VM deallocation is handled by an idle-deallocate systemd timer on the
-# VM itself (10 min idle threshold). See the matching "Shared Cobalt 100 VM"
-# section in this repo's AGENTS.md for the full idle-deallocator pattern.
-# CI must NOT call `az vm deallocate`.
+# VM itself (10 min idle threshold); CI must NOT call `az vm deallocate`.
 
 on:
   # schedule:

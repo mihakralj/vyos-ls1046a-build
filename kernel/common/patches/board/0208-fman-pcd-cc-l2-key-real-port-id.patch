@@ -1,4 +1,4 @@
-From: Claude Sonnet 5 <noreply@anthropic.com>
+From: Miha Kralj <miha.kralj@outlook.com>
 Subject: [PATCH] ask2(T-M6-2 B2): cc_pack_key_l2() must write the real PORT_ID
 
 Board finding from the B2 read-only oracle capture (probe3 mode 2,
@@ -36,8 +36,6 @@ dispatch loop) already has port_id in scope and passes it through.
 
 Board-verified: re-armed the SAME oracle capture after this fix landed
 -- see session notes for the confirming probe3/install_l2 round-trip.
-
-Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 ---
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
