@@ -4,12 +4,12 @@
  *
  * Drives the pure-helper surface of fdo_genl.c directly:
  *
- *   - fdo_genl_get_info_fill()      builds the ASK_ATTR_INFO nested block
+ *   - fdo_genl_get_info_fill()      builds the FDO_ATTR_INFO nested block
  *   - fdo_genl_fill_one_flow()      appends one flow's attrs FLAT (T-M7-5)
  *   - fdo_genl_dump_one_cb()        the per-flow walker callback
  *   - fdo_genl_eopnotsupp_doit()    + dumpit() for the seven not-yet-wired cmds
- *   - fdo_genl_get_flow_cookie()    GET_FLOW id decode (flat per ask.yaml,
- *                                   plus the legacy ASK_ATTR_FLOW nest)
+ *   - fdo_genl_get_flow_cookie()    GET_FLOW id decode (flat per fdo.yaml,
+ *                                   plus the legacy FDO_ATTR_FLOW nest)
  *
  * The doit/dumpit handlers that need a real `struct genl_info` (get_info_doit,
  * get_flow_doit, dump_flows_dumpit, flush_flows_doit) are intentionally NOT
@@ -28,7 +28,7 @@
  *                                    after nest_start fails, expect -EMSGSIZE
  *                                    and a cancelled (empty) nest.
  *   info_fill_genl_version         — the GENL_VERSION attr equals
- *                                    ASK_GENL_VERSION (sanity that the right
+ *                                    FDO_GENL_VERSION (sanity that the right
  *                                    constant is being emitted).
  *   info_fill_driver_version_str   — the DRIVER_VERSION string starts with
  *                                    "fdo " and contains FDO_DRV_VERSION_STR.
@@ -63,9 +63,9 @@
  *                                    nlattr stream and validate it through
  *                                    nla_validate() against
  *                                    fdo_info_policy; expect 0.
- *   get_flow_cookie_flat           — flat 8-byte ASK_FLOW_ATTR_ID (the ynl /
- *                                    ask.yaml encoding) decodes to the cookie.
- *   get_flow_cookie_nested         — legacy ASK_ATTR_FLOW nest still decodes.
+ *   get_flow_cookie_flat           — flat 8-byte FDO_FLOW_ATTR_ID (the ynl /
+ *                                    fdo.yaml encoding) decodes to the cookie.
+ *   get_flow_cookie_nested         — legacy FDO_ATTR_FLOW nest still decodes.
  *   get_flow_cookie_missing        — no id at all, expect -EINVAL.
  *   get_flow_cookie_flat_short     — 4-byte flat id, expect -ERANGE from the
  *                                    flow policy's NLA_U64 length check.
@@ -83,7 +83,7 @@
 #include <net/genetlink.h>
 #include <net/netlink.h>
 
-#include <uapi/linux/ask/ask.h>
+#include <uapi/linux/fdo/fdo.h>
 #include "../include/fdo_internal.h"
 
 /* ------------------------------------------------------------------------- */
@@ -163,7 +163,7 @@ static void test_init_flow(struct fdo_flow *f, u64 cookie,
 	f->oif          = oif;
 	/*
 	 * Mark the flow HW-backed: fdo_genl_fill_one_flow() only emits
-	 * ASK_FLOW_ATTR_HW_FLOW_ID for hw_backed flows (a SW-fallback fake
+	 * FDO_FLOW_ATTR_HW_FLOW_ID for hw_backed flows (a SW-fallback fake
 	 * id would be meaningless), and the happy-path tests pin that attr.
 	 */
 	f->hw_backed    = 1;
@@ -181,7 +181,7 @@ static void test_init_flow(struct fdo_flow *f, u64 cookie,
 static void fdo_genl_test_info_fill_happy_path(struct kunit *test)
 {
 	struct sk_buff *skb = test_alloc_skb(test, NLMSG_DEFAULT_SIZE);
-	struct nlattr *info_nest, *attrs[ASK_INFO_ATTR_MAX + 1];
+	struct nlattr *info_nest, *attrs[FDO_INFO_ATTR_MAX + 1];
 	int rc;
 
 	rc = fdo_genl_get_info_fill(skb);
@@ -194,42 +194,42 @@ static void fdo_genl_test_info_fill_happy_path(struct kunit *test)
 	 */
 	info_nest = (struct nlattr *)skb->data;
 	KUNIT_ASSERT_EQ(test, (int)(info_nest->nla_type & NLA_TYPE_MASK),
-			ASK_ATTR_INFO);
+			FDO_ATTR_INFO);
 
-	rc = nla_parse_nested(attrs, ASK_INFO_ATTR_MAX, info_nest,
+	rc = nla_parse_nested(attrs, FDO_INFO_ATTR_MAX, info_nest,
 			      fdo_info_policy, NULL);
 	KUNIT_EXPECT_EQ(test, rc, 0);
 
-	KUNIT_EXPECT_NOT_NULL(test, attrs[ASK_INFO_ATTR_DRIVER_VERSION]);
-	KUNIT_EXPECT_NOT_NULL(test, attrs[ASK_INFO_ATTR_GENL_VERSION]);
-	KUNIT_EXPECT_NOT_NULL(test, attrs[ASK_INFO_ATTR_UCODE_FAMILY]);
-	KUNIT_EXPECT_NOT_NULL(test, attrs[ASK_INFO_ATTR_UCODE_MAJOR]);
-	KUNIT_EXPECT_NOT_NULL(test, attrs[ASK_INFO_ATTR_UCODE_MINOR]);
-	KUNIT_EXPECT_NOT_NULL(test, attrs[ASK_INFO_ATTR_UCODE_PATCH]);
-	KUNIT_EXPECT_NOT_NULL(test, attrs[ASK_INFO_ATTR_CAPABILITIES]);
-	KUNIT_EXPECT_NOT_NULL(test, attrs[ASK_INFO_ATTR_NUM_FMAN]);
-	KUNIT_EXPECT_NOT_NULL(test, attrs[ASK_INFO_ATTR_NUM_FLOWS]);
-	KUNIT_EXPECT_NOT_NULL(test, attrs[ASK_INFO_ATTR_MAX_FLOWS]);
-	KUNIT_EXPECT_NOT_NULL(test, attrs[ASK_INFO_ATTR_POLICY_EPOCH]);
-	KUNIT_EXPECT_NOT_NULL(test, attrs[ASK_INFO_ATTR_REVOKE_STATE]);
-	KUNIT_EXPECT_NOT_NULL(test, attrs[ASK_INFO_ATTR_UNRESOLVED_FLOWS]);
-	KUNIT_ASSERT_NOT_NULL(test, attrs[ASK_INFO_ATTR_FALLBACK]);
+	KUNIT_EXPECT_NOT_NULL(test, attrs[FDO_INFO_ATTR_DRIVER_VERSION]);
+	KUNIT_EXPECT_NOT_NULL(test, attrs[FDO_INFO_ATTR_GENL_VERSION]);
+	KUNIT_EXPECT_NOT_NULL(test, attrs[FDO_INFO_ATTR_UCODE_FAMILY]);
+	KUNIT_EXPECT_NOT_NULL(test, attrs[FDO_INFO_ATTR_UCODE_MAJOR]);
+	KUNIT_EXPECT_NOT_NULL(test, attrs[FDO_INFO_ATTR_UCODE_MINOR]);
+	KUNIT_EXPECT_NOT_NULL(test, attrs[FDO_INFO_ATTR_UCODE_PATCH]);
+	KUNIT_EXPECT_NOT_NULL(test, attrs[FDO_INFO_ATTR_CAPABILITIES]);
+	KUNIT_EXPECT_NOT_NULL(test, attrs[FDO_INFO_ATTR_NUM_FMAN]);
+	KUNIT_EXPECT_NOT_NULL(test, attrs[FDO_INFO_ATTR_NUM_FLOWS]);
+	KUNIT_EXPECT_NOT_NULL(test, attrs[FDO_INFO_ATTR_MAX_FLOWS]);
+	KUNIT_EXPECT_NOT_NULL(test, attrs[FDO_INFO_ATTR_POLICY_EPOCH]);
+	KUNIT_EXPECT_NOT_NULL(test, attrs[FDO_INFO_ATTR_REVOKE_STATE]);
+	KUNIT_EXPECT_NOT_NULL(test, attrs[FDO_INFO_ATTR_UNRESOLVED_FLOWS]);
+	KUNIT_ASSERT_NOT_NULL(test, attrs[FDO_INFO_ATTR_FALLBACK]);
 
 	{
-		struct nlattr *fb[ASK_FALLBACK_ATTR_MAX + 1];
+		struct nlattr *fb[FDO_FALLBACK_ATTR_MAX + 1];
 
-		rc = nla_parse_nested(fb, ASK_FALLBACK_ATTR_MAX,
-				      attrs[ASK_INFO_ATTR_FALLBACK],
+		rc = nla_parse_nested(fb, FDO_FALLBACK_ATTR_MAX,
+				      attrs[FDO_INFO_ATTR_FALLBACK],
 				      fdo_fallback_policy, NULL);
 		KUNIT_EXPECT_EQ(test, rc, 0);
-		KUNIT_EXPECT_NOT_NULL(test, fb[ASK_FALLBACK_ATTR_ADMISSION_GATE]);
-		KUNIT_EXPECT_NOT_NULL(test, fb[ASK_FALLBACK_ATTR_POLICY_FENCED]);
-		KUNIT_EXPECT_NOT_NULL(test, fb[ASK_FALLBACK_ATTR_UNSUPPORTED_PROTO]);
-		KUNIT_EXPECT_NOT_NULL(test, fb[ASK_FALLBACK_ATTR_UNSUPPORTED_ACTION]);
-		KUNIT_EXPECT_NOT_NULL(test, fb[ASK_FALLBACK_ATTR_NEIGH_UNRESOLVED]);
-		KUNIT_EXPECT_NOT_NULL(test, fb[ASK_FALLBACK_ATTR_PORT_UNENGAGED]);
-		KUNIT_EXPECT_NOT_NULL(test, fb[ASK_FALLBACK_ATTR_MAX_FLOWS]);
-		KUNIT_EXPECT_NOT_NULL(test, fb[ASK_FALLBACK_ATTR_HW_ERROR]);
+		KUNIT_EXPECT_NOT_NULL(test, fb[FDO_FALLBACK_ATTR_ADMISSION_GATE]);
+		KUNIT_EXPECT_NOT_NULL(test, fb[FDO_FALLBACK_ATTR_POLICY_FENCED]);
+		KUNIT_EXPECT_NOT_NULL(test, fb[FDO_FALLBACK_ATTR_UNSUPPORTED_PROTO]);
+		KUNIT_EXPECT_NOT_NULL(test, fb[FDO_FALLBACK_ATTR_UNSUPPORTED_ACTION]);
+		KUNIT_EXPECT_NOT_NULL(test, fb[FDO_FALLBACK_ATTR_NEIGH_UNRESOLVED]);
+		KUNIT_EXPECT_NOT_NULL(test, fb[FDO_FALLBACK_ATTR_PORT_UNENGAGED]);
+		KUNIT_EXPECT_NOT_NULL(test, fb[FDO_FALLBACK_ATTR_MAX_FLOWS]);
+		KUNIT_EXPECT_NOT_NULL(test, fb[FDO_FALLBACK_ATTR_HW_ERROR]);
 	}
 
 	/* Shipping capability contract (2026-08-26): routed IPv4+IPv6 and
@@ -245,16 +245,16 @@ static void fdo_genl_test_info_fill_happy_path(struct kunit *test)
 	 * base|VLAN exactly when it is armed", not a hardcoded mask.
 	 */
 	{
-		u64 exp_caps = ASK_CAP_IPV4 | ASK_CAP_IPV6 |
-			       ASK_CAP_NAT | ASK_CAP_PAT;
+		u64 exp_caps = FDO_CAP_IPV4 | FDO_CAP_IPV6 |
+			       FDO_CAP_NAT | FDO_CAP_PAT;
 
 		if (fdo_hw_vlan_offload_armed())
-			exp_caps |= ASK_CAP_VLAN;
+			exp_caps |= FDO_CAP_VLAN;
 		/* T-M6-2: bridge is advertised under the same gate model. */
 		if (fdo_hw_bridge_offload_armed())
-			exp_caps |= ASK_CAP_BRIDGE;
+			exp_caps |= FDO_CAP_BRIDGE;
 		KUNIT_EXPECT_EQ(test,
-				nla_get_u64(attrs[ASK_INFO_ATTR_CAPABILITIES]),
+				nla_get_u64(attrs[FDO_INFO_ATTR_CAPABILITIES]),
 				exp_caps);
 	}
 	/* NUM_FMAN must honestly track the bound-FMan predicate: 0 on the
@@ -262,7 +262,7 @@ static void fdo_genl_test_info_fill_happy_path(struct kunit *test)
 	 * not a hardcoded 0.
 	 */
 	KUNIT_EXPECT_EQ(test,
-			nla_get_u32(attrs[ASK_INFO_ATTR_NUM_FMAN]),
+			nla_get_u32(attrs[FDO_INFO_ATTR_NUM_FMAN]),
 			fdo_hw_get_fman() ? 1u : 0u);
 
 	test_free_skb(skb);
@@ -271,20 +271,20 @@ static void fdo_genl_test_info_fill_happy_path(struct kunit *test)
 static void fdo_genl_test_info_fill_genl_version(struct kunit *test)
 {
 	struct sk_buff *skb = test_alloc_skb(test, NLMSG_DEFAULT_SIZE);
-	struct nlattr *info_nest, *attrs[ASK_INFO_ATTR_MAX + 1];
+	struct nlattr *info_nest, *attrs[FDO_INFO_ATTR_MAX + 1];
 	int rc;
 
 	rc = fdo_genl_get_info_fill(skb);
 	KUNIT_ASSERT_EQ(test, rc, 0);
 
 	info_nest = (struct nlattr *)skb->data;
-	rc = nla_parse_nested(attrs, ASK_INFO_ATTR_MAX, info_nest,
+	rc = nla_parse_nested(attrs, FDO_INFO_ATTR_MAX, info_nest,
 			      fdo_info_policy, NULL);
 	KUNIT_ASSERT_EQ(test, rc, 0);
 
 	KUNIT_EXPECT_EQ(test,
-			nla_get_u32(attrs[ASK_INFO_ATTR_GENL_VERSION]),
-			(u32)ASK_GENL_VERSION);
+			nla_get_u32(attrs[FDO_INFO_ATTR_GENL_VERSION]),
+			(u32)FDO_GENL_VERSION);
 
 	test_free_skb(skb);
 }
@@ -292,7 +292,7 @@ static void fdo_genl_test_info_fill_genl_version(struct kunit *test)
 static void fdo_genl_test_info_fill_driver_version_str(struct kunit *test)
 {
 	struct sk_buff *skb = test_alloc_skb(test, NLMSG_DEFAULT_SIZE);
-	struct nlattr *info_nest, *attrs[ASK_INFO_ATTR_MAX + 1];
+	struct nlattr *info_nest, *attrs[FDO_INFO_ATTR_MAX + 1];
 	const char *s;
 	int rc;
 
@@ -300,11 +300,11 @@ static void fdo_genl_test_info_fill_driver_version_str(struct kunit *test)
 	KUNIT_ASSERT_EQ(test, rc, 0);
 
 	info_nest = (struct nlattr *)skb->data;
-	rc = nla_parse_nested(attrs, ASK_INFO_ATTR_MAX, info_nest,
+	rc = nla_parse_nested(attrs, FDO_INFO_ATTR_MAX, info_nest,
 			      fdo_info_policy, NULL);
 	KUNIT_ASSERT_EQ(test, rc, 0);
 
-	s = nla_data(attrs[ASK_INFO_ATTR_DRIVER_VERSION]);
+	s = nla_data(attrs[FDO_INFO_ATTR_DRIVER_VERSION]);
 	KUNIT_ASSERT_NOT_NULL(test, s);
 	KUNIT_EXPECT_EQ(test, strncmp(s, "fdo ", 4), 0);
 	KUNIT_EXPECT_NOT_NULL(test, strstr(s, FDO_DRV_VERSION_STR));
@@ -330,7 +330,7 @@ static void fdo_genl_test_info_fill_emsgsize(struct kunit *test)
 static void fdo_genl_test_fill_one_flow_happy_path(struct kunit *test)
 {
 	struct sk_buff *skb = test_alloc_skb(test, NLMSG_DEFAULT_SIZE);
-	struct nlattr *attrs[ASK_FLOW_ATTR_MAX + 1];
+	struct nlattr *attrs[FDO_FLOW_ATTR_MAX + 1];
 	struct fdo_flow f;
 	int rc;
 
@@ -341,35 +341,35 @@ static void fdo_genl_test_fill_one_flow_happy_path(struct kunit *test)
 	rc = fdo_genl_fill_one_flow(skb, &f);
 	KUNIT_EXPECT_EQ(test, rc, 0);
 
-	/* Attributes are emitted FLAT now (no ASK_ATTR_FLOW wrapper): parse the
+	/* Attributes are emitted FLAT now (no FDO_ATTR_FLOW wrapper): parse the
 	 * skb's attribute stream directly against the flow policy. */
-	rc = nla_parse(attrs, ASK_FLOW_ATTR_MAX, (struct nlattr *)skb->data,
+	rc = nla_parse(attrs, FDO_FLOW_ATTR_MAX, (struct nlattr *)skb->data,
 		       skb->len, fdo_flow_policy, NULL);
 	KUNIT_EXPECT_EQ(test, rc, 0);
 
-	KUNIT_ASSERT_NOT_NULL(test, attrs[ASK_FLOW_ATTR_ID]);
-	KUNIT_ASSERT_NOT_NULL(test, attrs[ASK_FLOW_ATTR_HW_FLOW_ID]);
-	KUNIT_ASSERT_NOT_NULL(test, attrs[ASK_FLOW_ATTR_OIF]);
-	KUNIT_ASSERT_NOT_NULL(test, attrs[ASK_FLOW_ATTR_PACKETS]);
-	KUNIT_ASSERT_NOT_NULL(test, attrs[ASK_FLOW_ATTR_BYTES]);
-	KUNIT_ASSERT_NOT_NULL(test, attrs[ASK_FLOW_ATTR_LAST_SEEN_NS]);
-	KUNIT_ASSERT_NOT_NULL(test, attrs[ASK_FLOW_ATTR_FIRST_SEEN_NS]);
-	KUNIT_EXPECT_NULL(test, attrs[ASK_FLOW_ATTR_NAT_FLAGS]);
+	KUNIT_ASSERT_NOT_NULL(test, attrs[FDO_FLOW_ATTR_ID]);
+	KUNIT_ASSERT_NOT_NULL(test, attrs[FDO_FLOW_ATTR_HW_FLOW_ID]);
+	KUNIT_ASSERT_NOT_NULL(test, attrs[FDO_FLOW_ATTR_OIF]);
+	KUNIT_ASSERT_NOT_NULL(test, attrs[FDO_FLOW_ATTR_PACKETS]);
+	KUNIT_ASSERT_NOT_NULL(test, attrs[FDO_FLOW_ATTR_BYTES]);
+	KUNIT_ASSERT_NOT_NULL(test, attrs[FDO_FLOW_ATTR_LAST_SEEN_NS]);
+	KUNIT_ASSERT_NOT_NULL(test, attrs[FDO_FLOW_ATTR_FIRST_SEEN_NS]);
+	KUNIT_EXPECT_NULL(test, attrs[FDO_FLOW_ATTR_NAT_FLAGS]);
 
-	KUNIT_EXPECT_EQ(test, nla_get_u64(attrs[ASK_FLOW_ATTR_ID]),
+	KUNIT_EXPECT_EQ(test, nla_get_u64(attrs[FDO_FLOW_ATTR_ID]),
 			0xCAFEF00DULL);
-	KUNIT_EXPECT_EQ(test, nla_get_u32(attrs[ASK_FLOW_ATTR_HW_FLOW_ID]),
+	KUNIT_EXPECT_EQ(test, nla_get_u32(attrs[FDO_FLOW_ATTR_HW_FLOW_ID]),
 			0x12345u);
-	KUNIT_EXPECT_EQ(test, nla_get_u32(attrs[ASK_FLOW_ATTR_OIF]), 42u);
-	KUNIT_EXPECT_EQ(test, nla_get_u64(attrs[ASK_FLOW_ATTR_PACKETS]),
+	KUNIT_EXPECT_EQ(test, nla_get_u32(attrs[FDO_FLOW_ATTR_OIF]), 42u);
+	KUNIT_EXPECT_EQ(test, nla_get_u64(attrs[FDO_FLOW_ATTR_PACKETS]),
 			100ULL);
-	KUNIT_EXPECT_EQ(test, nla_get_u64(attrs[ASK_FLOW_ATTR_BYTES]),
+	KUNIT_EXPECT_EQ(test, nla_get_u64(attrs[FDO_FLOW_ATTR_BYTES]),
 			14000ULL);
 	KUNIT_EXPECT_EQ(test,
-			nla_get_u64(attrs[ASK_FLOW_ATTR_LAST_SEEN_NS]),
+			nla_get_u64(attrs[FDO_FLOW_ATTR_LAST_SEEN_NS]),
 			0xABCDEF0123456789ULL);
 	KUNIT_EXPECT_EQ(test,
-			nla_get_u64(attrs[ASK_FLOW_ATTR_FIRST_SEEN_NS]),
+			nla_get_u64(attrs[FDO_FLOW_ATTR_FIRST_SEEN_NS]),
 			0x1122334455667788ULL);
 
 	test_free_skb(skb);
@@ -378,7 +378,7 @@ static void fdo_genl_test_fill_one_flow_happy_path(struct kunit *test)
 static void fdo_genl_test_fill_one_flow_nat(struct kunit *test)
 {
 	struct sk_buff *skb = test_alloc_skb(test, NLMSG_DEFAULT_SIZE);
-	struct nlattr *attrs[ASK_FLOW_ATTR_MAX + 1];
+	struct nlattr *attrs[FDO_FLOW_ATTR_MAX + 1];
 	struct fdo_flow f;
 	static const u8 nat_src_v4[4] = { 10, 99, 2, 185 };
 	static const u8 nat_dst_v4[4] = { 10, 99, 1, 10 };
@@ -387,8 +387,8 @@ static void fdo_genl_test_fill_one_flow_nat(struct kunit *test)
 	test_init_flow(&f, 0xBEEF0001ULL, 7u, 6u, 50ULL, 5000ULL, 9999ULL);
 	f.key.l3_proto = FDO_FLOW_L3_IPV4;
 	f.key.l4_proto = IPPROTO_TCP;
-	f.key.nat_flags = ASK_NATF_SNAT | ASK_NATF_DNAT |
-			  ASK_NATF_SPAT | ASK_NATF_DPAT;
+	f.key.nat_flags = FDO_NATF_SNAT | FDO_NATF_DNAT |
+			  FDO_NATF_SPAT | FDO_NATF_DPAT;
 	memcpy(f.key.nat_src_ip, nat_src_v4, 4);
 	memcpy(f.key.nat_dst_ip, nat_dst_v4, 4);
 	f.key.nat_sport = htons(41234);
@@ -397,28 +397,28 @@ static void fdo_genl_test_fill_one_flow_nat(struct kunit *test)
 	rc = fdo_genl_fill_one_flow(skb, &f);
 	KUNIT_ASSERT_EQ(test, rc, 0);
 
-	rc = nla_parse(attrs, ASK_FLOW_ATTR_MAX, (struct nlattr *)skb->data,
+	rc = nla_parse(attrs, FDO_FLOW_ATTR_MAX, (struct nlattr *)skb->data,
 		       skb->len, fdo_flow_policy, NULL);
 	KUNIT_ASSERT_EQ(test, rc, 0);
 
-	KUNIT_ASSERT_NOT_NULL(test, attrs[ASK_FLOW_ATTR_NAT_FLAGS]);
-	KUNIT_ASSERT_NOT_NULL(test, attrs[ASK_FLOW_ATTR_NAT_SRC_IP]);
-	KUNIT_ASSERT_NOT_NULL(test, attrs[ASK_FLOW_ATTR_NAT_DST_IP]);
-	KUNIT_ASSERT_NOT_NULL(test, attrs[ASK_FLOW_ATTR_NAT_SPORT]);
-	KUNIT_ASSERT_NOT_NULL(test, attrs[ASK_FLOW_ATTR_NAT_DPORT]);
+	KUNIT_ASSERT_NOT_NULL(test, attrs[FDO_FLOW_ATTR_NAT_FLAGS]);
+	KUNIT_ASSERT_NOT_NULL(test, attrs[FDO_FLOW_ATTR_NAT_SRC_IP]);
+	KUNIT_ASSERT_NOT_NULL(test, attrs[FDO_FLOW_ATTR_NAT_DST_IP]);
+	KUNIT_ASSERT_NOT_NULL(test, attrs[FDO_FLOW_ATTR_NAT_SPORT]);
+	KUNIT_ASSERT_NOT_NULL(test, attrs[FDO_FLOW_ATTR_NAT_DPORT]);
 
-	KUNIT_EXPECT_EQ(test, nla_get_u8(attrs[ASK_FLOW_ATTR_NAT_FLAGS]),
-			(u8)(ASK_NATF_SNAT | ASK_NATF_DNAT |
-			     ASK_NATF_SPAT | ASK_NATF_DPAT));
-	KUNIT_EXPECT_EQ(test, nla_len(attrs[ASK_FLOW_ATTR_NAT_SRC_IP]), 4);
-	KUNIT_EXPECT_EQ(test, memcmp(nla_data(attrs[ASK_FLOW_ATTR_NAT_SRC_IP]),
+	KUNIT_EXPECT_EQ(test, nla_get_u8(attrs[FDO_FLOW_ATTR_NAT_FLAGS]),
+			(u8)(FDO_NATF_SNAT | FDO_NATF_DNAT |
+			     FDO_NATF_SPAT | FDO_NATF_DPAT));
+	KUNIT_EXPECT_EQ(test, nla_len(attrs[FDO_FLOW_ATTR_NAT_SRC_IP]), 4);
+	KUNIT_EXPECT_EQ(test, memcmp(nla_data(attrs[FDO_FLOW_ATTR_NAT_SRC_IP]),
 				     nat_src_v4, 4), 0);
-	KUNIT_EXPECT_EQ(test, nla_len(attrs[ASK_FLOW_ATTR_NAT_DST_IP]), 4);
-	KUNIT_EXPECT_EQ(test, memcmp(nla_data(attrs[ASK_FLOW_ATTR_NAT_DST_IP]),
+	KUNIT_EXPECT_EQ(test, nla_len(attrs[FDO_FLOW_ATTR_NAT_DST_IP]), 4);
+	KUNIT_EXPECT_EQ(test, memcmp(nla_data(attrs[FDO_FLOW_ATTR_NAT_DST_IP]),
 				     nat_dst_v4, 4), 0);
-	KUNIT_EXPECT_EQ(test, nla_get_be16(attrs[ASK_FLOW_ATTR_NAT_SPORT]),
+	KUNIT_EXPECT_EQ(test, nla_get_be16(attrs[FDO_FLOW_ATTR_NAT_SPORT]),
 			htons(41234));
-	KUNIT_EXPECT_EQ(test, nla_get_be16(attrs[ASK_FLOW_ATTR_NAT_DPORT]),
+	KUNIT_EXPECT_EQ(test, nla_get_be16(attrs[FDO_FLOW_ATTR_NAT_DPORT]),
 			htons(8080));
 
 	test_free_skb(skb);
@@ -427,8 +427,8 @@ static void fdo_genl_test_fill_one_flow_nat(struct kunit *test)
 static void fdo_genl_test_info_fallback_increment(struct kunit *test)
 {
 	struct sk_buff *skb = test_alloc_skb(test, NLMSG_DEFAULT_SIZE);
-	struct nlattr *info_nest, *attrs[ASK_INFO_ATTR_MAX + 1];
-	struct nlattr *fb[ASK_FALLBACK_ATTR_MAX + 1];
+	struct nlattr *info_nest, *attrs[FDO_INFO_ATTR_MAX + 1];
+	struct nlattr *fb[FDO_FALLBACK_ATTR_MAX + 1];
 	struct fdo_fallback_stats before;
 	int rc;
 
@@ -439,17 +439,17 @@ static void fdo_genl_test_info_fallback_increment(struct kunit *test)
 	KUNIT_ASSERT_EQ(test, rc, 0);
 
 	info_nest = (struct nlattr *)skb->data;
-	rc = nla_parse_nested(attrs, ASK_INFO_ATTR_MAX, info_nest,
+	rc = nla_parse_nested(attrs, FDO_INFO_ATTR_MAX, info_nest,
 			      fdo_info_policy, NULL);
 	KUNIT_ASSERT_EQ(test, rc, 0);
-	KUNIT_ASSERT_NOT_NULL(test, attrs[ASK_INFO_ATTR_FALLBACK]);
+	KUNIT_ASSERT_NOT_NULL(test, attrs[FDO_INFO_ATTR_FALLBACK]);
 
-	rc = nla_parse_nested(fb, ASK_FALLBACK_ATTR_MAX,
-			      attrs[ASK_INFO_ATTR_FALLBACK],
+	rc = nla_parse_nested(fb, FDO_FALLBACK_ATTR_MAX,
+			      attrs[FDO_INFO_ATTR_FALLBACK],
 			      fdo_fallback_policy, NULL);
 	KUNIT_ASSERT_EQ(test, rc, 0);
 	KUNIT_EXPECT_EQ(test,
-			nla_get_u64(fb[ASK_FALLBACK_ATTR_UNSUPPORTED_ACTION]),
+			nla_get_u64(fb[FDO_FALLBACK_ATTR_UNSUPPORTED_ACTION]),
 			before.unsupported_action + 1);
 
 	test_free_skb(skb);
@@ -458,7 +458,7 @@ static void fdo_genl_test_info_fallback_increment(struct kunit *test)
 static void fdo_genl_test_fill_one_flow_with_stats(struct kunit *test)
 {
 	struct sk_buff *skb = test_alloc_skb(test, NLMSG_DEFAULT_SIZE);
-	struct nlattr *attrs[ASK_FLOW_ATTR_MAX + 1];
+	struct nlattr *attrs[FDO_FLOW_ATTR_MAX + 1];
 	struct fdo_flow f;
 	int rc;
 
@@ -474,14 +474,14 @@ static void fdo_genl_test_fill_one_flow_with_stats(struct kunit *test)
 	rc = fdo_genl_fill_one_flow(skb, &f);
 	KUNIT_ASSERT_EQ(test, rc, 0);
 
-	/* Flat attribute stream (no ASK_ATTR_FLOW wrapper). */
-	rc = nla_parse(attrs, ASK_FLOW_ATTR_MAX, (struct nlattr *)skb->data,
+	/* Flat attribute stream (no FDO_ATTR_FLOW wrapper). */
+	rc = nla_parse(attrs, FDO_FLOW_ATTR_MAX, (struct nlattr *)skb->data,
 		       skb->len, fdo_flow_policy, NULL);
 	KUNIT_ASSERT_EQ(test, rc, 0);
 
-	KUNIT_EXPECT_EQ(test, nla_get_u64(attrs[ASK_FLOW_ATTR_PACKETS]),
+	KUNIT_EXPECT_EQ(test, nla_get_u64(attrs[FDO_FLOW_ATTR_PACKETS]),
 			10ULL);
-	KUNIT_EXPECT_EQ(test, nla_get_u64(attrs[ASK_FLOW_ATTR_BYTES]),
+	KUNIT_EXPECT_EQ(test, nla_get_u64(attrs[FDO_FLOW_ATTR_BYTES]),
 			1070ULL);
 
 	test_free_skb(skb);
@@ -563,7 +563,7 @@ static void fdo_genl_test_dump_cb_emsgsize_propagation(struct kunit *test)
 
 static void fdo_genl_test_eopnotsupp_doit_returns_eopnotsupp(struct kunit *test)
 {
-	struct genlmsghdr ghdr = { .cmd = ASK_CMD_GET_MURAM };
+	struct genlmsghdr ghdr = { .cmd = FDO_CMD_GET_MURAM };
 	struct genl_info info = { .genlhdr = &ghdr };
 	int rc;
 
@@ -603,9 +603,9 @@ static void fdo_genl_test_policy_validate_info_round_trip(struct kunit *test)
 
 	info_nest = (struct nlattr *)skb->data;
 	KUNIT_ASSERT_EQ(test, (int)(info_nest->nla_type & NLA_TYPE_MASK),
-			ASK_ATTR_INFO);
+			FDO_ATTR_INFO);
 
-	rc = nla_validate_nested(info_nest, ASK_INFO_ATTR_MAX,
+	rc = nla_validate_nested(info_nest, FDO_INFO_ATTR_MAX,
 				 fdo_info_policy, NULL);
 	KUNIT_EXPECT_EQ(test, rc, 0);
 
@@ -617,8 +617,8 @@ static void fdo_genl_test_policy_validate_info_round_trip(struct kunit *test)
 /*                                                                            */
 /* These build a request the way the genl core sees it: nlmsghdr + genlmsghdr */
 /* + attributes, top-level parsed with fdo_top_policy (the family policy).    */
-/* ynl sends get-flow per ask.yaml as a flat ASK_FLOW_ATTR_ID with an 8-byte, */
-/* unpadded u64; older callers nest it inside ASK_ATTR_FLOW.                  */
+/* ynl sends get-flow per fdo.yaml as a flat FDO_FLOW_ATTR_ID with an 8-byte, */
+/* unpadded u64; older callers nest it inside FDO_ATTR_FLOW.                  */
 /* ------------------------------------------------------------------------- */
 
 #define TEST_GET_FLOW_COOKIE 0x0123456789abcdefULL
@@ -633,19 +633,19 @@ static struct nlmsghdr *test_get_flow_req(struct kunit *test,
 	KUNIT_ASSERT_NOT_NULL(test, nlh);
 	gh = nlmsg_data(nlh);
 	memset(gh, 0, GENL_HDRLEN);
-	gh->cmd = ASK_CMD_GET_FLOW;
-	gh->version = ASK_GENL_VERSION;
+	gh->cmd = FDO_CMD_GET_FLOW;
+	gh->version = FDO_GENL_VERSION;
 	return nlh;
 }
 
 static int test_get_flow_decode(struct kunit *test, struct sk_buff *skb,
 				struct nlmsghdr *nlh, u64 *cookie)
 {
-	struct nlattr *attrs[ASK_ATTR_MAX + 1];
+	struct nlattr *attrs[FDO_ATTR_MAX + 1];
 	int rc;
 
 	nlmsg_end(skb, nlh);
-	rc = nlmsg_parse_deprecated(nlh, GENL_HDRLEN, attrs, ASK_ATTR_MAX,
+	rc = nlmsg_parse_deprecated(nlh, GENL_HDRLEN, attrs, FDO_ATTR_MAX,
 				    fdo_top_policy, NULL);
 	KUNIT_ASSERT_EQ(test, rc, 0);
 	return fdo_genl_get_flow_cookie(nlh, attrs, cookie, NULL);
@@ -657,7 +657,7 @@ static void fdo_genl_test_get_flow_cookie_flat(struct kunit *test)
 	struct nlmsghdr *nlh = test_get_flow_req(test, skb);
 	u64 in = TEST_GET_FLOW_COOKIE, out = 0;
 
-	KUNIT_ASSERT_EQ(test, nla_put(skb, ASK_FLOW_ATTR_ID, sizeof(in), &in), 0);
+	KUNIT_ASSERT_EQ(test, nla_put(skb, FDO_FLOW_ATTR_ID, sizeof(in), &in), 0);
 	KUNIT_EXPECT_EQ(test, test_get_flow_decode(test, skb, nlh, &out), 0);
 	KUNIT_EXPECT_EQ(test, out, TEST_GET_FLOW_COOKIE);
 	test_free_skb(skb);
@@ -670,11 +670,11 @@ static void fdo_genl_test_get_flow_cookie_nested(struct kunit *test)
 	struct nlattr *nest;
 	u64 out = 0;
 
-	nest = nla_nest_start(skb, ASK_ATTR_FLOW);
+	nest = nla_nest_start(skb, FDO_ATTR_FLOW);
 	KUNIT_ASSERT_NOT_NULL(test, nest);
-	KUNIT_ASSERT_EQ(test, nla_put_u64_64bit(skb, ASK_FLOW_ATTR_ID,
+	KUNIT_ASSERT_EQ(test, nla_put_u64_64bit(skb, FDO_FLOW_ATTR_ID,
 						TEST_GET_FLOW_COOKIE,
-						ASK_FLOW_ATTR_UNSPEC), 0);
+						FDO_FLOW_ATTR_UNSPEC), 0);
 	nla_nest_end(skb, nest);
 	KUNIT_EXPECT_EQ(test, test_get_flow_decode(test, skb, nlh, &out), 0);
 	KUNIT_EXPECT_EQ(test, out, TEST_GET_FLOW_COOKIE);
@@ -698,7 +698,7 @@ static void fdo_genl_test_get_flow_cookie_flat_short(struct kunit *test)
 	struct nlmsghdr *nlh = test_get_flow_req(test, skb);
 	u64 out = 0;
 
-	KUNIT_ASSERT_EQ(test, nla_put_u32(skb, ASK_FLOW_ATTR_ID, 42), 0);
+	KUNIT_ASSERT_EQ(test, nla_put_u32(skb, FDO_FLOW_ATTR_ID, 42), 0);
 	KUNIT_EXPECT_EQ(test, test_get_flow_decode(test, skb, nlh, &out),
 			-ERANGE);
 	test_free_skb(skb);

@@ -3,8 +3,8 @@
  * ASK2 internal API.
  *
  * Forward declarations and module-private function signatures shared
- * between the .c files inside ask.ko. Anything exposed to userspace
- * lives in include/uapi/linux/ask/ask.h instead.
+ * between the .c files inside fdo.ko. Anything exposed to userspace
+ * lives in include/uapi/linux/fdo/fdo.h instead.
  *
  * See specs/ask2-rewrite-spec.md for the full architecture.
  */
@@ -23,7 +23,7 @@
 #include <linux/xarray.h>        /* PR14j cookie indirection table */
 #include <linux/fsl/fman_pcd.h>    /* enum fman_pcd_fe_profile (T-M6-2 B3a) */
 #include <net/netlink.h>
-#include <uapi/linux/ask/ask.h>
+#include <uapi/linux/fdo/fdo.h>
 
 #define FDO_DRV_NAME            "fdo"
 #define FDO_DRV_VERSION_STR     "2.1.0"
@@ -77,7 +77,7 @@ int fdo_genl_eopnotsupp_dumpit(struct sk_buff *skb,
 /* fdo_hw.c — hardware-derived information shared with userspace               */
 /*                                                                            */
 /* PR13 (M2.4) introduced this. The microcode version reported by             */
-/* ASK_CMD_GET_INFO is read from the QEF (QorIQ Embedded Firmware)            */
+/* FDO_CMD_GET_INFO is read from the QEF (QorIQ Embedded Firmware)            */
 /* blob that U-Boot loads from the SPI "fman-ucode" partition into            */
 /* FMan IRAM at boot, and which is also re-published in the device            */
 /* tree at /soc/fman@<addr>/fman-firmware/fsl,firmware. See                   */
@@ -167,7 +167,7 @@ bool fdo_flow_policy_admission_fenced(void);
 
 /*
  * CR-012: warms this port's no-confirm egress TX FQ cache. MUST be called
- * only from genuinely safe process context (genl ASK_CMD_ENGAGE handler,
+ * only from genuinely safe process context (genl FDO_CMD_ENGAGE handler,
  * debugfs engage write) -- never from fdo_hw_offload_engage() or anything
  * it calls, since that function is also reached from inside the
  * flow-install callback (fdo_hw_port_bind()) while flow_block_lock is
@@ -656,7 +656,7 @@ u8  egress_mac[ETH_ALEN];   /* src MAC = peer port's own MAC */
  * parameters in the FE opcode chain. fdo_flow_rht_params hashes by cookie,
  * so widening this struct does not perturb flow lookup.
  */
-u8     nat_flags; /* ASK_NATF_* bits from <uapi/linux/ask/ask.h> */
+u8     nat_flags; /* FDO_NATF_* bits from <uapi/linux/fdo/fdo.h> */
 	u8     nat_src_ip[16];
 	u8     nat_dst_ip[16];
 	__be16 nat_sport;
@@ -1192,7 +1192,7 @@ void fdo_flow_update_stats(struct fdo_flow *f, u64 add_packets, u64 add_bytes);
 void fdo_flow_set_hw_stats(struct fdo_flow *f, u64 hw_packets, u64 hw_bytes,
 			   u64 *d_packets, u64 *d_bytes);
 
-/* Iterate all flows (used by ASK_CMD_DUMP_FLOWS). The walker holds
+/* Iterate all flows (used by FDO_CMD_DUMP_FLOWS). The walker holds
  * the rht bucket lock across the per-entry callback, so the callback
  * must be allocation-light and must not itself touch the table.
  */

@@ -33,16 +33,16 @@ def test_genl_family_uses_per_op_policies():
     ops_start = genl.index("static const struct genl_ops fdo_genl_ops[]")
     ops = genl[ops_start:genl.index("\n};", ops_start) + 3]
     expected_policies = {
-        "ASK_CMD_GET_INFO": "fdo_no_attr_policy",
-        "ASK_CMD_GET_MURAM": "fdo_no_attr_policy",
-        "ASK_CMD_DUMP_FLOWS": "fdo_no_attr_policy",
-        "ASK_CMD_GET_FLOW": "fdo_get_flow_op_policy",
-        "ASK_CMD_DUMP_SAS": "fdo_no_attr_policy",
-        "ASK_CMD_FLUSH_FLOWS": "fdo_no_attr_policy",
-        "ASK_CMD_FLUSH_SAS": "fdo_no_attr_policy",
-        "ASK_CMD_SET_POLICER": "fdo_set_policer_op_policy",
-        "ASK_CMD_ENGAGE": "fdo_engage_op_policy",
-        "ASK_CMD_DISENGAGE": "fdo_disengage_op_policy",
+        "FDO_CMD_GET_INFO": "fdo_no_attr_policy",
+        "FDO_CMD_GET_MURAM": "fdo_no_attr_policy",
+        "FDO_CMD_DUMP_FLOWS": "fdo_no_attr_policy",
+        "FDO_CMD_GET_FLOW": "fdo_get_flow_op_policy",
+        "FDO_CMD_DUMP_SAS": "fdo_no_attr_policy",
+        "FDO_CMD_FLUSH_FLOWS": "fdo_no_attr_policy",
+        "FDO_CMD_FLUSH_SAS": "fdo_no_attr_policy",
+        "FDO_CMD_SET_POLICER": "fdo_set_policer_op_policy",
+        "FDO_CMD_ENGAGE": "fdo_engage_op_policy",
+        "FDO_CMD_DISENGAGE": "fdo_disengage_op_policy",
     }
     blocks = re.findall(r"\{[^{}]+\}", ops)
     assert len(blocks) == len(expected_policies)
@@ -64,11 +64,11 @@ def test_genl_family_uses_per_op_policies():
     ):
         assert f"const struct nla_policy {sym}[" in attr
 
-    # GET_FLOW policy must validate flat ASK_FLOW_ATTR_ID as NLA_U64 (no INFO nest collision).
+    # GET_FLOW policy must validate flat FDO_FLOW_ATTR_ID as NLA_U64 (no INFO nest collision).
     gf_start = attr.index("const struct nla_policy fdo_get_flow_op_policy[")
     gf = attr[gf_start:attr.index("\n};", gf_start) + 3]
-    assert "[ASK_FLOW_ATTR_ID]" in gf and "NLA_U64" in gf
-    assert "[ASK_ATTR_FLOW]" in gf and "NLA_POLICY_NESTED(fdo_flow_policy)" in gf
+    assert "[FDO_FLOW_ATTR_ID]" in gf and "NLA_U64" in gf
+    assert "[FDO_ATTR_FLOW]" in gf and "NLA_POLICY_NESTED(fdo_flow_policy)" in gf
 
     # SET_POLICER keeps its op policy but refuses: the tc matchall police offload owns the
     # port-wide ingress policer (G10 Phase 4), and a genl write would clobber it.
@@ -85,4 +85,4 @@ def test_genl_family_uses_per_op_policies():
         "\t\t\t     u64 *cookie, struct netlink_ext_ack *extack)\n{"
     )
     gc = genl[gc_start:genl.index("\n}\n", gc_start) + 3]
-    assert "attrs[ASK_FLOW_ATTR_ID] && attrs[ASK_ATTR_FLOW]" in gc
+    assert "attrs[FDO_FLOW_ATTR_ID] && attrs[FDO_ATTR_FLOW]" in gc

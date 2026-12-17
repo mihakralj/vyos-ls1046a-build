@@ -46,8 +46,8 @@ def _load_guard_module():
         vyos_mod.ConfigError = type("ConfigError", (Exception,), {})
         sys.modules["vyos"] = vyos_mod
     return _load_module(
-        "ask_inspection_guard_m1",
-        REPO_ROOT / "data/vyos-1x-files/python/vyos/ask_inspection_guard.py",
+        "fdo_inspection_guard_m1",
+        REPO_ROOT / "data/vyos-1x-files/python/vyos/fdo_inspection_guard.py",
     )
 
 
@@ -58,7 +58,7 @@ def test_netflow_warning_fires_on_offloaded_port_and_vlan():
     msg = guard.format_netflow_offload_warning(flow, ethernet=eth)
     assert msg is not None
     assert "eth3.10 <-> eth3" in msg
-    assert "ask-ipfix-exporter" in msg
+    assert "fdo-ipfix-exporter" in msg
 
 
 def test_netflow_warning_fires_on_bridge_member_and_stays_silent_when_clean():
@@ -141,6 +141,7 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         "usr/local/bin/fdo-ipfix-exporter",
         "usr/local/bin/fdo-check",
         "usr/local/bin/vyos-offload-fdo",
+        "usr/share/ynl/specs/fdo.yaml",
         "etc/modules-load.d/fdo.conf",
         "usr/bin/jool",
         "usr/bin/jool_siit",
@@ -230,6 +231,9 @@ def test_iso_manifest_gate_rejects_legacy_ask_artifacts(tmp_path):
         encoding="utf-8",
     )
     (rootfs / "lib/modules/6.18.65-1-vyos/extra/ask.ko").write_bytes(b"stale-ko")
+    ynl_p = rootfs / "usr/share/ynl/specs/ask.yaml"
+    ynl_p.parent.mkdir(parents=True, exist_ok=True)
+    ynl_p.write_text("name: ask\n")
     conf_p = rootfs / "etc/modules-load.d/ask.conf"
     conf_p.parent.mkdir(parents=True, exist_ok=True)
     conf_p.write_text("ask\n", encoding="utf-8")
@@ -245,6 +249,7 @@ def test_iso_manifest_gate_rejects_legacy_ask_artifacts(tmp_path):
     errs = "\n".join(manifest["audit"]["errors"])
     assert "ask-modules-" in errs
     assert "ask.ko" in errs
+    assert "usr/share/ynl/specs/ask.yaml" in errs
     assert "etc/modules-load.d/ask.conf" in errs
 
 

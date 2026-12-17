@@ -2,7 +2,7 @@
 
 Runs on a KUnit (debug) image only. One TCP flow is offloaded through the lan
 interface; `ask.fault_fe_delete_tcp` is armed for that ingress FMan port and
-destination port, then `flush-flows` (ASK_CMD_FLUSH_FLOWS) revokes. The delete
+destination port, then `flush-flows` (FDO_CMD_FLUSH_FLOWS) revokes. The delete
 fails, so the record becomes an orphan: revocation must report UNRESOLVED, keep
 admission fenced and pin ask.ko. A VyOS firewall commit then recreates the
 flowtable (the production policy-change path); the fence, the unresolved count
@@ -42,7 +42,7 @@ exit
 
 def _flush(dut):
     t0 = time.monotonic()
-    result = dut.execute(["sudo", "ynl", "--family", "ask", "--do", "flush-flows", "--json", "{}"],
+    result = dut.execute(["sudo", "ynl", "--family", "fdo", "--do", "flush-flows", "--json", "{}"],
                          timeout=60)
     return result.rc, result.stdout, round(time.monotonic() - t0, 3)
 

@@ -23,6 +23,7 @@ if [ -n "$old_pkgs" ]; then
 fi
 
 rm -f /etc/modules-load.d/ask.conf \
+      /usr/share/ynl/specs/ask.yaml \
       /lib/modules/*/extra/ask*.ko* \
       /usr/lib/modules/*/extra/ask*.ko*
 

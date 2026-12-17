@@ -1,9 +1,9 @@
 
 diff --git a/src/conf_mode/firewall.py b/src/conf_mode/firewall.py
-index 45837ba8b7f1128a5d543ff25bf9cdfebcfb0f38..05e7de9fcfe2d09598456213e6387c537cd3b15e 100644
+index 86ecbe3..3950a63 100644
 --- a/src/conf_mode/firewall.py
 +++ b/src/conf_mode/firewall.py
-@@ -525,6 +525,27 @@ def verify_hardware_offload(ifname):
+@@ -532,6 +532,27 @@ def verify_hardware_offload(ifname):
      if not enabled and fixed:
          raise ConfigError(f'Interface "{ifname}" does not support hardware offload')
  
@@ -12,18 +12,18 @@ index 45837ba8b7f1128a5d543ff25bf9cdfebcfb0f38..05e7de9fcfe2d09598456213e6387c53
 +    # been verified; WireGuard fastpath scatter-gather frames can be dropped.
 +    # CPU RX scatter-gather assembly and FE forwarding are separate paths.
 +    # An unreadable or invalid sysfs MTU skips this check (fail open).
-+    ASK_FT_MTU_MIN = 1280
-+    ASK_FT_MTU_MAX = 9000
++    FDO_FT_MTU_MIN = 1280
++    FDO_FT_MTU_MAX = 9000
 +    mtu_path = f'/sys/class/net/{ifname}/mtu'
 +    try:
 +        with open(mtu_path) as f:
 +            mtu = int(f.read().strip())
 +    except (OSError, ValueError):
 +        mtu = None
-+    if mtu is not None and (mtu < ASK_FT_MTU_MIN or mtu > ASK_FT_MTU_MAX):
++    if mtu is not None and (mtu < FDO_FT_MTU_MIN or mtu > FDO_FT_MTU_MAX):
 +        raise ConfigError(
 +            f'Interface "{ifname}" hardware flowtable offload requires MTU '
-+            f'between {ASK_FT_MTU_MIN} and {ASK_FT_MTU_MAX} (live MTU {mtu} '
++            f'between {FDO_FT_MTU_MIN} and {FDO_FT_MTU_MAX} (live MTU {mtu} '
 +            f'is outside the configured range). '
 +            f'Set a supported MTU before enabling "offload hardware".'
 +        )

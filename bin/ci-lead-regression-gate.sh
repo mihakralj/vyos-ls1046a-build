@@ -23,7 +23,7 @@ python3 bin/test-g10-vyos-cli.py
 python3 bin/test-lynx10g-cdr.py
 
 echo "=== [3/6] Static checks on auto-flowtable (058) and NetFlow warning (064) ==="
-grep -q 'VYOS_FLOWTABLE_ASK_AUTO' data/vyos-1x-058-offload-auto-flowtable.patch
+grep -q 'VYOS_FLOWTABLE_FDO_AUTO' data/vyos-1x-058-offload-auto-flowtable.patch
 grep -q 'priority 10' data/vyos-1x-058-offload-auto-flowtable.patch
 grep -q '21' data/vyos-1x-058-offload-auto-flowtable.patch
 grep -q '5060' data/vyos-1x-058-offload-auto-flowtable.patch
@@ -40,7 +40,7 @@ python3 -m py_compile \
   bin/ci-verify-iso-manifest.py \
   bin/qualify-iso.py \
   board/scripts/fdo-ipfix-exporter.py \
-  data/vyos-1x-files/python/vyos/ask_inspection_guard.py
+  data/vyos-1x-files/python/vyos/fdo_inspection_guard.py
 
 echo "=== [5/6] Shell syntax check on CI pipeline scripts ==="
 for sh in \

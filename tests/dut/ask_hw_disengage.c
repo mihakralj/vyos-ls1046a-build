@@ -25,8 +25,8 @@ typedef uint64_t u64;
 #define fdo_pr_dbg(...) ((void)0)
 #define FDO_HW_MAX_PORTS 8
 #define FDO_HW_NOCONF_SLOTS 8
-#define ASK_FAM_V4 1
-#define ASK_FAM_V6 2
+#define FDO_FAM_V4 1
+#define FDO_FAM_V6 2
 
 typedef int netdevice_tracker;
 
@@ -44,8 +44,8 @@ struct fdo_hw_flow_cookie { int unused; };
 struct sk_buff { int unused; };
 struct net_device { int unused; };
 struct nlattr { u8 value; };
-#define ASK_ATTR_PORT_ID 0
-#define ASK_ATTR_FAMILY_MASK 1
+#define FDO_ATTR_PORT_ID 0
+#define FDO_ATTR_FAMILY_MASK 1
 struct genl_info { struct nlattr *attrs[2]; };
 
 struct fdo_hw_port {
@@ -202,9 +202,9 @@ static void fdo_bridge_forget_port(u8 port)
 	assert(module_refs > 0);
 	if (check_forget_race) {
 		assert(fdo_hw_offload_engage_profile(port,
-			   FMAN_PCD_FE_PROFILE_ROUTED, false, ASK_FAM_V6,
+			   FMAN_PCD_FE_PROFILE_ROUTED, false, FDO_FAM_V6,
 			   0, false) == -EAGAIN);
-		fdo_hw_offload_set_family(port, ASK_FAM_V6);
+		fdo_hw_offload_set_family(port, FDO_FAM_V6);
 		assert(!families[port]);
 	}
 	forgets++;
@@ -356,7 +356,7 @@ int main(void)
 {
 	struct fdo_hw_pcd *h;
 	struct nlattr port = { .value = 0x10 };
-	struct nlattr family = { .value = ASK_FAM_V4 };
+	struct nlattr family = { .value = FDO_FAM_V4 };
 	struct genl_info info = { .attrs = { &port, &family } };
 
 	/* Init and module-unload windows never enter the FMan API. */
@@ -364,32 +364,32 @@ int main(void)
 	h = new_pcd();
 	fdo_hw_ready = false;
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
-					     false, ASK_FAM_V4, 0, false) == -EAGAIN);
+					     false, FDO_FAM_V4, 0, false) == -EAGAIN);
 	fdo_hw_ready = true;
 	allow_module_get = false;
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
-					     false, ASK_FAM_V4, 0, false) == -ENODEV);
+					     false, FDO_FAM_V4, 0, false) == -ENODEV);
 	assert(!engages && !module_refs && !families[0x10]);
 	allow_module_get = true;
 
 	/* Publish the requested family only after successful hardware engage. */
 	expect_unpublished = true;
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
-					     false, ASK_FAM_V4, 0, false) == 0);
+					     false, FDO_FAM_V4, 0, false) == 0);
 	expect_unpublished = false;
 	assert(h->port[0].offload_engaged && h->port[0].module_pinned);
-	assert(engages == 1 && module_refs == 1 && families[0x10] == ASK_FAM_V4);
+	assert(engages == 1 && module_refs == 1 && families[0x10] == FDO_FAM_V4);
 	check_flush_family = true;
-	expected_flush_family = ASK_FAM_V6;
+	expected_flush_family = FDO_FAM_V6;
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
-					     false, ASK_FAM_V6, 0, false) == 0);
-	assert(engages == 1 && module_refs == 1 && families[0x10] == ASK_FAM_V6 &&
+					     false, FDO_FAM_V6, 0, false) == 0);
+	assert(engages == 1 && module_refs == 1 && families[0x10] == FDO_FAM_V6 &&
 	       flushes == 1);
-	fdo_hw_offload_set_family(0x10, ASK_FAM_V6);
+	fdo_hw_offload_set_family(0x10, FDO_FAM_V6);
 	assert(flushes == 1);
-	expected_flush_family = ASK_FAM_V4;
-	fdo_hw_offload_set_family(0x10, ASK_FAM_V4);
-	assert(families[0x10] == ASK_FAM_V4 && flushes == 2);
+	expected_flush_family = FDO_FAM_V4;
+	fdo_hw_offload_set_family(0x10, FDO_FAM_V4);
+	assert(families[0x10] == FDO_FAM_V4 && flushes == 2);
 
 	/* A busy FE owner must leave every dependent ASK state unchanged. */
 	h->port[0].punt_mask = 0x5;
@@ -402,7 +402,7 @@ int main(void)
 		assert(fdo_hw_offload_disengage(0x10) == -EBUSY);
 		assert(h->port[0].offload_engaged && !h->port[0].fe_retained);
 		assert(h->port[0].module_pinned && module_refs == 1);
-		assert(families[0x10] == ASK_FAM_V4 && h->port[0].punt_mask == 0x5);
+		assert(families[0x10] == FDO_FAM_V4 && h->port[0].punt_mask == 0x5);
 		assert(fdo_hw_port_l2[0] == (1UL << 0x10));
 		assert(punt_calls == old_punts && !vlan_teardowns && !prepare_calls);
 		assert(!disengages && !forgets && flushes == old_flushes);
@@ -427,19 +427,19 @@ int main(void)
 	engage_rc = -ETIMEDOUT;
 	expect_unpublished = true;
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
-					     false, ASK_FAM_V4, 0, false) == -ETIMEDOUT);
+					     false, FDO_FAM_V4, 0, false) == -ETIMEDOUT);
 	expect_unpublished = false;
 	assert(h->port[0].fe_retained && h->port[0].module_pinned);
 	assert(!h->port[0].offload_engaged && module_refs == 1);
 	assert(!families[0x10]);
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
-					     false, ASK_FAM_V6, 0, false) == -ESHUTDOWN);
+					     false, FDO_FAM_V6, 0, false) == -ESHUTDOWN);
 	/* A bridge re-role (if_engaged) of a retained, unengaged port is a
 	 * no-op: it must neither veto the topology change nor republish. */
 	assert(fdo_hw_offload_engage_role(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
-					  true, ASK_FAM_V6) == 0);
+					  true, FDO_FAM_V6) == 0);
 	assert(!families[0x10] && h->port[0].fe_retained);
-	fdo_hw_offload_set_family(0x10, ASK_FAM_V6);
+	fdo_hw_offload_set_family(0x10, FDO_FAM_V6);
 	assert(!families[0x10]);
 	assert(fdo_hw_offload_disengage(0x10) == -ESHUTDOWN);
 	fdo_hw_pcd_teardown();
@@ -467,7 +467,7 @@ int main(void)
 	reset();
 	h = new_pcd();
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
-					     false, ASK_FAM_V4, 0, false) == 0);
+					     false, FDO_FAM_V4, 0, false) == 0);
 	disengage_rc = -EBUSY;
 	assert(fdo_hw_offload_disengage(0x10) == -EBUSY);
 	assert(prepare_calls == 1 && disengages == 1 && vlan_teardowns == 1);
@@ -480,7 +480,7 @@ int main(void)
 	reset();
 	h = new_pcd();
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
-					     false, ASK_FAM_V4, 0, false) == 0);
+					     false, FDO_FAM_V4, 0, false) == 0);
 	reserve_rc = -ESHUTDOWN;
 	assert(fdo_hw_offload_disengage(0x10) == -ESHUTDOWN);
 	assert(!prepare_calls && !disengages && !vlan_teardowns);
@@ -492,7 +492,7 @@ int main(void)
 	reset();
 	h = new_pcd();
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
-					     false, ASK_FAM_V4, 0, false) == 0);
+					     false, FDO_FAM_V4, 0, false) == 0);
 	punt_rc = -ETIMEDOUT;
 	assert(fdo_hw_offload_disengage(0x10) == -ETIMEDOUT);
 	assert(prepare_calls == 1 && !disengages && !vlan_teardowns);
@@ -504,7 +504,7 @@ int main(void)
 	reset();
 	h = new_pcd();
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_L2_DA,
-					     false, ASK_FAM_V4, 0, false) == 0);
+					     false, FDO_FAM_V4, 0, false) == 0);
 	assert(fdo_hw_port_l2[0] == (1UL << 0x10));
 	vlan_rc = -EOPNOTSUPP;
 	assert(fdo_hw_offload_disengage(0x10) == -EOPNOTSUPP);
@@ -526,7 +526,7 @@ int main(void)
 	assert(fdo_genl_engage_doit(NULL, &info) == -ETIMEDOUT);
 	expect_unpublished = false;
 	assert(!families[0x10] && !rtnl_held && !prewarms && !bridge_kicks);
-	family.value = ASK_FAM_V6;
+	family.value = FDO_FAM_V6;
 	assert(fdo_genl_engage_doit(NULL, &info) == -ESHUTDOWN);
 	assert(!families[0x10] && !prewarms && !bridge_kicks);
 	discard_retained_fixture(h);
@@ -537,7 +537,7 @@ int main(void)
 	expect_unpublished = true;
 	assert(fdo_genl_engage_doit(NULL, &info) == 0);
 	expect_unpublished = false;
-	assert(families[0x10] == ASK_FAM_V6 && prewarms == 1 && bridge_kicks == 1);
+	assert(families[0x10] == FDO_FAM_V6 && prewarms == 1 && bridge_kicks == 1);
 	assert(fdo_hw_offload_disengage(0x10) == 0);
 	fdo_hw_pcd_teardown();
 
@@ -553,16 +553,16 @@ int main(void)
 	reset();
 	h = new_pcd();
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
-					     false, ASK_FAM_V4, 0, false) == 0);
+					     false, FDO_FAM_V4, 0, false) == 0);
 	reserve_rc = -EBUSY;
 	assert(fdo_hw_fe_reengage(0x10) == -EBUSY);
-	assert(families[0x10] == ASK_FAM_V4 && h->port[0].offload_engaged);
+	assert(families[0x10] == FDO_FAM_V4 && h->port[0].offload_engaged);
 	assert(!h->port[0].fe_retained && !disengages && !prepare_calls);
 	reserve_rc = 0;
 	expect_disengage_unpublished = expect_unpublished = true;
 	assert(fdo_hw_fe_reengage(0x10) == 0);
 	expect_disengage_unpublished = expect_unpublished = false;
-	assert(families[0x10] == ASK_FAM_V4 && h->port[0].offload_engaged &&
+	assert(families[0x10] == FDO_FAM_V4 && h->port[0].offload_engaged &&
 	       flushes == 1);
 	assert(fdo_hw_offload_disengage(0x10) == 0);
 	fdo_hw_pcd_teardown();
@@ -595,16 +595,16 @@ int main(void)
 	reset();
 	h = new_pcd();
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
-					     false, ASK_FAM_V4, 0, false) == 0);
+					     false, FDO_FAM_V4, 0, false) == 0);
 	fdo_hw_family_seq = U64_MAX;
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
-					     false, ASK_FAM_V6, 0, false) == -EOVERFLOW);
-	assert(families[0x10] == ASK_FAM_V4 && engages == 1);
+					     false, FDO_FAM_V6, 0, false) == -EOVERFLOW);
+	assert(families[0x10] == FDO_FAM_V4 && engages == 1);
 	assert(fdo_hw_fe_reengage(0x10) == -EOVERFLOW && !disengages);
 	fdo_hw_offload_set_family(0x10, 0);
 	assert(fdo_hw_family_seq_exhausted);
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
-					     false, ASK_FAM_V4, 0, false) == -EOVERFLOW);
+					     false, FDO_FAM_V4, 0, false) == -EOVERFLOW);
 	discard_retained_fixture(h);
 
 	puts("OK: ASK pins FE owners and fences failed or concurrent teardown");

@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 OFFLOAD = ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
 GENL = ROOT / "kernel/fdo/oot-modules/fdo/fdo_genl.c"
 ATTR = ROOT / "kernel/fdo/oot-modules/fdo/fdo_genl_attr.c"
-UAPI = ROOT / "kernel/fdo/oot-modules/fdo/include/uapi/linux/ask/ask.h"
-YAML = ROOT / "kernel/fdo/uapi/ask.yaml"
+UAPI = ROOT / "kernel/fdo/oot-modules/fdo/include/uapi/linux/fdo/fdo.h"
+YAML = ROOT / "kernel/fdo/uapi/fdo.yaml"
 HARNESS = ROOT / "tests/dut/ask_policy_revocation.c"
 
 
@@ -32,21 +32,21 @@ def test_policy_revocation_uapi_and_wiring():
     offload = OFFLOAD.read_text()
 
     for sym in (
-        "ASK_INFO_ATTR_POLICY_EPOCH",
-        "ASK_INFO_ATTR_REVOKE_STATE",
-        "ASK_INFO_ATTR_UNRESOLVED_FLOWS",
-        "ASK_REVOKE_IDLE",
-        "ASK_REVOKE_FENCED",
-        "ASK_REVOKE_RETIRED",
-        "ASK_REVOKE_CONTAINED",
-        "ASK_REVOKE_UNRESOLVED",
+        "FDO_INFO_ATTR_POLICY_EPOCH",
+        "FDO_INFO_ATTR_REVOKE_STATE",
+        "FDO_INFO_ATTR_UNRESOLVED_FLOWS",
+        "FDO_REVOKE_IDLE",
+        "FDO_REVOKE_FENCED",
+        "FDO_REVOKE_RETIRED",
+        "FDO_REVOKE_CONTAINED",
+        "FDO_REVOKE_UNRESOLVED",
     ):
         assert sym in uapi, sym
 
     for sym in (
-        "ASK_INFO_ATTR_POLICY_EPOCH",
-        "ASK_INFO_ATTR_REVOKE_STATE",
-        "ASK_INFO_ATTR_UNRESOLVED_FLOWS",
+        "FDO_INFO_ATTR_POLICY_EPOCH",
+        "FDO_INFO_ATTR_REVOKE_STATE",
+        "FDO_INFO_ATTR_UNRESOLVED_FLOWS",
     ):
         assert sym in attr, sym
         assert sym in genl, sym
@@ -54,7 +54,7 @@ def test_policy_revocation_uapi_and_wiring():
     for key in ("policy-epoch", "revoke-state", "unresolved-flows"):
         assert key in yaml, key
 
-    # ASK_CMD_FLUSH_FLOWS must drive fdo_flow_policy_revoke(), not broken fdo_flow_flush().
+    # FDO_CMD_FLUSH_FLOWS must drive fdo_flow_policy_revoke(), not broken fdo_flow_flush().
     flush_fn = _slice(
         genl,
         "static int fdo_genl_flush_flows_doit(struct sk_buff *skb,\n     struct genl_info *info)\n{",
@@ -80,8 +80,8 @@ def test_policy_revocation_uapi_and_wiring():
         assert "nf_flow_table_revoke_match(" in body, fn_name
         assert body.index("nf_flow_table_revoke_match(") < body.index("__fdo_flow_flush_matching_status("), fn_name
 
-    # Never falsely transition to ASK_REVOKE_CONTAINED without proven hardware quarantine.
-    assert "= ASK_REVOKE_CONTAINED" not in offload
+    # Never falsely transition to FDO_REVOKE_CONTAINED without proven hardware quarantine.
+    assert "= FDO_REVOKE_CONTAINED" not in offload
 
     # Stage 3 (#5): G3 FIB/FDB overflow caps widened to >= 256 and FIB delay <= 10 ms.
     assert "#define FDO_FDBCHG_MAX\t\t256" in offload

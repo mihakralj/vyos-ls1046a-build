@@ -24,8 +24,8 @@ typedef uint64_t u64;
 #define FDO_FE_KEY_SIZE_G4_UDP 49
 #include "ask_flow_protocols.h"
 #define U64_MAX UINT64_MAX
-#define ASK_FAM_V4 1
-#define ASK_FAM_V6 2
+#define FDO_FAM_V4 1
+#define FDO_FAM_V6 2
 #define FDO_VLANF_POP 1
 #define FDO_VLANF_PUSH 2
 #define FDO_VLANF_PPPOE_STRIP 4
@@ -82,8 +82,8 @@ static bool session_path_live = true;
 static bool ingress_is_l2;
 static bool clear_family_during_key_build;
 static bool cycle_family_during_key_build;
-static u8 session_family = ASK_FAM_V4;
-static u8 fdo_hw_port_family[64] = { [0x10] = ASK_FAM_V4 | ASK_FAM_V6 };
+static u8 session_family = FDO_FAM_V4;
+static u8 fdo_hw_port_family[64] = { [0x10] = FDO_FAM_V4 | FDO_FAM_V6 };
 static u64 fdo_hw_family_seq = 1;
 static u64 fdo_hw_family_changed[64][2];
 static bool fdo_hw_family_seq_exhausted;
@@ -205,8 +205,8 @@ static void fdo_fe_build_key_dual(const struct fdo_flow_key *key, u8 *buf)
 	if (clear_family_during_key_build)
 		ingress_family = 0;
 	if (cycle_family_during_key_build) {
-		fdo_hw_offload_set_family(0x10, ASK_FAM_V6);
-		fdo_hw_offload_set_family(0x10, ASK_FAM_V4 | ASK_FAM_V6);
+		fdo_hw_offload_set_family(0x10, FDO_FAM_V6);
+		fdo_hw_offload_set_family(0x10, FDO_FAM_V4 | FDO_FAM_V6);
 	}
 }
 static int fdo_fe_flow_publish(struct fman *owner, u8 port, const u8 *key,
@@ -303,10 +303,10 @@ int main(void)
 
 	/* A family removed after preflight must not reach FE publication. */
 	key.vlan_edit_flags = 0;
-	ingress_family = ASK_FAM_V6;
+	ingress_family = FDO_FAM_V6;
 	CHECK(fdo_fe_flow_insert(&key, 1, 2, NULL, 3) == -EOPNOTSUPP);
 	CHECK(publications == 0);
-	ingress_family = ASK_FAM_V4;
+	ingress_family = FDO_FAM_V4;
 	key.l3_proto = FDO_FLOW_L3_IPV6;
 	CHECK(fdo_fe_flow_insert(&key, 1, 2, NULL, 3) == -EOPNOTSUPP);
 	CHECK(publications == 0);
@@ -321,10 +321,10 @@ int main(void)
 	CHECK(fdo_fe_flow_insert(&key, 1, 2, NULL, 3) == -EOPNOTSUPP);
 	CHECK(publications == 0);
 	clear_family_during_key_build = false;
-	ingress_family = ASK_FAM_V4;
+	ingress_family = FDO_FAM_V4;
 
 	/* A disable/re-enable must not resurrect a pre-transition publisher. */
-	ingress_family = ASK_FAM_V4 | ASK_FAM_V6;
+	ingress_family = FDO_FAM_V4 | FDO_FAM_V6;
 	cycle_family_during_key_build = true;
 	CHECK(fdo_fe_flow_insert(&key, 1, 2, NULL, 3) == -ESTALE);
 	CHECK(publications == 0);
@@ -335,13 +335,13 @@ int main(void)
 	CHECK(fdo_hw_flow_policy_current(&key));
 
 	/* Other families and ports do not invalidate this IPv4 candidate. */
-	fdo_hw_offload_set_family(0x10, ASK_FAM_V4);
+	fdo_hw_offload_set_family(0x10, FDO_FAM_V4);
 	CHECK(fdo_hw_flow_policy_current(&key));
 	hardware.port[1] = (struct fdo_hw_port) {
 		.in_use = true, .offload_engaged = true, .module_pinned = true,
 		.port_id = 0x11, .engaged_profile = FMAN_PCD_FE_PROFILE_ROUTED,
 	};
-	fdo_hw_offload_set_family(0x11, ASK_FAM_V6);
+	fdo_hw_offload_set_family(0x11, FDO_FAM_V6);
 	CHECK(fdo_hw_flow_policy_current(&key));
 	key.family_policy_seq = 0;
 	CHECK(fdo_fe_flow_insert(&key, 1, 2, NULL, 3) == -ESTALE);
@@ -409,7 +409,7 @@ int main(void)
 
 	CHECK(fdo_pppoe_port_armed(7, FDO_FLOW_L3_IPV4));
 	CHECK(!fdo_pppoe_port_armed(7, FDO_FLOW_L3_IPV6));
-	session_family = ASK_FAM_V6;
+	session_family = FDO_FAM_V6;
 	CHECK(!fdo_pppoe_port_armed(7, FDO_FLOW_L3_IPV4));
 	CHECK(fdo_pppoe_port_armed(7, FDO_FLOW_L3_IPV6));
 	CHECK(!fdo_pppoe_port_armed(7, 0xff));
@@ -424,7 +424,7 @@ int main(void)
 	bool waited;
 
 	race.key.vlan_edit_flags = 0;
-	ingress_family = ASK_FAM_V4;
+	ingress_family = FDO_FAM_V4;
 	block_publish = true;
 	CHECK(!pthread_create(&publisher, NULL, publish_in_flight, &race));
 	CHECK(!pthread_mutex_lock(&stage_lock));
@@ -445,13 +445,13 @@ int main(void)
 	CHECK(publications == 6);
 
 	/* Exhaustion never wraps into an older candidate's sequence. */
-	fdo_hw_offload_set_family(0x10, ASK_FAM_V4);
+	fdo_hw_offload_set_family(0x10, FDO_FAM_V4);
 	fdo_hw_family_seq = U64_MAX;
 	CHECK(!fdo_hw_flow_policy_snapshot(&snapshot));
 	key.family_policy_seq = snapshot;
 	key.vlan_edit_flags = 0;
 	CHECK(fdo_hw_flow_policy_current(&key));
-	fdo_hw_offload_set_family(0x10, ASK_FAM_V4 | ASK_FAM_V6);
+	fdo_hw_offload_set_family(0x10, FDO_FAM_V4 | FDO_FAM_V6);
 	CHECK(fdo_hw_family_seq_exhausted && !fdo_hw_flow_policy_current(&key));
 	CHECK(fdo_hw_flow_policy_snapshot(&snapshot) == -EOVERFLOW && !snapshot);
 	CHECK(fdo_fe_flow_insert(&key, 1, 2, NULL, 3) == -EOVERFLOW);

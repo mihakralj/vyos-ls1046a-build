@@ -137,6 +137,7 @@ REQUIRED_ROOTFS_FILES: Tuple[str, ...] = (
     "usr/local/bin/fdo-ipfix-exporter",
     "usr/local/bin/fdo-check",
     "usr/local/bin/vyos-offload-fdo",
+    "usr/share/ynl/specs/fdo.yaml",
     "etc/modules-load.d/fdo.conf",
     "usr/bin/jool",
     "usr/bin/jool_siit",
@@ -345,6 +346,8 @@ def verify_rootfs_state(
             errors.append(f"FORBIDDEN legacy module file in rootfs: /{rel_path}")
     if "etc/modules-load.d/ask.conf" in norm_files:
         errors.append("FORBIDDEN legacy autoload config in rootfs: /etc/modules-load.d/ask.conf")
+    if "usr/share/ynl/specs/ask.yaml" in norm_files:
+        errors.append("FORBIDDEN legacy YNL spec in rootfs: /usr/share/ynl/specs/ask.yaml")
 
     # 4. T-OA-A4 static handler-to-backend audit
     excluded_hits: Dict[str, Dict[str, object]] = {}

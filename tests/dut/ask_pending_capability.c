@@ -29,8 +29,8 @@ typedef uint32_t __be32;
 #define FDO_VLANF_PPPOE_STRIP 4
 #define FDO_VLANF_PPPOE_INSERT 8
 #include "ask_flow_protocols.h"
-#define ASK_FAM_V4 1
-#define ASK_FAM_V6 2
+#define FDO_FAM_V4 1
+#define FDO_FAM_V6 2
 #define FDO_HW_MAX_PORTS 1
 #define FMAN_PCD_FE_PROFILE_ROUTED 0
 #define THIS_MODULE NULL
@@ -178,8 +178,8 @@ static bool fdo_hw_pppoe_offload_armed(void) { return atomic_load(&pppoe_armed);
 static bool fdo_hw_nat44_offload_armed(void) { return atomic_load(&nat44_armed); }
 static bool fdo_pppoe_port_armed(int ifindex, u8 l3_proto)
 {
-	unsigned int family = l3_proto == FDO_FLOW_L3_IPV4 ? ASK_FAM_V4 :
-			      l3_proto == FDO_FLOW_L3_IPV6 ? ASK_FAM_V6 : 0;
+	unsigned int family = l3_proto == FDO_FLOW_L3_IPV4 ? FDO_FAM_V4 :
+			      l3_proto == FDO_FLOW_L3_IPV6 ? FDO_FAM_V6 : 0;
 
 	return ifindex == 7 && atomic_load(&pppoe_port_armed) &&
 	       (READ_ONCE(fdo_hw_port_family[0x10]) & family);
@@ -443,7 +443,7 @@ static void reset_state(void)
 	atomic_store(&vlan_armed, true);
 	atomic_store(&pppoe_armed, true);
 	atomic_store(&pppoe_port_armed, true);
-	WRITE_ONCE(fdo_hw_port_family[0x10], ASK_FAM_V4 | ASK_FAM_V6);
+	WRITE_ONCE(fdo_hw_port_family[0x10], FDO_FAM_V4 | FDO_FAM_V6);
 	fdo_hw_family_seq = 1;
 	memset(fdo_hw_family_changed, 0, sizeof(fdo_hw_family_changed));
 	fdo_hw_family_seq_exhausted = false;
@@ -681,7 +681,7 @@ static bool session_port_family_disable_reenable(void)
 	reset_state();
 	atomic_store(&live_pppoe, true);
 	enqueue(1, 1, FDO_VLANF_PPPOE_STRIP);
-	set_family(ASK_FAM_V4 | ASK_FAM_V6);
+	set_family(FDO_FAM_V4 | FDO_FAM_V6);
 	assert(!scheduled_work);
 	assert(!pthread_create(&worker, NULL, poll_worker, NULL));
 	assert(!pthread_mutex_lock(&event_lock));
@@ -689,8 +689,8 @@ static bool session_port_family_disable_reenable(void)
 		assert(!pthread_cond_wait(&event_cond, &event_lock));
 	assert(!pthread_mutex_unlock(&event_lock));
 
-	set_family(ASK_FAM_V6);
-	set_family(ASK_FAM_V4 | ASK_FAM_V6);
+	set_family(FDO_FAM_V6);
+	set_family(FDO_FAM_V4 | FDO_FAM_V6);
 	fenced = !fdo_pppoe_sessions_usable() &&
 		 fdo_pppoe_session_epoch == 1 && scheduled_work == 1;
 	fdo_pppoe_flush_fn(NULL);
@@ -705,8 +705,8 @@ static bool session_port_family_disable_reenable(void)
 
 static void invalidate_family_policy(void)
 {
-	set_family(ASK_FAM_V6);
-	set_family(ASK_FAM_V4 | ASK_FAM_V6);
+	set_family(FDO_FAM_V6);
+	set_family(FDO_FAM_V4 | FDO_FAM_V6);
 }
 
 static bool detached_family_replay(bool poll)
@@ -879,12 +879,12 @@ static void test_queue_and_failure(void)
 	fdo_flow_pending_poll_fn(NULL);
 	assert(!atomic_load(&publications) && !fdo_flow_pending_count);
 	atomic_store(&pppoe_port_armed, true);
-	WRITE_ONCE(fdo_hw_port_family[0x10], ASK_FAM_V6);
+	WRITE_ONCE(fdo_hw_port_family[0x10], FDO_FAM_V6);
 	enqueue(16, 1, FDO_VLANF_PPPOE_INSERT);
 	fdo_flow_pending_poll_fn(NULL);
 	assert(!atomic_load(&publications) && !fdo_flow_pending_count);
 	atomic_store(&pppoe_port_armed, false);
-	WRITE_ONCE(fdo_hw_port_family[0x10], ASK_FAM_V4 | ASK_FAM_V6);
+	WRITE_ONCE(fdo_hw_port_family[0x10], FDO_FAM_V4 | FDO_FAM_V6);
 	enqueue(13, 1, 0);
 	fdo_flow_pending_poll_fn(NULL);
 	assert(atomic_load(&publications) == 1);

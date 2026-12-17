@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 pytestmark = pytest.mark.host
-PATCH = Path(__file__).resolve().parents[1] / 'data/vyos-1x-031-offload-ask-cli.patch'
+PATCH = Path(__file__).resolve().parents[1] / 'data/vyos-1x-031-offload-fdo-cli.patch'
 
 
 def vpp_hunks():
@@ -23,8 +23,8 @@ def added(hunk):
 
 def test_mutex_inputs_are_recorded_before_offload_is_filtered_out():
     hunk = next(h for h in vpp_hunks() if "'offload'" in h or 'offload.ipv4' in h)
-    assert 'iface_filter_eth(conf, iface)' in hunk, 'ASK state is read outside the filter loop'
-    assert hunk.index("iface_config['ask_offload']") < hunk.index('iface_filter_eth(conf, iface)')
+    assert 'iface_filter_eth(conf, iface)' in hunk, 'FDO state is read outside the filter loop'
+    assert hunk.index("iface_config['fdo_offload']") < hunk.index('iface_filter_eth(conf, iface)')
 
 
 class Conf:
@@ -49,9 +49,9 @@ class Conf:
 
 @pytest.mark.parametrize('conf, error', [
     (Conf(), None),
-    (Conf(proposed=['eth3:ipv4']), 'ASK offload'),
-    (Conf(proposed=['eth3:ipv6']), 'ASK offload'),
-    (Conf(running=['eth3:ipv4']), 'ASK offload'),
+    (Conf(proposed=['eth3:ipv4']), 'FDO offload'),
+    (Conf(proposed=['eth3:ipv6']), 'FDO offload'),
+    (Conf(running=['eth3:ipv4']), 'FDO offload'),
     (Conf(proposed=['eth4:ipv4'], running=['eth4:ipv4']), None),
     (Conf(flowtables={'FT': ('hardware', ['eth3', 'eth4'])}), 'flowtable FT'),
     (Conf(flowtables={'FT': ('hardware', ['eth3.10'])}), 'flowtable FT'),
@@ -60,7 +60,7 @@ class Conf:
 ])
 def test_vpp_is_refused_before_it_takes_the_port(conf, error):
     import textwrap
-    record = next(h for h in vpp_hunks() if "iface_config['ask_offload']" in h and 'conf.' in h)
+    record = next(h for h in vpp_hunks() if "iface_config['fdo_offload']" in h and 'conf.' in h)
     check = next(h for h in vpp_hunks() if 'raise ConfigError(' in added(h))
     config = {'settings': {'interface': {'eth3': {}}}}
     scope = {'conf': conf, 'config': config, 'iface': 'eth3', 'ConfigError': ValueError,

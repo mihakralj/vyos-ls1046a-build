@@ -23,14 +23,14 @@ index 4827f6e..9cbdcc9 100644
        <properties>
          <help>Policy for handling IPv4 packets with source route option</help>
 diff --git a/src/conf_mode/firewall.py b/src/conf_mode/firewall.py
-index 2f62090..b6075f2 100644
+index 4852603..1ae3a40 100644
 --- a/src/conf_mode/firewall.py
 +++ b/src/conf_mode/firewall.py
 @@ -51,6 +51,7 @@
  firewall_config_dir = "/config/firewall"
  
  sysctl_file = r'/run/sysctl/10-vyos-firewall.conf'
-+ask_offload_delay = '/sys/module/fdo/parameters/offload_delay_ms'
++fdo_offload_delay = '/sys/module/fdo/parameters/offload_delay_ms'
  
  valid_groups = [
      'address_group',
@@ -43,8 +43,8 @@ index 2f62090..b6075f2 100644
 +    # software and conntrack sees their FIN/RST. fdo.ko is loaded at boot
 +    # (modules-load.d); set it before nft installs the flowtable.
 +    offload_delay = dict_search('global_options.hardware_offload_delay', firewall)
-+    if offload_delay is not None and os.path.exists(ask_offload_delay):
-+        write_file(ask_offload_delay, offload_delay)
++    if offload_delay is not None and os.path.exists(fdo_offload_delay):
++        write_file(fdo_offload_delay, offload_delay)
 +
      # F-192 (LS1046A, 2026-08-14): the DPAA1 netdev advertises NETIF_F_HW_TC
      # toggleable but defaults it OFF, and the standard `offload hw-tc-offload`

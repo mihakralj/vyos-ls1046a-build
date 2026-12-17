@@ -4,9 +4,9 @@
  *
  * The operator-facing netlink receiver is NOT here: it is the generic
  * netlink family in fdo_genl.c, which serves the query surface defined by
- * kernel/fdo/uapi/ask.yaml (get-info, dump-flows, get-flow,
+ * kernel/fdo/uapi/fdo.yaml (get-info, dump-flows, get-flow,
  * flush-flows, engage, disengage). Op-mode `show interfaces ethernet
- * eth<n> offload ask flows` drives ASK_CMD_DUMP_FLOWS there;
+ * eth<n> offload fdo flows` drives FDO_CMD_DUMP_FLOWS there;
  * fdo_genl_fill_one_flow() emits the full 5-tuple + iif/oif + stats
  * (T-M7-2). This TU keeps only the module init/exit lifecycle hooks.
  */

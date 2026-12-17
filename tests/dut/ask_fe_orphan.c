@@ -159,7 +159,7 @@ static struct fman *fdo_hw_get_fman(void) { return fman_ptr; }
 
 #define FDO_FLOW_L3_IPV4 0
 #define FDO_FLOW_L3_IPV6 1
-#define ASK_NATF_SNAT 1
+#define FDO_NATF_SNAT 1
 #define FDO_VLANF_POP 1
 #define FDO_VLANF_PUSH 2
 #define FDO_VLANF_PPPOE_STRIP 4
@@ -459,7 +459,7 @@ static void check_g3_flush_flows(bool fail_delete)
 	u32 unresolved;
 
 	flush_flow = (struct fdo_flow) {
-		.key = { .port_id = 0x10, .id = id, .nat_flags = ASK_NATF_SNAT },
+		.key = { .port_id = 0x10, .id = id, .nat_flags = FDO_NATF_SNAT },
 		.cookie = 16, .fe_token = 160, .generation = 4,
 		.hw_backed = true,
 	};
@@ -481,7 +481,7 @@ static void check_g3_flush_flows(bool fail_delete)
 	assert(after > before && !fdo_policy_epoch_is_current(before));
 
 	if (!fail_delete) {
-		assert(state == ASK_REVOKE_RETIRED && unresolved == 0);
+		assert(state == FDO_REVOKE_RETIRED && unresolved == 0);
 		assert(!replacement_present[id] && !flush_owner_present);
 		assert(!fdo_flow_owner_block.cookie && generation_releases == 1);
 		assert(nf_fence_depth == 0 && !fdo_flow_policy_admission_fenced());
@@ -490,7 +490,7 @@ static void check_g3_flush_flows(bool fail_delete)
 		struct fdo_fe_orphan *orphan;
 		struct fman_pcd_fe_flow_action action = { .owner_token = 161 };
 
-		assert(state == ASK_REVOKE_UNRESOLVED && unresolved > 0);
+		assert(state == FDO_REVOKE_UNRESOLVED && unresolved > 0);
 		assert(nf_fence_depth == 1 && fdo_flow_policy_admission_fenced());
 		assert(fdo_policy_epoch_snapshot(NULL) == -EBUSY);
 		assert(replacement_present[id] && replacement_token[id] == flush_flow.fe_token);
@@ -509,7 +509,7 @@ static void check_g3_flush_flows(bool fail_delete)
 		del_rc[id] = 0;
 		assert(fdo_genl_flush_flows_doit(NULL, NULL) == -EBUSY);
 		fdo_policy_get_telemetry(NULL, &state, &unresolved);
-		assert(state == ASK_REVOKE_UNRESOLVED && unresolved > 0);
+		assert(state == FDO_REVOKE_UNRESOLVED && unresolved > 0);
 		assert(sw_sweeps == 2 && del_calls[id] == 1 && fdo_fe_orphan_count == 1);
 		assert(nf_fence_depth == 1 && fdo_flow_policy_admission_fenced());
 		assert(fdo_policy_epoch_snapshot(NULL) == -EBUSY);

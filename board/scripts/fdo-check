@@ -218,7 +218,7 @@ if [ -z "$YNL" ]; then
 elif [ "$IS_ROOT" -eq 0 ]; then
     record_skip 'YNL operations require root'
 else
-    ops=$($YNL --family ask --list-ops 2>"$TMPDIR_CHECK/ynl-ops.err" || true)
+    ops=$($YNL --family fdo --list-ops 2>"$TMPDIR_CHECK/ynl-ops.err" || true)
     required_ops='get-info get-muram dump-flows flush-flows engage disengage'
     missing=''
     for op in $required_ops; do
@@ -231,7 +231,7 @@ else
         [ -s "$TMPDIR_CHECK/ynl-ops.err" ] && note "$(head -1 "$TMPDIR_CHECK/ynl-ops.err")"
     fi
 
-    if $YNL --family ask --do get-info --json '{}' --output-json \
+    if $YNL --family fdo --do get-info --json '{}' --output-json \
         >"$TMPDIR_CHECK/get-info.out" 2>"$TMPDIR_CHECK/get-info.err"; then
         info_json=$(tr '\n' ' ' < "$TMPDIR_CHECK/get-info.out")
         record_ok 'YNL get-info decodes successfully'
@@ -263,7 +263,7 @@ else
         note "$(head -1 "$TMPDIR_CHECK/get-info.err")"
     fi
 
-    if $YNL --family ask --do get-muram --json '{}' --output-json \
+    if $YNL --family fdo --do get-muram --json '{}' --output-json \
         >"$TMPDIR_CHECK/get-muram.out" 2>"$TMPDIR_CHECK/get-muram.err"; then
         record_ok 'YNL get-muram decodes successfully'
         muram_json=$(tr '\n' ' ' < "$TMPDIR_CHECK/get-muram.out")
@@ -282,7 +282,7 @@ else
         note "$(head -1 "$TMPDIR_CHECK/get-muram.err")"
     fi
 
-    if $YNL --family ask --dump dump-flows --output-json \
+    if $YNL --family fdo --dump dump-flows --output-json \
         >"$TMPDIR_CHECK/dump-flows.out" 2>"$TMPDIR_CHECK/dump-flows.err"; then
         record_ok 'YNL dump-flows works'
         flow_dump=$(tr '\n' ' ' < "$TMPDIR_CHECK/dump-flows.out")

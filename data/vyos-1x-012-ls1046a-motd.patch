@@ -8,7 +8,7 @@ Subject: [PATCH] temp: vyos-1x-012-ls1046a-motd.patch
  1 file changed, 5 insertions(+), 1 deletion(-)
 
 diff --git a/data/templates/login/default_motd.j2 b/data/templates/login/default_motd.j2
-index 0d52092..e396e48 100644
+index 0d52092..f0d8480 100644
 --- a/data/templates/login/default_motd.j2
 +++ b/data/templates/login/default_motd.j2
 @@ -1,4 +1,4 @@
@@ -21,13 +21,10 @@ index 0d52092..e396e48 100644
  {% if version_data.lts_build %}
   * Support portal: {{ version_data.support_url }}
  {% endif %}
-+   Dataplane:     mainline/RSS at boot; ASK2 or VPP engaged at runtime
-+   Modules:       ask.ko, FMan PCD (KG/CC/MANIP/FE-VM/Policer), TX bypass, FE context builder, MANIP chain API, CAAM QI share, AF_XDP ZC
++   Dataplane:     mainline/RSS at boot; FDO or VPP engaged at runtime
++   Modules:       fdo.ko, FMan PCD (KG/CC/MANIP/FE-VM/Policer), TX bypass, FE context builder, MANIP chain API, CAAM QI share, AF_XDP ZC
 +   Offloads:      IPv4/IPv6 routing, NAT44/NAT66, VLAN, PPPoE, bridge, HW fragmentation, HW ingress police
 +
   * Documentation:  {{ version_data.documentation_url }}
   * Project news:   {{ version_data.project_news_url }}
   * Bug reports:    {{ version_data.bugtracker_url }}
--- 
-2.39.5
-

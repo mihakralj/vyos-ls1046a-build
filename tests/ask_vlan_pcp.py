@@ -124,7 +124,7 @@ def _vlan(cleanup, endpoint, parent, vid, address, *qos):
 
 
 def _snapshot(dut, sport):
-    flows = json.loads(_run(dut, "ynl", "--family", "ask", "--dump", "dump-flows", "--output-json"))
+    flows = json.loads(_run(dut, "ynl", "--family", "fdo", "--dump", "dump-flows", "--output-json"))
     src, dst = (ipaddress.ip_address(a).packed.hex() for a in (LAN, WAN))
     return [f for f in flows if (f["src-ip"], f["dst-ip"], f["l4-proto"], f["sport"], f["dport"])
             == (src, dst, socket.IPPROTO_UDP, sport, DPORT) and f.get("offloaded")]

@@ -30,7 +30,7 @@ static void atomic_set(atomic_t *a, int v) { a->counter = v; }
 #define ETH_ALEN 6
 #define FDO_FLOW_L3_IPV4 0
 #define FDO_FLOW_L3_IPV6 1
-#define ASK_NATF_DNAT 2
+#define FDO_NATF_DNAT 2
 #define GFP_ATOMIC 0
 #define pr_info(...) do { } while (0)
 #define pr_warn_ratelimited(...) do { warn_count++; } while (0)

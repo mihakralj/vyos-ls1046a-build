@@ -19,7 +19,7 @@
 # op-mode: show offload config
 #          show offload flow
 #
-# LS1046A / ASK2 (Accelerated Switching Kernel) hardware routing offload.
+# LS1046A / FDO (FMan DPAA1 Offload) hardware routing offload.
 #
 # `show offload config` lists every DPAA ethernet port and which address
 # families are hardware-offloaded on it (IPv4 / IPv6), from the running
@@ -28,10 +28,10 @@
 # running.
 #
 # `show offload flow` renders the flows the FMan FE-VM has learned, wrapping
-# the standard YNL client talking straight to ask.ko's generic-netlink
-# family (there is no askd daemon):
+# the standard YNL client talking straight to fdo.ko's generic-netlink
+# family:
 #
-#     ynl --family ask --dump dump-flows --output-json
+#     ynl --family fdo --dump dump-flows --output-json
 
 import argparse
 import json
@@ -41,17 +41,17 @@ from ipaddress import ip_address
 
 from tabulate import tabulate
 
-from vyos.ask_inspection_guard import describe_inspection_bypass_status
+from vyos.fdo_inspection_guard import describe_inspection_bypass_status
 from vyos.configquery import ConfigTreeQuery
 from vyos.utils.process import rc_cmd
 
 YNL = '/usr/local/bin/ynl'
-SPEC_FAMILY = 'ask'
+SPEC_FAMILY = 'fdo'
 FE_PORT = '/sys/kernel/debug/fman_pcd/0/fe_port'
 
 # Board-fixed physical map for the LS1046A board (port order rule):
 # interface name -> FMan hardware port id. This is the same
-# static mapping ask.ko engages against; there is no per-port family read-back
+# static mapping fdo.ko engages against; there is no per-port family read-back
 # op in the genl family, so configured families come from the running config
 # and the live/armed indicator comes from the fe_port debugfs node.
 HW_PORT = {
@@ -99,11 +99,11 @@ def _fmt_ip(val):
     return raw.hex()
 
 
-# NAT/PAT rewrite bitmask matching include/uapi/linux/ask/ask.h.
-_ASK_NATF_SNAT = 1 << 0
-_ASK_NATF_DNAT = 1 << 1
-_ASK_NATF_SPAT = 1 << 2
-_ASK_NATF_DPAT = 1 << 3
+# NAT/PAT rewrite bitmask matching include/uapi/linux/fdo/fdo.h.
+_FDO_NATF_SNAT = 1 << 0
+_FDO_NATF_DNAT = 1 << 1
+_FDO_NATF_SPAT = 1 << 2
+_FDO_NATF_DPAT = 1 << 3
 
 _FALLBACK_LABELS = (
     ('admission-gate', 'admission-gate'),
@@ -127,23 +127,23 @@ def _fmt_endpoint(val, port):
 
 
 def _fmt_nat(flow: dict) -> str:
-    """Render translated NAT/PAT endpoints from ASK_FLOW_ATTR_NAT_*."""
+    """Render translated NAT/PAT endpoints from FDO_FLOW_ATTR_NAT_*."""
     flags = _get(flow, 'nat-flags', default=0) or 0
     if not flags:
         return '-'
     parts = []
-    if flags & (_ASK_NATF_SNAT | _ASK_NATF_SPAT):
-        nsip = _get(flow, 'nat-src-ip') if (flags & _ASK_NATF_SNAT) else None
-        nspt = _get(flow, 'nat-sport') if (flags & _ASK_NATF_SPAT) else None
+    if flags & (_FDO_NATF_SNAT | _FDO_NATF_SPAT):
+        nsip = _get(flow, 'nat-src-ip') if (flags & _FDO_NATF_SNAT) else None
+        nspt = _get(flow, 'nat-sport') if (flags & _FDO_NATF_SPAT) else None
         if nsip is not None and nspt is not None:
             parts.append(f'snat {_fmt_endpoint(nsip, nspt)}')
         elif nsip is not None:
             parts.append(f'snat {_fmt_ip(nsip)}')
         elif nspt is not None:
             parts.append(f'spat :{nspt}')
-    if flags & (_ASK_NATF_DNAT | _ASK_NATF_DPAT):
-        ndip = _get(flow, 'nat-dst-ip') if (flags & _ASK_NATF_DNAT) else None
-        ndpt = _get(flow, 'nat-dport') if (flags & _ASK_NATF_DPAT) else None
+    if flags & (_FDO_NATF_DNAT | _FDO_NATF_DPAT):
+        ndip = _get(flow, 'nat-dst-ip') if (flags & _FDO_NATF_DNAT) else None
+        ndpt = _get(flow, 'nat-dport') if (flags & _FDO_NATF_DPAT) else None
         if ndip is not None and ndpt is not None:
             parts.append(f'dnat {_fmt_endpoint(ndip, ndpt)}')
         elif ndip is not None:
@@ -219,7 +219,7 @@ def _fetch_flows():
     rc, out = rc_cmd(f'{YNL} --family {SPEC_FAMILY} --dump dump-flows --output-json')
     if rc != 0:
         raise RuntimeError(out.strip() or 'ynl dump-flows failed '
-                           '(is ask.ko loaded and offload engaged?)')
+                           '(is fdo.ko loaded and offload engaged?)')
     if not out.strip():
         return []
     data = json.loads(out)
@@ -265,7 +265,7 @@ def show_config():
         # Build the list of active offload types for this port. A port is
         # either handed to the VPP (AF_XDP) dataplane, or offloaded per family
         # by the FMan FE-VM; the two are mutually exclusive (per-interface
-        # ASK<->VPP mutex). Extensible: add future categories (nat, ipsec,
+        # FDO<->VPP mutex). Extensible: add future categories (nat, ipsec,
         # vlan, ...) as they become hardware-offloaded.
         offloads = []
         if conf.exists(['vpp', 'settings', 'interface', ifname]):
@@ -299,7 +299,7 @@ def show_config():
         ])
 
     headers = ['HW-Port', 'Interface', 'Offloads']
-    print('ASK2 hardware routing offload (NXP LS1046A FMan FE-VM)\n')
+    print('FDO hardware routing offload (NXP LS1046A FMan FE-VM)\n')
     print(tabulate(rows, headers=headers, tablefmt='simple'))
     if any('*' in r[2] for r in rows):
         print('\n* configured but not currently engaged in silicon '
@@ -386,7 +386,7 @@ def show_flow():
             port_agg[pid] = (apkts, abytes)
 
     if not rows:
-        print('No flows tracked by ASK offload')
+        print('No flows tracked by FDO offload')
         fb_str = _fmt_fallbacks(_fetch_info())
         if fb_str and fb_str != 'none':
             print(f'Software fallbacks (since load): {fb_str}')
@@ -395,7 +395,7 @@ def show_flow():
     rows.sort(key=lambda r: r[0])
     data = [r[1] for r in rows]
     headers = ['Protocol', 'Flow', 'NAT', 'Age', 'Packets', 'Bytes']
-    print(f'ASK offload flows ({len(data)} total):\n')
+    print(f'FDO offload flows ({len(data)} total):\n')
     print(tabulate(data, headers=headers, tablefmt='simple'))
     for pid in sorted(port_agg):
         apkts, abytes = port_agg[pid]

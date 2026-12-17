@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GUARD_SRC = ROOT / 'data/vyos-1x-files/python/vyos/ask_inspection_guard.py'
+GUARD_SRC = ROOT / 'data/vyos-1x-files/python/vyos/fdo_inspection_guard.py'
 SHOW_OFFLOAD_SRC = ROOT / 'data/vyos-1x-files/src/op_mode/show_offload.py'
 PATCH_062 = ROOT / 'data/vyos-1x-062-suricata-offload-bypass-guard.patch'
 FDO_CHECK = ROOT / 'board/scripts/fdo-check'
@@ -35,7 +35,7 @@ def load_guard_module():
     vyos_pkg.ConfigError = FakeConfigError
     sys.modules['vyos'] = vyos_pkg
 
-    spec = importlib.util.spec_from_file_location('vyos.ask_inspection_guard', GUARD_SRC)
+    spec = importlib.util.spec_from_file_location('vyos.fdo_inspection_guard', GUARD_SRC)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod, FakeConfigError
@@ -309,7 +309,7 @@ def test_guard_logic():
     )
     assert any('WARNING:' in l and 'allow-queue-offload-bypass' in l for l in q_lines), q_lines
 
-    print('PASS [1]: ask_inspection_guard unit tests (14 scenarios)')
+    print('PASS [1]: fdo_inspection_guard unit tests (14 scenarios)')
 
 
 def test_fdo_check_banner():
@@ -375,7 +375,7 @@ def test_patch_stack_apply_and_syntax():
             'src/conf_mode/firewall.py',
             'src/conf_mode/interfaces_ethernet.py',
             'src/conf_mode/interfaces_bridge.py',
-            'python/vyos/ask_inspection_guard.py',
+            'python/vyos/fdo_inspection_guard.py',
             'src/op_mode/show_offload.py',
         ):
             p = tmp / rel

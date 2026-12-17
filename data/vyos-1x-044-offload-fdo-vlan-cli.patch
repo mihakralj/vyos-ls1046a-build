@@ -1,5 +1,5 @@
 diff --git a/interface-definitions/interfaces_ethernet.xml.in b/interface-definitions/interfaces_ethernet.xml.in
-index 9a8c9d1e262a8a2551a2cb05d5395cd04f940b4d..5af12d3f91703248d1150716591cc8ed6fb87fa2 100644
+index d503b1d..83c6979 100644
 --- a/interface-definitions/interfaces_ethernet.xml.in
 +++ b/interface-definitions/interfaces_ethernet.xml.in
 @@ -113,6 +113,12 @@
@@ -8,7 +8,7 @@ index 9a8c9d1e262a8a2551a2cb05d5395cd04f940b4d..5af12d3f91703248d1150716591cc8ed
                </leafNode>
 +              <leafNode name="vlan">
 +                <properties>
-+                  <help>ASK2 hardware offload for single-tag 802.1Q VLAN pop/push on forwarded flows (NXP LS1046A FMan CC+HMTD)</help>
++                  <help>FDO hardware offload for single-tag 802.1Q VLAN pop/push on forwarded flows (NXP LS1046A FMan CC+HMTD)</help>
 +                  <valueless/>
 +                </properties>
 +              </leafNode>
@@ -16,29 +16,29 @@ index 9a8c9d1e262a8a2551a2cb05d5395cd04f940b4d..5af12d3f91703248d1150716591cc8ed
                  <properties>
                    <help>Enable Receive Packet Steering</help>
 diff --git a/python/vyos/ifconfig/ethernet.py b/python/vyos/ifconfig/ethernet.py
-index 39394ec868ae0eee2dcb63ce5b30d1cd9c4c3ad8..c7bccf50ff7097144a215586aae3cae45b31e1a3 100644
+index d6198c4..41990de 100644
 --- a/python/vyos/ifconfig/ethernet.py
 +++ b/python/vyos/ifconfig/ethernet.py
-@@ -366,11 +366,15 @@ def set_hw_tc_offload(self, state, warn=True):
+@@ -370,11 +370,15 @@ def set_hw_tc_offload(self, state, warn=True):
              'hw-tc-offload', 'hw-tc-offload', state, enabled, fixed, warn
          )
  
--    def set_ask_offload(self, family_mask: int):
-+    def set_ask_offload(self, family_mask: int, vlan: bool = False):
+-    def set_fdo_offload(self, family_mask: int):
++    def set_fdo_offload(self, family_mask: int, vlan: bool = False):
          """
-         Apply per-interface ASK2 family selection. bit0=IPv4, bit1=IPv6;
+         Apply per-interface FDO family selection. bit0=IPv4, bit1=IPv6;
          mask 0 disengages the port. The kernel scheme/table is family-neutral;
-         ask.ko gates flow admission by this per-port mask.
+         fdo.ko gates flow admission by this per-port mask.
 +
 +        @vlan arms this port's single-tag 802.1Q VLAN pop/push offload
-+        (CLI `offload vlan`), carried to ask.ko as the genl ASK_ATTR_VLAN
++        (CLI `offload vlan`), carried to fdo.ko as the genl FDO_ATTR_VLAN
 +        bit alongside the family mask so both are set atomically on engage.
          """
          # Physical ingress FMan hwport IDs (DT-authoritative, all five ports).
          port_map = {
-@@ -385,9 +389,15 @@ def set_ask_offload(self, family_mask: int):
+@@ -389,9 +393,15 @@ def set_fdo_offload(self, family_mask: int):
          if not os.path.exists(tool):
-             raise ConfigError(f'ASK offload helper not found: {tool}')
+             raise ConfigError(f'FDO offload helper not found: {tool}')
  
 -        out, rc = self._popen(
 -            f'{tool} --port {port} family {int(family_mask)}'
@@ -55,40 +55,40 @@ index 39394ec868ae0eee2dcb63ce5b30d1cd9c4c3ad8..c7bccf50ff7097144a215586aae3cae4
          if rc:
              msg = (out or '').strip().splitlines()
              detail = msg[-1] if msg else f'helper exited with rc={rc}'
-@@ -755,7 +765,11 @@ def update(self, config):
+@@ -759,7 +769,11 @@ def update(self, config):
          # bit0=IPv4, bit1=IPv6; mask 0 disengages the port.
-         ask_mask = ((1 if dict_search('offload.ipv4', config) is not None else 0) |
+         fdo_mask = ((1 if dict_search('offload.ipv4', config) is not None else 0) |
                      (2 if dict_search('offload.ipv6', config) is not None else 0))
--        self.set_ask_offload(ask_mask)
+-        self.set_fdo_offload(fdo_mask)
 +        # offload vlan is a per-port modifier of an engaged port (verified to
-+        # require ipv4 or ipv6). Passed with the family mask so ask.ko arms
++        # require ipv4 or ipv6). Passed with the family mask so fdo.ko arms
 +        # both atomically; ignored by the helper on a disengaging (mask 0) call.
-+        ask_vlan = dict_search('offload.vlan', config) is not None
-+        self.set_ask_offload(ask_mask, ask_vlan)
++        fdo_vlan = dict_search('offload.vlan', config) is not None
++        self.set_fdo_offload(fdo_mask, fdo_vlan)
  
          # RPS - Receive Packet Steering
          self.set_rps(dict_search('offload.rps', config) is not None)
 diff --git a/src/conf_mode/interfaces_ethernet.py b/src/conf_mode/interfaces_ethernet.py
-index 646403c44ffb3ba075b2c308ed9b57a1fc045dbf..a84023a404986689759b718b97ffcf6990729983 100644
+index d998138..b68ea70 100644
 --- a/src/conf_mode/interfaces_ethernet.py
 +++ b/src/conf_mode/interfaces_ethernet.py
-@@ -416,6 +416,19 @@ def verify_offload(ethernet: dict, ethtool: Ethtool):
+@@ -422,6 +422,19 @@ def verify_offload(ethernet: dict, ethtool: Ethtool):
              raise ConfigError(
-                 f'Interface {ifname} does not support ASK offload (supported: eth0, eth1, eth2, eth3, eth4)'
+                 f'Interface {ifname} does not support FDO offload (supported: eth0, eth1, eth2, eth3, eth4)'
              )
 +
-+    # `offload vlan` is a modifier on an ASK-engaged port: it needs ipv4 or
++    # `offload vlan` is a modifier on an FDO-engaged port: it needs ipv4 or
 +    # ipv6 offload on the same interface (VLAN flows classify via the CC tree
 +    # whose miss row chains to the routed/NAT ehash path). eth0 is management;
 +    # VLAN offload on it is rejected (matches the kernel eth0 exclusion).
 +    if dict_search('offload.vlan', ethernet) is not None:
 +        ifname = ethernet.get('ifname')
-+        if not _ask_on:
++        if not _fdo_on:
 +            raise ConfigError(
 +                f'Interface {ifname}: "offload vlan" requires "offload ipv4" and/or "offload ipv6"'
 +            )
 +        if ifname == 'eth0':
-+            raise ConfigError('ASK VLAN offload is not supported on the eth0 management port')
++            raise ConfigError('FDO VLAN offload is not supported on the eth0 management port')
          # Reject explicitly configured MTUs outside 1280..9000; an absent
          # MTU is not checked here. This range is a configuration guard, not a
          # guarantee that every packet path or jumbo scenario has been tested.

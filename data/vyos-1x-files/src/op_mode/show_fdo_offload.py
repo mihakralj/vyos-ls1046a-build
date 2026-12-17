@@ -16,16 +16,16 @@
 # with this program; if not, write to the Free Software Foundation, Inc.,
 # 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 #
-# op-mode: show interfaces ethernet eth<n> offload ask flows
+# op-mode: show interfaces ethernet eth<n> offload fdo flows
 #
 # Renders the flows the NXP LS1046A FMan FE-VM has offloaded to silicon on
-# a given interface. There is no askd daemon: this wraps the standard YNL
-# client talking straight to ask.ko's generic-netlink family, per
-# kernel/ask/uapi/ask.yaml (§3.5 "Operator UX"):
+# a given interface. This wraps the standard YNL client talking straight to
+# fdo.ko's generic-netlink family, per kernel/fdo/uapi/fdo.yaml
+# (§3.5 "Operator UX"):
 #
-#     ynl --family ask --dump dump-flows --output-json
+#     ynl --family fdo --dump dump-flows --output-json
 #
-# ask_genl_fill_one_flow() (T-M7-2) supplies the 5-tuple + iif/oif + stats;
+# fdo_genl_fill_one_flow() (T-M7-2) supplies the 5-tuple + iif/oif + stats;
 # we filter to the flows whose ingress or egress ifindex is this interface.
 
 import argparse
@@ -39,7 +39,7 @@ from tabulate import tabulate
 from vyos.utils.process import rc_cmd
 
 YNL = '/usr/local/bin/ynl'
-SPEC_FAMILY = 'ask'
+SPEC_FAMILY = 'fdo'
 
 # IANA L4 protocol number -> display name.
 _L4 = {socket.IPPROTO_TCP: 'tcp', socket.IPPROTO_UDP: 'udp',
@@ -85,11 +85,11 @@ def _fmt_ip(val):
     return raw.hex()
 
 
-# NAT/PAT rewrite bitmask matching include/uapi/linux/ask/ask.h.
-_ASK_NATF_SNAT = 1 << 0
-_ASK_NATF_DNAT = 1 << 1
-_ASK_NATF_SPAT = 1 << 2
-_ASK_NATF_DPAT = 1 << 3
+# NAT/PAT rewrite bitmask matching include/uapi/linux/fdo/fdo.h.
+_FDO_NATF_SNAT = 1 << 0
+_FDO_NATF_DNAT = 1 << 1
+_FDO_NATF_SPAT = 1 << 2
+_FDO_NATF_DPAT = 1 << 3
 
 
 def _fmt_endpoint(val, port):
@@ -100,23 +100,23 @@ def _fmt_endpoint(val, port):
 
 
 def _fmt_nat(flow: dict) -> str:
-    """Render translated NAT/PAT endpoints from ASK_FLOW_ATTR_NAT_*."""
+    """Render translated NAT/PAT endpoints from FDO_FLOW_ATTR_NAT_*."""
     flags = _get(flow, 'nat-flags', default=0) or 0
     if not flags:
         return '-'
     parts = []
-    if flags & (_ASK_NATF_SNAT | _ASK_NATF_SPAT):
-        nsip = _get(flow, 'nat-src-ip') if (flags & _ASK_NATF_SNAT) else None
-        nspt = _get(flow, 'nat-sport') if (flags & _ASK_NATF_SPAT) else None
+    if flags & (_FDO_NATF_SNAT | _FDO_NATF_SPAT):
+        nsip = _get(flow, 'nat-src-ip') if (flags & _FDO_NATF_SNAT) else None
+        nspt = _get(flow, 'nat-sport') if (flags & _FDO_NATF_SPAT) else None
         if nsip is not None and nspt is not None:
             parts.append(f'snat {_fmt_endpoint(nsip, nspt)}')
         elif nsip is not None:
             parts.append(f'snat {_fmt_ip(nsip)}')
         elif nspt is not None:
             parts.append(f'spat :{nspt}')
-    if flags & (_ASK_NATF_DNAT | _ASK_NATF_DPAT):
-        ndip = _get(flow, 'nat-dst-ip') if (flags & _ASK_NATF_DNAT) else None
-        ndpt = _get(flow, 'nat-dport') if (flags & _ASK_NATF_DPAT) else None
+    if flags & (_FDO_NATF_DNAT | _FDO_NATF_DPAT):
+        ndip = _get(flow, 'nat-dst-ip') if (flags & _FDO_NATF_DNAT) else None
+        ndpt = _get(flow, 'nat-dport') if (flags & _FDO_NATF_DPAT) else None
         if ndip is not None and ndpt is not None:
             parts.append(f'dnat {_fmt_endpoint(ndip, ndpt)}')
         elif ndip is not None:
@@ -141,14 +141,14 @@ def _fmt_age(first_seen_ns, now_ns: int) -> str:
 def _fetch_flows():
     """Run the YNL dump and return a flat list of per-flow dicts.
 
-    ask_genl wraps each flow in an ASK_ATTR_FLOW nest, so a message may
+    fdo_genl wraps each flow in an FDO_ATTR_FLOW nest, so a message may
     arrive either flat ({src-ip: ...}) or wrapped ({flow: {src-ip: ...}});
     accept both so the display survives either decode shape.
     """
     rc, out = rc_cmd(f'{YNL} --family {SPEC_FAMILY} --dump dump-flows --output-json')
     if rc != 0:
         raise RuntimeError(out.strip() or 'ynl dump-flows failed '
-                           '(is ask.ko loaded and offload engaged?)')
+                           '(is fdo.ko loaded and offload engaged?)')
     if not out.strip():
         return []
     data = json.loads(out)
@@ -202,13 +202,13 @@ def show_flows(intf: str):
         ])
 
     if not rows:
-        print(f'No flows tracked by ASK on {intf}')
+        print(f'No flows tracked by FDO on {intf}')
         return 0
 
     n_hw = sum(1 for r in rows if r[6] == 'hw')
     headers = ['Proto', 'Source', 'Destination', 'NAT', 'IIF', 'OIF',
                'Offload', 'Age', 'Packets', 'Bytes']
-    print(f'ASK flows on {intf} ({len(rows)} tracked, {n_hw} in hardware):\n')
+    print(f'FDO flows on {intf} ({len(rows)} tracked, {n_hw} in hardware):\n')
     print(tabulate(rows, headers=headers, tablefmt='simple'))
     return 0
 
@@ -216,7 +216,7 @@ def show_flows(intf: str):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--intf-name', required=True,
-                        help='Ethernet interface to show ASK-offloaded flows for')
+                        help='Ethernet interface to show FDO-offloaded flows for')
     args = parser.parse_args()
     try:
         raise SystemExit(show_flows(args.intf_name))

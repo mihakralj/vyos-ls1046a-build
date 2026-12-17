@@ -1703,8 +1703,8 @@ typedef struct {{ s64 counter; }} atomic64_t;
 #define CAAM_ESP_HEADROOM 128
 #define STEER_BUF_SIZE 2048
 #define STEER_OH_PORT 0x05
-#define ASK_FAM_V4 1
-#define ASK_FAM_V6 2
+#define FDO_FAM_V4 1
+#define FDO_FAM_V6 2
 #define FDO_IPSEC_MIN_MTU 576U
 #define FDO_IPSEC_MAX_IN_MTU 1778U
 #define FDO_IPSEC_MAX_WAN_MTU 1902U
@@ -1877,7 +1877,7 @@ static struct fman *fdo_hw_get_fman(void) {{ return &fake_fm; }}
 static unsigned long fdo_hw_get_enq_fe_off(void) {{ return 0x54000UL; }}
 static int fdo_hw_dev_port(struct net_device *d, u8 *port)
 {{ *port = (d->name[0] == 'w') ? 0x10 : 0x11; return 0; }}
-static u8 fdo_hw_port_family_mask(u8 port) {{ (void)port; return ASK_FAM_V4; }}
+static u8 fdo_hw_port_family_mask(u8 port) {{ (void)port; return FDO_FAM_V4; }}
 static int fdo_hw_g4_esp_ensure(u8 port, u8 *idx) {{ (void)port; *idx = 1; return 0; }}
 static int fdo_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 {{ (void)x; memset(p, 0, sizeof(*p)); p->encap = true; p->cipher = "rfc4106(gcm(aes))"; p->icv_len = 16; return 0; }}
@@ -2770,8 +2770,8 @@ typedef struct {{ int counter; }} atomic_t;
 #define STEER_BUF_SIZE 2048
 #define STEER_OH_PORT 0x05
 #define STEER_CTX_A 0xa000000200000000ULL
-#define ASK_FAM_V4 1
-#define ASK_FAM_V6 2
+#define FDO_FAM_V4 1
+#define FDO_FAM_V6 2
 {l3_defs}
 #define FDO_FE_FAMILY_V4 0x40
 #define FDO_FE_FAMILY_V6 0x60
@@ -2950,7 +2950,7 @@ static int sim_natt_adds, sim_natt_dels;
 static struct fman *fdo_hw_get_fman(void) {{ return &fake_fm; }}
 static unsigned long fdo_hw_get_enq_fe_off(void) {{ return 0x54000UL; }}
 static int fdo_hw_dev_port(struct net_device *d, u8 *port) {{ (void)d; *port = 0x10; return 0; }}
-static u8 fdo_hw_port_family_mask(u8 port) {{ (void)port; return ASK_FAM_V4; }}
+static u8 fdo_hw_port_family_mask(u8 port) {{ (void)port; return FDO_FAM_V4; }}
 static int fdo_hw_g4_esp_ensure(u8 port, u8 *idx) {{ (void)port; *idx = 1; return 0; }}
 static int fdo_hw_natt_table_get(u8 port, u8 *idx) {{ (void)port; *idx = 2; return 0; }}
 static int fman_pcd_port_icid(struct fman *fm, u8 port) {{ (void)fm; (void)port; return 0x3f; }}
@@ -3103,7 +3103,7 @@ int main(void) {{
 
 
 def test_w1_6d_outer_v6_no_oh_frag_and_mtu_caps(tmp_path):
-    """W1-6d: GEC 0x80FF0B00U, ASK_FAM_V6 gate, outer-v6 no O/H 0x05 frag, and -20B MTU cap."""
+    """W1-6d: GEC 0x80FF0B00U, FDO_FAM_V6 gate, outer-v6 no O/H 0x05 frag, and -20B MTU cap."""
     xfrm_src = XFRM.read_text()
     hw_src = (XFRM.parent / "fdo_hw.c").read_text()
     flow_src = (XFRM.parent / "fdo_flow_offload.c").read_text()
@@ -3111,7 +3111,7 @@ def test_w1_6d_outer_v6_no_oh_frag_and_mtu_caps(tmp_path):
     assert "0x80FF0B00U" in hw_src
     assert "0x80FF0B00U" in xfrm_src
     m_hw_ensure = re.search(r"^int fdo_hw_g4_esp_ensure\(.*?^\}\n", hw_src, re.M | re.S)
-    assert m_hw_ensure and "(ASK_FAM_V4 | ASK_FAM_V6)" in m_hw_ensure.group(0)
+    assert m_hw_ensure and "(FDO_FAM_V4 | FDO_FAM_V6)" in m_hw_ensure.group(0)
 
     internal_h = (XFRM.parent / "include/fdo_internal.h").read_text()
 

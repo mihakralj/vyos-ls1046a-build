@@ -52,12 +52,12 @@ typedef uint64_t u64;
 #define rcu_read_lock() do { } while (0)
 #define rcu_read_unlock() do { } while (0)
 
-enum ask_revoke_state {
-	ASK_REVOKE_IDLE = 0,
-	ASK_REVOKE_FENCED = 1,
-	ASK_REVOKE_RETIRED = 2,
-	ASK_REVOKE_CONTAINED = 3,
-	ASK_REVOKE_UNRESOLVED = 4,
+enum fdo_revoke_state {
+	FDO_REVOKE_IDLE = 0,
+	FDO_REVOKE_FENCED = 1,
+	FDO_REVOKE_RETIRED = 2,
+	FDO_REVOKE_CONTAINED = 3,
+	FDO_REVOKE_UNRESOLVED = 4,
 };
 
 enum fdo_g3_subsys {
@@ -385,14 +385,14 @@ static void reset_all(void)
 	wgfp_revoke_calls = 0;
 	inject_concurrent_unresolved_during_sweep = false;
 	inject_new_g3_during_sweep = false;
-	observed_state_during_sweep = ASK_REVOKE_IDLE;
+	observed_state_during_sweep = FDO_REVOKE_IDLE;
 	default_table.num_hw_backed.v = 0;
 	default_table.num_flows.v = 0;
 
 	fdo_policy_epoch = 1;
 	fdo_policy_epoch_exhausted = false;
 	fdo_policy_fence_depth = 0;
-	fdo_policy_revoke_state = ASK_REVOKE_IDLE;
+	fdo_policy_revoke_state = FDO_REVOKE_IDLE;
 	fdo_policy_unresolved_count = 0;
 	fdo_policy_unresolved_seq = 0;
 	fdo_policy_identity_lost = false;
@@ -439,7 +439,7 @@ static void test_g3_independent_epochs_and_reconcile(void)
 	fdo_policy_note_unresolved(1, false);
 	assert(fdo_policy_epoch_snapshot(&e1) == -EBUSY);
 	assert(fdo_flow_policy_revoke() == 0);
-	assert(observed_state_during_sweep == ASK_REVOKE_UNRESOLVED); /* Finding 5: no FENCED clobber */
+	assert(observed_state_during_sweep == FDO_REVOKE_UNRESOLVED); /* Finding 5: no FENCED clobber */
 	assert(fdo_policy_epoch_snapshot(&e1) == 0);
 	assert(e1 > e0);
 
@@ -459,7 +459,7 @@ static void test_revoke_clean_and_concurrent_unresolved(void)
 	reset_all();
 	assert(fdo_flow_policy_revoke() == 0);
 	fdo_policy_get_telemetry(&epoch, &state, &unresolved);
-	assert(epoch == 2 && state == ASK_REVOKE_RETIRED && unresolved == 0);
+	assert(epoch == 2 && state == FDO_REVOKE_RETIRED && unresolved == 0);
 	assert(nf_fence_depth == 0 && fdo_policy_fence_depth == 0);
 	assert(sync_rcu_calls == 1 && pending_drain_calls == 1);
 
@@ -468,14 +468,14 @@ static void test_revoke_clean_and_concurrent_unresolved(void)
 	assert(fdo_flow_policy_revoke() == -EBUSY);
 	inject_concurrent_unresolved_during_sweep = false;
 	fdo_policy_get_telemetry(&epoch, &state, &unresolved);
-	assert(state == ASK_REVOKE_UNRESOLVED && unresolved >= 1);
+	assert(state == FDO_REVOKE_UNRESOLVED && unresolved >= 1);
 	assert(nf_fence_depth == 1 && fdo_policy_fence_depth == 1);
 
 	/* Second attempt while still unsettled must NOT double-increment fence. */
 	mock_ft_unresolved = 2;
 	mock_ft_rc = -EBUSY;
 	assert(fdo_flow_policy_revoke() == -EBUSY);
-	assert(observed_state_during_sweep == ASK_REVOKE_UNRESOLVED);
+	assert(observed_state_during_sweep == FDO_REVOKE_UNRESOLVED);
 	assert(nf_fence_depth == 1 && fdo_policy_fence_depth == 1);
 
 	/* Recovery clears transient unresolved and lifts fence to 0. */
@@ -485,12 +485,12 @@ static void test_revoke_clean_and_concurrent_unresolved(void)
 	mock_wgfp_revoke_rc = -EBUSY;
 	assert(fdo_flow_policy_revoke() == -EBUSY);
 	fdo_policy_get_telemetry(&epoch, &state, &unresolved);
-	assert(state == ASK_REVOKE_UNRESOLVED && unresolved >= 1 && nf_fence_depth == 1);
+	assert(state == FDO_REVOKE_UNRESOLVED && unresolved >= 1 && nf_fence_depth == 1);
 	mock_wgfp_revoke_rc = 0;
 
 	assert(fdo_flow_policy_revoke() == 0);
 	fdo_policy_get_telemetry(&epoch, &state, &unresolved);
-	assert(state == ASK_REVOKE_RETIRED && unresolved == 0);
+	assert(state == FDO_REVOKE_RETIRED && unresolved == 0);
 	assert(nf_fence_depth == 0 && fdo_policy_fence_depth == 0);
 	assert(fdo_policy_epoch_snapshot(&snap) == 0 && snap == epoch);
 }
@@ -537,7 +537,7 @@ static void test_republish_post_install_policy_races(void)
 	mutex_unlock(&fdo_flow_lifecycle_lock);
 	assert(mock_gen_releases == 0);
 	fdo_policy_get_telemetry(NULL, &state, &unresolved);
-	assert(state == ASK_REVOKE_UNRESOLVED && unresolved == 1);
+	assert(state == FDO_REVOKE_UNRESOLVED && unresolved == 1);
 	assert(fdo_policy_identity_lost);
 
 	/* Finding 4: tombstone failure on policy race -> -EINPROGRESS + UNRESOLVED + sticky id_lost. */
@@ -550,7 +550,7 @@ static void test_republish_post_install_policy_races(void)
 				   FDO_HW_DIR_FWD, 1, ep) == -EINPROGRESS);
 	mutex_unlock(&fdo_flow_lifecycle_lock);
 	fdo_policy_get_telemetry(NULL, &state, &unresolved);
-	assert(state == ASK_REVOKE_UNRESOLVED && unresolved == 1);
+	assert(state == FDO_REVOKE_UNRESOLVED && unresolved == 1);
 	assert(fdo_policy_identity_lost);
 }
 
@@ -654,7 +654,7 @@ static void test_unrecoverable_orphan_exhaustion_and_exit(void)
 	mock_orphan_count = 1;
 	assert(fdo_flow_policy_revoke() == -EBUSY);
 	fdo_policy_get_telemetry(NULL, &state, &unresolved);
-	assert(state == ASK_REVOKE_UNRESOLVED && unresolved >= 1 && nf_fence_depth == 1);
+	assert(state == FDO_REVOKE_UNRESOLVED && unresolved >= 1 && nf_fence_depth == 1);
 
 	mock_orphan_count = 0;
 	mock_sweep_identity_lost = true;

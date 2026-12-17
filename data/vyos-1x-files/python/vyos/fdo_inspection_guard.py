@@ -12,10 +12,10 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
-# LS1046A ASK2 G7 Track 0 (D8): commit-time guard and status reporting for
+# LS1046A FDO G7 Track 0 (D8): commit-time guard and status reporting for
 # known silent-bypass combinations between inspection (passive Suricata or
 # hand-built firewall `action queue` NFQUEUE rules) and fast-path offload
-# (ASK2 hardware offload and nftables flowtables).
+# (FDO hardware offload and nftables flowtables).
 #
 # Scope note: this guard catches named, validated bypass combinations only.
 # It does NOT guarantee full capture or enforcement; capture loss, E1
@@ -68,14 +68,14 @@ def resolve_base_ifaces(ifname, bridges=None):
 
 
 def get_offloaded_ifaces(ethernet=None, firewall=None):
-    """Collect interfaces with active ASK2 hardware offload or flowtables.
+    """Collect interfaces with active FDO hardware offload or flowtables.
 
     Returns `(hw_ifaces, ft_ifaces_by_family)`:
     - `hw_ifaces`: dict mapping interface name -> sorted list of HW offload
       sources (`ethernet offload ipv4/ipv6` or `flowtable <name> (hardware)`).
     - `ft_ifaces_by_family`: `{'ipv4': {ifname: [...]}, 'ipv6': {ifname: [...]}}`
       covering BOTH software and hardware user flowtables plus the G1 auto
-      hardware flowtable (`VYOS_FLOWTABLE_ASK_AUTO`).
+      hardware flowtable (`VYOS_FLOWTABLE_FDO_AUTO`).
     """
     ethernet = ethernet or {}
     firewall = firewall or {}
@@ -278,7 +278,7 @@ def verify_suricata_offload_guard(suricata, ethernet=None, firewall=None, bridge
         for mon_if, off_if, sources in conflicts
     )
     raise ConfigError(
-        f'service suricata shares monitored interface(s) with ASK2 hardware '
+        f'service suricata shares monitored interface(s) with FDO hardware '
         f'offload: {details}. Hardware-offloaded frames bypass the CPU and are '
         f'invisible to AF_PACKET capture. Disable hardware offload on those '
         f'interface(s) (and remove them from hardware flowtables), or explicitly '
@@ -289,7 +289,7 @@ def verify_suricata_offload_guard(suricata, ethernet=None, firewall=None, bridge
 
 def verify_queue_offload_guard(firewall, ethernet=None, bridges=None):
     """Raise ConfigError if a forward-hook `action queue` (NFQUEUE) rule
-    overlaps an active flowtable or ASK2 hardware offload and
+    overlaps an active flowtable or FDO hardware offload and
     `firewall global-options allow-queue-offload-bypass` is not set (D8)."""
     if not firewall or not isinstance(firewall, dict):
         return
@@ -364,7 +364,7 @@ def describe_inspection_bypass_status(suricata, ethernet=None, firewall=None, br
 
 def find_netflow_offload_conflicts(flow_config, ethernet=None, firewall=None, bridges=None):
     """Return list of `(netflow_if, offload_if, sources)` where software
-    `system flow-accounting netflow` watches an interface with ASK2 hardware
+    `system flow-accounting netflow` watches an interface with FDO hardware
     offload or an active flowtable (T-OA-A3)."""
     if not flow_config or not isinstance(flow_config, dict):
         return []
@@ -403,8 +403,8 @@ def format_netflow_offload_warning(flow_config, ethernet=None, firewall=None, br
     )
     return (
         f'system flow-accounting netflow watches interface(s) with active '
-        f'ASK2 hardware offload / flowtable: {details}. Established offloaded '
+        f'FDO hardware offload / flowtable: {details}. Established offloaded '
         f'flows bypass iptables and will NOT be seen by ipt_NETFLOW; use '
-        f'ask-ipfix-exporter for hardware-offloaded flow accounting, or '
+        f'fdo-ipfix-exporter for hardware-offloaded flow accounting, or '
         f'disable offload on those interface(s).'
     )

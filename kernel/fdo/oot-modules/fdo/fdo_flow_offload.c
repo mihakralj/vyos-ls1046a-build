@@ -76,7 +76,7 @@
 #include <net/net_namespace.h>
 #include <net/netfilter/nf_flow_table.h>
 #include <net/xfrm.h>
-#include <uapi/linux/ask/ask.h>
+#include <uapi/linux/fdo/fdo.h>
 #include "include/fdo_internal.h"
 #include <linux/fs.h>
 #include <linux/file.h>
@@ -2551,19 +2551,19 @@ static int fdo_parse_action(struct flow_cls_offload *f,
 
 		switch (e->type) {
 		case FDO_ACTION_NAT_SRC:
-			key->nat_flags |= ASK_NATF_SNAT;
+			key->nat_flags |= FDO_NATF_SNAT;
 			memcpy(key->nat_src_ip, e->nat.addr, 16);
 			break;
 		case FDO_ACTION_NAT_DST:
-			key->nat_flags |= ASK_NATF_DNAT;
+			key->nat_flags |= FDO_NATF_DNAT;
 			memcpy(key->nat_dst_ip, e->nat.addr, 16);
 			break;
 		case FDO_ACTION_NAPT_SPORT:
-			key->nat_flags |= ASK_NATF_SPAT;
+			key->nat_flags |= FDO_NATF_SPAT;
 			key->nat_sport = e->nat.port;
 			break;
 		case FDO_ACTION_NAPT_DPORT:
-			key->nat_flags |= ASK_NATF_DPAT;
+			key->nat_flags |= FDO_NATF_DPAT;
 			key->nat_dport = e->nat.port;
 			break;
 		case FDO_ACTION_VLAN_POP:
@@ -4534,9 +4534,9 @@ static bool fdo_pppoe_port_armed(int ifindex, u8 l3_proto)
 	u8 family, pid;
 
 	if (l3_proto == FDO_FLOW_L3_IPV4)
-		family = ASK_FAM_V4;
+		family = FDO_FAM_V4;
 	else if (l3_proto == FDO_FLOW_L3_IPV6)
-		family = ASK_FAM_V6;
+		family = FDO_FAM_V6;
 	else
 		return false;
 
@@ -4871,7 +4871,7 @@ static int fdo_fibchg_collect(struct fdo_flow *f, void *arg)
 		const struct fdo_fibchg_pfx *p = &fdo_fibchg_snap[i];
 
 		hit = fdo_fibchg_pfx_match(p, f->key.l3_proto, f->key.dst_ip) ||
-		      ((f->key.nat_flags & ASK_NATF_DNAT) &&
+		      ((f->key.nat_flags & FDO_NATF_DNAT) &&
 		       fdo_fibchg_pfx_match(p, f->key.l3_proto,
 					    f->key.nat_dst_ip));
 	}
@@ -7298,7 +7298,7 @@ static DEFINE_SPINLOCK(fdo_policy_lock);
 static u64 fdo_policy_epoch = 1;
 static bool fdo_policy_epoch_exhausted;
 static unsigned int fdo_policy_fence_depth;
-static u8 fdo_policy_revoke_state = ASK_REVOKE_IDLE;
+static u8 fdo_policy_revoke_state = FDO_REVOKE_IDLE;
 static u32 fdo_policy_unresolved_count;
 static u64 fdo_policy_unresolved_seq;
 static bool fdo_policy_identity_lost;
@@ -7388,7 +7388,7 @@ static void fdo_policy_note_unresolved(u32 count, bool identity_lost)
 			fdo_u32_sat_add(fdo_policy_unresolved_count, count);
 	else if (!fdo_policy_unresolved_count)
 		fdo_policy_unresolved_count = 1;
-	fdo_policy_revoke_state = ASK_REVOKE_UNRESOLVED;
+	fdo_policy_revoke_state = FDO_REVOKE_UNRESOLVED;
 	spin_unlock_bh(&fdo_policy_lock);
 }
 
@@ -7406,7 +7406,7 @@ static int fdo_policy_epoch_snapshot(u64 *epoch_out)
 	spin_lock_bh(&fdo_policy_lock);
 	if (fdo_policy_epoch_exhausted)
 		rc = -EOVERFLOW;
-	else if (fdo_policy_revoke_state == ASK_REVOKE_UNRESOLVED ||
+	else if (fdo_policy_revoke_state == FDO_REVOKE_UNRESOLVED ||
 		 fdo_policy_unresolved_count || fdo_policy_identity_lost)
 		rc = -EBUSY;
 	else if (fdo_policy_fence_depth || fdo_policy_g3_dirty_locked())
@@ -7425,7 +7425,7 @@ static bool fdo_policy_epoch_is_current(u64 epoch)
 		return false;
 	spin_lock_bh(&fdo_policy_lock);
 	ok = !fdo_policy_epoch_exhausted &&
-	     fdo_policy_revoke_state != ASK_REVOKE_UNRESOLVED &&
+	     fdo_policy_revoke_state != FDO_REVOKE_UNRESOLVED &&
 	     !fdo_policy_unresolved_count &&
 	     !fdo_policy_identity_lost &&
 	     !fdo_policy_fence_depth &&
@@ -7449,7 +7449,7 @@ void fdo_policy_get_telemetry(u64 *epoch, u8 *state, u32 *unresolved)
 EXPORT_SYMBOL_GPL(fdo_policy_get_telemetry);
 
 /*
- * Explicit NAT-preserving L3 policy revocation (ASK_CMD_FLUSH_FLOWS).
+ * Explicit NAT-preserving L3 policy revocation (FDO_CMD_FLUSH_FLOWS).
  * Fences SW+HW admission, drains deferred replay, tears down all flowtable
  * entries (preserving conntrack + NAT), sweeps remaining routed ASK owners,
  * and reports RETIRED only when both directions and all in-flight work have
@@ -7473,8 +7473,8 @@ int fdo_flow_policy_revoke(void)
 
 	spin_lock_bh(&fdo_policy_lock);
 	fdo_policy_bump_epoch_locked();
-	if (fdo_policy_revoke_state != ASK_REVOKE_UNRESOLVED)
-		fdo_policy_revoke_state = ASK_REVOKE_FENCED;
+	if (fdo_policy_revoke_state != FDO_REVOKE_UNRESOLVED)
+		fdo_policy_revoke_state = FDO_REVOKE_FENCED;
 	if (!fdo_policy_self_fence_held) {
 		fdo_policy_fence_depth++;
 		fdo_policy_self_fence_held = true;
@@ -7532,7 +7532,7 @@ int fdo_flow_policy_revoke(void)
 		if (fdb_ep > fdo_g3_fdb_settled)
 			fdo_g3_fdb_settled = fdb_ep;
 		fdo_policy_unresolved_count = 0;
-		fdo_policy_revoke_state = ASK_REVOKE_RETIRED;
+		fdo_policy_revoke_state = FDO_REVOKE_RETIRED;
 		if (fdo_policy_self_fence_held) {
 			fdo_policy_fence_depth--;
 			fdo_policy_self_fence_held = false;
@@ -7549,7 +7549,7 @@ int fdo_flow_policy_revoke(void)
 	if (concurrent_unresolved && fdo_policy_unresolved_count > unresolved)
 		unresolved = fdo_policy_unresolved_count;
 	fdo_policy_unresolved_count = unresolved;
-	fdo_policy_revoke_state = ASK_REVOKE_UNRESOLVED;
+	fdo_policy_revoke_state = FDO_REVOKE_UNRESOLVED;
 	spin_unlock_bh(&fdo_policy_lock);
 	pr_err("fdo: policy revocation UNRESOLVED (ft=%u hw=%u orphans=%u ft_rc=%d sweep_rc=%d wgfp_rc=%d id_lost=%u exhausted=%u race=%u); admission stays fenced\n",
 	       ft_unresolved, rem_hw, orphans, ft_rc, sweep_rc, wgfp_rc,
@@ -7579,7 +7579,7 @@ static void fdo_policy_revoke_exit(void)
 bool fdo_flow_policy_admission_fenced(void)
 {
 	return READ_ONCE(fdo_policy_fence_depth) > 0 ||
-	       READ_ONCE(fdo_policy_revoke_state) == ASK_REVOKE_UNRESOLVED;
+	       READ_ONCE(fdo_policy_revoke_state) == FDO_REVOKE_UNRESOLVED;
 }
 
 static bool fdo_ifindex_uses_phys_rcu(u32 idx, int phys_ifindex)

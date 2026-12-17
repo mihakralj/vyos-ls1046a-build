@@ -32,8 +32,8 @@ static u32 jhash2(const u32 *k, u32 n, u32 seed)
 #define IPPROTO_UDP 17
 #define FDO_FLOW_L3_IPV4 0
 #define FDO_FLOW_L3_IPV6 1
-#define ASK_NATF_SNAT 1u
-#define ASK_NATF_DNAT 2u
+#define FDO_NATF_SNAT 1u
+#define FDO_NATF_DNAT 2u
 struct fdo_flow_key { u8 l3_proto, l4_proto; u8 src_ip[16], dst_ip[16]; u8 nat_flags; u8 nat_src_ip[16], nat_dst_ip[16];
                       u16 egress_mtu; };
 #include "body.h"
@@ -72,10 +72,10 @@ int main(void)
 
 	/* NAT: the receiver sees the rewritten addresses. */
 	struct fdo_flow_key n = k(1, IPPROTO_UDP, 9, 2, 1492);
-	n.nat_flags = ASK_NATF_SNAT; n.nat_src_ip[15] = 1;
+	n.nat_flags = FDO_NATF_SNAT; n.nat_src_ip[15] = 1;
 	assert(fdo_v6frag_slot(&n) == sa);
 	n = k(1, IPPROTO_UDP, 1, 9, 1492);
-	n.nat_flags = ASK_NATF_DNAT; n.nat_dst_ip[15] = 2;
+	n.nat_flags = FDO_NATF_DNAT; n.nat_dst_ip[15] = 2;
 	assert(fdo_v6frag_slot(&n) == sa);
 	return 0;
 }
