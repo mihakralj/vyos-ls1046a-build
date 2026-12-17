@@ -1,0 +1,119 @@
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Date: Thu, 17 Dec 2026 01:15:00 +0000
+Subject: [PATCH] netfilter: flowtable: guard XFRM ingress policy and trim padding before XFRM
+
+nf_flow_offload_ip_hook() and nf_flow_offload_ipv6_hook() run at
+NF_INET_INGRESS before ip_rcv_core() / ip6_rcv_core() and before
+ip_forward()'s xfrm_policy_check(XFRM_POLICY_FWD). This causes two bugs
+when IPsec packet offload is active:
+
+1. Cross-SA / cleartext forwarding bypass (A280): a frame arriving from
+   an inbound SA exception queue carries an unverified sec_path, and an
+   unauthenticated plaintext WAN packet carries none. Matching a
+   flowtable tuple at NF_INET_INGRESS forwards either straight to LAN or
+   into an outbound IPsec tunnel (hub-and-spoke) without running
+   XFRM_POLICY_FWD verification. Return NF_ACCEPT whenever
+   secpath_exists(skb) is set, or whenever any XFRM_POLICY_FWD policy or
+   default-block rule is active.
+
+2. Untrimmed Ethernet padding before XFRM output: a 40-byte TCP ACK
+   arrives from Ethernet padded to 46 bytes (60-byte wire minimum).
+   Passing skb->len == 46 with ip->tot_len == 40 directly to
+   nf_flow_xmit_xfrm() causes caam_esp_output() to reject the frame
+   with -EINVAL (XfrmOutStateProtoError) and would encrypt trailing
+   Ethernet padding on software ESP. Trim non-GSO frames to the IP
+   header's declared length with pskb_trim_rcsum() before calling
+   nf_flow_xmit_xfrm().
+
+Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+---
+ net/netfilter/nf_flow_table_ip.c | 40 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 40 insertions(+)
+
+diff --git a/net/netfilter/nf_flow_table_ip.c b/net/netfilter/nf_flow_table_ip.c
+index 4144169..e8f2c11 100644
+--- a/net/netfilter/nf_flow_table_ip.c
++++ b/net/netfilter/nf_flow_table_ip.c
+@@ -15,6 +15,7 @@
+ #include <net/neighbour.h>
+ #include <net/netfilter/nf_flow_table.h>
+ #include <net/netfilter/nf_conntrack_acct.h>
++#include <net/xfrm.h>
+ /* For layer 4 checksum field offset. */
+ #include <linux/tcp.h>
+ #include <linux/udp.h>
+@@ -495,10 +496,20 @@ nf_flow_offload_ip_hook(void *priv, struct sk_buff *skb,
+ 	struct rtable *rt;
+ 	int ret;
+ 
++	if (unlikely(secpath_exists(skb)))
++		return NF_ACCEPT;
++
+ 	tuplehash = nf_flow_offload_lookup(&ctx, flow_table, skb);
+ 	if (!tuplehash)
+ 		return NF_ACCEPT;
+ 
++#ifdef CONFIG_XFRM
++	if (unlikely(READ_ONCE(state->net->xfrm.policy_count[XFRM_POLICY_FWD]) ||
++		     READ_ONCE(state->net->xfrm.policy_default[XFRM_POLICY_FWD]) ==
++		     XFRM_USERPOLICY_BLOCK))
++		return NF_ACCEPT;
++#endif
++
+ 	ret = nf_flow_offload_forward(&ctx, flow_table, tuplehash, skb);
+ 	if (ret < 0)
+ 		return NF_DROP;
+@@ -506,6 +517,14 @@ nf_flow_offload_ip_hook(void *priv, struct sk_buff *skb,
+ 		return NF_ACCEPT;
+ 
+ 	if (unlikely(tuplehash->tuple.xmit_type == FLOW_OFFLOAD_XMIT_XFRM)) {
++		if (!skb_is_gso(skb)) {
++			unsigned int ip_len = ntohs(ip_hdr(skb)->tot_len);
++
++			if (unlikely(ip_len < ip_hdrlen(skb) || ip_len > skb->len))
++				return NF_DROP;
++			if (ip_len < skb->len && pskb_trim_rcsum(skb, ip_len))
++				return NF_DROP;
++		}
+ 		rt = dst_rtable(tuplehash->tuple.dst_cache);
+ 		memset(skb->cb, 0, sizeof(struct inet_skb_parm));
+ 		IPCB(skb)->iif = skb->dev->ifindex;
+@@ -803,10 +822,20 @@ nf_flow_offload_ipv6_hook(void *priv, struct sk_buff *skb,
+ 	struct rt6_info *rt;
+ 	int ret;
+ 
++	if (unlikely(secpath_exists(skb)))
++		return NF_ACCEPT;
++
+ 	tuplehash = nf_flow_offload_ipv6_lookup(&ctx, flow_table, skb);
+ 	if (tuplehash == NULL)
+ 		return NF_ACCEPT;
+ 
++#ifdef CONFIG_XFRM
++	if (unlikely(READ_ONCE(state->net->xfrm.policy_count[XFRM_POLICY_FWD]) ||
++		     READ_ONCE(state->net->xfrm.policy_default[XFRM_POLICY_FWD]) ==
++		     XFRM_USERPOLICY_BLOCK))
++		return NF_ACCEPT;
++#endif
++
+ 	ret = nf_flow_offload_ipv6_forward(&ctx, flow_table, tuplehash, skb);
+ 	if (ret < 0)
+ 		return NF_DROP;
+@@ -814,6 +843,15 @@ nf_flow_offload_ipv6_hook(void *priv, struct sk_buff *skb,
+ 		return NF_ACCEPT;
+ 
+ 	if (unlikely(tuplehash->tuple.xmit_type == FLOW_OFFLOAD_XMIT_XFRM)) {
++		if (!skb_is_gso(skb)) {
++			unsigned int ip_len = sizeof(struct ipv6hdr) +
++					      ntohs(ipv6_hdr(skb)->payload_len);
++
++			if (unlikely(ip_len > skb->len))
++				return NF_DROP;
++			if (ip_len < skb->len && pskb_trim_rcsum(skb, ip_len))
++				return NF_DROP;
++		}
+ 		rt = dst_rt6_info(tuplehash->tuple.dst_cache);
+ 		memset(skb->cb, 0, sizeof(struct inet6_skb_parm));
+ 		IP6CB(skb)->iif = skb->dev->ifindex;
+-- 
+2.47.0

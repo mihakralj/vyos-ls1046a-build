@@ -1166,14 +1166,27 @@ static void ask_hw_g4_attach_port(struct ask_hw_pcd *h, struct ask_hw_port *p)
 		0x81FF0802U,	/* [47..48] PPPoE session ID (0 if none) */
 		0,
 	};
-	/* 45B fixed-width dual-lane ESP/AH key: SPI(4 via EKFC) + family(1) +
-	 * v4(8) + v6(32) = 45B identically on both IPv4 and IPv6 ESP/AH. */
+	/* 49B all-GEC dual-lane ESP key (ekfc = 0):
+	 *   [0..3]   ESP SPI (4B, validated ESP HT=0x6e @ +0; 0 on AH)
+	 *   [4]      L3 byte 0 unmasked (0x45 = IPv4 ihl==5, rejects options)
+	 *   [5..12]  IPv4 src+dst @ +12 (8B validated)
+	 *   [13..28] IPv6 src @ +8 (16B validated, 0 on v4)
+	 *   [29..44] IPv6 dst @ +24 (16B validated, 0 on v4)
+	 *   [45]     IP protocol (IP_PID_NO_V = 50 ESP, rejects AH)
+	 *   [46..47] ETH bytes 12..13 (HT=0x03 @ +12: 0x0800 untagged IPv4;
+	 *            rejects 802.1Q, 802.1p TCI=0, QinQ, PPPoE)
+	 *   [48]     IPv4 byte +6 & 0xBF (clears DF, keeps MF|frag_off_hi == 0;
+	 *            rejects outer fragmented ESP first fragments)
+	 */
 	static const u32 g4_esp_gec[8] = {
-		0x80F07B00U,	/* family (L3 byte 0 & 0xF0) */
-		0x87FF0B0CU,	/* IPv4 src+dst @ +12 */
-		0x8FFF1B08U,	/* IPv6 src @ +8 */
-		0x8FFF1B18U,	/* IPv6 dst @ +24 */
-		0, 0, 0, 0,
+		0x83FF6E00U,
+		0x80FF7B00U,
+		0x87FF0B0CU,
+		0x8FFF1B08U,
+		0x8FFF1B18U,
+		0x80FF7200U,
+		0x81FF030CU,
+		0x80BF0B06U,
 	};
 	struct fman_pcd_fe_class_cfg cfg;
 	u8 idx = 0;
@@ -1210,11 +1223,11 @@ static void ask_hw_g4_attach_port(struct ask_hw_pcd *h, struct ask_hw_port *p)
 	if (!p->g4_esp_class) {
 		memset(&cfg, 0, sizeof(cfg));
 		cfg.hxs_slot = 12;	/* IPsec ESP/AH HXS */
-		cfg.key_size = 45;
+		cfg.key_size = ASK_FE_KEY_SIZE_G4_ESP;
 		cfg.hash_mask = 0x3ffU;
 		cfg.hash_shift = 0;
 		cfg.custom_gec = true;
-		cfg.ekfc = 0x00000200U;	/* KG_SCH_KN_IPSEC_SPI (fixed 4B) */
+		cfg.ekfc = 0;
 		memcpy(cfg.gec, g4_esp_gec, sizeof(cfg.gec));
 		cfg.code_words = 0;	/* built-in 4-word direct-dispatch */
 		idx = 0;
@@ -1224,10 +1237,80 @@ static void ask_hw_g4_attach_port(struct ask_hw_pcd *h, struct ask_hw_port *p)
 				    p->port_id, rc);
 		} else {
 			p->g4_esp_class = idx;
-			ask_pr_info("hw: G4 ESP class row %u armed on port 0x%02x (HXS 12, 45B)\n",
-				    idx, p->port_id);
+			ask_pr_info("hw: G4 ESP class row %u armed on port 0x%02x (HXS 12, %uB)\n",
+				    idx, p->port_id, ASK_FE_KEY_SIZE_G4_ESP);
 		}
 	}
+}
+
+/*
+ * W1-5: attach the 49B G4 ESP class table (HXS 12) on demand for an engaged
+ * routed WAN port, independent of ask.g4_udp_class. Fails -EBUSY when G5b
+ * bridge L2_DA (p->l2_class) owns ETH HXS so bridged ESP is never hijacked.
+ */
+int ask_hw_g4_esp_ensure(u8 hw_port_id, u8 *class_idx_out)
+{
+	static const u32 g4_esp_gec[8] = {
+		0x83FF6E00U,
+		0x80FF7B00U,
+		0x87FF0B0CU,
+		0x8FFF1B08U,
+		0x8FFF1B18U,
+		0x80FF7200U,
+		0x81FF030CU,
+		0x80BF0B06U,
+	};
+	struct ask_hw_pcd *h = ask_hw_pcd_get();
+	struct ask_hw_port *p = NULL;
+	struct fman_pcd_fe_class_cfg cfg;
+	unsigned int i;
+	u8 idx = 0;
+	int rc = 0;
+
+	if (!h || !h->fman || !class_idx_out)
+		return -ENODEV;
+
+	mutex_lock(&h->lock);
+	for (i = 0; i < ASK_HW_MAX_PORTS; i++) {
+		if (h->port[i].in_use && h->port[i].port_id == hw_port_id) {
+			p = &h->port[i];
+			break;
+		}
+	}
+	if (!p || !p->offload_engaged ||
+	    p->engaged_profile != FMAN_PCD_FE_PROFILE_ROUTED ||
+	    p->fe_retained || p->teardown_in_progress ||
+	    !(ask_hw_port_family_get(hw_port_id) & ASK_FAM_V4)) {
+		rc = -ENODEV;
+		goto out;
+	}
+	if (p->l2_class) {
+		rc = -EBUSY;
+		goto out;
+	}
+	if (p->g4_esp_class) {
+		*class_idx_out = p->g4_esp_class;
+		goto out;
+	}
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.hxs_slot = 12;
+	cfg.key_size = ASK_FE_KEY_SIZE_G4_ESP;
+	cfg.hash_mask = 0x3ffU;
+	cfg.hash_shift = 0;
+	cfg.custom_gec = true;
+	cfg.ekfc = 0;
+	memcpy(cfg.gec, g4_esp_gec, sizeof(cfg.gec));
+	cfg.code_words = 0;
+	rc = fman_pcd_fe_class_attach(h->fman, p->port_id, &cfg, &idx);
+	if (!rc) {
+		p->g4_esp_class = idx;
+		*class_idx_out = idx;
+		ask_pr_info("hw: G4 ESP class row %u armed on port 0x%02x (HXS 12, %uB)\n",
+			    idx, p->port_id, ASK_FE_KEY_SIZE_G4_ESP);
+	}
+out:
+	mutex_unlock(&h->lock);
+	return rc;
 }
 
 /* Read-only /sys/module/ask/parameters/g4_stats exposing per-class kgse_spc. */
@@ -2117,6 +2200,8 @@ static int ask_hw_offload_quiesce_port_owners(u8 hw_port_id)
 	brc = ask_bridge_port_quiesce(hw_port_id);
 	frc = ask_flow_port_withdraw(hw_port_id, ifindex);
 	wrc = dev ? dpaa_wgfp_port_quiesce(dev) : 0;
+	if (!brc && !frc && !wrc)
+		wrc = ask_xfrm_port_quiesce(hw_port_id);
 	if (brc)
 		return brc;
 	if (frc)
@@ -3840,7 +3925,7 @@ int ask_hw_l2_record(u8 hw_port_id, const u8 *key, u32 fqid, u8 act,
 }
 
 /* One record's hardware packet count (the FE writes it on every hit,
- * qdrant 2026-08-22). O(records in the port's table) under fe_stats_lock: for
+ * verified 2026-08-22). O(records in the port's table) under fe_stats_lock: for
  * the bridge ageing pass only, never a per-flow stats path. */
 int ask_hw_l2_record_hits(u8 hw_port_id, const u8 *key, u64 fe_token,
 			  u64 *pkts)
@@ -4171,12 +4256,28 @@ static bool ask_hw_port_active_locked(const struct ask_hw_pcd *h, u8 port_id)
 	return false;
 }
 
+static bool ask_hw_port_retry_disengage_locked(const struct ask_hw_pcd *h,
+					       u8 port_id)
+{
+	unsigned int i;
+
+	for (i = 0; i < ASK_HW_MAX_PORTS; i++) {
+		const struct ask_hw_port *p = &h->port[i];
+
+		if (p->in_use && p->port_id == port_id &&
+		    p->offload_engaged && !p->fe_retained &&
+		    !p->teardown_in_progress)
+			return true;
+	}
+	return false;
+}
+
 static int ask_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 			       void *ptr)
 {
 	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
 	struct ask_hw_pcd *h = ask_hw_pcd_get();
-	int slot_idx = -1, brc = 0, frc = 0, wrc = 0, drc = 0;
+	int slot_idx = -1, brc = 0, frc = 0, wrc = 0, xrc = 0, drc = 0;
 	u8 port_id = 0xff;
 	bool has_port = false;
 	unsigned int i;
@@ -4234,9 +4335,21 @@ static int ask_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 		struct net_device *put_dev = NULL;
 		netdevice_tracker tracker;
 		bool drop_mod = false;
-		bool clean = ask_hw_noconf_slot_users_locked(h, slot_idx) == 0 &&
-			     (!has_port || !ask_hw_port_active_locked(h, port_id)) &&
-			     !ask_flow_has_port_orphan(port_id, dev->ifindex);
+		bool retry_disengage = has_port &&
+				       ask_hw_port_retry_disengage_locked(h, port_id);
+		bool clean;
+
+		if (retry_disengage) {
+			mutex_unlock(&h->lock);
+			if (!ask_xfrm_port_quiesce(port_id))
+				(void)ask_hw_offload_disengage(port_id);
+			mutex_lock(&h->lock);
+		}
+		clean = h->noconf_tx[slot_idx].dev == dev &&
+			h->noconf_tx[slot_idx].retained &&
+			ask_hw_noconf_slot_users_locked(h, slot_idx) == 0 &&
+			(!has_port || !ask_hw_port_active_locked(h, port_id)) &&
+			!ask_flow_has_port_orphan(port_id, dev->ifindex);
 
 		if (clean) {
 			put_dev = h->noconf_tx[slot_idx].dev;
@@ -4270,7 +4383,8 @@ static int ask_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 	brc = ask_bridge_dev_quiesce(port_id, dev->ifindex);
 	frc = ask_flow_port_withdraw(port_id, dev->ifindex);
 	wrc = dpaa_wgfp_port_quiesce(dev);
-	if (has_port && !brc && !frc && !wrc)
+	xrc = has_port ? ask_xfrm_port_quiesce(port_id) : 0;
+	if (has_port && !brc && !frc && !wrc && !xrc)
 		drc = ask_hw_offload_disengage(port_id);
 
 	if (slot_idx >= 0) {
@@ -4281,7 +4395,7 @@ static int ask_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 		mutex_lock(&h->lock);
 		if (h->noconf_tx[slot_idx].dev == dev &&
 		    !h->noconf_tx[slot_idx].retained) {
-			clean = !brc && !frc && !wrc && !drc &&
+			clean = !brc && !frc && !wrc && !xrc && !drc &&
 				ask_hw_noconf_slot_users_locked(h, slot_idx) == 0 &&
 				(!has_port || !ask_hw_port_active_locked(h, port_id)) &&
 				!ask_flow_has_port_orphan(port_id, dev->ifindex);
@@ -4304,8 +4418,8 @@ static int ask_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 		if (put_dev)
 			netdev_put(put_dev, &tracker);
 		else if (!clean)
-			ask_pr_err("hw: NETDEV_UNREGISTER %s incomplete (br=%d flow=%d wgfp=%d dis=%d); retaining netdev reference to prevent TX FQ UAF\n",
-				   netdev_name(dev), brc, frc, wrc, drc);
+			ask_pr_err("hw: NETDEV_UNREGISTER %s incomplete (br=%d flow=%d wgfp=%d xfrm=%d dis=%d); retaining netdev reference to prevent TX FQ UAF\n",
+				   netdev_name(dev), brc, frc, wrc, xrc, drc);
 	}
 	return NOTIFY_DONE;
 }
