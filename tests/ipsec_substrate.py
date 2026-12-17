@@ -186,24 +186,30 @@ static void common_ex(const u32 *d, int pdb_words, int key_words, bool hmac, int
 	if (eth && vlan_tag) {
 		assert(W(at) == (0x18000000u | 3u << 25 | 0x38 << 16 | 12));
 		assert(W(at + 1) == (0x18000000u | 3u << 25 | 0x3a << 16 | 2));
-		assert(W(at + 2) == (CMD_LOAD | LDST_IMM | LDST_CLASS_DECO | (0x39 << 16) | (4 << 8) | 4));
-		assert(W(at + 3) == (0x81000000u | vlan_tag));
-		at += 4;
+		assert(W(at + 2) == 0xa1001001);	/* wait for seq loads, RM 7.10 */
+		assert(W(at + 3) == (CMD_LOAD | LDST_IMM | LDST_CLASS_DECO | (0x39 << 16) | (4 << 8) | 4));
+		assert(W(at + 4) == (0x81000000u | vlan_tag));
+		at += 5;
 		if (patch_eth) {
 			assert(W(at) == (CMD_LOAD | LDST_IMM | LDST_CLASS_DECO | (0x3a << 16) | 2));
 			assert((W(at + 1) >> 16) == patch_eth);
 			at += 2;
 		}
-		assert(W(at) == 0xa1001001);	/* wait for seq loads, RM 7.10 */
-		assert(W(at + 1) == (0x78000000 | 1 << 24 | 4 << 20 | 2 << 16 | 18));
-		assert(W(at + 2) == (0x68000000 | 0x30 << 16 | 18));
-		at += 3;
+		assert(W(at) == (0x78000000 | 1 << 24 | 4 << 20 | 2 << 16 | 18));
+		assert(W(at + 1) == (0x68000000 | 0x30 << 16 | 18));
+		at += 2;
 	} else if (eth) {	/* RM tables 7-18, 7-30 and 7-47: 14 bytes to Math 0, on to the output FIFO, to the output */
 		assert(W(at) == (0x18000000u | 3u << 25 | 0x38 << 16 | 14));
 		assert(W(at + 1) == 0xa1001001);	/* wait for that load, RM 7.10 */
-		assert(W(at + 2) == (0x78000000 | 1 << 24 | 4 << 20 | 2 << 16 | 14));
-		assert(W(at + 3) == (0x68000000 | 0x30 << 16 | 14));
-		at += 4;
+		at += 2;
+		if (patch_eth) {
+			assert(W(at) == (CMD_LOAD | LDST_IMM | LDST_CLASS_DECO | (0x39 << 16) | (4 << 8) | 2));
+			assert((W(at + 1) >> 16) == patch_eth);
+			at += 2;
+		}
+		assert(W(at) == (0x78000000 | 1 << 24 | 4 << 20 | 2 << 16 | 14));
+		assert(W(at + 1) == (0x68000000 | 0x30 << 16 | 14));
+		at += 2;
 	}
 	assert(W(at) == (CMD_OPERATION | 0x00110000 | op));
 	/* Every job stores the whole PDB back, after the protocol. */
@@ -328,7 +334,7 @@ int main(void)
 		esp_build_encap(d, &p, &s, 0x1122334455660000ull);
 		common(d, 16, 4, false, 0, OP_TYPE_ENCAP_PROTOCOL | 0x1400, eth, 0);
 		assert(W(1) == 0x0004000f && W(9) == 28);
-		assert(W(10) == 0x45000014 && !W(11) && W(12) >> 16 == 0x4011);
+		assert(W(10) == 0x4500001c && !W(11) && W(12) >> 16 == 0x4011);
 		assert(W(13) == 0xc0000201 && W(14) == 0xc0000202 && !ip_fast_csum(d + 10, 5));
 		assert(W(15) == ((4500u << 16) | 14500u) && W(16) == 0);
 		p.encap = false; p.replay_window = 64; p.vlan_tag = eth ? 0x0123 : 0;
@@ -350,12 +356,12 @@ int main(void)
 	{
 		static const u32 s6[4] = { 0x01000120, 0, 0, 0x01000000 }; /* 2001:db8-like BE u32s */
 		static const u32 d6[4] = { 0x01000120, 0, 0, 0x02000000 };
-		static const struct { bool ov6; u8 ifam; bool natt; u16 decap_patch; } v6c[] = {
-			{ true,  AF_INET,  false, ETH_P_IP   }, /* 4in6 */
-			{ true,  AF_INET,  true,  ETH_P_IP   }, /* 4in6 + NAT-T */
-			{ false, AF_INET6, false, ETH_P_IPV6 }, /* 6in4 */
-			{ true,  AF_INET6, false, 0          }, /* 6in6 */
-			{ true,  AF_INET6, true,  0          }, /* 6in6 + NAT-T */
+		static const struct { bool ov6; u8 ifam; bool natt; u16 encap_patch; u16 decap_patch; } v6c[] = {
+			{ true,  AF_INET,  false, ETH_P_IPV6, ETH_P_IP   }, /* 4in6 */
+			{ true,  AF_INET,  true,  ETH_P_IPV6, ETH_P_IP   }, /* 4in6 + NAT-T */
+			{ false, AF_INET6, false, ETH_P_IP,   ETH_P_IPV6 }, /* 6in4 */
+			{ true,  AF_INET6, false, 0,          0          }, /* 6in6 */
+			{ true,  AF_INET6, true,  0,          0          }, /* 6in6 + NAT-T */
 		};
 
 		memcpy(p.saddr6, s6, sizeof(s6));
@@ -375,7 +381,8 @@ int main(void)
 			p.out_fqid = eth; p.vlan_tag = 0;
 			assert(!esp_check(&p));
 			esp_build_encap(d, &p, &s, 0x1122334455660000ull);
-			common_ex(d, 9 + hdr_len / 4, 4, false, 0, OP_TYPE_ENCAP_PROTOCOL | 0x1400, eth, 0, 0);
+			common_ex(d, 9 + hdr_len / 4, 4, false, 0, OP_TYPE_ENCAP_PROTOCOL | 0x1400, eth, 0,
+				  eth ? v6c[c].encap_patch : 0);
 			if (!v6c[c].ov6)
 				want_opt |= PDBHMO_ESP_DFBIT;
 			assert(W(1) == want_opt && W(9) == hdr_len);
@@ -554,7 +561,7 @@ static int caam_qi_enqueue_cmd(struct device *d, struct caam_drv_req *req, u32 c
 	if (encrypting) {
 		u8 pdb_inner = (sa.inner_family == AF_INET6) ? 41 : 4;
 		u8 pkt_inner = in_v6 ? 41 : 4;
-		u32 want_cmd = (pkt_inner != pdb_inner) ? (0x80000000u | (hdr_len << 16) | pkt_inner) : 0;
+		u32 want_cmd = (pkt_inner != pdb_inner) ? (0x80000000u | pkt_inner) : 0;
 
 		pad = -(in_len + 2) & (sa.block_len - 1);
 		assert(out_len == hdr_len + 8u + sa.iv_len + in_len + pad + 2 + sa.icv_len);
@@ -762,7 +769,7 @@ def test_packets_from_a_cpu_stay_inside_their_buffer(tmp_path):
     ("ALIGN(skb->len + 2, sa->block_len)", "ALIGN(skb->len + 1, sa->block_len)"),
     ("len < ip->ihl * 4 || len > room ? 0 : len", "len"),
     ("return len > room ? 0 : len;", "return len;"),
-    ("ESP_DPOVRD | hdr_len <<", "ESP_DPOVRD | 0 <<"),
+    ("cmd = ESP_DPOVRD | inner;", "cmd = ESP_DPOVRD | hdr_len << 16 | inner;"),
     ("job->out_len = skb->len - hlen - sa->icv_len;", "job->out_len = skb->len;"),
 ])
 def test_the_packet_test_notices_known_mistakes(tmp_path, old, new):

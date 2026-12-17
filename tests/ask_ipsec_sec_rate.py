@@ -97,8 +97,9 @@ def _install_sa(ep, cleanup, src, dst, direction, spi, reqid, key_hex, *, offloa
         "ip", "xfrm", "state", "add", *state_id,
         "mode", "tunnel", "reqid", reqid,
         "aead", "rfc4106(gcm(aes))", key_hex, "128",
-        "replay-window", "32",
     ]
+    if direction == "in":
+        cmd += ["replay-window", "32"]
     if offload_dev:
         cmd += ["offload", "packet", "dev", offload_dev, "dir", direction]
     _add(ep, cleanup, cmd, ("ip", "xfrm", "state", "delete", *state_id))
@@ -212,14 +213,14 @@ def test_w1_6f_sec_rate_drops_bypass_and_f329_coexistence(lab_report):
         # 1. Cap SEC rate at 2000 pps and drive ~20 kpps outbound LAN->SEC UDP: red drops increment.
         _run(dut, "devlink", "trap", "policer", "set",
              DL_DEV, "policer", DL_POLICER_ID, "rate", "2000", "burst", "16")
-        drops_before = int(_dl_policer(dut)["stats"]["dropped"])
+        drops_before = int(_dl_policer(dut)["stats"]["rx"]["dropped"])
         rec_before = _records(bench)
         res = _run(lan, "iperf3", "-4", "-c", PEER_INNER, "-p", str(IPERF_PORT),
                    "-u", "-b", "30M", "-l", "128", "-t", "2", "-J", timeout=25)
-        summary = json.loads(res.stdout)["end"]["sum"]
+        summary = json.JSONDecoder().raw_decode(res.stdout[res.stdout.index("{"):])[0]["end"]["sum"]
         assert summary["packets"] > 5000, summary
         assert _counted_since(bench, rec_before) > 0, "outbound flow did not hit hardware FE"
-        drops_after = int(_dl_policer(dut)["stats"]["dropped"])
+        drops_after = int(_dl_policer(dut)["stats"]["rx"]["dropped"])
         assert drops_after > drops_before, (drops_before, drops_after)
 
         # F-329 ingress policer on wan_if must remain completely intact (3-ping sanity only).
@@ -230,12 +231,12 @@ def test_w1_6f_sec_rate_drops_bypass_and_f329_coexistence(lab_report):
 
         # 2. Disabling sec_rate flushes outbound flows and stops SEC policing drops.
         _run(dut, "sh", "-c", f"echo 0 > {SYSFS_BASE}/sec_rate")
-        drops_bypass_before = int(_dl_policer(dut)["stats"]["dropped"])
+        drops_bypass_before = int(_dl_policer(dut)["stats"]["rx"]["dropped"])
         res_bypass = _run(lan, "iperf3", "-4", "-c", PEER_INNER, "-p", str(IPERF_PORT),
                           "-u", "-b", "30M", "-l", "128", "-t", "2", "-J", timeout=25)
-        bypass_sum = json.loads(res_bypass.stdout)["end"]["sum"]
+        bypass_sum = json.JSONDecoder().raw_decode(res_bypass.stdout[res_bypass.stdout.index("{"):])[0]["end"]["sum"]
         assert bypass_sum["lost_packets"] == 0, bypass_sum
-        drops_bypass_after = int(_dl_policer(dut)["stats"]["dropped"])
+        drops_bypass_after = int(_dl_policer(dut)["stats"]["rx"]["dropped"])
         assert drops_bypass_after == drops_bypass_before, (drops_bypass_before, drops_bypass_after)
 
     assert _dmesg_bad_lines(dut) == before_dmesg

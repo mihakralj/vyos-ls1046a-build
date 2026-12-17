@@ -28,7 +28,6 @@
 #define ESP_PCLID_TUNNEL	(0x11 << OP_PCLID_SHIFT)	/* PROTID 11h */
 #define ESP_OIHI_FROM_PDB	0x0c				/* RM table 9-17 */
 #define ESP_DPOVRD		BIT(31)				/* RM table 9-26 */
-#define ESP_DPOVRD_HDRLEN_SHIFT	16
 #define ESP_MATH0_BYTES		(LDST_CLASS_DECO | 0x38 << LDST_SRCDST_SHIFT)	/* RM table 7-18 */
 #define ESP_MATH1_BYTES		(LDST_CLASS_DECO | 0x39 << LDST_SRCDST_SHIFT)
 #define ESP_MATH2_BYTES		(LDST_CLASS_DECO | 0x3a << LDST_SRCDST_SHIFT)
@@ -188,6 +187,8 @@ static void esp_build_tail(u32 *desc, const struct caam_esp_params *p, const str
 
 			append_seq_load(desc, 2 * ETH_ALEN, ESP_MATH0_BYTES);
 			append_seq_load(desc, 2, ESP_MATH2_BYTES);
+			/* Wait for async SEQ LOADs (RM 7.10) before patching MATH1/MATH2. */
+			append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
 			append_load_as_imm(desc, vlan, sizeof(vlan),
 					   ESP_MATH1_BYTES | (4 << LDST_OFFSET_SHIFT));
 			if (p->inner_family &&
@@ -198,7 +199,6 @@ static void esp_build_tail(u32 *desc, const struct caam_esp_params *p, const str
 				append_load_as_imm(desc, &eth, sizeof(eth),
 						   ESP_MATH2_BYTES);
 			}
-			append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
 			append_move(desc, MOVE_SRC_MATH0 | MOVE_DEST_OUTFIFO | MOVE_WAITCOMP |
 				    (ETH_HLEN + VLAN_HLEN));
 			append_seq_fifo_store(desc, FIFOST_TYPE_MESSAGE_DATA,
@@ -211,6 +211,13 @@ static void esp_build_tail(u32 *desc, const struct caam_esp_params *p, const str
 			 * no error.
 			 */
 			append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
+			if (p->encap && p->inner_family &&
+			    p->outer_v6 != (p->inner_family == AF_INET6)) {
+				__be16 eth = htons(p->outer_v6 ? ETH_P_IPV6 : ETH_P_IP);
+
+				append_load_as_imm(desc, &eth, sizeof(eth),
+						   ESP_MATH1_BYTES | (4 << LDST_OFFSET_SHIFT));
+			}
 			append_move(desc, MOVE_SRC_MATH0 | MOVE_DEST_OUTFIFO | MOVE_WAITCOMP |
 				    ETH_HLEN);
 			append_seq_fifo_store(desc, FIFOST_TYPE_MESSAGE_DATA, ETH_HLEN);
@@ -290,7 +297,7 @@ static void esp_build_encap(u32 *desc, const struct caam_esp_params *p, const st
 		ip->ihl = sizeof(*ip) / 4;
 		ip->ttl = IPDEFTTL;
 		ip->protocol = p->natt ? IPPROTO_UDP : IPPROTO_ESP;
-		ip->tot_len = htons(sizeof(*ip));
+		ip->tot_len = htons(outer_len);
 		ip->saddr = p->saddr;
 		ip->daddr = p->daddr;
 		ip->check = ip_fast_csum(ip, ip->ihl);
@@ -811,9 +818,11 @@ int caam_esp_output(struct caam_esp_sa *sa, struct sk_buff *skb)
 		return -ENOMEM;
 	if (esp_inner_len(skb->data, skb->len, &inner) != skb->len)
 		return -EINVAL;
-	/* Override PDB inner next-header when runtime family differs (AF_UNSPEC). */
+	/* Override PDB inner next-header when runtime family differs (AF_UNSPEC).
+	 * With OIHI_FROM_PDB, DPOVRD OIM_LEN (bits 27:16) must stay 0; nonzero
+	 * OIM_LEN underflows CAAM DECO SEQ length (0x4000xx10). */
 	if (inner != pdb_inner)
-		cmd = ESP_DPOVRD | hdr_len << ESP_DPOVRD_HDRLEN_SHIFT | inner;
+		cmd = ESP_DPOVRD | inner;
 	job = qi_cache_alloc(GFP_ATOMIC);
 	if (!job)
 		return -ENOMEM;

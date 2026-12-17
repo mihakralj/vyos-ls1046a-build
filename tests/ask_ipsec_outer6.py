@@ -98,18 +98,22 @@ def _require_v6_dut(bench):
 
 
 def _install_esp_sa(ep, cleanup, src, dst, direction, spi, reqid, key_hex,
-                    *, offload_dev=None, af_unspec=False, check=True):
+                    *, offload_dev=None, af_unspec=False, inner_v6=None, check=True):
     state_id = ("src", src, "dst", dst, "proto", "esp", "spi", spi)
     cmd = [
         "ip", "xfrm", "state", "add", *state_id,
         "mode", "tunnel", "reqid", reqid,
         "aead", "rfc4106(gcm(aes))", key_hex, "128",
-        "replay-window", "32",
     ]
+    if direction == "in":
+        cmd += ["replay-window", "32"]
     if af_unspec:
         cmd += ["flag", "af-unspec"]
     if offload_dev:
         cmd += ["offload", "packet", "dev", offload_dev, "dir", direction]
+    if inner_v6 is not None and not af_unspec:
+        any_net = "::/0" if inner_v6 else "0.0.0.0/0"
+        cmd += ["sel", "src", any_net, "dst", any_net]
     return _add(ep, cleanup, cmd, ("ip", "xfrm", "state", "delete", *state_id), check=check)
 
 
@@ -189,21 +193,33 @@ def test_outer6_and_inner6_bidirectional_offload(lab_report, mode, outer_v6, inn
     before_steer_err = int(_run(dut, "cat", "/sys/module/ask/parameters/ipsec_steer_errors").stdout.strip())
 
     with ExitStack() as cleanup:
+        if outer_v6 and not inner_v6:
+            # 4in6 forbids outer IPv6 fragmentation (RFC 8200) and keeps FRAG_DISABLE=1
+            # on LAN->SEC; raise WAN MTU to 1600 so emtu (1518) >= LAN MTU (1500).
+            wan_if_peer, _ = _route_info(wan, dut_wan, 6)
+            orig_dut_mtu = _run(dut, "cat", f"/sys/class/net/{wan_if}/mtu").stdout.strip()
+            orig_wan_mtu = _run(wan, "cat", f"/sys/class/net/{wan_if_peer}/mtu").stdout.strip()
+            cleanup.callback(_run, dut, "ip", "link", "set", wan_if, "mtu", orig_dut_mtu, check=False)
+            cleanup.callback(_run, wan, "ip", "link", "set", wan_if_peer, "mtu", orig_wan_mtu, check=False)
+            _run(dut, "ip", "link", "set", wan_if, "mtu", "1600")
+            _run(wan, "ip", "link", "set", wan_if_peer, "mtu", "1600")
         _setup_inner_routes(
             cleanup, dut, lan, wan,
             wan_if=wan_if, dut_wan=dut_wan, dut_lan=dut_lan, peer_wan=peer_wan,
             lan_inner=lan_inner, peer_inner=peer_inner, outer_v6=outer_v6, inner_v6=inner_v6,
         )
         _install_esp_sa(dut, cleanup, dut_wan, peer_wan, "out", spi_out, REQIDS["out"],
-                        key_out, offload_dev=wan_if)
+                        key_out, offload_dev=wan_if, inner_v6=inner_v6)
         _install_esp_sa(dut, cleanup, peer_wan, dut_wan, "in", spi_in, REQIDS["in"],
-                        key_in, offload_dev=wan_if)
+                        key_in, offload_dev=wan_if, inner_v6=inner_v6)
         _install_tunnel_policies(dut, cleanup, dut_wan, peer_wan, lan_inner, peer_inner,
                                  spi_out, REQIDS["out"], REQIDS["in"],
                                  inner_v6=inner_v6, offload_dev=wan_if)
 
-        _install_esp_sa(wan, cleanup, dut_wan, peer_wan, "in", spi_out, REQIDS["in"], key_out)
-        _install_esp_sa(wan, cleanup, peer_wan, dut_wan, "out", spi_in, REQIDS["out"], key_in)
+        _install_esp_sa(wan, cleanup, dut_wan, peer_wan, "in", spi_out, REQIDS["in"],
+                        key_out, inner_v6=inner_v6)
+        _install_esp_sa(wan, cleanup, peer_wan, dut_wan, "out", spi_in, REQIDS["out"],
+                        key_in, inner_v6=inner_v6)
         _install_tunnel_policies(wan, cleanup, peer_wan, dut_wan, peer_inner, lan_inner,
                                  spi_in, REQIDS["out"], REQIDS["in"], inner_v6=inner_v6)
 
@@ -222,7 +238,7 @@ def test_outer6_and_inner6_bidirectional_offload(lab_report, mode, outer_v6, inn
             before_rec = _records(bench)
             res = _run(lan, "iperf3", fam_flag, "-c", peer_inner, "-p", str(IPERF_PORT),
                        "-u", "-b", "150M", "-l", "1180", "-t", "3", *extra, "-J", timeout=30)
-            summary = json.loads(res.stdout)["end"]["sum"]
+            summary = json.JSONDecoder().raw_decode(res.stdout[res.stdout.index("{"):])[0]["end"]["sum"]
             assert summary["packets"] > 500 and summary["lost_packets"] == 0, (mode, extra, summary)
             assert _counted_since(bench, before_rec) >= 0.5 * summary["packets"], (
                 mode, extra, summary["packets"], "tunnel flow did not hit hardware FE records")
@@ -277,7 +293,7 @@ def test_outer_v6_rfc8200_pmtud_no_outer_fragmentation(lab_report):
         # Oversize DF ping (> outer 1340 MTU minus ESP/IPv6 overhead) must trigger Packet Too Big
         # and must not create any outer IPv6 fragments on the DUT.
         res = _run(lan, "ping", "-6", "-M", "do", "-c", "3", "-s", "1400", PEER_INNER_V6, check=False)
-        diag = (res.stdout + "\n" + res.stderr).lower()
+        diag = res.stdout.lower()
         assert "packet too big" in diag or "frag needed" in diag or "message too long" in diag, res
         # Under PMTU (1200B payload), ping succeeds cleanly.
         ok = _run(lan, "ping", "-6", "-M", "do", "-c", "3", "-s", "1100", PEER_INNER_V6)
