@@ -1,21 +1,21 @@
-"""Host ASan/UBSan test for MTU-aware per-flow egress FQ selection in ask_hw.c."""
+"""Host ASan/UBSan test for MTU-aware per-flow egress FQ selection in fdo_hw.c."""
 
 from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "kernel/ask/oot-modules/ask/ask_hw.c"
+SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
 HARNESS = ROOT / "tests/dut/ask_egress_fq_mtu.c"
 
 
 def test_ask_hw_flow_fq_is_mtu_aware(tmp_path):
     src = SOURCE.read_text()
-    start = src.index("static u32 ask_hw_flow_fq_get(")
+    start = src.index("static u32 fdo_hw_flow_fq_get(")
     end = src.index("\n/* Account an L2 bridge record", start)
     (tmp_path / "ask_flow_fq_body.h").write_text(src[start:end])
 
     defines = []
-    if "ask_egress_fq_min_mtu" in src[start:end]:
+    if "fdo_egress_fq_min_mtu" in src[start:end]:
         defines.append("-DHAVE_EGRESS_FQ_MIN_MTU")
 
     binary = tmp_path / "ask_egress_fq_mtu"

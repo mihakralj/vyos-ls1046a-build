@@ -66,7 +66,7 @@ done
 # cannot silently drop them. Production builds skip both and stay
 # byte-identical.
 if [ "${KUNIT:-false}" = "true" ]; then
-  for frag in kernel/ask/kernel-config/*.config; do
+  for frag in kernel/fdo/kernel-config/*.config; do
     echo "### KUnit build: appending kernel config fragment: $(basename "$frag")"
     cat "$frag" >> "$DEFCONFIG"
   done
@@ -76,7 +76,7 @@ fi
 # merge the KASAN fragment; the post-defconfig block below force-sets the
 # same symbols after merge_config.sh. Production builds skip both.
 if [ "${KASAN:-false}" = "true" ]; then
-  for frag in kernel/ask/kasan-config/*.config; do
+  for frag in kernel/fdo/kasan-config/*.config; do
     echo "### KASAN build: appending kernel config fragment: $(basename "$frag")"
     cat "$frag" >> "$DEFCONFIG"
   done

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
-/* Host regression tests for S5(1) same-MAC neighbour-event cache (ask_neigh.c). */
+/* Host regression tests for S5(1) same-MAC neighbour-event cache (fdo_neigh.c). */
 #include <assert.h>
 #include <errno.h>
 #include <stdbool.h>
@@ -18,8 +18,8 @@ typedef uint32_t __be32;
 #define ETH_ALEN 6
 #define GFP_KERNEL 0
 #define GFP_ATOMIC 1
-#define ASK_FLOW_L3_IPV4 1
-#define ASK_FLOW_L3_IPV6 2
+#define FDO_FLOW_L3_IPV4 1
+#define FDO_FLOW_L3_IPV6 2
 #define NETEVENT_NEIGH_UPDATE 1
 #define NETDEV_DOWN 2
 #define NETDEV_UNREGISTER 6
@@ -30,7 +30,7 @@ typedef uint32_t __be32;
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define container_of(ptr, type, member) \
 	((type *)((char *)(ptr) - offsetof(type, member)))
-#define ask_pr_warn(...) ((void)0)
+#define fdo_pr_warn(...) ((void)0)
 #define net_ratelimit() false
 
 /* Minimal kernel list / hlist / lock / atomic / netns shims. */
@@ -129,9 +129,9 @@ static int work_scheduled;
 static inline bool schedule_work(struct work_struct *w) { (void)w; work_scheduled++; return true; }
 /* control work runs on a dedicated ASK queue, never the system queue */
 struct workqueue_struct { int id; };
-/* A448: neighbour repair walks every flow, so it runs on the nice-0 ask_walk_wq */
-static struct workqueue_struct walk_wq_storage, *ask_walk_wq = &walk_wq_storage;
-#define queue_work(wq, w) (assert((wq) == ask_walk_wq), schedule_work(w))
+/* A448: neighbour repair walks every flow, so it runs on the nice-0 fdo_walk_wq */
+static struct workqueue_struct walk_wq_storage, *fdo_walk_wq = &walk_wq_storage;
+#define queue_work(wq, w) (assert((wq) == fdo_walk_wq), schedule_work(w))
 static void cond_resched(void) { }
 
 struct net_device { int ifindex; int refs; struct net *net; };
@@ -159,9 +159,9 @@ struct neighbour {
 	u8 primary_key[16];
 };
 
-static inline unsigned int ask_flow_l3_addr_len(u8 proto)
+static inline unsigned int fdo_flow_l3_addr_len(u8 proto)
 {
-	return proto == ASK_FLOW_L3_IPV6 ? 16 : 4;
+	return proto == FDO_FLOW_L3_IPV6 ? 16 : 4;
 }
 static inline bool ether_addr_equal(const u8 *a, const u8 *b)
 {
@@ -209,14 +209,14 @@ static u8 last_mac[ETH_ALEN];
 static u8 last_proto;
 static int last_ifindex;
 
-static void ask_flow_neigh_resolved(struct net_device *dev, __be32 dst_ip)
+static void fdo_flow_neigh_resolved(struct net_device *dev, __be32 dst_ip)
 {
 	(void)dev;
 	(void)dst_ip;
 	resolved_calls++;
 }
 
-static bool ask_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
+static bool fdo_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 				       u8 l3_proto, const u8 *new_mac)
 {
 	(void)dst_ip;
@@ -232,19 +232,19 @@ static bool ask_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 static void fire_neigh(struct net_device *dev, u8 proto, const u8 *ip, const u8 *mac)
 {
 	struct neighbour n = {
-		.tbl = (proto == ASK_FLOW_L3_IPV6) ? &nd_tbl : &arp_tbl,
+		.tbl = (proto == FDO_FLOW_L3_IPV6) ? &nd_tbl : &arp_tbl,
 		.dev = dev,
 		.nud_state = NUD_VALID,
 	};
-	memcpy(n.primary_key, ip, ask_flow_l3_addr_len(proto));
+	memcpy(n.primary_key, ip, fdo_flow_l3_addr_len(proto));
 	ether_addr_copy(n.ha, mac);
-	ask_neigh_netevent(&ask_neigh_nb, NETEVENT_NEIGH_UPDATE, &n);
+	fdo_neigh_netevent(&fdo_neigh_nb, NETEVENT_NEIGH_UPDATE, &n);
 }
 
 static void fire_and_drain(struct net_device *dev, u8 proto, const u8 *ip, const u8 *mac)
 {
 	fire_neigh(dev, proto, ip, mac);
-	ask_neigh_work_fn(&ask_neigh_work);
+	fdo_neigh_work_fn(&fdo_neigh_work);
 }
 
 int main(void)
@@ -259,95 +259,95 @@ int main(void)
 	u8 mac_c[ETH_ALEN] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0c };
 
 	/* 1. First IPv4 event: miss -> runs both resolved + mac_changed. */
-	fire_and_drain(&d1, ASK_FLOW_L3_IPV4, ip4, mac_a);
+	fire_and_drain(&d1, FDO_FLOW_L3_IPV4, ip4, mac_a);
 	assert(resolved_calls == 1 && mac_changed_calls == 1);
 	assert(ether_addr_equal(last_mac, mac_a) && last_ifindex == 5);
 
 	/* 2. Repeat IPv4 same MAC: runs resolved (pending drain), skips mac_changed. */
-	fire_and_drain(&d1, ASK_FLOW_L3_IPV4, ip4, mac_a);
+	fire_and_drain(&d1, FDO_FLOW_L3_IPV4, ip4, mac_a);
 	assert(resolved_calls == 2 && mac_changed_calls == 1);
-	assert(atomic_read(&ask_neigh_ev_same_mac) == 1);
+	assert(atomic_read(&fdo_neigh_ev_same_mac) == 1);
 
 	/* 3. Cross-netns event with colliding ifindex is ignored (Finding #4). */
-	fire_and_drain(&d1_other, ASK_FLOW_L3_IPV4, ip4, mac_c);
+	fire_and_drain(&d1_other, FDO_FLOW_L3_IPV4, ip4, mac_c);
 	assert(resolved_calls == 2 && mac_changed_calls == 1);
-	ask_neigh_netdev_event(NULL, NETDEV_DOWN, &d1_other);
-	fire_and_drain(&d1, ASK_FLOW_L3_IPV4, ip4, mac_a);
+	fdo_neigh_netdev_event(NULL, NETDEV_DOWN, &d1_other);
+	fire_and_drain(&d1, FDO_FLOW_L3_IPV4, ip4, mac_a);
 	assert(resolved_calls == 3 && mac_changed_calls == 1);
 
 	/* 4. A -> B -> A coalesced flap in queue MUST run mac_changed (Finding #1). */
-	fire_neigh(&d1, ASK_FLOW_L3_IPV4, ip4, mac_b);
-	fire_neigh(&d1, ASK_FLOW_L3_IPV4, ip4, mac_a);
-	assert(atomic_read(&ask_neigh_ev_coalesced) == 1);
-	ask_neigh_work_fn(&ask_neigh_work);
+	fire_neigh(&d1, FDO_FLOW_L3_IPV4, ip4, mac_b);
+	fire_neigh(&d1, FDO_FLOW_L3_IPV4, ip4, mac_a);
+	assert(atomic_read(&fdo_neigh_ev_coalesced) == 1);
+	fdo_neigh_work_fn(&fdo_neigh_work);
 	assert(mac_changed_calls == 2 && ether_addr_equal(last_mac, mac_a));
 
 	/* 5. A -> B(dropped via OOM) -> A invalidates cache and runs mac_changed (Finding #1). */
 	fail_alloc = true;
-	fire_neigh(&d1, ASK_FLOW_L3_IPV4, ip4, mac_b);
+	fire_neigh(&d1, FDO_FLOW_L3_IPV4, ip4, mac_b);
 	fail_alloc = false;
-	fire_and_drain(&d1, ASK_FLOW_L3_IPV4, ip4, mac_a);
+	fire_and_drain(&d1, FDO_FLOW_L3_IPV4, ip4, mac_a);
 	assert(mac_changed_calls == 3 && ether_addr_equal(last_mac, mac_a));
 
 	/* 6. A -> B(dropped via queue full) -> A invalidates cache and runs mac_changed (Finding #1). */
-	ask_neigh_ev_count = ASK_NEIGH_EV_MAX;
-	fire_neigh(&d1, ASK_FLOW_L3_IPV4, ip4, mac_b);
-	ask_neigh_ev_count = 0;
-	fire_and_drain(&d1, ASK_FLOW_L3_IPV4, ip4, mac_a);
+	fdo_neigh_ev_count = FDO_NEIGH_EV_MAX;
+	fire_neigh(&d1, FDO_FLOW_L3_IPV4, ip4, mac_b);
+	fdo_neigh_ev_count = 0;
+	fire_and_drain(&d1, FDO_FLOW_L3_IPV4, ip4, mac_a);
 	assert(mac_changed_calls == 4 && ether_addr_equal(last_mac, mac_a));
 
 	/* 7. Pre-DOWN queued event MUST NOT repopulate cache after NETDEV_DOWN (Finding #1). */
-	fire_neigh(&d1, ASK_FLOW_L3_IPV4, ip4, mac_a);
-	ask_neigh_netdev_event(NULL, NETDEV_DOWN, &d1);
-	ask_neigh_work_fn(&ask_neigh_work);
+	fire_neigh(&d1, FDO_FLOW_L3_IPV4, ip4, mac_a);
+	fdo_neigh_netdev_event(NULL, NETDEV_DOWN, &d1);
+	fdo_neigh_work_fn(&fdo_neigh_work);
 	assert(mac_changed_calls == 5);
 	/* Next post-DOWN event for mac_a must still miss (cache was not repopulated). */
-	fire_and_drain(&d1, ASK_FLOW_L3_IPV4, ip4, mac_a);
+	fire_and_drain(&d1, FDO_FLOW_L3_IPV4, ip4, mac_a);
 	assert(mac_changed_calls == 6);
 	/* Repeat after post-DOWN commit now hits cleanly. */
-	fire_and_drain(&d1, ASK_FLOW_L3_IPV4, ip4, mac_a);
+	fire_and_drain(&d1, FDO_FLOW_L3_IPV4, ip4, mac_a);
 	assert(mac_changed_calls == 6);
 
-	/* 8. Incomplete ask_flow_neigh_mac_changed() MUST NOT commit new MAC (Finding #3). */
+	/* 8. Incomplete fdo_flow_neigh_mac_changed() MUST NOT commit new MAC (Finding #3). */
 	mac_changed_ok = false;
-	fire_and_drain(&d1, ASK_FLOW_L3_IPV4, ip4, mac_b);
+	fire_and_drain(&d1, FDO_FLOW_L3_IPV4, ip4, mac_b);
 	assert(mac_changed_calls == 7);
 	mac_changed_ok = true;
 	/* Next refresh for mac_b retries and self-heals instead of hitting cache. */
-	fire_and_drain(&d1, ASK_FLOW_L3_IPV4, ip4, mac_b);
+	fire_and_drain(&d1, FDO_FLOW_L3_IPV4, ip4, mac_b);
 	assert(mac_changed_calls == 8 && ether_addr_equal(last_mac, mac_b));
 	/* Repeat mac_b now hits cleanly. */
-	fire_and_drain(&d1, ASK_FLOW_L3_IPV4, ip4, mac_b);
+	fire_and_drain(&d1, FDO_FLOW_L3_IPV4, ip4, mac_b);
 	assert(mac_changed_calls == 8);
 
 	/* 9. Same IP/MAC on different device is distinct; IPv6 works too. */
-	fire_and_drain(&d2, ASK_FLOW_L3_IPV4, ip4, mac_b);
+	fire_and_drain(&d2, FDO_FLOW_L3_IPV4, ip4, mac_b);
 	assert(mac_changed_calls == 9 && last_ifindex == 6);
-	fire_and_drain(&d2, ASK_FLOW_L3_IPV4, ip4, mac_b);
+	fire_and_drain(&d2, FDO_FLOW_L3_IPV4, ip4, mac_b);
 	assert(mac_changed_calls == 9);
-	fire_and_drain(&d1, ASK_FLOW_L3_IPV6, ip6, mac_a);
-	assert(mac_changed_calls == 10 && last_proto == ASK_FLOW_L3_IPV6);
-	fire_and_drain(&d1, ASK_FLOW_L3_IPV6, ip6, mac_a);
+	fire_and_drain(&d1, FDO_FLOW_L3_IPV6, ip6, mac_a);
+	assert(mac_changed_calls == 10 && last_proto == FDO_FLOW_L3_IPV6);
+	fire_and_drain(&d1, FDO_FLOW_L3_IPV6, ip6, mac_a);
 	assert(mac_changed_calls == 10);
 
-	/* 10. LRU cap: filling beyond ASK_NEIGH_CACHE_MAX bounds count and evicts oldest. */
-	ask_neigh_cache_clear();
-	assert(live_allocs == 0 && ask_neigh_cache_count == 0);
-	u64 gen = READ_ONCE(ask_neigh_cache_gen);
-	for (u32 i = 0; i < ASK_NEIGH_CACHE_MAX + 5; i++) {
+	/* 10. LRU cap: filling beyond FDO_NEIGH_CACHE_MAX bounds count and evicts oldest. */
+	fdo_neigh_cache_clear();
+	assert(live_allocs == 0 && fdo_neigh_cache_count == 0);
+	u64 gen = READ_ONCE(fdo_neigh_cache_gen);
+	for (u32 i = 0; i < FDO_NEIGH_CACHE_MAX + 5; i++) {
 		u8 ip[16] = { 10, (u8)(i >> 16), (u8)(i >> 8), (u8)i };
-		ask_neigh_cache_commit(d1.ifindex, ASK_FLOW_L3_IPV4, ip, mac_a, gen);
+		fdo_neigh_cache_commit(d1.ifindex, FDO_FLOW_L3_IPV4, ip, mac_a, gen);
 	}
-	assert(ask_neigh_cache_count == ASK_NEIGH_CACHE_MAX);
-	assert(live_allocs == ASK_NEIGH_CACHE_MAX);
+	assert(fdo_neigh_cache_count == FDO_NEIGH_CACHE_MAX);
+	assert(live_allocs == FDO_NEIGH_CACHE_MAX);
 	u8 ip_first[16] = { 10, 0, 0, 0 };
-	u8 ip_last[16] = { 10, 0, (u8)((ASK_NEIGH_CACHE_MAX + 4) >> 8),
-			   (u8)(ASK_NEIGH_CACHE_MAX + 4) };
-	assert(ask_neigh_cache_hit(d1.ifindex, ASK_FLOW_L3_IPV4, ip_last, mac_a, gen));
-	assert(!ask_neigh_cache_hit(d1.ifindex, ASK_FLOW_L3_IPV4, ip_first, mac_a, gen));
+	u8 ip_last[16] = { 10, 0, (u8)((FDO_NEIGH_CACHE_MAX + 4) >> 8),
+			   (u8)(FDO_NEIGH_CACHE_MAX + 4) };
+	assert(fdo_neigh_cache_hit(d1.ifindex, FDO_FLOW_L3_IPV4, ip_last, mac_a, gen));
+	assert(!fdo_neigh_cache_hit(d1.ifindex, FDO_FLOW_L3_IPV4, ip_first, mac_a, gen));
 
-	ask_neigh_cache_clear();
-	assert(live_allocs == 0 && ask_neigh_cache_count == 0);
+	fdo_neigh_cache_clear();
+	assert(live_allocs == 0 && fdo_neigh_cache_count == 0);
 	assert(d1.refs == 1 && d2.refs == 1 && d1_other.refs == 1);
 	puts("ask_neigh_cache: OK");
 	return 0;

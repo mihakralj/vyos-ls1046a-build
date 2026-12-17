@@ -34,7 +34,7 @@ if [ "${1:-}" = "ask-mod" ]; then
         exit 1
     fi
     PKG_DIR="${PKG_DIR:-$WORKSPACE}"
-    BUILDER="$WORKSPACE/kernel/ask/oot-modules/ask/ci-build.sh"
+    BUILDER="$WORKSPACE/kernel/fdo/oot-modules/fdo/ci-build.sh"
     if [ ! -x "$BUILDER" ]; then
         echo "FATAL: $BUILDER missing or not executable"
         exit 1

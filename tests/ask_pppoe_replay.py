@@ -8,9 +8,9 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "kernel/ask/oot-modules/ask/ask_flow_offload.c"
-HW_SOURCE = ROOT / "kernel/ask/oot-modules/ask/ask_hw.c"
-HEADER = ROOT / "kernel/ask/oot-modules/ask/include/ask_internal.h"
+SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
+HW_SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
+HEADER = ROOT / "kernel/fdo/oot-modules/fdo/include/fdo_internal.h"
 HARNESS = ROOT / "tests/dut/ask_pppoe_replay.c"
 LIVE_HARNESS = ROOT / "tests/dut/ask_pppoe_live_path.c"
 
@@ -20,30 +20,30 @@ def test_pppoe_replay_respects_the_global_gate(tmp_path):
     hw = HW_SOURCE.read_text()
     protocols = [
         line for line in HEADER.read_text().splitlines()
-        if line.startswith(("#define ASK_FLOW_L3_IPV4 ", "#define ASK_FLOW_L3_IPV6 "))
+        if line.startswith(("#define FDO_FLOW_L3_IPV4 ", "#define FDO_FLOW_L3_IPV6 "))
     ]
     assert len(protocols) == 2
     (tmp_path / "ask_flow_protocols.h").write_text("\n".join(protocols) + "\n")
     pieces = []
-    for prefix in ("static u8 ask_hw_port_family_get(",
-                   "static void ask_hw_set_family_locked(",
-                   "int ask_hw_flow_family_ok(",
-                   "void ask_hw_offload_set_family(",
-                   "int ask_hw_flow_policy_snapshot("):
+    for prefix in ("static u8 fdo_hw_port_family_get(",
+                   "static void fdo_hw_set_family_locked(",
+                   "int fdo_hw_flow_family_ok(",
+                   "void fdo_hw_offload_set_family(",
+                   "int fdo_hw_flow_policy_snapshot("):
         start = hw.index(prefix)
         end = hw.index("\n}\n", start) + len("\n}\n")
         pieces.append(hw[start:end])
     (tmp_path / "ask_hw_flow_family_body.h").write_text("\n".join(pieces))
-    start = hw.index("int ask_hw_flow_publish_begin(")
+    start = hw.index("int fdo_hw_flow_publish_begin(")
     end = hw.index("\n/*\n * Control punt", start)
     guard = hw[start:end]
     guard_header = tmp_path / "ask_hw_publish_body.h"
     guard_header.write_text(guard)
-    start = source.index("static int ask_fe_flow_insert(",
+    start = source.index("static int fdo_fe_flow_insert(",
                          source.index("/* F-109: Direct kernel API"))
     end = source.index("\n/*\n * Fix B:", start)
     (tmp_path / "ask_fe_insert_body.h").write_text(source[start:end])
-    start = source.index("static bool ask_pppoe_port_armed(int ifindex, u8 l3_proto)\n{")
+    start = source.index("static bool fdo_pppoe_port_armed(int ifindex, u8 l3_proto)\n{")
     end = source.index("\n/*\n * G3", start)
     (tmp_path / "ask_pppoe_port_body.h").write_text(source[start:end])
     binary = tmp_path / "ask_pppoe_replay"
@@ -55,11 +55,11 @@ def test_pppoe_replay_respects_the_global_gate(tmp_path):
     subprocess.run(command, check=True)
     subprocess.run([str(binary)], check=True, timeout=30)
 
-    family = "rc = ask_hw_flow_family_ok(key->port_id, key);"
-    epoch = ("ask_hw_family_changed[key->port_id]\n"
-             "\t\t[key->l3_proto == ASK_FLOW_L3_IPV6] > key->family_policy_seq")
-    exhausted = "if (ask_hw_family_seq_exhausted) {"
-    enq = "if (ask_hw_get_enq_fe_off() != enq_off) {"
+    family = "rc = fdo_hw_flow_family_ok(key->port_id, key);"
+    epoch = ("fdo_hw_family_changed[key->port_id]\n"
+             "\t\t[key->l3_proto == FDO_FLOW_L3_IPV6] > key->family_policy_seq")
+    exhausted = "if (fdo_hw_family_seq_exhausted) {"
+    enq = "if (fdo_hw_get_enq_fe_off() != enq_off) {"
     acquired = "*fm = h->fman;\n\treturn 0;"
     release = "mutex_unlock(&guard->lock);\n\tmodule_put(THIS_MODULE);"
     for text in (family, epoch, exhausted, enq, acquired, release):
@@ -83,23 +83,23 @@ def build_live_path_harness(tmp_path, mutation=None):
     source = SOURCE.read_text()
     header = HEADER.read_text()
 
-    start = header.index("struct ask_pppoe_info {")
+    start = header.index("struct fdo_pppoe_info {")
     end = header.index("\n};", start) + len("\n};")
     (tmp_path / "ask_pppoe_info.h").write_text(header[start:end])
 
-    start = source.index("static bool ask_tuple_has_pppoe(")
-    end = source.index("\nEXPORT_SYMBOL_GPL(ask_flow_cookie_pppoe);", start)
+    start = source.index("static bool fdo_tuple_has_pppoe(")
+    end = source.index("\nEXPORT_SYMBOL_GPL(fdo_flow_cookie_pppoe);", start)
     (tmp_path / "ask_pppoe_cookie_body.h").write_text(source[start:end])
 
-    start = source.index("static bool ask_pppoe_port_armed(int ifindex, u8 l3_proto)\n{")
+    start = source.index("static bool fdo_pppoe_port_armed(int ifindex, u8 l3_proto)\n{")
     end = source.index("\n/*\n * G3", start)
     (tmp_path / "ask_pppoe_port_body.h").write_text(source[start:end])
 
-    start = source.index("static bool ask_pppoe_path_current(")
+    start = source.index("static bool fdo_pppoe_path_current(")
     end = source.index("\n/* ------------------------------------------------------------------------- */", start)
     path = source[start:end]
     if mutation == "epoch":
-        old = "!ask_pppoe_session_is_current(key->pppoe_session_epoch)"
+        old = "!fdo_pppoe_session_is_current(key->pppoe_session_epoch)"
         assert path.count(old) == 1
         path = path.replace(old, "false")
     elif mutation == "sid":
@@ -108,22 +108,22 @@ def build_live_path_harness(tmp_path, mutation=None):
         path = path.replace(old, "false")
     (tmp_path / "ask_pppoe_path_body.h").write_text(path)
 
-    start = source.index("static int ask_fe_flow_insert(",
+    start = source.index("static int fdo_fe_flow_insert(",
                          source.index("/* F-109: Direct kernel API"))
     end = source.index("\n/*\n * Fix B:", start)
     insert = source[start:end]
     if mutation == "publication":
-        old = "!ask_pppoe_path_current(key)"
+        old = "!fdo_pppoe_path_current(key)"
         assert insert.count(old) == 1
         insert = insert.replace(old, "false")
     (tmp_path / "ask_fe_insert_body.h").write_text(insert)
 
-    start = source.index("static int ask_flow_fe_install(")
-    end = source.index("\nstatic bool ask_flow_token_is_current(", start)
+    start = source.index("static int fdo_flow_fe_install(")
+    end = source.index("\nstatic bool fdo_flow_token_is_current(", start)
     (tmp_path / "ask_flow_fe_install_body.h").write_text(source[start:end])
-    start = source.index("static int ask_neigh_republish(",
+    start = source.index("static int fdo_neigh_republish(",
                          source.index(" * A14: publish one cookie"))
-    end = source.index("\n/*\n * ask_flow_neigh_mac_changed", start)
+    end = source.index("\n/*\n * fdo_flow_neigh_mac_changed", start)
     (tmp_path / "ask_neigh_republish_body.h").write_text(source[start:end])
 
     binary = tmp_path / "ask_pppoe_live_path"

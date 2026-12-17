@@ -249,7 +249,7 @@ for package in $packages; do
       # MUST bust the kernel cache, otherwise a stale ask-modules-*.deb would
       # be replayed on a hit (cf. the kernel/common staleness trap, run
       # 26488626587). Hashing this script itself also covers the OOT build env.
-      git -C "$GITHUB_WORKSPACE" ls-files -z -- kernel/ask/oot-modules | (cd "$GITHUB_WORKSPACE" && xargs -0 -r cat)
+      git -C "$GITHUB_WORKSPACE" ls-files -z -- kernel/fdo/oot-modules | (cd "$GITHUB_WORKSPACE" && xargs -0 -r cat)
       cat "$GITHUB_WORKSPACE/bin/ci-build-packages.sh" 2>/dev/null
       # F-217: fold the persistent module-signing key's cert into the hash. The
       # kernel embeds this key's cert (CONFIG_MODULE_SIG_KEY) and ask.ko is
@@ -263,7 +263,7 @@ for package in $packages; do
       # build of the same tree reuse one cache entry (run 49709483926 shipped
       # the KUnit kernel of run 49707485343).
       printf "KUNIT=%s KASAN=%s\n" "${KUNIT:-false}" "${KASAN:-false}"
-      find "$GITHUB_WORKSPACE/kernel/ask/kernel-config" "$GITHUB_WORKSPACE/kernel/ask/kasan-config" -type f -print0 2>/dev/null | sort -z | xargs -0 cat 2>/dev/null
+      find "$GITHUB_WORKSPACE/kernel/fdo/kernel-config" "$GITHUB_WORKSPACE/kernel/fdo/kasan-config" -type f -print0 2>/dev/null | sort -z | xargs -0 cat 2>/dev/null
     } | sha256sum | cut -c1-16)
     KERNEL_CACHE_ROOT="${RUNNER_TOOL_CACHE:-/tmp}/linux-kernel-cache"
     mkdir -p "$KERNEL_CACHE_ROOT"
@@ -885,7 +885,7 @@ for package in $packages; do
     #
     # Userspace components (askd, ask-load, libask_fci) are not yet
     # implemented — see specs/ask2-rewrite-spec.md §§4–9.
-    ASK_OOT_BUILDER="$GITHUB_WORKSPACE/kernel/ask/oot-modules/ask/ci-build.sh"
+    ASK_OOT_BUILDER="$GITHUB_WORKSPACE/kernel/fdo/oot-modules/fdo/ci-build.sh"
     if [ -n "$KSRC" ] && [ -x "$ASK_OOT_BUILDER" ]; then
       KSRC_ABS_ASK="$(cd "$KSRC" && pwd)"
       echo "### single-image: building ASK2 OOT kernel modules (ask.ko, dormant)"

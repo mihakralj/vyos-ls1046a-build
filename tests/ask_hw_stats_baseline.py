@@ -1,4 +1,4 @@
-"""Host regression for ask_flow_set_hw_stats() (ask_flow.c) with the F-315 stats cache.
+"""Host regression for fdo_flow_set_hw_stats() (fdo_flow.c) with the F-315 stats cache.
 
 A cached counter read can be older than a previous direct read: it must report no change and keep the
 baseline, so the next fresh read does not count the gap twice (tests/dut/ask_hw_stats_baseline.c).
@@ -12,12 +12,12 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "kernel/ask/oot-modules/ask/ask_flow.c"
+SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow.c"
 
 
 def body():
     src = SOURCE.read_text()
-    start = src.index("void ask_flow_set_hw_stats(")
+    start = src.index("void fdo_flow_set_hw_stats(")
     end = src.index("\n}\n", start) + 3
     return src[start:end]
 

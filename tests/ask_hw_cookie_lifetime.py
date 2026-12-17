@@ -8,19 +8,19 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "kernel/ask/oot-modules/ask/ask_hw.c"
+SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
 HARNESS = ROOT / "tests/dut/ask_hw_cookie_lifetime.c"
 
 
 def test_sink_lookup_pins_cookie_against_immediate_free(tmp_path):
     source = SOURCE.read_text()
-    start = source.index("struct ask_hw_flow_cookie *\nask_hw_cookie_lookup(")
-    end = source.index("EXPORT_SYMBOL_GPL(ask_hw_cookie_free);", start)
-    end += len("EXPORT_SYMBOL_GPL(ask_hw_cookie_free);")
-    getter_start = source.index("int ask_hw_flow_get_sink_fqid(")
-    getter_end = source.index("EXPORT_SYMBOL_GPL(ask_hw_flow_get_sink_fqid);",
+    start = source.index("struct fdo_hw_flow_cookie *\nfdo_hw_cookie_lookup(")
+    end = source.index("EXPORT_SYMBOL_GPL(fdo_hw_cookie_free);", start)
+    end += len("EXPORT_SYMBOL_GPL(fdo_hw_cookie_free);")
+    getter_start = source.index("int fdo_hw_flow_get_sink_fqid(")
+    getter_end = source.index("EXPORT_SYMBOL_GPL(fdo_hw_flow_get_sink_fqid);",
                               getter_start)
-    getter_end += len("EXPORT_SYMBOL_GPL(ask_hw_flow_get_sink_fqid);")
+    getter_end += len("EXPORT_SYMBOL_GPL(fdo_hw_flow_get_sink_fqid);")
     (tmp_path / "ask_hw_cookie_body.h").write_text(
         source[start:end] + "\n" + source[getter_start:getter_end]
     )

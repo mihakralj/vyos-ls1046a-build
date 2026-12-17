@@ -17,7 +17,7 @@ typedef uint64_t u64;
 #define THIS_MODULE NULL
 #define EXPORT_SYMBOL_GPL(x)
 #define pr_info_once(...) ((void)0)
-#define ask_pr_err(...) ((void)0)
+#define fdo_pr_err(...) ((void)0)
 #define pr_err(...) ((void)0)
 #define pr_warn(...) ((void)0)
 #define module_param_cb(name, ops, arg, perm)
@@ -46,13 +46,13 @@ static int kstrtobool(const char *val, bool *result)
 
 static bool allow_module_get = true;
 static int module_refs;
-static bool ask_hw_ready = true;
+static bool fdo_hw_ready = true;
 static int nat44_flush_calls, nat66_flush_calls, v6_frag_flush_calls;
 static int nat44_flush_rc, nat66_flush_rc, v6_frag_flush_rc;
 static bool flow_table_present = true;
 
 struct mutex { bool held; };
-static struct mutex ask_killswitch_mutex;
+static struct mutex fdo_killswitch_mutex;
 static void mutex_lock(struct mutex *m) { assert(!m->held); m->held = true; }
 static void mutex_unlock(struct mutex *m) { assert(m->held); m->held = false; }
 
@@ -70,23 +70,23 @@ static void module_put(void *m)
 	assert(module_refs == 1);
 	module_refs--;
 }
-static void *ask_flow_default_table(void)
+static void *fdo_flow_default_table(void)
 {
 	return flow_table_present ? (void *)1 : NULL;
 }
-static bool ask_hw_is_ready(void) { return ask_hw_ready; }
+static bool fdo_hw_is_ready(void) { return fdo_hw_ready; }
 
-static int ask_flow_nat44_flush(void)
+static int fdo_flow_nat44_flush(void)
 {
 	nat44_flush_calls++;
 	return nat44_flush_rc;
 }
-static int ask_flow_nat66_flush(void)
+static int fdo_flow_nat66_flush(void)
 {
 	nat66_flush_calls++;
 	return nat66_flush_rc;
 }
-static int ask_flow_v6_frag_flush_sync(void)
+static int fdo_flow_v6_frag_flush_sync(void)
 {
 	v6_frag_flush_calls++;
 	return v6_frag_flush_rc;
@@ -128,36 +128,36 @@ static void check_switch(int (*setter)(const char *, const struct kernel_param *
 
 	/* Before ready -> toggles without flushing (even if flow table exists). */
 	(void)uses_table;
-	ask_hw_ready = false;
+	fdo_hw_ready = false;
 	assert(setter("0", &kp) == 0 && !*state && *flush_calls == 3);
 	assert(setter(NULL, &kp) == 0 && *state && *flush_calls == 3);
-	ask_hw_ready = true;
+	fdo_hw_ready = true;
 }
 
 int main(void)
 {
-	check_switch(ask_nat44_offload_set, &ask_nat44_offload,
-		     &ask_nat44_disable_incomplete,
+	check_switch(fdo_nat44_offload_set, &fdo_nat44_offload,
+		     &fdo_nat44_disable_incomplete,
 		     &nat44_flush_calls, &nat44_flush_rc, false);
-	check_switch(ask_nat66_offload_set, &ask_nat66_offload,
-		     &ask_nat66_disable_incomplete,
+	check_switch(fdo_nat66_offload_set, &fdo_nat66_offload,
+		     &fdo_nat66_disable_incomplete,
 		     &nat66_flush_calls, &nat66_flush_rc, false);
 	/* Vendor NXP ASK parity: ipv6_hw_frag defaults ON (=1); opt-out 1->0 flushes
 	 * live records, and a subsequent 0->0 write must be a no-op (no extra flush). */
-	assert(ask_ipv6_hw_frag);
-	check_switch(ask_ipv6_hw_frag_set, &ask_ipv6_hw_frag,
-		     &ask_ipv6_hw_frag_disable_incomplete,
+	assert(fdo_ipv6_hw_frag);
+	check_switch(fdo_ipv6_hw_frag_set, &fdo_ipv6_hw_frag,
+		     &fdo_ipv6_hw_frag_disable_incomplete,
 		     &v6_frag_flush_calls, &v6_frag_flush_rc, true);
 	{
-		struct kernel_param kp = { .arg = &ask_ipv6_hw_frag };
+		struct kernel_param kp = { .arg = &fdo_ipv6_hw_frag };
 		int prev_flushes = v6_frag_flush_calls;
-		assert(ask_ipv6_hw_frag_set("0", &kp) == 0 && !ask_ipv6_hw_frag);
+		assert(fdo_ipv6_hw_frag_set("0", &kp) == 0 && !fdo_ipv6_hw_frag);
 		assert(v6_frag_flush_calls == prev_flushes + 1);
-		assert(ask_ipv6_hw_frag_set("0", &kp) == 0 && !ask_ipv6_hw_frag);
+		assert(fdo_ipv6_hw_frag_set("0", &kp) == 0 && !fdo_ipv6_hw_frag);
 		assert(v6_frag_flush_calls == prev_flushes + 1);
-		assert(ask_ipv6_hw_frag_set("1", &kp) == 0 && ask_ipv6_hw_frag);
+		assert(fdo_ipv6_hw_frag_set("1", &kp) == 0 && fdo_ipv6_hw_frag);
 	}
-	assert(!ask_killswitch_mutex.held);
+	assert(!fdo_killswitch_mutex.held);
 	puts("ask_nat_frag_kill_switch: OK");
 	return 0;
 }

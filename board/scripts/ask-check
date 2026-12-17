@@ -173,11 +173,11 @@ fi
 
 if [ "$IS_ROOT" -eq 1 ] && [ -r /proc/kallsyms ]; then
     required_symbols=(
-        ask_intent_lower
-        ask_flow_gen_next
-        ask_flow_insert_owned
-        ask_flow_remove_owned
-        ask_hw_flow_preflight
+        fdo_intent_lower
+        fdo_flow_gen_next
+        fdo_flow_insert_owned
+        fdo_flow_remove_owned
+        fdo_hw_flow_preflight
         fman_pcd_fe_engage
         fman_pcd_fe_disengage
         fman_pcd_fe_flow_add

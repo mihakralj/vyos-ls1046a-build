@@ -23,15 +23,15 @@ typedef uint32_t __be32;
 #define ETH_ALEN 6
 #define VLAN_VID_MASK 0x0fff
 #define GFP_ATOMIC 0
-#define ASK_FLOW_PENDING_MAX 4096
-#define ASK_VLANF_POP 1
-#define ASK_VLANF_PUSH 2
-#define ASK_VLANF_PPPOE_STRIP 4
-#define ASK_VLANF_PPPOE_INSERT 8
+#define FDO_FLOW_PENDING_MAX 4096
+#define FDO_VLANF_POP 1
+#define FDO_VLANF_PUSH 2
+#define FDO_VLANF_PPPOE_STRIP 4
+#define FDO_VLANF_PPPOE_INSERT 8
 #include "ask_flow_protocols.h"
 #define ASK_FAM_V4 1
 #define ASK_FAM_V6 2
-#define ASK_HW_MAX_PORTS 1
+#define FDO_HW_MAX_PORTS 1
 #define FMAN_PCD_FE_PROFILE_ROUTED 0
 #define THIS_MODULE NULL
 #define pppoe_ifindex proto.pppoe.ifindex
@@ -44,7 +44,7 @@ static unsigned int error_logs;
 #define pr_warn_ratelimited(...) ((void)0)
 #define pr_err_ratelimited(...) (error_logs++)
 #define pr_err(...) (error_logs++)
-#define ask_pr_err(...) (error_logs++)
+#define fdo_pr_err(...) (error_logs++)
 
 struct list_head { struct list_head *next, *prev; };
 #define LIST_HEAD(n) struct list_head n = { &(n), &(n) }
@@ -116,7 +116,7 @@ static void atomic_inc(atomic_t *v) { atomic_fetch_add(&v->value, 1); }
 static void *kzalloc(size_t n, int flags) { return calloc(1, n); }
 static void kfree(void *p) { free(p); }
 
-struct ask_flow_key {
+struct fdo_flow_key {
 	u8 l3_proto, l4_proto, port_id, vlan_edit_flags, nat_flags, table_idx;
 	__be16 vlan_push_tci, vlan_push_tpid;
 	u8 next_hop_mac[ETH_ALEN], egress_mac[ETH_ALEN];
@@ -124,41 +124,41 @@ struct ask_flow_key {
 	u8 nh_ip[16];
 	u64 family_policy_seq;
 };
-enum ask_hw_dir { ASK_DIR_FWD };
-struct ask_flow_table { int unused; };
-struct ask_flow { int unused; };
-static struct ask_flow_table table;
+enum fdo_hw_dir { ASK_DIR_FWD };
+struct fdo_flow_table { int unused; };
+struct fdo_flow { int unused; };
+static struct fdo_flow_table table;
 static unsigned long jiffies;
 static atomic_bool vlan_armed = ATOMIC_VAR_INIT(true);
 static atomic_bool pppoe_armed = ATOMIC_VAR_INIT(true);
 static atomic_bool nat44_armed = ATOMIC_VAR_INIT(true);
 static atomic_bool pppoe_port_armed = ATOMIC_VAR_INIT(true);
-static u8 ask_hw_port_family[64];
-static u64 ask_hw_family_seq = 1;
-static u64 ask_hw_family_changed[64][2];
-static bool ask_hw_family_seq_exhausted;
-static unsigned long ask_hw_port_l2_only[4];
-static u8 ask_hw_get_udp_class(u8 port) { (void)port; return 0; }
+static u8 fdo_hw_port_family[64];
+static u64 fdo_hw_family_seq = 1;
+static u64 fdo_hw_family_changed[64][2];
+static bool fdo_hw_family_seq_exhausted;
+static unsigned long fdo_hw_port_l2_only[4];
+static u8 fdo_hw_get_udp_class(u8 port) { (void)port; return 0; }
 struct fman { int unused; };
-struct ask_hw_port {
+struct fdo_hw_port {
 	bool in_use, offload_engaged, module_pinned, fe_retained;
 	bool teardown_in_progress;
 	u8 port_id, engaged_profile;
 };
-struct ask_hw_pcd {
+struct fdo_hw_pcd {
 	struct mutex lock;
 	struct fman *fman;
-	struct ask_hw_port port[ASK_HW_MAX_PORTS];
+	struct fdo_hw_port port[FDO_HW_MAX_PORTS];
 };
 static struct fman fm;
-static struct ask_hw_pcd hardware = {
+static struct fdo_hw_pcd hardware = {
 	.lock = { .native = PTHREAD_MUTEX_INITIALIZER },
 	.fman = &fm,
 	.port = { { .in_use = true, .offload_engaged = true, .module_pinned = true,
 		    .port_id = 0x10, .engaged_profile = FMAN_PCD_FE_PROFILE_ROUTED } },
 };
-static struct ask_hw_pcd *ask_hw_pcd_inst = &hardware;
-static bool ask_hw_ready = true;
+static struct fdo_hw_pcd *fdo_hw_pcd_inst = &hardware;
+static bool fdo_hw_ready = true;
 static atomic_int module_refs;
 static bool try_module_get(void *module)
 {
@@ -170,22 +170,22 @@ static void module_put(void *module)
 	assert(atomic_fetch_sub(&module_refs, 1) > 0);
 }
 static bool test_bit(u8 port, const unsigned long *map) { return false; }
-static unsigned long ask_hw_get_enq_fe_off(void) { return 1; }
+static unsigned long fdo_hw_get_enq_fe_off(void) { return 1; }
 #include "pending_policy.h"
 
-static bool ask_hw_vlan_offload_armed(void) { return atomic_load(&vlan_armed); }
-static bool ask_hw_pppoe_offload_armed(void) { return atomic_load(&pppoe_armed); }
-static bool ask_hw_nat44_offload_armed(void) { return atomic_load(&nat44_armed); }
-static bool ask_pppoe_port_armed(int ifindex, u8 l3_proto)
+static bool fdo_hw_vlan_offload_armed(void) { return atomic_load(&vlan_armed); }
+static bool fdo_hw_pppoe_offload_armed(void) { return atomic_load(&pppoe_armed); }
+static bool fdo_hw_nat44_offload_armed(void) { return atomic_load(&nat44_armed); }
+static bool fdo_pppoe_port_armed(int ifindex, u8 l3_proto)
 {
-	unsigned int family = l3_proto == ASK_FLOW_L3_IPV4 ? ASK_FAM_V4 :
-			      l3_proto == ASK_FLOW_L3_IPV6 ? ASK_FAM_V6 : 0;
+	unsigned int family = l3_proto == FDO_FLOW_L3_IPV4 ? ASK_FAM_V4 :
+			      l3_proto == FDO_FLOW_L3_IPV6 ? ASK_FAM_V6 : 0;
 
 	return ifindex == 7 && atomic_load(&pppoe_port_armed) &&
-	       (READ_ONCE(ask_hw_port_family[0x10]) & family);
+	       (READ_ONCE(fdo_hw_port_family[0x10]) & family);
 }
-static struct ask_flow_table *ask_flow_default_table(void) { return &table; }
-static bool ask_flow_gen_is_current(struct ask_flow_table *t, u64 cookie,
+static struct fdo_flow_table *fdo_flow_default_table(void) { return &table; }
+static bool fdo_flow_gen_is_current(struct fdo_flow_table *t, u64 cookie,
 				    u64 generation)
 {
 	return t == &table && cookie && generation;
@@ -200,7 +200,7 @@ static bool detached, resume_worker;
 static void spin_unlock_mock(pthread_mutex_t *m)
 {
 	assert(!pthread_mutex_unlock(m));
-	if (m != &ask_flow_pending_lock || !watching_detach || already_paused)
+	if (m != &fdo_flow_pending_lock || !watching_detach || already_paused)
 		return;
 	already_paused = true;
 	assert(!pthread_mutex_lock(&event_lock));
@@ -216,21 +216,21 @@ static atomic_bool live_pppoe;
 static bool first_resolution_empty, pause_resolution, resolution_entered;
 static bool release_resolution, pause_publication, publication_entered;
 static bool release_publication;
-static bool ask_policy_epoch_is_current(u64 epoch)
+static bool fdo_policy_epoch_is_current(u64 epoch)
 {
 	return epoch != 0;
 }
-static u64 ask_neigh_epoch_read(int ifindex, u8 l3_proto, const u8 *ip)
+static u64 fdo_neigh_epoch_read(int ifindex, u8 l3_proto, const u8 *ip)
 {
 	(void)ifindex; (void)l3_proto; (void)ip;
 	return 1;
 }
-static int ask_neigh_republish(struct ask_flow_table *t, u64 cookie,
-			       const struct ask_flow_key *key, u32 oif,
-			       u32 action_flags, enum ask_hw_dir dir,
+static int fdo_neigh_republish(struct fdo_flow_table *t, u64 cookie,
+			       const struct fdo_flow_key *key, u32 oif,
+			       u32 action_flags, enum fdo_hw_dir dir,
 			       u64 generation, u64 policy_epoch)
 {
-	lockdep_assert_held(&ask_flow_lifecycle_lock);
+	lockdep_assert_held(&fdo_flow_lifecycle_lock);
 	assert(t == &table && cookie && generation && policy_epoch);
 	if (pause_publication) {
 		assert(!pthread_mutex_lock(&event_lock));
@@ -241,18 +241,18 @@ static int ask_neigh_republish(struct ask_flow_table *t, u64 cookie,
 		assert(!pthread_mutex_unlock(&event_lock));
 	}
 	atomic_fetch_add(&publications, 1);
-	if (key->vlan_edit_flags & (ASK_VLANF_PPPOE_STRIP | ASK_VLANF_PPPOE_INSERT))
+	if (key->vlan_edit_flags & (FDO_VLANF_PPPOE_STRIP | FDO_VLANF_PPPOE_INSERT))
 		atomic_store(&live_pppoe, true);
 	return 0;
 }
-static int ask_neigh_republish_fenced(struct ask_flow_table *t, u64 cookie,
-				      const struct ask_flow_key *key, u32 oif,
-				      u32 action_flags, enum ask_hw_dir dir,
+static int fdo_neigh_republish_fenced(struct fdo_flow_table *t, u64 cookie,
+				      const struct fdo_flow_key *key, u32 oif,
+				      u32 action_flags, enum fdo_hw_dir dir,
 				      u64 generation, u64 policy_epoch,
 				      u64 neigh_epoch, bool check_neigh)
 {
 	(void)neigh_epoch; (void)check_neigh;
-	return ask_neigh_republish(t, cookie, key, oif, action_flags, dir,
+	return fdo_neigh_republish(t, cookie, key, oif, action_flags, dir,
 				   generation, policy_epoch);
 }
 
@@ -273,20 +273,20 @@ static int init_net, arp_tbl;
 #define EXPORT_SYMBOL_GPL(symbol)
 #define netdev_notifier_info_to_dev(ptr) (ptr)
 struct notifier_block { int unused; };
-static struct delayed_work ask_devchg_flush_work;
+static struct delayed_work fdo_devchg_flush_work;
 static unsigned int scheduled_work;
 static void schedule_work(struct work_struct *work) { scheduled_work++; }
-/* control work runs on the dedicated ASK queues (ask_ctrl_wq, or ask_walk_wq
+/* control work runs on the dedicated ASK queues (fdo_ctrl_wq, or fdo_walk_wq
  * for full-table walkers), never the system queue */
 struct workqueue_struct { int id; };
-static struct workqueue_struct ctrl_wq_storage, *ask_ctrl_wq = &ctrl_wq_storage;
-static struct workqueue_struct walk_wq_storage, *ask_walk_wq = &walk_wq_storage;
-#define ASK_WQ(wq) assert((wq) == ask_ctrl_wq || (wq) == ask_walk_wq)
+static struct workqueue_struct ctrl_wq_storage, *fdo_ctrl_wq = &ctrl_wq_storage;
+static struct workqueue_struct walk_wq_storage, *fdo_walk_wq = &walk_wq_storage;
+#define ASK_WQ(wq) assert((wq) == fdo_ctrl_wq || (wq) == fdo_walk_wq)
 #define queue_work(wq, w) (ASK_WQ(wq), schedule_work(w))
 #define queue_delayed_work(wq, w, d) (ASK_WQ(wq), schedule_delayed_work(w, d))
 static int devchg_queued[4];
 static unsigned int devchg_n;
-static void ask_devchg_queue(int ifindex)
+static void fdo_devchg_queue(int ifindex)
 {
 	if (devchg_n < 4)
 		devchg_queued[devchg_n++] = ifindex;
@@ -321,7 +321,7 @@ static bool is_zero_ether_addr(const u8 *mac)
 	static const u8 zero[ETH_ALEN];
 	return !memcmp(mac, zero, sizeof(zero));
 }
-static void ask_resolve_neigh_v4(struct net_device *dev, __be32 dst,
+static void fdo_resolve_neigh_v4(struct net_device *dev, __be32 dst,
 				 u8 *next, u8 *egress)
 {
 	int call = atomic_fetch_add(&resolve_calls, 1);
@@ -343,36 +343,36 @@ static void ask_resolve_neigh_v4(struct net_device *dev, __be32 dst,
 static unsigned int msecs_to_jiffies(unsigned int ms) { return ms; }
 static void schedule_delayed_work(struct delayed_work *work, unsigned int delay)
 {
-	if (work == &ask_devchg_flush_work)
+	if (work == &fdo_devchg_flush_work)
 		scheduled_work++;
 }
 
 #include "pending_workers.h"
 
-#define ASK_FE_CAP_VLAN		(1U << 0)
-#define ASK_FE_CAP_PPPOE	(1U << 1)
-static DEFINE_MUTEX(ask_fe_orphan_lock);
-static LIST_HEAD(ask_fe_orphans);
-static bool ask_fe_orphan_blocks_cap(u8 cap_mask)
+#define FDO_FE_CAP_VLAN		(1U << 0)
+#define FDO_FE_CAP_PPPOE	(1U << 1)
+static DEFINE_MUTEX(fdo_fe_orphan_lock);
+static LIST_HEAD(fdo_fe_orphans);
+static bool fdo_fe_orphan_blocks_cap(u8 cap_mask)
 {
 	bool blocked;
 
 	(void)cap_mask;
-	mutex_lock(&ask_fe_orphan_lock);
-	blocked = !list_empty(&ask_fe_orphans);
-	mutex_unlock(&ask_fe_orphan_lock);
+	mutex_lock(&fdo_fe_orphan_lock);
+	blocked = !list_empty(&fdo_fe_orphans);
+	mutex_unlock(&fdo_fe_orphan_lock);
 	return blocked;
 }
 static atomic_int withdrawal_calls;
 static int withdrawal_rc;
 static bool identity_lost;
 static bool pause_withdrawal, withdrawal_entered, release_withdrawal;
-static int ask_vlan_collect(struct ask_flow *flow, void *arg) { return 0; }
-static int ask_pppoe_collect(struct ask_flow *flow, void *arg) { return 0; }
-static int __ask_flow_flush_matching(int (*collect)(struct ask_flow *, void *),
+static int fdo_vlan_collect(struct fdo_flow *flow, void *arg) { return 0; }
+static int fdo_pppoe_collect(struct fdo_flow *flow, void *arg) { return 0; }
+static int __fdo_flow_flush_matching(int (*collect)(struct fdo_flow *, void *),
 				     const char *what, bool held, bool *lost)
 {
-	lockdep_assert_held(&ask_flow_lifecycle_lock);
+	lockdep_assert_held(&fdo_flow_lifecycle_lock);
 	assert(held);
 	atomic_fetch_add(&withdrawal_calls, 1);
 	if (pause_withdrawal) {
@@ -388,7 +388,7 @@ static int __ask_flow_flush_matching(int (*collect)(struct ask_flow *, void *),
 			atomic_store(&live_pppoe, false);
 		return withdrawal_rc;
 }
-static void ask_flow_flush_matching(int (*collect)(struct ask_flow *, void *),
+static void fdo_flow_flush_matching(int (*collect)(struct fdo_flow *, void *),
 				    const char *what)
 {
 	atomic_store(&live_pppoe, false);
@@ -399,7 +399,7 @@ static bool netif_is_bridge_master(const struct net_device *dev)
 	(void)dev;
 	return false;
 }
-static void ask_devchg_queue_bridge_lowers(struct net_device *br)
+static void fdo_devchg_queue_bridge_lowers(struct net_device *br)
 {
 	(void)br;
 }
@@ -411,43 +411,43 @@ static void ask_devchg_queue_bridge_lowers(struct net_device *br)
 static void set_family(u8 family)
 {
 	mutex_lock(&hardware.lock);
-	ask_hw_set_family_locked(0x10, family);
+	fdo_hw_set_family_locked(0x10, family);
 	mutex_unlock(&hardware.lock);
 }
 
 static void clear_pending(void)
 {
-	struct ask_flow_pending *p, *next;
+	struct fdo_flow_pending *p, *next;
 
-	mutex_lock(&ask_flow_lifecycle_lock);
-	spin_lock_bh(&ask_flow_pending_lock);
-	list_for_each_entry_safe(p, next, &ask_flow_pending_list, node) {
+	mutex_lock(&fdo_flow_lifecycle_lock);
+	spin_lock_bh(&fdo_flow_pending_lock);
+	list_for_each_entry_safe(p, next, &fdo_flow_pending_list, node) {
 		list_del(&p->node);
-		ask_flow_pending_count--;
+		fdo_flow_pending_count--;
 		kfree(p);
 	}
-	spin_unlock_bh(&ask_flow_pending_lock);
-	mutex_unlock(&ask_flow_lifecycle_lock);
-	assert(!ask_flow_pending_count);
+	spin_unlock_bh(&fdo_flow_pending_lock);
+	mutex_unlock(&fdo_flow_lifecycle_lock);
+	assert(!fdo_flow_pending_count);
 }
 
 static void reset_state(void)
 {
 	clear_pending();
-	ask_vlan_pending_epoch = ask_pppoe_pending_epoch = 0;
-	ask_pppoe_session_epoch = 0;
-	ask_pppoe_session_epoch_exhausted = false;
-	ask_pppoe_session_dirty = false;
-	ask_pppoe_events_live = true;
-	ask_vlan_withdraw_unresolved = ask_pppoe_withdraw_unresolved = false;
+	fdo_vlan_pending_epoch = fdo_pppoe_pending_epoch = 0;
+	fdo_pppoe_session_epoch = 0;
+	fdo_pppoe_session_epoch_exhausted = false;
+	fdo_pppoe_session_dirty = false;
+	fdo_pppoe_events_live = true;
+	fdo_vlan_withdraw_unresolved = fdo_pppoe_withdraw_unresolved = false;
 	atomic_store(&vlan_armed, true);
 	atomic_store(&pppoe_armed, true);
 	atomic_store(&pppoe_port_armed, true);
-	WRITE_ONCE(ask_hw_port_family[0x10], ASK_FAM_V4 | ASK_FAM_V6);
-	ask_hw_family_seq = 1;
-	memset(ask_hw_family_changed, 0, sizeof(ask_hw_family_changed));
-	ask_hw_family_seq_exhausted = false;
-	atomic_store(&ask_flow_pending_deferred.value, 0);
+	WRITE_ONCE(fdo_hw_port_family[0x10], ASK_FAM_V4 | ASK_FAM_V6);
+	fdo_hw_family_seq = 1;
+	memset(fdo_hw_family_changed, 0, sizeof(fdo_hw_family_changed));
+	fdo_hw_family_seq_exhausted = false;
+	atomic_store(&fdo_flow_pending_deferred.value, 0);
 	atomic_store(&publications, 0);
 	atomic_store(&resolve_calls, 0);
 	atomic_store(&live_pppoe, false);
@@ -467,37 +467,37 @@ static void reset_state(void)
 
 static void enqueue(u64 cookie, u64 generation, u8 flags)
 {
-	struct ask_flow_key key = { .l3_proto = ASK_FLOW_L3_IPV4,
+	struct fdo_flow_key key = { .l3_proto = FDO_FLOW_L3_IPV4,
 				    .l4_proto = IPPROTO_TCP, .port_id = 0x10,
 				    .vlan_edit_flags = flags };
 	u64 seq;
 
-	mutex_lock(&ask_flow_lifecycle_lock);
-	assert(!ask_hw_flow_policy_snapshot(&seq));
+	mutex_lock(&fdo_flow_lifecycle_lock);
+	assert(!fdo_hw_flow_policy_snapshot(&seq));
 	key.family_policy_seq = seq;
-	assert(!ask_flow_pending_enqueue(cookie, &key, 1, 0, device.ifindex,
+	assert(!fdo_flow_pending_enqueue(cookie, &key, 1, 0, device.ifindex,
 					 device.ifindex, 42, ASK_DIR_FWD, generation,
-					 device.ifindex, ask_pppoe_session_snapshot(), 1));
-	mutex_unlock(&ask_flow_lifecycle_lock);
+					 device.ifindex, fdo_pppoe_session_snapshot(), 1));
+	mutex_unlock(&fdo_flow_lifecycle_lock);
 }
 
 static void *resolved_worker(void *arg)
 {
 	watching_detach = true;
-	ask_flow_neigh_resolved(&device, 42);
+	fdo_flow_neigh_resolved(&device, 42);
 	return NULL;
 }
 
 static void *poll_worker(void *arg)
 {
 	watching_detach = true;
-	ask_flow_pending_poll_fn(NULL);
+	fdo_flow_pending_poll_fn(NULL);
 	return NULL;
 }
 
 static void *session_flush_worker(void *arg)
 {
-	ask_pppoe_flush_fn(NULL);
+	fdo_pppoe_flush_fn(NULL);
 	assert(!pthread_mutex_lock(&event_lock));
 	session_flush_done = true;
 	assert(!pthread_cond_broadcast(&event_cond));
@@ -509,7 +509,7 @@ static void *session_sync_worker(void *arg)
 {
 	int *result = arg;
 
-	*result = ask_flow_pppoe_flush_sync();
+	*result = fdo_flow_pppoe_flush_sync();
 	return NULL;
 }
 
@@ -517,7 +517,7 @@ static void notify_pppoe_down(void)
 {
 	struct net_device ppp = { .ifindex = 99, .type = ARPHRD_PPP };
 
-	assert(ask_pppoe_netdev_event(NULL, NETDEV_DOWN, &ppp) == NOTIFY_DONE);
+	assert(fdo_pppoe_netdev_event(NULL, NETDEV_DOWN, &ppp) == NOTIFY_DONE);
 	assert(scheduled_work);
 }
 
@@ -534,14 +534,14 @@ static bool detached_session_replay(bool poll, u8 flags, bool should_publish)
 	assert(!pthread_mutex_unlock(&event_lock));
 
 	notify_pppoe_down();
-	ask_pppoe_flush_fn(NULL);
+	fdo_pppoe_flush_fn(NULL);
 	assert(!pthread_mutex_lock(&event_lock));
 	resume_worker = true;
 	assert(!pthread_cond_broadcast(&event_cond));
 	assert(!pthread_mutex_unlock(&event_lock));
 	assert(!pthread_join(worker, NULL));
 	return atomic_load(&publications) == (should_publish ? 1 : 0) &&
-	       !ask_flow_pending_count;
+	       !fdo_flow_pending_count;
 }
 
 static bool session_during_publish(void)
@@ -550,7 +550,7 @@ static bool session_during_publish(void)
 	bool contended;
 
 	reset_state();
-	enqueue(1, 1, ASK_VLANF_PPPOE_STRIP);
+	enqueue(1, 1, FDO_VLANF_PPPOE_STRIP);
 	pause_publication = true;
 	assert(!pthread_create(&publisher, NULL, resolved_worker, NULL));
 	assert(!pthread_mutex_lock(&event_lock));
@@ -563,7 +563,7 @@ static bool session_during_publish(void)
 	assert(!pthread_mutex_unlock(&event_lock));
 
 	notify_pppoe_down();
-	watched_mutex = &ask_flow_lifecycle_lock;
+	watched_mutex = &fdo_flow_lifecycle_lock;
 	assert(!pthread_create(&flusher, NULL, session_flush_worker, NULL));
 	assert(!pthread_mutex_lock(&event_lock));
 	while (!mutex_contended && !session_flush_done)
@@ -584,7 +584,7 @@ static bool session_during_repark(void)
 	pthread_t worker;
 
 	reset_state();
-	enqueue(1, 1, ASK_VLANF_PPPOE_STRIP);
+	enqueue(1, 1, FDO_VLANF_PPPOE_STRIP);
 	first_resolution_empty = pause_resolution = true;
 	assert(!pthread_create(&worker, NULL, resolved_worker, NULL));
 	assert(!pthread_mutex_lock(&event_lock));
@@ -602,7 +602,7 @@ static bool session_during_repark(void)
 	assert(!pthread_cond_broadcast(&event_cond));
 	assert(!pthread_mutex_unlock(&event_lock));
 	assert(!pthread_join(worker, NULL));
-	return !atomic_load(&publications) && !ask_flow_pending_count;
+	return !atomic_load(&publications) && !fdo_flow_pending_count;
 }
 
 static bool session_withdrawal_admission(void)
@@ -610,33 +610,33 @@ static bool session_withdrawal_admission(void)
 	reset_state();
 	atomic_store(&live_pppoe, true);
 	notify_pppoe_down();
-	if (ask_pppoe_sessions_usable())
+	if (fdo_pppoe_sessions_usable())
 		return false;
 
 	withdrawal_rc = -ENOMEM;
-	ask_pppoe_flush_fn(NULL);
-	if (ask_pppoe_sessions_usable() || !atomic_load(&live_pppoe))
+	fdo_pppoe_flush_fn(NULL);
+	if (fdo_pppoe_sessions_usable() || !atomic_load(&live_pppoe))
 		return false;
-	enqueue(1, 1, ASK_VLANF_PPPOE_STRIP);
+	enqueue(1, 1, FDO_VLANF_PPPOE_STRIP);
 	enqueue(2, 1, 0);
-	ask_flow_pending_poll_fn(NULL);
-	if (atomic_load(&publications) != 1 || ask_flow_pending_count)
+	fdo_flow_pending_poll_fn(NULL);
+	if (atomic_load(&publications) != 1 || fdo_flow_pending_count)
 		return false;
 
 	atomic_store(&pppoe_armed, false);
 	withdrawal_rc = 0;
-	if (ask_flow_pppoe_flush_sync() || !ask_pppoe_sessions_usable() ||
+	if (fdo_flow_pppoe_flush_sync() || !fdo_pppoe_sessions_usable() ||
 	    atomic_load(&live_pppoe))
 		return false;
 	if (atomic_load(&withdrawal_calls) != 2)
 		return false;
-	ask_pppoe_flush_fn(NULL);
+	fdo_pppoe_flush_fn(NULL);
 	if (atomic_load(&withdrawal_calls) != 2)
 		return false;
 	atomic_store(&pppoe_armed, true);
-	enqueue(3, 1, ASK_VLANF_PPPOE_INSERT);
-	ask_flow_pending_poll_fn(NULL);
-	return atomic_load(&publications) == 2 && !ask_flow_pending_count;
+	enqueue(3, 1, FDO_VLANF_PPPOE_INSERT);
+	fdo_flow_pending_poll_fn(NULL);
+	return atomic_load(&publications) == 2 && !fdo_flow_pending_count;
 }
 
 static bool session_event_during_withdrawal(bool synchronous)
@@ -663,14 +663,14 @@ static bool session_event_during_withdrawal(bool synchronous)
 	assert(!pthread_cond_broadcast(&event_cond));
 	assert(!pthread_mutex_unlock(&event_lock));
 	assert(!pthread_join(flusher, NULL));
-	if (ask_pppoe_sessions_usable() || (synchronous && result != -EAGAIN))
+	if (fdo_pppoe_sessions_usable() || (synchronous && result != -EAGAIN))
 		return false;
 
 	pause_withdrawal = false;
-	ask_pppoe_flush_fn(NULL);
-	if (!ask_pppoe_sessions_usable())
+	fdo_pppoe_flush_fn(NULL);
+	if (!fdo_pppoe_sessions_usable())
 		return false;
-	return !synchronous || !ask_flow_pppoe_flush_sync();
+	return !synchronous || !fdo_flow_pppoe_flush_sync();
 }
 
 static bool session_port_family_disable_reenable(void)
@@ -680,7 +680,7 @@ static bool session_port_family_disable_reenable(void)
 
 	reset_state();
 	atomic_store(&live_pppoe, true);
-	enqueue(1, 1, ASK_VLANF_PPPOE_STRIP);
+	enqueue(1, 1, FDO_VLANF_PPPOE_STRIP);
 	set_family(ASK_FAM_V4 | ASK_FAM_V6);
 	assert(!scheduled_work);
 	assert(!pthread_create(&worker, NULL, poll_worker, NULL));
@@ -691,16 +691,16 @@ static bool session_port_family_disable_reenable(void)
 
 	set_family(ASK_FAM_V6);
 	set_family(ASK_FAM_V4 | ASK_FAM_V6);
-	fenced = !ask_pppoe_sessions_usable() &&
-		 ask_pppoe_session_epoch == 1 && scheduled_work == 1;
-	ask_pppoe_flush_fn(NULL);
+	fenced = !fdo_pppoe_sessions_usable() &&
+		 fdo_pppoe_session_epoch == 1 && scheduled_work == 1;
+	fdo_pppoe_flush_fn(NULL);
 	assert(!pthread_mutex_lock(&event_lock));
 	resume_worker = true;
 	assert(!pthread_cond_broadcast(&event_cond));
 	assert(!pthread_mutex_unlock(&event_lock));
 	assert(!pthread_join(worker, NULL));
 	return fenced && !atomic_load(&live_pppoe) &&
-	       !atomic_load(&publications) && !ask_flow_pending_count;
+	       !atomic_load(&publications) && !fdo_flow_pending_count;
 }
 
 static void invalidate_family_policy(void)
@@ -726,7 +726,7 @@ static bool detached_family_replay(bool poll)
 	assert(!pthread_cond_broadcast(&event_cond));
 	assert(!pthread_mutex_unlock(&event_lock));
 	assert(!pthread_join(worker, NULL));
-	return !atomic_load(&publications) && !ask_flow_pending_count;
+	return !atomic_load(&publications) && !fdo_flow_pending_count;
 }
 
 static bool family_during_repark(void)
@@ -751,8 +751,8 @@ static bool family_during_repark(void)
 	assert(!pthread_cond_broadcast(&event_cond));
 	assert(!pthread_mutex_unlock(&event_lock));
 	assert(!pthread_join(worker, NULL));
-	return !atomic_load(&publications) && !ask_flow_pending_count &&
-	       atomic_load(&ask_flow_pending_deferred.value) == 1;
+	return !atomic_load(&publications) && !fdo_flow_pending_count &&
+	       atomic_load(&fdo_flow_pending_deferred.value) == 1;
 }
 
 static bool detached_replay(bool poll, u8 flags, bool disable_pppoe,
@@ -772,11 +772,11 @@ static bool detached_replay(bool poll, u8 flags, bool disable_pppoe,
 
 	if (disable_pppoe) {
 		atomic_store(&pppoe_armed, false);
-		rc = ask_flow_pppoe_flush_sync();
+		rc = fdo_flow_pppoe_flush_sync();
 		atomic_store(&pppoe_armed, true);
 	} else {
 		atomic_store(&vlan_armed, false);
-		rc = ask_flow_vlan_flush();
+		rc = fdo_flow_vlan_flush();
 		atomic_store(&vlan_armed, true);
 	}
 	assert(!rc);
@@ -786,112 +786,112 @@ static bool detached_replay(bool poll, u8 flags, bool disable_pppoe,
 	assert(!pthread_mutex_unlock(&event_lock));
 	assert(!pthread_join(worker, NULL));
 	return atomic_load(&publications) == (should_publish ? 1 : 0) &&
-	       !ask_flow_pending_count;
+	       !fdo_flow_pending_count;
 }
 
 static void test_queue_and_failure(void)
 {
-	struct ask_flow_pending *p;
+	struct fdo_flow_pending *p;
 	struct list_head retained_orphan;
-	struct ask_flow_key key = { .l3_proto = ASK_FLOW_L3_IPV4,
+	struct fdo_flow_key key = { .l3_proto = FDO_FLOW_L3_IPV4,
 				    .l4_proto = IPPROTO_TCP, .port_id = 0x10,
-				    .vlan_edit_flags = ASK_VLANF_PPPOE_INSERT };
+				    .vlan_edit_flags = FDO_VLANF_PPPOE_INSERT };
 	struct net_device non_ppp = { .ifindex = 8 };
 	struct net_device ppp = { .ifindex = 99, .type = ARPHRD_PPP };
 	u64 old_session_epoch, family_seq;
 
 	reset_state();
-	enqueue(1, 1, ASK_VLANF_PPPOE_STRIP);
-	enqueue(2, 1, ASK_VLANF_PUSH);
+	enqueue(1, 1, FDO_VLANF_PPPOE_STRIP);
+	enqueue(2, 1, FDO_VLANF_PUSH);
 	enqueue(3, 1, 0);
-	enqueue(4, 1, ASK_VLANF_PUSH | ASK_VLANF_PPPOE_INSERT);
+	enqueue(4, 1, FDO_VLANF_PUSH | FDO_VLANF_PPPOE_INSERT);
 	atomic_store(&pppoe_armed, false);
 	withdrawal_rc = -ENOMEM;
-	assert(ask_flow_pppoe_flush_sync() == -ENOMEM);
-	assert(ask_pppoe_pending_epoch == 1 && ask_flow_pending_count == 2);
+	assert(fdo_flow_pppoe_flush_sync() == -ENOMEM);
+	assert(fdo_pppoe_pending_epoch == 1 && fdo_flow_pending_count == 2);
 	atomic_store(&pppoe_armed, true);
 	atomic_store(&vlan_armed, false);
 	withdrawal_rc = 0;
-	assert(!ask_flow_vlan_flush());
-	assert(ask_vlan_pending_epoch == 1 && ask_flow_pending_count == 1);
-	p = list_entry(ask_flow_pending_list.next, struct ask_flow_pending, node);
+	assert(!fdo_flow_vlan_flush());
+	assert(fdo_vlan_pending_epoch == 1 && fdo_flow_pending_count == 1);
+	p = list_entry(fdo_flow_pending_list.next, struct fdo_flow_pending, node);
 	assert(p->cookie == 3 && !p->key.vlan_edit_flags);
-	mutex_lock(&ask_flow_lifecycle_lock);
-	assert(ask_flow_pending_eligible(p));
-	mutex_unlock(&ask_flow_lifecycle_lock);
+	mutex_lock(&fdo_flow_lifecycle_lock);
+	assert(fdo_flow_pending_eligible(p));
+	mutex_unlock(&fdo_flow_lifecycle_lock);
 
 	reset_state();
-	enqueue(7, 1, ASK_VLANF_PPPOE_STRIP);
+	enqueue(7, 1, FDO_VLANF_PPPOE_STRIP);
 	enqueue(7, 2, 0);
-	assert(ask_flow_pending_count == 1);
+	assert(fdo_flow_pending_count == 1);
 	atomic_store(&pppoe_armed, false);
-	assert(!ask_flow_pppoe_flush_sync());
-	assert(ask_flow_pending_count == 1);
-	p = list_entry(ask_flow_pending_list.next, struct ask_flow_pending, node);
+	assert(!fdo_flow_pppoe_flush_sync());
+	assert(fdo_flow_pending_count == 1);
+	p = list_entry(fdo_flow_pending_list.next, struct fdo_flow_pending, node);
 	assert(p->generation == 2 && !p->key.vlan_edit_flags);
 
 	reset_state();
 	enqueue(9, 1, 0);
 	atomic_store(&pppoe_armed, false);
-	assert(!ask_flow_pppoe_flush_sync());
+	assert(!fdo_flow_pppoe_flush_sync());
 	atomic_store(&pppoe_armed, true);
-	enqueue(9, 2, ASK_VLANF_PPPOE_STRIP);
-	assert(ask_flow_pending_count == 1);
-	p = list_entry(ask_flow_pending_list.next, struct ask_flow_pending, node);
+	enqueue(9, 2, FDO_VLANF_PPPOE_STRIP);
+	assert(fdo_flow_pending_count == 1);
+	p = list_entry(fdo_flow_pending_list.next, struct fdo_flow_pending, node);
 	assert(p->generation == 2 && p->pppoe_epoch == 1);
-	ask_flow_pending_poll_fn(NULL);
-	assert(atomic_load(&publications) == 1 && !ask_flow_pending_count);
+	fdo_flow_pending_poll_fn(NULL);
+	assert(atomic_load(&publications) == 1 && !fdo_flow_pending_count);
 
 	reset_state();
-	ask_vlan_pending_epoch = U64_MAX;
-	enqueue(8, 1, ASK_VLANF_POP);
+	fdo_vlan_pending_epoch = U64_MAX;
+	enqueue(8, 1, FDO_VLANF_POP);
 	atomic_store(&vlan_armed, false);
-	assert(ask_flow_vlan_flush() == -EOVERFLOW);
-	assert(ask_vlan_withdraw_unresolved && ask_vlan_pending_epoch == U64_MAX);
+	assert(fdo_flow_vlan_flush() == -EOVERFLOW);
+	assert(fdo_vlan_withdraw_unresolved && fdo_vlan_pending_epoch == U64_MAX);
 	clear_pending();
 
 	reset_state();
-	old_session_epoch = ask_pppoe_session_snapshot();
-	assert(!ask_hw_flow_policy_snapshot(&family_seq));
+	old_session_epoch = fdo_pppoe_session_snapshot();
+	assert(!fdo_hw_flow_policy_snapshot(&family_seq));
 	key.family_policy_seq = family_seq;
 	notify_pppoe_down();
-	ask_pppoe_flush_fn(NULL);
-	mutex_lock(&ask_flow_lifecycle_lock);
-	assert(!ask_flow_pending_enqueue(10, &key, 1, 0, device.ifindex,
+	fdo_pppoe_flush_fn(NULL);
+	mutex_lock(&fdo_flow_lifecycle_lock);
+	assert(!fdo_flow_pending_enqueue(10, &key, 1, 0, device.ifindex,
 					 device.ifindex, 42, ASK_DIR_FWD, 1,
 					 device.ifindex, old_session_epoch, 1));
-	mutex_unlock(&ask_flow_lifecycle_lock);
-	ask_flow_pending_poll_fn(NULL);
-	assert(!atomic_load(&publications) && !ask_flow_pending_count);
+	mutex_unlock(&fdo_flow_lifecycle_lock);
+	fdo_flow_pending_poll_fn(NULL);
+	assert(!atomic_load(&publications) && !fdo_flow_pending_count);
 
 	reset_state();
-	assert(!ask_hw_flow_policy_snapshot(&family_seq));
+	assert(!fdo_hw_flow_policy_snapshot(&family_seq));
 	key.family_policy_seq = family_seq;
-	mutex_lock(&ask_flow_lifecycle_lock);
-	assert(!ask_flow_pending_enqueue(11, &key, 1, 0, device.ifindex,
+	mutex_lock(&fdo_flow_lifecycle_lock);
+	assert(!fdo_flow_pending_enqueue(11, &key, 1, 0, device.ifindex,
 					 device.ifindex, 42, ASK_DIR_FWD, 1,
-					 8, ask_pppoe_session_snapshot(), 1));
-	mutex_unlock(&ask_flow_lifecycle_lock);
-	ask_flow_pending_poll_fn(NULL);
-	assert(!atomic_load(&publications) && !ask_flow_pending_count);
-	enqueue(12, 1, ASK_VLANF_PPPOE_STRIP);
+					 8, fdo_pppoe_session_snapshot(), 1));
+	mutex_unlock(&fdo_flow_lifecycle_lock);
+	fdo_flow_pending_poll_fn(NULL);
+	assert(!atomic_load(&publications) && !fdo_flow_pending_count);
+	enqueue(12, 1, FDO_VLANF_PPPOE_STRIP);
 	atomic_store(&pppoe_port_armed, false);
-	ask_flow_pending_poll_fn(NULL);
-	assert(!atomic_load(&publications) && !ask_flow_pending_count);
+	fdo_flow_pending_poll_fn(NULL);
+	assert(!atomic_load(&publications) && !fdo_flow_pending_count);
 	atomic_store(&pppoe_port_armed, true);
-	WRITE_ONCE(ask_hw_port_family[0x10], ASK_FAM_V6);
-	enqueue(16, 1, ASK_VLANF_PPPOE_INSERT);
-	ask_flow_pending_poll_fn(NULL);
-	assert(!atomic_load(&publications) && !ask_flow_pending_count);
+	WRITE_ONCE(fdo_hw_port_family[0x10], ASK_FAM_V6);
+	enqueue(16, 1, FDO_VLANF_PPPOE_INSERT);
+	fdo_flow_pending_poll_fn(NULL);
+	assert(!atomic_load(&publications) && !fdo_flow_pending_count);
 	atomic_store(&pppoe_port_armed, false);
-	WRITE_ONCE(ask_hw_port_family[0x10], ASK_FAM_V4 | ASK_FAM_V6);
+	WRITE_ONCE(fdo_hw_port_family[0x10], ASK_FAM_V4 | ASK_FAM_V6);
 	enqueue(13, 1, 0);
-	ask_flow_pending_poll_fn(NULL);
+	fdo_flow_pending_poll_fn(NULL);
 	assert(atomic_load(&publications) == 1);
 
 	reset_state();
-	assert(ask_pppoe_netdev_event(NULL, NETDEV_DOWN, &non_ppp) == NOTIFY_DONE);
-	assert(!scheduled_work && !ask_pppoe_session_epoch);
+	assert(fdo_pppoe_netdev_event(NULL, NETDEV_DOWN, &non_ppp) == NOTIFY_DONE);
+	assert(!scheduled_work && !fdo_pppoe_session_epoch);
 
 	/* T1: a VLAN vif down/unregister retires the vif's records only. */
 	{
@@ -901,63 +901,63 @@ static void test_queue_and_failure(void)
 		for (unsigned int e = 0; e < 2; e++) {
 			scheduled_work = 0;
 			devchg_n = 0;
-			assert(ask_pppoe_netdev_event(NULL, events[e], &vif) == NOTIFY_DONE);
+			assert(fdo_pppoe_netdev_event(NULL, events[e], &vif) == NOTIFY_DONE);
 			assert(scheduled_work == 1 && devchg_n == 1 && devchg_queued[0] == 9);
 		}
 		scheduled_work = 0;
 		devchg_n = 0;
-		assert(ask_pppoe_netdev_event(NULL, NETDEV_UNREGISTER, &non_ppp) == NOTIFY_DONE);
+		assert(fdo_pppoe_netdev_event(NULL, NETDEV_UNREGISTER, &non_ppp) == NOTIFY_DONE);
 		assert(!scheduled_work && !devchg_n);
 	}
 	reset_state();
-	ask_pppoe_events_live = false;
-	assert(ask_pppoe_netdev_event(NULL, NETDEV_DOWN, &ppp) == NOTIFY_DONE);
-	assert(!scheduled_work && !ask_pppoe_session_epoch);
+	fdo_pppoe_events_live = false;
+	assert(fdo_pppoe_netdev_event(NULL, NETDEV_DOWN, &ppp) == NOTIFY_DONE);
+	assert(!scheduled_work && !fdo_pppoe_session_epoch);
 
 	reset_state();
-	ask_pppoe_session_epoch = U64_MAX;
-	enqueue(14, 1, ASK_VLANF_PPPOE_STRIP);
+	fdo_pppoe_session_epoch = U64_MAX;
+	enqueue(14, 1, FDO_VLANF_PPPOE_STRIP);
 	notify_pppoe_down();
-	assert(ask_pppoe_session_epoch_exhausted && error_logs);
+	assert(fdo_pppoe_session_epoch_exhausted && error_logs);
 	atomic_store(&pppoe_armed, false);
-	assert(ask_flow_pppoe_flush_sync() == -EOVERFLOW);
-	assert(!ask_flow_pending_count && !ask_pppoe_sessions_usable());
+	assert(fdo_flow_pppoe_flush_sync() == -EOVERFLOW);
+	assert(!fdo_flow_pending_count && !fdo_pppoe_sessions_usable());
 
 	reset_state();
-	enqueue(15, 1, ASK_VLANF_PPPOE_STRIP);
+	enqueue(15, 1, FDO_VLANF_PPPOE_STRIP);
 	atomic_store(&live_pppoe, true);
 	notify_pppoe_down();
 	withdrawal_rc = -ETIMEDOUT;
-	ask_pppoe_flush_fn(NULL);
-	assert(!ask_flow_pending_count && atomic_load(&live_pppoe) && error_logs &&
-	       !ask_pppoe_sessions_usable());
+	fdo_pppoe_flush_fn(NULL);
+	assert(!fdo_flow_pending_count && atomic_load(&live_pppoe) && error_logs &&
+	       !fdo_pppoe_sessions_usable());
 
 	reset_state();
-	list_add_tail(&retained_orphan, &ask_fe_orphans);
+	list_add_tail(&retained_orphan, &fdo_fe_orphans);
 	notify_pppoe_down();
-	ask_pppoe_flush_fn(NULL);
-	assert(!ask_pppoe_sessions_usable() && error_logs);
+	fdo_pppoe_flush_fn(NULL);
+	assert(!fdo_pppoe_sessions_usable() && error_logs);
 	atomic_store(&pppoe_armed, false);
-	assert(ask_flow_pppoe_flush_sync() == -EBUSY);
-	assert(!ask_pppoe_sessions_usable());
+	assert(fdo_flow_pppoe_flush_sync() == -EBUSY);
+	assert(!fdo_pppoe_sessions_usable());
 	list_del(&retained_orphan);
 
 	reset_state();
 	notify_pppoe_down();
 	identity_lost = true;
-	ask_pppoe_flush_fn(NULL);
-	assert(ask_pppoe_withdraw_unresolved && error_logs &&
-	       !ask_pppoe_sessions_usable());
+	fdo_pppoe_flush_fn(NULL);
+	assert(fdo_pppoe_withdraw_unresolved && error_logs &&
+	       !fdo_pppoe_sessions_usable());
 	atomic_store(&pppoe_armed, false);
-	assert(ask_flow_pppoe_flush_sync() == -ESTALE);
+	assert(fdo_flow_pppoe_flush_sync() == -ESTALE);
 }
 
 static bool probe(const char *name)
 {
 	if (!strcmp(name, "neigh-session"))
-		return detached_session_replay(false, ASK_VLANF_PPPOE_STRIP, false);
+		return detached_session_replay(false, FDO_VLANF_PPPOE_STRIP, false);
 	if (!strcmp(name, "poll-session"))
-		return detached_session_replay(true, ASK_VLANF_PPPOE_INSERT, false);
+		return detached_session_replay(true, FDO_VLANF_PPPOE_INSERT, false);
 	if (!strcmp(name, "session-publish"))
 		return session_during_publish();
 	if (!strcmp(name, "session-repark"))
@@ -977,13 +977,13 @@ static bool probe(const char *name)
 	if (!strcmp(name, "family-repark"))
 		return family_during_repark();
 	if (!strcmp(name, "neigh-pppoe"))
-		return detached_replay(false, ASK_VLANF_PPPOE_STRIP, true, false, false);
+		return detached_replay(false, FDO_VLANF_PPPOE_STRIP, true, false, false);
 	if (!strcmp(name, "neigh-repark"))
-		return detached_replay(false, ASK_VLANF_PPPOE_STRIP, true, true, false);
+		return detached_replay(false, FDO_VLANF_PPPOE_STRIP, true, true, false);
 	if (!strcmp(name, "poll-pppoe"))
-		return detached_replay(true, ASK_VLANF_PPPOE_INSERT, true, false, false);
+		return detached_replay(true, FDO_VLANF_PPPOE_INSERT, true, false, false);
 	if (!strcmp(name, "poll-vlan"))
-		return detached_replay(true, ASK_VLANF_PUSH, false, false, false);
+		return detached_replay(true, FDO_VLANF_PUSH, false, false, false);
 	abort();
 }
 
@@ -996,14 +996,14 @@ int main(int argc, char **argv)
 	assert(probe("neigh-repark"));
 	assert(probe("poll-pppoe"));
 	assert(probe("poll-vlan"));
-	assert(detached_replay(false, ASK_VLANF_PUSH, false, false, false));
-	assert(detached_replay(true, ASK_VLANF_PUSH | ASK_VLANF_PPPOE_INSERT,
+	assert(detached_replay(false, FDO_VLANF_PUSH, false, false, false));
+	assert(detached_replay(true, FDO_VLANF_PUSH | FDO_VLANF_PPPOE_INSERT,
 			       true, false, false));
 	assert(detached_replay(false, 0, true, false, true));
-	assert(detached_replay(true, ASK_VLANF_PPPOE_STRIP, false, false, true));
-	assert(detached_replay(false, ASK_VLANF_PPPOE_STRIP, false, true, true));
+	assert(detached_replay(true, FDO_VLANF_PPPOE_STRIP, false, false, true));
+	assert(detached_replay(false, FDO_VLANF_PPPOE_STRIP, false, true, true));
 	assert(detached_session_replay(false, 0, true));
-	assert(detached_session_replay(true, ASK_VLANF_PUSH, true));
+	assert(detached_session_replay(true, FDO_VLANF_PUSH, true));
 	clear_pending();
 	puts("pending capability epochs exclude queued and detached stale replays");
 	return 0;

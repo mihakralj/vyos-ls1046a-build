@@ -15,7 +15,7 @@ Verifies:
           equal-weight WBFS sibling pool hash spreading in both
           dpaa_ceetm_select_queue and dpaa_ceetm_offload_egress_fqid_hashed)
        - kernel/common/files/include/linux/fsl/dpaa_flow_offload.h
-       - kernel/ask/oot-modules/ask/ask_hw.c (ask_hw_flow_key_hash + hashed
+       - kernel/fdo/oot-modules/fdo/fdo_hw.c (fdo_hw_flow_key_hash + hashed
          CEETM lookup)
   2. Compiled C harness under -fsanitize=address,undefined testing:
        - qman_ceetm_ratio2wbfs() / qman_ceetm_wbfs2ratio() exact encoding,
@@ -122,14 +122,14 @@ def check_sources() -> None:
     assert "dpaa_ceetm_flow_hash_5tuple(" in hdr, \
         "dpaa_flow_offload.h missing shared dpaa_ceetm_flow_hash_5tuple"
 
-    ask_hw = read("kernel/ask/oot-modules/ask/ask_hw.c")
+    fdo_hw = read("kernel/fdo/oot-modules/fdo/fdo_hw.c")
     for tok in (
-        "ask_hw_flow_key_hash(",
+        "fdo_hw_flow_key_hash(",
         "dpaa_ceetm_flow_hash_5tuple(",
         "ASK_NATF_SNAT",
         "dpaa_ceetm_offload_egress_fqid_hashed(",
     ):
-        assert tok in ask_hw, f"ask_hw.c missing {tok}"
+        assert tok in fdo_hw, f"fdo_hw.c missing {tok}"
 
 
 C_HARNESS = r"""

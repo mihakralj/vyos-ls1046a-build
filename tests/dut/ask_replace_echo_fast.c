@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
-/* Host regression for S8(3) early egress-side echo skip in ask_flow_offload.c. */
+/* Host regression for S8(3) early egress-side echo skip in fdo_flow_offload.c. */
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -9,7 +9,7 @@ typedef uint32_t u32;
 typedef uint64_t u64;
 
 #define FLOW_DISSECTOR_KEY_META 1
-#define ask_pr_dbg(...) ((void)0)
+#define fdo_pr_dbg(...) ((void)0)
 
 struct net { int dummy; };
 static struct net init_net;
@@ -64,18 +64,18 @@ static void flow_rule_match_meta(struct flow_rule *r, struct flow_match_meta *m)
 	m->mask = &r->mask;
 }
 
-struct ask_flow_table { int dummy; };
-struct ask_flow { u64 generation; };
-static struct ask_flow *stub_flow;
+struct fdo_flow_table { int dummy; };
+struct fdo_flow { u64 generation; };
+static struct fdo_flow *stub_flow;
 static bool stub_gen_current = true;
 static void rcu_read_lock(void) {}
 static void rcu_read_unlock(void) {}
-static struct ask_flow *ask_flow_lookup(struct ask_flow_table *t, u64 cookie)
+static struct fdo_flow *fdo_flow_lookup(struct fdo_flow_table *t, u64 cookie)
 {
 	(void)t; (void)cookie;
 	return stub_flow;
 }
-static bool ask_flow_gen_is_current(struct ask_flow_table *t, u64 cookie, u64 gen)
+static bool fdo_flow_gen_is_current(struct fdo_flow_table *t, u64 cookie, u64 gen)
 {
 	(void)t; (void)cookie; (void)gen;
 	return stub_gen_current;
@@ -103,31 +103,31 @@ int main(void)
 	struct flow_cls_offload f = { .cookie = 0x100, .rule = &rule };
 
 	/* Plain routed flow on eth3: eth3 proceeds (no dev_get_by_index), eth4 skipped. */
-	assert(!ask_flow_replace_echo_unlocked(&eth3, &f));
+	assert(!fdo_flow_replace_echo_unlocked(&eth3, &f));
 	assert(dev_lookups == 0);
-	assert(ask_flow_replace_echo_unlocked(&eth4, &f));
+	assert(fdo_flow_replace_echo_unlocked(&eth4, &f));
 	assert(eth3.refs == 1 && eth4.refs == 1);
 
 	/* VLAN vif ingress (eth3.100 -> lower eth3): eth3 proceeds, eth4 skipped. */
 	rule.key.ingress_ifindex = 12;
-	assert(!ask_flow_replace_echo_unlocked(&eth3, &f));
-	assert(ask_flow_replace_echo_unlocked(&eth4, &f));
+	assert(!fdo_flow_replace_echo_unlocked(&eth3, &f));
+	assert(fdo_flow_replace_echo_unlocked(&eth4, &f));
 	assert(eth3_100.refs == 1);
 
 	/* Missing dev or missing META (KUnit): never skipped. */
-	assert(!ask_flow_replace_echo_unlocked(NULL, &f));
+	assert(!fdo_flow_replace_echo_unlocked(NULL, &f));
 	rule.has_meta = false;
-	assert(!ask_flow_replace_echo_unlocked(&eth4, &f));
+	assert(!fdo_flow_replace_echo_unlocked(&eth4, &f));
 
 	/* Unsettled owner check preserves F-291 -EINPROGRESS path. */
-	struct ask_flow_table tbl = {};
-	struct ask_flow fl = { .generation = 7 };
-	assert(!ask_flow_cookie_unsettled(&tbl, 0x100));
+	struct fdo_flow_table tbl = {};
+	struct fdo_flow fl = { .generation = 7 };
+	assert(!fdo_flow_cookie_unsettled(&tbl, 0x100));
 	stub_flow = &fl;
 	stub_gen_current = true;
-	assert(!ask_flow_cookie_unsettled(&tbl, 0x100));
+	assert(!fdo_flow_cookie_unsettled(&tbl, 0x100));
 	stub_gen_current = false;
-	assert(ask_flow_cookie_unsettled(&tbl, 0x100));
+	assert(fdo_flow_cookie_unsettled(&tbl, 0x100));
 
 	puts("ask_replace_echo_fast: OK");
 	return 0;

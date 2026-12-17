@@ -710,7 +710,7 @@ chmod +x "$CHROOT/usr/local/bin/ask-ipfix-exporter"
 ### ASK2 op-mode transport: the vendored YNL Python client (board/ynl/) + the
 ### `ask` genl spec, so `show interfaces ethernet eth<n> offload ask flows`
 ### (T-M7-5) can run `ynl --family ask --dump dump-flows` against ask.ko's
-### generic-netlink family (kernel/ask/uapi/ask.yaml §3.5 Operator UX).
+### generic-netlink family (kernel/fdo/uapi/ask.yaml §3.5 Operator UX).
 ### ynl is not in the VyOS apt archive, so the pure-Python client is shipped in
 ### the image. `ynl --family ask` resolves the spec from /usr/share/ynl/specs/
 ### and, because that path is under sys_schema_dir, auto-disables schema
@@ -720,7 +720,7 @@ mkdir -p "$CHROOT/usr/share/ynl/pyynl/lib" "$CHROOT/usr/share/ynl/specs"
 cp board/ynl/cli.py       "$CHROOT/usr/share/ynl/pyynl/cli.py"
 cp board/ynl/__init__.py  "$CHROOT/usr/share/ynl/pyynl/__init__.py"
 cp board/ynl/lib/*.py     "$CHROOT/usr/share/ynl/pyynl/lib/"
-cp kernel/ask/uapi/ask.yaml "$CHROOT/usr/share/ynl/specs/ask.yaml"
+cp kernel/fdo/uapi/ask.yaml "$CHROOT/usr/share/ynl/specs/ask.yaml"
 cat > "$CHROOT/usr/local/bin/ynl" <<'YNLWRAP'
 #!/bin/sh
 # ASK2: thin wrapper over the vendored YNL Python client (board/ynl/,

@@ -10,7 +10,7 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "kernel/ask/oot-modules/ask/ask_flow_offload.c"
+SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
 HARNESS = ROOT / "tests/dut/ask_retire_fault.c"
 
 
@@ -23,13 +23,13 @@ def _slice(source, start, end):
 def test_retire_workers_retry_on_oom_and_account_incomplete(tmp_path):
     source = SOURCE.read_text()
     flush_body = (
-        _slice(source, "struct ask_flush_victim {", "\nstatic int ask_pppoe_collect(")
+        _slice(source, "struct fdo_flush_victim {", "\nstatic int fdo_pppoe_collect(")
         + "\n"
-        + _slice(source, "/* Process context only.", "\nstatic int ask_vlan_collect(")
+        + _slice(source, "/* Process context only.", "\nstatic int fdo_vlan_collect(")
     )
     workers_body = _slice(
         source,
-        "#define ASK_DEVCHG_MAX",
+        "#define FDO_DEVCHG_MAX",
         "\n/* IPv4 calls this under RTNL",
     )
     (tmp_path / "ask_retire_flush_body.h").write_text(flush_body)

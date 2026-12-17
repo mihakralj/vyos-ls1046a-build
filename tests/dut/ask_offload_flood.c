@@ -1,5 +1,5 @@
-/* Host harness for the flood-adaptive age gate, ask_offload_too_young() and its rate window
- * (kernel/ask/oot-modules/ask/ask_flow_offload.c, plans/ASK2-FLOW-SCALING-PLAN.md §0.2).
+/* Host harness for the flood-adaptive age gate, fdo_offload_too_young() and its rate window
+ * (kernel/fdo/oot-modules/fdo/fdo_flow_offload.c, plans/ASK2-FLOW-SCALING-PLAN.md §0.2).
  * The real code is included from ask_offload_flood_body.h, extracted by
  * tests/ask_offload_flood.py; jiffies, atomics and the first-seen xarray are mocked. */
 #include <assert.h>
@@ -68,16 +68,16 @@ static void *xa_store(struct xarray *xa, unsigned long c, void *e, int gfp)
 
 #define module_param_named(...)
 #define MODULE_PARM_DESC(...)
-static struct xarray ask_offload_first_seen;
-static unsigned int ask_offload_delay_ms;
+static struct xarray fdo_offload_first_seen;
+static unsigned int fdo_offload_delay_ms;
 
 #include "ask_offload_flood_body.h"
 
 static void reset(unsigned int delay, unsigned int rate)
 {
 	memset(seen, 0, sizeof(seen)); stores = 0; fail_store = false;
-	ask_offload_delay_ms = delay; ask_offload_flood_rate = rate; have_ts = false;
-	atomic_set(&ask_offload_new_cur, 0); ask_offload_new_prev = 0; ask_offload_win_start = 0;
+	fdo_offload_delay_ms = delay; fdo_offload_flood_rate = rate; have_ts = false;
+	atomic_set(&fdo_offload_new_cur, 0); fdo_offload_new_prev = 0; fdo_offload_win_start = 0;
 }
 
 int main(void)
@@ -89,7 +89,7 @@ int main(void)
 	reset(0, 1000);
 	for (c = 1; c <= 3000; c++) {
 		jiffies += 2;			/* 50 new cookies/s = 25 connections/s, for 60 s */
-		assert(!ask_offload_too_young(c));
+		assert(!fdo_offload_too_young(c));
 	}
 	assert(stores == 3000);			/* stamped, so a later flood can age them */
 
@@ -97,45 +97,45 @@ int main(void)
 	reset(0, 1000);
 	jiffies = 1000 * HZ;
 	for (c = 1; c <= 5000; c++)
-		ask_offload_too_young(c);
-	assert(ask_offload_flooding());
+		fdo_offload_too_young(c);
+	assert(fdo_offload_flooding());
 	/* a cookie first seen during the flood waits 500 ms, then goes */
-	assert(ask_offload_too_young(5000));
+	assert(fdo_offload_too_young(5000));
 	jiffies += 20;				/* +200 ms */
-	assert(ask_offload_too_young(5000));
+	assert(fdo_offload_too_young(5000));
 	jiffies += 40;				/* +600 ms */
-	assert(!ask_offload_too_young(5000));
+	assert(!fdo_offload_too_young(5000));
 	/* the flood ends: after two quiet seconds nothing is gated */
-	assert(ask_offload_too_young(4000) == false);	/* first seen ~1 s ago: aged anyway */
+	assert(fdo_offload_too_young(4000) == false);	/* first seen ~1 s ago: aged anyway */
 	c = 6000;
 	jiffies += 3 * HZ;
-	assert(!ask_offload_flooding());
-	assert(!ask_offload_too_young(c));
+	assert(!fdo_offload_flooding());
+	assert(!fdo_offload_too_young(c));
 
 	/* flood_rate 0: the fixed delay alone, exactly the pre-adaptive gate */
 	reset(500, 0);
 	jiffies = 2000 * HZ;
-	assert(ask_offload_too_young(7));
+	assert(fdo_offload_too_young(7));
 	jiffies += 60;
-	assert(!ask_offload_too_young(7));
+	assert(!fdo_offload_too_young(7));
 	/* both off: nothing stored, nothing gated */
 	reset(0, 0);
-	assert(!ask_offload_too_young(8) && stores == 0);
+	assert(!fdo_offload_too_young(8) && stores == 0);
 
 	/* a fixed delay longer than the flood floor wins during a flood */
 	reset(800, 1000);
 	jiffies = 3000 * HZ;
 	for (c = 1; c <= 5000; c++)
-		ask_offload_too_young(c);
+		fdo_offload_too_young(c);
 	jiffies += 60;				/* +600 ms: past 500, short of 800 */
-	assert(ask_offload_too_young(4000));
+	assert(fdo_offload_too_young(4000));
 	jiffies += 30;
-	assert(!ask_offload_too_young(4000));
+	assert(!fdo_offload_too_young(4000));
 
 	/* memory pressure on the stamp: offload at once */
 	reset(500, 1000);
 	fail_store = true;
-	assert(!ask_offload_too_young(9));
+	assert(!fdo_offload_too_young(9));
 
 	/* conntrack age decides when the timestamp extension has it */
 	unsigned long orig = (unsigned long)&test_flow.tuplehash[0].tuple;
@@ -146,27 +146,27 @@ int main(void)
 	reset(500, 1000);
 	jiffies = 4000 * HZ; now_ns = 5000000 * ms; have_ts = true;
 	test_ts.start = now_ns - 1100 * ms;
-	assert(!ask_offload_too_young(orig) && !ask_offload_too_young(reply) && stores == 2);
+	assert(!fdo_offload_too_young(orig) && !fdo_offload_too_young(reply) && stores == 2);
 	/* a young conntrack still waits; it goes once the conntrack, not the stamp, is 500 ms old */
 	reset(500, 1000);
 	have_ts = true;
 	test_ts.start = now_ns - 100 * ms;
-	assert(ask_offload_too_young(orig));
+	assert(fdo_offload_too_young(orig));
 	jiffies += 30; now_ns += 300 * ms;	/* stamp 300 ms, conntrack 400 ms */
-	assert(ask_offload_too_young(orig));
+	assert(fdo_offload_too_young(orig));
 	jiffies += 15; now_ns += 150 * ms;	/* stamp 450 ms, conntrack 550 ms */
-	assert(!ask_offload_too_young(orig));
+	assert(!fdo_offload_too_young(orig));
 	/* without the extension, or with the wall clock stepped back, the stamp alone decides */
 	reset(500, 1000);
 	test_ts.start = now_ns - 1100 * ms;
-	assert(ask_offload_too_young(orig));
+	assert(fdo_offload_too_young(orig));
 	reset(500, 1000);
 	have_ts = true;
 	test_ts.start = now_ns + 1000 * ms;
-	assert(ask_offload_too_young(reply));
+	assert(fdo_offload_too_young(reply));
 	/* both gates off: the conntrack is not consulted */
 	reset(0, 0);
-	assert(!ask_offload_too_young(orig) && stores == 0);
+	assert(!fdo_offload_too_young(orig) && stores == 0);
 
 	puts("ask_offload_flood: OK");
 	return 0;

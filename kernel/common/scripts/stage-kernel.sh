@@ -277,7 +277,7 @@ shopt -s nullglob
     [[ -f "$COMMON_DIR/vyos-base/arm64/vyos_defconfig" ]] && cat "$COMMON_DIR/vyos-base/arm64/vyos_defconfig"
     for f in "$COMMON_DIR/vyos-base"/*.config; do cat "$f"; done
     for f in "$COMMON_DIR/kernel-config"/*.config; do cat "$f"; done
-    # kernel/ask/kernel-config/90-kunit.config is deliberately NOT included:
+    # kernel/fdo/kernel-config/90-kunit.config is deliberately NOT included:
     # it is an opt-in developer fragment for CONFIG_NET_ASK_KUNIT_TEST runs,
     # never a production config. It used to be pulled in only under the ask
     # flavor, which no build ever selected.

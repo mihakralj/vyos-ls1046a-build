@@ -101,7 +101,7 @@ static void pause_operation(void)
 #define pr_err_ratelimited(...) do { } while (0)
 #define pr_err(...) do { } while (0)
 #define pr_info(...) do { } while (0)
-#define ask_pr_info(...) printf(__VA_ARGS__)
+#define fdo_pr_info(...) printf(__VA_ARGS__)
 #define GFP_KERNEL 0
 #define GFP_ATOMIC 0
 #define rcu_read_lock() do { } while (0)
@@ -147,24 +147,24 @@ static void kfree(void *p)
 	free(p);
 }
 
-#define ASK_FE_KEY_SIZE_DUAL 50
+#define FDO_FE_KEY_SIZE_DUAL 50
 struct fman { int unused; };
 struct fman_pcd_fe_flow_action {
-	u8 key[ASK_FE_KEY_SIZE_DUAL];
+	u8 key[FDO_FE_KEY_SIZE_DUAL];
 	u64 owner_token;
 };
 static struct fman the_fman;
 static struct fman *fman_ptr = &the_fman;
-static struct fman *ask_hw_get_fman(void) { return fman_ptr; }
+static struct fman *fdo_hw_get_fman(void) { return fman_ptr; }
 
-#define ASK_FLOW_L3_IPV4 0
-#define ASK_FLOW_L3_IPV6 1
+#define FDO_FLOW_L3_IPV4 0
+#define FDO_FLOW_L3_IPV6 1
 #define ASK_NATF_SNAT 1
-#define ASK_VLANF_POP 1
-#define ASK_VLANF_PUSH 2
-#define ASK_VLANF_PPPOE_STRIP 4
-#define ASK_VLANF_PPPOE_INSERT 8
-struct ask_flow_key {
+#define FDO_VLANF_POP 1
+#define FDO_VLANF_PUSH 2
+#define FDO_VLANF_PPPOE_STRIP 4
+#define FDO_VLANF_PPPOE_INSERT 8
+struct fdo_flow_key {
 	u8 port_id;
 	u8 id;
 	u8 l3_proto;
@@ -173,11 +173,11 @@ struct ask_flow_key {
 	u16 egress_mtu;
 	u64 xfrm_id;
 };
-static bool ask_xfrm_id_live(u64 id) { return true; }
-static void ask_fe_build_key_dual(const struct ask_flow_key *key,
-				  u8 k[ASK_FE_KEY_SIZE_DUAL])
+static bool fdo_xfrm_id_live(u64 id) { return true; }
+static void fdo_fe_build_key_dual(const struct fdo_flow_key *key,
+				  u8 k[FDO_FE_KEY_SIZE_DUAL])
 {
-	memset(k, 0, ASK_FE_KEY_SIZE_DUAL);
+	memset(k, 0, FDO_FE_KEY_SIZE_DUAL);
 	k[0] = key->id;
 }
 
@@ -190,7 +190,7 @@ static int fman_pcd_fe_flow_del_identified(struct fman *fm, u8 port, u8 *k,
 					   u8 len, u64 token)
 {
 	assert(fm == &the_fman);
-	assert(len == ASK_FE_KEY_SIZE_DUAL);
+	assert(len == FDO_FE_KEY_SIZE_DUAL);
 	assert(owner_guard);
 	lockdep_assert_held(owner_guard);
 	if (before_fe_delete)
@@ -221,59 +221,59 @@ static int fman_pcd_fe_flow_add(struct fman *fm, u8 port,
 	replacement_token[action->key[0]] = action->owner_token;
 	return 0;
 }
-static int ask_fe_flow_remove(const struct ask_flow_key *key, u64 fe_token)
+static int fdo_fe_flow_remove(const struct fdo_flow_key *key, u64 fe_token)
 {
-	u8 k[ASK_FE_KEY_SIZE_DUAL];
+	u8 k[FDO_FE_KEY_SIZE_DUAL];
 
-	ask_fe_build_key_dual(key, k);
-	return fman_pcd_fe_flow_del_identified(ask_hw_get_fman(), key->port_id, k,
-					       ASK_FE_KEY_SIZE_DUAL, fe_token);
+	fdo_fe_build_key_dual(key, k);
+	return fman_pcd_fe_flow_del_identified(fdo_hw_get_fman(), key->port_id, k,
+					       FDO_FE_KEY_SIZE_DUAL, fe_token);
 }
 
 #include "ask_fe_orphan_body.h"
 
-struct ask_flow {
-	struct ask_flow_key key;
+struct fdo_flow {
+	struct fdo_flow_key key;
 	u64 cookie;
 	u64 fe_token;
 	u64 generation;
 	bool hw_backed;
 	int hw_fallback_rc;	/* why a software-fallback record has no FE entry */
 };
-struct ask_flow_table { atomic_t num_hw_backed; };
-static struct ask_flow_table flush_table;
-static struct ask_flow flush_flow;
+struct fdo_flow_table { atomic_t num_hw_backed; };
+static struct fdo_flow_table flush_table;
+static struct fdo_flow flush_flow;
 static bool flush_owner_present;
 static u64 current_generation;
 static bool generation_tombstoned;
 static unsigned int pending_drops, generation_releases;
 static int delete_calls_at_removal, sw_removals, sw_remove_result;
-static DEFINE_MUTEX(ask_flow_lifecycle_lock);
+static DEFINE_MUTEX(fdo_flow_lifecycle_lock);
 static bool vlan_armed;
-static bool ask_hw_vlan_offload_armed(void) { return vlan_armed; }
+static bool fdo_hw_vlan_offload_armed(void) { return vlan_armed; }
 static bool pppoe_armed;
-static bool ask_hw_pppoe_offload_armed(void) { return pppoe_armed; }
-static u64 ask_vlan_pending_epoch, ask_pppoe_pending_epoch;
+static bool fdo_hw_pppoe_offload_armed(void) { return pppoe_armed; }
+static u64 fdo_vlan_pending_epoch, fdo_pppoe_pending_epoch;
 
-static int ask_flow_pending_invalidate(u64 *epoch, u8 flags)
+static int fdo_flow_pending_invalidate(u64 *epoch, u8 flags)
 {
-	lockdep_assert_held(&ask_flow_lifecycle_lock);
-	assert((epoch == &ask_vlan_pending_epoch &&
-		flags == (ASK_VLANF_POP | ASK_VLANF_PUSH)) ||
-	       (epoch == &ask_pppoe_pending_epoch &&
-		flags == (ASK_VLANF_PPPOE_STRIP | ASK_VLANF_PPPOE_INSERT)));
+	lockdep_assert_held(&fdo_flow_lifecycle_lock);
+	assert((epoch == &fdo_vlan_pending_epoch &&
+		flags == (FDO_VLANF_POP | FDO_VLANF_PUSH)) ||
+	       (epoch == &fdo_pppoe_pending_epoch &&
+		flags == (FDO_VLANF_PPPOE_STRIP | FDO_VLANF_PPPOE_INSERT)));
 	++*epoch;
 	return 0;
 }
 
-static bool ask_flow_gen_is_current(struct ask_flow_table *t, u64 cookie,
+static bool fdo_flow_gen_is_current(struct fdo_flow_table *t, u64 cookie,
 				    u64 generation)
 {
 	assert(t == &flush_table);
 	return cookie == flush_flow.cookie && generation &&
 	       generation == current_generation && !generation_tombstoned;
 }
-static bool ask_flow_gen_tombstone_if_current(struct ask_flow_table *t,
+static bool fdo_flow_gen_tombstone_if_current(struct fdo_flow_table *t,
 					       u64 cookie, u64 generation)
 {
 	assert(t == &flush_table);
@@ -283,7 +283,7 @@ static bool ask_flow_gen_tombstone_if_current(struct ask_flow_table *t,
 	generation_tombstoned = true;
 	return true;
 }
-static void ask_flow_gen_release(struct ask_flow_table *t, u64 cookie,
+static void fdo_flow_gen_release(struct fdo_flow_table *t, u64 cookie,
 				 u64 generation)
 {
 	assert(t == &flush_table && cookie == flush_flow.cookie);
@@ -292,48 +292,48 @@ static void ask_flow_gen_release(struct ask_flow_table *t, u64 cookie,
 	current_generation = 0;
 	generation_tombstoned = false;
 }
-static bool ask_flow_pending_drop_cookie(u64 cookie, u64 generation)
+static bool fdo_flow_pending_drop_cookie(u64 cookie, u64 generation)
 {
 	assert(cookie == flush_flow.cookie && generation == current_generation);
 	pending_drops++;
 	return true;
 }
-static struct ask_flow *ask_flow_lookup(struct ask_flow_table *t, u64 cookie)
+static struct fdo_flow *fdo_flow_lookup(struct fdo_flow_table *t, u64 cookie)
 {
 	assert(t == &flush_table);
 	return flush_owner_present && cookie == flush_flow.cookie ?
 	       &flush_flow : NULL;
 }
 
-static int ask_flow_remove_owned_identified(struct ask_flow_table *t, u64 cookie,
+static int fdo_flow_remove_owned_identified(struct fdo_flow_table *t, u64 cookie,
 					    u64 gen, u64 fe_token);
 #include "ask_fe_owner_status.h"
 
-static struct ask_flow_table *ask_flow_default_table(void)
+static struct fdo_flow_table *fdo_flow_default_table(void)
 {
 	return &flush_table;
 }
-static int ask_flow_walk(struct ask_flow_table *t,
-			 int (*collect)(struct ask_flow *, void *), void *arg)
+static int fdo_flow_walk(struct fdo_flow_table *t,
+			 int (*collect)(struct fdo_flow *, void *), void *arg)
 {
 	assert(t == &flush_table);
 	return flush_owner_present ? collect(&flush_flow, arg) : 0;
 }
-static int ask_flow_walk_resched(struct ask_flow_table *t,
-				 int (*collect)(struct ask_flow *, void *), void *arg,
+static int fdo_flow_walk_resched(struct fdo_flow_table *t,
+				 int (*collect)(struct fdo_flow *, void *), void *arg,
 				 struct mutex *removal_lock)
 {
 	lockdep_assert_held(removal_lock);
-	return ask_flow_walk(t, collect, arg);
+	return fdo_flow_walk(t, collect, arg);
 }
 static void cond_resched(void) { }
-static int ask_flow_remove_owned_identified(struct ask_flow_table *t, u64 cookie,
+static int fdo_flow_remove_owned_identified(struct fdo_flow_table *t, u64 cookie,
 					    u64 gen, u64 fe_token)
 {
 	assert(t == &flush_table && cookie == flush_flow.cookie);
 	assert(gen == flush_flow.generation && flush_owner_present);
 	assert(fe_token == flush_flow.fe_token);
-	lockdep_assert_held(&ask_flow_lifecycle_lock);
+	lockdep_assert_held(&fdo_flow_lifecycle_lock);
 	if (sw_remove_result)
 		return sw_remove_result;
 	delete_calls_at_removal = del_calls[flush_flow.key.id];
@@ -344,19 +344,19 @@ static int ask_flow_remove_owned_identified(struct ask_flow_table *t, u64 cookie
 	return 0;
 }
 
-static u64 ask_pppoe_session_snapshot(void) { return 0; }
-static int ask_pppoe_session_finish_withdrawal(u64 epoch)
+static u64 fdo_pppoe_session_snapshot(void) { return 0; }
+static int fdo_pppoe_session_finish_withdrawal(u64 epoch)
 {
-	lockdep_assert_held(&ask_flow_lifecycle_lock);
+	lockdep_assert_held(&fdo_flow_lifecycle_lock);
 	return 0;
 }
 
-static bool nat44_armed, nat66_armed, ask_ipv6_hw_frag;
-static bool ask_hw_nat44_offload_armed(void) { return nat44_armed; }
-static bool ask_hw_nat66_offload_armed(void) { return nat66_armed; }
-static int ask_flow_pending_invalidate_nat44(void)
+static bool nat44_armed, nat66_armed, fdo_ipv6_hw_frag;
+static bool fdo_hw_nat44_offload_armed(void) { return nat44_armed; }
+static bool fdo_hw_nat66_offload_armed(void) { return nat66_armed; }
+static int fdo_flow_pending_invalidate_nat44(void)
 {
-	lockdep_assert_held(&ask_flow_lifecycle_lock);
+	lockdep_assert_held(&fdo_flow_lifecycle_lock);
 	return 0;
 }
 #define NFPROTO_IPV6 10
@@ -386,7 +386,7 @@ static int nf_flow_table_revoke_match(struct net *net,
 				      unsigned int *unresolved_out)
 {
 	(void)net; (void)match; (void)data;
-	assert(!ask_flow_lifecycle_lock.held);
+	assert(!fdo_flow_lifecycle_lock.held);
 	if (wait_hw) {
 		nf_fence_depth_at_revoke = nf_fence_depth;
 		assert(nf_fence_depth > 0);
@@ -402,7 +402,7 @@ static int nf_flow_table_revoke_match(struct net *net,
 
 /* G3 fixture has one tracked owner and a successful software-only sweep. */
 struct xarray { unsigned long cookie; };
-static struct xarray ask_flow_owner_block;
+static struct xarray fdo_flow_owner_block;
 #define xa_for_each(xa, index, entry) \
 	for ((index) = (xa)->cookie; (index) && ((entry) = (xa)); (index) = 0)
 static void xa_erase(struct xarray *xa, unsigned long cookie)
@@ -410,7 +410,7 @@ static void xa_erase(struct xarray *xa, unsigned long cookie)
 	assert(xa->cookie == cookie);
 	xa->cookie = 0;
 }
-static u64 ask_flow_gen_current(struct ask_flow_table *t, u64 cookie)
+static u64 fdo_flow_gen_current(struct fdo_flow_table *t, u64 cookie)
 {
 	assert(t == &flush_table && cookie == flush_flow.cookie);
 	return current_generation;
@@ -422,12 +422,12 @@ static u64 ask_flow_gen_current(struct ask_flow_table *t, u64 cookie)
 #define DEFINE_SPINLOCK(n) DEFINE_MUTEX(n)
 #define spin_lock_bh(m) mutex_lock(m)
 #define spin_unlock_bh(m) mutex_unlock(m)
-enum ask_g3_subsys { ASK_G3_FIB, ASK_G3_DEV, ASK_G3_FDB };
+enum fdo_g3_subsys { FDO_G3_FIB, FDO_G3_DEV, FDO_G3_FDB };
 struct sk_buff;
 struct genl_info;
 
 static unsigned int pending_drains, sw_sweeps;
-static void ask_flow_pending_drain_all(void)
+static void fdo_flow_pending_drain_all(void)
 {
 	assert(nf_fence_depth == 1 && nf_fence_rcu_syncs > 0);
 	pending_drains++;
@@ -447,8 +447,8 @@ static int dpaa_wgfp_policy_revoke(void) { return 0; }
 static void check_g3_fenced_before_delete(void)
 {
 	assert(sw_sweeps == 1 && nf_fence_depth == 1);
-	assert(ask_flow_policy_admission_fenced());
-	assert(ask_policy_epoch_snapshot(NULL) == -EAGAIN);
+	assert(fdo_flow_policy_admission_fenced());
+	assert(fdo_policy_epoch_snapshot(NULL) == -EAGAIN);
 }
 
 static void check_g3_flush_flows(bool fail_delete)
@@ -458,14 +458,14 @@ static void check_g3_flush_flows(bool fail_delete)
 	u8 state;
 	u32 unresolved;
 
-	flush_flow = (struct ask_flow) {
+	flush_flow = (struct fdo_flow) {
 		.key = { .port_id = 0x10, .id = id, .nat_flags = ASK_NATF_SNAT },
 		.cookie = 16, .fe_token = 160, .generation = 4,
 		.hw_backed = true,
 	};
 	flush_owner_present = true;
 	current_generation = flush_flow.generation;
-	ask_flow_owner_block.cookie = flush_flow.cookie;
+	fdo_flow_owner_block.cookie = flush_flow.cookie;
 	atomic_set(&flush_table.num_hw_backed, 1);
 	replacement_present[id] = true;
 	replacement_token[id] = flush_flow.fe_token;
@@ -473,59 +473,59 @@ static void check_g3_flush_flows(bool fail_delete)
 	allocator_expect_lock = false;
 	before_fe_delete = check_g3_fenced_before_delete;
 
-	assert(ask_policy_epoch_snapshot(&before) == 0);
-	assert(ask_genl_flush_flows_doit(NULL, NULL) == (fail_delete ? -EBUSY : 0));
+	assert(fdo_policy_epoch_snapshot(&before) == 0);
+	assert(fdo_genl_flush_flows_doit(NULL, NULL) == (fail_delete ? -EBUSY : 0));
 	assert(sw_sweeps == 1 && del_calls[id] == 1 && pending_drops == 1);
 	assert(nf_fence_depth_at_revoke == 1);
-	ask_policy_get_telemetry(&after, &state, &unresolved);
-	assert(after > before && !ask_policy_epoch_is_current(before));
+	fdo_policy_get_telemetry(&after, &state, &unresolved);
+	assert(after > before && !fdo_policy_epoch_is_current(before));
 
 	if (!fail_delete) {
 		assert(state == ASK_REVOKE_RETIRED && unresolved == 0);
 		assert(!replacement_present[id] && !flush_owner_present);
-		assert(!ask_flow_owner_block.cookie && generation_releases == 1);
-		assert(nf_fence_depth == 0 && !ask_flow_policy_admission_fenced());
-		assert(ask_policy_epoch_snapshot(NULL) == 0);
+		assert(!fdo_flow_owner_block.cookie && generation_releases == 1);
+		assert(nf_fence_depth == 0 && !fdo_flow_policy_admission_fenced());
+		assert(fdo_policy_epoch_snapshot(NULL) == 0);
 	} else {
-		struct ask_fe_orphan *orphan;
+		struct fdo_fe_orphan *orphan;
 		struct fman_pcd_fe_flow_action action = { .owner_token = 161 };
 
 		assert(state == ASK_REVOKE_UNRESOLVED && unresolved > 0);
-		assert(nf_fence_depth == 1 && ask_flow_policy_admission_fenced());
-		assert(ask_policy_epoch_snapshot(NULL) == -EBUSY);
+		assert(nf_fence_depth == 1 && fdo_flow_policy_admission_fenced());
+		assert(fdo_policy_epoch_snapshot(NULL) == -EBUSY);
 		assert(replacement_present[id] && replacement_token[id] == flush_flow.fe_token);
 		assert(flush_owner_present && generation_tombstoned && !sw_removals);
-		assert(ask_flow_owner_block.cookie == flush_flow.cookie && !generation_releases);
-		assert(ask_fe_orphan_count == 1 && module_refs == 1);
-		orphan = list_entry(ask_fe_orphans.next, struct ask_fe_orphan, node);
+		assert(fdo_flow_owner_block.cookie == flush_flow.cookie && !generation_releases);
+		assert(fdo_fe_orphan_count == 1 && module_refs == 1);
+		orphan = list_entry(fdo_fe_orphans.next, struct fdo_fe_orphan, node);
 		assert(orphan->cookie == flush_flow.cookie && orphan->fe_token == flush_flow.fe_token);
 		assert(orphan->port_id == flush_flow.key.port_id);
-		ask_fe_build_key_dual(&flush_flow.key, action.key);
+		fdo_fe_build_key_dual(&flush_flow.key, action.key);
 		assert(!memcmp(orphan->k, action.key, sizeof(orphan->k)));
-		assert(ask_fe_flow_publish(&the_fman, flush_flow.key.port_id, action.key, &action) == -EBUSY);
+		assert(fdo_fe_flow_publish(&the_fman, flush_flow.key.port_id, action.key, &action) == -EBUSY);
 		assert(!add_calls);
 
 		/* Removing the injected error isn't settlement of the retained owner. */
 		del_rc[id] = 0;
-		assert(ask_genl_flush_flows_doit(NULL, NULL) == -EBUSY);
-		ask_policy_get_telemetry(NULL, &state, &unresolved);
+		assert(fdo_genl_flush_flows_doit(NULL, NULL) == -EBUSY);
+		fdo_policy_get_telemetry(NULL, &state, &unresolved);
 		assert(state == ASK_REVOKE_UNRESOLVED && unresolved > 0);
-		assert(sw_sweeps == 2 && del_calls[id] == 1 && ask_fe_orphan_count == 1);
-		assert(nf_fence_depth == 1 && ask_flow_policy_admission_fenced());
-		assert(ask_policy_epoch_snapshot(NULL) == -EBUSY);
-		assert(!ask_policy_epoch_is_current(after));
+		assert(sw_sweeps == 2 && del_calls[id] == 1 && fdo_fe_orphan_count == 1);
+		assert(nf_fence_depth == 1 && fdo_flow_policy_admission_fenced());
+		assert(fdo_policy_epoch_snapshot(NULL) == -EBUSY);
+		assert(!fdo_policy_epoch_is_current(after));
 
 		/* Fixture disposal only; not a reconciliation or restart test. */
-		ask_fe_orphan_exit();
-		ask_policy_revoke_exit();
+		fdo_fe_orphan_exit();
+		fdo_policy_revoke_exit();
 	}
 	assert(!live_allocs && !module_refs);
 	printf("g3-%s-delete: OK\n", fail_delete ? "failed" : "clean");
 }
 
-static int collect_flush_flow(struct ask_flow *f, void *arg)
+static int collect_flush_flow(struct fdo_flow *f, void *arg)
 {
-	struct ask_flush_victim *v = calloc(1, sizeof(*v));
+	struct fdo_flush_victim *v = calloc(1, sizeof(*v));
 
 	assert(v);
 	live_allocs++;
@@ -538,16 +538,16 @@ static int collect_flush_flow(struct ask_flow *f, void *arg)
 	return 0;
 }
 
-static void key_bytes(u8 id, u8 k[ASK_FE_KEY_SIZE_DUAL])
+static void key_bytes(u8 id, u8 k[FDO_FE_KEY_SIZE_DUAL])
 {
-	struct ask_flow_key key = { .port_id = 0x10, .id = id };
+	struct fdo_flow_key key = { .port_id = 0x10, .id = id };
 
-	ask_fe_build_key_dual(&key, k);
+	fdo_fe_build_key_dual(&key, k);
 }
 
 struct concurrent_case {
-	struct ask_flow_key key;
-	u8 bytes[ASK_FE_KEY_SIZE_DUAL];
+	struct fdo_flow_key key;
+	u8 bytes[FDO_FE_KEY_SIZE_DUAL];
 	struct fman_pcd_fe_flow_action action;
 	int remove_rc, publish_rc;
 };
@@ -562,7 +562,7 @@ static void *remove_thread(void *arg)
 		assert(pthread_cond_broadcast(&event_cond) == 0);
 		assert(pthread_mutex_unlock(&event_lock) == 0);
 	}
-	c->remove_rc = ask_fe_flow_remove_retain(&c->key, c->key.id,
+	c->remove_rc = fdo_fe_flow_remove_retain(&c->key, c->key.id,
 						 100 + c->key.id, "race");
 	return NULL;
 }
@@ -577,7 +577,7 @@ static void *publish_thread(void *arg)
 		assert(pthread_cond_broadcast(&event_cond) == 0);
 		assert(pthread_mutex_unlock(&event_lock) == 0);
 	}
-	c->publish_rc = ask_fe_flow_publish(&the_fman, c->key.port_id,
+	c->publish_rc = fdo_fe_flow_publish(&the_fman, c->key.port_id,
 					    c->bytes, &c->action);
 	return NULL;
 }
@@ -606,7 +606,7 @@ static void check_interleaving(u8 id, bool delete_first)
 	assert(pthread_mutex_lock(&event_lock) == 0);
 	while (!other_started)
 		assert(pthread_cond_wait(&event_cond, &event_lock) == 0);
-	assert(pthread_mutex_trylock(&ask_fe_orphan_lock.native) == EBUSY);
+	assert(pthread_mutex_trylock(&fdo_fe_orphan_lock.native) == EBUSY);
 	operation_release = true;
 	assert(pthread_cond_broadcast(&event_cond) == 0);
 	assert(pthread_mutex_unlock(&event_lock) == 0);
@@ -620,12 +620,12 @@ static void check_interleaving(u8 id, bool delete_first)
 
 static void *vlan_inflight_publisher(void *arg)
 {
-	mutex_lock(&ask_flow_lifecycle_lock);
+	mutex_lock(&fdo_flow_lifecycle_lock);
 	pause_operation();
 	flush_owner_present = true;
 	replacement_present[flush_flow.key.id] = true;
 	replacement_token[flush_flow.key.id] = flush_flow.fe_token;
-	mutex_unlock(&ask_flow_lifecycle_lock);
+	mutex_unlock(&fdo_flow_lifecycle_lock);
 	return NULL;
 }
 
@@ -637,7 +637,7 @@ static void *vlan_flush_thread(void *arg)
 	other_started = true;
 	assert(pthread_cond_broadcast(&event_cond) == 0);
 	assert(pthread_mutex_unlock(&event_lock) == 0);
-	*result = ask_flow_vlan_flush();
+	*result = fdo_flow_vlan_flush();
 	return NULL;
 }
 
@@ -646,9 +646,9 @@ static void check_vlan_flush(void)
 	pthread_t publisher, flusher;
 	int result = -1;
 
-	flush_flow = (struct ask_flow) {
+	flush_flow = (struct fdo_flow) {
 		.key = { .port_id = 0x40, .id = 9,
-			 .vlan_edit_flags = ASK_VLANF_POP },
+			 .vlan_edit_flags = FDO_VLANF_POP },
 		.cookie = 9, .fe_token = 90, .generation = 2,
 		.hw_backed = true,
 	};
@@ -667,7 +667,7 @@ static void check_vlan_flush(void)
 	assert(pthread_mutex_lock(&event_lock) == 0);
 	while (!other_started)
 		assert(pthread_cond_wait(&event_cond, &event_lock) == 0);
-	assert(pthread_mutex_trylock(&ask_flow_lifecycle_lock.native) == EBUSY);
+	assert(pthread_mutex_trylock(&fdo_flow_lifecycle_lock.native) == EBUSY);
 	assert(!del_calls[9]);
 	operation_release = true;
 	assert(pthread_cond_broadcast(&event_cond) == 0);
@@ -685,22 +685,22 @@ static void check_vlan_flush(void)
 	flush_owner_present = true;
 	current_generation = 3;
 	alloc_fail = 1;
-	assert(ask_flow_vlan_flush() == -ENOMEM);
+	assert(fdo_flow_vlan_flush() == -ENOMEM);
 	assert(flush_owner_present && !del_calls[10] && !generation_tombstoned);
 	alloc_fail = 0;
-	assert(ask_flow_vlan_flush() == 0 && !flush_owner_present);
+	assert(fdo_flow_vlan_flush() == 0 && !flush_owner_present);
 	assert(del_calls[10] == 1);
 
 	/* Non-VLAN and software-only flows are not removed. */
 	flush_flow.key.vlan_edit_flags = 0;
 	flush_owner_present = true;
 	current_generation = 4;
-	assert(ask_flow_vlan_flush() == 0 && flush_owner_present);
-	flush_flow.key.vlan_edit_flags = ASK_VLANF_PUSH;
+	assert(fdo_flow_vlan_flush() == 0 && flush_owner_present);
+	flush_flow.key.vlan_edit_flags = FDO_VLANF_PUSH;
 	flush_flow.hw_backed = false;
-	assert(ask_flow_vlan_flush() == 0 && flush_owner_present);
+	assert(fdo_flow_vlan_flush() == 0 && flush_owner_present);
 	vlan_armed = true;
-	assert(ask_flow_vlan_flush() == -EINVAL && flush_owner_present);
+	assert(fdo_flow_vlan_flush() == -EINVAL && flush_owner_present);
 	vlan_armed = false;
 
 	/* An uncertain FE unlink is surfaced and blocks a successful retry. */
@@ -710,10 +710,10 @@ static void check_vlan_flush(void)
 	flush_flow.generation = 4;
 	flush_flow.hw_backed = true;
 	del_rc[11] = -ETIMEDOUT;
-	assert(ask_flow_vlan_flush() == -EAGAIN);
-	assert(flush_owner_present && ask_fe_orphan_count == 1 && module_refs == 1);
-	assert(ask_flow_vlan_flush() == -EBUSY);
-	ask_fe_orphan_exit();
+	assert(fdo_flow_vlan_flush() == -EAGAIN);
+	assert(flush_owner_present && fdo_fe_orphan_count == 1 && module_refs == 1);
+	assert(fdo_flow_vlan_flush() == -EBUSY);
+	fdo_fe_orphan_exit();
 	assert(!module_refs);
 	flush_owner_present = false;
 	generation_tombstoned = false;
@@ -728,7 +728,7 @@ static void check_vlan_flush(void)
 	current_generation = 5;
 	replacement_present[13] = true;
 	replacement_token[13] = 131;
-	(void)__ask_flow_flush_matching(collect_flush_flow, "superseded flush", false, NULL);
+	(void)__fdo_flow_flush_matching(collect_flush_flow, "superseded flush", false, NULL);
 	assert(!flush_owner_present && replacement_present[13]);
 	assert(del_calls[13] == 1 && !current_generation);
 
@@ -741,10 +741,10 @@ static void check_vlan_flush(void)
 	current_generation = 5;
 	replacement_present[12] = true;
 	replacement_token[12] = 121;
-	assert(ask_flow_vlan_flush() == -ESTALE);
+	assert(fdo_flow_vlan_flush() == -ESTALE);
 	assert(!flush_owner_present && replacement_present[12]);
 	assert(del_calls[12] == 1 && !current_generation);
-	assert(ask_flow_vlan_flush() == -ESTALE);
+	assert(fdo_flow_vlan_flush() == -ESTALE);
 	assert(del_calls[12] == 1 && replacement_present[12]);
 
 	allocator_expect_lock = true;
@@ -757,9 +757,9 @@ static void check_vlan_flush(void)
 
 static void check_vlan_mismatch_with_sw_failure(void)
 {
-	flush_flow = (struct ask_flow) {
+	flush_flow = (struct fdo_flow) {
 		.key = { .port_id = 0x40, .id = 14,
-			 .vlan_edit_flags = ASK_VLANF_PUSH },
+			 .vlan_edit_flags = FDO_VLANF_PUSH },
 		.cookie = 14, .fe_token = 140, .generation = 6,
 		.hw_backed = true,
 	};
@@ -769,11 +769,11 @@ static void check_vlan_mismatch_with_sw_failure(void)
 	replacement_token[14] = 141;
 	sw_remove_result = -EIO;
 	allocator_expect_lock = false;
-	assert(ask_flow_vlan_flush() == -EIO);
+	assert(fdo_flow_vlan_flush() == -EIO);
 	assert(flush_owner_present && replacement_present[14]);
 	assert(del_calls[14] == 1 && generation_tombstoned);
 	sw_remove_result = 0;
-	assert(ask_flow_vlan_flush() == -ESTALE);
+	assert(fdo_flow_vlan_flush() == -ESTALE);
 	assert(flush_owner_present && replacement_present[14]);
 	assert(del_calls[14] == 1);
 }
@@ -782,7 +782,7 @@ static void *pppoe_flush_thread(void *arg)
 {
 	int *result = arg;
 
-	*result = ask_flow_pppoe_flush_sync();
+	*result = fdo_flow_pppoe_flush_sync();
 	return NULL;
 }
 
@@ -791,9 +791,9 @@ static void check_pppoe_flush(void)
 	pthread_t publisher, flusher;
 	int result = -1;
 
-	flush_flow = (struct ask_flow) {
+	flush_flow = (struct fdo_flow) {
 		.key = { .port_id = 0x40, .id = 20,
-			 .vlan_edit_flags = ASK_VLANF_PPPOE_STRIP },
+			 .vlan_edit_flags = FDO_VLANF_PPPOE_STRIP },
 		.cookie = 20, .fe_token = 200, .generation = 2,
 		.hw_backed = true,
 	};
@@ -801,7 +801,7 @@ static void check_pppoe_flush(void)
 	current_generation = 2;
 	allocator_expect_lock = false;
 	pppoe_armed = true;
-	assert(ask_flow_pppoe_flush_sync() == -EINVAL);
+	assert(fdo_flow_pppoe_flush_sync() == -EINVAL);
 	pppoe_armed = false;
 	operation_waiting = operation_release = watched_waiting = false;
 	assert(!pthread_create(&publisher, NULL, vlan_inflight_publisher, NULL));
@@ -809,7 +809,7 @@ static void check_pppoe_flush(void)
 	while (!operation_waiting)
 		assert(!pthread_cond_wait(&event_cond, &event_lock));
 	assert(!pthread_mutex_unlock(&event_lock));
-	watched_mutex = &ask_flow_lifecycle_lock;
+	watched_mutex = &fdo_flow_lifecycle_lock;
 	assert(!pthread_create(&flusher, NULL, pppoe_flush_thread, &result));
 	assert(!pthread_mutex_lock(&event_lock));
 	while (!watched_waiting)
@@ -825,7 +825,7 @@ static void check_pppoe_flush(void)
 	assert(del_calls[20] == 1 && generation_releases == 1);
 
 	flush_flow.key.id = 21;
-	flush_flow.key.vlan_edit_flags = ASK_VLANF_PPPOE_INSERT | ASK_VLANF_PUSH;
+	flush_flow.key.vlan_edit_flags = FDO_VLANF_PPPOE_INSERT | FDO_VLANF_PUSH;
 	flush_flow.cookie = 21;
 	flush_flow.fe_token = 210;
 	flush_flow.generation = 3;
@@ -834,23 +834,23 @@ static void check_pppoe_flush(void)
 	replacement_present[21] = true;
 	replacement_token[21] = 210;
 	alloc_fail = 1;
-	assert(ask_flow_pppoe_flush_sync() == -ENOMEM);
+	assert(fdo_flow_pppoe_flush_sync() == -ENOMEM);
 	assert(flush_owner_present && !del_calls[21] && !generation_tombstoned);
 	alloc_fail = 0;
-	assert(!ask_flow_pppoe_flush_sync());
+	assert(!fdo_flow_pppoe_flush_sync());
 	assert(!flush_owner_present && !replacement_present[21]);
 
 	flush_flow.key.id = 22;
-	flush_flow.key.vlan_edit_flags = ASK_VLANF_POP;
+	flush_flow.key.vlan_edit_flags = FDO_VLANF_POP;
 	flush_flow.cookie = 22;
 	flush_flow.fe_token = 220;
 	flush_flow.generation = 4;
 	flush_owner_present = true;
 	current_generation = 4;
-	assert(!ask_flow_pppoe_flush_sync() && flush_owner_present);
-	flush_flow.key.vlan_edit_flags = ASK_VLANF_PPPOE_STRIP;
+	assert(!fdo_flow_pppoe_flush_sync() && flush_owner_present);
+	flush_flow.key.vlan_edit_flags = FDO_VLANF_PPPOE_STRIP;
 	flush_flow.hw_backed = false;
-	assert(!ask_flow_pppoe_flush_sync() && !flush_owner_present);
+	assert(!fdo_flow_pppoe_flush_sync() && !flush_owner_present);
 	assert(!del_calls[22]);
 
 	flush_flow.key.id = 23;
@@ -861,10 +861,10 @@ static void check_pppoe_flush(void)
 	flush_owner_present = true;
 	current_generation = 5;
 	del_rc[23] = -ETIMEDOUT;
-	assert(ask_flow_pppoe_flush_sync() == -EAGAIN);
-	assert(flush_owner_present && ask_fe_orphan_count == 1 && module_refs == 1);
-	assert(ask_flow_pppoe_flush_sync() == -EBUSY);
-	ask_fe_orphan_exit();
+	assert(fdo_flow_pppoe_flush_sync() == -EAGAIN);
+	assert(flush_owner_present && fdo_fe_orphan_count == 1 && module_refs == 1);
+	assert(fdo_flow_pppoe_flush_sync() == -EBUSY);
+	fdo_fe_orphan_exit();
 	assert(!module_refs);
 	flush_owner_present = false;
 	generation_tombstoned = false;
@@ -878,18 +878,18 @@ static void check_pppoe_flush(void)
 	current_generation = 6;
 	replacement_present[24] = true;
 	replacement_token[24] = 241;
-	assert(ask_flow_pppoe_flush_sync() == -ESTALE);
+	assert(fdo_flow_pppoe_flush_sync() == -ESTALE);
 	assert(!flush_owner_present && replacement_present[24]);
-	assert(ask_flow_pppoe_flush_sync() == -ESTALE);
+	assert(fdo_flow_pppoe_flush_sync() == -ESTALE);
 	assert(del_calls[24] == 1 && replacement_present[24]);
 	assert(!live_allocs);
 }
 
 static void check_pppoe_mismatch_with_sw_failure(void)
 {
-	flush_flow = (struct ask_flow) {
+	flush_flow = (struct fdo_flow) {
 		.key = { .port_id = 0x40, .id = 25,
-			 .vlan_edit_flags = ASK_VLANF_PPPOE_INSERT },
+			 .vlan_edit_flags = FDO_VLANF_PPPOE_INSERT },
 		.cookie = 25, .fe_token = 250, .generation = 7,
 		.hw_backed = true,
 	};
@@ -899,101 +899,101 @@ static void check_pppoe_mismatch_with_sw_failure(void)
 	replacement_token[25] = 251;
 	sw_remove_result = -EIO;
 	allocator_expect_lock = false;
-	assert(ask_flow_pppoe_flush_sync() == -EIO);
+	assert(fdo_flow_pppoe_flush_sync() == -EIO);
 	assert(flush_owner_present && replacement_present[25]);
 	assert(del_calls[25] == 1 && generation_tombstoned);
 	sw_remove_result = 0;
-	assert(ask_flow_pppoe_flush_sync() == -ESTALE);
+	assert(fdo_flow_pppoe_flush_sync() == -ESTALE);
 	assert(flush_owner_present && replacement_present[25]);
 	assert(del_calls[25] == 1);
 }
 
 static void check_orphan_cap_scope(void)
 {
-	struct ask_flow_key plain = { .port_id = 0x10, .id = 30, .l3_proto = ASK_FLOW_L3_IPV4 };
-	struct ask_flow_key vlan = {
-		.port_id = 0x10, .id = 31, .l3_proto = ASK_FLOW_L3_IPV4,
-		.vlan_edit_flags = ASK_VLANF_POP,
+	struct fdo_flow_key plain = { .port_id = 0x10, .id = 30, .l3_proto = FDO_FLOW_L3_IPV4 };
+	struct fdo_flow_key vlan = {
+		.port_id = 0x10, .id = 31, .l3_proto = FDO_FLOW_L3_IPV4,
+		.vlan_edit_flags = FDO_VLANF_POP,
 	};
-	struct ask_flow_key pppoe_vlan = {
-		.port_id = 0x10, .id = 32, .l3_proto = ASK_FLOW_L3_IPV4,
-		.vlan_edit_flags = ASK_VLANF_POP | ASK_VLANF_PPPOE_STRIP,
+	struct fdo_flow_key pppoe_vlan = {
+		.port_id = 0x10, .id = 32, .l3_proto = FDO_FLOW_L3_IPV4,
+		.vlan_edit_flags = FDO_VLANF_POP | FDO_VLANF_PPPOE_STRIP,
 	};
-	struct ask_flow_key v6frag = {
-		.port_id = 0x10, .id = 33, .l3_proto = ASK_FLOW_L3_IPV6,
+	struct fdo_flow_key v6frag = {
+		.port_id = 0x10, .id = 33, .l3_proto = FDO_FLOW_L3_IPV6,
 		.egress_mtu = 1492,
 	};
-	struct ask_flow_key emerg = { .port_id = 0x22, .id = 34, .l3_proto = ASK_FLOW_L3_IPV4 };
+	struct fdo_flow_key emerg = { .port_id = 0x22, .id = 34, .l3_proto = FDO_FLOW_L3_IPV4 };
 
 	flush_owner_present = false;
-	vlan_armed = pppoe_armed = nat44_armed = nat66_armed = ask_ipv6_hw_frag = false;
+	vlan_armed = pppoe_armed = nat44_armed = nat66_armed = fdo_ipv6_hw_frag = false;
 
 	/* 1. An unrelated plain-routed orphan must not block capability flushes. */
 	del_rc[30] = -ETIMEDOUT;
-	assert(ask_fe_flow_remove_retain(&plain, 30, 300, "plain") == -EAGAIN);
-	assert(ask_fe_orphan_count == 1);
-	assert(ask_flow_vlan_flush() == 0);
-	assert(ask_flow_pppoe_flush_sync() == 0);
-	assert(ask_flow_nat44_flush() == 0);
-	assert(ask_flow_nat66_flush() == 0);
-	assert(ask_flow_v6_frag_flush_sync() == 0);
+	assert(fdo_fe_flow_remove_retain(&plain, 30, 300, "plain") == -EAGAIN);
+	assert(fdo_fe_orphan_count == 1);
+	assert(fdo_flow_vlan_flush() == 0);
+	assert(fdo_flow_pppoe_flush_sync() == 0);
+	assert(fdo_flow_nat44_flush() == 0);
+	assert(fdo_flow_nat66_flush() == 0);
+	assert(fdo_flow_v6_frag_flush_sync() == 0);
 
 	/* 2. A VLAN-only orphan blocks VLAN withdrawal, not PPPoE/NAT/v6-frag. */
 	del_rc[31] = -ETIMEDOUT;
-	assert(ask_fe_flow_remove_retain(&vlan, 31, 310, "vlan") == -EAGAIN);
-	assert(ask_flow_vlan_flush() == -EBUSY);
-	assert(ask_flow_pppoe_flush_sync() == 0);
-	assert(ask_flow_nat44_flush() == 0);
-	assert(ask_flow_nat66_flush() == 0);
-	assert(ask_flow_v6_frag_flush_sync() == 0);
+	assert(fdo_fe_flow_remove_retain(&vlan, 31, 310, "vlan") == -EAGAIN);
+	assert(fdo_flow_vlan_flush() == -EBUSY);
+	assert(fdo_flow_pppoe_flush_sync() == 0);
+	assert(fdo_flow_nat44_flush() == 0);
+	assert(fdo_flow_nat66_flush() == 0);
+	assert(fdo_flow_v6_frag_flush_sync() == 0);
 
 	/* 3. A PPPoE-over-VLAN orphan blocks both VLAN and PPPoE, not NAT/v6-frag. */
-	ask_fe_orphan_exit();
+	fdo_fe_orphan_exit();
 	del_rc[32] = -ETIMEDOUT;
-	assert(ask_fe_flow_remove_retain(&pppoe_vlan, 32, 320, "pppoe-vlan") == -EAGAIN);
-	assert(ask_flow_vlan_flush() == -EBUSY);
-	assert(ask_flow_pppoe_flush_sync() == -EBUSY);
-	assert(ask_flow_nat44_flush() == 0);
-	assert(ask_flow_nat66_flush() == 0);
-	assert(ask_flow_v6_frag_flush_sync() == 0);
+	assert(fdo_fe_flow_remove_retain(&pppoe_vlan, 32, 320, "pppoe-vlan") == -EAGAIN);
+	assert(fdo_flow_vlan_flush() == -EBUSY);
+	assert(fdo_flow_pppoe_flush_sync() == -EBUSY);
+	assert(fdo_flow_nat44_flush() == 0);
+	assert(fdo_flow_nat66_flush() == 0);
+	assert(fdo_flow_v6_frag_flush_sync() == 0);
 
 	/* 4. An IPv6-frag orphan blocks v6-frag, not VLAN/PPPoE/NAT. */
-	ask_fe_orphan_exit();
+	fdo_fe_orphan_exit();
 	del_rc[33] = -ETIMEDOUT;
-	assert(ask_fe_flow_remove_retain(&v6frag, 33, 330, "v6frag") == -EAGAIN);
-	assert(ask_flow_v6_frag_flush_sync() == -EBUSY);
-	assert(ask_flow_vlan_flush() == 0);
-	assert(ask_flow_pppoe_flush_sync() == 0);
-	assert(ask_flow_nat44_flush() == 0);
-	assert(ask_flow_nat66_flush() == 0);
+	assert(fdo_fe_flow_remove_retain(&v6frag, 33, 330, "v6frag") == -EAGAIN);
+	assert(fdo_flow_v6_frag_flush_sync() == -EBUSY);
+	assert(fdo_flow_vlan_flush() == 0);
+	assert(fdo_flow_pppoe_flush_sync() == 0);
+	assert(fdo_flow_nat44_flush() == 0);
+	assert(fdo_flow_nat66_flush() == 0);
 
 	/* 5. Emergency OOM orphan fails closed and blocks every capability flush. */
-	ask_fe_orphan_exit();
+	fdo_fe_orphan_exit();
 	alloc_fail = 1;
 	del_rc[34] = -ETIMEDOUT;
-	assert(ask_fe_flow_remove_retain(&emerg, 34, 340, "emerg") == -EAGAIN);
+	assert(fdo_fe_flow_remove_retain(&emerg, 34, 340, "emerg") == -EAGAIN);
 	alloc_fail = 0;
-	assert(ask_flow_vlan_flush() == -EBUSY);
-	assert(ask_flow_pppoe_flush_sync() == -EBUSY);
-	assert(ask_flow_nat44_flush() == -EBUSY);
-	assert(ask_flow_nat66_flush() == -EBUSY);
-	assert(ask_flow_v6_frag_flush_sync() == -EBUSY);
+	assert(fdo_flow_vlan_flush() == -EBUSY);
+	assert(fdo_flow_pppoe_flush_sync() == -EBUSY);
+	assert(fdo_flow_nat44_flush() == -EBUSY);
+	assert(fdo_flow_nat66_flush() == -EBUSY);
+	assert(fdo_flow_v6_frag_flush_sync() == -EBUSY);
 
-	ask_fe_orphan_exit();
+	fdo_fe_orphan_exit();
 	assert(live_allocs == 0 && !module_refs);
 }
 
 int main(int argc, char **argv)
 {
-	struct ask_flow_key a = { .port_id = 0x10, .id = 1 };
-	struct ask_flow_key b = { .port_id = 0x10, .id = 2 };
-	struct ask_flow_key c = { .port_id = 0x20, .id = 5 };
-	u8 ka[ASK_FE_KEY_SIZE_DUAL], kb[ASK_FE_KEY_SIZE_DUAL];
+	struct fdo_flow_key a = { .port_id = 0x10, .id = 1 };
+	struct fdo_flow_key b = { .port_id = 0x10, .id = 2 };
+	struct fdo_flow_key c = { .port_id = 0x20, .id = 5 };
+	u8 ka[FDO_FE_KEY_SIZE_DUAL], kb[FDO_FE_KEY_SIZE_DUAL];
 	struct fman_pcd_fe_flow_action action = { .owner_token = 42 };
 	int calls;
 	unsigned int warnings;
 
-	owner_guard = &ask_fe_orphan_lock;
+	owner_guard = &fdo_fe_orphan_lock;
 	if (argc == 2 && !strcmp(argv[1], "g3-clean-delete")) {
 		check_g3_flush_flows(false);
 		return 0;
@@ -1024,24 +1024,24 @@ int main(int argc, char **argv)
 	/* Do not mutate an FE owner if its module cannot be pinned. */
 	module_get_allowed = false;
 	calls = del_calls[1];
-	assert(ask_fe_flow_remove_retain(&a, 1, 1, "t") == -ESHUTDOWN);
-	assert(del_calls[1] == calls && !ask_fe_orphan_count && !module_refs);
+	assert(fdo_fe_flow_remove_retain(&a, 1, 1, "t") == -ESHUTDOWN);
+	assert(del_calls[1] == calls && !fdo_fe_orphan_count && !module_refs);
 	module_get_allowed = true;
 
 	check_vlan_flush();
 
-	assert(ask_fe_flow_remove_retain(NULL, 0, 1, "t") == -EINVAL);
+	assert(fdo_fe_flow_remove_retain(NULL, 0, 1, "t") == -EINVAL);
 
 	/* Settled deletes keep no owner. */
-	assert(ask_fe_flow_remove_retain(&a, 1, 1, "t") == 0);
+	assert(fdo_fe_flow_remove_retain(&a, 1, 1, "t") == 0);
 	del_rc[1] = -ENOENT;
-	assert(ask_fe_flow_remove_retain(&a, 1, 1, "t") == 0);
-	assert(ask_fe_orphan_count == 0 && !module_refs);
+	assert(fdo_fe_flow_remove_retain(&a, 1, 1, "t") == 0);
+	assert(fdo_fe_orphan_count == 0 && !module_refs);
 
 	/* A failed delete retains the key; do not retry an uncertain unlink. */
 	del_rc[1] = -ETIMEDOUT;
-	assert(ask_fe_flow_remove_retain(&a, 1, 1, "t") == -EAGAIN);
-	assert(ask_fe_orphan_count == 1 && module_refs == 1);
+	assert(fdo_fe_flow_remove_retain(&a, 1, 1, "t") == -EAGAIN);
+	assert(fdo_fe_orphan_count == 1 && module_refs == 1);
 
 	/* A same-owner caller can publish a replacement after recovery. */
 	replacement_present[1] = true;
@@ -1049,23 +1049,23 @@ int main(int argc, char **argv)
 	del_rc[1] = 0;
 	calls = del_calls[1];
 	memcpy(action.key, ka, sizeof(ka));
-	assert(ask_fe_flow_publish(&the_fman, 0x10, ka, &action) == -EBUSY);
-	assert(ask_fe_flow_remove_retain(&a, 1, 1, "t") == -EAGAIN);
+	assert(fdo_fe_flow_publish(&the_fman, 0x10, ka, &action) == -EBUSY);
+	assert(fdo_fe_flow_remove_retain(&a, 1, 1, "t") == -EAGAIN);
 	assert(del_calls[1] == calls && replacement_present[1]);
-	assert(ask_fe_orphan_count == 1 && add_calls == 0);
+	assert(fdo_fe_orphan_count == 1 && add_calls == 0);
 
 	/* A different key or port remains usable. */
 	memcpy(action.key, kb, sizeof(kb));
-	assert(ask_fe_flow_publish(&the_fman, 0x10, kb, &action) == 0);
+	assert(fdo_fe_flow_publish(&the_fman, 0x10, kb, &action) == 0);
 	memcpy(action.key, ka, sizeof(ka));
-	assert(ask_fe_flow_publish(&the_fman, 0x11, ka, &action) == 0);
+	assert(fdo_fe_flow_publish(&the_fman, 0x11, ka, &action) == 0);
 	assert(del_calls[1] == calls && add_calls == 2);
 
 	/* A settled delete needs no allocation even under memory pressure. */
 	alloc_fail = 1;
 	c.id = 7;
-	assert(ask_fe_flow_remove_retain(&c, 7, 7, "t") == 0);
-	assert(!ask_fe_emergency[0x20].emergency);
+	assert(fdo_fe_flow_remove_retain(&c, 7, 7, "t") == 0);
+	assert(!fdo_fe_emergency[0x20].emergency);
 	alloc_fail = 0;
 	c.id = 5;
 
@@ -1078,30 +1078,30 @@ int main(int argc, char **argv)
 	flush_owner_present = true;
 	current_generation = 1;
 	calls = del_calls[5];
-	assert(ask_flow_fe_owner_status(&flush_table, 5, 1, 0) == -ESTALE);
+	assert(fdo_flow_fe_owner_status(&flush_table, 5, 1, 0) == -ESTALE);
 	flush_flow.fe_token = 50;
-	assert(ask_flow_fe_owner_status(&flush_table, 5, 1, 50) == 0);
-	assert(ask_flow_fe_owner_status(&flush_table, 5, 1, 51) == -ESTALE);
-	assert(ask_flow_fe_owner_status(&flush_table, 5, 2, 50) == -ESTALE);
+	assert(fdo_flow_fe_owner_status(&flush_table, 5, 1, 50) == 0);
+	assert(fdo_flow_fe_owner_status(&flush_table, 5, 1, 51) == -ESTALE);
+	assert(fdo_flow_fe_owner_status(&flush_table, 5, 2, 50) == -ESTALE);
 	flush_flow.hw_backed = false;
-	assert(ask_flow_fe_owner_status(&flush_table, 5, 1, 50) == -EOPNOTSUPP);
+	assert(fdo_flow_fe_owner_status(&flush_table, 5, 1, 50) == -EOPNOTSUPP);
 	flush_flow.hw_fallback_rc = -ENODEV;	/* the recorded fallback reason is reported */
-	assert(ask_flow_fe_owner_status(&flush_table, 5, 1, 50) == -ENODEV);
+	assert(fdo_flow_fe_owner_status(&flush_table, 5, 1, 50) == -ENODEV);
 	flush_flow.hw_fallback_rc = 0;
 	flush_flow.hw_backed = true;
 	flush_flow.fe_token = 0;
 	warnings = warning_count;
-	(void)__ask_flow_flush_matching(collect_flush_flow, "legacy flush", false, NULL);
+	(void)__fdo_flow_flush_matching(collect_flush_flow, "legacy flush", false, NULL);
 	assert(flush_owner_present && del_calls[5] == calls);
-	assert(ask_fe_orphan_count == 1);
+	assert(fdo_fe_orphan_count == 1);
 	assert(warning_count == warnings + 1);
 
 	/* A software-only identified flow has no FE entry to withdraw. */
 	flush_flow.fe_token = 50;
 	flush_flow.hw_backed = false;
-	(void)__ask_flow_flush_matching(collect_flush_flow, "software-only flush", false, NULL);
+	(void)__fdo_flow_flush_matching(collect_flush_flow, "software-only flush", false, NULL);
 	assert(!flush_owner_present && del_calls[5] == calls);
-	assert(ask_fe_orphan_count == 1 && generation_releases == 1);
+	assert(fdo_fe_orphan_count == 1 && generation_releases == 1);
 	alloc_fail = 0;
 
 	/* Collection OOM is reported and leaves the owner intact. */
@@ -1111,7 +1111,7 @@ int main(int argc, char **argv)
 	allocator_expect_lock = false;
 	alloc_fail = 1;
 	warnings = warning_count;
-	(void)__ask_flow_flush_matching(ask_collect_flush_victim, "collector OOM", false, NULL);
+	(void)__fdo_flow_flush_matching(fdo_collect_flush_victim, "collector OOM", false, NULL);
 	assert(flush_owner_present && del_calls[5] == calls);
 	assert(warning_count == warnings + 2);
 	allocator_expect_lock = true;
@@ -1127,24 +1127,24 @@ int main(int argc, char **argv)
 	del_rc[5] = -ETIMEDOUT;
 	alloc_fail = 1;
 	calls = sw_removals;
-	(void)__ask_flow_flush_matching(collect_flush_flow, "flush", false, NULL);
+	(void)__fdo_flow_flush_matching(collect_flush_flow, "flush", false, NULL);
 	alloc_fail = 0;
 	assert(flush_owner_present && sw_removals == calls);
-	assert(generation_tombstoned && ask_fe_orphan_count == 2);
+	assert(generation_tombstoned && fdo_fe_orphan_count == 2);
 	assert(module_refs == 2);
-	assert(ask_fe_emergency[0x20].emergency);
-	assert(ask_fe_emergency[0x20].cookie == 5);
+	assert(fdo_fe_emergency[0x20].emergency);
+	assert(fdo_fe_emergency[0x20].cookie == 5);
 	key_bytes(5, kb);
-	assert(!memcmp(ask_fe_emergency[0x20].k, kb, sizeof(kb)));
+	assert(!memcmp(fdo_fe_emergency[0x20].k, kb, sizeof(kb)));
 	memcpy(action.key, kb, sizeof(kb));
-	assert(ask_fe_flow_publish(&the_fman, 0x20, kb, &action) == -EBUSY);
+	assert(fdo_fe_flow_publish(&the_fman, 0x20, kb, &action) == -EBUSY);
 	key_bytes(6, kb);
 	memcpy(action.key, kb, sizeof(kb));
-	assert(ask_fe_flow_publish(&the_fman, 0x20, kb, &action) == -EBUSY);
+	assert(fdo_fe_flow_publish(&the_fman, 0x20, kb, &action) == -EBUSY);
 	c.id = 6;
-	assert(ask_fe_flow_remove_retain(&c, 6, 6, "t") == -EAGAIN);
+	assert(fdo_fe_flow_remove_retain(&c, 6, 6, "t") == -EAGAIN);
 	assert(del_calls[6] == 0);
-	assert(ask_fe_flow_publish(&the_fman, 0x21, kb, &action) == 0);
+	assert(fdo_fe_flow_publish(&the_fman, 0x21, kb, &action) == 0);
 
 	/* A successful withdrawal unlinks FE before releasing its SW owner. */
 	flush_flow.key.port_id = 0x40;
@@ -1156,7 +1156,7 @@ int main(int argc, char **argv)
 	current_generation = 2;
 	generation_tombstoned = false;
 	calls = del_calls[9];
-	(void)__ask_flow_flush_matching(collect_flush_flow, "settled flush", false, NULL);
+	(void)__fdo_flow_flush_matching(collect_flush_flow, "settled flush", false, NULL);
 	assert(!flush_owner_present && del_calls[9] == calls + 1);
 	assert(delete_calls_at_removal == calls + 1);
 	assert(generation_releases == 2 && !current_generation);
@@ -1167,26 +1167,26 @@ int main(int argc, char **argv)
 	current_generation = 3;
 	calls = del_calls[9];
 	warnings = warning_count;
-	(void)__ask_flow_flush_matching(collect_flush_flow, "stale flush", false, NULL);
+	(void)__fdo_flow_flush_matching(collect_flush_flow, "stale flush", false, NULL);
 	assert(flush_owner_present && !generation_tombstoned);
 	assert(del_calls[9] == calls && warning_count == warnings + 1);
 
 	/* Even a rejected delete does not prove that the old key is gone. */
 	key_bytes(2, kb);
 	del_rc[2] = -EINVAL;
-	assert(ask_fe_flow_remove_retain(&b, 2, 2, "t") == -EAGAIN);
-	assert(ask_fe_orphan_count == 3);
+	assert(fdo_fe_flow_remove_retain(&b, 2, 2, "t") == -EAGAIN);
+	assert(fdo_fe_orphan_count == 3);
 	del_rc[2] = 0;
 	calls = del_calls[2];
 	memcpy(action.key, kb, sizeof(kb));
-	assert(ask_fe_flow_publish(&the_fman, 0x10, kb, &action) == -EBUSY);
-	assert(ask_fe_flow_remove_retain(&b, 2, 2, "t") == -EAGAIN);
+	assert(fdo_fe_flow_publish(&the_fman, 0x10, kb, &action) == -EBUSY);
+	assert(fdo_fe_flow_remove_retain(&b, 2, 2, "t") == -EAGAIN);
 	assert(del_calls[2] == calls);
 
 	/* Exercise both publication/delete interleavings against the real lock. */
 	check_interleaving(3, true);
 	check_interleaving(4, false);
-	assert(ask_fe_orphan_count == 5 && module_refs == 5);
+	assert(fdo_fe_orphan_count == 5 && module_refs == 5);
 
 	/* An old cookie's settled mismatch must leave the new FE owner live. */
 	c.port_id = 0x30;
@@ -1194,42 +1194,42 @@ int main(int argc, char **argv)
 	key_bytes(8, kb);
 	memcpy(action.key, kb, sizeof(kb));
 	action.owner_token = 200;
-	assert(ask_fe_flow_publish(&the_fman, c.port_id, kb, &action) == 0);
-	assert(ask_fe_flow_remove_retain(&c, 80, 100, "stale") == -ESTALE);
+	assert(fdo_fe_flow_publish(&the_fman, c.port_id, kb, &action) == 0);
+	assert(fdo_fe_flow_remove_retain(&c, 80, 100, "stale") == -ESTALE);
 	assert(replacement_present[8] && replacement_token[8] == 200);
-	assert(ask_fe_flow_remove_retain(&c, 81, 200, "current") == 0);
-	assert(!replacement_present[8] && ask_fe_orphan_count == 5);
+	assert(fdo_fe_flow_remove_retain(&c, 81, 200, "current") == 0);
+	assert(!replacement_present[8] && fdo_fe_orphan_count == 5);
 
-	/* ask_flow_v6_frag_flush_sync fences SW admission across revoke + flush
+	/* fdo_flow_v6_frag_flush_sync fences SW admission across revoke + flush
 	 * and never leaks the fence on early -EINVAL, -EBUSY, or success. */
 	nf_fence_depth = 0;
 	nf_fence_rcu_syncs = 0;
 	nf_fence_depth_at_revoke = 0;
-	ask_ipv6_hw_frag = true;
-	assert(ask_flow_v6_frag_flush_sync() == -EINVAL);
+	fdo_ipv6_hw_frag = true;
+	assert(fdo_flow_v6_frag_flush_sync() == -EINVAL);
 	assert(nf_fence_depth == 0 && nf_fence_rcu_syncs == 0);
-	ask_ipv6_hw_frag = false;
+	fdo_ipv6_hw_frag = false;
 	flush_owner_present = false;
-	assert(ask_flow_v6_frag_flush_sync() == -EBUSY);
+	assert(fdo_flow_v6_frag_flush_sync() == -EBUSY);
 	assert(nf_fence_depth == 0 && nf_fence_depth_at_revoke == 1 &&
 	       nf_fence_rcu_syncs == 1);
 
 	/* Exit must not attempt a key-only delete of either replacement. */
 	calls = del_calls[1] + del_calls[2] + del_calls[3] +
 		del_calls[4] + del_calls[5];
-	ask_fe_orphan_exit();
+	fdo_fe_orphan_exit();
 	assert(del_calls[1] + del_calls[2] + del_calls[3] +
 	       del_calls[4] + del_calls[5] == calls);
-	assert(replacement_present[1] && ask_fe_orphan_count == 0);
+	assert(replacement_present[1] && fdo_fe_orphan_count == 0);
 	assert(live_allocs == 0 && !module_refs);
 
-	/* With orphans cleared, ask_flow_v6_frag_flush_sync succeeds and un-fences. */
+	/* With orphans cleared, fdo_flow_v6_frag_flush_sync succeeds and un-fences. */
 	nf_fence_rcu_syncs = 0;
 	nf_fence_depth_at_revoke = 0;
-	assert(ask_flow_v6_frag_flush_sync() == 0);
+	assert(fdo_flow_v6_frag_flush_sync() == 0);
 	assert(nf_fence_depth == 0 && nf_fence_depth_at_revoke == 1 &&
 	       nf_fence_rcu_syncs == 1);
 
-	printf("ask_fe_orphan: all checks passed\n");
+	printf("fdo_fe_orphan: all checks passed\n");
 	return 0;
 }

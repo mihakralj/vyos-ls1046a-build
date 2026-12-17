@@ -9,14 +9,14 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "kernel/ask/oot-modules/ask/ask_vlan_cc.c"
+SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_vlan_cc.c"
 HARNESS = ROOT / "tests/dut/ask_vlan_cc_admission.c"
 
 
 def test_vlan_cc_admission_and_retained_teardown(tmp_path):
     source = SOURCE.read_text()
-    start = source.index("int ask_vlan_cc_teardown_port(")
-    end = source.index("EXPORT_SYMBOL_GPL(ask_vlan_cc_teardown_port);", start)
+    start = source.index("int fdo_vlan_cc_teardown_port(")
+    end = source.index("EXPORT_SYMBOL_GPL(fdo_vlan_cc_teardown_port);", start)
     (tmp_path / "vlan_cc_admission_body.h").write_text(source[start:end])
     binary = tmp_path / "vlan_cc_admission"
     subprocess.run(
@@ -32,7 +32,7 @@ def test_vlan_cc_admission_and_retained_teardown(tmp_path):
 
 
 def test_legacy_vlan_cc_publishers_are_absent():
-    module = ROOT / "kernel/ask/oot-modules/ask"
+    module = ROOT / "kernel/fdo/oot-modules/fdo"
     publisher = re.compile(r"\bask_vlan_cc_flow_(?:add|del)\s*\(")
     for path in module.rglob("*"):
         if path.suffix in {".c", ".h"}:

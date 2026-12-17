@@ -1,5 +1,5 @@
-/* Host harness for the S6 static volume gate, ask_offload_too_small()
- * (kernel/ask/oot-modules/ask/ask_flow_offload.c, plans/ASK2-FLOW-SCALING-PLAN.md S6 / §3.3).
+/* Host harness for the S6 static volume gate, fdo_offload_too_small()
+ * (kernel/fdo/oot-modules/fdo/fdo_flow_offload.c, plans/ASK2-FLOW-SCALING-PLAN.md S6 / §3.3).
  * The real function is included from ask_offload_volume_body.h, extracted by
  * tests/ask_offload_volume.py; the flowtable and conntrack-accounting types are mocked. */
 #include <assert.h>
@@ -28,10 +28,10 @@ static bool have_acct = true;
 static int warnings;
 static struct nf_conn_acct *nf_conn_acct_find(const struct nf_conn *ct) { (void)ct; return have_acct ? &acct : NULL; }
 static bool __ratelimit(void *rs) { (void)rs; return true; }
-static int ask_offload_no_acct_rs;
+static int fdo_offload_no_acct_rs;
 #define pr_warn(...) (warnings++)
 
-static unsigned int ask_offload_min_packets, ask_offload_min_bytes;
+static unsigned int fdo_offload_min_packets, fdo_offload_min_bytes;
 
 #include "ask_offload_volume_body.h"
 
@@ -49,36 +49,36 @@ int main(void)
 
 	/* off by default, whatever the volume */
 	set(0, 0, 0, 0);
-	assert(!ask_offload_too_small(orig) && !ask_offload_too_small(reply));
+	assert(!fdo_offload_too_small(orig) && !fdo_offload_too_small(reply));
 
 	/* packets threshold: counted over both directions, same answer for both cookies */
-	ask_offload_min_packets = 16;
+	fdo_offload_min_packets = 16;
 	set(7, 700, 8, 800);
-	assert(ask_offload_too_small(orig) && ask_offload_too_small(reply));
+	assert(fdo_offload_too_small(orig) && fdo_offload_too_small(reply));
 	set(8, 800, 8, 800);
-	assert(!ask_offload_too_small(orig) && !ask_offload_too_small(reply));
+	assert(!fdo_offload_too_small(orig) && !fdo_offload_too_small(reply));
 
 	/* either packets or bytes admits: a few large packets pass on bytes */
-	ask_offload_min_bytes = 16384;
+	fdo_offload_min_bytes = 16384;
 	set(2, 9000, 1, 9000);
-	assert(!ask_offload_too_small(orig));
+	assert(!fdo_offload_too_small(orig));
 	set(5, 600, 5, 600);
-	assert(ask_offload_too_small(reply));
+	assert(fdo_offload_too_small(reply));
 
 	/* bytes only */
-	ask_offload_min_packets = 0;
+	fdo_offload_min_packets = 0;
 	set(100, 6000, 100, 6000);
-	assert(ask_offload_too_small(orig));
+	assert(fdo_offload_too_small(orig));
 
 	/* no accounting extension: fail open, with a warning */
 	have_acct = false;
-	assert(!ask_offload_too_small(orig) && warnings == 1);
+	assert(!fdo_offload_too_small(orig) && warnings == 1);
 	have_acct = true;
 
 	/* bad cookies fail open */
-	assert(!ask_offload_too_small(0));
+	assert(!fdo_offload_too_small(0));
 	fl.tuplehash[0].tuple.dir = 5;
-	assert(!ask_offload_too_small(orig));
+	assert(!fdo_offload_too_small(orig));
 
 	puts("ask_offload_volume: OK");
 	return 0;

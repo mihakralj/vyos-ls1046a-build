@@ -3,7 +3,7 @@
 
 Verifies:
   1. Source contracts in F_328.py, dpaa_flow_offload.h, dpaa_ceetm.h,
-     dpaa_ceetm.c, ask_flow_offload.c, and bin/ci-setup-kernel.sh.
+     dpaa_ceetm.c, fdo_flow_offload.c, and bin/ci-setup-kernel.sh.
   2. ASan/UBSan C behavioral harness covering:
      - Exact microcode 210.10.1 MURAM layout (28 B frag_info + 256 B dscp_fqid_map[64]).
      - Single-port ownership & safe retirement handoff (second port refused -EBUSY
@@ -25,7 +25,7 @@ CI_SETUP = REPO / "bin/ci-setup-kernel.sh"
 FLOW_OFF_H = REPO / "kernel/common/files/include/linux/fsl/dpaa_flow_offload.h"
 DPAA_CEETM_H = REPO / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_ceetm.h"
 DPAA_CEETM_C = REPO / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_ceetm.c"
-ASK_FO_C = REPO / "kernel/ask/oot-modules/ask/ask_flow_offload.c"
+ASK_FO_C = REPO / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
 
 
 def require_contains(path: Path, needles: list[str], label: str) -> None:
@@ -114,7 +114,7 @@ def check_sources() -> None:
             "oif_phys_ifindex",
             "action.dscp_fq_map",
         ],
-        "ask_flow_offload.c",
+        "fdo_flow_offload.c",
     )
 
 

@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 HARNESS = ROOT / "tests" / "dut" / "fman_miss_rss.c"
-ASK_HW_C = ROOT / "kernel" / "ask" / "oot-modules" / "ask" / "ask_hw.c"
+ASK_HW_C = ROOT / "kernel" / "fdo" / "oot-modules" / "fdo" / "fdo_hw.c"
 
 KG_INT_H = Path("drivers/net/ethernet/freescale/fman/fman_keygen_internal.h")
 KG_C = Path("drivers/net/ethernet/freescale/fman/fman_keygen.c")
@@ -35,7 +35,7 @@ def check_tree(ktree: Path) -> None:
     pcd_kg = (ktree / PCD_KG_C).read_text()
     pcd_int = (ktree / PCD_INT_H).read_text()
     pcd_c = (ktree / PCD_C).read_text()
-    ask_hw = ASK_HW_C.read_text()
+    fdo_hw = ASK_HW_C.read_text()
 
     assert "bool miss_rss;" in kg_int, "struct keygen_scheme missing miss_rss"
     assert "fman_pcd_kg_port_get_miss_rss_scheme(" in pcd_int, "missing get_miss_rss_scheme decl"
@@ -44,15 +44,15 @@ def check_tree(ktree: Path) -> None:
     assert "slot->miss_rss" in pcd_kg, "fman_pcd_kg missing miss_rss guards"
     assert "fman_pcd_fe_begin_disarm_punt_fence(" in pcd_c, "missing fman_pcd_fe_begin_disarm_punt_fence guard in disarm"
 
-    # ask_hw.c: prepare_disengage must ALWAYS disarm punt (including ask_hw_fe_reengage),
-    # and ask_hw_fe_reengage must re-apply punt after re-engage.
-    prep_fn = extract_fn(ask_hw, "ask_hw_fe_prepare_disengage")
-    reeng_fn = extract_fn(ask_hw, "ask_hw_fe_reengage")
-    assert prep_fn.index("ask_hw_punt_apply(") < prep_fn.index("if (transition->remove_dependents)"), (
-        "ask_hw_fe_prepare_disengage must disarm punt unconditionally before remove_dependents"
+    # fdo_hw.c: prepare_disengage must ALWAYS disarm punt (including fdo_hw_fe_reengage),
+    # and fdo_hw_fe_reengage must re-apply punt after re-engage.
+    prep_fn = extract_fn(fdo_hw, "fdo_hw_fe_prepare_disengage")
+    reeng_fn = extract_fn(fdo_hw, "fdo_hw_fe_reengage")
+    assert prep_fn.index("fdo_hw_punt_apply(") < prep_fn.index("if (transition->remove_dependents)"), (
+        "fdo_hw_fe_prepare_disengage must disarm punt unconditionally before remove_dependents"
     )
-    assert "ask_hw_punt_apply(h, p, ask_hw_punt_wanted(p))" in reeng_fn, (
-        "ask_hw_fe_reengage must re-arm punt after fman_pcd_fe_engage"
+    assert "fdo_hw_punt_apply(h, p, fdo_hw_punt_wanted(p))" in reeng_fn, (
+        "fdo_hw_fe_reengage must re-arm punt after fman_pcd_fe_engage"
     )
 
     kg_fns = "\n".join(
