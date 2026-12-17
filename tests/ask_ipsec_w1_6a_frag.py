@@ -1,8 +1,9 @@
 """W1-6a & W1-7: post-SEC fragmentation, PMTUD, BMan pool return, and default flag gate.
 
 Covers the cold-DUT2 W1-6a / W1-7 acceptance points:
-  1. W1-7 default safety: unless booted with ask.ipsec=1, ask.ipsec stays N
-     (NETIF_F_HW_ESP / esp-hw-offload off) and ask.ipsec_ccm_test stays N.
+  1. W1-7 default state: on a default boot ask.ipsec=Y, ask.ipsec_steer=Y
+     (NETIF_F_HW_ESP / esp-hw-offload on) while ask.ipsec_ccm_test stays N
+     (opt-out via ask.ipsec=0 still disables esp-hw-offload cleanly).
   2. W1-6a post-SEC O/H 0x05 fragmentation for UDP and non-DF TCP above tunnel
      MTU, DF=1 ICMP Frag-Needed PMTUD punt, simultaneous bidirectional IPsec,
      BMan pool 5 + frag_pool 100% return, NETDEV_CHANGEMTU 1902..1906
@@ -105,18 +106,21 @@ def _install_policies(ep, cleanup, local_outer, peer_outer, local_in, peer_in,
 def test_w1_7_default_flag_and_ccm_gate(lab_report):
     bench = _bench()
     dut, wan_if = bench.endpoint("dut"), bench.dut["wan_if"]
-    cmdline = _run(dut, "cat", "/proc/cmdline").stdout
+    cmdline = _run(dut, "cat", "/proc/cmdline").stdout.split()
     ipsec = _run(dut, "cat", "/sys/module/ask/parameters/ipsec").stdout.strip()
+    steer = _run(dut, "cat", "/sys/module/ask/parameters/ipsec_steer").stdout.strip()
     ccm_test = _run(dut, "cat", "/sys/module/ask/parameters/ipsec_ccm_test").stdout.strip()
     features = _run(dut, "ethtool", "-k", wan_if).stdout
 
     assert ccm_test == "N", f"expected default ask.ipsec_ccm_test=N, got {ccm_test!r}"
-    if "ask.ipsec=1" in cmdline.split():
-        assert ipsec == "Y", cmdline
-        assert re.search(r"^\s*esp-hw-offload:\s+on\b", features, re.M), (wan_if, features)
-    else:
-        assert ipsec == "N", f"default boot without ask.ipsec=1 leaked ipsec={ipsec!r}"
+    if "ask.ipsec=0" in cmdline:
+        assert ipsec == "N", cmdline
         assert re.search(r"^\s*esp-hw-offload:\s+off\b", features, re.M), (wan_if, features)
+    else:
+        assert ipsec == "Y", f"default boot expected ipsec=Y, got {ipsec!r}"
+        assert re.search(r"^\s*esp-hw-offload:\s+on\b", features, re.M), (wan_if, features)
+        want_steer = "N" if "ask.ipsec_steer=0" in cmdline else "Y"
+        assert steer == want_steer, f"expected ipsec_steer={want_steer!r}, got {steer!r}"
 
 
 def test_w1_6a_post_sec_frag_pmtud_bidir_and_bman_return(lab_report):

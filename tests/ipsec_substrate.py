@@ -889,12 +889,17 @@ int main(void)
 		memcpy(x6.id.daddr.a6, v6_dst, 16);
 		assert(!ask_xfrm_params(&x6, &p) && p.outer_v6 && p.inner_family == AF_INET);
 		assert(!memcmp(p.saddr6, v6_src, 16) && !memcmp(p.daddr6, v6_dst, 16));
-		/* 6in6 + NAT-T */
+		/* 6in6 without NAT-T is admitted; outer-IPv6 NAT-T is refused cleanly
+		 * (RFC 3948 NAT-T is IPv4-only; IPv6 UDP encap stays on SW XFRM). */
 		x6.inner_mode.family = AF_INET6;
+		assert(!ask_xfrm_params(&x6, &p) && p.outer_v6 && p.inner_family == AF_INET6 && !p.natt);
 		{
 			struct xfrm_encap_tmpl natt6 = { UDP_ENCAP_ESPINUDP, htons(4500), htons(14500) };
 			x6.encap = &natt6;
-			assert(!ask_xfrm_params(&x6, &p) && p.outer_v6 && p.inner_family == AF_INET6 && p.natt);
+			assert(ask_xfrm_params(&x6, &p) == -EOPNOTSUPP);
+			/* 6in4 + NAT-T (outer IPv4, inner IPv6) stays admitted. */
+			x6 = out; x6.inner_mode.family = AF_INET6; x6.encap = &natt6;
+			assert(!ask_xfrm_params(&x6, &p) && !p.outer_v6 && p.inner_family == AF_INET6 && p.natt);
 			assert(p.sport == htons(4500) && p.dport == htons(14500));
 		}
 	}
@@ -1482,6 +1487,9 @@ def test_ipsec_offer_can_exclude_the_management_port(tmp_path):
     attach = attach[:attach.index("\n}") + 2]
     assert "!ask_xfrm_port_offered(ask_ipsec_ports, port)" in attach
     assert "module_param_named(ipsec_ports, ask_ipsec_ports, ulong, 0444)" in source
+    assert "static bool ask_ipsec = true;" in source
+    assert "static bool ask_ipsec_steer = true;" in source
+    assert "static bool ask_ipsec_ccm_test;" in source
     harness = tmp_path / "ports.c"
     harness.write_text(r"""
 #include <assert.h>

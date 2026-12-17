@@ -503,8 +503,14 @@ fi
 hdr '7) Scope and verdict'
 # ---------------------------------------------------------------------------
 
-note 'hardware scope: routed IPv4/IPv6 unicast TCP/UDP, NAT44/NAT66/PAT, 802.1Q VLAN, PPPoE, bridge/IRB, CEETM QoS, ingress policer'
-note 'software fallback: multicast, IPsec, QinQ, 6in4/4in6 tunnels'
+ask_ipsec_on=$(cat /sys/module/ask/parameters/ipsec 2>/dev/null || echo N)
+if [ "$ask_ipsec_on" = Y ]; then
+    note 'hardware scope: routed IPv4/IPv6 unicast TCP/UDP, NAT44/NAT66/PAT, 802.1Q VLAN, PPPoE, bridge/IRB, IPsec ESP (CAAM/FMan), CEETM QoS, ingress policer'
+    note 'software fallback: multicast, QinQ, 6in4/4in6 tunnels'
+else
+    note 'hardware scope: routed IPv4/IPv6 unicast TCP/UDP, NAT44/NAT66/PAT, 802.1Q VLAN, PPPoE, bridge/IRB, CEETM QoS, ingress policer'
+    note 'software fallback: multicast, IPsec, QinQ, 6in4/4in6 tunnels'
+fi
 note 'debugfs and KUnit are debug-build tools and are intentionally not tested'
 
 hdr 'Summary'

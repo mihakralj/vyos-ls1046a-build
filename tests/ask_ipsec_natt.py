@@ -138,6 +138,11 @@ def _dut_v4(ep, ifname):
     return next(a["local"] for a in data[0]["addr_info"] if a.get("scope") == "global")
 
 
+def _dut_v6(ep, ifname):
+    data = json.loads(_run(ep, "ip", "-j", "-6", "addr", "show", "dev", ifname).stdout)
+    return next(a["local"] for a in data[0]["addr_info"] if a.get("scope") == "global")
+
+
 def _route_info(ep, dst_ip):
     route, = json.loads(_run(ep, "ip", "-j", "route", "get", dst_ip).stdout)
     return route["dev"], route.get("gateway")
@@ -225,6 +230,17 @@ def test_natt_refuses_non_ike_zero_ports_and_transport_mode(lab_report):
                 mode=mode, encap_type=encap_type, check=False,
             )
             assert res.rc != 0, (spi, mode, encap_type, sport, dport, res)
+
+        # Outer-IPv6 NAT-T (UDP 4500 over IPv6) must be refused cleanly for SW fallback.
+        dut_v6 = _dut_v6(dut, wan_if)
+        peer_v6 = bench.wan.get("address6")
+        if peer_v6:
+            res6 = _install_natt_sa(
+                dut, cleanup, dut_v6, peer_v6, "out", "0xa36c0095", "49799", key_hex,
+                sport=NATT_PORT, dport=NATT_PORT, offload_dev=wan_if,
+                mode="tunnel", encap_type="espinudp", check=False,
+            )
+            assert res6.rc != 0, ("outer_v6+natt", res6)
 
 
 def test_natt_bidirectional_udp4500_offload_and_w14_separation(lab_report):
