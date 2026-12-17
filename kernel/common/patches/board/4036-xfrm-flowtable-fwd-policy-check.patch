@@ -1,0 +1,234 @@
+From 0ba6cfb8cda2de3957e817774fb86750037e7f1f Mon Sep 17 00:00:00 2001
+From: Miha Kralj <miha.kralj@outlook.com>
+Date: Thu, 17 Dec 2026 01:19:24 +0000
+Subject: [PATCH] xfrm: export FWD policy check and epoch notifier for
+ flowtable offload
+
+Export xfrm_flowtable_fwd_check(), xfrm_fwd_policy_epoch(), and an async
+notifier callback so hardware flowtable offload can verify XFRM_POLICY_FWD
+against an inbound SA (or detect one-way/block FWD policies on plaintext
+flows) and immediately revoke offloaded flows on any FWD policy change.
+
+Patch-Name: 4036-xfrm-flowtable-fwd-policy-check.patch
+Upstream-Status: Inappropriate
+Risk-Tier: B
+---
+ include/net/xfrm.h     |  19 ++++++
+ net/xfrm/xfrm_policy.c | 129 +++++++++++++++++++++++++++++++++++++++++
+ net/xfrm/xfrm_user.c   |   4 +-
+ 3 files changed, 151 insertions(+), 1 deletion(-)
+
+diff --git a/include/net/xfrm.h b/include/net/xfrm.h
+index c53a32a2b..b031d17da 100644
+--- a/include/net/xfrm.h
++++ b/include/net/xfrm.h
+@@ -2118,6 +2118,21 @@ int xfrm_dev_packet_input(struct xfrm_state *x, struct sk_buff *skb);
+ void xfrm_dev_state_delete(struct xfrm_state *x);
+ void xfrm_dev_state_free(struct xfrm_state *x);
+ 
++enum xfrm_ft_fwd_result {
++	XFRM_FT_FWD_NONE = 0,
++	XFRM_FT_FWD_ALLOW_SA,
++	XFRM_FT_FWD_DENY,
++};
++
++enum xfrm_ft_fwd_result xfrm_flowtable_fwd_check(struct net *net,
++						 const struct flowi *fl,
++						 u16 family,
++						 struct xfrm_state *x);
++u64 xfrm_fwd_policy_epoch(void);
++void xfrm_fwd_policy_changed(void);
++void xfrm_fwd_policy_notify_register(void (*cb)(void));
++void xfrm_fwd_policy_notify_unregister(void (*cb)(void));
++
+ static inline void xfrm_dev_state_advance_esn(struct xfrm_state *x)
+ {
+ 	struct xfrm_dev_offload *xso = &x->xso;
+@@ -2220,6 +2235,10 @@ static inline int xfrm_dev_packet_input(struct xfrm_state *x, struct sk_buff *sk
+ 	return -EOPNOTSUPP;
+ }
+ 
++static inline void xfrm_fwd_policy_changed(void)
++{
++}
++
+ static inline void xfrm_dev_state_advance_esn(struct xfrm_state *x)
+ {
+ }
+diff --git a/net/xfrm/xfrm_policy.c b/net/xfrm/xfrm_policy.c
+index 400a53e89..8f6225f44 100644
+--- a/net/xfrm/xfrm_policy.c
++++ b/net/xfrm/xfrm_policy.c
+@@ -2329,6 +2329,8 @@ static void __xfrm_policy_link(struct xfrm_policy *pol, int dir)
+ 
+ 	list_add(&pol->walk.all, &net->xfrm.policy_all);
+ 	WRITE_ONCE(net->xfrm.policy_count[dir], net->xfrm.policy_count[dir] + 1);
++	if (dir == XFRM_POLICY_FWD)
++		xfrm_fwd_policy_changed();
+ 	xfrm_pol_hold(pol);
+ }
+ 
+@@ -2348,6 +2350,8 @@ static struct xfrm_policy *__xfrm_policy_unlink(struct xfrm_policy *pol,
+ 
+ 	list_del_init(&pol->walk.all);
+ 	WRITE_ONCE(net->xfrm.policy_count[dir], net->xfrm.policy_count[dir] - 1);
++	if (dir == XFRM_POLICY_FWD)
++		xfrm_fwd_policy_changed();
+ 
+ 	return pol;
+ }
+@@ -4707,6 +4711,8 @@ int xfrm_migrate(const struct xfrm_selector *sel, u8 dir, u8 type,
+ 	err = xfrm_policy_migrate(pol, m, num_migrate, extack);
+ 	if (err < 0)
+ 		goto restore_state;
++	if (dir == XFRM_POLICY_FWD)
++		xfrm_fwd_policy_changed();
+ 
+ 	/* Stage 4 - delete old state(s) */
+ 	if (nx_cur) {
+@@ -4735,3 +4741,126 @@ int xfrm_migrate(const struct xfrm_selector *sel, u8 dir, u8 type,
+ }
+ EXPORT_SYMBOL(xfrm_migrate);
+ #endif
++
++#ifdef CONFIG_XFRM_OFFLOAD
++static atomic64_t xfrm_fwd_epoch = ATOMIC64_INIT(1);
++static DEFINE_MUTEX(xfrm_fwd_cb_lock);
++static void (*xfrm_fwd_cb)(void);
++
++static void xfrm_fwd_notify_work_fn(struct work_struct *work)
++{
++	mutex_lock(&xfrm_fwd_cb_lock);
++	if (xfrm_fwd_cb)
++		xfrm_fwd_cb();
++	mutex_unlock(&xfrm_fwd_cb_lock);
++}
++
++static DECLARE_WORK(xfrm_fwd_notify_work, xfrm_fwd_notify_work_fn);
++
++u64 xfrm_fwd_policy_epoch(void)
++{
++	return (u64)atomic64_read_acquire(&xfrm_fwd_epoch);
++}
++EXPORT_SYMBOL_GPL(xfrm_fwd_policy_epoch);
++
++void xfrm_fwd_policy_changed(void)
++{
++	(void)atomic64_inc_return(&xfrm_fwd_epoch);
++	schedule_work(&xfrm_fwd_notify_work);
++}
++EXPORT_SYMBOL_GPL(xfrm_fwd_policy_changed);
++
++void xfrm_fwd_policy_notify_register(void (*cb)(void))
++{
++	mutex_lock(&xfrm_fwd_cb_lock);
++	xfrm_fwd_cb = cb;
++	mutex_unlock(&xfrm_fwd_cb_lock);
++}
++EXPORT_SYMBOL_GPL(xfrm_fwd_policy_notify_register);
++
++void xfrm_fwd_policy_notify_unregister(void (*cb)(void))
++{
++	mutex_lock(&xfrm_fwd_cb_lock);
++	if (xfrm_fwd_cb == cb)
++		xfrm_fwd_cb = NULL;
++	mutex_unlock(&xfrm_fwd_cb_lock);
++	flush_work(&xfrm_fwd_notify_work);
++}
++EXPORT_SYMBOL_GPL(xfrm_fwd_policy_notify_unregister);
++
++static bool xfrm_fwd_has_complex_policy(struct net *net)
++{
++	struct xfrm_policy *pol;
++	bool complex = false;
++
++	spin_lock_bh(&net->xfrm.xfrm_policy_lock);
++	list_for_each_entry(pol, &net->xfrm.policy_all, walk.all) {
++		if (pol->walk.dead)
++			continue;
++		if (xfrm_policy_id2dir(pol->index) != XFRM_POLICY_FWD)
++			continue;
++		if (pol->mark.m || pol->type != XFRM_POLICY_TYPE_MAIN ||
++		    pol->security || pol->selector.ifindex) {
++			complex = true;
++			break;
++		}
++	}
++	spin_unlock_bh(&net->xfrm.xfrm_policy_lock);
++	return complex;
++}
++
++enum xfrm_ft_fwd_result xfrm_flowtable_fwd_check(struct net *net,
++						 const struct flowi *fl,
++						 u16 family,
++						 struct xfrm_state *x)
++{
++	struct xfrm_policy *pol;
++	struct sec_path sp = {};
++	enum xfrm_ft_fwd_result res = XFRM_FT_FWD_DENY;
++
++	if (!x && !READ_ONCE(net->xfrm.policy_count[XFRM_POLICY_FWD]) &&
++	    READ_ONCE(net->xfrm.policy_default[XFRM_POLICY_FWD]) != XFRM_USERPOLICY_BLOCK)
++		return XFRM_FT_FWD_NONE;
++
++	if (x && !xfrm_selector_match(&x->sel, fl, family))
++		return XFRM_FT_FWD_DENY;
++
++	if (xfrm_fwd_has_complex_policy(net))
++		return XFRM_FT_FWD_DENY;
++
++	pol = xfrm_policy_lookup(net, fl, family, XFRM_POLICY_FWD, 0);
++	if (IS_ERR(pol))
++		return XFRM_FT_FWD_DENY;
++
++	if (!pol) {
++		if (READ_ONCE(net->xfrm.policy_default[XFRM_POLICY_FWD]) ==
++		    XFRM_USERPOLICY_BLOCK)
++			return XFRM_FT_FWD_DENY;
++		/* Tunnel SA with no matching FWD policy is rejected by
++		 * secpath_has_nontransport() in __xfrm_policy_check().
++		 */
++		return x ? XFRM_FT_FWD_DENY : XFRM_FT_FWD_NONE;
++	}
++
++	if (pol->action != XFRM_POLICY_ALLOW)
++		goto out;
++
++	if (pol->xfrm_nr == 0) {
++		/* Bypass policy: plaintext allowed, tunnel SA rejected. */
++		res = x ? XFRM_FT_FWD_DENY : XFRM_FT_FWD_NONE;
++		goto out;
++	}
++
++	if (!x || pol->xfrm_nr != 1)
++		goto out;
++
++	sp.len = 1;
++	sp.xvec[0] = x;
++	if (xfrm_policy_ok(&pol->xfrm_vec[0], &sp, 0, family, 0) == 1)
++		res = XFRM_FT_FWD_ALLOW_SA;
++out:
++	xfrm_pol_put(pol);
++	return res;
++}
++EXPORT_SYMBOL_GPL(xfrm_flowtable_fwd_check);
++#endif
+diff --git a/net/xfrm/xfrm_user.c b/net/xfrm/xfrm_user.c
+index 2560f3653..6616c3398 100644
+--- a/net/xfrm/xfrm_user.c
++++ b/net/xfrm/xfrm_user.c
+@@ -2500,8 +2500,10 @@ static int xfrm_set_default(struct sk_buff *skb, struct nlmsghdr *nlh,
+ 	if (xfrm_userpolicy_is_valid(up->in))
+ 		WRITE_ONCE(net->xfrm.policy_default[XFRM_POLICY_IN], up->in);
+ 
+-	if (xfrm_userpolicy_is_valid(up->fwd))
++	if (xfrm_userpolicy_is_valid(up->fwd)) {
+ 		WRITE_ONCE(net->xfrm.policy_default[XFRM_POLICY_FWD], up->fwd);
++		xfrm_fwd_policy_changed();
++	}
+ 
+ 	if (xfrm_userpolicy_is_valid(up->out))
+ 		WRITE_ONCE(net->xfrm.policy_default[XFRM_POLICY_OUT], up->out);
+-- 
+2.39.5
+
