@@ -91,11 +91,12 @@ STAGED_VERSIONS = {
 }
 
 FEED_VERSIONS = {
-    "vpp": "25.10.0-72",
+    "vpp": "25.10.0-68~vyos20261109202706.cae09ecba",
     "frr": "10.7.1-0",
     "iproute2": "6.18.0-1",
     "nftables": "1.0.9-1",
     "libnftnl11": "1.2.6-2",
+    "conntrack": "1:1.4.8-2+b1",
     "ethtool": "1:6.10-1",
     "libbpf1": "1:1.7.0-1~exp1",
     "libxdp1": "1.5.4-1",
@@ -109,11 +110,11 @@ def iso_manifest_module(monkeypatch):
     return mod
 
 
-def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
+def _make_complete_rootfs(root: Path, kver: str = "7.4.0-rc6-1-vyos") -> None:
     (root / "var/lib/dpkg").mkdir(parents=True)
     pkgs = [
         ("vyos-1x", "1.5-rolling"),
-        (f"linux-image-{kver}", "6.18.65-1+b1"),
+        (f"linux-image-{kver}", "7.4.0-rc6-1+b1"),
         (f"ask-modules-{kver}", "2.0.0"),
         ("accel-ppp-ng", "1.12.0"),
         ("jool", "4.1.15-1vyos"),
@@ -122,6 +123,7 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         *STAGED_VERSIONS.items(),
         *FEED_VERSIONS.items(),
         ("suricata", "7.0.10-1"),
+        ("openssl", "3.5.9-1"),
         *((p, "1") for p in ("e2fsprogs", "util-linux-extra", "wtmpdb", "libpam-wtmpdb",
                              "lastlog2", "libpam-lastlog2", "openssl-provider-fips")),
     ]
@@ -154,6 +156,7 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         "usr/bin/jool",
         "usr/bin/jool_siit",
         "usr/bin/joold",
+        "usr/lib/ipsec/plugins/libstrongswan-ml.so",
     ):
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -171,7 +174,7 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
     )
 
 
-def test_iso_manifest_gate_accepts_and_records_new_feed_version(tmp_path, iso_manifest_module):
+def test_iso_manifest_gate_rejects_unreviewed_feed_version(tmp_path, iso_manifest_module):
     mod = iso_manifest_module
     rootfs = tmp_path / "rootfs"
     out = tmp_path / "out"
@@ -179,7 +182,7 @@ def test_iso_manifest_gate_accepts_and_records_new_feed_version(tmp_path, iso_ma
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(status_p.read_text().replace(FEED_VERSIONS["vpp"], "25.10.0-99"))
     assert mod.main(["--rootfs-dir", str(rootfs), "--out-dir", str(out),
-                     "--prefix", "vyos-new-feed", "--workspace", str(REPO_ROOT)]) == 0
+                     "--prefix", "vyos-new-feed", "--workspace", str(REPO_ROOT)]) == 1
     manifest = json.loads((out / "vyos-new-feed.release-manifest.json").read_text())
     assert manifest["installed_packages"]["vpp"] == "25.10.0-99"
     assert manifest["installed_packages"]["ethtool"] == FEED_VERSIONS["ethtool"]
@@ -208,7 +211,7 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, iso_manifest_module)
     ])
     assert rc == 0
     manifest = json.loads((out / "vyos-test-arm64.release-manifest.json").read_text())
-    assert manifest["kernel_release"] == "6.18.65-1-vyos"
+    assert manifest["kernel_release"] == "7.4.0-rc6-1-vyos"
     assert manifest["audit"]["error_count"] == 0
     # T-FR-C1/C6: every Frontier userland layer is recorded, even when absent
     for layer in ("openssh-server", "wireguard-tools", "nftables", "iproute2", "libbpf1", "libxdp1"):
@@ -233,7 +236,7 @@ def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path, is
         "verify_kmod(KMODS)\n",
         encoding="utf-8",
     )
-    (rootfs / "lib/modules/6.18.65-1-vyos/extra/jool.ko.xz").unlink()
+    (rootfs / "lib/modules/7.4.0-rc6-1-vyos/extra/jool.ko.xz").unlink()
 
     rc = mod.main([
         "--rootfs-dir", str(rootfs),
@@ -347,8 +350,8 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
     pkg_dir = tmp_path / "packages"
     pkg_dir.mkdir()
     required = {
-        "linux-image": "linux-image-6.18.65-1-vyos_6.18.65-1_arm64.deb",
-        "ask-modules": "ask-modules-6.18.65-1-vyos_2.0.0_arm64.deb",
+        "linux-image": "linux-image-7.4.0-rc6-1-vyos_7.4.0-rc6-1_arm64.deb",
+        "ask-modules": "ask-modules-7.4.0-rc6-1-vyos_2.0.0_arm64.deb",
         "accel-ppp-ng": "accel-ppp-ng_1.12.0_arm64.deb",
         "jool": "jool_4.1.15-1vyos_arm64.deb",
         "nat-rtsp": "nat-rtsp_0.0+5aeee02-vyos_arm64.deb",

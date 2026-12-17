@@ -1116,6 +1116,12 @@ bash "$GITHUB_WORKSPACE/bin/ci-build-vyatta-cfg.sh" \
 "$GITHUB_WORKSPACE/bin/ci-build-debian-testing.sh" \
   "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
 
+### VPP 26.10 (T-FR-V1): opt-in until DUT2 board gates pass (T-FR-V3).
+if [ "${BUILD_VPP_2610:-0}" = "1" ]; then
+  "$GITHUB_WORKSPACE/bin/ci-build-vpp.sh" \
+    "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
+fi
+
 ### ASK2 (rewrite-in-progress): the legacy ASK-consume mode userspace
 ### rebuild block was removed on the ask20 branch along with
 ### ci-consume-ask-kernel.sh and ci-build-ask-userspace.sh. The ASK2

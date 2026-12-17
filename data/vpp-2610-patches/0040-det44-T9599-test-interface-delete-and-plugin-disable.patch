@@ -1,0 +1,117 @@
+From 1091f071727e0c09f70ef2bb3570d45ff19630ef Mon Sep 17 00:00:00 2001
+From: Alex Kudentsov <43482574+alexk37@users.noreply.github.com>
+Date: Mon, 9 Nov 2026 20:27:06 +0700
+Subject: [PATCH 40/41] det44: T9599: test interface delete and plugin disable
+
+Check that deleting the det44 interfaces and disabling the plugin
+remove the det44 features from the interfaces and that routed traffic
+then passes without translation, and that disabling the plugin after
+an interface delete does not crash VPP.
+---
+ test/test_det44.py | 96 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 96 insertions(+)
+
+diff --git a/test/test_det44.py b/test/test_det44.py
+index 2cb80b76d..6283a6061 100644
+--- a/test/test_det44.py
++++ b/test/test_det44.py
+@@ -1011,3 +1011,99 @@ class TestDET44(VppTestCase):
+                 data = ipfix.decode_data_set(p.getlayer(Set))
+                 self.verify_ipfix_max_entries_per_user(data, 1000, self.pg0.remote_ip4)
+         self.vapi.nat_ipfix_enable_disable(domain_id=1, src_port=4739, enable=0)
++
++    def det44_features(self, intf):
++        """det44 nodes enabled on the interface's ip4-unicast arc"""
++        out = self.vapi.cli("show interface features %s" % intf.name)
++        return [l.strip() for l in out.splitlines() if "det44" in l]
++
++    def send_routed(self):
++        """send TCP/UDP/ICMP pg0 -> pg1 and return the capture on pg1"""
++        pkts = self.create_stream_in(self.pg0, self.pg1)
++        self.pg0.add_stream(pkts)
++        self.pg_enable_capture(self.pg_interfaces)
++        self.pg_start()
++        return self.pg1.get_capture(len(pkts))
++
++    def test_interface_del_removes_feature(self):
++        """DET44 interface delete removes the interface feature"""
++
++        self.vapi.det44_interface_add_del_feature(
++            sw_if_index=self.pg0.sw_if_index, is_add=1, is_inside=1
++        )
++        self.vapi.det44_interface_add_del_feature(
++            sw_if_index=self.pg1.sw_if_index, is_add=1, is_inside=0
++        )
++        self.assertEqual(self.det44_features(self.pg0), ["det44-in2out"])
++        self.assertEqual(self.det44_features(self.pg1), ["det44-out2in"])
++
++        self.vapi.det44_interface_add_del_feature(
++            sw_if_index=self.pg0.sw_if_index, is_add=0, is_inside=1
++        )
++        self.vapi.det44_interface_add_del_feature(
++            sw_if_index=self.pg1.sw_if_index, is_add=0, is_inside=0
++        )
++        self.assertEqual(self.det44_features(self.pg0), [])
++        self.assertEqual(self.det44_features(self.pg1), [])
++        self.assertEqual(len(self.vapi.det44_interface_dump()), 0)
++        # plain routing, no translation
++        capture = self.send_routed()
++        for p in capture:
++            self.assertEqual(p[IP].src, self.pg0.remote_ip4)
++
++    def test_plugin_disable_removes_features(self):
++        """DET44 plugin disable removes the interface features"""
++
++        nat_ip = "10.0.0.10"
++
++        self.vapi.det44_add_del_map(
++            is_add=1,
++            in_addr=self.pg0.remote_ip4,
++            in_plen=32,
++            out_addr=socket.inet_aton(nat_ip),
++            out_plen=32,
++        )
++        self.vapi.det44_interface_add_del_feature(
++            sw_if_index=self.pg0.sw_if_index, is_add=1, is_inside=1
++        )
++        self.vapi.det44_interface_add_del_feature(
++            sw_if_index=self.pg1.sw_if_index, is_add=1, is_inside=0
++        )
++        capture = self.send_routed()
++        self.verify_capture_out(capture, nat_ip)
++
++        self.vapi.det44_plugin_enable_disable(enable=0)
++
++        self.assertEqual(self.det44_features(self.pg0), [])
++        self.assertEqual(self.det44_features(self.pg1), [])
++        # plain routing, no translation
++        capture = self.send_routed()
++        for p in capture:
++            self.assertEqual(p[IP].src, self.pg0.remote_ip4)
++
++        # tearDown disables the plugin again
++        self.vapi.det44_plugin_enable_disable(enable=1)
++
++    def test_plugin_disable_after_interface_del(self):
++        """DET44 plugin disable after interface delete"""
++
++        self.vapi.det44_interface_add_del_feature(
++            sw_if_index=self.pg0.sw_if_index, is_add=1, is_inside=1
++        )
++        self.vapi.det44_interface_add_del_feature(
++            sw_if_index=self.pg1.sw_if_index, is_add=1, is_inside=0
++        )
++        self.vapi.det44_interface_add_del_feature(
++            sw_if_index=self.pg0.sw_if_index, is_add=0, is_inside=1
++        )
++
++        self.vapi.det44_plugin_enable_disable(enable=0)
++
++        self.assertEqual(self.det44_features(self.pg0), [])
++        self.assertEqual(self.det44_features(self.pg1), [])
++        capture = self.send_routed()
++        for p in capture:
++            self.assertEqual(p[IP].src, self.pg0.remote_ip4)
++
++        # tearDown disables the plugin again
++        self.vapi.det44_plugin_enable_disable(enable=1)

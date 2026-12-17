@@ -34,8 +34,39 @@ export OPENSSH_COMMIT OPENSSH_DEB_VER OPENSSH_PKG_VER
 : "${WIREGUARD_TOOLS_PKG_VER:=1.0.20260223-2+vyos0}"
 export WIREGUARD_TOOLS_TAG WIREGUARD_TOOLS_COMMIT WIREGUARD_TOOLS_PKG_VER
 
+: "${VPP_REF:=stable/2610}"
+: "${VPP_COMMIT:=69027bb0929940ae153b3267b9c5c195c0c5a543}"
+export VPP_REF VPP_COMMIT
+
+# ── Packages taken from the VyOS and Debian feeds (TX-1 / T-FR-C1) ───────
+# bin/ci-verify-iso-manifest.py fails the build when the image holds another
+# version. Review the change, then update FEED_PACKAGE_PINS.
+: "${FEED_PACKAGE_PINS:=
+vpp=25.10.0-68~vyos20261109202706.cae09ecba
+frr=10.7.1-0
+iproute2=6.18.0-1
+nftables=1.0.9-1
+libnftnl11=1.2.6-2
+conntrack=1:1.4.8-2+b1
+ethtool=1:6.10-1
+libbpf1=1:1.7.0-1~exp1
+libxdp1=1.5.4-1
+}"
+export FEED_PACKAGE_PINS
+
 : "${DEBIAN_DIST:=trixie}"
-export DEBIAN_DIST
+# Optional Debian snapshot timestamp (YYYYMMDDTHHMMSSZ) for reproducible
+# Debian 13 builds (TX-1). Leave empty to follow live deb.debian.org, or set
+# e.g. 20261210T000000Z to pin both the builder chroot and live-build mirror.
+: "${DEBIAN_SNAPSHOT:=}"
+if [ -n "$DEBIAN_SNAPSHOT" ]; then
+  : "${DEBIAN_MIRROR:=https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}/}"
+  : "${DEBIAN_SECURITY_MIRROR:=https://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}/}"
+else
+  : "${DEBIAN_MIRROR:=http://deb.debian.org/debian/}"
+  : "${DEBIAN_SECURITY_MIRROR:=http://deb.debian.org/debian-security}"
+fi
+export DEBIAN_DIST DEBIAN_SNAPSHOT DEBIAN_MIRROR DEBIAN_SECURITY_MIRROR
 
 # ── Native build arch ────────────────────────────────────────────────────
 : "${ARCH:=arm64}"

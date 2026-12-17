@@ -7,10 +7,10 @@
 # and avoids re-downloading the kernel.
 #
 # Usage:
-#   bin/canonical-bootstrap.sh /path/to/linux-6.18.38
+#   bin/canonical-bootstrap.sh /path/to/linux-7.4-rc6
 #
 # Output:
-#   A git branch 'vyos-6.18.38-dpaa1' in the kernel source tree with
+#   A git branch 'vyos-7.4-rc6-dpaa1' in the kernel source tree with
 #   one commit per applying patch from kernel/common/patches/board/series.
 #   Skipped patches (BOARD_STAGE_SKIP) are excluded.
 #
@@ -28,7 +28,7 @@ SERIES="$PATCH_DIR/series"
 if [ -z "${KERNEL_VERSION:-}" ]; then
     _kv="$(bash "$REPO_ROOT/kernel/common/scripts/sync-kernel-version.sh" 2>/dev/null \
             | sed -n 's/^KERNEL_VERSION=//p' | head -1)"
-    KERNEL_VERSION="${_kv:-6.18.44}"
+    KERNEL_VERSION="${_kv:-7.4-rc6}"
 fi
 KERNEL_BRANCH="vyos-${KERNEL_VERSION}-dpaa1"
 KERNEL_TAG="v${KERNEL_VERSION}"

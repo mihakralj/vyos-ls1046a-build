@@ -54,9 +54,9 @@ end_group() {
 
 # Fetch latest stable version from kernel.org releases.json for a given X.Y series.
 # Tries the "stable" moniker first (current mainline), falls back to "longterm".
-# Prints e.g. "6.18.26" to stdout.
+# Prints e.g. "7.4.1" to stdout.
 latest_stable_y() {
-    local series="${1:-6.18}"
+    local series="${1:-${KERNEL_SERIES:-7.4}}"
     local json
     json=$(curl -fsSL https://www.kernel.org/releases.json) || return 1
     # Try stable moniker first, then longterm.

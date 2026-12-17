@@ -44,3 +44,14 @@ else
 fi
 [ -z "$PREV_TS" ] && PREV_TS="1970-01-01T00:00:00Z"
 echo "PREVIOUS_SUCCESS_BUILD_TIMESTAMP=$PREV_TS" >> "$GITHUB_OUTPUT"
+
+# TX-1: propagate DEBIAN_SNAPSHOT mirror pins from versions.lock when set.
+if [ -f versions.lock ]; then
+  # shellcheck source=../versions.lock
+  . ./versions.lock
+  if [ -n "${DEBIAN_SNAPSHOT:-}" ]; then
+    echo "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT" >> "$GITHUB_ENV"
+    echo "DEBIAN_MIRROR=$DEBIAN_MIRROR" >> "$GITHUB_ENV"
+    echo "DEBIAN_SECURITY_MIRROR=$DEBIAN_SECURITY_MIRROR" >> "$GITHUB_ENV"
+  fi
+fi

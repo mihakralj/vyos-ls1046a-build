@@ -1,0 +1,64 @@
+diff --git a/interface-definitions/interfaces_wireguard.xml.in b/interface-definitions/interfaces_wireguard.xml.in
+index d22230de4..75a665fb0 100644
+--- a/interface-definitions/interfaces_wireguard.xml.in
++++ b/interface-definitions/interfaces_wireguard.xml.in
+@@ -60,6 +60,12 @@
+               #include <include/constraint/wireguard-keys.xml.i>
+             </properties>
+           </leafNode>
++          <leafNode name="require-preshared-key">
++            <properties>
++              <help>Require a pre-shared key on every enabled peer for post-quantum protection</help>
++              <valueless/>
++            </properties>
++          </leafNode>
+           <tagNode name="peer">
+             <properties>
+               <help>peer alias</help>
+diff --git a/src/conf_mode/interfaces_wireguard.py b/src/conf_mode/interfaces_wireguard.py
+index dd19f1b63..a726189af 100644
+--- a/src/conf_mode/interfaces_wireguard.py
++++ b/src/conf_mode/interfaces_wireguard.py
+@@ -17,6 +17,7 @@
+ from glob import glob
+ from sys import exit
+ 
++from vyos.base import Warning
+ from vyos.config import Config
+ from vyos.configdict import get_interface_dict
+ from vyos.configdict import is_node_changed
+@@ -95,6 +96,25 @@ def get_config(config=None):
+     return wireguard
+ 
+ 
++def verify_wireguard_preshared_keys(wireguard):
++    """Warn or fail on enabled peers missing a post-quantum pre-shared key."""
++    require_psk = 'require_preshared_key' in wireguard
++    for peer_name, peer in wireguard.get('peer', {}).items():
++        if 'disable' in peer:
++            continue
++        if not peer.get('preshared_key'):
++            msg = (
++                f'WireGuard peer "{peer_name}": no preshared-key configured; '
++                'the Noise handshake is not post-quantum resistant without a '
++                'pre-shared key.'
++            )
++            if require_psk:
++                raise ConfigError(
++                    f'{msg} Remove require-preshared-key or set a preshared-key.'
++                )
++            Warning(msg)
++
++
+ def verify(wireguard):
+     if 'deleted' in wireguard:
+         verify_bridge_delete(wireguard)
+@@ -164,6 +184,8 @@ def verify(wireguard):
+ 
+             public_keys.append(peer['public_key'])
+ 
++        verify_wireguard_preshared_keys(wireguard)
++
+ 
+ def generate(wireguard):
+     return None

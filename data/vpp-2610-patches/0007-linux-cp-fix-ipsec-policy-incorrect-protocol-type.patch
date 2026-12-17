@@ -1,0 +1,52 @@
+From 7946e5eebc6e13125bbca0bbbd6e187bd568081d Mon Sep 17 00:00:00 2001
+From: Bheemappa Agasimundin <bagasimundin@marvell.com>
+Date: Tue, 1 Oct 2024 15:06:41 +0000
+Subject: [PATCH 07/41] linux-cp: fix ipsec policy incorrect protocol type
+
+This patch changes protocol type 0 to IPSEC_POLICY_PROTOCOL_ANY to
+allow any transport protocol for protect/bypass.
+
+Type: fix
+JIRA: https://essjira.marvell.com/browse/IPBUSW-54360
+Signed-off-by: Bheemappa Agasimundin <bagasimundin@marvell.com>
+Change-Id: Ic3c0ec6508a3a960127d4cf5cb5a803ed0cb707e
+Reviewed-on: https://sj1git1.cavium.com/c/IP/SW/toolkits/vpp/+/136502
+Tested-by: sa_ip-sw-jenkins <sa_ip-sw-jenkins@marvell.com>
+Reviewed-by: Monendra Singh Kushwaha <kmonendra@marvell.com>
+(cherry picked from commit 75ca0c01793abef291e450d8c28b1a65d081485e)
+Reviewed-on: https://sj1git1.cavium.com/c/IP/SW/toolkits/vpp/+/136706
+(cherry picked from commit f89d7d90f89ed47048e7b860a3fa7ccd76b36b10)
+---
+ src/plugins/linux-cp/lcp_ipsec.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/plugins/linux-cp/lcp_ipsec.c b/src/plugins/linux-cp/lcp_ipsec.c
+index c847e699f..ff6e79649 100644
+--- a/src/plugins/linux-cp/lcp_ipsec.c
++++ b/src/plugins/linux-cp/lcp_ipsec.c
+@@ -269,7 +269,7 @@ lcp_xfrm_config_bypass_policies (u32 spd_id, u8 is_add, u8 is_ip6)
+   update_bypass_policy_addrs (&policy);
+   update_port_details (&policy, 0, 65535, 0, 0);
+   policy.policy = IPSEC_POLICY_ACTION_BYPASS;
+-  policy.protocol = 0;
++  policy.protocol = IPSEC_POLICY_PROTOCOL_ANY;
+   policy.sa_id = 0;
+   policy.is_ipv6 = is_ip6;
+   policy.id = spd_id;
+@@ -338,7 +338,7 @@ lcp_xfrm_inb_policy_cfg (ip_address_t *t_saddr, ip_address_t *t_daddr,
+ 
+   policy.policy = IPSEC_POLICY_ACTION_PROTECT;
+   /*SA doesn't have details of inner protocol. So set 0 (means accept any)*/
+-  policy.protocol = 0;
++  policy.protocol = IPSEC_POLICY_PROTOCOL_ANY;
+   policy.sa_id = sa_id;
+   policy.id = spd_id;
+   policy.priority = INB_PROTECT_POL_PRIO;
+@@ -1410,6 +1410,7 @@ nl_xfrm_sp_add (struct xfrmnl_sp *sp, u8 num)
+   if (dir != XFRM_POLICY_OUT)
+     return;
+ 
++  proto = !proto ? IPSEC_POLICY_PROTOCOL_ANY : proto;
+   is_ipv6 = (fam == AF_INET6) ? 1 : 0;
+ 
+   lcp_xfrm_mk_ipaddr (sel_dst, &sel_daddr);

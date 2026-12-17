@@ -1,0 +1,14 @@
+diff --git a/data/templates/vpp/startup.conf.j2 b/data/templates/vpp/startup.conf.j2
+index 14a0955e5..239c0da24 100644
+--- a/data/templates/vpp/startup.conf.j2
++++ b/data/templates/vpp/startup.conf.j2
+@@ -78,6 +78,9 @@ plugins {
+     plugin lacp_plugin.so { enable }
+     plugin linux_cp_plugin.so { enable }
+     plugin linux_nl_plugin.so { enable }
++    plugin tap_plugin.so { enable }
++    plugin ipip_plugin.so { enable }
++    plugin policer_plugin.so { enable }
+     plugin pppoe_plugin.so { enable }
+     # Flow
+     plugin flowprobe_plugin.so { enable }

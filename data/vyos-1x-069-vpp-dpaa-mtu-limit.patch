@@ -1,0 +1,75 @@
+diff --git a/python/vyos/vpp/config_verify.py b/python/vyos/vpp/config_verify.py
+index f0eae1816..9fead1a79 100644
+--- a/python/vyos/vpp/config_verify.py
++++ b/python/vyos/vpp/config_verify.py
+@@ -173,6 +173,23 @@ def verify_vpp_mac_change_supported(iface: str):
+         )
+ 
+ 
++def verify_vpp_xdp_mtu(iface: str, mtu: int, data_size: int):
++    """Reject an MTU that a DPAA1 port cannot receive in VPP.
++
++    AF_XDP zero-copy puts a frame into one VPP buffer behind 256 bytes of XDP
++    headroom. The port drops longer frames, while the LCP tap accepts the MTU.
++    """
++    if _vpp_iface_driver(iface) != 'fsl_dpa':
++        return
++    # Ethernet header, two VLAN tags and FCS; the hardware counts in 16 bytes
++    max_mtu = (int(data_size) - 256) // 16 * 16 - (14 + 8 + 4)
++    if int(mtu) > max_mtu:
++        raise ConfigError(
++            f'Interface {iface} MTU {mtu} exceeds the maximum {max_mtu} '
++            'supported by the VPP dataplane'
++        )
++
++
+ def verify_vpp_interface_not_in_feature(iface: str, config: dict):
+     """Raise ConfigError if interface is used by a VPP feature (NAT, ACL, etc.).
+ 
+diff --git a/src/conf_mode/interfaces_ethernet.py b/src/conf_mode/interfaces_ethernet.py
+index 45e76f472..44ac0fa61 100644
+--- a/src/conf_mode/interfaces_ethernet.py
++++ b/src/conf_mode/interfaces_ethernet.py
+@@ -57,6 +57,7 @@
+ from vyos.vpp.config_resource_checks.memory import no_multi_seg_fits
+ from vyos.vpp.config_verify import verify_vpp_remove_interface
+ from vyos.vpp.config_verify import verify_vpp_mac_change_supported
++from vyos.vpp.config_verify import verify_vpp_xdp_mtu
+ from vyos.vpp.control_vpp import VPPControl
+ from vyos import ConfigError
+ from vyos import airbag
+@@ -574,6 +575,10 @@ def verify_vpp_mtu(ethernet: dict):
+         return
+     if dict_search(f'vpp.settings.interface.{ifname}', ethernet) is None:
+         return
++    data_size = dict_search(
++        'vpp.settings.resource_allocation.buffers.data_size', ethernet
++    )
++    verify_vpp_xdp_mtu(ifname, ethernet['mtu'], data_size or 2048)
+     if not is_systemd_service_running('vpp.service'):
+         return
+ 
+diff --git a/src/conf_mode/vpp.py b/src/conf_mode/vpp.py
+index 8bdc03c5e..4d751f222 100644
+--- a/src/conf_mode/vpp.py
++++ b/src/conf_mode/vpp.py
+@@ -62,6 +62,7 @@
+     verify_vpp_main_heap_size,
+     verify_vpp_buffers,
+     verify_vpp_mac_change_supported,
++    verify_vpp_xdp_mtu,
+ )
+ from vyos.vpp.config_resource_checks import memory
+ from vyos.vpp.config_resource_checks.resource_defaults import default_resource_map
+@@ -750,6 +751,11 @@ def verify(config):
+     for iface, iface_config in config['settings']['interface'].items():
+         if iface_config.get('mac_configured'):
+             verify_vpp_mac_change_supported(iface)
++        verify_vpp_xdp_mtu(
++            iface,
++            iface_config['mtu'],
++            config['settings']['resource_allocation']['buffers']['data_size'],
++        )
+ 
+     # Resource usage checks
+     cpu_cores = int(config['settings']['resource_allocation']['cpu_cores'])

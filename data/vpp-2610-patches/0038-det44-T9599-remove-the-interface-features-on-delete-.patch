@@ -1,0 +1,53 @@
+From 8badf1fb71046480fbaf93f4cc4cc43a0d923963 Mon Sep 17 00:00:00 2001
+From: Alex Kudentsov <43482574+alexk37@users.noreply.github.com>
+Date: Mon, 9 Nov 2026 20:34:27 +0700
+Subject: [PATCH 38/41] det44: T9599: remove the interface features on delete
+ and on plugin disable
+
+det44_interface_add_del() passed enable=1 to vnet_feature_enable_disable()
+in its delete branch, so deleting a det44 interface left the det44-in2out
+or det44-out2in feature on the ip4-unicast arc (and counted it again).
+
+det44_plugin_disable() passed the interface flags (1 inside, 2 outside)
+as is_inside, so an outside interface was deleted as an inside one: the
+det44-in2out feature was touched instead of det44-out2in, and the outside
+FIB and address cleanup never ran.
+
+After plugin disable both interfaces therefore kept a det44 feature with
+no mapping behind it, and every routed packet was dropped as
+"No translation". On VyOS this happens on 'delete vpp nat cgnat'.
+---
+ src/plugins/nat/det44/det44.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/src/plugins/nat/det44/det44.c b/src/plugins/nat/det44/det44.c
+index a7ab61874..a205a0bca 100644
+--- a/src/plugins/nat/det44/det44.c
++++ b/src/plugins/nat/det44/det44.c
+@@ -355,7 +355,7 @@ out:
+ 	return rv;
+ 
+       rv = vnet_feature_enable_disable ("ip4-unicast", feature_name,
+-					sw_if_index, 1, 0, 0);
++					sw_if_index, 0, 0, 0);
+       if (rv)
+ 	return rv;
+ 
+@@ -542,7 +542,7 @@ det44_plugin_disable ()
+ 
+     if (i->flags & DET44_INTERFACE_FLAG_IS_INSIDE)
+       {
+-	rv = det44_interface_add_del (i->sw_if_index, i->flags, 1);
++	rv = det44_interface_add_del (i->sw_if_index, 1, 1);
+ 	if (rv)
+ 	  {
+ 	    det44_log_err ("inside interface %U del failed",
+@@ -552,7 +552,7 @@ det44_plugin_disable ()
+ 
+     if (i->flags & DET44_INTERFACE_FLAG_IS_OUTSIDE)
+       {
+-	rv = det44_interface_add_del (i->sw_if_index, i->flags, 1);
++	rv = det44_interface_add_del (i->sw_if_index, 0, 1);
+ 	if (rv)
+ 	  {
+ 	    det44_log_err ("outside interface %U del failed",

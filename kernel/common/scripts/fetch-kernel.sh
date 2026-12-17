@@ -3,8 +3,8 @@
 #
 # Usage:
 #   ./scripts/fetch-kernel.sh              # auto-picks latest of $KERNEL_SERIES
-#                                          # (default: 6.18)
-#   ./scripts/fetch-kernel.sh 6.18.26      # pins a specific version
+#                                          # (default: 7.4)
+#   ./scripts/fetch-kernel.sh 7.4.1        # pins a specific version
 #
 # Side effects:
 #   work/linux-<VERSION>.tar.xz         (cached; not re-downloaded if present)
@@ -19,13 +19,13 @@ need curl tar jq
 # Priority order for the target kernel version:
 #   1. positional arg ($1)                  — explicit CLI override
 #   2. KERNEL_VERSION env / versions.lock    — persistent pin
-#   3. kernel.org latest of $KERNEL_SERIES   — floating (default series 6.18)
+#   3. kernel.org latest of $KERNEL_SERIES   — floating (default series 7.4)
 if [[ -f "$REPO_ROOT/versions.lock" ]]; then
     # shellcheck disable=SC1091
     source "$REPO_ROOT/versions.lock"
 fi
 
-KERNEL_SERIES="${KERNEL_SERIES:-6.18}"
+KERNEL_SERIES="${KERNEL_SERIES:-7.4}"
 
 VERSION="${1:-${KERNEL_VERSION:-}}"
 if [[ -z "$VERSION" ]]; then

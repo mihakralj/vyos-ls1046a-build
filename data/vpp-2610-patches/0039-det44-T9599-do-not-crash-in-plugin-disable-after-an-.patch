@@ -1,0 +1,70 @@
+From a96b6d830d0e3019e215751689225ad193cbf72b Mon Sep 17 00:00:00 2001
+From: Alex Kudentsov <43482574+alexk37@users.noreply.github.com>
+Date: Mon, 9 Nov 2026 20:34:27 +0700
+Subject: [PATCH 39/41] det44: T9599: do not crash in plugin disable after an
+ interface delete
+
+det44_plugin_disable() walked a vec_dup() of the interface pool, which
+includes freed elements, and logged a failed delete with
+unformat_vnet_sw_interface, which crashes VPP. This is reached when det44
+interfaces were deleted before the plugin is disabled. Walk the pool with
+pool_foreach and log with format_vnet_sw_interface_name.
+---
+ src/plugins/nat/det44/det44.c | 32 ++++++++++++--------------------
+ 1 file changed, 12 insertions(+), 20 deletions(-)
+
+diff --git a/src/plugins/nat/det44/det44.c b/src/plugins/nat/det44/det44.c
+index a205a0bca..1b0fb2dbb 100644
+--- a/src/plugins/nat/det44/det44.c
++++ b/src/plugins/nat/det44/det44.c
+@@ -518,7 +518,7 @@ int
+ det44_plugin_disable ()
+ {
+   det44_main_t *dm = &det44_main;
+-  det44_interface_t *i, *interfaces;
++  det44_interface_t *i, *interfaces = 0;
+   snat_det_map_t *mp;
+   int rv = 0;
+ 
+@@ -535,30 +535,22 @@ det44_plugin_disable ()
+   // 2) free sessions
+   // 3) free maps
+ 
+-  interfaces = vec_dup (dm->interfaces);
++  pool_foreach (i, dm->interfaces)
++    {
++      vec_add1 (interfaces, *i);
++    }
+   vec_foreach (i, interfaces)
+   {
+     vnet_main_t *vnm = vnet_get_main ();
++    u8 is_inside = det44_interface_is_inside (i);
+ 
+-    if (i->flags & DET44_INTERFACE_FLAG_IS_INSIDE)
++    rv = det44_interface_add_del (i->sw_if_index, is_inside, 1);
++    if (rv)
+       {
+-	rv = det44_interface_add_del (i->sw_if_index, 1, 1);
+-	if (rv)
+-	  {
+-	    det44_log_err ("inside interface %U del failed",
+-			   unformat_vnet_sw_interface, vnm, i->sw_if_index);
+-	  }
+-      }
+-
+-    if (i->flags & DET44_INTERFACE_FLAG_IS_OUTSIDE)
+-      {
+-	rv = det44_interface_add_del (i->sw_if_index, 0, 1);
+-	if (rv)
+-	  {
+-	    det44_log_err ("outside interface %U del failed",
+-			   unformat_vnet_sw_interface, vnm, i->sw_if_index);
+-	  }
+-
++	det44_log_err ("%s interface %U del failed",
++		       is_inside ? "inside" : "outside",
++		       format_vnet_sw_interface_name, vnm,
++		       vnet_get_sw_interface (vnm, i->sw_if_index));
+       }
+   }
+   vec_free (interfaces);

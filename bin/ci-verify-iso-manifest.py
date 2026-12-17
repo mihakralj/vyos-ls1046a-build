@@ -34,6 +34,9 @@ import tempfile
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_crypto_inventory  # noqa: E402
+
 
 # Modules referenced in upstream VyOS conf_mode handlers that belong solely to
 # x86/non-LS1046A hardware or optional subsystems intentionally not shipped on
@@ -385,6 +388,38 @@ def verify_rootfs_state(
     return errors, report
 
 
+def read_feed_pins(workspace: Path) -> Dict[str, str]:
+    """Return FEED_PACKAGE_PINS of versions.lock as {package: version}."""
+    lock = workspace / "versions.lock"
+    if not lock.is_file():
+        return {}
+    text = lock.read_text(encoding="utf-8")
+    m = re.search(r'^: "\$\{FEED_PACKAGE_PINS:=([^}]*)\}"', text, re.M)
+    pins = dict(line.split("=", 1) for line in m.group(1).split()) if m else {}
+    return pins
+
+
+def check_feed_pins(installed_pkgs: Dict[str, str], pins: Dict[str, str]) -> List[str]:
+    """TX-1 / T-FR-C1: feed packages must match FEED_PACKAGE_PINS in versions.lock."""
+    return [
+        f"FEED package '{pkg}' is '{installed_pkgs.get(pkg)}', versions.lock has "
+        f"'{want}'. Review the change, then update FEED_PACKAGE_PINS"
+        for pkg, want in pins.items()
+        if installed_pkgs.get(pkg) != want
+    ]
+
+
+def _read_debian_snapshot(workspace: Path) -> str:
+    env_val = os.environ.get("DEBIAN_SNAPSHOT", "")
+    if env_val:
+        return env_val
+    lock = workspace / "versions.lock"
+    if not lock.is_file():
+        return ""
+    m = re.search(r'^: "\$\{DEBIAN_SNAPSHOT:=([^}]*)\}"', lock.read_text(encoding="utf-8"), re.M)
+    return m.group(1).strip() if m else ""
+
+
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -464,12 +499,17 @@ def extract_from_iso(iso_path: Path, work_dir: Path) -> Tuple[str, Set[str], str
         if line.strip() and line.strip() != "squashfs-root"
     }
 
-    # Extract only the small files we need (dpkg status, modules.builtin, conf_mode/*.py)
+    # Extract only the small files we need (dpkg status, modules.builtin, conf_mode/*.py, crypto configs)
     extract_dir = work_dir / "extracted"
     targets = ["var/lib/dpkg/status", "usr/libexec/vyos/conf_mode"]
+    builtin_targets: List[str] = []
     for rel in rootfs_files:
         if re.match(r"^(?:usr/)?lib/modules/[^/]+/modules\.builtin$", rel):
+            builtin_targets.append(rel)
             targets.append(rel)
+    for extra_rel in ci_crypto_inventory.EXTRA_ISO_EXTRACT_PATHS:
+        if extra_rel in rootfs_files:
+            targets.append(extra_rel)
 
     subprocess.run(
         ["unsquashfs", "-f", "-d", str(extract_dir), str(sqfs), *targets],
@@ -481,12 +521,12 @@ def extract_from_iso(iso_path: Path, work_dir: Path) -> Tuple[str, Set[str], str
         encoding="utf-8", errors="replace"
     )
     builtin_text = ""
-    for rel in targets[2:]:
+    for rel in builtin_targets:
         p = extract_dir / rel
         if p.is_file():
             builtin_text += p.read_text(encoding="utf-8", errors="replace") + "\n"
     handlers_dir = extract_dir / "usr/libexec/vyos/conf_mode"
-    return dpkg_text, rootfs_files, builtin_text, handlers_dir
+    return dpkg_text, rootfs_files, builtin_text, handlers_dir, extract_dir
 
 
 def extract_from_rootfs_dir(rootfs_dir: Path) -> Tuple[str, Set[str], str, Path]:
@@ -506,7 +546,7 @@ def extract_from_rootfs_dir(rootfs_dir: Path) -> Tuple[str, Set[str], str, Path]
                     encoding="utf-8", errors="replace"
                 ) + "\n"
     handlers_dir = rootfs_dir / "usr/libexec/vyos/conf_mode"
-    return dpkg_text, rootfs_files, builtin_text, handlers_dir
+    return dpkg_text, rootfs_files, builtin_text, handlers_dir, rootfs_dir
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -529,9 +569,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     work_dir = Path(tempfile.mkdtemp(prefix="iso-verify."))
     try:
         if args.iso:
-            dpkg_text, rootfs_files, builtin_text, handlers_dir = extract_from_iso(args.iso, work_dir)
+            dpkg_text, rootfs_files, builtin_text, handlers_dir, inspect_root = extract_from_iso(args.iso, work_dir)
         else:
-            dpkg_text, rootfs_files, builtin_text, handlers_dir = extract_from_rootfs_dir(args.rootfs_dir)
+            dpkg_text, rootfs_files, builtin_text, handlers_dir, inspect_root = extract_from_rootfs_dir(args.rootfs_dir)
 
         installed_pkgs = parse_dpkg_status(dpkg_text)
         kver, available_kmods, raw_mod_paths = collect_modules_from_listing(
@@ -541,6 +581,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         errors, audit_report = verify_rootfs_state(
             installed_pkgs, available_kmods, rootfs_files, handler_kmods, staged_versions
         )
+        errors += check_feed_pins(installed_pkgs, read_feed_pins(args.workspace))
+        crypto_inventory, crypto_errors = ci_crypto_inventory.build_crypto_inventory(
+            installed_pkgs, rootfs_files, inspect_root, is_rolling=False
+        )
+        errors += crypto_errors
+        audit_report["error_count"] = len(errors)
         # Write artifacts alongside the ISO (even on failure, for forensics)
         (args.out_dir / f"{args.prefix}.dpkg-status").write_text(dpkg_text, encoding="utf-8")
         (args.out_dir / f"{args.prefix}.packages.txt").write_text(
@@ -597,6 +643,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "repo_branch": _git_cmd(args.workspace, "rev-parse", "--abbrev-ref", "HEAD"),
                 "vyos_build_commit": _git_cmd(vyos_build_repo, "rev-parse", "HEAD"),
                 "vyos_1x": _vyos1x_revision(args.workspace),
+                "debian_snapshot": _read_debian_snapshot(args.workspace) or None,
                 "package_source_commits": {
                     package: os.environ[var]
                     for package, var in (
@@ -609,6 +656,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             },
             "key_packages": key_pkgs,
             "installed_packages": installed_pkgs,
+            "crypto_inventory": crypto_inventory,
             "audit": audit_report,
         }
         manifest_path = args.out_dir / f"{args.prefix}.release-manifest.json"
