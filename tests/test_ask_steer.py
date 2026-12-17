@@ -23,10 +23,12 @@ typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t
 #define QM_INITFQ_WE_DESTWQ 2
 #define QM_INITFQ_WE_CONTEXTA 4
 #define QM_INITFQ_WE_CONTEXTB 8
+#define QM_INITFQ_WE_CGID 16
 #define QM_FQCTRL_PREFERINCACHE 1
+#define QM_FQCTRL_CGE 2
 #define QMAN_INITFQ_FLAG_SCHED 1
 struct qman_fq { u32 fqid; };
-struct qm_mcc_initfq { u16 we_mask; struct { u16 fq_ctrl; u64 a; u32 context_b; } fqd; };
+struct qm_mcc_initfq { u16 we_mask; struct { u16 fq_ctrl; u64 a; u32 context_b; u8 cgid; } fqd; };
 static struct qm_mcc_initfq last;
 static int qman_create_fq(u32 id, u32 flags, struct qman_fq *fq) { (void)id; (void)flags; fq->fqid = 9; return 0; }
 static void qman_destroy_fq(struct qman_fq *fq) { (void)fq; }
@@ -42,10 +44,14 @@ int main(void)
 	struct qman_fq fq = { 0 };
 
 	/* QMan maps the queue object for DMA when Context A is set: not possible for a static one */
-	assert(!ask_steer_fq(&fq, 0, 1, 0, 0));
+	assert(!ask_steer_fq(&fq, 0, 1, 0, 0, false, 0));
 	assert(last.we_mask == (QM_INITFQ_WE_FQCTRL | QM_INITFQ_WE_DESTWQ));
-	assert(!ask_steer_fq(&fq, QMAN_FQ_FLAG_TO_DCPORTAL, 1, 0xa000000200000000ULL, 0x77));
+	assert(last.fqd.fq_ctrl == QM_FQCTRL_PREFERINCACHE);
+	assert(!ask_steer_fq(&fq, QMAN_FQ_FLAG_TO_DCPORTAL, 1, 0xa000000200000000ULL, 0x77, false, 0));
 	assert(last.we_mask == 15 && last.fqd.a == 0xa000000200000000ULL && last.fqd.context_b == 0x77);
+	assert(!ask_steer_fq(&fq, 0, 1, 0, 0, true, 42));
+	assert(last.we_mask == (QM_INITFQ_WE_FQCTRL | QM_INITFQ_WE_DESTWQ | QM_INITFQ_WE_CGID));
+	assert(last.fqd.fq_ctrl == (QM_FQCTRL_PREFERINCACHE | QM_FQCTRL_CGE) && last.fqd.cgid == 42);
 
 	return 0;
 }

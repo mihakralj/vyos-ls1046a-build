@@ -35,7 +35,9 @@
 0119-fman-pcd-hm-l3-forward-ops.patch
 0121-fman-cc-hm-vlan-route-support.patch
 0122-fman-pcd-fe-vm-chain.patch
-0134-caam-qi-share.patch
+
+# ── FE context + TX bypass + manip ──
+# Upstream-Status: Inappropriate | Risk-Tier: A
 0135-fman-pcd-fe-context-build.patch
 0136-fman-port-tx-confirm-bypass.patch
 0137-fman-pcd-manip-create-chain.patch
@@ -166,3 +168,6 @@
 
 # Upstream-Status: Inappropriate [LS1046A board] | Risk-Tier: A
 4035-fman-pcd-hex-to-bin-include.patch
+
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4036-xfrm-flowtable-fwd-policy-check.patch
