@@ -184,8 +184,7 @@ STACK_DIRTY=0
 # baseline). Without this capture, subsequent patch-health runs start
 # from a polluted HEAD with prior stack commits still present, and every
 # patch in the series cascade-fails as 'repository lacks the necessary
-# blob to perform 3-way merge' — a false-positive rot signal.
-# See Qdrant memo 2026-05-23.
+# blob to perform 3-way merge' — a false-positive rot signal (2026-05-23).
 BASELINE_REF=$(git -C "$KDIR" rev-parse HEAD)
 for p in "${PATCHES[@]}"; do
     parent="$(basename "$(dirname "$p")")"

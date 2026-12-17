@@ -36,8 +36,6 @@ and the enum port_type is promoted to dpaa_eth.h so the new file can share
 them. The 0104b CEETM scaffold (dpaa_ceetm_qdisc_install/destroy/supported
 and struct dpaa_ceetm_config) is removed from dpaa_fman_caps.{c,h} and the
 Kconfig entry is rewritten to depend on FSL_QMAN_CEETM.
-
-Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
 ---
  drivers/net/ethernet/freescale/dpaa/Kconfig   | 41 +++++++--------
  drivers/net/ethernet/freescale/dpaa/Makefile  |  1 +

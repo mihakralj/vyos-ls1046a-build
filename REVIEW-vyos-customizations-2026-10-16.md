@@ -107,7 +107,7 @@ board validation needs a CI image. Recommend: schedule the lane-scaling measurem
 4-core LS1046A. Effort: test time. Value: potentially +30–50% WG throughput.
 
 **P-5. DPAA RX buffer order is settled (F-222 reverted F-203 order-1 → order-0) — do not revisit
-without a fragmentation-aware allocator.** The AGENTS.md correction record documents the
+without a fragmentation-aware allocator.** The correction record documents the
 `dev_alloc_pages()` failure + RX-deaf wedge at ~800 Mbit/s. Keep order-0 allocation; do not
 revive larger-order pools without a fragmentation-aware allocator. The original single-buffer
 FE limitation is superseded: Option B uses order-0 buffers with RX scatter-gather, and selected
@@ -216,7 +216,7 @@ CLI; direct calls to `apply()` bypass it). Effort: small.
   consider generating a machine-readable manifest (patch → subsystem → Risk-Tier) from the
   existing `Upstream-Status`/`Risk-Tier` trailers for CI gating (Tier C = human review on bump).
 - **0173 (fixup-fold, 2420 lines) + F_*.py layer**: the fold direction is right (fixups → owning
-  commits). Until complete, the REPLACEMENT-block structural debt noted in AGENTS.md persists:
+  commits). Until complete, the REPLACEMENT-block structural debt persists:
   any edit to `ci-setup-kernel.sh`'s fixup block needs the `mutate.py --check` dry-run.
 - **Debug/observability patches (0169 canary, 0148 EKFC log, 0113 DCSR taps, 0107 CC harness)**:
   confirm each is `CONFIG_FMAN_PCD_DEBUG_FS`-gated or otherwise compiled out of production;
@@ -251,8 +251,8 @@ CLI; direct calls to `apply()` bypass it). Effort: small.
 At the original review time, no source, patch, config, or documentation file
 was modified. All findings reference `file:line` or patch names for follow-up.
 Suggested next step: pick items from §7, one variable per experiment per the
-silicon rules (AGENTS.md §S6-10.10), cold-boot before silicon measurements
-(§S6-10.9), and keep qdrant as the gate for any FMan register change (§S0).
+silicon rules, cold-boot before silicon measurements,
+and cross-check the register reference before any FMan register change.
 
 ## 9. Triage disposition (2026-10-18)
 

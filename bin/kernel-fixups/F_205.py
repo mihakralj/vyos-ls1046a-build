@@ -34,7 +34,7 @@ parser LCV alone is not sufficient — QLCV = CP_entry_mask & LCV, and the KeyGe
 classification-plan entry 0 must be 0xffffffff (see the companion CP-entry-mask
 fixup) or QLCV is zeroed regardless of the LCV split.
 
-S0 QDRANT GATE satisfied: LCV mechanism + pmda offsets cross-checked against
+LCV mechanism + pmda offsets cross-checked against
 arch/fman-microcode-210-programming-reference.md and vendor NCSW fm_port.c; the
 parser stop/start requirement is vendor- and mainline-confirmed. Readback per
 S6 R10.2.

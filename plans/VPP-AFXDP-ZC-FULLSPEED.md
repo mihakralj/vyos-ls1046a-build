@@ -24,7 +24,7 @@ Constraints that hold in every phase:
 - Cold-boot before each silicon experiment, and record the boot type with every result.
 - Use eth3/eth4 only; never touch eth0.
 - Image installation is the operator's step.
-- Run the qdrant gate and the independent-review steps listed per phase before changing FMan, BMan or BMI-facing code.
+- Run the silicon/spec cross-check and the independent-review steps listed per phase before changing FMan, BMan or BMI-facing code.
 
 ## 2. Evidence
 
@@ -131,7 +131,7 @@ Exit: every D1 to D7 is either reproduced by a failing check or downgraded in §
 
 - Make detach quiesce before returning (D11): the core destroys the pool even when `ndo_bpf` fails, so either drain to completion in the call or hold the pool through a core-compatible lifetime. Roll back and fail the bind on attach errors (D12). Use the mainline drain idiom described in §3.1. Free every drained cookie through the map, and keep the F-276 pending retry.
 - Extend `bin/test-xsk-detach-retry.py`, or the P0 harness, to model acquire semantics, so the order-only check cannot pass a broken loop again.
-- Qdrant gate: BMan acquire/drain, F-274/F-275/F-276, and AF_XDP detach quiescence. Get an independent review of the diagnosis before the fix and of the fix before reporting done.
+- Silicon cross-check: BMan acquire/drain, F-274/F-275/F-276, and AF_XDP detach quiescence. Get an independent review of the diagnosis before the fix and of the fix before reporting done.
 - **Gate (T-M4-4f).** After a cold boot, run attach and `delete vpp` 10 times with pings between cycles. Pass criteria:
   - eth3/eth4 return as kernel netdevs and kernel pings pass.
   - No `deferring detach` and no `Failed to disable zero-copy`.
@@ -144,7 +144,7 @@ Exit: every D1 to D7 is either reproduced by a failing check or downgraded in §
 - Replace the snapshot index and the head-index map with the live cookie map from §3.1, and delete the sort, bsearch and F-115 code.
 - Apply the geometry contract. Extend the 0102 primitive (or add a sibling) so it sets the size of the XSK pool's `FMBM_EBMPI` entry and restores the original id and size. The kernel pool entry of an S0/S1 port is never touched.
 - Implement the outcome table, the new counters (`xsk_zc_rx_miss`, `xsk_zc_rx_free`, `xsk_zc_rx_pass_copy`, `xsk_zc_rx_bad_fd`, `xsk_zc_map_dup`), and the removal of the debug prints and dead counters.
-- Qdrant gate on `FMBM_EBMPI` layout and size semantics, the BMI buffer prefix and FD offset (`FMBM_RIM`/`FMBM_RPSO`, patch 0217), and scatter/gather selection. Cross-check against `arch/fman-microcode-210-programming-reference.md` and the LS1046A DPAA RM. Get independent review before and after.
+- Silicon cross-check on `FMBM_EBMPI` layout and size semantics, the BMI buffer prefix and FD offset (`FMBM_RIM`/`FMBM_RPSO`, patch 0217), and scatter/gather selection. Cross-check against `arch/fman-microcode-210-programming-reference.md` and the LS1046A DPAA RM. Get independent review before and after.
 - **Gate (T-M4-4d).** Pass criteria:
   - The probe with unaligned geometry, and then VPP, receives pings with correct L2 headers.
   - `xsk_zc_rx_redirect` equals `xsk_zc_rx_recovered`.
@@ -259,8 +259,7 @@ in the fix, not just the confirmation case.
 (Earlier reasoning in this phase briefly suspected TX-confirmation FDs could
 leak into the RX hook's bpid match and inflate `rx_miss`; that was based on
 a wrong assumption, since RX and TX-confirm dispatch via separate FQs/dqrr
-callbacks that cannot cross-contaminate. The qdrant memory recording that
-is being corrected.)
+callbacks that cannot cross-contaminate.)
 
 **Design constraint found while scoping the fix — rules out the §3.1
 "fallback" option.** `dpaa_tx_conf()` gives `ops->tx_conf_zc()` first crack
@@ -312,13 +311,12 @@ Implementation sketch for the dedicated-FQ design (written before patch 4024, wh
    submitted; the existing single-CPU-per-qband producer pinning plus one
    dedicated FQ per qband (single consumer order = enqueue order) should
    preserve this, but it must be verified, not assumed.
-6. Qdrant gate before touching FQ/channel/dqrr plumbing (already run twice
-   this phase); independent review of the fix (not just the diagnosis)
+6. Silicon cross-check before touching FQ/channel/dqrr plumbing; independent review of the fix (not just the diagnosis)
    before it is considered done, per repo convention for FMan/QMan-adjacent
    changes with shared-path blast radius.
 
 - Apply the confirmation contract and dedicated confirmation FQ from §3.1, keep the per-band inflight budget, and make detach retire the FQ.
-- Qdrant gate on TX FQ ContextA/EBD, `FCO` and the confirmation FQ lifecycle. Get independent review before and after.
+- Silicon cross-check on TX FQ ContextA/EBD, `FCO` and the confirmation FQ lifecycle. Get independent review before and after.
 - **Gate.** Pass criteria:
   - `xsk_tx_conf_zc` equals the frames submitted.
   - Inflight returns to 0 when idle.
@@ -334,7 +332,6 @@ Implementation sketch for the dedicated-FQ design (written before patch 4024, wh
   - At least 3.0 Gbit/s single-stream sustained for 60 s.
   - Every correctness counter clean.
   - Temperature within limits.
-  - Results recorded in qdrant.
 
   Report the NDR figures as measured; this plan sets no target for them.
 

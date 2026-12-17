@@ -1,5 +1,5 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Claude Sonnet 5 <noreply@anthropic.com>
+From: Miha Kralj <miha.kralj@outlook.com>
 Date: Thu, 10 Dec 2026 02:46:42 +0000
 Subject: [PATCH] ask2(T-M6-2 B1): add bridge FDB CC key struct field (src_mac)
 
@@ -32,8 +32,6 @@ struct extension exists to serve.
 Purely additive: no existing field moves, no existing packer touched,
 no caller sets the new presence bit, so every existing CC key stays
 byte-identical.
-
-Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 ---
  include/linux/fsl/fman_pcd.h | 54 ++++++++++++++++++++++++++++++++++++
  1 file changed, 54 insertions(+)

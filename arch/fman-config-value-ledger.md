@@ -84,8 +84,7 @@ Before writing a new fixup that sets a hardware-visible field: check this
 table first. If the field isn't here, that's the gap — add a row (even
 `not-yet-cross-checked` is useful, it documents that the question exists).
 When a board test or a vendor-source read resolves a row, update its
-`Status` and `Source` columns in the same commit as the fixup, and link the
-qdrant entry that has the full narrative (this ledger stays terse by
+`Status` and `Source` columns in the same commit as the fixup (this ledger stays terse by
 design — see `arch/fman-microcode-210-programming-reference.md` and
 `plans/ASK2-MASTER-PLAN.md` (live state) and `plans/archive/ASK2-MASTER-PLAN-2026-10-09.md` (§4.1 T-M3-R history) for the story behind each row).
 
@@ -98,5 +97,3 @@ design — see `arch/fman-microcode-210-programming-reference.md` and
   behind the open `PORT_ID`/`<combine>` question.
 - `plans/archive/ASK2-MASTER-PLAN-2026-10-09.md` §4.1 — T-M3-R phase history, including the
   `F-053` retraction and its board-test status.
-- qdrant tags: `F-053-hash-bytes-offset-wrong-finding`,
-  `T-M3-R-phase-2-final-result`, `combine-portid-open-question`.

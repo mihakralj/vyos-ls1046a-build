@@ -351,7 +351,7 @@ KEEP    pcd-snapshot reversibility gate as-is
 
 **v1.6 — Phase-2 fold campaign progress (2026-08-22).** The Layer-2 fixup
 count grew far beyond the v1.3 snapshot during the IPv4/IPv6 silicon work
-(peak 122 `*.py`). Folds/removals to date, each S0-qdrant-gated and
+(peak 122 `*.py`). Folds/removals to date, each cross-checked and
 CI-validated:
 - Folded into owning patches: `F_109`→`0153`, `F_116`→`0153`, `F_104`→`0109`
   (2026-08-18 pilots).

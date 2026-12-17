@@ -757,8 +757,8 @@ static void ask_flow_offload_test_classify_dir_non_dpaa(struct kunit *test)
 
 /*
  * CR-002 hard gate: the FE-VM EKFC key must come out byte-for-byte equal to
- * what the KeyGen extracts. Reference vector is silicon-verified (Qdrant
- * 2026-07-13, hardware CRC-64 match on a live flow):
+ * what the KeyGen extracts. Reference vector is silicon-verified
+ * (2026-07-13, hardware CRC-64 match on a live flow):
  *
  *   10.99.2.106:44444 -> 10.99.2.185:55555 proto 6
  *   0a63026a 0a6302b9 06 ad9c d903

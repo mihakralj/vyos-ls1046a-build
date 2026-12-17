@@ -1,7 +1,5 @@
 # ASK2 M5 Hardware Opcode Chain & 10 Gbps Offload Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Implement full FMan hardware L3 forwarding opcodes in DDR flow records (`STRIP_ETH_HDR`, `TTL_DECREMENT`, `ETH_HEADER_REBUILD`, `ENQUEUE_PKT`), unstub FE context building, configure dedicated hardware TX FQs, and enable selective offload to achieve ≥7–8 Gbps offloaded throughput without CPU intervention.
 
 **Architecture:** Encodes FMan opcode actions into 256B per-flow DDR records constructed by `ask.ko`. Uses `fman_pcd_fe_build_contexts()` (F-096) to populate working-store context pointers so MUX FE transitions frames directly to the hardware transmit frame queue (`dpaa_get_tx_fqid()`).

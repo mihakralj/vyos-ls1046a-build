@@ -14,7 +14,7 @@ REPS=${REPS:-3}; BW=${BW:-1gbit}; BURST=${BURST:-}; TAG=${TAG:-policer}
 export DUR=${DUR:-10} STEADY_FROM=${STEADY_FROM:-3}
 RUN=${OUTDIR:?set OUTDIR to the matrix run directory}
 SSHO=(-o BatchMode=yes -o ConnectTimeout=8 $RIG_SSHK)
-# Run VyOS config commands through a vbash script (AGENTS.md: never `vbash -c`).
+# Run VyOS config commands through a vbash script (never `vbash -c`).
 cfg(){
   { echo '#!/bin/vbash'; echo 'source /opt/vyatta/etc/functions/script-template'; echo 'configure'
     printf '%s\n' "$@"; echo 'commit'; echo 'exit'; } |

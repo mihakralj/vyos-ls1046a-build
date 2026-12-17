@@ -337,4 +337,3 @@ on each VRRP peer; cached policies are not replicated.
 - [PowerDNS Recursor metrics](https://doc.powerdns.com/recursor/metrics.html)
 - [Recursor 4.8.8 file loader](https://github.com/PowerDNS/pdns/blob/rec-4.8.8/pdns/rpzloader.cc) and [Recursor 5.4.0 activation](https://github.com/PowerDNS/pdns/blob/rec-5.4.0/pdns/recursordist/rec-main.cc)
 - [VyOS forwarding conf-mode](https://github.com/vyos/vyos-1x/blob/f307bdf31965576ca0e775dcb071d8309063a7ae/src/conf_mode/service_dns_forwarding.py) and [hostsd reload path](https://github.com/vyos/vyos-1x/blob/f307bdf31965576ca0e775dcb071d8309063a7ae/src/services/vyos-hostsd) at the rolling patch baseline
-- [Frontier vyos-1x build and overlay rules](../data/AGENTS.md)

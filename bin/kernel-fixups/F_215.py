@@ -49,8 +49,8 @@ engage/disengage (arm writes rccb=gro once, disarm writes rccb=0 once).
 
 S0/SAFETY: INV0 register semantics unchanged; we only change WHEN it is
 asserted, strictly narrowing it to the first-port case the vendor's fast-drain
-path already tolerated. Readback/poll bounded + non-fatal as before. Qdrant +
-vendor-source gated. Idempotent via F-215 markers. MUST run AFTER F-167 (struct
+path already tolerated. Readback/poll bounded + non-fatal as before.
+Vendor-source checked. Idempotent via F-215 markers. MUST run AFTER F-167 (struct
 fman accessors pattern) and AFTER F-168 (rewrites its INV0 block). Place right
 after F-168 in ci-setup-kernel.sh.
 

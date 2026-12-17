@@ -106,6 +106,7 @@ def test_ci_never_writes_back_a_pin():
     wf = yaml.safe_load(text)
     for step in wf["jobs"]["publish"]["steps"]:
         assert "versions.lock" not in str(step.get("with", {}).get("file_pattern", ""))
+    # Guardrail: auto-build.yml stays reusable-only
     on_block = wf.get("on") or wf.get(True)
     assert "workflow_dispatch" not in on_block
 

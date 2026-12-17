@@ -137,7 +137,7 @@ path. It must be done under explicit structural requirements:
   post-`br_handle_vlan()` skb view
 - keep family-mask, firewall, TTL, routed/NAT and B7a behavior stable
 
-Before implementation, verify the current Qdrant facts, silicon state and live
+Before implementation, verify the current silicon specs, register state and live
 flow-key spec. Resolve record size, owned stats parameters, tag order and RX
 headroom before new feature work is considered accepted.
 

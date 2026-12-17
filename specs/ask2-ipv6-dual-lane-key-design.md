@@ -170,7 +170,7 @@ Gate all implementation on the §6 single-port proof of absent-header GEC defaul
 - `drivers/net/ethernet/freescale/fman/fman_keygen.c` — CCOBASE encode, GEC regs.
 - `/mnt/build/opnsense-src/sys/contrib/ncsw/Peripherals/FM/Pcd/fm_kg.{c,h}` — GEC header codes (IPv4 0x0b, IPv6 0x1b, L3_NO_V 0x7b, IP_PID_NO_V 0x72, L4_NO_V 0x7e), generic command construction, selectable defaults, generic-last order.
 - `/mnt/build/ASK/dpa_app/files/etc/cdx_pcd.xml` — vendor v4 14 B / v6 38 B fixed-width tables (why we must diverge, not approximate).
-- Qdrant 2026-08-21 "dual-v6 wedge ROOT CAUSE ISOLATED" (D-1/D-2), 2026-08-20
+- 2026-08-21 "dual-v6 wedge ROOT CAUSE ISOLATED" (D-1/D-2), 2026-08-20
 
 ## 9. 2026-09-03: vendor oracle re-check — confirms §8's rejection was correct, narrows what's actually still open
 

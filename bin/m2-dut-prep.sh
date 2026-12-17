@@ -110,7 +110,7 @@ done
 # match alone is sufficient to register the flow with conntrack so it
 # walks NEW -> ESTABLISHED -> ASSURED and the flowtable then promotes it.
 #
-# Diagnosed 2026-05-20 (qdrant "M2-flowtable-conntrack-blocker"): without
+# Diagnosed 2026-05-20 (M2 flowtable conntrack blocker): without
 # this rule, `conntrack -L` returned ZERO entries during active 7 Gbps
 # forwarding, the flowtable never engaged, and the 4.5-6.3% softirq we
 # measured pre-fix WAS the full unaccelerated kernel forward plane.

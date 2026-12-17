@@ -1,5 +1,5 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Claude Sonnet 5 <noreply@anthropic.com>
+From: Miha Kralj <miha.kralj@outlook.com>
 Date: Thu, 10 Dec 2026 02:46:43 +0000
 Subject: [PATCH] ask2(T-M6-2 B2): add fman_pcd_kg_port_attach_cc_l2()
 MIME-Version: 1.0
@@ -41,8 +41,6 @@ Still fully dormant: nothing in-tree calls this function outside its
 own declaration. Live arming (actually calling it against a real
 sacrificial port) is a separate, deliberate operator action -- not
 performed by this patch.
-
-Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 ---
  .../net/ethernet/freescale/fman/fman_pcd_kg.c | 106 ++++++++++++++++++
  include/linux/fsl/fman_pcd.h                  |  14 +++

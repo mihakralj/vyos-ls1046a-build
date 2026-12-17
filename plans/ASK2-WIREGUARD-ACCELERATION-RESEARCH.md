@@ -6,7 +6,7 @@ Research dated 2026-11-09, examining `dpaa1` at `0d399cc7242bbf8eba71368b33fb6d0
 
 The strongest near-term opportunity is to make P6 zero-skb receive run efficiently across all four CPUs using QMan order restoration. That machinery is already in our tree, but its throughput and failure behavior still need board validation. The strongest longer-term opportunity beyond vendor parity is A72-specific ChaCha20-Poly1305 optimization. CAAM is not a viable WireGuard bulk-crypto accelerator on this chip.
 
-The investigation examined our current datapaths, dated Qdrant findings, the vendor's `exp/wireguard` branch, upstream Linux crypto, and relevant external implementations and research. The research itself made no repository or board-configuration changes and ran no throughput loads. Important findings and corrections were reconciled into Qdrant. This document preserves the resulting report; recommendations and hypotheses are not measured improvements.
+The investigation examined our current datapaths, dated board findings, the vendor's `exp/wireguard` branch, upstream Linux crypto, and relevant external implementations and research. The research itself made no repository or board-configuration changes and ran no throughput loads. This document preserves the resulting report; recommendations and hypotheses are not measured improvements.
 
 ## 2. What the comparison actually establishes
 
@@ -74,7 +74,7 @@ Our `447e894e` import and patch `4021-qman-enqueue-orp.patch` implement the vend
 
 The feature is default-off. Implementing another software fanout mechanism before evaluating this one would be the wrong priority. See `kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_wgfp.c:504` and `:1228`.
 
-## 4. What Qdrant history changes about the diagnosis
+## 4. What prior board history changes about the diagnosis
 
 Several earlier findings remain useful, but only with their dates and datapaths attached. The November 8 regression was a mode difference: P3 had changed from default-on to default-off. Matched-mode comparisons largely removed the apparent regression. That is not evidence that the safety fixes caused a throughput loss.
 
@@ -229,7 +229,7 @@ Queue larger is not compute faster. Larger pools or rings can prevent transient 
 
 ### Rule out unavailable hardware
 
-LS1046A's SEC/CAAM is Era 8. The relevant Linux driver explicitly treats ChaCha and Poly1305 engines as unavailable before Era 10. Our Qdrant hardware findings agree.
+LS1046A's SEC/CAAM is Era 8. The relevant Linux driver explicitly treats ChaCha and Poly1305 engines as unavailable before Era 10. Our prior hardware findings agree.
 
 | Idea | Assessment |
 |---|---|
@@ -340,7 +340,7 @@ The source investigation found this sequence in `wgfp_rx_fast_stack()`:
 
 FMan can reuse the original buffer between those operations. The function should use the owned skb copy or metadata captured before release.
 
-This repeats the class of a P3 lifetime mistake already recorded in Qdrant, but occurs in the newer P6 handoff. Its host harness currently does not simulate immediate buffer reuse on release. This is a source-derived correctness issue, not a demonstrated explanation for page-table corruption or a quantified throughput loss. It was recorded separately rather than conflating the diagnoses.
+This repeats the class of a P3 lifetime mistake already recorded from earlier tests, but occurs in the newer P6 handoff. Its host harness currently does not simulate immediate buffer reuse on release. This is a source-derived correctness issue, not a demonstrated explanation for page-table corruption or a quantified throughput loss. It was recorded separately rather than conflating the diagnoses.
 
 **Status (2026-11-09, working tree after `0d399cc7`, not in an image):** fixed. `wgfp_rx_fast_stack()` now reads the IP version from the owned skb copy (`skb->data[0]`), not from the released buffer. The host harness `tests/dut/wgfp_p6.c` now overwrites the frame with `0x6b` in its `dpaa_wgfp_drop()` stub, which models FMan refilling the buffer at once. The unfixed code fails `test_stack_handoffs` on the IPv4 protocol check, and the fixed code passes. The bad-tag test switches the overwrite off, because it checks the released buffer itself. `fastpath.o` builds cleanly with `W=1` on the derived 6.18.62 tree.
 

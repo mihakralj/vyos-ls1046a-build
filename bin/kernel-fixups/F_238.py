@@ -16,7 +16,7 @@ CONT_LOOKUP comparator does not fire when EKFC=0, even though the exact
 same GEC words are independently proven (F-223, 2026-08-21) to correctly
 feed the EHASH/FE-VM hash engine.
 
-A qdrant/RM alignment review found the likely reason: this project's own
+An RM alignment review found the likely reason: this project's own
 history (F-190, 2026-08-31) established the CC comparator's behavior is
 sensitive to the scheme's EKFC value specifically, not just the final
 extracted bytes -- and the vendor NEVER ships an EKFC=0 all-GEC scheme in

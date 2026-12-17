@@ -20,7 +20,7 @@ the running image on `.185` (`6.18.55-vyos`). The QI-share and `ask.ko`
 items are still the dated 2026-09-06 inventory; re-verify them against the
 applied stack before selecting Tier 2 work.
 
-- **Silicon capability** — LS1046A SEC/CAAM implements a full IPsec ESP PROTOCOL OPERATION with per-SA PDB (SPI, seq/ESN, IV/salt, anti-replay scorecard), DES/3DES-CBC/AES-CBC/AES-CTR/AES-CCM/AES-GCM, HMAC via MDHA split-key, NAT-T (RFC 3948), and DPOVRD per-frame override — see `arch/sec-caam.md` §3 and the LS1046A SEC Reference Manual (qdrant).
+- **Silicon capability** — LS1046A SEC/CAAM implements a full IPsec ESP PROTOCOL OPERATION with per-SA PDB (SPI, seq/ESN, IV/salt, anti-replay scorecard), DES/3DES-CBC/AES-CBC/AES-CTR/AES-CCM/AES-GCM, HMAC via MDHA split-key, NAT-T (RFC 3948), and DPOVRD per-frame override — see `arch/sec-caam.md` §3 and the LS1046A SEC Reference Manual.
 - **Kernel config (corrected 2026-10-16)** — the earlier "CAAM is absent" finding only looked at the config fragments. `bin/ci-setup-kernel.sh` (~lines 918–930) forces `CRYPTO_DEV_FSL_CAAM`, `_COMMON`, `_JR`, `_CRYPTO_API_DESC` and `_AHASH_API_DESC` to `=y` after the fragments are merged. Until 2026-10-16 it also set `CRYPTO_DEV_FSL_CAAM_QI`, which does not exist in 6.18 and was silently ignored; QI is built through `CRYPTO_DEV_FSL_CAAM_CRYPTO_API_QI`, which defaulted to `y` because `CRYPTO_API` and `FSL_DPAA` are set. Tier 2 depends on QI (patch 0134 lives in `qi.c`), so the bogus line was replaced by explicit `CRYPTO_API=y` and `CRYPTO_API_QI=y` pins (no change to the resolved config); `kernel/common/vyos-base/40-crypto.config` itself still has no CAAM lines. The running image's resolved config has the whole stack built in: `CAAM`, `JR`, `CRYPTO_API`, `CRYPTO_API_QI`, `AHASH_API`, `PKC_API`, `RNG_API`, `PRNG_API` all `=y`, `RINGSIZE=9`, `DEBUG`/`INTC`/`RNG_TEST` off. `INET_ESP`, `INET6_ESP` and their `_OFFLOAD` variants are `=m`; `XFRM_OFFLOAD=y`. CAAM is not a Tier 1 blocker.
 - **QI descriptor sharing** — `kernel/common/patches/board/0134-caam-qi-share.patch` adds `caam_qi_ext_consumer_register()`/`_release()` so an external FMan consumer can redirect a `caam_drv_ctx`'s response FQ to a caller-supplied sink FQID instead of the per-CPU crypto-API callback. Written for Tier 2; **never exercised against real traffic** in this tree.
 - **O/H-port substrate: forwards frames since 2026-12-10, once its second enable bit is set.** Patches `0175` and `0189`–`0191` hold the port setup, the CC and KeyGen additions and the inject/capture test. Every earlier test (September 2026, `.185`) captured nothing because `fman_port_oh_enable()` sets only `FMBM_OCFG[EN]`. The port dequeues only with `FMQM_PnC[EN]` set as well, as `fman_port_enable()` does for transmit ports. The frame never left the input queue; the dump printed the big-endian frame count without conversion, so one waiting frame read as zero. The CC and KeyGen tests of that time had the same fault and say nothing about CC or KeyGen. Results in §2e.
@@ -263,7 +263,7 @@ Not worth pursuing: dividing the packets of one SA between SEC and the CPU. Both
 ### 3b. Phase 2 — O/H-port re-injection substrate
 
 11. **Cause found 2026-12-10 (§2e).** Valid packets in BMan buffers and checked queue retirement passed with the test module (§2f). The enable fix and the packed PDB struct are on `dpaa1`. Next, on an image that has them: a test with the parser on, distinct default and error queues, and a clean `pcd-snapshot` after teardown, on a cold boot. Then repeat the CC and KeyGen tests of `0189`–`0191`, which never received a frame.
-12. Define a typed ESP match/key (destination IP + SPI, direction/family and required isolation) and class-specific ehash record. Cross-check the vendor, Qdrant and current silicon specs before choosing the extraction and FE→SEC action. Resolve multi-table dispatch for coexistence; reject unsupported cases before publication.
+12. Define a typed ESP match/key (destination IP + SPI, direction/family and required isolation) and class-specific ehash record. Cross-check the vendor reference and current silicon specs before choosing the extraction and FE→SEC action. Resolve multi-table dispatch for coexistence; reject unsupported cases before publication.
 13. Prove the owned loop: FMan/OH → CAAM request → CAAM response → resolved egress TX FQ or required post-decrypt classification. Audit the QI-share callback/FQ contract before wiring; names in the historical draft are not proof of the correct direction. No CC lookup is assumed. Each handoff needs bounded resources, readback, inverse and software fallback.
     **Outbound steering is silicon-verified on cold-booted DUT2 (`ask.ipsec_steer=1` on top of `ask.ipsec=1`, both off by default; `b983419c` + `f826b4ab` on `rolling`, `69743b77` + `61ab6ce7` on `trixie`):**
 
@@ -298,9 +298,9 @@ Not worth pursuing: dividing the packets of one SA between SEC and the CPU. Both
 
 ## 5. Provenance
 
-- Silicon capability: LS1046A SEC Reference Manual Ch. 9 (qdrant), `arch/sec-caam.md`.
+- Silicon capability: LS1046A SEC Reference Manual Ch. 9, `arch/sec-caam.md`.
 - QI descriptor sharing: `kernel/common/patches/board/0134-caam-qi-share.patch`.
-- O/H-port substrate status: `kernel/common/patches/board/series` (squashed 0175 and patches 0189–0191), and the Qdrant 2026-09-02 phase 1g and 2026-09-03 phase 1h board records.
+- O/H-port substrate status: `kernel/common/patches/board/series` (squashed 0175 and patches 0189–0191), and the 2026-09-02 phase 1g and 2026-09-03 phase 1h board records.
 - Reusable HM/NADEN infra: `plans/archive/ASK2-VLAN-REARCH.md` §2, §4, §7.
 - Capability comparison and mechanism recommendation: `decomp/vendor-vs-ask2-offloads.md` ("Capabilities the VENDOR has that ASK2 does NOT"), `plans/OFFLOAD-CAPABILITY-PLAN.md` §1.7.
 - Binding control-plane rules, task IDs and GCM refusal: `plans/ASK2-MASTER-PLAN.md` §2/§4.6.1/§4.6.4 (T-M6-4/IP1/IP2).

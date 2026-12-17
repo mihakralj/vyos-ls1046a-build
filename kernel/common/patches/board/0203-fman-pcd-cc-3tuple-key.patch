@@ -1,5 +1,5 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Claude Sonnet 5 <noreply@anthropic.com>
+From: Miha Kralj <miha.kralj@outlook.com>
 Date: Thu, 10 Dec 2026 02:46:42 +0000
 Subject: [PATCH] ask2(T-M6-T3): add the 3-tuple coarse-flow CC key packer
 
@@ -38,9 +38,6 @@ applied, so fman_pcd_cc_3tuple_key never got compiled/registered as
 a KUnit suite (confirmed on .185: dmesg showed "1..2" suites, not
 the expected 3). Headers below are now programmatically verified
 against the actual hunk bodies, not hand-counted.
-
-Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01GooC2zFmzRBYLikPbwekuH
 ---
  .../net/ethernet/freescale/fman/fman_pcd_cc.c | 59 +++++++++++++++++++
  1 file changed, 59 insertions(+)

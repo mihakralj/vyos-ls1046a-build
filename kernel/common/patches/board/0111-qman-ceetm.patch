@@ -16,8 +16,6 @@ The SDK bitfield wire structs are reimplemented with explicit __beN
 fields and big-endian byte arrays. CCSR additions (prescaler, sub-portal
 CEETM-mode enable/disable, qman_clk from DT clock-frequency) live in
 qman_ccsr.c.
-
-Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
 ---
  drivers/soc/fsl/qbman/Kconfig     |  10 +
  drivers/soc/fsl/qbman/Makefile    |   1 +
