@@ -404,7 +404,7 @@ kernel_comp_addr_r = 0x90000000
 
 ---
 
-**[NOTE] ⚠️ Partition numbering shifted in kernel 6.18. The uboot-env partition is now at `/dev/mtd2` (was `/dev/mtd3` before 2026-04-03). The diagram below may have other stale mtd labels — for the definitive current `/proc/mtd` layout see `AGENTS.md` S5 and `plans/BOOT-PROCESS.md`.**
+**[NOTE] ⚠️ Partition numbering shifted in kernel 6.18. The uboot-env partition is now at `/dev/mtd2` (was `/dev/mtd3` before 2026-04-03). The diagram below may have other stale mtd labels — for the definitive current `/proc/mtd` layout see `plans/BOOT-PROCESS.md`.**
 
 ## MTD Flash Layout
 

@@ -161,8 +161,7 @@ cmd_kernel() {
     # released kernel uses (build-kernel.sh default, CI ships `*-<rev>-vyos`
     # .deb packages). Without it the dev-built kernel reports `6.18.31+`
     # which mismatches every signed -vyos OOT module and breaks ask.ko
-    # insmod on the DUT. See AGENTS.md "Kernel signing artifacts" and
-    # Qdrant memory "kernel LOCALVERSION invariant".
+    # insmod on the DUT (kernel LOCALVERSION invariant).
     (
         cd "$KSRC"
         make ARCH="$ARCH" LOCALVERSION="-${KREV}-vyos" -j"$JOBS" Image

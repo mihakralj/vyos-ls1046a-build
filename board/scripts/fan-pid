@@ -43,7 +43,7 @@ from vyos.fan_control import (DEFAULTS, PENDING_TIMEOUT, SENSOR_MAX_AGE, ZONE_NA
 
 
 # ---------- Thermal tuning -------------------------------------------------------
-# Setpoints/crit limits follow the LS1046A thermal margins in AGENTS.md. Kp/Ki are
+# Setpoints/crit limits follow the LS1046A thermal margins. Kp/Ki are
 # PWM units per degree and per degree-tick; each zone has its own time constant.
 @dataclass
 class Zone:

@@ -192,7 +192,7 @@ Target: ASK2 passes A3 at MTU 9000 with offload engaged (100 % hardware share, 0
 
 ## 2. Root cause (corrected)
 
-The limit is not in kernel.org. Upstream v6.18 `dpaa_eth.c` sets `max_mtu = fsl_fm_max_frm - 22` (9578 with `fsl_fm_max_frm=9600`), has no MTU clamp against the buffer size, and has an RX scatter-gather path (`sg_fd_to_skb()`), so FMan can spread a jumbo frame over several 4 KiB buffers. The 2026-08-16 qdrant note ("no RX SG in mainline", "frames above about 3700 B cannot be received") is wrong about RX scatter-gather and needs a correcting entry.
+The limit is not in kernel.org. Upstream v6.18 `dpaa_eth.c` sets `max_mtu = fsl_fm_max_frm - 22` (9578 with `fsl_fm_max_frm=9600`), has no MTU clamp against the buffer size, and has an RX scatter-gather path (`sg_fd_to_skb()`), so FMan can spread a jumbo frame over several 4 KiB buffers. The 2026-08-16 note ("no RX SG in mainline", "frames above about 3700 B cannot be received") is wrong about RX scatter-gather and is superseded.
 
 The historical limit came from two things in our tree:
 
@@ -231,7 +231,7 @@ Option B was adopted, but its selected observations do not close the outstanding
 | Step | Work | Exit criterion |
 |---|---|---|
 | 0 | Historical Option B experiment on DUT1: live MAXFRM override and selected DF pings and engaged traffic on 0245, cold-ish boot. The proposed full sweep used `bin/testrig-mtu-steps.sh` and `bin/testrig-udp-sweep.sh` | Selected observations above; not the complete per-mode matrix |
-| 1 | Before further silicon-facing changes, run the qdrant gate: at least three focused queries on BMI buffer size and `FMBM_*` fields, SG FD layout, F-203/F-222 history; cross-check `arch/fman-microcode-210-programming-reference.md` and `specs/fman-keygen-flow-key-spec.md` | Gate recorded and contradictions resolved |
+| 1 | Before further silicon-facing changes, cross-check BMI buffer size and `FMBM_*` fields, SG FD layout, F-203/F-222 history, `arch/fman-microcode-210-programming-reference.md` and `specs/fman-keygen-flow-key-spec.md` | Cross-check recorded and contradictions resolved |
 | 2 | If reconsidering Option A, check how buffer size reaches FMan (`fman_port` ext buffer size, `FMBM_EBMPI`) and per-interface bpool count (`config_count`): roughly count × raw size per port | Memory budget on the 4 GB board written down |
 | 3 | Option B implemented by repaired 0177; Option A Layer-1 patch and parameter are deferred, not a current requirement | Any future alternative builds and passes `bin/test-fixups.sh`, preserving default behaviour |
 | 4 | Guards `data/vyos-1x-036`/`037`/`043` allow 1280–9000 without a jumbo-pool parameter | Allowed bounds are distinct from the tested subset |

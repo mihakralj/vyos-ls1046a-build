@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ghidra-mcp-server.sh — bring up the Ghidra HTTP server (port 8080) that the
-# GhidraMCP bridge (and thus the Kilo `ghidra` MCP tools) talks to.
+# GhidraMCP bridge talks to.
 #
 # Ghidra 11.x has NO on-disk default-tool file to pre-seed the plugin, and the
 # GhidraMCP HTTP server lives inside a per-tool GUI plugin, so a running
@@ -11,8 +11,7 @@
 # File > Configure > Miscellaneous > check "GhidraMCPPlugin" > OK.
 # The plugin starts the HTTP server on 127.0.0.1:8080 and the setting persists.
 # After that, `curl -s http://127.0.0.1:8080/methods` lists the program's
-# functions, and the Kilo `ghidra` MCP tools work (restart Kilo once to load
-# the MCP server from .kilo/kilo.json).
+# functions via the GhidraMCP bridge.
 #
 # Usage: decomp/tools/ghidra-mcp-server.sh [project.gpr]
 set -euo pipefail

@@ -2,7 +2,7 @@
 """F-307: lab-only ehash walker probe for the delete SYNC barrier.
 
 FMan 210.10.1 writes packet_count at record+256 on every HIT of a
-320-byte ehash record, independent of STATS_EN (qdrant T-M8-3,
+320-byte ehash record, independent of STATS_EN (T-M8-3,
 2026-08-22). With the root-only countdown ehash_walker_probe > 0,
 fman_pcd_ehash_del_key() reads that counter right after unlinking the
 record (c0) and again after its SYNC completes (c1), then retains the

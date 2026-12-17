@@ -31,7 +31,7 @@ phylink_ethtool_set_pauseparam(). Failure is fail-closed: disconnect the PHY and
 return the error rather than silently booting the known-unsafe pause-off state.
 The link-up log becomes `flow control rx/tx`, giving direct runtime verification.
 
-S0 QDRANT GATE: cross-checked MEMAC pause-quanta/threshold registers,
+Cross-checked MEMAC pause-quanta/threshold registers,
 COMMAND_CONFIG PAUSE_IGN/PAUSE_FWD, MAC_SYM_PAUSE|MAC_ASYM_PAUSE capabilities,
 phylink_ethtool_set_pauseparam() semantics, and ASK's eth3/eth4-only 10G path.
 No conflict.

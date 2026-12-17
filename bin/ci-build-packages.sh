@@ -183,6 +183,12 @@ for package in $packages; do
     ASK_PERSIST_PEM="$ASK_PERSIST_DIR/signing_key.pem"
     ASK_PERSIST_X509="$ASK_PERSIST_DIR/signing_key.x509"
     mkdir -p "$ASK_PERSIST_DIR"
+    # The workspace is wiped before every checkout; keep the key in the tool cache
+    # next to the kernel cache so its cert (hashed below) stays the same.
+    ASK_KEY_STORE="${RUNNER_TOOL_CACHE:-/tmp}/ask-persistent-keys"
+    if [ ! -f "$ASK_PERSIST_PEM" ] && [ -f "$ASK_KEY_STORE/signing_key.pem" ]; then
+      cp -p "$ASK_KEY_STORE/signing_key.pem" "$ASK_PERSIST_PEM"
+    fi
     if [ ! -f "$ASK_PERSIST_PEM" ]; then
       echo "I: ASK2 F-217 — generating persistent module signing key at $ASK_PERSIST_PEM"
       openssl req -new -nodes -utf8 -sha512 -days 36500 -batch -x509 \
@@ -192,6 +198,8 @@ for package in $packages; do
     if [ ! -f "$ASK_PERSIST_X509" ] || [ "$ASK_PERSIST_PEM" -nt "$ASK_PERSIST_X509" ]; then
       openssl x509 -in "$ASK_PERSIST_PEM" -outform DER -out "$ASK_PERSIST_X509"
     fi
+    mkdir -p "$ASK_KEY_STORE"
+    install -m 600 -p "$ASK_PERSIST_PEM" "$ASK_KEY_STORE/signing_key.pem"
     ASK_PERSIST_SKID=$(openssl x509 -in "$ASK_PERSIST_X509" -inform DER -noout \
       -ext subjectKeyIdentifier 2>/dev/null | tail -1 | tr -d ' ')
     echo "I: ASK2 F-217 — cache-key signing SKID=${ASK_PERSIST_SKID:-unknown}"
@@ -224,7 +232,9 @@ for package in $packages; do
       # ci-setup-kernel.sh's *invocation* of F_115.py was hashed, not
       # F_115.py itself). Hash the whole directory so ANY fixup edit busts
       # the cache.
-      find "$GITHUB_WORKSPACE/bin/kernel-fixups"           -type f -print0 2>/dev/null | sort -z | xargs -0 cat 2>/dev/null
+      # Tracked files only: __pycache__ and the previous run's ASK objects
+      # changed the key on every run, so the kernel never came from cache.
+      git -C "$GITHUB_WORKSPACE" ls-files -z -- bin/kernel-fixups | (cd "$GITHUB_WORKSPACE" && xargs -0 -r cat)
       cat "$GITHUB_WORKSPACE/bin/ci-setup-kernel.sh" 2>/dev/null
       cat "$GITHUB_WORKSPACE/bin/ci-stage-kernel.sh" 2>/dev/null
       cat "$GITHUB_WORKSPACE/bin/ci-setup-vyos-build.sh" 2>/dev/null
@@ -239,7 +249,7 @@ for package in $packages; do
       # MUST bust the kernel cache, otherwise a stale ask-modules-*.deb would
       # be replayed on a hit (cf. the kernel/common staleness trap, run
       # 26488626587). Hashing this script itself also covers the OOT build env.
-      find "$GITHUB_WORKSPACE/kernel/ask/oot-modules" -type f -print0 2>/dev/null | sort -z | xargs -0 cat 2>/dev/null
+      git -C "$GITHUB_WORKSPACE" ls-files -z -- kernel/ask/oot-modules | (cd "$GITHUB_WORKSPACE" && xargs -0 -r cat)
       cat "$GITHUB_WORKSPACE/bin/ci-build-packages.sh" 2>/dev/null
       # F-217: fold the persistent module-signing key's cert into the hash. The
       # kernel embeds this key's cert (CONFIG_MODULE_SIG_KEY) and ask.ko is

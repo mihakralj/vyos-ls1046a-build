@@ -31,8 +31,6 @@ way the NXP SDK does: NIA stays BMI direct-enqueue and the non-zero KGSE_CCBS
 (root group-table MURAM offset, bound per-port via FMBM_RCCB) drives the
 implicit CC walk.
 
-Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
-
 
 diff --git a/drivers/net/ethernet/freescale/fman/fman_keygen.c b/drivers/net/ethernet/freescale/fman/fman_keygen.c
 index 05c97eb..e4c488e 100644

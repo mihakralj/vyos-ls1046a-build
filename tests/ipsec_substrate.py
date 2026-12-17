@@ -177,9 +177,10 @@ static void common(const u32 *d, int pdb_words, int key_words, bool hmac, int sp
 	assert(W(at - key_words) == 0x00010203);
 	if (eth) {	/* RM tables 7-18, 7-30 and 7-47: 14 bytes to Math 0, on to the output FIFO, to the output */
 		assert(W(at) == (0x18000000u | 3u << 25 | 0x38 << 16 | 14));
-		assert(W(at + 1) == (0x78000000 | 1 << 24 | 4 << 20 | 2 << 16 | 14));
-		assert(W(at + 2) == (0x68000000 | 0x30 << 16 | 14));
-		at += 3;
+		assert(W(at + 1) == 0xa1001001);	/* wait for that load, RM 7.10 */
+		assert(W(at + 2) == (0x78000000 | 1 << 24 | 4 << 20 | 2 << 16 | 14));
+		assert(W(at + 3) == (0x68000000 | 0x30 << 16 | 14));
+		at += 4;
 	}
 	assert(W(at) == (CMD_OPERATION | 0x00110000 | op));
 	/* Every job stores the whole PDB back, after the protocol. */
@@ -538,11 +539,22 @@ struct xfrm_state {
 	struct xfrm_replay_state replay; struct xfrm_replay_state_esn *replay_esn;
 	struct { u8 dir, type, flags; } xso; struct { u8 family; } inner_mode;
 };
+static bool ask_ipsec_gcm_test;
 #include "params.h"
 int main(void)
 {
 	union { struct xfrm_algo_aead a; char room[sizeof(struct xfrm_algo_aead) + 36]; } alg = {
 		.a = { "rfc4106(gcm(aes))", 288, 128 } };
+	union { struct xfrm_algo_aead a; char room[sizeof(struct xfrm_algo_aead) + 20]; } gcm128 = {
+		.a = { "rfc4106(gcm(aes))", 160, 128 } };
+	union { struct xfrm_algo_aead a; char room[sizeof(struct xfrm_algo_aead) + 28]; } gcm192 = {
+		.a = { "rfc4106(gcm(aes))", 224, 128 } };
+	union { struct xfrm_algo_aead a; char room[sizeof(struct xfrm_algo_aead) + 20]; } gcm128_icv12 = {
+		.a = { "rfc4106(gcm(aes))", 160, 96 } };
+	union { struct xfrm_algo_aead a; char room[sizeof(struct xfrm_algo_aead) + 19]; } ccm128 = {
+		.a = { "rfc4309(ccm(aes))", 152, 128 } };
+	union { struct xfrm_algo_aead a; char room[sizeof(struct xfrm_algo_aead) + 20]; } gmac128 = {
+		.a = { "rfc4543(gcm(aes))", 160, 128 } };
 	union { struct xfrm_algo a; char room[sizeof(struct xfrm_algo) + 32]; } enc = { .a = { "cbc(aes)", 256 } };
 	union { struct xfrm_algo_auth a; char room[sizeof(struct xfrm_algo_auth) + 32]; } auth = {
 		.a = { "hmac(sha256)", 256, 128 } };
@@ -588,6 +600,25 @@ int main(void)
 	REFUSE(out, ealg = &ctr);
 	out.aead = &alg.a; out.ealg = NULL; out.aalg = NULL;
 	assert(ask_xfrm_params(&out, &p) == -EOPNOTSUPP);	/* GCM remains refused until its board gate */
+	out.aead = &gcm128.a;
+	assert(ask_xfrm_params(&out, &p) == -EOPNOTSUPP);	/* production default still refuses AES-128-GCM-16 */
+
+	/* W1-1g test-only override admits AES-128-GCM-16 only. */
+	ask_ipsec_gcm_test = true;
+	assert(!ask_xfrm_params(&out, &p));
+	assert(!strcmp(p.cipher, "rfc4106(gcm(aes))") && p.key == (u8 *)gcm128.a.alg_key);
+	assert(p.key_len == 20 && p.icv_len == 16 && !p.auth && !p.auth_key && !p.auth_key_len);
+	in.aead = &gcm128.a; in.ealg = NULL; in.aalg = NULL;
+	assert(!ask_xfrm_params(&in, &p) && !p.encap && p.key_len == 20 && p.icv_len == 16 && !p.auth);
+	REFUSE(out, aead = &alg.a);		/* AES-256-GCM still refused */
+	REFUSE(out, aead = &gcm192.a);		/* AES-192-GCM still refused */
+	REFUSE(out, aead = &gcm128_icv12.a);	/* 12-byte ICV still refused */
+	REFUSE(out, aead = &ccm128.a);		/* CCM waits for its own gate */
+	REFUSE(out, aead = &gmac128.a);		/* GMAC refused */
+	REFUSE(out, ealg = &enc.a);		/* aead + ealg refused */
+	REFUSE(out, aalg = &auth.a);		/* aead + aalg refused */
+	ask_ipsec_gcm_test = false;
+	assert(ask_xfrm_params(&out, &p) == -EOPNOTSUPP);
 	return 0;
 }
 """
@@ -605,6 +636,7 @@ STEER_HARNESS = r"""
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 typedef uint8_t u8; typedef uint32_t u32; typedef uint64_t u64;
 enum { FLOW_OFFLOAD_XMIT_NEIGH, FLOW_OFFLOAD_XMIT_XFRM, FLOW_OFFLOAD_XMIT_DIRECT };
@@ -623,7 +655,7 @@ struct net_device { int ifindex; unsigned int mtu; };
 struct xfrm_state { struct { int type, dir; struct net_device *dev; unsigned long offload_handle; } xso; };
 struct dst_entry { struct xfrm_state *xfrm; struct dst_entry *child, *path; struct net_device *dev; };
 struct rtable { struct dst_entry dst; int rt_gw_family; };
-struct flow_offload_tuple { int xmit_type, l3proto, iifidx; struct dst_entry *dst_cache; };
+struct flow_offload_tuple { int xmit_type, l3proto, iifidx; struct dst_entry *dst_cache; int l4proto; };
 struct caam_esp_sa { u32 fqid; };
 struct ask_xfrm_sa { struct ask_xfrm_sa *next; struct caam_esp_sa *sec; u64 id; };
 static struct ask_xfrm_sa *ask_xfrm_sas;
@@ -646,7 +678,7 @@ int main(void)
 	struct xfrm_state x = { { XFRM_DEV_OFFLOAD_PACKET, XFRM_DEV_OFFLOAD_OUT, &wan, (unsigned long)&sa } };
 	struct rtable path = { { .dev = &wan }, AF_INET };
 	struct dst_entry bundle = { &x, &path.dst, &path.dst, &wan };
-	struct flow_offload_tuple out = { FLOW_OFFLOAD_XMIT_XFRM, NFPROTO_IPV4, 3, &bundle };
+	struct flow_offload_tuple out = { FLOW_OFFLOAD_XMIT_XFRM, NFPROTO_IPV4, 3, &bundle, IPPROTO_TCP };
 	struct flow_offload_tuple back = { FLOW_OFFLOAD_XMIT_DIRECT, NFPROTO_IPV4, 7, NULL };
 	struct flow_offload_tuple plain = { FLOW_OFFLOAD_XMIT_DIRECT, NFPROTO_IPV4, 3, NULL };
 	u64 id = 1;
@@ -663,6 +695,7 @@ int main(void)
 #define REFUSE(lvalue, value) do { __typeof__(lvalue) old = lvalue; lvalue = value; \
 	assert(ask_xfrm_flow(&out, &back, &id) < 0 && !id); lvalue = old; } while (0)
 	REFUSE(out.l3proto, NFPROTO_IPV6);
+	REFUSE(out.l4proto, IPPROTO_UDP);	/* FMan would split a large packet before the SEC */
 	REFUSE(out.dst_cache, NULL);
 	REFUSE(bundle.xfrm, NULL);
 	REFUSE(path.dst.xfrm, &x);		/* a second transform */
@@ -702,6 +735,7 @@ def test_only_flows_of_a_steerable_sa_are_steered(tmp_path):
 @pytest.mark.parametrize("old, new", [
     ("other->xmit_type == FLOW_OFFLOAD_XMIT_XFRM ? -EOPNOTSUPP : 0", "0"),
     ("!ask_ipsec_steer || ", ""),
+    ("t->l4proto != IPPROTO_TCP", "false"),
     ("xfrm_dst_child(t->dst_cache)->xfrm || ", ""),
     ("caam_esp_sa_fqid(sa->sec) && x->xso.dev &&", "x->xso.dev &&"),
     ("!= steer.icid", "< 0"),
@@ -710,6 +744,8 @@ def test_only_flows_of_a_steerable_sa_are_steered(tmp_path):
 def test_the_steering_test_notices_known_mistakes(tmp_path, old, new):
     source = steer_source(XFRM.read_text())
     assert old in source
+    (tmp_path / "driver.h").write_text(source)
+    build_and_run(tmp_path, STEER_HARNESS)  # or a harness that does not build would pass
     (tmp_path / "driver.h").write_text(source.replace(old, new))
     with pytest.raises((AssertionError, subprocess.CalledProcessError)):
         build_and_run(tmp_path, STEER_HARNESS)

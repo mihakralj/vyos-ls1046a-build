@@ -13,7 +13,7 @@
 # "poweroff" — a reboot/kexec must NOT trip the power-off GPIO or the next
 # boot would never start.
 #
-# GPIO map (per HWCTL.md / AGENTS.md):
+# GPIO map (per HWCTL.md):
 #   gpiochip2 base = 576, line 21 -> global sysfs number 597
 #   Asserting line 21 HIGH on gpiochip2 cuts board power on LS1046A board
 #   (verified 2026-05-17 from a running VyOS shell).

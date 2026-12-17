@@ -8,7 +8,7 @@ near the port-wedge. Board-tested on `.185`: the register is safe and
 responsive in isolation -- `echo sync > fe_extc` cleared INV0 immediately
 (0 polls) with zero adverse effect, ports/fault-registers unchanged, run
 twice for repeatability. See arch/fman-microcode-210-programming-
-reference.md §3 area and the qdrant entry for this board session.
+reference.md §3 area.
 
 That test proved the register itself is inert to touch standalone. It did
 NOT test the actual hypothesis, because no port was armed. This fixup

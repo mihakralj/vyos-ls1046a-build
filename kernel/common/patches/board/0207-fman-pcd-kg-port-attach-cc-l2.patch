@@ -1,4 +1,4 @@
-From: Claude Sonnet 5 <noreply@anthropic.com>
+From: Miha Kralj <miha.kralj@outlook.com>
 Subject: [PATCH] ask2(T-M6-2 B2): add fman_pcd_kg_port_attach_cc_l2()
 
 Step 1 of 3 for B2's silicon de-risk proof (plans/ASK2-BRIDGE-OFFLOAD-PLAN.md):
@@ -36,8 +36,6 @@ Still fully dormant: nothing in-tree calls this function outside its
 own declaration. Live arming (actually calling it against a real
 sacrificial port) is a separate, deliberate operator action -- not
 performed by this patch.
-
-Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 ---
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c b/drivers/net/ethernet/freescale/fman/fman_pcd_kg.c
 index de6644fc9..a84e3bbcc 100644

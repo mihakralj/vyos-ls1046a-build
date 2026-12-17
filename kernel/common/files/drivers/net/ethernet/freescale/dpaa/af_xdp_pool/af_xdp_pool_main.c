@@ -1355,7 +1355,7 @@ static const struct dpaa_qmgmt_ops af_xdp_pool_qmgmt_ops = {
  *
  * Identification of DPAA1 netdevs without a public is_dpaa_priv()
  * helper: a DPAA1 netdev's ->dev.parent points at the fsl_dpaa_mac
- * platform device (per AGENTS.md "DPAA1 driver split": two drivers
+ * platform device (DPAA1 driver split: two drivers
  * cooperate — fsl_dpaa_mac owns the MAC, fsl_dpa registers the netdev
  * and owns netdev_priv as struct dpaa_priv).  So the predicate is
  * "parent device driver name == fsl_dpaa_mac".  The original

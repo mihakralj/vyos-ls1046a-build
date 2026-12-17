@@ -11,7 +11,7 @@ What it reads is exactly what F-312 put under the innermost spinlock
 pcd->fe_stats_lock: the fe_ports list and fp->table_v4 (fman_pcd_fe_port_find),
 the fe_ehash_tables list (fman_pcd_ehash_table_by_index fallback), and
 t->key_size, which is set before the table is published and never changes.
-Nothing under the lock sleeps. Independent review 2026-11-13 (qdrant) listed
+Nothing under the lock sleeps. Independent review (2026-11-13) listed
 this move as the optional eighth F-312 edit.
 
 Needs F-312. Idempotent (marker); the anchor must match exactly once.
