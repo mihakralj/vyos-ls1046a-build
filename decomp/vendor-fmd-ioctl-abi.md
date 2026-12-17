@@ -82,4 +82,4 @@ Everything else is *configuration*, and confirms the vendor's PCD model: `FM_POR
 ## Files
 
 - `decomp/vendor-fmd/fm_port_ioctls.h` — the verbatim vendor header (963 lines).
-- Companion ABI (magic base `0xe1`, `FM_IOC_*` / `FM_PCD_IOC_*` getters) is in the FMD `fm_ioctls.h` / `fm_pcd_ioctls.h` (kernel UAPI; not vendored here, but documented above and in the 2026-08-26 qdrant record).
+- Companion ABI (magic base `0xe1`, `FM_IOC_*` / `FM_PCD_IOC_*` getters) is in the FMD `fm_ioctls.h` / `fm_pcd_ioctls.h` (kernel UAPI; not vendored here, but documented above).

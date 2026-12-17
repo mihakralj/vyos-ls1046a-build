@@ -8,7 +8,7 @@
 
 ## AI READING INSTRUCTION
 
-This document is an index. For silicon facts, go to `arch/`. For design intent, go to `specs/`. For sequencing, go to `plans/`. For day-to-day operational rules, go to `AGENTS.md`.
+This document is an index. For silicon facts, go to `arch/`. For design intent, go to `specs/`. For sequencing, go to `plans/`.
 
 ---
 

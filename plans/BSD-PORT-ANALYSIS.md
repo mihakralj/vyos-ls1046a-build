@@ -1,6 +1,6 @@
 # Porting ASK2 and the DPAA1 drivers to FreeBSD, OpenBSD and NetBSD
 
-Effort analysis, 2026-10-25. Repository state: branch `dpaa1` at `80ca4549`. Measured sources: the CI-equivalent patched kernel tree `/mnt/builds/ask2-review/linux-6.18.54` (commit `23098c1b5`, "fully patched+fixups"), `kernel/ask/oot-modules/ask/`, the vendor FreeBSD trees `we-are-mono/opnsense-src` (local `/mnt/builds/opnsense-src`, branch `stable/26.7`) and `we-are-mono/opnsense-deps`, the upstream FreeBSD, OpenBSD and NetBSD source trees (GitHub mirrors, read 2026-10-25), and qdrant.
+Effort analysis, 2026-10-25. Repository state: branch `dpaa1` at `80ca4549`. Measured sources: the CI-equivalent patched kernel tree `/mnt/builds/ask2-review/linux-6.18.54` (commit `23098c1b5`, "fully patched+fixups"), `kernel/ask/oot-modules/ask/`, the vendor FreeBSD trees `we-are-mono/opnsense-src` (local `/mnt/builds/opnsense-src`, branch `stable/26.7`) and `we-are-mono/opnsense-deps`, and the upstream FreeBSD, OpenBSD and NetBSD source trees (GitHub mirrors, read 2026-10-25).
 
 ## 1. Summary
 
@@ -40,7 +40,7 @@ Three facts drive these numbers:
    - the 256-byte RX buffer start alignment (A6-LOSS)
    - the cold-boot discipline
 
-   They are recorded in `arch/fman-microcode-210-programming-reference.md`, `specs/fman-keygen-flow-key-spec.md`, AGENTS.md S6 and qdrant. A port pays to re-apply and re-verify them, not to rediscover them.
+   They are recorded in `arch/fman-microcode-210-programming-reference.md` and `specs/fman-keygen-flow-key-spec.md`. A port pays to re-apply and re-verify them, not to rediscover them.
 2. **Every BSD lacks Linux's flowtable hardware-offload API.** ASK2 learns flows from `nf_flow_table` (`FLOW_CLS_REPLACE/DESTROY/STATS` through `ndo_setup_tc(TC_SETUP_FT)`). No BSD packet filter has an equivalent. The replacement front end is the largest and riskiest piece on every target.
 3. **FreeBSD `main` now has the right base.** Justin Hibbits' 2026 DPAA rewrite has the same shape as the Linux mainline `dpaa`/`fman` driver that ASK2 extends: a thin FMan core, per-CPU portals, a KeyGen RSS scheme per port, and a `vmem` MURAM allocator. On Linux, ASK2 sits as a layer on top of that driver shape, so on FreeBSD it can extend the same shape.
 
@@ -169,7 +169,7 @@ The vendor ported its ASK 1.x stack to FreeBSD 15.1 for OPNsense 26.7. The publi
 
 This is the ASK 1.x architecture ASK2 deliberately left behind: a userspace daemon, an IPC ring, XML-compiled PCD (`dpa_app`, `fmc`, `cdx_pcd.xml`), and NCSW as a second owner of FMan state. It runs on a branch upstream has abandoned: NCSW was removed from the `main` DPAA driver in April 2026.
 
-The vendor port was measured on `.106` against ASK2 (`plans/ASK2-VENDOR-PARITY.md`, three-way summary 2026-10-18; qdrant 2026-10-16/17/18):
+The vendor port was measured on `.106` against ASK2 (`plans/ASK2-VENDOR-PARITY.md`, three-way summary 2026-10-18; board measurements 2026-10-16/17/18):
 
 | Cell | OPNsense 26.7.7_8 | OpenWrt NXP ASK | ASK2 (VyOS) |
 |---|---:|---:|---:|
@@ -295,8 +295,8 @@ Phase 0 is cheap and answers the biggest unknown, which is LS1046A on the new up
 
 ## 9. Sources
 
-- Repository: `plans/ASK2-MASTER-PLAN.md` v2.34.0, `plans/ASK2-VENDOR-PARITY.md` (OPNsense sections, 2026-10-16/18), `arch/dpaa-driver-vendor-vs-mainline.md`, `arch/ask1-vs-ask2-module-comparison.md`, `arch/fman-pcd-api-reference.md`, `kernel/ask/oot-modules/ask/`, `kernel/ask/uapi/ask.yaml`, AGENTS.md S5/S6.
-- qdrant, by date: the opnsense-src repo summary (2026-08-13); the `.106` OPNsense rig (2026-10-16); the OPNsense supplemental measurements (2026-10-16); ASK2 2149 rerun "11.6–36.4% above OPNsense" (2026-10-17); vendor parity audit (2026-10-14); WQ6 starvation root cause (2026-10-14); A6-LOSS RX alignment (2026-10-06); flowtable front end (2026-08-14); `offload_delay_ms` (2026-10-10).
+- Repository: `plans/ASK2-MASTER-PLAN.md` v2.34.0, `plans/ASK2-VENDOR-PARITY.md` (OPNsense sections, 2026-10-16/18), `arch/dpaa-driver-vendor-vs-mainline.md`, `arch/ask1-vs-ask2-module-comparison.md`, `arch/fman-pcd-api-reference.md`, `kernel/ask/oot-modules/ask/`, `kernel/ask/uapi/ask.yaml`.
+- Prior board notes, by date: the opnsense-src repo summary (2026-08-13); the `.106` OPNsense rig (2026-10-16); the OPNsense supplemental measurements (2026-10-16); ASK2 2149 rerun "11.6–36.4% above OPNsense" (2026-10-17); vendor parity audit (2026-10-14); WQ6 starvation root cause (2026-10-14); A6-LOSS RX alignment (2026-10-06); flowtable front end (2026-08-14); `offload_delay_ms` (2026-10-10).
 - Vendor: [we-are-mono/opnsense-src](https://github.com/we-are-mono/opnsense-src) (`stable/26.7`), [we-are-mono/opnsense-deps](https://github.com/we-are-mono/opnsense-deps) (`ARCHITECTURE.md`, `LICENSING.md`).
 - FreeBSD: [sys/dev/dpaa history](https://github.com/freebsd/freebsd-src/commits/main/sys/dev/dpaa), [`fd8d34ce272`](https://github.com/freebsd/freebsd-src/commit/fd8d34ce272), [`4dccd3ac868`](https://github.com/freebsd/freebsd-src/commit/4dccd3ac868), [`d7397e95685`](https://github.com/freebsd/freebsd-src/commit/d7397e95685), [`73bb2479274`](https://github.com/freebsd/freebsd-src/commit/73bb2479274), [DPAA status report 2021Q2](https://freebsd.org/status/report-2021-04-2021-06/dpaa).
 - OpenBSD: [sys/dev/fdt](https://github.com/openbsd/src/tree/master/sys/dev/fdt), [arm64 GENERIC](https://github.com/openbsd/src/blob/master/sys/arch/arm64/conf/GENERIC).

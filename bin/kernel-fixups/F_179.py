@@ -38,8 +38,7 @@ genuinely controlled experiment.
 
 Full narrative: arch/fman-microcode-210-programming-reference.md sec 10.5a;
 arch/fman-config-value-ledger.md's KG_SCH_KN_PORT_ID/<combine> rows;
-arch/fman-vendor-source-extraction-2026-08-07.md sec 6; qdrant tag
-kgse-dv0-dv1-mainline-rss-confound-confirmed.
+arch/fman-vendor-source-extraction-2026-08-07.md sec 6.
 """
 
 import sys

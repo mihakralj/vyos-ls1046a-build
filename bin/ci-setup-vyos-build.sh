@@ -578,7 +578,7 @@ fi
 ### inert and the names landed as e2..e6 every boot regardless. The repo
 ### now standardises on the kernel/systemd-assigned e2..e6 names. The
 ### authoritative live-boot eN <-> physical-port mapping is recorded in
-### AGENTS.md / HWCTL.md — do not duplicate it here.
+### HWCTL.md — do not duplicate it here.
 
 ### SFP+ inventory helper: `sfp-check` reports vendor/PN of every inserted
 ### module and emits a paste-ready SFP_QUIRK_F() line when a module looks

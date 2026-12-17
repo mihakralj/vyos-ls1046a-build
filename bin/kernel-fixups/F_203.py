@@ -44,10 +44,10 @@ MTU: usable = SKB_WITH_OVERHEAD(8192) ~= 7808; dpaa_change_mtu allows
 mtu+VLAN_ETH_HLEN+ETH_FCS_LEN <= size-rx_headroom -> max MTU ~7530. The VyOS
 clamps are raised to a conservative 7000 (vyos-1x-036/037).
 
-S0 QDRANT GATE: cross-checked DPAA_BP_RAW_SIZE/dpaa_bp_size, the RX SG
+Cross-checked DPAA_BP_RAW_SIZE/dpaa_bp_size, the RX SG
 consumer (sg_fd_to_skb) vs no-SG-produced reality, A050385 runtime-inactive on
-LS1046A, and BMan pool sizing. No conflict; qdrant's "oversized frame wedges"
-root cause is exactly what this addresses.
+LS1046A, and BMan pool sizing; directly addresses the "oversized frame wedges"
+root cause.
 """
 
 import re

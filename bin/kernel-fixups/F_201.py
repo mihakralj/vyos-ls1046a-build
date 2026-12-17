@@ -40,9 +40,9 @@ Runs AFTER F-051 (mutate.py) and F-183 (which both emit the identical
 `scheme_regs.kgse_hc   = 0;` line); anchors on the final derived text.
 Count-gated, idempotent marker F-201; hard-fail on drift.
 
-S0 QDRANT GATE: cross-checked against arch/fman-microcode-210-programming-
+Cross-checked against arch/fman-microcode-210-programming-
 reference.md (kgse_fqb[27:24] range 0->1FQ / 7->128FQs; kgse_hc[31:16] HMASK),
-spec fman-keygen-flow-key-spec.md S5.4, RM Ch.5. Qdrant confirms hash_fqid_count
+spec fman-keygen-flow-key-spec.md S5.4, RM Ch.5: hash_fqid_count
 drives KeyGen FQID spread BEFORE AC_CC/FE lookup, is irrelevant to the ehash
 terminal, and 128 hashing PCD FQs is the DPAA-Ethernet default (BSP Ch.5:
 "many DPAA Ethernet examples default to 128 hashing PCD queues"). No conflict.

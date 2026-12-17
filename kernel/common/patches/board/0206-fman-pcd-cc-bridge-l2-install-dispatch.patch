@@ -1,5 +1,5 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Claude Sonnet 5 <noreply@anthropic.com>
+From: Miha Kralj <miha.kralj@outlook.com>
 Date: Thu, 10 Dec 2026 02:46:43 +0000
 Subject: [PATCH] ask2(T-M6-2 B2): wire cc_pack_key_l2() into the CC install
  dispatch
@@ -44,8 +44,6 @@ operator both engages the port's KG scheme for L2 extraction AND
 issues an explicit debugfs write -- the live-arming step itself (which
 port, what scheme, what to observe) is B2's actual experiment, done by
 hand on a sacrificial port, not something this patch performs.
-
-Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 ---
  .../net/ethernet/freescale/fman/fman_pcd_cc.c  | 18 ++++++++++++------
  include/linux/fsl/fman_pcd.h                   | 14 ++++++++++++++

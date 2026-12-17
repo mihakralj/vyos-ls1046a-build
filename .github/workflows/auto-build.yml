@@ -100,7 +100,7 @@ jobs:
     # Single-image build: there is one ISO. The ask.ko / VPP dataplanes ship
     # dormant in it and are switched at runtime (set interfaces ethernet ethN
     # offload ask / set vpp settings), not selected at build time. The FLAVOR
-    # env var was removed 2026-07-26. See AGENTS.md + plans/DUAL-DATAPLANE.md.
+    # env var was removed 2026-07-26. See plans/DUAL-DATAPLANE.md.
     # No `container:` — the workflow runs its build steps in the persistent Trixie
     # chroot on the native ARM64 runner, avoiding a Docker dependency while keeping
     # build tools and package outputs on Debian 13. Compilation still uses the

@@ -155,8 +155,7 @@ setup_uboot_env_once() {
     # earlier ISO generations and force a refresh:
     #   - `nopersistence` (legacy, removed in commit c689b96e — kept the
     #     overlay in tmpfs and silently dropped writes to /boot, breaking
-    #     `add system image`; see AGENTS.md "Persistence (eMMC config
-    #     retention)" + "/init: line 1365" entries).
+    #     `add system image` (eMMC config retention / `/init: line 1365`).
     #   - kernel `quiet` (replaced by `loglevel=4 systemd.show_status=true`
     #     for serial-console visibility).
     # Either marker means the env was written by a pre-c689b96e postinstall
@@ -405,7 +404,7 @@ detect_latest_image() {
 #   1. operator runs `set system image default-boot B` while running A
 #   2. set_default hook writes /boot/vyos.env -> vyos_image=B
 #   3. operator reboots — but a U-Boot or eMMC glitch loads kernel A
-#      (ext4 transient failure, see AGENTS.md)
+#      (ext4 transient failure)
 #   4. Now running A, but vyos.env correctly says B (intended default)
 #   5. vyos-postinstall.service runs
 #   6. OLD priority: /proc/cmdline says A → vyos.env gets clobbered to A

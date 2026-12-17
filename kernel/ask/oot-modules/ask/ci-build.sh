@@ -6,7 +6,7 @@
 # key, and packages the signed .ko as a Debian package that
 # bin/ci-pick-packages.sh will pull into the live-build chroot.
 #
-# Invariants relied upon (see AGENTS.md and plans/archive/ASK2-IMPLEMENTATION.md):
+# Invariants relied upon (see plans/archive/ASK2-IMPLEMENTATION.md):
 #   - $KSRC must contain a complete built kernel tree with Module.symvers,
 #     vmlinux, scripts/sign-file, and certs/signing_key.{pem,x509}.
 #     bin/ci-build-packages.sh calls us BEFORE the post-build cleanup that

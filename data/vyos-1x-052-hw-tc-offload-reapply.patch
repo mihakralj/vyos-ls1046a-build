@@ -1,4 +1,4 @@
-From: Claude Sonnet 5 <noreply@anthropic.com>
+From: Miha Kralj <miha.kralj@outlook.com>
 Subject: [PATCH] ask2: reapply hw-tc-offload whenever set_ask_offload() arms a port
 
 Fixes a real regression found and board-confirmed 2026-09-14: cycling
@@ -20,9 +20,6 @@ drift regardless of which subsystem last committed. Best-effort (not
 gated on rc) -- an adapter that genuinely doesn't support the feature
 is firewall.py's verify_hardware_offload()'s job to catch, not this
 reapplication's.
-
-Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01GooC2zFmzRBYLikPbwekuH
 ---
 diff --git a/python/vyos/ifconfig/ethernet.py b/python/vyos/ifconfig/ethernet.py
 --- a/python/vyos/ifconfig/ethernet.py
