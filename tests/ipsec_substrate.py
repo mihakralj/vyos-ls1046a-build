@@ -539,11 +539,22 @@ struct xfrm_state {
 	struct xfrm_replay_state replay; struct xfrm_replay_state_esn *replay_esn;
 	struct { u8 dir, type, flags; } xso; struct { u8 family; } inner_mode;
 };
+static bool ask_ipsec_gcm_test;
 #include "params.h"
 int main(void)
 {
 	union { struct xfrm_algo_aead a; char room[sizeof(struct xfrm_algo_aead) + 36]; } alg = {
 		.a = { "rfc4106(gcm(aes))", 288, 128 } };
+	union { struct xfrm_algo_aead a; char room[sizeof(struct xfrm_algo_aead) + 20]; } gcm128 = {
+		.a = { "rfc4106(gcm(aes))", 160, 128 } };
+	union { struct xfrm_algo_aead a; char room[sizeof(struct xfrm_algo_aead) + 28]; } gcm192 = {
+		.a = { "rfc4106(gcm(aes))", 224, 128 } };
+	union { struct xfrm_algo_aead a; char room[sizeof(struct xfrm_algo_aead) + 20]; } gcm128_icv12 = {
+		.a = { "rfc4106(gcm(aes))", 160, 96 } };
+	union { struct xfrm_algo_aead a; char room[sizeof(struct xfrm_algo_aead) + 19]; } ccm128 = {
+		.a = { "rfc4309(ccm(aes))", 152, 128 } };
+	union { struct xfrm_algo_aead a; char room[sizeof(struct xfrm_algo_aead) + 20]; } gmac128 = {
+		.a = { "rfc4543(gcm(aes))", 160, 128 } };
 	union { struct xfrm_algo a; char room[sizeof(struct xfrm_algo) + 32]; } enc = { .a = { "cbc(aes)", 256 } };
 	union { struct xfrm_algo_auth a; char room[sizeof(struct xfrm_algo_auth) + 32]; } auth = {
 		.a = { "hmac(sha256)", 256, 128 } };
@@ -589,6 +600,25 @@ int main(void)
 	REFUSE(out, ealg = &ctr);
 	out.aead = &alg.a; out.ealg = NULL; out.aalg = NULL;
 	assert(ask_xfrm_params(&out, &p) == -EOPNOTSUPP);	/* GCM remains refused until its board gate */
+	out.aead = &gcm128.a;
+	assert(ask_xfrm_params(&out, &p) == -EOPNOTSUPP);	/* production default still refuses AES-128-GCM-16 */
+
+	/* W1-1g test-only override admits AES-128-GCM-16 only. */
+	ask_ipsec_gcm_test = true;
+	assert(!ask_xfrm_params(&out, &p));
+	assert(!strcmp(p.cipher, "rfc4106(gcm(aes))") && p.key == (u8 *)gcm128.a.alg_key);
+	assert(p.key_len == 20 && p.icv_len == 16 && !p.auth && !p.auth_key && !p.auth_key_len);
+	in.aead = &gcm128.a; in.ealg = NULL; in.aalg = NULL;
+	assert(!ask_xfrm_params(&in, &p) && !p.encap && p.key_len == 20 && p.icv_len == 16 && !p.auth);
+	REFUSE(out, aead = &alg.a);		/* AES-256-GCM still refused */
+	REFUSE(out, aead = &gcm192.a);		/* AES-192-GCM still refused */
+	REFUSE(out, aead = &gcm128_icv12.a);	/* 12-byte ICV still refused */
+	REFUSE(out, aead = &ccm128.a);		/* CCM waits for its own gate */
+	REFUSE(out, aead = &gmac128.a);		/* GMAC refused */
+	REFUSE(out, ealg = &enc.a);		/* aead + ealg refused */
+	REFUSE(out, aalg = &auth.a);		/* aead + aalg refused */
+	ask_ipsec_gcm_test = false;
+	assert(ask_xfrm_params(&out, &p) == -EOPNOTSUPP);
 	return 0;
 }
 """
