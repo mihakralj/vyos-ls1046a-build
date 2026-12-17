@@ -122,8 +122,10 @@ def _install_sa(ep, cleanup, src, dst, direction, spi, reqid, algo_args,
     cmd = [
         "ip", "xfrm", "state", "add", *state_id,
         "mode", "tunnel", "reqid", reqid,
-        *algo_args, "replay-window", "32",
+        *algo_args,
     ]
+    if direction == "in":
+        cmd += ["replay-window", "32"]
     if offload_dev:
         cmd += ["offload", "packet", "dev", offload_dev, "dir", direction]
     return _add(ep, cleanup, cmd, ("ip", "xfrm", "state", "delete", *state_id), check=check)
@@ -192,7 +194,7 @@ def _verify_bidirectional_suite(bench, dut, wan_if, lan, wan, dut_v4, dut_lan_v4
         before_rec = _records(bench)
         res = _run(lan, "iperf3", "-4", "-c", PEER_INNER, "-p", str(IPERF_PORT),
                    "-u", "-b", "100M", "-l", "1100", "-t", "2", *extra, "-J", timeout=25)
-        summary = json.loads(res.stdout)["end"]["sum"]
+        summary = json.JSONDecoder().raw_decode(res.stdout[res.stdout.index("{"):])[0]["end"]["sum"]
         assert summary["packets"] > 200 and summary["lost_packets"] == 0, (label, extra, summary)
         assert _counted_since(bench, before_rec) >= 0.5 * summary["packets"], (
             label, extra, summary["packets"], "suite flow did not hit hardware FE records")

@@ -62,8 +62,11 @@ def _xfrm_stat(ep):
 
 def parse_esn_counters(state_text):
     """Extract (oseq_hi, oseq, seq_hi, seq) from `ip -d -s xfrm state get` output."""
+    marker = "anti-replay esn context:"
+    scope = state_text.split(marker, 1)[1] if marker in state_text else state_text
+
     def grab(name):
-        m = re.search(rf"\b{name}\s+(0x[0-9a-fA-F]+|\d+)\b", state_text)
+        m = re.search(rf"\b{name}\s+(0x[0-9a-fA-F]+|\d+)\b", scope)
         return int(m[1], 0) if m else 0
 
     return {
@@ -93,7 +96,7 @@ def _install_sa(ep, cleanup, local_outer, peer_outer, direction, spi, reqid, key
         "ip", "xfrm", "state", "add", *state_id,
         "mode", "tunnel", "reqid", reqid,
         "aead", "rfc4106(gcm(aes))", key_hex, "128",
-        "flag", "esn", "replay-window", "32",
+        "flag", "esn", "replay-window", "0" if (offload_dev and direction == "out") else "32",
     ]
     if init_oseq is not None:
         cmd += ["replay-oseq", init_oseq, "replay-oseq-hi", "0"]
@@ -137,16 +140,16 @@ def test_esn_requires_replay_window_and_rejects_bad_state(lab_report):
     key_hex = "0x" + secrets.token_hex(20)
     bad = _run(
         dut, "ip", "xfrm", "state", "add",
-        "src", dut_v4, "dst", peer_v4, "proto", "esp", "spi", "0xa26b0099",
+        "src", peer_v4, "dst", dut_v4, "proto", "esp", "spi", "0xa26b0099",
         "mode", "tunnel", "reqid", "49699",
         "aead", "rfc4106(gcm(aes))", key_hex, "128",
-        "flag", "esn", "offload", "packet", "dev", wan_if, "dir", "out",
+        "flag", "esn", "offload", "packet", "dev", wan_if, "dir", "in",
         check=False,
     )
     if bad.rc == 0:
         _run(dut, "ip", "xfrm", "state", "delete",
-             "src", dut_v4, "dst", peer_v4, "proto", "esp", "spi", "0xa26b0099", check=False)
-    assert bad.rc != 0, "ESN state without replay-window must be refused"
+             "src", peer_v4, "dst", dut_v4, "proto", "esp", "spi", "0xa26b0099", check=False)
+    assert bad.rc != 0, "inbound ESN state without replay-window must be refused"
 
 
 def test_esn_offload_32bit_sequence_wrap_and_stats_sync(lab_report):

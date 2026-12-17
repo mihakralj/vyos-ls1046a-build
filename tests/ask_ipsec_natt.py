@@ -99,6 +99,26 @@ print("SENT", flush=True)
 """
 
 
+NATT_SOCK_DAEMON = (
+    "import socket, sys, time; "
+    "s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); "
+    "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); "
+    "s.setsockopt(socket.IPPROTO_UDP, 100, 2); "
+    "s.bind((sys.argv[1], int(sys.argv[2]))); "
+    "time.sleep(120)"
+)
+
+
+def _start_espinudp_socket(ep, cleanup, ip_addr, port=NATT_PORT):
+    tag = f"ask_natt_espinudp_{port}"
+    res = _run(
+        ep, "sh", "-c",
+        f"nohup python3 -c '{NATT_SOCK_DAEMON}' {ip_addr} {port} {tag} >/dev/null 2>&1 & echo $!",
+    )
+    pid = res.stdout.strip().splitlines()[-1]
+    cleanup.callback(_run, ep, "kill", pid, check=False)
+
+
 def _run(ep, *argv, check=True, timeout=20):
     res = ep.execute(list(argv), timeout=timeout)
     if check:
@@ -158,8 +178,9 @@ def _install_natt_sa(ep, cleanup, src, dst, direction, spi, reqid, key_hex,
         "mode", mode, "reqid", reqid,
         "aead", "rfc4106(gcm(aes))", key_hex, "128",
         "encap", encap_type, str(sport), str(dport), "0.0.0.0",
-        "replay-window", "32",
     ]
+    if direction == "in":
+        cmd += ["replay-window", "32"]
     if offload_dev:
         cmd += ["offload", "packet", "dev", offload_dev, "dir", direction]
     return _add(ep, cleanup, cmd, ("ip", "xfrm", "state", "delete", *state_id), check=check)
@@ -258,7 +279,7 @@ def test_natt_bidirectional_udp4500_offload_and_w14_separation(lab_report):
         ):
             st = _run(dut, "ip", "-d", "xfrm", "state", "get",
                       "src", src, "dst", dst, "proto", "esp", "spi", spi).stdout
-            assert f"encap espinudp {NATT_PORT} {NATT_PORT}" in st, st
+            assert f"encap type espinudp sport {NATT_PORT} dport {NATT_PORT}" in st, st
             assert f"offload parameters: dev {wan_if} dir {direction} mode packet" in st, st
 
         srv = _run(wan, "iperf3", "-s", "-D", "-B", PEER_INNER, "-p", str(IPERF_PORT))
@@ -266,14 +287,19 @@ def test_natt_bidirectional_udp4500_offload_and_w14_separation(lab_report):
         cleanup.callback(_run, wan, "pkill", "-f", f"iperf3 -s -D -B {PEER_INNER} -p {IPERF_PORT}", check=False)
 
         # Outbound LAN -> SEC -> O/H 0x05 Row 0 -> WAN (UDP 4500) + Inbound WAN 0x06 -> SEC -> O/H -> LAN.
-        for extra in ([], ["-R"]):
-            before_rec = _records(bench)
-            res = _run(lan, "iperf3", "-4", "-c", PEER_INNER, "-p", str(IPERF_PORT),
-                       "-u", "-b", "150M", "-l", "1200", "-t", "3", *extra, "-J", timeout=30)
-            summary = json.loads(res.stdout)["end"]["sum"]
-            assert summary["packets"] > 500 and summary["lost_packets"] == 0, (extra, summary)
-            assert _counted_since(bench, before_rec) >= 0.5 * summary["packets"], (
-                extra, summary["packets"], "NAT-T flow did not hit hardware FE records")
+        # Linux requires a UDP_ENCAP_ESPINUDP socket bound to 4500 to decapsulate NAT-T on CPU/peer.
+        with ExitStack() as udp_cleanup:
+            _start_espinudp_socket(wan, udp_cleanup, peer_v4, NATT_PORT)
+            _start_espinudp_socket(dut, udp_cleanup, dut_v4, NATT_PORT)
+            time.sleep(0.3)
+            for extra in ([], ["-R"]):
+                before_rec = _records(bench)
+                res = _run(lan, "iperf3", "-4", "-c", PEER_INNER, "-p", str(IPERF_PORT),
+                           "-u", "-b", "150M", "-l", "1200", "-t", "3", *extra, "-J", timeout=30)
+                summary = json.JSONDecoder().raw_decode(res.stdout[res.stdout.index("{"):])[0]["end"]["sum"]
+                assert summary["packets"] > 500 and summary["lost_packets"] == 0, (extra, summary)
+                assert _counted_since(bench, before_rec) >= 0.5 * summary["packets"], (
+                    extra, summary["packets"], "NAT-T flow did not hit hardware FE records")
 
         # Concurrent W1-4 check: while 0x06 NAT-T inbound record is live on wan_if,
         # UDP 500, UDP 4500 0x00000000 IKE, and 0xff keepalives must still reach Linux.
@@ -359,10 +385,13 @@ def test_natt_outbound_rekey_refcount_and_inbound_16_spi_fallback(lab_report):
             assert srv.rc == 0
             part1_cleanup.callback(_run, wan, "pkill", "-f", f"iperf3 -s -D -B {PEER_INNER} -p {IPERF_PORT}", check=False)
 
+            _start_espinudp_socket(wan, part1_cleanup, peer_v4, NATT_PORT)
+            _start_espinudp_socket(dut, part1_cleanup, dut_v4, NATT_PORT)
+            time.sleep(0.3)
             before_rec = _records(bench)
             res = _run(lan, "iperf3", "-4", "-c", PEER_INNER, "-p", str(IPERF_PORT),
                        "-u", "-b", "150M", "-l", "1200", "-t", "3", "-J", timeout=30)
-            summary = json.loads(res.stdout)["end"]["sum"]
+            summary = json.JSONDecoder().raw_decode(res.stdout[res.stdout.index("{"):])[0]["end"]["sum"]
             assert summary["packets"] > 500 and summary["lost_packets"] == 0, summary
             assert _counted_since(bench, before_rec) >= 0.5 * summary["packets"]
 

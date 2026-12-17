@@ -75,8 +75,9 @@ def _install_sa(ep, cleanup, src, dst, direction, spi, reqid, key_hex, *, offloa
         "ip", "xfrm", "state", "add", *state_id,
         "mode", "tunnel", "reqid", reqid,
         "aead", "rfc4106(gcm(aes))", key_hex, "128",
-        "replay-window", "32",
     ]
+    if direction == "in":
+        cmd += ["replay-window", "32"]
     if offload_dev:
         cmd += ["offload", "packet", "dev", offload_dev, "dir", direction]
     _add(ep, cleanup, cmd, ("ip", "xfrm", "state", "delete", *state_id))
@@ -145,6 +146,9 @@ def test_w1_6a_post_sec_frag_pmtud_bidir_and_bman_return(lab_report):
 
     with ExitStack() as cleanup:
         cleanup.callback(_run, dut, "ip", "link", "set", wan_if, "mtu", orig_wan_mtu, check=False)
+        # dell2's default mq+fq reorders multi-queue ESP TX beyond replay-window 32 under bidir TCP.
+        _run(wan, "tc", "qdisc", "replace", "dev", wan_if_peer, "root", "pfifo_fast")
+        cleanup.callback(_run, wan, "tc", "qdisc", "replace", "dev", wan_if_peer, "root", "mq", check=False)
 
         # Verify NETDEV_CHANGEMTU 1902..1906 boundary stability before fixing WAN MTU to 1400 for frag test.
         for test_mtu in ("1902", "1906", "1400"):
@@ -178,25 +182,33 @@ def test_w1_6a_post_sec_frag_pmtud_bidir_and_bman_return(lab_report):
         assert srv.rc == 0
         cleanup.callback(_run, wan, "pkill", "-f", f"iperf3 -s -D -B {PEER_INNER} -p {IPERF_PORT}", check=False)
 
-        # 1. UDP > WAN 1400 MTU succeeds via O/H 0x05 post-SEC fragmentation + HW FE hits.
-        rec_before = _records(bench)
-        udp_res = _run(lan, "iperf3", "-4", "-c", PEER_INNER, "-p", str(IPERF_PORT),
-                       "-u", "-b", "100M", "-l", "1460", "-t", "2", "-J", timeout=25)
-        udp_sum = json.loads(udp_res.stdout)["end"]["sum"]
-        assert udp_sum["packets"] > 200 and udp_sum["lost_packets"] == 0, udp_sum
-        assert _counted_since(bench, rec_before) >= 0.5 * udp_sum["packets"], udp_sum
+        # 1. DF=0 UDP > WAN 1400 MTU succeeds via O/H 0x05 post-SEC fragmentation + HW FE hits.
+        # Linux iperf3 -u leaves IP_PMTUDISC_WANT (DF=1) on UDP sockets unless ip_no_pmtu_disc=1.
+        orig_no_pmtu = _run(lan, "cat", "/proc/sys/net/ipv4/ip_no_pmtu_disc").stdout.strip()
+        cleanup.callback(_run, lan, "sh", "-c", f"echo {orig_no_pmtu} > /proc/sys/net/ipv4/ip_no_pmtu_disc", check=False)
+        _run(lan, "sh", "-c", "echo 1 > /proc/sys/net/ipv4/ip_no_pmtu_disc")
+        _run(lan, "ip", "route", "flush", "cache")
+        try:
+            rec_before = _records(bench)
+            udp_res = _run(lan, "iperf3", "-4", "-c", PEER_INNER, "-p", str(IPERF_PORT),
+                           "-u", "-b", "100M", "-l", "1460", "-t", "2", "-J", timeout=25)
+            udp_sum = json.JSONDecoder().raw_decode(udp_res.stdout[udp_res.stdout.index("{"):])[0]["end"]["sum"]
+            assert udp_sum["packets"] > 200 and udp_sum["lost_packets"] == 0, udp_sum
+            assert _counted_since(bench, rec_before) >= 0.5 * udp_sum["packets"], udp_sum
+        finally:
+            _run(lan, "sh", "-c", f"echo {orig_no_pmtu} > /proc/sys/net/ipv4/ip_no_pmtu_disc", check=False)
 
         # 2. Simultaneous bidirectional inbound + outbound IPsec under WAN 1400 MTU.
         bidir_before = _records(bench)
         bidir_res = _run(lan, "iperf3", "-4", "-c", PEER_INNER, "-p", str(IPERF_PORT),
                          "--bidir", "-t", "2", "-J", timeout=25)
-        bidir_end = json.loads(bidir_res.stdout)["end"]
+        bidir_end = json.JSONDecoder().raw_decode(bidir_res.stdout[bidir_res.stdout.index("{"):])[0]["end"]
         assert bidir_end["sum_sent"]["bytes"] > 100000 and bidir_end["sum_received"]["bytes"] > 100000, bidir_end
         assert _counted_since(bench, bidir_before) > 0, bidir_end
 
         # 3. DF=1 oversize ping triggers ICMP Frag-Needed PMTUD punt instead of silent drop.
         pmtud = _run(lan, "ping", "-4", "-M", "do", "-c", "3", "-s", "1460", PEER_INNER, check=False)
-        diag = (pmtud.stdout + "\n" + pmtud.stderr).lower()
+        diag = pmtud.stdout.lower()
         assert "frag needed" in diag or "message too long" in diag, pmtud
 
     time.sleep(0.5)
