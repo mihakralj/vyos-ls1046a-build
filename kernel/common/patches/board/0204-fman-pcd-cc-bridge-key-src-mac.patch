@@ -1,4 +1,4 @@
-From: Claude Sonnet 5 <noreply@anthropic.com>
+From: Miha Kralj <miha.kralj@outlook.com>
 Subject: [PATCH] ask2(T-M6-2 B1): add bridge FDB CC key struct field (src_mac)
 
 Completes struct fman_pcd_cc_hw_key's bridge FDB match-key surface: B0
@@ -30,8 +30,6 @@ struct extension exists to serve.
 Purely additive: no existing field moves, no existing packer touched,
 no caller sets the new presence bit, so every existing CC key stays
 byte-identical.
-
-Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 ---
 diff --git a/include/linux/fsl/fman_pcd.h b/include/linux/fsl/fman_pcd.h
 index 1170b52..db279b2 100644

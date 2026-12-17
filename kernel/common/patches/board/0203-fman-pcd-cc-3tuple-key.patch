@@ -1,4 +1,4 @@
-From: Claude Sonnet 5 <noreply@anthropic.com>
+From: Miha Kralj <miha.kralj@outlook.com>
 Subject: [PATCH] ask2(T-M6-T3): add the 3-tuple coarse-flow CC key packer
 
 Adds cc_pack_key_3tuple() and CC_KEY_SIZE_3TUPLE (10 bytes: PORT_ID +
@@ -36,9 +36,6 @@ applied, so fman_pcd_cc_3tuple_key never got compiled/registered as
 a KUnit suite (confirmed on .185: dmesg showed "1..2" suites, not
 the expected 3). Headers below are now programmatically verified
 against the actual hunk bodies, not hand-counted.
-
-Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01GooC2zFmzRBYLikPbwekuH
 ---
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 --- a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c

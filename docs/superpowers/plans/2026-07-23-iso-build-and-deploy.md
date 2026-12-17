@@ -1,7 +1,5 @@
 # ASK2 ISO Build and Deployment Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Build a fresh VyOS LS1046A ISO containing recent kernel, `ask.ko` hardware opcode chain commits, and `vyos-1x` CLI updates, and deploy it to `lxc200` (`http://192.168.1.137:8080/iso/latest.iso`) for hardware verification on DUT `.185`.
 
 **Architecture:** Runs `./bin/dev-build.sh iso` (or `./bin/local-build.sh`) to build all VyOS packages and live ISO natively on the Cobalt 100 VM, signs/links the output ISO, and synchronizes the published artifacts to `lxc200` (`/srv/tftp/iso/`).

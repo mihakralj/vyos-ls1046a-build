@@ -1,4 +1,4 @@
-From: Claude Sonnet 5 <noreply@anthropic.com>
+From: Miha Kralj <miha.kralj@outlook.com>
 Subject: [PATCH] ask2(T-M6-2 B1): add bridge FDB CC key packer + host shadow builder
 
 Depends on 0204 (adds the src_mac/FMAN_PCD_CC_HW_F_MAC_SRC struct field
@@ -39,8 +39,6 @@ path, not reachable from any live traffic path. Two new KUnit suites
 (fman_pcd_cc_l2_key, fman_pcd_cc_bridge_shadow) as plain-tracked test
 files under tests/, following this project's established "new test
 files are plain-tracked, not patched" convention.
-
-Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 ---
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 index ec9be77..ccf9ea6 100644

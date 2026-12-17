@@ -21,7 +21,7 @@ echo ""
 # boot whatever stale data is left in RAM as the ramdisk. Address chosen
 # clear of kernel_addr_r (0x82000000), fdt_addr_r (0x88000000), and
 # kernel_comp_addr_r/kernel_comp_size (0x90000000-0x91600000, kernel
-# decompression scratch — see AGENTS.md).
+# decompression scratch).
 setenv ramdisk_addr_r 0xa4000000
 
 usb start

@@ -179,7 +179,7 @@ It was retired because:
 CC-tree path exceeds this at 10.259 Gbps with lower complexity and zero DDR traffic.~~
 **[Correction 2026-08-05]** the 10.259 Gbps M5 figure is under retraction review — M5's mechanism
 is unresolved and most likely measured kernel `nf_flowtable` software forwarding, not any hardware
-classification (qdrant tag `no-confirmed-hw-hit-ever`); neither CC-tree nor ehash has a confirmed
+classification (no confirmed HW hit); neither CC-tree nor ehash has a confirmed
 hardware HIT on this branch.
 
 **[NOTE]** The full FE/ehash init contract (allocation sizes, `FE_ENTER` AD encoding, per-port
