@@ -7,11 +7,11 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 if [ "${RIG_PARITY:-0}" = 1 ]; then . "$HERE/testrig-parity-profile.sh"; fi
 . "$HERE/testrig-wgfp-modes.sh"
 
-WHO=${1:?usage: wg-parity.sh vendor|ask2}
+WHO=${1:?usage: wg-parity.sh vendor|fdo}
 case $WHO in
   vendor|106) WHO=106; export DUT_KIND=vendor ;;
-  ask2|185) WHO=185; export DUT_KIND=ask2 ;;
-  *) echo "vendor or ask2" >&2; exit 2 ;;
+  fdo|ask2|185) WHO=185; export DUT_KIND=fdo ;;
+  *) echo "vendor or fdo" >&2; exit 2 ;;
 esac
 rig_require GEN1
 [ "${RUN_ON:-agent}" = dell2 ] || rig_require GEN2
@@ -32,14 +32,14 @@ if ! [[ $DUR =~ ^[1-9][0-9]*$ && $STEADY_FROM =~ ^(0|[1-9][0-9]*)$ ]] ||
 fi
 if [ "${KEEP:-0}" = 1 ]; then echo "KEEP=1 is not supported by parity" >&2; exit 2; fi
 if [ "$DUT_KIND" = vendor ] && [ "${WGFP:-0}" = 1 ]; then
-  echo "WGFP is available only on the ASK2 DUT" >&2; exit 2
+  echo "WGFP is available only on the FDO DUT" >&2; exit 2
 fi
 wgfp_validate_modes || exit 2
 case ${WG_NOTRACK:-0} in
   0|3) ;;
   *) echo "Parity requires peer-scoped NOTRACK; leave WG_NOTRACK unset" >&2; exit 2 ;;
 esac
-if [ "$DUT_KIND" = ask2 ]; then
+if [ "$DUT_KIND" = fdo ]; then
   export WG_NOTRACK=3
 fi
 if [ "${WGFP:-0}" != 1 ] && [ -n "${WGFP_COUNTER_LOG:-}" ]; then

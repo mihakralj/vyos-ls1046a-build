@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # testrig-dual-trex-ladder.sh KIND FLOWS...: flow-admission ladder with one TRex port per generator, timed on the DUT
 # (bin/trex/dual_trex_ladder.py). Run on gen2 from the deployed testrig dir (~/testrig, with trex/ beside it).
-#   KIND ask2:   X710 p0 (0000:01:00.0) of gen1 -> ASK2_DUT eth3, p0 of gen2 -> eth4
+#   KIND fdo:    X710 p0 (0000:01:00.0) of gen1 -> FDO_DUT eth3, p0 of gen2 -> eth4 (legacy alias: ask2)
 #   KIND vendor: X710 p1 (0000:01:00.1) of gen1 -> VENDOR_DUT eth3, p1 of gen2 -> eth4 (the n106 ports)
 # Both functions of each X710 share an IOMMU group, so both go to vfio-pci; every other rig use of the X710s stops
 # until the exit trap returns them to i40e (bin/testrig-trex-rebind.sh both). Env: REPS (1), output dir RIG_OUT.
-# Example: REPS=3 bin/testrig-dual-trex-ladder.sh ask2 2048 16384
+# Example: REPS=3 bin/testrig-dual-trex-ladder.sh fdo 2048 16384
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testrig-env.sh"
 rig_require GEN1
-KIND=${1:?usage: $0 ask2|vendor FLOWS...}; shift
-case $KIND in ask2) PCI=0000:01:00.0 ;; vendor) PCI=0000:01:00.1 ;; *) echo "KIND must be ask2 or vendor" >&2; exit 2 ;; esac
-[ $# -ge 1 ] || { echo "usage: $0 ask2|vendor FLOWS..." >&2; exit 2; }
+KIND=${1:?usage: $0 fdo|vendor FLOWS...}; shift
+case $KIND in fdo|ask2) KIND=fdo; PCI=0000:01:00.0 ;; vendor) PCI=0000:01:00.1 ;; *) echo "KIND must be fdo or vendor" >&2; exit 2 ;; esac
+[ $# -ge 1 ] || { echo "usage: $0 fdo|vendor FLOWS..." >&2; exit 2; }
 DUT=$(rig_dut "$KIND")
 OUT=$RIG_OUT/dual-ladder-$KIND-$(date -u +%Y%m%d-%H%M).txt
 mkdir -p "$RIG_OUT"

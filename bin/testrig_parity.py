@@ -75,14 +75,14 @@ def snapshot(interface, namespace_interface, namespace, vlan):
         "kernel": os.uname().release,
         "iperf": command("iperf3", "--version"),
         "iperf_sha256": hashlib.sha256(Path(binary).read_bytes()).hexdigest(),
-        "ports": {"ask2": collect_port(interface, vlan=vlan),
+        "ports": {"fdo": collect_port(interface, vlan=vlan),
                   "vendor": collect_port(namespace_interface, namespace, vlan=vlan)},
     }
 
 
 def compare_ports(data, mtu):
     ports = data["ports"]
-    one, two = ports["ask2"], ports["vendor"]
+    one, two = ports["fdo"], ports["vendor"]
     for field in ("mtu", "carrier", "addresses", "rings", "channels", "features",
                   "coalescing", "rss", "rss_fields", "rps", "qdiscs", "link"):
         if field not in one or field not in two or one[field] != two[field]:
@@ -130,7 +130,7 @@ def battery_plan(rows, repetitions):
         raise ValueError("duplicate battery rows")
     if type(repetitions) is not int or repetitions < 1:
         raise ValueError("invalid battery repetitions")
-    plan = {"platforms": {"ask2": "VyOS", "vendor": "OpenWrt"},
+    plan = {"platforms": {"fdo": "VyOS", "vendor": "OpenWrt"},
             "order": "row, repetition, DUT1, DUT2, column",
             "repetitions": repetitions, "rows": [], "trials": []}
     for row in rows:
@@ -142,7 +142,7 @@ def battery_plan(rows, repetitions):
         plan["rows"].append({"name": row, "status": "pending"})
         upload, download = routed[row]
         for rep in range(1, repetitions + 1):
-            for board in ("ask2", "vendor"):
+            for board in ("fdo", "vendor"):
                 for direction in ("up", "down", "bidir"):
                     for family in (4, 6):
                         down = direction == "down" or (row == "port-forward" and direction == "bidir")
@@ -186,7 +186,7 @@ def battery_report(directory):
                 f"{value:8.2f}" if value is not None else f"{'-':>8}" for value in cells))
     lines = []
     for board, platform in plan["platforms"].items():
-        lines += [f"{'DUT1' if board == 'ask2' else 'DUT2'} {platform} - Gbit/s, best of "
+        lines += [f"{'DUT1' if board == 'fdo' else 'DUT2'} {platform} - Gbit/s, best of "
                   f"{plan['repetitions']}",
                   "Flow type        Upload          Download        Bidir",
                   "                       v4      v6      v4      v6      v4      v6",
@@ -197,7 +197,7 @@ def battery_report(directory):
 
 
 def compare_trials(one, two, duration, streams, cc, bidir):
-    for label, trial in (("ask2", one), ("vendor", two)):
+    for label, trial in (("fdo", one), ("vendor", two)):
         if trial.get("error"):
             raise ValueError(f"{label}: {trial['error']}")
         start, end = trial["start"], trial["end"]
@@ -256,7 +256,7 @@ def pair_report(csv_paths, json_paths, cell):
     if profile["mtu"] == 9000 and data[0]["start"]["tcp_mss_default"] < 8800:
         raise ValueError("jumbo comparison has no jumbo MSS")
     measurements = []
-    for board, csv_path, json_path, trial in zip(("ask2", "vendor"), csv_paths, json_paths, data):
+    for board, csv_path, json_path, trial in zip(("fdo", "vendor"), csv_paths, json_paths, data):
         with Path(csv_path).open(newline="") as source:
             rows = list(csv.DictReader(source))
         if len(rows) != 1:
@@ -280,7 +280,7 @@ def pair_report(csv_paths, json_paths, cell):
     if measurements[0]["cell"] != measurements[1]["cell"]:
         raise ValueError("different cells in paired CSVs")
     return {"profile": profile, "measurements": measurements,
-            "delta_ask2_minus_vendor": measurements[0]["gbps"] - measurements[1]["gbps"]}
+            "delta_fdo_minus_vendor": measurements[0]["gbps"] - measurements[1]["gbps"]}
 
 
 def main():
@@ -303,8 +303,8 @@ def main():
     save = commands.add_parser("profile")
     save.add_argument("output")
     pair = commands.add_parser("pair")
-    pair.add_argument("ask2_csv")
-    pair.add_argument("ask2_json")
+    pair.add_argument("fdo_csv")
+    pair.add_argument("fdo_json")
     pair.add_argument("vendor_csv")
     pair.add_argument("vendor_json")
     pair.add_argument("output")
@@ -335,8 +335,8 @@ def main():
         if args.operation == "profile":
             result = protocol()
         else:
-            result = pair_report([args.ask2_csv, args.vendor_csv],
-                                 [args.ask2_json, args.vendor_json], args.cell)
+            result = pair_report([args.fdo_csv, args.vendor_csv],
+                                 [args.fdo_json, args.vendor_json], args.cell)
         with Path(args.output).open("x") as output:
             json.dump(result, output, indent=2, sort_keys=True)
             output.write("\n")

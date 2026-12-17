@@ -6,7 +6,7 @@
 # timestamps); connection rate via bin/testrig-cps.py.
 #
 #   DUT_KIND=vendor bin/testrig-suite-abcd.sh A1 A2 A3 B1 B2 B3 C1 C2 D1 D2 D3     (.70, OWRT + NXP ASK)
-#   DUT_KIND=ask2   bin/testrig-suite-abcd.sh A1 ...                               (.185, VyOS + ASK2)
+#   DUT_KIND=fdo    bin/testrig-suite-abcd.sh A1 ...                               (.185, VyOS + FDO)
 #   no test names = all of them. Results: $RIG_OUT/suite-$DUT_KIND-$TAG/results.csv (+ raw logs).
 #
 # Every offloaded run is BIDIRECTIONAL (both generators transmit the mirrored tuples, loads and rates are totals
@@ -31,15 +31,16 @@
 #    twice; its own flow is offloaded too. "Jitter" is the spread of successive round-trip differences (packet
 #    delay variation), not raw arrival-time deltas, because the probe has no common clock to the generator.
 #  * Offered rates are the fixed values below, the same for both DUTs; override with RATES_C1="r1 r2 r3 r4".
-#  * Flow counts above the DUT's offload capacity (ASK2 ask.max_flows, default 32768) stay partly on the kernel path;
+#  * Flow counts above the DUT's offload capacity (FDO fdo.max_flows, default 32768) stay partly on the kernel path;
 #    the run continues (WARM_PARTIAL=1) and the hw share column shows how much was offloaded.
 # Env: DUT_KIND TAG OUTD TRIAL (pktgen trial seconds, 10) LOSS NDR_PPS (reuse A1's rate), STEPS_B1, RATES_B2.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testrig-env.sh"
 rig_require GEN1 GEN2
-DUT_KIND=${DUT_KIND:-ask2}
-case $DUT_KIND in ask2|vendor) ;; *) echo "DUT_KIND must be ask2 or vendor"; exit 2 ;; esac
+DUT_KIND=${DUT_KIND:-fdo}
+if [ "$DUT_KIND" = ask2 ]; then DUT_KIND=fdo; fi
+case $DUT_KIND in fdo|vendor) ;; *) echo "DUT_KIND must be fdo or vendor"; exit 2 ;; esac
 TAG=${TAG:-$(date -u +%Y%m%dT%H%M%SZ)}
 OUTD=${OUTD:-$RIG_OUT/suite-$DUT_KIND-$TAG}; mkdir -p "$OUTD"
 RES=$OUTD/results.csv
@@ -273,7 +274,7 @@ suite_D1(){
     echo "  QinQ: QINQ_READY=1 set; the 802.1ad interfaces on both generators and the DUT must already exist (path qinq-v4 is not wired into pktgen yet)"
     rec D1 qinq status info
   else
-    skip D1 "QinQ needs 802.1ad subinterfaces on the DUT and both generators (ASK2 plan G17 is not implemented); set up the rig and extend path_set with qinq-v4 before enabling"
+    skip D1 "QinQ needs 802.1ad subinterfaces on the DUT and both generators (FDO plan G17 is not implemented); set up the rig and extend path_set with qinq-v4 before enabling"
   fi
   dut_ok
 }
@@ -301,7 +302,7 @@ suite_D2(){
 suite_D3(){
   echo "== D3 IPsec ESP / CAAM coexistence"
   if [ -z "${IPSEC_DST:-}" ]; then
-    skip D3 "no tunnel configured: set IPSEC_DST to an address behind an established AES-256-GCM tunnel (ASK2 ESP offload is plan G9, not implemented; the vendor needs its CDX/CAAM IPsec config)"
+    skip D3 "no tunnel configured: set IPSEC_DST to an address behind an established AES-256-GCM tunnel (FDO ESP offload is plan G9, not implemented; the vendor needs its CDX/CAAM IPsec config)"
     return
   fi
   local j=$OUTD/D3.json

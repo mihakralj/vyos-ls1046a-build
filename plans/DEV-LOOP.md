@@ -3,7 +3,7 @@
 
 > **Read first (2026-10-05).** Build kernels and board images through CI
 > (`gh workflow run "VyOS LS1046A build (self-hosted)" --ref rolling`; deploy
-> per `plans/ASK-ISO-BUILD-AND-INSTALL.md` §5a), **not** this loop. The local
+> per `plans/FDO-ISO-BUILD-AND-INSTALL.md` §5a), **not** this loop. The local
 > path differs from CI in ways that cost a full day on 2026-10-04:
 > - it builds the dirty working tree, so uncommitted series edits collide with
 >   the fixups;
@@ -214,5 +214,5 @@ Critical options that MUST be `=y`:
 - Gate execution command:
   ```bash
   bin/m2-dut-prep.sh
-  bin/verify-ask-flow-offload.sh
+  bin/verify-fdo-flow-offload.sh
   ```

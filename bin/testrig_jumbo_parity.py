@@ -26,7 +26,7 @@ def schedule(rows, repetitions):
     if repetitions != 3 or len(rows) != len(set(rows)) or any(row not in ROWS for row in rows):
         raise ValueError("jumbo battery requires distinct supported rows and three repetitions")
     return [(row, rep, board) for row in rows for rep in range(1, 4)
-            for board in ("ask2", "vendor")]
+            for board in ("fdo", "vendor")]
 
 
 def cells(row):
@@ -40,7 +40,7 @@ def cells(row):
 
 
 def compare_snapshot(baseline, data, active, label):
-    if active not in ("ask2", "vendor"):
+    if active not in ("fdo", "vendor"):
         raise ValueError(f"invalid active generator path: {active}")
     for field in ("kernel", "iperf", "iperf_sha256"):
         if not isinstance(baseline.get(field), str) or not baseline[field]:
@@ -51,7 +51,7 @@ def compare_snapshot(baseline, data, active, label):
     for field in ("kernel", "iperf", "iperf_sha256"):
         if data.get(field) != baseline.get(field):
             raise ValueError(f"{label}: generator {field} changed")
-    inactive = "vendor" if active == "ask2" else "ask2"
+    inactive = "vendor" if active == "fdo" else "fdo"
     if data["ports"][inactive] != baseline["ports"][inactive]:
         raise ValueError(f"{label}: inactive generator path changed")
     current = copy.deepcopy(data["ports"][active])
@@ -63,15 +63,15 @@ def compare_snapshot(baseline, data, active, label):
         raise ValueError(f"{label}: active generator conditions changed")
 
 
-def compare_group(baseline, ask_before, ask_after, vendor_before, vendor_after):
+def compare_group(baseline, fdo_before, fdo_after, vendor_before, vendor_after):
     for data, active, label in (
-        (ask_before, "ask2", "DUT1 before"), (ask_after, "ask2", "DUT1 after"),
+        (fdo_before, "fdo", "DUT1 before"), (fdo_after, "fdo", "DUT1 after"),
         (vendor_before, "vendor", "DUT2 before"), (vendor_after, "vendor", "DUT2 after"),
     ):
         compare_snapshot(baseline, data, active, label)
     matched = copy.deepcopy(baseline)
     matched["ports"] = {
-        "ask2": ask_before["ports"]["ask2"],
+        "fdo": fdo_before["ports"]["fdo"],
         "vendor": vendor_before["ports"]["vendor"],
     }
     testrig_parity.compare_ports(matched, 9000)
@@ -93,19 +93,19 @@ def read_json(path):
 
 def verify_snapshots(directory, row, rep):
     baseline = directory / "baseline"
-    ask = directory / f"ask2-{row}-r{rep}-snapshot"
+    fdo = directory / f"fdo-{row}-r{rep}-snapshot"
     vendor = directory / f"vendor-{row}-r{rep}-snapshot"
     for gen in (1, 2):
         compare_group(read_json(baseline / f"gen{gen}-before.json"),
-                      read_json(ask / f"gen{gen}-before.json"),
-                      read_json(ask / f"gen{gen}-after.json"),
+                      read_json(fdo / f"gen{gen}-before.json"),
+                      read_json(fdo / f"gen{gen}-after.json"),
                       read_json(vendor / f"gen{gen}-before.json"),
                       read_json(vendor / f"gen{gen}-after.json"))
 
 
 def verify_snapshot(directory, row, rep, board, phase):
     directory = Path(directory)
-    if row not in ROWS or rep not in (1, 2, 3) or board not in ("ask2", "vendor"):
+    if row not in ROWS or rep not in (1, 2, 3) or board not in ("fdo", "vendor"):
         raise ValueError("invalid jumbo group")
     if phase not in ("before", "after"):
         raise ValueError("invalid snapshot phase")
@@ -123,10 +123,10 @@ def record_group(directory, vendor_run, row, rep):
     if profile["mtu"] != 9000 or profile["repetitions"] != 3:
         raise ValueError("jumbo profile requires MTU 9000 and three repetitions")
     boots = [(directory / f"boot-{board}.txt").read_text().strip()
-             for board in ("ask2", "vendor")]
+             for board in ("fdo", "vendor")]
     if not all(BOOT_ID.fullmatch(boot) for boot in boots):
         raise ValueError("invalid cold-boot identifiers")
-    if (directory / f"ask2-{row}-r{rep}.complete").read_text().splitlines() != [f"boot={boots[0]}"]:
+    if (directory / f"fdo-{row}-r{rep}.complete").read_text().splitlines() != [f"boot={boots[0]}"]:
         raise ValueError("DUT1 setup or cleanup is incomplete")
     if (vendor_run / "COMPLETE").read_text().splitlines() != ["mode=run-routed", f"boot={boots[1]}"]:
         raise ValueError("DUT2 setup or cleanup is incomplete")
@@ -141,7 +141,7 @@ def record_group(directory, vendor_run, row, rep):
         for column, cell, bidir in cells(row):
             os.environ["BIDIR"] = str(bidir)
             tag = cell + ("-bidir" if bidir else "")
-            stem = directory / f"ask2-{row}-{column}-r{rep}"
+            stem = directory / f"fdo-{row}-{column}-r{rep}"
             results.append(testrig_parity.pair_report(
                 [Path(f"{stem}.csv"), vendor_run / f"quick9k-{tag}-r1.csv"],
                 [Path(f"{stem}-json") / f"{tag}.json",
@@ -162,7 +162,7 @@ def initialize(directory, rows):
     if os.environ.get("PARITY_MTU") != "9000":
         raise ValueError("jumbo battery requires PARITY_MTU=9000")
     selected = list(dict.fromkeys(row for row, _, _ in groups))
-    plan = {"platforms": {"ask2": "VyOS", "vendor": "OpenWrt"},
+    plan = {"platforms": {"fdo": "VyOS", "vendor": "OpenWrt"},
             "order": "row, repetition, DUT1, DUT2, column",
             "repetitions": 3, "rows": [{"name": row, "status": "pending"} for row in selected],
             "trials": []}
@@ -198,7 +198,7 @@ def main():
     snapshot.add_argument("directory", type=Path)
     snapshot.add_argument("row", choices=ROWS)
     snapshot.add_argument("rep", type=int)
-    snapshot.add_argument("board", choices=("ask2", "vendor"))
+    snapshot.add_argument("board", choices=("fdo", "vendor"))
     snapshot.add_argument("phase", choices=("before", "after"))
     complete = commands.add_parser("complete")
     complete.add_argument("directory", type=Path)

@@ -140,7 +140,7 @@ int main(void)
 	assert(fe_disengage_retained == 1);
 
 	/* Engage never retries an unresolved drain. -ESHUTDOWN is not
-	 * -EBUSY, which ask.ko can map to "already armed". */
+	 * -EBUSY, which fdo.ko can map to "already armed". */
 	drains = 0;
 	assert(fman_pcd_fe_retained_check(&pcd, 0x10) == -ESHUTDOWN);
 	assert(drains == 0 && port_present);

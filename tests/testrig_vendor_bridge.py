@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "bin/testrig-vendor-bridge-port.sh"
 RUNNER = ROOT / "bin/testrig-vendor-bridge.sh"
 BRIDGE = "brt01234567"
-OWNER = "ask2wan-0123456789abcdef-br"
+OWNER = "fdowan-0123456789abcdef-br"
 
 
 def run_port(tmp_path, operation, master="", owner=OWNER):

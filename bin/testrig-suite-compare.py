@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""testrig-suite-compare.py VENDOR_DIR ASK2_DIR: side-by-side table of two bin/testrig-suite-abcd.sh runs.
+"""testrig-suite-compare.py VENDOR_DIR FDO_DIR: side-by-side table of two bin/testrig-suite-abcd.sh runs.
 
-Rows are (test, metric) from results.csv; the delta is ASK2 relative to the vendor, in percent, for numeric values.
+Rows are (test, metric) from results.csv; the delta is FDO relative to the vendor, in percent, for numeric values.
 Measurements only, no pass/fail."""
 import csv, os, sys
 
@@ -26,7 +26,7 @@ def main():
         sys.exit(__doc__)
     v, a = load(sys.argv[1]), load(sys.argv[2])
     keys = sorted(set(v) | set(a), key=lambda k: (k[0], list(v).index(k) if k in v else 10**6, k[1]))
-    print('| test | metric | OWRT/ask | vyos/ASK2 | delta |')
+    print('| test | metric | OWRT/ask | vyos/FDO | delta |')
     print('|---|---|---|---|---|')
     for k in keys:
         rv, ra = v.get(k, {}), a.get(k, {})

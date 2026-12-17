@@ -1,5 +1,5 @@
 #!/bin/bash
-# Bridge B2 row 7 (plans/ASK2-BRIDGE-OFFLOAD-PLAN.md §13.3): L2_DA table capacity and lookup at
+# Bridge B2 row 7 (plans/FDO-BRIDGE-OFFLOAD-PLAN.md §13.3): L2_DA table capacity and lookup at
 # occupancy. Needs the debugfs (kunit=true) image on .185. Engages eth3 as L2_DA by hand, inserts
 # N (default 8192) (DA 02:00:dd:xx:xx:xx, 0x0800) -> eth4 records, sends 20 IPv4 frames from dell1
 # to the first, middle and last DA (each must hit 20 and reach dell2), deletes everything and
@@ -15,7 +15,7 @@ NS=${NS:-}; NX=""; [ -n "$NS" ] && NX="ip netns exec $NS"
 IF=${IF:-enp1s0f0np0}
 SA=$($D1 "sudo $NX cat /sys/class/net/$IF/address")
 [ -n "$SA" ] || { echo "generator port $IF not found${NS:+ in netns $NS} on ${GEN1:-admin@192.168.1.112}"; exit 1; }
-OFF=/sys/kernel/debug/ask/offload; PCD=/sys/kernel/debug/fman_pcd/0
+OFF=/sys/kernel/debug/fdo/offload; PCD=/sys/kernel/debug/fman_pcd/0
 
 dut(){ $DUT "$1"; }
 mac(){ printf '02:00:dd:%02x:%02x:%02x' $(( $1>>16 & 255 )) $(( $1>>8 & 255 )) $(( $1 & 255 )); }

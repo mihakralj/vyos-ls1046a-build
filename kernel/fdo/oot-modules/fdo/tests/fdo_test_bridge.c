@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - bridge FE record action (T-M6-2 B1)
+ * FDO - bridge FE record action (T-M6-2 B1)
  *
  * Pins what fdo_bridge_fe_action() hands fman_pcd_fe_flow_add() for one
  * bridge flow on an L2_DA-profile port (F-255): key = 6-byte DA + 6-byte SA

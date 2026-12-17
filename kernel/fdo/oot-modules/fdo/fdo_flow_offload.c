@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - flow_offload subsystem (PR8 / M1.4 + PR14j ingress-only bind).
+ * FDO - flow_offload subsystem (PR8 / M1.4 + PR14j ingress-only bind).
  *
  * Implements the `flow_block_cb` dispatcher that the in-tree dpaa
  * patch (PR11/M2.2 - `0002-dpaa-eth-flow-block.patch`) plugs into the
@@ -28,7 +28,7 @@
  *
  *   FLOW_CLS_STATS: fdo_flow_get_stats() into flow_stats_update().
  *
- * Spec ref: ask2-rewrite-spec.md §4.3 (flow_block_cb integration),
+ * Spec ref: fdo-rewrite-spec.md §4.3 (flow_block_cb integration),
  * §11.1 (M2 perf gate).
  */
 
@@ -89,7 +89,7 @@
  *
  * The retired ask-flavor entry mechanism (<linux/fsl/dpaa_flow_offload.h> +
  * struct dpaa_flow_offload_ops + dpaa_register/unregister_flow_offload_handler)
- * does not exist on the common board substrate.  ask.ko now enters solely via
+ * does not exist on the common board substrate.  fdo.ko now enters solely via
  * the mainline flow_indr_dev_register() path and derives a netdev's ingress
  * BMI port id from the board-exported resolvers instead of the retired
  * dpaa_get_fman_port_id():
@@ -214,7 +214,7 @@ MODULE_PARM_DESC(ipv6_hw_frag,
  * of them (true ingress and egress-side echo) must judge the age against the
  * same time. 0 = offload at the first REPLACE. Default 0 since 2026-10-15
  * (vendor parity: cmm offloads within the handshake, 7-14 frames reach the
- * kernel; a delay made ASK2 forward the first ~1 s in software).
+ * kernel; a delay made FDO forward the first ~1 s in software).
  */
 static unsigned int fdo_offload_delay_ms;
 module_param_named(offload_delay_ms, fdo_offload_delay_ms, uint, 0644);
@@ -348,7 +348,7 @@ static bool fdo_offload_too_young(unsigned long cookie)
 }
 
 /*
- * S6 static volume gate (plans/ASK2-FLOW-SCALING-PLAN.md §3.3): keep a flow in
+ * S6 static volume gate (plans/FDO-FLOW-SCALING-PLAN.md §3.3): keep a flow in
  * software until its connection has carried offload_min_packets OR
  * offload_min_bytes, counted over both directions so the two REPLACEs of a
  * connection decide alike. 0/0 (default) = off. The counters come from conntrack
@@ -1331,7 +1331,7 @@ static int fdo_flow_fe_install(const struct fdo_flow_key *key, u32 hw_id,
 	if (fdo_fe_fault_tcp(&fdo_fault_fe_add_tcp, key)) {
 		fdo_pr_warn("flow_offload: injected FE install refusal cookie=0x%llx hw_port=0x%02x dport=%u\n",
 			    cookie, key->port_id, ntohs(key->dport));
-		/* No FE record was published: roll back only the ASK owner. */
+		/* No FE record was published: roll back only the FDO owner. */
 		return -EAGAIN;
 	}
 #endif
@@ -1952,7 +1952,7 @@ struct fdo_flow_block_priv {
 /*
  * F-291: cookie -> id of the block whose REPLACE accepted it. nf_tables
  * unbinds a flowtable's blocks before nf_flow_table_free() sends its final
- * DESTROYs, so those DESTROYs never reach ASK. UNBIND withdraws every cookie
+ * DESTROYs, so those DESTROYs never reach FDO. UNBIND withdraws every cookie
  * the block accepted; cookies whose withdrawal did not settle are re-tagged
  * FDO_FLOW_OWNER_ORPHAN and retried on every later UNBIND. Keyed by cookie,
  * so deferred (pending) installs are covered as well.
@@ -2932,7 +2932,7 @@ EXPORT_SYMBOL_GPL(fdo_fe_build_key_v6);
 #endif
 
 /*
- * Dual-lane 46-byte key builder (specs/ask2-ipv6-dual-lane-key-design.md).
+ * Dual-lane 46-byte key builder (specs/fdo-ipv6-dual-lane-key-design.md).
  * Mirrors the F-224 GEC extraction order byte-for-byte so the software key
  * equals what KeyGen emits. The absent family's lane is zero-filled, exactly
  * as the validated GEC codes (0x0b/0x1b) zero-fill from the reset-0 default
@@ -2940,7 +2940,7 @@ EXPORT_SYMBOL_GPL(fdo_fe_build_key_v6);
  * lanes 16+16 zero; v6 flow -> v4 lane 8 zero). fdo_flow_key.src_ip/dst_ip are
  * 16-byte; for a v4 flow the address is in the first 4 bytes.
  */
-/* F-259: one routed key size across the kernel and ask.ko (spec 10.3). */
+/* F-259: one routed key size across the kernel and fdo.ko (spec 10.3). */
 static_assert(FDO_FE_KEY_SIZE_DUAL == FMAN_PCD_FE_ROUTED_KEY_SIZE);
 static_assert(FDO_FE_KEY_SIZE_G4_UDP <= FDO_FE_KEY_SIZE_DUAL);
 
@@ -2962,7 +2962,7 @@ void fdo_fe_build_key_g4_udp(const struct fdo_flow_key *key,
 	put_unaligned_be16(key->vlan_ingress_vid & VLAN_VID_MASK, &k[45]);
 	put_unaligned_be16(key->pppoe_sid, &k[47]);
 }
-/* T-M6-SP4: ask.ko's L2-edit flag is handed to the emitter unchanged. */
+/* T-M6-SP4: fdo.ko's L2-edit flag is handed to the emitter unchanged. */
 static_assert(FDO_VLANF_PPPOE_STRIP == FMAN_PCD_VLANF_PPPOE_STRIP);
 static_assert(FDO_VLANF_PPPOE_INSERT == FMAN_PCD_VLANF_PPPOE_INSERT);
 
@@ -2996,7 +2996,7 @@ EXPORT_SYMBOL_GPL(fdo_fe_build_key_dual);
 /* F-269 caller containment: keys whose FE delete failed.                   */
 /*                                                                            */
 /* A failed delete may be linked or unlinked without a completed barrier.    */
-/* Retain its key and exclude ASK flowtable reinsertion. A key-only retry    */
+/* Retain its key and exclude FDO flowtable reinsertion. A key-only retry     */
 /* cannot distinguish the old record from a same-owner replacement. This    */
 /* does not retain the egress FQ or netdevice used by an unsettled record.   */
 /* ------------------------------------------------------------------------- */
@@ -3290,7 +3290,7 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key,
 	memset(&action, 0, sizeof(action));
 
 	/* Dual-lane 46-byte key: ONE key/table/scheme for both families
-	 * (specs/ask2-ipv6-dual-lane-key-design.md). The family byte + zeroed
+	 * (specs/fdo-ipv6-dual-lane-key-design.md). The family byte + zeroed
 	 * absent lane keep v4 and v6 records disjoint in the one per-port table
 	 * (table_idx 0), so no second scheme / parser LCV split. */
 	fdo_fe_build_key_dual(key, key_buf);
@@ -3373,7 +3373,7 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key,
 
 	/*
 	 * T-M6-8d (ehash-vlan-revival, 2026-10-03): R1's "CC leaf AD -> NADEN
-	 * -> HMTD" replacement (ASK2-VLAN-REARCH.md Option A) turned out to
+	 * -> HMTD" replacement (FDO-VLAN-REARCH.md Option A) turned out to
 	 * exercise a CC-tree/AC_CC dispatch mechanism vendor's own FMC policy
 	 * (dpa_app/files/etc/cdx_pcd.xml) never uses for ANY traffic class --
 	 * independently confirmed unsafe on this silicon (next_engine=3
@@ -3401,7 +3401,7 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key,
 		 * in front of its start; without the vendor 96 B RX internal
 		 * margin (patch 0217) it wedged the ingress port RX-deaf. With
 		 * 0217 it offloads at line rate (.185, 2026-10-05). The
-		 * ask.vlan_push_only=0 off-switch keeps it in software. */
+		 * fdo.vlan_push_only=0 off-switch keeps it in software. */
 		if ((key->vlan_edit_flags & FDO_VLANF_PUSH) &&
 		    !(key->vlan_edit_flags & FDO_VLANF_POP) &&
 		    !fdo_vlan_push_only)
@@ -3653,7 +3653,7 @@ static bool fdo_dev_owns_addr_v6(struct net_device *dev, const u8 *addr16)
  * UnderlyingInputDevice: the ingress/egress/VLAN identity is resolved
  * once and stored on the route), except computed live in-kernel per
  * flow instead of pre-resolved once by a userspace connection-manager
- * daemon -- there is no ask.ko equivalent of that daemon today.
+ * daemon -- there is no fdo.ko equivalent of that daemon today.
  *
  * Returns a reference-counted device (dev_hold()'d); caller must
  * dev_put() it.
@@ -3858,7 +3858,7 @@ EXPORT_SYMBOL_GPL(fdo_flow_cookie_pppoe);
  * conntrack is an early_drop victim, so when a burst of new flows filled the
  * conntrack table, offloaded UDP elephants were evicted like DNS mice and torn out
  * of hardware (.185, 20k new flows/s: 29-42 % elephant loss; plans/
- * ASK2-FLOW-SCALING-PLAN.md §0.3). Apply the kernel's own UDP rule from silicon
+ * FDO-FLOW-SCALING-PLAN.md §0.3). Apply the kernel's own UDP rule from silicon
  * evidence: called when a stats poll saw the hardware counters advance; the flow
  * must have seen a reply and be past its stream window. TCP is assured at the
  * handshake, before offload, and is left alone.
@@ -4012,7 +4012,7 @@ static int fdo_pppoe_collect(struct fdo_flow *f, void *arg)
 	return fdo_collect_flush_victim(f, arg);
 }
 
-/* Process context only. The lifecycle lock serializes normal ASK publishers. */
+/* Process context only. The lifecycle lock serializes normal FDO publishers. */
 static int __fdo_flow_flush_matching_status(int (*collect)(struct fdo_flow *, void *),
 					    const char *what,
 					    bool lifecycle_locked,
@@ -4235,7 +4235,7 @@ int fdo_flow_xfrm_flush_all(bool policy_change)
 
 /* W1-6a: synchronously drop deferred outbound steered IPsec flows and mark
  * matching hardware entries dead via __fdo_flow_flush_matching() (triggering
- * FE hardware record withdrawal and removing them from the ASK table); SW
+ * FE hardware record withdrawal and removing them from the FDO table); SW
  * flowtable revocation via nf_flow_table_revoke_match() (which calls
  * flow_offload_teardown() on matching entries) runs asynchronously via
  * fdo_devchg_flush_work on netdev MTU changes. */
@@ -4552,7 +4552,7 @@ static bool fdo_pppoe_port_armed(int ifindex, u8 l3_proto)
 
 /*
  * G3 (R11 retirement audit, 2026-10-29): the kernel flowtable tears a flow
- * down on NETDEV_DOWN (ask.ko handles neighbour and route events), but never on
+ * down on NETDEV_DOWN (fdo.ko handles neighbour and route events), but never on
  * an MTU or MAC change of a device the flow uses. The silicon record keeps
  * the egress MTU it was built with (F-262) and the source MAC baked into
  * INSERT_L2_HDR, so it would keep forwarding oversized frames or frames from
@@ -6445,12 +6445,12 @@ static int fdo_flow_offload_destroy(struct flow_cls_offload *f)
  * F-315: batched hardware stats. nf_flowtable polls every offloaded flow once
  * 10 % of its timeout has passed (every 3 s at 30 s; ~44k polls/s at 131,072
  * flows), and each poll used to hash the key, take fe_stats_lock and walk the
- * bucket in DMA memory. Instead, one pass every FDO_STATS_SCAN_PERIOD reads every ASK record's
+ * bucket in DMA memory. Instead, one pass every FDO_STATS_SCAN_PERIOD reads every FDO record's
  * counters (fman_pcd_fe_stats_scan, read-only, under fe_stats_lock, at most
  * FDO_STATS_SCAN_BUDGET records per hold) into its flow through the fe_token
  * index, and the poll answers from that cache while it is fresh
  * (FDO_STATS_SCAN_FRESH); otherwise (scan not run yet, record missed, scan stalled) it reads the
- * record itself as before. Design review 2026-11-14 (plans/ASK2-FLOW-SCALING-PLAN.md).
+ * record itself as before. Design review 2026-11-14 (plans/FDO-FLOW-SCALING-PLAN.md).
  */
 #define FDO_STATS_SCAN_BUDGET	256	/* records per fe_stats_lock hold */
 /*
@@ -6791,7 +6791,7 @@ static int fdo_flow_offload_stats(struct flow_cls_offload *f)
  * in nf_flow_offload_alloc().
  */
 /*
- * S7 (plans/ASK2-FLOW-SCALING-PLAN.md): decide REPLACE/DESTROY for a cookie ASK has
+ * S7 (plans/FDO-FLOW-SCALING-PLAN.md): decide REPLACE/DESTROY for a cookie FDO has
  * never installed without fdo_flow_lifecycle_lock. Under a flood of short flows with
  * offload_delay_ms set, every flow cost two lock round trips with no hardware work
  * (.185, 20k new flows/s: ~34 % CPU in the delete jobs, the destroy handler and mutex
@@ -7003,7 +7003,7 @@ int fdo_flow_offload_setup_tc_block_cb(enum tc_setup_type type, void *type_data,
 	/*
 	 * TC_SETUP_CLSMATCHALL is owned by the DPAA1 ingress-policer block
 	 * handler (board patch 0104 dpaa_setup_tc_block_cb). Both that cb and
-	 * this ASK flow-offload cb are registered on the same ingress tcf
+	 * this FDO flow-offload cb are registered on the same ingress tcf
 	 * block; when a 'tc ... matchall action police' filter is added the tc
 	 * core fans TC_SETUP_CLSMATCHALL out to every registered cb. Decline it
 	 * silently here so the policer cb is the one that returns success —
@@ -7451,7 +7451,7 @@ EXPORT_SYMBOL_GPL(fdo_policy_get_telemetry);
 /*
  * Explicit NAT-preserving L3 policy revocation (FDO_CMD_FLUSH_FLOWS).
  * Fences SW+HW admission, drains deferred replay, tears down all flowtable
- * entries (preserving conntrack + NAT), sweeps remaining routed ASK owners,
+ * entries (preserving conntrack + NAT), sweeps remaining routed FDO owners,
  * and reports RETIRED only when both directions and all in-flight work have
  * settled with zero orphans. Any failure or unrecoverable orphan transitions
  * to sticky UNRESOLVED with admission kept fenced (never falsely claims
@@ -7677,7 +7677,7 @@ static void fdo_flow_pending_drop_port(u8 hw_port_id, int ifindex)
 
 /*
  * T1(b)/T1(f): synchronously withdraw every SW flowtable entry, deferred
- * pending flow, and ASK hardware flow touching @hw_port_id or @ifindex
+ * pending flow, and FDO hardware flow touching @hw_port_id or @ifindex
  * (including VLAN vifs stacked on @ifindex and PPPoE sessions on it).
  */
 int fdo_flow_port_withdraw(u8 hw_port_id, int ifindex)
@@ -7896,7 +7896,7 @@ EXPORT_SYMBOL_GPL(fdo_flow_offload_setup_tc);
 /* nft flowtables with `flags offload` deliver their FLOW_BLOCK_BIND through  */
 /* the flow_indr_dev_register() path (see net/core/flow_offload.c             */
 /* flow_indr_dev_setup_offload()), NOT through ndo_setup_tc().  Without a    */
-/* registered indr callback ask.ko never sees the bind and the kernel falls  */
+/* registered indr callback fdo.ko never sees the bind and the kernel falls  */
 /* back to the SW flowtable fast path (~6 Gbps / 60% CPU on LS1046A).        */
 /*                                                                            */
 /* The indr core invokes our callback once per (netdev, flowtable) pair when */
@@ -7940,7 +7940,7 @@ static int fdo_flow_indr_setup_cb(struct net_device *dev, struct Qdisc *sch,
 	 * ndo_setup_tc, so its BIND arrives here, but the UNBIND after the
 	 * change goes to ieee80211_netdev_setup_tc and never reaches ask.
 	 * The priv and its netdev_hold would leak and unregister_netdevice
-	 * waits forever. ASK offloads no Wi-Fi port, so decline the bind.
+	 * waits forever. FDO offloads no Wi-Fi port, so decline the bind.
 	 */
 	if (dev->ieee80211_ptr)
 		return -EOPNOTSUPP;
@@ -8022,7 +8022,7 @@ static int fdo_flow_offload_egress_change(struct net_device *dev,
  * non-offload software egress qdiscs (cake, fq_codel root, non-offload htb,
  * tbf, netem, etc.) or egress tcx/clsact filters on DPAA ports and stacked
  * VLAN vifs. Flows egressing such a device are kept in software (and existing
- * HW records are retired) so ASK2 never silently bypasses an operator's qdisc.
+ * HW records are retired) so FDO never silently bypasses an operator's qdisc.
  */
 #ifdef CONFIG_NET_XGRESS
 struct fdo_tc_egress_walk_ctx {
@@ -8255,7 +8255,7 @@ int fdo_flow_offload_register(void)
 	int rc;
 
 	/*
-	 * Single-image entry: ask.ko registers TWO paths for flow offload:
+	 * Single-image entry: fdo.ko registers TWO paths for flow offload:
 	 *
 	 * 1. flow_indr_dev_register() — the generic kernel indr path (used
 	 *    when ndo_setup_tc is NULL on the netdev).

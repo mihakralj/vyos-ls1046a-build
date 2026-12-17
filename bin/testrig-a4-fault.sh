@@ -1,15 +1,17 @@
 #!/bin/bash
-# testrig-a4-fault.sh: T-M6-A4 resource-failure gate (ASK2-MASTER-PLAN.md) using the ask.fault_cookie_nth injector.
+# testrig-a4-fault.sh: T-M6-A4 resource-failure gate (FDO-MASTER-PLAN.md) using the fdo.fault_cookie_nth injector.
 # With every Nth flow-cookie allocation failing, run TCP flows dell1 -> dell2 through the DUT and check:
-#   - no partial record: while flows are steady, ask num-flows == 2 x conntrack [HW_OFFLOAD] entries for the run port
+#   - no partial record: while flows are steady, fdo num-flows == 2 x conntrack [HW_OFFLOAD] entries for the run port
 #   - injected failures were hit (fallback hw-error or admission counters moved) and traffic still flowed (SW path)
 #   - after the flows close and age out: num-flows 0, MURAM used and pcd-snapshot equal to the baseline, no new
-#     kernel errors, ask-check without FAIL
+#     kernel errors, fdo-check without FAIL
 #   NTH="2 3 7" STREAMS=16 DUR=20 bash bin/testrig-a4-fault.sh
 # Requires a KUnit/debug image and exclusive use of the eth3/eth4 rig; never eth0.
 set -u
 . "$(dirname "$0")/testrig-env.sh"
-DUT=${DUT:-${ASK2_DUT:?set ASK2_DUT}} GEN1=${GEN1:?set GEN1} GEN2=${GEN2:?set GEN2}
+[ -n "${DUT:-}" ] || rig_require FDO_DUT
+rig_require GEN1 GEN2
+DUT=${DUT:-$FDO_DUT}
 NTH=${NTH:-"2 3 7"} STREAMS=${STREAMS:-16} DUR=${DUR:-20} PORT=${PORT:-5288}
 KEY=${RIG_KEY:-$HOME/.ssh/vyos_key}
 s(){ local h=$1; shift; ssh -n -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 "$h" "$@"; }
@@ -20,14 +22,14 @@ used(){ d "sudo cat /sys/kernel/debug/fman_pcd/0/muram_budget | awk '/^used/{pri
 kerr(){ d "sudo dmesg | grep -ciE '\\boops\\b|BUG:|WARNING:|call trace'"; }
 info(){ d "sudo ynl --family fdo --do get-info --json '{}'" | python3 -c "import ast,sys; i=ast.literal_eval(sys.stdin.read())['info']; print(i['num-flows'], i['fallback']['hw-error'], sum(i['fallback'].values()))"; }
 hwct(){ d "sudo conntrack -L -p tcp --dport $PORT 2>/dev/null | grep -c HW_OFFLOAD"; }
-knob=/sys/module/ask/parameters/fault_cookie_nth
+knob=/sys/module/fdo/parameters/fault_cookie_nth
 inj(){ d "echo $1 | sudo tee '$knob' >/dev/null"; }
 
 initial=$(d "cat '$knob'") || { echo "Cannot read fault_cookie_nth; use a KUnit/debug image" >&2; exit 2; }
 [ "$initial" = 0 ] || { echo "fault_cookie_nth is not 0 at start" >&2; exit 2; }
 trap 'inj 0' EXIT
 echo "== baseline"
-d "sudo ask-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
+d "sudo fdo-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
 d "sudo pcd-snapshot capture -o /tmp/a4-base.json >/dev/null 2>&1"
 BASE=$(used); K0=$(kerr); echo "MURAM used $BASE, kernel error lines $K0"
 s "$GEN2" "pkill -f '^iperf3 -s -p $PORT'; iperf3 -s -p $PORT -D"
@@ -56,5 +58,5 @@ s "$GEN2" "pkill -f '^iperf3 -s -p $PORT'" || true
 echo "== final"
 echo "pcd-snapshot diff:"; d "sudo pcd-snapshot diff /tmp/a4-base.json 2>&1 | tail -2"
 chk "kernel error lines" "$(kerr)" "$K0"
-d "sudo ask-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
+d "sudo fdo-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
 echo "A4 failures=$fail"; exit $((fail > 0))

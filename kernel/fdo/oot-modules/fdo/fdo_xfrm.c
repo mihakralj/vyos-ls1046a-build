@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - XFRM packet offload. XFRM is the only source of SAs. The SEC does the
+ * FDO - XFRM packet offload. XFRM is the only source of SAs. The SEC does the
  * crypto, the sequence numbers and the replay window; XFRM does the rest for
  * every packet (XFRM_DEV_OFFLOAD_FLAG_CPU). With ipsec_steer:
  *   - Outbound (W1-3 / W1-6a): FMan sends outbound IPv4 TCP/UDP flows to the
@@ -41,7 +41,7 @@
 struct device *fman_get_dev(struct fman *fman);
 
 /* Keep unqualified AES-CCM refused by default (tests/fdo_ipsec_gcm_fallback.py);
- * allow explicit opt-in via ask.ipsec_ccm_test=1 for W1-6e silicon gating. */
+ * allow explicit opt-in via fdo.ipsec_ccm_test=1 for W1-6e silicon gating. */
 static bool fdo_ipsec_ccm_test;
 module_param_named(ipsec_ccm_test, fdo_ipsec_ccm_test, bool, 0644);
 MODULE_PARM_DESC(ipsec_ccm_test, "Allow rfc4309(ccm(aes)) IPsec offload (test only)");

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * ASK2 - tracepoints
+ * FDO - tracepoints
  *
  * Module-private trace events. We intentionally do NOT use the
  * TRACE_EVENT()/CREATE_TRACE_POINTS machinery from <trace/define_trace.h>
@@ -13,12 +13,12 @@
  * Instead we use lightweight static inlines that wrap trace_printk()
  * in the kunit/devel build (always-on for now) and become no-ops in
  * the production build once CONFIG_NET_FDO_TRACE is set to "off". This
- * gives subsystem code a single ABI to call (trace_ask_*) and lets PR6
+ * gives subsystem code a single ABI to call (trace_fdo_*) and lets PR6
  * golden-hex tests assert on the encoder output without depending on
  * the in-kernel tracing infrastructure.
  *
- * When ask.ko eventually moves in-tree, these wrappers swap to real
- * TRACE_EVENT() definitions in include/trace/events/ask.h and the
+ * When fdo.ko eventually moves in-tree, these wrappers swap to real
+ * TRACE_EVENT() definitions in include/trace/events/fdo.h and the
  * call-sites stay byte-identical.
  */
 #ifndef _FDO_TRACE_H
@@ -33,10 +33,10 @@
 
 /*
  * Trace event stubs intentionally empty. The §12 host-command opcode
- * layer (fdo_hostcmd.c) that owned trace_ask_hostcmd_send/recv was
+ * layer (fdo_hostcmd.c) that owned trace_fdo_hostcmd_send/recv was
  * deleted in v1.3 Phase 3 — the Path A architecture bypasses the
  * wire-format encoder layer entirely and calls fman_pcd_cc_node_*
- * directly. New trace_ask_* helpers will be added back here once the
+ * directly. New trace_fdo_* helpers will be added back here once the
  * in-tree TRACE_EVENT() machinery (post-0048 migration) lands.
  */
 

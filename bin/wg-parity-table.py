@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """WireGuard parity table, one row per port and direction, "v4 X / v6 Y" cells (inner family), median Gbit/s.
-Usage: wg-parity-table.py [outdir] [tag]     reads <tag>-{106,185}-{eth3,eth4}.csv written by bin/wg-parity.sh (106 = vendor, 185 = ask2)
-Verdict rule: ASK2 median below the vendor median is a FAIL (it needs investigation); "overlap" marks a FAIL whose
+Usage: wg-parity-table.py [outdir] [tag]     reads <tag>-{106,185}-{eth3,eth4}.csv written by bin/wg-parity.sh (106 = vendor, 185 = fdo)
+Verdict rule: FDO median below the vendor median is a FAIL (it needs investigation); "overlap" marks a FAIL whose
 min-max ranges still overlap, so more reps can still change the answer."""
 import csv, os, statistics as st, sys, collections
 
@@ -39,7 +39,7 @@ def cell(a, b, fmt):
     return ' / '.join(parts)
 
 
-print('| WireGuard tunnel on | Direction | NXP ASK (vendor) | ASK2 | Verdict |')
+print('| WireGuard tunnel on | Direction | NXP ASK (vendor) | FDO | Verdict |')
 print('|---|---|---|---|---|')
 detail = []
 for port in ('eth3', 'eth4'):
@@ -63,6 +63,6 @@ for port in ('eth3', 'eth4'):
             detail.append((port, key, fam, len(x), min(x), m, max(x), len(y), min(y), n, max(y)))
         print(f'| {port} | {label} | {cell(vv, aa, "a")} | {cell(vv, aa, "b")} | {"; ".join(verdict)} |')
 print()
-print('Spread (Gbit/s min / median / max, n): vendor | ASK2')
+print('Spread (Gbit/s min / median / max, n): vendor | FDO')
 for p, k, f, nx, lx, mx, hx, ny, ly, my, hy in detail:
     print(f'  {p} {k:<5} {f}: {lx:.2f} / {mx:.2f} / {hx:.2f} (n={nx}) | {ly:.2f} / {my:.2f} / {hy:.2f} (n={ny})')

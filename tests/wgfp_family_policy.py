@@ -1,6 +1,6 @@
 """WireGuard fast path family policy: no WireGuard setting, the ports' `offload ipv4|ipv6` decide.
 
-Runs dpaa_wgfp_family_ok() (dpaa_wgfp.c) and ask.ko's provider fdo_hw_wgfp_family()
+Runs dpaa_wgfp_family_ok() (dpaa_wgfp.c) and fdo.ko's provider fdo_hw_wgfp_family()
 (fdo_hw.c) under ASan/UBSan against mocks, and checks that fastpath.c applies the policy
 at learning (ingress port, inner family), in both outer templates (port under the tunnel,
 outer family) and in the aging pass (a family dropped from a port withdraws its flows).
@@ -15,7 +15,7 @@ pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
 WGFP = ROOT / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_wgfp.c"
 FASTPATH = ROOT / "kernel/common/files/drivers/net/wireguard/fastpath.c"
-ASKHW = ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
+FDOHW = ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
 HDR = ROOT / "kernel/common/files/include/linux/fsl/dpaa_wgfp.h"
 
 HARNESS = r"""
@@ -53,7 +53,7 @@ static bool policy_fenced;
 static bool fdo_flow_policy_admission_fenced(void) { return policy_fenced; }
 @DEFS@
 @WGFP@
-@ASK@
+@FDO@
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
 int main(void)
@@ -61,7 +61,7 @@ int main(void)
 	struct net_device eth3 = { .dpaa = 1, .port_id = 0x10 }, eth4 = { .dpaa = 1, .port_id = 0x11 };
 	struct net_device vif = { .is_vlan = 1, .real = &eth3 }, lo = { .dpaa = 0 };
 
-	/* no provider (ask.ko not loaded): nothing admitted */
+	/* no provider (fdo.ko not loaded): nothing admitted */
 	CHECK(!dpaa_wgfp_family_ok(&eth3, AF_INET));
 	dpaa_wgfp_set_family_policy(fdo_hw_wgfp_family);
 	fdo_hw_port_family[0x10] = FDO_FAM_V4;
@@ -84,7 +84,7 @@ int main(void)
 	CHECK(dpaa_wgfp_family_ok(&eth4, AF_INET));
 	fdo_hw_port_family[0x10] = 0;			/* offload removed from the port */
 	CHECK(!dpaa_wgfp_family_ok(&eth3, AF_INET));
-	dpaa_wgfp_set_family_policy(NULL);		/* ask.ko unload waits for callers */
+	dpaa_wgfp_set_family_policy(NULL);		/* fdo.ko unload waits for callers */
 	CHECK(syncs == 1 && !dpaa_wgfp_family_ok(&eth4, AF_INET) && rcu_depth == 0);
 	return fails != 0;
 }
@@ -99,16 +99,16 @@ def extract(src, head):
 
 def test_family_policy_admission(tmp_path):
     wgfp = WGFP.read_text()
-    ask = ASKHW.read_text()
+    fdo = FDOHW.read_text()
     hdr = HDR.read_text()
     defs = "\n".join(re.findall(r"^#define DPAA_WGFP_FAM_V[46]\s+\S+$", hdr, re.M))
     defs += "\ntypedef u8 (*dpaa_wgfp_family_fn)(struct net_device *dev);\n"
     body = "static dpaa_wgfp_family_fn __rcu wgfp_family_fn;\n" + \
         extract(wgfp, "void dpaa_wgfp_set_family_policy(dpaa_wgfp_family_fn fn)\n{\n") + \
         extract(wgfp, "bool dpaa_wgfp_family_ok(struct net_device *dev, u8 family)\n{\n")
-    provider = extract(ask, "static u8 fdo_hw_wgfp_family(struct net_device *dev)\n{\n")
+    provider = extract(fdo, "static u8 fdo_hw_wgfp_family(struct net_device *dev)\n{\n")
     c = tmp_path / "policy.c"
-    c.write_text(HARNESS.replace("@DEFS@", defs).replace("@WGFP@", body).replace("@ASK@", provider))
+    c.write_text(HARNESS.replace("@DEFS@", defs).replace("@WGFP@", body).replace("@FDO@", provider))
     exe = tmp_path / "policy"
     subprocess.run(["gcc", "-std=gnu11", "-Wall", "-Wextra", "-Wno-unused-function",
                     "-fsanitize=address,undefined", "-fno-sanitize-recover=all", str(c), "-o", str(exe)],
@@ -131,5 +131,5 @@ def test_policy_wired_everywhere():
     assert re.search(r"if \(!family\) \{\s*fl->del = true;", age_chunk)
     add = extract(WGFP.read_text(), "int dpaa_wgfp_flow_add(struct net_device *in, const struct dpaa_wgfp_tuple *t,")
     assert add.index("dpaa_wgfp_family_ok(in, t->family)") < add.index("wgfp_fm_port(")
-    ready = extract(ASKHW.read_text(), "void fdo_hw_set_ready(bool ready)\n{\n")
+    ready = extract(FDOHW.read_text(), "void fdo_hw_set_ready(bool ready)\n{\n")
     assert ready.index("dpaa_wgfp_set_family_policy(NULL)") < ready.index("WRITE_ONCE(fdo_hw_ready")

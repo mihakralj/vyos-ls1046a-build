@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * fdo_hw.c — ASK2 hardware backend (board-substrate consumer).
+ * fdo_hw.c — FDO hardware backend (board-substrate consumer).
  *
  * HISTORY.  Through v1.3 this file drove the FMan PCD directly via the
- * ASK-flavor <linux/fsl/fman_pcd.h> / <linux/fsl/dpaa_flow_offload.h>
+ * legacy ASK 1.x-flavor <linux/fsl/fman_pcd.h> / <linux/fsl/dpaa_flow_offload.h>
  * pointer API: a per-port private CC tree + KG scheme grafted onto the
  * kernel scheme by a pre-netdev hook, plus per-flow MANIP chains
  * (RMV_ETHERNET + INSRT_GENERIC + IPV4_FORWARD) allocated one-per-flow.
@@ -11,7 +11,7 @@
  * model was the source of the `fman_pcd_manip_chain_create() failed -12`
  * MURAM-exhaustion blocker.
  *
- * BOARD SUBSTRATE (2026-06-15, updated 2026-07-27).  ask.ko now consumes ONLY
+ * BOARD SUBSTRATE (2026-06-15, updated 2026-07-27).  fdo.ko now consumes ONLY
  * the exported COMMON-board FMan capability API (see include/fdo_fman_caps.h):
  *
  *   - FE-VM offload via kernel API (Fork-B path):
@@ -26,10 +26,10 @@
  * manages its own flow keys; the cookie now snapshots only port identity
  * and sink metadata for teardown.
  *
- * This file (Stage B of ask2-cc-repoint) reshapes bring-up/teardown and
+ * This file (Stage B of fdo-cc-repoint) reshapes bring-up/teardown and
  * the per-flow cookie onto that substrate; the per-flow insert path uses
  * the Fork-B FE-VM ehash path (fdo_debugfs_fe_flow_write in fdo_flow_offload.c).
- * Since the 2026-06-14 oot-ungate, ask.ko builds, signs, and packages
+ * Since the 2026-06-14 oot-ungate, fdo.ko builds, signs, and packages
  * (dormant) into every single-image ISO; it engages only at runtime.
  */
 #include <linux/fs.h>
@@ -78,7 +78,7 @@
  * carries no driver headers, so re-declaring locally is the only mechanism).
  * fman_bind() resolves the FMan platform device's struct fman *.  The per-flow
  * CC-target resolvers dpaa_get_rx_fman_port() + dpaa_get_tx_fqid() (board patch
- * 0121) and fman_port_get_id() (board patch 0104) map an ASK flow's ingress /
+ * 0121) and fman_port_get_id() (board patch 0104) map an FDO flow's ingress /
  * egress netdevs to the (port_id, tx_fqid) the rebuild-via-install fast path
  * needs.  Mirrors the identical shim already linking in fdo_flow_offload.c.
  */
@@ -100,7 +100,7 @@ int dpaa_alloc_offload_tx_fq_ics(struct net_device *dev, u16 ics_cred,
 /*
  * PER-PORT OFFLOAD FAMILY MASK (2026-08-21). IPv4 and IPv6 are selected
  * INDEPENDENTLY PER INTERFACE via the CLI `offload ipv4` / `offload ipv6`
- * knobs (the old single `offload ask` is removed). Userspace sends the mask
+ * knobs (the older global offload knob is removed). Userspace sends the mask
  * with FDO_CMD_ENGAGE (FDO_ATTR_FAMILY_MASK); a successful engage records it
  * here keyed by hardware port id. Flow admission
  * (fdo_hw_flow_family_ok) consults the TRUE INGRESS port's mask — never the
@@ -109,7 +109,7 @@ int dpaa_alloc_offload_tx_fq_ics(struct net_device *dev, u16 ics_cred,
  *
  * The unified 46-byte dual-lane scheme/table (F-224/F-225) is family-neutral
  * and always programmed at engage regardless of the mask; the mask only gates
- * which families ask.ko publishes flow records for. Index is hw_port_id
+ * which families fdo.ko publishes flow records for. Index is hw_port_id
  * (sparse 0x08..0x27, < 64). Default 0 = no family (a port not engaged, or
  * engaged with an explicit family, is set before its first flow).
  */
@@ -166,8 +166,8 @@ static u8 fdo_hw_port_family_get(u8 hw_port_id)
 
 /*
  * T-M6-7.1 NAT offload arming gate. Default OFF: NAT/PAT flows fail closed to
- * software (the shipping contract). When set (modprobe ask nat44_offload=1) the
- * preflight stops rejecting the NAT action classes and ask.ko populates the
+ * software (the shipping contract). When set (modprobe fdo nat44_offload=1) the
+ * preflight stops rejecting the NAT action classes and fdo.ko populates the
  * F-230 FE-VM rewrite opcodes. This is a silicon-experiment switch for the
  * S0..S3 gates; the fused-opcode encoding is UNPROVEN on 210.10.1, so this MUST
  * stay 0 in any shipping image until S1..S3 pass. A per-interface CLI knob
@@ -294,7 +294,7 @@ bool fdo_hw_nat66_offload_armed(void)
 EXPORT_SYMBOL_GPL(fdo_hw_nat66_offload_armed);
 
 /*
- * VLAN pop/push is an automatic capability of ASK-engaged ports. Routed and
+ * VLAN pop/push is an automatic capability of FDO-engaged ports. Routed and
  * bridge records carry inline FE actions; disabling this gate withdraws those
  * records without re-engaging ports or disturbing unrelated ehash owners.
  */
@@ -499,7 +499,7 @@ static const struct kernel_param_ops fdo_pppoe_offload_ops = {
 };
 module_param_cb(pppoe_offload, &fdo_pppoe_offload_ops, &fdo_pppoe_offload, 0644);
 MODULE_PARM_DESC(pppoe_offload,
-		 "PPPoE session decap/encap FMan hardware offload on ASK-engaged ports (default 1; 0 closes admission and withdraws identified records)");
+		 "PPPoE session decap/encap FMan hardware offload on FDO-engaged ports (default 1; 0 closes admission and withdraws identified records)");
 
 bool fdo_hw_pppoe_offload_armed(void)
 {
@@ -672,7 +672,7 @@ MODULE_PARM_DESC(egress_fq_ics,
 		 "Intra-WQ DRR credit for each per-flow TX FQ (0 = QMan default, max 0x7fff)");
 
 /*
- * Per-offloaded-port record.  Under the board substrate ask.ko owns no
+ * Per-offloaded-port record.  Under the board substrate fdo.ko owns no
  * private CC tree / KG scheme / pre-netdev hook — the CC tree lives in
  * CR-007 (2026-07-27): Fork-A shadow/HM bookkeeping removed. The FE-VM
  * ehash path (Fork-B) manages its own flow keys via fdo_fe_flow_insert/remove().
@@ -712,7 +712,7 @@ struct fdo_hw_pcd {
 	 * ceiling on the shared queue-0 TX FQ). dpaa_alloc_offload_tx_fq()
 	 * (board patch F-199) allocates one such FQ per netdev on that
 	 * netdev's own QMan channel; the FQ lives in the netdev's
-	 * dpaa_fq_list and is freed by fsl_dpa on teardown, so ask.ko only
+	 * dpaa_fq_list and is freed by fsl_dpa on teardown, so fdo.ko only
 	 * caches the resolved FQID (never destroys it). Direct-mapped by
 	 * ifindex % FDO_HW_NOCONF_SLOTS; a collision falls back to a fresh
 	 * alloc without caching (correctness over reuse; impossible with the
@@ -805,7 +805,7 @@ static void fdo_hw_ceetm_trans_set_locked(struct fdo_hw_pcd *h, u32 ifindex,
 
 /* G10 software-qdisc bypass guard: tracks ifindexes currently running a
  * non-offload software egress qdisc (cake, fq_codel root, non-offload htb,
- * tbf, netem) or egress tcx/clsact filter so ASK2 fails closed to SW. */
+ * tbf, netem) or egress tcx/clsact filter so FDO fails closed to SW. */
 #define FDO_SOFT_QDISC_MAX	32
 static DEFINE_SPINLOCK(fdo_soft_qdisc_lock);
 static u32 fdo_soft_qdisc_ifindexes[FDO_SOFT_QDISC_MAX];
@@ -1354,7 +1354,7 @@ out:
 	return rc;
 }
 
-/* Read-only /sys/module/ask/parameters/g4_stats exposing per-class kgse_spc. */
+/* Read-only /sys/module/fdo/parameters/g4_stats exposing per-class kgse_spc. */
 static int fdo_g4_stats_get(char *buf, const struct kernel_param *kp)
 {
 	struct fdo_hw_pcd *h = fdo_hw_pcd_inst;
@@ -1825,14 +1825,14 @@ EXPORT_SYMBOL_GPL(fdo_hw_flow_get_sink_fqid);
  * re-architecture retired the inline FE-VM VLAN emitter and moved VLAN
  * pop/push to a CC-leaf AD -> combined VLAN HMTD (a separate HM engine, not
  * the FE-VM), so the freeze cannot recur (silicon-validated R4c-2/R4c-3; see
- * fdo_vlan_cc.c and plans/ASK2-VLAN-REARCH.md). fdo_fe_flow_insert() now
+ * fdo_vlan_cc.c and plans/FDO-VLAN-REARCH.md). fdo_fe_flow_insert() now
  * rejects any VLAN flow with -EOPNOTSUPP; the FE-VM never touches a VLAN frame.
  *
  * The probe itself is kept as a general-purpose read-only backlog inspector
  * for ANY per-port no-confirm TX FQ (routed/NAT/VLAN). qman_query_fq_np()
  * reads the FQD's non-programmable fields including frm_cnt (frames
  * enqueued-not-dequeued = backlog) and state. Writing 1 to
- * /sys/module/ask/parameters/fq_probe walks the cached per-port no-confirm FQs
+ * /sys/module/fdo/parameters/fq_probe walks the cached per-port no-confirm FQs
  * and logs each FQ's live state + backlog.
  *
  * Interpretation while inspecting a suspect flow:
@@ -2011,8 +2011,8 @@ static struct fdo_hw_port *fdo_hw_port_slot_get(struct fdo_hw_pcd *h,
  * teardown reverts any port left engaged.  M1 carries no classification
  * semantics and is NOT wired to a traffic path - this is control-plane
  * plumbing only (the traffic-carrying engage is blocked on M2 AC_CC
- * disposition).  Triggered manually via /sys/kernel/debug/ask/offload; M7
- * routes `set system offload ask` here.
+ * disposition).  Triggered manually via /sys/kernel/debug/fdo/offload; M7
+ * routes `set interfaces ethernet eth<n> offload fdo` here.
  *
  * @from_flow: the caller is the lazy flowtable REPLACE path
  * (fdo_hw_port_bind()). It may only (re)arm a port the operator has enabled,
@@ -2120,7 +2120,7 @@ static int fdo_hw_offload_engage_profile(u8 hw_port_id,
 	 * and is unaffected; the CC MISS disposition is already per-ingress-port
 	 * via fman_pcd_resolve_miss_fqid() inside fman_pcd_fe_engage().
 	 */
-	/* Keep ASK's callbacks and owners resident until the port is cleanly
+	/* Keep FDO's callbacks and owners resident until the port is cleanly
 	 * disengaged. An engage error may have left hardware state behind. */
 	if (!try_module_get(THIS_MODULE)) {
 		rc = -ENODEV;
@@ -2530,7 +2530,7 @@ int fdo_hw_offload_disengage(u8 hw_port_id)
 	/*
 	 * Hold FE ownership from the busy check through dependent teardown.
 	 * The callback closes admission and removes punt/CC state before FE
-	 * disarm; a preflight -EBUSY leaves the entire ASK state unchanged.
+	 * disarm; a preflight -EBUSY leaves the entire FDO state unchanged.
 	 */
 	transition = (struct fdo_hw_fe_transition) {
 		.hw = h, .port = p, .port_id = hw_port_id,
@@ -2652,7 +2652,7 @@ EXPORT_SYMBOL_GPL(fdo_hw_offload_disengage_admin);
 /* ------------------------------------------------------------------------- */
 
 /*
- * Under the board substrate ask.ko owns no fman_pcd_cc_node objects (the
+ * Under the board substrate fdo.ko owns no fman_pcd_cc_node objects (the
  * CC tree lives inside fsl_dpa.ko, addressed by (struct fman *, port_id)),
  * so these per-port node accessors always return NULL.  Kept as ABI stubs
  * until the consumers/tests that still name them are cleaned up in Stage C.
@@ -2712,7 +2712,7 @@ int fdo_hw_port_unbind(u8 port_id)
 EXPORT_SYMBOL_GPL(fdo_hw_port_unbind);
 
 /*
- * T-M6-8 R4c-3: re-assert the FE-VM ehash graft on an ASK-engaged port after
+ * T-M6-8 R4c-3: re-assert the FE-VM ehash graft on an FDO-engaged port after
  * the VLAN CC tree that was fronting it is torn down.
  *
  * Historically, while VLAN CC flows existed, fdo_vlan_cc grafted the port to a
@@ -2748,7 +2748,7 @@ int fdo_hw_fe_reengage(u8 hw_port_id)
 			break;
 		}
 	}
-	/* Only re-assert on a port ASK actually has engaged. An L2_DA (bridge)
+	/* Only re-assert on a port FDO actually has engaged. An L2_DA (bridge)
 	 * port has no VLAN CC tree to restore from, and a routed re-engage
 	 * would swap its L2 table for a routed one under live bridge records
 	 * (B7b run 2026-10-19: every later 16-byte L2 add failed -EINVAL). */
@@ -2871,9 +2871,9 @@ static bool fdo_hw_port_slot_available(struct fdo_hw_pcd *h, u8 port_id)
 }
 
 /*
- * Map an ASK flow netdev ifindex to its ingress BMI hwport id via the board
+ * Map an FDO flow netdev ifindex to its ingress BMI hwport id via the board
  * resolver chain.  Returns -ENODEV for a non-DPAA / unknown ifindex (the
- * graceful SW-fallback signal).  ASK offload flows on this single-image board
+ * graceful SW-fallback signal).  FDO offload flows on this single-image board
  * live in the init namespace.
  */
 static int fdo_hw_resolve_iif_port(u32 ifindex, u8 *port_id)
@@ -2903,7 +2903,7 @@ static int fdo_hw_resolve_iif_port(u32 ifindex, u8 *port_id)
 }
 
 /*
- * Map an ASK flow egress netdev ifindex to its TX QMan FQID (queue 0).
+ * Map an FDO flow egress netdev ifindex to its TX QMan FQID (queue 0).
  * Returns -ENODEV for a non-DPAA / unknown ifindex.
  *
  * CR-013 (2026-09-15): @allow_alloc gates the COLD-CACHE path
@@ -3124,7 +3124,7 @@ static int fdo_hw_resolve_oif_fqid(u32 ifindex, u32 classid, u32 flow_hash,
  * nf_flow_table_offload_setup()). PROVE_LOCKING correctly flags the
  * resulting circular lock-order chain -- found 2026-09-14 on the very first
  * hardware flow install during normal board setup, not even under
- * deliberate stress (plans/ASK2-MASTER-PLAN.md CR-012).
+ * deliberate stress (plans/FDO-MASTER-PLAN.md CR-012).
  *
  * The noconf_tx[] cache already exists to allocate each egress port's FQ
  * only once (T-M7-2 S4); this warms that cache from a genuinely safe
@@ -4042,7 +4042,7 @@ int fdo_hw_flow_preflight(const struct fdo_flow_key *key,
 	 * is not on the eth0 management port. Disarmed (default) it fails
 	 * closed to software exactly as before -- byte-identical shipping
 	 * behaviour. The F-230 FE-VM NAT emitter is likewise dormant unless
-	 * ask.ko populates action.nat_* (only done when armed).
+	 * fdo.ko populates action.nat_* (only done when armed).
 	 *
 	 * Routed VLAN edits use inline FE actions in ehash records. Admit them
 	 * only when the VLAN gate is armed on the ingress port.
@@ -4446,7 +4446,7 @@ static int fdo_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 				memset(&h->noconf_tx[slot_idx], 0,
 				       sizeof(h->noconf_tx[slot_idx]));
 			} else {
-				/* Keep netdev_hold + pin ask.ko so dpaa_remove
+				/* Keep netdev_hold + pin fdo.ko so dpaa_remove
 				 * blocks in netdev_wait_allrefs_any() instead of
 				 * freeing TX FQs still targeted by FMan records. */
 				h->noconf_tx[slot_idx].retained = true;

@@ -116,7 +116,7 @@ def test_f266_parser_load_follows_rm_pen_rule(tree):
     assert "(FMAN_PCD_PUNT_BASE_LABEL * 2)" in pcd_c
     code = pcd_c.split("fman_pcd_punt_code[] = {", 1)[1].split("};", 1)[0]
     words = [w.strip() for w in code.replace("\n", " ").split(",") if w.strip()]
-    # fmc --sp_only -t 0x20 output of specs/reference/ask2-sp/ctl_punt.xml,
+    # fmc --sp_only -t 0x20 output of specs/reference/fdo-sp/ctl_punt.xml,
     # loaded live on .156 on 2026-10-20.
     assert words == [
         "0x0000b78a", "0x00da0007", "0x00000000", "0x00004031",

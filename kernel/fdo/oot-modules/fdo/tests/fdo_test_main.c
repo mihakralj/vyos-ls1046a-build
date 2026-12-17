@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - kunit suite registration (PR4 / M0.4)
+ * FDO - kunit suite registration (PR4 / M0.4)
  *
  * The harness module fdo_kunit.ko is built only when
  * CONFIG_NET_FDO_KUNIT_TEST is enabled. Loading it registers every
- * ASK kunit suite via kunit_test_suites(). Results are printed to
+ * FDO kunit suite via kunit_test_suites(). Results are printed to
  * dmesg in KTAP format and surfaced through /sys/kernel/debug/kunit/
  * when the kernel is booted with kunit=enable.
  *
@@ -48,6 +48,6 @@ kunit_test_suites(&fdo_dummy_suite, &fdo_flow_suite,
   &fdo_flow_offload_suite, &fdo_genl_suite,
   &fdo_hw_pcd_suite, &fdo_bridge_suite);
 
-MODULE_AUTHOR("ASK2 contributors");
-MODULE_DESCRIPTION("ASK2 kunit test harness");
+MODULE_AUTHOR("FDO contributors");
+MODULE_DESCRIPTION("FDO kunit test harness");
 MODULE_LICENSE("GPL v2");

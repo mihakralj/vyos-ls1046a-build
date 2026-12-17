@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# PPPoE resource gates (plans/ASK2-PPPOE-OFFLOAD-PLAN.md, gate "Resources"): fragment-pool
-# exhaustion and the long mixed-size soak. ASK2 DUT only. The rig must already carry the PPPoE
+# PPPoE resource gates (plans/FDO-PPPOE-OFFLOAD-PLAN.md, gate "Resources"): fragment-pool
+# exhaustion and the long mixed-size soak. FDO DUT only. The rig must already carry the PPPoE
 # session used by testrig-pppoe-churn.sh: DUT pppoe10 (MTU 1492) <-> gen1 concentrator CONC,
 # gen2 (GEN2_IP) behind DUT eth4, return routes in place.
 #
@@ -28,7 +28,7 @@
 # Exit: 0 PASS, 1 FAIL, 2 setup error.
 set -u
 . "$(dirname "$0")/testrig-env.sh"
-rig_require ASK2_DUT GEN1 GEN2
+rig_require FDO_DUT GEN1 GEN2
 MODE=${MODE:-fragpool}
 case $MODE in
   fragpool) DURATION=${DURATION:-60}; RATE=${RATE:-0}; THREADS=${THREADS:-2} ;;
@@ -43,7 +43,7 @@ if [ -n "$RIG_NS" ]; then IFG=$GEN_IF_NS; NSX="ip netns exec $RIG_NS "; else IFG
 
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
 RUN_ON=${RUN_ON:-agent}
-dut(){ ssh -n $SSHO $RIG_SSHK "$ASK2_DUT" "$1"; }
+dut(){ ssh -n $SSHO $RIG_SSHK "$FDO_DUT" "$1"; }
 # generator commands go in on stdin and run as root (inside RIG_NS when set)
 g1(){ ssh $SSHO $RIG_SSHK "$GEN1" "sudo ${NSX}bash -s" <<< "$1"; }
 if [ "$RUN_ON" = dell2 ]; then

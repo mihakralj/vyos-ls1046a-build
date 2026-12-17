@@ -1,7 +1,7 @@
 #!/bin/bash
 # ci-lead-regression-gate.sh — T-OA-G1 host-side lead regression gate.
 #
-# Runs the fast, deterministic host checks protecting ASK2's lead features
+# Runs the fast, deterministic host checks protecting FDO's lead features
 # and Milestone 1 release-contract invariants:
 #   - Kernel fixup gate (bin/test-fixups.sh)
 #   - G7 Track 0 Suricata/NFQUEUE guard (vyos-1x-062)
@@ -62,12 +62,12 @@ pytest -p pytester -q --noconftest \
   tests/test_milestone1_gates.py \
   tests/fan_configuration.py \
   tests/show_hardware_fan.py \
-  tests/vpp_ask_mutex.py \
+  tests/vpp_fdo_mutex.py \
   tests/vpp_dpaa_mtu.py \
   tests/wireguard_psk_policy.py \
   tests/test_crypto_inventory.py \
   tests/fman_port_recover_offset.py \
-  tests/ask_check_klog.py
+  tests/fdo_check_klog.py
 pytest -p pytester -q --noconftest \
   tests/_harness_tests.py \
   -k "not test_dhcp_options_preserve_authoritative_isolated_server"

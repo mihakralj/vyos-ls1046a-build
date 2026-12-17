@@ -7,7 +7,7 @@
 # Never run while the A8 soak owns the rig.
 set -u
 . "$(dirname "$0")/testrig-env.sh"
-DUT=${DUT:-$(rig_dut ask2)} || exit 2
+DUT=${DUT:-$(rig_dut fdo)} || exit 2
 rig_require GEN1; rig_require GEN2
 STEPS=${STEPS:-"1280 2500 3600 1500"}
 GEN2_IP=${GEN2_IP:-10.99.2.113}; SRC_IP=${SRC_IP:-10.99.1.112}
@@ -51,5 +51,5 @@ for m in $STEPS; do
   chk "muram-$m" "$(used)" "$BASE"
 done
 chk kernel-errors "$(kerr)" "$K0"
-d "sudo ask-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
+d "sudo fdo-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
 echo "RESULT mtu-steps failures=$fail"; exit $((fail>0))

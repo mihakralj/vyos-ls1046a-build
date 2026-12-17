@@ -7,7 +7,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CTL_XML = ROOT / "specs/reference/ask2-sp/ctl_punt.xml"
+CTL_XML = ROOT / "specs/reference/fdo-sp/ctl_punt.xml"
 
 
 def _pcd_c(ktree: Path | None = None) -> Path:

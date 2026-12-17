@@ -14,12 +14,12 @@ def campaign(path):
     profile = {"duration": 32, "repetitions": 3, "streams": 8}
     (path / "protocol.json").write_text(json.dumps(profile))
     (path / "battery.json").write_text(json.dumps({
-        "repetitions": 3, "platforms": {"ask2": "VyOS", "vendor": "OpenWrt"},
+        "repetitions": 3, "platforms": {"fdo": "VyOS", "vendor": "OpenWrt"},
         "rows": [{"name": "unicast", "status": "pending"},
                  {"name": "wireguard", "status": "blocked", "reason": "drain gate"}],
         "trials": [{"row": "unicast", "column": "up-v4", "rep": rep,
                     "board": board, "cell": "unicast-v4", "bidir": 0}
-                   for rep in range(1, 4) for board in ("ask2", "vendor")],
+                   for rep in range(1, 4) for board in ("fdo", "vendor")],
     }))
     return profile
 
@@ -28,7 +28,7 @@ def pair(path, profile, rep, one, two):
     (path / f"pair-unicast-up-v4-r{rep}.json").write_text(json.dumps({
         "profile": profile,
         "measurements": [
-            {"board": "ask2", "gbps": one, "cell": "unicast-v4", "verdict": "HW"},
+            {"board": "fdo", "gbps": one, "cell": "unicast-v4", "verdict": "HW"},
             {"board": "vendor", "gbps": two, "cell": "unicast-v4", "verdict": "HW"},
         ],
     }))

@@ -8,8 +8,8 @@
 # LS1046A SoC. It accelerates AES/SHA/3DES/HMAC/RSA/RNG via Job Ring (JR)
 # descriptors submitted from the kernel crypto API. Kernel IPsec (xfrm)
 # uses it through that API when a CAAM driver wins algorithm selection;
-# ASK2 ESP offload (xfrmdev_ops) is not wired yet
-# (plans/ASK2-IPSEC-OFFLOAD-PLAN.md).
+# FDO ESP offload (xfrmdev_ops) is not wired yet
+# (plans/FDO-IPSEC-OFFLOAD-PLAN.md).
 #
 # Reports:
 #   - SoC presence (DT compatible, CAAM controller MMIO node)

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - neigh subsystem: NETEVENT_NEIGH_UPDATE notifier (T-M6-3)
+ * FDO - neigh subsystem: NETEVENT_NEIGH_UPDATE notifier (T-M6-3)
  *
- * Single owner of neighbour events for the ASK offload, mirroring the mainline
+ * Single owner of neighbour events for FDO offload, mirroring the mainline
  * HW-offload pattern (mlx5e_rep_neigh, nfp): the notifier lives here, the flow
  * layer is a consumer driven through two entry points.
  *

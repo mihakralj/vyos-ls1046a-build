@@ -311,12 +311,12 @@ static void module_put(void *module) { assert(module); }
 #include "nf_flow_destroy_body.h"
 
 #define ECHO_CONTINUE 42
-static int ask_echo_filter(bool have_meta_iif, struct net_device *ingress_dev,
+static int fdo_echo_filter(bool have_meta_iif, struct net_device *ingress_dev,
 			   struct net_device *egress_dev, u32 true_iif,
 			   struct flow_cls_offload *f)
 {
 	(void)f;
-#include "ask_echo_filter_body.h"
+#include "fdo_echo_filter_body.h"
 	return ECHO_CONTINUE;
 }
 
@@ -391,23 +391,23 @@ static void xa_erase(struct xarray *xa, unsigned long cookie)
 }
 static unsigned long msecs_to_jiffies(unsigned int ms) { return ms; }
 #define time_before(a, b) ((long)((a) - (b)) < 0)
-#include "ask_delay_body.h"
+#include "fdo_delay_body.h"
 
 struct fdo_flow { u64 generation; };
 struct fdo_flow_table { int unused; };
-static struct fdo_flow_table ask_table;
+static struct fdo_flow_table fdo_table;
 static struct fdo_flow old_owner = { .generation = 7 };
 static u64 old_cookie;
 static bool old_owner_present;
 static struct fdo_flow *fdo_flow_lookup(struct fdo_flow_table *t, u64 cookie)
 {
-	assert(t == &ask_table);
+	assert(t == &fdo_table);
 	return old_owner_present && cookie == old_cookie ? &old_owner : NULL;
 }
 static bool fdo_flow_gen_is_current(struct fdo_flow_table *t, u64 cookie,
 				    u64 generation)
 {
-	assert(t == &ask_table && cookie == old_cookie);
+	assert(t == &fdo_table && cookie == old_cookie);
 	assert(generation == old_owner.generation);
 	return false; /* retained, tombstoned owner */
 }
@@ -419,24 +419,24 @@ static void fdo_fallback_inc(enum fdo_fallback_reason reason)
 {
 	(void)reason;
 }
-#include "ask_retained_body.h"
+#include "fdo_retained_body.h"
 
-static int ask_early_delay_guard(struct flow_cls_offload *f)
+static int fdo_early_delay_guard(struct flow_cls_offload *f)
 {
-	struct fdo_flow_table *t = &ask_table;
+	struct fdo_flow_table *t = &fdo_table;
 	int rc;
 
-#include "ask_early_delay_body.h"
+#include "fdo_early_delay_body.h"
 	return ECHO_CONTINUE;
 }
 
-static int ask_dedup_guard(struct net_device *ingress_dev,
+static int fdo_dedup_guard(struct net_device *ingress_dev,
 			   struct flow_cls_offload *f)
 {
-	struct fdo_flow_table *t = &ask_table;
+	struct fdo_flow_table *t = &fdo_table;
 
 	(void)ingress_dev;
-#include "ask_dedup_body.h"
+#include "fdo_dedup_body.h"
 	return ECHO_CONTINUE;
 }
 
@@ -467,15 +467,15 @@ static int add_callback(int type, void *data, void *priv)
 	assert(type == TC_SETUP_CLSFLOWER && f->command == FLOW_CLS_REPLACE);
 	dir = f->cookie == (unsigned long)&add->flow->tuplehash[0].tuple ? 0 : 1;
 	assert(f->cookie == (unsigned long)&add->flow->tuplehash[dir].tuple);
-	rc = ask_early_delay_guard(f);
+	rc = fdo_early_delay_guard(f);
 	if (rc != ECHO_CONTINUE)
 		return rc;
-	rc = ask_echo_filter(rule->have_meta_iif, block->dev, rule->egress_dev,
+	rc = fdo_echo_filter(rule->have_meta_iif, block->dev, rule->egress_dev,
 			     rule->true_iif, f);
 	if (rc == ECHO_CONTINUE) {
 		add->owner_calls[dir]++;
 		if (dir == FLOW_OFFLOAD_DIR_ORIGINAL && add->retained_owner) {
-			rc = ask_dedup_guard(block->dev, f);
+			rc = fdo_dedup_guard(block->dev, f);
 			if (rc != ECHO_CONTINUE)
 				return rc;
 		}
@@ -593,10 +593,10 @@ static struct add_observation run_add_case(bool owner_success,
 	devices[0] = &a;
 	devices[1] = &b;
 	devices[2] = &vlan;
-	assert(ask_echo_filter(true, &a, &b, vlan.ifindex, &cls) == ECHO_CONTINUE);
-	assert(ask_echo_filter(true, &b, &a, vlan.ifindex, &cls) != ECHO_CONTINUE);
-	assert(ask_echo_filter(false, &b, &b, 0, &cls) != ECHO_CONTINUE);
-	assert(ask_echo_filter(false, &a, &b, 0, &cls) == ECHO_CONTINUE);
+	assert(fdo_echo_filter(true, &a, &b, vlan.ifindex, &cls) == ECHO_CONTINUE);
+	assert(fdo_echo_filter(true, &b, &a, vlan.ifindex, &cls) != ECHO_CONTINUE);
+	assert(fdo_echo_filter(false, &b, &b, 0, &cls) != ECHO_CONTINUE);
+	assert(fdo_echo_filter(false, &a, &b, 0, &cls) == ECHO_CONTINUE);
 	init_callbacks(&table, reverse_order ? &cb_b : &cb_a,
 		       reverse_order ? &cb_a : &cb_b);
 	add_rules[0] = &rules[0];

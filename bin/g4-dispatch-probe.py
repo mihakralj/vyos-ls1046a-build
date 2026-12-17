@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""G4 multi-table dispatch probe (plans/ASK2-MASTER-PLAN.md §3.1 G4).
+"""G4 multi-table dispatch probe (plans/FDO-MASTER-PLAN.md §3.1 G4).
 
 Runs on the DUT as root. Reads and writes FMan1 KeyGen schemes, KeyGen port
 scheme partitions, the per-port parser soft-sequence attachments and the
 parser code RAM through /dev/mem, so a second KeyGen scheme can be steered to
 by a soft-parser routine (`$nia = KG | DIRECT | scheme`) on one port while the
-port's production ASK2 scheme keeps running. Lab tool: never run it on eth0,
-never while ask.ko is engaging or disengaging a port (the KeyGen indirect
+port's production FDO scheme keeps running. Lab tool: never run it on eth0,
+never while fdo.ko is engaging or disengaging a port (the KeyGen indirect
 window is shared with the kernel), and cold boot after an experiment.
 
 Every write is read back. Writes that replace state save the previous value
@@ -26,7 +26,7 @@ Commands
   muram OFF [N]                  read N words of MURAM at OFF
   muram-set OFF W0 [W1 ...]      write MURAM words; only inside an allocation the
                                  experiment owns (rows 1..15 of a port's 256-byte
-                                 FE scaffold at FMBM_RCCB are unused by ASK2)
+                                 FE scaffold at FMBM_RCCB are unused by FDO)
   restore                        undo every saved change, newest first
 
 Result 2026-11-09 (.106, image 2026.11.08-2238, cold boot): a soft-parser
@@ -34,7 +34,7 @@ routine that writes `$nia = 0x480300 | scheme` sends a protocol class to its
 own KeyGen scheme with no LCV/match-vector change; with schemes at CCOBASE 1
 and 2 and nodes at RCCB+16/+32, TCP (scheme 3, row 0), UDP (row 1, HIT) and
 ESP (row 2, 38-byte table, MISS to the PCD FQ) ran concurrently on eth3, and
-`restore` left `pcd-snapshot diff` clean. See plans/ASK2-MASTER-PLAN.md G4.
+`restore` left `pcd-snapshot diff` clean. See plans/FDO-MASTER-PLAN.md G4.
 """
 import json
 import mmap
@@ -253,7 +253,7 @@ def main(a):
         print(f"{off:05x}: " + " ".join(f"{mm.r(4 * i):08x}" for i in range(n)))
     elif cmd == "muram-set":
         # Only for offsets inside an allocation the experiment owns (e.g. a
-        # port's 256-byte FE scaffold at RCCB, rows 1..15 unused by ASK2).
+        # port's 256-byte FE scaffold at RCCB, rows 1..15 unused by FDO).
         off = num(a[1])
         words = [num(x) for x in a[2:]]
         if off % 4 or off + 4 * len(words) > 0x60000:

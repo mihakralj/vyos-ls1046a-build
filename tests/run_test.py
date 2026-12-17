@@ -77,7 +77,7 @@ def remote_command(bench, root, suite, extra, digest="", test_files=()):
     protected = {"ASK_TRANSPORT", "ASK_LAB_DUT", "ASK_DUT_KIND", "ASK_RUNNER_ROLE",
                  "ASK_RUNNER_NETNS", "ASK_SUITE_SHA256", "ASK_SSH_KNOWN_HOSTS"}
     settings = {name: value for name, value in os.environ.items()
-                if name in {"K", "ARGS"} or (name.startswith("ASK_") and name not in protected
+                if name in {"K", "ARGS"} or (name.startswith(("ASK_", "FDO_")) and name not in protected
                     and "_SSH_" not in name and not name.endswith(("PASSWORD", "TOKEN", "SECRET", "PRIVATE_KEY")))}
     settings.update({"ASK_RUNNER_ROLE": "wan", "ASK_RUNNER_NETNS": bench.dut["namespace"],
                      "ASK_SUITE_SHA256": digest, "ASK_SSH_KNOWN_HOSTS": str(suite / "known_hosts")})

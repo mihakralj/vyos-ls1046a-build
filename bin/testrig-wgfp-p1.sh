@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# testrig-wgfp-p1.sh — WireGuard fast path phase P1 (plans/ASK2-WIREGUARD-FASTPATH-PLAN.md):
+# testrig-wgfp-p1.sh — WireGuard fast path phase P1 (plans/FDO-WIREGUARD-FASTPATH-PLAN.md):
 # how many frames per second can the CPUs drain from QMan frame queues without building an sk_buff,
 # when FMan flow records enqueue matching frames straight to software-owned queues?
 #
 # Needs an image with kernel patch 4013 (dpaa_wgfp.c, debugfs /sys/kernel/debug/dpaa_wgfp) on .185 with
-# ASK engaged on eth3 (production config: `offload ipv4`). Quiesce the board first: the sink records
+# FDO engaged on eth3 (production config: `offload ipv4`). Quiesce the board first: the sink records
 # cannot be removed one by one (debugfs `del` only covers table 0), so REBOOT .185 AFTER the run.
 #
 #   dell1 (pktgen, FLOWS udp flows 10.99.1.112:10000+k -> 10.99.2.113:9000)
@@ -19,7 +19,7 @@
 set -u
 SINKS=${SINKS:-4}; FLOWS=${FLOWS:-16}; TOUCH=${TOUCH:-2}; SECS=${SECS:-8}; SIZE=${SIZE:-1434}
 PPS_LIST=${PPS_LIST:-"100000 300000 500000 700000 0"}; TBLS=${TBLS:-"0 2 3"}
-OUT=${OUT:-/mnt/builds/ask2-review/oracle/wgfp-p1-$(date +%Y%m%d-%H%M).csv}
+OUT=${OUT:-${RIG_OUT:-$HOME/testrig/out}/wgfp-p1-$(date +%Y%m%d-%H%M).csv}
 cd "$(dirname "$0")/.." || exit 1
 DUT=vyos@192.168.1.185
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
@@ -42,7 +42,7 @@ mapfile -t FQIDS < <(dut "sudo cat $DBG/stats" | sed -n 's/.*fqid=0x\([0-9a-f]*\
 [ ${#FQIDS[@]} -eq "$SINKS" ] || fail "expected $SINKS sink fqids, got ${#FQIDS[@]}"
 echo "sink fqids: ${FQIDS[*]}"
 
-# 50-byte dual-lane key (ask_internal.h ASK_FE_KEY_SIZE_DUAL): family 0x40 | src | dst | 32 zero (v6 lane) |
+# 50-byte dual-lane key (fdo_internal.h FDO_FE_KEY_SIZE_DUAL): family 0x40 | src | dst | 32 zero (v6 lane) |
 # proto | sport | dport | VID (0) | PPPoE session (0)
 SIP=0a630170; DIP=0a630271; ZERO32=$(printf '00%.0s' $(seq 1 32))
 for k in $(seq 0 $((FLOWS-1))); do
@@ -64,7 +64,7 @@ printf '%-9s %-10s %-12s %-10s %-12s %-8s %s\n' req offered tx delivered fps_del
 for pps in $PPS_LIST; do
   dut "echo reset | sudo tee $DBG/ctl >/dev/null"
   c0=$(cpustat)
-  res=$(DUT_KIND=ask2 FLOWS=$FLOWS THREADS=4 bin/testrig-pktgen.sh trial port-v4 $SIZE $pps $SECS 2>&1 | tail -1)
+  res=$(DUT_KIND=fdo FLOWS=$FLOWS THREADS=4 bin/testrig-pktgen.sh trial port-v4 $SIZE $pps $SECS 2>&1 | tail -1)
   c1=$(cpustat)
   s=$(stats)
   off=$(echo "$res" | sed -n 's/.*offered=\([0-9]*\).*/\1/p'); tx=$(echo "$res" | sed -n 's/.* tx=\([0-9]*\).*/\1/p')

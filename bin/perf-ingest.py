@@ -7,8 +7,8 @@ and maps each cell name to a catalogue test_id through the driver column of
 perf/catalogue.csv ("... testrig-offload-quick.sh <cell>").
 
 Usage:
-  bin/perf-ingest.py --csv RESULT.csv --dut-os ask2|owrt|opns --dut-host vyos@192.168.1.185 \\
-      --image 2026.10.25-2342-rolling --campaign ask2-t0-20261026 --tier T0 \\
+  bin/perf-ingest.py --csv RESULT.csv --dut-os fdo|owrt|opns --dut-host vyos@192.168.1.185 \\
+      --image 2026.10.25-2342-rolling --campaign fdo-t0-20261026 --tier T0 \\
       [--slot A|B] [--kernel K] [--boot cold|warm] [--raw-dir DIR] [--ref-os ... --ref-host ... --ref-image ...]
   bin/perf-ingest.py --check          # validate runs.csv / campaigns.csv shape only
 

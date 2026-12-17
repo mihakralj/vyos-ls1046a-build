@@ -80,7 +80,7 @@ stateDiagram-v2
 291 `Context_A_Stashing` · 292 `CPC_Stash_Enable` · 295 `Force_SFDR_Allocate` · 296 `Avoid_Blocking`
 (use for pool-channel FQs) · 297 `Hold_Active` · 298 `Lock_in_Cache`.
 
-> **ASK2:** flow FQs are created with `DEST_WQ` pointing at the consuming core's channel; **stashing**
+> **FDO:** flow FQs are created with `DEST_WQ` pointing at the consuming core's channel; **stashing**
 > (CONTEXT_A) prefetches the FD + frame head into L2 so the core sees a warm cache line — critical for
 > hitting line rate on the slow path. `Hold_Active`/`Avoid_Blocking` matter for pool-channel
 > load-balancing across the 4 cores.
@@ -162,7 +162,7 @@ DPAA1 lets you parallelise per-flow processing across cores and **restore order 
 - Windows (`ORPRWS` 32→4096; `OLWS` reject/32/RW/8192; `OA` auto-advance): early frames beyond the
   window → ERN (early-arrival reject); late frames below `OLWS` → accepted or ERN (late reject).
 
-> **ASK2:** if flow processing is spread across cores (RPS-style), an ORP on the egress FQ keeps TCP
+> **FDO:** if flow processing is spread across cores (RPS-style), an ORP on the egress FQ keeps TCP
 > from seeing reordering. Recommended: a **dedicated parked ORP FQD** (don't co-locate with an active
 > FQ) to avoid FQD-cache contention.
 
@@ -227,15 +227,15 @@ flowchart TD
   buffer budgets). Shaping is dual-rate (committed + excess) token bucket per channel; LNIs
   aggregate channels onto a sub-portal.
 
-> **ASK2:** CEETM is how you give the WAN port real HQoS (per-subscriber/per-class shaping) on the
+> **FDO:** CEETM is how you give the WAN port real HQoS (per-subscriber/per-class shaping) on the
 > egress side, instead of the flat 8-WQ scheduler. Size frame-mode CCGR thresholds conservatively per
 > port to protect both XSFDRs and BMan RX buffer pools.
 
 ---
 
-## 8. ASK2 relevance summary
+## 8. FDO relevance summary
 
-| QMan facility | ASK2 use |
+| QMan facility | FDO use |
 |---|---|
 | FQID selection (from PCD/KeyGen) | the offload picks the egress FQID per flow ([`fman-pcd.md`](fman-pcd.md)) |
 | CONTEXT_A stashing | warm-cache the core's slow-path receive |

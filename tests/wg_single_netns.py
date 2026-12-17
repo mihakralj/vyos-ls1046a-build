@@ -91,7 +91,7 @@ os.execvp('nsenter', ['nsenter', '-t', os.environ['NS_' + host.upper()], '-n'] +
         "GEN1": "gen@gen1",
         "GEN2": "gen@gen2",
         "DUT": "dut@dut",
-        "DUT_KIND": "ask2",
+        "DUT_KIND": "fdo",
         "RIG_KEY": "",
         "RIG_NS": "",
         "WG_STATE_PATH": str(work / "state"),

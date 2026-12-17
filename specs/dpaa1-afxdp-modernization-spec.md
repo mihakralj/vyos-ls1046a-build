@@ -14,19 +14,19 @@
 
 ## TL;DR
 
-1. **One driver core, one classifier API, one HW-accelerated AF_XDP stack — three consumer roles that consume it differently.** Shared substrate: two ops tables (`pcd_ops`, `qmgmt_ops`) installed per-`dpaa_priv`. `default` leaves them NULL (mainline behaviour); `vpp` populates them with UMEM-backed BMan pool + ZC RX/TX hooks; `ask` populates them with dynamic CC tree + Host Command reconfig hooks. RCU-NULL-safe — when no flavor module is loaded the driver is byte-identical to mainline.
+1. **One driver core, one classifier API, one HW-accelerated AF_XDP stack — three consumer roles that consume it differently.** Shared substrate: two ops tables (`pcd_ops`, `qmgmt_ops`) installed per-`dpaa_priv`. `default` leaves them NULL (mainline behaviour); `vpp` populates them with UMEM-backed BMan pool + ZC RX/TX hooks; `fdo` (FDO, formerly ASK2) populates them with dynamic CC tree + Host Command reconfig hooks. RCU-NULL-safe — when no flavor module is loaded the driver is byte-identical to mainline.
 
-2. **The hardware offloads (CC / HM / Policer / CEETM) are not VPP-only.** Each exposes a kernel-side consumer that benefits `default` and `ask` too: CC trees back kernel RPS or ASK2 flow steering; HM nodes hook into `NETIF_F_HW_VLAN_CTAG_*`; Policer profiles back tc/nftables ingress rate-limit offload; CEETM is QMan-silicon hierarchical egress shaping (the Linux tc-qdisc driver is NOT in mainline 6.18 and must be forward-ported from the NXP LSDK — see §5.7). **CLI policy (v5.13):** this spec delivers only the **kernel-side APIs** and their existing kernel-native interfaces (`ethtool -K`, sysfs, tc/nftables offload, module params). The **native VyOS CLI surfaces** — `set vpp settings hw-offload …`, `set system offload …`, `set qos policy shaper hardware …`, `set firewall … offload …` — are **DEFERRED to a separate, later "native VyOS CLI" phase** and are explicitly out of this spec's scope. In particular, VPP keeps its **existing** config/ops surface (`vppctl`/`startup.conf` + the already-shipped `set vpp settings interface ethX`); we do **not** add new `set vpp settings hw-offload …` verbs now. Every `set vpp settings hw-offload …` / `set system offload …` / `set qos policy shaper …` / `set firewall … offload` string elsewhere in this document denotes **target syntax for that future phase**, never a current deliverable. See `specs/vpp-dpaa1-ls1046a-spec.md` v0.3. **Amendment (2026-06-10, operator-directed):** `set system offload classify` is UN-deferred and SHIPPED — vyos-1x patch `vyos-1x-026-system-offload-classify.patch` (config-mode CLI → `ethtool -N` ntuple) + board patch `0109` (dpaa rxnfc → `fman_cc_tree_install()` bridge). The other CLI surfaces remain deferred.
+2. **The hardware offloads (CC / HM / Policer / CEETM) are not VPP-only.** Each exposes a kernel-side consumer that benefits `default` and `fdo` too: CC trees back kernel RPS or FDO flow steering; HM nodes hook into `NETIF_F_HW_VLAN_CTAG_*`; Policer profiles back tc/nftables ingress rate-limit offload; CEETM is QMan-silicon hierarchical egress shaping (the Linux tc-qdisc driver is NOT in mainline 6.18 and must be forward-ported from the NXP LSDK — see §5.7). **CLI policy (v5.13):** this spec delivers only the **kernel-side APIs** and their existing kernel-native interfaces (`ethtool -K`, sysfs, tc/nftables offload, module params). The **native VyOS CLI surfaces** — `set vpp settings hw-offload …`, `set system offload …`, `set qos policy shaper hardware …`, `set firewall … offload …` — are **DEFERRED to a separate, later "native VyOS CLI" phase** and are explicitly out of this spec's scope. In particular, VPP keeps its **existing** config/ops surface (`vppctl`/`startup.conf` + the already-shipped `set vpp settings interface ethX`); we do **not** add new `set vpp settings hw-offload …` verbs now. Every `set vpp settings hw-offload …` / `set system offload …` / `set qos policy shaper …` / `set firewall … offload` string elsewhere in this document denotes **target syntax for that future phase**, never a current deliverable. See `specs/vpp-dpaa1-ls1046a-spec.md` v0.3. **Amendment (2026-06-10, operator-directed):** `set system offload classify` is UN-deferred and SHIPPED — vyos-1x patch `vyos-1x-026-system-offload-classify.patch` (config-mode CLI → `ethtool -N` ntuple) + board patch `0109` (dpaa rxnfc → `fman_cc_tree_install()` bridge). The other CLI surfaces remain deferred.
 
 3. **FMan ucode 210 is a build dependency, not a runtime option.** U-Boot loads the 210 binary from SPI `mtd3` at SoC bring-up; the kernel inherits a fully-armed FMan with Parser/CC/KeyGen/HM/Policer/IPF/IPR available. The DPAA1 driver only consumes capabilities. Capabilities apply equally across all flavors.
 
-4. **The AF_XDP gap closes in three required phases plus four optional HW-offload phases.** M1 = `ndo_xsk_wakeup`. M2 = XSK-backed BMan pool. M3-3 = ZC RX/TX with qband mapping and cluster-aware NAPI pinning. M3-3b–e add CC, HM, Policer, CEETM. Acceptance bar: idle CPU < 10% on the main AF_XDP worker after M1; ≥ 7 Gbps single-stream IPv4 forwarding at < 5% kernel-net CPU per worker after M3-3. **M3-3 is NOT flavor-specific** — the ZC RX/TX datapath, qband mapping, and cluster-aware NAPI pinning all live in `kernel/common/patches/board/` (the dpaa flavor-ops contract plus `af_xdp_pool.ko`) and exercise identically on `default`, `vpp`, and `ask`. The ≥ 7 Gbps gate can therefore be measured on **any** flavor that brings up an AF_XDP socket on a 10G SFP+ port (eth3/eth4); historical "VPP-only" notes throughout this spec reflect the early test methodology (VPP's `af_xdp` plugin was the first usable XSK producer at hand) and are NOT an architectural constraint. The skbuf-path wins for `default` and `ask` are side-effect deliverables.
+4. **The AF_XDP gap closes in three required phases plus four optional HW-offload phases.** M1 = `ndo_xsk_wakeup`. M2 = XSK-backed BMan pool. M3-3 = ZC RX/TX with qband mapping and cluster-aware NAPI pinning. M3-3b–e add CC, HM, Policer, CEETM. Acceptance bar: idle CPU < 10% on the main AF_XDP worker after M1; ≥ 7 Gbps single-stream IPv4 forwarding at < 5% kernel-net CPU per worker after M3-3. **M3-3 is NOT flavor-specific** — the ZC RX/TX datapath, qband mapping, and cluster-aware NAPI pinning all live in `kernel/common/patches/board/` (the dpaa flavor-ops contract plus `af_xdp_pool.ko`) and exercise identically on `default`, `vpp`, and `fdo`. The ≥ 7 Gbps gate can therefore be measured on **any** flavor that brings up an AF_XDP socket on a 10G SFP+ port (eth3/eth4); historical "VPP-only" notes throughout this spec reflect the early test methodology (VPP's `af_xdp` plugin was the first usable XSK producer at hand) and are NOT an architectural constraint. The skbuf-path wins for `default` and `fdo` are side-effect deliverables.
 
 ---
 
 ## Milestone Tracker
 
-DPAA1 driver work is cross-consumer by construction (see §1.3, §7) — `default` / `vpp` / `ask` consumer roles all share the same kernel binary (single-image model, flavor split retired 2026-06-14); whether a given milestone *manifests behavior* for a consumer role depends solely on whether that role has a userspace consumer loaded (AF_XDP socket, VPP `af_xdp` plugin, ASK2 module). Status: **planned**, **in-progress**, **landed** (in-tree, patch-health-clean), **dut-validated**, **stub-landed**, **blocked**, **deferred**.
+DPAA1 driver work is cross-consumer by construction (see §1.3, §7) — `default` / `vpp` / `fdo` consumer roles all share the same kernel binary (single-image model, flavor split retired 2026-06-14); whether a given milestone *manifests behavior* for a consumer role depends solely on whether that role has a userspace consumer loaded (AF_XDP socket, VPP `af_xdp` plugin, FDO module). Status: **planned**, **in-progress**, **landed** (in-tree, patch-health-clean), **dut-validated**, **stub-landed**, **blocked**, **deferred**.
 
 The Notes column below carries the patch reference, commit SHA, and one-line outcome anchor.
 
@@ -71,13 +71,13 @@ The Notes column below carries the patch reference, commit SHA, and one-line out
 
 ## 1. Purpose and Scope
 
-Kernel-side changes to `drivers/net/ethernet/freescale/dpaa/` + FMan/QMan/BMan support code to modernize DPAA1 on LS1046A across all three VyOS consumer roles (`default` / `vpp` / `ask` — runtime-selected in the single image). The deliverable is a single kernel binary that:
+Kernel-side changes to `drivers/net/ethernet/freescale/dpaa/` + FMan/QMan/BMan support code to modernize DPAA1 on LS1046A across all three VyOS consumer roles (`default` / `vpp` / `fdo` — runtime-selected in the single image). The deliverable is a single kernel binary that:
 
 - Exposes a per-`dpaa_priv` flavor-ops abstraction (M0).
 - Implements `ndo_xsk_wakeup`, `XDP_SETUP_XSK_POOL`, advertises `NETDEV_XDP_ACT_XSK_ZEROCOPY`.
 - Restructures RX as per-CPU NAPI + dedicated BMan channels — improves *kernel skbuf RX*, not just AF_XDP.
 - Delivers true zero-copy RX/TX on AF_XDP via VPP-specific `af_xdp_pool.ko` (≥ 7 Gbps single-stream).
-- Exposes HW classification, header manipulation, ingress policing, egress shaping as **kernel APIs**. Each is independently consumable by `default` (RPS, `NETIF_F_HW_VLAN_CTAG_*`, tc/nftables offload, root qdisc), `vpp` (`set vpp settings hw-offload …`), `ask` (ASK2 flavor module).
+- Exposes HW classification, header manipulation, ingress policing, egress shaping as **kernel APIs**. Each is independently consumable by `default` (RPS, `NETIF_F_HW_VLAN_CTAG_*`, tc/nftables offload, root qdisc), `vpp` (`set vpp settings hw-offload …`), `fdo` (FDO flavor module).
 
 ### 1.1 In scope
 
@@ -89,7 +89,7 @@ Kernel-side changes to `drivers/net/ethernet/freescale/dpaa/` + FMan/QMan/BMan s
 
 ### 1.2 Out of scope
 
-- ASK2 userspace, nft flowtable offload userspace bridge — see `specs/ask2-rewrite-spec.md`.
+- FDO userspace, nft flowtable offload userspace bridge — see `specs/fdo-rewrite-spec.md`.
 - DPAA2 (`dpaa2-eth`) — already native ZC.
 - DPDK DPAA PMD coexistence — RC#31 blocks mixed mode.
 - VPP source-tree modifications.
@@ -98,13 +98,13 @@ Kernel-side changes to `drivers/net/ethernet/freescale/dpaa/` + FMan/QMan/BMan s
 
 ### 1.3 Cross-flavor reach
 
-> **Single-image update (retired 2026-06-14, `plans/DUAL-DATAPLANE.md`):** the per-flavor ISO split is gone — one dual-dataplane image ships all consumers (VPP and `ask.ko` both present, both dormant until configured, globally mutually exclusive in v1). The "flavor" terms below remain valid as **consumer roles** of this kernel's APIs; they no longer imply separate ISO builds.
+> **Single-image update (retired 2026-06-14, `plans/DUAL-DATAPLANE.md`):** the per-flavor ISO split is gone — one dual-dataplane image ships all consumers (VPP and `fdo.ko` both present, both dormant until configured, globally mutually exclusive in v1). The "flavor" terms below remain valid as **consumer roles** of this kernel's APIs; they no longer imply separate ISO builds.
 
 The single kernel binary ships in all three ISO flavors. The M0 abstraction makes the hot path RCU-NULL-safe — when no flavor module registers ops, behaviour is byte-identical to mainline DPAA1. §5 capabilities are kernel APIs consumable by:
 
 - **`default`** — through existing kernel offload interfaces (RPS, `NETIF_F_HW_VLAN_CTAG_*`, tc/nftables offload, root qdisc). No flavor module loaded; §5.2 datapath restructure improves skbuf RX automatically. CC/HM/Policer/CEETM activation requires vyos-1x CLI patches (follow-on, not blocking M3-3).
 - **`vpp`** — through `af_xdp_pool.ko` (M0 ops consumer) plus VPP `af_xdp` plugin (§3.4). §5 primitives back the `set vpp settings hw-offload …` CLI verbs. Most demanding consumer and drives the M3-3 acceptance gates. Architecture per `specs/vpp-dpaa1-ls1046a-spec.md` v0.2: VPP creates AF_XDP ZC sockets on kernel-owned netdevs; no separate kernel module, no userspace QMan/BMan portal ownership. The v0.1 `fsl-dpaa1-um.ko` native plugin proposal was REJECTED (RC#31: userspace QBMan reprogramming kills all kernel FMan interfaces globally).
-- **`ask`** — through the ASK2 flavor module (per `specs/ask2-rewrite-spec.md`). Consumes the §5.4 CC tree primitive (as dynamic-key map), the §5.5 HM primitive (for L2 normalization), the §5.6 Policer primitive (for nft `limit` offload). Does NOT consume the §6.1 XSK-backed BMan pool.
+- **`fdo`** — through the FDO flavor module (per `specs/fdo-rewrite-spec.md`). Consumes the §5.4 CC tree primitive (as dynamic-key map), the §5.5 HM primitive (for L2 normalization), the §5.6 Policer primitive (for nft `limit` offload). Does NOT consume the §6.1 XSK-backed BMan pool.
 
 Acceptance gates in §8 are written against the VPP datapath because it is the highest bar; passing them also delivers the skbuf-path wins for the other two flavors as a side-effect.
 
@@ -226,7 +226,7 @@ dpaa_eth_probe(pdev):
 
 **Current decision (vpp): kconfig autoload (Option B).** `CONFIG_DPAA_AF_XDP_POOL=y` (built-in). `af_xdp_pool_init()` runs at `late_initcall` before `dpaa_eth_probe()`'s `register_netdev()`; `qmgmt_ops` is non-NULL on first publish; `NETDEV_XDP_ACT_XSK_ZEROCOPY` advertised. `MODULE_SOFTDEP` unreachable under this posture.
 
-For ASK2 (when its module lands per ASK2 spec): same Option B posture, or `MODULE_SOFTDEP("pre: ask2_flavor")` with deferred-probe replay.
+For FDO (when its module lands per FDO spec): same Option B posture, or `MODULE_SOFTDEP("pre: fdo_flavor")` with deferred-probe replay.
 
 ### 3.4 Per-netdev flavor-ops registration
 
@@ -281,10 +281,10 @@ Each exported `fman_*_install()` helper returns `-ENOTSUPP` if the corresponding
 |---|---|---|---|---|---|
 | `default` (CLI-driven CC) | ~5 KiB | ~1 KiB | ~2 KiB | ~8 KiB | ~12% |
 | `vpp` | ~5 KiB | ~1 KiB | ~2 KiB | ~8 KiB | ~12% |
-| `ask` (dynamic, up to 255 keys × 150 B) | up to ~38 KiB | ~2 KiB | ~4 KiB | up to ~44 KiB | ~69% |
-| Combined `vpp` + `ask` (different netdevs) | ~43 KiB | ~3 KiB | ~6 KiB | ~52 KiB | ~81% |
+| `fdo` (dynamic, up to 255 keys × 150 B) | up to ~38 KiB | ~2 KiB | ~4 KiB | up to ~44 KiB | ~69% |
+| Combined `vpp` + `fdo` (different netdevs) | ~43 KiB | ~3 KiB | ~6 KiB | ~52 KiB | ~81% |
 
-Combined `vpp` + `ask` on the same MAC (Phase 4) is gated by VSP bifurcation.
+Combined `vpp` + `fdo` on the same MAC (Phase 4) is gated by VSP bifurcation.
 
 ---
 
@@ -308,9 +308,9 @@ Combined `vpp` + `ask` on the same MAC (Phase 4) is gated by VSP bifurcation.
 | CCI-400 | — | — | — | cluster hint | — | — | — | — |
 | CoreNet | coherent | coherent | coherent | coherent | coherent | coherent | coherent | coherent |
 | SerDes/XFI PCS | observe | observe | observe | observe | — | — | — | — |
-| SEC 5.4 (CAAM) | — | — | — | — | — | — | — | — (see ASK2 §8) | CAAM QI (ASK-only) |
+| SEC 5.4 (CAAM) | — | — | — | — | — | — | — | — (see FDO §8) | CAAM QI (FDO-only) |
 
-**(all)** = applies to default/vpp/ask; **(vpp)** = VPP-flavor only.
+**(all)** = applies to default/vpp/fdo; **(vpp)** = VPP-flavor only.
 
 ### 4.1 FMan v3 with ucode 210 — 384 KiB MURAM, 4 BMI ports, 32 KG schemes. Capability layer (§3.5) gates feature install per-cap; fail-soft on ucode 106.
 
@@ -338,7 +338,7 @@ Combined `vpp` + `ask` on the same MAC (Phase 4) is gated by VSP bifurcation.
 
 ## 5. Cross-Flavor Capabilities
 
-Each subsection: kernel-side capability that is **not flavor-specific**. The capability lands as exported API or behavioural change in the driver core. The **Consumers** paragraph enumerates how `default`, `vpp`, `ask` use it.
+Each subsection: kernel-side capability that is **not flavor-specific**. The capability lands as exported API or behavioural change in the driver core. The **Consumers** paragraph enumerates how `default`, `vpp`, `fdo` use it.
 
 ### 5.1 M0 — Per-`dpaa_priv` flavor-ops abstraction
 
@@ -349,7 +349,7 @@ Structural refactor introducing `struct dpaa_pcd_ops` and `struct dpaa_qmgmt_ops
 **Consumers:**
 - **`default`** — passive. Ops stay NULL; hot path byte-identical to mainline (verified board 2026-05-26: iperf3 13.1 Gbps baseline).
 - **`vpp`** — `af_xdp_pool.ko` registers `qmgmt_ops`.
-- **`ask`** — ASK2 flavor module registers `pcd_ops` + subset of `qmgmt_ops` (no XSK callbacks).
+- **`fdo`** — FDO flavor module registers `pcd_ops` + subset of `qmgmt_ops` (no XSK callbacks).
 
 **Acceptance gate M0:**
 1. `modprobe fsl_dpaa_eth` without flavor module: zero change. ✅
@@ -385,7 +385,7 @@ static inline u16 dpaa_fq_to_qband(struct dpaa_priv *priv, u32 fqid)
 **Consumers:**
 - **`default`** — gets the restructure automatically. Expected: lower per-packet cycles, better 4-flow RSS scaling, HOLDACTIVE arbitration eliminated. No CLI knobs. Validation: multi-flow kernel forwarding throughput improves vs. pre-M3-3 baseline.
 - **`vpp`** — same restructure plus qband identity becomes queue_id for AF_XDP-ZC. Enables `xdpsock -q 3`.
-- **`ask`** — same skbuf gain as default; ASK2 flavor module can additionally use qband as a flow-steering target.
+- **`fdo`** — same skbuf gain as default; FDO flavor module can additionally use qband as a flow-steering target.
 
 ### 5.3 `ndo_xsk_wakeup` (M1)
 
@@ -414,7 +414,7 @@ For `XDP_WAKEUP_RX`, kick NAPI via `napi_schedule()`. For `XDP_WAKEUP_TX`, poke 
 **Consumers:**
 - **`default`** — latent. Any AF_XDP application in copy mode benefits (no busy-spin). Not VyOS CLI-exposed but available via `xdp-tools`.
 - **`vpp`** — VPP drops `set vpp settings unix poll-sleep-usec 100`. Idle CPU ~100% → < 10%.
-- **`ask`** — latent.
+- **`fdo`** — latent.
 
 **Acceptance gate M1 (VPP, has the userspace consumer):**
 1. VPP `af_xdp` runs in copy mode without `poll-sleep-usec`. ✅
@@ -424,7 +424,7 @@ For `XDP_WAKEUP_RX`, kick NAPI via `napi_schedule()`. For `XDP_WAKEUP_TX`, poke 
 
 ### 5.4 CC steering (M3-3b)
 
-**Patches:** `0086` (observability stub) + `0086a` (productive DT ucode-210 probe) + `0086b` (productive struct contract). **Status:** struct-contract-landed. `0086` established FMAN_CAP_* detection + `fman_cc_tree_*` decls + four `-ENOTSUPP` stubs + `hw_offload_unavailable` counter (`ethtool -S`). `0086a` auto-populates caps from the DT firmware-blob `qe_firmware.id` walk (§3.5). `0086b` (2026-05-28) promotes the opaque `struct fman_cc_key`/`struct fman_cc_static_tree` `{ u32 reserved; }` placeholders to the productive 5-tuple layout below — fixing the CC API *contract* so downstream consumers (af_xdp_pool qband-select, vyos-1x `set system offload classify` CLI, ASK2 flowtable bridge) build against stable field names today. The four `fman_cc_tree_*` entry-point bodies remain `-ENOTSUPP`; the silicon MURAM AD-table / group-table CONT_LOOKUP encoding (LS1046A RM 8.7.4.1) is a follow-up productive patch. **CC + HM chain ordering (resolves former OQ5):** Parser → CC (unmodified ingress) → HM (egress from matching CC node) → QMan. CC keys match wire-format; consumers receive post-HM frames.
+**Patches:** `0086` (observability stub) + `0086a` (productive DT ucode-210 probe) + `0086b` (productive struct contract). **Status:** struct-contract-landed. `0086` established FMAN_CAP_* detection + `fman_cc_tree_*` decls + four `-ENOTSUPP` stubs + `hw_offload_unavailable` counter (`ethtool -S`). `0086a` auto-populates caps from the DT firmware-blob `qe_firmware.id` walk (§3.5). `0086b` (2026-05-28) promotes the opaque `struct fman_cc_key`/`struct fman_cc_static_tree` `{ u32 reserved; }` placeholders to the productive 5-tuple layout below — fixing the CC API *contract* so downstream consumers (af_xdp_pool qband-select, vyos-1x `set system offload classify` CLI, FDO flowtable bridge) build against stable field names today. The four `fman_cc_tree_*` entry-point bodies remain `-ENOTSUPP`; the silicon MURAM AD-table / group-table CONT_LOOKUP encoding (LS1046A RM 8.7.4.1) is a follow-up productive patch. **CC + HM chain ordering (resolves former OQ5):** Parser → CC (unmodified ingress) → HM (egress from matching CC node) → QMan. CC keys match wire-format; consumers receive post-HM frames.
 
 **Productive struct contract (patch `0086b`).** `struct fman_cc_key` carries `ethertype` (host-endian, `FMAN_CC_ETHERTYPE_{ANY,IPV4,IPV6}`), `proto` (`FMAN_CC_PROTO_{ANY,TCP,UDP}`), `is_ipv6`, v4 `src_ip`/`dst_ip` + `src_ip_mask`/`dst_ip_mask`, v6 `src_ip6[16]`/`dst_ip6[16]`, `src_port`/`dst_port`, `target_qband` (the qband to steer matches to per §5.2), and `hm_handle` (chains to a §5.5 HM node; 0 = none). A field participates in the match iff it (or its mask) is non-zero; all multi-byte fields are host-endian at the API and the install body converts to FMan big-endian MURAM layout. `struct fman_cc_static_tree { u16 num_keys; u16 miss_qband; struct fman_cc_key keys[FMAN_CC_MAX_STATIC_KEYS]; }` with `FMAN_CC_MAX_STATIC_KEYS = 32` bounding the ~5 KiB MURAM static budget (§3.5). The productive `add_key()` body will reject `target_qband >= priv->xsk_max_qbands` with `-ERANGE` and a non-zero `hm_handle` on a build without `FMAN_CAP_HM_NODES` with `-ENOTSUPP`. Header compiles clean (`dpaa_fman_caps.o`, ARCH=arm64, zero warnings); `git apply --3way --check` and `patch-health.sh --flavor default` both green.
 
@@ -437,14 +437,14 @@ int  fman_cc_tree_remove_key(struct fman *fm, u8 port_id, u32 handle);
 void fman_cc_tree_destroy (struct fman *fm, u8 port_id);
 ```
 
-`install` takes a static tree spec and is the **productive path on shipping hardware**. `add_key`/`remove_key` are the dynamic lifecycle. A true host-command-dispatched dynamic path (no save-restore, no netdev flap) would require `FMAN_CAP_HC_DISPATCH` (BIT(3)) — but the stock 210.10.1 QEF blob loaded on every shipped LS1046A board does **not** implement the FMan Host-Command doorbell (board reports `caps = 0x17` = CC|HM|POL|PARSER, bit 3 clear; see §3.5/§6.1.13). On this board the dynamic add/remove therefore falls back to an **in-tree MURAM rewrite** (AttachPCD/DetachPCD-style save-restore), and `add_key`/`remove_key` return `-ENOTSUPP` whenever neither HC dispatch nor the MURAM-rewrite path is available (e.g. ucode 106). HC-dispatched dynamic insertion would only become productive under a custom microcode we do not ship. Each entry consults `priv->fman_caps`. MURAM ≤ 5 KiB (default/vpp static) up to ~38 KiB (ask dynamic via MURAM rewrite).
+`install` takes a static tree spec and is the **productive path on shipping hardware**. `add_key`/`remove_key` are the dynamic lifecycle. A true host-command-dispatched dynamic path (no save-restore, no netdev flap) would require `FMAN_CAP_HC_DISPATCH` (BIT(3)) — but the stock 210.10.1 QEF blob loaded on every shipped LS1046A board does **not** implement the FMan Host-Command doorbell (board reports `caps = 0x17` = CC|HM|POL|PARSER, bit 3 clear; see §3.5/§6.1.13). On this board the dynamic add/remove therefore falls back to an **in-tree MURAM rewrite** (AttachPCD/DetachPCD-style save-restore), and `add_key`/`remove_key` return `-ENOTSUPP` whenever neither HC dispatch nor the MURAM-rewrite path is available (e.g. ucode 106). HC-dispatched dynamic insertion would only become productive under a custom microcode we do not ship. Each entry consults `priv->fman_caps`. MURAM ≤ 5 KiB (default/vpp static) up to ~38 KiB (fdo dynamic via MURAM rewrite).
 
 **Consumers:**
 - **`default`** — backs kernel RPS via `ndo_rx_flow_steer` (vyos-1x follow-on: `set system offload classify rule N ...`). HW classifier → right RX FQ → right qband → right CPU. Replaces software RPS table lookup. Static tree; `commit` rebuilds.
 - **`vpp`** — `set vpp settings hw-offload classify rule N protocol vxlan target-qband 0` etc. Static tree at `pcd_ops->install`. Rule toggle via `commit` is HC-dispatched (no netdev flap).
-- **`ask`** — ASK2 uses dynamic API (`add_key`/`remove_key`) directly. Each nft flow → one CC key. API **shared** between VPP and ASK2; only the lifecycle (static vs dynamic) is flavor-specific.
+- **`fdo`** — FDO uses dynamic API (`add_key`/`remove_key`) directly. Each nft flow → one CC key. API **shared** between VPP and FDO; only the lifecycle (static vs dynamic) is flavor-specific.
 
-**Impact of the missing HC doorbell.** Not a big miss for this board's roles. The current kernel capability gate does not expose `fmd_host_cmd_send()` (`caps = 0x17`, HC_DISPATCH clear), so a runtime CC-key add/remove rides an in-tree MURAM rewrite (AttachPCD/DetachPCD-style save-restore) instead of a flap-free doorbell dispatch — a cost difference, not a capability loss; `add_key`/`remove_key` return `-ENOTSUPP` only when neither HC nor the MURAM-rewrite path exists (e.g. ucode 106). Three productive 210 alternatives, in order of preference: (1) **KeyGen 5-tuple hash RSS** — flap-free per-flow CPU steering with no MURAM churn (the mainline-proven `default` path); (2) **static CC tree** — bounded policy-rule steering rebuilt on `commit` (the `vpp`/`default` path); (3) **dynamic CC via in-tree MURAM rewrite** — true runtime add/remove with a per-mutation save-restore window (the `ask` path). Only flap-free high-churn per-socket aRFS is genuinely unavailable, and it would need a custom microcode NXP does not ship — not a gating requirement for a VyOS gateway.
+**Impact of the missing HC doorbell.** Not a big miss for this board's roles. The current kernel capability gate does not expose `fmd_host_cmd_send()` (`caps = 0x17`, HC_DISPATCH clear), so a runtime CC-key add/remove rides an in-tree MURAM rewrite (AttachPCD/DetachPCD-style save-restore) instead of a flap-free doorbell dispatch — a cost difference, not a capability loss; `add_key`/`remove_key` return `-ENOTSUPP` only when neither HC nor the MURAM-rewrite path exists (e.g. ucode 106). Three productive 210 alternatives, in order of preference: (1) **KeyGen 5-tuple hash RSS** — flap-free per-flow CPU steering with no MURAM churn (the mainline-proven `default` path); (2) **static CC tree** — bounded policy-rule steering rebuilt on `commit` (the `vpp`/`default` path); (3) **dynamic CC via in-tree MURAM rewrite** — true runtime add/remove with a per-mutation save-restore window (the `fdo` path). Only flap-free high-churn per-socket aRFS is genuinely unavailable, and it would need a custom microcode NXP does not ship — not a gating requirement for a VyOS gateway.
 
 **CC-dispatch wedge — CLOSED 2026-06-12.** Early per-key FQ-delivery board tests wedged the eth3 RX port on the first CC-dispatched frame (FPM port-stall, one-shot per boot), reproducing under both 210.10.1 and 106.4.18 ucode — disproving the ucode-mismatch theory. Root-caused via SDK init-delta analysis to the CC *exit* path and cured by `0115`-`0118` (FM_CTL `0x28` PRE_BMI_ENQ result-AD + per-port FM_CTL ctrl-params page + the HW-proven KGSE_CCBS dispatch model); install/miss/detach now proven on the 210.10.1 proprietary ucode.
 
@@ -479,7 +479,7 @@ bool fman_hm_caps_supported(void);
 **Consumers:**
 - **`default`** — backs `NETIF_F_HW_VLAN_CTAG_RX/TX` in `dev->features`. Kernel `__netif_receive_skb()` sees pre-stripped frames; egress `vlan_dev_hard_start_xmit()` bypassed. CLI: `set interfaces ethernet ethX hw-offload vlan-strip` (vyos-1x follow-on). Sub-100 ns HM cost vs. multi-µs software path.
 - **`vpp`** — `set vpp settings hw-offload vlan-strip-on-ingress`. Frees VPP from per-packet L2 manipulation.
-- **`ask`** — ASK2 uses HM for L2 normalization on offloaded flows.
+- **`fdo`** — FDO uses HM for L2 normalization on offloaded flows.
 
 **Acceptance gate M3-3c:**
 1. Wire shows tagged; consumer sees untagged (and vice versa on egress).
@@ -512,7 +512,7 @@ Per-qband or per-flow ingress rate-limit using srTCM/trTCM. Yellow/red drop in F
 **Consumers:**
 - **`default`** — backs tc/nftables ingress rate-limit offload via `flow_block_offload`. CLI: `set firewall ... limit offload hw-policer` (vyos-1x follow-on). Replaces CPU-side `tc actions police`.
 - **`vpp`** — `set vpp settings hw-offload policer per-qband-limit 2.5g per-flow-limit 100m`. DoS protection, SLA enforcement.
-- **`ask`** — nft `limit` offload backend. Each rate-limited rule → one Policer slot.
+- **`fdo`** — nft `limit` offload backend. Each rate-limited rule → one Policer slot.
 
 **Acceptance gate M3-3d:**
 1. 2.5 Gbps limit caps offered 3 Gbps to ≤ 2.5 Gbps at consumer, red-drops visible. **← STEERING FIXED 2026-06-09 (image `0522`); BUG 3a FIXED + HW-VALIDATED 2026-06-09 (image `2032`, commit `1a48948`): the FMPL policer block master-enable (`FMPL_GCR.EN|STEN`) was clear at boot — `0100` `plcr_enable_block()` flips GCR `0x00500002→0xC0500002`, policed ping went 100% loss → 0% on a clean cold boot, TPC increments. BUG 3b non-revert half also fixed (kernel `flow_block_cb` release in `0104`). The throughput-cap number itself is the only piece of this gate still to be measured — the §8 traffic harness (now available) drives it. The qualitative pass/fail (policer enforces vs bypasses) is already PROVEN by the ping result; what remains is the quantitative 2.5 Gbps figure.**
@@ -543,7 +543,7 @@ Per-qband or per-flow ingress rate-limit using srTCM/trTCM. Yellow/red drop in F
 **Consumers:**
 - **`default`** — `set qos policy shaper hardware ceetm class 1 rate 4g ceil 6g ...` (vyos-1x follow-on; tc qdisc already mainline). Replaces software `htb`/`tbf`.
 - **`vpp`** — `set vpp settings hw-offload egress-shaper strict-priority` (or `htb ...`). Mutex per-port with VPP-internal shaping (§7.4).
-- **`ask`** — same as default for kernel-managed traffic.
+- **`fdo`** — same as default for kernel-managed traffic.
 
 **Acceptance gate M3-3e:**
 1. Strict-priority: low-priority starves under high-priority line-rate.
@@ -600,7 +600,7 @@ int fman_port_recover(struct fman *fm, u8 port_id);
 
 **Return contract & the hard caveat (do not over-promise).** The standing project rule "**a warm reboot does not clear BMI/MURAM state**" is direct evidence that re-running `fman_init()` — which includes the FPM path — is **insufficient** for the deepest corruption; if the FPM soft reset cleared the internal free-list and BMI FIFO pointers, a warm reboot would already fix these hangs, and it does not. Two candidate reasons, **both UNVERIFIED and to be characterized on silicon**: (a) on LS1046A the FMan soft reset is entangled with **erratum A007273** (sequencing), so a naive `FM_RSTC` write may be a partial/no-op; (b) the FPM logic reset resets *processing engines*, not necessarily **MURAM contents or BMI FIFO occupancy** — precisely the leaked state. Therefore `fman_port_recover()` MUST treat success as **measured, not assumed**, and return `-EAGAIN` (advise cold boot, leave the port safely disabled) when the depletion counter does not clear — never silently claim recovery.
 
-**Blast-radius & coexistence rules.** (1) Port-scoped only — Tier 0/1 touch exactly `port_id`; never eth0 mid-session. (2) Tier 2 is an **RC#31-class hazard**: FMan holds no authority over QMan/BMan, which keep FQ/buffer state independently, so an FMan-global reset desyncs them (documented `ecir.fqid=0x0` / QMan ErrInt storm) — a safe Tier 2 MUST also drain/reinit the affected QMan FQs and BMan pools and can only run from serial console with a power-cycle standing by. (3) Mutually exclusive with an active engage on the same port — the caller quiesces the offload consumer (AF_XDP socket / ASK flow table) first.
+**Blast-radius & coexistence rules.** (1) Port-scoped only — Tier 0/1 touch exactly `port_id`; never eth0 mid-session. (2) Tier 2 is an **RC#31-class hazard**: FMan holds no authority over QMan/BMan, which keep FQ/buffer state independently, so an FMan-global reset desyncs them (documented `ecir.fqid=0x0` / QMan ErrInt storm) — a safe Tier 2 MUST also drain/reinit the affected QMan FQs and BMan pools and can only run from serial console with a power-cycle standing by. (3) Mutually exclusive with an active engage on the same port — the caller quiesces the offload consumer (AF_XDP socket / FDO flow table) first.
 
 **Success test (readback-driven, the only trustworthy signal).** After a tier, recovery is confirmed iff: `internalFEBufferDepletionCounter` (+0x58) reads back 0 **and** the port's BMI RX frame counter advances under a few probe packets **and** the `0113` DCSR `fpm_err` tap no longer decodes `[STALLED]` for that hwport. Absent all three, escalate or return `-EAGAIN`.
 
@@ -609,7 +609,7 @@ int fman_port_recover(struct fman *fm, u8 port_id);
 2. `fman_port_recover(fm, 0x10)` returns `0`; success test passes; forwarding restored on eth3.
 3. **Cold-boot between every trial** (warm reboot inherits corruption → false negatives).
 4. If Tier 1 is proven insufficient for a given corruption class, `fman_port_recover()` returns `-EAGAIN` (not a false `0`), and only then is Tier 2 characterized on serial console.
-5. The `FM_RSTC` sequence and A007273 handling are cross-checked against the NXP SDK `FM_Reset()`, silicon reference docs, and the live `.106` ASK reference **before any register is written**.
+5. The `FM_RSTC` sequence and A007273 handling are cross-checked against the NXP SDK `FM_Reset()`, silicon reference docs, and the live `.106` NXP ASK reference **before any register is written**.
 
 ---
 
@@ -751,7 +751,7 @@ Before the hardware-risky WRITE lands, the observe/assert-before-write cadence r
 
 `0096` lands the last *read-only* mechanism — the dormant read side of mechanism 2 (Recover) — as the 20th counter `xsk_zc_rx_recovered`. Inside the `0083`/`0093` RCU read-section, after the recognition test, a guarded Recover decision bumps the counter when the band is armed (`xsk_zc_rx_armed`, `0094`) AND the FILL guard has never fired (`!xsk_fill_guard_block`, `0095`); the FD then continues through the UNCHANGED skbuf path (no `xsk_buff_recv()`, no `xdp_do_redirect()`). After `0096` every one of the three mechanisms has its observable half landed and only the hardware-risky reProgram WRITE plus the productive recover body remains. Byte-identical to mainline on `default`/`vpp` (bpid-match false → dead code) — the cost is a single integer compare extending the `0093` test.
 
-**Scope finding (the original blocker) — and its resolution.** During `0096` authoring it was confirmed that no FMan RX-port external-BPID-reprogram API existed in the dpaa1 board stack — the productive FMan PCD subsystem (`fman_pcd_*`) lived ONLY in the ASK flavor patches. **This forward-port is now LANDED:** commit `f307193` (board patches `0092`/`0097`/`0098`/`0099`/`0100`) forward-ported the FMan PCD subsystem into the common board stack via the bridge idiom (fman-side TU defines silicon + EXPORTs neutral-spec `_install`/`_destroy`, owns MURAM; dpaa-side `dpaa_fman_caps.c` gates on caps and delegates; public `include/linux/fsl/fman_pcd.h` carries the neutral contract). The `fman_pcd_*` accessors that sub-increment 4 needs now exist in the common board stack, so **sub-increment 4 is no longer blocked on the forward-port** — it remains gated only on the three userspace-observable preconditions above (§6.1.12) plus incremental board validation with a short hold first.
+**Scope finding (the original blocker) — and its resolution.** During `0096` authoring it was confirmed that no FMan RX-port external-BPID-reprogram API existed in the dpaa1 board stack — the productive FMan PCD subsystem (`fman_pcd_*`) lived ONLY in the NXP ASK flavor patches. **This forward-port is now LANDED:** commit `f307193` (board patches `0092`/`0097`/`0098`/`0099`/`0100`) forward-ported the FMan PCD subsystem into the common board stack via the bridge idiom (fman-side TU defines silicon + EXPORTs neutral-spec `_install`/`_destroy`, owns MURAM; dpaa-side `dpaa_fman_caps.c` gates on caps and delegates; public `include/linux/fsl/fman_pcd.h` carries the neutral contract). The `fman_pcd_*` accessors that sub-increment 4 needs now exist in the common board stack, so **sub-increment 4 is no longer blocked on the forward-port** — it remains gated only on the three userspace-observable preconditions above (§6.1.12) plus incremental board validation with a short hold first.
 
 **MURAM-budget regression — CLOSED end-to-end (2026-05-30).** The initial `f307193` forward-port shipped the OLD 96 KiB `FMAN_PCD_MURAM_RESERVED_BYTES`, reproducing the PR14b `-ENOMEM` (`fman_pcd: cannot reserve 98304 bytes … err -12` → soft-fail "continuing without PCD"). Corrected to 64 KiB in `b90ef86` (graft stack-apply `cd1b9c5`). The `0101`-carrying ISO `vyos-2026.05.30-0233-rolling-LS1046A-default-arm64` (commit `02fb1ac`) board-confirmed: `fman_pcd: ready (64 KiB MURAM reserved at offset 0x4ac00)` (non-NULL `pcd->state`) + `caps = 0x17`. FMan PCD productive (CC/HM/Policer `_install`/`_destroy` reachable); sub-increment 4 gated only on the three §6.1.12 preconditions plus a short incremental board hold.
 
@@ -765,18 +765,18 @@ Sub-increments 1–3 (read-side counters `0093`–`0096`) shipped dormant and we
 **Board-validated 2026-06-10** (ISO `2026.06.10-0124-rolling`, kernel `6.18.34-vyos`): the productive oracle `xsk_zc_rx_redirect` fires and is reproducible; `0102b` proves the live-port BPID flips 3→5 in the FMan BMI registers across the `disable → write → enable` bracket and restores on detach; crash-free and fully reversible across attach/detach, teardown-stress, and an 8× ping-flood. **M3-3 step 7 true-ZC RX is functionally COMPLETE and HW-validated.** The only outstanding piece is **GAP 2** — the literal high-rate true-ZC throughput number — which needs the §8 external traffic harness (a peer-initiated flood, since an armed ZC socket hijacks all eth3 ingress including ARP) and is **not gate-3-blocking** (copy-mode already meets the capacity target).
 
 
-### 6.2 ASK-only — Dynamic CC tree, HC reconfig, nft offload bridge
+### 6.2 FDO-only — Dynamic CC tree, HC reconfig, nft offload bridge
 
-**Patches:** ASK2 flavor module registers `pcd_ops->install` + `qmgmt_ops->{alloc_rx_fqs, rx_hook}` per `specs/ask2-rewrite-spec.md` §3.5a API consumption table. No XSK callbacks registered.
+**Patches:** FDO flavor module registers `pcd_ops->install` + `qmgmt_ops->{alloc_rx_fqs, rx_hook}` per `specs/fdo-rewrite-spec.md` §3.5a API consumption table. No XSK callbacks registered.
 
-ASK2 flavor module registers `pcd_ops->install` (builds initial CC tree) + `qmgmt_ops->{alloc_rx_fqs, rx_hook}` (per-FQ ingress hook for nft offload). Does NOT register XSK callbacks.
+FDO flavor module registers `pcd_ops->install` (builds initial CC tree) + `qmgmt_ops->{alloc_rx_fqs, rx_hook}` (per-FQ ingress hook for nft offload). Does NOT register XSK callbacks.
 
 Distinct from VPP:
 - **Dynamic** CC tree (`fman_cc_tree_add_key`/`remove_key`) — up to 255 keys, runtime add/remove. On the shipped board this rides an **in-tree MURAM rewrite** (AttachPCD/DetachPCD-style save-restore), NOT the FMan Host-Command doorbell — `FMAN_CAP_HC_DISPATCH` is clear on the stock 210.10.1 QEF blob (`caps = 0x17`; see §3.5/§6.1.13). A flap-free HC-dispatched variant would require a custom microcode we do not ship. VPP uses the static tree.
 - `rx_hook` callback for nft flowtable lookup hits.
-- No UMEM, no XSK pool, no BMan pool replacement. Kernel BMan pool stays primary; ASK2 steers flows into different FQs mapping to ASK2 worker threads.
+- No UMEM, no XSK pool, no BMan pool replacement. Kernel BMan pool stays primary; FDO steers flows into different FQs mapping to FDO worker threads.
 
-Full design in `specs/ask2-rewrite-spec.md`. This spec only commits to the kernel-side API surface (§5.4/5.5/5.6) being **shared** between VPP and ASK2 consumers.
+Full design in `specs/fdo-rewrite-spec.md`. This spec only commits to the kernel-side API surface (§5.4/5.5/5.6) being **shared** between VPP and FDO consumers.
 
 ### 6.3 default-only — passive consumer
 
@@ -807,17 +807,17 @@ eth3 (SFP+)  vpp / AF_XDP-ZC
 eth4 (SFP+)  vpp / AF_XDP-ZC
 ```
 
-`af_xdp_pool.ko` claims netdevs based on `interfaces=eth3,eth4` modparam or DT property. ASK2 module symmetric. Unclaimed netdevs run mainline.
+`af_xdp_pool.ko` claims netdevs based on `interfaces=eth3,eth4` modparam or DT property. FDO module symmetric. Unclaimed netdevs run mainline.
 
 **Validation:** boot one kernel binary, `af_xdp_pool.ko` attached to eth3/4 only, verify eth0/1/2 still kernel-skbuf at line rate.
 
 ### 7.2 Single-MAC dual-flavor (deferred — Phase 4)
 
-VPP + ASK2 on the same MAC needs FMan VSP bifurcation: per-VSP FQ sets, per-VSP BMan pool, per-VSP CC sub-tree, per-VSP HM. Out of scope for v5.0; Appendix A.
+VPP + FDO on the same MAC needs FMan VSP bifurcation: per-VSP FQ sets, per-VSP BMan pool, per-VSP CC sub-tree, per-VSP HM. Out of scope for v5.0; Appendix A.
 
 ### 7.3 MURAM budget across flavors
 
-Per §3.5 table. Combined `vpp` + `ask` on different netdevs: ~52 KiB of 64 KiB PCD reservation. Headroom for ASK2 tree growth.
+Per §3.5 table. Combined `vpp` + `fdo` on different netdevs: ~52 KiB of 64 KiB PCD reservation. Headroom for FDO tree growth.
 
 ### 7.4 VPP-internal shaper ↔ CEETM mutex (per-port)
 
@@ -826,11 +826,11 @@ Per §3.5 table. Combined `vpp` + `ask` on different netdevs: ~52 KiB of 64 KiB 
 1. **VyOS validator (vpp-flavor only).** Commit-confirm errors if `set vpp settings hw-offload egress-shaper interface ethX` active while VPP `startup.conf` has internal shaping for ethX.
 2. **Kernel sentinel.** Driver sets `/sys/class/net/<iface>/dpaa/ceetm_active = 1` when CEETM active. VyOS startup reads this before launching VPP, refuses internal shaping for that interface.
 
-For `default`/`ask` (no VPP-internal shaper) only the sysfs sentinel matters.
+For `default`/`fdo` (no VPP-internal shaper) only the sysfs sentinel matters.
 
 ### 7.5 BMan pool ID budget across flavors
 
-Per §4.2. Five netdevs × 4 dedicated = 20 of 64. Two vpp-attached = +8 XSK pools = 28 of 64. ASK2 (different netdevs) might reserve ~4/netdev × 3 = +12 = 40 of 64. Comfortably within.
+Per §4.2. Five netdevs × 4 dedicated = 20 of 64. Two vpp-attached = +8 XSK pools = 28 of 64. FDO (different netdevs) might reserve ~4/netdev × 3 = +12 = 40 of 64. Comfortably within.
 
 ### 7.6 ucode-210 capability fallback (all flavors)
 
@@ -838,13 +838,13 @@ If running ucode < 210, §3.5 cap bits zero → every §5.4–§5.6 install retu
 
 ### 7.7 Acceptance gates and cross-flavor visibility
 
-M3-3 ≥ 7 Gbps gate is **flavor-agnostic** — the AF_XDP zero-copy datapath lives in `kernel/common/patches/board/` and can be exercised on any flavor (`default`, `vpp`, `ask`) that brings up an AF_XDP socket on a 10G SFP+ port. Historical "VPP measurement" framing throughout earlier revisions of this spec reflects the test methodology (VPP's `af_xdp` plugin was the first usable XSK producer at hand), not an architectural constraint. Acceptable producers for the gate measurement: VPP `af_xdp` plugin, `xdp-tools xdpsock`, or a custom XSK socket app on any flavor. §8 validation adds rows for measurable default-flavor improvements (multi-flow kernel forwarding throughput, HOLDACTIVE arbitration cycles via `perf`) as side-effect deliverables.
+M3-3 ≥ 7 Gbps gate is **flavor-agnostic** — the AF_XDP zero-copy datapath lives in `kernel/common/patches/board/` and can be exercised on any flavor (`default`, `vpp`, `fdo`) that brings up an AF_XDP socket on a 10G SFP+ port. Historical "VPP measurement" framing throughout earlier revisions of this spec reflects the test methodology (VPP's `af_xdp` plugin was the first usable XSK producer at hand), not an architectural constraint. Acceptable producers for the gate measurement: VPP `af_xdp` plugin, `xdp-tools xdpsock`, or a custom XSK socket app on any flavor. §8 validation adds rows for measurable default-flavor improvements (multi-flow kernel forwarding throughput, HOLDACTIVE arbitration cycles via `perf`) as side-effect deliverables.
 
 ### 7.8 Silicon mode state machine — mode-switch primitives (dual-dataplane, owned HERE)
 
-`plans/DUAL-DATAPLANE.md` defines the system-level state machine: **S0** mainline/RSS (boot state — KG next-engine DONE `…0002`, no CC root, no FE/ehash MURAM) ↔ **S1** ASK-engaged (KG next-engine AC_CC `…0006`, CC root bound via `fmbm_rfpne` PRE_CC, FE/ehash MURAM live — **NOTE: the FE-VM ehash HIT path (Fork-B) is RETIRED/EXPERIMENTAL, never worked, ~1.5 Gbps DDR ceiling; F-156/F-157/F-158 + `fe_scaffold` proved CC-match stage not production-worthy; the shipping HW-offload is CC-tree + SW flowtable + manip chain**), with **S2** VPP as a pure userspace AF_XDP overlay on S0 (zero silicon delta — the ASK-off state IS the VPP-ready state). Boot always lands S0; there is no S1↔S2 edge.
+`plans/DUAL-DATAPLANE.md` defines the system-level state machine: **S0** mainline/RSS (boot state — KG next-engine DONE `…0002`, no CC root, no FE/ehash MURAM) ↔ **S1** FDO-engaged (KG next-engine AC_CC `…0006`, CC root bound via `fmbm_rfpne` PRE_CC, FE/ehash MURAM live — **NOTE: the FE-VM ehash HIT path (Fork-B) is RETIRED/EXPERIMENTAL, never worked, ~1.5 Gbps DDR ceiling; F-156/F-157/F-158 + `fe_scaffold` proved CC-match stage not production-worthy; the shipping HW-offload is CC-tree + SW flowtable + manip chain**), with **S2** VPP as a pure userspace AF_XDP overlay on S0 (zero silicon delta — the FDO-off state IS the VPP-ready state). Boot always lands S0; there is no S1↔S2 edge.
 
-This spec owns every register/MURAM-touching **mode-switch primitive** (DUAL-DATAPLANE M1) — ASK2 (`specs/ask2-rewrite-spec.md` v1.7) is a policy consumer of these, never a direct register writer:
+This spec owns every register/MURAM-touching **mode-switch primitive** (DUAL-DATAPLANE M1) — FDO (`specs/fdo-rewrite-spec.md` v1.7) is a policy consumer of these, never a direct register writer:
 
 1. **KG scheme-mode rewrite** — flip `kgse_mode` next-engine between DONE/RSS (`…0002`) and AC_CC (`…0006`) on the port's existing schemes (in-place, the §5.4/§5.6 `kg_find_port_scheme()` pattern), with the exact inverse restore.
 2. **`fmbm_rfpne` CC-root bind/unbind** — attach/detach the PRE_CC dispatch on the RX port, save/restore of the pre-engage value.
@@ -922,14 +922,14 @@ M0  : abstraction landed, default flavor unchanged. Mainline candidate.
 M1  : Phase 1 (ndo_xsk_wakeup). VyOS rolling vpp RC1.
 M2  : Phase 2 (XSK pool + DCSR). VyOS rolling vpp RC2.
 M3-3: Phase 3 (per-CPU NAPI + dedicated BMan channels + true ZC + multi-queue).
-       ≥ 7 Gbps gate is flavor-agnostic — measurable on default/vpp/ask
+       ≥ 7 Gbps gate is flavor-agnostic — measurable on default/vpp/fdo
        with any AF_XDP producer (VPP af_xdp plugin, xdp-tools xdpsock,
        custom XSK app). Default-flavor side-effect wins (skbuf-path RX,
        HOLDACTIVE elimination) land in the same patch set.
        VyOS rolling vpp RC3 (first ISO carrying a built-in XSK producer).
 M3-3b–e : CC, HM, Policer, CEETM. Each ships when its gate passes, gated by
           VyOS config feature flag. CLI surfaces split between vpp
-          (set vpp settings hw-offload …) and default/ask (set qos policy
+          (set vpp settings hw-offload …) and default/fdo (set qos policy
           shaper hardware …, set system offload …, set firewall … offload).
 M4  : Phase 4 single-MAC dual-flavor (deferred).
 ```
@@ -971,7 +971,7 @@ M4  : Phase 4 single-MAC dual-flavor (deferred).
 9. **BMan seed scaling by link rate.** `DPAA1_XSK_INITIAL_SEED = 8192` set for 10G XFI. Scale for 1G? Needs measurement.
 10. **`DPAA1_XSK_TX_MAX_INFLIGHT` tuning.** 1024 ≈ 1.5 MB at 1500 B/chunk. Validate against (a) 1500 B line-rate, (b) 64 B Mpps with strict-priority CEETM, (c) bursty VPP scheduling jitter.
 11. **default-flavor §5.2 win quantification.** Pre-M3-3 baseline TBD; need iperf3 / `perf top` numbers for a measurable claim.
-12. **Cross-flavor CLI surface ownership.** vyos-1x patches for `set qos policy shaper hardware`, `set system offload classify`, `set firewall ... offload policer` are out of this spec's scope but block end-user benefit on `default`/`ask`. Open: who owns those patches and on what schedule?
+12. **Cross-flavor CLI surface ownership.** vyos-1x patches for `set qos policy shaper hardware`, `set system offload classify`, `set firewall ... offload policer` are out of this spec's scope but block end-user benefit on `default`/`fdo`. Open: who owns those patches and on what schedule?
 
 13. **VPP native plugin v0.1 REJECTED.** The `specs/vpp-dpaa1-ls1046a-spec.md` v0.1 proposed a `fsl-dpaa1-um.ko` kernel module with userspace QMan/BMan portal ownership, char devices, and a separate buffer pool manager. This was rejected for three reasons: (a) RC#31 — userspace QBMan reprogramming kills all kernel FMan interfaces globally (same mechanism as DPDK DPAA PMD bus init); (b) AF_XDP ZC datapath (this spec, M1–M3-3 step 7) already delivers the VPP integration surface with ~3 kLOC vs ~12 kLOC; (c) port exclusivity is the wrong model — AF_XDP coexists with kernel netdev ownership. The VPP spec is being rewritten as v0.2 to consume this spec's AF_XDP ZC datapath + shared PCD HW offload APIs. RESOLVED 2026-05-31.
 
@@ -1017,9 +1017,9 @@ M4  : Phase 4 single-MAC dual-flavor (deferred).
 - `docs.vyos.io/en/latest/vpp/`
 
 ### Companion specs
-- `specs/ask2-rewrite-spec.md` — ASK2 Track B; consumes §5.4/5.5/5.6 APIs from this spec.
+- `specs/fdo-rewrite-spec.md` — FDO Track B; consumes §5.4/5.5/5.6 APIs from this spec.
 - `specs/vpp-dpaa1-ls1046a-spec.md` — VPP AF_XDP integration and HW offload consumption (v0.2). Supersedes the rejected v0.1 native plugin proposal.
-- `plans/archive/PR14x-DESIGN.md` — PR14a-x foundational fman_pcd subsystem retained by ASK2.
+- `plans/archive/PR14x-DESIGN.md` — PR14a-x foundational fman_pcd subsystem retained by FDO.
 
 ### Kernel documentation
 - `docs.kernel.org/networking/af_xdp.html`
@@ -1036,23 +1036,23 @@ M4  : Phase 4 single-MAC dual-flavor (deferred).
 - **MTU 3290 figure is folklore-confirmed.** `xdp_validate_mtu()` math gives ~3290 on a 4096 BP with 256 headroom. Confirm with `mtu 3290` (pass) vs `mtu 3291` (fail when XDP loaded).
 - **`ndo_xsk_wakeup` thermal benefit theoretical until measured.** 100% → < 10% claim depends on traffic patterns. Measure before claiming.
 - **CEETM ↔ VPP-internal shaping interaction subtle.** Both active means VPP shapes first (software) then CEETM (hardware). §7.4 enforces mutual exclusion per-port.
-- **`fman_cc_tree_install()` API shared with ASK2.** If ASK2 review reveals API needs reshaping, this spec also updates.
+- **`fman_cc_tree_install()` API shared with FDO.** If FDO review reveals API needs reshaping, this spec also updates.
 - **A050385 silicon revision check needed.** LS1046A board is LS1046AE Rev 1.0 per DTS. Phase 3 enforces ≥ 64 B UMEM headroom which sidesteps erratum on data plane.
 - **Single board.** All thermal/perf gates sized to one LS1046A board LS1046A. A second board would harden validation; without it numbers are indicative.
 - **default-flavor §5.2 win is claimed but unmeasured.** Need pre-M3-3 baseline (iperf3 + `perf top`) before the M3-3-step-2 changelog can quantify the gain. OQ11.
-- **Cross-flavor CLI surfaces (default/ask) are vyos-1x follow-on.** End users don't benefit from §5.4–§5.7 on `default`/`ask` until those vyos-1x patches land. OQ12.
+- **Cross-flavor CLI surfaces (`default`/`fdo`) are vyos-1x follow-on.** End users don't benefit from §5.4–§5.7 on `default`/`fdo` until those vyos-1x patches land. OQ12.
 
 ---
 
 ## Appendix A — Phase 4 (deferred): Single-MAC Dual-Flavor Coexistence
 
-Enables VPP-consumer and ASK-consumer coexistence on the same physical MAC by HW-bifurcating ingress flows via FMan VSP (Virtual Storage Profile). Out of scope for v5.0. Triggers if-and-only-if real VyOS deployments need a single port that does both nft-offload and AF_XDP-ZC at once (uncommon; typical = §7.1 per-port consumer selection).
+Enables VPP-consumer and FDO-consumer coexistence on the same physical MAC by HW-bifurcating ingress flows via FMan VSP (Virtual Storage Profile). Out of scope for v5.0. Triggers if-and-only-if real VyOS deployments need a single port that does both nft-offload and AF_XDP-ZC at once (uncommon; typical = §7.1 per-port consumer selection).
 
 If/when Phase 4 lands, it reuses:
 - `fman_cc_tree_install()` (§5.4) extended with VSP-target attribute on actions.
 - `fman_hm_node_install()` (§5.5) per-VSP HM nodes.
 - `fman_policer_install()` (§5.6) per-VSP profiles.
-- SEC FQ protected-set discipline (ASK2 spec).
+- SEC FQ protected-set discipline (FDO spec).
 
 ## Appendix B — Future enhancement (deferred, HIGH-RISK): 64KB-page kernel (`CONFIG_ARM64_64K_PAGES=y`)
 

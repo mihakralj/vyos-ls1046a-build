@@ -510,7 +510,7 @@ blockquote p {
     </div>
     <div class="footer-col">
       <strong>TARGET DATAPLANE</strong><br/>
-      VyOS LS1046A · ASK2 Offload Architecture
+      VyOS LS1046A · FDO Offload Architecture
     </div>
     <div class="footer-col" style="text-align: right;">
       <strong>PUBLICATION DATE</strong><br/>
@@ -712,7 +712,7 @@ blockquote p {
     <h2 id="front-matter">Front Matter</h2>
 <h3 id="document-purpose-target-audience">Document Purpose &amp; Target Audience</h3>
 <p>This manual is an in-depth, authoritative architectural guide to the internal execution, processor core, memory windows, dispatch vectors, and algorithmic subsystems of the NXP Frame Manager v3 (FMan) controller microcode version <strong>210.10.1</strong>.</p>
-<p>While host-side documentation such as <a href="file:///mnt/builds/vyos-ls1046a-build/arch/fman-microcode-210-programming-reference.md"><code>arch/fman-microcode-210-programming-reference.md</code></a> documents the registers, MURAM structures, and configuration tables exposed to the Linux kernel driver, this guide explains what happens <strong>inside the controller</strong> once those tables are loaded and live frames hit the wire. It is written for software engineers, kernel developers, and network architects working on the DPAA1 dataplane, high-throughput flow offloading (ASK2), and hardware acceleration.</p>
+<p>While host-side documentation such as <a href="file:///mnt/builds/vyos-ls1046a-build/arch/fman-microcode-210-programming-reference.md"><code>arch/fman-microcode-210-programming-reference.md</code></a> documents the registers, MURAM structures, and configuration tables exposed to the Linux kernel driver, this guide explains what happens <strong>inside the controller</strong> once those tables are loaded and live frames hit the wire. It is written for software engineers, kernel developers, and network architects working on the DPAA1 dataplane, high-throughput flow offloading (FDO), and hardware acceleration.</p>
 <h3 id="specification-scope-verification">Specification Scope &amp; Verification</h3>
 <p>This manual documents the production 210.10.1 microcode image deployed on NXP Layerscape LS1046A / LS1043A processors.</p>
 <p>The microcode image contains <strong>12,851 32-bit execution words</strong> (51,404 bytes) executing on the 700 MHz Harvard RISC controller core. The instruction set conforms to the 201-instruction controller RISC architecture (<a href="file:///mnt/builds/vyos-ls1046a-build/arch/fman-instruction-table.html"><code>arch/fman-instruction-table.html</code></a>), where word <code>w1</code> encodes the packed BCD version constant <code>0x00d20a01</code> (<code>210.10.1</code>). 100% of executable instruction words are mapped with verified opcodes, mnemonics, operand decoding, and control-flow semantics.</p>

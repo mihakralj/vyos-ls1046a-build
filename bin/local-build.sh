@@ -168,7 +168,7 @@ export OCAML_VERSION=4.14.2
 
 step "Setup vyos-1x patches" bash bin/ci-setup-vyos1x.sh
 
-# ASK2 (rewrite-in-progress): the legacy ASK kernel staging steps
+# FDO (rewrite-in-progress): the legacy ASK kernel staging steps
 # (local-stage-ask-kernel.sh, ci-consume-ask-kernel.sh, ci-setup-kernel-ask.sh)
 # were removed on the ask20 branch. The kernel is now always built locally
 # from the upstream-tracked source via ci-setup-kernel.sh + ci-build-packages.sh.

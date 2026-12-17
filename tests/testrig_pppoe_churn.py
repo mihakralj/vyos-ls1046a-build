@@ -22,7 +22,7 @@ ssh() {
           # before the next cycle, but allow recovery during final drain.
           [ "$SESSION_CHECKS" != 3 ] || return 1
           [ "$FAIL_WAIT" != 1 ] || [ "$SESSION_CHECKS" != 5 ] || return 1 ;;
-        'cat /sys/module/ask/parameters/pppoe_offload') echo Y ;;
+        'cat /sys/module/fdo/parameters/pppoe_offload') echo Y ;;
         *'echo $r') echo 0 ;;
         *'grep -c'*fe_ehash_stats) echo 0 ;;
         *muram_budget) echo 52922 ;;
@@ -55,7 +55,7 @@ def run_churn(cycles, *, fail_wait=False, hw_hits=100):
         "PATH": os.environ["PATH"],
         "HOME": str(ROOT),
         "TESTRIG_ENV": "/dev/null",
-        "ASK2_DUT": "fake-dut",
+        "FDO_DUT": "fake-dut",
         "GEN1": "fake-gen1",
         "GEN2": "fake-gen2",
         "CYCLES": cycles,

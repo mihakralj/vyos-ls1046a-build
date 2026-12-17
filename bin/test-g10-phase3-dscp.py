@@ -25,7 +25,7 @@ CI_SETUP = REPO / "bin/ci-setup-kernel.sh"
 FLOW_OFF_H = REPO / "kernel/common/files/include/linux/fsl/dpaa_flow_offload.h"
 DPAA_CEETM_H = REPO / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_ceetm.h"
 DPAA_CEETM_C = REPO / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_ceetm.c"
-ASK_FO_C = REPO / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
+FDO_FO_C = REPO / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
 
 
 def require_contains(path: Path, needles: list[str], label: str) -> None:
@@ -104,7 +104,7 @@ def check_sources() -> None:
     )
 
     require_contains(
-        ASK_FO_C,
+        FDO_FO_C,
         [
             "dpaa_ceetm_dscp_map_active(",
             "dpaa_ceetm_dscp_cookie_offloaded(",

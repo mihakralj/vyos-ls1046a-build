@@ -39,7 +39,7 @@ wgfp_check_value() {
 }
 
 wgfp_check_modes() {
-  [ "$DUT_KIND" = ask2 ] && [ "${WGFP:-0}" = 1 ] || return 0
+  { [ "$DUT_KIND" = fdo ] || [ "$DUT_KIND" = ask2 ]; } && [ "${WGFP:-0}" = 1 ] || return 0
   wgfp_check_value wgfp_rx "$WGFP_RX" || return 1
   if [ -n "$WGFP_RX_FAST" ]; then
     wgfp_check_value wgfp_rx_fast "$WGFP_RX_FAST" || return 1

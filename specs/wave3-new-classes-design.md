@@ -1,8 +1,8 @@
 # Wave 3 (W3-1..W3-5): Silicon Cross-Check and Pre-Implementation Design
 
-Status: **Design & qdrant gate complete; `ask.ko` edits deferred until W1-6 settles.**
+Status: **Design & qdrant gate complete; `fdo.ko` edits deferred until W1-6 settles.**
 
-All silicon claims below were cross-checked against qdrant (`2026-10-31` FMan microcode/engine usage audit, `2026-10-08` F-259 50-byte key acceptance, `2026-10-15`/`2026-10-20` F-266 PEN-cycle + `$nia` soft-parser findings), `arch/fman-microcode-210-programming-reference.md`, `specs/fman-keygen-flow-key-spec.md`, and `plans/ASK2-VENDOR-PARITY.md` (P0-7).
+All silicon claims below were cross-checked against qdrant (`2026-10-31` FMan microcode/engine usage audit, `2026-10-08` F-259 50-byte key acceptance, `2026-10-15`/`2026-10-20` F-266 PEN-cycle + `$nia` soft-parser findings), `arch/fman-microcode-210-programming-reference.md`, `specs/fman-keygen-flow-key-spec.md`, and `plans/FDO-VENDOR-PARITY.md` (P0-7).
 
 ## Shared silicon invariants (binding for all Wave 3 classes)
 
@@ -19,9 +19,9 @@ All silicon claims below were cross-checked against qdrant (`2026-10-31` FMan mi
 - **Linux owner:** VLAN netdev `egress-qos-map` (`vlan_dev_priv(dev)->egress_priority_map`) + DSCP-to-`skb->priority` (`tc skbedit` / nft `meta priority`), **not** CDX port-global state.
 - **Silicon mechanism:**
   - `INSERT_VLAN_HDR` (`0x42`) supports a DSCP-to-PCP lookup bit (bit 30) referencing a 64-entry DSCP-indexed MURAM map per physical egress port.
-  - Because the MURAM map is per physical egress port, `ask.ko` may enable bit 30 only when all active VLANs on that physical egress port share an identical DSCP→PCP mapping; if two VLANs on the same physical port define conflicting `egress-qos-map` tables, flows on the conflicting VLAN must fall back to software (`fallback_reason: unsupported_feature`).
+  - Because the MURAM map is per physical egress port, `fdo.ko` may enable bit 30 only when all active VLANs on that physical egress port share an identical DSCP→PCP mapping; if two VLANs on the same physical port define conflicting `egress-qos-map` tables, flows on the conflicting VLAN must fall back to software (`fallback_reason: unsupported_feature`).
   - Untagged egress (802.1p priority-tagged VID=0) is explicitly out of scope unless a VLAN netdev requests VID 0.
-- **Pre-implementation gate:** Capture wire PCP bits per DSCP class (EF/AF/BE) on tagged egress and verify which tag bit 30 updates on a stacked frame before touching `ask.ko`.
+- **Pre-implementation gate:** Capture wire PCP bits per DSCP class (EF/AF/BE) on tagged egress and verify which tag bit 30 updates on a stacked frame before touching `fdo.ko`.
 
 ---
 
@@ -50,14 +50,14 @@ All silicon claims below were cross-checked against qdrant (`2026-10-31` FMan mi
   - **Encap / Decap opcodes:**
     - Encap: `INSERT_L3_HDR` (`0x44`) with pre-built outer IPv4/IPv6 header template. **Known microcode 210.10.1 limit:** `0x44` does not dynamically copy outer DF from inner packets; flows requiring dynamic outer DF or unsupported IPv4 options/IPv6 extension headers fall back to software.
     - Decap: `REMOVE_FIRST_IP_HDR` (`0x19`) followed by standard inner TTL/hop-limit decrement (`0x21`/`0x29`) and L2 rewrite (`0x41`).
-  - **Revocation:** Tunnel endpoint route/neighbour change or `sit`/`ip6tnl` netdev down triggers `ask_flow_offload` flush of all flows referencing that tunnel netdev.
+  - **Revocation:** Tunnel endpoint route/neighbour change or `sit`/`ip6tnl` netdev down triggers `fdo_flow_offload` flush of all flows referencing that tunnel netdev.
 - **Verification order:** One tunnel type at a time — 6in4 (`sit`) first, then 4in6 (`ip6_tnl`). Wire-capture encap/decap bytes, TTL/hop-limit, MTU/oversize fallback, and neighbour-change revocation.
 
 ---
 
 ## W3-4: PPPoE-Session Bridging & PPPoE Relay
 
-- **PPPoE-session bridging:** Blocked on `W2-3` (cold-boot de-risk gate for short non-IP bridge frames, EtherTypes `0x8863`/`0x8864`). Linux owner is bridge FDB (`ask_bridge.c`); no new FE opcodes required once non-IP bridge frames pass `W2-3` without FE hit-path freeze.
+- **PPPoE-session bridging:** Blocked on `W2-3` (cold-boot de-risk gate for short non-IP bridge frames, EtherTypes `0x8863`/`0x8864`). Linux owner is bridge FDB (`fdo_bridge.c`); no new FE opcodes required once non-IP bridge frames pass `W2-3` without FE hit-path freeze.
 - **PPPoE relay (`REPLACE_PPPOE_HDR` `0x45`):**
   - `mono-1.7.2` deleted PPPoE relay as dead code (`pppoe.md:450-452`).
   - Legacy CDX 5.03.1 used a `cdx_sp.xml` hook redirecting non-LCP PPPoE frames via `ccbase + 0x30` to `PPPOE_RELAY_TABLE`.
@@ -71,7 +71,7 @@ All silicon claims below were cross-checked against qdrant (`2026-10-31` FMan mi
 - **Linux owner:** Kernel `ipmr`/`ip6mr` (MFC) for routed multicast; bridge MDB (`switchdev` `SWITCHDEV_OBJ_ID_HOST_MDB` / `SWITCHDEV_OBJ_ID_PORT_MDB`) for bridged multicast.
 - **Silicon mechanism:**
   - **Bounded replication group, never N unicast records:** Use microcode opcode `0x02` (`REPLICATE_PKT`) with a root multicast ehash entry pointing to a linked listener chain (each listener carries its own egress MAC/VLAN/TTL rewrite and TX FQID).
-  - **Hard bounds:** Cap listeners per group (e.g., `ASK_MC_MAX_LISTENERS = 16`, matching `dpa_control_mc.c` bounded pool) and total multicast groups; exhaustion cleanly falls back to software (`fallback_reason: table_full`).
+  - **Hard bounds:** Cap listeners per group (e.g., `FDO_MC_MAX_LISTENERS = 16`, matching `dpa_control_mc.c` bounded pool) and total multicast groups; exhaustion cleanly falls back to software (`fallback_reason: table_full`).
   - **Tables:** Distinct 3-tuple `(S, G, ingress_if)` / `(*, G, ingress_if)` lookup entries separate from the 5-tuple unicast table, with explicit copy-to-CPU listener when local host membership exists.
   - **Lifecycle:** Listener join/leave updates the chain atomically with `FMFP_EXTC` INV0 SYNC before freeing retired listener nodes; port-down / link-down immediately removes affected listeners and tears down empty groups.
 - **Verification order:** IPv4 routed MFC first, then IPv6 routed MFC, then bridge MDB; verify exact wire copy count (zero duplicates), join/leave churn, port-down teardown, and group-exhaustion fallback.

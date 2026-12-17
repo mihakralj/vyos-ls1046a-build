@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - caam subsystem (PR1 stub)
+ * FDO - caam subsystem (PR1 stub)
  *
  * Lifecycle hook only. Real implementation lands in a later PR per
- * plans/ASK2-IMPLEMENTATION.md.
+ * plans/archive/ASK2-IMPLEMENTATION.md.
  */
 
 #include <linux/kernel.h>

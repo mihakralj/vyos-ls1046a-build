@@ -1,12 +1,12 @@
-# MURAM — FMan Internal RAM & the ASK2 Flow-Table Budget
+# MURAM — FMan Internal RAM & the FDO (formerly ASK2) Flow-Table Budget
 
 **Version 2.1 · HADS 1.0.0**
 
 > **Current status (2026-12-10).** The external-hash path (FE opcode VM, "ehash", "Fork-B" in older text) is the shipping offload mechanism and forwards flows in hardware. The CC-tree model ("top-N flows plus software tail") was never shipped and is retired. The current contract is in [`DUAL-DATAPLANE.md`](../plans/DUAL-DATAPLANE.md) §1 and measured results are in [`benchmarks.md`](../benchmarks.md). Passages below that call ehash retired, experimental or without a confirmed hit, or CC-tree the shipping path, date from August 2026 and are superseded. Register layouts, offsets and keys are not affected.
 
-**Source:** LS1046A DPAA RM §5.3.13 (p.481), §5.5 (BMI), §5.12 (CC); ASK2 spec §13.3 & §16 (Risk #13);
+**Source:** LS1046A DPAA RM §5.3.13 (p.481), §5.5 (BMI), §5.12 (CC); FDO spec §13.3 & §16 (Risk #13);
 patch `0126-fman-pcd-muram-genpool.patch`; `fman-pcd-api-reference.md` §16.4 (throughput).
-**This doc exists because MURAM is the single scarcest resource that bounds how much ASK2 can
+**This doc exists because MURAM is the single scarcest resource that bounds how much FDO can
 offload.** Read it before sizing CC trees or header-manip chains.
 
 MURAM is the FMan's on-chip SRAM. **Every** FMan datapath structure that isn't in DRAM lives here:
@@ -95,7 +95,7 @@ cdx.ko 8.58 Gbps is the FE-VM DDR path — a reference architecture, not the shi
 
 ---
 
-## 3. Risk #13 — the `-ENOMEM` manip-chain failure (ASK2 spec §16 / §13.3)
+## 3. Risk #13 — the `-ENOMEM` manip-chain failure (FDO spec §16 / §13.3)
 
 This is a **known, reproduced** failure mode that `fman_pcd_manip.c` must defend against:
 
@@ -189,23 +189,23 @@ reference for the path.
 
 ---
 
-## 6. ASK2 relevance (the whole point)
+## 6. FDO relevance (the whole point)
 
-| MURAM fact | ASK2 consequence |
+| MURAM fact | FDO consequence |
 |---|---|
 | 384 KB total, FIFO/CC split | hard ceiling on offload capacity |
-| 64 KiB gen_pool → **~8 CC nodes → ~2 000+ flows** | HW flow table = cache; `ask.ko` must age/evict |
-| CC-tree: zero per-frame DDR | on-chip MURAM path; retired, not used by `ask.ko` |
+| 64 KiB gen_pool → **~8 CC nodes → ~2 000+ flows** | HW flow table = cache; `fdo.ko` must age/evict |
+| CC-tree: zero per-frame DDR | on-chip MURAM path; retired, not used by `fdo.ko` |
 | FE-VM ehash: DDR lookup per frame | shipping path; up to 6.08 Mpps at 64 B and 9.42 Gbit/s TCP per direction measured, so the former 1.5 Gbps ceiling claim is wrong |
 | Manip chain ≤1 KiB; Risk #13 frag | `fman_pcd_manip.c` must instrument gen_pool + pool chains + fail soft |
 | FIFO vs CC zero-sum | jumbo-frame support directly cuts flow capacity — a tuning knob |
 | Policer/parser RAM separate | rate-limiting & parsing don't eat the flow budget |
 
-This single 384 KB constraint is why ASK2's design treats the hardware as a **fast cache in front of a
+This single 384 KB constraint is why FDO's design treats the hardware as a **fast cache in front of a
 software slow path**, not a replacement for it. Every other arch doc's resource limit is comfortable;
 **this is the one that bites.**
 
 *Related: [`fman-pcd.md`](fman-pcd.md) (the CC/manip structures that live here), [`fman.md`](fman.md)
 (the FIFO side of the split), [`fman-fe-ehash.md`](fman-fe-ehash.md) (FE-VM ehash DDR path —
 un-retired 2026-08-05),
-[`../specs/ask2-rewrite-spec.md`](../specs/ask2-rewrite-spec.md) §13.3 & §16 Risk #13.*
+[`../specs/fdo-rewrite-spec.md`](../specs/fdo-rewrite-spec.md) §13.3 & §16 Risk #13.*

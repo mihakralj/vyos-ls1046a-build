@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-line ASK2 WireGuard summary: median Gbit/s for up, down and bidir, each for inner IPv4 and IPv6.
+"""One-line FDO WireGuard summary: median Gbit/s for up, down and bidir, each for inner IPv4 and IPv6.
 
 Usage: wg-line.py <csv> [<csv> ...] [--label TEXT] [--header]
 Reads rows written by bin/testrig-wireguard.sh (cells wg-v4/wg-v6, an optional -eth3 suffix is ignored).

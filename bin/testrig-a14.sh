@@ -1,5 +1,5 @@
 #!/bin/bash
-# testrig-a14.sh: A14 safety probes on the ASK2 DUT (gen1 eth3 -> DUT -> eth4 gen2, root namespaces).
+# testrig-a14.sh: A14 safety probes on the FDO DUT (gen1 eth3 -> DUT -> eth4 gen2, root namespaces).
 #   ttl   FAM=4|6  : TTL/hop-limit 0,1,2 probes on a live offloaded TCP tuple. Expect ICMP time-exceeded
 #                    for 0/1 at gen1, TTL/hlim 2 forwarded as 1, nothing arriving at gen2 with hl 0/255.
 #   neigh FAM=4|6  : replace the eth4 neighbour of gen2 with a bogus MAC under a paced flow. Expect
@@ -10,7 +10,7 @@
 #   bin/testrig-a14.sh ttl|neigh|f266   (FAM=4 default; hosts and key from bin/testrig-env.sh)
 set -u
 . "$(dirname "$0")/testrig-env.sh"
-DUT=${DUT:-$(rig_dut ask2)} || exit 2
+DUT=${DUT:-$(rig_dut fdo)} || exit 2
 rig_require GEN1 GEN2
 MODE=${1:-ttl}; FAM=${FAM:-4}; PORT=${PORT:-5391}; CP=${CP:-$((40000+RANDOM%2000))}
 NIC1=${NIC1:-enp1s0f0np0}; NIC2=${NIC2:-enp1s0f0np0}
@@ -109,13 +109,13 @@ for i in range($N):
     s.close(); ok+=(n==20000)
 print(ok)"
   if [ "${NAT:-0}" = 1 ] && [ "$FAM" = 4 ]; then   # NAT44: masquerade gen1 behind eth4, FINs then close translated flows
-    d 'sudo nft add table ip ask2c && sudo nft "add chain ip ask2c post { type nat hook postrouting priority srcnat ; }" && sudo nft add rule ip ask2c post oifname eth4 ip saddr 10.99.1.0/24 masquerade' || { echo "FAIL nat-setup"; exit 1; }
-    trap 'd "sudo nft delete table ip ask2c" >/dev/null 2>&1' EXIT
+    d 'sudo nft add table ip fdoc && sudo nft "add chain ip fdoc post { type nat hook postrouting priority srcnat ; }" && sudo nft add rule ip fdoc post oifname eth4 ip saddr 10.99.1.0/24 masquerade' || { echo "FAIL nat-setup"; exit 1; }
+    trap 'd "sudo nft delete table ip fdoc" >/dev/null 2>&1' EXIT
   fi
   d "sudo conntrack -D -p tcp --dport $PORT >/dev/null 2>&1; true"
   g2 "[ -f /tmp/f266srv.pid ] && sudo kill \$(cat /tmp/f266srv.pid) 2>/dev/null; echo \"$SRV\" >/tmp/f266srv.py; (timeout 120 python3 /tmp/f266srv.py >/tmp/f266-srv.log 2>&1 & echo \$! >/tmp/f266srv.pid)"
   sleep 1
-  echo "== tcp_ctl_punt=$(d cat /sys/module/ask/parameters/tcp_ctl_punt) ehash_before=$(d "sudo cat /sys/kernel/debug/fman_pcd/0/fe_ehash_stats" | grep -c keysz)"
+  echo "== tcp_ctl_punt=$(d cat /sys/module/fdo/parameters/tcp_ctl_punt) ehash_before=$(d "sudo cat /sys/kernel/debug/fman_pcd/0/fe_ehash_stats" | grep -c keysz)"
   g1 "echo \"$CLI\" >/tmp/f266cli.py; python3 /tmp/f266cli.py" | tee /tmp/f266-ok.txt
   chk flows-completed "$(tail -1 /tmp/f266-ok.txt)" "$N"
   sleep 8

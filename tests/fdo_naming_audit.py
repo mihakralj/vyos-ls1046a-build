@@ -85,7 +85,7 @@ ASK_ORCH_FDO_WIRING_FILES: frozenset[str] = frozenset({
 })
 
 TOKEN_RE = re.compile(r"\b[A-Za-z0-9_]*ask[A-Za-z0-9_]*\b", re.IGNORECASE)
-NON_ASK_SUBSTR_RE = re.compile(r"(?:task|mask|flask|cask|bask|hask|askpass|haskatex)", re.IGNORECASE)
+NON_ASK_SUBSTR_RE = re.compile(r"(?:task|mask|flask|cask|bask|hask|askpass|haskatex|unask)", re.IGNORECASE)
 PROSE_ASK_ENGLISH = frozenset({"ask", "asks", "asked", "asking"})
 CODE_ASK_CONTEXT_RE = re.compile(
     r"(?:--family\s+ask\b|/sys/module/ask\b|\bask\.ko\b|\bask\.conf\b|\bask\.yaml\b"
@@ -131,6 +131,10 @@ NXP_MONO_TOKENS = frozenset({
     "ask_flowtable_qos_unshaped_gbps", "ask_flowtable_qos_wred_mbit",
     "ask_ipsec_iperf", "ask_ipsec_iperf_bps", "ask_ipsec_kmemleak_grace_s",
     "ask_ipsec_local_ip", "ask_pppoe_inner_local6", "ask_pppoe_inner_remote6",
+    "ask_kernel_tag", "ask_iter", "ask_iteration",
+    "_ask_broken", "_ask_failed", "_ask_lab_preflight",
+    "ask_pppoe_inner_local", "ask_virt_ipv6", "ask_iperf_duration",
+    "ask_profile_home", "ask_lan_", "askh",
 })
 
 NXP_MONO_PREFIXES: Tuple[str, ...] = (
@@ -154,6 +158,8 @@ SHARED_TRUST_TOKENS = frozenset({
     "ask_key_skid",
     "ask_persist_dir",
     "ask_persist_pem",
+    "ask_persist_x509",
+    "ask_persist_skid",
     "ask_signer_skid",
 })
 
@@ -335,7 +341,7 @@ def classify_hit(rel: str, line: str, token: str, full_text: str, phase: int) ->
         return "preserved_historical"
     if "ask20@vyos-ls1046a-build" in line or low == "ask20":
         return "preserved_historical"
-    if "formerly ASK2" in line or "ASK2 in this historical record" in line:
+    if "formerly ASK2" in line or "ASK2 in this historical record" in line or "plans/archive/" in line:
         return "preserved_historical"
     if rel == "plans/frontier-scorecard.jsonl" or rel == "perf/catalogue.csv" or rel == "benchmarks/mono-gateway-performance.csv":
         return "preserved_historical"
@@ -351,6 +357,43 @@ def classify_hit(rel: str, line: str, token: str, full_text: str, phase: int) ->
         "bin/kernel-fixups/F_287.py",
     }:
         return "preserved_historical"
+    if rel == "bin/perf-catalogue-render.py" and ("vyos_ask2" in line or "| ASK2 |" in line):
+        return "preserved_historical"
+    if rel == "bin/test-f227-fixup.py" and "ask.ko" in line:
+        return "preserved_historical"
+    if rel in {
+        "bin/kernel-fixups/F_280.py",
+        "bin/kernel-fixups/F_286.py",
+        "bin/kernel-fixups/F_287.py",
+    } and (
+        "/*" in line or " *" in line or "ASK," in line or "an ASK" in line
+        or "OWNER_ASK" in line or "ask.ko" in line
+    ):
+        return "preserved_historical"
+    if rel == "board/scripts/fdo-check" and "offload ask" in line:
+        return "preserved_historical"
+    if rel == "data/vyos-1x-031-offload-fdo-cli.patch" and ("v3:" in line or "v4:" in line):
+        return "preserved_historical"
+    if rel == "kernel/common/vyos-base/00-filesystems.config" and "fresh ASK2 ISO" in line:
+        return "preserved_historical"
+    if rel == "bin/ci-setup-kernel.sh" and (
+        "ASK2 (rewrite-in-progress)" in line
+        or "ASK2 v2" in line
+        or "ASK-consume" in line
+        or "ASK kernel" in line
+        or "askN" in line
+        or "ASK vendor" in line
+        or "vmalloc space (the ASK" in line
+        or "ASK 11324c2" in line
+        or "ASK-flavor" in line
+        or "retired-ASK-tree" in line
+        or "we-are-mono/ASK" in line
+        or "ASK-specific patches were archived" in line
+        or "plans/archive/ASK2" in line
+        or "ASK-modified" in line
+        or "vendor's real ASK" in line
+    ):
+        return "preserved_historical"
 
     # 3. NXP / Mono ASK & legacy chroot guards
     if low in NXP_MONO_TOKENS or low.startswith(NXP_MONO_PREFIXES):
@@ -363,8 +406,70 @@ def classify_hit(rel: str, line: str, token: str, full_text: str, phase: int) ->
         or "nxp-ask" in line
         or "NXP ASK" in line
         or "NXP's ASK" in line
+        or "we-are-mono/ASK" in line
+        or "vendor ASK" in line
+        or "FDO-VENDOR-ASK-REVIEW.md" in line
         or "LS1046A-nxpask" in line
         or "ask-flowtable" in line
+    ):
+        return "nxp_mono_ask"
+    if rel in {
+        "kernel/common/scripts/common.sh",
+        "kernel/common/scripts/patch-health.sh",
+        "kernel/common/scripts/publish-binaries.sh",
+    }:
+        return "nxp_mono_ask"
+    if rel in {
+        "bin/ci-build-iso.sh",
+        "bin/ci-pick-packages.sh",
+        "bin/ci-compile-mono-dtb.sh",
+        "bin/local-build.sh",
+        "bin/ci-build-packages.sh",
+    } and (
+        "ASK_KERNEL_TAG" in line
+        or "ASK kernel" in line
+        or "ASK-consume" in line
+        or "prebuilt ASK" in line
+    ):
+        return "nxp_mono_ask"
+    if rel == "bin/ci-setup-vyos-build.sh" and "CDX/FMC config XMLs, ASK module" in line:
+        return "nxp_mono_ask"
+    if rel in {
+        "bin/testrig-compare.sh",
+        "bin/testrig-compare-report.py",
+        "bin/fman-full-capture.py",
+        "bin/verify-106-offload.sh",
+        "bin/owrt-strip-network.sh",
+        "bin/owrt-testrig-config.sh",
+        "bin/opnsense-testrig-config.php",
+    } and (
+        "ASK master" in line
+        or "tuned ASK" in line
+        or "NXP-ASK" in line
+        or "OpenWrt+ASK" in line
+        or "ASK hardware" in line
+        or "ASK state" in line
+        or "ASK HW" in line
+        or "--- ASK" in line
+    ):
+        return "nxp_mono_ask"
+    if rel in {
+        "tests/profile_homelab.py",
+        "tests/_topology.py",
+        "tests/_ipsec_offload_egress_device.py",
+        "tests/_mcast_e2e.py",
+        "tests/_mroute_capture.py",
+        "tests/reassembly_storm.py",
+        "tests/ipv6_reassembly_storm.py",
+    } and (
+        "ask-home-" in line
+        or "ASK-profile" in line
+        or "/tmp/ask_" in line
+        or "ASK-sa-egress-device" in line
+        or "ASK-A158" in line
+        or "ASK-private" in line
+        or "ASK forwarding" in line
+        or "ASK code" in line
     ):
         return "nxp_mono_ask"
     if rel == ".gitignore" and (
@@ -383,7 +488,7 @@ def classify_hit(rel: str, line: str, token: str, full_text: str, phase: int) ->
     if rel == "bin/ci-setup-vyos-build.sh" and "00-pin-ask-kernel.pref.chroot" in line:
         return "nxp_mono_ask"
     if _is_historical_comparison_file(rel) and (
-        low in {"ask1", "ask2", "lane_ask1", "cmd_ask1_fastpath"}
+        low in {"ask1", "ask2", "lane_ask1", "lane_ask2", "cmd_ask1_fastpath"}
         or "verify-ask1-vs-ask2" in line
         or "ask-vendor-ladder-sampler" in line
     ):
@@ -448,6 +553,7 @@ def classify_hit(rel: str, line: str, token: str, full_text: str, phase: int) ->
     if rel in {
         "tests/fdo_ipsec_ike_cbc.py",
         "tests/fdo_ipsec_gcm_fallback.py",
+        "tests/fdo_ipsec_w1_6a_frag.py",
         "bin/test-g7-track0-guard.py",
         "tests/test_milestone1_gates.py",
     } and (
@@ -459,19 +565,32 @@ def classify_hit(rel: str, line: str, token: str, full_text: str, phase: int) ->
         or "ask.yaml" in line
         or "ask_inspection_guard" in line
         or "ask." in line
+        or "ask\\." in line
+        or "ask.*" in line
+        or "stale_ask" in line
+        or "ASK_{" in line
+        or "legacy_ask_artifacts" in line
+        or '"name: ask' in line
     ) and ("fdo" in full_text or "FDO" in full_text):
+        return "transition_compat"
+
+    if rel == "tests/run_test.py" and low == "ask_" and "FDO_" in line:
+        return "transition_compat"
+
+    if rel == "bin/test-ehash-delete.py" and token == "ASK" and "FDO" in line:
         return "transition_compat"
 
     if rel == "bin/kernel-fixups/F_280.py" and "FMAN_PCD_FE_OWNER_ASK" in line and "FMAN_PCD_FE_OWNER_FDO" in full_text:
         return "transition_compat"
 
-    if low in {"ask2_dut", "ask2_kind", "rig_ask2_jumbo_token", "ask_include_non_ask"}:
+    if low in {"ask2_dut", "ask2_kind", "rig_ask2_jumbo_token", "ask_include_non_ask", "parity_ask2_cold_boot_id"}:
         # Allowed as transition fallback only when canonical FDO variable is also present
         counterpart = {
             "ask2_dut": "FDO_DUT",
             "ask2_kind": "FDO_KIND",
             "rig_ask2_jumbo_token": "RIG_FDO_JUMBO_TOKEN",
             "ask_include_non_ask": "FDO_INCLUDE_NON_FDO",
+            "parity_ask2_cold_boot_id": "PARITY_FDO_COLD_BOOT_ID",
         }[low]
         if counterpart in full_text:
             return "transition_compat"
@@ -479,6 +598,11 @@ def classify_hit(rel: str, line: str, token: str, full_text: str, phase: int) ->
     if low == "ask2" and (
         "pytest.mark.ask2" in line or '"ask2"' in line or "'ask2'" in line
     ) and ('"fdo"' in full_text or "pytest.mark.fdo" in full_text):
+        return "transition_compat"
+
+    if rel.startswith(("bin/testrig-", "bin/wg-", "bin/trex/", "tests/testrig_")) and (
+        low == "ask2" or low == "test_legacy_ask2_env_fallback_and_conflict_checks"
+    ) and ("fdo" in full_text or "FDO" in full_text):
         return "transition_compat"
 
     if rel == "tests/pyproject.toml" and low == "ask2" and '"fdo:' in full_text:
@@ -508,13 +632,25 @@ def run_audit(root: Path = REPO_ROOT, phase: int = 5) -> Tuple[List[AuditHit], C
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         is_ask_orch = rel in ASK_ORCH_FDO_WIRING_FILES
+        table_lines: set[int] = set()
+        if rel == "plans/OFFLOAD-TEST-CATALOGUE.md":
+            in_table = False
+            for idx, ln in enumerate(text.splitlines(), start=1):
+                if "<!-- BEGIN TABLE:" in ln:
+                    in_table = True
+                if in_table:
+                    table_lines.add(idx)
+                if "<!-- END TABLE:" in ln:
+                    in_table = False
 
         for line_no, line in enumerate(text.splitlines(), start=1):
             for match in TOKEN_RE.finditer(line):
                 token = match.group(0)
                 if not _is_real_ask_token(token, line):
                     continue
-                if is_ask_orch:
+                if line_no in table_lines:
+                    cat = "preserved_historical"
+                elif is_ask_orch:
                     cat = _classify_ask_orch_line(rel, line, token, text)
                     if cat is None:
                         continue

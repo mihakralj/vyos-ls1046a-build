@@ -1,7 +1,7 @@
-# ASK2 and Vendor ASK Test Rig
+# FDO (formerly ASK2) and Vendor NXP ASK Test Rig
 
 This suite uses two physical traffic hosts, `dell1` and `dell2`, and selects
-either `dut1` (ASK2 at `192.168.1.185`) or `dut2` (vendor ASK at
+either `dut1` (FDO at `192.168.1.185`) or `dut2` (vendor NXP ASK at
 `192.168.1.106`). Management SSH is separate from the test links. No LAN VM,
 guest agent, always-running HTTP test service, or separate image builder is
 required.
@@ -14,8 +14,8 @@ The imported scenarios and their backend limits are listed in [README.md](README
 flowchart LR
     launcher["Build host / launcher"]
     dell1["dell1: 192.168.1.112\nLAN traffic endpoint"]
-    dut1["dut1: 192.168.1.185\nASK2: eth3 to eth4"]
-    dut2["dut2: 192.168.1.106\nVendor ASK: eth3 to eth4"]
+    dut1["dut1: 192.168.1.185\nFDO: eth3 to eth4"]
+    dut2["dut2: 192.168.1.106\nVendor NXP ASK: eth3 to eth4"]
     dell2["dell2: 192.168.1.113\nWAN endpoint and pytest worker"]
     relay["Existing LXC 200: 192.168.1.137\nTFTP / HTTP relay"]
     launcher -. "Management SSH" .-> dell1
@@ -31,7 +31,7 @@ flowchart LR
 
 | Node | Management | Role |
 |---|---|---|
-| `dut1` | `vyos@192.168.1.185` | ASK2; LAN `eth3`, WAN `eth4`; `eth0` remains management |
+| `dut1` | `vyos@192.168.1.185` | FDO; LAN `eth3`, WAN `eth4`; `eth0` remains management |
 | `dut2` | `root@192.168.1.106` | Vendor reference; LAN `eth3`, WAN `eth4`; `eth0` remains management |
 | `dell1` | `admin@192.168.1.112` | LAN sender/receiver; controlled over SSH |
 | `dell2` | `admin@192.168.1.113` | WAN sender/receiver and the only hardware pytest worker |
@@ -162,10 +162,10 @@ tests/.venv/bin/python tests/run_test.py --dut dut1 --run -k flowtable_vlan
 ```
 
 On the current images these selections are compatibility skips, not passes.
-As verified on 2026-10-10, `dut1` has `ask.ko` and ASK2 ehash statistics;
+As verified on 2026-10-10, `dut1` has `fdo.ko` (formerly ASK2 `ask.ko`) and FDO ehash statistics;
 `dut2` has legacy `cdx.ko`. Neither exposes `/proc/cdx_flowtable` or KASAN.
-The imported Linux-flowtable/CDX scenarios cannot test ASK2 simply by changing
-their IP addresses. Porting those assertions to ASK2 needs genuine equivalent
+The imported Linux-flowtable/CDX scenarios cannot test FDO simply by changing
+their IP addresses. Porting those assertions to FDO needs genuine equivalent
 APIs and feature support; the runner does not fabricate cookies, counters or
 fault hooks.
 
@@ -214,11 +214,11 @@ location on the machine executing pytest. Reports retain JUnit, selected
 node IDs, profile, namespace, package versions, staged source digest,
 preflight and per-test diagnostics. SSH keys are not included in reports.
 
-Packet delivery and throughput alone are not proof of offload. ASK2 uses
-[the performance report's methodology](../plans/archive/ASK2-PHASE0.4-PERFORMANCE-REPORT.md),
+Packet delivery and throughput alone are not proof of offload. FDO uses
+[the performance report's methodology](../plans/archive/ASK2-PHASE0.4-PERFORMANCE-REPORT.md) (ASK2 in this historical record = FDO),
 including real ehash hits and independent Dell NIC counters. Imported CDX
 tests retain their own native status and software-counter contracts. Do not
-apply a vendor counter's meaning to ASK2 without checking its driver.
+apply a vendor counter's meaning to FDO without checking its driver.
 
 ## Image Builder and TFTP
 

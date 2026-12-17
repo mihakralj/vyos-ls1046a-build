@@ -1,8 +1,8 @@
-# TRex NDR performance test plan (kernel, ASK2, VPP)
+# TRex NDR performance test plan (kernel, FDO (formerly ASK2), VPP)
 
-Goal: a report per run in the style of performance.vyos.dev (bitrate, packet rate, drop rate at the no-drop rate), for the three dataplanes of one ISO: **S0 kernel**, **S1 ASK2**, **S2 VPP**. Mode definitions: `plans/DUAL-DATAPLANE.md`. VPP setup: `plans/VPP.md`.
+Goal: a report per run in the style of performance.vyos.dev (bitrate, packet rate, drop rate at the no-drop rate), for the three dataplanes of one ISO: **S0 kernel**, **S1 FDO**, **S2 VPP**. Mode definitions: `plans/DUAL-DATAPLANE.md`. VPP setup: `plans/VPP.md`.
 
-Status: **S1 ASK2 measured** (`2026-11-27`, `VyOS 2026.11.27-0330-rolling`, Dual-TRex v3.08 X710 `vfio-pci`, zero-recable topology; NDR/PDR/MRR across 64/512/1518 B × 1/1024 flows and 64 B flow ladder + lossless bisect `303,104` + `ZONE_DMA` collapse ceiling `~837,356` published in [`benchmarks.md`](../benchmarks.md)). **S0 kernel** and **S2 VPP** matched NDR matrices remain open. The tables in §8 are the original report-layout mockup.
+Status: **S1 FDO measured** (`2026-11-27`, `VyOS 2026.11.27-0330-rolling`, Dual-TRex v3.08 X710 `vfio-pci`, zero-recable topology; NDR/PDR/MRR across 64/512/1518 B × 1/1024 flows and 64 B flow ladder + lossless bisect `303,104` + `ZONE_DMA` collapse ceiling `~837,356` published in [`benchmarks.md`](../benchmarks.md)). **S0 kernel** and **S2 VPP** matched NDR matrices remain open. The tables in §8 are the original report-layout mockup.
 
 ## 1. Rig
 
@@ -41,7 +41,7 @@ Reports count both directions summed, so the maximum is twice these values.
 
 | Axis | Values |
 |---|---|
-| Dataplane | S0 kernel, S1 ASK2, S2 VPP |
+| Dataplane | S0 kernel, S1 FDO, S2 VPP |
 | Frame size | 64, 512, 1518 B (add IMIX later) |
 | Flows | 1, 1024, 65536 UDP 5-tuples |
 | Direction | bidirectional, symmetric |
@@ -51,9 +51,9 @@ One run is one cell. Change one axis at a time. Cold-boot the DUT when the datap
 
 ## 3. Dataplane setup
 
-- **S0:** no `offload` leaves on eth3 or eth4, no `vpp settings interface` for them. Commit, verify `ask-check` shows nothing armed on them.
-- **S1:** `set interfaces ethernet eth3 offload ipv4` and the same for eth4. A hit needs an established flow, so prime each tuple with a short low-rate burst in both directions first. Gate: `ask-check` passes, FE hit counters grow during the run, and the hit ratio is recorded per cell. A run with a low hit ratio is reported as such, not as an ASK2 result.
-- **S2 VPP:** `set vpp settings interface eth3` and `eth4`, commit. A port cannot be ASK and VPP at once, so remove the `offload` leaves first and commit. Check that VPP actually binds both AF_XDP sockets before measuring. If VPP cannot be enabled on the build under test, skip S2 and say so in the report.
+- **S0:** no `offload` leaves on eth3 or eth4, no `vpp settings interface` for them. Commit, verify `fdo-check` shows nothing armed on them.
+- **S1:** `set interfaces ethernet eth3 offload ipv4` and the same for eth4. A hit needs an established flow, so prime each tuple with a short low-rate burst in both directions first. Gate: `fdo-check` passes, FE hit counters grow during the run, and the hit ratio is recorded per cell. A run with a low hit ratio is reported as such, not as an FDO result.
+- **S2 VPP:** `set vpp settings interface eth3` and `eth4`, commit. A port cannot be FDO and VPP at once, so remove the `offload` leaves first and commit. Check that VPP actually binds both AF_XDP sockets before measuring. If VPP cannot be enabled on the build under test, skip S2 and say so in the report.
 
 Routing: DUT eth3 `10.99.1.185/24`, eth4 `10.99.2.185/24`. TRex port 0 uses a 10.99.1.x source and port 1 a 10.99.2.x source, with the DUT MACs (`e8:f6:d7:00:16:02` and `...:03` on dut1) as `dest_mac`. Verify the live addresses on the board; do not assume.
 
@@ -82,11 +82,11 @@ The 4-core i7 leaves two traffic threads, which is enough for 10G at 512 B and 1
 ## 5. Procedure per cell
 
 1. Cold-boot the DUT. Wait for login. Run the dataplane setup (§3).
-2. Baseline: `ask-check`, MURAM used and high-water, `/proc/net/dev` for eth3 and eth4, DUT temperature, CPU load.
+2. Baseline: `fdo-check`, MURAM used and high-water, `/proc/net/dev` for eth3 and eth4, DUT temperature, CPU load.
 3. Sanity: a few seconds at 1 percent of line rate. Expect zero drops and correct MACs. Do not start at the NDR search rate.
 4. NDR search with `/opt/trex/ndr`. Precision 0.5 percent of line rate, 30 s trials, loss tolerance 0.001 percent (the Spirent tolerance used in the NXP SDK reproducibility chapter). Stop the search if the DUT shows a kernel error, a watchdog message, or loses link.
 5. Confirmation: 60 s at the found NDR, then 60 s at NDR plus one step to show the knee.
-6. Capture: DUT `/proc/net/dev` before and after (authoritative ingress and egress counts), `ask-check`, FE hit counters for S1, VPP interface counters for S2, `dmesg` errors, CPU per core.
+6. Capture: DUT `/proc/net/dev` before and after (authoritative ingress and egress counts), `fdo-check`, FE hit counters for S1, VPP interface counters for S2, `dmesg` errors, CPU per core.
 7. Cold-boot before the next dataplane.
 
 ## 6. Pass and caveats
@@ -110,18 +110,18 @@ Summary, 1518 B, 1024 flows, routed IPv4, both directions summed:
 | Dataplane | Bitrate | Packet rate | Drop rate | Notes |
 |---|---|---|---|---|
 | S0 kernel | 19.20 Gbit/s | 1.58 Mpps | 0.000 % | |
-| S1 ASK2 | 19.74 Gbit/s | 1.63 Mpps | 0.000 % | FE hit ratio 99.9 %, line rate |
+| S1 FDO | 19.74 Gbit/s | 1.63 Mpps | 0.000 % | FE hit ratio 99.9 %, line rate |
 | S2 VPP | 19.52 Gbit/s | 1.61 Mpps | 0.000 % | |
 
 Full matrix, NDR in Mpps (both directions summed), 1024 flows:
 
-| Frame | S0 kernel | S1 ASK2 | S2 VPP | Line rate (both dirs) |
+| Frame | S0 kernel | S1 FDO | S2 VPP | Line rate (both dirs) |
 |---|---|---|---|---|
 | 64 B | 1.9 | 8.4 (generator-limited) | 5.2 | 29.76 |
 | 512 B | 2.6 | 4.70 | 4.1 | 4.70 |
 | 1518 B | 1.58 | 1.63 | 1.61 | 1.63 |
 
-Flow-count sensitivity, S1 ASK2, 64 B, NDR in Mpps (mockup):
+Flow-count sensitivity, S1 FDO, 64 B, NDR in Mpps (mockup):
 
 | Flows | NDR | FE hit ratio |
 |---|---|---|
@@ -137,7 +137,7 @@ VyOS version:      <image name>
 Date:              <UTC>
 Traffic generator: TRex v3.08 (dell1, X710 x2, vfio-pci)
 Traffic method:    ndr, tolerance 0.001 %, 30 s trials
-Dataplane:         S1 ASK2 | S0 kernel | S2 VPP
+Dataplane:         S1 FDO | S0 kernel | S2 VPP
 Packet size:       1518
 Flows:             1024
 Boot:              cold

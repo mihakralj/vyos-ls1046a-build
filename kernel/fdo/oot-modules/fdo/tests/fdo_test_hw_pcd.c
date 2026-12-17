@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - kunit suite for fdo_hw.c FMan PCD dispatcher (PR14g-body-4 / M2.5g)
+ * FDO - kunit suite for fdo_hw.c FMan PCD dispatcher (PR14g-body-4 / M2.5g)
  *
  * Validates the body-1/body-2 surface that fdo_flow.c body-3 depends on:
  *
@@ -13,7 +13,7 @@
  *   3. fdo_hw_flow_insert() with no HW backing returns -ENODEV. In
  *      the kunit harness fdo_hw_init() has not been called (the
  *      module's module_init does not run when fdo_kunit.ko is loaded
- *      without ask.ko's own __init path) so fdo_hw_pcd_get() returns
+ *      without fdo.ko's own __init path) so fdo_hw_pcd_get() returns
  *      NULL and the dispatcher takes the no-DPAA fallback arm. This
  *      is the exact path fdo_flow.c body-3 keys on for the SW-only
  *      fake-counter fallback.
@@ -339,12 +339,12 @@ static void hw_pcd_test_get_returns_null_without_init(struct kunit *test)
 	 * "either NULL or non-NULL"; for now the kunit-harness load
 	 * order guarantees NULL.
 	 *
-	 * On the live DUT the loaded, engaged ask.ko owns a real PCD
+	 * On the live DUT the loaded, engaged fdo.ko owns a real PCD
 	 * context (shared globals via FDO_KUNIT_EXPORTS), so the NULL
 	 * contract is not observable there — skip rather than fail.
 	 */
 	if (h) {
-		kunit_skip(test, "live ask.ko owns a populated PCD context (DUT run)");
+		kunit_skip(test, "live fdo.ko owns a populated PCD context (DUT run)");
 		return;
 	}
 	KUNIT_EXPECT_NULL(test, h);

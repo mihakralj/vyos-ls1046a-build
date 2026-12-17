@@ -1,6 +1,6 @@
-# LS1046A board: VyOS Router Configuration with ASK2
+# LS1046A board: VyOS Router Configuration with FDO (formerly ASK2)
 
-This guide configures the LS1046A board with this repository's LS1046A VyOS image. It builds a stateful home router with a WAN zone and a LAN zone that includes the management network, then shows how to check that eligible traffic uses the board's ASK2/FMan hardware offload. It assumes basic terminal and IP-networking knowledge, but not prior VyOS experience.
+This guide configures the LS1046A board with this repository's LS1046A VyOS image. It builds a stateful home router with a WAN zone and a LAN zone that includes the management network, then shows how to check that eligible traffic uses the board's FDO/FMan hardware offload. It assumes basic terminal and IP-networking knowledge, but not prior VyOS experience.
 
 The commands are written for this repository's single-image build, starting from a **freshly installed board running the factory configuration shipped in the ISO**. Chapter 1 lists exactly what that starting point contains.
 
@@ -20,7 +20,7 @@ The commands are written for this repository's single-image build, starting from
 | NAT | The home LAN masqueraded behind the WAN address |
 | Time | The factory NTP servers, served to the home LAN only |
 | SSH | Management network only, key-only, published factory key removed |
-| Offload | ASK2 hardware forwarding for eligible IPv4 traffic; IPv6 offload off until validated |
+| Offload | FDO hardware forwarding for eligible IPv4 traffic; IPv6 offload off until validated |
 
 Allow at least one to two hours the first time, plus time to test your ISP connection and hardware offload. Do not rush a confirmed commit.
 
@@ -36,7 +36,7 @@ Allow at least one to two hours the first time, plus time to test your ISP conne
 6. [NAT](#6-nat)
 7. [Routing](#7-routing)
 8. [LAN services: DHCP, DNS, NTP, SSH](#8-lan-services-dhcp-dns-ntp-ssh)
-9. [ASK2 hardware offload](#9-ask2-hardware-offload)
+9. [FDO hardware offload](#9-fdo-hardware-offload)
 10. [IPv6 (optional)](#10-ipv6-optional)
 11. [Living with it: backups, upgrades, troubleshooting](#11-living-with-it-backups-upgrades-troubleshooting)
 - [Appendix A: Complete configuration as set commands](#appendix-a-complete-configuration-as-set-commands)
@@ -75,7 +75,7 @@ A fresh install boots the factory configuration from the ISO:
 | Area | Factory setting | Changed in this guide |
 |---|---|---|
 | Interfaces | DHCP client on all five ports; `eth0` described as `MGMT (left RJ45)` | Chapter 4: static `eth0` and `eth3`, `eth4` stays DHCP, `eth1` and `eth2` disabled |
-| ASK2 offload | `offload ipv4` and `offload ipv6` on `eth1` to `eth4`; none on `eth0` | Chapter 4: IPv6 offload turned off on the active ports before connecting WAN; chapter 9 explains why |
+| FDO offload | `offload ipv4` and `offload ipv6` on `eth1` to `eth4`; none on `eth0` | Chapter 4: IPv6 offload turned off on the active ports before connecting WAN; chapter 9 explains why |
 | Flowtable | Hardware flowtable `FT` on `eth1` to `eth4`; IPv4 and IPv6 forward rule 10 `action offload`; `hardware-offload-delay 500` | Unchanged; chapter 9 explains it |
 | Firewall | No zones, no rulesets, no input filtering | Chapter 5 |
 | NAT | None | Chapter 6 |
@@ -126,7 +126,7 @@ All three plans assume an Ethernet WAN that obtains IPv4 addressing and a defaul
 flowchart TB
     inet(("Internet"))
     modem["ISP modem / ONT<br/>(bridge mode if possible)"]
-    subgraph router["LS1046A board · VyOS + ASK2"]
+    subgraph router["LS1046A board · VyOS + FDO"]
         direction TB
         wan["eth4 · zone WAN<br/>address via DHCP from ISP"]
         local["zone LOCAL<br/>the router itself"]
@@ -432,8 +432,8 @@ save
 Notes:
 
 - The current pinned VyOS port-naming work uses `/config/interface-mapping.json` rather than keeping `hw-id` in the interface configuration. Fresh-install and upgrade validation is still pending; verify each physical port before relying on its name and do not hand-edit the mapping file.
-- Leave MTU at 1500 unless you have an end-to-end reason to change it. ASK2 validates an MTU of 1280 to 3600 on engaged ports.
-- Do not bridge ports to make them share a subnet: on this ASK2 build, bridge-member ports use the bridge offload path instead of routed offload.
+- Leave MTU at 1500 unless you have an end-to-end reason to change it. FDO validates an MTU of 1280 to 3600 on engaged ports.
+- Do not bridge ports to make them share a subnet: on this FDO build, bridge-member ports use the bridge offload path instead of routed offload.
 - The disabled ports stay listed in the factory flowtable `FT`. That is harmless: a disabled port carries no traffic.
 - The two `delete ... offload ipv6` commands turn off IPv6 **hardware** offload on the active ports before WAN is connected. IPv6 can still use software forwarding; chapter 9 explains the open limitation.
 
@@ -1789,16 +1789,16 @@ After the checks pass, home LAN devices can obtain addresses, use the validating
 
 ---
 
-## 9. ASK2 hardware offload
+## 9. FDO hardware offload
 
 ### 9.1 Why
 
-Normally every packet walks the full Linux forwarding path and firewall. ASK2 can program the LS1046A's FMan to forward eligible **established** flows in hardware instead: Linux handles connection setup and the initial firewall decisions, then later packets can bypass the software forwarding path. Actual hardware use and throughput depend on the image, ports, and traffic; measure them rather than assuming line rate.
+Normally every packet walks the full Linux forwarding path and firewall. FDO (formerly ASK2) can program the LS1046A's FMan to forward eligible **established** flows in hardware instead: Linux handles connection setup and the initial firewall decisions, then later packets can bypass the software forwarding path. Actual hardware use and throughput depend on the image, ports, and traffic; measure them rather than assuming line rate.
 
 Two consequences follow, and the rest of this chapter is about handling them:
 
 1. **The hardware does not re-check the firewall.** New connections should follow the changed policy, but a flow already in hardware may continue. Section 9.5 describes the reset and retirement checks needed before relying on a tighter policy.
-2. **Not everything is validated yet.** IPv4 routed TCP/UDP and NAT44 are the main implemented path, but the master plan still records NAT44 FIN behavior as unmeasured. Per-port acceptance for the 1G RJ45 ports is also incomplete, including routed `eth1` HIT/load testing; plans B and C are not yet fully validated on those ports. This is a validation gap, not proof that they fail. IPv6 has an open issue: concurrent oversized flows using hardware fragmentation can reuse fragment IDs. Chapter 4 disables IPv6 hardware offload on the active ports before WAN is connected. Check the [ASK2 master plan](./plans/ASK2-MASTER-PLAN.md) for the status of your image and use the software fallback in 9.6 if these limitations are unacceptable.
+2. **Not everything is validated yet.** IPv4 routed TCP/UDP and NAT44 are the main implemented path, but the master plan still records NAT44 FIN behavior as unmeasured. Per-port acceptance for the 1G RJ45 ports is also incomplete, including routed `eth1` HIT/load testing; plans B and C are not yet fully validated on those ports. This is a validation gap, not proof that they fail. IPv6 has an open issue: concurrent oversized flows using hardware fragmentation can reuse fragment IDs. Chapter 4 disables IPv6 hardware offload on the active ports before WAN is connected. Check the [FDO master plan](./plans/FDO-MASTER-PLAN.md) for the status of your image and use the software fallback in 9.6 if these limitations are unacceptable.
 
 ### 9.2 Check what the factory enabled
 
@@ -1843,7 +1843,7 @@ While it runs, on the router:
 
 ```text
 run show offload flow
-sudo ynl --family ask --dump dump-flows --output-json
+sudo ynl --family fdo --dump dump-flows --output-json
 sudo conntrack -L -f ipv4 -p tcp --dport 5201 -o id
 ```
 
@@ -1851,7 +1851,7 @@ sudo conntrack -L -f ipv4 -p tcp --dport 5201 -o id
 
 For IPv6, run `iperf3 -6 -c SERVER_IPV6 -t 30` on the LAN client against an IPv6-reachable server, use `-f ipv6` in the router's conntrack command, and correlate the 16-byte IPv6 addresses and ports in the YNL dump.
 
-An empty list while idle is normal. For VLAN CC-path flows, `agg-packets` and `agg-bytes` are port-wide aggregates, not proof of an individual flow. For the offload configuration, `ask-check`, and the debugfs caveat, see [CLI-AND-TOOLS.md](./CLI-AND-TOOLS.md#11-hardware-routing-offload-ask2).
+An empty list while idle is normal. For VLAN CC-path flows, `agg-packets` and `agg-bytes` are port-wide aggregates, not proof of an individual flow. For the offload configuration, `fdo-check`, and the debugfs caveat, see [CLI-AND-TOOLS.md](./CLI-AND-TOOLS.md#11-hardware-routing-offload-fdo).
 
 ### 9.5 After changing firewall or NAT policy
 
@@ -1866,7 +1866,7 @@ Answer the confirmation prompt only after warning users: this flushes **all** tr
 While the previously allowed client continues to attempt the now-blocked traffic, inspect the dump again and allow time for retirement:
 
 ```text
-sudo ynl --family ask --dump dump-flows --output-json
+sudo ynl --family fdo --dump dump-flows --output-json
 ```
 
 Verify that the old hardware record is gone, that the blocked traffic actually stops, and that a fresh connection is denied; use firewall counters or a packet capture as well as the flow ID and tuple. A listed flow may be a newly created connection, so compare identities rather than assuming every entry is old. If the prohibited traffic continues or retirement cannot be verified, disconnect or otherwise isolate the affected WAN/LAN path until it is safe, keep management available, and investigate or report the result. Do not rely on an unverified software fallback to enforce the new policy.
@@ -1884,9 +1884,9 @@ compare
 commit-confirm 5
 ```
 
-If you later re-enabled IPv6 offload, also remove its leaf on each active port. After the commit, check connectivity and repeat the YNL dump: the recorded old flows must be gone or report `offloaded: 0`. Run a fresh sustained transfer and use the commands in 9.4 to find its matching conntrack entry without `[HW_OFFLOAD]`; a matching YNL record, if present, must report `offloaded: 0`. If IPv6 offload was active, repeat with an IPv6 transfer. A conntrack `[OFFLOAD]` tag without `[HW_OFFLOAD]` indicates the software flowtable, not ASK hardware forwarding. Repeat the checks to look for re-arming, and do not treat a failed or unavailable dump as an empty result. If old flows linger, allow time for retirement and, if needed, use the disruptive conntrack reset and checks in 9.5. If either old-flow retirement or the new software path cannot be verified, do not confirm; isolate the affected path if necessary and investigate. Confirm and save only when all checks pass.
+If you later re-enabled IPv6 offload, also remove its leaf on each active port. After the commit, check connectivity and repeat the YNL dump: the recorded old flows must be gone or report `offloaded: 0`. Run a fresh sustained transfer and use the commands in 9.4 to find its matching conntrack entry without `[HW_OFFLOAD]`; a matching YNL record, if present, must report `offloaded: 0`. If IPv6 offload was active, repeat with an IPv6 transfer. A conntrack `[OFFLOAD]` tag without `[HW_OFFLOAD]` indicates the software flowtable, not FDO hardware forwarding. Repeat the checks to look for re-arming, and do not treat a failed or unavailable dump as an empty result. If old flows linger, allow time for retirement and, if needed, use the disruptive conntrack reset and checks in 9.5. If either old-flow retirement or the new software path cannot be verified, do not confirm; isolate the affected path if necessary and investigate. Confirm and save only when all checks pass.
 
-This does not remove ASK from the image or the factory offload leaves from the disabled spare ports; re-enabling a spare can engage ASK again. The `FT` configuration remains present, so do not infer the live datapath from that configuration alone. Older images had a flowtable re-arm bug; see [CLI-AND-TOOLS.md](./CLI-AND-TOOLS.md#11-hardware-routing-offload-ask2) for the version caveat. ASK and VPP are mutually exclusive **per port**; remove one assignment before putting that port in the other dataplane.
+This does not remove FDO from the image or the factory offload leaves from the disabled spare ports; re-enabling a spare can engage FDO again. The `FT` configuration remains present, so do not infer the live datapath from that configuration alone. Older images had a flowtable re-arm bug; see [CLI-AND-TOOLS.md](./CLI-AND-TOOLS.md#11-hardware-routing-offload-fdo) for the version caveat. FDO and VPP are mutually exclusive **per port**; remove one assignment before putting that port in the other dataplane.
 
 ### 9.7 Rebuilding the factory offload configuration
 
@@ -1915,7 +1915,7 @@ compare
 commit-confirm 5
 ```
 
-Check connectivity and repeat the flow test in 9.4 before `confirm` and `save`. Do not put the same interface in a second flowtable, and do not change forward rule 10's action. A software flowtable is **not** ASK2 hardware offload.
+Check connectivity and repeat the flow test in 9.4 before `confirm` and `save`. Do not put the same interface in a second flowtable, and do not change forward rule 10's action. A software flowtable is **not** FDO hardware offload.
 
 ### 9.8 So what
 
@@ -2001,7 +2001,7 @@ For plan A, `eth3` should have a global IPv6 address ending in `::1`, and there 
 
 ### Opting in to IPv6 hardware offload
 
-Chapter 4 turned it off because of an open validation issue. Once the [ASK2 master plan](./plans/ASK2-MASTER-PLAN.md) marks IPv6 fragmentation as resolved for your image, re-enable it for plan A:
+Chapter 4 turned it off because of an open validation issue. Once the [FDO master plan](./plans/FDO-MASTER-PLAN.md) marks IPv6 fragmentation as resolved for your image, re-enable it for plan A:
 
 ```text
 set interfaces ethernet eth3 offload ipv6
@@ -2083,7 +2083,7 @@ These interface-specific examples use plan A. For B or C, the exact WAN and LAN 
 | What connections are open | `show conntrack table ipv4` |
 | Which route is used | `show ip route <address>` |
 | What did I change last week | `show system commit`, then `compare <N>` in config mode |
-| What does the kernel actually do | `sudo nft list ruleset`; compare software firewall counters with the ASK YNL hardware counters |
+| What does the kernel actually do | `sudo nft list ruleset`; compare software firewall counters with the FDO YNL hardware counters |
 
 ### So what
 
@@ -2395,7 +2395,7 @@ These are **replacements**, not extra commands to add after the plan A equivalen
 | B | `eth2`, right RJ45 | `eth3`, left SFP+ | `eth1`, `eth4` | `eth0`, `eth1`, `eth3`, `eth4` |
 | C | `eth2`, right RJ45 | `eth1`, center RJ45 | `eth3`, `eth4` | `eth0`, `eth1`, `eth3`, `eth4` |
 
-Both plans use RJ45 offload ports whose complete ASK2 per-port acceptance is still pending. Follow the software-fallback guidance in chapter 9 if this is not acceptable, and validate the chosen plan on the actual image.
+Both plans use RJ45 offload ports whose complete FDO per-port acceptance is still pending. Follow the software-fallback guidance in chapter 9 if this is not acceptable, and validate the chosen plan on the actual image.
 
 ### Chapter 4: Interfaces
 
@@ -2601,6 +2601,6 @@ Repeat the IPv6 hardware-flow proof in 9.4 before confirming and saving.
 
 - [INSTALL.md](./INSTALL.md) — fresh installation, image upgrades, serial access, and recovery.
 - [HARDWARE.md](./HARDWARE.md) — physical ports, interface naming, and SFP+ requirements.
-- [CLI-AND-TOOLS.md](./CLI-AND-TOOLS.md) — image-specific operational commands and ASK2 diagnostics.
-- [ASK2 master plan](./plans/ASK2-MASTER-PLAN.md) — current feature, validation, and safety status.
-- [Dual dataplane plan](./plans/DUAL-DATAPLANE.md) — ASK and VPP per-interface ownership and reversibility.
+- [CLI-AND-TOOLS.md](./CLI-AND-TOOLS.md) — image-specific operational commands and FDO diagnostics.
+- [FDO master plan](./plans/FDO-MASTER-PLAN.md) — current feature, validation, and safety status.
+- [Dual dataplane plan](./plans/DUAL-DATAPLANE.md) — FDO and VPP per-interface ownership and reversibility.

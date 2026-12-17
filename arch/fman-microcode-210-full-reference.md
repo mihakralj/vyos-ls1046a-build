@@ -13,7 +13,7 @@
 
 This manual is an in-depth, authoritative architectural guide to the internal execution, processor core, memory windows, dispatch vectors, and algorithmic subsystems of the NXP Frame Manager v3 (FMan) controller microcode version **210.10.1**.
 
-While host-side documentation such as [`arch/fman-microcode-210-programming-reference.md`](file:///mnt/builds/vyos-ls1046a-build/arch/fman-microcode-210-programming-reference.md) documents the registers, MURAM structures, and configuration tables exposed to the Linux kernel driver, this guide explains what happens **inside the controller** once those tables are loaded and live frames hit the wire. It is written for software engineers, kernel developers, and network architects working on the DPAA1 dataplane, high-throughput flow offloading (ASK2), and hardware acceleration.
+While host-side documentation such as [`arch/fman-microcode-210-programming-reference.md`](file:///mnt/builds/vyos-ls1046a-build/arch/fman-microcode-210-programming-reference.md) documents the registers, MURAM structures, and configuration tables exposed to the Linux kernel driver, this guide explains what happens **inside the controller** once those tables are loaded and live frames hit the wire. It is written for software engineers, kernel developers, and network architects working on the DPAA1 dataplane, high-throughput flow offloading (FDO, formerly ASK2), and hardware acceleration.
 
 ### Specification Scope & Verification
 

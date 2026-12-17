@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - debugfs subsystem.
+ * FDO - debugfs subsystem.
  *
  * Exposes /sys/kernel/debug/fdo/ with the M1 coarse dataplane mode-switch
  * trigger.  This is the manual operator seam for engaging/disengaging
  * hardware offload on a single FMan RX port before the M7 VyOS op-mode
- * (`set system offload ask`) is wired - both drive the same
+ * (`set interfaces ethernet eth<n> offload fdo`) is wired - both drive the same
  * fdo_hw_offload_engage()/_disengage() path.
  *
  * /sys/kernel/debug/fdo/offload  (write-only, single-writer)
@@ -28,7 +28,7 @@
 #include "include/fdo_internal.h"
 
 /*
- * PRODUCTION NOTE (2026-08-11, plans/ASK2-PRODUCTION-ARCHITECTURE.md Phase 1):
+ * PRODUCTION NOTE (2026-08-11, plans/FDO-PRODUCTION-ARCHITECTURE.md Phase 1):
  * The debugfs surface is gated behind CONFIG_NET_FDO_DEBUG_FS and is compiled
  * OUT of production images. fdo.ko's production control surface is the
  * generic-netlink family (fdo_genl.c) alone. When this symbol is off,

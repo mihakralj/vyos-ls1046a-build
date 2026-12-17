@@ -38,12 +38,12 @@ sed -i '/CONFIG_DMA_CMA/d'                  "$DEFCONFIG"
 # Append all LS1046A kernel config fragments from the
 # canonical location kernel/common/kernel-config/. Files are numbered
 # (00-board.config .. 08-dpaa1.config) so a plain glob expansion sorts
-# alphabetically into the intended load order. kernel/ask/kernel-config/
+# alphabetically into the intended load order. kernel/fdo/kernel-config/
 # holds one opt-in kunit fragment (90-kunit.config), merged ONLY for
 # KUnit debug builds (workflow input kunit=true -> KUNIT env): production
-# builds never apply it. ASK2 (per specs/ask2-rewrite-spec.md) does not
-# currently add any ASK-specific kernel-config fragments beyond that; if
-# it grows them they would live under kernel/ask/kernel-config/ and need
+# builds never apply it. FDO (per specs/fdo-architecture-spec.md) does not
+# currently add any FDO-specific kernel-config fragments beyond that; if
+# it grows them they would live under kernel/fdo/kernel-config/ and need
 # explicit wiring at that point.
 #
 # History: prior to Phase 1c of the repo-layout refactor (2026-05-11)
@@ -161,8 +161,8 @@ fi
 # INA234 hwmon patch (formerly kernel/ask/patches/fixes/4002-*) was
 # only meaningful on the kernel 6.6 line, since INA234 is upstream from
 # kernel 6.10 onwards. The build tracks 6.18+, so the patch
-# is unnecessary. ASK2 (rewrite-in-progress) tracks the same 6.18+
-# kernel per specs/ask2-rewrite-spec.md — no
+# is unnecessary. FDO tracks the same 6.18+
+# kernel per specs/fdo-architecture-spec.md — no
 # special handling needed here.
 
 # Shared LS1046A board patches now live under kernel/common/patches/board/.
@@ -281,7 +281,7 @@ fi
 # Observability-only -- mainline ucode 106 silicon shows caps=0x00 and every
 # productive call short-circuits. dpaa_fman_caps.force= module parameter
 # lets developers simulate ucode 210 for unit testing downstream consumers
-# (af_xdp_pool qband-select, ASK2 flowtable bridge, vyos-1x classify CLI).
+# (af_xdp_pool qband-select, FDO flowtable bridge, vyos-1x classify CLI).
 # Spec sec 3.5 + sec 5.4.
 # M3-3 step 6 blocker A residual: DMA device mismatch between the XSK
 # pool map (was: parent MAC device, 32-bit mask) and the BMan FBPR
@@ -309,7 +309,7 @@ fi
 # CONFIG_DPAA_HW_HM_OFFLOAD (default y, depends on DPAA_HW_CC_STEERING)
 # and struct fman_hm_spec opaque type. Productive impl lands in a
 # follow-up patch; API is fixed now so downstream consumers (af_xdp_pool
-# egress rewrite, vyos-1x NAT offload CLI, ASK2 flowtable bridge) can
+# egress rewrite, vyos-1x NAT offload CLI, FDO flowtable bridge) can
 # wire calls today and gracefully degrade on ucode <210 silicon. Spec
 # sec 5.5.
 # M3-3d: Policer (srTCM/trTCM) stub API. Mirrors the 0090 cadence exactly --
@@ -319,14 +319,14 @@ fi
 # (default y, depends on DPAA_HW_CC_STEERING) and opaque struct
 # fman_policer_profile. Productive impl lands in a follow-up patch; API is
 # fixed now so downstream consumers (vyos-1x firewall limit offload CLI,
-# VPP per-qband rate-limit, ASK2 nft limit offload backend) can wire calls
+# VPP per-qband rate-limit, FDO nft limit offload backend) can wire calls
 # today and gracefully degrade on ucode <210 silicon. Spec sec 5.6.
 # M3-3b productive struct contract: replaces the opaque {u32 reserved;}
 # placeholders for struct fman_cc_key / fman_cc_static_tree (from 0086)
 # with the real 5-tuple key + static-tree layout per spec sec 5.4. The
 # four fman_cc_tree_* entry points stay -ENOTSUPP stubs; only the API
 # struct shape becomes productive so downstream consumers (af_xdp_pool
-# qband-select, vyos-1x classify CLI, ASK2 flowtable bridge) can build
+# qband-select, vyos-1x classify CLI, FDO flowtable bridge) can build
 # real specs. The silicon AD/group-table CONT_LOOKUP encoding lands in a
 # follow-up. Applies on the final post-0091 dpaa_fman_caps.h. Spec sec 5.4.
 # M3-3c productive struct contract: replaces the opaque struct
@@ -340,7 +340,7 @@ fi
 # enum fman_policer_color_mode + cir/cbs/pir/pbs) per spec sec 5.6.
 # fman_policer_* entry points stay -ENOTSUPP stubs; only the API struct
 # shape becomes productive so consumers (vyos-1x firewall limit offload,
-# VPP per-qband rate-limit, ASK2 nft limit offload) can build real
+# VPP per-qband rate-limit, FDO nft limit offload) can build real
 # profiles. The FMan exp/mant rate-field + MURAM record encoding (RM
 # 8.7.6) lands in a follow-up. Must apply AFTER 0090a (both edit
 # dpaa_fman_caps.h). Spec sec 5.6.
@@ -355,7 +355,7 @@ fi
 # applies last among board patches by sort order. Unblocks M3-3b/c/d:
 # the per-engine CC/HM/Policer bodies (follow-up patches) reach the FMan
 # MURAM/registers through this subsystem instead of -ENOTSUPP. The
-# ASK2-only fman_host_cmd.c microcode-doorbell transport is intentionally
+# FDO-only fman_host_cmd.c microcode-doorbell transport is intentionally
 # NOT forward-ported. Spec sec 5.4/5.5/5.6.
 # 0097 (PR2): FMan PCD KeyGen exact-match scheme API. Builds on 0092 —
 # promotes struct keygen_scheme / struct fman_keygen to a new module-internal
@@ -561,21 +561,21 @@ fi
 # the FMan port on the first CC frame, whereas live-rewriting the scheme to
 # CCBS cured the stall (no STL/60s, ping 5/5). Keeps the rest of 0115/0116/
 # 0117 — only the 3 KeyGen/CC-scheme files revert. Spec §5.4.
-# ASK2 M2 step 1: extend the HM op-set (0090a/0099) with 3 additive
+# FDO M2 step 1: extend the HM op-set (0090a/0099) with 3 additive
 # L3-forward primitives — RMV_ETHERNET, INSRT_GENERIC, IPV4_FORWARD —
 # across all four HM layers. SDK-grounded encodings (NXP fm_manip): single
 # generic HMAN_OC=0x35 HMTD, RMV=0x01000e00 / INSRT=0x02000e00+BE payload /
 # IPV4=0x0c040001 (TTL+L4 checksum). No existing VLAN/MPLS op altered.
-# ASK2 M2 step 2: dormant next-hop HM dedup refcount API
+# FDO M2 step 2: dormant next-hop HM dedup refcount API
 # (fman_hm_nexthop_get/put) caches+refcounts one shared HMTD per L3
 # adjacency (egress_tx_fqid, src_mac, dst_mac) so MURAM scales
-# O(next-hops) not O(flows). EXPORT_SYMBOL_GPL, dormant (ask.ko consumes).
-# ASK2 Gap-A: export two net_device -> hardware-id resolvers
+# O(next-hops) not O(flows). EXPORT_SYMBOL_GPL, dormant (fdo.ko consumes).
+# FDO Gap-A: export two net_device -> hardware-id resolvers
 # (dpaa_get_rx_fman_port / dpaa_get_tx_fqid) on the common dpaa_fman_caps.h
-# substrate so the OOT ask.ko PCD consumer can derive the fman_cc_tree_*
+# substrate so the OOT fdo.ko PCD consumer can derive the fman_cc_tree_*
 # port key and a CC target_fqid. EXPORT_SYMBOL_GPL, dormant (no in-tree
 # caller). Bodies are the proven retired-ASK-tree 0031/0039 reparented.
-# ASK2 Fork B M1 step 1: FE-object MURAM pool scaffold (arch/fman-fe-ehash.md
+# FDO Fork B M1 step 1: FE-object MURAM pool scaffold (arch/fman-fe-ehash.md
 # §3 AllocFEObjs). Lazy + refcounted pool of 100×28 B FE records carved from
 # FMan MURAM, driven by a new debugfs fman_pcd/<id>/fe_pool (0644) get/put
 # node. fe_lock → pcd->lock order; a pristine S0 keeps the pool empty so
@@ -583,7 +583,7 @@ fi
 # Single-file fman_pcd.c, internal/static, no ABI export. Scaffold only —
 # allocates+zeroes MURAM, does NOT program the FE records and does NOT flow
 # traffic; the FE-VM core (FmPcdCcBuildFE/ContextByFE) lands later from lf-5.4.
-# ASK2 Fork B M1 step 2: per-port FE support (arch/fman-fe-ehash.md §4
+# FDO Fork B M1 step 2: per-port FE support (arch/fman-fe-ehash.md §4
 # FmPortSetFESupport/FmPortDeleteFESupport). Carves a per-port FE internal-
 # buffer pool (total_tnums × 0x100 × 2, 256 B aligned) + a management free-list
 # (5 + total_tnums bytes) from FMan MURAM, then writes the port's existing
@@ -595,7 +595,7 @@ fi
 # fman_pcd/<id>/fe_port (0644) "set <id>"/"del <id>" node. Allocate-only —
 # ships DORMANT, does NOT flow classified traffic (needs §5 + FE-VM core).
 # Sorts after 0122, before 101-sfp. Spec arch/fman-fe-ehash.md §4 (M1 Fork B).
-# ASK2 Fork B M1 — FE virtual-machine core, increment 1 (arch/fman-fe-ehash.md
+# FDO Fork B M1 — FE virtual-machine core, increment 1 (arch/fman-fe-ehash.md
 # §5 FE-VM). Transcribes the lf-5.4 SDK FmPcdCcBuildFE() descriptor encoder and
 # the FM_PCD_Init() FE-singleton setup, adapted to mainline gen_pool MURAM (the
 # SDK next-FE phys == the gen_pool offset fman_pcd_muram_alloc returns). Adds
@@ -608,7 +608,7 @@ fi
 # Forward (build) + inverse (clear) in this one patch; clear restores the exact
 # pre-build pool state and pool_free drains the singletons, so pcd-snapshot
 # gen_pool "used" returns to baseline (reversibility gate stays clean).
-# ASK2 Fork B M1 — §5 ExternalHashTableSet (arch/fman-fe-ehash.md §5/§6). The
+# FDO Fork B M1 — §5 ExternalHashTableSet (arch/fman-fe-ehash.md §5/§6). The
 # vendor enhanced-ehash flow store — the only config proven to FLOW on 210.10.1
 # (§8). Lazily reserves a per-PCD internal-buffer-management MURAM pool (32 KiB
 # pool + 256 B global, 256-aligned, refcounted — the dominant pcd-snapshot
@@ -651,15 +651,15 @@ fi
 # anti-pattern: never fall the flow store to MURAM) so gen_pool "used" is
 # UNCHANGED — reversibility = all records freed + every bucket head restored.
 # Ships DORMANT; forward (add) + inverse (LIFO drain, byte-exact) in one patch.
-# 0129: M1 coarse ask offload engage/disengage mode-switch (fman_pcd.h export).
+# 0129: M1 coarse FDO offload engage/disengage mode-switch (fman_pcd.h export).
 # Adds two EXPORT_SYMBOL_GPL entry points to fman_pcd.c + their prototypes to
 # <linux/fsl/fman_pcd.h>: fman_pcd_offload_engage()/_disengage(struct fman *,
 # u8 hw_port_id). They resolve the PCD internally (fman_get_pcd()) and wrap the
 # EXACT HW-proven reversible sequence from the cc_test harness (0107) + 100x
 # soak: install a benign single-key CC tree → get_base → KGSE_CCBS graft of the
 # port's KeyGen scheme, with strict reverse teardown (detach FIRST, then
-# destroy). The out-of-tree ask.ko mirrors only these two prototypes (into
-# ask_fman_caps.h) and drives them via /sys/kernel/debug/ask/offload. Ships
+# destroy). The out-of-tree fdo.ko mirrors only these two prototypes (into
+# fdo_fman_caps.h) and drives them via /sys/kernel/debug/fdo/offload. Ships
 # DORMANT (nothing calls them until the debugfs trigger / M7 op-mode); M1
 # carries no classification semantics. Forward + inverse in one patch.
 # 0130: D9.1 (M2 activate) increment 1 — switch the dormant FE/ehash flow store
@@ -710,7 +710,7 @@ fi
 # without QMan TX-confirm enqueue.  Kernel TX (FCO=1) is unaffected.
 # This eliminates the ~20% CPU softirq floor proved on hardware 2026-05-25.
 # 0137: MANIP creation + chain API for L3 forwarding (fman_pcd_manip_create/_destroy/_chain_create/_chain_destroy/_hmtd_off).
-# ASK2 M2.2: external flow-offload backend registration slot (single-slot
+# FDO M2.2: external flow-offload backend registration slot (single-slot
 # RCU-protected dpaa_register/unregister_flow_offload_handler). 0145 is a
 # board/common patch because the dpaa driver is always built-in.
 
@@ -795,7 +795,7 @@ fi
 #   decode identically across repeated reads/rebinds/power-cycles — only
 #   the checksum byte is wrong. NXP's vendor ASK1 kernel (6.12.49) already
 #   tolerates this and brings the link up fine; without this patch, eth3
-#   never links on the mainline-derived ASK2/dpaa1 kernel.
+#   never links on the mainline-derived FDO/dpaa1 kernel.
 SFP_CHECKSUM_PATCH="$COMMON_FIXES_DIR/135-sfp-tolerate-generic-oem-dac-bad-checksum.patch"
 if [ -f "$SFP_CHECKSUM_PATCH" ]; then
     echo "### Staging $(basename "$SFP_CHECKSUM_PATCH") (eth3 SFP EEPROM checksum tolerance)"
@@ -857,8 +857,8 @@ else
     echo "ERROR: $NF_FLOW_WALK_PATCH missing"; exit 1
 fi
 
-# T-OA-C2: flows through an IPsec SA that ASK runs on the SEC reach ASK, which
-# steers them past the CPUs (ask.ipsec_steer). Applies after 150; needs board 4034.
+# T-OA-C2: flows through an IPsec SA that FDO runs on the SEC reach FDO, which
+# steers them past the CPUs (fdo.ipsec_steer). Applies after 150; needs board 4034.
 NF_FLOW_IPSEC_PATCH="$COMMON_FIXES_DIR/170-nf-flow-offload-ipsec-routes.patch"
 if [ -f "$NF_FLOW_IPSEC_PATCH" ]; then
     echo "### Staging $(basename "$NF_FLOW_IPSEC_PATCH") (flowtable rules for offloaded IPsec routes)"
@@ -938,7 +938,7 @@ else
     echo "ERROR: $LYNX_10G_CDR_PATCH missing"; exit 1
 fi
 
-### ASK2 in-tree kernel patches: none.
+### FDO in-tree kernel patches: none.
 #
 # There is no flavor-gated patch bucket any more. This block used to stage
 # kernel/ask/patches/*.patch under FLAVOR=ask, renaming them to 1xxx- to dodge
@@ -948,8 +948,8 @@ fi
 # features, and the flavor split itself was retired on 2026-06-14 — so the
 # FLAVOR=ask gate never fired again. Removed 2026-07-26 along with FLAVOR.
 #
-# ASK2's kernel surface is now entirely: kernel/common/patches/board/ (in-tree)
-# plus kernel/ask/oot-modules/ask/ (ask.ko, out-of-tree).
+# FDO's kernel surface is now entirely: kernel/common/patches/board/ (in-tree)
+# plus kernel/fdo/oot-modules/fdo/ (fdo.ko, out-of-tree).
 
 # Stage FMD Shim + LP5812 + FMan PCD assert/test source from common files layout.
 # Source of truth: kernel/common/files/{fsl_fmd_shim.c,lp5812/,fman-pcd-fe-static-asserts.h,fman_pcd_fe_test.c}.
@@ -1091,10 +1091,10 @@ scripts/config --set-val CONFIG_SPI_FSL_QUADSPI y
 # upstream vyos_defconfig enabled EFI_ZBOOT, which makes vmlinuz = vmlinuz.efi.
 # Disabled -> arm64 builds Image.gz, which booti decompresses.
 scripts/config --disable CONFIG_EFI_ZBOOT
-# CAAM (NXP SEC 5.4) hardware crypto built-in for ASK2 IPsec offload (spec §8.1).
+# CAAM (NXP SEC 5.4) hardware crypto built-in for FDO IPsec offload (spec §8.1).
 # vyos_defconfig ships these tristate symbols as =m; force =y so the CAAM/QI
 # backend and esp_sa.c are compiled-in and present at FMan bring-up
-# (a =m caam_jr would force fragile module load-order coupling with ask.ko).
+# (a =m caam_jr would force fragile module load-order coupling with fdo.ko).
 # CONFIG_CRYPTO_DEV_FSL_CAAM_CRYPTO_API_QI is the symbol that compiles qi.c
 # (caam_jr-$(..._CRYPTO_API_QI) += qi.o); the patch's edits and exports live
 # there. It defaults to y with CRYPTO_API + FSL_DPAA; pin it so a defconfig
@@ -1136,14 +1136,14 @@ scripts/config --disable CONFIG_STRICT_DEVMEM
 scripts/config --disable CONFIG_IO_STRICT_DEVMEM
 make olddefconfig
 
-# KUnit debug build (opt-in): force the ask KUnit symbols in AFTER
+# KUnit debug build (opt-in): force the FDO/FMan KUnit symbols in AFTER
 # merge_config.sh so VyOS snippets cannot disable them, and enable the
-# lockdep/PROVE_RCU instrumentation the ASK2 ownership/RCU invariants
+# lockdep/PROVE_RCU instrumentation the FDO ownership/RCU invariants
 # (CR-009 flush stall guard, CR-010 RCU read-side precheck) run under.
 # KUNIT is inherited from the workflow step env (auto-build.yml).
 #
 # Placement note: this block MUST sit AFTER the final `make olddefconfig`
-# above — the ASK2 v2 persistent-key injection (further below in
+# above — the FDO v2 persistent-key injection (further below in
 # ci-setup-kernel.sh) anchors on the exact adjacent line pair
 # "scripts/config --disable CONFIG_IO_STRICT_DEVMEM" + "make olddefconfig"
 # and a block between them breaks that anchor.
@@ -1436,11 +1436,11 @@ git -c user.email=ci@local -c user.name=ci commit -q -m "kernel post-patches" --
 # 'return dpaa_setup_tc_flow_block(...)' right after it. That predated
 # board patch 0145, which had already rewritten the TC_SETUP_BLOCK case to
 # try the ingress-policer block handler FIRST (dpaa_setup_tc_block) and only
-# fall through to the ASK flow-offload backend on -EOPNOTSUPP. The old
+# fall through to the FDO flow-offload backend on -EOPNOTSUPP. The old
 # injection therefore SHADOWED the policer path: every TC_SETUP_BLOCK bind
-# returned via the ASK backend, dpaa_setup_tc_block() (the matchall/police
+# returned via the FDO backend, dpaa_setup_tc_block() (the matchall/police
 # registrar) was never invoked, and 'tc ... matchall action police skip_sw'
-# failed with EOPNOTSUPP (ask.ko: "unexpected tc_setup_type=4"). This broke
+# failed with EOPNOTSUPP (fdo.ko: "unexpected tc_setup_type=4"). This broke
 # the hardware ingress-policer on every shipping image.
 #
 # Correct shape: keep the 0145 policer-first dispatch for TC_SETUP_BLOCK and
@@ -1768,7 +1768,7 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # FmPortSetFESupport (F-072) provides proper FE workspace allocation,
     # preventing the BMI stall that plagued earlier builds without it.
 
-    # F-072b/c: Bypassed. ASK2's fman_pcd_fe_port_set handles the FmPortSetFESupport pool natively.
+    # F-072b/c: Bypassed. FDO's fman_pcd_fe_port_set handles the FmPortSetFESupport pool natively.
     # Leaving the injection active would cause double-allocations and ENOMEM failures in production engage path.
 
     # F-084: Fix 0158 compose FE_ENTER target — EXT_HASH not ENQ.
@@ -2329,7 +2329,7 @@ fi
 # genuine NIA, not a raw FQID -- tried on this exact silicon 2026-07-16,
 # F-073B, got one frame through before stopping). Updates both call sites
 # that share fman_pcd_ehash_add_key() (the fe_flow debugfs path and the
-# ask.ko-facing kernel API) so the build stays consistent.
+# fdo.ko-facing kernel API) so the build stays consistent.
 : # F-175, F-176, F-181, F-177 folded into patch 0169 (EHash Record
 : # Encoding & Opcode Cluster Phase B). Patch-fold campaign 2026-08-30:
 : # regenerated into 0169-fman-pcd-fe-obs-canary.patch. Verified
@@ -2422,7 +2422,7 @@ fi
 # F-258 (T-M6-SP4 PPPoE parser probe, 2026-10-08): widen the F-239 probe2
 # predicate from eth1-only to eth1 OR any port's contiguous PPPoE session
 # frame (EtherType 0x8864), so the hard-parser question in
-# plans/ASK2-PPPOE-OFFLOAD-PLAN.md section 3 can be answered on the eth3
+# plans/FDO-PPPOE-OFFLOAD-PLAN.md section 3 can be answered on the eth3
 # PPPoE rig. Same synchronous, bounded, read-only copy. Anchors on F-239's
 # predicate, so it must run right after it.
 if [ -f drivers/net/ethernet/freescale/dpaa/dpaa_eth.c ]; then
@@ -2468,7 +2468,7 @@ fi
 # F-243 (T-M6-8 VLAN-v6 dig, 2026-09-04): soft-parser LCV-injection PoC.
 # Ground-truth-verified bytecode (OR_IV_LCV; JMP HXS RETURN_HXS) plus
 # sp_load/sp_arm/sp_disarm cc_test debugfs verbs, for the first safe
-# validation step of specs/ask2-soft-parser-lcv-scheme-select.md -- does
+# validation step of specs/fdo-soft-parser-lcv-scheme-select.md -- does
 # the injected LCV bit actually reach host-visible parse-result content.
 # Must run after F-205 (pmda[]/stop_port_hwp/start_port_hwp,
 # FMAN_HWP_HXS_IPV6) and F-240 (cc_test_saved_ricp array anchor).
@@ -2542,7 +2542,7 @@ fi
 # F-249 (T-M6-2 B2, 2026-09-15): wire cc_test_install_l2() (F-248) to point
 # its CC-miss row at the live FE_ENTER root (fman_pcd_fe_root_get_offset())
 # instead of always leaving miss_fe_off 0. Byte-identical when nothing has
-# ASK ehash engaged yet; answers plan §8.2 (does a DA-keyed CC leaf coexist
+# FDO ehash engaged yet; answers plan §8.2 (does a DA-keyed CC leaf coexist
 # with ehash on the same port via CC-miss->FE_ENTER, as already proven for
 # VLAN CC keys, R4c). Must run after F-248.
 if [ -f drivers/net/ethernet/freescale/fman/fman_pcd_cc_test.c ]; then
@@ -2609,7 +2609,7 @@ fi
 # both were hardwired to the 46-byte dual-lane routed key (F-224/F-225).
 # ROUTED (default, unchanged) and L2_DA (6-byte destination MAC, EKFC
 # MACDST, no GEC) for bridge offload; later offloads add profiles.
-# Dormant until ask.ko engages a port with L2_DA.
+# Dormant until fdo.ko engages a port with L2_DA.
 if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_255.py" 2>&1
     echo "### fman_pcd/keygen: F-255 per-port FE key profiles (ROUTED, L2_DA)"
@@ -2627,7 +2627,7 @@ fi
 
 # F-257 (Phase 1 churn gate hygiene, 2026-10-08): fman_pcd_ehash_add_key()
 # allocates a 16-byte DMA-coherent FE context per flow (F-175) and only
-# flow_drain() freed it, so every single del_key() leaked one: ask.ko
+# flow_drain() freed it, so every single del_key() leaked one: fdo.ko
 # DESTROY, idle aging, and the evict-before-insert of patch 0219. The
 # context now goes with the record, after the delete SYNC; the F-256
 # SYNC-timeout path keeps both. Resource leak only, NOT a stall fix:
@@ -2645,7 +2645,7 @@ fi
 # or PPPoE-decap record can only match frames that carry that tag/session
 # (the F-258 probe proved PPPoE and plain frames produced identical 46-byte
 # keys). Introduces FMAN_PCD_FE_ROUTED_KEY_SIZE in include/linux/fsl/fman_pcd.h
-# for every routed table and key buffer; ask.ko static_asserts against it.
+# for every routed table and key buffer; fdo.ko static_asserts against it.
 # After F-224 (keygen anchor), F-255 (profile table) and the 0194/0198 ACL
 # bridges.
 if [ -f drivers/net/ethernet/freescale/fman/fman_keygen.c ]; then
@@ -2657,7 +2657,7 @@ fi
 # emitter learns the vendor STRIP_PPPoE_HDR (0x14) opcode behind a new L2-edit
 # flag FMAN_PCD_VLANF_PPPOE_STRIP: front half 04 11 12 (VID 0), then 0x14 with
 # its stats pointer on the owned 0216 scratch block, before TTL/NAT and the L2
-# rebuild. Dormant until ask.ko sets the flag (ask.pppoe_offload, default off).
+# rebuild. Dormant until fdo.ko sets the flag (fdo.pppoe_offload, default off).
 # After F-259 and the 0209/0215/0216 emitter patches.
 if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_260.py" 2>&1
@@ -2670,7 +2670,7 @@ fi
 # INSERT_L2 with EtherType 0x8864; session ID via the new pppoe_sid field in
 # fman_pcd_fe_flow_action/fman_pcd_vlan_params; ENQUEUE mtu 0xffff
 # (fragmentation disabled, no frag pool) on these records only. Dormant
-# until ask.ko sets the flag (automatic on an engaged port; ask.pppoe_offload
+# until fdo.ko sets the flag (automatic on an engaged port; fdo.pppoe_offload
 # kill switch).
 # After F-260.
 if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
@@ -2687,8 +2687,8 @@ fi
 # applied at port engage and restored at disengage - without it the
 # microcode fragmenter emits one fragment per frame and kills port RX after
 # 11 frames (silicon, 2026-10-09). Only on records with the new egress_mtu
-# set (ask.ko: route MTU < ingress port MTU; IPv6 in hardware by default,
-# kept in software by the global ask.ipv6_hw_frag=0 kill switch); all other
+# set (fdo.ko: route MTU < ingress port MTU; IPv6 in hardware by default,
+# kept in software by the global fdo.ipv6_hw_frag=0 kill switch); all other
 # records byte-identical. After F-261.
 if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_262.py" 2>&1
@@ -2728,10 +2728,10 @@ fi
 # ESTABLISHED for ~7300 s), drops IPv4 TTL 1 with no ICMP and rewrites IPv6
 # hop limit 1 -> 0 and 0 -> 255. Adds fman_port_sp_attach() and exported
 # fman_pcd_ctl_punt_set(): load the vendor soft-parser program
-# (specs/reference/ask2-sp/ctl_punt.xml; tcp.flags & 7, TTL/hop <= 1 ->
+# (specs/reference/fdo-sp/ctl_punt.xml; tcp.flags & 7, TTL/hop <= 1 ->
 # NIA/HPNIA 0x500002, BMI enqueue to the default FQ) at parser byte 0x40 with
 # FMPR_RPIMAC[PEN] cleared and readback, then attach the port's TCP (slot 10)
-# and IPv4/IPv6 (slots 5/6) HXS. ask.ko tcp_ctl_punt/ttl_punt (default 1) arm
+# and IPv4/IPv6 (slots 5/6) HXS. fdo.ko tcp_ctl_punt/ttl_punt (default 1) arm
 # ROUTED-engaged ports. After F-265.
 if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_266.py" 2>&1
@@ -2753,7 +2753,7 @@ fi
 # record a bridge record: no TTL/hop-limit decrement and ENQUEUE mtu 0xffff
 # (vendor fill_bridge_actions), on the routed 04 11 12 [42] 41 01 chain.
 # Bridge records without POP/PUSH or with L3 edits are refused. Records
-# without the flag are byte-identical. Dormant until ask.ko sets it. After F-267.
+# without the flag are byte-identical. Dormant until fdo.ko sets it. After F-267.
 if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_268.py" 2>&1
     echo "### fman_pcd.c: F-268 bridge VLAN pop/push records"
@@ -2812,7 +2812,7 @@ fi
 if [ -f drivers/net/ethernet/freescale/fman/fman_port.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_274.py" 2>&1
     echo "### fman_port.c: F-274 fman_port_disable reports drain timeout"
-    # F-308: runtime RX start margin for ASK2 adaptive alignment (needs F-274).
+    # F-308: runtime RX start margin for FDO adaptive alignment (needs F-274).
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_308.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-rx-margin.py" "$(pwd)" 2>&1
     echo "### fman_port.c: F-308 rx start margin harness passed"
@@ -2848,7 +2848,7 @@ if [ -f drivers/net/ethernet/freescale/dpaa/dpaa_eth.c ]; then
     echo "### dpaa: F-279 flower/ntuple delete ownership"
 fi
 
-# F-280: shared ehash records carry an owner (ASK/flower/ntuple/WGFP) so one
+# F-280: shared ehash records carry an owner (FDO/flower/ntuple/WGFP) so one
 # subsystem cannot evict or delete a key another still tracks. After F-279.
 if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_280.py" 2>&1
@@ -2877,7 +2877,7 @@ fi
 # kernel/common/files). Inert until "init" is written to fman_pcd/<N>/hc.
 if [ ! -f drivers/net/ethernet/freescale/fman/fman_pcd_hc.c ] ||
    [ ! -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
-    echo "### F-286: FATAL: FMan PCD and HC sources are required for ASK ownership"
+    echo "### F-286: FATAL: FMan PCD and HC sources are required for FDO ownership"
     exit 1
 fi
 if [ -f drivers/net/ethernet/freescale/fman/fman_pcd_hc.c ]; then
@@ -2974,12 +2974,12 @@ fi
 # stale bits guaranteed no production HIT: (1) __fman_pcd_fe_build_vm_chain
 # created the ehash table with key_size 13 + fman_pcd_fe_engage armed EKFC
 # 0x001C0006 (13-byte, no PORT_ID) while records are 14-byte
-# (ASK_FE_KEY_SIZE=14) -> comparator/bucket never agree; (2) the record
-# target FQID was action->enq_off, fed by ask.ko's
-# ask_hw_get_enq_fe_off() = the ENQ FE MURAM offset (invalid FQID);
-# (3) ask_fe_build_key wrote k[0]=key->port_id (hw port 0x11) but the
+# (FDO_FE_KEY_SIZE=14) -> comparator/bucket never agree; (2) the record
+# target FQID was action->enq_off, fed by fdo.ko's
+# fdo_hw_get_enq_fe_off() = the ENQ FE MURAM offset (invalid FQID);
+# (3) fdo_fe_build_key wrote k[0]=key->port_id (hw port 0x11) but the
 # silicon's PORT_ID extraction reads the zeroed dv default 0x00 (fixed by
-# a direct OOT edit to kernel/ask/oot-modules/ask/ask_flow_offload.c).
+# a direct OOT edit to kernel/fdo/oot-modules/fdo/fdo_flow_offload.c).
 # Fixes: ehash_key_sz 13->14, fe_engage EKFC -> 0x801C0006, fe_flow_add
 # target -> fman_pcd_resolve_miss_fqid(pcd, hw_port_id) (own-port RX
 # FQID, same source as the miss path). The genl engage itself already
@@ -3035,7 +3035,7 @@ fi
 # (supersedes 0x1c00000080000000), exports dpaa_alloc_offload_tx_fq(), and
 # leaves the kernel's normal confirm-enabled TX FQs untouched. Offload uses
 # WQ6 to share best-effort service with kernel TX, not absolute-priority WQ0.
-# ask.ko caches one FQ per output netdev.
+# fdo.ko caches one FQ per output netdev.
 if [ -f drivers/net/ethernet/freescale/dpaa/dpaa_eth.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_199.py" 2>&1
     echo "### dpaa_eth: F-199 per-egress no-confirm offload TX FQ"
@@ -3063,7 +3063,7 @@ fi
 # mEMAC/FMan port allows 9600; oversized frames hit FM_FD_ERR_PHYSICAL and
 # wedge RX.  Make RX pool alloc/free order-aware (DPAA_BP_ORDER=1) while
 # leaving TX-SGT/XDP-copy scratch pages order-0.  Keeps jumbo-ish frames
-# contiguous and eligible for ASK FE HW offload (unlike RX SG).
+# contiguous and eligible for FDO FE HW offload (unlike RX SG).
 if [ -f drivers/net/ethernet/freescale/dpaa/dpaa_eth.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_203.py" 2>&1
     echo "### dpaa_eth.c: F-203 order-1 8KiB RX buffers (contiguous jumbo)"
@@ -3080,7 +3080,7 @@ fi
 # F-229 (issue #45, 2026-08-22): the GPY115C-reported link on a 1G RJ45
 # port flaps under sustained LAN->WAN forwarding when pause resolves OFF.
 # After PHY attach, force symmetric 802.3x pause only for SGMII links; leave the
-# eth3/eth4 10G XGMII ASK FE offload path unchanged.
+# eth3/eth4 10G XGMII FDO FE offload path unchanged.
 if [ -f drivers/net/ethernet/freescale/dpaa/dpaa_eth.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_229.py" 2>&1
     echo "### dpaa_eth.c: F-229 force symmetric pause on 1G SGMII links (issue #45)"
@@ -3139,7 +3139,7 @@ fi
 # dual-family dispatch recipe. F-210 writes table1's vendor node at gro+16;
 # F-211 arms/binds the v6 scheme with mv=V6BIT + CCOBASE=1 and narrows v4's
 # mv to V4BIT; F-212 applies/restores the parser LCV split. All three are gated
-# by fsl_dpaa_fman.v6_enable=0 (default; 0644 sysfs knob); ask.ko v6 preflight remains separately
+# by fsl_dpaa_fman.v6_enable=0 (default; 0644 sysfs knob); fdo.ko v6 preflight remains separately
 # -EOPNOTSUPP until the board gate passes. MUST run after F-204 (table1 selector),
 # F-205 (LCV primitive), F-209 (AC_CC CCOBASE), F-185/F-186 (vendor node/miss).
 if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
@@ -3158,7 +3158,7 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/test-ehash-delete.py" "$(pwd)" 2>&1
     echo "### fman_pcd.c: ehash bucket and INV0/HC barrier harness passed"
     # F-291 fences FE disarm/recovery/debugfs ownership and exports
-    # fman_pcd_fe_disengage_prepared() for ask.ko. Its harnesses model the
+    # fman_pcd_fe_disengage_prepared() for fdo.ko. Its harnesses model the
     # pre-F-293 retrying INV0 helper, so they run before F-293 rewrites it.
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_291.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-ehash-delete.py" "$(pwd)" 2>&1
@@ -3209,7 +3209,7 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_314.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-ehash-crc.py" "$(pwd)" 2>&1
     echo "### fman_pcd.c: F-314 ehash CRC check passed"
-    # F-315: batched read-only ehash counter scan for ask.ko's stats cache
+    # F-315: batched read-only ehash counter scan for fdo.ko's stats cache
     # (FLOW_CLS_STATS polls then skip the CRC, fe_stats_lock and record read).
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_315.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fe-stats-scan.py" "$(pwd)" 2>&1
@@ -3245,9 +3245,9 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # F-326: sleepable SRCU for dpaa_setup_tc_flow_block() (fixes PROVE_LOCKING Invalid wait context).
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_326.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-f326-dpaa-srcu.py" "$(pwd)" 2>&1
-    # F-327: G10 Phase 1 CEETM + ASK2 coexistence hooks (SRCU egress notify, CQ pop, MTU budget).
+    # F-327: G10 Phase 1 CEETM + FDO coexistence hooks (SRCU egress notify, CQ pop, MTU budget).
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_327.py" 2>&1
-    python3 "${GITHUB_WORKSPACE}/bin/test-g10-ceetm-ask.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/bin/test-g10-ceetm-fdo.py" 2>&1
     # F-328: G10 Phase 3 single-port MURAM DSCP->CEETM CQ map + clsact egress dispatch.
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_328.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-g10-phase3-dscp.py" 2>&1
@@ -3281,7 +3281,7 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_339.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_fe_oh_port.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_fe_oh_port_setup.py" "$(pwd)" 2>&1
-    python3 "${GITHUB_WORKSPACE}/tests/test_ask_steer.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_fdo_steer.py" 2>&1
     # F-340: qman_enqueue() reports a full ring instead of dropping the frame.
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_340.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_qman_enqueue_full.py" "$(pwd)" 2>&1
@@ -3309,7 +3309,7 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     echo "### dpaa_eth.c / nf_flow_table: F-295/F-316/F-320 and P1 flowtable revocation verified"
     echo "### fman_pcd.c: F-226 dual-lane v6 enable (kill LCV schemes/gro+16, add HOPLIMIT)"
     echo "### fman_pcd.c: F-230 FE-VM NAT/PAT opcode emitter (T-M6-7.1, dormant unless nat->flags)"
-    # T-M6-8 VLAN RE-ARCHITECTURE R1 (2026-08-26, plans/ASK2-VLAN-REARCH.md):
+    # T-M6-8 VLAN RE-ARCHITECTURE R1 (2026-08-26, plans/FDO-VLAN-REARCH.md):
     # the inline FE-VM VLAN opcode path (F-233) is silicon-proven dead -- it
     # freezes at exactly 5+tnums=21 packets (a per-task FE-VM management-index
     # resource the strip/rebuild handlers consume without release), and two
@@ -3318,17 +3318,17 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # engine from the FE-VM, so the freeze cannot occur) referenced from a CC
     # leaf action via NADEN. F-233 (inline VLAN opcode emitter) and F-234 (its
     # frag-info context) are RETIRED from the build here. The HMTD path (R2-R5)
-    # HAS landed in ask.ko (ask_vlan_cc.c + board patches 0121a/0121c/0121d):
+    # HAS landed in fdo.ko (fdo_vlan_cc.c + board patches 0121a/0121c/0121d):
     # VLAN pop/push now offloads via CC-leaf -> combined HMTD, silicon-validated
-    # through R4c, gated default-off (ask_vlan_offload) and fail-closed to
+    # through R4c, gated default-off (fdo_vlan_offload) and fail-closed to
     # software when disarmed. The retired fixup files are kept as the
     # vendor-encoding reference only. Routed/NAT records are byte-identical to
     # the pre-F-233 baseline (F-230 unchanged).
-    # F-233 / F-234 RETIRED 2026-08-26 (R1): inline FE-VM path retired; VLAN offloads via ask.ko CC-leaf->HMTD.
-    echo "### VLAN: F-233/F-234 inline FE-VM path RETIRED (R1); VLAN offloads via ask.ko CC-leaf->HMTD (silicon-validated R4c, default-off gate)"
+    # F-233 / F-234 RETIRED 2026-08-26 (R1): inline FE-VM path retired; VLAN offloads via fdo.ko CC-leaf->HMTD.
+    echo "### VLAN: F-233/F-234 inline FE-VM path RETIRED (R1); VLAN offloads via fdo.ko CC-leaf->HMTD (silicon-validated R4c, default-off gate)"
 fi
 
-# F-191 (2026-08-14, ASK2-PRODUCTION-ARCHITECTURE Phase 1): gate the debugfs
+# F-191 (2026-08-14, FDO-PRODUCTION-ARCHITECTURE Phase 1): gate the debugfs
 # surface behind CONFIG_FMAN_PCD_DEBUG_FS (board patch 0170 adds the symbol).
 # MUST run after every fixup that registers a debugfs node (F-086, F-167,
 # F-169, F-171, F-172, F-176, F-189, F-192) so the wrap covers them all.
@@ -3404,47 +3404,47 @@ PYEOF
 # runner's build-kernel.sh, strip BOTH old injected blocks and re-inject the
 # current templates. A hard no-op here caused the stale ${CWD} key path to
 # survive F-217 forever on the self-hosted runner (images 2323/2348).
-echo "### Injecting ASK2 v2 persistent-key + headers-snapshot blocks into build-kernel.sh"
+echo "### Injecting FDO v2 persistent-key + headers-snapshot blocks into build-kernel.sh"
 python3 - "$KERNEL_BUILD/build-kernel.sh" <<'PYEOF'
 import pathlib, sys
 bk = pathlib.Path(sys.argv[1])
 src = bk.read_text()
 
-MARKER = "# === ASK2 v2 persistent-key + headers-snapshot ==="
+MARKER = "# === FDO v2 persistent-key + headers-snapshot ==="
 # F-217 fix: previously this was a hard no-op when MARKER was present, which
 # on the PERSISTENT self-hosted runner meant a stale injected block (with the
 # old ${CWD}/ask-persistent-keys path) survived forever and every edit to the
 # KEY_BLOCK/SNAPSHOT_BLOCK below was silently ignored — the kernel kept
-# embedding CONFIG_MODULE_SIG_KEY from the OLD package-dir path while ask.ko was
+# embedding CONFIG_MODULE_SIG_KEY from the OLD package-dir path while fdo.ko was
 # signed with the new workspace key (image 2323/2348 "Key was rejected"). Same
 # class of bug the patch-loop injector already fixed (see SENTINEL strip above).
-# Fix: when the markers are present, STRIP both previously-injected blocks so
-# the injection below re-runs fresh EVERY time, keeping build-kernel.sh in sync
-# with the current template.
-KEY_END = "# === end ASK2 v2 persistent-key block ===\n"
-SNAP_BEGIN = "\n\n# === ASK2 v2 post-bindeb-pkg headers snapshot ==="
-SNAP_END = "# === end ASK2 v2 post-bindeb-pkg headers snapshot ===\n"
-if MARKER in src:
-    print(f"### {bk}: ASK2 v2 blocks present — stripping stale blocks for a fresh re-inject")
-    # Strip the KEY_BLOCK (from its leading MARKER line through KEY_END).
-    ks = src.find(MARKER)
-    ks_line = src.rfind("\n", 0, ks) + 1  # include the block's leading blank line boundary
-    ke = src.find(KEY_END, ks)
-    if ke != -1:
-        ke += len(KEY_END)
-        # also swallow one trailing blank line if present
-        if src[ke:ke+1] == "\n":
-            ke += 1
-        src = src[:ks_line] + src[ke:]
-    # Strip the SNAPSHOT_BLOCK (from SNAP_BEGIN through SNAP_END).
-    ss = src.find(SNAP_BEGIN)
-    if ss != -1:
-        se = src.find(SNAP_END, ss)
-        if se != -1:
-            se += len(SNAP_END)
-            # Preserve a line boundary between the bindeb-pkg command before
-            # the old snapshot block and the command that followed it.
-            src = src[:ss] + "\n" + src[se:]
+# Fix: when the markers are present (including legacy ASK2 v2 markers), STRIP
+# both previously-injected blocks so the injection below re-runs fresh EVERY
+# time, keeping build-kernel.sh in sync with the current template.
+KEY_END = "# === end FDO v2 persistent-key block ===\n"
+SNAP_BEGIN = "\n\n# === FDO v2 post-bindeb-pkg headers snapshot ==="
+SNAP_END = "# === end FDO v2 post-bindeb-pkg headers snapshot ===\n"
+for old_prefix in ("FDO v2", "ASK2 v2"):
+    old_marker = f"# === {old_prefix} persistent-key + headers-snapshot ==="
+    old_key_end = f"# === end {old_prefix} persistent-key block ===\n"
+    old_snap_begin = f"\n\n# === {old_prefix} post-bindeb-pkg headers snapshot ==="
+    old_snap_end = f"# === end {old_prefix} post-bindeb-pkg headers snapshot ===\n"
+    if old_marker in src:
+        print(f"### {bk}: {old_prefix} blocks present — stripping stale blocks for a fresh re-inject")
+        ks = src.find(old_marker)
+        ks_line = src.rfind("\n", 0, ks) + 1
+        ke = src.find(old_key_end, ks)
+        if ke != -1:
+            ke += len(old_key_end)
+            if src[ke:ke+1] == "\n":
+                ke += 1
+            src = src[:ks_line] + src[ke:]
+        ss = src.find(old_snap_begin)
+        if ss != -1:
+            se = src.find(old_snap_end, ss)
+            if se != -1:
+                se += len(old_snap_end)
+                src = src[:ss] + "\n" + src[se:]
 
 # The merge_config.sh + olddefconfig sequence is duplicated 4 times in the
 # current build-kernel.sh (one real + three accidental duplicates from prior
@@ -3457,12 +3457,12 @@ KEY_BLOCK = '''
 # Pre-generate a persistent module signing key OUTSIDE the kernel tree so
 # it survives the post-bindeb-pkg `make clean`. Override CONFIG_MODULE_SIG_KEY
 # to point at it; vmlinux will embed this key's cert in the trusted keyring,
-# enabling later signing of OOT ask.ko with the same key.
+# enabling later signing of OOT fdo.ko with the same key.
 # F-217 fix: anchor the persistent key to ONE absolute, symlink-free,
 # non-tmpfs workspace path. ${CWD} inside build-kernel.sh is the kernel source
 # root, which is a symlink into ~/kernel-git-cache/linux (tmpfs) — a DIFFERENT
 # directory than the ./ask-persistent-keys the OOT signing snapshot reads from
-# ci-build-packages.sh's package dir. That divergence signed vmlinux and ask.ko
+# ci-build-packages.sh's package dir. That divergence signed vmlinux and fdo.ko
 # with two different keys (same CN, different SKID) -> "Key was rejected by
 # service" at insmod (image 2323). One absolute GITHUB_WORKSPACE path fixes it.
 ASK_KEY_DIR="${GITHUB_WORKSPACE:?GITHUB_WORKSPACE must be set for ASK persistent key}/ask-persistent-keys"
@@ -3470,22 +3470,22 @@ mkdir -p "$ASK_KEY_DIR"
 ASK_KEY_PEM="$ASK_KEY_DIR/signing_key.pem"
 ASK_KEY_X509="$ASK_KEY_DIR/signing_key.x509"
 if [ ! -f "$ASK_KEY_PEM" ]; then
-    echo "I: ASK2 v2 — generating persistent module signing key at $ASK_KEY_PEM"
+    echo "I: FDO v2 — generating persistent module signing key at $ASK_KEY_PEM"
     openssl req -new -nodes -utf8 -sha512 -days 36500 -batch -x509 \\
-        -config <(printf '%s\\n' '[req]' 'distinguished_name=req_dn' 'prompt=no' 'x509_extensions=req_ext' '[req_dn]' 'CN=ASK2 persistent module signing key' '[req_ext]' 'basicConstraints=critical,CA:FALSE' 'keyUsage=digitalSignature' 'subjectKeyIdentifier=hash' 'authorityKeyIdentifier=keyid') \\
+        -config <(printf '%s\\n' '[req]' 'distinguished_name=req_dn' 'prompt=no' 'x509_extensions=req_ext' '[req_dn]' 'CN=FDO persistent module signing key' '[req_ext]' 'basicConstraints=critical,CA:FALSE' 'keyUsage=digitalSignature' 'subjectKeyIdentifier=hash' 'authorityKeyIdentifier=keyid') \\
         -keyout "$ASK_KEY_PEM" -out "$ASK_KEY_PEM"
 fi
 if [ ! -f "$ASK_KEY_X509" ] || [ "$ASK_KEY_PEM" -nt "$ASK_KEY_X509" ]; then
     openssl x509 -in "$ASK_KEY_PEM" -outform DER -out "$ASK_KEY_X509"
 fi
-echo "I: ASK2 v2 — overriding CONFIG_MODULE_SIG_KEY=$ASK_KEY_PEM"
+echo "I: FDO v2 — overriding CONFIG_MODULE_SIG_KEY=$ASK_KEY_PEM"
 scripts/config --set-str CONFIG_MODULE_SIG_KEY "$ASK_KEY_PEM"
 # Also disable trusted-keys file injection; vyos-build's GIT_ROOT/data/certificates
-# scan adds external keys via CONFIG_SYSTEM_TRUSTED_KEYS, but on ASK2 we want
+# scan adds external keys via CONFIG_SYSTEM_TRUSTED_KEYS, but on FDO we want
 # the OOT signing path to depend ONLY on our persistent key. (Empty value =
 # only the MODULE_SIG_KEY cert + system keyring built-ins are trusted.)
 make olddefconfig
-# === end ASK2 v2 persistent-key block ===
+# === end FDO v2 persistent-key block ===
 
 '''
 
@@ -3494,7 +3494,7 @@ make olddefconfig
 ANCHOR_FIRST = "scripts/config --disable CONFIG_IO_STRICT_DEVMEM\nmake olddefconfig\n"
 idx = src.find(ANCHOR_FIRST)
 if idx < 0:
-    print(f"ERROR: ASK2 v2 anchor not found in {bk} (expected post-LS1046A olddefconfig)", file=sys.stderr)
+    print(f"ERROR: FDO v2 anchor not found in {bk} (expected post-LS1046A olddefconfig)", file=sys.stderr)
     sys.exit(1)
 insert_at = idx + len(ANCHOR_FIRST)
 src = src[:insert_at] + KEY_BLOCK + src[insert_at:]
@@ -3517,7 +3517,7 @@ BINDEB_ANCHOR = "make bindeb-pkg BUILD_TOOLS=1 LOCALVERSION=${KERNEL_SUFFIX} KDE
 BINDEB_REPLACE = (
     'KDEB_SUFFIX="$(printf "%s" "${BUILD_VERSION:-}" | tr -cd "0-9." | sed "s/^[.]*//;s/[.]*$//")"\n'
     '[ -n "$KDEB_SUFFIX" ] || KDEB_SUFFIX="$(date -u +%Y%m%d.%H%M%S)"\n'
-    'echo "I: ASK2 kernel .deb version = ${KERNEL_VERSION}-${KERNEL_REVISION}+b${KDEB_SUFFIX} (per-build, forces chroot upgrade)"\n'
+    'echo "I: FDO kernel .deb version = ${KERNEL_VERSION}-${KERNEL_REVISION}+b${KDEB_SUFFIX} (per-build, forces chroot upgrade)"\n'
     "make bindeb-pkg BUILD_TOOLS=1 LOCALVERSION=${KERNEL_SUFFIX} "
     'KDEB_PKGVERSION="${KERNEL_VERSION}-${KERNEL_REVISION}+b${KDEB_SUFFIX}"'
 )
@@ -3531,22 +3531,22 @@ elif PERBUILD_MARK in src:
     # Already converted on a prior strip-and-reinject run — leave it in place.
     print(f"### {bk}: bindeb-pkg already per-build-versioned — keeping")
 else:
-    print(f"ERROR: ASK2 v2 bindeb-pkg anchor not found in {bk}", file=sys.stderr)
+    print(f"ERROR: FDO v2 bindeb-pkg anchor not found in {bk}", file=sys.stderr)
     sys.exit(1)
 # Re-find the (now replaced) bindeb line to anchor the snapshot block after it.
 bidx = src.find(PERBUILD_MARK)
 if bidx < 0:
-    print(f"ERROR: ASK2 per-build bindeb line not found after replace in {bk}", file=sys.stderr)
+    print(f"ERROR: FDO per-build bindeb line not found after replace in {bk}", file=sys.stderr)
     sys.exit(1)
 # Find end-of-line after the bindeb-pkg invocation.
 eol = src.find("\n", bidx)
 if eol < 0:
-    print(f"ERROR: ASK2 v2 bindeb-pkg line has no newline in {bk}", file=sys.stderr)
+    print(f"ERROR: FDO v2 bindeb-pkg line has no newline in {bk}", file=sys.stderr)
     sys.exit(1)
 
 SNAPSHOT_BLOCK = '''
 
-# === ASK2 v2 post-bindeb-pkg headers snapshot ===
+# === FDO v2 post-bindeb-pkg headers snapshot ===
 # bindeb-pkg has just produced linux-image-*.deb + linux-headers-*.deb and
 # (in 6.18.x) wiped the in-tree build state. Extract linux-headers .deb to
 # ${CWD}/oot-kernel-snapshot/extracted/ — that's a complete OOT-module-build
@@ -3554,19 +3554,19 @@ SNAPSHOT_BLOCK = '''
 # Makefiles). Copy the persistent signing key into the extracted certs/ dir
 # so OOT builds can sign fdo.ko with the SAME key embedded in vmlinux's
 # trusted keyring.
-# ASK2 v2 snapshot extraction moved to ci-build-packages.sh (post-build.py, after bindeb-pkg).
+# FDO v2 snapshot extraction moved to ci-build-packages.sh (post-build.py, after bindeb-pkg).
 # No shell body remains here; importantly, do NOT emit a bare `fi`. The old
 # injector inherited an `fi` from a pre-refactor surrounding conditional; after
 # the body moved out, it became orphaned and made build-kernel.sh exit 2 AFTER a
 # successful bindeb-pkg (run 32324764983).
 
-# === end ASK2 v2 post-bindeb-pkg headers snapshot ===
+# === end FDO v2 post-bindeb-pkg headers snapshot ===
 '''
 
 src = src[:eol+1] + SNAPSHOT_BLOCK + src[eol+1:]
 
 bk.write_text(src)
-print(f"### {bk}: ASK2 v2 persistent-key + headers-snapshot blocks injected")
+print(f"### {bk}: FDO v2 persistent-key + headers-snapshot blocks injected")
 PYEOF
 
 echo "### Kernel setup complete"

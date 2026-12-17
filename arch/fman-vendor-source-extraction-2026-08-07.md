@@ -12,17 +12,17 @@ distinguishing **confirmed** facts from **genuinely still open** questions.
 
 | What | Where | Notes |
 |---|---|---|
-| `we-are-mono/ASK`, branch `mt-6.12.y`, commit `a211ea865379362058c6656b9c448e4a7050e93c` | `/home/vyos/kernel-ls1046a-build/reference/ASK-mt-6.12.y/` | Already mirrored locally (sibling repo `kernel-ls1046a-build`, see its `reference/PROVENANCE.md`). No fetch needed. |
+| NXP ASK `we-are-mono/ASK`, branch `mt-6.12.y`, commit `a211ea865379362058c6656b9c448e4a7050e93c` | `/home/vyos/kernel-ls1046a-build/reference/ASK-mt-6.12.y/` | Already mirrored locally (sibling repo `kernel-ls1046a-build`, see its `reference/PROVENANCE.md`). No fetch needed. |
 | `nxp-qoriq/linux-extras`, commit `b9482121ae39ba7c297870670ecbfefb179af402` — `fm_kg.c` (3242 lines), `fm_cc.c` (7582 lines) | fetched via `gh api repos/nxp-qoriq/linux-extras/contents/...` | The pristine NXP SDK base these files patch against. Not locally mirrored; re-fetch if needed (small, fast). |
-| `dpa_app/files/etc/cdx_pcd.xml` | `/home/vyos/kernel-ls1046a-build/reference/ASK-mt-6.12.y/dpa_app/files/etc/cdx_pcd.xml` | The real, declarative production PCD config — ground truth for what vendor's schemes/classifications actually specify. Already locally available; previously only partially read (earlier 2026-07-13 note covered keysize/mask/aging but not the `<combine>` element or full distribution/classification pairing). |
+| `dpa_app/files/etc/cdx_pcd.xml` | `/home/vyos/kernel-ls1046a-build/reference/ASK-mt-6.12.y/dpa_app/files/etc/cdx_pcd.xml` (NXP ASK) | The real, declarative production PCD config — ground truth for what vendor's schemes/classifications actually specify. Already locally available; previously only partially read (earlier 2026-07-13 note covered keysize/mask/aging but not the `<combine>` element or full distribution/classification pairing). |
 | `.106` live register dump (all 12 KeyGen schemes) | `fman-full-capture.py` output, this session | Cross-checked against the XML to identify which live scheme corresponds to which declared distribution. |
 
 **What was NOT achieved**: a complete pristine copy of `fm_kg.c`/`fm_cc.c`
-as customized by `we-are-mono/ASK` (the ASK patch is a *diff* against a base
+as customized by NXP ASK `we-are-mono/ASK` (the NXP ASK patch is a *diff* against a base
 LSDK tree not available to me — new files in the patch, like `fm_ehash.c`,
 are complete; modified files, like `fm_kg.c`/`fm_cc.c`, are diff hunks
 only). The `nxp-qoriq/linux-extras` fetch substitutes the pristine
-*upstream* SDK base, which is sufficient for everything below since ASK's
+*upstream* SDK base, which is sufficient for everything below since NXP ASK's
 own diff to `fm_kg.c` is only 38 lines (see §2) and touches nothing in
 `fm_cc.c` relevant to key extraction.
 
@@ -72,9 +72,9 @@ This uniformity — offset never scaling with key length — is itself
 evidence against `<combine>` inserting a byte into the ehash comparison
 key at a length-relative position (see §3).
 
-## 2. `fm_kg.c` — `we-are-mono/ASK`'s own patch (38 lines, complete)
+## 2. `fm_kg.c` — NXP ASK `we-are-mono/ASK`'s own patch (38 lines, complete)
 
-Confirmed: `we-are-mono/ASK`'s customization of `fm_kg.c` is tiny — a
+Confirmed: NXP ASK `we-are-mono/ASK`'s customization of `fm_kg.c` is tiny — a
 `printk` debug line, and:
 
 ```c
@@ -197,7 +197,7 @@ byte needing a different explanation (DDR-side alignment padding, a
 reserved/flags byte, etc.) than "portid prepended."
 
 What's confirmed on the *other* side (supporting F-163's model as-is):
-`cdx_ehash.c`'s `fill_key_info()` (`we-are-mono/ASK`, examined earlier this
+`cdx_ehash.c`'s `fill_key_info()` (NXP ASK `we-are-mono/ASK`, examined earlier this
 session and previously) explicitly builds `struct ipv4_tcpudp_key` in
 software with `portid` as the literal first field before calling
 `ExternalHashTableAddKey()` — i.e. **the DDR-side table-insertion key
@@ -279,7 +279,7 @@ inserts a 4-bit logical port index into the live-extracted *comparison key*
 public source, not inference.** Fetched the real, pristine FMC (FMan
 Configuration Compiler) source — `github.com/nxp-qoriq/fmc` @
 `5b9f4b16a864e9dfa58cdcc860be278a7f66ac18`, the exact commit this project's
-own `meta-ask/recipes-ask/fmc/fmc_git.bb` Yocto recipe pins (so this is
+legacy NXP ASK `meta-ask/recipes-ask/fmc/fmc_git.bb` Yocto recipe pins (so this is
 provably the same tool vendor used to compile `cdx_pcd.xml` into what runs
 on `.106`). Traced `<combine>` through all three stages of FMC's own
 pipeline:
@@ -336,7 +336,7 @@ rows.
 
 ## Cross-references
 
-- Full XML: `/home/vyos/kernel-ls1046a-build/reference/ASK-mt-6.12.y/dpa_app/files/etc/cdx_pcd.xml` (locally available, 525 lines, no fetch needed).
-- `fm_kg.c` (`we-are-mono/ASK` diff, 38 lines): `/home/vyos/kernel-ls1046a-build/reference/ASK-mt-6.12.y/patches/kernel/002-mono-gateway-ask-kernel_linux_6_12.patch`, search `Peripherals/FM/Pcd/fm_kg.c`.
-- `fm_ehash.c`/`fm_eh_types.h`/`fm_ehash.h` (complete new files, `we-are-mono/ASK`): same patch file, search each filename — already cross-referenced against this project's own implementation in `arch/fman-microcode-210-programming-reference.md` §10 (bit-exact match confirmed, 2026-08-07).
+- Full XML (NXP ASK): `/home/vyos/kernel-ls1046a-build/reference/ASK-mt-6.12.y/dpa_app/files/etc/cdx_pcd.xml` (locally available, 525 lines, no fetch needed).
+- `fm_kg.c` (NXP ASK `we-are-mono/ASK` diff, 38 lines): `/home/vyos/kernel-ls1046a-build/reference/ASK-mt-6.12.y/patches/kernel/002-mono-gateway-ask-kernel_linux_6_12.patch`, search `Peripherals/FM/Pcd/fm_kg.c`.
+- `fm_ehash.c`/`fm_eh_types.h`/`fm_ehash.h` (complete new files, NXP ASK `we-are-mono/ASK`): same patch file, search each filename — already cross-referenced against this project's own implementation in `arch/fman-microcode-210-programming-reference.md` §10 (bit-exact match confirmed, 2026-08-07).
 - `arch/fman-microcode-210-programming-reference.md` §4.3 (EKFC bit table), §7.2 (EXT_HASH FE layout), §10 (DDR ehash flow store) — this doc supplements, does not replace, those sections.

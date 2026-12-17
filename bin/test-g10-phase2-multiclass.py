@@ -22,9 +22,9 @@ import tempfile
 REPO = Path(__file__).resolve().parent.parent
 DPAA_CEETM_C = REPO / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_ceetm.c"
 FLOW_OFF_H = REPO / "kernel/common/files/include/linux/fsl/dpaa_flow_offload.h"
-ASK_INT_H = REPO / "kernel/fdo/oot-modules/fdo/include/fdo_internal.h"
-ASK_HW_C = REPO / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
-ASK_FO_C = REPO / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
+FDO_INT_H = REPO / "kernel/fdo/oot-modules/fdo/include/fdo_internal.h"
+FDO_HW_C = REPO / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
+FDO_FO_C = REPO / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
 VYOS_PATCH = REPO / "data/vyos-1x-061-qos-ceetm-offload.patch"
 
 
@@ -66,7 +66,7 @@ def check_sources() -> None:
     )
 
     require_contains(
-        ASK_INT_H,
+        FDO_INT_H,
         [
             "u32    ceetm_classid;",
         ],
@@ -74,7 +74,7 @@ def check_sources() -> None:
     )
 
     require_contains(
-        ASK_HW_C,
+        FDO_HW_C,
         [
             "dpaa_ceetm_fqid_is_live(",
             "dpaa_ceetm_offload_egress_fqid_hashed(",
@@ -84,7 +84,7 @@ def check_sources() -> None:
     )
 
     require_contains(
-        ASK_FO_C,
+        FDO_FO_C,
         [
             "fdo_flow_cookie_mark(",
             "CONFIG_NF_CONNTRACK_MARK",

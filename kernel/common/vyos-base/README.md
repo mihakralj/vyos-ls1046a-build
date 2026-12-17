@@ -37,10 +37,10 @@ merge_config.sh arch/arm64/configs/vyos_defconfig config/*.config
 then `make olddefconfig`. The snippets override/extend the arm64 defconfig
 with the features VyOS's CLI depends on at runtime.
 
-## How ASK consumes them
+## How NXP ASK consumes them
 
 `scripts/build-kernel.sh` (wet path) uses the same `merge_config.sh` chain,
-then appends our LS1046A-specific delta `release/ask.config` last so it wins.
+then appends the LS1046A-specific NXP ASK delta `release/ask.config` last so it wins.
 That way every VyOS-visible kernel knob matches stock VyOS 1.5, while we keep
 the DPAA/FMan SDK drivers the LS1046A needs.
 

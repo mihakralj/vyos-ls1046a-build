@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - bridge subsystem: forwarded bridge flows -> FMan L2 records
- * (T-M6-2 B6/B7a, plans/ASK2-BRIDGE-OFFLOAD-PLAN.md §13.30, §13.32).
+ * FDO - bridge subsystem: forwarded bridge flows -> FMan L2 records
+ * (T-M6-2 B6/B7a, plans/FDO-BRIDGE-OFFLOAD-PLAN.md §13.30, §13.32).
  *
  * A record is one flow: (ingress port, DA, SA, TCI, EtherType) -> the egress
  * port's no-confirm TX FQ, in the ingress port's L2_DA table (F-255 16-byte
@@ -15,7 +15,7 @@
  * ingress and egress tagging agree (B7a); on a VLAN-filtering bridge an
  * access <-> trunk pair pops or pushes the 802.1Q tag in hardware (B7b,
  * F-268: 04 11 12 [42] 41 01 with the frame's own DA/SA, no TTL change,
- * under the ask.vlan_offload kill switch).
+ * under the fdo.vlan_offload kill switch).
  *
  * VLANs: the hook sees the egress VLAN state (__br_forward() runs
  * br_handle_vlan() first), so the ingress form is inferred. A tagged egress
@@ -32,7 +32,7 @@
  *
  * The CPU no longer sees a hardware-forwarded source, so a learned SA is
  * taken over as externally learned: the bridge does not age those and takes
- * them back by itself when the MAC moves (br_fdb_update()). ask.ko deletes
+ * them back by itself when the MAC moves (br_fdb_update()). fdo.ko deletes
  * records idle for the bridge's ageing time (hardware hit counts), and an SA
  * whose last record goes is handed back by deleting its entry. User-added
  * and local entries are never taken over: br_fdb_external_learn_del() would
@@ -106,7 +106,7 @@ struct fdo_bridge_rec {
 	bool             dead;		/* disengage bookkeeping assumes table gone */
 };
 
-/* A learned SA taken over as externally learned; ask.ko hands it back. */
+/* A learned SA taken over as externally learned; fdo.ko hands it back. */
 struct fdo_bridge_own {
 	struct list_head node;
 	int              br_ifindex;

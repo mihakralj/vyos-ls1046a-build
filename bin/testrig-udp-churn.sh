@@ -1,5 +1,5 @@
 #!/bin/bash
-# testrig-udp-churn.sh: R4 conntrack teardown-fuse probe (plans/ASK2-VENDOR-ASK-REVIEW.md R4, vendor patch 142).
+# testrig-udp-churn.sh: R4 conntrack teardown-fuse probe (plans/FDO-VENDOR-ASK-REVIEW.md R4, vendor patch 142).
 #   N UDP tuples (fixed source ports) are opened, offloaded, deleted with `conntrack -D` and reopened on the
 #   same 5-tuple CYCLES times, back to back. A final HOLD phase keeps every tuple live at ~1 pkt/s; any
 #   conntrack DESTROY seen on the DUT while its tuple is still sending is a flow reaped under a live,
@@ -7,7 +7,7 @@
 #   bin/testrig-udp-churn.sh   (FAM=4|6, N=500, CYCLES=5, HOLD=150; hosts and key from bin/testrig-env.sh)
 set -u
 . "$(dirname "$0")/testrig-env.sh"
-DUT=${DUT:-$(rig_dut ask2)} || exit 2
+DUT=${DUT:-$(rig_dut fdo)} || exit 2
 rig_require GEN1 GEN2
 FAM=${FAM:-4}; N=${N:-500}; CYCLES=${CYCLES:-5}; HOLD=${HOLD:-150}; BURST=${BURST:-3}; PORT=${PORT:-5393}; SP0=${SP0:-30000}
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
@@ -51,7 +51,7 @@ else:
 d "sudo conntrack -D -p udp --dport $PORT >/dev/null 2>&1; sudo rm -f /tmp/udpchurn-ev.txt; (sudo timeout $((CYCLES*60+HOLD+150)) conntrack -E -e DESTROY -p udp --dport $PORT -o timestamp >/tmp/udpchurn-ev.txt 2>&1 &)"
 g2 "pkill -f udpchurn-srv.py; echo \"$SRV\" >/tmp/udpchurn-srv.py; (python3 /tmp/udpchurn-srv.py >/tmp/udpchurn-srv.log 2>&1 &)"
 sleep 2
-echo "== cfg: fam=$FAM n=$N cycles=$CYCLES hold=${HOLD}s | udp_offload params: $(d "grep -H . /sys/module/ask/parameters/* 2>/dev/null | tr '\n' ' ' | head -c 300")"
+echo "== cfg: fam=$FAM n=$N cycles=$CYCLES hold=${HOLD}s | udp_offload params: $(d "grep -H . /sys/module/fdo/parameters/* 2>/dev/null | tr '\n' ' ' | head -c 300")"
 g1 "echo \"$CLI\" >/tmp/udpchurn-cli.py"
 for c in $(seq 1 "$CYCLES"); do
   g1 "ulimit -n 65536; python3 /tmp/udpchurn-cli.py burst"

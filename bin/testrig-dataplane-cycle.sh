@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# testrig-dataplane-cycle.sh: T-OA-D3 S1 -> S0 -> S1 loop on one ASK2 port under traffic.
+# testrig-dataplane-cycle.sh: T-OA-D3 S1 -> S0 -> S1 loop on one FDO port under traffic.
 # gen1 -> gen2 iperf3 runs through PORT for the whole loop. Each cycle deletes the port's offload ipv4/ipv6
 # (S1 -> S0), checks MURAM against the S0 value and `pcd-snapshot diff` against the S0 snapshot taken on
 # the first disengage, then sets offload again (S0 -> S1) and checks MURAM against S1 and that FE ehash
 # hit counters grow. Records the port's bpool total per cycle. At the end: kernel error lines unchanged,
-# ask-check, iperf3 summary. eth3 or eth4 only, never eth0.
+# fdo-check, iperf3 summary. eth3 or eth4 only, never eth0.
 # VPP=1 adds S0 -> S2 -> S0 to each cycle: VPP takes PORT, must be active and pass pings, and the S0 checks
 # run again after it is removed. Needs isolate-cpus and hugepages configured. FLOWTABLE names the hardware
 # flowtable that holds PORT, which must leave it before VPP is allowed. RIG_NS is gen1's network namespace.
@@ -70,6 +70,6 @@ done
 [ "$(leg s0s1)" = 0 ] || { echo "FAIL final re-engage"; fail=$((fail + 1)); }
 g "sudo pkill -f '^iperf3 -c $GEN2_IP -p $IPERF_PORT'; sleep 1; tail -4 /tmp/dp-iperf.txt" | tee -a "$OUT/summary.txt"
 k=$(kerr); [ "$k" = "$K0" ] || { echo "FAIL kernel error lines $K0 -> $k"; fail=$((fail + 1)); }
-d "sudo ask-check 2>&1 | tail -2" | tee -a "$OUT/summary.txt"
+d "sudo fdo-check 2>&1 | tail -2" | tee -a "$OUT/summary.txt"
 echo "RESULT dataplane-cycle $PORT cycles=$CYCLES failures=$fail log=$OUT" | tee -a "$OUT/summary.txt"
 [ "$fail" -eq 0 ]

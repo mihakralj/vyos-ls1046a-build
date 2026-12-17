@@ -24,7 +24,7 @@ SAFETY
 - Default action is READ. Writes require --write and print a readback compare.
 - --restore rewrites pmda[5/6].lcv back to 0xffffffff (mainline default).
 - Operate on a SACRIFICIAL 1G RX port only (eth1=0x0d HWP 0x1a8d800,
-  eth2=0x09 HWP 0x1a89800). NEVER eth0 (mgmt) or eth3/eth4 (working ASK).
+  eth2=0x09 HWP 0x1a89800). NEVER eth0 (mgmt) or eth3/eth4 (working FDO).
 - Cold-boot before the experiment; one variable at a time; readback every write.
 
 REGISTER MAP (verified live 2026-08-19)

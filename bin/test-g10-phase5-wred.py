@@ -34,7 +34,7 @@ QMAN_CEETM_C = REPO / "kernel/common/files/drivers/soc/fsl/qbman/qman_ceetm.c"
 DPAA_CEETM_C = REPO / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_ceetm.c"
 DPAA_CEETM_H = REPO / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_ceetm.h"
 FLOW_OFFLOAD_H = REPO / "kernel/common/files/include/linux/fsl/dpaa_flow_offload.h"
-ASK_FLOW_C = REPO / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
+FDO_FLOW_C = REPO / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
 F330 = REPO / "bin/kernel-fixups/F_330.py"
 CI_SETUP = REPO / "bin/ci-setup-kernel.sh"
 
@@ -105,7 +105,7 @@ def check_sources() -> None:
     )
 
     require_contains(
-        ASK_FLOW_C,
+        FDO_FLOW_C,
         [
             "dpaa_ceetm_red_qdisc_offloaded(dev, cq->handle)",
             "dpaa_ceetm_red_soft_pending(dev)",

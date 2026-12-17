@@ -80,7 +80,7 @@ Hardware PortIDs are **fixed in silicon**. Rx and Tx are separate ports with sep
 - **Constraint:** O/H1 (0x01) and 10 G Rx2/Tx2 (0x11/0x31) cannot operate concurrently (moot — O/H1 absent).
 - Each O/H port is rate-limited to **3.75 Mpps** and draws from the same 22 Gbps aggregate budget.
 - The board wires only a subset of these to PHYs — see the port-map reconciliation in
-  [`serdes-ethernet.md`](serdes-ethernet.md) and ASK2 spec §2.3.
+  [`serdes-ethernet.md`](serdes-ethernet.md) and FDO spec §2.3.
 
 ```mermaid
 flowchart LR
@@ -108,7 +108,7 @@ modules. It is split (via `FMBM_CFG1`) into two regions:
 
 - **FIFO unit = 256 bytes**, hardware-managed linked list; software never touches the pointers.
 - **Sizing rule (FMan_v3):** `IFSZ ≥ roundup(max_frame, 256) + 3×256`. Violation → truncation + `FD[FSE]`.
-- **The tradeoff that bites ASK2:** every byte of FIFO is a byte *not* available for CC tables. Jumbo
+- **The tradeoff that bites FDO:** every byte of FIFO is a byte *not* available for CC tables. Jumbo
   (9 KB) FIFOs shrink the classifier budget. This is the root of the ~96 KB-usable / ~750-entry flow
   ceiling and the manip-chain `-ENOMEM` risk — see [`muram.md`](muram.md).
 
@@ -228,28 +228,27 @@ XFI/10GBASE-KR, see [`serdes-ethernet.md`](serdes-ethernet.md).
 ## 8. The "210 ucode" and Independent Mode
 
 - The FMan executes **microcode (ucode)** loaded at boot that defines the controller's behaviour. The
-  ASK/ASK2 stack targets the **QorIQ Engine Firmware (QEF) 210** family — the proprietary **210.10.1** blob this board ships (U-Boot injects it from SPI `mtd4`; *not* the public open-source `106.4.18` baseline, which is a narrower subset — see the 210-vs-106 scope note in the microcode reference).
+  NXP ASK / FDO stack targets the **QorIQ Engine Firmware (QEF) 210** family — the proprietary **210.10.1** blob this board ships (U-Boot injects it from SPI `mtd4`; *not* the public open-source `106.4.18` baseline, which is a narrower subset — see the 210-vs-106 scope note in the microcode reference).
   Stock QEF 210.10.1 does **not** implement CEV doorbell / REV events — relevant to the IRQ discussion
-  in [`soc-integration.md`](soc-integration.md) and ASK2 spec §2.4.
+  in [`soc-integration.md`](soc-integration.md) and FDO spec §2.4.
 - **Independent Mode (IM)** bypasses QMan and BMan entirely (BD-ring model managed by the FMan
   Controller). Rate-limited (≤100 Mbps/port when >1 port active; up to 1 Gbps single-port at FMan
-  ≥500 MHz). DPAA1/ASK2 use *normal* mode (QMan/BMan); IM is noted only so you recognise it in the RM.
+  ≥500 MHz). DPAA1/FDO use *normal* mode (QMan/BMan); IM is noted only so you recognise it in the RM.
 
 ---
 
-## 9. ASK2 relevance
+## 9. FDO relevance
 
-**[SPEC]** The ASK2 forward-path architecture is **under re-litigation as of 2026-08-05** — see the
-banner above. The 2026-08-01 position (CC-tree + kernel SW flowtable + manip chain shipping, FE-VM
-ehash retired) lost its "not vendor architecture" leg to F-163; neither path currently has a
-confirmed hardware HIT on this branch.
+**[SPEC]** The FDO (formerly ASK2) forward-path architecture position is **see the
+banner above**. The 2026-08-01 position (CC-tree + kernel SW flowtable + manip chain shipping, FE-VM
+ehash retired) lost its "not vendor architecture" leg to F-163; later shipping builds use FE-VM ehash.
 
-| FMan facility | Why ASK2 cares |
+| FMan facility | Why FDO cares |
 |---|---|
 | O/H ports 0x03–0x05 | OP1/OP2 (IPsec reinject, bridge flood) re-circulate frames through the PCD — the offline-port flow above |
-| NIA rewiring | ASK2's `FORWARD_FQ_WITH_MANIP` and CC→Policer chaining are NIA edits, not new datapath code |
-| IC `PR`/`KEY`/`HASH` | KeyGen exact-match (match_vector≠0) and CC trees read these; ASK2's flow-table key lives here (≤56 B) |
-| MURAM FIFO↔CC tradeoff | directly sets ASK2's flow-table ceiling and the manip-chain `-ENOMEM` risk ([`muram.md`](muram.md)) |
+| NIA rewiring | FDO's `FORWARD_FQ_WITH_MANIP` and CC→Policer chaining are NIA edits, not new datapath code |
+| IC `PR`/`KEY`/`HASH` | KeyGen exact-match (match_vector≠0) and CC trees read these; FDO's flow-table key lives here (≤56 B) |
+| MURAM FIFO↔CC tradeoff | directly sets FDO's flow-table ceiling and the manip-chain `-ENOMEM` risk ([`muram.md`](muram.md)) |
 | Storage-profile/BMan-pool selection | governs where offloaded frames land; mis-sizing → out-of-buffer discards |
 | DCP0 (QMI) | the FMan↔QMan path every offloaded frame traverses; `0001-caam-qi-share` uses DCP2 for SEC |
 

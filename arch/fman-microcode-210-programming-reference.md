@@ -193,7 +193,7 @@ high-confidence**: three independent signals agree — structurally 210-only
 slot (this table), its target region byte-unique vs both public blobs
 (absolute target w8669, 21 words inside the 1,615-word unique island
 w8648–w10262; `decomp/maps/`), and the vendor-source opcode name
-(`HC_HCOR_OPCODE_CC_UPDATE_WITH_AGING`, an `[ASK]`-added HC wrapper —
+(`HC_HCOR_OPCODE_CC_UPDATE_WITH_AGING`, an NXP ASK `[NXP-ASK]`-added HC wrapper —
 `arch/fman-function-inventory.md` §2).
 
 **Basic disassembly probes.** Whole-code entropy is 6.29 bits/byte (210) —
@@ -375,7 +375,7 @@ broken userspace layer, not FMan hardware state. Use direct register/MURAM
 reads instead (`bin/kg-scheme-read.py`, `bin/muram-mmap-dump.py` — read-only
 `mmap()` on `/dev/mem`, proven safe on this build).
 
-Operational notes: boot sequence on `.106` is `cdx_module_init` (applies
+Operational notes: boot sequence on `.106` (NXP ASK) is `cdx_module_init` (applies
 `/etc/cdx_pcd.xml` via `dpa_app`/`fmc` automatically) → `ls1046a-ask.service`
 (`/usr/bin/cmm -f /etc/config/fastforward`). **Never run `fmc`/`dpa_app` by
 hand** — doing so once made a board briefly unreachable, requiring a reboot.
@@ -593,7 +593,7 @@ buffer-start-relative and `be32_to_cpu(*(__be32*)(vaddr + hash_offset))` is
 correct. Formula: `hash_result_offset = ext_buf_offset + 40` for the standard
 `pass_prs_result + pass_time_stamp + pass_hash_result` configuration.
 Mainline uses `ext_buf_offset = 16` (from `DPAA_TX_PRIV_DATA_SIZE = 16`) →
-offset 56; ASK SDK production uses 96.
+offset 56; NXP ASK SDK production uses 96.
 
 ### 5.1 NIA-field decode (RM §8.5)
 
@@ -660,9 +660,9 @@ matches exactly between vendor and our armed state and is not listed):
 | `FMBM_RICP` (Internal Context Params) | `0x14` | `0x00000007` (ic 112 B at offset 0) | `0x000e0203` | **Closed — live-tested negative.** The vendor's flib driver hardcodes `tmp = 0x00000007` regardless of computed config; ours comes from mainline's RSS-oriented `fman_port_cfg_buf_prefix_content()`. F-166 set the exact vendor value on arm — wedge persisted; reverted (commits `d2f3e875`/`2262727a`). |
 | `FMBM_RSTC` (Statistics control) | `0x200` | `0x80000000` (enabled) | `0x00000000` | Explains why `FMBM_RFRC` reads 0 on `.185` under working traffic — a counting-enable difference, **not a health signal**. A disabled counter cannot block RX. |
 | `FMBM_RFNE` (pre-parser next engine) | `0x20` | `0x10440000` | `0x00440000` | Bit 28 undecoded. Open, low priority — upstream of the parser. |
-| `FMBM_RPSO` (Parse Start Offset) | `0x2C` | `0x00000060` (96 B) | `0x00000000` | **Measured 2026-10-30 (R13, `.185`, 2026.10.30-1612, read-only `/dev/mem`):** on every engaged RX port (eth3 `0x10`, eth4 `0x11`, an engaged 1G port `0x09`) `FMBM_RIM = 0x60000000` and `FMBM_RPSO = 0x00000060`, identical to the vendor; on a non-engaged port (eth0 `0x0b`) both are 0. So the ASK2 parser reach on engaged ports matches the vendor's 96-byte margin: headers ending beyond that are not parsed (long IPv6 extension chains, SRv6) and such frames are not offloaded. Original note: Open. Possibly paired with `FMBM_RIM` (both 0 together may be self-consistent for manip-free config). |
+| `FMBM_RPSO` (Parse Start Offset) | `0x2C` | `0x00000060` (96 B) | `0x00000000` | **Measured 2026-10-30 (R13, `.185`, 2026.10.30-1612, read-only `/dev/mem`):** on every engaged RX port (eth3 `0x10`, eth4 `0x11`, an engaged 1G port `0x09`) `FMBM_RIM = 0x60000000` and `FMBM_RPSO = 0x00000060`, identical to the vendor; on a non-engaged port (eth0 `0x0b`) both are 0. So the FDO (formerly ASK2) parser reach on engaged ports matches the vendor's 96-byte margin: headers ending beyond that are not parsed (long IPv6 extension chains, SRv6) and such frames are not offloaded. Original note: Open. Possibly paired with `FMBM_RIM` (both 0 together may be self-consistent for manip-free config). |
 | `FMBM_RPP` (Policer Profile) | `0x30` | `0x01000000` | `0x00000000` | Likely orthogonal — rate limiting is separate from classification dispatch. |
-| `FMBM_RFENE` / `FMBM_RCMNE` | `0x70` / `0x7C` | `0x00000022` / `0x0000000e` | `0x00d40000` / `0x00000000` | **Deprioritized.** Traced to `AttachPCD()`'s NIA-restore mechanism, which is **dormant** for standard CC-tree/AC_CC setups in the SDK source (only `fm_manip.c` ever sets the flags, and only for an OH-port manip case). Most likely general port-init tuning. **⚠ CORRECTED 2026-10-04:** not dormant. In the ASK SDK, `FM_PORT_SetPCD` arms both whenever `FmPcdIsAdvancedOffloadSupported()` is true, which `dpa_app` always enables: RFENE via `UPDATE_NIA_FENE` (`fm_port.c:5115-5118`), RCMNE `0x0e` via `FM_PORT_ConfigureMuramPage` (`:4843-4852`, called at `:5151`), plus params `misc \|= OFFLOAD_SUPPORT_EN` (`:4863-4866`). `AttachPCD` then writes them (`:1737-1758`). The live vendor `.106` (2026-10-04) shows `0x22`/`0x0e` and params `misc = 0x40000100`; ASK2 has `misc = 0x00000100`. This is the E1 lead in `plans/archive/ASK2-REWRITE-PLAN.md` §4.4 (E1 itself: `plans/archive/ASK2-REWRITE-PLAN-2026-10-09.md` Phase 1). **⚠ RESOLVED 2026-10-09 [SILICON, `.185`]:** the triple does not fix the VLAN FE-leak freeze (E1), but it is **required for the IP fragmenter**: with `frag_options` `0x000c` and a real pool, ENQ bpid set, the 210.10.1 microcode emits one fragment per oversize frame and port RX dies after 11 fragmented frames unless the triple is applied; with it, IPv4 DF-clear and IPv6 oversize are fragmented in hardware (100/100 delivered as 2 fragments), IPv4 DF-set is host-punted (ICMP frag-needed), and the microcode never sends IPv6 Packet Too Big. F-262 applies it at FE engage and restores the saved values at disengage. |
+| `FMBM_RFENE` / `FMBM_RCMNE` | `0x70` / `0x7C` | `0x00000022` / `0x0000000e` | `0x00d40000` / `0x00000000` | **Deprioritized.** Traced to `AttachPCD()`'s NIA-restore mechanism, which is **dormant** for standard CC-tree/AC_CC setups in the SDK source (only `fm_manip.c` ever sets the flags, and only for an OH-port manip case). Most likely general port-init tuning. **⚠ CORRECTED 2026-10-04:** not dormant. In the NXP ASK SDK, `FM_PORT_SetPCD` arms both whenever `FmPcdIsAdvancedOffloadSupported()` is true, which `dpa_app` always enables: RFENE via `UPDATE_NIA_FENE` (`fm_port.c:5115-5118`), RCMNE `0x0e` via `FM_PORT_ConfigureMuramPage` (`:4843-4852`, called at `:5151`), plus params `misc \|= OFFLOAD_SUPPORT_EN` (`:4863-4866`). `AttachPCD` then writes them (`:1737-1758`). The live vendor `.106` (2026-10-04) shows `0x22`/`0x0e` and params `misc = 0x40000100`; FDO has `misc = 0x00000100`. This is the E1 lead in `plans/archive/ASK2-REWRITE-PLAN.md` §4.4 (E1 itself: `plans/archive/ASK2-REWRITE-PLAN-2026-10-09.md` Phase 1; ASK2 in this historical record = FDO). **⚠ RESOLVED 2026-10-09 [SILICON, `.185`]:** the triple does not fix the VLAN FE-leak freeze (E1), but it is **required for the IP fragmenter**: with `frag_options` `0x000c` and a real pool, ENQ bpid set, the 210.10.1 microcode emits one fragment per oversize frame and port RX dies after 11 fragmented frames unless the triple is applied; with it, IPv4 DF-clear and IPv6 oversize are fragmented in hardware (100/100 delivered as 2 fragments), IPv4 DF-set is host-punted (ICMP frag-needed), and the microcode never sends IPv6 Packet Too Big. F-262 applies it at FE engage and restores the saved values at disengage. |
 
 **[?] Does `.106` actually exercise ehash? Most likely no.** Three
 independent signals: (1) `cmm` never populates a single flow (§3.2,
@@ -696,18 +696,18 @@ cleanly, not that classification works. Keep two questions separate: "can
 implementation get a HIT" (the HC requirement may not apply to us at all).
 
 **[IMPORTANT CORRECTION, 2026-08-07]** `.106`'s deployed kernel is **this
-project's own VyOS graft** — a VyOS-side kernel build with ASK kernel
-patches applied, not a pristine, unmodified original `we-are-mono/ASK`
+project's own VyOS graft** — a VyOS-side kernel build with NXP ASK kernel
+patches applied, not a pristine, unmodified original NXP ASK `we-are-mono/ASK`
 reference build. Every claim above ("vendor stack" on `.106`) describes
 *userspace* fidelity (`cdx`/`cmm`/`dpa_app`, genuinely vendor code) riding
 on *this project's own graft kernel* underneath — not a guarantee that
 `.106`'s specific deployment matches what a genuinely pristine vendor
 build would do. The user's position is that the **original, unmodified**
-`we-are-mono/ASK` is guaranteed to achieve real hardware offload; this
+NXP ASK `we-are-mono/ASK` is guaranteed to achieve real hardware offload; this
 section's "most likely no" finding is about `.106`'s *current graft*
 specifically, and does not by itself contradict that. Do not conflate
 "this project's graft on `.106` may not exercise ehash" with "vendor's
-real, original ASK doesn't either" — they are different systems, and only
+real, original NXP ASK doesn't either" — they are different systems, and only
 the deep vendor-source reads (§10.2a, §12, `arch/fman-config-value-ledger.md`)
 speak to what original vendor code actually does.
 
@@ -890,11 +890,11 @@ offset of the per-port FE buffer management free-list (written at arm time);
 fields are only written when `FmPortSetFESupport` is called; they stay zero
 for bare exact-match CC.
 
-**[NOTE 2026-10-04]** The vendor ASK SDK additionally ORs
+**[NOTE 2026-10-04]** The vendor NXP ASK SDK additionally ORs
 `OFFLOAD_SUPPORT_EN` into `+0x40` at `FM_PORT_SetPCD` time when advanced
 offload is on (`fm_port.c:4863-4866`). The live vendor `.106` reads
-`+0x40 = 0x40000100`. ASK2 writes `0x00000100` only (`fman_port.c:2542`).
-See `plans/archive/ASK2-REWRITE-PLAN.md` §4.4 (E1: `plans/archive/ASK2-REWRITE-PLAN-2026-10-09.md` Phase 1).
+`+0x40 = 0x40000100`. FDO writes `0x00000100` only (`fman_port.c:2542`).
+See `plans/archive/ASK2-REWRITE-PLAN.md` §4.4 (E1: `plans/archive/ASK2-REWRITE-PLAN-2026-10-09.md` Phase 1; ASK2 in this historical record = FDO).
 
 ---
 
@@ -1395,7 +1395,7 @@ confirmed defect.
 
 Phase 0 of `plans/archive/EHASH-DUAL-FIX-VERIFICATION-PLAN.md` read
 the full, live `ext_hash_add_key()`/`ext_hash_lookup()`/
-`ext_hash_table_create()` bodies from `we-are-mono/ASK`'s
+`ext_hash_table_create()` bodies from NXP ASK `we-are-mono/ASK`'s
 `patches/kernel/002-mono-gateway-ask-kernel_linux_6_12.patch` (branch
 `mt-6.12.y`, kernel-6.12 family — the same generation this project targets,
 gated by `DPAA_VERSION >= 11`, applicable to package-210 microcode per §1.1's
@@ -1436,7 +1436,7 @@ evidence:
   << 4)]` — confirming the earlier GitHub-forensics finding
   (`ext_hash_get_key_result()`) was reading the live insert path correctly,
   not a stale/alternate structure.
-- The 2026-07-14 note "ASK2 ehash bucket pointer verification"
+- The 2026-07-14 note "FDO (formerly ASK2) ehash bucket pointer verification"
   ("Hardware flow matching is now VERIFIED — buckets contain valid pointers
   to DDR flow records") verified only that **this project's own software**
   wrote a self-consistent 16-byte-stride pointer at the address its own
@@ -1651,8 +1651,8 @@ classifies every accelerated flow via `ExternalHashTableAddKey()`, and its
 external-hash key always carries a leading port-ID byte (`union dpa_key`,
 `cdx_common.h`): `portid(1B)|SIP|DIP|PROTO|SPORT|DPORT` = 14 bytes. F-163
 (commit `f212c701`) added `KG_SCH_KN_PORT_ID` (bit 31) to the EKFC →
-`0x801C0006`, bumped `ASK_FE_KEY_SIZE`/`_V6` 13/37→14/38, and prefixed
-`k[0]=port_id` in `ask_fe_build_key()`/`_v6()`. Since bit 31 is the highest
+`0x801C0006`, bumped `FDO_FE_KEY_SIZE`/`_V6` 13/37→14/38, and prefixed
+`k[0]=port_id` in `fdo_fe_build_key()`/`_v6()`. Since bit 31 is the highest
 EKFC bit and extraction is MSB-first descending (§4.3's `GetKnownFieldId`
 mechanism assigns it ID 0, first field), the byte layout matches the vendor's
 exactly.
@@ -1672,7 +1672,7 @@ persistent FM_CTL params page).
 **[SPEC] CORRECTED 2026-08-07 — the "GEC" claim below (point 2, original
 text) was wrong.** Fetched vendor's real, pristine, public FMC source
 (`github.com/nxp-qoriq/fmc` @ `5b9f4b16a864e9dfa58cdcc860be278a7f66ac18`, the
-exact commit this project's own `meta-ask/recipes-ask/fmc/fmc_git.bb` pins)
+exact commit this project's legacy NXP ASK `meta-ask/recipes-ask/fmc/fmc_git.bb` pins)
 and traced `<combine>` end to end: `FMCPCDReader.cpp` parses it into a
 `CCombineEntry` (`offsetInFqid`), `FMCPCDModel.cpp` sets
 `combine.type = e_FM_PCD_KG_EXTRACT_PORT_PRIVATE_INFO` and pushes it to
@@ -1823,13 +1823,13 @@ identically on bare exact-match CC.
 | PCD pipeline: parser, KeyGen, CC, HM, policer, replication | `arch/fman-pcd.md` |
 | 106 vs 210.10.1 distinction, QEF format, load path | this document (§1.1, §3) |
 | EKFC extraction, CRC64 hash, FE-VM dispatch, ehash flow-table architecture | `specs/fman-keygen-flow-key-spec.md` |
-| ASK2 fman_pcd subsystem API | `specs/ask2-rewrite-spec.md` §13 |
+| FDO `fman_pcd` subsystem API | `specs/fdo-rewrite-spec.md` §13 |
 | Full microcode function inventory | `specs/dpaa1-afxdp-modernization-spec.md` §2.2.1 |
 | MURAM budget, 750-flow ceiling, 327× ENOMEM risk | `arch/muram.md` |
 | Dual-dataplane mode state machine (S0↔S1), reversibility contract | `plans/DUAL-DATAPLANE.md` |
-| Production-proven FE-VM working bodies (lf-5.4 LSDK) | `we-are-mono/ASK` `999-layerscape-ask-kernel_linux_5_4_3_00_0.patch` (local: `/home/vyos/ask-ref/ask/patches/kernel/`) |
-| NXP qoriq Linux kernel tree (sdk_fman/dpaa/qbman overlays) | `nxp-qoriq/linux` branch `ask-6.6-port` (local: `/home/vyos/ask-ref/linux/`) |
-| NXP RSR 10.3.0.B1 reference stack (official 5.4-era ASK image for LS1046ARDB) | `RSR/ls1046a-rdb/` in this tree |
+| Production-proven FE-VM working bodies (lf-5.4 LSDK) | NXP ASK `we-are-mono/ASK` `999-layerscape-ask-kernel_linux_5_4_3_00_0.patch` (local: `/home/vyos/ask-ref/ask/patches/kernel/`) |
+| NXP qoriq Linux kernel tree (sdk_fman/dpaa/qbman overlays) | `nxp-qoriq/linux` branch `ask-6.6-port` (NXP ASK; local: `/home/vyos/ask-ref/linux/`) |
+| NXP RSR 10.3.0.B1 reference stack (official 5.4-era NXP ASK image for LS1046ARDB) | `RSR/ls1046a-rdb/` in this tree |
 | Public microcode capability matrix | `github.com/nxp-qoriq/qoriq-fm-ucode` (readme) |
 | FMan firmware-check script | `board/scripts/firmware-check` |
 | `cmm`/conntrack root cause (why `cmm` counters aren't a usable oracle) | this document §3.2; `specs/conntrack-root-cause-analysis.md` (`nxp-sdk` branch) |

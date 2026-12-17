@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - kunit suite for fdo_genl.c (PR9 / M1.5)
+ * FDO - kunit suite for fdo_genl.c (PR9 / M1.5)
  *
  * Drives the pure-helper surface of fdo_genl.c directly:
  *
@@ -15,7 +15,7 @@
  * get_flow_doit, dump_flows_dumpit, flush_flows_doit) are intentionally NOT
  * exercised here — they require either a synthetic netlink socket or a
  * captive `struct sock` and become integration tests in M2 once a real
- * userspace `askd` exists. The pure-helper surface covers the lion's share
+ * userspace tooling exists. The pure-helper surface covers the lion's share
  * of the LOC in fdo_genl.c (~70%) without needing that scaffolding.
  *
  * Coverage shapes (16 cases):

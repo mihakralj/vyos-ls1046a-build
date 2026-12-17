@@ -9,7 +9,7 @@
 # (flavors/$FLAVOR/patches/{ask,fixes,}) and the FLAVOR=ask SDK source overlay
 # were removed 2026-07-26: the flavor split was retired 2026-06-14, and both
 # of their input trees (kernel/ask/patches/*.patch at top level,
-# kernel/ask/sdk-sources/) no longer exist. ASK2's PCD/FE-VM features live in
+# kernel/ask/sdk-sources/) no longer exist. FDO's PCD/FE-VM features live in
 # kernel/common/patches/board/ and fdo.ko is an out-of-tree module.
 #
 # Steps:

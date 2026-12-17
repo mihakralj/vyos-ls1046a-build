@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ASK2 - op subsystem (lifecycle hook only)
+ * FDO - op subsystem (lifecycle hook only)
  *
  * The operator-facing netlink receiver is NOT here: it is the generic
  * netlink family in fdo_genl.c, which serves the query surface defined by
