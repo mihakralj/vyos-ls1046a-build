@@ -142,7 +142,7 @@ static struct fman fman;
 static unsigned int deletes;
 #define FDO_FE_KEY_SIZE_DUAL 50
 #define FDO_FE_KEY_SIZE_G4_UDP 13
-#define FMAN_PCD_FE_OWNER_ASK 1
+#define FMAN_PCD_FE_OWNER_FDO 1
 #ifdef CONFIG_NET_ASK_DEBUG_FS
 #define module_param_named(...)
 #define MODULE_PARM_DESC(...)

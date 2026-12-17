@@ -3589,7 +3589,7 @@ static int fdo_fe_flow_remove(const struct fdo_flow_key *key, u64 fe_token)
 	 * pass hw_port and key->table_idx (0 = primary 50B, 1..3 = G4 class). */
 	return fman_pcd_fe_class_flow_del_identified(fm, fdo_flow_hw_port(key),
 						     key->table_idx, k, klen,
-						     FMAN_PCD_FE_OWNER_ASK,
+						     FMAN_PCD_FE_OWNER_FDO,
 						     fe_token);
 }
 
@@ -6571,7 +6571,7 @@ static void fdo_stats_scan_fn(struct work_struct *w)
 		do {
 			/* one RCU section per chunk, not per record */
 			rcu_read_lock();
-			rc = fman_pcd_fe_stats_scan(fm, FMAN_PCD_FE_OWNER_ASK,
+			rc = fman_pcd_fe_stats_scan(fm, FMAN_PCD_FE_OWNER_FDO,
 						    &fdo_stats_scan_cursor,
 						    FDO_STATS_SCAN_BUDGET,
 						    fdo_stats_scan_record, t);
@@ -6659,7 +6659,7 @@ static bool fdo_fe_flow_refresh_hw_stats(struct fdo_flow_table *t, u64 cookie,
 		if (fman_pcd_fe_class_flow_get_stats_identified(fm, hw_port,
 								key.table_idx,
 								kbuf, klen,
-								FMAN_PCD_FE_OWNER_ASK,
+								FMAN_PCD_FE_OWNER_FDO,
 								fe_token,
 								&hw_pkts,
 								&hw_bytes,

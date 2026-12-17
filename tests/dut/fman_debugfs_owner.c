@@ -275,7 +275,7 @@ static ssize_t run(struct file *file, const char *command)
 int main(void)
 {
 	static const u8 a[] = { 1, 2 }, b[] = { 3, 4 };
-	static const u8 owners[] = { FMAN_PCD_FE_OWNER_ASK,
+	static const u8 owners[] = { FMAN_PCD_FE_OWNER_FDO,
 		FMAN_PCD_FE_OWNER_FLOWER, FMAN_PCD_FE_OWNER_NTUPLE,
 		FMAN_PCD_FE_OWNER_WGFP };
 	struct fman_pcd pcd = {};
@@ -348,7 +348,7 @@ int main(void)
 	assert(run(&file, "del 0102") == -ENOENT);
 
 	assert(run(&file, "add 0 0102 1") == 12);
-	flow = install_flow(&t1, b, FMAN_PCD_FE_OWNER_ASK, 0);
+	flow = install_flow(&t1, b, FMAN_PCD_FE_OWNER_FDO, 0);
 	before = clear_calls;
 	assert(run(&file, "clear") == -EBUSY);
 	assert(clear_calls == before && fman_pcd_ehash_lookup(&t0, a, 2));

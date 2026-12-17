@@ -3956,7 +3956,7 @@ int fdo_hw_l2_record(u8 hw_port_id, const u8 *key, u32 fqid, u8 act,
 		rc = fman_pcd_fe_class_flow_del_identified(h->fman, hw_port_id,
 							   table_idx, a.key,
 							   FMAN_PCD_FE_L2_DA_KEY_SIZE,
-							   FMAN_PCD_FE_OWNER_ASK,
+							   FMAN_PCD_FE_OWNER_FDO,
 							   fe_token);
 		if (!rc || rc == -ENOENT)
 			fdo_hw_l2_fq_put_locked(h, fqid, out_ifindex);
@@ -3986,7 +3986,7 @@ int fdo_hw_l2_record_hits(u8 hw_port_id, const u8 *key, u64 fe_token,
 		fman_pcd_fe_class_flow_get_stats_identified(h->fman, hw_port_id,
 							    table_idx, key,
 							    FMAN_PCD_FE_L2_DA_KEY_SIZE,
-							    FMAN_PCD_FE_OWNER_ASK,
+							    FMAN_PCD_FE_OWNER_FDO,
 							    fe_token, pkts,
 							    &bytes, &ts) :
 		-ENODEV;
