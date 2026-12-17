@@ -31,8 +31,8 @@ typedef uint64_t u64;
 #define FDO_FE_KEY_SIZE_G4_UDP 49
 #define FDO_FLOW_L3_IPV4 0
 #define FDO_FLOW_L3_IPV6 1
-#define ASK_FAM_V4 1
-#define ASK_FAM_V6 2
+#define FDO_FAM_V4 1
+#define FDO_FAM_V6 2
 #define FDO_VLANF_POP 1
 #define FDO_VLANF_PUSH 2
 #define FDO_VLANF_PPPOE_STRIP 4
@@ -163,7 +163,7 @@ static struct net_device_path_stack live_path;
 static bool path_live = true, pppoe_enabled = true, sessions_usable = true;
 static bool session_port_enabled = true, fdo_ipv6_hw_frag = true;
 static bool fdo_vlan_push_only = true, sw_live, model_error;
-static u8 session_family = ASK_FAM_V4;
+static u8 session_family = FDO_FAM_V4;
 static u64 session_epoch = 4;
 static unsigned int publications, withdrawals, dev_refs, rcu_depth;
 static int fdo_flow_lifecycle_lock;
@@ -557,12 +557,12 @@ static int test_live_path_validation(void)
 	sessions_usable = false;
 	CHECK(!fdo_pppoe_path_current(&key));
 	sessions_usable = true;
-	session_family = ASK_FAM_V6;
+	session_family = FDO_FAM_V6;
 	CHECK(!fdo_pppoe_path_current(&key));
 	key.l3_proto = FDO_FLOW_L3_IPV6;
 	CHECK(fdo_pppoe_path_current(&key));
 	key.l3_proto = FDO_FLOW_L3_IPV4;
-	session_family = ASK_FAM_V4;
+	session_family = FDO_FAM_V4;
 	session_port_enabled = false;
 	CHECK(!fdo_pppoe_path_current(&key));
 	session_port_enabled = true;

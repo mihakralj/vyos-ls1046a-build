@@ -101,7 +101,7 @@ def trigger_cmd(scen, port):
         return vyos_cfg([f'set {base} action drop', f'set {base} protocol udp',
                          f'set {base} destination port {port}'])
     if scen == 'flush':
-        return f"sudo nft insert rule {CHAIN} {rule} && sudo ynl --family ask --do flush-flows --json '{{}}'"
+        return f"sudo nft insert rule {CHAIN} {rule} && sudo ynl --family fdo --do flush-flows --json '{{}}'"
     if scen == 'ctl':
         return f'sudo nft insert rule {CHAIN} {rule}'
     raise SystemExit(f'unknown scenario {scen}')

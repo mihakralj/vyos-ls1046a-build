@@ -51,7 +51,7 @@
 #include <linux/string.h>
 
 #include "../include/fdo_internal.h"
-#include <uapi/linux/ask/ask.h>
+#include <uapi/linux/fdo/fdo.h>
 
 /* ------------------------------------------------------------------------- */
 /* helpers                                                                    */
@@ -545,7 +545,7 @@ static void hw_auto_gate_needs_engaged_port(struct kunit *test)
 	KUNIT_EXPECT_TRUE(test, fdo_hw_vlan_offload_armed());
 
 	/* Engage only port 0x10: it reads armed, another port does not. */
-	fdo_hw_offload_set_family(0x10, ASK_FAM_V4);
+	fdo_hw_offload_set_family(0x10, FDO_FAM_V4);
 	KUNIT_EXPECT_TRUE(test, fdo_hw_vlan_offload_armed_port(0x10));
 	/* B7b: bridge pop/push has its own gate, armed only on an L2_DA port;
 	 * a routed-engaged port must not pass it (nor an L2 port the routed
@@ -560,7 +560,7 @@ static void hw_auto_gate_needs_engaged_port(struct kunit *test)
 	/* The family mask value is irrelevant to the capability gates (an
 	 * IPv6-only port still carries VLAN/PPPoE frames); disengage restores
 	 * fail-closed. */
-	fdo_hw_offload_set_family(0x10, ASK_FAM_V6);
+	fdo_hw_offload_set_family(0x10, FDO_FAM_V6);
 	KUNIT_EXPECT_TRUE(test, fdo_hw_vlan_offload_armed_port(0x10));
 	fdo_hw_offload_set_family(0x10, 0);
 	KUNIT_EXPECT_FALSE(test, fdo_hw_vlan_offload_armed_port(0x10));
@@ -577,7 +577,7 @@ static void hw_auto_gate_out_of_range_safe(struct kunit *test)
 
 	/* A port id beyond the family array can never be engaged or armed and
 	 * must not crash or alias a real port. */
-	fdo_hw_offload_set_family(0xff, ASK_FAM_V4);
+	fdo_hw_offload_set_family(0xff, FDO_FAM_V4);
 	KUNIT_EXPECT_FALSE(test, fdo_hw_vlan_offload_armed_port(0xff));
 	KUNIT_EXPECT_FALSE(test, fdo_hw_bridge_vlan_armed_port(0xff));
 	KUNIT_EXPECT_FALSE(test, fdo_hw_pppoe_offload_armed_port(0xff));

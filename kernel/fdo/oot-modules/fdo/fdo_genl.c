@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * fdo_genl.c — generic-netlink family for ASK2
+ * fdo_genl.c — generic-netlink family for FDO
  *
- * PR1 (M0.1) wired ASK_CMD_GET_INFO with a real handler.
+ * PR1 (M0.1) wired FDO_CMD_GET_INFO with a real handler.
  * PR5 (M1.1) wires the remaining 7 UAPI commands as enumerated stubs
  * that log + return -EOPNOTSUPP via printk_ratelimited, so that
- * `genl ctrl-list -f ask` enumerates all 8 ops and userspace tooling
+ * `genl ctrl-list -f fdo` enumerates all 8 ops and userspace tooling
  * (askd, ask-cli) can introspect what this build supports without
  * trial-and-error round-trips. Each later PR replaces the eopnotsupp
  * wiring with the real handler when its subsystem lands (PR7: flows,
@@ -20,13 +20,13 @@
 #include <net/genetlink.h>
 #include <net/sock.h>
 
-#include <uapi/linux/ask/ask.h>
+#include <uapi/linux/fdo/fdo.h>
 #include <linux/fsl/fman_pcd.h>
 #include "include/fdo_internal.h"
 
 /*
  * fman_get_pcd() is EXPORT_SYMBOL_GPL but declared only in the private
- * fsl_dpaa_fman driver header (fman/fman.h). ask.ko consumes the exported
+ * fsl_dpaa_fman driver header (fman/fman.h). fdo.ko consumes the exported
  * symbol, so declare the prototype here (matching fman.h).
  */
 extern struct fman_pcd *fman_get_pcd(struct fman *fman);
@@ -44,13 +44,13 @@ static int fdo_genl_flush_flows_doit(struct sk_buff *skb,
 
 /* ------------------------------------------------------------------------- */
 /* Multicast groups                                                           */
-/* The order MUST match enum ask_genl_mcgrp in the UAPI header so that        */
+/* The order MUST match enum fdo_genl_mcgrp in the UAPI header so that        */
 /* userspace genl_ctrl_resolve_grp() returns the right id.                    */
 /* ------------------------------------------------------------------------- */
 static const struct genl_multicast_group fdo_mcgrps[] = {
-[ASK_MCGRP_EVENTS] = { .name = ASK_MCGRP_EVENTS_NAME },
-[ASK_MCGRP_FLOWS]  = { .name = ASK_MCGRP_FLOWS_NAME  },
-[ASK_MCGRP_SAS]    = { .name = ASK_MCGRP_SAS_NAME    },
+[FDO_MCGRP_EVENTS] = { .name = FDO_MCGRP_EVENTS_NAME },
+[FDO_MCGRP_FLOWS]  = { .name = FDO_MCGRP_FLOWS_NAME  },
+[FDO_MCGRP_SAS]    = { .name = FDO_MCGRP_SAS_NAME    },
 };
 
 /* Forward */
@@ -101,73 +101,73 @@ int fdo_genl_dump_one_cb(struct fdo_flow *f, void *arg);
 /* ------------------------------------------------------------------------- */
 static const struct genl_ops fdo_genl_ops[] = {
 	{
-		.cmd     = ASK_CMD_GET_INFO,
+		.cmd     = FDO_CMD_GET_INFO,
 		.flags   = GENL_ADMIN_PERM,
 		.policy  = fdo_no_attr_policy,
 		.maxattr = 1,
 		.doit    = fdo_genl_get_info_doit,
 	},
 	{
-		.cmd     = ASK_CMD_GET_MURAM,
+		.cmd     = FDO_CMD_GET_MURAM,
 		.flags   = GENL_ADMIN_PERM,
 		.policy  = fdo_no_attr_policy,
 		.maxattr = 1,
 		.doit    = fdo_genl_get_muram_doit,
 	},
 	{
-		.cmd     = ASK_CMD_DUMP_FLOWS,
+		.cmd     = FDO_CMD_DUMP_FLOWS,
 		.flags   = GENL_ADMIN_PERM,
 		.policy  = fdo_no_attr_policy,
 		.maxattr = 1,
 		.dumpit  = fdo_genl_dump_flows_dumpit,
 	},
 	{
-		.cmd     = ASK_CMD_GET_FLOW,
+		.cmd     = FDO_CMD_GET_FLOW,
 		.flags   = GENL_ADMIN_PERM,
 		.policy  = fdo_get_flow_op_policy,
-		.maxattr = ASK_ATTR_FLOW,
+		.maxattr = FDO_ATTR_FLOW,
 		.doit    = fdo_genl_get_flow_doit,
 	},
 	{
-		.cmd     = ASK_CMD_DUMP_SAS,
+		.cmd     = FDO_CMD_DUMP_SAS,
 		.flags   = GENL_ADMIN_PERM,
 		.policy  = fdo_no_attr_policy,
 		.maxattr = 1,
 		.dumpit  = fdo_genl_eopnotsupp_dumpit,
 	},
 	{
-		.cmd     = ASK_CMD_FLUSH_FLOWS,
+		.cmd     = FDO_CMD_FLUSH_FLOWS,
 		.flags   = GENL_ADMIN_PERM,
 		.policy  = fdo_no_attr_policy,
 		.maxattr = 1,
 		.doit    = fdo_genl_flush_flows_doit,
 	},
 	{
-		.cmd     = ASK_CMD_FLUSH_SAS,
+		.cmd     = FDO_CMD_FLUSH_SAS,
 		.flags   = GENL_ADMIN_PERM,
 		.policy  = fdo_no_attr_policy,
 		.maxattr = 1,
 		.doit    = fdo_genl_eopnotsupp_doit,
 	},
 	{
-		.cmd     = ASK_CMD_SET_POLICER,
+		.cmd     = FDO_CMD_SET_POLICER,
 		.flags   = GENL_ADMIN_PERM,
 		.policy  = fdo_set_policer_op_policy,
-		.maxattr = ASK_ATTR_POLICER,
+		.maxattr = FDO_ATTR_POLICER,
 		.doit    = fdo_genl_set_policer_doit,
 	},
 	{
-		.cmd     = ASK_CMD_ENGAGE,
+		.cmd     = FDO_CMD_ENGAGE,
 		.flags   = GENL_ADMIN_PERM,
 		.policy  = fdo_engage_op_policy,
-		.maxattr = ASK_ATTR_FAMILY_MASK,
+		.maxattr = FDO_ATTR_FAMILY_MASK,
 		.doit    = fdo_genl_engage_doit,
 	},
 	{
-		.cmd     = ASK_CMD_DISENGAGE,
+		.cmd     = FDO_CMD_DISENGAGE,
 		.flags   = GENL_ADMIN_PERM,
 		.policy  = fdo_disengage_op_policy,
-		.maxattr = ASK_ATTR_PORT_ID,
+		.maxattr = FDO_ATTR_PORT_ID,
 		.doit    = fdo_genl_disengage_doit,
 	},
 };
@@ -177,22 +177,22 @@ static const struct genl_ops fdo_genl_ops[] = {
 /* ------------------------------------------------------------------------- */
 static struct genl_family fdo_genl_family __ro_after_init = {
 	.hdrsize       = 0,
-	.name          = ASK_GENL_NAME,
-	.version       = ASK_GENL_VERSION,
+	.name          = FDO_GENL_NAME,
+	.version       = FDO_GENL_VERSION,
 	.netnsok       = false,
 	.parallel_ops  = false,
 	.module        = THIS_MODULE,
 	.ops           = fdo_genl_ops,
 	.n_ops         = ARRAY_SIZE(fdo_genl_ops),
-	.resv_start_op = ASK_CMD_DISENGAGE + 1,
+	.resv_start_op = FDO_CMD_DISENGAGE + 1,
 	.mcgrps        = fdo_mcgrps,
 	.n_mcgrps      = ARRAY_SIZE(fdo_mcgrps),
 };
 
 /* ------------------------------------------------------------------------- */
-/* ASK_CMD_GET_INFO handler                                                   */
+/* FDO_CMD_GET_INFO handler                                                   */
 /*                                                                            */
-/* Reply layout (top-level): single ASK_ATTR_INFO nested attribute            */
+/* Reply layout (top-level): single FDO_ATTR_INFO nested attribute            */
 /* containing every FDO_INFO_ATTR_* defined in the UAPI header.               */
 /*                                                                            */
 /* For PR1, the ucode fields are zero (we don't talk to silicon yet) and the  */
@@ -204,15 +204,15 @@ int fdo_genl_get_info_fill(struct sk_buff *skb)
 {
 struct nlattr *nest;
 
-nest = nla_nest_start(skb, ASK_ATTR_INFO);
+nest = nla_nest_start(skb, FDO_ATTR_INFO);
 if (!nest)
 return -EMSGSIZE;
 
-if (nla_put_string(skb, ASK_INFO_ATTR_DRIVER_VERSION,
+if (nla_put_string(skb, FDO_INFO_ATTR_DRIVER_VERSION,
    "fdo " FDO_DRV_VERSION_STR))
 goto nla_put_failure;
 
-if (nla_put_u32(skb, ASK_INFO_ATTR_GENL_VERSION, ASK_GENL_VERSION))
+if (nla_put_u32(skb, FDO_INFO_ATTR_GENL_VERSION, FDO_GENL_VERSION))
 goto nla_put_failure;
 
 /*
@@ -233,13 +233,13 @@ goto nla_put_failure;
 
 	(void)fdo_hw_ucode_get_version(&v);
 
-	if (nla_put_u16(skb, ASK_INFO_ATTR_UCODE_FAMILY, v.family))
+	if (nla_put_u16(skb, FDO_INFO_ATTR_UCODE_FAMILY, v.family))
 		goto nla_put_failure;
-	if (nla_put_u8(skb,  ASK_INFO_ATTR_UCODE_MAJOR,  v.major))
+	if (nla_put_u8(skb,  FDO_INFO_ATTR_UCODE_MAJOR,  v.major))
 		goto nla_put_failure;
-	if (nla_put_u8(skb,  ASK_INFO_ATTR_UCODE_MINOR,  v.minor))
+	if (nla_put_u8(skb,  FDO_INFO_ATTR_UCODE_MINOR,  v.minor))
 		goto nla_put_failure;
-	if (nla_put_u16(skb, ASK_INFO_ATTR_UCODE_PATCH,  v.patch))
+	if (nla_put_u16(skb, FDO_INFO_ATTR_UCODE_PATCH,  v.patch))
 		goto nla_put_failure;
 }
 
@@ -253,21 +253,21 @@ goto nla_put_failure;
  * T-M6-8 R5: VLAN pop/push offload (CC leaf -> combined HMTD -> egress FQ, with
  * CC miss -> FE_ENTER ehash for routed/NAT coexistence) is silicon-validated end
  * to end (R4c-2/R4c-3). It is an automatic capability of every engaged port
- * behind the global ask.vlan_offload kill switch (default on), so ASK_CAP_VLAN
+ * behind the global fdo.vlan_offload kill switch (default on), so FDO_CAP_VLAN
  * is advertised ONLY while the switch is on -- the advertised capability then
  * honestly tracks what a flow would actually get offloaded.
  */
 {
-	u64 caps = ASK_CAP_IPV4 | ASK_CAP_IPV6 | ASK_CAP_NAT | ASK_CAP_PAT;
+	u64 caps = FDO_CAP_IPV4 | FDO_CAP_IPV6 | FDO_CAP_NAT | FDO_CAP_PAT;
 
 	if (fdo_hw_vlan_offload_armed())
-		caps |= ASK_CAP_VLAN;
+		caps |= FDO_CAP_VLAN;
 	/* T-M6-2: bridge FDB offload, same model as VLAN: advertised while its
-	 * kill switch (ask.bridge_offload, default on) is on. */
+	 * kill switch (fdo.bridge_offload, default on) is on. */
 	if (fdo_hw_bridge_offload_armed())
-		caps |= ASK_CAP_BRIDGE;
-	if (nla_put_u64_64bit(skb, ASK_INFO_ATTR_CAPABILITIES, caps,
-			      ASK_INFO_ATTR_UNSPEC))
+		caps |= FDO_CAP_BRIDGE;
+	if (nla_put_u64_64bit(skb, FDO_INFO_ATTR_CAPABILITIES, caps,
+			      FDO_INFO_ATTR_UNSPEC))
 		goto nla_put_failure;
 }
 
@@ -276,27 +276,27 @@ struct fdo_flow_table *t = fdo_flow_default_table();
 u32 num_fman = fdo_hw_get_fman() ? 1 : 0;
 u32 num_flows = t ? (u32)atomic_read(&t->num_flows) : 0;
 
-if (nla_put_u32(skb, ASK_INFO_ATTR_NUM_FMAN, num_fman))
+if (nla_put_u32(skb, FDO_INFO_ATTR_NUM_FMAN, num_fman))
 goto nla_put_failure;
-if (nla_put_u32(skb, ASK_INFO_ATTR_NUM_FLOWS, num_flows))
+if (nla_put_u32(skb, FDO_INFO_ATTR_NUM_FLOWS, num_flows))
 goto nla_put_failure;
 }
-/* Admission budget (ask.max_flows module param); 0 = unlimited. */
-if (nla_put_u32(skb, ASK_INFO_ATTR_MAX_FLOWS, fdo_flow_max_flows()))
+/* Admission budget (fdo.max_flows module param); 0 = unlimited. */
+if (nla_put_u32(skb, FDO_INFO_ATTR_MAX_FLOWS, fdo_flow_max_flows()))
 goto nla_put_failure;
 {
 	u64 policy_epoch = 0;
-	u8 revoke_state = ASK_REVOKE_IDLE;
+	u8 revoke_state = FDO_REVOKE_IDLE;
 	u32 unresolved_flows = 0;
 
 	fdo_policy_get_telemetry(&policy_epoch, &revoke_state,
 				 &unresolved_flows);
-	if (nla_put_u64_64bit(skb, ASK_INFO_ATTR_POLICY_EPOCH, policy_epoch,
-			      ASK_INFO_ATTR_UNSPEC))
+	if (nla_put_u64_64bit(skb, FDO_INFO_ATTR_POLICY_EPOCH, policy_epoch,
+			      FDO_INFO_ATTR_UNSPEC))
 		goto nla_put_failure;
-	if (nla_put_u8(skb, ASK_INFO_ATTR_REVOKE_STATE, revoke_state))
+	if (nla_put_u8(skb, FDO_INFO_ATTR_REVOKE_STATE, revoke_state))
 		goto nla_put_failure;
-	if (nla_put_u32(skb, ASK_INFO_ATTR_UNRESOLVED_FLOWS, unresolved_flows))
+	if (nla_put_u32(skb, FDO_INFO_ATTR_UNRESOLVED_FLOWS, unresolved_flows))
 		goto nla_put_failure;
 }
 {
@@ -304,25 +304,25 @@ goto nla_put_failure;
 	struct nlattr *fb_nest;
 
 	fdo_fallback_snapshot(&fb);
-	fb_nest = nla_nest_start(skb, ASK_INFO_ATTR_FALLBACK);
+	fb_nest = nla_nest_start(skb, FDO_INFO_ATTR_FALLBACK);
 	if (!fb_nest)
 		goto nla_put_failure;
-	if (nla_put_u64_64bit(skb, ASK_FALLBACK_ATTR_ADMISSION_GATE,
-			      fb.admission_gate, ASK_FALLBACK_ATTR_UNSPEC) ||
-	    nla_put_u64_64bit(skb, ASK_FALLBACK_ATTR_POLICY_FENCED,
-			      fb.policy_fenced, ASK_FALLBACK_ATTR_UNSPEC) ||
-	    nla_put_u64_64bit(skb, ASK_FALLBACK_ATTR_UNSUPPORTED_PROTO,
-			      fb.unsupported_proto, ASK_FALLBACK_ATTR_UNSPEC) ||
-	    nla_put_u64_64bit(skb, ASK_FALLBACK_ATTR_UNSUPPORTED_ACTION,
-			      fb.unsupported_action, ASK_FALLBACK_ATTR_UNSPEC) ||
-	    nla_put_u64_64bit(skb, ASK_FALLBACK_ATTR_NEIGH_UNRESOLVED,
-			      fb.neigh_unresolved, ASK_FALLBACK_ATTR_UNSPEC) ||
-	    nla_put_u64_64bit(skb, ASK_FALLBACK_ATTR_PORT_UNENGAGED,
-			      fb.port_unengaged, ASK_FALLBACK_ATTR_UNSPEC) ||
-	    nla_put_u64_64bit(skb, ASK_FALLBACK_ATTR_MAX_FLOWS,
-			      fb.max_flows, ASK_FALLBACK_ATTR_UNSPEC) ||
-	    nla_put_u64_64bit(skb, ASK_FALLBACK_ATTR_HW_ERROR,
-			      fb.hw_error, ASK_FALLBACK_ATTR_UNSPEC)) {
+	if (nla_put_u64_64bit(skb, FDO_FALLBACK_ATTR_ADMISSION_GATE,
+			      fb.admission_gate, FDO_FALLBACK_ATTR_UNSPEC) ||
+	    nla_put_u64_64bit(skb, FDO_FALLBACK_ATTR_POLICY_FENCED,
+			      fb.policy_fenced, FDO_FALLBACK_ATTR_UNSPEC) ||
+	    nla_put_u64_64bit(skb, FDO_FALLBACK_ATTR_UNSUPPORTED_PROTO,
+			      fb.unsupported_proto, FDO_FALLBACK_ATTR_UNSPEC) ||
+	    nla_put_u64_64bit(skb, FDO_FALLBACK_ATTR_UNSUPPORTED_ACTION,
+			      fb.unsupported_action, FDO_FALLBACK_ATTR_UNSPEC) ||
+	    nla_put_u64_64bit(skb, FDO_FALLBACK_ATTR_NEIGH_UNRESOLVED,
+			      fb.neigh_unresolved, FDO_FALLBACK_ATTR_UNSPEC) ||
+	    nla_put_u64_64bit(skb, FDO_FALLBACK_ATTR_PORT_UNENGAGED,
+			      fb.port_unengaged, FDO_FALLBACK_ATTR_UNSPEC) ||
+	    nla_put_u64_64bit(skb, FDO_FALLBACK_ATTR_MAX_FLOWS,
+			      fb.max_flows, FDO_FALLBACK_ATTR_UNSPEC) ||
+	    nla_put_u64_64bit(skb, FDO_FALLBACK_ATTR_HW_ERROR,
+			      fb.hw_error, FDO_FALLBACK_ATTR_UNSPEC)) {
 		nla_nest_cancel(skb, fb_nest);
 		goto nla_put_failure;
 	}
@@ -349,7 +349,7 @@ if (!rep)
 return -ENOMEM;
 
 hdr = genlmsg_put_reply(rep, info, &fdo_genl_family, 0,
-ASK_CMD_GET_INFO);
+FDO_CMD_GET_INFO);
 if (!hdr) {
 rc = -EMSGSIZE;
 goto err;
@@ -370,9 +370,9 @@ err:
 }
 
 /* ------------------------------------------------------------------------- */
-/* ASK_CMD_GET_MURAM handler                                                   */
+/* FDO_CMD_GET_MURAM handler                                                   */
 /*                                                                            */
-/* Returns the FMan PCD MURAM budget as a nested ASK_ATTR_MURAM set.           */
+/* Returns the FMan PCD MURAM budget as a nested FDO_ATTR_MURAM set.           */
 /* Production equivalent of the fman_pcd debugfs muram_budget node: the        */
 /* "no debugfs in production" plan (plans/ASK2-PRODUCTION-ARCHITECTURE.md)     */
 /* requires this info be reachable over genl, not /sys/kernel/debug.           */
@@ -399,7 +399,7 @@ static int fdo_genl_fill_muram(struct sk_buff *skb)
 	if (have)
 		b = fman_pcd_get_muram_budget(pcd);
 
-	nest = nla_nest_start(skb, ASK_ATTR_MURAM);
+	nest = nla_nest_start(skb, FDO_ATTR_MURAM);
 	if (!nest)
 		return -EMSGSIZE;
 
@@ -409,11 +409,11 @@ static int fdo_genl_fill_muram(struct sk_buff *skb)
 		return 0;
 	}
 
-	if (nla_put_u32(skb, ASK_MURAM_ATTR_TOTAL_BYTES,
+	if (nla_put_u32(skb, FDO_MURAM_ATTR_TOTAL_BYTES,
 			(u32)b.reserved_bytes) ||
-	    nla_put_u32(skb, ASK_MURAM_ATTR_FREE_BYTES,
+	    nla_put_u32(skb, FDO_MURAM_ATTR_FREE_BYTES,
 			(u32)b.free_bytes) ||
-	    nla_put_u32(skb, ASK_MURAM_ATTR_FLOW_TABLE_BYTES,
+	    nla_put_u32(skb, FDO_MURAM_ATTR_FLOW_TABLE_BYTES,
 			(u32)b.used_bytes)) {
 		nla_nest_cancel(skb, nest);
 		return -EMSGSIZE;
@@ -434,7 +434,7 @@ static int fdo_genl_get_muram_doit(struct sk_buff *skb, struct genl_info *info)
 		return -ENOMEM;
 
 	hdr = genlmsg_put_reply(rep, info, &fdo_genl_family, 0,
-				ASK_CMD_GET_MURAM);
+				FDO_CMD_GET_MURAM);
 	if (!hdr) {
 		rc = -EMSGSIZE;
 		goto err;
@@ -455,17 +455,17 @@ err:
 }
 
 /* ------------------------------------------------------------------------- */
-/* ASK_CMD_SET_POLICER handler                                                */
+/* FDO_CMD_SET_POLICER handler                                                */
 /*                                                                            */
 /* Programs one srTCM (RFC 2697) policer profile on a port via the exported   */
 /* fman_pcd_plcr_install(). srTCM = single-rate two-color: committed rate +   */
-/* committed burst. The genl request carries a nested ASK_ATTR_POLICER set    */
-/* (port-id, rate-bps, burst-bytes) per kernel/fdo/uapi/ask.yaml.             */
+/* committed burst. The genl request carries a nested FDO_ATTR_POLICER set    */
+/* (port-id, rate-bps, burst-bytes) per kernel/fdo/uapi/fdo.yaml.             */
 /*                                                                            */
 /* Phase 1 (plans/ASK2-PRODUCTION-ARCHITECTURE.md): genl is the production    */
 /* control surface; this replaces any future debugfs policer knob. The        */
 /* implementation is a thin wire of the already-exported kernel API — no      */
-/* silicon encode logic lives in ask.ko.                                      */
+/* silicon encode logic lives in fdo.ko.                                      */
 /* ------------------------------------------------------------------------- */
 static int fdo_genl_set_policer_doit(struct sk_buff *skb, struct genl_info *info)
 {
@@ -533,20 +533,20 @@ EXPORT_SYMBOL_GPL(fdo_genl_eopnotsupp_dumpit);
 /* ------------------------------------------------------------------------- */
 /* PR7 (M1.3) flow command handlers.                                          */
 /*                                                                            */
-/* These wire ASK_CMD_DUMP_FLOWS / GET_FLOW / FLUSH_FLOWS to the              */
+/* These wire FDO_CMD_DUMP_FLOWS / GET_FLOW / FLUSH_FLOWS to the              */
 /* rhashtable + RCU table created in fdo_flow.c. The wire format is FLAT      */
 /* (T-M7-5): each dumped flow is its own NLM_F_MULTI message and GET_FLOW     */
 /* replies with a single message, both carrying the FDO_FLOW_ATTR_* set at    */
-/* the genl message top level — matching the flat ask.yaml `flow` set and the */
+/* the genl message top level — matching the flat fdo.yaml `flow` set and the */
 /* idiomatic mainline one-object-per-message dump. Per-flow content:          */
 /*   FDO_FLOW_ATTR_COOKIE     (u64)                                           */
-/*   ASK_FLOW_ATTR_OFFLOADED  (u8)   — 1 = in silicon, 0 = SW path only      */
-/*   ASK_FLOW_ATTR_HW_FLOW_ID (u32)  — opaque; emitted only when offloaded   */
-/*   ASK_FLOW_ATTR_OIF        (u32)                                           */
+/*   FDO_FLOW_ATTR_OFFLOADED  (u8)   — 1 = in silicon, 0 = SW path only      */
+/*   FDO_FLOW_ATTR_HW_FLOW_ID (u32)  — opaque; emitted only when offloaded   */
+/*   FDO_FLOW_ATTR_OIF        (u32)                                           */
 /*   FDO_FLOW_ATTR_ACTION_FLAGS (u32)                                         */
-/*   ASK_FLOW_ATTR_PACKETS    (u64)                                           */
-/*   ASK_FLOW_ATTR_BYTES      (u64)                                           */
-/*   ASK_FLOW_ATTR_LAST_SEEN_NS (u64)                                         */
+/*   FDO_FLOW_ATTR_PACKETS    (u64)                                           */
+/*   FDO_FLOW_ATTR_BYTES      (u64)                                           */
+/*   FDO_FLOW_ATTR_LAST_SEEN_NS (u64)                                         */
 /*                                                                            */
 /* Stats are read under u64_stats_fetch_begin / retry inside fdo_flow.c so    */
 /* 32-bit readers cannot see torn 64-bit values.                              */
@@ -560,16 +560,16 @@ u16 l3proto;
 int iplen;
 
 /*
- * T-M7-5: emit the flow's attributes FLAT (no ASK_ATTR_FLOW wrapper).
+ * T-M7-5: emit the flow's attributes FLAT (no FDO_ATTR_FLOW wrapper).
  * Each dumped flow is its own NLM_F_MULTI message (dump_one_cb frames one
  * genlmsg per flow) and get-flow returns a single message, so these
  * attributes sit directly at the genl message top level — matching the
- * flat genetlink-legacy layout ask.yaml declares and the idiomatic
+ * flat genetlink-legacy layout fdo.yaml declares and the idiomatic
  * mainline one-object-per-message dump shape. Callers own the genlmsg
  * header/cancel; this helper only appends attributes.
  */
-if (nla_put_u64_64bit(skb, ASK_FLOW_ATTR_ID, f->cookie,
-      ASK_FLOW_ATTR_UNSPEC))
+if (nla_put_u64_64bit(skb, FDO_FLOW_ATTR_ID, f->cookie,
+      FDO_FLOW_ATTR_UNSPEC))
 goto nla_put_failure;
 /*
  * Only a HW-backed flow has a meaningful id. A software-fallback flow
@@ -579,41 +579,41 @@ goto nla_put_failure;
  * one the hardware refused. Report the state explicitly and omit the
  * id when it would be meaningless.
  */
-if (nla_put_u8(skb, ASK_FLOW_ATTR_OFFLOADED, f->hw_backed ? 1 : 0))
+if (nla_put_u8(skb, FDO_FLOW_ATTR_OFFLOADED, f->hw_backed ? 1 : 0))
 goto nla_put_failure;
 if (f->hw_backed &&
-    nla_put_u32(skb, ASK_FLOW_ATTR_HW_FLOW_ID, f->hw_flow_id))
+    nla_put_u32(skb, FDO_FLOW_ATTR_HW_FLOW_ID, f->hw_flow_id))
 goto nla_put_failure;
-if (nla_put_u32(skb, ASK_FLOW_ATTR_OIF, f->oif))
+if (nla_put_u32(skb, FDO_FLOW_ATTR_OIF, f->oif))
 goto nla_put_failure;
 
 /*
  * T-M7-2: emit the 5-tuple + ingress ifindex so op-mode
- * `show interfaces ethernet eth<n> offload ask flows` can render each
+ * `show interfaces ethernet eth<n> offload fdo flows` can render each
  * flow and filter by interface (iif/oif) without a second lookup.
  * key.l3_proto is the internal FDO_FLOW_L3_* enum; the UAPI attr carries
- * the EtherType (ETH_P_IP / ETH_P_IPV6) the ask.yaml spec documents.
+ * the EtherType (ETH_P_IP / ETH_P_IPV6) the fdo.yaml spec documents.
  * src_ip/dst_ip are u8[16] with the v4 address packed into the first 4.
  * sport/dport are already __be16, so nla_put_be16() keeps them on the
  * wire in the big-endian order the spec declares.
  */
 l3proto = (f->key.l3_proto == FDO_FLOW_L3_IPV6) ? ETH_P_IPV6 : ETH_P_IP;
 iplen   = (f->key.l3_proto == FDO_FLOW_L3_IPV6) ? 16 : 4;
-if (nla_put_u16(skb, ASK_FLOW_ATTR_L3_PROTO, l3proto))
+if (nla_put_u16(skb, FDO_FLOW_ATTR_L3_PROTO, l3proto))
 goto nla_put_failure;
-if (nla_put_u8(skb, ASK_FLOW_ATTR_L4_PROTO, f->key.l4_proto))
+if (nla_put_u8(skb, FDO_FLOW_ATTR_L4_PROTO, f->key.l4_proto))
 goto nla_put_failure;
-if (nla_put(skb, ASK_FLOW_ATTR_SRC_IP, iplen, f->key.src_ip))
+if (nla_put(skb, FDO_FLOW_ATTR_SRC_IP, iplen, f->key.src_ip))
 goto nla_put_failure;
-if (nla_put(skb, ASK_FLOW_ATTR_DST_IP, iplen, f->key.dst_ip))
+if (nla_put(skb, FDO_FLOW_ATTR_DST_IP, iplen, f->key.dst_ip))
 goto nla_put_failure;
-if (nla_put_be16(skb, ASK_FLOW_ATTR_SPORT, f->key.sport))
+if (nla_put_be16(skb, FDO_FLOW_ATTR_SPORT, f->key.sport))
 goto nla_put_failure;
-if (nla_put_be16(skb, ASK_FLOW_ATTR_DPORT, f->key.dport))
+if (nla_put_be16(skb, FDO_FLOW_ATTR_DPORT, f->key.dport))
 goto nla_put_failure;
-if (nla_put_u32(skb, ASK_FLOW_ATTR_IIF, f->key.iif))
+if (nla_put_u32(skb, FDO_FLOW_ATTR_IIF, f->key.iif))
 goto nla_put_failure;
-if (nla_put_u8(skb, ASK_FLOW_ATTR_PORT_ID, f->key.port_id))
+if (nla_put_u8(skb, FDO_FLOW_ATTR_PORT_ID, f->key.port_id))
 goto nla_put_failure;
 
 do {
@@ -623,38 +623,38 @@ bytes        = f->stats.bytes;
 last_seen_ns = f->stats.last_seen_ns;
 } while (u64_stats_fetch_retry(&f->stats.syncp, seq));
 
-if (nla_put_u64_64bit(skb, ASK_FLOW_ATTR_PACKETS, packets,
-      ASK_FLOW_ATTR_UNSPEC))
+if (nla_put_u64_64bit(skb, FDO_FLOW_ATTR_PACKETS, packets,
+      FDO_FLOW_ATTR_UNSPEC))
 goto nla_put_failure;
-if (nla_put_u64_64bit(skb, ASK_FLOW_ATTR_BYTES, bytes,
-      ASK_FLOW_ATTR_UNSPEC))
+if (nla_put_u64_64bit(skb, FDO_FLOW_ATTR_BYTES, bytes,
+      FDO_FLOW_ATTR_UNSPEC))
 goto nla_put_failure;
-if (nla_put_u64_64bit(skb, ASK_FLOW_ATTR_LAST_SEEN_NS, last_seen_ns,
-      ASK_FLOW_ATTR_UNSPEC))
+if (nla_put_u64_64bit(skb, FDO_FLOW_ATTR_LAST_SEEN_NS, last_seen_ns,
+      FDO_FLOW_ATTR_UNSPEC))
 goto nla_put_failure;
-if (nla_put_u64_64bit(skb, ASK_FLOW_ATTR_FIRST_SEEN_NS, f->first_seen_ns,
-      ASK_FLOW_ATTR_UNSPEC))
+if (nla_put_u64_64bit(skb, FDO_FLOW_ATTR_FIRST_SEEN_NS, f->first_seen_ns,
+      FDO_FLOW_ATTR_UNSPEC))
 goto nla_put_failure;
 
 /*
  * Phase 1.1 telemetry: emit NAT/PAT rewrite metadata carried on the stored
  * flow (original 5-tuple remains in src-ip/dst-ip/sport/dport; translated
- * values are conditional on ASK_NATF_* bits so non-NAT dumps stay compact).
+ * values are conditional on FDO_NATF_* bits so non-NAT dumps stay compact).
  */
 if (f->key.nat_flags) {
-	if (nla_put_u8(skb, ASK_FLOW_ATTR_NAT_FLAGS, f->key.nat_flags))
+	if (nla_put_u8(skb, FDO_FLOW_ATTR_NAT_FLAGS, f->key.nat_flags))
 		goto nla_put_failure;
-	if ((f->key.nat_flags & ASK_NATF_SNAT) &&
-	    nla_put(skb, ASK_FLOW_ATTR_NAT_SRC_IP, iplen, f->key.nat_src_ip))
+	if ((f->key.nat_flags & FDO_NATF_SNAT) &&
+	    nla_put(skb, FDO_FLOW_ATTR_NAT_SRC_IP, iplen, f->key.nat_src_ip))
 		goto nla_put_failure;
-	if ((f->key.nat_flags & ASK_NATF_DNAT) &&
-	    nla_put(skb, ASK_FLOW_ATTR_NAT_DST_IP, iplen, f->key.nat_dst_ip))
+	if ((f->key.nat_flags & FDO_NATF_DNAT) &&
+	    nla_put(skb, FDO_FLOW_ATTR_NAT_DST_IP, iplen, f->key.nat_dst_ip))
 		goto nla_put_failure;
-	if ((f->key.nat_flags & ASK_NATF_SPAT) &&
-	    nla_put_be16(skb, ASK_FLOW_ATTR_NAT_SPORT, f->key.nat_sport))
+	if ((f->key.nat_flags & FDO_NATF_SPAT) &&
+	    nla_put_be16(skb, FDO_FLOW_ATTR_NAT_SPORT, f->key.nat_sport))
 		goto nla_put_failure;
-	if ((f->key.nat_flags & ASK_NATF_DPAT) &&
-	    nla_put_be16(skb, ASK_FLOW_ATTR_NAT_DPORT, f->key.nat_dport))
+	if ((f->key.nat_flags & FDO_NATF_DPAT) &&
+	    nla_put_be16(skb, FDO_FLOW_ATTR_NAT_DPORT, f->key.nat_dport))
 		goto nla_put_failure;
 }
 
@@ -668,10 +668,10 @@ if (f->key.vlan_edit_flags) {
 u64 apkts, abytes;
 
 if (!fdo_vlan_cc_agg_stats(f->key.port_id, &apkts, &abytes)) {
-if (nla_put_u64_64bit(skb, ASK_FLOW_ATTR_AGG_PACKETS, apkts,
-      ASK_FLOW_ATTR_UNSPEC) ||
-    nla_put_u64_64bit(skb, ASK_FLOW_ATTR_AGG_BYTES, abytes,
-      ASK_FLOW_ATTR_UNSPEC))
+if (nla_put_u64_64bit(skb, FDO_FLOW_ATTR_AGG_PACKETS, apkts,
+      FDO_FLOW_ATTR_UNSPEC) ||
+    nla_put_u64_64bit(skb, FDO_FLOW_ATTR_AGG_BYTES, abytes,
+      FDO_FLOW_ATTR_UNSPEC))
 goto nla_put_failure;
 }
 }
@@ -703,13 +703,13 @@ return 0;
 /*
  * One flow == one NLM_F_MULTI genl message, attributes emitted FLAT.
  * This is the idiomatic mainline dump shape and matches the flat
- * ask.yaml `flow` attribute-set (ynl decodes each message's top-level
+ * fdo.yaml `flow` attribute-set (ynl decodes each message's top-level
  * attributes against that set). A failed genlmsg_put / fill means the
  * dump skb is full: stop the walk with -EMSGSIZE so the dumpit re-runs
  * from ctx->seen on the next netlink invocation.
  */
 hdr = genlmsg_put(ctx->skb, ctx->portid, ctx->seq, &fdo_genl_family,
-  NLM_F_MULTI, ASK_CMD_DUMP_FLOWS);
+  NLM_F_MULTI, FDO_CMD_DUMP_FLOWS);
 if (!hdr) {
 ctx->err = -EMSGSIZE;
 return -EMSGSIZE;
@@ -764,16 +764,16 @@ return skb->len;
 /*
  * Extract the GET_FLOW cookie from a request.
  *
- * ask.yaml declares get-flow on the `flow` attribute set with a flat
+ * fdo.yaml declares get-flow on the `flow` attribute set with a flat
  * request [id], so `ynl --do get-flow --json '{"id": N}'` sends
- * ASK_FLOW_ATTR_ID directly after the genl header (same flat layout as the
+ * FDO_FLOW_ATTR_ID directly after the genl header (same flat layout as the
  * reply and as every dump-flows message). The family registers one
  * top-level policy for every command (fdo_top_policy), so the genl core
- * parsed that attribute with FDO_ATTR_* numbering: ASK_FLOW_ATTR_ID and
- * ASK_ATTR_INFO share value 1, and attrs[1] is the flat id validated as an
+ * parsed that attribute with FDO_ATTR_* numbering: FDO_FLOW_ATTR_ID and
+ * FDO_ATTR_INFO share value 1, and attrs[1] is the flat id validated as an
  * opaque nest. Re-parse the message with the flow policy to validate it as
- * a u64. The legacy request with the id nested in ASK_ATTR_FLOW is still
- * accepted; attrs[ASK_ATTR_FLOW] is checked only when no flat id is present,
+ * a u64. The legacy request with the id nested in FDO_ATTR_FLOW is still
+ * accepted; attrs[FDO_ATTR_FLOW] is checked only when no flat id is present,
  * so the two encodings never read the same attribute.
  *
  * Non-static for the kunit suite (tests/fdo_test_genl.c).
@@ -781,23 +781,23 @@ return skb->len;
 int fdo_genl_get_flow_cookie(const struct nlmsghdr *nlh, struct nlattr **attrs,
 			     u64 *cookie, struct netlink_ext_ack *extack)
 {
-	struct nlattr *flow_tb[ASK_FLOW_ATTR_MAX + 1];
+	struct nlattr *flow_tb[FDO_FLOW_ATTR_MAX + 1];
 	int rc;
 
 	if (!nlh || !attrs || !cookie)
 		return -EINVAL;
 
-	if (attrs[ASK_FLOW_ATTR_ID] && attrs[ASK_ATTR_FLOW]) {
+	if (attrs[FDO_FLOW_ATTR_ID] && attrs[FDO_ATTR_FLOW]) {
 		NL_SET_ERR_MSG(extack, "get-flow accepts either id or nested flow, not both");
 		return -EINVAL;
 	}
-	if (attrs[ASK_FLOW_ATTR_ID]) {
+	if (attrs[FDO_FLOW_ATTR_ID]) {
 		rc = nlmsg_parse_deprecated(nlh, GENL_HDRLEN, flow_tb,
-					    ASK_FLOW_ATTR_MAX,
+					    FDO_FLOW_ATTR_MAX,
 					    fdo_flow_policy, extack);
-	} else if (attrs[ASK_ATTR_FLOW]) {
-		rc = nla_parse_nested(flow_tb, ASK_FLOW_ATTR_MAX,
-				      attrs[ASK_ATTR_FLOW], fdo_flow_policy,
+	} else if (attrs[FDO_ATTR_FLOW]) {
+		rc = nla_parse_nested(flow_tb, FDO_FLOW_ATTR_MAX,
+				      attrs[FDO_ATTR_FLOW], fdo_flow_policy,
 				      extack);
 	} else {
 		NL_SET_ERR_MSG(extack, "get-flow requires a flow id");
@@ -806,11 +806,11 @@ int fdo_genl_get_flow_cookie(const struct nlmsghdr *nlh, struct nlattr **attrs,
 	if (rc)
 		return rc;
 
-	if (!flow_tb[ASK_FLOW_ATTR_ID]) {
+	if (!flow_tb[FDO_FLOW_ATTR_ID]) {
 		NL_SET_ERR_MSG(extack, "get-flow requires a flow id");
 		return -EINVAL;
 	}
-	*cookie = nla_get_u64(flow_tb[ASK_FLOW_ATTR_ID]);
+	*cookie = nla_get_u64(flow_tb[FDO_FLOW_ATTR_ID]);
 	return 0;
 }
 EXPORT_SYMBOL_GPL(fdo_genl_get_flow_cookie);
@@ -837,7 +837,7 @@ if (!rep)
 return -ENOMEM;
 
 hdr = genlmsg_put_reply(rep, info, &fdo_genl_family, 0,
-ASK_CMD_GET_FLOW);
+FDO_CMD_GET_FLOW);
 if (!hdr) {
 rc = -EMSGSIZE;
 goto err;
@@ -872,13 +872,13 @@ static int fdo_genl_flush_flows_doit(struct sk_buff *skb,
 }
 
 /* ------------------------------------------------------------------------- */
-/* ASK_CMD_ENGAGE / ASK_CMD_DISENGAGE handlers                                */
+/* FDO_CMD_ENGAGE / FDO_CMD_DISENGAGE handlers                                */
 /*                                                                            */
-/* These commands engage/disengage the ASK2 hardware offload on a specific    */
+/* These commands engage/disengage the FDO hardware offload on a specific     */
 /* FMan port. The port_id parameter is the hardware port ID (e.g., 0x10 for   */
 /* eth3, 0x11 for eth4 on LS1046A).                                           */
 /*                                                                            */
-/* Unlike the debugfs bridge (vyos-offload-ask), these handlers use the       */
+/* Unlike the debugfs bridge (vyos-offload-fdo), these handlers use the       */
 /* proper fman_pcd_offload_engage()/disengage() API which correctly manages   */
 /* BMI port state and doesn't corrupt the RX path.                            */
 /* ------------------------------------------------------------------------- */
@@ -891,23 +891,23 @@ static int fdo_genl_engage_doit(struct sk_buff *skb, struct genl_info *info)
 	u8 fam_mask;
 	int rc;
 
-	port_attr = info->attrs[ASK_ATTR_PORT_ID];
+	port_attr = info->attrs[FDO_ATTR_PORT_ID];
 	if (!port_attr)
 		return -EINVAL;
 
 	port_id = nla_get_u8(port_attr);
 
 	/*
-	 * ASK_ATTR_FAMILY_MASK selects which L3 families this port offloads
+	 * FDO_ATTR_FAMILY_MASK selects which L3 families this port offloads
 	 * (CLI `offload ipv4` / `offload ipv6`). Absent => both. The hardware
 	 * layer publishes the mask after a successful engage. This is
 	 * the only per-port policy: VLAN, NAT, PPPoE and bridge offload are
 	 * automatic capabilities of an engaged port (global module-param kill
 	 * switches), so engage carries nothing else.
 	 */
-	fam_attr = info->attrs[ASK_ATTR_FAMILY_MASK];
-	fam_mask = fam_attr ? nla_get_u8(fam_attr) : (ASK_FAM_V4 | ASK_FAM_V6);
-	if (!fam_mask || (fam_mask & ~(ASK_FAM_V4 | ASK_FAM_V6)))
+	fam_attr = info->attrs[FDO_ATTR_FAMILY_MASK];
+	fam_mask = fam_attr ? nla_get_u8(fam_attr) : (FDO_FAM_V4 | FDO_FAM_V6);
+	if (!fam_mask || (fam_mask & ~(FDO_FAM_V4 | FDO_FAM_V6)))
 		return -EINVAL;	/* engage with no/unknown family is nonsensical */
 
 	/* T-M6-2 B3a / G5b: mixed-profile IRB engages bridge members as ROUTED
@@ -944,7 +944,7 @@ struct nlattr *port_attr;
 u8 port_id;
 int rc;
 
-port_attr = info->attrs[ASK_ATTR_PORT_ID];
+port_attr = info->attrs[FDO_ATTR_PORT_ID];
 if (!port_attr)
 return -EINVAL;
 

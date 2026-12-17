@@ -9,7 +9,7 @@ pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
 GENL = SOURCE.with_name("fdo_genl.c")
-UAPI = SOURCE.parent / "include/uapi/linux/ask/ask.h"
+UAPI = SOURCE.parent / "include/uapi/linux/fdo/fdo.h"
 HARNESS = ROOT / "tests/dut/ask_fe_orphan.c"
 
 
@@ -40,7 +40,7 @@ def fe_orphan_binary(tmp_path_factory):
     start = source.index("static unsigned int fdo_fe_orphan_count_get(")
     end = source.index("static bool fdo_ifindex_uses_phys_rcu(", start)
     (tmp_path / "ask_fe_g3_body.h").write_text(
-        _function(UAPI.read_text(), "enum ask_revoke_state {") + ";\n"
+        _function(UAPI.read_text(), "enum fdo_revoke_state {") + ";\n"
         + _function(source, "static void fdo_flow_owner_forget_settled(u64 cookie)\n{") + "\n"
         + source[start:end]
         + _function(

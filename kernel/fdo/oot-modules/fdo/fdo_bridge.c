@@ -77,7 +77,7 @@
 #include <net/netfilter/nf_tables_core.h>
 #endif
 #include <linux/fsl/fman_pcd.h>
-#include <uapi/linux/ask/ask.h>	/* ASK_FAM_V4/V6 */
+#include <uapi/linux/fdo/fdo.h>	/* FDO_FAM_V4/V6 */
 
 #include "include/fdo_internal.h"
 
@@ -591,7 +591,7 @@ static bool fdo_bridge_flow_ok(int br_ifindex, int in_ifindex, int out_ifindex,
 	struct net_device *out = __dev_get_by_index(&init_net, out_ifindex);
 	u16 tci = get_unaligned_be16(key + FDO_BRIDGE_K_TCI), v;
 	u8 fam = !memcmp(key + FDO_BRIDGE_K_ET, "\x08\x00", 2) ?
-		 ASK_FAM_V4 : ASK_FAM_V6;
+		 FDO_FAM_V4 : FDO_FAM_V6;
 	bool out_tagged = tci;
 	bool vif = false;
 	u8 eport;

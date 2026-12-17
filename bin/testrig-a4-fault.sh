@@ -18,7 +18,7 @@ fail=0
 chk(){ if [ "$2" = "$3" ]; then echo "PASS $1 ($3)"; else echo "FAIL $1: got '$2' want '$3'"; fail=$((fail+1)); fi; }
 used(){ d "sudo cat /sys/kernel/debug/fman_pcd/0/muram_budget | awk '/^used/{print \$2}'"; }
 kerr(){ d "sudo dmesg | grep -ciE '\\boops\\b|BUG:|WARNING:|call trace'"; }
-info(){ d "sudo ynl --family ask --do get-info --json '{}'" | python3 -c "import ast,sys; i=ast.literal_eval(sys.stdin.read())['info']; print(i['num-flows'], i['fallback']['hw-error'], sum(i['fallback'].values()))"; }
+info(){ d "sudo ynl --family fdo --do get-info --json '{}'" | python3 -c "import ast,sys; i=ast.literal_eval(sys.stdin.read())['info']; print(i['num-flows'], i['fallback']['hw-error'], sum(i['fallback'].values()))"; }
 hwct(){ d "sudo conntrack -L -p tcp --dport $PORT 2>/dev/null | grep -c HW_OFFLOAD"; }
 knob=/sys/module/ask/parameters/fault_cookie_nth
 inj(){ d "echo $1 | sudo tee '$knob' >/dev/null"; }

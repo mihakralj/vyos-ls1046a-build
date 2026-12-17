@@ -68,7 +68,7 @@ cmd_check() {
   log "checking .110 (ASK1 board)"
   S110 'uname -r; cmm --version 2>/dev/null; echo vwd=$(cat /sys/class/vwd/vwd0/vwd_fast_path_enable 2>/dev/null); lsmod | grep -cE "^(cdx|fci) "' || ok=0
   log "checking .185 (ASK2 board)"
-  S185 'uname -r; sudo ynl --family ask --do get-info 2>/dev/null | head -c 200' || ok=0
+  S185 'uname -r; sudo ynl --family fdo --do get-info 2>/dev/null | head -c 200' || ok=0
   log "checking heidi"
   SHD 'iperf3 --version | head -1; ip -br addr show vmbr0 | grep -o "10.99.\(1\|11\).15"' || ok=0
   log "checking HELGA"
@@ -141,7 +141,7 @@ EOF
 # ---------------------------------------------------------------------------
 offload_185() {
   log "  .185 ASK2 offload evidence:"
-  S185 'sudo ynl --family ask --dump dump-flows --output-json 2>/dev/null | python3 -c "
+  S185 'sudo ynl --family fdo --dump dump-flows --output-json 2>/dev/null | python3 -c "
 import json,sys
 d=json.load(sys.stdin)
 hw=[f for f in d if f.get(\"offloaded\")]

@@ -18,7 +18,7 @@ import os, sys, time
 sys.path.insert(0, "/usr/share/ynl")
 from pyynl.lib import YnlFamily
 
-y = YnlFamily("/usr/share/ynl/specs/ask.yaml", "")
+y = YnlFamily("/usr/share/ynl/specs/fdo.yaml", "")
 
 
 def cpu():

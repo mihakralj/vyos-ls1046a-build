@@ -126,7 +126,7 @@ def check_sources() -> None:
     for tok in (
         "fdo_hw_flow_key_hash(",
         "dpaa_ceetm_flow_hash_5tuple(",
-        "ASK_NATF_SNAT",
+        "FDO_NATF_SNAT",
         "dpaa_ceetm_offload_egress_fqid_hashed(",
     ):
         assert tok in fdo_hw, f"fdo_hw.c missing {tok}"

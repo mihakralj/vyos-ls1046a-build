@@ -427,8 +427,8 @@ static u16 fdo_v6frag_slot(const struct fdo_flow_key *key)
 	    key->l4_proto == IPPROTO_TCP)
 		return 0;
 	get_random_once(&fdo_v6frag_seed, sizeof(fdo_v6frag_seed));
-	memcpy(w, (key->nat_flags & ASK_NATF_SNAT) ? key->nat_src_ip : key->src_ip, 16);
-	memcpy(w + 4, (key->nat_flags & ASK_NATF_DNAT) ? key->nat_dst_ip : key->dst_ip, 16);
+	memcpy(w, (key->nat_flags & FDO_NATF_SNAT) ? key->nat_src_ip : key->src_ip, 16);
+	memcpy(w + 4, (key->nat_flags & FDO_NATF_DNAT) ? key->nat_dst_ip : key->dst_ip, 16);
 	return 1 + jhash2(w, 8, fdo_v6frag_seed) % FDO_V6FRAG_SLOTS;
 }
 

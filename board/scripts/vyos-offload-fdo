@@ -42,7 +42,7 @@ ynl_do() {
     local json="${2-}"
     [ -n "$json" ] || json='{}'
     [ -n "$YNL_BIN" ] && [ -x "$YNL_BIN" ] || die "ynl not installed in PATH"
-    "$YNL_BIN" --family ask --do "$op" --json "$json" >/dev/null
+    "$YNL_BIN" --family fdo --do "$op" --json "$json" >/dev/null
 }
 
 # ---------------------------------------------------------------------------

@@ -4,7 +4,7 @@
     <children>
       <node name="offload">
         <properties>
-          <help>Show hardware offload state (NXP LS1046A ASK2 FMan FE-VM)</help>
+          <help>Show hardware offload state (NXP LS1046A FDO FMan FE-VM)</help>
         </properties>
         <children>
           <leafNode name="config">

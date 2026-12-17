@@ -45,11 +45,11 @@ FLOW_END_ACTIVE_TIMEOUT = 0x02
 FLOW_END_EOF = 0x03
 FLOW_END_FORCED = 0x04
 
-# ASK_NATF_* bits (include/uapi/linux/ask/ask.h)
-ASK_NATF_SNAT = 1 << 0
-ASK_NATF_DNAT = 1 << 1
-ASK_NATF_SPAT = 1 << 2
-ASK_NATF_DPAT = 1 << 3
+# FDO_NATF_* bits (include/uapi/linux/fdo/fdo.h)
+FDO_NATF_SNAT = 1 << 0
+FDO_NATF_DNAT = 1 << 1
+FDO_NATF_SPAT = 1 << 2
+FDO_NATF_DPAT = 1 << 3
 
 ETH_P_IP = 0x0800
 ETH_P_IPV6 = 0x86DD
@@ -257,22 +257,22 @@ def _normalize_flow(raw: dict) -> Optional[TrackedFlow]:
     nat_flags = int(_get(raw, "nat-flags", default=0) or 0)
     nat_src_ip = (
         _parse_ip_bytes(_get(raw, "nat-src-ip"), iplen)
-        if (nat_flags & ASK_NATF_SNAT) and _get(raw, "nat-src-ip") is not None
+        if (nat_flags & FDO_NATF_SNAT) and _get(raw, "nat-src-ip") is not None
         else src_ip
     )
     nat_dst_ip = (
         _parse_ip_bytes(_get(raw, "nat-dst-ip"), iplen)
-        if (nat_flags & ASK_NATF_DNAT) and _get(raw, "nat-dst-ip") is not None
+        if (nat_flags & FDO_NATF_DNAT) and _get(raw, "nat-dst-ip") is not None
         else dst_ip
     )
     nat_sport = (
         int(_get(raw, "nat-sport", default=sport) or 0) & 0xFFFF
-        if (nat_flags & ASK_NATF_SPAT)
+        if (nat_flags & FDO_NATF_SPAT)
         else sport
     )
     nat_dport = (
         int(_get(raw, "nat-dport", default=dport) or 0) & 0xFFFF
-        if (nat_flags & ASK_NATF_DPAT)
+        if (nat_flags & FDO_NATF_DPAT)
         else dport
     )
 
@@ -550,7 +550,7 @@ class YnlFdoSource:
 
     def __init__(
         self,
-        spec_path: str = "/usr/share/ynl/specs/ask.yaml",
+        spec_path: str = "/usr/share/ynl/specs/fdo.yaml",
         pyynl_dir: str = "/usr/share/ynl/pyynl",
     ) -> None:
         if pyynl_dir not in sys.path:
@@ -626,7 +626,7 @@ def main() -> int:
     parser.add_argument("--template-refresh", type=float, default=60.0, help="Template refresh seconds (default 60)")
     parser.add_argument("--domain-id", type=int, default=1, help="Observation Domain ID (default 1)")
     parser.add_argument("--count", type=int, default=0, help="Stop after N polls (0 = run forever)")
-    parser.add_argument("--spec", default="/usr/share/ynl/specs/ask.yaml", help="Path to ask.yaml")
+    parser.add_argument("--spec", default="/usr/share/ynl/specs/fdo.yaml", help="Path to fdo.yaml")
     parser.add_argument("--pyynl-dir", default="/usr/share/ynl/pyynl", help="Path to vendored pyynl")
     parser.add_argument("--verbose", action="store_true", help="Enable INFO logging")
     args = parser.parse_args()

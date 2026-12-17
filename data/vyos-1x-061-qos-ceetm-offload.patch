@@ -1,5 +1,5 @@
 diff --git a/interface-definitions/qos.xml.in b/interface-definitions/qos.xml.in
-index 5f3e76c2c..9b4022638 100644
+index 5f3e76c..9b40226 100644
 --- a/interface-definitions/qos.xml.in
 +++ b/interface-definitions/qos.xml.in
 @@ -606,6 +606,12 @@
@@ -16,10 +16,10 @@ index 5f3e76c2c..9b4022638 100644
                  <properties>
                    <help>Class ID</help>
 diff --git a/python/vyos/ifconfig/ethernet.py b/python/vyos/ifconfig/ethernet.py
-index d393ebd21..52a9a8310 100644
+index ba118bd..3c0f6a5 100644
 --- a/python/vyos/ifconfig/ethernet.py
 +++ b/python/vyos/ifconfig/ethernet.py
-@@ -466,11 +466,12 @@ def set_ingress_policer(self, config):
+@@ -470,11 +470,12 @@ def set_ingress_policer(self, config):
          single-rate (srTCM) policer; additionally supplying 'peak-bandwidth'
          installs a two-rate (trTCM) policer.
  
@@ -37,7 +37,7 @@ index d393ebd21..52a9a8310 100644
          Example:
          >>> from vyos.ifconfig import EthernetIf
          >>> i = EthernetIf('eth0')
-@@ -479,24 +480,30 @@ def set_ingress_policer(self, config):
+@@ -483,24 +484,30 @@ def set_ingress_policer(self, config):
          ifname = self.ifname
          pref = '50'
  
@@ -52,17 +52,17 @@ index d393ebd21..52a9a8310 100644
          if not policer:
              # No policer configured: return hw-tc-offload to its default-off
              # state so a deleted policer leaves no toggled feature behind --
--            # but only when ASK2 hardware offload isn't also relying on the
--            # same feature. set_ask_offload() (called earlier in update())
+-            # but only when FDO hardware offload isn't also relying on the
+-            # same feature. set_fdo_offload() (called earlier in update())
 -            # reapplies hw-tc-offload=on whenever this port has offload
 -            # ipv4/ipv6 engaged; unconditionally forcing it off here ran on
 -            # EVERY commit regardless of whether ingress-policer was ever
 -            # touched, silently undoing that reapply every time. Board-
 -            # confirmed 2026-09-14 on .185 eth1.
--            ask_active = (dict_search('offload.ipv4', config) is not None or
+-            fdo_active = (dict_search('offload.ipv4', config) is not None or
 -                          dict_search('offload.ipv6', config) is not None)
--            if not ask_active:
-+            # but only when ASK2 hardware offload, explicit hw-tc-offload, or
+-            if not fdo_active:
++            # but only when FDO hardware offload, explicit hw-tc-offload, or
 +            # any in_hw tc filter (e.g. Phase 3 DSCP egress flower) isn't also
 +            # relying on the same feature.
 +            need_hw_tc = (
@@ -80,7 +80,7 @@ index d393ebd21..52a9a8310 100644
                  self._popen(f'ethtool -K {ifname} hw-tc-offload off')
              return None
  
-@@ -504,9 +511,15 @@ def set_ingress_policer(self, config):
+@@ -508,9 +515,15 @@ def set_ingress_policer(self, config):
          if not rate:
              return None
  
@@ -99,7 +99,7 @@ index d393ebd21..52a9a8310 100644
  
          # The matchall policer filter below is installed with 'skip_sw' (a
          # hardware-only filter). The DPAA1 netdev advertises NETIF_F_HW_TC as a
-@@ -519,12 +532,15 @@ def set_ingress_policer(self, config):
+@@ -523,12 +536,15 @@ def set_ingress_policer(self, config):
          peak = policer.get('peak_bandwidth')
  
          cmd = (
@@ -119,7 +119,7 @@ index d393ebd21..52a9a8310 100644
  
          _, err = self._popen(cmd)
 diff --git a/python/vyos/qos/trafficshaper.py b/python/vyos/qos/trafficshaper.py
-index 24e2ca06e..3169e6d8a 100644
+index 24e2ca0..3169e6d 100644
 --- a/python/vyos/qos/trafficshaper.py
 +++ b/python/vyos/qos/trafficshaper.py
 @@ -14,18 +14,231 @@
@@ -355,10 +355,10 @@ index 24e2ca06e..3169e6d8a 100644
          if 'class' in config:
              tmp = list(config['class'])
 diff --git a/src/conf_mode/qos.py b/src/conf_mode/qos.py
-index 94802d640..be30649f8 100644
+index 94802d6..3ff479f 100644
 --- a/src/conf_mode/qos.py
 +++ b/src/conf_mode/qos.py
-@@ -132,26 +132,34 @@ def get_config(config=None):
+@@ -132,12 +132,13 @@ def get_config(config=None):
      else:
          conf = Config()
      base = ['qos']
@@ -378,8 +378,7 @@ index 94802d640..be30649f8 100644
  
      for ifname in interfaces():
          if_node = Section.get_config_path(ifname)
- 
-         if not if_node:
+@@ -146,14 +147,21 @@ def get_config(config=None):
              continue
  
          path = f'interfaces {if_node}'
@@ -401,6 +400,8 @@ index 94802d640..be30649f8 100644
 +        return None
 +
      for policy in qos.get('policy', []):
+         if policy in ['random_detect']:
+             for rd_name in list(qos['policy'][policy]):
 @@ -256,6 +264,123 @@ def _check_shaper_hfsc_rate(cls, cls_conf):
          )
  
@@ -493,7 +494,7 @@ index 94802d640..be30649f8 100644
 +                mark_val = int(str(mcfg['mark']), 0)
 +                if mark_val == 0 or mark_val not in (cls_id, (1 << 16) | cls_id):
 +                    raise ConfigError(
-+                        f'Offloaded shaper policy "{policy}" class "{cls}" match "{mname}" mark {mcfg["mark"]} must equal class ID {cls_id} (or 0x{(1 << 16) | cls_id:x}); CEETM steers SW skb->mark and ASK2 HW ct->mark directly by HTB class ID!'
++                        f'Offloaded shaper policy "{policy}" class "{cls}" match "{mname}" mark {mcfg["mark"]} must equal class ID {cls_id} (or 0x{(1 << 16) | cls_id:x}); CEETM steers SW skb->mark and FDO HW ct->mark directly by HTB class ID!'
 +                    )
 +            non_supported = unsupported_matches.get((cls, mname))
 +            if non_supported:

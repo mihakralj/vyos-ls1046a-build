@@ -25,7 +25,7 @@ SAMPLER = {
     "ask2": ("/tmp/ladsamp.py", "sudo ", "python3", f"""import sys, time
 sys.path.insert(0, "/usr/share/ynl")
 from pyynl.lib import YnlFamily
-y = YnlFamily("/usr/share/ynl/specs/ask.yaml", "")
+y = YnlFamily("/usr/share/ynl/specs/fdo.yaml", "")
 end = time.monotonic() + {MAX_S}
 while time.monotonic() < end:
     n = y.do("get-info", {{}})["info"]["num-flows"]

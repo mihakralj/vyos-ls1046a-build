@@ -34,8 +34,8 @@ typedef uint8_t u8;
 #define rcu_assign_pointer(p, v) ((p) = (v))
 static int rcu_depth, syncs;
 static void synchronize_rcu(void) { syncs++; }
-#define ASK_FAM_V4 (1u << 0)
-#define ASK_FAM_V6 (1u << 1)
+#define FDO_FAM_V4 (1u << 0)
+#define FDO_FAM_V6 (1u << 1)
 struct net_device { int is_vlan; struct net_device *real; int dpaa; u8 port_id; };
 struct fman_port { u8 id; };
 static struct fman_port ports[64];
@@ -64,8 +64,8 @@ int main(void)
 	/* no provider (ask.ko not loaded): nothing admitted */
 	CHECK(!dpaa_wgfp_family_ok(&eth3, AF_INET));
 	dpaa_wgfp_set_family_policy(fdo_hw_wgfp_family);
-	fdo_hw_port_family[0x10] = ASK_FAM_V4;
-	fdo_hw_port_family[0x11] = ASK_FAM_V4 | ASK_FAM_V6;
+	fdo_hw_port_family[0x10] = FDO_FAM_V4;
+	fdo_hw_port_family[0x11] = FDO_FAM_V4 | FDO_FAM_V6;
 	CHECK(dpaa_wgfp_family_ok(&eth3, AF_INET) && !dpaa_wgfp_family_ok(&eth3, AF_INET6));
 	CHECK(dpaa_wgfp_family_ok(&eth4, AF_INET) && dpaa_wgfp_family_ok(&eth4, AF_INET6));
 	CHECK(dpaa_wgfp_family_ok(&vif, AF_INET) && !dpaa_wgfp_family_ok(&vif, AF_INET6));	/* vif -> eth3 */

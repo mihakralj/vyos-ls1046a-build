@@ -1,10 +1,8 @@
 diff --git a/interface-definitions/interfaces_ethernet.xml.in b/interface-definitions/interfaces_ethernet.xml.in
+index 0c9c785..d503b1d 100644
 --- a/interface-definitions/interfaces_ethernet.xml.in
 +++ b/interface-definitions/interfaces_ethernet.xml.in
-@@ -110,18 +110,12 @@
-               <leafNode name="ipv6">
-                 <properties>
-                   <help>ASK2 hardware offload for IPv6 forwarded flows (NXP LS1046A FMan FE-VM)</help>
+@@ -113,12 +113,6 @@
                    <valueless/>
                  </properties>
                </leafNode>
@@ -17,13 +15,7 @@ diff --git a/interface-definitions/interfaces_ethernet.xml.in b/interface-defini
                <leafNode name="rps">
                  <properties>
                    <help>Enable Receive Packet Steering</help>
-                   <valueless/>
-                 </properties>
-               </leafNode>
-@@ -140,18 +134,12 @@
-               <leafNode name="sg">
-                 <properties>
-                   <help>Enable Scatter-Gather</help>
+@@ -143,12 +137,6 @@
                    <valueless/>
                  </properties>
                </leafNode>
@@ -36,6 +28,3 @@ diff --git a/interface-definitions/interfaces_ethernet.xml.in b/interface-defini
              </children>
            </node>
            <node name="ingress-policer">
-             <properties>
-               <help>Hardware ingress rate policer (NXP LS1046A FMan Policer offload)</help>
-             </properties>

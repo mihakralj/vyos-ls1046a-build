@@ -24,8 +24,8 @@ static int err_logs;
 #define fdo_pr_err(...) (err_logs++)
 #define pr_err_ratelimited(...) (err_logs++)
 
-#define ASK_FAM_V4 1
-#define ASK_FAM_V6 2
+#define FDO_FAM_V4 1
+#define FDO_FAM_V6 2
 #define FDO_HW_MAX_PORTS 4
 #define NOTIFY_DONE 0
 #define NOTIFY_OK 1
@@ -241,7 +241,7 @@ static void engage(u8 p, enum fman_pcd_fe_profile prof)
 {
 	pcd.port[0] = (struct fdo_hw_port){ .in_use = true, .port_id = p,
 		.offload_engaged = true, .engaged_profile = prof };
-	fam[p] = ASK_FAM_V4 | ASK_FAM_V6;
+	fam[p] = FDO_FAM_V4 | FDO_FAM_V6;
 }
 
 static int event(unsigned long ev, bool linking)
@@ -300,7 +300,7 @@ static void test_failed_leave_reconciles(void)
 	assert(!fdo_bridge_role[0x10].pending);
 	assert(slot(0x10)->offload_engaged);
 	assert(slot(0x10)->engaged_profile == FMAN_PCD_FE_PROFILE_ROUTED);
-	assert(fam[0x10] == (ASK_FAM_V4 | ASK_FAM_V6));
+	assert(fam[0x10] == (FDO_FAM_V4 | FDO_FAM_V6));
 }
 
 /* #3: a join vetoed after the family was closed must reopen it on transient
@@ -318,7 +318,7 @@ static void test_vetoed_join_restores_family(void)
 	fdo_bridge_reconcile_roles();	/* membership unchanged: ROUTED again */
 	assert(!fdo_bridge_role[0x10].pending);
 	assert(slot(0x10)->engaged_profile == FMAN_PCD_FE_PROFILE_ROUTED);
-	assert(fam[0x10] == (ASK_FAM_V4 | ASK_FAM_V6));
+	assert(fam[0x10] == (FDO_FAM_V4 | FDO_FAM_V6));
 
 	/* Terminal -ESTALE during join prepare must NOT schedule reconcile to reopen fam. */
 	reset();
@@ -342,7 +342,7 @@ static void test_vetoed_join_restores_family(void)
 	assert(!fdo_bridge_role[0x10].pending);
 	assert(slot(0x10)->offload_engaged);
 	assert(slot(0x10)->engaged_profile == FMAN_PCD_FE_PROFILE_ROUTED);
-	assert(fam[0x10] == (ASK_FAM_V4 | ASK_FAM_V6));
+	assert(fam[0x10] == (FDO_FAM_V4 | FDO_FAM_V6));
 
 	/* Failed disengage_admin leaves port armed as ROUTED: bridge join must veto. */
 	reset();

@@ -20,7 +20,7 @@ wrong.
 
 The kernel's nf_flow_table already resolves a routed-VLAN path to the
 PHYSICAL lower device for the flow/hw ifindex (net_device_path walks
-DEV_PATH_VLAN then the trailing DEV_PATH_ETHERNET), and ask.ko unwraps the
+DEV_PATH_VLAN then the trailing DEV_PATH_ETHERNET), and fdo.ko unwraps the
 vif to the physical FMan port for all its resolvers (commit 6faab5aa).  So
 the correct thing for VyOS to validate/enable is the physical lower, while
 nft still registers the logical vif in the flowtable (VyOS observes the
@@ -46,10 +46,10 @@ Non-VLAN interfaces are byte-identical to the previous behaviour
 (get_hardware_offload_interface returns the name unchanged).
 
 diff --git a/src/conf_mode/firewall.py b/src/conf_mode/firewall.py
-index d71092165ca73fcf19b7c983609fd67a8b16bf5d..324cb1023e195fc41f0f6a39cbb0eded125fbf72 100644
+index c4f2e01..4852603 100644
 --- a/src/conf_mode/firewall.py
 +++ b/src/conf_mode/firewall.py
-@@ -518,8 +518,29 @@ def verify_nested_group(group_name, group, groups, seen):
+@@ -525,8 +525,29 @@ def verify_nested_group(group_name, group, groups, seen):
          if 'include' in groups[g]:
              verify_nested_group(g, groups[g], groups, seen)
  
@@ -80,16 +80,16 @@ index d71092165ca73fcf19b7c983609fd67a8b16bf5d..324cb1023e195fc41f0f6a39cbb0eded
      enabled, fixed = ethtool.get_hw_tc_offload()
  
      if not enabled and fixed:
-@@ -532,7 +553,7 @@ def verify_hardware_offload(ifname):
+@@ -539,7 +560,7 @@ def verify_hardware_offload(ifname):
      # An unreadable or invalid sysfs MTU skips this check (fail open).
-     ASK_FT_MTU_MIN = 1280
-     ASK_FT_MTU_MAX = 9000
+     FDO_FT_MTU_MIN = 1280
+     FDO_FT_MTU_MAX = 9000
 -    mtu_path = f'/sys/class/net/{ifname}/mtu'
 +    mtu_path = f'/sys/class/net/{hardware_ifname}/mtu'
      try:
          with open(mtu_path) as f:
              mtu = int(f.read().strip())
-@@ -837,7 +858,8 @@ def apply(firewall):
+@@ -844,7 +865,8 @@ def apply(firewall):
          for flowtable, flowtable_conf in firewall['flowtable'].items():
              if dict_search_args(flowtable_conf, 'offload') == 'hardware':
                  for ifname in flowtable_conf['interface']:

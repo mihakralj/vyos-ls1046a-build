@@ -17,7 +17,7 @@ v4: the ASK/VPP mutex in vpp.py ran after iface_filter_eth() had removed
 before the filter, and also refuse members of a hardware flowtable.
 
 diff --git a/interface-definitions/interfaces_ethernet.xml.in b/interface-definitions/interfaces_ethernet.xml.in
-index a0d311bee..0706424b1 100644
+index a0d311b..0c9c785 100644
 --- a/interface-definitions/interfaces_ethernet.xml.in
 +++ b/interface-definitions/interfaces_ethernet.xml.in
 @@ -101,6 +101,18 @@
@@ -26,13 +26,13 @@ index a0d311bee..0706424b1 100644
                </leafNode>
 +              <leafNode name="ipv4">
 +                <properties>
-+                  <help>ASK2 hardware offload for IPv4 forwarded flows (NXP LS1046A FMan FE-VM)</help>
++                  <help>FDO hardware offload for IPv4 forwarded flows (NXP LS1046A FMan FE-VM)</help>
 +                  <valueless/>
 +                </properties>
 +              </leafNode>
 +              <leafNode name="ipv6">
 +                <properties>
-+                  <help>ASK2 hardware offload for IPv6 forwarded flows (NXP LS1046A FMan FE-VM)</help>
++                  <help>FDO hardware offload for IPv6 forwarded flows (NXP LS1046A FMan FE-VM)</help>
 +                  <valueless/>
 +                </properties>
 +              </leafNode>
@@ -40,15 +40,15 @@ index a0d311bee..0706424b1 100644
                  <properties>
                    <help>Enable Large Receive Offload</help>
 diff --git a/python/vyos/ifconfig/ethernet.py b/python/vyos/ifconfig/ethernet.py
-index 8a9d15d53..0b542f3b4 100644
+index 8a9d15d..d6198c4 100644
 --- a/python/vyos/ifconfig/ethernet.py
 +++ b/python/vyos/ifconfig/ethernet.py
 @@ -17,6 +17,10 @@
  
  from glob import glob
  
-+# ConfigError is raised by set_ask_offload() to fail the commit closed when
-+# the ASK helper errors. It lives in vyos.base alongside Warning, which this
++# ConfigError is raised by set_fdo_offload() to fail the commit closed when
++# the FDO helper errors. It lives in vyos.base alongside Warning, which this
 +# module already imports; without this line every raise is a NameError.
 +from vyos.base import ConfigError
  from vyos.base import Warning
@@ -58,7 +58,7 @@ index 8a9d15d53..0b542f3b4 100644
              'mirror.ingress',
              'offload.gro',
              'offload.gso',
-+            # ASK engage is per physical port; a flow through the bond has
++            # FDO engage is per physical port; a flow through the bond has
 +            # no DPAA ingress/egress and stays in software
 +            'offload.ipv4',
 +            'offload.ipv6',
@@ -69,11 +69,11 @@ index 8a9d15d53..0b542f3b4 100644
              'hw-tc-offload', 'hw-tc-offload', state, enabled, fixed, warn
          )
  
-+    def set_ask_offload(self, family_mask: int):
++    def set_fdo_offload(self, family_mask: int):
 +        """
-+        Apply per-interface ASK2 family selection. bit0=IPv4, bit1=IPv6;
++        Apply per-interface FDO family selection. bit0=IPv4, bit1=IPv6;
 +        mask 0 disengages the port. The kernel scheme/table is family-neutral;
-+        ask.ko gates flow admission by this per-port mask.
++        fdo.ko gates flow admission by this per-port mask.
 +        """
 +        # Physical ingress FMan hwport IDs (DT-authoritative, all five ports).
 +        port_map = {
@@ -84,9 +84,9 @@ index 8a9d15d53..0b542f3b4 100644
 +        if port is None:
 +            return
 +
-+        tool = '/usr/local/bin/vyos-offload-ask'
++        tool = '/usr/local/bin/vyos-offload-fdo'
 +        if not os.path.exists(tool):
-+            raise ConfigError(f'ASK offload helper not found: {tool}')
++            raise ConfigError(f'FDO offload helper not found: {tool}')
 +
 +        out, rc = self._popen(
 +            f'{tool} --port {port} family {int(family_mask)}'
@@ -95,7 +95,7 @@ index 8a9d15d53..0b542f3b4 100644
 +            msg = (out or '').strip().splitlines()
 +            detail = msg[-1] if msg else f'helper exited with rc={rc}'
 +            raise ConfigError(
-+                f'ASK family-mask {family_mask} failed on {self.ifname}: {detail}'
++                f'FDO family-mask {family_mask} failed on {self.ifname}: {detail}'
 +            )
 +
      def set_lro(self, state, warn=True):
@@ -105,55 +105,55 @@ index 8a9d15d53..0b542f3b4 100644
              warn='lro' in offload_changed,
          )
  
-+        # ASK offload - NXP LS1046A FMan FE-VM hardware forwarding.
++        # FDO offload - NXP LS1046A FMan FE-VM hardware forwarding.
 +        # Independent per-family selection: offload ipv4 / offload ipv6.
 +        # bit0=IPv4, bit1=IPv6; mask 0 disengages the port.
-+        ask_mask = ((1 if dict_search('offload.ipv4', config) is not None else 0) |
++        fdo_mask = ((1 if dict_search('offload.ipv4', config) is not None else 0) |
 +                    (2 if dict_search('offload.ipv6', config) is not None else 0))
-+        self.set_ask_offload(ask_mask)
++        self.set_fdo_offload(fdo_mask)
 +
          # RPS - Receive Packet Steering
          self.set_rps(dict_search('offload.rps', config) is not None)
  
 diff --git a/src/conf_mode/interfaces_ethernet.py b/src/conf_mode/interfaces_ethernet.py
-index c7f12acf5..ce5050119 100644
+index a56cd23..e3c8d51 100644
 --- a/src/conf_mode/interfaces_ethernet.py
 +++ b/src/conf_mode/interfaces_ethernet.py
-@@ -397,6 +397,22 @@ def verify_offload(ethernet: dict, ethtool: Ethtool):
+@@ -399,6 +399,22 @@ def verify_offload(ethernet: dict, ethtool: Ethtool):
      :param ethtool: Ethernet object
      :type ethtool: Ethtool
      """
-+    _ask_on = (dict_search('offload.ipv4', ethernet) is not None or
++    _fdo_on = (dict_search('offload.ipv4', ethernet) is not None or
 +               dict_search('offload.ipv6', ethernet) is not None)
-+    if _ask_on:
++    if _fdo_on:
 +        ifname = ethernet.get('ifname')
 +        vpp_ifaces = dict_search('vpp.settings.interface', ethernet) or {}
 +        if ifname in vpp_ifaces:
 +            raise ConfigError(
-+                f'Interface {ifname} cannot be configured for ASK offload while assigned to VPP!'
++                f'Interface {ifname} cannot be configured for FDO offload while assigned to VPP!'
 +            )
 +        # All five DPAA ports can offload (kernel admits eth0=0x0c too). eth0
 +        # is management by convention; offloading it is the operator's choice.
 +        if ifname not in ('eth0', 'eth1', 'eth2', 'eth3', 'eth4'):
 +            raise ConfigError(
-+                f'Interface {ifname} does not support ASK offload (supported: eth0, eth1, eth2, eth3, eth4)'
++                f'Interface {ifname} does not support FDO offload (supported: eth0, eth1, eth2, eth3, eth4)'
 +            )
 +
      if dict_search('offload.rps', ethernet) != None:
          if not os.path.exists(f'/sys/class/net/{ethernet["ifname"]}/queues/rx-0/rps_cpus'):
              raise ConfigError('Interface does not support RPS!')
 diff --git a/src/conf_mode/vpp.py b/src/conf_mode/vpp.py
-index bc0713aa9..71746753d 100644
+index e422734..a64cc7e 100644
 --- a/src/conf_mode/vpp.py
 +++ b/src/conf_mode/vpp.py
-@@ -504,6 +504,28 @@ def get_config(config=None):
+@@ -521,6 +521,28 @@ def get_config(config=None):
                              'tx_queue_size': '4096',
                              'num_rx_queues': '1',
                          }
-+                # ASK and VPP cannot share a port. Record it here for verify():
++                # FDO and VPP cannot share a port. Record it here for verify():
 +                # the filter below drops 'offload' from the proposed config. The
-+                # running config counts too, ASK has to release the port first.
-+                iface_config['ask_offload'] = any(
++                # running config counts too, FDO has to release the port first.
++                iface_config['fdo_offload'] = any(
 +                    conf.exists(['interfaces', 'ethernet', iface, 'offload', family])
 +                    or conf.exists_effective(
 +                        ['interfaces', 'ethernet', iface, 'offload', family]
@@ -175,15 +175,15 @@ index bc0713aa9..71746753d 100644
                  # filter unsupported config nodes
                  iface_filter_eth(conf, iface)
                  set_dependents('ethernet', conf, iface)
-@@ -680,6 +702,19 @@ def verify(config):
+@@ -697,6 +719,19 @@ def verify(config):
      if 'interface' not in config['settings']:
          raise ConfigError('"settings interface" is required but not set!')
  
 +    # Refuse before VPP takes the port: both cases fail only after it has started.
 +    for iface, iface_config in config['settings']['interface'].items():
-+        if iface_config.get('ask_offload'):
++        if iface_config.get('fdo_offload'):
 +            raise ConfigError(
-+                f'Interface {iface} cannot be assigned to VPP while configured for ASK offload! '
++                f'Interface {iface} cannot be assigned to VPP while configured for FDO offload! '
 +                f'Delete "interfaces ethernet {iface} offload ipv4" and "ipv6" and commit first.'
 +            )
 +        if iface_config.get('hw_flowtables'):

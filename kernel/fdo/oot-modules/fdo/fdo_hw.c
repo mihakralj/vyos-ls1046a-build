@@ -68,7 +68,7 @@
 #include <net/if_inet6.h>               /* F-219: struct inet6_dev / inet6_ifaddr */
 #include <soc/fsl/qman.h>
 
-#include <uapi/linux/ask/ask.h>	/* ASK_FAM_V4 / ASK_FAM_V6 family-mask bits */
+#include <uapi/linux/fdo/fdo.h>	/* FDO_FAM_V4 / FDO_FAM_V6 family-mask bits */
 #include "include/fdo_internal.h"
 #include "include/fdo_fman_caps.h"      /* fman_cc_*, fman_hm_*, struct fman */
 
@@ -101,7 +101,7 @@ int dpaa_alloc_offload_tx_fq_ics(struct net_device *dev, u16 ics_cred,
  * PER-PORT OFFLOAD FAMILY MASK (2026-08-21). IPv4 and IPv6 are selected
  * INDEPENDENTLY PER INTERFACE via the CLI `offload ipv4` / `offload ipv6`
  * knobs (the old single `offload ask` is removed). Userspace sends the mask
- * with ASK_CMD_ENGAGE (ASK_ATTR_FAMILY_MASK); a successful engage records it
+ * with FDO_CMD_ENGAGE (FDO_ATTR_FAMILY_MASK); a successful engage records it
  * here keyed by hardware port id. Flow admission
  * (fdo_hw_flow_family_ok) consults the TRUE INGRESS port's mask — never the
  * interface's addresses and never engage timing — so late DHCP/SLAAC works
@@ -520,7 +520,7 @@ static void fdo_hw_set_family_locked(u8 hw_port_id, u8 family_mask)
 
 	if (hw_port_id >= ARRAY_SIZE(fdo_hw_port_family))
 		return;
-	family_mask &= ASK_FAM_V4 | ASK_FAM_V6;
+	family_mask &= FDO_FAM_V4 | FDO_FAM_V6;
 	old = READ_ONCE(fdo_hw_port_family[hw_port_id]);
 	changed = old ^ family_mask;
 	if (changed && !fdo_hw_family_seq_exhausted) {
@@ -529,9 +529,9 @@ static void fdo_hw_set_family_locked(u8 hw_port_id, u8 family_mask)
 			fdo_pr_err("hw: family policy sequence exhausted; routed admission disabled\n");
 		} else {
 			++fdo_hw_family_seq;
-			if (changed & ASK_FAM_V4)
+			if (changed & FDO_FAM_V4)
 				fdo_hw_family_changed[hw_port_id][0] = fdo_hw_family_seq;
-			if (changed & ASK_FAM_V6)
+			if (changed & FDO_FAM_V6)
 				fdo_hw_family_changed[hw_port_id][1] = fdo_hw_family_seq;
 		}
 	}
@@ -554,9 +554,9 @@ int fdo_hw_flow_family_ok(u8 hw_port_id, const struct fdo_flow_key *key)
 	if (key->l4_proto != IPPROTO_TCP && key->l4_proto != IPPROTO_UDP)
 		return -EOPNOTSUPP;
 	if (key->l3_proto == FDO_FLOW_L3_IPV4)
-		return (fmask & ASK_FAM_V4) ? 0 : -EOPNOTSUPP;
+		return (fmask & FDO_FAM_V4) ? 0 : -EOPNOTSUPP;
 	if (key->l3_proto == FDO_FLOW_L3_IPV6)
-		return (fmask & ASK_FAM_V6) ? 0 : -EOPNOTSUPP;
+		return (fmask & FDO_FAM_V6) ? 0 : -EOPNOTSUPP;
 	return -EOPNOTSUPP;
 }
 
@@ -582,16 +582,16 @@ static u8 fdo_hw_wgfp_family(struct net_device *dev)
 	if (test_bit(id, fdo_hw_port_l2_only))
 		return 0;
 	m = fdo_hw_port_family_get(id);
-	if (m & ASK_FAM_V4)
+	if (m & FDO_FAM_V4)
 		out |= DPAA_WGFP_FAM_V4;
-	if (m & ASK_FAM_V6)
+	if (m & FDO_FAM_V6)
 		out |= DPAA_WGFP_FAM_V6;
 	return out;
 }
 
 /*
  * QEF blob structural constants (PR13). The microcode version
- * reported by ASK_CMD_GET_INFO is extracted from the FMan firmware
+ * reported by FDO_CMD_GET_INFO is extracted from the FMan firmware
  * blob the bootloader publishes via the device tree at
  * /soc/fman@1a00000/fman-firmware/fsl,firmware. See PR13 commit
  * comment in include/fdo_internal.h for rationale.
@@ -1282,7 +1282,7 @@ int fdo_hw_g4_esp_ensure(u8 hw_port_id, u8 *class_idx_out)
 	if (!p || !p->offload_engaged ||
 	    p->engaged_profile != FMAN_PCD_FE_PROFILE_ROUTED ||
 	    p->fe_retained || p->teardown_in_progress ||
-	    !(fdo_hw_port_family_get(hw_port_id) & (ASK_FAM_V4 | ASK_FAM_V6))) {
+	    !(fdo_hw_port_family_get(hw_port_id) & (FDO_FAM_V4 | FDO_FAM_V6))) {
 		rc = -ENODEV;
 		goto out;
 	}
@@ -1340,7 +1340,7 @@ int fdo_hw_natt_table_get(u8 hw_port_id, u8 *table_idx_out)
 	if (!p || !p->offload_engaged ||
 	    p->engaged_profile != FMAN_PCD_FE_PROFILE_ROUTED ||
 	    p->fe_retained || p->teardown_in_progress ||
-	    !(fdo_hw_port_family_get(hw_port_id) & (ASK_FAM_V4 | ASK_FAM_V6))) {
+	    !(fdo_hw_port_family_get(hw_port_id) & (FDO_FAM_V4 | FDO_FAM_V6))) {
 		rc = -ENODEV;
 		goto out;
 	}
@@ -2076,7 +2076,7 @@ static int fdo_hw_offload_engage_profile(u8 hw_port_id,
 
 	family = family_mask ? family_mask : fdo_hw_port_family_get(hw_port_id);
 	if (!family)
-		family = ASK_FAM_V4 | ASK_FAM_V6;
+		family = FDO_FAM_V4 | FDO_FAM_V6;
 	if (fdo_hw_family_seq_exhausted ||
 	    (fdo_hw_family_seq == U64_MAX &&
 	     family != fdo_hw_port_family_get(hw_port_id))) {
@@ -2426,7 +2426,7 @@ int fdo_hw_offload_engage_role(u8 hw_port_id, enum fman_pcd_fe_profile profile,
 	fdo_hw_role_admin_disabled[hw_port_id] = false;
 	saved = family_mask ? family_mask : fdo_hw_port_family_get(hw_port_id);
 	if (!saved)
-		saved = ASK_FAM_V4 | ASK_FAM_V6;
+		saved = FDO_FAM_V4 | FDO_FAM_V6;
 	expected_policy_seq = fdo_hw_role_policy_seq[hw_port_id];
 	mutex_unlock(&h->lock);
 	rc = fdo_hw_offload_role_prepare(hw_port_id, profile, if_engaged,
@@ -2691,7 +2691,7 @@ int fdo_hw_port_bind(u8 port_id, enum fdo_hw_dir dir,
 	 * fdo_fe_flow_insert().  The wrapper is idempotent for subsequent
 	 * flows on this port.  It refuses (-ENODEV, quiet SW fallback) a port
 	 * whose family mask is 0: only the operator's `offload ipv4|ipv6`
-	 * (genl ASK_CMD_ENGAGE) may enable a port, never traffic.
+	 * (genl FDO_CMD_ENGAGE) may enable a port, never traffic.
 	 */
 	rc = fdo_hw_offload_engage_profile(port_id,
 					   FMAN_PCD_FE_PROFILE_ROUTED, true, 0,
@@ -2940,10 +2940,10 @@ static u32 fdo_hw_flow_key_hash(const struct fdo_flow_key *key)
 	if (!key)
 		return 0;
 	ip_ver = (key->l3_proto == FDO_FLOW_L3_IPV6) ? 6 : 4;
-	saddr = (key->nat_flags & ASK_NATF_SNAT) ? key->nat_src_ip : key->src_ip;
-	daddr = (key->nat_flags & ASK_NATF_DNAT) ? key->nat_dst_ip : key->dst_ip;
-	sport = (key->nat_flags & ASK_NATF_SPAT) ? key->nat_sport : key->sport;
-	dport = (key->nat_flags & ASK_NATF_DPAT) ? key->nat_dport : key->dport;
+	saddr = (key->nat_flags & FDO_NATF_SNAT) ? key->nat_src_ip : key->src_ip;
+	daddr = (key->nat_flags & FDO_NATF_DNAT) ? key->nat_dst_ip : key->dst_ip;
+	sport = (key->nat_flags & FDO_NATF_SPAT) ? key->nat_sport : key->sport;
+	dport = (key->nat_flags & FDO_NATF_DPAT) ? key->nat_dport : key->dport;
 	return dpaa_ceetm_flow_hash_5tuple(ip_ver, key->l4_proto,
 					   saddr, daddr, sport, dport);
 }
@@ -3137,7 +3137,7 @@ static int fdo_hw_resolve_oif_fqid(u32 ifindex, u32 classid, u32 flow_hash,
  * exact hazard above) -- confirmed by a 2026-09-15 board PROVE_LOCKING run
  * that fired the identical circular-dependency splat through THIS
  * function's own rtnl_lock() once it was wired in there. Callers MUST be
- * genuinely-safe process context: the genl ASK_CMD_ENGAGE handler and the
+ * genuinely-safe process context: the genl FDO_CMD_ENGAGE handler and the
  * debugfs engage write, both called directly, never from inside
  * fdo_hw_offload_engage()/fdo_hw_port_bind(). Best-effort either way: if
  * the port's netdev can't be found or the resolve fails here, the port's
@@ -3182,7 +3182,7 @@ int fdo_hw_dev_port(struct net_device *dev, u8 *hw_port_id)
 	return 0;
 }
 
-/* The port's `offload ipv4|ipv6` mask (ASK_FAM_V4/V6), 0 when disengaged. */
+/* The port's `offload ipv4|ipv6` mask (FDO_FAM_V4/V6), 0 when disengaged. */
 u8 fdo_hw_port_family_mask(u8 hw_port_id)
 {
 	return READ_ONCE(fdo_hw_ready) ? fdo_hw_port_family_get(hw_port_id) : 0;
@@ -4815,7 +4815,7 @@ int fdo_hw_init(void)
 
 	rc = fdo_hw_ucode_get_version(&v);
 	if (rc)
-		fdo_pr_warn("hw: ucode version probe failed (%d); ASK_CMD_GET_INFO will report zeros\n",
+		fdo_pr_warn("hw: ucode version probe failed (%d); FDO_CMD_GET_INFO will report zeros\n",
 			    rc);
 
 	(void)fdo_hw_pcd_bringup();

@@ -1999,7 +1999,7 @@ static int fdo_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 		NL_SET_ERR_MSG(extack, "fdo: unsupported IPsec SA outer family");
 		return -EOPNOTSUPP;
 	}
-	fam_bit = (x->props.family == AF_INET6) ? ASK_FAM_V6 : ASK_FAM_V4;
+	fam_bit = (x->props.family == AF_INET6) ? FDO_FAM_V6 : FDO_FAM_V4;
 	if (fdo_hw_dev_port(dev, &port) || !(fdo_hw_port_family_mask(port) & fam_bit)) {
 		NL_SET_ERR_MSG(extack, "fdo: IPsec offload family is not enabled on this port");
 		return -EOPNOTSUPP;

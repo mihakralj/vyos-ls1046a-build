@@ -80,15 +80,15 @@ def _run(endpoint, *argv, timeout=20):
 
 
 def _info(dut):
-    return json.loads(_run(dut, "ynl", "--family", "ask", "--do", "get-info", "--output-json"))["info"]
+    return json.loads(_run(dut, "ynl", "--family", "fdo", "--do", "get-info", "--output-json"))["info"]
 
 
 def _muram(dut):
-    return json.loads(_run(dut, "ynl", "--family", "ask", "--do", "get-muram", "--output-json"))["muram"]
+    return json.loads(_run(dut, "ynl", "--family", "fdo", "--do", "get-muram", "--output-json"))["muram"]
 
 
 def _tuple_flows(dut, src, dst, sport, dport):
-    flows = json.loads(_run(dut, "ynl", "--family", "ask", "--dump", "dump-flows", "--output-json"))
+    flows = json.loads(_run(dut, "ynl", "--family", "fdo", "--dump", "dump-flows", "--output-json"))
     want = (ipaddress.ip_address(src).packed.hex(), ipaddress.ip_address(dst).packed.hex(),
             socket.IPPROTO_TCP, sport, dport)
     return [f for f in flows if (f["src-ip"], f["dst-ip"], f["l4-proto"], f["sport"], f["dport"]) == want]

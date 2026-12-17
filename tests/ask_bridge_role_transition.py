@@ -176,7 +176,7 @@ def test_stale_admin_disengage_cannot_republish_saved_family():
         "\n/* T-M6-2 B2",
     )
     assert "saved = family_mask ? family_mask" in engage_role
-    assert "saved = ASK_FAM_V4 | ASK_FAM_V6;" in engage_role
+    assert "saved = FDO_FAM_V4 | FDO_FAM_V6;" in engage_role
     assert "fdo_hw_role_admin_disabled[hw_port_id] = true;" in hw
     assert "fdo_hw_role_admin_disabled[hw_port_id])" in hw
     assert "hw_port_id >= ARRAY_SIZE(fdo_hw_role_policy_seq)" in hw

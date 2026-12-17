@@ -386,7 +386,7 @@ if [ -d /sys/module/fdo ]; then
         ucode=$(printf "%s\n" "$FDO_LOG" | grep -m1 'hw: FMan microcode'        || true)
         flow=$(printf  "%s\n" "$FDO_LOG" | grep -m1 'flow: subsystem ready'      || true)
         fo=$(printf    "%s\n" "$FDO_LOG" | grep -m1 'flow_offload: ready'        || true)
-        genl=$(printf  "%s\n" "$FDO_LOG" | grep -m1 "genl family 'ask' registered" || true)
+        genl=$(printf  "%s\n" "$FDO_LOG" | grep -m1 "genl family 'fdo' registered" || true)
         ready=$(printf "%s\n" "$FDO_LOG" | grep -m1 '^fdo: ready'                || true)
 
         [ -n "$ucode"  ] && ok "FMan microcode loaded"    && note "$ucode"   || warn "no 'FMan microcode' banner — ucode load may have failed"
