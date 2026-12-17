@@ -121,9 +121,7 @@
 # Upstream-Status: Inappropriate | Risk-Tier: A
 0122-fman-pcd-fe-vm-chain.patch
 
-# ── CAAM + FE context + TX bypass + manip ──
-# Upstream-Status: Inappropriate | Risk-Tier: A
-0134-caam-qi-share.patch
+# ── FE context + TX bypass + manip ──
 # Upstream-Status: Inappropriate | Risk-Tier: A
 0135-fman-pcd-fe-context-build.patch
 # Upstream-Status: Inappropriate | Risk-Tier: C
@@ -556,3 +554,5 @@
 # policies and lifetimes, and never takes over the device's sequence numbers.
 # Upstream-Status: Inappropriate | Risk-Tier: B
 4034-xfrm-packet-offload-crypto-only-device.patch
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4035-xfrm-flowtable-fwd-policy-check.patch

@@ -1,11 +1,15 @@
-"""G9 W1-1: ASK2 refuses unqualified AES-GCM packet offload.
+"""G9 W1-0: ASK2 refuses unqualified AEAD (AES-CCM) packet offload.
+
+AES-128-GCM-16 passed W1-1g and joined the allow-list; this gate checks that
+unqualified AEAD suites (AES-128-CCM-16) still refuse packet offload cleanly
+and fall back to software XFRM.
 
 Run on a cold-booted rolling ASK2 image with ask.ipsec=1 and IPv4 offload on
 the test WAN port. This drives the kernel-netlink ``hw_offload = auto``
 sequence with ip xfrm; it does not run strongSwan or negotiate an IKE tunnel.
 Software here means XFRM owns the SA and ESP path, regardless of which
-crypto API provider runs GCM. The synthetic peer does not answer: one outbound
-probe checks SA accounting and WAN transmit progress, not peer interop.
+crypto API provider runs the AEAD. The synthetic peer does not answer: one
+outbound probe checks SA accounting and WAN transmit progress, not peer interop.
 """
 
 import re
@@ -24,7 +28,7 @@ INNER_DEV = "askgcm0"
 PEER_MAC = "02:00:00:00:eb:02"
 SPIS = {"in": "0xa2350001", "out": "0xa2350002"}
 REQIDS = {"in": "49333", "out": "49334"}
-GCM_KEY = "0x" + "a5" * 20  # 16-byte AES key followed by a 4-byte salt.
+CCM_KEY = "0x" + "a5" * 19  # 16-byte AES key followed by a 3-byte salt.
 
 
 def _run(dut, *argv, check=True):
@@ -49,7 +53,7 @@ def _state_id(direction, *, spi=True):
 def _install_state(dut, cleanup, wan, direction):
     state_id = _state_id(direction)
     add = ("ip", "xfrm", "state", "add", *state_id, "mode", "tunnel",
-           "reqid", REQIDS[direction], "aead", "rfc4106(gcm(aes))", GCM_KEY, "128")
+           "reqid", REQIDS[direction], "aead", "rfc4309(ccm(aes))", CCM_KEY, "128")
     delete = ("ip", "xfrm", "state", "delete", *state_id)
     offload = ("dev", wan, "dir", direction)
     refused = _add(dut, cleanup, (*add, "offload", "packet", *offload), delete, check=False)

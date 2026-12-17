@@ -28,10 +28,11 @@ struct caam_esp_params {
 	bool copy_df;		/* encap: the outer DF bit follows the inner one */
 	u32 last_seq;		/* encap: last number sent, 0 for a new SA */
 	unsigned int replay_window;	/* decap: 0, 32, 64 or 128 */
-	/* encap: a queue for frames from FMan. 0: none. */
+	/* A queue for frames from FMan. 0: none. */
 	u32 out_fqid;		/* results, failed ones too: check fd->status */
 	u8 bpid;		/* output buffers; input buffers return to theirs */
 	u16 buf_size;
+	u16 vlan_tag;		/* decap with out_fqid: private 802.1Q SA tag (1..4094) */
 };
 
 /*

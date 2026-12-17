@@ -131,7 +131,9 @@ typedef u32 __be32; typedef u16 __be16; typedef u64 dma_addr_t; typedef u32 __le
 #define GENMASK(h, l) (((~0u) << (l)) & (~0u >> (31 - (h))))
 #define U32_MAX 0xffffffffu
 #define IPDEFTTL 64
+#define ETH_ALEN 6
 #define ETH_HLEN 14
+#define VLAN_HLEN 4
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define min(a, b) ((a) < (b) ? (a) : (b))
 #define ALIGN(x, a) (((x) + (a) - 1) & ~((a) - 1))
@@ -153,14 +155,14 @@ static u16 ip_fast_csum(const void *d, unsigned int ihl)
   s = (s & 0xffff) + (s >> 16); return ~(s + (s >> 16)); }
 struct caam_esp_params { bool encap; const char *cipher; const u8 *key; unsigned int key_len; const char *auth;
   const u8 *auth_key; unsigned int auth_key_len, icv_len; __be32 spi, saddr, daddr; bool copy_df;
-  u32 last_seq; unsigned int replay_window; u32 out_fqid; u8 bpid; u16 buf_size; };
+  u32 last_seq; unsigned int replay_window; u32 out_fqid; u8 bpid; u16 buf_size, vlan_tag; };
 #define CAAM_ESP_HEADROOM 128
 """
 
 ESP_HARNESS = r"""
 #define W(i) be32toh(d[i])
 #define AUTH_DMA 0x812345670ull
-static void common(const u32 *d, int pdb_words, int key_words, bool hmac, int split_len, u32 op, bool eth)
+static void common(const u32 *d, int pdb_words, int key_words, bool hmac, int split_len, u32 op, bool eth, u16 vlan_tag)
 {
 	int at = 1 + pdb_words, n = W(0) & 0x7f, skip = 2 + key_words + (hmac ? 3 : 0);
 
@@ -175,7 +177,16 @@ static void common(const u32 *d, int pdb_words, int key_words, bool hmac, int sp
 	at += skip;
 	assert(W(at - key_words - 1) == (CMD_KEY | CLASS_1 | KEY_IMM | KEY_DEST_CLASS_REG | key_words * 4));
 	assert(W(at - key_words) == 0x00010203);
-	if (eth) {	/* RM tables 7-18, 7-30 and 7-47: 14 bytes to Math 0, on to the output FIFO, to the output */
+	if (eth && vlan_tag) {
+		assert(W(at) == (0x18000000u | 3u << 25 | 0x38 << 16 | 12));
+		assert(W(at + 1) == (0x18000000u | 3u << 25 | 0x3a << 16 | 2));
+		assert(W(at + 2) == (CMD_LOAD | LDST_IMM | LDST_CLASS_DECO | (0x39 << 16) | (4 << 8) | 4));
+		assert(W(at + 3) == (0x81000000u | vlan_tag));
+		assert(W(at + 4) == 0xa1001001);	/* wait for seq loads, RM 7.10 */
+		assert(W(at + 5) == (0x78000000 | 1 << 24 | 4 << 20 | 2 << 16 | 18));
+		assert(W(at + 6) == (0x68000000 | 0x30 << 16 | 18));
+		at += 7;
+	} else if (eth) {	/* RM tables 7-18, 7-30 and 7-47: 14 bytes to Math 0, on to the output FIFO, to the output */
 		assert(W(at) == (0x18000000u | 3u << 25 | 0x38 << 16 | 14));
 		assert(W(at + 1) == 0xa1001001);	/* wait for that load, RM 7.10 */
 		assert(W(at + 2) == (0x78000000 | 1 << 24 | 4 << 20 | 2 << 16 | 14));
@@ -225,10 +236,10 @@ int main(void)
 		for (int i = 0; i < suites[n].salt; i++) salt = salt << 8 | (aes + i);
 
 		memset(d, 0xff, sizeof(d));
-		p.encap = true; p.last_seq = 0; p.replay_window = 0; p.copy_df = false; p.out_fqid = eth;
+		p.encap = true; p.last_seq = 0; p.replay_window = 0; p.copy_df = false; p.out_fqid = eth; p.vlan_tag = 0;
 		assert(!esp_check(&p));
 		esp_build_encap(d, &p, &s, 0x1122334455660000ull);
-		common(d, 14, aes / 4, s.auth, suites[n].split, OP_TYPE_ENCAP_PROTOCOL | suites[n].proto, eth);
+		common(d, 14, aes / 4, s.auth, suites[n].split, OP_TYPE_ENCAP_PROTOCOL | suites[n].proto, eth, 0);
 		/* IPv4 inside, header from the PDB, random IVs for CBC alone; the first number is 1 */
 		assert(W(1) == (ctr ? 0x0004000c : 0x0004002c) && !W(2) && W(3) == 1);
 		assert(W(4) == salt && W(5) == suites[n].opt);
@@ -240,17 +251,18 @@ int main(void)
 		esp_build_encap(d, &p, &s, 0);
 		assert(W(1) == (ctr ? 0x4004000c : 0x4004002c) && W(3) == 42);
 
-		p.encap = false; p.last_seq = 0; p.out_fqid = 0;
+		p.encap = false; p.last_seq = 0; p.out_fqid = eth; p.vlan_tag = eth ? 0x0123 : 0;
 		for (int i = 0; i < 4; i++) {
 			p.replay_window = (int[]){ 0, 32, 64, 128 }[i];
 			assert(!esp_check(&p));
 			esp_build_decap(d, &p, &s);
-			common(d, 9, aes / 4, s.auth, suites[n].split, OP_TYPE_DECAP_PROTOCOL | suites[n].proto, false);
-			assert(W(1) == (0x00140000 | (u32[]){ 0, 0x40, 0xc0, 0x80 }[i]));
+			common(d, 9, aes / 4, s.auth, suites[n].split, OP_TYPE_DECAP_PROTOCOL | suites[n].proto, eth, p.vlan_tag);
+			assert(W(1) == (0x00140020 | (u32[]){ 0, 0x40, 0xc0, 0x80 }[i]));
 			assert(W(2) == salt && W(3) == suites[n].opt);
 			for (int w = 4; w <= 9; w++) assert(!W(w));
 		}
 	}
+	p.out_fqid = 0; p.vlan_tag = 0;
 	p.replay_window = 33; assert(esp_check(&p) == -EOPNOTSUPP);
 	p.replay_window = 64; p.last_seq = 1; assert(esp_check(&p) == -EOPNOTSUPP);
 	p.encap = true; p.last_seq = 0xfffffffd; assert(!esp_check(&p));
@@ -258,7 +270,12 @@ int main(void)
 	p.last_seq = 0; p.out_fqid = 1; p.buf_size = 128; assert(esp_check(&p) == -EINVAL);
 	p.out_fqid = 0; assert(!esp_check(&p));		/* packets from CPUs bring their own buffers */
 	p.out_fqid = 1; p.buf_size = 2048; assert(!esp_check(&p));
-	p.encap = false; p.replay_window = 0; assert(esp_check(&p) == -EINVAL);	/* FMan feeds only outbound SAs */
+	p.vlan_tag = 1; assert(esp_check(&p) == -EINVAL);	/* encap rejects vlan_tag */
+	p.encap = false; p.replay_window = 0; p.vlan_tag = 0; assert(esp_check(&p) == -EINVAL);	/* decap+out_fqid needs tag */
+	p.vlan_tag = 4095; assert(esp_check(&p) == -EINVAL);
+	p.vlan_tag = 42; assert(!esp_check(&p));
+	p.out_fqid = 0; assert(esp_check(&p) == -EINVAL);	/* tag without out_fqid rejected */
+	p.vlan_tag = 0;
 
 #define REFUSE(change) do { p = good; p.change; assert(esp_find_suite(&p, &s) == -EOPNOTSUPP); } while (0)
 	p.cipher = "cbc(aes)"; p.key_len = 16; p.auth = "hmac(sha256)"; p.icv_len = 16; p.auth_key_len = 64; good = p;
@@ -337,7 +354,7 @@ static void __skb_trim(struct sk_buff *s, unsigned int n) { assert(n <= s->len);
 static void skb_reset_transport_header(struct sk_buff *s) { s->trans = s->data; }
 static int skb_linearize_cow(struct sk_buff *s) { (void)s; return 0; }
 static int expanded;
-static int pskb_expand_head(struct sk_buff *s, int h, int t, gfp_t g) { (void)t; (void)g; expanded++; assert(h >= 14); s->head -= 14; return 0; }
+static int pskb_expand_head(struct sk_buff *s, int h, int t, gfp_t g) { (void)t; (void)g; expanded++; assert(h >= 14); s->head -= h; return 0; }
 static void *skb_to_full_sk(struct sk_buff *s) { (void)s; return NULL; }
 static void local_bh_disable(void) {} static void local_bh_enable(void) {}
 struct qm_sg_entry { u64 a; u32 len; bool last; };
@@ -345,7 +362,7 @@ static void dma_to_qm_sg_one(struct qm_sg_entry *e, u64 a, u32 l, u16 o) { *e = 
 static void dma_to_qm_sg_one_last(struct qm_sg_entry *e, u64 a, u32 l, u16 o) { *e = (struct qm_sg_entry){ a + o, l, true }; }
 struct device; struct caam_drv_req; struct caam_drv_ctx { struct device *qidev; };
 struct caam_drv_req { struct qm_sg_entry fd_sgt[2]; struct caam_drv_ctx *drv_ctx; void (*cbk)(struct caam_drv_req *, u32); };
-struct caam_esp_sa { bool eth; u8 iv_len, block_len, icv_len; struct caam_drv_ctx qi; };
+struct caam_esp_sa { bool eth; u16 vlan_tag; u8 iv_len, block_len, icv_len; struct caam_drv_ctx qi; };
 static int jobs, mapped, fail_enqueue;
 static void *qi_cache_alloc(gfp_t g) { (void)g; jobs++; return malloc(768); }
 static void qi_cache_free(void *p) { jobs--; free(p); }
@@ -370,7 +387,15 @@ static int caam_qi_enqueue_cmd(struct device *d, struct caam_drv_req *req, u32 c
 	assert(!req->fd_sgt[0].last && req->fd_sgt[1].last);
 	if (fail_enqueue)
 		return -EAGAIN;
-	if (sa.eth) {	/* copied before the rest of the output is written */
+	if (sa.eth && sa.vlan_tag) {	/* decap with 18B L2+VLAN shim written BEFORE outer IP+ESP read */
+		u8 l2[14];
+		assert(!encrypting && out + 4 == in);
+		memcpy(l2, in, 14);
+		memcpy(out, l2, 12);
+		out[12] = 0x81; out[13] = 0x00; out[14] = sa.vlan_tag >> 8; out[15] = sa.vlan_tag & 0xff;
+		out[16] = l2[12]; out[17] = l2[13];
+		out += 18; in += 14; out_len -= 18; in_len -= 14;
+	} else if (sa.eth) {	/* copied before the rest of the output is written */
 		assert(encrypting && out + 28 + sa.iv_len == in);
 		memmove(out, in, 14);
 		out += 14; in += 14; out_len -= 14; in_len -= 14;
@@ -391,7 +416,10 @@ static int caam_qi_enqueue_cmd(struct device *d, struct caam_drv_req *req, u32 c
 		memset(out + n, 0xcc, sa.icv_len);
 	} else {
 		assert(in[0] == 0x45 && in_len == ntohs(((struct iphdr *)in)->tot_len));
-		assert(out == in + 28 + sa.iv_len && out + out_len <= in + in_len);
+		if (sa.eth && sa.vlan_tag)
+			assert(out == in && out + out_len <= in + in_len);
+		else
+			assert(out == in + 28 + sa.iv_len && out + out_len <= in + in_len);
 		in += 28 + sa.iv_len;
 		in_len -= 28 + sa.iv_len + sa.icv_len;
 		assert(out_len >= in_len - 2);
@@ -426,21 +454,37 @@ int main(void)
 		s.net = s.head; s.data = s.net + hlen; s.mac = s.net + 9; s.len = len; s.end = s.data + len + tail;
 		memcpy(s.net, &outer, 20);
 		memcpy(s.data, orig, len);
-		encrypting = true; sec_status = 0; sa.eth = eth; expanded = 0;
+		encrypting = true; sec_status = 0; sa.eth = eth; sa.vlan_tag = 0; expanded = 0;
 		assert(caam_esp_output(&sa, &s) == -EINPROGRESS && out_skb == &s && !result);
 		outer.protocol = 50;
 		assert(s.data == s.net && s.len == hlen + len + tail && !memcmp(s.net, &outer, 20));	/* XFRM's header is back */
 		assert(expanded == eth);				/* XFRM's room does not include those 14 bytes */
 		for (int i = 0; i < 64; i++) assert((room[i] == 0xa5 || (eth && i >= 50)) && s.end[i] == 0xa5);
-		memset(room, 0xa5, 64); sa.eth = false;
+		memset(room, 0xa5, 64);
 
 		ip_hdr(&s)->tot_len = htons(s.len);			/* ip_local_out(), ip_rcv() */
 		outer = *ip_hdr(&s);
-		__skb_pull(&s, 20);
-		encrypting = false;
-		assert(caam_esp_input(&sa, &s) == -EINPROGRESS && in_skb == &s && result == (v6 ? 41 : 4));
-		assert(s.len == len && s.trans == s.data && !memcmp(s.data, orig, len) && !memcmp(s.net, &outer, 20));
-		for (int i = 0; i < 64; i++) assert(room[i] == 0xa5 && s.end[i] == 0xa5);
+		if (eth) {
+			static const u8 mac[14] = { 0xde, 0xad, 0xbe, 0xef, 0x00, 0x01,
+						    0x02, 0x53, 0x00, 0x12, 0x34, 0x56, 0x08, 0x00 };
+			s.head = room + 64; expanded = 0;
+			memcpy(s.net - 14, mac, 14);
+			__skb_pull(&s, 20);
+			encrypting = false; sa.eth = true; sa.vlan_tag = 42;
+			assert(caam_esp_input(&sa, &s) == -EINPROGRESS && in_skb == &s && result == (v6 ? 41 : 4));
+			assert(expanded == 1 && s.data == s.net && s.len == len && s.trans == s.data);
+			assert(!memcmp(s.data, orig, len) && !memcmp(s.net - 14, mac, 14));
+			for (int i = 0; i < 46; i++) assert(room[i] == 0xa5);
+			assert(s.end[0] == 0xa5);
+			sa.eth = false; sa.vlan_tag = 0;
+		} else {
+			sa.eth = false; sa.vlan_tag = 0;
+			__skb_pull(&s, 20);
+			encrypting = false;
+			assert(caam_esp_input(&sa, &s) == -EINPROGRESS && in_skb == &s && result == (v6 ? 41 : 4));
+			assert(s.len == len && s.trans == s.data && !memcmp(s.data, orig, len) && !memcmp(s.net, &outer, 20));
+			for (int i = 0; i < 64; i++) assert(room[i] == 0xa5 && s.end[i] == 0xa5);
+		}
 		assert(!jobs && !mapped);
 	}
 	{
@@ -484,6 +528,18 @@ int main(void)
 		job = qi_cache_alloc(0); memset(job, 0, sizeof(*job)); job->skb = &s; job->req.drv_ctx = &sa.qi; job->out_len = 160; job->iv_len = 8;
 		esp_input_job_done(&job->req, 0);
 		assert(result == -EINVAL);
+		/* bad ICV on a vlan_tag SA restores all 18B L2/VLAN bytes and outer IP header */
+		{
+			static const u8 mac18[18] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0x81, 0, 0, 100, 8, 0 };
+			struct iphdr saved_outer = { .version = 4, .ihl = 5, .tot_len = htons(220), .protocol = 50, .saddr = htonl(0x0a000001) };
+			s.head = room + 64; s.net = room + 84; s.data = room + 104; s.len = 200;
+			memset(s.net - 18, 0xee, 38); /* simulate SEC overwrite of [nh-18..nh+19] */
+			job = qi_cache_alloc(0); memset(job, 0, sizeof(*job));
+			job->skb = &s; job->req.drv_ctx = &sa.qi; job->out_len = 160; job->iv_len = 8;
+			job->has_mac = true; memcpy(job->mac, mac18, 18); job->iph = saved_outer;
+			esp_input_job_done(&job->req, 0x2000000a);
+			assert(result == -EBADMSG && !memcmp(s.net - 18, mac18, 18) && !memcmp(s.net, &saved_outer, 20));
+		}
 	}
 	return 0;
 }
@@ -531,7 +587,7 @@ enum { XFRM_DEV_OFFLOAD_UNSPECIFIED, XFRM_DEV_OFFLOAD_CRYPTO, XFRM_DEV_OFFLOAD_P
 #define XFRM_DEV_OFFLOAD_FLAG_ACQ 1
 struct caam_esp_params { bool encap; const char *cipher; const u8 *key; unsigned int key_len; const char *auth;
   const u8 *auth_key; unsigned int auth_key_len, icv_len; __be32 spi, saddr, daddr; bool copy_df;
-  u32 last_seq; unsigned int replay_window; u32 out_fqid; u8 bpid; u16 buf_size; };
+  u32 last_seq; unsigned int replay_window; u32 out_fqid; u8 bpid; u16 buf_size, vlan_tag; };
 struct xfrm_state {
 	struct xfrm_id id; struct xfrm_mark mark; u32 if_id, tfcpad;
 	struct { u8 mode, replay_window, flags; u16 family; xfrm_address_t saddr; u32 extra_flags; struct xfrm_mark smark; } props;
@@ -539,7 +595,6 @@ struct xfrm_state {
 	struct xfrm_replay_state replay; struct xfrm_replay_state_esn *replay_esn;
 	struct { u8 dir, type, flags; } xso; struct { u8 family; } inner_mode;
 };
-static bool ask_ipsec_gcm_test;
 #include "params.h"
 int main(void)
 {
@@ -598,13 +653,8 @@ int main(void)
 	REFUSE(out, aalg = &short_icv);
 	REFUSE(out, aalg = &other_auth);
 	REFUSE(out, ealg = &ctr);
-	out.aead = &alg.a; out.ealg = NULL; out.aalg = NULL;
-	assert(ask_xfrm_params(&out, &p) == -EOPNOTSUPP);	/* GCM remains refused until its board gate */
-	out.aead = &gcm128.a;
-	assert(ask_xfrm_params(&out, &p) == -EOPNOTSUPP);	/* production default still refuses AES-128-GCM-16 */
-
-	/* W1-1g test-only override admits AES-128-GCM-16 only. */
-	ask_ipsec_gcm_test = true;
+	/* AES-128-GCM-16 passed W1-1g and is admitted; other AEADs stay refused. */
+	out.aead = &gcm128.a; out.ealg = NULL; out.aalg = NULL;
 	assert(!ask_xfrm_params(&out, &p));
 	assert(!strcmp(p.cipher, "rfc4106(gcm(aes))") && p.key == (u8 *)gcm128.a.alg_key);
 	assert(p.key_len == 20 && p.icv_len == 16 && !p.auth && !p.auth_key && !p.auth_key_len);
@@ -617,8 +667,6 @@ int main(void)
 	REFUSE(out, aead = &gmac128.a);		/* GMAC refused */
 	REFUSE(out, ealg = &enc.a);		/* aead + ealg refused */
 	REFUSE(out, aalg = &auth.a);		/* aead + aalg refused */
-	ask_ipsec_gcm_test = false;
-	assert(ask_xfrm_params(&out, &p) == -EOPNOTSUPP);
 	return 0;
 }
 """
@@ -636,32 +684,108 @@ STEER_HARNESS = r"""
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
-typedef uint8_t u8; typedef uint32_t u32; typedef uint64_t u64;
+typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64;
+typedef uint16_t __be16; typedef uint32_t __be32;
 enum { FLOW_OFFLOAD_XMIT_NEIGH, FLOW_OFFLOAD_XMIT_XFRM, FLOW_OFFLOAD_XMIT_DIRECT };
 enum { NFPROTO_IPV4 = 2, NFPROTO_IPV6 = 10 };
 enum { XFRM_DEV_OFFLOAD_CRYPTO = 1, XFRM_DEV_OFFLOAD_PACKET };
 enum { XFRM_DEV_OFFLOAD_IN = 1, XFRM_DEV_OFFLOAD_OUT };
+enum { XFRM_FT_FWD_NONE = 0, XFRM_FT_FWD_ALLOW_SA = 1, XFRM_FT_FWD_REJECT = -1 };
+enum { XFRM_USERPOLICY_ACCEPT = 0, XFRM_USERPOLICY_BLOCK = 1 };
+enum { XFRM_POLICY_IN = 0, XFRM_POLICY_OUT = 1, XFRM_POLICY_FWD = 2 };
+enum { XFRM_STATE_VALID = 1 };
+#define ETH_ALEN 6
 #define ETH_HLEN 14
+#define ETH_P_IP 0x0800
+#define VLAN_HLEN 4
 #define CAAM_ESP_HEADROOM 128
 #define STEER_BUF_SIZE 2048
+#define ASK_FE_KEY_SIZE_G4_ESP 49
 #define READ_ONCE(x) (x)
 #define rcu_read_lock() ((void)0)
 #define rcu_read_unlock() ((void)0)
+#define rcu_dereference(p) (p)
+#define rcu_dereference_protected(p, c) ((void)(c), (p))
+#define lockdep_is_held(l) ((void)(l), 1)
+static int ask_xfrm_lock;
 #define spin_lock_bh(l) ((void)0)
 #define spin_unlock_bh(l) ((void)0)
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+static inline void put_unaligned_be16(u16 val, void *p)
+{
+	u8 *b = p;
+	b[0] = val >> 8;
+	b[1] = val & 0xff;
+}
 struct net_device { int ifindex; unsigned int mtu; };
-struct xfrm_state { struct { int type, dir; struct net_device *dev; unsigned long offload_handle; } xso; };
+struct refcount_struct { int refs; };
+static bool refcount_inc_not_zero(struct refcount_struct *r)
+{
+	if (!r->refs) return false;
+	r->refs++;
+	return true;
+}
+struct xfrm_state {
+	struct { int type, dir; struct net_device *dev; unsigned long offload_handle; } xso;
+	struct { u8 state; } km;
+	struct refcount_struct refcnt;
+	struct { __be32 spi; union { __be32 a4; } daddr; } id;
+	struct { union { __be32 a4; } saddr; } props;
+	u32 tag_match_dst;
+};
+static void xfrm_state_put(struct xfrm_state *x) { x->refcnt.refs--; }
 struct dst_entry { struct xfrm_state *xfrm; struct dst_entry *child, *path; struct net_device *dev; };
 struct rtable { struct dst_entry dst; int rt_gw_family; };
-struct flow_offload_tuple { int xmit_type, l3proto, iifidx; struct dst_entry *dst_cache; int l4proto; };
+struct flow_offload_tuple {
+	int xmit_type, l3proto, iifidx;
+	struct dst_entry *dst_cache;
+	int l4proto;
+	struct in_addr src_v4, dst_v4;
+	__be16 src_port, dst_port;
+};
+struct flowi {
+	struct {
+		struct {
+			__be32 saddr, daddr;
+			u8 flowi4_proto;
+			__be16 fl4_sport, fl4_dport;
+			int flowi4_iif;
+		} ip4;
+	} u;
+};
+struct net { struct { struct { int policy_count[3]; u8 policy_default[3]; } xfrm; } ; };
+static struct net init_net;
 struct caam_esp_sa { u32 fqid; };
-struct ask_xfrm_sa { struct ask_xfrm_sa *next; struct caam_esp_sa *sec; u64 id; };
+struct ask_xfrm_sa {
+	struct ask_xfrm_sa *next;
+	struct caam_esp_sa *sec;
+	u64 id;
+	bool in_steered;
+	bool esp_record_live;
+	u16 vlan_tag;
+	struct net_device *dev;
+	struct xfrm_state *x;
+};
 static struct ask_xfrm_sa *ask_xfrm_sas;
 #define list_for_each_entry(p, head, m) for (p = *(head); p; p = p->next)
 static struct { int icid; } steer = { 0x3f };
 static bool ask_ipsec_steer;
+static u64 test_fwd_epoch = 10;
+static bool test_fwd_policy_active;
+static u64 xfrm_fwd_policy_epoch(void) { return test_fwd_epoch; }
+static int xfrm_flowtable_fwd_check(struct net *net, const struct flowi *fl,
+				    unsigned short family, struct xfrm_state *x)
+{
+	(void)net; (void)family;
+	if (!x)
+		return test_fwd_policy_active ? XFRM_FT_FWD_REJECT : XFRM_FT_FWD_NONE;
+	if (!test_fwd_policy_active)
+		return XFRM_FT_FWD_REJECT;
+	return x->tag_match_dst == fl->u.ip4.daddr ? XFRM_FT_FWD_ALLOW_SA : XFRM_FT_FWD_REJECT;
+}
 static u32 caam_esp_sa_fqid(const struct caam_esp_sa *s) { return s->fqid; }
 static struct xfrm_state *dst_xfrm(const struct dst_entry *d) { return d->xfrm; }
 static struct dst_entry *xfrm_dst_child(const struct dst_entry *d) { return d->child; }
@@ -675,27 +799,46 @@ int main(void)
 	struct net_device wan = { 7, 1500 }, other_dev = { 8, 1500 };
 	struct caam_esp_sa sec = { 0x900 };
 	struct ask_xfrm_sa sa = { NULL, &sec, 42 };
-	struct xfrm_state x = { { XFRM_DEV_OFFLOAD_PACKET, XFRM_DEV_OFFLOAD_OUT, &wan, (unsigned long)&sa } };
+	struct xfrm_state x = { .xso = { XFRM_DEV_OFFLOAD_PACKET, XFRM_DEV_OFFLOAD_OUT, &wan, (unsigned long)&sa } };
 	struct rtable path = { { .dev = &wan }, AF_INET };
 	struct dst_entry bundle = { &x, &path.dst, &path.dst, &wan };
-	struct flow_offload_tuple out = { FLOW_OFFLOAD_XMIT_XFRM, NFPROTO_IPV4, 3, &bundle, IPPROTO_TCP };
-	struct flow_offload_tuple back = { FLOW_OFFLOAD_XMIT_DIRECT, NFPROTO_IPV4, 7, NULL };
-	struct flow_offload_tuple plain = { FLOW_OFFLOAD_XMIT_DIRECT, NFPROTO_IPV4, 3, NULL };
-	u64 id = 1;
+	struct flow_offload_tuple out = { FLOW_OFFLOAD_XMIT_XFRM, NFPROTO_IPV4, 3, &bundle, IPPROTO_TCP,
+					  { htonl(0x0a020002) }, { htonl(0x0a010002) }, htons(50000), htons(443) };
+	struct flow_offload_tuple back = { FLOW_OFFLOAD_XMIT_DIRECT, NFPROTO_IPV4, 7, NULL, IPPROTO_TCP,
+					   { htonl(0x0a010002) }, { htonl(0x0a020002) }, htons(443), htons(50000) };
+	struct flow_offload_tuple plain = { FLOW_OFFLOAD_XMIT_DIRECT, NFPROTO_IPV4, 3, NULL, IPPROTO_TCP,
+					    { htonl(0x0a020002) }, { htonl(0x0a010002) }, htons(50000), htons(443) };
+	struct flow_offload_tuple nat_other = { FLOW_OFFLOAD_XMIT_DIRECT, NFPROTO_IPV4, 7, NULL, IPPROTO_TCP,
+						{ htonl(0x0a010002) }, { htonl(0x0a999999) }, htons(443), htons(50000) };
+	u64 id = 1, in_id = 1, epoch = 1;
+	u16 in_tag = 1;
 	u32 fqid = 0x123;
 
-	/* no IPsec: as before, whatever the parameter says */
-	assert(!ask_xfrm_flow(&plain, &back, &id) && !id);
+	/* no IPsec: as before, whatever the parameter says (stamps policy epoch) */
+	assert(!ask_xfrm_flow(&plain, &back, &id, &in_id, &in_tag, &epoch) && !id && !in_id && !in_tag && epoch == 10);
+	/* NAT with any XFRM_POLICY_FWD active must stay in SW */
+	init_net.xfrm.policy_count[XFRM_POLICY_FWD] = 1;
+	assert(ask_xfrm_flow(&plain, &nat_other, &id, &in_id, &in_tag, &epoch) < 0 && !in_id);
+	init_net.xfrm.policy_count[XFRM_POLICY_FWD] = 0;
 	/* steering off: neither direction may become a plain record */
-	assert(ask_xfrm_flow(&out, &back, &id) < 0 && !id);
-	assert(ask_xfrm_flow(&back, &out, &id) < 0 && !id);
+	assert(ask_xfrm_flow(&out, &back, &id, &in_id, &in_tag, &epoch) < 0 && !id && !in_id);
+	assert(ask_xfrm_flow(&back, &out, &id, &in_id, &in_tag, &epoch) < 0 && !id && !in_id);
+	/* one-way FWD policy active with steering off: must stay in SW */
+	test_fwd_policy_active = true;
+	assert(ask_xfrm_flow(&back, &plain, &id, &in_id, &in_tag, &epoch) < 0 && !in_id);
+	test_fwd_policy_active = false;
+
 	ask_ipsec_steer = true;
-	assert(!ask_xfrm_flow(&out, &back, &id) && id == 42);
-	assert(ask_xfrm_flow(&back, &out, &id) < 0 && !id);
+	assert(!ask_xfrm_flow(&out, &back, &id, &in_id, &in_tag, &epoch) && id == 42 && !in_id && epoch == 10);
+	/* hub-and-spoke same WAN port or FWD policy on outbound must stay in SW */
+	/* bidirectional reverse with no inbound SA: must refuse, never return plain 0 */
+	assert(ask_xfrm_flow(&back, &out, &id, &in_id, &in_tag, &epoch) < 0 && !id && !in_id);
 #define REFUSE(lvalue, value) do { __typeof__(lvalue) old = lvalue; lvalue = value; \
-	assert(ask_xfrm_flow(&out, &back, &id) < 0 && !id); lvalue = old; } while (0)
+	assert(ask_xfrm_flow(&out, &back, &id, &in_id, &in_tag, &epoch) < 0 && !id); lvalue = old; } while (0)
 	REFUSE(out.l3proto, NFPROTO_IPV6);
 	REFUSE(out.l4proto, IPPROTO_UDP);	/* FMan would split a large packet before the SEC */
+	REFUSE(out.iifidx, 7);			/* hub-and-spoke same WAN interface */
+	REFUSE(test_fwd_policy_active, true);	/* XFRM_POLICY_FWD active on outbound */
 	REFUSE(out.dst_cache, NULL);
 	REFUSE(bundle.xfrm, NULL);
 	REFUSE(path.dst.xfrm, &x);		/* a second transform */
@@ -708,7 +851,7 @@ int main(void)
 	REFUSE(sec.fqid, 0);			/* CPU path only */
 	REFUSE(back.iifidx, 8);
 	REFUSE(wan.mtu, 9000);			/* does not fit a buffer */
-	assert(!ask_xfrm_flow(&out, &back, &id) && id == 42);
+	assert(!ask_xfrm_flow(&out, &back, &id, &in_id, &in_tag, &epoch) && id == 42);
 
 	/* publication: only a live SA, and only from a port with the CPUs' ICID */
 	assert(ask_xfrm_flow_fqid(42, 0x10, &fqid) < 0 && fqid == 0x123);
@@ -716,6 +859,73 @@ int main(void)
 	assert(ask_xfrm_flow_fqid(41, 0x10, &fqid) < 0 && fqid == 0x123);
 	assert(ask_xfrm_flow_fqid(42, 0x0a, &fqid) < 0 && fqid == 0x123);
 	assert(!ask_xfrm_flow_fqid(42, 0x10, &fqid) && fqid == 0x900);
+
+	/* W1-5 inbound SA matching (A288 multi-SA newest-first + one-way + epoch check) */
+	struct xfrm_state x_in_old = {
+		.km.state = XFRM_STATE_VALID, .refcnt.refs = 1,
+		.tag_match_dst = htonl(0x0a020002),
+	};
+	struct xfrm_state x_in_new = {
+		.km.state = XFRM_STATE_VALID, .refcnt.refs = 1,
+		.tag_match_dst = htonl(0x0a030003),
+	};
+	struct ask_xfrm_sa sa_in_old = {
+		.next = &sa, .sec = &sec, .id = 100,
+		.in_steered = true, .esp_record_live = true, .vlan_tag = 17,
+		.dev = &wan, .x = &x_in_old,
+	};
+	struct ask_xfrm_sa sa_in_new = {
+		.next = &sa_in_old, .sec = &sec, .id = 101,
+		.in_steered = true, .esp_record_live = true, .vlan_tag = 18,
+		.dev = &wan, .x = &x_in_new,
+	};
+	ask_xfrm_sas = &sa_in_new;
+	test_fwd_policy_active = true;
+	/* Newest SA (101) does not match dst 10.2.0.2, older SA (100) does -> pick 100! */
+	assert(!ask_xfrm_flow(&back, &out, &id, &in_id, &in_tag, &epoch));
+	assert(!id && in_id == 100 && in_tag == 17 && epoch == 10);
+	assert(x_in_old.refcnt.refs == 1 && x_in_new.refcnt.refs == 1);
+	/* One-way inbound IPsec (other is plain, FWD policy active) also matches SA 100. */
+	assert(!ask_xfrm_flow(&back, &plain, &id, &in_id, &in_tag, &epoch));
+	assert(!id && in_id == 100 && in_tag == 17 && epoch == 10);
+	/* Inbound UDP is admitted too. */
+	back.l4proto = IPPROTO_UDP;
+	assert(!ask_xfrm_flow(&back, &out, &id, &in_id, &in_tag, &epoch));
+	assert(in_id == 100 && in_tag == 17);
+	/* With steering off, even a matching live inbound SA must stay in SW. */
+	ask_ipsec_steer = false;
+	assert(ask_xfrm_flow(&back, &out, &id, &in_id, &in_tag, &epoch) < 0 && !in_id);
+	ask_ipsec_steer = true;
+	/* Wrong ingress interface refuses. */
+	back.iifidx = 8;
+	assert(ask_xfrm_flow(&back, &out, &id, &in_id, &in_tag, &epoch) < 0 && !in_id);
+	back.iifidx = 7;
+	/* Re-validation under lifecycle lock: epoch, tag, esp_record_live. */
+	assert(!ask_xfrm_in_flow_check(100, 17, 10));
+	assert(ask_xfrm_in_flow_check(100, 18, 10) < 0);
+	assert(ask_xfrm_in_flow_check(100, 17, 9) < 0);
+	test_fwd_epoch = 11;
+	assert(ask_xfrm_in_flow_check(100, 17, 10) < 0);
+	test_fwd_epoch = 10;
+	sa_in_old.esp_record_live = false;
+	assert(ask_xfrm_in_flow_check(100, 17, 10) < 0);
+
+	/* W1-5 49-byte all-GEC WAN ESP key layout */
+	u8 ek[ASK_FE_KEY_SIZE_G4_ESP];
+	struct xfrm_state xk = {
+		.id = { .spi = htonl(0xdeadbeef), .daddr.a4 = htonl(0xc0000202) },
+		.props = { .saddr.a4 = htonl(0xc0000201) },
+	};
+	ask_xfrm_build_g4_esp_key(&xk, ek);
+	assert(ek[0] == 0xde && ek[1] == 0xad && ek[2] == 0xbe && ek[3] == 0xef);
+	assert(ek[4] == 0x45);
+	assert(ek[5] == 192 && ek[6] == 0 && ek[7] == 2 && ek[8] == 1);
+	assert(ek[9] == 192 && ek[10] == 0 && ek[11] == 2 && ek[12] == 2);
+	for (int i = 13; i < 45; i++)
+		assert(ek[i] == 0);
+	assert(ek[45] == IPPROTO_ESP);
+	assert(ek[46] == 0x08 && ek[47] == 0x00);
+	assert(ek[48] == 0x00);
 	return 0;
 }
 """
@@ -723,8 +933,10 @@ int main(void)
 
 def steer_source(text):
     return "".join(
-        re.search(rf"^(?:static )?(?:int|struct ask_xfrm_sa \*) ?{name}\(.*?^}}\n", text, re.M | re.S).group()
-        for name in ("ask_xfrm_flow", "ask_xfrm_find", "ask_xfrm_flow_fqid"))
+        re.search(rf"^(?:static )?(?:void|int|bool|struct ask_xfrm_sa \*) ?{name}\(.*?^}}\n", text, re.M | re.S).group()
+        for name in ("ask_xfrm_build_g4_esp_key", "ask_xfrm_in_match_sa",
+                     "ask_xfrm_flow", "ask_xfrm_find", "ask_xfrm_in_flow_check",
+                     "ask_xfrm_flow_fqid"))
 
 
 def test_only_flows_of_a_steerable_sa_are_steered(tmp_path):
@@ -733,13 +945,15 @@ def test_only_flows_of_a_steerable_sa_are_steered(tmp_path):
 
 
 @pytest.mark.parametrize("old, new", [
-    ("other->xmit_type == FLOW_OFFLOAD_XMIT_XFRM ? -EOPNOTSUPP : 0", "0"),
+    ("if (!ask_ipsec_steer)\n\t\t\t\treturn -EOPNOTSUPP;", "if (0) return -EOPNOTSUPP;"),
     ("!ask_ipsec_steer || ", ""),
     ("t->l4proto != IPPROTO_TCP", "false"),
     ("xfrm_dst_child(t->dst_cache)->xfrm || ", ""),
     ("caam_esp_sa_fqid(sa->sec) && x->xso.dev &&", "x->xso.dev &&"),
     ("!= steer.icid", "< 0"),
     ("if (sa->id == id)", "if (sa->id)"),
+    ("policy_epoch != xfrm_fwd_policy_epoch()", "false"),
+    ("sa->vlan_tag == tag", "true"),
 ])
 def test_the_steering_test_notices_known_mistakes(tmp_path, old, new):
     source = steer_source(XFRM.read_text())
