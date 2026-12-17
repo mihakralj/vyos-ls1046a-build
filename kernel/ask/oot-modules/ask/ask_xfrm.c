@@ -23,6 +23,11 @@
 
 struct device *fman_get_dev(struct fman *fman);
 
+/* Test-only W1-1g gate override: admits AES-128-GCM-16 only; production keeps refusing AEAD. */
+static bool ask_ipsec_gcm_test;
+module_param_named(ipsec_gcm_test, ask_ipsec_gcm_test, bool, 0444);
+MODULE_PARM_DESC(ipsec_gcm_test, "With ipsec: admit AES-128-GCM-16 for the A24a board gate (test only)");
+
 /*
  * Fill in the SEC's parameters for @x, or refuse it. XFRM does not process the
  * packets of an offloaded SA, so anything the SEC would ignore is refused here.
@@ -34,6 +39,7 @@ int ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 {
 	const struct xfrm_replay_state_esn *esn = x->replay_esn;
 	bool encap = x->xso.dir == XFRM_DEV_OFFLOAD_OUT;
+	bool gcm_test;
 
 	if (x->xso.type != XFRM_DEV_OFFLOAD_PACKET ||
 	    (!encap && x->xso.dir != XFRM_DEV_OFFLOAD_IN) ||
@@ -42,11 +48,14 @@ int ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 	if (x->id.proto != IPPROTO_ESP || x->props.mode != XFRM_MODE_TUNNEL ||
 	    x->props.family != AF_INET || x->inner_mode.family != AF_INET)
 		return -EOPNOTSUPP;
+	gcm_test = ask_ipsec_gcm_test && x->aead && !x->ealg && !x->aalg &&
+		   !strcmp(x->aead->alg_name, "rfc4106(gcm(aes))") &&
+		   x->aead->alg_key_len == 160 && x->aead->alg_icv_len == 128;
 	/* Only the initial board-test suite; leave AEAD off until its SEC gate passes. */
-	if (x->aead || !x->ealg || !x->aalg ||
-	    strcmp(x->ealg->alg_name, "cbc(aes)") ||
-	    strcmp(x->aalg->alg_name, "hmac(sha256)") ||
-	    x->aalg->alg_trunc_len != 128)
+	if (!gcm_test && (x->aead || !x->ealg || !x->aalg ||
+			  strcmp(x->ealg->alg_name, "cbc(aes)") ||
+			  strcmp(x->aalg->alg_name, "hmac(sha256)") ||
+			  x->aalg->alg_trunc_len != 128))
 		return -EOPNOTSUPP;
 	if (x->props.flags & ~(XFRM_STATE_NOPMTUDISC | XFRM_STATE_AF_UNSPEC) ||
 	    x->props.extra_flags || x->encap || x->calg || x->coaddr || x->tfcpad || x->security)
@@ -60,14 +69,21 @@ int ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 		.saddr = x->props.saddr.a4,
 		.daddr = x->id.daddr.a4,
 		.copy_df = !(x->props.flags & XFRM_STATE_NOPMTUDISC),
-		.cipher = x->ealg->alg_name,
-		.key = (const u8 *)x->ealg->alg_key,
-		.key_len = x->ealg->alg_key_len / 8,
-		.auth = x->aalg->alg_name,
-		.auth_key = (const u8 *)x->aalg->alg_key,
-		.auth_key_len = x->aalg->alg_key_len / 8,
-		.icv_len = x->aalg->alg_trunc_len / 8,
 	};
+	if (gcm_test) {
+		p->cipher = x->aead->alg_name;
+		p->key = (const u8 *)x->aead->alg_key;
+		p->key_len = x->aead->alg_key_len / 8;
+		p->icv_len = x->aead->alg_icv_len / 8;
+	} else {
+		p->cipher = x->ealg->alg_name;
+		p->key = (const u8 *)x->ealg->alg_key;
+		p->key_len = x->ealg->alg_key_len / 8;
+		p->auth = x->aalg->alg_name;
+		p->auth_key = (const u8 *)x->aalg->alg_key;
+		p->auth_key_len = x->aalg->alg_key_len / 8;
+		p->icv_len = x->aalg->alg_trunc_len / 8;
+	}
 	/* Windows above 32 use replay_esn without extended sequence numbers too. */
 	if (encap) {
 		p->last_seq = esn ? esn->oseq : x->replay.oseq;
@@ -129,9 +145,7 @@ static bool ask_ipsec_steer;
 module_param_named(ipsec_steer, ask_ipsec_steer, bool, 0444);
 MODULE_PARM_DESC(ipsec_steer, "With ipsec: outbound IPv4 flows bypass the CPUs (test only)");
 
-static unsigned long ask_steer_errors;
-module_param_named(ipsec_steer_errors, ask_steer_errors, ulong, 0444);
-MODULE_PARM_DESC(ipsec_steer_errors, "Frames from the SEC that were not sent and reached a CPU");
+static unsigned long ask_steer_errors;		/* frames from the SEC that reached a CPU */
 
 static DEFINE_MUTEX(steer_lock);
 static struct {
@@ -145,6 +159,19 @@ static struct {
 		u32 tx_fqid;
 	} egress[0x12];			/* by the port's Rx hardware ID */
 } steer;
+
+static int ask_steer_errors_get(char *buf, const struct kernel_param *kp)
+{
+	return sysfs_emit(buf, "%lu\n", READ_ONCE(ask_steer_errors) + (READ_ONCE(steer.channel) ?
+			  fman_pcd_fe_oh_discards(ask_hw_get_fman(), STEER_OH_PORT) : 0));
+}
+
+static const struct kernel_param_ops ask_steer_errors_ops = {
+	.set = param_set_ulong,
+	.get = ask_steer_errors_get,
+};
+module_param_cb(ipsec_steer_errors, &ask_steer_errors_ops, &ask_steer_errors, 0444);
+MODULE_PARM_DESC(ipsec_steer_errors, "Frames from the SEC that were not sent");
 
 static enum qman_cb_dqrr_result ask_steer_error(struct qman_portal *portal, struct qman_fq *fq,
 						const struct qm_dqrr_entry *dq, bool sched_napi)
@@ -173,8 +200,10 @@ static int ask_steer_fq(struct qman_fq *fq, u32 flags, u16 channel, u64 ctx_a, u
 	ret = qman_create_fq(0, QMAN_FQ_FLAG_DYNAMIC_FQID | QMAN_FQ_FLAG_NO_ENQUEUE | flags, fq);
 	if (ret)
 		return ret;
-	opts.we_mask = cpu_to_be16(QM_INITFQ_WE_FQCTRL | QM_INITFQ_WE_DESTWQ |
-				   QM_INITFQ_WE_CONTEXTA | QM_INITFQ_WE_CONTEXTB);
+	opts.we_mask = cpu_to_be16(QM_INITFQ_WE_FQCTRL | QM_INITFQ_WE_DESTWQ);
+	/* With its context set, QMan maps a CPU queue's object for DMA. Ours is static. */
+	if (flags & QMAN_FQ_FLAG_TO_DCPORTAL)
+		opts.we_mask |= cpu_to_be16(QM_INITFQ_WE_CONTEXTA | QM_INITFQ_WE_CONTEXTB);
 	opts.fqd.fq_ctrl = cpu_to_be16(QM_FQCTRL_PREFERINCACHE);
 	qm_fqd_set_destwq(&opts.fqd, channel, 3);
 	qm_fqd_context_a_set64(&opts.fqd, ctx_a);
@@ -245,8 +274,8 @@ static int ask_steer_start(void)
 		steer.channel = 0;
 		return ret;
 	}
-	ask_pr_info("IPsec: O/H port 0x%02x checks the SEC's output, errors to FQ 0x%x\n",
-		    STEER_OH_PORT, steer.errors.fqid);
+	ask_pr_info("IPsec: O/H port 0x%02x checks the SEC's output, errors to FQ 0x%x, pool %d\n",
+		    STEER_OH_PORT, steer.errors.fqid, bman_get_bpid(steer.pool));
 	return 0;
 }
 
@@ -301,6 +330,12 @@ int ask_xfrm_flow(const struct flow_offload_tuple *t, const struct flow_offload_
 	if (t->xmit_type != FLOW_OFFLOAD_XMIT_XFRM)
 		return other->xmit_type == FLOW_OFFLOAD_XMIT_XFRM ? -EOPNOTSUPP : 0;
 	if (!ask_ipsec_steer || t->l3proto != NFPROTO_IPV4 || !t->dst_cache)
+		return -EOPNOTSUPP;
+	/*
+	 * FMan would split a packet above the tunnel's MTU before the SEC, which cannot
+	 * read the result. With DF it goes to the CPU instead, and TCP sets DF.
+	 */
+	if (t->l4proto != IPPROTO_TCP)
 		return -EOPNOTSUPP;
 	x = dst_xfrm(t->dst_cache);
 	if (!x || xfrm_dst_child(t->dst_cache)->xfrm || x->xso.type != XFRM_DEV_OFFLOAD_PACKET ||

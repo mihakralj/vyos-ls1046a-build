@@ -44,7 +44,7 @@ disassembly-level investigation of what a specific NIA action actually
 executes at the FM_CTL instruction level, but that is a substantially
 larger, higher-risk undertaking (live-microcode patching territory) than
 anything attempted in this document — see the T-M6-8 VLAN cross-port
-throttle investigation (qdrant, 2026-09-01) for the specific open question
+throttle investigation (2026-09-01) for the specific open question
 that motivated pulling this resource in.
 
 ---
@@ -1436,7 +1436,7 @@ evidence:
   << 4)]` — confirming the earlier GitHub-forensics finding
   (`ext_hash_get_key_result()`) was reading the live insert path correctly,
   not a stale/alternate structure.
-- The 2026-07-14 qdrant entry "ASK2 ehash bucket pointer verification"
+- The 2026-07-14 note "ASK2 ehash bucket pointer verification"
   ("Hardware flow matching is now VERIFIED — buckets contain valid pointers
   to DDR flow records") verified only that **this project's own software**
   wrote a self-consistent 16-byte-stride pointer at the address its own

@@ -99,7 +99,7 @@ The 4-core i7 leaves two traffic threads, which is enough for 10G at 512 B and 1
 
 ## 7. Report format
 
-One report per cell, same fields as performance.vyos.dev: VyOS version, date, generator (TRex), method (ndr), frame size, a summary (bitrate, packet rate, drop rate), generator CPU and config, DUT CPU, interface info (`ethtool -i`, `-l`, `-g`, `-k`), and DUT config. Add: dataplane, flow count, hit ratio (S1), boot type (cold), generator-limited flag. Store raw TRex JSON and DUT snapshots next to the report. Record results in qdrant with the image name, board and tags.
+One report per cell, same fields as performance.vyos.dev: VyOS version, date, generator (TRex), method (ndr), frame size, a summary (bitrate, packet rate, drop rate), generator CPU and config, DUT CPU, interface info (`ethtool -i`, `-l`, `-g`, `-k`), and DUT config. Add: dataplane, flow count, hit ratio (S1), boot type (cold), generator-limited flag. Store raw TRex JSON and DUT snapshots next to the report with the image name, board and tags.
 
 ## 8. Mockup of the results layout (not measured)
 

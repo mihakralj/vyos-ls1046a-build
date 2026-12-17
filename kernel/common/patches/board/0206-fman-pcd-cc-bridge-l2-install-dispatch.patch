@@ -1,4 +1,4 @@
-From: Claude Sonnet 5 <noreply@anthropic.com>
+From: Miha Kralj <miha.kralj@outlook.com>
 Subject: [PATCH] ask2(T-M6-2 B2): wire cc_pack_key_l2() into the CC install dispatch
 
 Depends on 0204+0205 (adds src_mac/FMAN_PCD_CC_HW_F_MAC_SRC and
@@ -41,8 +41,6 @@ operator both engages the port's KG scheme for L2 extraction AND
 issues an explicit debugfs write -- the live-arming step itself (which
 port, what scheme, what to observe) is B2's actual experiment, done by
 hand on a sacrificial port, not something this patch performs.
-
-Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 ---
 diff --git a/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c b/drivers/net/ethernet/freescale/fman/fman_pcd_cc.c
 index ccf9ea6..d02a2c2 100644

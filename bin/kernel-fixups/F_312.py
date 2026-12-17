@@ -30,7 +30,7 @@ around every change of what the reader can reach:
 Record contents the reader uses (key at FMAN_EHASH_FLOW_KEY_OFF, owner,
 owner_token, key_size) are written before the link and never rewritten while
 linked; the silicon writes only the counters at +256..+279. Independent review
-2026-11-13 (qdrant): RCU rejected as larger with no benefit; mutex_trylock
+(2026-11-13): RCU rejected as larger with no benefit; mutex_trylock
 rejected because a failed read is a keepalive and idle flows would never age.
 
 Idempotent (marker); every anchor must match exactly once.

@@ -92,4 +92,4 @@ The canonical intent and the single FE record builder (T-M6-A1..A4) already exis
 
 - Vendor live behaviour on `.110` (2026-08-26): `cmm -c "query {route|connections|vlan|l2flows|...}"`, `set {qm|rx|frag|route|ipsec} ...`, the `FPP_CMD_*` catalog.
 - `decomp/vendor-vs-ask2-offloads.md`, `decomp/vendor-fmd-ioctl-abi.md`, `decomp/fe-action-interpreter.md`.
-- HMCD, replication and SEC silicon facts: NXP LS1046A/LS1043A DPAA RM Chapter 5 (qdrant).
+- HMCD, replication and SEC silicon facts: NXP LS1046A/LS1043A DPAA RM Chapter 5.

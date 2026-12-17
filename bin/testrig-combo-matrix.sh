@@ -37,8 +37,8 @@
 #   commit; save; exit
 # (If "set" fails with a bare "Set failed": the active config tree's
 # per-leaf directories lack group-write for vyattacfg — fix with
-# `sudo chmod -R g+w /opt/vyatta/config/active`, matching the documented
-# /opt/vyatta/config/tmp permissions bug in AGENTS.md, then retry. Seen on
+# `sudo chmod -R g+w /opt/vyatta/config/active`, matching the known
+# /opt/vyatta/config/tmp permissions bug, then retry. Seen on
 # .106 2026-10-02.)
 #
 # dell1/dell2 need policy routing because the "port" destination subnet

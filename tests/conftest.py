@@ -28,7 +28,7 @@ from ask_orch.capture import capture_window, verify_capture
 from ask_orch import client
 from ask_orch.uart import Console, set_target_session
 from ask_orch.serial import SSHSession
-from ask_orch.lab import Endpoint
+from ask_orch.lab import SUITE_ROOT, Endpoint
 from askd_agent.wire import VERSION as SERIAL_PROTOCOL
 from ask_orch.guest import Guest
 from ask_orch.provenance import agent_sources, firmware_script
@@ -95,7 +95,7 @@ async def bench_health(request, hardware_bench, dmesg_allowlist, dut_uart):
         result = await asyncio.to_thread(dut_uart.python, firmware_script(required))
         assert result["rc"] == 0, result
         firmware = json.loads(result["stdout"])
-        expected = agent_sources(Path(__file__).resolve().parents[1] / "askd_agent")
+        expected = agent_sources(SUITE_ROOT / "askd_agent")
         firmware["agent_matches_checkout"] = firmware["agent_sources"] == expected
         record("firmware", firmware, nodeid="session")
         config = await client.TARGET.fs_read(session, "/proc/config.gz")

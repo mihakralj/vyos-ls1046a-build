@@ -32,8 +32,8 @@ V4BIT/V6BIT are single-sourced with F-211 and bin/kg-lcv-probe.py
 (0x40000000 / 0x80000000). Default OFF: fman_pcd_v6_enabled()==false -> neither
 call runs -> parser LCV stays mainline 0xffffffff, v4 dispatch untouched. The
 LCV split ONLY narrows which HXS bits contribute; it does not change v4 frame
-parsing. Readback is inside F-205's primitives (S6 R10.2). Qdrant gate satisfied
-(LCV mechanism + pmda offsets cross-checked; passing silicon proof 2026-08-19).
+parsing. Readback is inside F-205's primitives (LCV mechanism + pmda offsets
+cross-checked; passing silicon proof 2026-08-19).
 
 Must run AFTER F-211 (anchors on F-211's bind line in arm_fe) and AFTER F-178
 (anchors on F-178's disarm_fe teardown block) and AFTER F-205 (the primitives).

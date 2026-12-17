@@ -4,7 +4,7 @@ Systematic (not grep-driven) extraction of the vendor source this project's
 ehash/EXT_HASH work depends on, done after a targeted-grep mistake earlier
 the same session (misreading `t_FmPcdCcNodeExtHashInfo`/`ext_hash_add_key`
 as the live mechanism when `ExternalHashTableAddKey`/`en_exthash_*` is the
-one `cdx_ehash.c` actually calls — see qdrant tag `Phase-0-corrected`).
+one `cdx_ehash.c` actually calls).
 This doc captures what full-file reading of the real sources established,
 distinguishing **confirmed** facts from **genuinely still open** questions.
 
@@ -14,7 +14,7 @@ distinguishing **confirmed** facts from **genuinely still open** questions.
 |---|---|---|
 | `we-are-mono/ASK`, branch `mt-6.12.y`, commit `a211ea865379362058c6656b9c448e4a7050e93c` | `/home/vyos/kernel-ls1046a-build/reference/ASK-mt-6.12.y/` | Already mirrored locally (sibling repo `kernel-ls1046a-build`, see its `reference/PROVENANCE.md`). No fetch needed. |
 | `nxp-qoriq/linux-extras`, commit `b9482121ae39ba7c297870670ecbfefb179af402` — `fm_kg.c` (3242 lines), `fm_cc.c` (7582 lines) | fetched via `gh api repos/nxp-qoriq/linux-extras/contents/...` | The pristine NXP SDK base these files patch against. Not locally mirrored; re-fetch if needed (small, fast). |
-| `dpa_app/files/etc/cdx_pcd.xml` | `/home/vyos/kernel-ls1046a-build/reference/ASK-mt-6.12.y/dpa_app/files/etc/cdx_pcd.xml` | The real, declarative production PCD config — ground truth for what vendor's schemes/classifications actually specify. Already locally available; previously only partially read (earlier qdrant entry, 2026-07-13, covered keysize/mask/aging but not the `<combine>` element or full distribution/classification pairing). |
+| `dpa_app/files/etc/cdx_pcd.xml` | `/home/vyos/kernel-ls1046a-build/reference/ASK-mt-6.12.y/dpa_app/files/etc/cdx_pcd.xml` | The real, declarative production PCD config — ground truth for what vendor's schemes/classifications actually specify. Already locally available; previously only partially read (earlier 2026-07-13 note covered keysize/mask/aging but not the `<combine>` element or full distribution/classification pairing). |
 | `.106` live register dump (all 12 KeyGen schemes) | `fman-full-capture.py` output, this session | Cross-checked against the XML to identify which live scheme corresponds to which declared distribution. |
 
 **What was NOT achieved**: a complete pristine copy of `fm_kg.c`/`fm_cc.c`
@@ -332,7 +332,7 @@ explicitly zeroed (or otherwise controlled) by this project's own code —
 not yet implemented or board-tested. Full detail:
 `arch/fman-microcode-210-programming-reference.md` §10.5a;
 `arch/fman-config-value-ledger.md`'s `KG_SCH_KN_PORT_ID` and `<combine>`
-rows; qdrant tag `kgse-dv0-dv1-mainline-rss-confound-confirmed`.
+rows.
 
 ## Cross-references
 
@@ -340,4 +340,3 @@ rows; qdrant tag `kgse-dv0-dv1-mainline-rss-confound-confirmed`.
 - `fm_kg.c` (`we-are-mono/ASK` diff, 38 lines): `/home/vyos/kernel-ls1046a-build/reference/ASK-mt-6.12.y/patches/kernel/002-mono-gateway-ask-kernel_linux_6_12.patch`, search `Peripherals/FM/Pcd/fm_kg.c`.
 - `fm_ehash.c`/`fm_eh_types.h`/`fm_ehash.h` (complete new files, `we-are-mono/ASK`): same patch file, search each filename — already cross-referenced against this project's own implementation in `arch/fman-microcode-210-programming-reference.md` §10 (bit-exact match confirmed, 2026-08-07).
 - `arch/fman-microcode-210-programming-reference.md` §4.3 (EKFC bit table), §7.2 (EXT_HASH FE layout), §10 (DDR ehash flow store) — this doc supplements, does not replace, those sections.
-- qdrant tags: `task-26-status`, `vendor-EKFC-L2-fields-not-5-tuple`, `combine-portid-open-question` (this entry), `2026-08-07`.

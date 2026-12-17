@@ -1,0 +1,14 @@
+diff --git a/src/shim/mkjson/makefile b/src/shim/mkjson/makefile
+index ba75399d287a7569e5884e961cc034162905bd2f..7836e5ddaae4912ce7af31194647ab0e3da564ad 100644
+--- a/src/shim/mkjson/makefile
++++ b/src/shim/mkjson/makefile
+@@ -7,6 +7,9 @@ ifeq ($(USE_ASPRINTF),1)
+ CFLAGS += -D_GNU_SOURCE
+ endif
+ 
++# "all" recreates obj and lib: clean must finish before force starts.
++.NOTPARALLEL:
++
+ #Builds object and a static library file
+ all: clean force
+ 	$(CC) $(CFLAGS) -c mkjson.c -o obj/mkjson.o

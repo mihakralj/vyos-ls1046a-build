@@ -189,7 +189,7 @@ def test_auto_build_syncs_versions_lock_on_main_release():
     autocommit_step = next(s for s in publish_steps if "create autocommit" in s.get("name", ""))
     assert "versions.lock" in autocommit_step["with"]["file_pattern"]
 
-    # Guardrail from .github/workflows/AGENTS.md: auto-build.yml stays reusable-only
+    # Guardrail: auto-build.yml stays reusable-only
     on_block = wf.get("on") or wf.get(True)
     assert "workflow_dispatch" not in on_block
 

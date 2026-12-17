@@ -19,7 +19,7 @@
 #                         ceiling on this SDK build) at ~20-24% kern_net_cpu,
 #                         and fp_netfilter_pre_routing fires on every packet.
 #
-# Methodology (per qdrant protocol 2026-08-11)
+# Methodology (2026-08-11)
 # --------------------------------------------
 # .106 must forward REAL transit traffic (ingress port -> egress port) to
 # be a candidate for hardware offload (cmm only accelerates forwarded

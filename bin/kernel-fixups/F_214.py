@@ -52,7 +52,7 @@ Gated: only called from the v6 arm path (default-OFF fsl_dpaa_fman.v6_enable).
 Readback-verified. Writes a shared global CP entry to pass-all, which is the
 vendor default for a no-options NetEnv — it cannot make v4 worse (mv=0 always
 matched; and with pass-all + LCV split, v4 mv=0x40000000 now matches only v4
-frames). Qdrant/vendor-source gated. Idempotent via F-214 markers.
+frames). Vendor-source checked. Idempotent via F-214 markers.
 
 Must run AFTER the keygen internal header exists (F-211 era) and AFTER F-211
 (anchors on F-211's arm block) and AFTER F-212 is present is NOT required (F-214
