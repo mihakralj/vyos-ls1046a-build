@@ -1258,7 +1258,7 @@ static int fdo_xfrm_oh_natt_program_root_locked(struct fdo_xfrm_oh_natt_root *ro
 		act.egress_mtu = wan_mtu;
 		act.vlan_flags = FMAN_PCD_VLANF_OH_FRAG;
 	}
-	act.flags = FMAN_PCD_FE_OWNER_ASK;
+	act.flags = FMAN_PCD_FE_OWNER_FDO;
 	act.owner_token = tok;
 	ret = fman_pcd_fe_flow_add(fm, STEER_OH_PORT, &act);
 	if (ret) {
@@ -1338,7 +1338,7 @@ static int fdo_xfrm_oh_natt_add_locked(struct fdo_xfrm_sa *sa,
 									fm, STEER_OH_PORT,
 									root->fe_key,
 									sizeof(root->fe_key),
-									FMAN_PCD_FE_OWNER_ASK,
+									FMAN_PCD_FE_OWNER_FDO,
 									root->fe_token) : -ENODEV;
 
 							if (drc == 0 || drc == -ENOENT ||
@@ -1384,7 +1384,7 @@ static int fdo_xfrm_oh_natt_add_locked(struct fdo_xfrm_sa *sa,
 								fm, STEER_OH_PORT,
 								root->fe_key,
 								sizeof(root->fe_key),
-								FMAN_PCD_FE_OWNER_ASK,
+								FMAN_PCD_FE_OWNER_FDO,
 								root->fe_token) : -ENODEV;
 
 						if (drc == 0 || drc == -ENOENT ||
@@ -1470,7 +1470,7 @@ static int fdo_xfrm_del_oh_esp_record(struct fdo_xfrm_sa *sa)
 							fm, STEER_OH_PORT,
 							root->fe_key,
 							sizeof(root->fe_key),
-							FMAN_PCD_FE_OWNER_ASK,
+							FMAN_PCD_FE_OWNER_FDO,
 							root->fe_token) : -ENODEV;
 				if (rc == 0 || rc == -ENOENT || rc == -ESTALE) {
 					list_del_init(&sa->oh_natt_node);
@@ -1490,7 +1490,7 @@ static int fdo_xfrm_del_oh_esp_record(struct fdo_xfrm_sa *sa)
 								sa->oh_esp_class_idx,
 								sa->esp_key,
 								sizeof(sa->esp_key),
-								FMAN_PCD_FE_OWNER_ASK,
+								FMAN_PCD_FE_OWNER_FDO,
 								sa->oh_esp_fe_token) : -ENODEV;
 		if (rc == 0 || rc == -ENOENT || rc == -ESTALE) {
 			list_del_init(&sa->oh_esp_list);
@@ -1552,7 +1552,7 @@ static int fdo_xfrm_oh_esp_program_locked(struct fdo_xfrm_sa *sa,
 		act.egress_mtu = wan_mtu;
 		act.vlan_flags = FMAN_PCD_VLANF_OH_FRAG;
 	}
-	act.flags = FMAN_PCD_FE_OWNER_ASK;
+	act.flags = FMAN_PCD_FE_OWNER_FDO;
 	act.owner_token = tok;
 	ret = fman_pcd_fe_flow_add(fm, STEER_OH_PORT, &act);
 	if (ret) {
@@ -1632,7 +1632,7 @@ static int fdo_xfrm_in_natt_add_locked(struct fdo_xfrm_sa *sa)
 
 	ret = fman_pcd_fe_natt_add(fm, sa->wan_port, root->table_idx,
 				   root->fe_key, root->fe_key_len,
-				   FMAN_PCD_FE_OWNER_ASK, root->fe_token,
+				   FMAN_PCD_FE_OWNER_FDO, root->fe_token,
 				   sa->spi, caam_esp_sa_fqid(sa->sec), &slot);
 	if (ret) {
 		if (root_new)
@@ -1662,7 +1662,7 @@ static int fdo_xfrm_in_natt_del_locked(struct fdo_xfrm_sa *sa)
 		return 0;
 	rc = fm ? fman_pcd_fe_natt_del(fm, sa->wan_port, root->table_idx,
 				       root->fe_key, root->fe_key_len,
-				       FMAN_PCD_FE_OWNER_ASK, root->fe_token,
+				       FMAN_PCD_FE_OWNER_FDO, root->fe_token,
 				       sa->natt_in_slot) : -ENODEV;
 	if (rc == 0 || rc == -ENOENT || rc == -ESTALE) {
 		list_del_init(&sa->esp_list);
@@ -1697,7 +1697,7 @@ static int fdo_xfrm_del_esp_record(struct fdo_xfrm_sa *sa)
 								sa->esp_class_idx,
 								sa->esp_key,
 								sizeof(sa->esp_key),
-								FMAN_PCD_FE_OWNER_ASK,
+								FMAN_PCD_FE_OWNER_FDO,
 								sa->esp_fe_token) : -ENODEV;
 		if (rc == 0 || rc == -ENOENT || rc == -ESTALE) {
 			list_del_init(&sa->esp_list);
@@ -1741,7 +1741,7 @@ static int fdo_xfrm_port_quiesce_scope(u8 hw_port_id, bool include_outbound)
 									 sa->esp_class_idx,
 									 sa->esp_key,
 									 sizeof(sa->esp_key),
-									 FMAN_PCD_FE_OWNER_ASK,
+									 FMAN_PCD_FE_OWNER_FDO,
 									 sa->esp_fe_token) : -ENODEV;
 			if (drc == 0 || drc == -ENOENT || drc == -ESTALE) {
 				list_del_init(&sa->esp_list);
@@ -1843,7 +1843,7 @@ static int fdo_xfrm_port_quiesce_scope(u8 hw_port_id, bool include_outbound)
 									 sa->oh_esp_class_idx,
 									 sa->esp_key,
 									 sizeof(sa->esp_key),
-									 FMAN_PCD_FE_OWNER_ASK,
+									 FMAN_PCD_FE_OWNER_FDO,
 									 sa->oh_esp_fe_token) : -ENODEV;
 			if (drc == 0 || drc == -ENOENT || drc == -ESTALE) {
 				list_del_init(&sa->oh_esp_list);
@@ -1861,7 +1861,7 @@ static int fdo_xfrm_port_quiesce_scope(u8 hw_port_id, bool include_outbound)
 			drc = fm ? fman_pcd_fe_flow_del_identified(fm, STEER_OH_PORT,
 								   root->fe_key,
 								   sizeof(root->fe_key),
-								   FMAN_PCD_FE_OWNER_ASK,
+								   FMAN_PCD_FE_OWNER_FDO,
 								   root->fe_token) : -ENODEV;
 			if (drc == 0 || drc == -ENOENT || drc == -ESTALE) {
 				root->fe_token = 0;
@@ -2151,7 +2151,7 @@ static int fdo_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 			act.key_size = sizeof(sa->esp_key);
 			act.enq_off = enq_off;
 			act.rx_fqid = caam_esp_sa_fqid(sa->sec);
-			act.flags = FMAN_PCD_FE_OWNER_ASK;
+			act.flags = FMAN_PCD_FE_OWNER_FDO;
 			act.owner_token = tok;
 			ret = (fm && enq_off && tok) ?
 				fman_pcd_fe_flow_add(fm, sa->wan_port, &act) : -ENODEV;
@@ -2429,7 +2429,7 @@ static int fdo_xfrm_netdev_event(struct notifier_block *nb, unsigned long event,
 					int drc = fm ? fman_pcd_fe_class_flow_del_identified(
 							fm, STEER_OH_PORT, sa->oh_esp_class_idx,
 							sa->esp_key, sizeof(sa->esp_key),
-							FMAN_PCD_FE_OWNER_ASK,
+							FMAN_PCD_FE_OWNER_FDO,
 							sa->oh_esp_fe_token) : -ENODEV;
 					if (drc == 0 || drc == -ENOENT || drc == -ESTALE) {
 						list_del_init(&sa->oh_esp_list);
@@ -2453,7 +2453,7 @@ static int fdo_xfrm_netdev_event(struct notifier_block *nb, unsigned long event,
 					int drc = fm ? fman_pcd_fe_flow_del_identified(
 							fm, STEER_OH_PORT, root->fe_key,
 							sizeof(root->fe_key),
-							FMAN_PCD_FE_OWNER_ASK,
+							FMAN_PCD_FE_OWNER_FDO,
 							root->fe_token) : -ENODEV;
 					if (drc == 0 || drc == -ENOENT || drc == -ESTALE) {
 						root->fe_token = 0;

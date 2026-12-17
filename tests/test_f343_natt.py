@@ -483,7 +483,7 @@ typedef u32 __be32;
 #define FMAN_PCD_VLANF_NATT_INBOUND (1u << 7)
 #define FMAN_PCD_FE_NATT_MAX_SPI 16
 #define FMAN_PCD_FE_OWNER_MASK 0xfU
-#define FMAN_PCD_FE_OWNER_ASK 1U
+#define FMAN_PCD_FE_OWNER_FDO 1U
 #define FMAN_PCD_FE_OWNER_DEBUGFS 0xfU
 #define FMAN_PCD_FE_MAX_CLASSES 8
 
@@ -602,14 +602,14 @@ int main(void) {{
 
     /* 1. First SPI creates 0x06 record in slot 0 and syncs. */
     trace_reset();
-    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_ASK, 1001, htonl(0x1000), 0x200, &slot) == 0);
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x1000), 0x200, &slot) == 0);
     assert(slot == 0 && stored_flow.live && !strcmp(trace, "AS"));
     assert(op->natt_arr_mask == htons(0x0001));
 
     /* 2. Slots 1..15 set spi_param before dma_wmb(), set natt_arr_mask bit, wmb(), sync(). */
     for (int i = 1; i < 16; i++) {{
         trace_reset();
-        assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_ASK, 1001, htonl(0x1000 + i), 0x200 + i, &slot) == 0);
+        assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x1000 + i), 0x200 + i, &slot) == 0);
         assert(slot == (u8)i && !strcmp(trace, "DWS"));
         assert(op->spi_param[i].spi == htonl(0x1000 + i) && op->spi_param[i].fqid == htonl(0x200 + i));
         assert(be16_to_cpu(op->natt_arr_mask) == ((1u << (i + 1)) - 1));
@@ -618,16 +618,16 @@ int main(void) {{
 
     /* 3. 17th SPI returns -ENOSPC without modifying mask or overflowing spi_param[16]. */
     trace_reset();
-    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_ASK, 1001, htonl(0x9999), 0x999, &slot) == -ENOSPC);
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x9999), 0x999, &slot) == -ENOSPC);
     assert(op->natt_arr_mask == htons(0xffff) && trace_len == 0);
 
     /* 4. Wrong owner_token returns -EEXIST. */
-    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_ASK, 9999, htonl(0x9999), 0x999, &slot) == -EEXIST);
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 9999, htonl(0x9999), 0x999, &slot) == -EEXIST);
 
     /* 5. If fman_fpm_extc_sync fails on delete, mask bit clears + wmb() but spi_param[slot] stays intact. */
     inject_sync_err = -ETIMEDOUT;
     trace_reset();
-    assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_ASK, 1001, 5) == -ETIMEDOUT);
+    assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, 5) == -ETIMEDOUT);
     assert(!strcmp(trace, "WS"));
     assert(be16_to_cpu(op->natt_arr_mask) == (0xffffu ^ (1u << 5)));
     assert(op->spi_param[5].spi == htonl(0x1005) && op->spi_param[5].fqid == htonl(0x205));
@@ -635,22 +635,22 @@ int main(void) {{
 
     /* 6. Successful delete clears bit -> wmb() -> sync() -> zeroes spi_param[slot] -> dma_wmb(). */
     trace_reset();
-    assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_ASK, 1001, 5) == 0);
+    assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, 5) == 0);
     assert(!strcmp(trace, "WSD"));
     assert(op->spi_param[5].spi == 0 && op->spi_param[5].fqid == 0);
 
     /* 7. Next add reuses freed slot 5. */
-    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_ASK, 1001, htonl(0x5555), 0x555, &slot) == 0);
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x5555), 0x555, &slot) == 0);
     assert(slot == 5 && op->spi_param[5].spi == htonl(0x5555));
 
     /* 8. Deleting all remaining 16 slots deletes the FE record when natt_arr_mask hits 0. */
     for (int i = 0; i < 15; i++) {{
         trace_reset();
-        assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_ASK, 1001, (u8)i) == 0);
+        assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, (u8)i) == 0);
         assert(stored_flow.live && !strcmp(trace, "WSD"));
     }}
     trace_reset();
-    assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_ASK, 1001, 15) == 0);
+    assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, 15) == 0);
     assert(!stored_flow.live && !strcmp(trace, "WX"));
     assert(!fake_pcd.fe_lock);
     return 0;

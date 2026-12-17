@@ -1711,7 +1711,7 @@ typedef struct {{ s64 counter; }} atomic64_t;
 #define FDO_FE_KEY_SIZE_G4_ESP 49
 #define FDO_FE_KEY_SIZE_DUAL 50
 #define FMAN_PCD_VLANF_OH_FRAG (1U << 6)
-#define FMAN_PCD_FE_OWNER_ASK 1U
+#define FMAN_PCD_FE_OWNER_FDO 1U
 #define XFRM_DEV_OFFLOAD_FLAG_ACQ 1
 #define XFRM_DEV_OFFLOAD_FLAG_CPU 2
 #define NETDEV_CHANGEMTU 0x0007
@@ -2415,7 +2415,7 @@ typedef uint32_t __be32;
 #define FDO_IPSEC_MAX_WAN_MTU 1902U
 #define STEER_OH_PORT 0x05
 #define FMAN_PCD_VLANF_OH_FRAG (1U << 6)
-#define FMAN_PCD_FE_OWNER_ASK 1U
+#define FMAN_PCD_FE_OWNER_FDO 1U
 #define fdo_pr_warn(...) ((void)0)
 
 struct udphdr {{ __be16 source, dest, len, check; }};
@@ -2785,7 +2785,7 @@ typedef struct {{ int counter; }} atomic_t;
 #define XFRM_STATE_AF_UNSPEC 32
 #define XFRM_DEV_OFFLOAD_FLAG_ACQ 1
 #define XFRM_DEV_OFFLOAD_FLAG_CPU 2
-#define FMAN_PCD_FE_OWNER_ASK 1U
+#define FMAN_PCD_FE_OWNER_FDO 1U
 #define QMAN_FQ_FLAG_TO_DCPORTAL 4
 
 static inline void put_unaligned_be16(u16 val, void *p) {{
@@ -3171,7 +3171,7 @@ typedef uint32_t __be32;
 #define FDO_IPSEC_MAX_WAN_MTU 1902U
 #define STEER_OH_PORT 0x05
 #define FMAN_PCD_VLANF_OH_FRAG (1U << 6)
-#define FMAN_PCD_FE_OWNER_ASK 1U
+#define FMAN_PCD_FE_OWNER_FDO 1U
 #define fdo_pr_warn(...) ((void)0)
 
 struct udphdr {{ __be16 source, dest, len, check; }};

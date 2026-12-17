@@ -22,7 +22,7 @@ typedef uint64_t u64;
 #define FDO_BRIDGE_K_DA 0
 #define FDO_BRIDGE_REC_MAX 2048
 #define FDO_BRIDGE_AGE_PERIOD 5
-#define FMAN_PCD_FE_OWNER_ASK 0
+#define FMAN_PCD_FE_OWNER_FDO 0
 #define GFP_KERNEL 0
 #define READ_ONCE(x) (x)
 #define WRITE_ONCE(x, v) ((x) = (v))
@@ -277,7 +277,7 @@ static int fman_pcd_fe_flow_del_identified(struct fman *fm, u8 port,
 					  u64 token)
 {
 	assert(fm == &fman && port == 0x10 && len == FMAN_PCD_FE_L2_DA_KEY_SIZE);
-	assert(hardware.lock.held && owner == FMAN_PCD_FE_OWNER_ASK && token);
+	assert(hardware.lock.held && owner == FMAN_PCD_FE_OWNER_FDO && token);
 	deletes++;
 	if (delete_result)
 		return delete_result;
@@ -295,7 +295,7 @@ static int fman_pcd_fe_flow_get_stats_identified(struct fman *fm, u8 port,
 						u32 *ts)
 {
 	assert(fm == &fman && port == 0x10 && len == FMAN_PCD_FE_L2_DA_KEY_SIZE);
-	assert(hardware.lock.held && owner == FMAN_PCD_FE_OWNER_ASK && token);
+	assert(hardware.lock.held && owner == FMAN_PCD_FE_OWNER_FDO && token);
 	if (!live_present || memcmp(live_key, key, sizeof(live_key)))
 		return -ENOENT;
 	if (live_token != token)

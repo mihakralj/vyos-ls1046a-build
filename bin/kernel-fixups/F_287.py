@@ -28,8 +28,8 @@ static int fman_pcd_ehash_debug_clear(struct fman_pcd *pcd)
 
 EDITS = [
     (HEADER,
-     "#define FMAN_PCD_FE_OWNER_ASK\t\t0x00U\t/* ask.ko, debugfs, legacy */\n",
-     "#define FMAN_PCD_FE_OWNER_ASK\t\t0x00U\t/* ask.ko, legacy */\n"),
+     "#define FMAN_PCD_FE_OWNER_FDO\t\t0x00U\t/* fdo.ko, debugfs, legacy */\n",
+     "#define FMAN_PCD_FE_OWNER_FDO\t\t0x00U\t/* fdo.ko, legacy */\n"),
     (HEADER,
      "#define FMAN_PCD_FE_OWNER_WGFP\t\t0x03U\t/* dpaa_wgfp */\n",
      "#define FMAN_PCD_FE_OWNER_WGFP\t\t0x03U\t/* dpaa_wgfp */\n"
@@ -41,7 +41,7 @@ EDITS = [
      "\t\t\t\t   const u8 *key, u8 key_size, u32 owner);\n\n"
      "/* F-230: debugfs fe_flow add path never performs NAT; T-M6-8d adds an\n"),
     (PCD,
-     "\t\t\t\t      FMAN_PCD_FE_OWNER_ASK, 0);\n",
+     "\t\t\t\t      FMAN_PCD_FE_OWNER_FDO, 0);\n",
      "\t\t\t\t      FMAN_PCD_FE_OWNER_DEBUGFS, 0);\n"),
     (PCD,
      "static int fman_pcd_fe_flow_show(struct seq_file *s, void *unused)\n",

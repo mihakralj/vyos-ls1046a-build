@@ -1310,7 +1310,7 @@ def main() -> None:
         )
         (path / "fman_debugfs_owner_body.h").write_text(debugfs)
         owner_constants = []
-        for owner in ("MASK", "ASK", "FLOWER", "NTUPLE", "WGFP", "DEBUGFS"):
+        for owner in ("MASK", "FDO", "ASK", "FLOWER", "NTUPLE", "WGFP", "DEBUGFS"):
             match = re.search(
                 rf"(?m)^#define FMAN_PCD_FE_OWNER_{owner}\b[^\n]*",
                 pcd_header,
