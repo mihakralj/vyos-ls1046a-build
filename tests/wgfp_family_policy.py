@@ -1,7 +1,7 @@
 """WireGuard fast path family policy: no WireGuard setting, the ports' `offload ipv4|ipv6` decide.
 
-Runs dpaa_wgfp_family_ok() (dpaa_wgfp.c) and ask.ko's provider ask_hw_wgfp_family()
-(ask_hw.c) under ASan/UBSan against mocks, and checks that fastpath.c applies the policy
+Runs dpaa_wgfp_family_ok() (dpaa_wgfp.c) and ask.ko's provider fdo_hw_wgfp_family()
+(fdo_hw.c) under ASan/UBSan against mocks, and checks that fastpath.c applies the policy
 at learning (ingress port, inner family), in both outer templates (port under the tunnel,
 outer family) and in the aging pass (a family dropped from a port withdraws its flows).
 """
@@ -15,7 +15,7 @@ pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
 WGFP = ROOT / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_wgfp.c"
 FASTPATH = ROOT / "kernel/common/files/drivers/net/wireguard/fastpath.c"
-ASKHW = ROOT / "kernel/ask/oot-modules/ask/ask_hw.c"
+ASKHW = ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
 HDR = ROOT / "kernel/common/files/include/linux/fsl/dpaa_wgfp.h"
 
 HARNESS = r"""
@@ -44,13 +44,13 @@ static struct net_device *vlan_dev_real_dev(struct net_device *d) { return d->re
 static struct fman_port *dpaa_get_rx_fman_port(struct net_device *d)
 { if (!d->dpaa) return NULL; ports[d->port_id].id = d->port_id; return &ports[d->port_id]; }
 static u8 fman_port_get_id(struct fman_port *p) { return p->id; }
-static unsigned long ask_hw_port_l2[4];
-static unsigned long ask_hw_port_l2_only[4];
+static unsigned long fdo_hw_port_l2[4];
+static unsigned long fdo_hw_port_l2_only[4];
 static bool test_bit(unsigned int n, const unsigned long *b) { return b[n / 64] >> (n % 64) & 1; }
-static u8 ask_hw_port_family[64];
-static u8 ask_hw_port_family_get(u8 id) { return id < 64 ? ask_hw_port_family[id] : 0; }
+static u8 fdo_hw_port_family[64];
+static u8 fdo_hw_port_family_get(u8 id) { return id < 64 ? fdo_hw_port_family[id] : 0; }
 static bool policy_fenced;
-static bool ask_flow_policy_admission_fenced(void) { return policy_fenced; }
+static bool fdo_flow_policy_admission_fenced(void) { return policy_fenced; }
 @DEFS@
 @WGFP@
 @ASK@
@@ -63,26 +63,26 @@ int main(void)
 
 	/* no provider (ask.ko not loaded): nothing admitted */
 	CHECK(!dpaa_wgfp_family_ok(&eth3, AF_INET));
-	dpaa_wgfp_set_family_policy(ask_hw_wgfp_family);
-	ask_hw_port_family[0x10] = ASK_FAM_V4;
-	ask_hw_port_family[0x11] = ASK_FAM_V4 | ASK_FAM_V6;
+	dpaa_wgfp_set_family_policy(fdo_hw_wgfp_family);
+	fdo_hw_port_family[0x10] = ASK_FAM_V4;
+	fdo_hw_port_family[0x11] = ASK_FAM_V4 | ASK_FAM_V6;
 	CHECK(dpaa_wgfp_family_ok(&eth3, AF_INET) && !dpaa_wgfp_family_ok(&eth3, AF_INET6));
 	CHECK(dpaa_wgfp_family_ok(&eth4, AF_INET) && dpaa_wgfp_family_ok(&eth4, AF_INET6));
 	CHECK(dpaa_wgfp_family_ok(&vif, AF_INET) && !dpaa_wgfp_family_ok(&vif, AF_INET6));	/* vif -> eth3 */
 	CHECK(!dpaa_wgfp_family_ok(&lo, AF_INET));	/* not a DPAA port */
 	CHECK(!dpaa_wgfp_family_ok(NULL, AF_INET));
 	CHECK(!dpaa_wgfp_family_ok(&eth4, 0));		/* unknown family */
-	ask_hw_port_l2[0] |= 1ul << 0x11;		/* G5b mixed-profile bridge IRB: routed WGFP allowed */
+	fdo_hw_port_l2[0] |= 1ul << 0x11;		/* G5b mixed-profile bridge IRB: routed WGFP allowed */
 	CHECK(dpaa_wgfp_family_ok(&eth4, AF_INET));
-	ask_hw_port_l2_only[0] |= 1ul << 0x11;		/* pure L2_DA port: no routed WGFP */
+	fdo_hw_port_l2_only[0] |= 1ul << 0x11;		/* pure L2_DA port: no routed WGFP */
 	CHECK(!dpaa_wgfp_family_ok(&eth4, AF_INET));
-	ask_hw_port_l2[0] = 0;
-	ask_hw_port_l2_only[0] = 0;
+	fdo_hw_port_l2[0] = 0;
+	fdo_hw_port_l2_only[0] = 0;
 	policy_fenced = true;				/* policy revocation fence blocks WGFP */
 	CHECK(!dpaa_wgfp_family_ok(&eth4, AF_INET) && !dpaa_wgfp_family_ok(&eth4, AF_INET6));
 	policy_fenced = false;
 	CHECK(dpaa_wgfp_family_ok(&eth4, AF_INET));
-	ask_hw_port_family[0x10] = 0;			/* offload removed from the port */
+	fdo_hw_port_family[0x10] = 0;			/* offload removed from the port */
 	CHECK(!dpaa_wgfp_family_ok(&eth3, AF_INET));
 	dpaa_wgfp_set_family_policy(NULL);		/* ask.ko unload waits for callers */
 	CHECK(syncs == 1 && !dpaa_wgfp_family_ok(&eth4, AF_INET) && rcu_depth == 0);
@@ -106,7 +106,7 @@ def test_family_policy_admission(tmp_path):
     body = "static dpaa_wgfp_family_fn __rcu wgfp_family_fn;\n" + \
         extract(wgfp, "void dpaa_wgfp_set_family_policy(dpaa_wgfp_family_fn fn)\n{\n") + \
         extract(wgfp, "bool dpaa_wgfp_family_ok(struct net_device *dev, u8 family)\n{\n")
-    provider = extract(ask, "static u8 ask_hw_wgfp_family(struct net_device *dev)\n{\n")
+    provider = extract(ask, "static u8 fdo_hw_wgfp_family(struct net_device *dev)\n{\n")
     c = tmp_path / "policy.c"
     c.write_text(HARNESS.replace("@DEFS@", defs).replace("@WGFP@", body).replace("@ASK@", provider))
     exe = tmp_path / "policy"
@@ -131,5 +131,5 @@ def test_policy_wired_everywhere():
     assert re.search(r"if \(!family\) \{\s*fl->del = true;", age_chunk)
     add = extract(WGFP.read_text(), "int dpaa_wgfp_flow_add(struct net_device *in, const struct dpaa_wgfp_tuple *t,")
     assert add.index("dpaa_wgfp_family_ok(in, t->family)") < add.index("wgfp_fm_port(")
-    ready = extract(ASKHW.read_text(), "void ask_hw_set_ready(bool ready)\n{\n")
-    assert ready.index("dpaa_wgfp_set_family_policy(NULL)") < ready.index("WRITE_ONCE(ask_hw_ready")
+    ready = extract(ASKHW.read_text(), "void fdo_hw_set_ready(bool ready)\n{\n")
+    assert ready.index("dpaa_wgfp_set_family_policy(NULL)") < ready.index("WRITE_ONCE(fdo_hw_ready")

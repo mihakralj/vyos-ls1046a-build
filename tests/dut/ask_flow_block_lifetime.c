@@ -19,10 +19,10 @@ static long atomic64_inc_return(atomic64_t *v) { return ++v->counter; }
 #define GFP_KERNEL 0
 #define THIS_MODULE NULL
 #define WRITE_ONCE(x, v) ((x) = (v))
-#define ask_pr_dbg(...) ((void)0)
-#define ask_pr_warn(...) ((void)0)
-#define ask_pr_info(...) ((void)0)
-#define ask_pr_err(...) ((void)0)
+#define fdo_pr_dbg(...) ((void)0)
+#define fdo_pr_warn(...) ((void)0)
+#define fdo_pr_info(...) ((void)0)
+#define fdo_pr_err(...) ((void)0)
 #define pr_info_ratelimited(...) ((void)0)
 #define EXPORT_SYMBOL_GPL(x)
 #define DEFINE_SPINLOCK(name) int name
@@ -119,13 +119,13 @@ static LIST_HEAD(indirect_blocks);
 static int module_refs, priv_allocs, callback_allocs;
 static int stats_zero[8], unbinds, cleanup_calls;
 static bool module_live = true, fail_private_alloc, fail_callback_alloc;
-static u8 ask_flow_first_pid = 0x10;
+static u8 fdo_flow_first_pid = 0x10;
 struct xarray { int id; };
-static struct xarray ask_offload_first_seen;
+static struct xarray fdo_offload_first_seen;
 static int first_seen_destroys;
 static void xa_destroy(struct xarray *xa)
 {
-	assert(xa == &ask_offload_first_seen);
+	assert(xa == &fdo_offload_first_seen);
 	first_seen_destroys++;
 }
 /* Linux 7.x typed allocators (kzalloc_obj & co.) over the mock kzalloc. */
@@ -223,28 +223,28 @@ static void flow_indr_block_cb_remove(struct flow_block_cb *cb,
 	list_del(&cb->indr.list);
 	flow_block_cb_remove(cb, bo);
 }
-static struct net_device *ask_flow_block_priv_dev(void *priv);
-static int ask_flow_offload_setup_tc_block_cb(enum tc_setup_type type,
+static struct net_device *fdo_flow_block_priv_dev(void *priv);
+static int fdo_flow_offload_setup_tc_block_cb(enum tc_setup_type type,
 					     void *data, void *priv)
 {
-	return ask_flow_block_priv_dev(priv) ? 0 : -ENODEV;
+	return fdo_flow_block_priv_dev(priv) ? 0 : -ENODEV;
 }
-static int ask_dpaa_get_fman_port_id(struct net_device *dev, u8 *pid)
+static int fdo_dpaa_get_fman_port_id(struct net_device *dev, u8 *pid)
 {
 	*pid = dev->ifindex;
 	return 0;
 }
 static int withdraws, withdraws_at_port_unbind;
-static int ask_hw_port_unbind(u8 pid)
+static int fdo_hw_port_unbind(u8 pid)
 {
 	unbinds++;
 	withdraws_at_port_unbind = withdraws;
 	return 0;
 }
-struct ask_flow_block_priv;
-static void ask_flow_block_withdraw(struct ask_flow_block_priv *p);
-static void ask_port_stats_zero(int ifindex) { stats_zero[ifindex]++; }
-static const int ask_flow_offload_ops;
+struct fdo_flow_block_priv;
+static void fdo_flow_block_withdraw(struct fdo_flow_block_priv *p);
+static void fdo_port_stats_zero(int ifindex) { stats_zero[ifindex]++; }
+static const int fdo_flow_offload_ops;
 static void dpaa_unregister_flow_offload_handler(const void *ops) {}
 typedef int (*indr_cb_t)(struct net_device *, struct Qdisc *, void *,
 			enum tc_setup_type, void *, void *,
@@ -282,10 +282,10 @@ static void flow_indr_dev_unregister(indr_cb_t cb, void *priv,
 #include "ask_flow_block_body.h"
 
 /* UNBIND must withdraw this block's flows after REPLACE is gated off. */
-static void ask_flow_block_withdraw(struct ask_flow_block_priv *p)
+static void fdo_flow_block_withdraw(struct fdo_flow_block_priv *p)
 {
 	assert(p->dev && p->id);
-	assert(!ask_flow_block_priv_bound(p));
+	assert(!fdo_flow_block_priv_bound(p));
 	withdraws++;
 }
 
@@ -326,10 +326,10 @@ static int setup(struct flow_block *block, struct net_device *dev,
 
 	init_list(&bo.cb_list);
 	if (indirect)
-		rc = ask_flow_indr_setup_cb(dev, &sch, NULL, indirect_type, &bo,
+		rc = fdo_flow_indr_setup_cb(dev, &sch, NULL, indirect_type, &bo,
 					    block, table_cleanup);
 	else
-		rc = ask_flow_offload_setup_tc(dev, &bo);
+		rc = fdo_flow_offload_setup_tc(dev, &bo);
 	if (!rc)
 		apply_callbacks(&bo);
 	else
@@ -344,8 +344,8 @@ static void bind_existing(void)
 static void assert_empty(void)
 {
 	assert(!module_refs && !priv_allocs && !callback_allocs && !netdev_refs);
-	assert(list_empty(&ask_flow_block_priv_list));
-	assert(list_empty(&ask_flow_block_cb_list));
+	assert(list_empty(&fdo_flow_block_priv_list));
+	assert(list_empty(&fdo_flow_block_cb_list));
 	assert(list_empty(&indirect_blocks));
 }
 
@@ -362,38 +362,38 @@ static bool hw_ready;
 		init_calls[slot]++; return fail_init == slot ? -EIO : 0; \
 	} \
 	static void name##_exit(void) { exit_calls[slot]++; }
-SUBSYSTEM(ask_hw, HW)
-SUBSYSTEM(ask_stats, STATS)
-SUBSYSTEM(ask_flow, FLOW)
-SUBSYSTEM(ask_neigh, NEIGH)
-SUBSYSTEM(ask_bridge, BRIDGE)
-SUBSYSTEM(ask_op, OP)
-SUBSYSTEM(ask_caam, CAAM)
-static void ask_xfrm_attach(void) {}
-SUBSYSTEM(ask_debugfs, DEBUGFS)
-SUBSYSTEM(ask_flow_offload, OFFLOAD)
-static int ask_genl_register(void)
+SUBSYSTEM(fdo_hw, HW)
+SUBSYSTEM(fdo_stats, STATS)
+SUBSYSTEM(fdo_flow, FLOW)
+SUBSYSTEM(fdo_neigh, NEIGH)
+SUBSYSTEM(fdo_bridge, BRIDGE)
+SUBSYSTEM(fdo_op, OP)
+SUBSYSTEM(fdo_caam, CAAM)
+static void fdo_xfrm_attach(void) {}
+SUBSYSTEM(fdo_debugfs, DEBUGFS)
+SUBSYSTEM(fdo_flow_offload, OFFLOAD)
+static int fdo_genl_register(void)
 {
 	init_calls[GENL]++;
 	return fail_init == GENL ? -EIO : 0;
 }
-static void ask_genl_unregister(void) { exit_calls[GENL]++; }
-static int ask_flow_offload_register(void)
+static void fdo_genl_unregister(void) { exit_calls[GENL]++; }
+static int fdo_flow_offload_register(void)
 {
 	init_calls[REGISTER]++;
 	return fail_init == REGISTER ? -EIO : 0;
 }
-static void ask_hw_set_ready(bool ready) { hw_ready = ready; }
-/* adaptive RX alignment (4d4db7a1): started last in ask_init(), stopped first in ask_exit() */
+static void fdo_hw_set_ready(bool ready) { hw_ready = ready; }
+/* adaptive RX alignment (4d4db7a1): started last in fdo_init(), stopped first in fdo_exit() */
 static bool align_running;
-static void ask_align_start(void) { assert(!align_running); align_running = true; }
-static void ask_align_stop(void) { align_running = false; }
-/* ask_ctrl_wq (63f84dd2) then ask_walk_wq (A448): allocated first in ask_init(),
- * destroyed on every unwind and in ask_exit() */
+static void fdo_align_start(void) { assert(!align_running); align_running = true; }
+static void fdo_align_stop(void) { align_running = false; }
+/* fdo_ctrl_wq (63f84dd2) then fdo_walk_wq (A448): allocated first in fdo_init(),
+ * destroyed on every unwind and in fdo_exit() */
 #define WQ_UNBOUND 0x2
 #define WQ_HIGHPRI 0x10
 struct workqueue_struct { int flags; bool live; };
-static struct workqueue_struct the_wqs[2], *ask_ctrl_wq, *ask_walk_wq;
+static struct workqueue_struct the_wqs[2], *fdo_ctrl_wq, *fdo_walk_wq;
 static int live_wqs;
 static bool fail_wq;
 static int fail_wq_at = -1;
@@ -426,28 +426,28 @@ int main(int argc, char **argv)
 	if (strcmp(argv[1], "registration-failure"))
 		assert(!actual_provider_register());
 	if (!strcmp(argv[1], "native-identity")) {
-		struct ask_flow_block_priv *pa, *pb;
+		struct fdo_flow_block_priv *pa, *pb;
 
 		assert(!setup(&first, &a, false, FLOW_BLOCK_BIND));
 		assert(!setup(&first, &b, false, FLOW_BLOCK_BIND));
 		assert(module_refs == 2);
 		pa = flow_block_cb_priv(flow_block_cb_lookup(&first,
-			ask_flow_offload_setup_tc_block_cb, &a));
+			fdo_flow_offload_setup_tc_block_cb, &a));
 		pb = flow_block_cb_priv(flow_block_cb_lookup(&first,
-			ask_flow_offload_setup_tc_block_cb, &b));
+			fdo_flow_offload_setup_tc_block_cb, &b));
 		/* Owner ids are distinct, nonzero and never the orphan id. */
-		assert(ask_flow_block_priv_bound(pa) && ask_flow_block_priv_bound(pb));
+		assert(fdo_flow_block_priv_bound(pa) && fdo_flow_block_priv_bound(pb));
 		assert(pa->id && pb->id && pa->id != pb->id);
-		assert(!ask_flow_block_priv_bound(NULL));
+		assert(!fdo_flow_block_priv_bound(NULL));
 		assert(!setup(&first, &a, false, FLOW_BLOCK_UNBIND));
 		assert(withdraws == 1);
 		assert(flow_block_cb_lookup(&first,
-			ask_flow_offload_setup_tc_block_cb, &b));
-		assert(module_refs == 1 && ask_flow_first_pid == 0x10);
+			fdo_flow_offload_setup_tc_block_cb, &b));
+		assert(module_refs == 1 && fdo_flow_first_pid == 0x10);
 		assert(!first_seen_destroys);
 		assert(setup(&first, &a, false, FLOW_BLOCK_UNBIND) == -ENOENT);
 		assert(!setup(&first, &b, false, FLOW_BLOCK_UNBIND));
-		assert(ask_flow_first_pid == 0xff);
+		assert(fdo_flow_first_pid == 0xff);
 		/* last unbind drops first-seen stamps of flows that never reach DESTROY */
 		assert(first_seen_destroys == 1);
 		assert(withdraws == 2);
@@ -456,12 +456,12 @@ int main(int argc, char **argv)
 		assert(!setup(&second, &a, false, FLOW_BLOCK_BIND));
 		assert(!setup(&first, &a, false, FLOW_BLOCK_UNBIND));
 		assert(!stats_zero[a.ifindex] && !unbinds);
-		assert(ask_flow_first_pid == 0x10 && !first_seen_destroys);
+		assert(fdo_flow_first_pid == 0x10 && !first_seen_destroys);
 		assert(!setup(&second, &a, false, FLOW_BLOCK_UNBIND));
 		assert(stats_zero[a.ifindex] == 1 && unbinds == 1);
 		/* Both blocks withdrew before the last one released the port. */
 		assert(withdraws == 2 && withdraws_at_port_unbind == 2);
-		assert(ask_flow_first_pid == 0xff && first_seen_destroys == 1);
+		assert(fdo_flow_first_pid == 0xff && first_seen_destroys == 1);
 	} else if (!strcmp(argv[1], "duplicate-bind")) {
 		assert(!setup(&first, &a, false, FLOW_BLOCK_BIND));
 		assert(setup(&first, &a, false, FLOW_BLOCK_BIND) == -EEXIST);
@@ -512,14 +512,14 @@ int main(int argc, char **argv)
 	} else if (!strcmp(argv[1], "registration-failure")) {
 		fail_indirect_register = true;
 		assert(actual_provider_register() == -EIO);
-		assert(!ask_flow_offload_registered);
+		assert(!fdo_flow_offload_registered);
 		assert_empty();
 		fail_indirect_register = false;
 		existing_block = &first;
 		existing_dev = &a;
 		fail_backend_register = true;
 		assert(actual_provider_register() == -EIO);
-		assert(!ask_flow_offload_registered && cleanup_calls == 1);
+		assert(!fdo_flow_offload_registered && cleanup_calls == 1);
 		assert(list_empty(&first.cb_list));
 		assert_empty();
 		fail_backend_register = false;
@@ -534,8 +534,8 @@ int main(int argc, char **argv)
 			memset(init_calls, 0, sizeof(init_calls));
 			memset(exit_calls, 0, sizeof(exit_calls));
 			fail_init = failure;
-			assert(ask_init() == -EIO && !hw_ready && !align_running);
-			assert(!live_wqs && !ask_ctrl_wq && !ask_walk_wq);
+			assert(fdo_init() == -EIO && !hw_ready && !align_running);
+			assert(!live_wqs && !fdo_ctrl_wq && !fdo_walk_wq);
 			/* No callback registration before all fallible setup passes. */
 			assert(init_calls[REGISTER] == (failure == REGISTER));
 			for (int i = 0; i < failure; i++)
@@ -545,20 +545,20 @@ int main(int argc, char **argv)
 		fail_init = -1;
 		memset(init_calls, 0, sizeof(init_calls));
 		fail_wq = true;
-		assert(ask_init() == -ENOMEM && !live_wqs);
+		assert(fdo_init() == -ENOMEM && !live_wqs);
 		for (int i = 0; i <= REGISTER; i++)
 			assert(!init_calls[i]);
 		fail_wq = false;
 		fail_wq_at = 1;
-		assert(ask_init() == -ENOMEM && !live_wqs && !ask_ctrl_wq);
+		assert(fdo_init() == -ENOMEM && !live_wqs && !fdo_ctrl_wq);
 		for (int i = 0; i <= REGISTER; i++)
 			assert(!init_calls[i]);
 		fail_wq_at = -1;
-		assert(!ask_init() && hw_ready && align_running);
-		assert(live_wqs == 2 && ask_ctrl_wq == &the_wqs[0] && ask_walk_wq == &the_wqs[1]);
+		assert(!fdo_init() && hw_ready && align_running);
+		assert(live_wqs == 2 && fdo_ctrl_wq == &the_wqs[0] && fdo_walk_wq == &the_wqs[1]);
 		assert(the_wqs[0].flags == (WQ_UNBOUND | WQ_HIGHPRI) && the_wqs[1].flags == WQ_UNBOUND);
-		ask_exit();
-		assert(!hw_ready && !align_running && !live_wqs && !ask_ctrl_wq && !ask_walk_wq);
+		fdo_exit();
+		assert(!hw_ready && !align_running && !live_wqs && !fdo_ctrl_wq && !fdo_walk_wq);
 	} else {
 		abort();
 	}

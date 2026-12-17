@@ -1,11 +1,11 @@
-"""Host test for the queues of IPsec steering in ask_xfrm.c."""
+"""Host test for the queues of IPsec steering in fdo_xfrm.c."""
 
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
-SRC = Path(__file__).resolve().parents[1] / "kernel/ask/oot-modules/ask/ask_xfrm.c"
+SRC = Path(__file__).resolve().parents[1] / "kernel/fdo/oot-modules/fdo/fdo_xfrm.c"
 
 HARNESS = r"""
 #include <assert.h>
@@ -44,12 +44,12 @@ int main(void)
 	struct qman_fq fq = { 0 };
 
 	/* QMan maps the queue object for DMA when Context A is set: not possible for a static one */
-	assert(!ask_steer_fq(&fq, 0, 1, 0, 0, false, 0));
+	assert(!fdo_steer_fq(&fq, 0, 1, 0, 0, false, 0));
 	assert(last.we_mask == (QM_INITFQ_WE_FQCTRL | QM_INITFQ_WE_DESTWQ));
 	assert(last.fqd.fq_ctrl == QM_FQCTRL_PREFERINCACHE);
-	assert(!ask_steer_fq(&fq, QMAN_FQ_FLAG_TO_DCPORTAL, 1, 0xa000000200000000ULL, 0x77, false, 0));
+	assert(!fdo_steer_fq(&fq, QMAN_FQ_FLAG_TO_DCPORTAL, 1, 0xa000000200000000ULL, 0x77, false, 0));
 	assert(last.we_mask == 15 && last.fqd.a == 0xa000000200000000ULL && last.fqd.context_b == 0x77);
-	assert(!ask_steer_fq(&fq, 0, 1, 0, 0, true, 42));
+	assert(!fdo_steer_fq(&fq, 0, 1, 0, 0, true, 42));
 	assert(last.we_mask == (QM_INITFQ_WE_FQCTRL | QM_INITFQ_WE_DESTWQ | QM_INITFQ_WE_CGID));
 	assert(last.fqd.fq_ctrl == (QM_FQCTRL_PREFERINCACHE | QM_FQCTRL_CGE) && last.fqd.cgid == 42);
 
@@ -67,7 +67,7 @@ def function(src: str, head: str) -> str:
 def test_ask_steer():
     src = SRC.read_text()
     with tempfile.TemporaryDirectory() as d:
-        Path(d, "fq.h").write_text(function(src, "static int ask_steer_fq("))
+        Path(d, "fq.h").write_text(function(src, "static int fdo_steer_fq("))
         Path(d, "t.c").write_text(HARNESS)
         subprocess.run(["gcc", "-Wall", "-Werror", "-o", f"{d}/t", f"{d}/t.c"], check=True)
         subprocess.run([f"{d}/t"], check=True)

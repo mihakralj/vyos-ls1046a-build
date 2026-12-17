@@ -11,7 +11,7 @@ import re
 import pytest
 
 pytestmark = pytest.mark.host
-ASK = Path(__file__).resolve().parents[1] / "kernel/ask/oot-modules/ask"
+ASK = Path(__file__).resolve().parents[1] / "kernel/fdo/oot-modules/fdo"
 
 SUCCESS_PATH = [
     "PR14z19 IIF override",
@@ -30,15 +30,15 @@ def fn_body(src, name):
 
 
 def test_success_path_prints_are_debug():
-    src = (ASK / "ask_flow_offload.c").read_text()
+    src = (ASK / "fdo_flow_offload.c").read_text()
     for msg in SUCCESS_PATH:
         calls = re.findall(r"(\w+)\(\s*\"[^\"]*%s" % re.escape(msg), src)
         assert calls, msg
-        assert set(calls) == {"ask_pr_dbg"}, (msg, calls)
+        assert set(calls) == {"fdo_pr_dbg"}, (msg, calls)
 
 
-@pytest.mark.parametrize("fn", ["ask_flow_gen_current", "ask_flow_gen_is_current"])
+@pytest.mark.parametrize("fn", ["fdo_flow_gen_current", "fdo_flow_gen_is_current"])
 def test_gen_reads_are_lockless(fn):
-    body = fn_body((ASK / "ask_flow.c").read_text(), fn)
+    body = fn_body((ASK / "fdo_flow.c").read_text(), fn)
     assert "xa_load(&t->gen_by_cookie" in body
     assert "xa_lock" not in body and "xa_unlock" not in body

@@ -28,8 +28,8 @@ static void atomic_set(atomic_t *a, int v) { a->counter = v; }
 #define WRITE_ONCE(x, v) ((x) = (v))
 #define min_t(type, a, b) ((type)(a) < (type)(b) ? (type)(a) : (type)(b))
 #define ETH_ALEN 6
-#define ASK_FLOW_L3_IPV4 0
-#define ASK_FLOW_L3_IPV6 1
+#define FDO_FLOW_L3_IPV4 0
+#define FDO_FLOW_L3_IPV6 1
 #define ASK_NATF_DNAT 2
 #define GFP_ATOMIC 0
 #define pr_info(...) do { } while (0)
@@ -108,10 +108,10 @@ static bool schedule_delayed_work(struct delayed_work *dw, unsigned long d)
 }
 /* control work runs on a dedicated ASK queue, never the system queue */
 struct workqueue_struct { int id; };
-/* A448: the full-table flush workers run on the nice-0 ask_walk_wq */
-static struct workqueue_struct walk_wq_storage, *ask_walk_wq = &walk_wq_storage;
-#define queue_work(wq, w) (assert((wq) == ask_walk_wq), schedule_work(w))
-#define queue_delayed_work(wq, w, d) (assert((wq) == ask_walk_wq), schedule_delayed_work(w, d))
+/* A448: the full-table flush workers run on the nice-0 fdo_walk_wq */
+static struct workqueue_struct walk_wq_storage, *fdo_walk_wq = &walk_wq_storage;
+#define queue_work(wq, w) (assert((wq) == fdo_walk_wq), schedule_work(w))
+#define queue_delayed_work(wq, w, d) (assert((wq) == fdo_walk_wq), schedule_delayed_work(w, d))
 
 static int alloc_fail_after = -1;
 static int alloc_calls;
@@ -141,7 +141,7 @@ static void kfree(void *p)
 	free(p);
 }
 
-struct ask_flow_key {
+struct fdo_flow_key {
 	u8 l3_proto;
 	u8 l4_proto;
 	u8 nat_flags;
@@ -152,7 +152,7 @@ struct ask_flow_key {
 	u8 next_hop_mac[ETH_ALEN];
 };
 
-struct ask_flow {
+struct fdo_flow {
 	bool present;
 	bool tombstoned;
 	bool hw_backed;
@@ -160,21 +160,21 @@ struct ask_flow {
 	u64 fe_token;
 	u64 generation;
 	u32 oif;
-	struct ask_flow_key key;
+	struct fdo_flow_key key;
 };
 
-struct ask_flow_table { int unused; };
-static struct ask_flow_table default_table;
-static struct ask_flow_table *ask_flow_default_table(void) { return &default_table; }
+struct fdo_flow_table { int unused; };
+static struct fdo_flow_table default_table;
+static struct fdo_flow_table *fdo_flow_default_table(void) { return &default_table; }
 
 #define MAX_FLOWS 8
-static struct ask_flow flows[MAX_FLOWS];
+static struct fdo_flow flows[MAX_FLOWS];
 static int withdraw_rc_by_cookie[16];
 static int withdraw_calls;
-static DEFINE_MUTEX(ask_flow_lifecycle_lock);
+static DEFINE_MUTEX(fdo_flow_lifecycle_lock);
 
-static int ask_flow_walk(struct ask_flow_table *t,
-			 int (*fn)(struct ask_flow *, void *), void *arg)
+static int fdo_flow_walk(struct fdo_flow_table *t,
+			 int (*fn)(struct fdo_flow *, void *), void *arg)
 {
 	unsigned int i;
 
@@ -189,16 +189,16 @@ static int ask_flow_walk(struct ask_flow_table *t,
 	}
 	return 0;
 }
-static int ask_flow_walk_resched(struct ask_flow_table *t,
-				 int (*fn)(struct ask_flow *, void *), void *arg,
+static int fdo_flow_walk_resched(struct fdo_flow_table *t,
+				 int (*fn)(struct fdo_flow *, void *), void *arg,
 				 struct mutex *removal_lock)
 {
 	lockdep_assert_held(removal_lock);
-	return ask_flow_walk(t, fn, arg);
+	return fdo_flow_walk(t, fn, arg);
 }
 static void cond_resched(void) { }
 
-static struct ask_flow *ask_flow_lookup(struct ask_flow_table *t, u64 cookie)
+static struct fdo_flow *fdo_flow_lookup(struct fdo_flow_table *t, u64 cookie)
 {
 	unsigned int i;
 
@@ -208,10 +208,10 @@ static struct ask_flow *ask_flow_lookup(struct ask_flow_table *t, u64 cookie)
 	return NULL;
 }
 
-static bool ask_flow_gen_tombstone_if_current(struct ask_flow_table *t,
+static bool fdo_flow_gen_tombstone_if_current(struct fdo_flow_table *t,
 					      u64 cookie, u64 gen)
 {
-	struct ask_flow *f = ask_flow_lookup(t, cookie);
+	struct fdo_flow *f = fdo_flow_lookup(t, cookie);
 
 	if (!f || f->generation != gen || f->tombstoned)
 		return false;
@@ -219,15 +219,15 @@ static bool ask_flow_gen_tombstone_if_current(struct ask_flow_table *t,
 	return true;
 }
 
-static void ask_flow_pending_drop_cookie(u64 cookie, u64 gen) { }
+static void fdo_flow_pending_drop_cookie(u64 cookie, u64 gen) { }
 
-static int ask_flow_withdraw_owned(struct ask_flow_table *t, u64 cookie,
+static int fdo_flow_withdraw_owned(struct fdo_flow_table *t, u64 cookie,
 				   u64 gen, u64 fe_token,
-				   const struct ask_flow_key *key,
+				   const struct fdo_flow_key *key,
 				   bool hw_backed, const char *what,
 				   bool *superseded)
 {
-	struct ask_flow *f = ask_flow_lookup(t, cookie);
+	struct fdo_flow *f = fdo_flow_lookup(t, cookie);
 	int rc;
 
 	withdraw_calls++;
@@ -239,17 +239,17 @@ static int ask_flow_withdraw_owned(struct ask_flow_table *t, u64 cookie,
 	return rc;
 }
 
-static void ask_flow_gen_release(struct ask_flow_table *t, u64 cookie, u64 gen) { }
+static void fdo_flow_gen_release(struct fdo_flow_table *t, u64 cookie, u64 gen) { }
 
-enum ask_g3_subsys { ASK_G3_FIB = 0, ASK_G3_DEV = 1, ASK_G3_FDB = 2 };
+enum fdo_g3_subsys { FDO_G3_FIB = 0, FDO_G3_DEV = 1, FDO_G3_FDB = 2 };
 struct net { int id; };
 struct flow_offload { int unused; };
 static struct net init_net = { 1 };
 static unsigned int sw_revoke_calls;
 static u64 g3_dirty_calls, g3_settled_calls, unresolved_notes;
-static bool ask_devchg_sw_match(const struct flow_offload *flow, void *data) { (void)flow; (void)data; return true; }
-static bool ask_fdbchg_sw_match(const struct flow_offload *flow, void *data) { (void)flow; (void)data; return true; }
-static bool ask_fibchg_sw_match(const struct flow_offload *flow, void *data) { (void)flow; (void)data; return true; }
+static bool fdo_devchg_sw_match(const struct flow_offload *flow, void *data) { (void)flow; (void)data; return true; }
+static bool fdo_fdbchg_sw_match(const struct flow_offload *flow, void *data) { (void)flow; (void)data; return true; }
+static bool fdo_fibchg_sw_match(const struct flow_offload *flow, void *data) { (void)flow; (void)data; return true; }
 static int nf_flow_table_revoke_match(struct net *net,
 				      bool (*match)(const struct flow_offload *, void *),
 				      void *data, bool wait_hw,
@@ -259,17 +259,17 @@ static int nf_flow_table_revoke_match(struct net *net,
 	sw_revoke_calls++;
 	return 0;
 }
-static u64 ask_policy_mark_g3_dirty(enum ask_g3_subsys subsys)
+static u64 fdo_policy_mark_g3_dirty(enum fdo_g3_subsys subsys)
 {
 	(void)subsys;
 	return ++g3_dirty_calls;
 }
-static void ask_policy_mark_g3_settled(enum ask_g3_subsys subsys, u64 epoch)
+static void fdo_policy_mark_g3_settled(enum fdo_g3_subsys subsys, u64 epoch)
 {
 	(void)subsys; (void)epoch;
 	g3_settled_calls++;
 }
-static void ask_policy_note_unresolved(u32 count, bool identity_lost)
+static void fdo_policy_note_unresolved(u32 count, bool identity_lost)
 {
 	(void)identity_lost;
 	unresolved_notes += count;
@@ -291,27 +291,27 @@ static void reset_state(void)
 	last_delayed = NULL;
 	last_delay = 0;
 
-	ask_devchg_n = 0;
-	ask_devchg_all = false;
-	ask_devchg_snap_n = 0;
-	ask_devchg_snap_all = false;
-	ask_fdbchg_n = 0;
-	ask_fdbchg_all = false;
-	ask_fdbchg_snap_n = 0;
-	ask_fdbchg_snap_all = false;
-	ask_fibchg_n = 0;
-	ask_fibchg_all = false;
-	ask_fibchg_snap_n = 0;
-	ask_fibchg_snap_all = false;
-	ask_fdb_live = true;
-	ask_fib_live = true;
-	(void)ask_fib_nb_ok;
+	fdo_devchg_n = 0;
+	fdo_devchg_all = false;
+	fdo_devchg_snap_n = 0;
+	fdo_devchg_snap_all = false;
+	fdo_fdbchg_n = 0;
+	fdo_fdbchg_all = false;
+	fdo_fdbchg_snap_n = 0;
+	fdo_fdbchg_snap_all = false;
+	fdo_fibchg_n = 0;
+	fdo_fibchg_all = false;
+	fdo_fibchg_snap_n = 0;
+	fdo_fibchg_snap_all = false;
+	fdo_fdb_live = true;
+	fdo_fib_live = true;
+	(void)fdo_fib_nb_ok;
 }
 
 static void add_flow(unsigned int idx, u64 cookie, u32 iif, u32 oif,
 		     const u8 *mac, u8 ip_last)
 {
-	flows[idx] = (struct ask_flow) {
+	flows[idx] = (struct fdo_flow) {
 		.present = true,
 		.hw_backed = true,
 		.cookie = cookie,
@@ -319,7 +319,7 @@ static void add_flow(unsigned int idx, u64 cookie, u32 iif, u32 oif,
 		.generation = 1,
 		.oif = oif,
 		.key = {
-			.l3_proto = ASK_FLOW_L3_IPV4,
+			.l3_proto = FDO_FLOW_L3_IPV4,
 			.l4_proto = 6,
 			.iif = iif,
 			.nh_ifindex = oif,
@@ -347,24 +347,24 @@ int main(void)
 
 	/* 1. devchg OOM mid-walk must restore snapshot, schedule retry, and drain on retry. */
 	reset_state();
-	ask_devchg_live = true;
+	fdo_devchg_live = true;
 	add_flow(0, 1, 10, 20, mac_a, 1);
 	add_flow(1, 2, 10, 20, mac_a, 2);
 	add_flow(2, 3, 10, 20, mac_a, 3);
-	ask_devchg_queue(10);
-	assert(scheduled_delayed_count == 1 && last_delayed == &ask_devchg_flush_work);
+	fdo_devchg_queue(10);
+	assert(scheduled_delayed_count == 1 && last_delayed == &fdo_devchg_flush_work);
 	scheduled_delayed_count = 0;
 	alloc_fail_after = 1; /* flow 0 collected, flow 1 hits -ENOMEM */
-	ask_devchg_flush_fn(&ask_devchg_flush_work.work);
+	fdo_devchg_flush_fn(&fdo_devchg_flush_work.work);
 	assert(sw_revoke_calls > 0);
 	assert(live_flow_count() == 2); /* flow 0 retired; flows 1 and 2 still need retry */
-	assert(ask_devchg_n == 1 && ask_devchg_ifx[0] == 10);
-	assert(scheduled_delayed_count == 1 && last_delayed == &ask_devchg_flush_work);
+	assert(fdo_devchg_n == 1 && fdo_devchg_ifx[0] == 10);
+	assert(scheduled_delayed_count == 1 && last_delayed == &fdo_devchg_flush_work);
 
 	alloc_fail_after = -1;
-	ask_devchg_flush_fn(&ask_devchg_flush_work.work);
+	fdo_devchg_flush_fn(&fdo_devchg_flush_work.work);
 	assert(live_flow_count() == 0);
-	assert(ask_devchg_n == 0 && !ask_devchg_all);
+	assert(fdo_devchg_n == 0 && !fdo_devchg_all);
 	assert(scheduled_delayed_count == 1);
 	assert(live_allocs == 0);
 
@@ -373,18 +373,18 @@ int main(void)
 	add_flow(0, 1, 10, 20, mac_a, 1);
 	add_flow(1, 2, 10, 20, mac_a, 2);
 	add_flow(2, 3, 10, 20, mac_a, 3);
-	ask_flow_fdb_change(mac_a, 0);
+	fdo_flow_fdb_change(mac_a, 0);
 	scheduled_delayed_count = 0;
 	alloc_fail_after = 1;
-	ask_fdbchg_flush_fn(&ask_fdbchg_flush_work.work);
+	fdo_fdbchg_flush_fn(&fdo_fdbchg_flush_work.work);
 	assert(live_flow_count() == 2);
-	assert(ask_fdbchg_n == 1 && ether_addr_equal(ask_fdbchg_q[0].addr, mac_a));
-	assert(scheduled_delayed_count == 1 && last_delayed == &ask_fdbchg_flush_work);
+	assert(fdo_fdbchg_n == 1 && ether_addr_equal(fdo_fdbchg_q[0].addr, mac_a));
+	assert(scheduled_delayed_count == 1 && last_delayed == &fdo_fdbchg_flush_work);
 
 	alloc_fail_after = -1;
-	ask_fdbchg_flush_fn(&ask_fdbchg_flush_work.work);
+	fdo_fdbchg_flush_fn(&fdo_fdbchg_flush_work.work);
 	assert(live_flow_count() == 0);
-	assert(ask_fdbchg_n == 0 && !ask_fdbchg_all);
+	assert(fdo_fdbchg_n == 0 && !fdo_fdbchg_all);
 	assert(scheduled_delayed_count == 1);
 	assert(live_allocs == 0);
 
@@ -393,45 +393,45 @@ int main(void)
 	add_flow(0, 1, 10, 20, mac_a, 1);
 	add_flow(1, 2, 10, 20, mac_a, 2);
 	add_flow(2, 3, 10, 20, mac_a, 3);
-	ask_fibchg_queue(ASK_FLOW_L3_IPV4, dst_pfx, 4, 24, false);
+	fdo_fibchg_queue(FDO_FLOW_L3_IPV4, dst_pfx, 4, 24, false);
 	scheduled_delayed_count = 0;
 	alloc_fail_after = 1;
-	ask_fibchg_flush_fn(&ask_fibchg_flush_work.work);
+	fdo_fibchg_flush_fn(&fdo_fibchg_flush_work.work);
 	assert(live_flow_count() == 2);
-	assert(ask_fibchg_n == 1);
-	assert(scheduled_delayed_count == 1 && last_delayed == &ask_fibchg_flush_work);
+	assert(fdo_fibchg_n == 1);
+	assert(scheduled_delayed_count == 1 && last_delayed == &fdo_fibchg_flush_work);
 
 	alloc_fail_after = -1;
-	ask_fibchg_flush_fn(&ask_fibchg_flush_work.work);
+	fdo_fibchg_flush_fn(&fdo_fibchg_flush_work.work);
 	assert(live_flow_count() == 0);
-	assert(ask_fibchg_n == 0 && !ask_fibchg_all);
+	assert(fdo_fibchg_n == 0 && !fdo_fibchg_all);
 	assert(scheduled_delayed_count == 1);
 	assert(live_allocs == 0);
 
 	/* 4. Non-OOM HW delete failure: other victims retire, no retry storm, error accounted. */
 	reset_state();
-	ask_devchg_live = true;
-	atomic_set(&ask_retire_incomplete, 0);
+	fdo_devchg_live = true;
+	atomic_set(&fdo_retire_incomplete, 0);
 	add_flow(0, 1, 10, 20, mac_a, 1);
 	add_flow(1, 2, 10, 20, mac_a, 2);
 	withdraw_rc_by_cookie[1] = -ETIMEDOUT;
-	ask_devchg_queue(10);
+	fdo_devchg_queue(10);
 	scheduled_delayed_count = 0;
-	ask_devchg_flush_fn(&ask_devchg_flush_work.work);
+	fdo_devchg_flush_fn(&fdo_devchg_flush_work.work);
 	assert(flows[0].present && flows[0].tombstoned); /* stuck flow retained */
 	assert(!flows[1].present);                       /* sibling flow still retired */
 	assert(scheduled_delayed_count == 0);            /* no infinite retry storm */
-	assert(atomic_read(&ask_retire_incomplete) == 1);
+	assert(atomic_read(&fdo_retire_incomplete) == 1);
 	assert(err_count >= 1);
 
 	/* 5. Module exit (live=false) must not reschedule retry even on walk OOM. */
 	reset_state();
-	ask_devchg_live = false;
+	fdo_devchg_live = false;
 	add_flow(0, 1, 10, 20, mac_a, 1);
-	ask_devchg_ifx[0] = 10;
-	ask_devchg_n = 1;
+	fdo_devchg_ifx[0] = 10;
+	fdo_devchg_n = 1;
 	alloc_fail_after = 0;
-	ask_devchg_flush_fn(&ask_devchg_flush_work.work);
+	fdo_devchg_flush_fn(&fdo_devchg_flush_work.work);
 	assert(scheduled_delayed_count == 0);
 	assert(live_allocs == 0);
 

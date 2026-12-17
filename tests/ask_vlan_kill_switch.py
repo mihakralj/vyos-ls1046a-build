@@ -8,22 +8,22 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "kernel/ask/oot-modules/ask/ask_hw.c"
+SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
 HARNESS = ROOT / "tests/dut/ask_vlan_kill_switch.c"
 
 
 def test_capability_switches_report_incomplete_withdrawal(tmp_path):
     source = SOURCE.read_text()
-    start = source.index("static int ask_vlan_offload_set(")
+    start = source.index("static int fdo_vlan_offload_set(")
     end = source.index("\nstatic const struct kernel_param_ops", start)
     body = source[start:end]
-    legacy = "static void ask_hw_vlan_disarm_all("
+    legacy = "static void fdo_hw_vlan_disarm_all("
     if legacy in source:
         body = source[source.index(legacy):start] + body
-    start = source.index("void ask_hw_set_ready(bool ready)")
-    end = source.index("\nvoid ask_hw_exit(", start)
+    start = source.index("void fdo_hw_set_ready(bool ready)")
+    end = source.index("\nvoid fdo_hw_exit(", start)
     body += "\n" + source[start:end]
-    start = source.index("static int ask_bridge_offload_set(")
+    start = source.index("static int fdo_bridge_offload_set(")
     end = source.index("\nstatic const struct kernel_param_ops", start)
     body += "\n" + source[start:end]
     (tmp_path / "vlan_switch_body.h").write_text(body)

@@ -7,8 +7,8 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "kernel/ask/oot-modules/ask/ask_flow_offload.c"
-GENL = SOURCE.with_name("ask_genl.c")
+SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
+GENL = SOURCE.with_name("fdo_genl.c")
 UAPI = SOURCE.parent / "include/uapi/linux/ask/ask.h"
 HARNESS = ROOT / "tests/dut/ask_fe_orphan.c"
 
@@ -20,37 +20,37 @@ def _function(source, signature):
 
 @pytest.fixture(scope="module")
 def fe_orphan_binary(tmp_path_factory):
-    tmp_path = tmp_path_factory.mktemp("ask_fe_orphan")
+    tmp_path = tmp_path_factory.mktemp("fdo_fe_orphan")
     source = SOURCE.read_text()
-    start = source.index("#define ASK_FE_CAP_VLAN")
-    end = source.index("\n}", source.index("static void ask_fe_orphan_exit(", start)) + 2
+    start = source.index("#define FDO_FE_CAP_VLAN")
+    end = source.index("\n}", source.index("static void fdo_fe_orphan_exit(", start)) + 2
     (tmp_path / "ask_fe_orphan_body.h").write_text(source[start:end])
-    start = source.index("static int ask_flow_fe_owner_status(")
-    end = source.index("static int ask_neigh_republish(", start)
+    start = source.index("static int fdo_flow_fe_owner_status(")
+    end = source.index("static int fdo_neigh_republish(", start)
     (tmp_path / "ask_fe_owner_status.h").write_text(source[start:end])
-    start = source.index("struct ask_flush_victim {")
+    start = source.index("struct fdo_flush_victim {")
     end = source.index("/* Process context only.", start)
     flush = source[start:end]
-    start = source.index("static int __ask_flow_flush_matching_status(", end)
-    end = source.index("static void ask_pppoe_flush_fn(", start)
+    start = source.index("static int __fdo_flow_flush_matching_status(", end)
+    end = source.index("static void fdo_pppoe_flush_fn(", start)
     (tmp_path / "ask_fe_flush_body.h").write_text(flush + source[start:end])
-    start = source.index("static bool ask_nat44_withdraw_unresolved;", end)
+    start = source.index("static bool fdo_nat44_withdraw_unresolved;", end)
     end = source.index("/* T-M6-SP4: is PPPoE offload armed", start)
     (tmp_path / "ask_fe_nat_frag_flush_body.h").write_text(source[start:end])
-    start = source.index("static unsigned int ask_fe_orphan_count_get(")
-    end = source.index("static bool ask_ifindex_uses_phys_rcu(", start)
+    start = source.index("static unsigned int fdo_fe_orphan_count_get(")
+    end = source.index("static bool fdo_ifindex_uses_phys_rcu(", start)
     (tmp_path / "ask_fe_g3_body.h").write_text(
         _function(UAPI.read_text(), "enum ask_revoke_state {") + ";\n"
-        + _function(source, "static void ask_flow_owner_forget_settled(u64 cookie)\n{") + "\n"
+        + _function(source, "static void fdo_flow_owner_forget_settled(u64 cookie)\n{") + "\n"
         + source[start:end]
         + _function(
             GENL.read_text(),
-            "static int ask_genl_flush_flows_doit(struct sk_buff *skb,\n"
+            "static int fdo_genl_flush_flows_doit(struct sk_buff *skb,\n"
             "     struct genl_info *info)\n{",
         )
         + "\n"
     )
-    binary = tmp_path / "ask_fe_orphan"
+    binary = tmp_path / "fdo_fe_orphan"
     subprocess.run(
         [
             "cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-pthread",

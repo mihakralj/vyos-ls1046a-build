@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 WGFP = ROOT / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_wgfp.c"
-ASK = ROOT / "kernel/ask/oot-modules/ask/ask_hw.c"
+ASK = ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
 HARNESS = ROOT / "tests/dut"
 
 
@@ -159,7 +159,7 @@ def run(kernel, controls, fq_only=False):
             function(wgfp, "int dpaa_wgfp_egress")
         )
         (path / "ask_oif_body.h").write_text(
-            function(ask, "static int ask_hw_resolve_oif_fqid")
+            function(ask, "static int fdo_hw_resolve_oif_fqid")
         )
         (path / "qman_destroy_body.h").write_text(
             function(qman, "void qman_destroy_fq")

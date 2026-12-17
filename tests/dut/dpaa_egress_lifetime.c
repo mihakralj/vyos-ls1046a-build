@@ -104,11 +104,11 @@ static int dpaa_alloc_offload_tx_fq(struct net_device *dev, u32 *fqid)
 
 #include "qman_wgfp_body.h"
 
-#define ASK_HW_NOCONF_SLOTS 8
-#define ask_pr_info(...) ((void)0)
-#define ask_pr_warn(...) ((void)0)
+#define FDO_HW_NOCONF_SLOTS 8
+#define fdo_pr_info(...) ((void)0)
+#define fdo_pr_warn(...) ((void)0)
 
-struct ask_hw_pcd {
+struct fdo_hw_pcd {
 	int lock;
 	struct {
 		u32 ifindex;
@@ -119,15 +119,15 @@ struct ask_hw_pcd {
 		bool retained;
 		int dev_tracker;
 		struct net_device *dev;
-	} noconf_tx[ASK_HW_NOCONF_SLOTS];
+	} noconf_tx[FDO_HW_NOCONF_SLOTS];
 };
-static bool ask_hw_ifindex_ceetm_transitioning_locked(const struct ask_hw_pcd *h,
+static bool fdo_hw_ifindex_ceetm_transitioning_locked(const struct fdo_hw_pcd *h,
 						      u32 ifindex)
 {
 	(void)h; (void)ifindex;
 	return false;
 }
-static bool ask_hw_dev_has_soft_qdisc(u32 ifindex)
+static bool fdo_hw_dev_has_soft_qdisc(u32 ifindex)
 {
 	(void)ifindex;
 	return false;
@@ -146,8 +146,8 @@ static void netdev_hold(struct net_device *dev, int *tracker, int gfp)
 struct net { int unused; };
 static struct net init_net;
 static struct net_device *lookup_dev;
-static struct ask_hw_pcd hardware;
-static struct ask_hw_pcd *ask_hw_pcd_inst = &hardware;
+static struct fdo_hw_pcd hardware;
+static struct fdo_hw_pcd *fdo_hw_pcd_inst = &hardware;
 
 static struct net_device *dev_get_by_index(struct net *net, u32 index)
 {
@@ -217,12 +217,12 @@ static int check_ask_reused_index(void)
 	reset_egress();
 	memset(&hardware, 0, sizeof(hardware));
 	lookup_dev = &virtual;
-	if (ask_hw_resolve_oif_fqid(5, 0, 0, &after_move, false, NULL) >= 0) {
+	if (fdo_hw_resolve_oif_fqid(5, 0, 0, &after_move, false, NULL) >= 0) {
 		puts("ASK cold non-DPAA control: FAILED");
 		return 1;
 	}
 	lookup_dev = &old;
-	if (ask_hw_resolve_oif_fqid(5, 0, 0, &old_fqid, true, NULL)) {
+	if (fdo_hw_resolve_oif_fqid(5, 0, 0, &old_fqid, true, NULL)) {
 		puts("ASK physical egress allocation control: FAILED");
 		return 1;
 	}
@@ -232,7 +232,7 @@ static int check_ask_reused_index(void)
 #ifdef LIFETIME_ORACLE_CONTROLS
 	memset(hardware.noconf_tx, 0, sizeof(hardware.noconf_tx));
 #endif
-	rc = ask_hw_resolve_oif_fqid(5, 0, 0, &after_move, false, NULL);
+	rc = fdo_hw_resolve_oif_fqid(5, 0, 0, &after_move, false, NULL);
 	if (!rc) {
 		printf("ASK reused ifindex: NOT CONTAINED (non-DPAA device returned FQ %u%s)\n",
 		       after_move, after_move == old_fqid ? " from old device" : "");

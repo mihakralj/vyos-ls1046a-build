@@ -8,9 +8,9 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "kernel/ask/oot-modules/ask/ask_flow_offload.c"
-HW_SOURCE = ROOT / "kernel/ask/oot-modules/ask/ask_hw.c"
-HEADER = ROOT / "kernel/ask/oot-modules/ask/include/ask_internal.h"
+SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
+HW_SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
+HEADER = ROOT / "kernel/fdo/oot-modules/fdo/include/fdo_internal.h"
 HARNESS = ROOT / "tests/dut/ask_pending_capability.c"
 
 
@@ -22,56 +22,56 @@ def build_harness(tmp_path, *, omit_worker_guards=False,
     source = SOURCE.read_text()
     protocols = [
         line for line in HEADER.read_text().splitlines()
-        if line.startswith(("#define ASK_FLOW_L3_IPV4 ", "#define ASK_FLOW_L3_IPV6 "))
+        if line.startswith(("#define FDO_FLOW_L3_IPV4 ", "#define FDO_FLOW_L3_IPV6 "))
     ]
     assert len(protocols) == 2
     (tmp_path / "ask_flow_protocols.h").write_text("\n".join(protocols) + "\n")
-    start = source.index("struct ask_flow_pending {")
+    start = source.index("struct fdo_flow_pending {")
     end = source.index("\n/*\n * PR14z10: match", start)
     definitions = source[start:end]
     if omit_family_eligibility:
-        old = "if (!ask_hw_flow_policy_current(&p->key))\n\t\treturn false;"
+        old = "if (!fdo_hw_flow_policy_current(&p->key))\n\t\treturn false;"
         assert definitions.count(old) == 1
         definitions = definitions.replace(old, "if (false)\n\t\treturn false;")
     if omit_session_fence:
-        assert definitions.count("!ask_pppoe_session_dirty") == 2
-        definitions = definitions.replace("!ask_pppoe_session_dirty", "true")
+        assert definitions.count("!fdo_pppoe_session_dirty") == 2
+        definitions = definitions.replace("!fdo_pppoe_session_dirty", "true")
     if ignore_newer_session:
-        assert definitions.count("epoch != ask_pppoe_session_epoch") == 1
-        definitions = definitions.replace("epoch != ask_pppoe_session_epoch", "false")
+        assert definitions.count("epoch != fdo_pppoe_session_epoch") == 1
+        definitions = definitions.replace("epoch != fdo_pppoe_session_epoch", "false")
     (tmp_path / "pending_definitions.h").write_text(definitions)
 
-    start = source.index("static struct ask_flow_pending *\nask_flow_pending_take_one")
-    end = source.index("\n/*\n * ask_flow_neigh_resolved", start)
+    start = source.index("static struct fdo_flow_pending *\nfdo_flow_pending_take_one")
+    end = source.index("\n/*\n * fdo_flow_neigh_resolved", start)
     (tmp_path / "pending_queue.h").write_text(source[start:end])
 
-    start = source.index(" void ask_flow_neigh_resolved(")
-    end = source.index("\nEXPORT_SYMBOL_GPL(ask_flow_neigh_resolved);", start)
+    start = source.index(" void fdo_flow_neigh_resolved(")
+    end = source.index("\nEXPORT_SYMBOL_GPL(fdo_flow_neigh_resolved);", start)
     resolved = source[start:end]
-    start = source.index("#define ASK_FLOW_PENDING_POLL_INTERVAL_MS")
+    start = source.index("#define FDO_FLOW_PENDING_POLL_INTERVAL_MS")
     end = source.index("\n/* ------------------------------------------------------------------------- */", start)
     poll = source[start:end]
     if omit_worker_guards:
-        guard = "if (!ask_flow_pending_eligible(p))"
+        guard = "if (!fdo_flow_pending_eligible(p))"
         assert resolved.count(guard) == 2 and poll.count(guard) == 1
-        resolved = resolved.replace(guard, "if (false && !ask_flow_pending_eligible(p))")
-        poll = poll.replace(guard, "if (false && !ask_flow_pending_eligible(p))")
+        resolved = resolved.replace(guard, "if (false && !fdo_flow_pending_eligible(p))")
+        poll = poll.replace(guard, "if (false && !fdo_flow_pending_eligible(p))")
     if omit_repark_guard:
-        guard = "if (!ask_flow_pending_eligible(p))\n\t\t\t\tgoto resolved_next;"
+        guard = "if (!fdo_flow_pending_eligible(p))\n\t\t\t\tgoto resolved_next;"
         assert resolved.count(guard) == 1
         resolved = resolved.replace(
-            guard, "if (false && !ask_flow_pending_eligible(p))\n\t\t\t\tgoto resolved_next;"
+            guard, "if (false && !fdo_flow_pending_eligible(p))\n\t\t\t\tgoto resolved_next;"
         )
     if refresh_repark_epoch:
         old = "p->pppoe_session_epoch,\n\t\t\t\t\t\t     p->policy_epoch) == 0)"
         assert resolved.count(old) == 1
         resolved = resolved.replace(
-            old, "ask_pppoe_session_snapshot(),\n\t\t\t\t\t\t     p->policy_epoch) == 0)"
+            old, "fdo_pppoe_session_snapshot(),\n\t\t\t\t\t\t     p->policy_epoch) == 0)"
         )
     (tmp_path / "pending_workers.h").write_text(resolved + "\n" + poll)
 
-    start = source.index("static int __ask_flow_capability_flush(")
-    end = source.index("\nstatic void ask_pppoe_flush_fn(", start)
+    start = source.index("static int __fdo_flow_capability_flush(")
+    end = source.index("\nstatic void fdo_pppoe_flush_fn(", start)
     (tmp_path / "pending_flush.h").write_text(source[start:end])
 
     start = end + 1
@@ -80,33 +80,33 @@ def build_harness(tmp_path, *, omit_worker_guards=False,
     if omit_session_serialization:
         end_worker = session.index("\nstatic DECLARE_WORK(")
         session = (
-            'static void ask_pppoe_flush_fn(struct work_struct *w)\n'
-            '{ ask_flow_flush_matching(ask_pppoe_collect, "PPPoE session down"); }\n'
+            'static void fdo_pppoe_flush_fn(struct work_struct *w)\n'
+            '{ fdo_flow_flush_matching(fdo_pppoe_collect, "PPPoE session down"); }\n'
             + session[end_worker:]
         )
-    start = source.index("static int ask_pppoe_netdev_event(")
-    end = source.index("\nstatic struct notifier_block ask_pppoe_netdev_nb", start)
+    start = source.index("static int fdo_pppoe_netdev_event(")
+    end = source.index("\nstatic struct notifier_block fdo_pppoe_netdev_nb", start)
     (tmp_path / "pending_session.h").write_text(session + "\n" + source[start:end])
 
     hw_source = HW_SOURCE.read_text()
     policy = []
-    for prefix in ("static u8 ask_hw_port_family_get(",
-                   "int ask_hw_flow_family_ok(",
-                   "int ask_hw_flow_policy_snapshot("):
+    for prefix in ("static u8 fdo_hw_port_family_get(",
+                   "int fdo_hw_flow_family_ok(",
+                   "int fdo_hw_flow_policy_snapshot("):
         start = hw_source.index(prefix)
         end = hw_source.index("\n}\n", start) + len("\n}\n")
         policy.append(hw_source[start:end])
-    start = hw_source.index("int ask_hw_flow_publish_begin(")
+    start = hw_source.index("int fdo_hw_flow_publish_begin(")
     end = hw_source.index("\n/*\n * Control punt", start)
     policy.append(hw_source[start:end])
     (tmp_path / "pending_policy.h").write_text("\n".join(policy))
 
-    start = hw_source.index("static void ask_hw_set_family_locked(")
+    start = hw_source.index("static void fdo_hw_set_family_locked(")
     end = hw_source.index("\n/* Flow admission", start)
     family_body = hw_source[start:end]
     if omit_family_event:
-        assert family_body.count("ask_flow_pppoe_flush();") == 1
-        family_body = family_body.replace("ask_flow_pppoe_flush();", "(void)0;")
+        assert family_body.count("fdo_flow_pppoe_flush();") == 1
+        family_body = family_body.replace("fdo_flow_pppoe_flush();", "(void)0;")
     (tmp_path / "pending_port_family.h").write_text(family_body)
 
     binary = tmp_path / "ask_pending_capability"

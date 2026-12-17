@@ -1,4 +1,4 @@
-"""Host regression for the S6 static volume gate, ask_offload_too_small() (ask_flow_offload.c).
+"""Host regression for the S6 static volume gate, fdo_offload_too_small() (fdo_flow_offload.c).
 
 Runs tests/dut/ask_offload_volume.c against the real function: off at 0/0; admit when either the packet or
 the byte threshold is met, counted over both directions so both cookies of a connection decide alike; fail
@@ -13,7 +13,7 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "kernel/ask/oot-modules/ask/ask_flow_offload.c"
+SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
 
 
 def function(src, signature):
@@ -23,8 +23,8 @@ def function(src, signature):
 
 def body():
     src = SOURCE.read_text()
-    return "\n".join(function(src, s) for s in ("static const struct nf_conn *ask_cookie_ct(",
-                                                "static bool ask_offload_too_small("))
+    return "\n".join(function(src, s) for s in ("static const struct nf_conn *fdo_cookie_ct(",
+                                                "static bool fdo_offload_too_small("))
 
 
 def test_offload_volume_gate(tmp_path):

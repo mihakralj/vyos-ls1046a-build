@@ -9,8 +9,8 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "kernel/ask/oot-modules/ask/ask_hw.c"
-GENL = ROOT / "kernel/ask/oot-modules/ask/ask_genl.c"
+SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
+GENL = ROOT / "kernel/fdo/oot-modules/fdo/fdo_genl.c"
 HARNESS = ROOT / "tests/dut/ask_hw_disengage.c"
 BRINGUP_HARNESS = ROOT / "tests/dut/ask_hw_bringup.c"
 
@@ -24,7 +24,7 @@ def _slice(source, start, end):
 def test_bringup_does_not_create_unused_global_tx_fq(tmp_path):
     source = SOURCE.read_text()
     (tmp_path / "ask_hw_bringup_body.h").write_text(
-        _slice(source, "int ask_hw_pcd_bringup(void)\n{", "\n}\n")
+        _slice(source, "int fdo_hw_pcd_bringup(void)\n{", "\n}\n")
     )
     binary = tmp_path / "ask_hw_bringup"
     subprocess.run(
@@ -42,7 +42,7 @@ def test_bringup_does_not_create_unused_global_tx_fq(tmp_path):
 def test_cookie_faults_require_debug_and_snapshot_interval(tmp_path, debug):
     source = SOURCE.read_text()
     (tmp_path / "cookie_alloc.h").write_text(_slice(
-        source, "\n/*\n * T-M6-A4 fault injection", "EXPORT_SYMBOL_GPL(ask_hw_cookie_alloc);",
+        source, "\n/*\n * T-M6-A4 fault injection", "EXPORT_SYMBOL_GPL(fdo_hw_cookie_alloc);",
     ))
     harness = tmp_path / "cookie_test.c"
     harness.write_text(r"""
@@ -51,10 +51,10 @@ def test_cookie_faults_require_debug_and_snapshot_interval(tmp_path, debug):
 #include <stdint.h>
 
 typedef uint32_t u32;
-struct ask_hw_pcd { unsigned int flow_cookies; };
-struct ask_hw_flow_cookie { unsigned int port; };
-static struct ask_hw_flow_cookie allocated_entry;
-static void *ask_hw_cookie_cache;
+struct fdo_hw_pcd { unsigned int flow_cookies; };
+struct fdo_hw_flow_cookie { unsigned int port; };
+static struct fdo_hw_flow_cookie allocated_entry;
+static void *fdo_hw_cookie_cache;
 static unsigned int allocated;
 
 typedef int atomic_t;
@@ -90,19 +90,19 @@ static inline unsigned int snapshot(unsigned int *value)
 
 int main(void)
 {
-    struct ask_hw_pcd hw = {0};
-    struct ask_hw_flow_cookie src = {0};
-    assert(ask_hw_cookie_alloc(&hw, &src) == 1);
+    struct fdo_hw_pcd hw = {0};
+    struct fdo_hw_flow_cookie src = {0};
+    assert(fdo_hw_cookie_alloc(&hw, &src) == 1);
 #ifdef CONFIG_NET_ASK_DEBUG_FS
-    ask_fault_cookie_nth = 2;
-    assert(ask_hw_cookie_alloc(&hw, &src) == 2);
-    assert(ask_hw_cookie_alloc(&hw, &src) == 0);
+    fdo_fault_cookie_nth = 2;
+    assert(fdo_hw_cookie_alloc(&hw, &src) == 2);
+    assert(fdo_hw_cookie_alloc(&hw, &src) == 0);
     assert(allocated == 2);
-    assert(ask_hw_cookie_alloc(&hw, &src) == 3);
+    assert(fdo_hw_cookie_alloc(&hw, &src) == 3);
     disarm = 1;
-    assert(ask_hw_cookie_alloc(&hw, &src) == 0);
-    assert(ask_fault_cookie_nth == 0 && allocated == 3);
-    assert(ask_hw_cookie_alloc(&hw, &src) == 4);
+    assert(fdo_hw_cookie_alloc(&hw, &src) == 0);
+    assert(fdo_fault_cookie_nth == 0 && allocated == 3);
+    assert(fdo_hw_cookie_alloc(&hw, &src) == 4);
 #endif
     return 0;
 }
@@ -153,31 +153,31 @@ def test_cookie_fault_preflight_leaves_injector_untouched(tmp_path, initial, mes
 def test_failed_disengage_is_reported_and_retained(tmp_path):
     source = SOURCE.read_text()
     body = "\n".join((
-        _slice(source, "static void ask_hw_set_family_locked(",
+        _slice(source, "static void fdo_hw_set_family_locked(",
                "\n}\n\n/* Flow admission").removesuffix("\n\n/* Flow admission"),
-        _slice(source, "void ask_hw_offload_set_family(u8 hw_port_id,",
-               "EXPORT_SYMBOL_GPL(ask_hw_offload_set_family);"),
-        _slice(source, "void ask_hw_pcd_teardown(void)\n{",
-               'ask_pr_dbg("hw: pcd teardown complete\\n");\n}'),
-        _slice(source, "static int ask_hw_offload_engage_profile(u8 hw_port_id,",
-               "\n}\n\nint ask_hw_offload_engage(").removesuffix(
-                   "\n\nint ask_hw_offload_engage("),
-        _slice(source, "int ask_hw_offload_role_prepare(u8 hw_port_id,",
+        _slice(source, "void fdo_hw_offload_set_family(u8 hw_port_id,",
+               "EXPORT_SYMBOL_GPL(fdo_hw_offload_set_family);"),
+        _slice(source, "void fdo_hw_pcd_teardown(void)\n{",
+               'fdo_pr_dbg("hw: pcd teardown complete\\n");\n}'),
+        _slice(source, "static int fdo_hw_offload_engage_profile(u8 hw_port_id,",
+               "\n}\n\nint fdo_hw_offload_engage(").removesuffix(
+                   "\n\nint fdo_hw_offload_engage("),
+        _slice(source, "int fdo_hw_offload_role_prepare(u8 hw_port_id,",
                "\n}\n\n/* T-M6-2 B2").removesuffix("\n\n/* T-M6-2 B2"),
-        _slice(source, "struct ask_hw_fe_transition {",
-               "\n}\n\nint ask_hw_offload_disengage(").removesuffix(
-                   "\n\nint ask_hw_offload_disengage("),
-        _slice(source, "int ask_hw_offload_disengage(u8 hw_port_id)\n{",
-               "EXPORT_SYMBOL_GPL(ask_hw_offload_disengage);"),
-        _slice(source, "int ask_hw_fe_reengage(u8 hw_port_id)\n{",
-               "EXPORT_SYMBOL_GPL(ask_hw_fe_reengage);"),
+        _slice(source, "struct fdo_hw_fe_transition {",
+               "\n}\n\nint fdo_hw_offload_disengage(").removesuffix(
+                   "\n\nint fdo_hw_offload_disengage("),
+        _slice(source, "int fdo_hw_offload_disengage(u8 hw_port_id)\n{",
+               "EXPORT_SYMBOL_GPL(fdo_hw_offload_disengage);"),
+        _slice(source, "int fdo_hw_fe_reengage(u8 hw_port_id)\n{",
+               "EXPORT_SYMBOL_GPL(fdo_hw_fe_reengage);"),
     ))
     (tmp_path / "ask_hw_disengage_body.h").write_text(body)
     genl = GENL.read_text()
     (tmp_path / "ask_genl_engage_body.h").write_text(
-        _slice(genl, "static int ask_genl_engage_doit(struct sk_buff *skb, struct genl_info *info)\n{",
-               "\n}\n\nstatic int ask_genl_disengage_doit(").removesuffix(
-                   "\n\nstatic int ask_genl_disengage_doit(")
+        _slice(genl, "static int fdo_genl_engage_doit(struct sk_buff *skb, struct genl_info *info)\n{",
+               "\n}\n\nstatic int fdo_genl_disengage_doit(").removesuffix(
+                   "\n\nstatic int fdo_genl_disengage_doit(")
     )
     binary = tmp_path / "ask_hw_disengage"
     subprocess.run(

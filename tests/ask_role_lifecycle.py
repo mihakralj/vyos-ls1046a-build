@@ -7,7 +7,7 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-ASK = ROOT / "kernel/ask/oot-modules/ask"
+ASK = ROOT / "kernel/fdo/oot-modules/fdo"
 HARNESS = ROOT / "tests/dut/ask_role_lifecycle.c"
 
 
@@ -16,24 +16,24 @@ def section(source, start, end):
 
 
 def test_role_lifecycle(tmp_path):
-    hw = (ASK / "ask_hw.c").read_text()
-    bridge = (ASK / "ask_bridge.c").read_text()
+    hw = (ASK / "fdo_hw.c").read_text()
+    bridge = (ASK / "fdo_bridge.c").read_text()
     (tmp_path / "role_hw.h").write_text(
-        section(hw, "int ask_hw_offload_role_prepare(",
-                "\nint ask_hw_offload_engage_role(")
+        section(hw, "int fdo_hw_offload_role_prepare(",
+                "\nint fdo_hw_offload_engage_role(")
     )
     (tmp_path / "role_admin.h").write_text(
-        section(hw, "static int ask_hw_offload_quiesce_port(u8",
-                "\nEXPORT_SYMBOL_GPL(ask_hw_offload_disengage_admin);")
+        section(hw, "static int fdo_hw_offload_quiesce_port(u8",
+                "\nEXPORT_SYMBOL_GPL(fdo_hw_offload_disengage_admin);")
     )
     (tmp_path / "role_bridge_state.h").write_text(
-        section(bridge, "struct ask_bridge_role_state {",
-                "\nstatic u64 ask_bridge_role_generation;")
-        + "\nstatic u64 ask_bridge_role_generation;\n"
+        section(bridge, "struct fdo_bridge_role_state {",
+                "\nstatic u64 fdo_bridge_role_generation;")
+        + "\nstatic u64 fdo_bridge_role_generation;\n"
     )
     (tmp_path / "role_bridge.h").write_text(
-        section(bridge, "static void ask_bridge_reconcile_port(",
-                "\nstatic struct notifier_block ask_bridge_netdev_nb")
+        section(bridge, "static void fdo_bridge_reconcile_port(",
+                "\nstatic struct notifier_block fdo_bridge_netdev_nb")
     )
     binary = tmp_path / "ask_role_lifecycle"
     subprocess.run(

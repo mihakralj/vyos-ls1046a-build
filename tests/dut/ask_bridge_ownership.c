@@ -17,23 +17,23 @@ typedef uint32_t u32;
 typedef uint64_t u64;
 
 #define FMAN_PCD_FE_L2_DA_KEY_SIZE 16
-#define ASK_BRIDGE_K_SA 6
-#define ASK_BRIDGE_K_TCI 12
-#define ASK_BRIDGE_K_DA 0
-#define ASK_BRIDGE_REC_MAX 2048
-#define ASK_BRIDGE_AGE_PERIOD 5
+#define FDO_BRIDGE_K_SA 6
+#define FDO_BRIDGE_K_TCI 12
+#define FDO_BRIDGE_K_DA 0
+#define FDO_BRIDGE_REC_MAX 2048
+#define FDO_BRIDGE_AGE_PERIOD 5
 #define FMAN_PCD_FE_OWNER_ASK 0
 #define GFP_KERNEL 0
 #define READ_ONCE(x) (x)
 #define WRITE_ONCE(x, v) ((x) = (v))
-#define ASK_BRIDGE_ACT_SAME 0
-#define ASK_BRIDGE_ACT_POP 1
-#define ASK_BRIDGE_ACT_PUSH 2
+#define FDO_BRIDGE_ACT_SAME 0
+#define FDO_BRIDGE_ACT_POP 1
+#define FDO_BRIDGE_ACT_PUSH 2
 #define SWITCHDEV_FDB_OFFLOADED 1
 #define SWITCHDEV_FDB_ADD_TO_BRIDGE 2
 #define pr_warn_ratelimited(...) ((void)0)
 #define pr_err_ratelimited(...) (token_errors++)
-#define ask_pr_err(...) ((void)0)
+#define fdo_pr_err(...) ((void)0)
 #define ASSERT_RTNL() ((void)0)
 #define lockdep_assert_held(x) ((void)0)
 #define time_after_eq(a, b) ((a) >= (b))
@@ -88,9 +88,9 @@ static u16 get_unaligned_be16(const u8 *p)
 
 #include "bridge_type.h"
 
-static LIST_HEAD(ask_bridge_recs);
-static LIST_HEAD(ask_bridge_owns);
-static unsigned int ask_bridge_n_recs;
+static LIST_HEAD(fdo_bridge_recs);
+static LIST_HEAD(fdo_bridge_owns);
+static unsigned int fdo_bridge_n_recs;
 static int releases, freed, token_errors;
 static atomic_int module_refs;
 static bool module_get_allowed = true;
@@ -128,11 +128,11 @@ static void mutex_unlock(struct mutex *lock)
 	lock->held = false;
 	assert(!pthread_mutex_unlock(&lock->native));
 }
-static struct mutex ask_bridge_lock = { .native = PTHREAD_MUTEX_INITIALIZER };
-static bool ask_bridge_ready = true;
-static bool ask_bridge_vlan_paused;
-static bool ask_bridge_offload = true, ask_bridge_disable_incomplete;
-static bool ask_hw_ready = true;
+static struct mutex fdo_bridge_lock = { .native = PTHREAD_MUTEX_INITIALIZER };
+static bool fdo_bridge_ready = true;
+static bool fdo_bridge_vlan_paused;
+static bool fdo_bridge_offload = true, fdo_bridge_disable_incomplete;
+static bool fdo_hw_ready = true;
 static int bridge_kicks;
 static pthread_mutex_t rtnl_native = PTHREAD_MUTEX_INITIALIZER;
 static _Thread_local bool rtnl_held;
@@ -159,24 +159,24 @@ static void rtnl_unlock(void)
 	rtnl_held = false;
 	assert(!pthread_mutex_unlock(&rtnl_native));
 }
-static void ask_bridge_kick(void) { bridge_kicks++; }
-static int ask_bridge_sync_classes(void) { return 0; }
-static int ask_bridge_sync_classes_rtnl(void) { return 0; }
+static void fdo_bridge_kick(void) { bridge_kicks++; }
+static int fdo_bridge_sync_classes(void) { return 0; }
+static int fdo_bridge_sync_classes_rtnl(void) { return 0; }
 
 struct fman { int unused; };
-struct ask_hw_pcd { struct mutex lock; struct fman *fman; };
+struct fdo_hw_pcd { struct mutex lock; struct fman *fman; };
 struct fman_pcd_fe_flow_action {
 	u8 key[FMAN_PCD_FE_L2_DA_KEY_SIZE];
 	u8 table_idx;
 	u64 owner_token;
 };
 static struct fman fman;
-static struct ask_hw_pcd hardware = {
+static struct fdo_hw_pcd hardware = {
 	.lock = { .native = PTHREAD_MUTEX_INITIALIZER },
 	.fman = &fman,
 };
 static bool hw_available = true, l2_available = true, l2_tearing_down = false, flow_valid, debug_direct;
-static u8 flow_action = ASK_BRIDGE_ACT_POP;
+static u8 flow_action = FDO_BRIDGE_ACT_POP;
 static int add_result, adds, delete_result, deletes;
 static bool live_present;
 static u8 live_key[FMAN_PCD_FE_L2_DA_KEY_SIZE];
@@ -194,12 +194,12 @@ static u64 fman_pcd_fe_alloc_token(void)
 	return next_token ? next_token++ : 0;
 }
 
-static struct ask_hw_pcd *ask_hw_pcd_get(void)
+static struct fdo_hw_pcd *fdo_hw_pcd_get(void)
 {
 	return hw_available ? &hardware : NULL;
 }
 
-static struct ask_hw_pcd *ask_hw_l2_port_tbl(struct ask_hw_pcd *h, u8 port,
+static struct fdo_hw_pcd *fdo_hw_l2_port_tbl(struct fdo_hw_pcd *h, u8 port,
 					     u8 *table_idx_out)
 {
 	assert(h->lock.held && port == 0x10);
@@ -208,7 +208,7 @@ static struct ask_hw_pcd *ask_hw_l2_port_tbl(struct ask_hw_pcd *h, u8 port,
 	return l2_available ? h : NULL;
 }
 
-static bool ask_hw_l2_port_tearing_down(struct ask_hw_pcd *h, u8 port)
+static bool fdo_hw_l2_port_tearing_down(struct fdo_hw_pcd *h, u8 port)
 {
 	assert(h->lock.held && port == 0x10);
 	return l2_tearing_down;
@@ -216,13 +216,13 @@ static bool ask_hw_l2_port_tearing_down(struct ask_hw_pcd *h, u8 port)
 
 static int l2_fq_users;
 /* the out_ifindex (4ec2fb73, CEETM) only selects the egress FQ class; not modelled */
-static int ask_hw_l2_fq_get_locked(struct ask_hw_pcd *h, u32 fqid, int out_ifindex)
+static int fdo_hw_l2_fq_get_locked(struct fdo_hw_pcd *h, u32 fqid, int out_ifindex)
 {
 	assert(h->lock.held && fqid);
 	l2_fq_users++;
 	return 0;
 }
-static void ask_hw_l2_fq_put_locked(struct ask_hw_pcd *h, u32 fqid, int out_ifindex)
+static void fdo_hw_l2_fq_put_locked(struct fdo_hw_pcd *h, u32 fqid, int out_ifindex)
 {
 	assert(h->lock.held);
 	if (!fqid)
@@ -230,15 +230,15 @@ static void ask_hw_l2_fq_put_locked(struct ask_hw_pcd *h, u32 fqid, int out_ifin
 	if (l2_fq_users > 0)
 		l2_fq_users--;
 }
-static void ask_hw_l2_fq_put(u32 fqid, int out_ifindex)
+static void fdo_hw_l2_fq_put(u32 fqid, int out_ifindex)
 {
 	if (fqid && l2_fq_users > 0)
 		l2_fq_users--;
 }
 
-static unsigned long ask_hw_get_enq_fe_off(void) { return 1; }
+static unsigned long fdo_hw_get_enq_fe_off(void) { return 1; }
 
-static int ask_bridge_fe_action(const u8 *key, u32 fqid, unsigned long off,
+static int fdo_bridge_fe_action(const u8 *key, u32 fqid, unsigned long off,
 				u8 act, u16 vid,
 				struct fman_pcd_fe_flow_action *action)
 {
@@ -345,7 +345,7 @@ static struct net_device *vlan_dev_real_dev(const struct net_device *dev) { retu
 static bool dpaa_ceetm_dscp_map_active(const struct net_device *dev) { return dev->dscp_map; }
 #include "bridge_hw.h"
 
-static void ask_bridge_sa_release(int bridge, int ingress, const u8 *sa, u16 vid)
+static void fdo_bridge_sa_release(int bridge, int ingress, const u8 *sa, u16 vid)
 {
 	releases++;
 }
@@ -367,14 +367,14 @@ static void *kzalloc(size_t size, int flags)
 	return calloc(1, size);
 }
 
-static bool ask_bridge_flow_ok(int bridge, int in, int out, const u8 *key,
+static bool fdo_bridge_flow_ok(int bridge, int in, int out, const u8 *key,
 			       u16 vid, bool filtering, u8 *port, u32 *fqid,
 			       u8 *act)
 {
 	*port = 0x10;
 	*fqid = 9;
 	*act = flow_action;
-	return flow_valid && ask_bridge_offload;
+	return flow_valid && fdo_bridge_offload;
 }
 
 #include "bridge_delete.h"
@@ -392,7 +392,7 @@ static int kstrtobool(const char *val, bool *enabled)
 }
 #include "bridge_switch.h"
 
-static __attribute__((unused)) int ask_hw_b2_port_of(const char *name, u8 *port)
+static __attribute__((unused)) int fdo_hw_b2_port_of(const char *name, u8 *port)
 {
 	*port = 0x10;
 	return 0;
@@ -403,7 +403,7 @@ static __attribute__((unused)) struct net_device *dev_get_by_name(void *net,
 	return &debug_egress;
 }
 static __attribute__((unused)) void dev_put(struct net_device *dev) {}
-static __attribute__((unused)) int ask_hw_resolve_oif_fqid(int ifindex, u32 *fqid,
+static __attribute__((unused)) int fdo_hw_resolve_oif_fqid(int ifindex, u32 *fqid,
 							  bool create)
 {
 	*fqid = 9;
@@ -417,28 +417,28 @@ static __attribute__((unused)) int fman_pcd_fe_flow_del(struct fman *fm, u8 port
 }
 #include "bridge_debug.h"
 
-struct ask_bridge_own {
+struct fdo_bridge_own {
 	struct list_head node;
 	int br_ifindex, port_ifindex;
 	u8 addr[6];
 	u16 vid;
 };
-static struct ask_bridge_own existing_own;
+static struct fdo_bridge_own existing_own;
 
-static bool ask_bridge_vid(struct net_device *br, struct net_device *in,
+static bool fdo_bridge_vid(struct net_device *br, struct net_device *in,
 			   u16 tci, u16 *vid)
 {
 	*vid = 4;
 	return true;
 }
 static bool br_vlan_enabled(struct net_device *br) { return false; }
-static struct ask_bridge_own *ask_bridge_own_find(int br, int in, const u8 *sa,
+static struct fdo_bridge_own *fdo_bridge_own_find(int br, int in, const u8 *sa,
 						  u16 vid)
 {
 	return &existing_own;
 }
-static bool ask_bridge_user_mac(const u8 *sa) { return false; }
-static int ask_bridge_fdb_call(unsigned long event, int in, const u8 *sa,
+static bool fdo_bridge_user_mac(const u8 *sa) { return false; }
+static int fdo_bridge_fdb_call(unsigned long event, int in, const u8 *sa,
 			       u16 vid, bool offloaded)
 {
 	return 0;
@@ -448,16 +448,16 @@ static int ask_bridge_fdb_call(unsigned long event, int in, const u8 *sa,
 
 struct work_struct { int unused; };
 struct delayed_work { int unused; };
-struct ask_bridge_cand { int unused; };
-static struct delayed_work ask_bridge_age_work;
-static struct ask_bridge_cand ask_bridge_cand[1], ask_bridge_cand_work[1];
-static unsigned int ask_bridge_n_cand;
-static int ask_bridge_cand_lock, candidate_admits;
+struct fdo_bridge_cand { int unused; };
+static struct delayed_work fdo_bridge_age_work;
+static struct fdo_bridge_cand fdo_bridge_cand[1], fdo_bridge_cand_work[1];
+static unsigned int fdo_bridge_n_cand;
+static int fdo_bridge_cand_lock, candidate_admits;
 #define spin_lock_bh(lock) ((void)(lock))
 #define spin_unlock_bh(lock) ((void)(lock))
-/* bridge work runs on ask_ctrl_wq (63f84dd2) */
+/* bridge work runs on fdo_ctrl_wq (63f84dd2) */
 struct workqueue_struct { int unused; };
-static struct workqueue_struct ctrl_wq, *ask_ctrl_wq = &ctrl_wq;
+static struct workqueue_struct ctrl_wq, *fdo_ctrl_wq = &ctrl_wq;
 static struct net_device bridge_dev = { .ifindex = 1 };
 static unsigned long bridge_age = 1000;
 static int age_queues;
@@ -472,12 +472,12 @@ static unsigned long br_get_ageing_time(struct net_device *br)
 }
 static unsigned long clock_t_to_jiffies(unsigned long age) { return age; }
 static void queue_delayed_work(struct workqueue_struct *wq, struct delayed_work *work,
-			       unsigned long delay) { assert(wq == ask_ctrl_wq); age_queues++; }
-static void ask_bridge_admit(const struct ask_bridge_cand *candidate)
+			       unsigned long delay) { assert(wq == fdo_ctrl_wq); age_queues++; }
+static void fdo_bridge_admit(const struct fdo_bridge_cand *candidate)
 {
 	candidate_admits++;
 }
-static void ask_bridge_reconcile_roles(void) {}
+static void fdo_bridge_reconcile_roles(void) {}
 
 #include "bridge_work.h"
 #include "bridge_age.h"
@@ -494,9 +494,9 @@ static void *admit_in_flight(void *arg)
 	struct bridge_race *race = arg;
 
 	rtnl_lock();
-	mutex_lock(&ask_bridge_lock);
-	ask_bridge_admit_key(&bridge_dev, &race->in, 3, race->key);
-	mutex_unlock(&ask_bridge_lock);
+	mutex_lock(&fdo_bridge_lock);
+	fdo_bridge_admit_key(&bridge_dev, &race->in, 3, race->key);
+	mutex_unlock(&fdo_bridge_lock);
 	rtnl_unlock();
 	return NULL;
 }
@@ -504,10 +504,10 @@ static void *admit_in_flight(void *arg)
 static void *disable_in_flight(void *arg)
 {
 	struct bridge_race *race = arg;
-	struct kernel_param kp = { .arg = &ask_bridge_offload };
+	struct kernel_param kp = { .arg = &fdo_bridge_offload };
 
 	disabling = true;
-	race->rc = ask_bridge_offload_set("N", &kp);
+	race->rc = fdo_bridge_offload_set("N", &kp);
 	assert(!pthread_mutex_lock(&stage_lock));
 	disable_done = true;
 	assert(!pthread_cond_broadcast(&stage_changed));
@@ -515,15 +515,15 @@ static void *disable_in_flight(void *arg)
 	return NULL;
 }
 
-static struct ask_bridge_rec *new_record(u8 da)
+static struct fdo_bridge_rec *new_record(u8 da)
 {
-	struct ask_bridge_rec *r = calloc(1, sizeof(*r));
+	struct fdo_bridge_rec *r = calloc(1, sizeof(*r));
 
 	assert(r);
 	assert(try_module_get(THIS_MODULE));
 	r->port = 0x10;
 	r->key[0] = da;
-	r->key[ASK_BRIDGE_K_SA] = 0x42;
+	r->key[FDO_BRIDGE_K_SA] = 0x42;
 	r->br_ifindex = 1;
 	r->in_ifindex = 2;
 	r->out_ifindex = 3;
@@ -531,44 +531,44 @@ static struct ask_bridge_rec *new_record(u8 da)
 	r->fqid = 9;
 	r->act = 1;
 	r->fe_token = 1000 + da;
-	list_add_tail(&r->node, &ask_bridge_recs);
-	ask_bridge_n_recs++;
+	list_add_tail(&r->node, &fdo_bridge_recs);
+	fdo_bridge_n_recs++;
 	return r;
 }
 
-static void discard_record(struct ask_bridge_rec *r)
+static void discard_record(struct fdo_bridge_rec *r)
 {
 	list_del(&r->node);
-	ask_bridge_n_recs--;
+	fdo_bridge_n_recs--;
 	free(r);
 	module_put(THIS_MODULE);
 }
 
-static void assert_unsettled(struct ask_bridge_rec *r, int expected_deletes)
+static void assert_unsettled(struct fdo_bridge_rec *r, int expected_deletes)
 {
 	u8 key[FMAN_PCD_FE_L2_DA_KEY_SIZE];
 
 	memcpy(key, r->key, sizeof(key));
-	assert(ask_bridge_n_recs == 1 && releases == 0);
-	assert(ask_bridge_rec_find(0x10, key) == r);
-	assert(ask_bridge_sa_in_use(1, 2, key + ASK_BRIDGE_K_SA, 4));
+	assert(fdo_bridge_n_recs == 1 && releases == 0);
+	assert(fdo_bridge_rec_find(0x10, key) == r);
+	assert(fdo_bridge_sa_in_use(1, 2, key + FDO_BRIDGE_K_SA, 4));
 
 	/* A different ASK caller can publish the same key after recovery. */
 	flow_valid = true;
 	delete_result = 0;
 	set_live_record(key, r->fe_token + 1);
-	ask_bridge_resync();
+	fdo_bridge_resync();
 	assert(deletes == expected_deletes && live_present);
-	assert(ask_bridge_n_recs == 1 && releases == 0);
-	assert(ask_bridge_rec_find(0x10, key) == r);
-	ask_bridge_rec_del(r);
+	assert(fdo_bridge_n_recs == 1 && releases == 0);
+	assert(fdo_bridge_rec_find(0x10, key) == r);
+	fdo_bridge_rec_del(r);
 	assert(deletes == expected_deletes && live_present);
 	/* A void port-disengage result cannot settle an earlier failed delete. */
-	ask_bridge_forget_port(0x10);
-	ask_bridge_resync();
+	fdo_bridge_forget_port(0x10);
+	fdo_bridge_resync();
 	assert(deletes == expected_deletes && live_present);
-	assert(ask_bridge_n_recs == 1 && releases == 0);
-	assert(ask_bridge_rec_find(0x10, key) == r);
+	assert(fdo_bridge_n_recs == 1 && releases == 0);
+	assert(fdo_bridge_rec_find(0x10, key) == r);
 }
 
 int main(void)
@@ -576,40 +576,40 @@ int main(void)
 	static const int errors[] = { -ETIMEDOUT, -EIO, -ESHUTDOWN };
 	struct net_device in = { .ifindex = 2 };
 	u8 key[FMAN_PCD_FE_L2_DA_KEY_SIZE] = { 10 };
-	struct ask_bridge_rec *r;
+	struct fdo_bridge_rec *r;
 	int before_adds;
 
 	/* Manual debugfs records are not in the bridge withdrawal list. */
-	ask_bridge_offload = false;
+	fdo_bridge_offload = false;
 	debug_direct = true;
-	assert(ask_hw_b2_l2_record("eth3", key, "eth4", true) == -EOPNOTSUPP);
+	assert(fdo_hw_b2_l2_record("eth3", key, "eth4", true) == -EOPNOTSUPP);
 	assert(!adds && !live_present);
-	assert(ask_hw_b2_l2_record("eth3", key, NULL, false) == -EOPNOTSUPP);
+	assert(fdo_hw_b2_l2_record("eth3", key, NULL, false) == -EOPNOTSUPP);
 	assert(!deletes);
-	ask_bridge_offload = true;
-	assert(ask_hw_b2_l2_record("eth3", key, "eth4", true) == -EOPNOTSUPP);
+	fdo_bridge_offload = true;
+	assert(fdo_hw_b2_l2_record("eth3", key, "eth4", true) == -EOPNOTSUPP);
 	assert(!adds && !live_present);
 	debug_direct = false;
 
-	key[ASK_BRIDGE_K_SA] = 0x42;
+	key[FDO_BRIDGE_K_SA] = 0x42;
 	flow_valid = true;
-	assert(list_empty(&ask_bridge_recs));
+	assert(list_empty(&fdo_bridge_recs));
 	module_get_allowed = false;
 	before_adds = adds;
-	ask_bridge_admit_key(&bridge_dev, &in, 3, key);
-	assert(adds == before_adds && !ask_bridge_n_recs && !module_refs);
+	fdo_bridge_admit_key(&bridge_dev, &in, 3, key);
+	assert(adds == before_adds && !fdo_bridge_n_recs && !module_refs);
 	module_get_allowed = true;
 
 	add_result = -ENOMEM;
-	ask_bridge_admit_key(&bridge_dev, &in, 3, key);
-	assert(adds == before_adds + 1 && !ask_bridge_n_recs && !module_refs);
+	fdo_bridge_admit_key(&bridge_dev, &in, 3, key);
+	assert(adds == before_adds + 1 && !fdo_bridge_n_recs && !module_refs);
 	add_result = 0;
-	ask_bridge_admit_key(&bridge_dev, &in, 3, key);
-	r = ask_bridge_rec_find(0x10, key);
+	fdo_bridge_admit_key(&bridge_dev, &in, 3, key);
+	r = fdo_bridge_rec_find(0x10, key);
 	assert(r && live_present && module_refs == 1);
 	delete_result = -ETIMEDOUT;
-	assert(ask_bridge_rec_del(r) == -ETIMEDOUT);
-	ask_bridge_forget_port(0x10);
+	assert(fdo_bridge_rec_del(r) == -ETIMEDOUT);
+	fdo_bridge_forget_port(0x10);
 	assert(r->unsettled && !r->dead && live_present && module_refs == 1);
 	delete_result = 0;
 	discard_record(r);
@@ -622,7 +622,7 @@ int main(void)
 	r = new_record(1);
 
 	hw_available = false;
-	ask_bridge_rec_del(r);
+	fdo_bridge_rec_del(r);
 	hw_available = true;
 	assert_unsettled(r, 0);
 	discard_record(r);
@@ -630,7 +630,7 @@ int main(void)
 	r = new_record(2);
 	l2_available = false;
 	l2_tearing_down = false;
-	ask_bridge_rec_del(r);
+	fdo_bridge_rec_del(r);
 	l2_available = true;
 	assert_unsettled(r, 0);
 	discard_record(r);
@@ -640,21 +640,21 @@ int main(void)
 	r = new_record(2);
 	l2_available = false;
 	l2_tearing_down = true;
-	assert(ask_bridge_rec_del(r) == -EAGAIN);
-	assert(!r->unsettled && !r->dead && ask_bridge_n_recs == 1 && module_refs == 1);
-	ask_bridge_forget_port(0x10);
+	assert(fdo_bridge_rec_del(r) == -EAGAIN);
+	assert(!r->unsettled && !r->dead && fdo_bridge_n_recs == 1 && module_refs == 1);
+	fdo_bridge_forget_port(0x10);
 	l2_tearing_down = false;
 	l2_available = true;
 	assert(r->dead && !r->unsettled);
-	ask_bridge_resync();
-	assert(ask_bridge_n_recs == 0 && module_refs == 0);
+	fdo_bridge_resync();
+	assert(fdo_bridge_n_recs == 0 && module_refs == 0);
 	releases = 0;
 	freed = 0;
 
 	for (unsigned int i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
 		r = new_record(3 + i);
 		delete_result = errors[i];
-		ask_bridge_rec_del(r);
+		fdo_bridge_rec_del(r);
 		assert_unsettled(r, i + 1);
 		discard_record(r);
 	}
@@ -662,48 +662,48 @@ int main(void)
 
 	/* An SA stays owned until its final record is removed. */
 	r = new_record(7);
-	struct ask_bridge_rec *other = new_record(8);
-	ask_bridge_rec_del(r);
-	assert(ask_bridge_n_recs == 1 && releases == 0);
-	ask_bridge_rec_del(other);
-	assert(ask_bridge_n_recs == 0 && releases == 1 && freed == 2);
+	struct fdo_bridge_rec *other = new_record(8);
+	fdo_bridge_rec_del(r);
+	assert(fdo_bridge_n_recs == 1 && releases == 0);
+	fdo_bridge_rec_del(other);
+	assert(fdo_bridge_n_recs == 0 && releases == 1 && freed == 2);
 
 	/* The existing successful-disengage bookkeeping remains unchanged. */
 	r = new_record(9);
 	int before = deletes;
-	ask_bridge_forget_port(0x10);
-	ask_bridge_resync();
-	assert(deletes == before && ask_bridge_n_recs == 0);
+	fdo_bridge_forget_port(0x10);
+	fdo_bridge_resync();
+	assert(deletes == before && fdo_bridge_n_recs == 0);
 	assert(releases == 2 && freed == 3);
 
 	/* Exhaustion and failed admission must not publish a software owner. */
 	before_adds = adds;
 	next_token = 0;
-	ask_bridge_admit_key(&bridge_dev, &in, 3, key);
-	assert(token_errors == 1 && adds == before_adds && !ask_bridge_n_recs);
+	fdo_bridge_admit_key(&bridge_dev, &in, 3, key);
+	assert(token_errors == 1 && adds == before_adds && !fdo_bridge_n_recs);
 	next_token = 2000;
 	add_result = -ENOMEM;
-	ask_bridge_admit_key(&bridge_dev, &in, 3, key);
-	assert(adds == before_adds + 1 && !ask_bridge_n_recs && !live_present);
+	fdo_bridge_admit_key(&bridge_dev, &in, 3, key);
+	assert(adds == before_adds + 1 && !fdo_bridge_n_recs && !live_present);
 	add_result = 0;
 
 	/* Admission, ageing and deletion carry the same nonzero FE identity. */
-	assert(ask_hw_l2_record(0x10, key, 9, 1, 4, 0, 2, true) == -EINVAL);
-	assert(ask_hw_l2_record(0x10, key, 0, 1, 4, 0, 2, false) == -EINVAL);
+	assert(fdo_hw_l2_record(0x10, key, 9, 1, 4, 0, 2, true) == -EINVAL);
+	assert(fdo_hw_l2_record(0x10, key, 0, 1, 4, 0, 2, false) == -EINVAL);
 	/* an egress with an active CEETM DSCP map, directly or under a VLAN, stays in software */
 	before_adds = adds;
-	assert(ask_hw_l2_record(0x10, key, 9, 1, 4, 77, 5, true) == -EOPNOTSUPP);
-	assert(ask_hw_l2_record(0x10, key, 9, 1, 4, 77, 6, true) == -EOPNOTSUPP);
+	assert(fdo_hw_l2_record(0x10, key, 9, 1, 4, 77, 5, true) == -EOPNOTSUPP);
+	assert(fdo_hw_l2_record(0x10, key, 9, 1, 4, 77, 6, true) == -EOPNOTSUPP);
 	assert(adds == before_adds && !l2_fq_users);
 	u64 packets = 999;
-	assert(ask_hw_l2_record_hits(0x10, key, 0, &packets) == -EINVAL);
+	assert(fdo_hw_l2_record_hits(0x10, key, 0, &packets) == -EINVAL);
 	jiffies = 10;
-	ask_bridge_admit_key(&bridge_dev, &in, 3, key);
-	r = ask_bridge_rec_find(0x10, key);
+	fdo_bridge_admit_key(&bridge_dev, &in, 3, key);
+	r = fdo_bridge_rec_find(0x10, key);
 	assert(r && r->fe_token == 2001 && live_token == r->fe_token);
 	live_pkts = 7;
 	jiffies = 20;
-	ask_bridge_age_fn(NULL);
+	fdo_bridge_age_fn(NULL);
 	assert(r->pkts == 7 && r->last_hit == 20);
 
 	/* Legacy key-only publishers cannot replace a tokenized bridge record. */
@@ -718,14 +718,14 @@ int main(void)
 	live_pkts = 99;
 	jiffies = 30;
 	before = deletes;
-	ask_bridge_age_fn(NULL);
+	fdo_bridge_age_fn(NULL);
 	assert(r->pkts == 7 && r->last_hit == 20 && r->unsettled);
 	assert(deletes == before && live_present && releases == 2);
-	assert(ask_hw_l2_record_hits(0x10, key, r->fe_token, &packets) == -ESTALE);
+	assert(fdo_hw_l2_record_hits(0x10, key, r->fe_token, &packets) == -ESTALE);
 	assert(packets == 999);
 	assert(live_token == action.owner_token);
-	ask_bridge_forget_port(0x10);
-	ask_bridge_rec_del(r);
+	fdo_bridge_forget_port(0x10);
+	fdo_bridge_rec_del(r);
 	assert(deletes == before && live_present && !r->dead);
 	discard_record(r);
 	live_present = false;
@@ -733,8 +733,8 @@ int main(void)
 	/* An old record cannot delete a newer identified replacement. */
 	key[0] = 11;
 	jiffies = 40;
-	ask_bridge_admit_key(&bridge_dev, &in, 3, key);
-	r = ask_bridge_rec_find(0x10, key);
+	fdo_bridge_admit_key(&bridge_dev, &in, 3, key);
+	r = fdo_bridge_rec_find(0x10, key);
 	assert(r);
 	memcpy(action.key, key, sizeof(action.key));
 	action.owner_token = fman_pcd_fe_alloc_token();
@@ -742,9 +742,9 @@ int main(void)
 	assert(!fman_pcd_fe_flow_add(&fman, 0x10, &action));
 	mutex_unlock(&hardware.lock);
 	before = deletes;
-	ask_bridge_rec_del(r);
+	fdo_bridge_rec_del(r);
 	assert(deletes == before + 1 && r->unsettled);
-	assert(ask_bridge_n_recs == 1 && releases == 2 && live_present);
+	assert(fdo_bridge_n_recs == 1 && releases == 2 && live_present);
 	assert(live_token == action.owner_token);
 	discard_record(r);
 	live_present = false;
@@ -752,141 +752,141 @@ int main(void)
 	/* Matching identity still permits normal deletion and FDB release. */
 	key[0] = 12;
 	jiffies = 50;
-	ask_bridge_admit_key(&bridge_dev, &in, 3, key);
-	r = ask_bridge_rec_find(0x10, key);
+	fdo_bridge_admit_key(&bridge_dev, &in, 3, key);
+	r = fdo_bridge_rec_find(0x10, key);
 	assert(r && live_present && live_token == r->fe_token);
-	ask_bridge_rec_del(r);
-	assert(!live_present && !ask_bridge_n_recs && releases == 3);
+	fdo_bridge_rec_del(r);
+	assert(!live_present && !fdo_bridge_n_recs && releases == 3);
 
 	/* The VLAN switch removes only pop/push entries, synchronously. */
 	r = new_record(20);
-	r->act = ASK_BRIDGE_ACT_SAME;
+	r->act = FDO_BRIDGE_ACT_SAME;
 	other = new_record(21);
-	other->act = ASK_BRIDGE_ACT_POP;
-	struct ask_bridge_rec *push = new_record(22);
-	push->act = ASK_BRIDGE_ACT_PUSH;
+	other->act = FDO_BRIDGE_ACT_POP;
+	struct fdo_bridge_rec *push = new_record(22);
+	push->act = FDO_BRIDGE_ACT_PUSH;
 	before = deletes;
-	assert(ask_bridge_vlan_flush() == 0);
-	assert(deletes == before + 2 && ask_bridge_n_recs == 1);
-	assert(ask_bridge_rec_find(0x10, r->key) == r && !rtnl_held);
-	ask_bridge_rec_del(r);
-	assert(!ask_bridge_n_recs);
+	assert(fdo_bridge_vlan_flush() == 0);
+	assert(deletes == before + 2 && fdo_bridge_n_recs == 1);
+	assert(fdo_bridge_rec_find(0x10, r->key) == r && !rtnl_held);
+	fdo_bridge_rec_del(r);
+	assert(!fdo_bridge_n_recs);
 
 	/* An uncertain deletion retains its owner and remains an error. */
 	r = new_record(23);
-	r->act = ASK_BRIDGE_ACT_POP;
+	r->act = FDO_BRIDGE_ACT_POP;
 	set_live_record(r->key, r->fe_token);
 	delete_result = -ETIMEDOUT;
 	before = deletes;
-	assert(ask_bridge_vlan_flush() == -ETIMEDOUT);
+	assert(fdo_bridge_vlan_flush() == -ETIMEDOUT);
 	assert(deletes == before + 1 && r->unsettled && live_present);
 	delete_result = 0;
-	assert(ask_bridge_vlan_flush() == -EBUSY);
+	assert(fdo_bridge_vlan_flush() == -EBUSY);
 	assert(deletes == before + 1 && r->unsettled && live_present);
-	ask_bridge_ready = false;
-	assert(ask_bridge_vlan_flush() == -ESHUTDOWN && r->unsettled);
-	ask_bridge_ready = true;
+	fdo_bridge_ready = false;
+	assert(fdo_bridge_vlan_flush() == -ESHUTDOWN && r->unsettled);
+	fdo_bridge_ready = true;
 	discard_record(r);
 	live_present = false;
-	ask_bridge_ready = false;
-	assert(ask_bridge_vlan_flush() == 0);
-	ask_bridge_ready = true;
+	fdo_bridge_ready = false;
+	assert(fdo_bridge_vlan_flush() == 0);
+	fdo_bridge_ready = true;
 
 	/* The bridge switch withdraws unchanged and VLAN-edit records alike. */
 	r = new_record(25);
-	r->act = ASK_BRIDGE_ACT_SAME;
+	r->act = FDO_BRIDGE_ACT_SAME;
 	other = new_record(26);
-	other->act = ASK_BRIDGE_ACT_POP;
+	other->act = FDO_BRIDGE_ACT_POP;
 	before = deletes;
-	assert(ask_bridge_flush_all() == 0);
-	assert(deletes == before + 2 && !ask_bridge_n_recs && !module_refs);
+	assert(fdo_bridge_flush_all() == 0);
+	assert(deletes == before + 2 && !fdo_bridge_n_recs && !module_refs);
 
 	/* An unsettled record prevents a partial all-record withdrawal. */
 	r = new_record(27);
 	other = new_record(28);
 	r->unsettled = true;
 	before = deletes;
-	assert(ask_bridge_flush_all() == -EBUSY);
-	assert(deletes == before && ask_bridge_n_recs == 2);
-	ask_bridge_ready = false;
-	assert(ask_bridge_flush_all() == -ESHUTDOWN && !rtnl_held);
-	ask_bridge_ready = true;
+	assert(fdo_bridge_flush_all() == -EBUSY);
+	assert(deletes == before && fdo_bridge_n_recs == 2);
+	fdo_bridge_ready = false;
+	assert(fdo_bridge_flush_all() == -ESHUTDOWN && !rtnl_held);
+	fdo_bridge_ready = true;
 	discard_record(r);
 	discard_record(other);
-	ask_bridge_ready = false;
-	assert(ask_bridge_flush_all() == 0 && !rtnl_held);
-	ask_bridge_ready = true;
+	fdo_bridge_ready = false;
+	assert(fdo_bridge_flush_all() == 0 && !rtnl_held);
+	fdo_bridge_ready = true;
 
 	r = new_record(29);
-	r->act = ASK_BRIDGE_ACT_SAME;
+	r->act = FDO_BRIDGE_ACT_SAME;
 	set_live_record(r->key, r->fe_token);
 	delete_result = -ETIMEDOUT;
 	before = deletes;
-	assert(ask_bridge_flush_all() == -ETIMEDOUT);
+	assert(fdo_bridge_flush_all() == -ETIMEDOUT);
 	assert(r->unsettled && live_present && deletes == before + 1);
 	delete_result = 0;
-	assert(ask_bridge_flush_all() == -EBUSY && deletes == before + 1);
+	assert(fdo_bridge_flush_all() == -EBUSY && deletes == before + 1);
 	discard_record(r);
 	live_present = false;
 
 	/* Pausing admission must not pause stale-record revalidation. */
 	r = new_record(24);
-	r->act = ASK_BRIDGE_ACT_SAME;
+	r->act = FDO_BRIDGE_ACT_SAME;
 	set_live_record(r->key, r->fe_token);
 	flow_valid = false;
-	ask_bridge_n_cand = 1;
+	fdo_bridge_n_cand = 1;
 	before = deletes;
 	int kicks = bridge_kicks;
-	ask_bridge_vlan_pause();
-	ask_bridge_work_fn(NULL);
-	assert(!ask_bridge_n_recs && !live_present && deletes == before + 1);
+	fdo_bridge_vlan_pause();
+	fdo_bridge_work_fn(NULL);
+	assert(!fdo_bridge_n_recs && !live_present && deletes == before + 1);
 	assert(bridge_kicks == kicks + 1);
-	assert(ask_bridge_n_cand == 1 && !candidate_admits);
-	ask_bridge_vlan_resume();
-	ask_bridge_work_fn(NULL);
-	assert(!ask_bridge_n_cand && candidate_admits == 1);
+	assert(fdo_bridge_n_cand == 1 && !candidate_admits);
+	fdo_bridge_vlan_resume();
+	fdo_bridge_work_fn(NULL);
+	assert(!fdo_bridge_n_cand && candidate_admits == 1);
 
 	/* Ageing and periodic resync remain active while admission is paused. */
 	r = new_record(25);
-	r->act = ASK_BRIDGE_ACT_SAME;
+	r->act = FDO_BRIDGE_ACT_SAME;
 	set_live_record(r->key, r->fe_token);
 	flow_valid = true;
-	flow_action = ASK_BRIDGE_ACT_SAME;
+	flow_action = FDO_BRIDGE_ACT_SAME;
 	live_pkts = 8;
 	jiffies = 60;
-	ask_bridge_n_cand = 1;
+	fdo_bridge_n_cand = 1;
 	int admits = candidate_admits;
 	before = age_queues;
-	ask_bridge_vlan_pause();
-	ask_bridge_work_fn(NULL);
-	assert(ask_bridge_n_recs == 1 && live_present);
+	fdo_bridge_vlan_pause();
+	fdo_bridge_work_fn(NULL);
+	assert(fdo_bridge_n_recs == 1 && live_present);
 	assert(age_queues == before + 1);
-	assert(ask_bridge_n_cand == 1 && candidate_admits == admits);
+	assert(fdo_bridge_n_cand == 1 && candidate_admits == admits);
 	before = age_queues;
-	ask_bridge_age_fn(NULL);
-	assert(ask_bridge_n_recs == 1 && live_present && r->last_hit == 60);
+	fdo_bridge_age_fn(NULL);
+	assert(fdo_bridge_n_recs == 1 && live_present && r->last_hit == 60);
 	assert(age_queues == before + 1);
 	flow_valid = false;
 	before = deletes;
-	ask_bridge_age_fn(NULL);
-	assert(!ask_bridge_n_recs && !live_present && deletes == before + 1);
-	ask_bridge_vlan_resume();
-	ask_bridge_work_fn(NULL);
-	assert(!ask_bridge_n_cand && candidate_admits == admits + 1);
+	fdo_bridge_age_fn(NULL);
+	assert(!fdo_bridge_n_recs && !live_present && deletes == before + 1);
+	fdo_bridge_vlan_resume();
+	fdo_bridge_work_fn(NULL);
+	assert(!fdo_bridge_n_cand && candidate_admits == admits + 1);
 
 	/* A failed paused resync keeps the owner and does not retry deletion. */
 	r = new_record(26);
-	r->act = ASK_BRIDGE_ACT_SAME;
+	r->act = FDO_BRIDGE_ACT_SAME;
 	set_live_record(r->key, r->fe_token);
 	delete_result = -ETIMEDOUT;
 	before = deletes;
-	ask_bridge_vlan_pause();
-	ask_bridge_work_fn(NULL);
+	fdo_bridge_vlan_pause();
+	fdo_bridge_work_fn(NULL);
 	assert(r->unsettled && live_present && deletes == before + 1);
 	delete_result = 0;
-	ask_bridge_age_fn(NULL);
+	fdo_bridge_age_fn(NULL);
 	assert(r->unsettled && live_present && deletes == before + 1);
-	ask_bridge_vlan_resume();
+	fdo_bridge_vlan_resume();
 	discard_record(r);
 	live_present = false;
 	assert(!module_refs);
@@ -897,9 +897,9 @@ int main(void)
 	bool waited;
 
 	race.key[0] = 30;
-	race.key[ASK_BRIDGE_K_SA] = 0x42;
+	race.key[FDO_BRIDGE_K_SA] = 0x42;
 	flow_valid = true;
-	flow_action = ASK_BRIDGE_ACT_SAME;
+	flow_action = FDO_BRIDGE_ACT_SAME;
 	block_hardware_add = true;
 	assert(!pthread_create(&publisher, NULL, admit_in_flight, &race));
 	assert(!pthread_mutex_lock(&stage_lock));
@@ -916,8 +916,8 @@ int main(void)
 	assert(!pthread_mutex_unlock(&stage_lock));
 	assert(!pthread_join(publisher, NULL));
 	assert(!pthread_join(disabler, NULL));
-	assert(waited && !race.rc && !ask_bridge_offload);
-	assert(!ask_bridge_n_recs && !live_present && !module_refs);
+	assert(waited && !race.rc && !fdo_bridge_offload);
+	assert(!fdo_bridge_n_recs && !live_present && !module_refs);
 
 	puts("bridge identity: admission, ageing, replacement and failure containment pass");
 	return 0;

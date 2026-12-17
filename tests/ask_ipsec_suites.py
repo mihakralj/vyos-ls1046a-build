@@ -8,7 +8,7 @@ esp-hw-offload enabled:
      hardware FE hits, zero XfrmIn* drops, zero caam_esp_sa errors, and zero
      dmesg warnings.
   2. Default refusal of rfc4309(ccm(aes)) when ask.ipsec_ccm_test=0 (preserving
-     tests/ask_ipsec_gcm_fallback.py), and gated admission + bidirectional
+     tests/fdo_ipsec_gcm_fallback.py), and gated admission + bidirectional
      traffic pass when ask.ipsec_ccm_test=1 (restoring 0 on teardown).
 """
 
@@ -243,7 +243,7 @@ def test_w1_6e_ccm_gate_default_refused_and_opt_in(lab_report):
     peer_v4 = bench.wan["address"]
     lan_v4 = bench.lan["address"]
 
-    # Default must remain N so unqualified CCM falls back to SW (tests/ask_ipsec_gcm_fallback.py).
+    # Default must remain N so unqualified CCM falls back to SW (tests/fdo_ipsec_gcm_fallback.py).
     default_val = _run(dut, "cat", CCM_PARAM).stdout.strip()
     assert default_val == "N", f"expected {CCM_PARAM} == N by default, got {default_val!r}"
 

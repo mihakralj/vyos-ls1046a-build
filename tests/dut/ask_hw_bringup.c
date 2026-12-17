@@ -15,13 +15,13 @@ struct fman { int unused; };
 struct mutex { int unused; };
 struct xarray { int unused; };
 struct kmem_cache { int unused; };
-struct ask_hw_flow_cookie { int unused; };
+struct fdo_hw_flow_cookie { int unused; };
 struct qman_fq { u32 fqid; };
 struct qm_mcc_initfq {
 	unsigned int we_mask;
 	struct { unsigned int fq_ctrl; } fqd;
 };
-struct ask_hw_pcd {
+struct fdo_hw_pcd {
 	struct mutex lock;
 	struct fman *fman;
 	struct xarray flow_cookies;
@@ -37,12 +37,12 @@ struct ask_hw_pcd {
 #define QM_INITFQ_WE_DESTWQ 2
 #define QM_FQCTRL_PREFERINCACHE 1
 #define cpu_to_be16(x) (x)
-#define ask_pr_dbg(...) ((void)0)
-#define ask_pr_info(...) ((void)0)
-#define ask_pr_warn(...) ((void)0)
+#define fdo_pr_dbg(...) ((void)0)
+#define fdo_pr_info(...) ((void)0)
+#define fdo_pr_warn(...) ((void)0)
 
-static struct ask_hw_pcd *ask_hw_pcd_inst;
-static struct kmem_cache *ask_hw_cookie_cache;
+static struct fdo_hw_pcd *fdo_hw_pcd_inst;
+static struct kmem_cache *fdo_hw_cookie_cache;
 static struct device_node node;
 static struct platform_device pdev;
 static struct fman fm;
@@ -95,17 +95,17 @@ static void qm_fqd_set_destwq(void *fqd, int channel, int wq) {}
 
 int main(void)
 {
-	assert(ask_hw_pcd_bringup() == 0);
-	assert(ask_hw_pcd_inst && ask_hw_pcd_inst->fman == &fm);
-	assert(pdev.dev.refs == 1 && ask_hw_cookie_cache == &cache);
+	assert(fdo_hw_pcd_bringup() == 0);
+	assert(fdo_hw_pcd_inst && fdo_hw_pcd_inst->fman == &fm);
+	assert(pdev.dev.refs == 1 && fdo_hw_cookie_cache == &cache);
 	assert(qman_calls == 0);
-	assert(ask_hw_pcd_bringup() == 0);
+	assert(fdo_hw_pcd_bringup() == 0);
 	assert(pdev.dev.refs == 1 && qman_calls == 0);
-	free(ask_hw_pcd_inst);
-	ask_hw_pcd_inst = NULL;
+	free(fdo_hw_pcd_inst);
+	fdo_hw_pcd_inst = NULL;
 	pdev.dev.refs = 0;
 	node_present = false;
-	assert(ask_hw_pcd_bringup() == 0);
-	assert(!ask_hw_pcd_inst && !pdev.dev.refs && qman_calls == 0);
+	assert(fdo_hw_pcd_bringup() == 0);
+	assert(!fdo_hw_pcd_inst && !pdev.dev.refs && qman_calls == 0);
 	return 0;
 }

@@ -9,15 +9,15 @@ import yaml
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-ASK_DIR = ROOT / "kernel/ask/oot-modules/ask"
-YAML_SPEC = ROOT / "kernel/ask/uapi/ask.yaml"
+ASK_DIR = ROOT / "kernel/fdo/oot-modules/fdo"
+YAML_SPEC = ROOT / "kernel/fdo/uapi/ask.yaml"
 UAPI_H = ASK_DIR / "include/uapi/linux/ask/ask.h"
-INTERNAL_H = ASK_DIR / "include/ask_internal.h"
-GENL_C = ASK_DIR / "ask_genl.c"
-ATTR_C = ASK_DIR / "ask_genl_attr.c"
-FLOW_C = ASK_DIR / "ask_flow.c"
-OFFLOAD_C = ASK_DIR / "ask_flow_offload.c"
-STATS_C = ASK_DIR / "ask_stats.c"
+INTERNAL_H = ASK_DIR / "include/fdo_internal.h"
+GENL_C = ASK_DIR / "fdo_genl.c"
+ATTR_C = ASK_DIR / "fdo_genl_attr.c"
+FLOW_C = ASK_DIR / "fdo_flow.c"
+OFFLOAD_C = ASK_DIR / "fdo_flow_offload.c"
+STATS_C = ASK_DIR / "fdo_stats.c"
 SHOW_OFFLOAD = ROOT / "data/vyos-1x-files/src/op_mode/show_offload.py"
 SHOW_ASK = ROOT / "data/vyos-1x-files/src/op_mode/show_ask_offload.py"
 
@@ -120,23 +120,23 @@ def test_genl_policies_and_emitters():
     attr = ATTR_C.read_text()
     genl = GENL_C.read_text()
 
-    # ask_fallback_policy must be defined, exported, and referenced from ask_info_policy.
-    assert "const struct nla_policy ask_fallback_policy[ASK_FALLBACK_ATTR_MAX + 1]" in attr
-    assert "EXPORT_SYMBOL_GPL(ask_fallback_policy);" in attr
+    # fdo_fallback_policy must be defined, exported, and referenced from fdo_info_policy.
+    assert "const struct nla_policy fdo_fallback_policy[ASK_FALLBACK_ATTR_MAX + 1]" in attr
+    assert "EXPORT_SYMBOL_GPL(fdo_fallback_policy);" in attr
     for _, macro in EXPECTED_FALLBACK_ATTRS:
         assert f"[{macro}]" in attr
     assert "[ASK_INFO_ATTR_FALLBACK]" in attr
-    assert "NLA_POLICY_NESTED(ask_fallback_policy)" in attr
+    assert "NLA_POLICY_NESTED(fdo_fallback_policy)" in attr
 
-    # ask_flow_policy covers all new flow attrs so strict nla_parse() succeeds.
-    fp_start = attr.index("const struct nla_policy ask_flow_policy[")
+    # fdo_flow_policy covers all new flow attrs so strict nla_parse() succeeds.
+    fp_start = attr.index("const struct nla_policy fdo_flow_policy[")
     fp = attr[fp_start:attr.index("\n};", fp_start) + 3]
     for _, macro, _, nla_type in EXPECTED_FLOW_NEW_ATTRS:
         assert f"[{macro}]" in fp and nla_type in fp
 
-    # ask_genl_fill_one_flow emits first_seen_ns and conditional NAT attrs.
-    ff_start = genl.index("int ask_genl_fill_one_flow(")
-    ff = genl[ff_start:genl.index("EXPORT_SYMBOL_GPL(ask_genl_fill_one_flow);", ff_start)]
+    # fdo_genl_fill_one_flow emits first_seen_ns and conditional NAT attrs.
+    ff_start = genl.index("int fdo_genl_fill_one_flow(")
+    ff = genl[ff_start:genl.index("EXPORT_SYMBOL_GPL(fdo_genl_fill_one_flow);", ff_start)]
     assert "ASK_FLOW_ATTR_FIRST_SEEN_NS" in ff
     assert "f->first_seen_ns" in ff
     assert "ASK_FLOW_ATTR_NAT_FLAGS" in ff
@@ -145,11 +145,11 @@ def test_genl_policies_and_emitters():
     assert "ASK_FLOW_ATTR_NAT_SPORT" in ff
     assert "ASK_FLOW_ATTR_NAT_DPORT" in ff
 
-    # ask_genl_get_info_fill emits nested ASK_INFO_ATTR_FALLBACK.
-    gi_start = genl.index("int ask_genl_get_info_fill(")
-    gi = genl[gi_start:genl.index("EXPORT_SYMBOL_GPL(ask_genl_get_info_fill);", gi_start)]
+    # fdo_genl_get_info_fill emits nested ASK_INFO_ATTR_FALLBACK.
+    gi_start = genl.index("int fdo_genl_get_info_fill(")
+    gi = genl[gi_start:genl.index("EXPORT_SYMBOL_GPL(fdo_genl_get_info_fill);", gi_start)]
     assert "ASK_INFO_ATTR_FALLBACK" in gi
-    assert "ask_fallback_snapshot" in gi
+    assert "fdo_fallback_snapshot" in gi
     for _, macro in EXPECTED_FALLBACK_ATTRS:
         assert macro in gi
 
@@ -166,28 +166,28 @@ def test_flow_first_seen_and_fallback_instrumentation():
     assert "f->hw_fallback_rc = rc;" in flow_c
     # S7 unlocked admission-gate fast path must also increment admission-gate.
     assert re.search(
-        r"if \(ask_flow_replace_deferred_unlocked\(cb_priv, f\)\)\s*\{\s*"
-        r"ask_fallback_inc\(ASK_FALLBACK_ADMISSION_GATE\);",
+        r"if \(fdo_flow_replace_deferred_unlocked\(cb_priv, f\)\)\s*\{\s*"
+        r"fdo_fallback_inc\(FDO_FALLBACK_ADMISSION_GATE\);",
         offload_c,
     )
 
-    # Fallback counter storage lives in ask_stats.c with exported helpers.
-    assert "void ask_fallback_inc(" in stats_c
-    assert "void ask_fallback_snapshot(" in stats_c
+    # Fallback counter storage lives in fdo_stats.c with exported helpers.
+    assert "void fdo_fallback_inc(" in stats_c
+    assert "void fdo_fallback_snapshot(" in stats_c
 
-    # Every fallback reason is actually incremented somewhere in ask_flow*.c.
+    # Every fallback reason is actually incremented somewhere in fdo_flow*.c.
     combined = flow_c + "\n" + offload_c
     for reason in (
-        "ASK_FALLBACK_ADMISSION_GATE",
-        "ASK_FALLBACK_POLICY_FENCED",
-        "ASK_FALLBACK_UNSUPPORTED_PROTO",
-        "ASK_FALLBACK_UNSUPPORTED_ACTION",
-        "ASK_FALLBACK_NEIGH_UNRESOLVED",
-        "ASK_FALLBACK_PORT_UNENGAGED",
-        "ASK_FALLBACK_MAX_FLOWS",
-        "ASK_FALLBACK_HW_ERROR",
+        "FDO_FALLBACK_ADMISSION_GATE",
+        "FDO_FALLBACK_POLICY_FENCED",
+        "FDO_FALLBACK_UNSUPPORTED_PROTO",
+        "FDO_FALLBACK_UNSUPPORTED_ACTION",
+        "FDO_FALLBACK_NEIGH_UNRESOLVED",
+        "FDO_FALLBACK_PORT_UNENGAGED",
+        "FDO_FALLBACK_MAX_FLOWS",
+        "FDO_FALLBACK_HW_ERROR",
     ):
-        assert f"ask_fallback_inc({reason})" in combined, reason
+        assert f"fdo_fallback_inc({reason})" in combined, reason
 
 
 def test_vyos_cli_renders_nat_age_and_fallbacks():

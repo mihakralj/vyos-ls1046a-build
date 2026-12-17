@@ -1,4 +1,4 @@
-/* Host ASan/UBSan test for ask_bridge_nf_filtered() hook classification. */
+/* Host ASan/UBSan test for fdo_bridge_nf_filtered() hook classification. */
 #include <assert.h>
 #include <limits.h>
 #include <stdbool.h>
@@ -120,7 +120,7 @@ struct net {
 };
 
 static struct net init_net;
-static const struct nf_hook_ops ask_bridge_nf_ops = {
+static const struct nf_hook_ops fdo_bridge_nf_ops = {
 	.hook_ops_type = NF_HOOK_OP_UNDEFINED,
 	.hooknum = NF_BR_FORWARD,
 	.priority = NF_BR_PRI_LAST,
@@ -155,70 +155,70 @@ int main(void)
 
 	/* 1. Empty hooks -> allowed */
 	memset(&init_net, 0, sizeof(init_net));
-	assert(!ask_bridge_nf_filtered());
+	assert(!fdo_bridge_nf_filtered());
 
-	/* 2. Only ask_bridge_nf_ops + default br_netfilter hooks -> allowed */
+	/* 2. Only fdo_bridge_nf_ops + default br_netfilter hooks -> allowed */
 	pre.num_hook_entries = 1;
 	pre.ops[0] = &brnf_pre;
 	fwd.num_hook_entries = 2;
 	fwd.ops[0] = &brnf_fwd;
-	fwd.ops[1] = (struct nf_hook_ops *)&ask_bridge_nf_ops;
+	fwd.ops[1] = (struct nf_hook_ops *)&fdo_bridge_nf_ops;
 	post.num_hook_entries = 1;
 	post.ops[0] = &brnf_post;
 	init_net.nf.hooks_bridge[NF_BR_PRE_ROUTING] = &pre;
 	init_net.nf.hooks_bridge[NF_BR_FORWARD] = &fwd;
 	init_net.nf.hooks_bridge[NF_BR_POST_ROUTING] = &post;
-	assert(!ask_bridge_nf_filtered());
+	assert(!fdo_bridge_nf_filtered());
 
 	/* 3. nftables bridge chain with a matching rule -> filtered */
 	chain_init(&bc, NF_ACCEPT);
 	rule_add(&bc, &r_match);
 	fwd.ops[2] = &nft_fwd;
 	fwd.num_hook_entries = 3;
-	assert(ask_bridge_nf_filtered());
+	assert(fdo_bridge_nf_filtered());
 	fwd.num_hook_entries = 2;
-	assert(!ask_bridge_nf_filtered());
+	assert(!fdo_bridge_nf_filtered());
 
 	/* 3b. nftables no-op chains (VyOS default-action accept) -> allowed */
 	fwd.num_hook_entries = 3;
 	chain_init(&bc, NF_ACCEPT);			/* empty, policy accept */
-	assert(!ask_bridge_nf_filtered());
+	assert(!fdo_bridge_nf_filtered());
 	rule_add(&bc, &r_inactive);			/* uncommitted rule ignored */
 	rule_add(&bc, &r_vyos_default);		/* counter accept */
 	rule_add(&bc, &r_match);			/* unreachable */
-	assert(!ask_bridge_nf_filtered());
+	assert(!fdo_bridge_nf_filtered());
 
 	/* 3c. policy drop, leading jump (state-policy), or leading match -> filtered */
 	chain_init(&bc, NF_DROP);
-	assert(ask_bridge_nf_filtered());
+	assert(fdo_bridge_nf_filtered());
 	chain_init(&bc, NF_ACCEPT);
 	rule_add(&bc, &r_jump);
 	rule_add(&bc, &r_vyos_default);
-	assert(ask_bridge_nf_filtered());
+	assert(fdo_bridge_nf_filtered());
 	chain_init(&bc, NF_ACCEPT);
 	rule_add(&bc, &r_match);
 	rule_add(&bc, &r_vyos_default);
-	assert(ask_bridge_nf_filtered());
+	assert(fdo_bridge_nf_filtered());
 	fwd.num_hook_entries = 2;
-	assert(!ask_bridge_nf_filtered());
+	assert(!fdo_bridge_nf_filtered());
 
 	/* 4. BPF bridge hook -> filtered */
 	pre.ops[1] = &bpf_pre;
 	pre.num_hook_entries = 2;
-	assert(ask_bridge_nf_filtered());
+	assert(fdo_bridge_nf_filtered());
 	pre.num_hook_entries = 1;
-	assert(!ask_bridge_nf_filtered());
+	assert(!fdo_bridge_nf_filtered());
 
 	/* 5. ebtables filter hook -> filtered */
 	fwd.ops[2] = &ebt_fwd;
 	fwd.num_hook_entries = 3;
-	assert(ask_bridge_nf_filtered());
+	assert(fdo_bridge_nf_filtered());
 	fwd.num_hook_entries = 2;
 
 	/* 6. ebtables POST_ROUTING NAT hook -> filtered */
 	post.ops[1] = &ebt_nat;
 	post.num_hook_entries = 2;
-	assert(ask_bridge_nf_filtered());
+	assert(fdo_bridge_nf_filtered());
 
 	puts("ask_bridge_nf_guard: PASS");
 	return 0;

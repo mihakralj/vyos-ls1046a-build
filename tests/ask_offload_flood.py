@@ -1,6 +1,6 @@
-"""Host regression for the flood-adaptive age gate (ask_flow_offload.c).
+"""Host regression for the flood-adaptive age gate (fdo_flow_offload.c).
 
-Runs tests/dut/ask_offload_flood.c against the real rate window and ask_offload_too_young(): at a low
+Runs tests/dut/ask_offload_flood.c against the real rate window and fdo_offload_too_young(): at a low
 new-connection rate the configured delay (default 0) applies; above ask.offload_flood_rate the gate is at
 least 500 ms and lifts once the flood ends; flood_rate 0 is the fixed gate alone; no false flood at boot.
 """
@@ -13,13 +13,13 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "kernel/ask/oot-modules/ask/ask_flow_offload.c"
+SOURCE = ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
 
 
 def body():
     src = SOURCE.read_text()
-    start = src.index("static unsigned int ask_offload_flood_rate")
-    end = src.index("\n}\n", src.index("static bool ask_offload_too_young(")) + 3
+    start = src.index("static unsigned int fdo_offload_flood_rate")
+    end = src.index("\n}\n", src.index("static bool fdo_offload_too_young(")) + 3
     return src[start:end]
 
 

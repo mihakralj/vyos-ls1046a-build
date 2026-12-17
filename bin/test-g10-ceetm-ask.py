@@ -3,7 +3,7 @@
 
 Verifies:
   1. Source contracts in qman_ceetm.c, dpaa_ceetm.{c,h}, dpaa_flow_offload.h,
-     F_327.py (dpaa_eth.c), ask_hw.c, ask_flow_offload.c, and ask_internal.h.
+     F_327.py (dpaa_eth.c), fdo_hw.c, fdo_flow_offload.c, and fdo_internal.h.
   2. ASan/UBSan C behavioral harness covering:
      - qman_ceetm_cq_pop() stat bits (valid, valid+empty last frame, empty, prefetch -EAGAIN)
      - frame-mode CCGR budgeting at MTU 1500/9000 (RX pool + XSFDR cap, rebalance, -ENOSPC floor)
@@ -24,9 +24,9 @@ DPAA_CEETM_C = REPO / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/d
 DPAA_CEETM_H = REPO / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_ceetm.h"
 FLOW_OFF_H = REPO / "kernel/common/files/include/linux/fsl/dpaa_flow_offload.h"
 F327_PY = REPO / "bin/kernel-fixups/F_327.py"
-ASK_HW_C = REPO / "kernel/ask/oot-modules/ask/ask_hw.c"
-ASK_FO_C = REPO / "kernel/ask/oot-modules/ask/ask_flow_offload.c"
-ASK_INT_H = REPO / "kernel/ask/oot-modules/ask/include/ask_internal.h"
+ASK_HW_C = REPO / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
+ASK_FO_C = REPO / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
+ASK_INT_H = REPO / "kernel/fdo/oot-modules/fdo/include/fdo_internal.h"
 
 
 def require_contains(path: Path, needles: list[str], label: str) -> None:
@@ -134,37 +134,37 @@ def check_sources() -> None:
         ASK_HW_C,
         [
             "dpaa_ceetm_offload_egress_fqid(",
-            "ask_hw_egress_ceetm_event(",
+            "fdo_hw_egress_ceetm_event(",
             "ceetm_transitioning",
             "soft_qdisc",
-            "ask_hw_dev_has_soft_qdisc(",
-            "ask_hw_set_dev_soft_qdisc(",
+            "fdo_hw_dev_has_soft_qdisc(",
+            "fdo_hw_set_dev_soft_qdisc(",
         ],
-        "ask_hw.c",
+        "fdo_hw.c",
     )
 
     require_contains(
         ASK_FO_C,
         [
-            ".egress_change  = ask_flow_offload_egress_change",
-            "ask_tc_qdisc_work",
-            "ask_tc_qdisc_is_soft(",
+            ".egress_change  = fdo_flow_offload_egress_change",
+            "fdo_tc_qdisc_work",
+            "fdo_tc_qdisc_is_soft(",
             "!q->enqueue",
             '"noqueue"',
             "TCQ_F_OFFLOADED",
             "dpaa_ceetm_is_active(",
         ],
-        "ask_flow_offload.c",
+        "fdo_flow_offload.c",
     )
 
     require_contains(
         ASK_INT_H,
         [
-            "ask_hw_egress_ceetm_event(",
-            "ask_hw_dev_has_soft_qdisc(",
-            "ask_hw_set_dev_soft_qdisc(",
+            "fdo_hw_egress_ceetm_event(",
+            "fdo_hw_dev_has_soft_qdisc(",
+            "fdo_hw_set_dev_soft_qdisc(",
         ],
-        "ask_internal.h",
+        "fdo_internal.h",
     )
 
 
@@ -309,8 +309,8 @@ struct model_cls {
 
 struct model_port {
     bool sp_ceetm_mode;
-    bool ask_transitioning;
-    bool ask_fail_quiesce;
+    bool fdo_transitioning;
+    bool fdo_fail_quiesce;
     uint32_t defcls;
     struct model_cls def;
     struct model_cls leaf[4];
@@ -319,17 +319,17 @@ struct model_port {
 
 static int model_ask_notify(struct model_port *p, bool pre) {
     if (pre) {
-        p->ask_transitioning = true;
-        if (p->ask_fail_quiesce)
+        p->fdo_transitioning = true;
+        if (p->fdo_fail_quiesce)
             return -EBUSY;
         return 0;
     }
-    p->ask_transitioning = false;
+    p->fdo_transitioning = false;
     return 0;
 }
 
 static int model_resolve_hw_fqid(const struct model_port *p, uint32_t classid, uint32_t *fqid) {
-    if (p->ask_transitioning)
+    if (p->fdo_transitioning)
         return -EAGAIN;
     if (!p->sp_ceetm_mode) {
         *fqid = 0; /* use WQ6 noconf_tx */
@@ -394,14 +394,14 @@ static void test_lifecycle_and_quarantine(void) {
     assert(model_resolve_hw_fqid(&p, 0, &fqid) == 0 && fqid == 0);
 
     /* Create aborts cleanly if ASK2 quiesce returns -EBUSY */
-    p.ask_fail_quiesce = true;
+    p.fdo_fail_quiesce = true;
     assert(model_htb_create(&p, 0x10) == -EBUSY);
     assert(!p.sp_ceetm_mode);
-    assert(!p.ask_transitioning);
+    assert(!p.fdo_transitioning);
     assert(model_resolve_hw_fqid(&p, 0, &fqid) == 0);
 
     /* Clean create with default 0x10: fails closed (-EAGAIN) until leaf 0x10 exists */
-    p.ask_fail_quiesce = false;
+    p.fdo_fail_quiesce = false;
     assert(model_htb_create(&p, 0x10) == 0);
     assert(p.sp_ceetm_mode);
     assert(model_resolve_hw_fqid(&p, 0, &fqid) == -EAGAIN);
@@ -414,7 +414,7 @@ static void test_lifecycle_and_quarantine(void) {
     assert(model_resolve_hw_fqid(&p, 0, &fqid) == 1 && fqid == p.leaf[0].hw_lfqid);
 
     /* Leaf delete with unsettled FE record -> quarantined, NOT released */
-    p.ask_fail_quiesce = true;
+    p.fdo_fail_quiesce = true;
     model_leaf_del(&p, 0);
     assert(p.leaf[0].quarantined);
     assert(p.leaf[0].ccg_frames == CEETM_PARKED_FRAMES);
@@ -422,7 +422,7 @@ static void test_lifecycle_and_quarantine(void) {
     assert(model_resolve_hw_fqid(&p, 0, &fqid) == -EAGAIN);
 
     /* Clean leaf delete -> released */
-    p.ask_fail_quiesce = false;
+    p.fdo_fail_quiesce = false;
     model_leaf_add(&p, 1, 0x10);
     model_leaf_del(&p, 1);
     assert(!p.leaf[1].quarantined);
