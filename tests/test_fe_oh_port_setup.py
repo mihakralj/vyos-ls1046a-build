@@ -34,17 +34,20 @@ enum fman_port_type { FMAN_PORT_TYPE_OH, FMAN_PORT_TYPE_RX };
 #include "regs.h"
 struct fman_port_qmi_regs { u32 w[16]; u32 fmqm_pndn_; };
 union fman_port_bmi_regs { struct fman_port_oh_bmi_regs oh; };
-struct fman_port { enum fman_port_type port_type; void *dev; union fman_port_bmi_regs *bmi_regs; struct qmi { u32 fmqm_pndn; } *qmi_regs; };
+struct fman_port { enum fman_port_type port_type; void *dev; union fman_port_bmi_regs *bmi_regs; struct qmi { u32 fmqm_pndn; } *qmi_regs; void *hwp_regs; };
+static void init_hwp(struct fman_port *p) { (void)p; }
 static u32 *stuck;	/* a register that ignores writes */
 static void iowrite32be(u32 v, void *p) { if (p != stuck) *(u32 *)p = v; }
 static u32 ioread32be(const void *p) { return *(const u32 *)p; }
 #include "port.h"
 
-struct fman { int x; }; struct muram_info { int x; };
+struct fman { int x; }; struct muram_info { int x; }; struct fman_pcd_fe_class_cfg { int dummy; };
 static union fman_port_bmi_regs bmi; static struct qmi qmi; static u32 page[64];
-static struct fman_port oh = { FMAN_PORT_TYPE_OH, NULL, &bmi, &qmi };
+static struct fman_port oh = { FMAN_PORT_TYPE_OH, NULL, &bmi, &qmi, NULL };
 static struct muram_info mur; static struct fman fm;
 static int attached, enabled, attach_err, enable_err;
+static int fman_pcd_fe_class_attach(struct fman *f, u8 id, const struct fman_pcd_fe_class_cfg *c, u8 *out)
+{ (void)f; (void)id; (void)c; *out = 1; return 0; }
 static struct muram_info *fman_get_muram(struct fman *f) { (void)f; return &mur; }
 static unsigned long fman_muram_offset_to_vbase(struct muram_info *m, unsigned long off) { (void)m; assert(off == 0x5b500); return (unsigned long)page; }
 static u32 fman_port_get_params_page(struct fman_port *p) { (void)p; return 0x5b500; }

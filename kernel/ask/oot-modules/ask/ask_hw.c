@@ -64,6 +64,7 @@
 #include <linux/in.h>                   /* IPPROTO_TCP */
 #include <linux/unaligned.h>            /* get_unaligned_be32 */
 #include <net/addrconf.h>               /* F-219: ipv6_addr_type, in6_dev_get */
+#include <net/devlink.h>                /* F-344: devlink trap policer SEC rate */
 #include <net/if_inet6.h>               /* F-219: struct inet6_dev / inet6_ifaddr */
 #include <soc/fsl/qman.h>
 
@@ -85,6 +86,7 @@ struct device;
 struct fman_port;
 struct fman *fman_bind(struct device *dev);
 struct device *fman_get_dev(struct fman *fman);
+struct fman_pcd *fman_get_pcd(struct fman *fman);
 struct fman_port *dpaa_get_rx_fman_port(struct net_device *dev);
 u8 fman_port_get_id(struct fman_port *port);
 int dpaa_get_tx_fqid(struct net_device *dev, u32 queue, u32 *fqid);
@@ -1180,7 +1182,7 @@ static void ask_hw_g4_attach_port(struct ask_hw_pcd *h, struct ask_hw_port *p)
 	 */
 	static const u32 g4_esp_gec[8] = {
 		0x83FF6E00U,
-		0x80FF7B00U,
+		0x80FF0B00U,
 		0x87FF0B0CU,
 		0x8FFF1B08U,
 		0x8FFF1B18U,
@@ -1252,7 +1254,7 @@ int ask_hw_g4_esp_ensure(u8 hw_port_id, u8 *class_idx_out)
 {
 	static const u32 g4_esp_gec[8] = {
 		0x83FF6E00U,
-		0x80FF7B00U,
+		0x80FF0B00U,
 		0x87FF0B0CU,
 		0x8FFF1B08U,
 		0x8FFF1B18U,
@@ -1280,7 +1282,7 @@ int ask_hw_g4_esp_ensure(u8 hw_port_id, u8 *class_idx_out)
 	if (!p || !p->offload_engaged ||
 	    p->engaged_profile != FMAN_PCD_FE_PROFILE_ROUTED ||
 	    p->fe_retained || p->teardown_in_progress ||
-	    !(ask_hw_port_family_get(hw_port_id) & ASK_FAM_V4)) {
+	    !(ask_hw_port_family_get(hw_port_id) & (ASK_FAM_V4 | ASK_FAM_V6))) {
 		rc = -ENODEV;
 		goto out;
 	}
@@ -1308,6 +1310,45 @@ int ask_hw_g4_esp_ensure(u8 hw_port_id, u8 *class_idx_out)
 		ask_pr_info("hw: G4 ESP class row %u armed on port 0x%02x (HXS 12, %uB)\n",
 			    idx, p->port_id, ASK_FE_KEY_SIZE_G4_ESP);
 	}
+out:
+	mutex_unlock(&h->lock);
+	return rc;
+}
+
+/*
+ * W1-6c: resolve the active UDP FE table on @hw_port_id for inbound NAT-T
+ * (0 = primary 50B routed table, else G4 UDP class row 1..MAX). Refuses
+ * when bridge L2_DA owns ETH HXS or the port is not routed-engaged for IPv4.
+ */
+int ask_hw_natt_table_get(u8 hw_port_id, u8 *table_idx_out)
+{
+	struct ask_hw_pcd *h = ask_hw_pcd_get();
+	struct ask_hw_port *p = NULL;
+	unsigned int i;
+	int rc = 0;
+
+	if (!h || !h->fman || !table_idx_out)
+		return -ENODEV;
+
+	mutex_lock(&h->lock);
+	for (i = 0; i < ASK_HW_MAX_PORTS; i++) {
+		if (h->port[i].in_use && h->port[i].port_id == hw_port_id) {
+			p = &h->port[i];
+			break;
+		}
+	}
+	if (!p || !p->offload_engaged ||
+	    p->engaged_profile != FMAN_PCD_FE_PROFILE_ROUTED ||
+	    p->fe_retained || p->teardown_in_progress ||
+	    !(ask_hw_port_family_get(hw_port_id) & (ASK_FAM_V4 | ASK_FAM_V6))) {
+		rc = -ENODEV;
+		goto out;
+	}
+	if (p->l2_class) {
+		rc = -EBUSY;
+		goto out;
+	}
+	*table_idx_out = p->g4_udp_class;
 out:
 	mutex_unlock(&h->lock);
 	return rc;
@@ -4429,6 +4470,341 @@ static struct notifier_block ask_hw_netdev_nb = {
 };
 
 /* ------------------------------------------------------------------------- */
+/* W1-6f (F-344): SEC packet-mode policer & devlink trap policer id 2        */
+/* ------------------------------------------------------------------------- */
+
+static bool ask_sec_rate_enable = true;
+static unsigned int ask_sec_rate_cir = ASK_SEC_PLCR_DEFAULT_CIR;
+static unsigned int ask_sec_rate_pir = ASK_SEC_PLCR_DEFAULT_PIR;
+static unsigned int ask_sec_rate_cbs = ASK_SEC_PLCR_DEFAULT_CBS;
+static unsigned int ask_sec_rate_pbs = ASK_SEC_PLCR_DEFAULT_PBS;
+
+static DEFINE_MUTEX(ask_sec_plcr_lock);
+static struct {
+	bool active;
+	bool enabled;
+	u8 profile_id;
+	u32 cir_pps;
+	u32 pir_pps;
+	u32 cbs_pkts;
+	u32 pbs_pkts;
+	u32 last_red;
+	u64 total_drops;
+#if IS_ENABLED(CONFIG_NET_DEVLINK)
+	struct devlink *devlink;
+	struct devlink_trap_policer dl_policer;
+#endif
+} ask_sec_plcr = {
+	.enabled = true,
+	.profile_id = FMAN_PCD_PLCR_SEC_PROFILE_ID,
+	.cir_pps = ASK_SEC_PLCR_DEFAULT_CIR,
+	.pir_pps = ASK_SEC_PLCR_DEFAULT_PIR,
+	.cbs_pkts = ASK_SEC_PLCR_DEFAULT_CBS,
+	.pbs_pkts = ASK_SEC_PLCR_DEFAULT_PBS,
+};
+
+module_param_named(sec_rate_cir, ask_sec_rate_cir, uint, 0444);
+MODULE_PARM_DESC(sec_rate_cir, "Initial SEC policer CIR in packets/sec (default 740000)");
+module_param_named(sec_rate_pir, ask_sec_rate_pir, uint, 0444);
+MODULE_PARM_DESC(sec_rate_pir, "Initial SEC policer PIR in packets/sec (default 1060000)");
+module_param_named(sec_rate_cbs, ask_sec_rate_cbs, uint, 0444);
+MODULE_PARM_DESC(sec_rate_cbs, "Initial SEC policer CBS in packets (default 32)");
+module_param_named(sec_rate_pbs, ask_sec_rate_pbs, uint, 0444);
+MODULE_PARM_DESC(sec_rate_pbs, "Initial SEC policer PBS in packets (default 64)");
+
+static int ask_sec_rate_enable_set(const char *val, const struct kernel_param *kp)
+{
+	bool old_val = READ_ONCE(ask_sec_rate_enable);
+	bool new_val;
+	int rc;
+
+	rc = param_set_bool(val, kp);
+	if (rc)
+		return rc;
+	new_val = READ_ONCE(ask_sec_rate_enable);
+	WRITE_ONCE(ask_sec_plcr.enabled, new_val);
+	if (old_val != new_val && ask_hw_is_ready())
+		(void)ask_flow_xfrm_flush_outbound();
+	return 0;
+}
+
+static const struct kernel_param_ops ask_sec_rate_ops = {
+	.set = ask_sec_rate_enable_set,
+	.get = param_get_bool,
+};
+module_param_cb(sec_rate, &ask_sec_rate_ops, &ask_sec_rate_enable, 0644);
+MODULE_PARM_DESC(sec_rate, "Meter outbound LAN->SEC packets via packet-mode FMan policer (default 1)");
+
+static int ask_hw_sec_plcr_counters_update_locked(struct fman_pcd *pcd,
+						  u32 *green, u32 *yellow,
+						  u32 *red_raw)
+{
+	u32 g = 0, y = 0, r = 0;
+	int rc;
+
+	lockdep_assert_held(&ask_sec_plcr_lock);
+	if (!pcd || !READ_ONCE(ask_sec_plcr.active))
+		return -ENOENT;
+	rc = fman_pcd_plcr_read_counters(pcd, 0, ask_sec_plcr.profile_id,
+					 &g, &y, &r);
+	if (rc)
+		return rc;
+	ask_sec_plcr.total_drops += (u32)(r - ask_sec_plcr.last_red);
+	ask_sec_plcr.last_red = r;
+	if (green)
+		*green = g;
+	if (yellow)
+		*yellow = y;
+	if (red_raw)
+		*red_raw = r;
+	return 0;
+}
+
+static int ask_hw_sec_plcr_install_locked(struct ask_hw_pcd *h,
+					  u32 cir, u32 pir, u32 cbs, u32 pbs)
+{
+	struct fman_pcd_plcr_hw_profile hw = {};
+	struct fman_pcd *pcd;
+	int rc;
+
+	lockdep_assert_held(&ask_sec_plcr_lock);
+	if (!h || !h->fman)
+		return -ENODEV;
+	if (cir < ASK_SEC_PLCR_RATE_MIN || cir > ASK_SEC_PLCR_RATE_MAX ||
+	    pir < cir || pir > ASK_SEC_PLCR_RATE_MAX ||
+	    cbs < ASK_SEC_PLCR_BURST_MIN || cbs > ASK_SEC_PLCR_BURST_MAX ||
+	    pbs < ASK_SEC_PLCR_BURST_MIN || pbs > ASK_SEC_PLCR_BURST_MAX)
+		return -EINVAL;
+	pcd = fman_get_pcd(h->fman);
+	if (!pcd)
+		return -ENODEV;
+
+	if (READ_ONCE(ask_sec_plcr.active))
+		(void)ask_hw_sec_plcr_counters_update_locked(pcd, NULL, NULL, NULL);
+
+	hw.trtcm = true;
+	hw.color_aware = false;
+	hw.drop_yellow = false;
+	hw.pkt_mode = true;
+	hw.no_pmr = true;
+	hw.next_nia = FMAN_PCD_PLCR_POST_FE_NIA;
+	hw.cir_bps = cir;
+	hw.cbs_bytes = cbs;
+	hw.pir_bps = pir;
+	hw.pbs_bytes = pbs;
+
+	rc = fman_pcd_plcr_install(pcd, 0, ask_sec_plcr.profile_id, &hw);
+	if (rc)
+		return rc;
+
+	WRITE_ONCE(ask_sec_plcr.active, true);
+	ask_sec_plcr.last_red = 0;
+	ask_sec_plcr.cir_pps = cir;
+	ask_sec_plcr.pir_pps = pir;
+	ask_sec_plcr.cbs_pkts = cbs;
+	ask_sec_plcr.pbs_pkts = pbs;
+	ask_sec_rate_cir = cir;
+	ask_sec_rate_pir = pir;
+	ask_sec_rate_cbs = cbs;
+	ask_sec_rate_pbs = pbs;
+	return 0;
+}
+
+bool ask_hw_sec_plcr_get(u8 *pp_no)
+{
+	if (!READ_ONCE(ask_sec_plcr.active) || !READ_ONCE(ask_sec_plcr.enabled))
+		return false;
+	if (pp_no)
+		*pp_no = ask_sec_plcr.profile_id;
+	return true;
+}
+
+int ask_hw_sec_plcr_set(u32 cir, u32 pir, u32 cbs, u32 pbs)
+{
+	struct ask_hw_pcd *h = ask_hw_pcd_get();
+	int rc;
+
+	if (!h)
+		return -ENODEV;
+	mutex_lock(&ask_sec_plcr_lock);
+	rc = ask_hw_sec_plcr_install_locked(h, cir, pir, cbs, pbs);
+	mutex_unlock(&ask_sec_plcr_lock);
+	return rc;
+}
+
+int ask_hw_sec_plcr_get_stats(u32 *green, u32 *yellow, u32 *red, u64 *drops)
+{
+	struct ask_hw_pcd *h = ask_hw_pcd_get();
+	struct fman_pcd *pcd = (h && h->fman) ? fman_get_pcd(h->fman) : NULL;
+	int rc;
+
+	if (!pcd)
+		return -ENODEV;
+	mutex_lock(&ask_sec_plcr_lock);
+	rc = ask_hw_sec_plcr_counters_update_locked(pcd, green, yellow, red);
+	if (!rc && drops)
+		*drops = ask_sec_plcr.total_drops;
+	mutex_unlock(&ask_sec_plcr_lock);
+	return rc;
+}
+
+#if IS_ENABLED(CONFIG_NET_DEVLINK)
+static int ask_devlink_policer_set(struct devlink *devlink,
+				   const struct devlink_trap_policer *policer,
+				   u64 rate, u64 burst,
+				   struct netlink_ext_ack *extack)
+{
+	struct ask_hw_pcd *h = ask_hw_pcd_get();
+	int rc;
+
+	if (policer->id != ASK_SEC_PLCR_ID)
+		return -EINVAL;
+	if (rate < ASK_SEC_PLCR_RATE_MIN || rate > ASK_SEC_PLCR_RATE_MAX ||
+	    burst < ASK_SEC_PLCR_BURST_MIN || burst > ASK_SEC_PLCR_BURST_MAX)
+		return -EINVAL;
+	if (!h) {
+		NL_SET_ERR_MSG_MOD(extack, "FMan PCD handle unavailable");
+		return -ENODEV;
+	}
+	mutex_lock(&ask_sec_plcr_lock);
+	rc = ask_hw_sec_plcr_install_locked(h, (u32)rate, (u32)rate,
+					    (u32)burst, (u32)burst);
+	mutex_unlock(&ask_sec_plcr_lock);
+	if (rc)
+		NL_SET_ERR_MSG_MOD(extack, "SEC policer hardware update failed");
+	return rc;
+}
+
+static int ask_devlink_policer_counter_get(struct devlink *devlink,
+					   const struct devlink_trap_policer *policer,
+					   u64 *p_drops)
+{
+	struct ask_hw_pcd *h = ask_hw_pcd_get();
+	struct fman_pcd *pcd = (h && h->fman) ? fman_get_pcd(h->fman) : NULL;
+	int rc;
+
+	if (policer->id != ASK_SEC_PLCR_ID)
+		return -EINVAL;
+	if (!pcd)
+		return -ENODEV;
+	mutex_lock(&ask_sec_plcr_lock);
+	rc = ask_hw_sec_plcr_counters_update_locked(pcd, NULL, NULL, NULL);
+	if (!rc)
+		*p_drops = ask_sec_plcr.total_drops;
+	mutex_unlock(&ask_sec_plcr_lock);
+	return rc;
+}
+
+static const struct devlink_ops ask_devlink_ops = {
+	.trap_policer_set		= ask_devlink_policer_set,
+	.trap_policer_counter_get	= ask_devlink_policer_counter_get,
+};
+#endif
+
+static void ask_hw_sec_plcr_init(void)
+{
+	struct ask_hw_pcd *h = ask_hw_pcd_get();
+	struct device *fman_dev;
+	struct fman_pcd *pcd;
+	u32 cir, pir, cbs, pbs;
+#if IS_ENABLED(CONFIG_NET_DEVLINK)
+	struct devlink *dl;
+#endif
+	int rc;
+
+	WRITE_ONCE(ask_sec_plcr.enabled, READ_ONCE(ask_sec_rate_enable));
+	if (!h || !h->fman)
+		return;
+	pcd = fman_get_pcd(h->fman);
+	fman_dev = fman_get_dev(h->fman);
+	if (!pcd || !fman_dev)
+		return;
+
+	cir = ask_sec_rate_cir;
+	pir = ask_sec_rate_pir;
+	cbs = ask_sec_rate_cbs;
+	pbs = ask_sec_rate_pbs;
+	if (cir < ASK_SEC_PLCR_RATE_MIN || cir > ASK_SEC_PLCR_RATE_MAX ||
+	    pir < cir || pir > ASK_SEC_PLCR_RATE_MAX ||
+	    cbs < ASK_SEC_PLCR_BURST_MIN || cbs > ASK_SEC_PLCR_BURST_MAX ||
+	    pbs < ASK_SEC_PLCR_BURST_MIN || pbs > ASK_SEC_PLCR_BURST_MAX) {
+		ask_pr_warn("hw: invalid sec_rate params (%u/%u, %u/%u); resetting to defaults\n",
+			    cir, pir, cbs, pbs);
+		cir = ASK_SEC_PLCR_DEFAULT_CIR;
+		pir = ASK_SEC_PLCR_DEFAULT_PIR;
+		cbs = ASK_SEC_PLCR_DEFAULT_CBS;
+		pbs = ASK_SEC_PLCR_DEFAULT_PBS;
+	}
+
+	mutex_lock(&ask_sec_plcr_lock);
+	ask_sec_plcr.total_drops = 0;
+	ask_sec_plcr.last_red = 0;
+	rc = ask_hw_sec_plcr_install_locked(h, cir, pir, cbs, pbs);
+	mutex_unlock(&ask_sec_plcr_lock);
+	if (rc) {
+		ask_pr_warn("hw: SEC rate policer install failed (%d); policing disabled\n",
+			    rc);
+		return;
+	}
+
+#if IS_ENABLED(CONFIG_NET_DEVLINK)
+	ask_sec_plcr.dl_policer = (struct devlink_trap_policer)
+		DEVLINK_TRAP_POLICER(ASK_SEC_PLCR_ID,
+				     ask_sec_plcr.pir_pps,
+				     ask_sec_plcr.pbs_pkts,
+				     ASK_SEC_PLCR_RATE_MAX,
+				     ASK_SEC_PLCR_RATE_MIN,
+				     ASK_SEC_PLCR_BURST_MAX,
+				     ASK_SEC_PLCR_BURST_MIN);
+	dl = devlink_alloc(&ask_devlink_ops, 0, fman_dev);
+	if (!dl) {
+		ask_pr_warn("hw: devlink_alloc for SEC policer failed\n");
+		return;
+	}
+	devl_lock(dl);
+	rc = devl_trap_policers_register(dl, &ask_sec_plcr.dl_policer, 1);
+	devl_unlock(dl);
+	if (rc) {
+		ask_pr_warn("hw: devl_trap_policers_register failed (%d)\n", rc);
+		devlink_free(dl);
+		return;
+	}
+	devlink_register(dl);
+	ask_sec_plcr.devlink = dl;
+#endif
+	ask_pr_info("hw: SEC packet-mode policer ready (slot %u, cir=%u pir=%u pps, cbs=%u pbs=%u pkts)\n",
+		    ask_sec_plcr.profile_id, ask_sec_plcr.cir_pps,
+		    ask_sec_plcr.pir_pps, ask_sec_plcr.cbs_pkts,
+		    ask_sec_plcr.pbs_pkts);
+}
+
+static void ask_hw_sec_plcr_exit(void)
+{
+	struct ask_hw_pcd *h = ask_hw_pcd_get();
+	struct fman_pcd *pcd = (h && h->fman) ? fman_get_pcd(h->fman) : NULL;
+
+#if IS_ENABLED(CONFIG_NET_DEVLINK)
+	if (ask_sec_plcr.devlink) {
+		struct devlink *dl = ask_sec_plcr.devlink;
+
+		ask_sec_plcr.devlink = NULL;
+		devlink_unregister(dl);
+		devl_lock(dl);
+		devl_trap_policers_unregister(dl, &ask_sec_plcr.dl_policer, 1);
+		devl_unlock(dl);
+		devlink_free(dl);
+	}
+#endif
+	mutex_lock(&ask_sec_plcr_lock);
+	if (READ_ONCE(ask_sec_plcr.active)) {
+		WRITE_ONCE(ask_sec_plcr.active, false);
+		if (pcd)
+			fman_pcd_plcr_destroy(pcd, 0, ask_sec_plcr.profile_id);
+	}
+	mutex_unlock(&ask_sec_plcr_lock);
+}
+
+/* ------------------------------------------------------------------------- */
 /* Module hooks                                                               */
 /* ------------------------------------------------------------------------- */
 
@@ -4443,6 +4819,7 @@ int ask_hw_init(void)
 			    rc);
 
 	(void)ask_hw_pcd_bringup();
+	ask_hw_sec_plcr_init();
 	rc = register_netdevice_notifier(&ask_hw_netdev_nb);
 	if (rc)
 		ask_pr_warn("hw: register_netdevice_notifier failed (%d)\n", rc);
@@ -4470,6 +4847,7 @@ void ask_hw_set_ready(bool ready)
 
 void ask_hw_exit(void)
 {
+	ask_hw_sec_plcr_exit();
 	if (ask_hw_netdev_notifier_registered) {
 		unregister_netdevice_notifier(&ask_hw_netdev_nb);
 		ask_hw_netdev_notifier_registered = false;

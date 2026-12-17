@@ -241,6 +241,20 @@ struct ask_hw_pcd *ask_hw_pcd_get(void);
 struct fman;
 struct fman *ask_hw_get_fman(void);
 
+#define ASK_SEC_PLCR_ID			2U
+#define ASK_SEC_PLCR_DEFAULT_CIR	740000U
+#define ASK_SEC_PLCR_DEFAULT_PIR	1060000U
+#define ASK_SEC_PLCR_DEFAULT_CBS	32U
+#define ASK_SEC_PLCR_DEFAULT_PBS	64U
+#define ASK_SEC_PLCR_RATE_MIN		1U
+#define ASK_SEC_PLCR_RATE_MAX		14880952U
+#define ASK_SEC_PLCR_BURST_MIN		1U
+#define ASK_SEC_PLCR_BURST_MAX		2048U
+
+bool ask_hw_sec_plcr_get(u8 *pp_no);
+int  ask_hw_sec_plcr_set(u32 cir, u32 pir, u32 cbs, u32 pbs);
+int  ask_hw_sec_plcr_get_stats(u32 *green, u32 *yellow, u32 *red, u64 *drops);
+
 /*
  * Phase 4.10 helpers (v1.3 Path A): per-port CC node accessors. The
  * pre-netdev hook (ask_pcd_install_hook) creates one cc_v4_tcp and
@@ -577,6 +591,8 @@ extern const struct nla_policy ask_disengage_op_policy[];
 
 #define ASK_FLOW_L3_IPV4    0
 #define ASK_FLOW_L3_IPV6    1
+#define ASK_FLOW_NH_IPV4    (ASK_FLOW_L3_IPV4 + 1)
+#define ASK_FLOW_NH_IPV6    (ASK_FLOW_L3_IPV6 + 1)
 
 struct ask_flow_stats {
 struct u64_stats_sync syncp;
@@ -706,6 +722,7 @@ u8     nat_flags; /* ASK_NATF_* bits from <uapi/linux/ask/ask.h> */
 	 */
 	u8     nh_ip[16];
 	u32    nh_ifindex;
+	u8     nh_family; /* 0 -> l3_proto; ASK_FLOW_NH_* when xfrm_id != 0 */
 	/* T1(b): physical egress DPAA ifindex (resolved while VLAN vif is still
 	 * listed) so NETDEV_UNREGISTER withdrawal catches VLAN-egress flows even
 	 * after vlan_device_event() unlists the vif. Software-only, not in FE key. */
@@ -733,11 +750,16 @@ u8     nat_flags; /* ASK_NATF_* bits from <uapi/linux/ask/ask.h> */
  * A14: does a stored flow follow the neighbour (@l3_proto, @ifindex, @ip)?
  * Pure predicate so KUnit can pin it without hardware.
  */
+static inline u8 ask_flow_key_nh_family(const struct ask_flow_key *k)
+{
+	return k->nh_family ? (u8)(k->nh_family - 1) : k->l3_proto;
+}
+
 static inline bool ask_flow_key_follows_neigh(const struct ask_flow_key *k,
 					      u32 oif, u8 l3_proto, int ifindex,
 					      const u8 *ip, unsigned int addr_len)
 {
-	if (k->l3_proto != l3_proto)
+	if (ask_flow_key_nh_family(k) != l3_proto)
 		return false;
 	if (k->vlan_edit_flags & ASK_VLANF_PPPOE_INSERT)
 		return false;
@@ -1323,6 +1345,8 @@ return l3_proto == ASK_FLOW_L3_IPV6 ? 16 : 4;
  * ask_flow_offload.c).
  */
 #define ASK_FE_KEY_SIZE_DUAL 50
+/* F-323 (G4): 49-byte secondary UDP class key (family+v4+v6+ports+vlan+pppoe). */
+#define ASK_FE_KEY_SIZE_G4_UDP 49
 /* F-243 (2026-09-06): silicon family byte = L3 header byte 0 masked
  * 0xF0 = the IP-version nibble shifted: v4 0x45->0x40, v6 0x60->0x60.
  * Live-captured on .185; the earlier 0x00 values made every record miss on
@@ -1333,6 +1357,8 @@ void ask_fe_build_key(const struct ask_flow_key *key, u8 k[ASK_FE_KEY_SIZE]);
 void ask_fe_build_key_v6(const struct ask_flow_key *key, u8 k[ASK_FE_KEY_SIZE_V6]);
 void ask_fe_build_key_dual(const struct ask_flow_key *key,
 			   u8 k[ASK_FE_KEY_SIZE_DUAL]);
+void ask_fe_build_key_g4_udp(const struct ask_flow_key *key,
+			     u8 k[ASK_FE_KEY_SIZE_G4_UDP]);
 
 void ask_flow_neigh_resolved(struct net_device *dev, __be32 dst_ip);
 bool ask_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
@@ -1343,6 +1369,9 @@ bool ask_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 /* ------------------------------------------------------------------------- */
 #define ASK_IPSEC_OH_PORT	0x05
 #define ASK_FE_KEY_SIZE_G4_ESP	49
+#define ASK_IPSEC_MIN_MTU	576U
+#define ASK_IPSEC_MAX_IN_MTU	1778U	/* 2048 - 128 headroom - 14 ETH - 128 ESP */
+#define ASK_IPSEC_MAX_WAN_MTU	1902U	/* 2048 - 128 headroom - 14 ETH - 4 VLAN */
 
 struct xfrm_state;
 struct caam_esp_params;
@@ -1354,13 +1383,17 @@ int  ask_xfrm_flow(const struct flow_offload_tuple *t,
 		   u64 *in_id, u16 *in_tag, u64 *policy_epoch);
 bool ask_xfrm_id_live(u64 id);
 bool ask_xfrm_in_id_live(u64 id);
+bool ask_xfrm_out_is_v6(u64 id);
+unsigned int ask_xfrm_out_max_in_mtu(u64 id);
 int  ask_xfrm_in_flow_check(u64 id, u16 tag, u64 policy_epoch);
 int  ask_xfrm_flow_fqid(u64 id, u8 in_port, u32 *fqid);
 int  ask_xfrm_port_quiesce(u8 hw_port_id);
 int  ask_flow_xfrm_flush(void);
 int  ask_flow_xfrm_flush_all(bool policy_change);
+int  ask_flow_xfrm_flush_outbound(void);
 int  ask_hw_ipsec_tx_fqid(struct net_device *dev, u32 *fqid);
 int  ask_hw_g4_esp_ensure(u8 hw_port_id, u8 *class_idx_out);
+int  ask_hw_natt_table_get(u8 hw_port_id, u8 *table_idx_out);
 
 /* ------------------------------------------------------------------------- */
 /* ask_caam.c — CAAM QI descriptor sharing                                    */

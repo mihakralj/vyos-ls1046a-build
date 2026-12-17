@@ -66,15 +66,35 @@ index 1286a1e60..5ee302b8f 100644
  	case FLOW_OFFLOAD_XMIT_NEIGH:
  		other_tuple = &flow->tuplehash[!dir].tuple;
  		dev = dev_get_by_index(net, other_tuple->iifidx);
-@@ -304,6 +325,7 @@ static int flow_offload_eth_dst(struct net *net,
+@@ -304,8 +325,27 @@ static int flow_offload_eth_dst(struct net *net,
  	case FLOW_OFFLOAD_XMIT_DIRECT:
  		ether_addr_copy(ha, this_tuple->out.h_dest);
  		break;
-+	case FLOW_OFFLOAD_XMIT_XFRM:	/* its dst finds the tunnel's next hop */
++	case FLOW_OFFLOAD_XMIT_XFRM:
++#ifdef CONFIG_XFRM_OFFLOAD
++	{
++		const struct xfrm_state *x = this_tuple->dst_cache ?
++					     dst_xfrm(this_tuple->dst_cache) :
++					     NULL;
++
++		dst_cache = x ? xfrm_dst_path(this_tuple->dst_cache) : NULL;
++		if (!x || !dst_cache)
++			return -EOPNOTSUPP;
++		daddr = x->props.family == AF_INET6 ?
++			(const void *)&x->id.daddr.in6 :
++			(const void *)&x->id.daddr.a4;
++		goto xfrm_neigh;
++	}
++#else
++		return -EOPNOTSUPP;
++#endif
  	case FLOW_OFFLOAD_XMIT_NEIGH:
  		other_tuple = &flow->tuplehash[!dir].tuple;
  		daddr = &other_tuple->src_v4;
-@@ -598,6 +620,7 @@ static int flow_offload_redirect(struct net *net,
+ 		dst_cache = this_tuple->dst_cache;
++xfrm_neigh:
+ 		n = dst_neigh_lookup(dst_cache, daddr);
+@@ -598,6 +638,7 @@ static int flow_offload_redirect(struct net *net,
  		this_tuple = &flow->tuplehash[dir].tuple;
  		ifindex = this_tuple->out.ifidx;
  		break;

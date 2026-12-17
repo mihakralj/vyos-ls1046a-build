@@ -1431,7 +1431,8 @@ static int ask_neigh_republish_fenced(struct ask_flow_table *t, u64 cookie,
 	lockdep_assert_held(&ask_flow_lifecycle_lock);
 	if (!ask_policy_epoch_is_current(policy_epoch) ||
 	    (check_neigh && key->nh_ifindex &&
-	     !ask_neigh_epoch_current(key->nh_ifindex, key->l3_proto,
+	     !ask_neigh_epoch_current(key->nh_ifindex,
+				      ask_flow_key_nh_family(key),
 				      key->nh_ip, neigh_epoch)))
 		return -EAGAIN;
 	rc = ask_flow_insert_owned_identified(t, cookie, key, oif,
@@ -1455,7 +1456,8 @@ static int ask_neigh_republish_fenced(struct ask_flow_table *t, u64 cookie,
 	if (!ask_flow_gen_is_current(t, cookie, generation) ||
 	    !ask_policy_epoch_is_current(policy_epoch) ||
 	    (check_neigh && key->nh_ifindex &&
-	     !ask_neigh_epoch_current(key->nh_ifindex, key->l3_proto,
+	     !ask_neigh_epoch_current(key->nh_ifindex,
+				      ask_flow_key_nh_family(key),
 				      key->nh_ip, neigh_epoch))) {
 		(void)ask_flow_remove_owned_identified(t, cookie, generation,
 						       fe_token);
@@ -1484,7 +1486,8 @@ static int ask_neigh_republish_fenced(struct ask_flow_table *t, u64 cookie,
 	}
 	if (!ask_policy_epoch_is_current(policy_epoch) ||
 	    (check_neigh && key->nh_ifindex &&
-	     !ask_neigh_epoch_current(key->nh_ifindex, key->l3_proto,
+	     !ask_neigh_epoch_current(key->nh_ifindex,
+				      ask_flow_key_nh_family(key),
 				      key->nh_ip, neigh_epoch))) {
 		bool superseded = false;
 
@@ -2720,7 +2723,8 @@ static __be32 ask_z11_other_src_v4(unsigned long cookie, int *out_dir,
 		return rt_nexthop((const struct rtable *)t->dst_cache,
 				  other->src_v4.s_addr);
 	/* ask_xfrm_flow() has checked it. The packets go to the tunnel's peer. */
-	if (t->xmit_type == FLOW_OFFLOAD_XMIT_XFRM)
+	if (t->xmit_type == FLOW_OFFLOAD_XMIT_XFRM && t->dst_cache &&
+	    dst_xfrm(t->dst_cache))
 		return rt_nexthop((const struct rtable *)xfrm_dst_path(t->dst_cache),
 				  dst_xfrm(t->dst_cache)->id.daddr.a4);
 
@@ -2825,7 +2829,13 @@ static bool ask_z11_other_src_v6(unsigned long cookie, int *out_dir,
 		rcu_read_unlock();
 	}
 	*out_nh = other->src_v6;
-	if (t->xmit_type == FLOW_OFFLOAD_XMIT_NEIGH && t->dst_cache &&
+	if (t->xmit_type == FLOW_OFFLOAD_XMIT_XFRM && t->dst_cache) {
+		const struct xfrm_state *x = dst_xfrm(t->dst_cache);
+
+		if (x && x->props.family == AF_INET6)
+			*out_nh = *rt6_nexthop((const struct rt6_info *)xfrm_dst_path(t->dst_cache),
+					       &x->id.daddr.in6);
+	} else if (t->xmit_type == FLOW_OFFLOAD_XMIT_NEIGH && t->dst_cache &&
 	    t->l3proto == NFPROTO_IPV6)
 		*out_nh = *rt6_nexthop((const struct rt6_info *)t->dst_cache,
 				       &other->src_v6);
@@ -2933,12 +2943,10 @@ EXPORT_SYMBOL_GPL(ask_fe_build_key_v6);
  */
 /* F-259: one routed key size across the kernel and ask.ko (spec 10.3). */
 static_assert(ASK_FE_KEY_SIZE_DUAL == FMAN_PCD_FE_ROUTED_KEY_SIZE);
-/* F-323 (G4): 49-byte secondary UDP class key (family+v4+v6+ports+vlan+pppoe). */
-#define ASK_FE_KEY_SIZE_G4_UDP 49
 static_assert(ASK_FE_KEY_SIZE_G4_UDP <= ASK_FE_KEY_SIZE_DUAL);
 
-static void ask_fe_build_key_g4_udp(const struct ask_flow_key *key,
-				    u8 k[ASK_FE_KEY_SIZE_G4_UDP])
+void ask_fe_build_key_g4_udp(const struct ask_flow_key *key,
+			     u8 k[ASK_FE_KEY_SIZE_G4_UDP])
 {
 	memset(k, 0, ASK_FE_KEY_SIZE_G4_UDP);
 	if (key->l3_proto == ASK_FLOW_L3_IPV6) {
@@ -3004,6 +3012,7 @@ struct ask_fe_orphan {
 	struct list_head node;
 	u64 cookie;
 	u64 fe_token;
+	u64 xfrm_id;
 	u8 port_id;
 	u8 cap_mask;
 	u8 k[ASK_FE_KEY_SIZE_DUAL];
@@ -3030,7 +3039,8 @@ static u8 ask_fe_key_cap_mask(const struct ask_flow_key *key)
 	if (key->nat_flags)
 		mask |= key->l3_proto == ASK_FLOW_L3_IPV6 ?
 			ASK_FE_CAP_NAT66 : ASK_FE_CAP_NAT44;
-	if (key->l3_proto == ASK_FLOW_L3_IPV6 && key->egress_mtu)
+	if (key->l3_proto == ASK_FLOW_L3_IPV6 && key->egress_mtu &&
+	    !key->xfrm_id)
 		mask |= ASK_FE_CAP_V6_FRAG;
 	return mask;
 }
@@ -3125,6 +3135,7 @@ static int ask_fe_flow_remove_retain(const struct ask_flow_key *key,
 	}
 	o->cookie = cookie;
 	o->fe_token = fe_token;
+	o->xfrm_id = key->xfrm_id;
 	o->port_id = hw_port;
 	memcpy(o->k, k, sizeof(o->k));
 	list_add_tail(&o->node, &ask_fe_orphans);
@@ -3347,7 +3358,8 @@ static int ask_fe_flow_insert(const struct ask_flow_key *key,
 	 * where the kernel sends Packet Too Big. There is deliberately no
 	 * per-port knob. */
 	if (key->egress_mtu) {
-		if (key->l3_proto == ASK_FLOW_L3_IPV6 && !READ_ONCE(ask_ipv6_hw_frag))
+		if (key->l3_proto == ASK_FLOW_L3_IPV6 && !key->xfrm_id &&
+		    !READ_ONCE(ask_ipv6_hw_frag))
 			return -EOPNOTSUPP;
 		action.egress_mtu = key->egress_mtu;
 	}
@@ -3466,12 +3478,28 @@ static int ask_fe_flow_insert(const struct ask_flow_key *key,
 		return -ENODEV;
 	}
 	if (key->xfrm_id) {
+		u8 sec_pp_no = 0;
+
 		/* The lifecycle lock keeps the SA until its flows are flushed. */
 		rc = (action.tx_fqid & 0x00F00000U) == 0x00F00000U ? -EOPNOTSUPP :
 		     ask_xfrm_flow_fqid(key->xfrm_id, key->port_id, &action.tx_fqid);
 		if (rc) {
 			ask_hw_flow_publish_end(guard);
 			return rc;
+		}
+		if (action.egress_mtu < ASK_IPSEC_MIN_MTU ||
+		    action.egress_mtu == 0xffff) {
+			ask_hw_flow_publish_end(guard);
+			return -EOPNOTSUPP;
+		}
+		/* W1-6a: skip pre-SEC fragmentation while preserving DF=1 PMTUD punt;
+		 * O/H 0x05 fragments oversize DF=0 ESP after SEC. Applied after
+		 * vlan_edit_flags assignment so tagged-LAN POP is preserved. */
+		action.vlan_flags |= FMAN_PCD_VLANF_FRAG_DISABLE;
+		/* W1-6f: meter outbound LAN->SEC packets via packet-mode profile. */
+		if (ask_hw_sec_plcr_get(&sec_pp_no)) {
+			action.sec_police = true;
+			action.sec_plcr_pp_no = sec_pp_no;
 		}
 	}
 	if (key->xfrm_policy_epoch &&
@@ -4178,7 +4206,14 @@ static int ask_xfrm_collect_policy(struct ask_flow *f, void *arg)
 	return ask_collect_flush_victim(f, arg);
 }
 
-static bool ask_fe_oh_orphan_present(void)
+static int ask_xfrm_collect_outbound(struct ask_flow *f, void *arg)
+{
+	if (!f->key.xfrm_id)
+		return 0;
+	return ask_collect_flush_victim(f, arg);
+}
+
+static bool ask_fe_xfrm_orphan_present(bool all_out)
 {
 	struct ask_fe_orphan *o;
 	bool present = false;
@@ -4188,7 +4223,8 @@ static bool ask_fe_oh_orphan_present(void)
 		present = true;
 	} else {
 		list_for_each_entry(o, &ask_fe_orphans, node) {
-			if (o->port_id == ASK_IPSEC_OH_PORT) {
+			if (o->emergency || o->port_id == ASK_IPSEC_OH_PORT ||
+			    (o->xfrm_id && (all_out || !ask_xfrm_id_live(o->xfrm_id)))) {
 				present = true;
 				break;
 			}
@@ -4198,7 +4234,7 @@ static bool ask_fe_oh_orphan_present(void)
 	return present;
 }
 
-static void ask_flow_pending_drop_xfrm(bool policy_change)
+static void ask_flow_pending_drop_xfrm(bool policy_change, bool all_out)
 {
 	struct ask_flow_pending *p, *tmp;
 	u64 cur_epoch = xfrm_fwd_policy_epoch();
@@ -4208,7 +4244,7 @@ static void ask_flow_pending_drop_xfrm(bool policy_change)
 	list_for_each_entry_safe(p, tmp, &ask_flow_pending_list, node) {
 		bool drop = false;
 
-		if (p->key.xfrm_id && !ask_xfrm_id_live(p->key.xfrm_id))
+		if (p->key.xfrm_id && (all_out || !ask_xfrm_id_live(p->key.xfrm_id)))
 			drop = true;
 		if (p->key.in_xfrm_id &&
 		    (policy_change || !ask_xfrm_in_id_live(p->key.in_xfrm_id)))
@@ -4231,13 +4267,33 @@ int ask_flow_xfrm_flush_all(bool policy_change)
 	int rc;
 
 	mutex_lock(&ask_flow_lifecycle_lock);
-	ask_flow_pending_drop_xfrm(policy_change);
+	ask_flow_pending_drop_xfrm(policy_change, false);
 	rc = __ask_flow_flush_matching(policy_change ? ask_xfrm_collect_policy :
 						       ask_xfrm_collect_dead,
 				       policy_change ? "IPsec FWD policy changed" :
 						       "IPsec SA deleted",
 				       true, NULL);
-	if (!rc && ask_fe_oh_orphan_present())
+	if (!rc && ask_fe_xfrm_orphan_present(false))
+		rc = -EBUSY;
+	mutex_unlock(&ask_flow_lifecycle_lock);
+	return rc;
+}
+
+/* W1-6a: synchronously drop deferred outbound steered IPsec flows and mark
+ * matching hardware entries dead via __ask_flow_flush_matching() (triggering
+ * FE hardware record withdrawal and removing them from the ASK table); SW
+ * flowtable revocation via nf_flow_table_revoke_match() (which calls
+ * flow_offload_teardown() on matching entries) runs asynchronously via
+ * ask_devchg_flush_work on netdev MTU changes. */
+int ask_flow_xfrm_flush_outbound(void)
+{
+	int rc;
+
+	mutex_lock(&ask_flow_lifecycle_lock);
+	ask_flow_pending_drop_xfrm(false, true);
+	rc = __ask_flow_flush_matching(ask_xfrm_collect_outbound,
+				       "IPsec MTU changed", true, NULL);
+	if (!rc && ask_fe_xfrm_orphan_present(true))
 		rc = -EBUSY;
 	mutex_unlock(&ask_flow_lifecycle_lock);
 	return rc;
@@ -5109,8 +5165,9 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 	u64 neigh_epoch = 0;
 	u64 pppoe_session_epoch;
 	bool direct_mac = false;
-	bool is_v6;
+	bool is_v6, nh_v6;
 	bool defer_nh;
+	u8 nh_family;
 	u32 hw_id = 0;
 	u32 action_flags = 0;
 	u32 oif = 0;
@@ -5172,11 +5229,18 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 	}
 	key.family_policy_seq = family_policy_seq;
 	is_v6 = (key.l3_proto == ASK_FLOW_L3_IPV6);
+	nh_v6 = is_v6;
+	nh_family = key.l3_proto;
 	rc = ask_flow_cookie_xfrm(f->cookie, &key.xfrm_id, &key.in_xfrm_id,
 				  &key.in_xfrm_tag, &key.xfrm_policy_epoch);
 	if (rc) {
 		ask_fallback_inc(ASK_FALLBACK_UNSUPPORTED_ACTION);
 		return rc;
+	}
+	if (key.xfrm_id) {
+		nh_v6 = ask_xfrm_out_is_v6(key.xfrm_id);
+		nh_family = nh_v6 ? ASK_FLOW_L3_IPV6 : ASK_FLOW_L3_IPV4;
+		key.nh_family = nh_v6 ? ASK_FLOW_NH_IPV6 : ASK_FLOW_NH_IPV4;
 	}
 	if (pppoe > 0) {
 		key.pppoe_session = pppoe_info;
@@ -5481,7 +5545,7 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 	{
 		struct net_device *z11_iif = NULL;
 
-		if (is_v6) {
+		if (nh_v6) {
 			struct in6_addr z11_nh6;
 
 			if (ask_z11_other_src_v6((unsigned long)f->cookie,
@@ -5624,12 +5688,12 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 
 		eg_phys = is_vlan_dev(egress_dev) ?
 			  vlan_dev_real_dev(egress_dev) : egress_dev;
-		if (is_v6)
+		if (nh_v6)
 			memcpy(nh_addr16, &dst_ip6, 16);
 		else
 			memcpy(nh_addr16, &dst_ip, 4);
 
-		owner = ask_resolve_owning_dev(eg_phys, is_v6, nh_addr16);
+		owner = ask_resolve_owning_dev(eg_phys, nh_v6, nh_addr16);
 		if (owner) {
 			if (owner != egress_dev)
 				pr_info_ratelimited("ask: flow_offload: T-M6-8b egress owner %s (was %s) cookie=0x%lx\n",
@@ -5805,7 +5869,7 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 			}
 			rcu_read_unlock();
 		}
-		if (!neigh_dev_held && !is_v6 &&
+		if (!neigh_dev_held && !nh_v6 &&
 		    (key.vlan_edit_flags & ASK_VLANF_PUSH) &&
 		    egress_dev && !is_vlan_dev(egress_dev)) {
 			struct net_device *vdev;
@@ -5825,16 +5889,16 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 
 		if (neigh_dev) {
 			key.nh_ifindex = neigh_dev->ifindex;
-			if (is_v6)
+			if (nh_v6)
 				memcpy(key.nh_ip, &dst_ip6, sizeof(dst_ip6));
 			else
 				memcpy(key.nh_ip, &dst_ip, sizeof(dst_ip));
 			neigh_epoch = ask_neigh_epoch_read(key.nh_ifindex,
-							   key.l3_proto,
+							   nh_family,
 							   key.nh_ip);
 		}
 
-		if (is_v6)
+		if (nh_v6)
 			ask_resolve_neigh_v6(neigh_dev, &dst_ip6,
 					     key.next_hop_mac, key.egress_mac);
 		else
@@ -5885,7 +5949,7 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 	 * until the direct stable-neighbour v6 HIT is proven. Our lab topology
 	 * pre-resolves fd99 neighbours, so the HIT path does not take this arm.
 	 */
-	if (is_v6 && egress_dev && is_zero_ether_addr(key.next_hop_mac)) {
+	if (nh_v6 && egress_dev && is_zero_ether_addr(key.next_hop_mac)) {
 		struct neigh_table *tbl = ask_nd_table(egress_dev);
 		struct neighbour *n;
 
@@ -5923,7 +5987,7 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 		 * of indefinite pinning if ARP churns.  M3 eviction policy
 		 * will age out entries stuck > 30 s and force SW path.
 		 */
-	defer_nh = !is_v6 && egress_dev && is_zero_ether_addr(key.next_hop_mac);
+	defer_nh = !nh_v6 && egress_dev && is_zero_ether_addr(key.next_hop_mac);
 	if (defer_nh) {
 		struct neigh_table *tbl = ask_arp_table(egress_dev);
 		struct neighbour *n;
@@ -6030,8 +6094,38 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 						ask_fallback_inc(ASK_FALLBACK_UNSUPPORTED_ACTION);
 						return -EOPNOTSUPP;
 					}
-					if (emtu && emtu < in_mtu)
+					if (key.xfrm_id) {
+						/* W1-6a/W1-6c/W1-6d: bound both logical ingress and
+						 * physical LAN port MTU so DF=0 frames fit
+						 * inside SEC's 2048B steer.pool buffer after
+						 * ESP (+ optional 8B NAT-T UDP) encap. For outer
+						 * IPv6 (RFC 8200: no post-SEC frag) or inner
+						 * IPv6 (210.10.1 05 drops oversize instead of
+						 * PTB), also keep LAN MTU <= emtu in SW. */
+						const struct net_device *phys_in =
+							is_vlan_dev(bind_dev) ?
+							vlan_dev_real_dev(bind_dev) : bind_dev;
+						unsigned int max_in_mtu =
+							ask_xfrm_out_max_in_mtu(key.xfrm_id);
+						unsigned int log_mtu = READ_ONCE(bind_dev->mtu);
+						unsigned int phys_mtu = READ_ONCE(phys_in->mtu);
+
+						if (!max_in_mtu ||
+						    log_mtu > max_in_mtu ||
+						    phys_mtu > max_in_mtu ||
+						    ((nh_v6 || is_v6) &&
+						     (log_mtu > emtu || phys_mtu > emtu)) ||
+						    emtu < ASK_IPSEC_MIN_MTU ||
+						    emtu == 0xffff) {
+							if (true_iif_dev)
+								dev_put(true_iif_dev);
+							ask_fallback_inc(ASK_FALLBACK_UNSUPPORTED_ACTION);
+							return -EOPNOTSUPP;
+						}
 						key.egress_mtu = emtu;
+					} else if (emtu && emtu < in_mtu) {
+						key.egress_mtu = emtu;
+					}
 				}
 				key.ceetm_classid = ask_flow_cookie_mark(f->cookie);
 
@@ -6114,7 +6208,7 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 			return -EAGAIN;
 		}
 		if (!defer_nh && key.nh_ifindex &&
-		    !ask_neigh_epoch_current(key.nh_ifindex, key.l3_proto,
+		    !ask_neigh_epoch_current(key.nh_ifindex, nh_family,
 					     key.nh_ip, neigh_epoch)) {
 			ask_fallback_inc(ASK_FALLBACK_NEIGH_UNRESOLVED);
 			return -EAGAIN;
@@ -6242,7 +6336,7 @@ static int ask_flow_offload_replace(struct net_device *ingress_dev,
 	}
 	if (!ask_policy_epoch_is_current(policy_epoch) ||
 	    (key.nh_ifindex &&
-	     !ask_neigh_epoch_current(key.nh_ifindex, key.l3_proto,
+	     !ask_neigh_epoch_current(key.nh_ifindex, nh_family,
 				      key.nh_ip, neigh_epoch))) {
 		bool superseded = false;
 
