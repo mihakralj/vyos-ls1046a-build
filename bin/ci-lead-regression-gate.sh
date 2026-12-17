@@ -70,6 +70,7 @@ pytest -p pytester -q --noconftest \
   tests/vpp_2610_packaging.py \
   tests/wireguard_psk_policy.py \
   tests/test_crypto_inventory.py \
+  tests/fman_port_recover_offset.py \
   tests/ask_check_klog.py
 pytest -p pytester -q --noconftest \
   tests/_harness_tests.py \
