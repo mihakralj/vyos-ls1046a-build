@@ -23,6 +23,11 @@
 
 struct device *fman_get_dev(struct fman *fman);
 
+/* Test-only W1-1g gate override: admits AES-128-GCM-16 only; production keeps refusing AEAD. */
+static bool ask_ipsec_gcm_test;
+module_param_named(ipsec_gcm_test, ask_ipsec_gcm_test, bool, 0444);
+MODULE_PARM_DESC(ipsec_gcm_test, "With ipsec: admit AES-128-GCM-16 for the A24a board gate (test only)");
+
 /*
  * Fill in the SEC's parameters for @x, or refuse it. XFRM does not process the
  * packets of an offloaded SA, so anything the SEC would ignore is refused here.
@@ -34,6 +39,7 @@ int ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 {
 	const struct xfrm_replay_state_esn *esn = x->replay_esn;
 	bool encap = x->xso.dir == XFRM_DEV_OFFLOAD_OUT;
+	bool gcm_test;
 
 	if (x->xso.type != XFRM_DEV_OFFLOAD_PACKET ||
 	    (!encap && x->xso.dir != XFRM_DEV_OFFLOAD_IN) ||
@@ -42,11 +48,14 @@ int ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 	if (x->id.proto != IPPROTO_ESP || x->props.mode != XFRM_MODE_TUNNEL ||
 	    x->props.family != AF_INET || x->inner_mode.family != AF_INET)
 		return -EOPNOTSUPP;
+	gcm_test = ask_ipsec_gcm_test && x->aead && !x->ealg && !x->aalg &&
+		   !strcmp(x->aead->alg_name, "rfc4106(gcm(aes))") &&
+		   x->aead->alg_key_len == 160 && x->aead->alg_icv_len == 128;
 	/* Only the initial board-test suite; leave AEAD off until its SEC gate passes. */
-	if (x->aead || !x->ealg || !x->aalg ||
-	    strcmp(x->ealg->alg_name, "cbc(aes)") ||
-	    strcmp(x->aalg->alg_name, "hmac(sha256)") ||
-	    x->aalg->alg_trunc_len != 128)
+	if (!gcm_test && (x->aead || !x->ealg || !x->aalg ||
+			  strcmp(x->ealg->alg_name, "cbc(aes)") ||
+			  strcmp(x->aalg->alg_name, "hmac(sha256)") ||
+			  x->aalg->alg_trunc_len != 128))
 		return -EOPNOTSUPP;
 	if (x->props.flags & ~(XFRM_STATE_NOPMTUDISC | XFRM_STATE_AF_UNSPEC) ||
 	    x->props.extra_flags || x->encap || x->calg || x->coaddr || x->tfcpad || x->security)
@@ -60,14 +69,21 @@ int ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 		.saddr = x->props.saddr.a4,
 		.daddr = x->id.daddr.a4,
 		.copy_df = !(x->props.flags & XFRM_STATE_NOPMTUDISC),
-		.cipher = x->ealg->alg_name,
-		.key = (const u8 *)x->ealg->alg_key,
-		.key_len = x->ealg->alg_key_len / 8,
-		.auth = x->aalg->alg_name,
-		.auth_key = (const u8 *)x->aalg->alg_key,
-		.auth_key_len = x->aalg->alg_key_len / 8,
-		.icv_len = x->aalg->alg_trunc_len / 8,
 	};
+	if (gcm_test) {
+		p->cipher = x->aead->alg_name;
+		p->key = (const u8 *)x->aead->alg_key;
+		p->key_len = x->aead->alg_key_len / 8;
+		p->icv_len = x->aead->alg_icv_len / 8;
+	} else {
+		p->cipher = x->ealg->alg_name;
+		p->key = (const u8 *)x->ealg->alg_key;
+		p->key_len = x->ealg->alg_key_len / 8;
+		p->auth = x->aalg->alg_name;
+		p->auth_key = (const u8 *)x->aalg->alg_key;
+		p->auth_key_len = x->aalg->alg_key_len / 8;
+		p->icv_len = x->aalg->alg_trunc_len / 8;
+	}
 	/* Windows above 32 use replay_esn without extended sequence numbers too. */
 	if (encap) {
 		p->last_seq = esn ? esn->oseq : x->replay.oseq;
