@@ -1,4 +1,4 @@
-"""Host regression test for dedicated high-priority fdo_ctrl_wq in ask.ko."""
+"""Host regression test for dedicated high-priority fdo_ctrl_wq in fdo.ko."""
 
 from pathlib import Path
 import re
@@ -73,3 +73,13 @@ def test_offload_walks_pause_only_under_lifecycle_lock():
     body = body[:body.index("EXPORT_SYMBOL_GPL(fdo_flow_walk_resched)")]
     assert "lockdep_assert_held(removal_lock)" in body
     assert body.index("rhashtable_walk_stop(&iter);") < body.index("cond_resched();") < body.index("rhashtable_walk_start(&iter);\n}")
+
+
+def test_fdo_kbuild_targets():
+    kbuild = (ASK_DIR / "Kbuild").read_text()
+    assert "obj-$(CONFIG_NET_FDO) += fdo.o" in kbuild
+    assert "fdo-y :=" in kbuild
+    assert "obj-$(CONFIG_NET_FDO_KUNIT_TEST) += tests/" in kbuild
+    tests_kbuild = (ASK_DIR / "tests/Kbuild").read_text()
+    assert "obj-$(CONFIG_NET_FDO_KUNIT_TEST) += fdo_kunit.o" in tests_kbuild
+    assert "fdo_kunit-y :=" in tests_kbuild

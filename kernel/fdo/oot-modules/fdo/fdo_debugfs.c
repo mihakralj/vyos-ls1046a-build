@@ -2,13 +2,13 @@
 /*
  * ASK2 - debugfs subsystem.
  *
- * Exposes /sys/kernel/debug/ask/ with the M1 coarse dataplane mode-switch
+ * Exposes /sys/kernel/debug/fdo/ with the M1 coarse dataplane mode-switch
  * trigger.  This is the manual operator seam for engaging/disengaging
  * hardware offload on a single FMan RX port before the M7 VyOS op-mode
  * (`set system offload ask`) is wired - both drive the same
  * fdo_hw_offload_engage()/_disengage() path.
  *
- * /sys/kernel/debug/ask/offload  (write-only, single-writer)
+ * /sys/kernel/debug/fdo/offload  (write-only, single-writer)
  *     echo "engage <port>"     > offload   # S0 (RSS) -> S1 (AC_CC)
  *     echo "disengage <port>"  > offload   # S1 (AC_CC) -> S0 (RSS)
  *   <port> is the FMan-side hardware RX port id (decimal or 0x-hex;
@@ -29,13 +29,13 @@
 
 /*
  * PRODUCTION NOTE (2026-08-11, plans/ASK2-PRODUCTION-ARCHITECTURE.md Phase 1):
- * The debugfs surface is gated behind CONFIG_NET_ASK_DEBUG_FS and is compiled
- * OUT of production images. Ask.ko's production control surface is the
- * generic-netlink "ask" family (fdo_genl.c) alone. When this symbol is off,
+ * The debugfs surface is gated behind CONFIG_NET_FDO_DEBUG_FS and is compiled
+ * OUT of production images. fdo.ko's production control surface is the
+ * generic-netlink family (fdo_genl.c) alone. When this symbol is off,
  * no debugfs code is present in the module at all — fdo_debugfs_init()/exit()
  * compile to no-ops below.
  */
-#ifdef CONFIG_NET_ASK_DEBUG_FS
+#ifdef CONFIG_NET_FDO_DEBUG_FS
 
 static struct dentry *fdo_debugfs_root;
 
@@ -145,7 +145,7 @@ void fdo_debugfs_exit(void)
 	fdo_pr_dbg("debugfs: exit\n");
 }
 
-#else /* !CONFIG_NET_ASK_DEBUG_FS */
+#else /* !CONFIG_NET_FDO_DEBUG_FS */
 
 int fdo_debugfs_init(void)
 {
@@ -156,4 +156,4 @@ void fdo_debugfs_exit(void)
 {
 }
 
-#endif /* CONFIG_NET_ASK_DEBUG_FS */
+#endif /* CONFIG_NET_FDO_DEBUG_FS */

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0
 """
-ASK2 RFC 7011 IPFIX v10 exporter (Phase 1 Option B MVP).
+FDO RFC 7011 IPFIX v10 exporter (Phase 1 Option B MVP).
 
-Polls ask.ko's generic-netlink family (dump-flows + get-info) via the vendored
+Polls fdo.ko's generic-netlink family (dump-flows + get-info) via the vendored
 YNL client library (/usr/share/ynl/pyynl) and exports standard RFC 7011 IPFIX
 UDP datagrams containing:
   - Template 256: IPv4 flows (original 5-tuple, post-NAT44/PAT fields, IIF/OIF,
@@ -36,8 +36,8 @@ TMPL_ID_IPV4 = 256
 TMPL_ID_IPV6 = 257
 TMPL_ID_OPTIONS = 258
 
-# RFC 5612 documentation Private Enterprise Number for ASK2-specific options IEs.
-ASK_ENTERPRISE_NUM = 32473
+# RFC 5612 documentation Private Enterprise Number for FDO-specific options IEs.
+FDO_ENTERPRISE_NUM = 32473
 ENTERPRISE_BIT = 0x8000
 
 # RFC 7011 flowEndReason values
@@ -108,16 +108,16 @@ OPTIONS_SCOPE_FIELDS: Tuple[Tuple[int, int, Optional[int]], ...] = (
 
 OPTIONS_DATA_FIELDS: Tuple[Tuple[int, int, Optional[int]], ...] = (
     (305, 4, None),                       # samplingPacketInterval (0 = unsampled)
-    (1, 4, ASK_ENTERPRISE_NUM),           # askActiveFlows
-    (2, 4, ASK_ENTERPRISE_NUM),           # askMaxFlows
-    (10, 8, ASK_ENTERPRISE_NUM),          # askFallbackAdmissionGate
-    (11, 8, ASK_ENTERPRISE_NUM),          # askFallbackPolicyFenced
-    (12, 8, ASK_ENTERPRISE_NUM),          # askFallbackUnsupportedProto
-    (13, 8, ASK_ENTERPRISE_NUM),          # askFallbackUnsupportedAction
-    (14, 8, ASK_ENTERPRISE_NUM),          # askFallbackNeighUnresolved
-    (15, 8, ASK_ENTERPRISE_NUM),          # askFallbackPortUnengaged
-    (16, 8, ASK_ENTERPRISE_NUM),          # askFallbackMaxFlows
-    (17, 8, ASK_ENTERPRISE_NUM),          # askFallbackHwError
+    (1, 4, FDO_ENTERPRISE_NUM),           # fdoActiveFlows
+    (2, 4, FDO_ENTERPRISE_NUM),           # fdoMaxFlows
+    (10, 8, FDO_ENTERPRISE_NUM),          # fdoFallbackAdmissionGate
+    (11, 8, FDO_ENTERPRISE_NUM),          # fdoFallbackPolicyFenced
+    (12, 8, FDO_ENTERPRISE_NUM),          # fdoFallbackUnsupportedProto
+    (13, 8, FDO_ENTERPRISE_NUM),          # fdoFallbackUnsupportedAction
+    (14, 8, FDO_ENTERPRISE_NUM),          # fdoFallbackNeighUnresolved
+    (15, 8, FDO_ENTERPRISE_NUM),          # fdoFallbackPortUnengaged
+    (16, 8, FDO_ENTERPRISE_NUM),          # fdoFallbackMaxFlows
+    (17, 8, FDO_ENTERPRISE_NUM),          # fdoFallbackHwError
 )
 
 FALLBACK_KEYS: Tuple[str, ...] = (
@@ -383,8 +383,8 @@ def encode_options_record(domain_id: int, info: dict) -> bytes:
     )
 
 
-class AskIpfixExporter:
-    """Stateful RFC 7011 IPFIX exporter over ASK2 YNL snapshots."""
+class FdoIpfixExporter:
+    """Stateful RFC 7011 IPFIX exporter over FDO YNL snapshots."""
 
     def __init__(
         self,
@@ -545,8 +545,8 @@ class AskIpfixExporter:
         return self._pack_packets(v4_recs, v6_recs, [], False, export_time_s)
 
 
-class YnlAskSource:
-    """In-process YNL source reading ask.ko without per-poll subprocess forks."""
+class YnlFdoSource:
+    """In-process YNL source reading fdo.ko without per-poll subprocess forks."""
 
     def __init__(
         self,
@@ -580,7 +580,7 @@ def run_exporter(
 ) -> int:
     af = socket.AF_INET6 if ":" in collector_host else socket.AF_INET
     sock = socket.socket(af, socket.SOCK_DGRAM)
-    exporter = AskIpfixExporter(
+    exporter = FdoIpfixExporter(
         domain_id=domain_id, template_refresh_s=template_refresh_s
     )
     stop = False
@@ -618,7 +618,7 @@ def run_exporter(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="ASK2 RFC 7011 IPFIX v10 exporter polling ask.ko via YNL"
+        description="FDO RFC 7011 IPFIX v10 exporter polling fdo.ko via YNL"
     )
     parser.add_argument("--collector", required=True, help="IPFIX collector IP")
     parser.add_argument("--port", type=int, default=4739, help="UDP port (default 4739)")
@@ -633,9 +633,9 @@ def main() -> int:
 
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,
-        format="ask-ipfix-exporter: %(levelname)s: %(message)s",
+        format="fdo-ipfix-exporter: %(levelname)s: %(message)s",
     )
-    src = YnlAskSource(spec_path=args.spec, pyynl_dir=args.pyynl_dir)
+    src = YnlFdoSource(spec_path=args.spec, pyynl_dir=args.pyynl_dir)
     return run_exporter(
         collector_host=args.collector,
         collector_port=args.port,

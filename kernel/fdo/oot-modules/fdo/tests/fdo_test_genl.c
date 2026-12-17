@@ -31,7 +31,7 @@
  *                                    ASK_GENL_VERSION (sanity that the right
  *                                    constant is being emitted).
  *   info_fill_driver_version_str   — the DRIVER_VERSION string starts with
- *                                    "ask " and contains FDO_DRV_VERSION_STR.
+ *                                    "fdo " and contains FDO_DRV_VERSION_STR.
  *   fill_one_flow_happy_path       — build a flow by hand, fill, parse back
  *                                    via fdo_flow_policy, verify cookie /
  *                                    hw_id / oif / packets / bytes / last_seen
@@ -306,7 +306,7 @@ static void fdo_genl_test_info_fill_driver_version_str(struct kunit *test)
 
 	s = nla_data(attrs[ASK_INFO_ATTR_DRIVER_VERSION]);
 	KUNIT_ASSERT_NOT_NULL(test, s);
-	KUNIT_EXPECT_EQ(test, strncmp(s, "ask ", 4), 0);
+	KUNIT_EXPECT_EQ(test, strncmp(s, "fdo ", 4), 0);
 	KUNIT_EXPECT_NOT_NULL(test, strstr(s, FDO_DRV_VERSION_STR));
 
 	test_free_skb(skb);

@@ -75,29 +75,29 @@ if [ "$KERNEL_PKGS" -eq 0 ]; then
 fi
 echo "### Package validation OK: $KERNEL_PKGS kernel image package(s) in packages/"
 
-### Single-image: validate the ASK2 OOT module .deb is present
+### Single-image: validate the FDO OOT module .deb is present
 #
 # The default `find scripts/package-build -name '*.deb'` glob above
-# already sweeps in our ask-modules-${KVER}_*_arm64.deb (produced by
-# kernel/ask/oot-modules/ask/ci-build.sh under
+# already sweeps in our vyos-fdo-modules-${KVER}_*_arm64.deb (produced by
+# kernel/fdo/oot-modules/fdo/ci-build.sh under
 # scripts/package-build/linux-kernel/) — no name-based filtering excludes
 # it. This block is a fail-fast guard: if the OOT module didn't make it
-# in, the ISO would silently boot without ask.ko and the operator would
-# only discover the omission after USB-booting the device. ask.ko is built
+# in, the ISO would silently boot without fdo.ko and the operator would
+# only discover the omission after USB-booting the device. fdo.ko is built
 # unconditionally in every single-image build (the ask-only gate was retired
 # 2026-06-14) and ships dormant; see bin/ci-build-packages.sh.
-ASK_MOD_PKGS=$(find packages -name 'ask-modules-*.deb' | wc -l)
+ASK_MOD_PKGS=$(find packages -name 'vyos-fdo-modules-*.deb' | wc -l)
 if [ "$ASK_MOD_PKGS" -eq 0 ]; then
     echo ""
     echo "###############################################################"
-    echo "### FATAL: no ask-modules-*.deb in packages/                ###"
-    echo "### ASK2 OOT kernel module would be MISSING from the ISO.   ###"
+    echo "### FATAL: no vyos-fdo-modules-*.deb in packages/           ###"
+    echo "### FDO OOT kernel module would be MISSING from the ISO.    ###"
     echo "###############################################################"
     echo ""
     exit 1
 fi
-echo "### ASK OOT validation OK: $ASK_MOD_PKGS ASK OOT module .deb(s) in packages/"
-find packages -name 'ask-modules-*.deb' -exec ls -lh {} \;
+echo "### FDO OOT validation OK: $ASK_MOD_PKGS FDO OOT module .deb(s) in packages/"
+find packages -name 'vyos-fdo-modules-*.deb' -exec ls -lh {} \;
 
 ### T-OA-B1: Enforce full required-package gate across all locally built .debs
 "${GITHUB_WORKSPACE:-..}/bin/ci-check-required-packages.sh" packages

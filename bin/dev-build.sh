@@ -160,7 +160,7 @@ cmd_kernel() {
     # LOCALVERSION=-<KREV>-vyos is MANDATORY — it is the vermagic suffix every
     # released kernel uses (build-kernel.sh default, CI ships `*-<rev>-vyos`
     # .deb packages). Without it the dev-built kernel reports `6.18.31+`
-    # which mismatches every signed -vyos OOT module and breaks ask.ko
+    # which mismatches every signed -vyos OOT module and breaks fdo.ko
     # insmod on the DUT (kernel LOCALVERSION invariant).
     (
         cd "$KSRC"

@@ -648,16 +648,15 @@ chmod +x "$CHROOT/usr/local/bin/xsk-zc-check"
 cp board/scripts/vpp-check "$CHROOT/usr/local/bin/vpp-check"
 chmod +x "$CHROOT/usr/local/bin/vpp-check"
 
-### ASK2 preview health helper: `ask-check` reports the required plain-routed
-### IPv4 TCP/UDP hardware datapath (FMan PCD/FE-VM, ask.ko genl, per-interface
-### CLI, direct TX terminal, reversibility) and dmesg integrity. Capabilities
-### intentionally outside the preview scope (IPv6, NAT/PAT, VLAN rewrite,
-### IPsec/ESP, bridge/L2 switchdev, multicast/non-TCP/UDP) are reported as
-### DEFER/software-fallback, never false FAILs. Exit 0 means the supported IPv4
-### datapath is healthy; 1 real required-capability fault; 2 wrong board.
-### Mirrors sfp-check / fan-check / caam-check style and installs unconditionally.
+### FDO production health helper: `fdo-check` reports the required plain-routed
+### IPv4/IPv6 TCP/UDP hardware datapath (FMan PCD/FE-VM, fdo.ko genl, per-interface
+### CLI, direct TX terminal, reversibility) and dmesg integrity. Exit 0 means the
+### supported datapath is healthy; 1 real required-capability fault; 2 wrong board.
+### Mirrors sfp-check / fan-check / caam-check style and installs unconditionally
+### alongside a single-release `ask-check` compatibility wrapper.
+cp board/scripts/fdo-check "$CHROOT/usr/local/bin/fdo-check"
 cp board/scripts/ask-check "$CHROOT/usr/local/bin/ask-check"
-chmod +x "$CHROOT/usr/local/bin/ask-check"
+chmod +x "$CHROOT/usr/local/bin/fdo-check" "$CHROOT/usr/local/bin/ask-check"
 
 ### Boot-firmware / microcode inventory: `firmware-check` reports board &
 ### SoC identity (DT model, fsl-guts SVR/revision), the running U-Boot
@@ -681,8 +680,8 @@ chmod +x "$CHROOT/usr/local/bin/firmware-check"
 ### paste-ready diagnostic report — identity (uname/DT model/cmdline),
 ### non-interactive `show version` (vyatta-op-cmd-wrapper, never `vbash -c`),
 ### the active offload configuration + live state (ethernet/flowtable/VPP
-### config via cli-shell-api, nft flowtables, vyos-offload-ask status, fe_arm,
-### per-port MTU/link/offload features), then runs ask-check and
+### config via cli-shell-api, nft flowtables, vyos-offload-fdo status, fe_arm,
+### per-port MTU/link/offload features), then runs fdo-check and
 ### firmware-check capturing each exit code, plus a kernel-log extract. No
 ### config session is opened. Aggregate exit 0/1 mirrors the sub-tools; 2 =
 ### not LS1046A. This is the single command to attach to a preview bug report.
@@ -703,11 +702,16 @@ chmod +x "$CHROOT/usr/local/bin/support-bundle"
 ### .py suffix (fan-pid / led / caam-check convention). Board-generic (the
 ### board PCD substrate is in the common patch set on every image).
 cp board/scripts/pcd-snapshot "$CHROOT/usr/local/bin/pcd-snapshot"
+cp board/scripts/vyos-offload-fdo "$CHROOT/usr/local/bin/vyos-offload-fdo"
 cp board/scripts/vyos-offload-ask "$CHROOT/usr/local/bin/vyos-offload-ask"
-cp board/scripts/ask-ipfix-exporter.py "$CHROOT/usr/local/bin/ask-ipfix-exporter"
-chmod +x "$CHROOT/usr/local/bin/vyos-offload-ask"
-chmod +x "$CHROOT/usr/local/bin/pcd-snapshot"
-chmod +x "$CHROOT/usr/local/bin/ask-ipfix-exporter"
+cp board/scripts/fdo-ipfix-exporter.py "$CHROOT/usr/local/bin/fdo-ipfix-exporter"
+cp board/scripts/ask-ipfix-exporter "$CHROOT/usr/local/bin/ask-ipfix-exporter"
+chmod +x \
+  "$CHROOT/usr/local/bin/vyos-offload-fdo" \
+  "$CHROOT/usr/local/bin/vyos-offload-ask" \
+  "$CHROOT/usr/local/bin/pcd-snapshot" \
+  "$CHROOT/usr/local/bin/fdo-ipfix-exporter" \
+  "$CHROOT/usr/local/bin/ask-ipfix-exporter"
 
 ### ASK2 op-mode transport: the vendored YNL Python client (board/ynl/) + the
 ### `ask` genl spec, so `show interfaces ethernet eth<n> offload ask flows`
@@ -835,19 +839,16 @@ chmod +x "$HOOKS/96-enable-services.chroot"
 # entirely. The single image boots a vanilla VyOS userspace; the only
 # ASK-specific artifact present is the dormant ask.ko (+ its autoload hook).
 
-# M0.3: stage the chroot hook that auto-loads ask.ko at boot via
-# /etc/modules-load.d/ask.conf. The ask-modules-*.deb (built by
-# kernel/ask/oot-modules/ask/ci-build.sh and swept into the
-# chroot by ci-pick-packages.sh) installs ask.ko under
+# M0.3: stage the chroot hook that auto-loads fdo.ko at boot via
+# /etc/modules-load.d/fdo.conf. The vyos-fdo-modules-*.deb (built by
+# kernel/fdo/oot-modules/fdo/ci-build.sh and swept into the
+# chroot by ci-pick-packages.sh) installs fdo.ko under
 # /lib/modules/$KVER/extra/ but does not auto-load it — that's this
-# hook's job. Staged UNCONDITIONALLY: the flavor split was retired
-# 2026-06-14 (single image carries the dormant ask.ko), so this must
-# match the kernel/ask oot-module build, which is itself wired
-# unconditionally into the single build. A build-time gate here silently
-# ships ask.ko installed-but-never-loaded (no /sys/kernel/debug/ask/
-# offload node) — observed on image 2026.06.16-2015 before this fix.
-cp data/hooks/97-ask-modules.chroot "$HOOKS/97-ask-modules.chroot"
-chmod +x "$HOOKS/97-ask-modules.chroot"
-echo "### staged 97-ask-modules.chroot for systemd-modules-load auto-load"
+# hook's job. Remove any stale 97-ask-modules.chroot on reused vyos-build
+# checkouts before lb build.
+rm -f "$HOOKS/97-ask-modules.chroot"
+cp data/hooks/97-fdo-modules.chroot "$HOOKS/97-fdo-modules.chroot"
+chmod +x "$HOOKS/97-fdo-modules.chroot"
+echo "### staged 97-fdo-modules.chroot for systemd-modules-load auto-load"
 
 echo "### vyos-build setup complete"

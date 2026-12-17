@@ -1,63 +1,55 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# ASK2 - Kconfig (out-of-tree)
+# FDO - Kconfig (out-of-tree)
 #
 # PR1: skeleton config. Hard dependencies on FSL_DPAA / CAAM_QI / etc.
 # will be tightened in later PRs as the corresponding subsystems start
 # referencing those facilities.
 
-config NET_ASK
-tristate "ASK2 hardware-accelerated forwarding (LS1046A)"
-depends on NET
-depends on ARM64 || COMPILE_TEST
-default n
-help
-  ASK2 ("Anti-Strawberry-Kiwi") is a clean-room reimplementation of
-  the legacy ASK 1.x flow/IPsec offload stack for the NXP LS1046A
-  LS1046A board using mainline DPAA1 / CAAM drivers and standard
-  Linux callback infrastructure (nf_flow_table, xfrmdev_ops,
-  flow_block_cb).
+config NET_FDO
+	tristate "FDO hardware-accelerated forwarding (LS1046A)"
+	depends on NET
+	depends on ARM64 || COMPILE_TEST
+	default n
+	help
+	  FDO (FMan DPAA1 Offload, formerly ASK2) is a clean-room
+	  reimplementation of the flow/IPsec offload stack for the NXP
+	  LS1046A board using mainline DPAA1 / CAAM drivers and standard
+	  Linux callback infrastructure (nf_flow_table, xfrmdev_ops,
+	  flow_block_cb).
 
-  Exposes a generic-netlink family ("ask") for userspace askd(8) to
-  query and configure the offload datapath.
+	  Exposes a generic-netlink family to query and configure the
+	  offload datapath.
 
-  PR1 is a skeleton: registers the genl family and answers
-  ASK_CMD_GET_INFO. No flows are accelerated yet.
+	  Say M here to build as a module (recommended). Say N if unsure.
 
-  See specs/ask2-rewrite-spec.md for the full architecture.
+config NET_FDO_DEBUG_FS
+	bool "FDO debugfs diagnostics (dev/bring-up only)"
+	depends on NET_FDO
+	depends on DEBUG_FS
+	default n
+	help
+	  Expose /sys/kernel/debug/fdo/ control + diagnostics files.
 
-  Say M here to build as a module (recommended). Say N if unsure.
+	  This is for silicon bring-up and development ONLY. It is NOT a
+	  production interface: debugfs is not a stable ABI and the VyOS
+	  configuration path must never depend on it. PRODUCTION images MUST
+	  disable this option so no /sys/kernel/debug/fdo nodes exist at all;
+	  the production control surface is the generic-netlink family
+	  (see NET_FDO help).
 
-config NET_ASK_DEBUG_FS
-bool "ASK2 debugfs diagnostics (dev/bring-up only)"
-depends on NET_ASK
-depends on DEBUG_FS
-default n
-help
-  Expose /sys/kernel/debug/ask/ control + diagnostics files.
+	  Say N in production. Say Y when iterating on hardware.
 
-  This is for silicon bring-up and development ONLY. It is NOT a
-  production interface: debugfs is not a stable ABI and the VyOS
-  configuration path must never depend on it. PRODUCTION images MUST
-  disable this option so no /sys/kernel/debug/ask nodes exist at all;
-  the production control surface is the generic-netlink "ask" family
-  (see NET_ASK help).
+config NET_FDO_KUNIT_TEST
+	tristate "FDO kunit test harness"
+	depends on NET_FDO
+	depends on KUNIT
+	default n
+	help
+	  Build the FDO kunit test harness as a separate module
+	  (fdo_kunit.ko). Loading the module on a kunit-enabled kernel
+	  registers every FDO kunit suite and prints KTAP results to
+	  dmesg + /sys/kernel/debug/kunit/.
 
-  Say N in production. Say Y when iterating on hardware.
-
-config NET_ASK_KUNIT_TEST
-tristate "ASK2 kunit test harness"
-depends on NET_ASK
-depends on KUNIT
-default n
-help
-  Build the ASK2 kunit test harness as a separate module
-  (ask_kunit.ko). Loading the module on a kunit-enabled kernel
-  registers every ASK kunit suite and prints KTAP results to
-  dmesg + /sys/kernel/debug/kunit/.
-
-  PR4 (M0.4) ships a single dummy "ok 1" test that proves the
-  harness end-to-end. M1 PRs append real coverage on top.
-
-  This is a build-and-test convenience for developers and CI; it
-  is NOT shipped on production images. Say N if unsure.
+	  This is a build-and-test convenience for developers and CI; it
+	  is NOT shipped on production images. Say N if unsure.

@@ -12,7 +12,7 @@
  *
  * Instead we use lightweight static inlines that wrap trace_printk()
  * in the kunit/devel build (always-on for now) and become no-ops in
- * the production build once CONFIG_NET_ASK_TRACE is set to "off". This
+ * the production build once CONFIG_NET_FDO_TRACE is set to "off". This
  * gives subsystem code a single ABI to call (trace_ask_*) and lets PR6
  * golden-hex tests assert on the encoder output without depending on
  * the in-kernel tracing infrastructure.

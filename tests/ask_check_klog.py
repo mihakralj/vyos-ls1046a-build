@@ -1,4 +1,4 @@
-"""ask-check's kernel-log scan: an out-of-memory kill is not a datapath error."""
+"""fdo-check's kernel-log scan: an out-of-memory kill is not a datapath error."""
 
 from pathlib import Path
 import subprocess
@@ -7,7 +7,7 @@ import pytest
 
 
 pytestmark = pytest.mark.host
-SCRIPT = Path(__file__).resolve().parents[1] / "board/scripts/ask-check"
+SCRIPT = Path(__file__).resolve().parents[1] / "board/scripts/fdo-check"
 OOM = """\
 vyview invoked oom-killer: gfp_mask=0x100cca(GFP_HIGHUSER_MOVABLE), order=0, oom_score_adj=0
 CPU: 1 UID: 1002 PID: 1274 Comm: vyview Tainted: G           O        6.18.67-1-vyos

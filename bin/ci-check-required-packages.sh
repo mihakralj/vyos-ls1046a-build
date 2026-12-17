@@ -16,7 +16,7 @@ PKG_DIR="${1:?Usage: ci-check-required-packages.sh <packages_dir>}"
 # Excluded: *-dbg* (filtered out for linux-image)
 REQUIRED_SPECS=(
   "linux-image:linux-image-*-vyos_*_arm64.deb"
-  "ask-modules:ask-modules-*_arm64.deb"
+  "vyos-fdo-modules:vyos-fdo-modules-*_arm64.deb"
   "accel-ppp-ng:accel-ppp-ng_*_arm64.deb"
   "jool:jool_*_arm64.deb"
   "nat-rtsp:nat-rtsp_*_arm64.deb"

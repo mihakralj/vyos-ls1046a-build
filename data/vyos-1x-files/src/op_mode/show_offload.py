@@ -235,18 +235,18 @@ def _fetch_flows():
 
 
 def _nat66_offload_enabled():
-    """Return the live ask.ko IPv6 NAT66 hardware-offload gate."""
+    """Return the live fdo.ko IPv6 NAT66 hardware-offload gate."""
     try:
-        with open('/sys/module/ask/parameters/nat66_offload') as f:
+        with open('/sys/module/fdo/parameters/nat66_offload') as f:
             return f.read().strip().lower() in ('1', 'y', 'yes', 'true')
     except OSError:
         return False
 
 
 def _nat44_offload_enabled():
-    """Return the live ask.ko NAT44/PAT hardware-offload gate."""
+    """Return the live fdo.ko NAT44/PAT hardware-offload gate."""
     try:
-        with open('/sys/module/ask/parameters/nat44_offload') as f:
+        with open('/sys/module/fdo/parameters/nat44_offload') as f:
             return f.read().strip().lower() in ('1', 'y', 'yes', 'true')
     except OSError:
         return False

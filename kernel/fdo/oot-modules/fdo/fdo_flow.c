@@ -469,7 +469,7 @@ return -EINVAL;
 if (fdo_max_flows && (u32)atomic_read(&t->num_flows) >= fdo_max_flows) {
 atomic_inc(&fdo_flow_overflow);
 fdo_fallback_inc(FDO_FALLBACK_MAX_FLOWS);
-pr_info_ratelimited("ask: flow: admission budget %u reached, cookie=0x%llx stays in software\n",
+pr_info_ratelimited("fdo: flow: admission budget %u reached, cookie=0x%llx stays in software\n",
     fdo_max_flows, cookie);
 return -ENOSPC;
 }
@@ -575,14 +575,14 @@ if (!fdo_v6frag_get(v6frag)) {
 v6frag = 0;
 rc = -EOPNOTSUPP;
 fdo_fallback_inc(FDO_FALLBACK_ADMISSION_GATE);
-pr_info_ratelimited("ask: flow: cookie=0x%llx stays in software: another IPv6 flow to this address pair is hardware-fragmented (shared fragment ID)\n",
+pr_info_ratelimited("fdo: flow: cookie=0x%llx stays in software: another IPv6 flow to this address pair is hardware-fragmented (shared fragment ID)\n",
     cookie);
 } else {
 rc = fdo_hw_flow_preflight(key, oif, action_flags, dir);
 if (!rc)
 rc = fdo_hw_flow_insert(key, oif, action_flags, dir, &hw_id);
 else
-pr_info_ratelimited("ask: flow: resource preflight cookie=0x%llx rc=%d — no HW mutation\n",
+pr_info_ratelimited("fdo: flow: resource preflight cookie=0x%llx rc=%d — no HW mutation\n",
     cookie, rc);
 if (rc) {
 fdo_v6frag_put(v6frag);
@@ -591,12 +591,12 @@ v6frag = 0;
 }
 if (rc == 0) {
 hw_inserted = true;
-pr_info_ratelimited("ask: flow: hw_insert OK cookie=0x%llx oif=%u hw_id=0x%08x\n",
+pr_info_ratelimited("fdo: flow: hw_insert OK cookie=0x%llx oif=%u hw_id=0x%08x\n",
     cookie, oif, hw_id);
 } else if (rc == -ENODEV || rc == -EOPNOTSUPP) {
 f->hw_fallback_rc = rc;
 hw_id = (u32)atomic_inc_return(&t->fake_hw_id_seq);
-pr_info_ratelimited("ask: flow: hw_insert=%d (SW-fallback) cookie=0x%llx oif=%u l3=%u l4=%u sport=%u dport=%u\n",
+pr_info_ratelimited("fdo: flow: hw_insert=%d (SW-fallback) cookie=0x%llx oif=%u l3=%u l4=%u sport=%u dport=%u\n",
     rc, cookie, oif, key->l3_proto, key->l4_proto,
     ntohs(key->sport), ntohs(key->dport));
 	} else if (rc == -EAGAIN) {
@@ -620,7 +620,7 @@ pr_info_ratelimited("ask: flow: hw_insert=%d (SW-fallback) cookie=0x%llx oif=%u 
 		 *
 		 *  (b) On DESTROY, fdo_hw_flow_remove(fake_id) walks the
 		 *      fdo_hw xarray, finds no matching entry, and warns
-		 *      "ask: hw: remove: unknown cookie 0x… (already
+		 *      "fdo: hw: remove: unknown cookie 0x… (already
 		 *      freed?)" once per orphan fake-id. Cosmetic only,
 		 *      but it floods dmesg under flow churn.
 		 *
@@ -642,7 +642,7 @@ pr_info_ratelimited("ask: flow: hw_insert=%d (SW-fallback) cookie=0x%llx oif=%u 
 		 * possible. Returning -EAGAIN lets the caller fall back
 		 * to the pending queue.
 		 */
-		pr_info_ratelimited("ask: flow: hw_insert=-EAGAIN (neigh unresolved) cookie=0x%llx oif=%u nh=%pM em=%pM — caller defers via PR14y pending queue\n",
+		pr_info_ratelimited("fdo: flow: hw_insert=-EAGAIN (neigh unresolved) cookie=0x%llx oif=%u nh=%pM em=%pM — caller defers via PR14y pending queue\n",
 				    cookie, oif, key->next_hop_mac, key->egress_mac);
 		kfree(f);
 		return -EAGAIN;
@@ -684,7 +684,7 @@ fdo_pr_warn("flow: stale-publish HW rollback (cookie=0x%llx gen=%llu) rc=%d\n",
 }
 fdo_v6frag_put(v6frag);
 kfree(f);
-pr_info_ratelimited("ask: flow: REPLACE cookie=0x%llx gen=%llu superseded before publish — not offloaded\n",
+pr_info_ratelimited("fdo: flow: REPLACE cookie=0x%llx gen=%llu superseded before publish — not offloaded\n",
     cookie, generation);
 return -ESTALE;
 }
@@ -821,7 +821,7 @@ return -ESTALE;
 if (honor_generation && generation != 0 &&
     f->generation > generation) {
 rcu_read_unlock();
-pr_info_ratelimited("ask: flow: stale DESTROY cookie=0x%llx gen=%llu < live gen=%llu — ignored\n",
+pr_info_ratelimited("fdo: flow: stale DESTROY cookie=0x%llx gen=%llu < live gen=%llu — ignored\n",
     cookie, generation, f->generation);
 return -ESTALE;
 }

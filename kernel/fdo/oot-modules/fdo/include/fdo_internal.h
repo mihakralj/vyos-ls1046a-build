@@ -25,7 +25,7 @@
 #include <net/netlink.h>
 #include <uapi/linux/ask/ask.h>
 
-#define FDO_DRV_NAME            "ask"
+#define FDO_DRV_NAME            "fdo"
 #define FDO_DRV_VERSION_STR     "2.1.0"
 #define FDO_DRV_VERSION_MAJOR   2
 #define FDO_DRV_VERSION_MINOR   1

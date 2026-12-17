@@ -3,7 +3,7 @@
  * ASK2 - kunit suite registration (PR4 / M0.4)
  *
  * The harness module fdo_kunit.ko is built only when
- * CONFIG_NET_ASK_KUNIT_TEST is enabled. Loading it registers every
+ * CONFIG_NET_FDO_KUNIT_TEST is enabled. Loading it registers every
  * ASK kunit suite via kunit_test_suites(). Results are printed to
  * dmesg in KTAP format and surfaced through /sys/kernel/debug/kunit/
  * when the kernel is booted with kunit=enable.
