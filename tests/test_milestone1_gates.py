@@ -109,6 +109,7 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         ("squid-common", "7.8-1+vyos0"),
         ("suricata", "7.0.10-1"),
         ("vyos-http-api-tools", "2.9+mcp1"),
+        ("openssl", "3.5.9-1"),
     ]
     gate = _load_module("ci_verify_iso_manifest_pins", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
     pkgs += gate.read_feed_pins(_trixie()).items()
@@ -141,6 +142,7 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
         "usr/bin/jool",
         "usr/bin/jool_siit",
         "usr/bin/joold",
+        "usr/lib/ipsec/plugins/libstrongswan-ml.so",
     ):
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)

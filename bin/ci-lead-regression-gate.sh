@@ -63,6 +63,9 @@ pytest -p pytester -q --noconftest \
   tests/fan_configuration.py \
   tests/show_hardware_fan.py \
   tests/vpp_ask_mutex.py \
+  tests/vpp_dpaa_mtu.py \
+  tests/wireguard_psk_policy.py \
+  tests/test_crypto_inventory.py \
   tests/ask_check_klog.py
 pytest -p pytester -q --noconftest \
   tests/_harness_tests.py \
