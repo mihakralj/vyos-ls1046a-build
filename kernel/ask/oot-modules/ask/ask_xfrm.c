@@ -146,7 +146,8 @@ int ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 	    x->props.extra_flags || x->calg || x->coaddr || x->tfcpad || x->security)
 		return -EOPNOTSUPP;
 	if (x->encap && (x->encap->encap_type != UDP_ENCAP_ESPINUDP ||
-			 !x->encap->encap_sport || !x->encap->encap_dport))
+			 !x->encap->encap_sport || !x->encap->encap_dport ||
+			 x->props.family != AF_INET))
 		return -EOPNOTSUPP;
 	if ((x->props.flags & XFRM_STATE_ESN) && !esn)
 		return -EINVAL;
@@ -201,10 +202,10 @@ int ask_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 	return 0;
 }
 
-/* Off until the path has passed its board tests (plans/ASK2-IPSEC-OFFLOAD-PLAN.md). */
-static bool ask_ipsec;
+/* W1-7: on by default after cold-DUT2 verification on rolling and trixie. */
+static bool ask_ipsec = true;
 module_param_named(ipsec, ask_ipsec, bool, 0444);
-MODULE_PARM_DESC(ipsec, "Offer IPsec packet offload on the FMan ports (test only)");
+MODULE_PARM_DESC(ipsec, "Offer IPsec packet offload on the FMan ports (default: true)");
 
 /*
  * strongSwan installs IKE bypass policies on every UP interface that offers ESP
@@ -337,9 +338,9 @@ static DEFINE_IDA(ask_xfrm_tag_ida);
 #define STEER_CTX_A		0xa000000200000000ULL	/* DPAA RM table 5-20: OVFQ, A1V, A1 = 2 */
 #define STEER_FD_ERR_MASK	0xf76ee3e8U		/* FMan RX/O/H errors + SEC SSRC[31:28] */
 
-static bool ask_ipsec_steer;
+static bool ask_ipsec_steer = true;
 module_param_named(ipsec_steer, ask_ipsec_steer, bool, 0444);
-MODULE_PARM_DESC(ipsec_steer, "With ipsec: IPv4/IPv6 IPsec flows bypass the CPUs (test only)");
+MODULE_PARM_DESC(ipsec_steer, "With ipsec: IPv4/IPv6 IPsec flows bypass the CPUs (default: true)");
 
 static unsigned long ask_steer_errors;		/* frames from the SEC that reached a CPU */
 
@@ -2565,5 +2566,5 @@ void ask_xfrm_attach(void)
 	xfrm_fwd_policy_notify_register(ask_xfrm_policy_changed_cb);
 	/* XFRM calls the ops without a module reference: never unload again. */
 	__module_get(THIS_MODULE);
-	ask_pr_info("IPsec packet offload is offered (test only)\n");
+	ask_pr_info("IPsec packet offload is offered\n");
 }
