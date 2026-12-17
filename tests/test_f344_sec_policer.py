@@ -17,9 +17,11 @@ import subprocess
 import sys
 import tempfile
 
-import pytest
-
-pytestmark = pytest.mark.host
+try:
+    import pytest
+    pytestmark = pytest.mark.host
+except ImportError:
+    pytest = None
 ROOT = Path(__file__).resolve().parents[1]
 FMAN_FILES = (
     "include/linux/fsl/fman_pcd.h",
@@ -50,7 +52,9 @@ def _base_tree() -> Path:
         cand = ROOT / rel
         if (cand / "drivers/net/ethernet/freescale/fman/fman_pcd.c").is_file():
             return cand
-    pytest.skip("no kernel source tree available; set KERNEL_TREE")
+    if pytest is not None:
+        pytest.skip("no kernel source tree available; set KERNEL_TREE")
+    raise RuntimeError("no kernel source tree available; set KERNEL_TREE")
 
 
 def _stage_patched_tree(tmp_path: Path) -> Path:
