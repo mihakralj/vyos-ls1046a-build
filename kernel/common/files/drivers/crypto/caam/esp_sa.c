@@ -19,6 +19,7 @@
 #include <linux/if_vlan.h>
 #include <linux/ip.h>
 #include <linux/ipv6.h>
+#include <linux/udp.h>
 #include <net/esp.h>
 #include <net/ip.h>
 #include <net/xfrm.h>
@@ -27,7 +28,6 @@
 #define ESP_PCLID_TUNNEL	(0x11 << OP_PCLID_SHIFT)	/* PROTID 11h */
 #define ESP_OIHI_FROM_PDB	0x0c				/* RM table 9-17 */
 #define ESP_DPOVRD		BIT(31)				/* RM table 9-26 */
-#define ESP_DPOVRD_HDRLEN_SHIFT	16
 #define ESP_MATH0_BYTES		(LDST_CLASS_DECO | 0x38 << LDST_SRCDST_SHIFT)	/* RM table 7-18 */
 #define ESP_MATH1_BYTES		(LDST_CLASS_DECO | 0x39 << LDST_SRCDST_SHIFT)
 #define ESP_MATH2_BYTES		(LDST_CLASS_DECO | 0x3a << LDST_SRCDST_SHIFT)
@@ -58,6 +58,10 @@ struct caam_esp_sa {
 	struct esp_hwdesc *hw;		/* coherent; holds the key */
 	dma_addr_t hw_dma;
 	bool encap;
+	bool outer_v6;
+	u8 inner_family;
+	bool esn;
+	bool natt;
 	u8 iv_len, block_len, icv_len;
 	struct caam_drv_ctx qi;		/* for caam_qi_enqueue(): counts jobs from CPUs */
 };
@@ -69,12 +73,19 @@ struct esp_job {
 	dma_addr_t dma;
 	unsigned int dma_len, out_len;
 	u8 iv_len;
+	u8 hdr_len;			/* outer L3 (+ optional NAT-T UDP) bytes */
 	bool has_mac;			/* decap with vlan_tag: in/out start at nh - 14 / nh - 18 */
+	bool outer_v6;			/* outer header is IPv6 */
 	u8 mac[ETH_HLEN + VLAN_HLEN];	/* original L2 bytes [nh-18..nh-1] restored on CPU decap */
-	struct iphdr iph;		/* encap: outer header; decap w/ tag: saved outer iph */
+	union {
+		struct iphdr ip4;
+		struct ipv6hdr ip6;
+	};				/* encap: outer header; decap w/ tag: saved outer hdr */
 };
 
 /* esp_build_begin: tests/ipsec_substrate.py compiles the code up to esp_build_end */
+#define ESP_PDBOPTS_NAT			0x02	/* RM table 9-17 / 9-19 */
+#define ESP_PDBOPTS_NAT_UDP_CHECKSM	0x01
 
 static const struct esp_cipher {
 	const char *name;
@@ -176,9 +187,18 @@ static void esp_build_tail(u32 *desc, const struct caam_esp_params *p, const str
 
 			append_seq_load(desc, 2 * ETH_ALEN, ESP_MATH0_BYTES);
 			append_seq_load(desc, 2, ESP_MATH2_BYTES);
+			/* Wait for async SEQ LOADs (RM 7.10) before patching MATH1/MATH2. */
+			append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
 			append_load_as_imm(desc, vlan, sizeof(vlan),
 					   ESP_MATH1_BYTES | (4 << LDST_OFFSET_SHIFT));
-			append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
+			if (p->inner_family &&
+			    p->outer_v6 != (p->inner_family == AF_INET6)) {
+				__be16 eth = htons(p->inner_family == AF_INET6 ?
+						   ETH_P_IPV6 : ETH_P_IP);
+
+				append_load_as_imm(desc, &eth, sizeof(eth),
+						   ESP_MATH2_BYTES);
+			}
 			append_move(desc, MOVE_SRC_MATH0 | MOVE_DEST_OUTFIFO | MOVE_WAITCOMP |
 				    (ETH_HLEN + VLAN_HLEN));
 			append_seq_fifo_store(desc, FIFOST_TYPE_MESSAGE_DATA,
@@ -191,6 +211,13 @@ static void esp_build_tail(u32 *desc, const struct caam_esp_params *p, const str
 			 * no error.
 			 */
 			append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
+			if (p->encap && p->inner_family &&
+			    p->outer_v6 != (p->inner_family == AF_INET6)) {
+				__be16 eth = htons(p->outer_v6 ? ETH_P_IPV6 : ETH_P_IP);
+
+				append_load_as_imm(desc, &eth, sizeof(eth),
+						   ESP_MATH1_BYTES | (4 << LDST_OFFSET_SHIFT));
+			}
 			append_move(desc, MOVE_SRC_MATH0 | MOVE_DEST_OUTFIFO | MOVE_WAITCOMP |
 				    ETH_HLEN);
 			append_seq_fifo_store(desc, FIFOST_TYPE_MESSAGE_DATA, ETH_HLEN);
@@ -225,15 +252,23 @@ static void esp_build_salt(u8 *salt, u32 *opt, const struct caam_esp_params *p,
 static void esp_build_encap(u32 *desc, const struct caam_esp_params *p, const struct esp_suite *s,
 			    u64 iv)
 {
-	const size_t pdb_len = sizeof(struct ipsec_encap_pdb) + sizeof(struct iphdr);
+	const size_t l3_len = p->outer_v6 ? sizeof(struct ipv6hdr) : sizeof(struct iphdr);
+	const size_t outer_len = l3_len + (p->natt ? sizeof(struct udphdr) : 0);
+	const size_t pdb_len = sizeof(struct ipsec_encap_pdb) + outer_len;
 	struct ipsec_encap_pdb *pdb = (void *)(desc + 1);
-	struct iphdr *ip = (void *)pdb->ip_hdr;
-	u32 options = IPPROTO_IPIP << PDBNH_ESP_ENCAP_SHIFT | ESP_OIHI_FROM_PDB;
+	u8 nh = p->inner_family == AF_INET6 ? IPPROTO_IPV6 : IPPROTO_IPIP;
+	u32 options = (nh << PDBNH_ESP_ENCAP_SHIFT) | ESP_OIHI_FROM_PDB;
+	u64 next = p->last_seq + 1;
+	struct udphdr *uh;
 
 	init_sh_desc_pdb(desc, HDR_SHARE_SERIAL, pdb_len);
 	memset(pdb, 0, pdb_len);
-	if (p->copy_df)
+	if (p->copy_df && !p->outer_v6)
 		options |= PDBHMO_ESP_DFBIT;
+	if (p->esn)
+		options |= PDBOPTS_ESP_ESN;
+	if (p->natt)
+		options |= ESP_PDBOPTS_NAT | ESP_PDBOPTS_NAT_UDP_CHECKSM;
 	if (s->cipher->salt_len) {
 		esp_build_salt(pdb->gcm.salt, &pdb->gcm.rsvd1, p, s);
 		pdb->gcm.iv = cpu_to_caam64(iv);
@@ -241,25 +276,48 @@ static void esp_build_encap(u32 *desc, const struct caam_esp_params *p, const st
 		options |= PDBOPTS_ESP_IVSRC;
 	}
 	pdb->options = cpu_to_caam32(options);
-	pdb->seq_num = cpu_to_caam32(p->last_seq + 1);
+	pdb->seq_num_ext_hi = cpu_to_caam32((u32)(next >> 32));
+	pdb->seq_num = cpu_to_caam32((u32)next);
 	pdb->spi = cpu_to_caam32(be32_to_cpu(p->spi));
-	pdb->ip_hdr_len = cpu_to_caam32(sizeof(*ip));
-	/* The SEC adds length, ID and TOS and updates the checksum from this one. */
-	ip->version = 4;
-	ip->ihl = sizeof(*ip) / 4;
-	ip->ttl = IPDEFTTL;
-	ip->protocol = IPPROTO_ESP;
-	ip->tot_len = htons(sizeof(*ip));
-	ip->saddr = p->saddr;
-	ip->daddr = p->daddr;
-	ip->check = ip_fast_csum(ip, ip->ihl);
+	pdb->ip_hdr_len = cpu_to_caam32(outer_len);
+	if (p->outer_v6) {
+		struct ipv6hdr *ip6 = (void *)pdb->ip_hdr;
+
+		ip6->version = 6;
+		ip6->hop_limit = IPDEFTTL;
+		ip6->nexthdr = p->natt ? IPPROTO_UDP : IPPROTO_ESP;
+		memcpy(&ip6->saddr, p->saddr6, sizeof(ip6->saddr));
+		memcpy(&ip6->daddr, p->daddr6, sizeof(ip6->daddr));
+		uh = (void *)(ip6 + 1);
+	} else {
+		struct iphdr *ip = (void *)pdb->ip_hdr;
+
+		/* The SEC adds length, ID and TOS and updates the checksum from this one. */
+		ip->version = 4;
+		ip->ihl = sizeof(*ip) / 4;
+		ip->ttl = IPDEFTTL;
+		ip->protocol = p->natt ? IPPROTO_UDP : IPPROTO_ESP;
+		ip->tot_len = htons(outer_len);
+		ip->saddr = p->saddr;
+		ip->daddr = p->daddr;
+		ip->check = ip_fast_csum(ip, ip->ihl);
+		uh = (void *)(ip + 1);
+	}
+	if (p->natt) {
+		uh->source = p->sport;
+		uh->dest = p->dport;
+		uh->len = 0;
+		uh->check = 0;
+	}
 	esp_build_tail(desc, p, s, OP_TYPE_ENCAP_PROTOCOL, pdb_len);
 }
 
 static void esp_build_decap(u32 *desc, const struct caam_esp_params *p, const struct esp_suite *s)
 {
+	const size_t l3_len = p->outer_v6 ? sizeof(struct ipv6hdr) : sizeof(struct iphdr);
+	const size_t outer_len = l3_len + (p->natt ? sizeof(struct udphdr) : 0);
 	struct ipsec_decap_pdb *pdb = (void *)(desc + 1);
-	u32 options = (sizeof(struct iphdr) << PDBHDRLEN_ESP_DECAP_SHIFT) | ESP_PDBOPTS_TECN;
+	u32 options = (outer_len << PDBHDRLEN_ESP_DECAP_SHIFT) | ESP_PDBOPTS_TECN;
 
 	switch (p->replay_window) {
 	case 32:
@@ -272,9 +330,13 @@ static void esp_build_decap(u32 *desc, const struct caam_esp_params *p, const st
 		options |= PDBOPTS_ESP_ARS128;
 		break;
 	}
+	if (p->esn)
+		options |= PDBOPTS_ESP_ESN;
 	init_sh_desc_pdb(desc, HDR_SHARE_SERIAL, sizeof(*pdb));
 	memset(pdb, 0, sizeof(*pdb));
 	pdb->options = cpu_to_caam32(options);
+	pdb->seq_num_ext_hi = cpu_to_caam32((u32)(p->last_seq >> 32));
+	pdb->seq_num = cpu_to_caam32((u32)p->last_seq);
 	if (s->cipher->salt_len)
 		esp_build_salt(pdb->gcm.salt, &pdb->gcm.resvd, p, s);
 	esp_build_tail(desc, p, s, OP_TYPE_DECAP_PROTOCOL, sizeof(*pdb));
@@ -282,6 +344,11 @@ static void esp_build_decap(u32 *desc, const struct caam_esp_params *p, const st
 
 static int esp_check(const struct caam_esp_params *p)
 {
+	if (p->inner_family && p->inner_family != AF_INET &&
+	    p->inner_family != AF_INET6)
+		return -EINVAL;
+	if (p->natt && (!p->sport || !p->dport))
+		return -EINVAL;
 	if (p->out_fqid) {
 		if (p->buf_size <= CAAM_ESP_HEADROOM || p->buf_size & 1)
 			return -EINVAL;
@@ -292,7 +359,7 @@ static int esp_check(const struct caam_esp_params *p)
 	}
 	/* The SEC never sends the all-ones number (RM table 9-2). */
 	if (p->encap)
-		return p->last_seq >= U32_MAX - 1 ? -EOVERFLOW : 0;
+		return p->last_seq >= (p->esn ? U64_MAX - 1 : U32_MAX - 1) ? -EOVERFLOW : 0;
 	/* Taking over a running inbound SA would need its replay bitmap. */
 	if (p->last_seq)
 		return -EOPNOTSUPP;
@@ -386,6 +453,10 @@ struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p)
 		goto err;
 	}
 	sa->encap = p->encap;
+	sa->outer_v6 = p->outer_v6;
+	sa->inner_family = p->inner_family;
+	sa->esn = p->esn;
+	sa->natt = p->natt;
 	sa->eth = p->out_fqid;
 	sa->vlan_tag = p->vlan_tag;
 	sa->icv_len = p->icv_len;
@@ -444,13 +515,42 @@ u32 caam_esp_sa_fqid(const struct caam_esp_sa *sa)
 }
 EXPORT_SYMBOL_GPL(caam_esp_sa_fqid);
 
-u32 caam_esp_sa_seq(const struct caam_esp_sa *sa)
+u64 caam_esp_sa_seq(const struct caam_esp_sa *sa)
 {
 	const void *pdb = sa->hw->desc + 1;
+	u64 raw;
+
+#define CAAM_ESP_READ_SEQ(t, field) \
+	caam32_to_cpu(READ_ONCE(((const struct t *)pdb)->field))
+
+	if (sa->esn) {
+		u32 hi1, lo, hi2;
+
+		do {
+			if (sa->encap) {
+				hi1 = CAAM_ESP_READ_SEQ(ipsec_encap_pdb, seq_num_ext_hi);
+				dma_rmb();
+				lo = CAAM_ESP_READ_SEQ(ipsec_encap_pdb, seq_num);
+				dma_rmb();
+				hi2 = CAAM_ESP_READ_SEQ(ipsec_encap_pdb, seq_num_ext_hi);
+			} else {
+				hi1 = CAAM_ESP_READ_SEQ(ipsec_decap_pdb, seq_num_ext_hi);
+				dma_rmb();
+				lo = CAAM_ESP_READ_SEQ(ipsec_decap_pdb, seq_num);
+				dma_rmb();
+				hi2 = CAAM_ESP_READ_SEQ(ipsec_decap_pdb, seq_num_ext_hi);
+			}
+		} while (hi1 != hi2);
+		raw = ((u64)hi1 << 32) | lo;
+	} else {
+		raw = sa->encap ? CAAM_ESP_READ_SEQ(ipsec_encap_pdb, seq_num)
+				: CAAM_ESP_READ_SEQ(ipsec_decap_pdb, seq_num);
+	}
+#undef CAAM_ESP_READ_SEQ
 
 	if (sa->encap)
-		return caam32_to_cpu(READ_ONCE(((const struct ipsec_encap_pdb *)pdb)->seq_num)) - 1;
-	return caam32_to_cpu(READ_ONCE(((const struct ipsec_decap_pdb *)pdb)->seq_num));
+		return raw ? raw - 1 : 0;
+	return raw;
 }
 EXPORT_SYMBOL_GPL(caam_esp_sa_seq);
 
@@ -562,10 +662,25 @@ static void esp_output_job_done(struct caam_drv_req *req, u32 status)
 	struct sk_buff *skb = esp_job_done(req, &job);
 	int hlen = -skb_network_offset(skb);
 
-	if (!status && ntohs(ip_hdr(skb)->tot_len) == job.out_len) {
-		*ip_hdr(skb) = job.iph;
-		__skb_put(skb, job.out_len - hlen - skb->len);
-		__skb_push(skb, hlen);
+	if (!status) {
+		if (job.outer_v6) {
+			if (sizeof(struct ipv6hdr) +
+			    ntohs(ipv6_hdr(skb)->payload_len) == job.out_len) {
+				*ipv6_hdr(skb) = job.ip6;
+				ipv6_hdr(skb)->payload_len =
+					htons(job.out_len - sizeof(struct ipv6hdr));
+				__skb_put(skb, job.out_len - hlen - skb->len);
+				__skb_push(skb, hlen);
+			} else {
+				status = 1;
+			}
+		} else if (ntohs(ip_hdr(skb)->tot_len) == job.out_len) {
+			*ip_hdr(skb) = job.ip4;
+			__skb_put(skb, job.out_len - hlen - skb->len);
+			__skb_push(skb, hlen);
+		} else {
+			status = 1;
+		}
 	} else {
 		status = status ?: 1;
 	}
@@ -610,7 +725,7 @@ static void esp_input_job_done(struct caam_drv_req *req, u32 status)
 			/* SEC wrote 18B L2+VLAN at [nh - 18 .. nh - 1] and inner IP at nh. */
 			memcpy(skb_network_header(skb) - (ETH_HLEN + VLAN_HLEN),
 			       job.mac, ETH_HLEN + VLAN_HLEN);
-			__skb_push(skb, sizeof(struct iphdr));
+			__skb_push(skb, job.hdr_len);
 		} else {
 			__skb_pull(skb, sizeof(struct ip_esp_hdr) + job.iv_len);
 		}
@@ -628,7 +743,10 @@ static void esp_input_job_done(struct caam_drv_req *req, u32 status)
 			/* Restore outer L2/IP clobbered by SEC so XFRM audit sees intact hdr. */
 			memcpy(skb_network_header(skb) - (ETH_HLEN + VLAN_HLEN),
 			       job.mac, ETH_HLEN + VLAN_HLEN);
-			memcpy(ip_hdr(skb), &job.iph, sizeof(job.iph));
+			if (job.outer_v6)
+				*ipv6_hdr(skb) = job.ip6;
+			else
+				*ip_hdr(skb) = job.ip4;
 		}
 		if ((status & JRSTA_SSRC_MASK) == JRSTA_SSRC_CCB_ERROR &&
 		    (status & JRSTA_CCBERR_ERRID_MASK) == JRSTA_CCBERR_ERRID_ICVCHK)
@@ -682,9 +800,12 @@ err:
 
 int caam_esp_output(struct caam_esp_sa *sa, struct sk_buff *skb)
 {
-	unsigned int hlen = sizeof(struct iphdr) + sizeof(struct ip_esp_hdr) + sa->iv_len;
+	unsigned int l3_len = sa->outer_v6 ? sizeof(struct ipv6hdr) : sizeof(struct iphdr);
+	unsigned int hdr_len = l3_len + (sa->natt ? sizeof(struct udphdr) : 0);
+	unsigned int hlen = hdr_len + sizeof(struct ip_esp_hdr) + sa->iv_len;
 	unsigned int tail = ALIGN(skb->len + 2, sa->block_len) - skb->len + sa->icv_len;
 	unsigned int head = hlen + (sa->eth ? ETH_HLEN : 0);
+	u8 pdb_inner = (sa->inner_family == AF_INET6) ? IPPROTO_IPV6 : IPPROTO_IPIP;
 	struct esp_job *job;
 	u32 cmd = 0;
 	u8 inner;
@@ -697,15 +818,21 @@ int caam_esp_output(struct caam_esp_sa *sa, struct sk_buff *skb)
 		return -ENOMEM;
 	if (esp_inner_len(skb->data, skb->len, &inner) != skb->len)
 		return -EINVAL;
-	/* The PDB says IPv4. The word replaces the header length too. */
-	if (inner == IPPROTO_IPV6)
-		cmd = ESP_DPOVRD | sizeof(struct iphdr) << ESP_DPOVRD_HDRLEN_SHIFT | inner;
+	/* Override PDB inner next-header when runtime family differs (AF_UNSPEC).
+	 * With OIHI_FROM_PDB, DPOVRD OIM_LEN (bits 27:16) must stay 0; nonzero
+	 * OIM_LEN underflows CAAM DECO SEQ length (0x4000xx10). */
+	if (inner != pdb_inner)
+		cmd = ESP_DPOVRD | inner;
 	job = qi_cache_alloc(GFP_ATOMIC);
 	if (!job)
 		return -ENOMEM;
-	*skb_mac_header(skb) = IPPROTO_ESP;	/* XFRM points it at the protocol field */
+	*skb_mac_header(skb) = sa->natt ? IPPROTO_UDP : IPPROTO_ESP;	/* XFRM points it at the protocol field */
 	job->skb = skb;
-	job->iph = *ip_hdr(skb);
+	job->outer_v6 = sa->outer_v6;
+	if (sa->outer_v6)
+		job->ip6 = *ipv6_hdr(skb);
+	else
+		job->ip4 = *ip_hdr(skb);
 	job->out_len = hlen + skb->len + tail;
 	job->req.cbk = esp_output_job_done;
 	return esp_submit(sa, job, skb->data, skb->len, skb->data - hlen, cmd);
@@ -714,14 +841,16 @@ EXPORT_SYMBOL_GPL(caam_esp_output);
 
 int caam_esp_input(struct caam_esp_sa *sa, struct sk_buff *skb)
 {
+	unsigned int l3_len = sa->outer_v6 ? sizeof(struct ipv6hdr) : sizeof(struct iphdr);
+	unsigned int hdr_len = l3_len + (sa->natt ? sizeof(struct udphdr) : 0);
 	unsigned int hlen = sizeof(struct ip_esp_hdr) + sa->iv_len;
-	unsigned int head = sizeof(struct iphdr) +
+	unsigned int head = hdr_len +
 			    (sa->eth ? ETH_HLEN + (sa->vlan_tag ? VLAN_HLEN : 0) : 0);
 	struct esp_job *job;
 	u8 *out;
 
 	/* The SA's descriptor skips an outer header without options. */
-	if (skb_network_offset(skb) != -(int)sizeof(struct iphdr) ||
+	if (skb_network_offset(skb) != -(int)hdr_len ||
 	    skb->len < hlen + sizeof(struct iphdr) + 2 + sa->icv_len)
 		return -EINVAL;
 	if (skb_linearize_cow(skb) ||
@@ -733,18 +862,23 @@ int caam_esp_input(struct caam_esp_sa *sa, struct sk_buff *skb)
 		return -ENOMEM;
 	job->skb = skb;
 	job->iv_len = sa->iv_len;
+	job->hdr_len = hdr_len;
 	job->out_len = skb->len - hlen - sa->icv_len;
+	job->outer_v6 = sa->outer_v6;
 	job->has_mac = sa->eth && sa->vlan_tag;
 	if (job->has_mac) {
 		memcpy(job->mac, skb_network_header(skb) - (ETH_HLEN + VLAN_HLEN),
 		       ETH_HLEN + VLAN_HLEN);
-		job->iph = *ip_hdr(skb);
+		if (sa->outer_v6)
+			job->ip6 = *ipv6_hdr(skb);
+		else
+			job->ip4 = *ip_hdr(skb);
 		out = skb_network_header(skb);
 	} else {
 		out = skb->data + hlen;
 	}
 	job->req.cbk = esp_input_job_done;
-	return esp_submit(sa, job, skb_network_header(skb), skb->len + sizeof(struct iphdr),
+	return esp_submit(sa, job, skb_network_header(skb), skb->len + hdr_len,
 			  out, 0);
 }
 EXPORT_SYMBOL_GPL(caam_esp_input);

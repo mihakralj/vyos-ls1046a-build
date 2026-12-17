@@ -3287,6 +3287,15 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     python3 "${GITHUB_WORKSPACE}/tests/test_qman_enqueue_full.py" "$(pwd)" 2>&1
     # F-341: bound FMan QMan channel lookups to each port ID table.
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_341.py" 2>&1
+    # F-342: W1-6a IPsec FRAG_DISABLE (LAN->SEC) + O/H 0x05 HXS 12 post-SEC fragmentation.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_342.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_f342_ipsec_frag.py" "$(pwd)" 2>&1
+    # F-343: W1-6c NAT-T inbound 0x06+0x17+0x03 FE records.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_343.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_f343_natt.py" "$(pwd)" 2>&1
+    # F-344: W1-6f SEC packet-mode policer & 0x05 PREEMPT_POLICE_PKT.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_344.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_f344_sec_policer.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-f332-miss-rss.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_arm_table,fman_kg_arm_order 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fe-stats-lock.py" "$(pwd)" 2>&1

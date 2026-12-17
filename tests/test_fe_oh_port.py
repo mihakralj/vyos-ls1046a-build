@@ -91,6 +91,9 @@ static int fman_pcd_fe_port_del(struct fman_pcd *p, u8 id)
 { (void)p; (void)id; assert(!oh.occb && !schemes()); if (hit()) return -EIO; owned = false; muram -= 352; tables--; return 0; }
 static int fman_pcd_fe_disarm_preflight_locked(struct fman_pcd *p, u8 id)
 { return test_bit(id, p->fe_port_faulted) ? -ESHUTDOWN : 0; }
+static int __attribute__((unused))
+fman_pcd_fe_class_detach_port_locked(struct fman_pcd *p, u8 id)
+{ (void)p; (void)id; return 0; }
 static int fman_port_set_oh_cc_base(struct fman_port *o, u32 off)
 {
 	assert(!pcd.lock.held);			/* F-311: never under pcd->lock */
