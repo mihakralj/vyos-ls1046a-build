@@ -1,5 +1,5 @@
 #!/bin/bash
-# hit-test.sh — Definitive ASK2 FE-VM flow-HIT test
+# hit-test.sh — Definitive FDO FE-VM flow-HIT test
 # Run on the board (192.168.1.185) after cold-booting.
 #
 # Extraction order: MSB-first (CONFIRMED 2026-07-13, extended 2026-08-06/07/08)
@@ -34,11 +34,11 @@ EKFC="801c0006"
 # Key (MSB-first, PORT_ID prefix + 5-tuple): 000A63026A0A6302B906AD9CD903
 # CRC-64 raw: 0xb508e222f73f6794 (HW-confirmed 2026-08-06/07/08)
 # Bucket index: (0xb508e222f73f6794 >> 48) & 0x0FFF = 0x508
-# (mask reduced 0x7fff->0x0fff: 512 KiB order-7 dma_alloc_coherent -> 64 KiB order-4; see vyos-offload-ask)
+# (mask reduced 0x7fff->0x0fff: 512 KiB order-7 dma_alloc_coherent -> 64 KiB order-4; see vyos-offload-fdo)
 KEY="000A63026A0A6302B906AD9CD903"
 EXPECTED_BUCKET="508"
 
-echo "=== ASK2 HIT Test — $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+echo "=== FDO HIT Test — $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
 echo "Key: $KEY (MSB-first: PORT_ID→SIP→DIP→PROTO→SPORT→DPORT, 14 bytes)"
 echo "Expected bucket: 0x$EXPECTED_BUCKET"
 echo ""

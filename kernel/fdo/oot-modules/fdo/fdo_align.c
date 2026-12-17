@@ -244,7 +244,7 @@ static int fdo_align_ports_get(char *buf, const struct kernel_param *kp)
 	return n + sysfs_emit_at(buf, n, "\n");
 }
 
-/* Read-only, but parse_args() calls ->set for "ask.align_ports=" on a command line. */
+/* Read-only, but parse_args() calls ->set for "fdo.align_ports=" on a command line. */
 static int fdo_align_ports_set(const char *val, const struct kernel_param *kp)
 {
 	return -EPERM;

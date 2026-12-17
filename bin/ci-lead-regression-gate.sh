@@ -39,7 +39,7 @@ echo "=== [4/6] Python syntax check on CI & board tooling ==="
 python3 -m py_compile \
   bin/ci-verify-iso-manifest.py \
   bin/qualify-iso.py \
-  board/scripts/ask-ipfix-exporter.py \
+  board/scripts/fdo-ipfix-exporter.py \
   data/vyos-1x-files/python/vyos/ask_inspection_guard.py
 
 echo "=== [5/6] Shell syntax check on CI pipeline scripts ==="

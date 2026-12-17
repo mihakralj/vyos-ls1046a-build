@@ -261,8 +261,11 @@ def test_phase2_module_kconfig_and_package():
         or re.search(rf'#define\s+FDO_DRV_NAME\s+"{CONTRACT.module}"', internal_h)
     )
     fdo_main = _read(f"{oot}/fdo_main.c")
-    assert f'"{CONTRACT.driver_version_prefix}"' in fdo_main or (
-        f'"{CONTRACT.driver_version_prefix}"' in internal_h
+    fdo_genl = _read(f"{oot}/fdo_genl.c")
+    assert (
+        f'"{CONTRACT.driver_version_prefix}"' in fdo_genl
+        or f'"{CONTRACT.driver_version_prefix}"' in fdo_main
+        or f'"{CONTRACT.driver_version_prefix}"' in internal_h
         or 'DRIVER_VERSION' in fdo_main
     )
 

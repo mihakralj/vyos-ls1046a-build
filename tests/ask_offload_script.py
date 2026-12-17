@@ -1,4 +1,4 @@
-"""Host tests for the production ASK disengage script."""
+"""Host tests for the production FDO disengage script."""
 
 import os
 from pathlib import Path
@@ -12,7 +12,7 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "board/scripts/vyos-offload-ask"
+SCRIPT = ROOT / "board/scripts/vyos-offload-fdo"
 
 
 def run_disengage(tmp_path, *, armed=None, faulted=None, fault_state=None,
@@ -51,9 +51,9 @@ def run_disengage(tmp_path, *, armed=None, faulted=None, fault_state=None,
     port_end = source.index("\n# ---------------------------------------------------------------------------",
                             port_start)
     port_body = source[port_start:port_end]
-    original = "[ ! -d /sys/module/ask ]"
+    original = "[ ! -d /sys/module/fdo ]"
     assert body.count(original) == 1
-    body = body.replace(original, '[ ! -d "$ASK_MODULE" ]')
+    body = body.replace(original, '[ ! -d "$FDO_MODULE" ]')
     harness = """
 die()  { echo "ERROR: $*" >&2; exit 1; }
 warn() { echo "WARNING: $*" >&2; }
@@ -81,7 +81,7 @@ ynl_do() {
         **os.environ,
         "PATH": f"{bindir}:/usr/bin:/bin",
         "PCD_BASE": str(pcd),
-        "ASK_MODULE": str(module),
+        "FDO_MODULE": str(module),
         "CALLS": str(calls),
         "PORT": port,
         "FAIL": fail,
@@ -473,7 +473,7 @@ def test_flow_clear_reports_debugfs_result(tmp_path, verb, write_fails):
     pcd_assignment = 'PCD_BASE="/sys/kernel/debug/fman_pcd/0"'
     assert source.count(pcd_assignment) == 1
     source = source.replace(pcd_assignment, f"PCD_BASE={shlex.quote(str(pcd))}")
-    script = tmp_path / "vyos-offload-ask"
+    script = tmp_path / "vyos-offload-fdo"
     script.write_text(source)
 
     result = subprocess.run(

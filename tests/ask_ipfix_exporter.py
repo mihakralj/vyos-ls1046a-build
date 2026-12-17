@@ -1,4 +1,4 @@
-"""Host unit & RFC 7011 round-trip tests for board/scripts/ask-ipfix-exporter.py."""
+"""Host unit & RFC 7011 round-trip tests for board/scripts/fdo-ipfix-exporter.py."""
 
 from __future__ import annotations
 
@@ -6,18 +6,20 @@ import importlib.util
 from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 import struct
+import sys
 
 import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
-EXPORTER_PATH = ROOT / "board/scripts/ask-ipfix-exporter.py"
+EXPORTER_PATH = ROOT / "board/scripts/fdo-ipfix-exporter.py"
 
 
 def _load_exporter():
-    spec = importlib.util.spec_from_file_location("ask_ipfix_exporter", EXPORTER_PATH)
+    spec = importlib.util.spec_from_file_location("fdo_ipfix_exporter", EXPORTER_PATH)
     mod = importlib.util.module_from_spec(spec)
     assert spec and spec.loader
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -105,7 +107,7 @@ def decode_ipfix_messages(packets: list[bytes]):
 
 def test_ipfix_v4_nat44_v6_nat66_options_and_eof():
     m = _load_exporter()
-    exp = m.AskIpfixExporter(domain_id=42, template_refresh_s=60.0)
+    exp = m.FdoIpfixExporter(domain_id=42, template_refresh_s=60.0)
 
     wall0 = 1_764_000_000_000_000_000
     mono0 = 200_000_000_000
@@ -213,15 +215,15 @@ def test_ipfix_v4_nat44_v6_nat66_options_and_eof():
     opt = opt_recs[0]
     assert opt[149] == 42
     assert opt[305] == 0
-    assert opt[(m.ASK_ENTERPRISE_NUM, 1)] == 2
-    assert opt[(m.ASK_ENTERPRISE_NUM, 2)] == 262144
-    assert opt[(m.ASK_ENTERPRISE_NUM, 10)] == 18
-    assert opt[(m.ASK_ENTERPRISE_NUM, 13)] == 8
+    assert opt[(m.FDO_ENTERPRISE_NUM, 1)] == 2
+    assert opt[(m.FDO_ENTERPRISE_NUM, 2)] == 262144
+    assert opt[(m.FDO_ENTERPRISE_NUM, 10)] == 18
+    assert opt[(m.FDO_ENTERPRISE_NUM, 13)] == 8
 
 
 def test_ipfix_counter_decrease_segments_without_negative_deltas():
     m = _load_exporter()
-    exp = m.AskIpfixExporter(domain_id=1, template_refresh_s=60.0)
+    exp = m.FdoIpfixExporter(domain_id=1, template_refresh_s=60.0)
     wall0 = 1_764_000_000_000_000_000
     mono0 = 100_000_000_000
     base = {

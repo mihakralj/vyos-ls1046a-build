@@ -58,12 +58,12 @@ KVER="$(basename "$KIMAGE_DEB" | sed 's/^linux-image-//; s/_.*$//')"
 export LOCALVERSION="-${KVER#*-}"
 echo "### ci-build-oot-kmods: target KVER=${KVER} (LOCALVERSION=${LOCALVERSION})"
 
-### 2. Resolve working kernel build directory (prefer ask-kernel-snapshot)
+### 2. Resolve working kernel build directory (prefer oot-kernel-snapshot)
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oot-kmods.XXXXXX")"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 KSRC="$(readlink -f "$KSRC_INPUT")"
-SNAP_KSRC="$PKG_DIR/ask-kernel-snapshot/ksrc"
+SNAP_KSRC="$PKG_DIR/oot-kernel-snapshot/ksrc"
 if [ ! -f "$KSRC/Module.symvers" ] || [ ! -x "$KSRC/scripts/sign-file" ]; then
   if [ -e "$SNAP_KSRC" ]; then
     KSRC="$(readlink -f "$SNAP_KSRC")"

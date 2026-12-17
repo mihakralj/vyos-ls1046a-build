@@ -64,7 +64,7 @@ EXCLUDED_HANDLER_KMODS: Dict[str, str] = {
 
 # Packages that MUST be installed (`Status: install ok installed`) in every
 # qualified LS1046A ISO. Prefix match is used for versioned packages (e.g.
-# linux-image-, ask-modules-).
+# linux-image-, vyos-fdo-modules-).
 REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
     "vyos-1x",
     "accel-ppp-ng",
@@ -115,13 +115,13 @@ REQUIRED_PACKAGE_VERSION_MARKERS: Dict[str, str] = {
 
 REQUIRED_INSTALLED_PREFIXES: Tuple[str, ...] = (
     "linux-image-",
-    "ask-modules-",
+    "vyos-fdo-modules-",
 )
 
 # Normalized kernel module names that MUST exist in /lib/modules/<kver>/
 # (loadable or builtin) in every qualified LS1046A ISO.
 REQUIRED_KMODS: Tuple[str, ...] = (
-    "ask",
+    "fdo",
     "jool",
     "jool_common",
     "jool_siit",
@@ -134,7 +134,10 @@ REQUIRED_KMODS: Tuple[str, ...] = (
 
 # Relative paths (no leading slash) that MUST exist in the ISO rootfs.
 REQUIRED_ROOTFS_FILES: Tuple[str, ...] = (
-    "usr/local/bin/ask-ipfix-exporter",
+    "usr/local/bin/fdo-ipfix-exporter",
+    "usr/local/bin/fdo-check",
+    "usr/local/bin/vyos-offload-fdo",
+    "etc/modules-load.d/fdo.conf",
     "usr/bin/jool",
     "usr/bin/jool_siit",
     "usr/bin/joold",
@@ -324,6 +327,24 @@ def verify_rootfs_state(
         norm_rel = rel.lstrip("./").lstrip("/")
         if norm_rel not in norm_files:
             errors.append(f"MISSING required rootfs binary/file: /{norm_rel}")
+
+    # 3b. Negative rootfs assertions (no stale legacy ask-modules / ask.ko / ask.conf)
+    legacy_pkgs = sorted(p for p in installed_pkgs if p.startswith("ask-modules-"))
+    if legacy_pkgs:
+        errors.append(
+            f"FORBIDDEN legacy package(s) installed: {', '.join(legacy_pkgs)}"
+        )
+    for kmod_name in ("ask", "ask_kunit"):
+        if kmod_name in available_kmods:
+            errors.append(f"FORBIDDEN legacy kernel module present: {kmod_name}")
+    legacy_ko_re = re.compile(
+        r"^(?:usr/)?lib/modules/[^/]+/extra/ask[^/]*\.ko(?:\.(?:xz|zst|gz))?$"
+    )
+    for rel_path in sorted(norm_files):
+        if legacy_ko_re.match(rel_path):
+            errors.append(f"FORBIDDEN legacy module file in rootfs: /{rel_path}")
+    if "etc/modules-load.d/ask.conf" in norm_files:
+        errors.append("FORBIDDEN legacy autoload config in rootfs: /etc/modules-load.d/ask.conf")
 
     # 4. T-OA-A4 static handler-to-backend audit
     excluded_hits: Dict[str, Dict[str, object]] = {}

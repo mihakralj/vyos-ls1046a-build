@@ -228,7 +228,7 @@ bool fdo_hw_nat44_offload_armed(void)
 	bool armed = READ_ONCE(fdo_nat44_offload);
 
 	if (armed)
-		pr_info_once("ask: IPv4 NAT/PAT hardware offload enabled (silicon-validated); IPv6 NAT and eth0 remain excluded\n");
+		pr_info_once("fdo: IPv4 NAT/PAT hardware offload enabled (silicon-validated); IPv6 NAT and eth0 remain excluded\n");
 	return armed;
 }
 EXPORT_SYMBOL_GPL(fdo_hw_nat44_offload_armed);
@@ -288,7 +288,7 @@ bool fdo_hw_nat66_offload_armed(void)
 	bool armed = READ_ONCE(fdo_nat66_offload);
 
 	if (armed)
-		pr_info_once("ask: IPv6 NAT66 hardware offload enabled (silicon-validated); eth0 excluded\n");
+		pr_info_once("fdo: IPv6 NAT66 hardware offload enabled (silicon-validated); eth0 excluded\n");
 	return armed;
 }
 EXPORT_SYMBOL_GPL(fdo_hw_nat66_offload_armed);
@@ -359,7 +359,7 @@ bool fdo_hw_vlan_offload_armed_port(u8 hw_port_id)
 		     !test_bit(hw_port_id, fdo_hw_port_l2_only);
 
 	if (armed)
-		pr_info_once("ask: single-tag 802.1Q VLAN hardware offload enabled (inline FE); eth0/802.1ad/QinQ excluded\n");
+		pr_info_once("fdo: single-tag 802.1Q VLAN hardware offload enabled (inline FE); eth0/802.1ad/QinQ excluded\n");
 	return armed;
 }
 EXPORT_SYMBOL_GPL(fdo_hw_vlan_offload_armed_port);
@@ -1539,7 +1539,7 @@ EXPORT_SYMBOL_GPL(fdo_hw_ucode_get_version);
  * T-M6-A4 fault injection: fail every Nth cookie allocation (0 = off, the
  * default) on debug images so a failed insert can be tested for cleanup.
  */
-#ifdef CONFIG_NET_ASK_DEBUG_FS
+#ifdef CONFIG_NET_FDO_DEBUG_FS
 static unsigned int fdo_fault_cookie_nth;
 module_param_named(fault_cookie_nth, fdo_fault_cookie_nth, uint, 0644);
 MODULE_PARM_DESC(fault_cookie_nth,
@@ -1550,7 +1550,7 @@ static atomic_t fdo_fault_cookie_cnt = ATOMIC_INIT(0);
 u32 fdo_hw_cookie_alloc(struct fdo_hw_pcd *h,
 			const struct fdo_hw_flow_cookie *src)
 {
-#ifdef CONFIG_NET_ASK_DEBUG_FS
+#ifdef CONFIG_NET_FDO_DEBUG_FS
 	unsigned int nth = READ_ONCE(fdo_fault_cookie_nth);
 #endif
 	struct fdo_hw_flow_cookie *entry;
@@ -1560,7 +1560,7 @@ u32 fdo_hw_cookie_alloc(struct fdo_hw_pcd *h,
 	if (!h || !src)
 		return 0;
 
-#ifdef CONFIG_NET_ASK_DEBUG_FS
+#ifdef CONFIG_NET_FDO_DEBUG_FS
 	if (nth && !(atomic_inc_return(&fdo_fault_cookie_cnt) % nth))
 		return 0;
 #endif
@@ -1858,10 +1858,10 @@ static void fdo_fq_probe_one(unsigned int slot, u32 ifindex, int set,
 	memset(&np, 0, sizeof(np));
 	rc = qman_query_fq_np(&fq, &np);
 	if (rc)
-		pr_info("ask: FQ-PROBE slot=%u ifindex=%u%s fqid=0x%x query rc=%d\n",
+		pr_info("fdo: FQ-PROBE slot=%u ifindex=%u%s fqid=0x%x query rc=%d\n",
 			slot, ifindex, tag, fqid, rc);
 	else
-		pr_info("ask: FQ-PROBE slot=%u ifindex=%u%s fqid=0x%x state=0x%02x frm_cnt=%u byte_cnt=%u fqd_link=0x%x\n",
+		pr_info("fdo: FQ-PROBE slot=%u ifindex=%u%s fqid=0x%x state=0x%02x frm_cnt=%u byte_cnt=%u fqd_link=0x%x\n",
 			slot, ifindex, tag, fqid,
 			np.state & QM_MCR_NP_STATE_MASK,
 			qm_mcr_np_get(&np, frm_cnt), np.byte_cnt,
@@ -1881,7 +1881,7 @@ static int fdo_fq_probe_set(const char *val, const struct kernel_param *kp)
 	if (!trig)
 		return 0;
 	if (!h) {
-		pr_info("ask: FQ-PROBE: no HW instance (offload not engaged)\n");
+		pr_info("fdo: FQ-PROBE: no HW instance (offload not engaged)\n");
 		return 0;
 	}
 
@@ -1904,7 +1904,7 @@ static int fdo_fq_probe_set(const char *val, const struct kernel_param *kp)
 	mutex_unlock(&h->lock);
 
 	if (!shown)
-		pr_info("ask: FQ-PROBE: no no-confirm TX FQs cached yet (no HW flow inserted)\n");
+		pr_info("fdo: FQ-PROBE: no no-confirm TX FQs cached yet (no HW flow inserted)\n");
 	return 0;
 }
 
@@ -1960,12 +1960,12 @@ static int fdo_cgr_probe_set(const char *val, const struct kernel_param *kp)
 		if (rc)
 			continue; /* unallocated/invalid cgrid: expected for most IDs */
 		if (congested) {
-			pr_info("ask: CGR-PROBE cgrid=%u congested=1\n", i);
+			pr_info("fdo: CGR-PROBE cgrid=%u congested=1\n", i);
 			hits++;
 		}
 	}
 
-	pr_info("ask: CGR-PROBE scan done: %u/%u cgrid(s) congested\n", hits, 256);
+	pr_info("fdo: CGR-PROBE scan done: %u/%u cgrid(s) congested\n", hits, 256);
 	return 0;
 }
 
@@ -2451,7 +2451,7 @@ int fdo_hw_b2_l2_engage(const char *ifname)
 int fdo_hw_b2_l2_record(const char *iifname, const u8 *key,
 			const char *oifname, bool add)
 {
-	pr_warn_ratelimited("ask: bridge: manual FE add/delete disabled; ownership is not tracked\n");
+	pr_warn_ratelimited("fdo: bridge: manual FE add/delete disabled; ownership is not tracked\n");
 	return -EOPNOTSUPP;
 }
 

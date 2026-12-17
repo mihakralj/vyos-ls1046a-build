@@ -34,7 +34,7 @@ static int __init fdo_init(void)
 {
 	int rc;
 
-	fdo_pr_info("loading ASK %s — FMan PCD AC_CC + FE/eHash + dedicated-TX-FQ\n",
+	fdo_pr_info("loading FDO %s — FMan PCD AC_CC + FE/eHash + dedicated-TX-FQ\n",
 		    FDO_DRV_VERSION_STR);
 
 	fdo_ctrl_wq = alloc_workqueue("fdo_ctrl_wq",
@@ -156,7 +156,7 @@ module_init(fdo_init);
 module_exit(fdo_exit);
 
 MODULE_AUTHOR("VyOS LS1046A maintainers");
-MODULE_DESCRIPTION("ASK2 — NXP LS1046A FMan/210 hardware offload engine");
+MODULE_DESCRIPTION("FDO — NXP LS1046A FMan/210 hardware offload engine");
 MODULE_LICENSE("GPL");
 MODULE_VERSION(FDO_DRV_VERSION_STR);
 MODULE_ALIAS_GENL_FAMILY("ask");

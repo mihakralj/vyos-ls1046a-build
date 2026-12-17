@@ -332,7 +332,7 @@ if command -v nft >/dev/null 2>&1 && [ "$IS_ROOT" = "1" ]; then
                     IFS=',' read -ra dev_arr <<< "$cur_devs"
                     for d in "${dev_arr[@]}"; do
                         if [ "$has_offload" -eq 1 ]; then
-                            FT_OFFLOAD[$d]="ASK2"
+                            FT_OFFLOAD[$d]="FDO"
                         else
                             FT_OFFLOAD[$d]="SW-Flowtable"
                         fi

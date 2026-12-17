@@ -3386,17 +3386,17 @@ PYEOF
 #       persistent key passes MODULE_SIG_FORCE verification at insmod time
 #
 #   POST-bindeb-pkg (after linux-image / linux-headers .debs land):
-#     - Extract linux-headers-*-vyos_*_arm64.deb into ${CWD}/ask-kernel-snapshot/
+#     - Extract linux-headers-*-vyos_*_arm64.deb into ${CWD}/oot-kernel-snapshot/
 #       (the headers .deb is purpose-built for OOT module compilation —
 #       it ships Module.symvers, scripts/sign-file, scripts/mod/modpost,
 #       include/{config,generated}, arch/<arch>/include/generated, and the
 #       complete kbuild Makefile machinery)
 #     - Copy the persistent key+cert into the extracted tree's certs/ dir
-#     - Symlink ${CWD}/ask-kernel-snapshot/ksrc -> extracted/usr/src/linux-headers-…
-#       so kernel/ask/oot-modules/ask/ci-build.sh can use it as KSRC
-#     - Touch ${CWD}/ask-kernel-snapshot/.done as the "snapshot ready" flag
+#     - Symlink ${CWD}/oot-kernel-snapshot/ksrc -> extracted/usr/src/linux-headers-…
+#       so kernel/fdo/oot-modules/fdo/ci-build.sh can use it as KSRC
+#     - Touch ${CWD}/oot-kernel-snapshot/.done as the "snapshot ready" flag
 #
-# kernel/ask/oot-modules/ask/ci-build.sh checks for the snapshot
+# kernel/fdo/oot-modules/fdo/ci-build.sh checks for the snapshot
 # when its $KSRC/Module.symvers is missing and switches KSRC to the
 # snapshot's extracted headers tree.
 #
@@ -3509,10 +3509,10 @@ BINDEB_ANCHOR = "make bindeb-pkg BUILD_TOOLS=1 LOCALVERSION=${KERNEL_SUFFIX} KDE
 # "6.18.62-1"; the persistent chroot already has that version installed, so
 # `apt install linux-image-6.18.62-1-vyos` is a no-op and the ISO ships the
 # PREVIOUS run's vmlinuz (stale kernel, old module-signing keyring) alongside a
-# freshly rebuilt squashfs/ask.ko -> "Key was rejected by service" on the board.
+# freshly rebuilt squashfs/fdo.ko -> "Key was rejected by service" on the board.
 # BUILD_VERSION (e.g. 2026.08.20-0026-rolling) reduces to digits (20260820.0026)
 # which sorts monotonically; fall back to the epoch second if unset. The
-# ask-modules .deb Depends on the release string (linux-image-<KVER>-<rev>-vyos), NOT
+# vyos-fdo-modules .deb Depends on the release string (linux-image-<KVER>-<rev>-vyos), NOT
 # this Debian version, so the OOT dependency stays satisfied.
 BINDEB_REPLACE = (
     'KDEB_SUFFIX="$(printf "%s" "${BUILD_VERSION:-}" | tr -cd "0-9." | sed "s/^[.]*//;s/[.]*$//")"\n'
@@ -3549,10 +3549,10 @@ SNAPSHOT_BLOCK = '''
 # === ASK2 v2 post-bindeb-pkg headers snapshot ===
 # bindeb-pkg has just produced linux-image-*.deb + linux-headers-*.deb and
 # (in 6.18.x) wiped the in-tree build state. Extract linux-headers .deb to
-# ${CWD}/ask-kernel-snapshot/extracted/ — that's a complete OOT-module-build
+# ${CWD}/oot-kernel-snapshot/extracted/ — that's a complete OOT-module-build
 # tree (Module.symvers, scripts/sign-file, generated headers, kbuild
 # Makefiles). Copy the persistent signing key into the extracted certs/ dir
-# so OOT builds can sign ask.ko with the SAME key embedded in vmlinux's
+# so OOT builds can sign fdo.ko with the SAME key embedded in vmlinux's
 # trusted keyring.
 # ASK2 v2 snapshot extraction moved to ci-build-packages.sh (post-build.py, after bindeb-pkg).
 # No shell body remains here; importantly, do NOT emit a bare `fi`. The old

@@ -394,7 +394,7 @@ static enum qman_cb_dqrr_result fdo_steer_error(struct qman_portal *portal, stru
 	const struct qm_fd *fd = &dq->fd;
 
 	WRITE_ONCE(fdo_steer_errors, fdo_steer_errors + 1);	/* one portal */
-	pr_warn_ratelimited("ask: IPsec: frame not sent, status 0x%08x bpid %u length %u\n",
+	pr_warn_ratelimited("fdo: IPsec: frame not sent, status 0x%08x bpid %u length %u\n",
 			    be32_to_cpu(fd->status), fd->bpid, qm_fd_get_length(fd));
 	fdo_steer_release_fd(fd);
 	return qman_cb_dqrr_consume;
@@ -423,7 +423,7 @@ static enum qman_cb_dqrr_result fdo_xfrm_in_to_cp(struct qman_portal *portal, st
 
 	if (unlikely(status & STEER_FD_ERR_MASK)) {
 		WRITE_ONCE(fdo_steer_errors, READ_ONCE(fdo_steer_errors) + 1);
-		pr_warn_ratelimited("ask: IPsec: inbound to_cp err status 0x%08x\n", status);
+		pr_warn_ratelimited("fdo: IPsec: inbound to_cp err status 0x%08x\n", status);
 		goto drop;
 	}
 	if (unlikely(qm_fd_get_format(fd) != qm_fd_contig ||
@@ -1996,17 +1996,17 @@ static int fdo_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 	if (x->xso.flags & XFRM_DEV_OFFLOAD_FLAG_ACQ)
 		return 0;
 	if (x->props.family != AF_INET && x->props.family != AF_INET6) {
-		NL_SET_ERR_MSG(extack, "ask: unsupported IPsec SA outer family");
+		NL_SET_ERR_MSG(extack, "fdo: unsupported IPsec SA outer family");
 		return -EOPNOTSUPP;
 	}
 	fam_bit = (x->props.family == AF_INET6) ? ASK_FAM_V6 : ASK_FAM_V4;
 	if (fdo_hw_dev_port(dev, &port) || !(fdo_hw_port_family_mask(port) & fam_bit)) {
-		NL_SET_ERR_MSG(extack, "ask: IPsec offload family is not enabled on this port");
+		NL_SET_ERR_MSG(extack, "fdo: IPsec offload family is not enabled on this port");
 		return -EOPNOTSUPP;
 	}
 	ret = fdo_xfrm_params(x, &p);
 	if (ret) {
-		NL_SET_ERR_MSG(extack, "ask: the SEC cannot run this kind of SA");
+		NL_SET_ERR_MSG(extack, "fdo: the SEC cannot run this kind of SA");
 		return ret;
 	}
 	BUILD_BUG_ON(FDO_IPSEC_MAX_IN_MTU !=
@@ -2046,7 +2046,7 @@ static int fdo_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 			if (sa->to_cp_retained) {
 				fdo_pr_warn("IPsec: inbound SA 0x%08x unwind retained to_cp; refusing SA\n",
 					    be32_to_cpu(x->id.spi));
-				NL_SET_ERR_MSG(extack, "ask: inbound queue cleanup failed");
+				NL_SET_ERR_MSG(extack, "fdo: inbound queue cleanup failed");
 				return -EIO;
 			}
 			fdo_pr_info("IPsec: inbound SA 0x%08x is not steered (%d), CPUs handle its packets\n",
@@ -2066,7 +2066,7 @@ static int fdo_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 		} else {
 			kfree(sa);
 		}
-		NL_SET_ERR_MSG(extack, "ask: the SEC refused the SA");
+		NL_SET_ERR_MSG(extack, "fdo: the SEC refused the SA");
 		return ret;
 	}
 	INIT_WORK(&sa->work, fdo_xfrm_sa_release);
@@ -2243,7 +2243,7 @@ static int fdo_xfrm_policy_add(struct xfrm_policy *xp, struct netlink_ext_ack *e
 			ok = false;
 	spin_unlock_bh(&fdo_xfrm_lock);
 	if (!ok) {
-		NL_SET_ERR_MSG(extack, "ask: the SA of this policy is not offloaded");
+		NL_SET_ERR_MSG(extack, "fdo: the SA of this policy is not offloaded");
 		return -EOPNOTSUPP;
 	}
 	/* The SEC checks no selectors: XFRM must. */

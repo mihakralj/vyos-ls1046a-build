@@ -1,7 +1,7 @@
 #!/bin/bash
-# ci-build.sh — CI driver for the ASK2 OOT kernel module
+# ci-build.sh — CI driver for the FDO OOT kernel module
 #
-# Builds ask.ko against the kernel source tree that bin/ci-build-packages.sh
+# Builds fdo.ko against the kernel source tree that bin/ci-build-packages.sh
 # just compiled, signs the module with the kernel's auto-generated signing
 # key, and packages the signed .ko as a Debian package that
 # bin/ci-pick-packages.sh will pull into the live-build chroot.
@@ -26,7 +26,7 @@
 #                    will sweep it up)
 #
 # Outputs:
-#   ask-modules-${KVER}_${PKG_VER}_arm64.deb in $PKG_DIR
+#   vyos-fdo-modules-${KVER}_${PKG_VER}_arm64.deb in $PKG_DIR
 #
 # Spec: plans/archive/ASK2-IMPLEMENTATION.md PR3 (M0.3 — wire build pipeline)
 set -ex -o pipefail
@@ -45,7 +45,7 @@ PKG_DIR="${2:?PKG_DIR required as \$2}"
 # bin/ci-setup-kernel.sh).
 #
 # Snapshot layout:
-#   $KSRC/../ask-kernel-snapshot/
+#   $KSRC/../oot-kernel-snapshot/
 #       extracted/usr/src/linux-headers-X.Y.Z-vyos/   (full OOT-build tree)
 #                                       Module.symvers
 #                                       scripts/sign-file
@@ -61,9 +61,9 @@ PKG_DIR="${2:?PKG_DIR required as \$2}"
 #       .done   (flag file)
 #
 # The signing key is the persistent key generated PRE-bindeb-pkg, whose
-# cert was embedded in vmlinux's trusted keyring. Signing ask.ko with this
+# cert was embedded in vmlinux's trusted keyring. Signing fdo.ko with this
 # key produces a module that passes MODULE_SIG_FORCE at insmod time.
-SNAP_DIR="$(dirname "$KSRC")/ask-kernel-snapshot"
+SNAP_DIR="$(dirname "$KSRC")/oot-kernel-snapshot"
 # T-P1-5: switch to the headers snapshot whenever ANY of the three required
 # artefacts is missing from the bindeb-pkg-cleaned kernel source tree — not
 # only Module.symvers.  On 2026-07-18 the bindeb-pkg chain wiped certs/ but
@@ -134,7 +134,7 @@ else
 fi
 [ -n "$KVER" ] || { echo "FATAL: could not resolve KVER from $PKG_DIR or $KSRC"; exit 1; }
 
-# Sanity-check: KVER must end with "-vyos" so the produced ask-modules
+# Sanity-check: KVER must end with "-vyos" so the produced vyos-fdo-modules
 # .deb's "Depends: linux-image-${KVER}" matches the kernel .deb that
 # live-build's chroot-install pass actually has available.
 case "$KVER" in
@@ -149,16 +149,16 @@ esac
 # FDO module version. Track MODULE_VERSION() in fdo_main.c (defined via
 # FDO_DRV_VERSION_STR in include/fdo_internal.h) so dpkg-deb version matches
 # what insmod will report.
-ASK_VER="$(grep -E '^MODULE_VERSION' fdo_main.c | sed -nE 's/.*"([^"]+)".*/\1/p' | head -1)"
-if [ -z "$ASK_VER" ] && [ -f include/fdo_internal.h ]; then
-    ASK_VER="$(grep -E '^#define[[:space:]]+FDO_DRV_VERSION_STR' include/fdo_internal.h | sed -nE 's/.*"([^"]+)".*/\1/p' | head -1)"
+FDO_VER="$(grep -E '^MODULE_VERSION' fdo_main.c | sed -nE 's/.*"([^"]+)".*/\1/p' | head -1)"
+if [ -z "$FDO_VER" ] && [ -f include/fdo_internal.h ]; then
+    FDO_VER="$(grep -E '^#define[[:space:]]+FDO_DRV_VERSION_STR' include/fdo_internal.h | sed -nE 's/.*"([^"]+)".*/\1/p' | head -1)"
 fi
-[ -n "$ASK_VER" ] || ASK_VER="2.0.0"
+[ -n "$FDO_VER" ] || FDO_VER="2.1.0"
 
-echo "### ASK2 OOT module build"
+echo "### FDO OOT module build"
 echo "###   KSRC      = $KSRC"
 echo "###   KVER      = $KVER"
-echo "###   ASK_VER   = $ASK_VER"
+echo "###   FDO_VER   = $FDO_VER"
 echo "###   PKG_DIR   = $PKG_DIR"
 echo "###   OOT_DIR   = $OOT_DIR"
 echo "###   ARCH=${ARCH:-} CROSS_COMPILE=${CROSS_COMPILE:-}"
@@ -168,58 +168,57 @@ echo "###   ARCH=${ARCH:-} CROSS_COMPILE=${CROSS_COMPILE:-}"
 make -C "$KSRC" M="$OOT_DIR" clean 2>/dev/null || true
 rm -f ./*.ko ./*.o ./*.mod ./*.mod.c ./Module.symvers ./modules.order
 
-# Build. Force CONFIG_NET_ASK=m on the command line — there is no in-tree
+# Build. Force CONFIG_NET_FDO=m on the command line — there is no in-tree
 # Kconfig hook for the OOT module (the in-tree Kconfig only exists inside
 # the OOT tree itself; the kernel's main config does not know about it).
 DEBUGFS_ARG=""
-[ "${KUNIT:-false}" = "true" ] && DEBUGFS_ARG="CONFIG_NET_ASK_DEBUG_FS=y"
+[ "${KUNIT:-false}" = "true" ] && DEBUGFS_ARG="CONFIG_NET_FDO_DEBUG_FS=y"
 make -C "$KSRC" M="$OOT_DIR" \
-    CONFIG_NET_ASK=m $DEBUGFS_ARG \
+    CONFIG_NET_FDO=m $DEBUGFS_ARG \
     modules
 
 # Verify the produced .ko exists and is sane.
-[ -f "$OOT_DIR/ask.ko" ] || { echo "FATAL: ask.ko was not produced"; exit 1; }
-file "$OOT_DIR/ask.ko"
-modinfo "$OOT_DIR/ask.ko" || true
+[ -f "$OOT_DIR/fdo.ko" ] || { echo "FATAL: fdo.ko was not produced"; exit 1; }
+file "$OOT_DIR/fdo.ko"
+modinfo "$OOT_DIR/fdo.ko" || true
 
 # KUnit debug build (opt-in via the self-hosted-build.yml `kunit` input,
-# forwarded as the KUNIT env): also compile the ASK2 kunit test harness
-# (ask_kunit.ko). Production builds skip this and ship only ask.ko. The
+# forwarded as the KUNIT env): also compile the FDO kunit test harness
+# (fdo_kunit.ko). Production builds skip this and ship only fdo.ko. The
 # kernel must have been built with CONFIG_KUNIT for this to link —
 # ci-setup-kernel.sh enables it in $KUNIT builds. On a misconfigured
 # build modpost fails loudly on the unresolved kunit_* symbols, so a
 # broken kunit build cannot pass silently.
 if [ "${KUNIT:-false}" = "true" ]; then
-    echo "### KUnit build: compiling ask_kunit.ko test harness"
+    echo "### KUnit build: compiling fdo_kunit.ko test harness"
     make -C "$KSRC" M="$OOT_DIR" \
-        CONFIG_NET_ASK=m CONFIG_NET_ASK_KUNIT_TEST=m $DEBUGFS_ARG \
+        CONFIG_NET_FDO=m CONFIG_NET_FDO_KUNIT_TEST=m $DEBUGFS_ARG \
         modules
     # The harness is a SEPARATE module built in the tests/ subdir
-    # (tests/Kbuild -> obj-m ask_kunit.o), so it lands at
-    # $OOT_DIR/tests/ask_kunit.ko, not next to ask.ko.
-    [ -f "$OOT_DIR/tests/ask_kunit.ko" ] || { echo "FATAL: tests/ask_kunit.ko was not produced"; exit 1; }
-    file "$OOT_DIR/tests/ask_kunit.ko"
+    # (tests/Kbuild -> obj-m fdo_kunit.o), so it lands at
+    # $OOT_DIR/tests/fdo_kunit.ko, not next to fdo.ko.
+    [ -f "$OOT_DIR/tests/fdo_kunit.ko" ] || { echo "FATAL: tests/fdo_kunit.ko was not produced"; exit 1; }
+    file "$OOT_DIR/tests/fdo_kunit.ko"
 fi
 
-if ! MODINFO="$(readelf -p .modinfo "$OOT_DIR/ask.ko")" ||
+if ! MODINFO="$(readelf -p .modinfo "$OOT_DIR/fdo.ko")" ||
    ! grep -q '[[:space:]]vermagic=' <<< "$MODINFO"; then
-    echo "FATAL: could not read ask.ko parameter metadata" >&2
+    echo "FATAL: could not read fdo.ko parameter metadata" >&2
     exit 1
 fi
 for fault in fault_cookie_nth fault_fe_add_tcp fault_fe_delete_tcp; do
     if grep -q "[[:space:]]parmtype=${fault}:" <<< "$MODINFO"; then
         [ "${KUNIT:-false}" = "true" ] || {
-            echo "FATAL: production ask.ko exposes $fault" >&2
+            echo "FATAL: production fdo.ko exposes $fault" >&2
             exit 1
         }
     elif [ "${KUNIT:-false}" = "true" ]; then
-        echo "FATAL: debug ask.ko is missing $fault" >&2
+        echo "FATAL: debug fdo.ko is missing $fault" >&2
         exit 1
     fi
 done
 
-# Sign every produced .ko (just `ask.ko` for now; future PRs add
-# ask_bridge.ko under the same Kbuild).
+# Sign every produced .ko (`fdo.ko`, plus `fdo_kunit.ko` in KUnit builds).
 #
 # F-217: assert the snapshot key is byte-identical to the ONE persistent key
 # the kernel embedded (both producer/consumer paths now use the absolute
@@ -235,7 +234,7 @@ ASK_SIGNER_SKID=$(openssl x509 -in "$PERSISTENT_X509" -inform DER -noout \
     -ext subjectKeyIdentifier 2>/dev/null | tail -1 | tr -d ' ')
 echo "### F-217 signing-key SKID=${ASK_SIGNER_SKID:-unknown} (persistent == kernel snapshot)"
 echo "### Signing OOT modules with kernel's persistent signing key"
-# ask_kunit.ko (KUnit builds only) lives in the tests/ subdir; the extra
+# fdo_kunit.ko (KUnit builds only) lives in the tests/ subdir; the extra
 # glob is unmatched in production builds and the [ -f ] guard skips it.
 for ko in "$OOT_DIR"/*.ko "$OOT_DIR"/tests/*.ko; do
     [ -f "$ko" ] || continue
@@ -254,25 +253,25 @@ done
 # ─── Package as a .deb ─────────────────────────────────────────────────
 #
 # Layout matches what live-build's `lb chroot_install-packages` expects:
-#   /lib/modules/$KVER/extra/ask.ko
+#   /lib/modules/$KVER/extra/fdo.ko
 #
 # `depmod -A` is run in the chroot at first-boot by systemd-modules-load,
 # so we don't need to ship modules.dep — it'll be regenerated.
 #
-# Package version: ${ASK_VER}-${KVER} so a kernel ABI bump invalidates the
-# old .deb (apt won't replay an ask.ko built against a different kernel).
-PKG_VER="${ASK_VER}-${KVER}"
-DEB_NAME="ask-modules-${KVER}"
+# Package version: ${FDO_VER}-${KVER} so a kernel ABI bump invalidates the
+# old .deb (apt won't replay an fdo.ko built against a different kernel).
+PKG_VER="${FDO_VER}-${KVER}"
+DEB_NAME="vyos-fdo-modules-${KVER}"
 DEB_FILE="${DEB_NAME}_${PKG_VER}_arm64.deb"
 
-STAGE="$(mktemp -d -t ask-deb-stage.XXXXXXXX)"
+STAGE="$(mktemp -d -t fdo-deb-stage.XXXXXXXX)"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/DEBIAN"
 mkdir -p "$STAGE/lib/modules/${KVER}/extra"
 
 cp "$OOT_DIR"/*.ko "$STAGE/lib/modules/${KVER}/extra/"
 if [ "${KUNIT:-false}" = "true" ]; then
-    cp "$OOT_DIR"/tests/ask_kunit.ko "$STAGE/lib/modules/${KVER}/extra/"
+    cp "$OOT_DIR"/tests/fdo_kunit.ko "$STAGE/lib/modules/${KVER}/extra/"
 fi
 
 cat > "$STAGE/DEBIAN/control" <<EOF
@@ -283,13 +282,12 @@ Priority: optional
 Architecture: arm64
 Maintainer: VyOS LS1046A maintainers <noreply@invalid>
 Depends: linux-image-${KVER}
-Description: ASK2 OOT kernel modules for LS1046A FMan/210 hardware offload
- Out-of-tree kernel modules implementing the ASK2 fast-path offload
+Conflicts: ask-modules-${KVER}
+Replaces: ask-modules-${KVER}
+Description: FDO OOT kernel modules for LS1046A FMan/210 hardware offload
+ Out-of-tree kernel modules implementing the FDO fast-path offload
  for the NXP LS1046A FMan microcode (210-series). Replaces the legacy
  proprietary cdx.ko / auto_bridge.ko stack.
- .
- See specs/ask2-rewrite-spec.md for the architecture and
- plans/archive/ASK2-IMPLEMENTATION.md for the implementation status.
 EOF
 
 # postinst: regenerate the modules.dep so insmod-by-name works on next boot.
@@ -317,7 +315,7 @@ chmod 0755 "$STAGE/DEBIAN/postrm"
 echo "### Building $DEB_FILE"
 dpkg-deb --build --root-owner-group "$STAGE" "$PKG_DIR/$DEB_FILE"
 
-echo "### ASK2 OOT module .deb produced:"
+echo "### FDO OOT module .deb produced:"
 ls -lh "$PKG_DIR/$DEB_FILE"
 dpkg-deb --info "$PKG_DIR/$DEB_FILE"
 dpkg-deb --contents "$PKG_DIR/$DEB_FILE"

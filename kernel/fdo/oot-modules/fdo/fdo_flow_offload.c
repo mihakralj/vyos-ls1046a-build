@@ -175,7 +175,7 @@ static int fdo_ipv6_hw_frag_set(const char *val, const struct kernel_param *kp)
 		rc = fdo_flow_v6_frag_flush_sync();
 		fdo_ipv6_hw_frag_disable_incomplete = rc != 0;
 		if (rc)
-			pr_err("ask: flow_offload: IPv6 HW frag disable incomplete (%d); hardware records may remain, resolve retained owners or cold boot before enabling\n",
+			pr_err("fdo: flow_offload: IPv6 HW frag disable incomplete (%d); hardware records may remain, resolve retained owners or cold boot before enabling\n",
 			       rc);
 	}
 unlock:
@@ -380,7 +380,7 @@ static bool fdo_offload_too_small(unsigned long cookie)
 	acct = ct ? nf_conn_acct_find(ct) : NULL;
 	if (!acct) {
 		if (__ratelimit(&fdo_offload_no_acct_rs))
-			pr_warn("ask: offload_min_packets/bytes set but conntrack accounting is off (net.netfilter.nf_conntrack_acct=1); offloading ungated\n");
+			pr_warn("fdo: offload_min_packets/bytes set but conntrack accounting is off (net.netfilter.nf_conntrack_acct=1); offloading ungated\n");
 		return false;
 	}
 	packets = atomic64_read(&acct->counter[0].packets) +
@@ -874,7 +874,7 @@ static int fdo_flow_pending_invalidate_nat44(void)
 	}
 	spin_unlock_bh(&fdo_flow_pending_lock);
 	if (removed)
-		pr_info_ratelimited("ask: flow_offload: cancelled %u pending NAT44 flow(s) on capability disable\n",
+		pr_info_ratelimited("fdo: flow_offload: cancelled %u pending NAT44 flow(s) on capability disable\n",
 				    removed);
 	return 0;
 }
@@ -904,7 +904,7 @@ static int fdo_flow_pending_invalidate(u64 *epoch, u8 flags)
 	}
 	spin_unlock_bh(&fdo_flow_pending_lock);
 	if (removed)
-		pr_info_ratelimited("ask: flow_offload: cancelled %u pending flow(s) on capability disable\n",
+		pr_info_ratelimited("fdo: flow_offload: cancelled %u pending flow(s) on capability disable\n",
 				    removed);
 	return 0;
 }
@@ -1083,7 +1083,7 @@ static int fdo_flow_pending_enqueue(u64 cookie,
 	drain_ifindex = is_vlan_dev(dev) ? vlan_dev_real_dev(dev)->ifindex
 					 : dev->ifindex;
 
-	pr_info_ratelimited("ask: neigh: resolved dev=%s ifindex=%d (drain_ifindex=%d) dst_ip=%pI4 pending_count=%u\n",
+	pr_info_ratelimited("fdo: neigh: resolved dev=%s ifindex=%d (drain_ifindex=%d) dst_ip=%pI4 pending_count=%u\n",
 			    netdev_name(dev), dev->ifindex, drain_ifindex, &dst_ip,
 			    READ_ONCE(fdo_flow_pending_count));
 
@@ -1101,12 +1101,12 @@ static int fdo_flow_pending_enqueue(u64 cookie,
 		drained++;
 		mutex_lock(&fdo_flow_lifecycle_lock);
 		if (!fdo_flow_gen_is_current(t, p->cookie, p->generation)) {
-			pr_info_ratelimited("ask: flow_offload: drop stale pending cookie=0x%llx gen=%llu (destroyed/superseded)\n",
+			pr_info_ratelimited("fdo: flow_offload: drop stale pending cookie=0x%llx gen=%llu (destroyed/superseded)\n",
 					    p->cookie, p->generation);
 			goto resolved_next;
 		}
 		if (!fdo_flow_pending_eligible(p)) {
-			pr_info_ratelimited("ask: flow_offload: drop pending cookie=0x%llx after capability or session change\n",
+			pr_info_ratelimited("fdo: flow_offload: drop pending cookie=0x%llx after capability or session change\n",
 					    p->cookie);
 			goto resolved_next;
 		}
@@ -1138,7 +1138,7 @@ static int fdo_flow_pending_enqueue(u64 cookie,
 						     p->pppoe_session_ifindex,
 						     p->pppoe_session_epoch,
 						     p->policy_epoch) == 0)
-				pr_info_ratelimited("ask: flow_offload: PR14y re-park cookie=0x%llx dev=%s\n",
+				pr_info_ratelimited("fdo: flow_offload: PR14y re-park cookie=0x%llx dev=%s\n",
 						    p->cookie, netdev_name(dev));
 			goto resolved_next;
 		}
@@ -1176,12 +1176,12 @@ static int fdo_flow_pending_enqueue(u64 cookie,
 			rc = 0;
 		if (rc == 0) {
 			atomic_inc(&fdo_flow_pending_resolved);
-			pr_info_ratelimited("ask: flow_offload: PR14y deferred-insert OK cookie=0x%llx dev=%s nh=%pM em=%pM\n",
+			pr_info_ratelimited("fdo: flow_offload: PR14y deferred-insert OK cookie=0x%llx dev=%s nh=%pM em=%pM\n",
 					    p->cookie, netdev_name(dev),
 					    p->key.next_hop_mac,
 					    p->key.egress_mac);
 		} else {
-			pr_info_ratelimited("ask: flow_offload: PR14y deferred-insert FAIL rc=%d cookie=0x%llx dev=%s\n",
+			pr_info_ratelimited("fdo: flow_offload: PR14y deferred-insert FAIL rc=%d cookie=0x%llx dev=%s\n",
 					    rc, p->cookie, netdev_name(dev));
 		}
 resolved_next:
@@ -1279,7 +1279,7 @@ static int fdo_fe_flow_remove(const struct fdo_flow_key *key, u64 fe_token);
 static int fdo_fe_flow_remove_retain(const struct fdo_flow_key *key,
 				     u64 cookie, u64 fe_token, const char *what);
 
-#ifdef CONFIG_NET_ASK_DEBUG_FS
+#ifdef CONFIG_NET_FDO_DEBUG_FS
 static unsigned int fdo_fault_fe_add_tcp;
 module_param_named(fault_fe_add_tcp, fdo_fault_fe_add_tcp, uint, 0600);
 MODULE_PARM_DESC(fault_fe_add_tcp,
@@ -1327,7 +1327,7 @@ static int fdo_flow_fe_install(const struct fdo_flow_key *key, u32 hw_id,
 			    cookie, rc, tx_fqid);
 		return -EAGAIN;
 	}
-#ifdef CONFIG_NET_ASK_DEBUG_FS
+#ifdef CONFIG_NET_FDO_DEBUG_FS
 	if (fdo_fe_fault_tcp(&fdo_fault_fe_add_tcp, key)) {
 		fdo_pr_warn("flow_offload: injected FE install refusal cookie=0x%llx hw_port=0x%02x dport=%u\n",
 			    cookie, key->port_id, ntohs(key->dport));
@@ -1664,7 +1664,7 @@ bool fdo_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 		 * revive a concurrently-destroyed cookie.
 		 */
 		if (!fdo_flow_gen_is_current(t, fx->cookie, fx->generation)) {
-			pr_info_ratelimited("ask: neigh: skip stale-MAC rebuild cookie=0x%llx gen=%llu (destroyed/superseded)\n",
+			pr_info_ratelimited("fdo: neigh: skip stale-MAC rebuild cookie=0x%llx gen=%llu (destroyed/superseded)\n",
 					    fx->cookie, fx->generation);
 			goto neigh_next;
 		}
@@ -1701,7 +1701,7 @@ bool fdo_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 			rc = 0;
 		if (rc == -ESTALE) {
 			/* cookie destroyed during rebuild; leave it gone */
-			pr_info_ratelimited("ask: neigh: rebuild aborted (destroyed) cookie=0x%llx\n",
+			pr_info_ratelimited("fdo: neigh: rebuild aborted (destroyed) cookie=0x%llx\n",
 					    fx->cookie);
 		} else if (rc) {
 			/* Do not republish the old key: it carries the stale
@@ -1713,15 +1713,15 @@ bool fdo_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 			need_sw_revoke = true;
 			fdo_neigh_record_old_mac(old_macs, &n_old_macs,
 						 &old_mac_overflow, fx->old_mac);
-			pr_warn_ratelimited("ask: neigh: rebuild failed, flow left in software cookie=0x%llx rc=%d\n",
+			pr_warn_ratelimited("fdo: neigh: rebuild failed, flow left in software cookie=0x%llx rc=%d\n",
 					    fx->cookie, rc);
 		}
 		if (l3_proto == FDO_FLOW_L3_IPV6)
-			pr_info_ratelimited("ask: neigh: stale-MAC rebuild cookie=0x%llx dev=%s dst_ip=%pI6 nh=%pM rc=%d\n",
+			pr_info_ratelimited("fdo: neigh: stale-MAC rebuild cookie=0x%llx dev=%s dst_ip=%pI6 nh=%pM rc=%d\n",
 					    fx->cookie, netdev_name(dev), dst_ip,
 					    fx->key.next_hop_mac, rc);
 		else
-			pr_info_ratelimited("ask: neigh: stale-MAC rebuild cookie=0x%llx dev=%s dst_ip=%pI4 nh=%pM rc=%d\n",
+			pr_info_ratelimited("fdo: neigh: stale-MAC rebuild cookie=0x%llx dev=%s dst_ip=%pI4 nh=%pM rc=%d\n",
 					    fx->cookie, netdev_name(dev), dst_ip,
 					    fx->key.next_hop_mac, rc);
 neigh_next:
@@ -1885,12 +1885,12 @@ static void fdo_flow_pending_poll_fn(struct work_struct *work)
 		list_del(&p->node);
 		mutex_lock(&fdo_flow_lifecycle_lock);
 		if (!fdo_flow_gen_is_current(t, p->cookie, p->generation)) {
-			pr_info_ratelimited("ask: flow_offload: drop stale pending cookie=0x%llx gen=%llu (poll, destroyed/superseded)\n",
+			pr_info_ratelimited("fdo: flow_offload: drop stale pending cookie=0x%llx gen=%llu (poll, destroyed/superseded)\n",
 					    p->cookie, p->generation);
 			goto poll_next;
 		}
 		if (!fdo_flow_pending_eligible(p)) {
-			pr_info_ratelimited("ask: flow_offload: drop pending cookie=0x%llx after capability or session change (poll)\n",
+			pr_info_ratelimited("fdo: flow_offload: drop pending cookie=0x%llx after capability or session change (poll)\n",
 					    p->cookie);
 			goto poll_next;
 		}
@@ -1909,7 +1909,7 @@ static void fdo_flow_pending_poll_fn(struct work_struct *work)
 			atomic_inc(&fdo_flow_pending_resolved);
 			atomic_inc(&fdo_flow_pending_poll_resolved);
 			resolved_this_tick++;
-			pr_info_ratelimited("ask: flow_offload: PR14z10 poll-resolved cookie=0x%llx eg_if=%d in_if=%d nh=%pM em=%pM\n",
+			pr_info_ratelimited("fdo: flow_offload: PR14z10 poll-resolved cookie=0x%llx eg_if=%d in_if=%d nh=%pM em=%pM\n",
 					    p->cookie, p->egress_ifindex,
 					    p->ingress_ifindex,
 					    p->key.next_hop_mac,
@@ -1917,7 +1917,7 @@ static void fdo_flow_pending_poll_fn(struct work_struct *work)
 		} else if (rc == -ESTALE) {
 			/* superseded between the gen check and publish; benign */
 		} else {
-			pr_info_ratelimited("ask: flow_offload: PR14z10 poll-insert FAIL rc=%d cookie=0x%llx eg_if=%d in_if=%d\n",
+			pr_info_ratelimited("fdo: flow_offload: PR14z10 poll-insert FAIL rc=%d cookie=0x%llx eg_if=%d in_if=%d\n",
 					    rc, p->cookie, p->egress_ifindex,
 					    p->ingress_ifindex);
 		}
@@ -1927,7 +1927,7 @@ poll_next:
 	}
 
 	if (resolved_this_tick || scanned > 0)
-		pr_info_ratelimited("ask: flow_offload: PR14z9 poll tick scanned=%u resolved=%u pending=%u\n",
+		pr_info_ratelimited("fdo: flow_offload: PR14z9 poll tick scanned=%u resolved=%u pending=%u\n",
 				    scanned, resolved_this_tick,
 				    READ_ONCE(fdo_flow_pending_count));
 
@@ -2483,7 +2483,7 @@ static int fdo_parse_action(struct flow_cls_offload *f,
 			}
 			break;
 		case FLOW_ACTION_ADD:
-			pr_info_ratelimited("ask: flow_offload: FLOW_ACTION_ADD (NAT field add) not offloaded — SW fallback (T-M6-7)\n");
+			pr_info_ratelimited("fdo: flow_offload: FLOW_ACTION_ADD (NAT field add) not offloaded — SW fallback (T-M6-7)\n");
 			return -EOPNOTSUPP;
 		case FLOW_ACTION_VLAN_POP:
 			/* T-M6-8: POP has no action fields. Single ingress tag only;
@@ -2527,14 +2527,14 @@ static int fdo_parse_action(struct flow_cls_offload *f,
 			 * applying incomplete semantics. */
 			return -EOPNOTSUPP;
 		default:
-			pr_info_ratelimited("ask: flow_offload: parse_action: unhandled act->id=%u (treating as -EOPNOTSUPP)\n",
+			pr_info_ratelimited("fdo: flow_offload: parse_action: unhandled act->id=%u (treating as -EOPNOTSUPP)\n",
 					    act->id);
 			return -EOPNOTSUPP;
 		}
 	}
 
 	if (oif == 0) {
-		pr_info_ratelimited("ask: flow_offload: parse_action: no REDIRECT/MIRRED found (oif still 0)\n");
+		pr_info_ratelimited("fdo: flow_offload: parse_action: no REDIRECT/MIRRED found (oif still 0)\n");
 		return -EOPNOTSUPP;
 	}
 
@@ -3110,7 +3110,7 @@ static int fdo_fe_flow_remove_retain(const struct fdo_flow_key *key,
 	}
 	if (!try_module_get(THIS_MODULE)) {
 		mutex_unlock(&fdo_fe_orphan_lock);
-		pr_warn_ratelimited("ask: flow_offload: %s cannot pin module; FE delete skipped cookie=0x%llx\n",
+		pr_warn_ratelimited("fdo: flow_offload: %s cannot pin module; FE delete skipped cookie=0x%llx\n",
 				    what, cookie);
 		return -ESHUTDOWN;
 	}
@@ -3127,7 +3127,7 @@ static int fdo_fe_flow_remove_retain(const struct fdo_flow_key *key,
 		o = &fdo_fe_emergency[hw_port];
 		o->emergency = true;
 		o->cap_mask = FDO_FE_CAP_ALL;
-		pr_err_ratelimited("ask: flow_offload: %s FE delete failed cookie=0x%llx rc=%d; no memory, port 0x%02x quarantined (hardware may still forward)\n",
+		pr_err_ratelimited("fdo: flow_offload: %s FE delete failed cookie=0x%llx rc=%d; no memory, port 0x%02x quarantined (hardware may still forward)\n",
 				   what, cookie, rc, hw_port);
 	} else {
 		o->cap_mask = fdo_fe_key_cap_mask(key);
@@ -3141,7 +3141,7 @@ static int fdo_fe_flow_remove_retain(const struct fdo_flow_key *key,
 	fdo_fe_orphan_count++;
 	atomic_inc(&fdo_fe_orphan_retained);
 	mutex_unlock(&fdo_fe_orphan_lock);
-	pr_warn_ratelimited("ask: flow_offload: %s FE delete failed cookie=0x%llx rc=%d; key quarantined without retry\n",
+	pr_warn_ratelimited("fdo: flow_offload: %s FE delete failed cookie=0x%llx rc=%d; key quarantined without retry\n",
 			    what, cookie, rc);
 	return -EAGAIN;
 }
@@ -3172,7 +3172,7 @@ static void fdo_fe_orphan_exit(void)
 	mutex_lock(&fdo_fe_orphan_lock);
 	list_for_each_entry_safe(o, tmp, &fdo_fe_orphans, node) {
 		left++;
-		pr_err("ask: flow_offload: exit with unsettled FE record cookie=0x%llx port=0x%02x; teardown not verified\n",
+		pr_err("fdo: flow_offload: exit with unsettled FE record cookie=0x%llx port=0x%02x; teardown not verified\n",
 		       o->cookie, o->port_id);
 		list_del(&o->node);
 		fdo_fe_orphan_count--;
@@ -3560,7 +3560,7 @@ static int fdo_fe_flow_remove(const struct fdo_flow_key *key, u64 fe_token)
 		fdo_fe_build_key_dual(key, k);
 		klen = FDO_FE_KEY_SIZE_DUAL;
 	}
-#ifdef CONFIG_NET_ASK_DEBUG_FS
+#ifdef CONFIG_NET_FDO_DEBUG_FS
 	/* A retained record can still forward until a cold boot. */
 	if (fdo_fe_fault_tcp(&fdo_fault_fe_delete_tcp, key))
 		return -ETIMEDOUT;
@@ -3991,7 +3991,7 @@ static int fdo_collect_flush_victim(struct fdo_flow *f, void *arg)
 
 	v = kzalloc(sizeof(*v), GFP_ATOMIC);
 	if (!v) {
-		pr_warn_ratelimited("ask: flow_offload: cannot collect cookie=0x%llx for withdrawal; flow retained\n",
+		pr_warn_ratelimited("fdo: flow_offload: cannot collect cookie=0x%llx for withdrawal; flow retained\n",
 				    f->cookie);
 		return -ENOMEM;
 	}
@@ -4043,7 +4043,7 @@ static int __fdo_flow_flush_matching_status(int (*collect)(struct fdo_flow *, vo
 	if (walk_rc_out)
 		*walk_rc_out = rc;
 	if (rc) {
-		pr_warn_ratelimited("ask: flow_offload: %s walk failed rc=%d; some flows may remain\n",
+		pr_warn_ratelimited("fdo: flow_offload: %s walk failed rc=%d; some flows may remain\n",
 				    what, rc);
 		result = rc;
 	}
@@ -4056,7 +4056,7 @@ static int __fdo_flow_flush_matching_status(int (*collect)(struct fdo_flow *, vo
 		if (!lifecycle_locked)
 			mutex_lock(&fdo_flow_lifecycle_lock);
 		if (!v->fe_token) {
-			pr_warn_ratelimited("ask: flow_offload: %s cookie=0x%llx lacks an FE token; flow retained\n",
+			pr_warn_ratelimited("fdo: flow_offload: %s cookie=0x%llx lacks an FE token; flow retained\n",
 					    what, v->cookie);
 			if (!result)
 				result = -ESTALE;
@@ -4074,7 +4074,7 @@ static int __fdo_flow_flush_matching_status(int (*collect)(struct fdo_flow *, vo
 		}
 		if (!fdo_flow_gen_tombstone_if_current(t, v->cookie,
 						      v->generation)) {
-			pr_warn_ratelimited("ask: flow_offload: %s cookie=0x%llx generation changed; flow retained\n",
+			pr_warn_ratelimited("fdo: flow_offload: %s cookie=0x%llx generation changed; flow retained\n",
 					    what, v->cookie);
 			if (!result)
 				result = -ESTALE;
@@ -4096,7 +4096,7 @@ static int __fdo_flow_flush_matching_status(int (*collect)(struct fdo_flow *, vo
 		} else {
 			if (!result)
 				result = rc;
-			pr_warn_ratelimited("ask: flow_offload: %s cookie=0x%llx removal failed rc=%d\n",
+			pr_warn_ratelimited("fdo: flow_offload: %s cookie=0x%llx removal failed rc=%d\n",
 					    what, v->cookie, rc);
 		}
 next:
@@ -4108,7 +4108,7 @@ free_victim:
 		cond_resched();
 	}
 	if (n)
-		pr_info("ask: flow_offload: %s, removed %u flow(s)\n",
+		pr_info("fdo: flow_offload: %s, removed %u flow(s)\n",
 			what, n);
 	return result;
 }
@@ -4270,7 +4270,7 @@ static int __fdo_flow_capability_flush(int (*collect)(struct fdo_flow *, void *)
 	rc = fdo_flow_pending_invalidate(epoch, pending_flags);
 	if (rc) {
 		*unresolved = true;
-		pr_err("ask: flow_offload: %s: pending epoch exhausted; cold boot required\n",
+		pr_err("fdo: flow_offload: %s: pending epoch exhausted; cold boot required\n",
 		       what);
 		goto out;
 	}
@@ -4284,7 +4284,7 @@ static int __fdo_flow_capability_flush(int (*collect)(struct fdo_flow *, void *)
 					       &identity_lost);
 	if (identity_lost || rc == -ESTALE || rc == -ENOENT) {
 		*unresolved = true;
-		pr_err("ask: flow_offload: %s: withdrawal lost owner identity; a newer hardware record may remain, cold boot required\n",
+		pr_err("fdo: flow_offload: %s: withdrawal lost owner identity; a newer hardware record may remain, cold boot required\n",
 		       what);
 	}
 out:
@@ -4371,7 +4371,7 @@ static void fdo_pppoe_flush_fn(struct work_struct *w)
 		fdo_pppoe_withdraw_unresolved = true;
 	mutex_unlock(&fdo_flow_lifecycle_lock);
 	if (pending_rc || (rc && rc != -EAGAIN) || identity_lost)
-		pr_err_ratelimited("ask: flow_offload: PPPoE session withdrawal incomplete (pending=%d, flows=%d); admission paused, hardware records may remain\n",
+		pr_err_ratelimited("fdo: flow_offload: PPPoE session withdrawal incomplete (pending=%d, flows=%d); admission paused, hardware records may remain\n",
 				   pending_rc, rc);
 }
 static DECLARE_WORK(fdo_pppoe_flush_work, fdo_pppoe_flush_fn);
@@ -4396,7 +4396,7 @@ void fdo_flow_pppoe_flush(void)
 	}
 	spin_unlock_bh(&fdo_flow_pending_lock);
 	if (exhausted)
-		pr_err_ratelimited("ask: flow_offload: PPPoE session epoch exhausted; cold boot required\n");
+		pr_err_ratelimited("fdo: flow_offload: PPPoE session epoch exhausted; cold boot required\n");
 }
 EXPORT_SYMBOL_GPL(fdo_flow_pppoe_flush);
 
@@ -4450,7 +4450,7 @@ static int __fdo_flow_flush_checked(int (*collect)(struct fdo_flow *, void *),
 					       &identity_lost);
 	if (identity_lost || rc == -ESTALE || rc == -ENOENT) {
 		*unresolved = true;
-		pr_err("ask: flow_offload: %s: withdrawal lost owner identity; a newer hardware record may remain, cold boot required\n",
+		pr_err("fdo: flow_offload: %s: withdrawal lost owner identity; a newer hardware record may remain, cold boot required\n",
 		       what);
 	}
 	return rc;
@@ -4466,7 +4466,7 @@ int fdo_flow_nat44_flush(void)
 	rc = fdo_flow_pending_invalidate_nat44();
 	if (rc) {
 		fdo_nat44_withdraw_unresolved = true;
-		pr_err("ask: flow_offload: NAT44 offload disabled: pending epoch exhausted; cold boot required\n");
+		pr_err("fdo: flow_offload: NAT44 offload disabled: pending epoch exhausted; cold boot required\n");
 	} else {
 		rc = __fdo_flow_flush_checked(fdo_nat44_collect,
 					      "NAT44 offload disabled",
@@ -4653,7 +4653,7 @@ static void fdo_devchg_flush_fn(struct work_struct *w)
 	} else if (rc) {
 		atomic_inc(&fdo_retire_incomplete);
 		fdo_policy_note_unresolved(1, rc == -ESTALE);
-		pr_err_ratelimited("ask: flow_offload: device MTU/MAC change retirement incomplete rc=%d; stale hardware record(s) may remain\n",
+		pr_err_ratelimited("fdo: flow_offload: device MTU/MAC change retirement incomplete rc=%d; stale hardware record(s) may remain\n",
 				   rc);
 	} else {
 		fdo_policy_mark_g3_settled(FDO_G3_DEV, fdo_devchg_snap_g3_epoch);
@@ -4774,7 +4774,7 @@ static void fdo_fdbchg_flush_fn(struct work_struct *w)
 	} else if (rc) {
 		atomic_inc(&fdo_retire_incomplete);
 		fdo_policy_note_unresolved(1, rc == -ESTALE);
-		pr_err_ratelimited("ask: flow_offload: bridge FDB change retirement incomplete rc=%d; stale hardware record(s) may remain\n",
+		pr_err_ratelimited("fdo: flow_offload: bridge FDB change retirement incomplete rc=%d; stale hardware record(s) may remain\n",
 				   rc);
 	} else {
 		fdo_policy_mark_g3_settled(FDO_G3_FDB, fdo_fdbchg_snap_g3_epoch);
@@ -4934,7 +4934,7 @@ static void fdo_fibchg_flush_fn(struct work_struct *w)
 	} else if (rc) {
 		atomic_inc(&fdo_retire_incomplete);
 		fdo_policy_note_unresolved(1, rc == -ESTALE);
-		pr_err_ratelimited("ask: flow_offload: route change retirement incomplete rc=%d; stale hardware record(s) may remain\n",
+		pr_err_ratelimited("fdo: flow_offload: route change retirement incomplete rc=%d; stale hardware record(s) may remain\n",
 				   rc);
 	} else {
 		fdo_policy_mark_g3_settled(FDO_G3_FIB, fdo_fibchg_snap_g3_epoch);
@@ -5097,7 +5097,7 @@ static int fdo_flow_retained_owner(struct fdo_flow_table *t,
 	if (!existing ||
 	    fdo_flow_gen_is_current(t, (u64)f->cookie, existing_gen))
 		return 0;
-	pr_warn_ratelimited("ask: flow_offload: REPLACE cookie=0x%lx has an unsettled owner; hardware ownership retained\n",
+	pr_warn_ratelimited("fdo: flow_offload: REPLACE cookie=0x%lx has an unsettled owner; hardware ownership retained\n",
 			    f->cookie);
 	return -EINPROGRESS;
 }
@@ -5135,7 +5135,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	lockdep_assert_held(&fdo_flow_lifecycle_lock);
 	if (!t) {
 		fdo_fallback_inc(FDO_FALLBACK_HW_ERROR);
-		pr_info_ratelimited("ask: flow_offload: REPLACE early-return (no default table) cookie=0x%lx\n",
+		pr_info_ratelimited("fdo: flow_offload: REPLACE early-return (no default table) cookie=0x%lx\n",
 				    f->cookie);
 		return -EOPNOTSUPP;
 	}
@@ -5167,7 +5167,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	if (pppoe < 0 || (pppoe > 0 && !fdo_pppoe_nb_ok) ||
 	    (pppoe > 0 && !fdo_pppoe_session_is_current(pppoe_session_epoch))) {
 		fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
-		pr_info_ratelimited("ask: flow_offload: REPLACE PPPoE flow not offloaded (T-M6-SP4 %s) - SW fallback cookie=0x%lx\n",
+		pr_info_ratelimited("fdo: flow_offload: REPLACE PPPoE flow not offloaded (T-M6-SP4 %s) - SW fallback cookie=0x%lx\n",
 				    pppoe < 0 ? "unsupported" :
 				    "session notifier unavailable or changed",
 				    f->cookie);
@@ -5177,7 +5177,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	rc = fdo_parse_match(f, &key);
 	if (rc) {
 		fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_PROTO);
-		pr_info_ratelimited("ask: flow_offload: REPLACE early-return (parse_match=%d) cookie=0x%lx\n",
+		pr_info_ratelimited("fdo: flow_offload: REPLACE early-return (parse_match=%d) cookie=0x%lx\n",
 				    rc, f->cookie);
 		return rc;
 	}
@@ -5201,7 +5201,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 		key.pppoe_session_epoch = pppoe_session_epoch;
 		if (!fdo_pppoe_path_current(&key)) {
 			fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
-			pr_info_ratelimited("ask: flow_offload: PPPoE session path changed or is unavailable cookie=0x%lx\n",
+			pr_info_ratelimited("fdo: flow_offload: PPPoE session path changed or is unavailable cookie=0x%lx\n",
 					    f->cookie);
 			return -EOPNOTSUPP;
 		}
@@ -5321,7 +5321,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 											key.src_ip);
 							if (owner) {
 								if (owner->ifindex != true_iif)
-									pr_info_ratelimited("ask: flow_offload: T-M6-8b ingress owner %s (was ifindex %u) cookie=0x%lx\n",
+									pr_info_ratelimited("fdo: flow_offload: T-M6-8b ingress owner %s (was ifindex %u) cookie=0x%lx\n",
 											    netdev_name(owner),
 											    true_iif, f->cookie);
 								true_iif = owner->ifindex;
@@ -5342,7 +5342,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	rc = fdo_parse_action(f, &key, &action_flags, &oif, &egress_dev);
 	if (rc) {
 		fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
-		pr_info_ratelimited("ask: flow_offload: REPLACE early-return (parse_action=%d) cookie=0x%lx\n",
+		pr_info_ratelimited("fdo: flow_offload: REPLACE early-return (parse_action=%d) cookie=0x%lx\n",
 				    rc, f->cookie);
 		return rc;
 	}
@@ -5392,7 +5392,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 		    (push && (ntohs(key.vlan_push_tci) & VLAN_VID_MASK) !=
 			     pppoe_info.vid)) {
 			fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
-			pr_info_ratelimited("ask: flow_offload: REPLACE PPPoE encap mismatch (push sid %u, tuple sid %u, flags 0x%x) - SW fallback cookie=0x%lx\n",
+			pr_info_ratelimited("fdo: flow_offload: REPLACE PPPoE encap mismatch (push sid %u, tuple sid %u, flags 0x%x) - SW fallback cookie=0x%lx\n",
 					    key.pppoe_push_sid, pppoe_info.sid,
 					    key.vlan_edit_flags, f->cookie);
 			return -EOPNOTSUPP;
@@ -5400,7 +5400,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 		key.vlan_ingress_vid = 0;
 	} else if (key.vlan_edit_flags & FDO_VLANF_PPPOE_INSERT) {
 		fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
-		pr_info_ratelimited("ask: flow_offload: REPLACE PPPoE insert without encap tuple - SW fallback flags=0x%x cookie=0x%lx\n",
+		pr_info_ratelimited("fdo: flow_offload: REPLACE PPPoE insert without encap tuple - SW fallback flags=0x%x cookie=0x%lx\n",
 				    key.vlan_edit_flags, f->cookie);
 		return -EOPNOTSUPP;
 	}
@@ -5410,7 +5410,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	    ((key.vlan_edit_flags & FDO_VLANF_PUSH) ||
 	     !!(key.vlan_edit_flags & FDO_VLANF_POP) != !!pppoe_info.vid)) {
 		fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
-		pr_info_ratelimited("ask: flow_offload: REPLACE PPPoE decap with VLAN edit - SW fallback flags=0x%x cookie=0x%lx\n",
+		pr_info_ratelimited("fdo: flow_offload: REPLACE PPPoE decap with VLAN edit - SW fallback flags=0x%x cookie=0x%lx\n",
 				    key.vlan_edit_flags, f->cookie);
 		return -EOPNOTSUPP;
 	}
@@ -5454,7 +5454,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 		}
 		if (!key.vlan_ingress_vid) {
 			fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
-			pr_info_ratelimited("ask: VLAN POP unresolved ingress VID cookie=0x%lx iif=%u peer=%pI4; software fallback\n",
+			pr_info_ratelimited("fdo: VLAN POP unresolved ingress VID cookie=0x%lx iif=%u peer=%pI4; software fallback\n",
 					    f->cookie, key.iif, &peer_v4);
 			return -EOPNOTSUPP;
 		}
@@ -5538,7 +5538,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 		}
 		if (direct_mac && is_zero_ether_addr(direct_dst_mac)) {
 			fdo_fallback_inc(FDO_FALLBACK_NEIGH_UNRESOLVED);
-			pr_info_ratelimited("ask: flow_offload: DIRECT tuple has no resolved destination MAC cookie=0x%lx — SW fallback\n",
+			pr_info_ratelimited("fdo: flow_offload: DIRECT tuple has no resolved destination MAC cookie=0x%lx — SW fallback\n",
 					    f->cookie);
 			return -EAGAIN;
 		}
@@ -5650,7 +5650,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 		owner = fdo_resolve_owning_dev(eg_phys, nh_v6, nh_addr16);
 		if (owner) {
 			if (owner != egress_dev)
-				pr_info_ratelimited("ask: flow_offload: T-M6-8b egress owner %s (was %s) cookie=0x%lx\n",
+				pr_info_ratelimited("fdo: flow_offload: T-M6-8b egress owner %s (was %s) cookie=0x%lx\n",
 						    netdev_name(owner),
 						    netdev_name(egress_dev),
 						    f->cookie);
@@ -5726,7 +5726,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 		if (existing) {
 			if (!fdo_flow_gen_is_current(t, (u64)f->cookie,
 						     existing_gen)) {
-				pr_warn_ratelimited("ask: flow_offload: REPLACE cookie=0x%lx has an unsettled owner; flow retained\n",
+				pr_warn_ratelimited("fdo: flow_offload: REPLACE cookie=0x%lx has an unsettled owner; flow retained\n",
 						    f->cookie);
 				return -EINPROGRESS;
 			}
@@ -5754,7 +5754,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	generation = fdo_flow_gen_next(t, (u64)f->cookie);
 	if (generation == 0) {
 		fdo_fallback_inc(FDO_FALLBACK_HW_ERROR);
-		pr_info_ratelimited("ask: flow_offload: REPLACE cookie=0x%lx gen-alloc failed — SW fallback\n",
+		pr_info_ratelimited("fdo: flow_offload: REPLACE cookie=0x%lx gen-alloc failed — SW fallback\n",
 				    f->cookie);
 		return -EOPNOTSUPP;
 	}
@@ -5914,7 +5914,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 			neigh_release(n);
 		}
 		fdo_fallback_inc(FDO_FALLBACK_NEIGH_UNRESOLVED);
-		pr_info_ratelimited("ask: flow_offload: T-M6-1 v6 neigh unresolved cookie=0x%lx dst=%pI6c dev=%s — SW fallback\n",
+		pr_info_ratelimited("fdo: flow_offload: T-M6-1 v6 neigh unresolved cookie=0x%lx dst=%pI6c dev=%s — SW fallback\n",
 				    f->cookie, &dst_ip6,
 				    netdev_name(egress_dev));
 		return -EAGAIN;
@@ -6186,7 +6186,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 
 			if (qrc == 0) {
 				fdo_fallback_inc(FDO_FALLBACK_NEIGH_UNRESOLVED);
-				pr_info_ratelimited("ask: flow_offload: PR14z10 defer cookie=0x%lx oif=%u eg_if=%d in_if=%d dst=%pI4 (neigh unresolved, ARP probed)\n",
+				pr_info_ratelimited("fdo: flow_offload: PR14z10 defer cookie=0x%lx oif=%u eg_if=%d in_if=%d dst=%pI4 (neigh unresolved, ARP probed)\n",
 						    f->cookie, oif,
 						    egress_dev->ifindex,
 						    ingress_dev ? ingress_dev->ifindex : 0,
@@ -6194,7 +6194,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 				return 0;
 			}
 			fdo_fallback_inc(FDO_FALLBACK_HW_ERROR);
-			pr_info_ratelimited("ask: flow_offload: PR14z2 queue full (%d) — declining HW offload, kernel SW flowtable retains cookie=0x%lx\n",
+			pr_info_ratelimited("fdo: flow_offload: PR14z2 queue full (%d) — declining HW offload, kernel SW flowtable retains cookie=0x%lx\n",
 					    qrc, f->cookie);
 			return -EOPNOTSUPP;
 		}
@@ -6210,7 +6210,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 		/* A3: a DESTROY superseded this REPLACE before publish; the
 		 * flow was intentionally not offloaded and its HW rolled back.
 		 * Report success — the desired end state (cookie gone) holds. */
-		pr_info_ratelimited("ask: flow_offload: REPLACE cookie=0x%lx superseded by DESTROY — left in SW\n",
+		pr_info_ratelimited("fdo: flow_offload: REPLACE cookie=0x%lx superseded by DESTROY — left in SW\n",
 				    f->cookie);
 		return 0;
 	}
@@ -6219,14 +6219,14 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 			fdo_fallback_inc(FDO_FALLBACK_NEIGH_UNRESOLVED);
 		else if (rc != -ENOSPC)
 			fdo_fallback_inc(FDO_FALLBACK_HW_ERROR);
-		pr_info_ratelimited("ask: flow_offload: REPLACE flow_insert=%d cookie=0x%lx oif=%u nh=%pM em=%pM\n",
+		pr_info_ratelimited("fdo: flow_offload: REPLACE flow_insert=%d cookie=0x%lx oif=%u nh=%pM em=%pM\n",
 				    rc, f->cookie, oif,
 				    key.next_hop_mac, key.egress_mac);
 		return rc;
 	}
 
 	if (READ_ONCE(fdo_f266_trace))
-		pr_info("ask: f266: REPLACE done cookie=0x%lx l3=%u sport=%u dport=%u hw_id=0x%08x\n",
+		pr_info("fdo: f266: REPLACE done cookie=0x%lx l3=%u sport=%u dport=%u hw_id=0x%08x\n",
 			f->cookie, key.l3_proto, ntohs(key.sport),
 			ntohs(key.dport), hw_id);
 	fdo_pr_dbg("flow_offload: REPLACE staged cookie=0x%lx hw_id=0x%08x ingress=%s oif=%u nh=%pM em=%pM\n",
@@ -6282,7 +6282,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 					     NULL);
 		if (rc && rc != -ENOENT && rc != -ESTALE)
 			return -EINPROGRESS;
-		pr_info_ratelimited("ask: flow_offload: REPLACE cookie=0x%lx destroyed during FE install — %s\n",
+		pr_info_ratelimited("fdo: flow_offload: REPLACE cookie=0x%lx destroyed during FE install — %s\n",
 				    f->cookie, rc ? "owner superseded" : "FE record removed");
 		return 0;
 	}
@@ -6412,28 +6412,28 @@ static int fdo_flow_offload_destroy(struct flow_cls_offload *f)
 					     NULL);
 		if (rc == -ENOENT) {
 			if (READ_ONCE(fdo_f266_trace))
-				pr_info("ask: f266: DESTROY no-flow (ENOENT) cookie=0x%lx\n",
+				pr_info("fdo: f266: DESTROY no-flow (ENOENT) cookie=0x%lx\n",
 					f->cookie);
 			fdo_flow_gen_release(t, (u64)f->cookie, destroy_gen);
 			return 0;
 		}
 		if (rc == -ESTALE) {
 			if (READ_ONCE(fdo_f266_trace))
-				pr_info("ask: f266: DESTROY stale (ESTALE) cookie=0x%lx\n",
+				pr_info("fdo: f266: DESTROY stale (ESTALE) cookie=0x%lx\n",
 					f->cookie);
-			pr_info_ratelimited("ask: flow_offload: DESTROY cookie=0x%lx superseded by newer owner — preserving it\n",
+			pr_info_ratelimited("fdo: flow_offload: DESTROY cookie=0x%lx superseded by newer owner — preserving it\n",
 					    f->cookie);
 			return 0;
 		}
 		if (rc) {
-			pr_warn_ratelimited("ask: flow_offload: DESTROY cookie=0x%lx withdrawal failed rc=%d; owner and tombstone retained\n",
+			pr_warn_ratelimited("fdo: flow_offload: DESTROY cookie=0x%lx withdrawal failed rc=%d; owner and tombstone retained\n",
 					    f->cookie, rc);
 			return rc;
 		}
 
 		fdo_pr_dbg("flow_offload: DESTROY cookie=0x%lx\n", f->cookie);
 		if (READ_ONCE(fdo_f266_trace) && hw_backed)
-			pr_info("ask: f266: DESTROY fe-removed cookie=0x%lx l3=%u sport=%u dport=%u\n",
+			pr_info("fdo: f266: DESTROY fe-removed cookie=0x%lx l3=%u sport=%u dport=%u\n",
 				f->cookie, dkey.l3_proto, ntohs(dkey.sport),
 				ntohs(dkey.dport));
 		fdo_flow_gen_release(t, (u64)f->cookie, destroy_gen);
@@ -6986,10 +6986,10 @@ static void fdo_flow_block_withdraw(struct fdo_flow_block_priv *p)
 	}
 	mutex_unlock(&fdo_flow_lifecycle_lock);
 	if (orphaned)
-		pr_warn("ask: flow_offload: UNBIND %s withdrew %u flow(s); %u unsettled flow(s) retained as orphans\n",
+		pr_warn("fdo: flow_offload: UNBIND %s withdrew %u flow(s); %u unsettled flow(s) retained as orphans\n",
 			netdev_name(p->dev), withdrawn, orphaned);
 	else if (withdrawn)
-		pr_info("ask: flow_offload: UNBIND %s withdrew %u flow(s)\n",
+		pr_info("fdo: flow_offload: UNBIND %s withdrew %u flow(s)\n",
 			netdev_name(p->dev), withdrawn);
 }
 
@@ -7015,7 +7015,7 @@ int fdo_flow_offload_setup_tc_block_cb(enum tc_setup_type type, void *type_data,
 		return -EOPNOTSUPP;
 
 	if (type != TC_SETUP_CLSFLOWER) {
-		pr_warn_ratelimited("ask: flow_offload: unexpected tc_setup_type=%u (expected CLSFLOWER)\n",
+		pr_warn_ratelimited("fdo: flow_offload: unexpected tc_setup_type=%u (expected CLSFLOWER)\n",
 				    type);
 		return -EOPNOTSUPP;
 	}
@@ -7052,7 +7052,7 @@ int fdo_flow_offload_setup_tc_block_cb(enum tc_setup_type type, void *type_data,
 		 * dbg level to avoid spam. */
 		return fdo_flow_offload_stats(f);
 	default:
-		pr_warn_ratelimited("ask: flow_offload: unexpected flow_cls command=%u\n",
+		pr_warn_ratelimited("fdo: flow_offload: unexpected flow_cls command=%u\n",
 				    f->command);
 		return -EOPNOTSUPP;
 	}
@@ -7551,7 +7551,7 @@ int fdo_flow_policy_revoke(void)
 	fdo_policy_unresolved_count = unresolved;
 	fdo_policy_revoke_state = ASK_REVOKE_UNRESOLVED;
 	spin_unlock_bh(&fdo_policy_lock);
-	pr_err("ask: policy revocation UNRESOLVED (ft=%u hw=%u orphans=%u ft_rc=%d sweep_rc=%d wgfp_rc=%d id_lost=%u exhausted=%u race=%u); admission stays fenced\n",
+	pr_err("fdo: policy revocation UNRESOLVED (ft=%u hw=%u orphans=%u ft_rc=%d sweep_rc=%d wgfp_rc=%d id_lost=%u exhausted=%u race=%u); admission stays fenced\n",
 	       ft_unresolved, rem_hw, orphans, ft_rc, sweep_rc, wgfp_rc,
 	       sticky_id_lost, exhausted, concurrent_unresolved);
 	mutex_unlock(&fdo_policy_revoke_mutex);
@@ -7828,7 +7828,7 @@ static int fdo_flow_offload_setup_tc_common(struct net_device *dev,
 		e->priv.bound = true;
 		spin_unlock(&fdo_flow_block_priv_lock);
 
-		pr_info_ratelimited("ask: flow_offload: BIND %s (dir=%d; PR14j defers KG bind to REPLACE)\n",
+		pr_info_ratelimited("fdo: flow_offload: BIND %s (dir=%d; PR14j defers KG bind to REPLACE)\n",
 				    netdev_name(dev),
 				    fdo_flow_offload_classify_dir(dev));
 		return 0;

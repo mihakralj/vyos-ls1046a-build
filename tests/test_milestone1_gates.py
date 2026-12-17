@@ -91,7 +91,7 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
     pkgs = [
         ("vyos-1x", "1.5-rolling"),
         (f"linux-image-{kver}", "6.18.65-1+b1"),
-        (f"ask-modules-{kver}", "2.0.0"),
+        (f"vyos-fdo-modules-{kver}", "2.1.0"),
         ("accel-ppp-ng", "1.12.0"),
         ("jool", "4.1.15-1vyos"),
         ("nat-rtsp", "0.0+5aeee02-vyos"),
@@ -122,7 +122,7 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
     mod_dir = root / f"lib/modules/{kver}/extra"
     mod_dir.mkdir(parents=True)
     for ko in (
-        "ask.ko.xz",
+        "fdo.ko.xz",
         "jool.ko.xz",
         "jool_common.ko.xz",
         "jool_siit.ko.xz",
@@ -138,7 +138,10 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
     )
 
     for rel in (
-        "usr/local/bin/ask-ipfix-exporter",
+        "usr/local/bin/fdo-ipfix-exporter",
+        "usr/local/bin/fdo-check",
+        "usr/local/bin/vyos-offload-fdo",
+        "etc/modules-load.d/fdo.conf",
         "usr/bin/jool",
         "usr/bin/jool_siit",
         "usr/bin/joold",
@@ -213,6 +216,36 @@ def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path):
     errs = "\n".join(manifest["audit"]["errors"])
     assert "missing_backend_mod" in errs
     assert "jool" in errs
+
+
+def test_iso_manifest_gate_rejects_legacy_ask_artifacts(tmp_path):
+    mod = _load_module("ci_verify_iso_manifest_legacy", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+    rootfs = tmp_path / "rootfs"
+    out = tmp_path / "out"
+    _make_complete_rootfs(rootfs)
+
+    status_p = rootfs / "var/lib/dpkg/status"
+    status_p.write_text(
+        status_p.read_text() + "\nPackage: ask-modules-6.18.65-1-vyos\nStatus: install ok installed\nVersion: 2.0.0\n",
+        encoding="utf-8",
+    )
+    (rootfs / "lib/modules/6.18.65-1-vyos/extra/ask.ko").write_bytes(b"stale-ko")
+    conf_p = rootfs / "etc/modules-load.d/ask.conf"
+    conf_p.parent.mkdir(parents=True, exist_ok=True)
+    conf_p.write_text("ask\n", encoding="utf-8")
+
+    rc = mod.main([
+        "--rootfs-dir", str(rootfs),
+        "--out-dir", str(out),
+        "--prefix", "vyos-legacy-ask",
+        "--workspace", str(_trixie()),
+    ])
+    assert rc == 1
+    manifest = json.loads((out / "vyos-legacy-ask.release-manifest.json").read_text())
+    errs = "\n".join(manifest["audit"]["errors"])
+    assert "ask-modules-" in errs
+    assert "ask.ko" in errs
+    assert "etc/modules-load.d/ask.conf" in errs
 
 
 def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path):
@@ -371,7 +404,7 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
     pkg_dir.mkdir()
     required = {
         "linux-image": "linux-image-6.18.65-1-vyos_6.18.65-1_arm64.deb",
-        "ask-modules": "ask-modules-6.18.65-1-vyos_2.0.0_arm64.deb",
+        "vyos-fdo-modules": "vyos-fdo-modules-6.18.65-1-vyos_2.1.0_arm64.deb",
         "accel-ppp-ng": "accel-ppp-ng_1.12.0_arm64.deb",
         "jool": "jool_4.1.15-1vyos_arm64.deb",
         "nat-rtsp": "nat-rtsp_0.0+5aeee02-vyos_arm64.deb",
@@ -417,7 +450,7 @@ def test_required_package_gate_on_rolling_refuses_trixie_builds(tmp_path):
     pkg_dir = tmp_path / "packages"
     pkg_dir.mkdir()
     for fname in ("linux-image-6.18.67-1-vyos_6.18.67-1_arm64.deb",
-                  "ask-modules-6.18.67-1-vyos_2.0.0_arm64.deb", "accel-ppp-ng_1.12.0_arm64.deb",
+                  "vyos-fdo-modules-6.18.67-1-vyos_2.1.0_arm64.deb", "accel-ppp-ng_1.12.0_arm64.deb",
                   "jool_4.1.15-1vyos_arm64.deb", "nat-rtsp_0.0+5aeee02-vyos_arm64.deb",
                   "vyos-ipt-netflow_2.6+6135551-vyos_arm64.deb", "vyos-1x_1.5_arm64.deb",
                   "vyos-http-api-tools_2.9+mcp1_arm64.deb"):

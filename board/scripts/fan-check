@@ -15,7 +15,7 @@
 #   - sysfs hwmon paths used (so the reader can see which hwmonN is the EMC2305
 #     this boot — the index is unstable)
 #
-# Designed to mirror the style of `sfp-check` and `ask-check`: human-readable
+# Designed to mirror the style of `sfp-check` and `fdo-check`: human-readable
 # table, colour where the tty supports it, exit code 0 if the daemon is alive
 # AND no zone is at/above its crit_temp, exit 1 otherwise. Shows the same data
 # fan-pid logs to journald so the operator can read current state without
@@ -118,7 +118,7 @@ declare -A LABEL=(
 )
 
 # ---------------------------------------------------------------------------
-# Colour escapes (TTY only). Same convention as ask-check.
+# Colour escapes (TTY only). Same convention as fdo-check.
 # ---------------------------------------------------------------------------
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
     C_RST=$'\033[0m'

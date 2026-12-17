@@ -209,7 +209,7 @@ if (!nest)
 return -EMSGSIZE;
 
 if (nla_put_string(skb, ASK_INFO_ATTR_DRIVER_VERSION,
-   "ask " FDO_DRV_VERSION_STR))
+   "fdo " FDO_DRV_VERSION_STR))
 goto nla_put_failure;
 
 if (nla_put_u32(skb, ASK_INFO_ATTR_GENL_VERSION, ASK_GENL_VERSION))

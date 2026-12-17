@@ -10,7 +10,7 @@
 # were removed 2026-07-26: the flavor split was retired 2026-06-14, and both
 # of their input trees (kernel/ask/patches/*.patch at top level,
 # kernel/ask/sdk-sources/) no longer exist. ASK2's PCD/FE-VM features live in
-# kernel/common/patches/board/ and ask.ko is an out-of-tree module.
+# kernel/common/patches/board/ and fdo.ko is an out-of-tree module.
 #
 # Steps:
 #   1. Ensure kernel source extracted at $WORK_DIR/linux-$KVER (uses fetch-kernel.sh)
@@ -278,7 +278,7 @@ shopt -s nullglob
     for f in "$COMMON_DIR/vyos-base"/*.config; do cat "$f"; done
     for f in "$COMMON_DIR/kernel-config"/*.config; do cat "$f"; done
     # kernel/fdo/kernel-config/90-kunit.config is deliberately NOT included:
-    # it is an opt-in developer fragment for CONFIG_NET_ASK_KUNIT_TEST runs,
+    # it is an opt-in developer fragment for CONFIG_NET_FDO_KUNIT_TEST runs,
     # never a production config. It used to be pulled in only under the ask
     # flavor, which no build ever selected.
 } > "$DEFCONFIG"

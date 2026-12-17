@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # pcd-snapshot — capture / diff the LS1046A FMan PCD silicon state that the
-# ASK2 reversible dataplane mode-switch (DUAL-DATAPLANE.md M1, the S0<->S1
+# FDO reversible dataplane mode-switch (DUAL-DATAPLANE.md M1, the S0<->S1
 # transition) mutates.
 #
 # WHY THIS EXISTS
 # ---------------
 # M1 builds a runtime switch that re-points the FMan classifier from the
-# mainline/RSS dataplane (state S0) to the ASK coarse-classification fast path
+# mainline/RSS dataplane (state S0) to the FDO coarse-classification fast path
 # (state S1), and back.  The headline acceptance gate for M1 is NOT "ping
 # works" — it is REVERSIBILITY: after every S1->S0 teardown the FMan must be
 # returned to its S0 baseline so the kernel/RSS and the VPP AF_XDP overlay keep
@@ -19,7 +19,7 @@
 # (DUAL-DATAPLANE.md s2.2 items 1, 2, 4) so that:
 #
 #   pcd-snapshot capture            # at S0 baseline (boot, before any engage)
-#   ... engage ASK (S0->S1) ...     # M1 forward path
+#   ... engage FDO (S0->S1) ...     # M1 forward path
 #   ... disengage  (S1->S0) ...     # M1 inverse path
 #   pcd-snapshot diff               # MUST be clean (exit 0) or M1 has a leak
 #
@@ -482,7 +482,7 @@ def main():
     ap = argparse.ArgumentParser(
         prog="pcd-snapshot",
         description="Capture/diff LS1046A FMan PCD silicon state for the "
-                    "ASK2 S0<->S1 reversible mode-switch (DUAL-DATAPLANE M1).")
+                    "FDO S0<->S1 reversible mode-switch (DUAL-DATAPLANE M1).")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_cap = sub.add_parser("capture", help="snapshot current PCD state to a file")

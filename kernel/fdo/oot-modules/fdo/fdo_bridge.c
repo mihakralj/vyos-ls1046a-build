@@ -346,14 +346,14 @@ int fdo_bridge_sync_port_class(struct net_device *dev)
 			else
 				rc = fdo_hw_g4_detach_port(port);
 			if (rc) {
-				pr_warn_ratelimited("ask: bridge: G5b G4 quiesce on %s (port 0x%02x) failed: %d\n",
+				pr_warn_ratelimited("fdo: bridge: G5b G4 quiesce on %s (port 0x%02x) failed: %d\n",
 						    netdev_name(dev), port, rc);
 				return rc;
 			}
 		}
 		rc = fdo_hw_l2_class_attach(port, macs, cnt);
 		if (rc && rc != -ENODEV)
-			pr_warn_ratelimited("ask: bridge: G5b class sync on %s (port 0x%02x) failed: %d\n",
+			pr_warn_ratelimited("fdo: bridge: G5b class sync on %s (port 0x%02x) failed: %d\n",
 					    netdev_name(dev), port, rc);
 		return rc == -ENODEV ? 0 : rc;
 	}
@@ -363,14 +363,14 @@ int fdo_bridge_sync_port_class(struct net_device *dev)
 	if (fdo_hw_port_wants_g4_restore(port)) {
 		rc = fdo_flow_port_withdraw(port, dev->ifindex);
 		if (rc) {
-			pr_warn_ratelimited("ask: bridge: G5b routed withdraw before G4 restore on %s (port 0x%02x) failed: %d\n",
+			pr_warn_ratelimited("fdo: bridge: G5b routed withdraw before G4 restore on %s (port 0x%02x) failed: %d\n",
 					    netdev_name(dev), port, rc);
 			return rc;
 		}
 	}
 	rc = fdo_hw_l2_class_detach(port);
 	if (rc)
-		pr_warn_ratelimited("ask: bridge: G5b class detach on %s (port 0x%02x) failed: %d\n",
+		pr_warn_ratelimited("fdo: bridge: G5b class detach on %s (port 0x%02x) failed: %d\n",
 				    netdev_name(dev), port, rc);
 	return rc;
 }
@@ -734,7 +734,7 @@ static int fdo_bridge_rec_del(struct fdo_bridge_rec *r)
 			return rc;
 		if (rc) {
 			r->unsettled = true;
-			pr_warn_ratelimited("ask: bridge: delete %pM>%pM tci 0x%04x on port 0x%02x: %d; retaining unsettled record\n",
+			pr_warn_ratelimited("fdo: bridge: delete %pM>%pM tci 0x%04x on port 0x%02x: %d; retaining unsettled record\n",
 					    sa, r->key + FDO_BRIDGE_K_DA,
 					    get_unaligned_be16(r->key + FDO_BRIDGE_K_TCI),
 					    r->port, rc);
@@ -865,7 +865,7 @@ static void fdo_bridge_admit_key(struct net_device *br, struct net_device *in,
 	    fdo_bridge_rec_find(iport, key))
 		return;
 	if (fdo_bridge_n_recs >= FDO_BRIDGE_REC_MAX) {
-		pr_warn_ratelimited("ask: bridge: %u records, %pM>%pM stays in software\n",
+		pr_warn_ratelimited("fdo: bridge: %u records, %pM>%pM stays in software\n",
 				    fdo_bridge_n_recs, sa, key + FDO_BRIDGE_K_DA);
 		return;
 	}
@@ -875,19 +875,19 @@ static void fdo_bridge_admit_key(struct net_device *br, struct net_device *in,
 	r->fe_token = fman_pcd_fe_alloc_token();
 	if (!r->fe_token) {
 		kfree(r);
-		pr_err_ratelimited("ask: bridge: FE identity exhausted; record stays in software\n");
+		pr_err_ratelimited("fdo: bridge: FE identity exhausted; record stays in software\n");
 		return;
 	}
 	/* A retained record must outlive the port's independent module pin. */
 	if (!try_module_get(THIS_MODULE)) {
 		kfree(r);
-		pr_warn_ratelimited("ask: bridge: module unavailable; record stays in software\n");
+		pr_warn_ratelimited("fdo: bridge: module unavailable; record stays in software\n");
 		return;
 	}
 	rc = fdo_hw_l2_record(iport, key, fqid, act, vid, r->fe_token,
 			      out_ifindex, true);
 	if (rc) {
-		pr_warn_ratelimited("ask: bridge: add %pM>%pM tci 0x%04x act %u on port 0x%02x failed: %d\n",
+		pr_warn_ratelimited("fdo: bridge: add %pM>%pM tci 0x%04x act %u on port 0x%02x failed: %d\n",
 				    sa, key + FDO_BRIDGE_K_DA,
 				    get_unaligned_be16(key + FDO_BRIDGE_K_TCI),
 				    act, iport, rc);
@@ -1029,7 +1029,7 @@ static void fdo_bridge_age_fn(struct work_struct *w)
 						   &pkts);
 		if (rc == -ESTALE) {
 			r->unsettled = true;
-			pr_warn_ratelimited("ask: bridge: stats identity changed on port 0x%02x; retaining unsettled record\n",
+			pr_warn_ratelimited("fdo: bridge: stats identity changed on port 0x%02x; retaining unsettled record\n",
 					    r->port);
 			continue;
 		}
@@ -1298,7 +1298,7 @@ static void fdo_bridge_reconcile_port(unsigned int port_id)
 			   state->generation, port_id, rc);
 		state->pending = false;
 	} else {
-		pr_err_ratelimited("ask: bridge: role generation %llu port 0x%02x reconcile failed: %d; admission remains closed\n",
+		pr_err_ratelimited("fdo: bridge: role generation %llu port 0x%02x reconcile failed: %d; admission remains closed\n",
 				   state->generation, port_id, rc);
 	}
 }

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# ASK2 - out-of-tree build wrapper
+# FDO - out-of-tree build wrapper
 #
 # Default target builds against the running kernel's headers. Override
 # KDIR and ARCH/CROSS_COMPILE to cross-build for the LS1046A target:
@@ -8,17 +8,17 @@
 #   make KDIR=/home/vyos/kernel-ls1046a-build/work/linux-6.18.26 \
 #        ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
 #
-# After build, sign the resulting ask.ko with the kernel's signing key:
+# After build, sign the resulting fdo.ko with the kernel's signing key:
 #
 #   $(KDIR)/scripts/sign-file sha512 \
 #       $(KDIR)/certs/signing_key.pem $(KDIR)/certs/signing_key.x509 \
-#       ask.ko
+#       fdo.ko
 
 KDIR ?= /lib/modules/$(shell uname -r)/build
 PWD  := $(shell pwd)
 
-# Force CONFIG_NET_ASK=m for OOT builds (no in-tree Kconfig wiring yet).
-EXTRA_KBUILD_FLAGS := CONFIG_NET_ASK=m
+# Force CONFIG_NET_FDO=m for OOT builds (no in-tree Kconfig wiring yet).
+EXTRA_KBUILD_FLAGS := CONFIG_NET_FDO=m
 
 .PHONY: default modules clean help install sign
 
@@ -36,15 +36,15 @@ sign: modules
 	$(KDIR)/scripts/sign-file sha512 \
 		$(KDIR)/certs/signing_key.pem \
 		$(KDIR)/certs/signing_key.x509 \
-		ask.ko
-	@echo "Signed: $$(modinfo ask.ko | grep -E '^(sig_id|signer|sig_hashalgo)')"
+		fdo.ko
+	@echo "Signed: $$(modinfo fdo.ko | grep -E '^(sig_id|signer|sig_hashalgo)')"
 
 install: modules
 	$(MAKE) -C $(KDIR) M=$(PWD) modules_install
 
 help:
 	@echo "Targets:"
-	@echo "  default / modules  - build ask.ko"
+	@echo "  default / modules  - build fdo.ko"
 	@echo "  sign               - build and sign with KDIR's signing key"
 	@echo "  install            - install into /lib/modules/.../extra"
 	@echo "  clean              - remove build artifacts"

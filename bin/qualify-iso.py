@@ -4,7 +4,7 @@
 Every published release ISO must carry a qualification record bound to its exact
 SHA256 digest, declaring the rig, boot type (cold boot required for silicon
 gates), and pass/fail verdicts across the required acceptance bundle:
-  - ask-check
+  - fdo-check
   - offload-quick
   - A5-smoketests (with reviewed expected-failure list; zero unreviewed fails)
   - D1-sgmii (reboot cycles + 48h soak)
@@ -33,7 +33,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 REQUIRED_GATES: Tuple[str, ...] = (
-    "ask-check",
+    "fdo-check",
     "offload-quick",
     "A5-smoketests",
     "D1-sgmii",
