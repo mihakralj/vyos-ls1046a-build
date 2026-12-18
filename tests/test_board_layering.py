@@ -33,12 +33,22 @@ def test_ls1046a_board_env_matches_defaults():
     assert tuple(env["REQUIRED_ROOTFS_FILES"].split()) == mod.REQUIRED_ROOTFS_FILES
 
 
-def test_synthetic_second_board_overrides_manifest_requirements(tmp_path: Path):
+def test_synthetic_second_board_overrides_manifest_requirements(tmp_path: Path, monkeypatch):
     mod = _load_verifier()
+    if hasattr(mod, "staged_package_versions"):
+        monkeypatch.setattr(mod, "staged_package_versions", lambda _d: {})
+    if hasattr(mod, "read_feed_pins"):
+        monkeypatch.setattr(mod, "read_feed_pins", lambda _w: {})
+    if hasattr(mod, "ci_crypto_inventory"):
+        monkeypatch.setattr(
+            mod.ci_crypto_inventory,
+            "build_crypto_inventory",
+            lambda *_a, **_kw: ({}, []),
+        )
 
     ws = tmp_path / "ws"
     (ws / "boards" / "bpi-r4").mkdir(parents=True)
-    (ws / "versions.lock").write_text(': "${RELEASE_CHANNEL:=rolling}"\n', encoding="utf-8")
+    (ws / "versions.lock").write_text(': "${RELEASE_CHANNEL:=trixie}"\n', encoding="utf-8")
     (ws / "boards" / "bpi-r4" / "board.env").write_text(
         "\n".join(
             [
@@ -65,7 +75,12 @@ def test_synthetic_second_board_overrides_manifest_requirements(tmp_path: Path):
 
     stanzas = []
     for pkg in mod.REQUIRED_INSTALLED_PACKAGES:
-        ver = "2.1.0+mcp" if pkg == "vyos-http-api-tools" else "1.0.0-1"
+        if pkg == "vyos-http-api-tools":
+            ver = "2.1.0+mcp"
+        elif pkg in getattr(mod, "REQUIRED_PACKAGE_VERSION_PREFIXES", {}):
+            ver = mod.REQUIRED_PACKAGE_VERSION_PREFIXES[pkg] + "1"
+        else:
+            ver = "1.0.0-1"
         stanzas.append(f"Package: {pkg}\nStatus: install ok installed\nVersion: {ver}\n")
     stanzas.append("Package: linux-image-7.4.0-vyos\nStatus: install ok installed\nVersion: 7.4.0-1\n")
     (rootfs / "var/lib/dpkg/status").write_text("\n".join(stanzas), encoding="utf-8")
