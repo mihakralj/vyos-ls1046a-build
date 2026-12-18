@@ -212,6 +212,40 @@ EXPORT_SYMBOL_GPL(fdo_bridge_key);
  * needs a tagged key in bridge VLAN @vid; a push an untagged key, and tags
  * the frame with @vid, PCP 0 (as br_allowed_ingress() does). IPv4/IPv6 only.
  */
+/*
+ * W3-4: PPPoE-session bridging (ETH_P_PPP_SES 0x8864) stays opt-in (default
+ * false) until W2-3 clears short non-IP bridge frames on cold silicon.
+ * PPPoE discovery/control (ETH_P_PPP_DISC 0x8863) is NEVER offloaded so
+ * PADI/PADO/PADR/PADS/PADT always reach the Linux kernel.
+ */
+static bool fdo_bridge_pppoe_session;
+
+static int fdo_bridge_pppoe_session_set(const char *val,
+					const struct kernel_param *kp)
+{
+	int rc = param_set_bool(val, kp);
+
+	if (!rc)
+		fdo_bridge_kick();
+	return rc;
+}
+
+static const struct kernel_param_ops fdo_bridge_pppoe_session_ops = {
+	.set = fdo_bridge_pppoe_session_set,
+	.get = param_get_bool,
+};
+module_param_cb(bridge_pppoe_session, &fdo_bridge_pppoe_session_ops,
+		&fdo_bridge_pppoe_session, 0644);
+MODULE_PARM_DESC(bridge_pppoe_session,
+		 "Opt-in W3-4: offload bridged PPPoE session frames (0x8864; requires W2-3; default false)");
+
+static bool fdo_bridge_ethertype_ok(u16 et)
+{
+	if (et == ETH_P_IP || et == ETH_P_IPV6)
+		return true;
+	return READ_ONCE(fdo_bridge_pppoe_session) && et == ETH_P_PPP_SES;
+}
+
 int fdo_bridge_fe_action(const u8 *key, u32 egress_tx_fqid,
 			 unsigned long enq_off, u8 act, u16 vid,
 			 struct fman_pcd_fe_flow_action *a)
@@ -224,6 +258,8 @@ int fdo_bridge_fe_action(const u8 *key, u32 egress_tx_fqid,
 		return -EINVAL;
 	tci = get_unaligned_be16(key + FDO_BRIDGE_K_TCI);
 	et = get_unaligned_be16(key + FDO_BRIDGE_K_ET);
+	if (!fdo_bridge_ethertype_ok(et))
+		return -EINVAL;
 	switch (act) {
 	case FDO_BRIDGE_ACT_SAME:
 		break;
@@ -233,8 +269,7 @@ int fdo_bridge_fe_action(const u8 *key, u32 egress_tx_fqid,
 		fallthrough;
 	case FDO_BRIDGE_ACT_PUSH:
 		if ((act == FDO_BRIDGE_ACT_PUSH && tci) || !vid ||
-		    vid >= VLAN_VID_MASK ||
-		    (et != ETH_P_IP && et != ETH_P_IPV6))
+		    vid >= VLAN_VID_MASK)
 			return -EINVAL;
 		break;
 	default:
@@ -591,13 +626,16 @@ static bool fdo_bridge_flow_ok(int br_ifindex, int in_ifindex, int out_ifindex,
 	struct net_device *in = __dev_get_by_index(&init_net, in_ifindex);
 	struct net_device *out = __dev_get_by_index(&init_net, out_ifindex);
 	u16 tci = get_unaligned_be16(key + FDO_BRIDGE_K_TCI), v;
-	u8 fam = !memcmp(key + FDO_BRIDGE_K_ET, "\x08\x00", 2) ?
-		 FDO_FAM_V4 : FDO_FAM_V6;
+	u16 et = get_unaligned_be16(key + FDO_BRIDGE_K_ET);
+	u8 fam = (et == ETH_P_IP) ? FDO_FAM_V4 :
+		 (et == ETH_P_IPV6) ? FDO_FAM_V6 :
+		 (FDO_FAM_V4 | FDO_FAM_V6);
 	bool out_tagged = tci;
 	bool vif = false;
 	u8 eport;
 
 	if (!READ_ONCE(fdo_bridge_ready) || !fdo_hw_bridge_offload_armed() ||
+	    !fdo_bridge_ethertype_ok(et) ||
 	    fdo_bridge_nf_filtered() ||
 	    !br || !in || !out || in == out || !netif_is_bridge_master(br) ||
 	    br_vlan_enabled(br) != filtering ||
@@ -1116,8 +1154,7 @@ static unsigned int fdo_bridge_hook(void *priv, struct sk_buff *skb,
 	 * candidate in fdo_bridge_flow_ok(), not per frame. */
 	if (!fdo_hw_bridge_offload_armed() ||
 	    fdo_skb_has_nf_bridge(skb) ||
-	    (eth->h_proto != htons(ETH_P_IP) &&
-	     eth->h_proto != htons(ETH_P_IPV6)) ||
+	    !fdo_bridge_ethertype_ok(ntohs(eth->h_proto)) ||
 	    !is_valid_ether_addr(eth->h_dest) ||
 	    !is_valid_ether_addr(eth->h_source) ||
 	    fdo_hw_dev_port(state->in, &port) || !fdo_hw_port_is_l2(port) ||
