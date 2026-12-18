@@ -44,6 +44,8 @@
 #   -h, --help              Show this help
 set -euo pipefail
 
+export CCACHE_DISABLE=1
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ASSEMBLED_DIR="${REPO_ROOT}/work/assembled"
 REPORT_DIR=""
