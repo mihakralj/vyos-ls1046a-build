@@ -1,0 +1,29 @@
+title = "vyos-ls1046a-build gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "minisign-secret-key"
+description = "Minisign encrypted secret key material"
+regex = '''untrusted comment:\s*minisign encrypted secret key'''
+tags = ["key", "minisign"]
+
+[[rules]]
+id = "hubitat-maker-token"
+description = "Hubitat Maker API access token"
+regex = '''(?i)HUBITAT_TOKEN\s*[:=]\s*['"]?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}['"]?'''
+tags = ["key", "hubitat"]
+
+[allowlist]
+description = "Allow public certs/keys, vendored upstream trees, docs, and test fixtures"
+paths = [
+  '''^board/mok/MOK\.pem$''',
+  '''\.minisign\.pub$''',
+  '''^board/ynl/''',
+  '''^tests/''',
+  '''^plans/''',
+  '''^specs/''',
+  '''^arch/''',
+  '''^\.semgrep/''',
+]
