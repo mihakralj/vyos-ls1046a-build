@@ -53,6 +53,7 @@ enum fdo_genl_cmd {
     FDO_CMD_SET_POLICER,    /* exception-rate-limit configuration */
     FDO_CMD_ENGAGE,         /* engage offload on a port */
     FDO_CMD_DISENGAGE,      /* disengage offload on a port */
+    FDO_CMD_GET_PORT_STATS, /* per-interface HW vs CPU traffic split */
 
     __FDO_CMD_MAX,
 };
@@ -70,6 +71,7 @@ enum fdo_genl_attr {
     FDO_ATTR_POLICER,       /* nested fdo_policer_attr */
     FDO_ATTR_PORT_ID,       /* u8, hardware port ID for engage/disengage */
     FDO_ATTR_FAMILY_MASK,   /* u8, FDO_FAM_* bitmask on engage; absent => both */
+    FDO_ATTR_PORT_STATS,    /* nested fdo_port_stats_attr */
 
     __FDO_ATTR_MAX,
 };
@@ -208,6 +210,25 @@ enum fdo_sa_attr {
     __FDO_SA_ATTR_MAX,
 };
 #define FDO_SA_ATTR_MAX (__FDO_SA_ATTR_MAX - 1)
+
+/* FDO_CMD_GET_PORT_STATS attributes (flat per-interface HW vs CPU split) */
+enum fdo_port_stats_attr {
+    FDO_PORT_STATS_ATTR_UNSPEC,
+
+    FDO_PORT_STATS_ATTR_IFINDEX,        /* u32 */
+    FDO_PORT_STATS_ATTR_IFNAME,         /* string (IFNAMSIZ) */
+    FDO_PORT_STATS_ATTR_HW_RX_PACKETS,  /* u64 */
+    FDO_PORT_STATS_ATTR_HW_RX_BYTES,    /* u64 */
+    FDO_PORT_STATS_ATTR_HW_TX_PACKETS,  /* u64 */
+    FDO_PORT_STATS_ATTR_HW_TX_BYTES,    /* u64 */
+    FDO_PORT_STATS_ATTR_CPU_RX_PACKETS, /* u64 */
+    FDO_PORT_STATS_ATTR_CPU_RX_BYTES,   /* u64 */
+    FDO_PORT_STATS_ATTR_CPU_TX_PACKETS, /* u64 */
+    FDO_PORT_STATS_ATTR_CPU_TX_BYTES,   /* u64 */
+
+    __FDO_PORT_STATS_ATTR_MAX,
+};
+#define FDO_PORT_STATS_ATTR_MAX (__FDO_PORT_STATS_ATTR_MAX - 1)
 
 /* FDO_ATTR_EVENT nested attributes (multicast) */
 enum fdo_event_attr {

@@ -59,6 +59,9 @@ static int fdo_genl_get_muram_doit(struct sk_buff *skb, struct genl_info *info);
 static int fdo_genl_engage_doit(struct sk_buff *skb, struct genl_info *info);
 static int fdo_genl_disengage_doit(struct sk_buff *skb, struct genl_info *info);
 static int fdo_genl_set_policer_doit(struct sk_buff *skb, struct genl_info *info);
+static int fdo_genl_get_port_stats_doit(struct sk_buff *skb, struct genl_info *info);
+static int fdo_genl_get_port_stats_dumpit(struct sk_buff *skb,
+					  struct netlink_callback *cb);
 /*
  * The eopnotsupp stubs and the per-flow fill / dump-walker helpers below
  * are non-static so the kunit suite (PR9 / M1.5) can call them directly
@@ -170,6 +173,14 @@ static const struct genl_ops fdo_genl_ops[] = {
 		.maxattr = FDO_ATTR_PORT_ID,
 		.doit    = fdo_genl_disengage_doit,
 	},
+	{
+		.cmd     = FDO_CMD_GET_PORT_STATS,
+		.flags   = GENL_ADMIN_PERM,
+		.policy  = fdo_get_port_stats_op_policy,
+		.maxattr = FDO_PORT_STATS_ATTR_IFINDEX,
+		.doit    = fdo_genl_get_port_stats_doit,
+		.dumpit  = fdo_genl_get_port_stats_dumpit,
+	},
 };
 
 /* ------------------------------------------------------------------------- */
@@ -184,7 +195,7 @@ static struct genl_family fdo_genl_family __ro_after_init = {
 	.module        = THIS_MODULE,
 	.ops           = fdo_genl_ops,
 	.n_ops         = ARRAY_SIZE(fdo_genl_ops),
-	.resv_start_op = FDO_CMD_DISENGAGE + 1,
+	.resv_start_op = __FDO_CMD_MAX,
 	.mcgrps        = fdo_mcgrps,
 	.n_mcgrps      = ARRAY_SIZE(fdo_mcgrps),
 };
@@ -958,4 +969,166 @@ return rc;
 
 fdo_pr_info("genl: disengaged port 0x%02x\n", port_id);
 return 0;
+}
+
+/* ------------------------------------------------------------------------- */
+/* FDO_CMD_GET_PORT_STATS handler (per-interface HW vs CPU traffic split)    */
+/* ------------------------------------------------------------------------- */
+static void fdo_genl_collect_dev_hw_stats(struct net_device *dev,
+					  struct rtnl_link_stats64 *hw)
+{
+	memset(hw, 0, sizeof(*hw));
+	if (netif_is_bond_master(dev)) {
+		struct net_device *sdev;
+		struct list_head *iter;
+
+		rcu_read_lock();
+		iter = &dev->adj_list.lower;
+		while ((sdev = netdev_next_lower_dev_rcu(dev, &iter)) != NULL)
+			fdo_port_stats_get(sdev->ifindex, hw);
+		rcu_read_unlock();
+		return;
+	}
+	fdo_port_stats_get(dev->ifindex, hw);
+}
+
+static bool fdo_genl_dev_wants_port_stats(struct net_device *dev)
+{
+	u8 pid;
+
+	if (dev->flags & IFF_LOOPBACK)
+		return false;
+	if (!fdo_hw_dev_port(dev, &pid))
+		return true;
+	if (fdo_port_stats_present(dev->ifindex))
+		return true;
+	if (netif_is_bond_master(dev)) {
+		struct rtnl_link_stats64 hw;
+
+		fdo_genl_collect_dev_hw_stats(dev, &hw);
+		return (hw.rx_packets | hw.rx_bytes |
+			hw.tx_packets | hw.tx_bytes) != 0;
+	}
+	return false;
+}
+
+static int fdo_genl_fill_one_port_stats(struct sk_buff *skb,
+					struct net_device *dev)
+{
+	struct rtnl_link_stats64 tot, hw;
+	u64 cpu_rx_pkts, cpu_rx_bytes, cpu_tx_pkts, cpu_tx_bytes;
+
+	memset(&tot, 0, sizeof(tot));
+	dev_get_stats(dev, &tot);
+	fdo_genl_collect_dev_hw_stats(dev, &hw);
+
+	cpu_rx_pkts  = tot.rx_packets > hw.rx_packets ?
+		       tot.rx_packets - hw.rx_packets : 0;
+	cpu_rx_bytes = tot.rx_bytes > hw.rx_bytes ?
+		       tot.rx_bytes - hw.rx_bytes : 0;
+	cpu_tx_pkts  = tot.tx_packets > hw.tx_packets ?
+		       tot.tx_packets - hw.tx_packets : 0;
+	cpu_tx_bytes = tot.tx_bytes > hw.tx_bytes ?
+		       tot.tx_bytes - hw.tx_bytes : 0;
+
+	if (nla_put_u32(skb, FDO_PORT_STATS_ATTR_IFINDEX, dev->ifindex) ||
+	    nla_put_string(skb, FDO_PORT_STATS_ATTR_IFNAME, dev->name) ||
+	    nla_put_u64_64bit(skb, FDO_PORT_STATS_ATTR_HW_RX_PACKETS,
+			      hw.rx_packets, FDO_PORT_STATS_ATTR_UNSPEC) ||
+	    nla_put_u64_64bit(skb, FDO_PORT_STATS_ATTR_HW_RX_BYTES,
+			      hw.rx_bytes, FDO_PORT_STATS_ATTR_UNSPEC) ||
+	    nla_put_u64_64bit(skb, FDO_PORT_STATS_ATTR_HW_TX_PACKETS,
+			      hw.tx_packets, FDO_PORT_STATS_ATTR_UNSPEC) ||
+	    nla_put_u64_64bit(skb, FDO_PORT_STATS_ATTR_HW_TX_BYTES,
+			      hw.tx_bytes, FDO_PORT_STATS_ATTR_UNSPEC) ||
+	    nla_put_u64_64bit(skb, FDO_PORT_STATS_ATTR_CPU_RX_PACKETS,
+			      cpu_rx_pkts, FDO_PORT_STATS_ATTR_UNSPEC) ||
+	    nla_put_u64_64bit(skb, FDO_PORT_STATS_ATTR_CPU_RX_BYTES,
+			      cpu_rx_bytes, FDO_PORT_STATS_ATTR_UNSPEC) ||
+	    nla_put_u64_64bit(skb, FDO_PORT_STATS_ATTR_CPU_TX_PACKETS,
+			      cpu_tx_pkts, FDO_PORT_STATS_ATTR_UNSPEC) ||
+	    nla_put_u64_64bit(skb, FDO_PORT_STATS_ATTR_CPU_TX_BYTES,
+			      cpu_tx_bytes, FDO_PORT_STATS_ATTR_UNSPEC))
+		return -EMSGSIZE;
+
+	return 0;
+}
+
+static int fdo_genl_get_port_stats_doit(struct sk_buff *skb,
+					struct genl_info *info)
+{
+	struct net_device *dev;
+	struct sk_buff *rep;
+	void *hdr;
+	u32 ifindex;
+	int rc;
+
+	if (!info->attrs[FDO_PORT_STATS_ATTR_IFINDEX])
+		return -EINVAL;
+	ifindex = nla_get_u32(info->attrs[FDO_PORT_STATS_ATTR_IFINDEX]);
+	if (!ifindex)
+		return -EINVAL;
+
+	dev = dev_get_by_index(&init_net, (int)ifindex);
+	if (!dev)
+		return -ENODEV;
+
+	rep = genlmsg_new(NLMSG_DEFAULT_SIZE, GFP_KERNEL);
+	if (!rep) {
+		dev_put(dev);
+		return -ENOMEM;
+	}
+
+	hdr = genlmsg_put_reply(rep, info, &fdo_genl_family, 0,
+				FDO_CMD_GET_PORT_STATS);
+	if (!hdr) {
+		nlmsg_free(rep);
+		dev_put(dev);
+		return -EMSGSIZE;
+	}
+
+	rc = fdo_genl_fill_one_port_stats(rep, dev);
+	dev_put(dev);
+	if (rc) {
+		genlmsg_cancel(rep, hdr);
+		nlmsg_free(rep);
+		return rc;
+	}
+
+	genlmsg_end(rep, hdr);
+	return genlmsg_reply(rep, info);
+}
+
+static int fdo_genl_get_port_stats_dumpit(struct sk_buff *skb,
+					  struct netlink_callback *cb)
+{
+	struct net_device *dev;
+	int idx = 0, start = (int)cb->args[0];
+
+	rcu_read_lock();
+	for_each_netdev_rcu(&init_net, dev) {
+		void *hdr;
+
+		if (!fdo_genl_dev_wants_port_stats(dev))
+			continue;
+		if (idx < start) {
+			idx++;
+			continue;
+		}
+		hdr = genlmsg_put(skb, NETLINK_CB(cb->skb).portid,
+				  cb->nlh->nlmsg_seq, &fdo_genl_family,
+				  NLM_F_MULTI, FDO_CMD_GET_PORT_STATS);
+		if (!hdr)
+			break;
+		if (fdo_genl_fill_one_port_stats(skb, dev)) {
+			genlmsg_cancel(skb, hdr);
+			break;
+		}
+		genlmsg_end(skb, hdr);
+		idx++;
+	}
+	rcu_read_unlock();
+
+	cb->args[0] = idx;
+	return skb->len;
 }

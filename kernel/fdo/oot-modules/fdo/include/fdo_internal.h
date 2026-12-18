@@ -147,7 +147,7 @@ int fdo_hw_l2_record(u8 hw_port_id, const u8 *key, u32 fqid, u8 act,
 		      u16 vid, u64 fe_token, int out_ifindex, bool add);
 void fdo_hw_l2_fq_put(u32 fqid, int out_ifindex);
 int fdo_hw_l2_record_hits(u8 hw_port_id, const u8 *key, u64 fe_token,
-			   u64 *pkts);
+			   u64 *pkts, u64 *bytes_out);
 bool fdo_hw_port_is_l2(u8 hw_port_id);
 bool fdo_hw_irb_mixed_enabled(void);
 void fdo_hw_g4_pause_port(u8 hw_port_id);
@@ -558,6 +558,8 @@ extern const struct nla_policy fdo_get_flow_op_policy[];
 extern const struct nla_policy fdo_set_policer_op_policy[];
 extern const struct nla_policy fdo_engage_op_policy[];
 extern const struct nla_policy fdo_disengage_op_policy[];
+extern const struct nla_policy fdo_port_stats_policy[];
+extern const struct nla_policy fdo_get_port_stats_op_policy[];
 
 /* ------------------------------------------------------------------------- */
 /* fdo_flow.c — software flow table (rhashtable + RCU)                        */
@@ -727,6 +729,17 @@ u8     nat_flags; /* FDO_NATF_* bits from <uapi/linux/fdo/fdo.h> */
 	 * listed) so NETDEV_UNREGISTER withdrawal catches VLAN-egress flows even
 	 * after vlan_device_event() unlists the vif. Software-only, not in FE key. */
 	u32    oif_phys_ifindex;
+	/* Physical DPAA ingress ifindex + optional logical/bridge uppers and
+	 * active ingress bond sibling DPAA port IDs (software-only, not in FE key). */
+	u32    phys_iif;
+	u32    logical_iif;
+	u32    br_iif;
+	u32    br_oif;
+#define FDO_MAX_BOND_PEERS 4
+	u8     n_bond_peers;
+	u8     bond_peer_pids[FDO_MAX_BOND_PEERS];
+	u8     bond_peer_tidx[FDO_MAX_BOND_PEERS];
+	u32    bond_peer_iifs[FDO_MAX_BOND_PEERS];
 	/* Software-only session snapshot for REPLACE and neighbour replay. */
 	struct fdo_pppoe_info pppoe_session;
 	u64    pppoe_session_epoch;
@@ -1001,6 +1014,10 @@ struct fdo_flow_stats stats;
  */
 u64 hw_reported_packets;
 u64 hw_reported_bytes;
+u64 primary_reported_packets;
+u64 primary_reported_bytes;
+u64 bond_peer_reported_packets[FDO_MAX_BOND_PEERS];
+u64 bond_peer_reported_bytes[FDO_MAX_BOND_PEERS];
 /*
  * F-315 stats cache: silicon counters written by the once-a-second batched
  * scan (fdo_flow_offload.c, fman_pcd_fe_stats_scan) and read by
@@ -1516,6 +1533,7 @@ void fdo_port_stats_add(int ifindex, u64 rx_packets, u64 rx_bytes,
 			u64 tx_packets, u64 tx_bytes);
 void fdo_port_stats_zero(int ifindex);
 void fdo_port_stats_get(int ifindex, struct rtnl_link_stats64 *hw);
+bool fdo_port_stats_present(int ifindex);
 
 /* ------------------------------------------------------------------------- */
 /* fdo_debugfs.c - /sys/kernel/debug/ask (gated on CONFIG_DEBUG_FS)           */

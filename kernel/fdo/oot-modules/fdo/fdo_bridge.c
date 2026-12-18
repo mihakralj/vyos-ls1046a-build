@@ -101,6 +101,7 @@ struct fdo_bridge_rec {
 	u32              fqid;		/* out's no-confirm TX FQ */
 	u64              fe_token;	/* identity of the installed FE record */
 	u64              pkts;		/* last hardware hit count read */
+	u64              bytes;		/* last hardware byte count read */
 	unsigned long    last_hit;	/* jiffies of the last count change */
 	bool             unsettled;	/* deletion or reclamation unresolved */
 	bool             dead;		/* disengage bookkeeping assumes table gone */
@@ -719,6 +720,28 @@ static void fdo_bridge_sa_release(int br_ifindex, int in_ifindex, const u8 *sa,
 
 /* Remove @r from the hardware (unless its table is already gone) and the
  * list, then release its SA if nothing else uses it. */
+static void fdo_bridge_account_rec_delta(struct fdo_bridge_rec *r,
+					 u64 pkts, u64 bytes)
+{
+	u64 d_pkts, d_bytes, out_bytes;
+
+	if (pkts <= r->pkts)
+		return;
+	d_pkts = pkts - r->pkts;
+	d_bytes = bytes > r->bytes ? bytes - r->bytes : 0;
+	r->pkts = pkts;
+	r->bytes = bytes;
+
+	out_bytes = d_bytes;
+	if (r->act == FDO_BRIDGE_ACT_POP && out_bytes > d_pkts * VLAN_HLEN)
+		out_bytes -= d_pkts * VLAN_HLEN;
+	else if (r->act == FDO_BRIDGE_ACT_PUSH)
+		out_bytes += d_pkts * VLAN_HLEN;
+
+	fdo_port_stats_add(r->in_ifindex, d_pkts, d_bytes, 0, 0);
+	fdo_port_stats_add(r->out_ifindex, 0, 0, d_pkts, out_bytes);
+}
+
 static int fdo_bridge_rec_del(struct fdo_bridge_rec *r)
 {
 	const u8 *sa = r->key + FDO_BRIDGE_K_SA;
@@ -728,6 +751,11 @@ static int fdo_bridge_rec_del(struct fdo_bridge_rec *r)
 	if (r->unsettled && !r->dead)
 		return -EBUSY;
 	if (!r->dead) {
+		u64 pkts = 0, bytes = 0;
+
+		if (!fdo_hw_l2_record_hits(r->port, r->key, r->fe_token,
+					   &pkts, &bytes))
+			fdo_bridge_account_rec_delta(r, pkts, bytes);
 		rc = fdo_hw_l2_record(r->port, r->key, r->fqid, r->act, r->vid,
 				      r->fe_token, r->out_ifindex, false);
 		if (rc == -EAGAIN)
@@ -1011,7 +1039,7 @@ static void fdo_bridge_age_fn(struct work_struct *w)
 {
 	struct fdo_bridge_rec *r, *tmp;
 	unsigned long now = jiffies;
-	u64 pkts;
+	u64 pkts, bytes;
 
 	rtnl_lock();
 	mutex_lock(&fdo_bridge_lock);
@@ -1026,7 +1054,7 @@ static void fdo_bridge_age_fn(struct work_struct *w)
 			continue;
 		if (!r->dead)
 			rc = fdo_hw_l2_record_hits(r->port, r->key, r->fe_token,
-						   &pkts);
+						   &pkts, &bytes);
 		if (rc == -ESTALE) {
 			r->unsettled = true;
 			pr_warn_ratelimited("fdo: bridge: stats identity changed on port 0x%02x; retaining unsettled record\n",
@@ -1034,7 +1062,7 @@ static void fdo_bridge_age_fn(struct work_struct *w)
 			continue;
 		}
 		if (!rc && pkts != r->pkts) {
-			r->pkts = pkts;
+			fdo_bridge_account_rec_delta(r, pkts, bytes);
 			r->last_hit = now;
 		} else if (age && time_after_eq(now, r->last_hit + age)) {
 			fdo_bridge_rec_del(r);

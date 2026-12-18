@@ -512,8 +512,11 @@ static void fdo_genl_test_dump_cb_skip_first_n(struct kunit *test)
 		.skb = skb,
 		.start = 2,
 	};
-	struct fdo_flow flows[5];
+	struct fdo_flow *flows;
 	int i, rc;
+
+	flows = kunit_kcalloc(test, 5, sizeof(*flows), GFP_KERNEL);
+	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, flows);
 
 	for (i = 0; i < 5; i++)
 		test_init_flow(&flows[i], 0x1000ULL + i, i + 1, i + 100,

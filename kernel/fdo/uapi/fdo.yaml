@@ -46,6 +46,9 @@ attribute-sets:
         type: u8
       - name: family-mask
         type: u8
+      - name: port-stats
+        type: nest
+        nested-attributes: port-stats
   -
     name: info
     name-prefix: fdo-info-attr-
@@ -254,6 +257,30 @@ attribute-sets:
         type: u32
       - name: burst-bytes
         type: u32
+  -
+    name: port-stats
+    name-prefix: fdo-port-stats-attr-
+    attributes:
+      - name: ifindex
+        type: u32
+      - name: ifname
+        type: string
+      - name: hw-rx-packets
+        type: u64
+      - name: hw-rx-bytes
+        type: u64
+      - name: hw-tx-packets
+        type: u64
+      - name: hw-tx-bytes
+        type: u64
+      - name: cpu-rx-packets
+        type: u64
+      - name: cpu-rx-bytes
+        type: u64
+      - name: cpu-tx-packets
+        type: u64
+      - name: cpu-tx-bytes
+        type: u64
 
 operations:
   list:
@@ -388,6 +415,39 @@ operations:
         request:
           attributes:
             - port-id
+    -
+      name: get-port-stats
+      attribute-set: port-stats
+      flags: [ admin-perm ]
+      do:
+        request:
+          attributes:
+            - ifindex
+        reply:
+          attributes:
+            - ifindex
+            - ifname
+            - hw-rx-packets
+            - hw-rx-bytes
+            - hw-tx-packets
+            - hw-tx-bytes
+            - cpu-rx-packets
+            - cpu-rx-bytes
+            - cpu-tx-packets
+            - cpu-tx-bytes
+      dump:
+        reply:
+          attributes:
+            - ifindex
+            - ifname
+            - hw-rx-packets
+            - hw-rx-bytes
+            - hw-tx-packets
+            - hw-tx-bytes
+            - cpu-rx-packets
+            - cpu-rx-bytes
+            - cpu-tx-packets
+            - cpu-tx-bytes
 
 mcast-groups:
   list:

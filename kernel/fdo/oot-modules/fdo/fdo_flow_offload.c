@@ -1307,11 +1307,17 @@ static bool fdo_fe_fault_tcp(unsigned int *fault, const struct fdo_flow_key *key
  * the sink-FQID lookup + insert shared by REPLACE and the neigh/pending
  * republish path.
  */
+static int fdo_fe_flow_remove_one_retain(const struct fdo_flow_key *key,
+					 u64 cookie, u64 fe_token,
+					 const char *what);
+
 static int fdo_flow_fe_install(const struct fdo_flow_key *key, u32 hw_id,
 			       const struct net_device *egress_dev, u64 cookie,
 			       u64 fe_token)
 {
+	unsigned long enq_off;
 	u32 tx_fqid = 0;
+	u8 i;
 	int rc;
 
 	lockdep_assert_held(&fdo_flow_lifecycle_lock);
@@ -1336,10 +1342,57 @@ static int fdo_flow_fe_install(const struct fdo_flow_key *key, u32 hw_id,
 		return -EAGAIN;
 	}
 #endif
+	enq_off = fdo_hw_get_enq_fe_off();
 	/* VLAN flows use the same ehash record path; fdo_fe_flow_insert()
 	 * populates the VLAN opcode fields when key->vlan_edit_flags is set. */
-	return fdo_fe_flow_insert(key, fdo_hw_get_enq_fe_off(), tx_fqid,
-				  egress_dev, fe_token);
+	rc = fdo_fe_flow_insert(key, enq_off, tx_fqid, egress_dev, fe_token);
+	if (rc || !key->n_bond_peers)
+		return rc;
+
+	/* Multi-port ingress bond: install sibling FE records on each active
+	 * engaged DPAA slave of the ingress bond so return/asymmetric LACP
+	 * hashing hits in silicon regardless of ingress member port. */
+	for (i = 0; i < key->n_bond_peers && i < FDO_MAX_BOND_PEERS; i++) {
+		struct fdo_flow_key peer_key = *key;
+
+		peer_key.port_id = key->bond_peer_pids[i];
+		peer_key.table_idx = key->bond_peer_tidx[i];
+		peer_key.n_bond_peers = 0;
+		rc = fdo_fe_flow_insert(&peer_key, enq_off, tx_fqid, egress_dev,
+					fe_token);
+		if (rc) {
+			bool unsettled = false;
+			int rrc;
+
+			while (i > 0) {
+				struct fdo_flow_key rb_key = *key;
+
+				i--;
+				rb_key.port_id = key->bond_peer_pids[i];
+				rb_key.table_idx = key->bond_peer_tidx[i];
+				rb_key.n_bond_peers = 0;
+				rrc = fdo_fe_flow_remove_one_retain(&rb_key,
+								    cookie,
+								    fe_token,
+								    "bond peer rollback");
+				if (rrc && rrc != -ESTALE)
+					unsettled = true;
+			}
+			{
+				struct fdo_flow_key prim_key = *key;
+
+				prim_key.n_bond_peers = 0;
+				rrc = fdo_fe_flow_remove_one_retain(&prim_key,
+								    cookie,
+								    fe_token,
+								    "bond primary rollback");
+				if (rrc && rrc != -ESTALE)
+					unsettled = true;
+			}
+			return unsettled ? -EBUSY : rc;
+		}
+	}
+	return 0;
 }
 
 static bool fdo_flow_token_is_current(struct fdo_flow_table *t, u64 cookie,
@@ -3091,8 +3144,9 @@ static inline u8 fdo_flow_hw_port(const struct fdo_flow_key *key)
  * -EAGAIN when the key is quarantined. The emergency slot blocks the entire
  * port if allocation fails.
  */
-static int fdo_fe_flow_remove_retain(const struct fdo_flow_key *key,
-				     u64 cookie, u64 fe_token, const char *what)
+static int fdo_fe_flow_remove_one_retain(const struct fdo_flow_key *key,
+					 u64 cookie, u64 fe_token,
+					 const char *what)
 {
 	struct fdo_fe_orphan *o;
 	u8 k[FDO_FE_KEY_SIZE_DUAL];
@@ -3145,6 +3199,33 @@ static int fdo_fe_flow_remove_retain(const struct fdo_flow_key *key,
 	pr_warn_ratelimited("fdo: flow_offload: %s FE delete failed cookie=0x%llx rc=%d; key quarantined without retry\n",
 			    what, cookie, rc);
 	return -EAGAIN;
+}
+
+static int fdo_fe_flow_remove_retain(const struct fdo_flow_key *key,
+				     u64 cookie, u64 fe_token, const char *what)
+{
+	int rc, first_err = 0;
+	u8 i;
+
+	if (!key)
+		return -EINVAL;
+
+	for (i = 0; i < key->n_bond_peers && i < FDO_MAX_BOND_PEERS; i++) {
+		struct fdo_flow_key peer_key = *key;
+
+		peer_key.port_id = key->bond_peer_pids[i];
+		peer_key.table_idx = key->bond_peer_tidx[i];
+		peer_key.n_bond_peers = 0;
+		rc = fdo_fe_flow_remove_one_retain(&peer_key, cookie, fe_token,
+						   what);
+		if (rc && rc != -ESTALE && !first_err)
+			first_err = rc;
+	}
+
+	rc = fdo_fe_flow_remove_one_retain(key, cookie, fe_token, what);
+	if (first_err)
+		return first_err;
+	return rc;
 }
 
 /* Serialize publication with deletion and orphan registration. */
@@ -4640,11 +4721,29 @@ static bool fdo_devchg_hit(u32 ifindex)
 
 static int fdo_devchg_collect(struct fdo_flow *f, void *arg)
 {
+	u8 i;
+
 	if (!f->key.l4_proto)
 		return 0;
 	if (!fdo_devchg_snap_all && !fdo_devchg_hit(f->oif) &&
-	    !fdo_devchg_hit(f->key.iif) && !fdo_devchg_hit(f->key.nh_ifindex))
-		return 0;
+	    !fdo_devchg_hit(f->key.oif_phys_ifindex) &&
+	    !fdo_devchg_hit(f->key.iif) &&
+	    !fdo_devchg_hit(f->key.phys_iif) &&
+	    !fdo_devchg_hit(f->key.logical_iif) &&
+	    !fdo_devchg_hit(f->key.nh_ifindex) &&
+	    !fdo_devchg_hit(f->key.br_iif) &&
+	    !fdo_devchg_hit(f->key.br_oif)) {
+		bool peer_hit = false;
+
+		for (i = 0; i < f->key.n_bond_peers && i < FDO_MAX_BOND_PEERS; i++) {
+			if (fdo_devchg_hit(f->key.bond_peer_iifs[i])) {
+				peer_hit = true;
+				break;
+			}
+		}
+		if (!peer_hit)
+			return 0;
+	}
 	return fdo_collect_flush_victim(f, arg);
 }
 
@@ -5069,15 +5168,53 @@ static void fdo_devchg_queue_bridge_lowers(struct net_device *br)
 		fdo_devchg_queue(lower->ifindex);
 }
 
+static void fdo_devchg_queue_bond_family(struct net_device *dev)
+{
+	struct net_device *bond = NULL, *lower;
+	struct list_head *iter;
+
+	if (netif_is_bond_master(dev))
+		bond = dev;
+	else if (netif_is_bond_slave(dev))
+		bond = netdev_master_upper_dev_get(dev);
+
+	fdo_devchg_queue(dev->ifindex);
+	if (!bond)
+		return;
+	fdo_devchg_queue(bond->ifindex);
+	netdev_for_each_lower_dev(bond, lower, iter)
+		fdo_devchg_queue(lower->ifindex);
+}
+
 static int fdo_pppoe_netdev_event(struct notifier_block *nb,
 				  unsigned long event, void *ptr)
 {
 	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
 
+	if (!dev || !net_eq(dev_net(dev), &init_net))
+		return NOTIFY_DONE;
+
+	if (event == NETDEV_REGISTER)
+		fdo_port_stats_zero(dev->ifindex);
+
 	if (dev->type == ARPHRD_PPP &&
 	    (event == NETDEV_DOWN || event == NETDEV_UNREGISTER ||
 	     event == NETDEV_CHANGEMTU))
 		fdo_flow_pppoe_flush();
+	if (event == NETDEV_CHANGEUPPER && fdo_flow_default_table()) {
+		struct netdev_notifier_changeupper_info *cu = ptr;
+
+		if (cu->upper_dev && netif_is_bond_master(cu->upper_dev)) {
+			fdo_devchg_queue(dev->ifindex);
+			fdo_devchg_queue_bond_family(cu->upper_dev);
+		}
+	}
+	if ((event == NETDEV_CHANGELOWERSTATE ||
+	     event == NETDEV_BONDING_FAILOVER) &&
+	    fdo_flow_default_table()) {
+		if (netif_is_bond_master(dev) || netif_is_bond_slave(dev))
+			fdo_devchg_queue_bond_family(dev);
+	}
 	if ((event == NETDEV_CHANGEMTU || event == NETDEV_CHANGEADDR) &&
 	    fdo_flow_default_table()) {
 		fdo_devchg_queue(dev->ifindex);
@@ -5086,6 +5223,8 @@ static int fdo_pppoe_netdev_event(struct notifier_block *nb,
 
 			if (netif_is_bridge_master(real))
 				fdo_devchg_queue_bridge_lowers(real);
+			else if (netif_is_bond_master(real))
+				fdo_devchg_queue_bond_family(real);
 			else
 				fdo_devchg_queue(real->ifindex);
 		} else if (netif_is_bridge_master(dev)) {
@@ -5093,13 +5232,16 @@ static int fdo_pppoe_netdev_event(struct notifier_block *nb,
 			 * ports, so a bridge MAC/MTU change must retire flows
 			 * on all lower devices too. */
 			fdo_devchg_queue_bridge_lowers(dev);
+		} else if (netif_is_bond_master(dev) ||
+			   netif_is_bond_slave(dev)) {
+			fdo_devchg_queue_bond_family(dev);
 		}
 	}
 	/*
-	 * T1 / G5b: a VLAN vif (including bridge VLAN SVI br0.<vid>) or bridge
-	 * master going down or away. nf_flow_table_cleanup() matches the flow's
-	 * iifidx (the physical lower device), so retire IRB/VLAN records
-	 * anchored on bridge lowers too.
+	 * T1 / G5b: a VLAN vif (including bridge VLAN SVI br0.<vid> or
+	 * bond0.<vid>), bridge master, or bond master/slave going down or away.
+	 * nf_flow_table_cleanup() matches the flow's iifidx (the physical lower
+	 * device), so retire IRB/VLAN/bond records anchored on lowers too.
 	 */
 	if ((event == NETDEV_DOWN || event == NETDEV_UNREGISTER) &&
 	    fdo_flow_default_table()) {
@@ -5109,8 +5251,13 @@ static int fdo_pppoe_netdev_event(struct notifier_block *nb,
 			fdo_devchg_queue(dev->ifindex);
 			if (netif_is_bridge_master(real))
 				fdo_devchg_queue_bridge_lowers(real);
+			else if (netif_is_bond_master(real))
+				fdo_devchg_queue_bond_family(real);
 		} else if (netif_is_bridge_master(dev)) {
 			fdo_devchg_queue_bridge_lowers(dev);
+		} else if (netif_is_bond_master(dev) ||
+			   netif_is_bond_slave(dev)) {
+			fdo_devchg_queue_bond_family(dev);
 		}
 	}
 	return NOTIFY_DONE;
@@ -5376,6 +5523,51 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 									key.vlan_ingress_vid =
 										vlan_dev_vlan_id(owner);
 								dev_put(owner);
+							} else if (netif_is_bond_slave(ti_phys)) {
+								struct net_device *bm = NULL;
+
+								rcu_read_lock();
+								bm = netdev_master_upper_dev_get_rcu(ti_phys);
+								if (bm && netif_is_bond_master(bm))
+									dev_hold(bm);
+								else
+									bm = NULL;
+								rcu_read_unlock();
+								if (bm) {
+									owner = fdo_resolve_owning_dev(bm, is_v6,
+												       key.src_ip);
+									dev_put(bm);
+									if (owner) {
+										if (is_vlan_dev(owner)) {
+											key.vlan_ingress_vid =
+												vlan_dev_vlan_id(owner);
+											key.logical_iif =
+												owner->ifindex;
+										}
+										dev_put(owner);
+									}
+								}
+							} else if (netif_is_bridge_port(ti_phys)) {
+								struct net_device *br = NULL;
+
+								rcu_read_lock();
+								br = netdev_master_upper_dev_get_rcu(ti_phys);
+								if (br && netif_is_bridge_master(br))
+									dev_hold(br);
+								else
+									br = NULL;
+								rcu_read_unlock();
+								if (br) {
+									owner = fdo_resolve_owning_dev(br, is_v6,
+												       key.src_ip);
+									dev_put(br);
+									if (owner) {
+										if (is_vlan_dev(owner))
+											key.logical_iif =
+												owner->ifindex;
+										dev_put(owner);
+									}
+								}
 							}
 						}
 						dev_put(ti_dev);
@@ -5863,8 +6055,48 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 			rcu_read_lock();
 			br = netdev_master_upper_dev_get_rcu(egress_dev);
 			if (br && netif_is_bridge_master(br)) {
+				key.br_oif = br->ifindex;
 				dev_hold(br);
 				neigh_dev = br;
+				neigh_dev_held = true;
+			}
+			rcu_read_unlock();
+		}
+		if (egress_dev && !key.br_oif) {
+			struct net_device *eg_p = is_vlan_dev(egress_dev) ?
+				vlan_dev_real_dev(egress_dev) : egress_dev;
+
+			if (netif_is_bridge_port(eg_p)) {
+				struct net_device *br;
+
+				rcu_read_lock();
+				br = netdev_master_upper_dev_get_rcu(eg_p);
+				if (br && netif_is_bridge_master(br))
+					key.br_oif = br->ifindex;
+				rcu_read_unlock();
+			}
+		}
+		if (!neigh_dev_held && egress_dev &&
+		    netif_is_bond_slave(egress_dev)) {
+			struct net_device *bm, *nd = NULL;
+
+			rcu_read_lock();
+			bm = netdev_master_upper_dev_get_rcu(egress_dev);
+			if (bm && netif_is_bond_master(bm)) {
+				nd = bm;
+				if (key.vlan_edit_flags & FDO_VLANF_PUSH) {
+					u16 vid = ntohs(key.vlan_push_tci) &
+						  VLAN_VID_MASK;
+					struct net_device *vdev =
+						__vlan_find_dev_deep_rcu(bm,
+							key.vlan_push_tpid,
+							vid);
+
+					if (vdev)
+						nd = vdev;
+				}
+				dev_hold(nd);
+				neigh_dev = nd;
 				neigh_dev_held = true;
 			}
 			rcu_read_unlock();
@@ -6179,6 +6411,74 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 				 * O/H 0x05 carries only primary row 0 (no G4 UDP class). */
 				if (key.l4_proto == IPPROTO_UDP && !key.in_xfrm_id)
 					key.table_idx = fdo_hw_get_udp_class(pid);
+
+				{
+					struct net_device *phys_in =
+						is_vlan_dev(bind_dev) ?
+						vlan_dev_real_dev(bind_dev) :
+						bind_dev;
+
+					key.phys_iif = phys_in->ifindex;
+					if (netif_is_bridge_port(phys_in)) {
+						struct net_device *br;
+
+						rcu_read_lock();
+						br = netdev_master_upper_dev_get_rcu(phys_in);
+						if (br && netif_is_bridge_master(br))
+							key.br_iif = br->ifindex;
+						rcu_read_unlock();
+					}
+					if (!key.in_xfrm_id &&
+					    netif_is_bond_slave(phys_in)) {
+						struct net_device *peers[FDO_MAX_BOND_PEERS];
+						struct net_device *bm, *sdev;
+						struct list_head *iter;
+						unsigned int np = 0, pi;
+						u8 fam = is_v6 ? FDO_FAM_V6 : FDO_FAM_V4;
+
+						rcu_read_lock();
+						bm = netdev_master_upper_dev_get_rcu(phys_in);
+						if (bm && netif_is_bond_master(bm)) {
+							iter = &bm->adj_list.lower;
+							while ((sdev = netdev_next_lower_dev_rcu(bm, &iter)) != NULL) {
+								if (sdev == phys_in ||
+								    !netif_running(sdev) ||
+								    !netif_carrier_ok(sdev) ||
+								    np >= FDO_MAX_BOND_PEERS)
+									continue;
+								dev_hold(sdev);
+								peers[np++] = sdev;
+							}
+						}
+						rcu_read_unlock();
+
+						for (pi = 0; pi < np; pi++) {
+							u8 spid = 0;
+
+							sdev = peers[pi];
+							if (!fdo_dpaa_get_fman_port_id(sdev, &spid) &&
+							    spid != pid &&
+							    (fdo_hw_port_family_mask(spid) & fam)) {
+								enum fdo_hw_dir sdir =
+									(spid == winner) ?
+									FDO_HW_DIR_FWD :
+									FDO_HW_DIR_REV;
+
+								if (!fdo_hw_port_bind(spid, sdir, sdev) &&
+								    key.n_bond_peers < FDO_MAX_BOND_PEERS) {
+									u8 slot = key.n_bond_peers++;
+
+									key.bond_peer_pids[slot] = spid;
+									key.bond_peer_tidx[slot] =
+										(key.l4_proto == IPPROTO_UDP) ?
+										fdo_hw_get_udp_class(spid) : 0;
+									key.bond_peer_iifs[slot] = sdev->ifindex;
+								}
+							}
+							dev_put(sdev);
+						}
+					}
+				}
 			} else if (prc != -ENODEV && prc != -ERANGE) {
 				fdo_pr_dbg("flow_offload: REPLACE port-id resolve(%s) failed: %d\n",
 					   netdev_name(bind_dev), prc);
@@ -6515,12 +6815,13 @@ static DECLARE_DELAYED_WORK(fdo_stats_scan_work, fdo_stats_scan_fn);
 static bool fdo_stats_scan_stopped;
 
 /* Runs under fe_stats_lock and the caller's rcu_read_lock(): no sleeping,
- * no FMan PCD calls. */
+ * no FMan PCD calls. Multi-port bond ingress flows share fe_token across
+ * sibling port tables and bypass this single-slot cache. */
 static void fdo_stats_scan_record(void *arg, u64 fe_token, u64 packets, u64 bytes)
 {
 	struct fdo_flow *f = fdo_flow_by_token(arg, fe_token);
 
-	if (f) {
+	if (f && !f->key.n_bond_peers) {
 		WRITE_ONCE(f->hw_scan_packets, packets);
 		WRITE_ONCE(f->hw_scan_bytes, bytes);
 		smp_store_release(&f->hw_scan_jiffies, jiffies | 1);
@@ -6530,8 +6831,11 @@ static void fdo_stats_scan_record(void *arg, u64 fe_token, u64 packets, u64 byte
 /* Caller holds rcu_read_lock() and a looked-up @f. */
 static bool fdo_stats_scan_fresh(struct fdo_flow *f, u64 *packets, u64 *bytes)
 {
-	unsigned long at = smp_load_acquire(&f->hw_scan_jiffies);
+	unsigned long at;
 
+	if (f->key.n_bond_peers)
+		return false;
+	at = smp_load_acquire(&f->hw_scan_jiffies);
 	if (!at || !time_before(jiffies, at + FDO_STATS_SCAN_FRESH))
 		return false;
 	*packets = READ_ONCE(f->hw_scan_packets);
@@ -6615,11 +6919,14 @@ static bool fdo_fe_flow_refresh_hw_stats(struct fdo_flow_table *t, u64 cookie,
 	struct fdo_flow_key key;
 	u8 kbuf[FDO_FE_KEY_SIZE_DUAL];
 	u64 hw_pkts = 0, hw_bytes = 0;
+	u64 prim_pkts = 0, prim_bytes = 0;
+	u64 peer_pkts[FDO_MAX_BOND_PEERS] = {};
+	u64 peer_bytes[FDO_MAX_BOND_PEERS] = {};
 	struct fdo_flow *fl;
 	struct fman *fm;
 	u64 generation, fe_token;
 	bool cached;
-	u8 port_id, hw_port;
+	u8 port_id, hw_port, i;
 
 	*d_packets = 0;
 	*d_bytes = 0;
@@ -6643,11 +6950,11 @@ static bool fdo_fe_flow_refresh_hw_stats(struct fdo_flow_table *t, u64 cookie,
 	/* F-315: the per-flow read only when the batched scan has not
 	 * reported this record within FDO_STATS_SCAN_FRESH. */
 	if (!cached) {
+		u8 klen;
+
 		fm = fdo_hw_get_fman();
 		if (!fm)
 			return false;
-
-		u8 klen;
 
 		if (key.table_idx) {
 			fdo_fe_build_key_g4_udp(&key, kbuf);
@@ -6661,10 +6968,39 @@ static bool fdo_fe_flow_refresh_hw_stats(struct fdo_flow_table *t, u64 cookie,
 								kbuf, klen,
 								FMAN_PCD_FE_OWNER_FDO,
 								fe_token,
-								&hw_pkts,
-								&hw_bytes,
+								&prim_pkts,
+								&prim_bytes,
 								NULL) != 0)
 			return false;
+		hw_pkts = prim_pkts;
+		hw_bytes = prim_bytes;
+
+		for (i = 0; i < key.n_bond_peers && i < FDO_MAX_BOND_PEERS; i++) {
+			struct fdo_flow_key pkey = key;
+			u8 pkbuf[FDO_FE_KEY_SIZE_DUAL];
+			u8 pklen;
+
+			pkey.port_id = key.bond_peer_pids[i];
+			pkey.table_idx = key.bond_peer_tidx[i];
+			if (pkey.table_idx) {
+				fdo_fe_build_key_g4_udp(&pkey, pkbuf);
+				pklen = FDO_FE_KEY_SIZE_G4_UDP;
+			} else {
+				fdo_fe_build_key_dual(&pkey, pkbuf);
+				pklen = FDO_FE_KEY_SIZE_DUAL;
+			}
+			if (fman_pcd_fe_class_flow_get_stats_identified(
+					fm, pkey.port_id, pkey.table_idx,
+					pkbuf, pklen, FMAN_PCD_FE_OWNER_FDO,
+					fe_token, &peer_pkts[i],
+					&peer_bytes[i], NULL) == 0) {
+				hw_pkts += peer_pkts[i];
+				hw_bytes += peer_bytes[i];
+			}
+		}
+	} else {
+		prim_pkts = hw_pkts;
+		prim_bytes = hw_bytes;
 	}
 	if (key.in_xfrm_id) {
 		u64 shim = hw_pkts * VLAN_HLEN;
@@ -6684,27 +7020,126 @@ static bool fdo_fe_flow_refresh_hw_stats(struct fdo_flow_table *t, u64 cookie,
 	fl = fdo_flow_lookup(t, cookie);
 	if (fl && fl->hw_backed && fl->generation == generation &&
 	    fl->fe_token == fe_token) {
-		u32 rx_ifindex, tx_ifindex;
+		u32 rx_ifindex, tx_ifindex, phys_iif, phys_oif;
+		u64 d_prim_pkts = 0, d_prim_bytes = 0;
+		u64 d_peer_pkts[FDO_MAX_BOND_PEERS] = {};
+		u64 d_peer_bytes[FDO_MAX_BOND_PEERS] = {};
 
 		fdo_flow_set_hw_stats(fl, hw_pkts, hw_bytes,
 				      d_packets, d_bytes);
+		if (key.n_bond_peers) {
+			if (prim_pkts >= fl->primary_reported_packets) {
+				d_prim_pkts = prim_pkts - fl->primary_reported_packets;
+				d_prim_bytes = prim_bytes > fl->primary_reported_bytes ?
+					       prim_bytes - fl->primary_reported_bytes : 0;
+				fl->primary_reported_packets = prim_pkts;
+				fl->primary_reported_bytes = prim_bytes;
+			}
+			for (i = 0; i < key.n_bond_peers && i < FDO_MAX_BOND_PEERS; i++) {
+				if (peer_pkts[i] >= fl->bond_peer_reported_packets[i]) {
+					d_peer_pkts[i] = peer_pkts[i] -
+							 fl->bond_peer_reported_packets[i];
+					d_peer_bytes[i] = peer_bytes[i] >
+							  fl->bond_peer_reported_bytes[i] ?
+							  peer_bytes[i] -
+							  fl->bond_peer_reported_bytes[i] : 0;
+					fl->bond_peer_reported_packets[i] = peer_pkts[i];
+					fl->bond_peer_reported_bytes[i] = peer_bytes[i];
+				}
+			}
+		}
 		rx_ifindex = fl->key.iif;
 		tx_ifindex = fl->oif;
+		phys_iif = fl->key.phys_iif ? fl->key.phys_iif : rx_ifindex;
+		phys_oif = fl->key.oif_phys_ifindex ?
+			   fl->key.oif_phys_ifindex : tx_ifindex;
 		rcu_read_unlock();
 
 		/*
-		 * Design 2: attribute this poll's offloaded delta to the
-		 * flow's ingress interface (RX) and egress interface (TX).
-		 * Runs OUTSIDE RCU so the lazy xarray entry create inside
-		 * fdo_port_stats_add() may allocate with GFP_KERNEL.
-		 * Inbound steered IPsec already counted outer ESP on WAN RX.
+		 * Design 2 + Tier 1.2: attribute offloaded deltas to BOTH the
+		 * physical DPAA port(s) AND any distinct logical upper netdevs
+		 * (802.1Q VLAN vifs, PPPoE sessions, IRB bridge/SVI). Bond
+		 * masters are never directly credited because bond_get_stats()
+		 * already sums slave dev_get_stats().
 		 */
-		if (!key.in_xfrm_id)
-			fdo_port_stats_add(rx_ifindex, *d_packets, *d_bytes, 0, 0);
-		fdo_port_stats_add(tx_ifindex, 0, 0, *d_packets, *d_bytes);
+		if (!key.in_xfrm_id) {
+			if (key.n_bond_peers) {
+				fdo_port_stats_add(phys_iif, d_prim_pkts,
+						   d_prim_bytes, 0, 0);
+				for (i = 0; i < key.n_bond_peers &&
+					    i < FDO_MAX_BOND_PEERS; i++)
+					fdo_port_stats_add(key.bond_peer_iifs[i],
+							   d_peer_pkts[i],
+							   d_peer_bytes[i], 0, 0);
+			} else {
+				fdo_port_stats_add(phys_iif, *d_packets,
+						   *d_bytes, 0, 0);
+			}
+			if (rx_ifindex && rx_ifindex != phys_iif)
+				fdo_port_stats_add(rx_ifindex, *d_packets,
+						   *d_bytes, 0, 0);
+			if (key.logical_iif && key.logical_iif != phys_iif &&
+			    key.logical_iif != rx_ifindex)
+				fdo_port_stats_add(key.logical_iif, *d_packets,
+						   *d_bytes, 0, 0);
+			if (key.br_iif && key.br_iif != phys_iif &&
+			    key.br_iif != rx_ifindex)
+				fdo_port_stats_add(key.br_iif, *d_packets,
+						   *d_bytes, 0, 0);
+			if ((key.vlan_edit_flags & FDO_VLANF_PPPOE_STRIP) &&
+			    key.pppoe_session.session_ifindex > 0) {
+				u64 hdr = *d_packets *
+					  (22U + (key.pppoe_session.vid ? 4U : 0U));
+				u64 pbytes = *d_bytes > hdr ? *d_bytes - hdr : *d_bytes;
+
+				fdo_port_stats_add(key.pppoe_session.session_ifindex,
+						   *d_packets, pbytes, 0, 0);
+			}
+		}
+		fdo_port_stats_add(phys_oif, 0, 0, *d_packets, *d_bytes);
+		if (tx_ifindex && tx_ifindex != phys_oif)
+			fdo_port_stats_add(tx_ifindex, 0, 0, *d_packets, *d_bytes);
+		if (key.br_oif && key.br_oif != phys_oif &&
+		    key.br_oif != tx_ifindex)
+			fdo_port_stats_add(key.br_oif, 0, 0, *d_packets, *d_bytes);
+		if (key.nh_ifindex && key.nh_ifindex != phys_oif &&
+		    key.nh_ifindex != tx_ifindex && key.nh_ifindex != key.br_oif) {
+			struct net_device *nhd;
+			bool credit_nh = false;
+
+			rcu_read_lock();
+			nhd = dev_get_by_index_rcu(&init_net, key.nh_ifindex);
+			if (nhd && !netif_is_bond_master(nhd))
+				credit_nh = true;
+			rcu_read_unlock();
+			if (credit_nh)
+				fdo_port_stats_add(key.nh_ifindex, 0, 0,
+						   *d_packets, *d_bytes);
+		}
+		if ((key.vlan_edit_flags & FDO_VLANF_PPPOE_INSERT) &&
+		    key.pppoe_session.session_ifindex > 0) {
+			u64 hdr = *d_packets *
+				  (22U + (key.pppoe_session.vid ? 4U : 0U));
+			u64 pbytes = *d_bytes > hdr ? *d_bytes - hdr : *d_bytes;
+
+			fdo_port_stats_add(key.pppoe_session.session_ifindex,
+					   0, 0, *d_packets, pbytes);
+		}
 		/* Adaptive RX alignment: bytes per ingress port and edit class. */
-		if (!key.in_xfrm_id)
-			fdo_align_account(port_id, key.vlan_edit_flags, *d_bytes);
+		if (!key.in_xfrm_id) {
+			if (key.n_bond_peers) {
+				fdo_align_account(port_id, key.vlan_edit_flags,
+						  d_prim_bytes);
+				for (i = 0; i < key.n_bond_peers &&
+					    i < FDO_MAX_BOND_PEERS; i++)
+					fdo_align_account(key.bond_peer_pids[i],
+							  key.vlan_edit_flags,
+							  d_peer_bytes[i]);
+			} else {
+				fdo_align_account(port_id, key.vlan_edit_flags,
+						  *d_bytes);
+			}
+		}
 		return true;
 	}
 	rcu_read_unlock();
@@ -7632,14 +8067,26 @@ bool fdo_flow_policy_admission_fenced(void)
 
 static bool fdo_ifindex_uses_phys_rcu(u32 idx, int phys_ifindex)
 {
-	struct net_device *d;
+	struct net_device *d, *phys;
 
 	if (!idx || phys_ifindex <= 0)
 		return false;
 	if (idx == (u32)phys_ifindex)
 		return true;
 	d = dev_get_by_index_rcu(&init_net, idx);
-	return d && is_vlan_dev(d) && vlan_dev_real_dev(d)->ifindex == phys_ifindex;
+	if (!d)
+		return false;
+	if (is_vlan_dev(d)) {
+		d = vlan_dev_real_dev(d);
+		if (d->ifindex == phys_ifindex)
+			return true;
+	}
+	if (netif_is_bond_master(d)) {
+		phys = dev_get_by_index_rcu(&init_net, phys_ifindex);
+		if (phys && netdev_master_upper_dev_get_rcu(phys) == d)
+			return true;
+	}
+	return false;
 }
 
 static bool fdo_port_withdraw_sw_match(const struct flow_offload *flow,
@@ -7675,17 +8122,48 @@ static bool fdo_port_withdraw_sw_match(const struct flow_offload *flow,
 static u8 fdo_port_withdraw_pid = 0xff;
 static int fdo_port_withdraw_ifindex;
 
+static bool fdo_key_has_bond_peer_pid(const struct fdo_flow_key *key, u8 pid)
+{
+	u8 i;
+
+	if (pid == 0xff)
+		return false;
+	for (i = 0; i < key->n_bond_peers && i < FDO_MAX_BOND_PEERS; i++)
+		if (key->bond_peer_pids[i] == pid)
+			return true;
+	return false;
+}
+
+static bool fdo_key_has_bond_peer_iif(const struct fdo_flow_key *key,
+				      int ifindex)
+{
+	u8 i;
+
+	if (ifindex <= 0)
+		return false;
+	for (i = 0; i < key->n_bond_peers && i < FDO_MAX_BOND_PEERS; i++)
+		if (key->bond_peer_iifs[i] == (u32)ifindex)
+			return true;
+	return false;
+}
+
 static int fdo_port_withdraw_collect(struct fdo_flow *f, void *arg)
 {
 	bool match = false;
 
 	if (fdo_port_withdraw_pid != 0xff &&
-	    f->key.port_id == fdo_port_withdraw_pid) {
+	    (f->key.port_id == fdo_port_withdraw_pid ||
+	     fdo_key_has_bond_peer_pid(&f->key, fdo_port_withdraw_pid))) {
 		match = true;
 	} else if (fdo_port_withdraw_ifindex > 0) {
 		rcu_read_lock();
 		match = f->key.oif_phys_ifindex == (u32)fdo_port_withdraw_ifindex ||
+			f->key.phys_iif == (u32)fdo_port_withdraw_ifindex ||
+			fdo_key_has_bond_peer_iif(&f->key,
+						  fdo_port_withdraw_ifindex) ||
 			fdo_ifindex_uses_phys_rcu(f->key.iif,
+						  fdo_port_withdraw_ifindex) ||
+			fdo_ifindex_uses_phys_rcu(f->key.logical_iif,
 						  fdo_port_withdraw_ifindex) ||
 			fdo_ifindex_uses_phys_rcu(f->oif,
 						  fdo_port_withdraw_ifindex) ||
@@ -7705,10 +8183,15 @@ static void fdo_flow_pending_drop_port(u8 hw_port_id, int ifindex)
 	spin_lock_bh(&fdo_flow_pending_lock);
 	rcu_read_lock();
 	list_for_each_entry_safe(p, tmp, &fdo_flow_pending_list, node) {
-		bool match = (hw_port_id != 0xff && p->key.port_id == hw_port_id) ||
+		bool match = (hw_port_id != 0xff &&
+			      (p->key.port_id == hw_port_id ||
+			       fdo_key_has_bond_peer_pid(&p->key, hw_port_id))) ||
 			     (ifindex > 0 &&
 			      (p->key.oif_phys_ifindex == (u32)ifindex ||
+			       p->key.phys_iif == (u32)ifindex ||
+			       fdo_key_has_bond_peer_iif(&p->key, ifindex) ||
 			       fdo_ifindex_uses_phys_rcu(p->key.iif, ifindex) ||
+			       fdo_ifindex_uses_phys_rcu(p->key.logical_iif, ifindex) ||
 			       fdo_ifindex_uses_phys_rcu(p->oif, ifindex) ||
 			       fdo_ifindex_uses_phys_rcu(p->key.nh_ifindex, ifindex) ||
 			       fdo_ifindex_uses_phys_rcu(p->key.pppoe_session.ifindex,
@@ -8034,7 +8517,7 @@ static int fdo_flow_offload_setup_tc_block(struct net_device *dev,
 static void fdo_flow_offload_stats_cb(struct net_device *dev,
 				      struct rtnl_link_stats64 *hw)
 {
-	if (dev)
+	if (dev && net_eq(dev_net(dev), &init_net))
 		fdo_port_stats_get(dev->ifindex, hw);
 }
 

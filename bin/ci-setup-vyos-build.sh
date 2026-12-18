@@ -488,6 +488,13 @@ cp board/systemd/vyos-postinstall.service "$CHROOT/etc/systemd/system/vyos-posti
 mkdir -p "$CHROOT/usr/lib/tmpfiles.d"
 cp board/systemd/vyos-postinstall.tmpfiles "$CHROOT/usr/lib/tmpfiles.d/vyos-postinstall.conf"
 
+### Boot-confirmation + unattended 3-boot U-Boot auto-rollback rescue helper
+cp board/scripts/vyos-boot-confirm "$CHROOT/usr/local/bin/vyos-boot-confirm"
+chmod +x "$CHROOT/usr/local/bin/vyos-boot-confirm"
+cp board/systemd/vyos-boot-confirm.service "$CHROOT/etc/systemd/system/vyos-boot-confirm.service"
+cp board/systemd/vyos-boot-confirm.timer "$CHROOT/etc/systemd/system/vyos-boot-confirm.timer"
+cp board/systemd/vyos-boot-confirm-shutdown.service "$CHROOT/etc/systemd/system/vyos-boot-confirm-shutdown.service"
+
 ### Fan control: PID daemon (fan-pid) replaces lm-sensors fancontrol.
 ###
 ### fan-pid is a self-contained Python 3 multi-zone PID controller that

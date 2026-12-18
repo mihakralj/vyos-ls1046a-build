@@ -188,6 +188,11 @@ void fdo_port_stats_get(int ifindex, struct rtnl_link_stats64 *hw)
 	hw->tx_bytes   += fdo_port_ctr_delta(sum.tx_bytes, READ_ONCE(st->base.tx_bytes));
 }
 
+bool fdo_port_stats_present(int ifindex)
+{
+	return ifindex > 0 && xa_load(&fdo_port_stats_xa, ifindex) != NULL;
+}
+
 int fdo_stats_init(void)
 {
 	int i;

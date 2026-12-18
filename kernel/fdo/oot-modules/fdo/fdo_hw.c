@@ -3969,11 +3969,11 @@ int fdo_hw_l2_record(u8 hw_port_id, const u8 *key, u32 fqid, u8 act,
  * verified 2026-08-22). O(records in the port's table) under fe_stats_lock: for
  * the bridge ageing pass only, never a per-flow stats path. */
 int fdo_hw_l2_record_hits(u8 hw_port_id, const u8 *key, u64 fe_token,
-			  u64 *pkts)
+			  u64 *pkts, u64 *bytes_out)
 {
 	struct fdo_hw_pcd *h = fdo_hw_pcd_get();
 	u8 table_idx = 0;
-	u64 bytes;
+	u64 bytes = 0;
 	u32 ts;
 	int rc;
 
@@ -3991,6 +3991,8 @@ int fdo_hw_l2_record_hits(u8 hw_port_id, const u8 *key, u64 fe_token,
 							    &bytes, &ts) :
 		-ENODEV;
 	mutex_unlock(&h->lock);
+	if (!rc && bytes_out)
+		*bytes_out = bytes;
 	return rc;
 }
 

@@ -22,6 +22,7 @@ const struct nla_policy fdo_top_policy[FDO_ATTR_MAX + 1] = {
 [FDO_ATTR_POLICER]     = { .type = NLA_NESTED },
 [FDO_ATTR_PORT_ID]     = { .type = NLA_U8 },
 [FDO_ATTR_FAMILY_MASK] = { .type = NLA_U8 },
+[FDO_ATTR_PORT_STATS]  = { .type = NLA_NESTED },
 };
 
 const struct nla_policy fdo_fallback_policy[FDO_FALLBACK_ATTR_MAX + 1] = {
@@ -158,4 +159,22 @@ const struct nla_policy fdo_engage_op_policy[FDO_ATTR_FAMILY_MASK + 1] = {
 
 const struct nla_policy fdo_disengage_op_policy[FDO_ATTR_PORT_ID + 1] = {
 	[FDO_ATTR_PORT_ID] = { .type = NLA_U8 },
+};
+
+const struct nla_policy fdo_port_stats_policy[FDO_PORT_STATS_ATTR_MAX + 1] = {
+	[FDO_PORT_STATS_ATTR_IFINDEX]        = { .type = NLA_U32 },
+	[FDO_PORT_STATS_ATTR_IFNAME]         = { .type = NLA_NUL_STRING, .len = 15 },
+	[FDO_PORT_STATS_ATTR_HW_RX_PACKETS]  = { .type = NLA_U64 },
+	[FDO_PORT_STATS_ATTR_HW_RX_BYTES]    = { .type = NLA_U64 },
+	[FDO_PORT_STATS_ATTR_HW_TX_PACKETS]  = { .type = NLA_U64 },
+	[FDO_PORT_STATS_ATTR_HW_TX_BYTES]    = { .type = NLA_U64 },
+	[FDO_PORT_STATS_ATTR_CPU_RX_PACKETS] = { .type = NLA_U64 },
+	[FDO_PORT_STATS_ATTR_CPU_RX_BYTES]   = { .type = NLA_U64 },
+	[FDO_PORT_STATS_ATTR_CPU_TX_PACKETS] = { .type = NLA_U64 },
+	[FDO_PORT_STATS_ATTR_CPU_TX_BYTES]   = { .type = NLA_U64 },
+};
+EXPORT_SYMBOL_GPL(fdo_port_stats_policy);
+
+const struct nla_policy fdo_get_port_stats_op_policy[FDO_PORT_STATS_ATTR_IFINDEX + 1] = {
+	[FDO_PORT_STATS_ATTR_IFINDEX] = { .type = NLA_U32 },
 };
