@@ -399,7 +399,7 @@ jobs:
       - name: Upload pre-compile verification SARIF to GitHub Code Scanning
         if: always() && hashFiles('work/verify-report/merged.sarif') != ''
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: work/verify-report/merged.sarif
           category: precompile-assembled-${{ github.ref_name }}

@@ -190,7 +190,7 @@ jobs:
 
       - name: Upload SARIF to GitHub Security -> Code Scanning
         if: always() && hashFiles('work/verify-report/merged.sarif') != ''
-        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: work/verify-report/merged.sarif
           category: precompile-assembled-${{ github.ref_name }}
