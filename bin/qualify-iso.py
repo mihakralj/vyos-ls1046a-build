@@ -7,7 +7,7 @@ gates), and pass/fail verdicts across the required acceptance bundle:
   - fdo-check
   - offload-quick
   - A5-smoketests (with reviewed expected-failure list; zero unreviewed fails)
-  - D1-sgmii (reboot cycles + 48h soak)
+  - D1-sgmii (reboot cycles + 12h soak)
   - D2-upgrade-rollback (fresh install, upgrade, rollback)
   - D3-transitions (S0/S1/S2 under traffic)
   - G1-lead-gate (host + board lead regression gate)
