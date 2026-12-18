@@ -124,3 +124,23 @@ def test_blocked_port_by_suricata_stays_kernel_sw():
     assert p["owner"] == "kernel-sw"
     assert p["features"]["routed_unicast"] == "blocked"
     assert p["features"]["multicast"] == "unsupported"
+
+
+def test_fdo_check_capability_json_executes_and_validates():
+    import json
+    import subprocess
+
+    script = REPO_ROOT / "board" / "scripts" / "fdo-check"
+    chk = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, check=False)
+    assert chk.returncode == 0, chk.stderr
+    res = subprocess.run(
+        ["bash", str(script), "--capability-json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    doc = json.loads(res.stdout)
+    assert fc.validate_capability_document(doc) == []
+    assert doc["board_id"] == "ls1046a"
+    assert doc["backend"]["id"] == "fdo-dpaa1"

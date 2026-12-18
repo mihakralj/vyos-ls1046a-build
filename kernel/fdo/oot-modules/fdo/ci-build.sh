@@ -206,7 +206,7 @@ if ! MODINFO="$(readelf -p .modinfo "$OOT_DIR/fdo.ko")" ||
     echo "FATAL: could not read fdo.ko parameter metadata" >&2
     exit 1
 fi
-for fault in fault_cookie_nth fault_fe_add_tcp fault_fe_delete_tcp; do
+for fault in fault_cookie_nth fault_fe_add_tcp fault_fe_delete_tcp fault_sa_alloc_nth fault_fq_alloc_nth; do
     if grep -q "[[:space:]]parmtype=${fault}:" <<< "$MODINFO"; then
         [ "${KUNIT:-false}" = "true" ] || {
             echo "FATAL: production fdo.ko exposes $fault" >&2

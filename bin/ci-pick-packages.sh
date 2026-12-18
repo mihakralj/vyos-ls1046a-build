@@ -56,6 +56,18 @@ for deb_file in $deb_files; do
   cp "$deb_file" packages/
 done
 
+# T-FR-C1: optional local archive of feed-pinned .deb inputs so locked builds
+# remain reproducible even after upstream package feeds roll forward.
+if [ -n "${FEED_ARCHIVE_DIR:-}" ] && [ -d "${FEED_ARCHIVE_DIR}" ]; then
+  echo "### Staging archived feed .debs from ${FEED_ARCHIVE_DIR}"
+  while IFS= read -r -d '' arch_deb; do
+    base=$(basename "$arch_deb")
+    if [ ! -f "packages/$base" ]; then
+      cp "$arch_deb" "packages/$base"
+    fi
+  done < <(find "${FEED_ARCHIVE_DIR}" -maxdepth 2 -name '*.deb' -type f -print0)
+fi
+
 ls -alh packages
 
 ### Validate critical packages are present — no silent fallback to upstream

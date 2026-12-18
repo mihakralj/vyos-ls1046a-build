@@ -28,6 +28,64 @@
 
 set -u
 
+if [ "${1:-}" = "--capability-json" ]; then
+    exec python3 -c '
+import json, os, re, subprocess, sys
+from pathlib import Path
+for p in ("/usr/lib/python3/dist-packages/vyos",
+          str(Path(sys.argv[1]).resolve().parents[2] / "data/vyos-1x-files/python/vyos")):
+    if os.path.isdir(p) and p not in sys.path:
+        sys.path.insert(0, p)
+import frontier_capability as fc
+
+cfg = ""
+if os.access("/opt/vyatta/bin/vyatta-op-cmd-wrapper", os.X_OK):
+    cfg = subprocess.run(
+        ["/opt/vyatta/bin/vyatta-op-cmd-wrapper", "show", "configuration", "commands"],
+        capture_output=True, text=True, check=False,
+    ).stdout
+
+ks = {}
+for name in ("vlan_offload", "pppoe_offload", "nat44_offload", "nat66_offload",
+             "bridge_offload", "ipsec"):
+    p = Path(f"/sys/module/fdo/parameters/{name}")
+    if p.is_file():
+        ks[name] = p.read_text(encoding="utf-8").strip().lower() in ("y", "1", "true")
+
+ver = "?"
+vp = Path("/sys/module/fdo/version")
+if vp.is_file():
+    ver = vp.read_text(encoding="utf-8").strip()
+
+ports = []
+for dev in ("eth0", "eth1", "eth2", "eth3", "eth4"):
+    if not Path(f"/sys/class/net/{dev}").is_dir():
+        continue
+    fams = []
+    for fam in ("ipv4", "ipv6"):
+        if re.search(rf"^set interfaces ethernet {dev} offload {fam}$", cfg, re.M):
+            fams.append(fam)
+    vpp_owned = bool(re.search(rf"^set vpp settings interface {dev}\b", cfg, re.M))
+    ports.append(fc.build_fdo_port(dev, families=fams, killswitches=ks, vpp_owned=vpp_owned))
+
+doc = fc.build_capability_document(
+    board_id="ls1046a",
+    backend_id="fdo-dpaa1",
+    driver="fdo",
+    version=ver,
+    firmware="fman-ucode-210.10.1",
+    backend_state="active" if Path("/sys/module/fdo").is_dir() else "idle",
+    ports=ports,
+)
+errs = fc.validate_capability_document(doc)
+if errs:
+    for e in errs:
+        print(f"fdo-check: capability schema error: {e}", file=sys.stderr)
+    sys.exit(1)
+print(json.dumps(doc, indent=2, sort_keys=True))
+' "$0"
+fi
+
 if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then
     C_RST=$'\033[0m' C_BOLD=$'\033[1m' C_DIM=$'\033[2m'
     C_GREEN=$'\033[1;32m' C_YELLOW=$'\033[1;33m'
