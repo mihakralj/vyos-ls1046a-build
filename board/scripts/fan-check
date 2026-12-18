@@ -59,6 +59,7 @@ PWM_MAX=255
 # whatever fan the user plugged into each port) and continuously refines them,
 # publishing the live values to FLOOR_STATE_FILE. fan-check reads them from
 # there; a 0 means "unknown" (daemon not running / hasn't published yet).
+# shellcheck disable=SC2034
 FLOOR_STATE_FILE=/run/fan-pid/floors
 declare -A FAN_MIN_RUN=([1]=0 [2]=0)
 # RPM published by fan-pid. When fan-pid has switched the EMC2305 to RANGE=500
@@ -378,7 +379,7 @@ else
         # 1) fan-pid explicitly reported present=0
         # 2) fan-pid pinned floor at PWM_MAX with 0 RPM / no sample
         # 3) fan-pid not running (min_run=0) and tach reads 0 (no pulses on channel)
-        if [ "$fault" != "1" ] && { [ "$present" = "0" ] || { [ "$min_run" -eq "$PWM_MAX" ] && [ "$rpm" = "0" -o "$rpm" = "?" -o "${FAN_RPM[$channel]}" = "0" ]; } \
+        if [ "$fault" != "1" ] && { [ "$present" = "0" ] || { [ "$min_run" -eq "$PWM_MAX" ] && { [ "$rpm" = "0" ] || [ "$rpm" = "?" ] || [ "${FAN_RPM[$channel]}" = "0" ]; }; } \
            || { [ "$min_run" -eq 0 ] && [ "$rpm" = "0" ]; }; }; then
             printf "  Fan %-1d  %4s  %4s  %4s  %5s  %8s  %-5b  %b\n" \
                 "$channel" "-" "-" "-" "-" "-" "no" "${C_DIM}not present${C_RST}"

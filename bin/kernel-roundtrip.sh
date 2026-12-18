@@ -159,8 +159,10 @@ cmd_export() {
         die "Kernel branch $KERNEL_BRANCH not found — run 'import' first"
 
     local base; base=$(range_base)
-    local tmp=$(mktemp -d)
-    trap "rm -rf $tmp" EXIT
+    local tmp
+    tmp=$(mktemp -d)
+    # shellcheck disable=SC2064 # expand local tmp path eagerly before function returns
+    trap "rm -rf '$tmp'" EXIT
 
     # Export to temp directory first
     git format-patch --zero-commit --no-signature --no-numbered \

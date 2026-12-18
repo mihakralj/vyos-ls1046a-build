@@ -25,7 +25,7 @@ def _load_capability_module():
     try:
         from vyos import frontier_capability as mod
         return mod
-    except ImportError:
+    except ImportError as import_err:
         repo_mod = (
             Path(__file__).resolve().parents[2]
             / "python"
@@ -34,7 +34,7 @@ def _load_capability_module():
         )
         spec = importlib.util.spec_from_file_location("frontier_capability", repo_mod)
         if spec is None or spec.loader is None:
-            raise RuntimeError(f"Unable to load frontier_capability from {repo_mod}")
+            raise RuntimeError(f"Unable to load frontier_capability from {repo_mod}") from import_err
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         return mod
@@ -65,7 +65,12 @@ def load_capability_document(
     probe_cmd: Sequence[str] = ("/usr/local/bin/fdo-check", "--capability-json"),
 ) -> Dict[str, Any]:
     if input_json:
-        raw = json.loads(Path(input_json).read_text(encoding="utf-8"))
+        in_path = Path(input_json)
+        if ".." in in_path.parts:
+            raise ValueError("input_json path must not contain parent traversal segments")
+        resolved_in = in_path.resolve(strict=True)
+        with resolved_in.open("r", encoding="utf-8") as fh:
+            raw = json.load(fh)
         _validate_or_raise(cap_mod, raw)
         return raw
 

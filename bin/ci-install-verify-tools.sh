@@ -4,12 +4,12 @@
 # system Python packages. Works unprivileged on dev hosts and under sudo in CI.
 set -euo pipefail
 
-CACHE_BASE="${RUNNER_TOOL_CACHE:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}}"
+CACHE_BASE="${VERIFY_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}}"
 VERIFY_VENV="${VERIFY_VENV_DIR:-${CACHE_BASE}/vyos-verify-venv}"
 
-# Ensure shellcheck is installed when running as root on a fresh CI runner.
+# Ensure shellcheck is installed when running on a fresh CI runner.
 if ! command -v shellcheck >/dev/null 2>&1; then
-    if [ "$(id -u)" -eq 0 ] && command -v apt-get >/dev/null 2>&1; then
+    if [[ "$(id -u)" -eq 0 ]] && command -v apt-get >/dev/null 2>&1; then
         apt-get update -qq
         apt-get install -y --no-install-recommends shellcheck
     elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
@@ -21,8 +21,33 @@ if ! command -v shellcheck >/dev/null 2>&1; then
     fi
 fi
 
-# Ensure mergiraf is installed (needed by git apply --3way on drifted hunks).
-if ! command -v mergiraf >/dev/null 2>&1; then
+# Bootstrap isolated Python venv for ruff + semgrep (idempotent & cached).
+NEED_INSTALL=0
+if [[ ! -x "$VERIFY_VENV/bin/ruff" ]] || [[ ! -x "$VERIFY_VENV/bin/semgrep" ]]; then
+    NEED_INSTALL=1
+fi
+
+if [[ "$NEED_INSTALL" -eq 1 ]]; then
+    mkdir -p "$(dirname "$VERIFY_VENV")"
+    UV_BIN="$(command -v uv 2>/dev/null || true)"
+    if [[ -z "$UV_BIN" ]] && [[ -x "${HOME:-/nonexistent}/.local/bin/uv" ]]; then
+        UV_BIN="${HOME}/.local/bin/uv"
+    fi
+    if [[ -n "$UV_BIN" ]]; then
+        echo "### Bootstrapping verification venv via uv at $VERIFY_VENV" >&2
+        [[ -x "$VERIFY_VENV/bin/python" ]] || "$UV_BIN" venv -q "$VERIFY_VENV"
+        "$UV_BIN" pip install -q --python "$VERIFY_VENV/bin/python" "ruff>=0.8.0" "semgrep>=1.90.0"
+    else
+        echo "### Bootstrapping verification venv via python3 -m venv at $VERIFY_VENV" >&2
+        [[ -x "$VERIFY_VENV/bin/python3" ]] || python3 -m venv "$VERIFY_VENV"
+        "$VERIFY_VENV/bin/pip" install -q --upgrade pip
+        "$VERIFY_VENV/bin/pip" install -q "ruff>=0.8.0" "semgrep>=1.90.0"
+    fi
+fi
+
+# Ensure mergiraf is installed on PATH or inside $VERIFY_VENV/bin (needed by
+# git apply --3way whenever upstream vyos-build / vyos-1x hunks drift).
+if ! PATH="$VERIFY_VENV/bin:$PATH" command -v mergiraf >/dev/null 2>&1; then
     MERGIRAF_VERSION="v0.17.0"
     arch="$(uname -m)"
     case "$arch" in
@@ -30,16 +55,16 @@ if ! command -v mergiraf >/dev/null 2>&1; then
         x86_64|amd64)  tarball="mergiraf_x86_64-unknown-linux-gnu.tar.gz" ;;
         *) tarball="" ;;
     esac
-    if [ -n "$tarball" ]; then
-        mkdir -p "${CACHE_BASE}/bin"
+    if [[ -n "$tarball" ]]; then
+        mkdir -p "$VERIFY_VENV/bin"
         tmp="$(mktemp -d)"
-        curl -fsSL "https://codeberg.org/mergiraf/mergiraf/releases/download/${MERGIRAF_VERSION}/${tarball}" \
+        curl --proto '=https' --tlsv1.2 -fsSL \
+            "https://codeberg.org/mergiraf/mergiraf/releases/download/${MERGIRAF_VERSION}/${tarball}" \
             -o "$tmp/m.tar.gz"
         tar -xzf "$tmp/m.tar.gz" -C "$tmp"
-        install -m 0755 "$tmp"/mergiraf*/mergiraf "${CACHE_BASE}/bin/mergiraf" 2>/dev/null \
-            || install -m 0755 "$tmp/mergiraf" "${CACHE_BASE}/bin/mergiraf"
+        install -m 0755 "$tmp"/mergiraf*/mergiraf "$VERIFY_VENV/bin/mergiraf" 2>/dev/null \
+            || install -m 0755 "$tmp/mergiraf" "$VERIFY_VENV/bin/mergiraf"
         rm -rf "$tmp"
-        export PATH="${CACHE_BASE}/bin:$PATH"
     fi
 fi
 
@@ -50,32 +75,8 @@ if ! git config --get merge.mergiraf.driver >/dev/null 2>&1; then
     git config --global merge.mergiraf.recursive binary 2>/dev/null || true
 fi
 
-# Bootstrap isolated Python venv for ruff + semgrep (idempotent & cached).
-NEED_INSTALL=0
-if [ ! -x "$VERIFY_VENV/bin/ruff" ] || [ ! -x "$VERIFY_VENV/bin/semgrep" ]; then
-    NEED_INSTALL=1
-fi
-
-if [ "$NEED_INSTALL" -eq 1 ]; then
-    mkdir -p "$(dirname "$VERIFY_VENV")"
-    UV_BIN="$(command -v uv 2>/dev/null || true)"
-    if [ -z "$UV_BIN" ] && [ -x "${HOME:-/nonexistent}/.local/bin/uv" ]; then
-        UV_BIN="${HOME}/.local/bin/uv"
-    fi
-    if [ -n "$UV_BIN" ]; then
-        echo "### Bootstrapping verification venv via uv at $VERIFY_VENV" >&2
-        [ -x "$VERIFY_VENV/bin/python" ] || "$UV_BIN" venv -q "$VERIFY_VENV"
-        "$UV_BIN" pip install -q --python "$VERIFY_VENV/bin/python" "ruff>=0.8.0" "semgrep>=1.90.0"
-    else
-        echo "### Bootstrapping verification venv via python3 -m venv at $VERIFY_VENV" >&2
-        [ -x "$VERIFY_VENV/bin/python3" ] || python3 -m venv "$VERIFY_VENV"
-        "$VERIFY_VENV/bin/pip" install -q --upgrade pip
-        "$VERIFY_VENV/bin/pip" install -q "ruff>=0.8.0" "semgrep>=1.90.0"
-    fi
-fi
-
 # Print resolved bin dir on stdout when --print-bin is passed.
-if [ "${1:-}" = "--print-bin" ]; then
+if [[ "${1:-}" == "--print-bin" ]]; then
     printf '%s\n' "$VERIFY_VENV/bin"
 else
     echo "shellcheck: $(shellcheck --version | awk '/^version:/ {print $2}')"

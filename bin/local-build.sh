@@ -191,7 +191,7 @@ KVER_FOR_CLONE="${KERNEL_VERSION:-$(awk -F'"' '/^[[:space:]]*kernel_version[[:sp
 [ -n "$KVER_FOR_CLONE" ] || KVER_FOR_CLONE="$(. ./versions.lock && echo "$KERNEL_VERSION")"
 step "Clone Linux Kernel (git repo, not tarball)" bash bin/clone-kernel.sh "$KVER_FOR_CLONE"
 
-if [ "${SKIP_VERIFY:-0}" != "1" ]; then
+if [[ "${SKIP_VERIFY:-0}" != "1" ]]; then
   step "Verify assembled post-patch sources (pre-compile gate)" bash bin/verify-assembled.sh
 fi
 
@@ -199,7 +199,8 @@ step "Build image packages" bash bin/ci-build-packages.sh
 step "Pick packages" bash bin/ci-pick-packages.sh
 step "Install extra packages" bash bin/ci-install-extra-packages.sh
 
-export BUILD_VERSION="$(grep '^build_version=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)"
+BUILD_VERSION="$(grep '^build_version=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)"
+export BUILD_VERSION
 echo "BUILD_VERSION=$BUILD_VERSION"
 step "Build VyOS ISO" bash bin/ci-build-iso.sh
 

@@ -189,9 +189,8 @@ fi
 # U-Boot boots via booti (not bootefi) so no EFI runtime is present.
 # grub-install --uefi-secure-boot calls efibootmgr which fails with exit 1
 # when /sys/firmware/efi does not exist.
-find vyos-build -name '*.py' -exec \
-  grep -l 'uefi.secure.boot' {} \; | \
-  xargs -r sed -i "s/'--uefi-secure-boot'[,]\?//g"
+(grep -rlZ --include='*.py' 'uefi.secure.boot' vyos-build || true) | \
+  xargs -0 -r sed -i "s/'--uefi-secure-boot'[,]\?//g"
 
 ### LS1046A console: force ttyS0 (8250 UART at 0x21c0500) everywhere.
 #

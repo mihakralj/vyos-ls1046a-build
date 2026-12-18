@@ -13,7 +13,7 @@ ASSEMBLED_DIR="${REPO_ROOT}/work/assembled"
 SONAR_DIR="${REPO_ROOT}/work/sonar-staged"
 VERIFY_SYNTAX=0
 
-while [ "$#" -gt 0 ]; do
+while [[ "$#" -gt 0 ]]; do
     case "$1" in
         --assembled-dir)
             ASSEMBLED_DIR="${2:?--assembled-dir requires DIR}"
@@ -38,13 +38,13 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-[ -f "$ASSEMBLED_DIR/assembly-manifest.json" ] || {
+[[ -f "$ASSEMBLED_DIR/assembly-manifest.json" ]] || {
     echo "ERROR: $ASSEMBLED_DIR/assembly-manifest.json missing; run bin/assemble-sources.sh first" >&2
     exit 1
 }
 
 KDIR="$ASSEMBLED_DIR/linux"
-[ -d "$KDIR/.git" ] || {
+[[ -d "$KDIR/.git" ]] || {
     echo "ERROR: assembled linux tree missing at $KDIR" >&2
     exit 1
 }
@@ -52,7 +52,7 @@ KDIR="$ASSEMBLED_DIR/linux"
 # ── 1. Ensure kernel generated headers & prepare targets exist ─────────
 CC_BIN="gcc"
 cross_args=()
-if [ "$(uname -m)" != "aarch64" ] && [ "$(uname -m)" != "arm64" ]; then
+if [[ "$(uname -m)" != "aarch64" ]] && [[ "$(uname -m)" != "arm64" ]]; then
     cross_prefix="${CROSS_COMPILE:-aarch64-linux-gnu-}"
     cross_args=("CROSS_COMPILE=${cross_prefix}")
     if command -v "${cross_prefix}gcc" >/dev/null 2>&1; then
@@ -60,7 +60,7 @@ if [ "$(uname -m)" != "aarch64" ] && [ "$(uname -m)" != "arm64" ]; then
     fi
 fi
 
-if [ -f "$ASSEMBLED_DIR/linux-verify-assembled.config" ] && [ ! -f "$KDIR/.config" ]; then
+if [[ -f "$ASSEMBLED_DIR/linux-verify-assembled.config" ]] && [[ ! -f "$KDIR/.config" ]]; then
     cp "$ASSEMBLED_DIR/linux-verify-assembled.config" "$KDIR/.config"
 fi
 echo "### Running make olddefconfig prepare on $KDIR (CC=$CC_BIN)"

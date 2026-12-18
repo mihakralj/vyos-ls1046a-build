@@ -27,7 +27,7 @@ ignore_packages=(amazon-cloudwatch-agent amazon-ssm-agent xen-guest-agent)
 
 for package in $packages; do
   [ ! -d "$package" ] && continue
-  [[ " ${ignore_packages[@]} " =~ " ${package} " ]] && continue
+  [[ " ${ignore_packages[*]} " == *" ${package} "* ]] && continue
   cd "$package"
 
   [ "$package" == "keepalived" ] && apt-get install -y libsnmp-dev

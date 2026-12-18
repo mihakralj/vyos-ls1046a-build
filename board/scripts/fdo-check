@@ -134,8 +134,10 @@ if command -v journalctl >/dev/null 2>&1; then
     KLOG=$(journalctl -b -k -o cat --no-pager 2>/dev/null || true)
 fi
 
+# shellcheck disable=SC2034
 CONFIG_CMDS=''
 if command -v cli-shell-api >/dev/null 2>&1; then
+    # shellcheck disable=SC2034
     CONFIG_CMDS=$(cli-shell-api showCfg --show-active-only interfaces 2>/dev/null || true)
 fi
 # The command-form output is easier and authoritative for flowtable membership.

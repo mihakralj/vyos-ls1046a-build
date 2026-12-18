@@ -113,7 +113,7 @@ def main():
         (work / "nf_work_fns.h").write_text(work_fns)
         (work / "nft_flow_route.h").write_text(route_fn)
 
-        binary = work / "nf-flow-revocation"
+        first_binary = work / "nf-flow-revocation"
         cflags = [
             "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
             "-Wno-unused-parameter", "-Wno-unused-function",
@@ -121,7 +121,7 @@ def main():
         if args.sanitize:
             cflags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
         rc = 0
-        for harness, binary in ((HARNESS, binary), (ROUTE_HARNESS, work / "nft-flow-route-xfrm")):
+        for harness, binary in ((HARNESS, first_binary), (ROUTE_HARNESS, work / "nft-flow-route-xfrm")):
             subprocess.run(
                 [*shlex.split(os.environ.get("HOSTCC", "cc")),
                  *cflags, "-I", str(work), str(harness), "-o", str(binary)],

@@ -100,7 +100,7 @@ KDIR="$WORK_DIR/linux-$KVER"
 # look broken. Re-initialise from scratch in that case.
 _baseline_ok=0
 if [[ -d "$KDIR/.git" ]]; then
-    if git -C "$KDIR" rev-parse --verify -q HEAD^{commit} >/dev/null 2>&1; then
+    if git -C "$KDIR" rev-parse --verify -q 'HEAD^{commit}' >/dev/null 2>&1; then
         _baseline_ok=1
     else
         warn "stale .git in $KDIR (no commit) — re-initialising"

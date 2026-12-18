@@ -49,7 +49,8 @@ mkdir -p packages
 rm -f packages/*.deb
 
 for deb_file in $deb_files; do
-  if [[ " ${ignore_packages[@]} " =~ " $(basename "$deb_file" | cut -d_ -f1) " ]]; then
+  pkg_name="$(basename "$deb_file" | cut -d_ -f1)"
+  if [[ " ${ignore_packages[*]} " == *" ${pkg_name} "* ]]; then
     echo "ignore $deb_file"
     continue
   fi

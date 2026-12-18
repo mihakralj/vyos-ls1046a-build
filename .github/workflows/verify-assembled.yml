@@ -1,8 +1,9 @@
 name: Pre-compile assembled source verification
 
 # Assembles the complete post-patch, pre-compile source trees (linux + fdo.ko,
-# vyos-1x, vyos-build + includes.chroot) on free GitHub-hosted ARM64 runners
-# without waking the Azure self-hosted build VM, then runs:
+# vyos-1x, vyos-build + includes.chroot) on the self-hosted ARM64 Cobalt-100
+# runner (`ARM64-runner2`, reusing its warm kernel/upstream git caches), then
+# runs:
 #   - ShellCheck (repo scripts + assembled chroot/hooks)
 #   - Ruff (repo Python + assembled vyos-1x & chroot Python)
 #   - Semgrep CE (--baseline-commit verify-base + .semgrep/ls1046a.yaml + registry packs)
@@ -43,7 +44,7 @@ on:
         type: string
         default: 'us'
       baseline_ref:
-        description: 'Optional baseline git ref override (default: origin/main on rolling, HEAD^1 on main)'
+        description: 'Optional baseline git ref override (default: origin/main on rolling/trixie, HEAD^1 on main)'
         type: string
         default: ''
       pinned:
@@ -56,44 +57,79 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Ensure the self-hosted Cobalt-100 runner (`ARM64-runner2`) is online; skips
+  # Azure Login in ~2s whenever the VM is already running. Never deallocates VM.
+  start-vm:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ secrets.RUNNER_PAT || secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      RUNNER_LABEL: ARM64-runner2
+    steps:
+      - name: Check runner status (fast path)
+        id: probe
+        run: |
+          set -u
+          status=$(gh api "repos/${GH_REPO}/actions/runners" \
+            --jq ".runners[]? | select(.name==\"ARM64-runner2\") | .status" \
+            2>/dev/null | head -1 || true)
+          echo "Runner '${RUNNER_LABEL}' status: '${status:-<unknown>}'"
+          if [[ "$status" == "online" ]]; then
+            echo "online=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "online=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Azure Login
+        if: steps.probe.outputs.online != 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Start VM (async)
+        if: steps.probe.outputs.online != 'true'
+        run: |
+          az vm start \
+            --resource-group arm64-runner-group \
+            --name ARM64-runner2 \
+            --no-wait
+
+      - name: Wait for self-hosted runner to come online
+        if: steps.probe.outputs.online != 'true'
+        run: |
+          set -u
+          probe=$(gh api "repos/${GH_REPO}/actions/runners" 2>&1 || true)
+          if ! echo "$probe" | grep -q '"runners"'; then
+            sleep 45
+            exit 0
+          fi
+          deadline=$(( $(date +%s) + 300 ))
+          while [[ "$(date +%s)" -lt "$deadline" ]]; do
+            status=$(gh api "repos/${GH_REPO}/actions/runners" \
+              --jq ".runners[]? | select(.name==\"ARM64-runner2\") | .status" \
+              | head -1 || true)
+            if [[ "$status" == "online" ]]; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Timed out waiting for runner '${RUNNER_LABEL}' to come online"
+          exit 1
+
   verify:
-    runs-on: ubuntu-24.04-arm
+    needs: start-vm
+    runs-on: ARM64-runner2
     permissions:
       contents: read
       security-events: write
       id-token: write  # required for SonarQube Cloud OIDC secretless authentication
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           lfs: true
-
-      - name: Install host prerequisites (ShellCheck, clang, flex/bison for Kconfig)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            shellcheck clang flex bison bc libssl-dev python3-venv python3-tomli jq rsync curl ca-certificates gpg dirmngr
-
-      - name: Cache verification virtualenv, SonarScanner, & upstream git mirrors
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/vyos-verify-venv
-            ~/.cache/vyos-verify-git
-            ~/.sonar/cache
-          key: vyos-verify-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('versions.lock', 'bin/ci-install-verify-tools.sh') }}
-          restore-keys: |
-            vyos-verify-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Install CodeRabbit CLI (when CODERABBIT_KEY is configured)
-        env:
-          HAS_CR_KEY: ${{ secrets.CODERABBIT_KEY != '' }}
-          WANT_CR: ${{ github.event_name != 'workflow_dispatch' || inputs.coderabbit }}
-        run: |
-          if [ "$HAS_CR_KEY" = "true" ] && [ "$WANT_CR" = "true" ]; then
-            curl -fsSL https://cli.coderabbit.ai/install.sh | sh
-            echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
-          fi
 
       - name: Assemble final post-patch sources and run verification suite
         env:
@@ -104,20 +140,21 @@ jobs:
           INPUT_BASELINE: ${{ inputs.baseline_ref }}
           INPUT_PINNED: ${{ inputs.pinned }}
         run: |
+          export PATH="${HOME}/.local/bin:${PATH}"
           ARGS=(
             --semgrep-registry
             --report-dir "${GITHUB_WORKSPACE}/work/verify-report"
           )
-          if [ "$WANT_SONAR" = "true" ]; then
+          if [[ "$WANT_SONAR" == "true" ]]; then
             ARGS+=(--prepare-sonar)
           fi
-          if [ "$INPUT_PINNED" = "true" ]; then
+          if [[ "$INPUT_PINNED" == "true" ]]; then
             ARGS+=(--pinned)
           fi
-          if [ -n "$INPUT_BASELINE" ]; then
+          if [[ -n "$INPUT_BASELINE" ]]; then
             ARGS+=(--baseline-ref "$INPUT_BASELINE")
           fi
-          if [ -n "${CODERABBIT_KEY:-}" ] && [ "$WANT_CR" = "true" ]; then
+          if [[ -n "${CODERABBIT_KEY:-}" ]] && [[ "$WANT_CR" == "true" ]]; then
             ARGS+=(--coderabbit)
           fi
           bash bin/verify-assembled.sh "${ARGS[@]}"
@@ -126,7 +163,7 @@ jobs:
         id: sonar_auth
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
         continue-on-error: true
-        uses: SonarSource/sonarqube-auth-action@v1
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1
         with:
           sonar-region: ${{ inputs.sonar_region || 'us' }}
 
@@ -134,7 +171,7 @@ jobs:
         id: sonar_scan
         if: ${{ (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) && steps.sonar_auth.outcome == 'success' }}
         continue-on-error: true
-        uses: SonarSource/sonarqube-scan-action@v9
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9
         with:
           args: >
             -Dsonar.organization=${{ steps.sonar_auth.outputs.organization || 'mihakralj' }}
@@ -149,19 +186,19 @@ jobs:
           {
             echo ""
             echo "> [!WARNING]"
-            echo "> **SonarQube Cloud scan skipped or failed** (auth=\`${{ steps.sonar_auth.outcome }}\`, scan=\`${{ steps.sonar_scan.outcome }}\`). Verify Secretless Analysis is enabled in Organization Settings and **Automatic Analysis is turned OFF** under \`Project -> Administration -> Analysis Method\` on https://sonarqube.us/project/analysis_method?id=mihakralj_vyos-ls1046a-build."
+            echo "> **SonarQube Cloud CI scan skipped or failed** (auth=\`${{ steps.sonar_auth.outcome }}\`, scan=\`${{ steps.sonar_scan.outcome }}\`). Verify Secretless Analysis is enabled in Organization Settings and **Automatic Analysis is turned OFF** under \`Project -> Administration -> Analysis Method\` on https://sonarqube.us/project/analysis_method?id=mihakralj_vyos-ls1046a-build."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload SARIF to GitHub Security -> Code Scanning
         if: always() && hashFiles('work/verify-report/merged.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
         with:
           sarif_file: work/verify-report/merged.sarif
           category: precompile-assembled-${{ github.ref_name }}
 
       - name: Upload verification report artifact
         if: always() && hashFiles('work/verify-report/summary.md') != ''
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: verify-report-${{ github.ref_name }}-${{ github.run_number }}
           path: work/verify-report/

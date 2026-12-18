@@ -84,7 +84,7 @@ def strip_mcp_secrets(config_tree):
         strip_private(config_tree, secret_only)
         return config_tree
     except Exception as e:
-        LOG.warning('secret-only redaction failed (%s); '
+        LOG.warning('secret-only redaction failed (%s); '  # nosemgrep: python-logger-credential-disclosure
                     'falling back to full redaction', e)
         # config_tree may be partially modified; a full pass is idempotent for
         # already-redacted nodes and closes anything the partial pass missed.

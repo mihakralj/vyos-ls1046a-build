@@ -94,6 +94,7 @@ export ARCH CROSS_COMPILE
 # ── Layout invariants ──────────────────────────────────────────────────
 COMMON_DIR="$REPO_ROOT/kernel/common"
 FILES_DIR="$COMMON_DIR/files"
+# shellcheck disable=SC2034
 INJECT_DIR="$FILES_DIR/inject"
 
 [[ -d "$COMMON_DIR/patches" ]] || err "missing $COMMON_DIR/patches"

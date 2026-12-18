@@ -176,7 +176,7 @@ cp "$SRC/debian/changelog" "$VICI_SRC/debian/"
   cd "$VICI_SRC"
   dpkg-buildpackage -uc -us -tc -b -d
 )
-cp "$SRC/src/libcharon/plugins/vici"/python3-vici_"${STRONGSWAN_PKG_VER}"_all.deb "$WORK_DIR/"
+cp "$SRC/src/libcharon/plugins/vici/python3-vici_${STRONGSWAN_PKG_VER}_all.deb" "$WORK_DIR/"
 
 ### 5. Stage, verify, cache, and copy into $DEST_DIR
 STAGE="$WORK_DIR/out"

@@ -288,7 +288,7 @@ def dump_kg_scheme(fr, s, force=False):
     if not force and en == 0 and mv == 0 and data["kgse_spc"] == 0:
         return False  # empty slot
     print(f"\n=== KG scheme {s} {'[ACTIVE]' if en else '[disabled]'} ===")
-    for name, off, doc in SCHEME_FIELDS:
+    for name, _off, doc in SCHEME_FIELDS:
         val = data[name]
         line = f"  {name:14s} = 0x{val:08x}"
         if name == "kgse_mode":
