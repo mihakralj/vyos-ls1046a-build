@@ -80,7 +80,9 @@ pytest -p pytester -q --noconftest \
   tests/test_t_oa_d4_wgfp_wedge_guard.py \
   tests/test_w3_1_dscp_pcp.py \
   tests/test_w3_2_qinq.py \
-  tests/test_w3_4_pppoe_bridge.py
+  tests/test_w3_3_tunnels.py \
+  tests/test_w3_4_pppoe_bridge.py \
+  tests/test_w3_5_multicast.py
 pytest -p pytester -q --noconftest \
   tests/_harness_tests.py \
   -k "not test_dhcp_options_preserve_authoritative_isolated_server"

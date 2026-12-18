@@ -112,5 +112,14 @@ def test_isolated_alloc_faults_leave_zero_leaks_and_zero_in_hw():
 
 def test_ci_build_forbids_debug_fault_knobs_in_production_module():
     ci_build = (REPO_ROOT / "kernel" / "fdo" / "oot-modules" / "fdo" / "ci-build.sh").read_text(encoding="utf-8")
-    for knob in ("fault_cookie_nth", "fault_fe_add_tcp", "fault_fe_delete_tcp"):
+    xfrm_c = (REPO_ROOT / "kernel" / "fdo" / "oot-modules" / "fdo" / "fdo_xfrm.c").read_text(encoding="utf-8")
+    for knob in (
+        "fault_cookie_nth",
+        "fault_fe_add_tcp",
+        "fault_fe_delete_tcp",
+        "fault_sa_alloc_nth",
+        "fault_fq_alloc_nth",
+    ):
         assert knob in ci_build
+    assert "fdo_fault_sa_alloc_nth" in xfrm_c
+    assert "fdo_fault_fq_alloc_nth" in xfrm_c

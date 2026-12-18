@@ -493,12 +493,39 @@ drop:
 	return qman_cb_dqrr_consume;
 }
 
+#ifdef CONFIG_NET_FDO_DEBUG_FS
+/*
+ * P0-6 (T-M6-A4) debug-only fault injection: fail every Nth SA or FQ
+ * allocation (0 = off). Production builds reject these parameters in
+ * kernel/fdo/oot-modules/fdo/ci-build.sh.
+ */
+static unsigned int fdo_fault_sa_alloc_nth;
+module_param_named(fault_sa_alloc_nth, fdo_fault_sa_alloc_nth, uint, 0600);
+MODULE_PARM_DESC(fault_sa_alloc_nth,
+		 "Debug only: fail every Nth IPsec SA allocation (0=off)");
+static atomic_t fdo_fault_sa_alloc_cnt = ATOMIC_INIT(0);
+
+static unsigned int fdo_fault_fq_alloc_nth;
+module_param_named(fault_fq_alloc_nth, fdo_fault_fq_alloc_nth, uint, 0600);
+MODULE_PARM_DESC(fault_fq_alloc_nth,
+		 "Debug only: fail every Nth IPsec steer FQ allocation (0=off)");
+static atomic_t fdo_fault_fq_alloc_cnt = ATOMIC_INIT(0);
+#endif
+
 static int fdo_steer_fq(struct qman_fq *fq, u32 flags, u16 channel, u64 ctx_a, u32 ctx_b,
 			bool use_cgr, u8 cgid)
 {
 	struct qm_mcc_initfq opts = {};
 	int ret;
 
+#ifdef CONFIG_NET_FDO_DEBUG_FS
+	{
+		unsigned int nth = READ_ONCE(fdo_fault_fq_alloc_nth);
+
+		if (nth && !(atomic_inc_return(&fdo_fault_fq_alloc_cnt) % nth))
+			return -ENOMEM;
+	}
+#endif
 	ret = qman_create_fq(0, QMAN_FQ_FLAG_DYNAMIC_FQID | QMAN_FQ_FLAG_NO_ENQUEUE | flags, fq);
 	if (ret)
 		return ret;
@@ -2033,6 +2060,14 @@ static int fdo_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 		     STEER_BUF_SIZE - CAAM_ESP_HEADROOM - ETH_HLEN - 128U);
 	BUILD_BUG_ON(FDO_IPSEC_MAX_WAN_MTU !=
 		     STEER_BUF_SIZE - CAAM_ESP_HEADROOM - ETH_HLEN - VLAN_HLEN);
+#ifdef CONFIG_NET_FDO_DEBUG_FS
+	{
+		unsigned int nth = READ_ONCE(fdo_fault_sa_alloc_nth);
+
+		if (nth && !(atomic_inc_return(&fdo_fault_sa_alloc_cnt) % nth))
+			return -ENOMEM;
+	}
+#endif
 	sa = kzalloc(sizeof(*sa), GFP_KERNEL);
 	if (!sa)
 		return -ENOMEM;
