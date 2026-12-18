@@ -110,14 +110,14 @@ EEE (802.3az) on 10G; VLAN single+double-tag detect; full RMON/MIB-II stats; mag
 
 A separate **256-byte** timer block feeds precise ingress/egress timestamps to **all** MAC instances —
 PTP, and the timestamp source FMan can stamp into the frame's internal context. Relevant if the board
-ever does boundary/transparent-clock or hardware timestamping; not on the ASK2 critical path but
+ever does boundary/transparent-clock or hardware timestamping; not on the FDO critical path but
 available.
 
 ---
 
 ## 4. Board port map (LS1046A board)
 
-Reconciling silicon MACs → Linux netdevs (ASK2 spec §2.3). The SoC has 8 mEMACs wired on the board to
+Reconciling silicon MACs → Linux netdevs (FDO spec §2.3). The SoC has 8 mEMACs wired on the board to
 5 front ports; the two **offline ports** are FMan OH ports (no MAC — see [`fman.md`](fman.md)):
 
 | netdev | MAC | PHY/lane |
@@ -132,14 +132,14 @@ Reconciling silicon MACs → Linux netdevs (ASK2 spec §2.3). The SoC has 8 mEMA
 
 ---
 
-## 5. ASK2 relevance
+## 5. FDO relevance
 
-| Layer | ASK2 impact |
+| Layer | FDO impact |
 |---|---|
 | `0x1133` MAC↔lane | fixes which netdev is which MAC — drives PCD port wiring |
-| XFI vs KR | mainline = fixed XFI; KR (AN12572) is OOT, out of ASK2 scope |
+| XFI vs KR | mainline = fixed XFI; KR (AN12572) is OOT, out of FDO scope |
 | `IF_MODE` SW-set | DTS/PHY init must set interface mode; not auto |
-| OH ports OP1/OP2 | the reinject + flood ports ASK2 PCD/replicator target |
+| OH ports OP1/OP2 | the reinject + flood ports FDO PCD/replicator target |
 | 1588 | available for HW timestamp if ever needed |
 
 *Related: [`fman.md`](fman.md) (MAC↔FMan port IDs, OH ports), [`soc-integration.md`](soc-integration.md)

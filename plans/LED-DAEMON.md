@@ -26,8 +26,11 @@ hardware and the same `trigger=none` convention:
    6- or 8-hex, `off`), all animated by a baked-in 200 ms fade.
    Calling it with **no arguments** prints the current LED state.
    Implementation-grade spec in [Part 1](#part-1--led--manual-cli).
-2. **`monoledd`** — autonomous load-driven daemon (not implemented
-   yet). 16-step black-body / iron colour ramp tied to NIC throughput.
+2. **`monoledd`** — autonomous load-driven daemon (implemented in
+   `board/scripts/monoledd`, `board/systemd/monoledd.service`,
+   `board/systemd/monoledd.tmpfiles`, `board/scripts/10-lp5812-monoledd.rules`,
+   and `data/vyos-1x-files/python/vyos/led_control.py`). 16-step black-body /
+   iron colour ramp tied to NIC throughput.
    Plan-grade spec in [Part 2](#part-2--monoledd--autonomous-daemon).
 
 They share **mutual exclusion semantics**: `monoledd` claims the LED
@@ -384,8 +387,8 @@ silent on those ports and the daemon will need to read the VPP stats
 segment. Out of scope for v1; flagged here so the future-proofing
 isn't a surprise.
 
-**Caveats — ASK fast-path.** Conntrack-offloaded flows that go
-through the ASK2 offloaded paths still pass through the netdev TX/RX
+**Caveats — FDO fast-path.** Conntrack-offloaded flows that go
+through the FDO offloaded paths still pass through the netdev TX/RX
 path on their way in/out of the box, so the byte counters reflect
 them. The fast-path bypasses *protocol stack* CPU work, not the
 netdev counters.

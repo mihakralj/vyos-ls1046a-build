@@ -1,0 +1,205 @@
+rules:
+  - id: ls1046a-merge-conflict-marker
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      Unresolved 3-way merge / Mergiraf conflict marker left in assembled source.
+      Refresh the drifted patch against the canonical tree.
+    pattern-regex: '(?m)^(<{7}\s|>{7}\s)'
+
+  - id: ls1046a-private-key-material
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      Private key material detected in staged source or chroot tree. Private keys
+      (MOK.key, minisign secret keys, SSH keys) must never ship in the repo or ISO.
+    paths:
+      exclude:
+        - "*test*"
+        - "*.semgrep*"
+    pattern-regex: '(-----BEGIN (RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----|untrusted comment: minisign encrypted secret key)'
+
+  - id: ls1046a-fman-little-endian-mmio
+    languages: [c]
+    severity: WARNING
+    message: >-
+      FMan CCSR registers and MURAM descriptors on LS1046A are big-endian; use
+      ioread32be()/iowrite32be() instead of little-endian MMIO accessors.
+    paths:
+      include:
+        - "*fman*"
+        - "*drivers/net/fdo/*"
+        - "*oot-modules/fdo/*"
+    pattern-either:
+      - pattern: readl($ADDR)
+      - pattern: writel($VAL, $ADDR)
+      - pattern: readl_relaxed($ADDR)
+      - pattern: writel_relaxed($VAL, $ADDR)
+      - pattern: ioread32($ADDR)
+      - pattern: iowrite32($VAL, $ADDR)
+      - pattern: ioread16($ADDR)
+      - pattern: iowrite16($VAL, $ADDR)
+
+  - id: ls1046a-fman-raw-extc-inv0-bypass
+    languages: [c]
+    severity: WARNING
+    message: >-
+      Direct write to fmfp_extc bypasses fman_fpm_extc_sync() global INV0
+      serialization (F-293) and risks poisoning FMan on sync timeout.
+    paths:
+      include:
+        - "*fman_pcd*"
+        - "*drivers/net/fdo/*"
+        - "*oot-modules/fdo/*"
+      exclude:
+        - "*fman.c"
+    pattern: iowrite32be($VAL, &$REGS->fmfp_extc)
+
+  - id: ls1046a-kernel-sleep-in-rcu-read-lock
+    languages: [c]
+    severity: ERROR
+    message: >-
+      Sleeping call or GFP_KERNEL allocation inside rcu_read_lock() critical
+      section causes scheduling-while-atomic / PROVE_RCU splats.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              rcu_read_lock();
+              ...
+              mutex_lock(...);
+              ...
+              rcu_read_unlock();
+          - pattern: |
+              rcu_read_lock();
+              ...
+              msleep(...);
+              ...
+              rcu_read_unlock();
+          - pattern: |
+              rcu_read_lock();
+              ...
+              usleep_range(...);
+              ...
+              rcu_read_unlock();
+          - pattern: |
+              rcu_read_lock();
+              ...
+              synchronize_rcu();
+              ...
+              rcu_read_unlock();
+          - pattern: |
+              rcu_read_lock();
+              ...
+              $ALLOC(..., GFP_KERNEL);
+              ...
+              rcu_read_unlock();
+      - pattern-not: |
+          rcu_read_lock();
+          ...
+          rcu_read_unlock();
+          ...
+          rcu_read_lock();
+          ...
+          rcu_read_unlock();
+
+  - id: ls1046a-kernel-sleep-in-spinlock
+    languages: [c]
+    severity: ERROR
+    message: >-
+      Sleeping call or GFP_KERNEL allocation inside spin_lock critical section
+      causes scheduling-while-atomic deadlocks.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              spin_lock($L);
+              ...
+              mutex_lock(...);
+              ...
+              spin_unlock($L);
+          - pattern: |
+              spin_lock_bh($L);
+              ...
+              mutex_lock(...);
+              ...
+              spin_unlock_bh($L);
+          - pattern: |
+              spin_lock_irqsave($L, $F);
+              ...
+              mutex_lock(...);
+              ...
+              spin_unlock_irqrestore($L, $F);
+          - pattern: |
+              spin_lock($L);
+              ...
+              $ALLOC(..., GFP_KERNEL);
+              ...
+              spin_unlock($L);
+          - pattern: |
+              spin_lock_bh($L);
+              ...
+              $ALLOC(..., GFP_KERNEL);
+              ...
+              spin_unlock_bh($L);
+          - pattern: |
+              spin_lock_irqsave($L, $F);
+              ...
+              $ALLOC(..., GFP_KERNEL);
+              ...
+              spin_unlock_irqrestore($L, $F);
+      - pattern-not: |
+          spin_lock($L);
+          ...
+          spin_unlock($L);
+          ...
+          spin_lock($L);
+          ...
+          spin_unlock($L);
+      - pattern-not: |
+          spin_lock_bh($L);
+          ...
+          spin_unlock_bh($L);
+          ...
+          spin_lock_bh($L);
+          ...
+          spin_unlock_bh($L);
+      - pattern-not: |
+          spin_lock_irqsave($L, $F);
+          ...
+          spin_unlock_irqrestore($L, $F);
+          ...
+          spin_lock_irqsave($L, $F2);
+          ...
+          spin_unlock_irqrestore($L, $F2);
+
+  - id: ls1046a-c-memset-swapped-zero-len
+    languages: [c]
+    severity: ERROR
+    message: >-
+      memset() called with length 0 (arguments likely swapped: memset(ptr, 0, size)).
+    pattern: memset($PTR, $SIZE, 0)
+
+  - id: ls1046a-vyos-opmode-vbash-c
+    languages: [python, bash]
+    severity: WARNING
+    message: >-
+      Avoid `vbash -c` in non-interactive op-mode/diagnostic scripts; invoke
+      `/opt/vyatta/bin/vyatta-op-cmd-wrapper` directly instead.
+    paths:
+      include:
+        - "*op_mode*"
+        - "*board/scripts/*"
+        - "*includes.chroot/usr/local/bin/*"
+    pattern-regex: '\bvbash\s+-c\b'
+
+  - id: ls1046a-vyos-python-subprocess-shell-true
+    languages: [python]
+    severity: WARNING
+    message: >-
+      subprocess invoked with shell=True in VyOS scripting path; pass an argument
+      list or vyos.utils.process helpers to avoid CLI parameter injection.
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)
+      - pattern: subprocess.call(..., shell=True, ...)
+      - pattern: subprocess.check_call(..., shell=True, ...)
+      - pattern: subprocess.check_output(..., shell=True, ...)

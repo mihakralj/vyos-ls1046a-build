@@ -7,8 +7,8 @@ Verifies:
      - Per-port physical FMPL slot allocation (profile_id = port_id, zero slot-0
        collision across eth3 0x10 and eth4 0x11).
      - HWP -> PLCR (fmbm_rfpne = 0x004C0000) -> downstream (PEGNIA = 0x80000000 | nia)
-       on both ASK-disengaged (0x00480000) and ASK-engaged (0x00480200) ports.
-     - Seamless live ASK engage / disengage while policer is installed:
+       on both FDO-disengaged (0x00480000) and FDO-engaged (0x00480200) ports.
+     - Seamless live FDO engage / disengage while policer is installed:
        fmbm_rfpne stays 0x004C0000 while PEGNIA updates 0x80480000 <-> 0x80480200,
        verify_fe_detached() passes cleanly, and policer detach restores the
        CURRENT downstream NIA rather than a stale pre-engage value.
@@ -252,7 +252,7 @@ int main(void)
     struct mock_port eth3 = { .port_id = 0x10, .fmbm_rfpne = NIA_ENG_HWK };
     struct mock_port eth4 = { .port_id = 0x11, .fmbm_rfpne = NIA_ENG_HWK };
 
-    /* 1. Engage eth3 FIRST (ASK S1), then attach policer -> PEGNIA must be 0x80480200. */
+    /* 1. Engage eth3 FIRST (FDO S1), then attach policer -> PEGNIA must be 0x80480200. */
     port_set_cc_base(&eth3, 0x00056d00);
     assert(eth3.fmbm_rfpne == (NIA_ENG_HWK | NIA_KG_CC_EN));
     assert(port_plcr_attach(&eth3, eth3.port_id, false) == 0);

@@ -5,8 +5,8 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 [ "$#" -eq 4 ] || die "expected join|leave, port, bridge and owner"
 op=$1 port=$2 bridge=$3 owner=$4
 case "$port" in eth3|eth4) ;; *) die "invalid bridge test port" ;; esac
-printf '%s\n' "$owner" | grep -Eq '^ask2wan-[0-9a-f]{16}-br$' || die "invalid bridge owner"
-token=${owner#ask2wan-}
+printf '%s\n' "$owner" | grep -Eq '^fdowan-[0-9a-f]{16}-br$' || die "invalid bridge owner"
+token=${owner#fdowan-}
 token=${token%-br}
 expected="brt$(printf '%s' "$token" | cut -c1-8)"
 [ "$bridge" = "$expected" ] || die "bridge name does not match owner"

@@ -56,11 +56,23 @@ for deb_file in $deb_files; do
   cp "$deb_file" packages/
 done
 
+# T-FR-C1: optional local archive of feed-pinned .deb inputs so locked builds
+# remain reproducible even after upstream package feeds roll forward.
+if [ -n "${FEED_ARCHIVE_DIR:-}" ] && [ -d "${FEED_ARCHIVE_DIR}" ]; then
+  echo "### Staging archived feed .debs from ${FEED_ARCHIVE_DIR}"
+  while IFS= read -r -d '' arch_deb; do
+    base=$(basename "$arch_deb")
+    if [ ! -f "packages/$base" ]; then
+      cp "$arch_deb" "packages/$base"
+    fi
+  done < <(find "${FEED_ARCHIVE_DIR}" -maxdepth 2 -name '*.deb' -type f -print0)
+fi
+
 ls -alh packages
 
 ### Validate critical packages are present — no silent fallback to upstream
 #
-# ASK2 (rewrite-in-progress): the legacy ASK-consume branch
+# FDO (rewrite-in-progress): the legacy ASK-consume branch
 # (ASK_KERNEL_TAG → packages.chroot/) was removed on the ask20 branch.
 # The kernel is always built locally and staged under packages/.
 KERNEL_PKGS=$(find packages -name 'linux-image-*.deb' ! -name '*-dbg*' | wc -l)
@@ -75,29 +87,29 @@ if [ "$KERNEL_PKGS" -eq 0 ]; then
 fi
 echo "### Package validation OK: $KERNEL_PKGS kernel image package(s) in packages/"
 
-### Single-image: validate the ASK2 OOT module .deb is present
+### Single-image: validate the FDO OOT module .deb is present
 #
 # The default `find scripts/package-build -name '*.deb'` glob above
-# already sweeps in our ask-modules-${KVER}_*_arm64.deb (produced by
-# kernel/ask/oot-modules/ask/ci-build.sh under
+# already sweeps in our vyos-fdo-modules-${KVER}_*_arm64.deb (produced by
+# kernel/fdo/oot-modules/fdo/ci-build.sh under
 # scripts/package-build/linux-kernel/) — no name-based filtering excludes
 # it. This block is a fail-fast guard: if the OOT module didn't make it
-# in, the ISO would silently boot without ask.ko and the operator would
-# only discover the omission after USB-booting the device. ask.ko is built
+# in, the ISO would silently boot without fdo.ko and the operator would
+# only discover the omission after USB-booting the device. fdo.ko is built
 # unconditionally in every single-image build (the ask-only gate was retired
 # 2026-06-14) and ships dormant; see bin/ci-build-packages.sh.
-ASK_MOD_PKGS=$(find packages -name 'ask-modules-*.deb' | wc -l)
-if [ "$ASK_MOD_PKGS" -eq 0 ]; then
+FDO_MOD_PKGS=$(find packages -name 'vyos-fdo-modules-*.deb' | wc -l)
+if [ "$FDO_MOD_PKGS" -eq 0 ]; then
     echo ""
     echo "###############################################################"
-    echo "### FATAL: no ask-modules-*.deb in packages/                ###"
-    echo "### ASK2 OOT kernel module would be MISSING from the ISO.   ###"
+    echo "### FATAL: no vyos-fdo-modules-*.deb in packages/           ###"
+    echo "### FDO OOT kernel module would be MISSING from the ISO.    ###"
     echo "###############################################################"
     echo ""
     exit 1
 fi
-echo "### ASK OOT validation OK: $ASK_MOD_PKGS ASK OOT module .deb(s) in packages/"
-find packages -name 'ask-modules-*.deb' -exec ls -lh {} \;
+echo "### FDO OOT validation OK: $FDO_MOD_PKGS FDO OOT module .deb(s) in packages/"
+find packages -name 'vyos-fdo-modules-*.deb' -exec ls -lh {} \;
 
 ### T-OA-B1: Enforce full required-package gate across all locally built .debs
 "${GITHUB_WORKSPACE:-..}/bin/ci-check-required-packages.sh" packages

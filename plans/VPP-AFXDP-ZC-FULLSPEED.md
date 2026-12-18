@@ -1,12 +1,12 @@
 # VPP AF_XDP zero-copy: repair and performance plan
 
-Owner of the VPP zero-copy follow-up in `plans/ASK2-MASTER-PLAN.md` §4.5. Task IDs T-M4-5a and T-M4-4d to 4g keep their meaning; §8 maps them to the phases below.
+Owner of the VPP zero-copy follow-up in `plans/FDO-MASTER-PLAN.md` §4.5. Task IDs T-M4-5a and T-M4-4d to 4g keep their meaning; §8 maps them to the phases below.
 
-**Status (2026-12-10).** Zero-copy works in both directions on one queue per port. P2 (receive), P3 (wakeups and portal ownership) and P4 (transmit confirmation) passed on DUT2. On `2026.12.10-0229-frontier` (cold boot, VPP 25.10) both ports in VPP forward 5.4 to 9.3 Gbit/s TCP, and 100 ASK↔VPP cycles leave MURAM unchanged with no kernel errors. Open: P5 (performance), P6 (more than one worker) and P7 (MTU check and the release gate). How to use VPP: [`VPP.md`](VPP.md).
+**Status (2026-12-10).** Zero-copy works in both directions on one queue per port. P2 (receive), P3 (wakeups and portal ownership) and P4 (transmit confirmation) passed on DUT2. On `2026.12.10-0229-frontier` (cold boot, VPP 25.10) both ports in VPP forward 5.4 to 9.3 Gbit/s TCP, and 100 FDO↔VPP cycles leave MURAM unchanged with no kernel errors. Open: P5 (performance), P6 (more than one worker) and P7 (MTU check and the release gate). How to use VPP: [`VPP.md`](VPP.md).
 
 §2 describes the state before the fixes and is kept as the reason for the design in §3.
 
-Scope: the AF_XDP overlay (state S2 in `plans/DUAL-DATAPLANE.md`). The kernel keeps the netdev and VPP runs XSK sockets on top. ASK2 hardware offload (S1) is out of scope, except that this plan must not cost it any performance (§5).
+Scope: the AF_XDP overlay (state S2 in `plans/DUAL-DATAPLANE.md`). The kernel keeps the netdev and VPP runs XSK sockets on top. FDO (formerly ASK2) hardware offload (S1) is out of scope, except that this plan must not cost it any performance (§5).
 
 ## 1. Goal and constraints
 
@@ -19,7 +19,7 @@ Goal, in order:
 
 Constraints that hold in every phase:
 
-- No ASK2 regression. The gates are in §5.
+- No FDO regression. The gates are in §5.
 - A new datapath is tested with pings and small UDP first. Never flood a path that has not passed its correctness gate.
 - Cold-boot before each silicon experiment, and record the boot type with every result.
 - Use eth3/eth4 only; never touch eth0.
@@ -98,7 +98,7 @@ Rules:
 
 ```mermaid
 flowchart LR
-    P0["P0 failing checks<br/>+ ASK2 baseline"] --> P1["P1 detach drain"]
+    P0["P0 failing checks<br/>+ FDO baseline"] --> P1["P1 detach drain"]
     P0 --> P2["P2 RX map, geometry,<br/>ownership"]
     P1 --> P2
     P2 --> P3["P3 wakeup + refill"]
@@ -114,7 +114,7 @@ P1 comes first because a working detach lets each experiment end with `delete vp
 
 ### P0: failing checks and baseline (no behaviour change)
 
-- **T-P0-1 host harness.** Add `tests/dut/dpaa_xsk_zc.c` and `tests/dpaa_xsk_zc.py` (`pytestmark = pytest.mark.host`), modelled on `tests/ask_hw_disengage.py`. Cases, each failing on the current tree:
+- **T-P0-1 host harness.** Add `tests/dut/dpaa_xsk_zc.c` and `tests/dpaa_xsk_zc.py` (`pytestmark = pytest.mark.host`), modelled on `tests/fdo_hw_disengage.py`. Cases, each failing on the current tree:
   - The drain loop against a mock `bman_acquire()` with kernel semantics (`-ENOMEM` unless count == num), for pools of 0, 1, 7, 8 and 9 buffers (D6).
   - Recovery against a mock unaligned pool where `heads[].dma` is 0 until allocation (D1).
   - A recorded index above 8192 (D2).
@@ -123,7 +123,7 @@ P1 comes first because a working detach lets each experiment end with `delete vp
 - **T-P0-3 arm-time readback.** Log the expected `rx_off` once per attach, plus the `FMBM_EBMPI` id and size after reprogram, the pool headroom and `rx_frame_size`. Add per-CPU hit counters for the RX hook and refill, to settle the map locking decision.
 - **T-P0-4 D5 check.** With no ingress on the port, submit N TX ZC frames. Read the XSK BPID's free count with `bin/bman-pool-count.py` before and after, along with `xsk_tx_conf_zc`. A count rise of N with no confirmations confirms D5.
 - **T-P0-5 D7 check.** Start VPP with no ingress traffic. Then record `xsk_bman_refill_batches`, a new `xsk_wakeup_rx`/`xsk_wakeup_tx`/`xsk_wakeup_cpu_mismatch` counter set and the XSK pool count for 10 s.
-- **T-P0-6 ASK2 baseline** on the image under test, before any driver change. Capture `ask-check`, `pcd-snapshot`, and routed v4 uni and bidir throughput with n ≥ 3 alternating runs (§5). This is the reference for every later gate.
+- **T-P0-6 FDO baseline** on the image under test, before any driver change. Capture `fdo-check`, `pcd-snapshot`, and routed v4 uni and bidir throughput with n ≥ 3 alternating runs (§5). This is the reference for every later gate.
 
 Exit: every D1 to D7 is either reproduced by a failing check or downgraded in §2.2 with the evidence.
 
@@ -137,7 +137,7 @@ Exit: every D1 to D7 is either reproduced by a failing check or downgraded in §
   - No `deferring detach` and no `Failed to disable zero-copy`.
   - `pcd-snapshot` diff against S0 is empty.
   - Kernel BMan pool counts are stable.
-  - S0→S1→S0 ASK2 engage/disengage still passes after the cycles.
+  - S0→S1→S0 FDO engage/disengage still passes after the cycles.
 
 ### P2: RX correctness (D1 to D4, D10)
 
@@ -167,17 +167,17 @@ P2 as built (patch 4023 plus `af_xdp_pool_main.c`), where it refines §3.1:
 - **`XDP_PASS` copy.** The hook allocates an skb and copies the frame itself, because `xdp_build_skb_from_zc()` places `skb_shared_info` at `frame_sz` and a full-size frame at 256 bytes of headroom would overrun it.
 - **Detach fails closed.** A non-zero map count after the settle loop returns `-EAGAIN`; nothing is freed until every chunk has come back. This relies on the F-275 core retry, which `bin/ci-setup-kernel.sh` applies; `kernel/common/scripts/stage-kernel.sh` does not, so a direct staging build is not supported for XSK detach.
 - **TX is not quiesced by detach (P4).** TX submission and confirmations are not stopped before the DMA unmap. P4 must close this together with the confirmation-FQ work.
-- **Open.** `ask_align.c` adapts the RX margin on ports with offloaded flows. It is not coordinated with an XSK-attached port.
+- **Open.** `fdo_align.c` adapts the RX margin on ports with offloaded flows. It is not coordinated with an XSK-attached port.
 
 P2 board results (DUT2, cold boot, image `2026.11.12-0306-rolling`, patch 4023 live):
 
 - **Probe-only RX (no VPP, bind probe with `--xskmap`), 10x attach/detach:** `rx_miss=0`, `rx_bad_fd=0`, `fill_bad_cookie=0`, `fill_dup=0` throughout. `xsk_pool_attach_ok`/`detach_ok` both 13, `attach_fail`/`detach_timeout` both 0. `map.live` returns to 0 on every detach (no BMan leak on bpid 5), and the restored non-XSK bpid/count (`3:5119`) looks sane, confirming `fman_port_set_rx_bpool()` restore is correct.
 - **MTU admission gate confirmed live:** with a pool attached (`data_max=3840`), `ip link set mtu 4000` is rejected (`EINVAL`); `mtu 1700` is accepted. Detaching clears `xsk_max_frm` and a plain `mtu 1500` then succeeds, as expected since the check is conditional on an attached pool.
 - **The one non-zero `rx_miss` seen during the gate (13, correlating with VPP TX packet counts) is confirmed to be VPP's ZC TX path, not an RX defect.** With VPP detached and only the bind probe doing RX, misses stayed 0 across multiple runs. VPP's TX-confirmation FDs carry the port's XSK bpid, so they currently hit `fd->bpid == port->bpid` in the RX hook and count as misses. This is the documented D5/P4 coupling, not a P2 regression — fix lands with the P4 confirmation-FQ work.
-- **ASK2 no-regression (`ask-check` on eth1/eth2, same kernel):** 21/26 OK, 0 FAIL, 0 WARN beyond pre-existing "no carrier" (no cable on eth1/eth2 in this test fixture). FE lifecycle, FQ maps, RPS and conntrack all nominal — the shared `dpaa_eth.c`/`fman_port.c` edits in 4023 do not disturb the ASK2 production path.
+- **FDO no-regression (`fdo-check` on eth1/eth2, same kernel):** 21/26 OK, 0 FAIL, 0 WARN beyond pre-existing "no carrier" (no cable on eth1/eth2 in this test fixture). FE lifecycle, FQ maps, RPS and conntrack all nominal — the shared `dpaa_eth.c`/`fman_port.c` edits in 4023 do not disturb the FDO production path.
 - **Still open from P2 scope:** VPP does not receive ICMP echo replies yet (ARP completes both ways, but `eth3-tx`/`eth4-tx` show "syscall required" and `tx-error`). This is the TX wakeup/confirmation gap (P3/P4), not a P2 regression — RX delivery into VPP's `af_xdp-input` node is confirmed working (`rx packets` incrementing, `xsk_zc_rx_redirect == xsk_zc_rx_recovered`).
 
-**P2 verdict: PASS.** RX correctness, map/BMan bookkeeping, detach idempotency and ASK2 non-regression are all confirmed on silicon. Proceeding to P3/P4 to close the TX path.
+**P2 verdict: PASS.** RX correctness, map/BMan bookkeeping, detach idempotency and FDO non-regression are all confirmed on silicon. Proceeding to P3/P4 to close the TX path.
 
 ### P3: wakeup and refill (D7)
 
@@ -211,9 +211,9 @@ DUT2 result (CI image 2026.11.12-0433, VPP on eth3/eth4): ping 10/10 through VPP
 `xsk_tx_conf_zc` equals the frames VPP transmitted (22/22, 13/13); no `F-227`
 lines; 5 attach/detach cycles via commit (`xsk_pool_detach_ok` 5, no timeout, no
 kernel warnings) followed by 5/5 ping. Not yet done: idle-inflight and BMan
-pool-drift readback, ERN/error-FD cmd preservation, throughput (P5). `ask-check`
+pool-drift readback, ERN/error-FD cmd preservation, throughput (P5). `fdo-check`
 on this boot reports 36/39 OK; its one FAIL is the missing eth3/eth4 netdevs
-because VPP owns them, so it is not an ASK2 regression signal.
+because VPP owns them, so it is not an FDO regression signal.
 
 Original root-cause evidence follows.
 
@@ -239,7 +239,7 @@ Two checks rule out the alternatives:
   The egress FQ's static ContextA (`dpaa_fq_init()`, FQ_TYPE_TX,
   `0x1e00000080000000`, EBD=1) then has FMan hardware auto-deallocate
   bpid-valid frames with no software-visible confirmation at all. This
-  matches an ASK2 precedent (F-199/F-232, 2026-08-24) that a *different*
+  matches an FDO precedent (F-199/F-232, 2026-08-24) that a *different*
   no-confirm FQ's EBD-only ContextA did **not** reliably suppress confirms
   on this silicon — but on our FQ's ContextA, with bpid valid and no cmd
   override, confirms are suppressed completely, consistent with zero F-227
@@ -272,9 +272,9 @@ confirmation FQ, §3.1's "fallback" option) and reclaims by a UMEM DMA-range
 check, that check now runs on *every* skb/XDP confirmation on the netdev,
 and a false-positive match steals a real skb/xdp_frame confirmation —
 `consume_skb()`/`xdp_return_frame()` never runs on it, a quiet per-packet
-leak on regular (non-XSK) traffic, i.e. a direct ASK2/kernel-traffic
+leak on regular (non-XSK) traffic, i.e. a direct FDO/kernel-traffic
 regression risk, not merely a performance cost. **Conclusion: the shared-FQ
-fallback is not an acceptable first implementation given the "ASK2 must not
+fallback is not an acceptable first implementation given the "FDO must not
 regress" mandate; the dedicated-FQ-per-band design is mandatory, not just
 the performance-preferred option.** A dedicated FQ gets its own dqrr
 callback, so `ops->tx_conf_zc()` is only ever invoked for XSK traffic and
@@ -350,15 +350,15 @@ Implementation sketch for the dedicated-FQ design (written before patch 4024, wh
 - Pass `git apply --3way --check` against the pinned upstream. The CI log must show `### Cached N vyos-1x .deb(s)` with N ≥ 1.
 - Build a CI ISO and publish it to the relay. The operator installs it, and the gates are re-run after a cold boot. T-M4-4g is complete only when steered ZC RX, TX and reversibility all pass on a freshly installed image.
 
-## 5. ASK2 no-regression gates
+## 5. FDO no-regression gates
 
 Every driver change in this plan must pass these before it is reported done:
 
 1. `bin/test-fixups.sh` and `bin/kernel-roundtrip.sh verify` pass. `bin/dev-build.sh kernel` builds with no new warnings, and module vermagic ends in `-vyos`.
 2. `bin/test-xsk-detach-retry.py <prepared af_xdp_pool_main.c>` and the P0 host harness pass.
 3. The RX hook stays cheap when no XSK pool is attached: one BPID compare per FD on the kernel path. FMan-forwarded hits never reach the CPU. If profiling shows a cost in S1, gate the hook with a static key that is enabled only while an XSK pool is attached.
-4. On an ASK2 port after a cold boot: `ask-check` is clean and the `pcd-snapshot` diff against the P0 baseline is empty. Routed v4 uni and bidir throughput is measured with n ≥ 3 alternating runs against the baseline image. A shortfall beyond run-to-run noise is a failure to root-cause, not to waive.
-5. Mixed mode (VPP on one port, ASK2 on the other) runs once per phase from P2 onward, with both gates checked.
+4. On an FDO port after a cold boot: `fdo-check` is clean and the `pcd-snapshot` diff against the P0 baseline is empty. Routed v4 uni and bidir throughput is measured with n ≥ 3 alternating runs against the baseline image. A shortfall beyond run-to-run noise is a failure to root-cause, not to waive.
+5. Mixed mode (VPP on one port, FDO on the other) runs once per phase from P2 onward, with both gates checked.
 
 ## 6. Bench and tooling
 

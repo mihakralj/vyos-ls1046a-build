@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# testrig-compare.sh — ASK2 against the external "tuned ASK master" Mono DK benchmark (RESULTS.md,
+# testrig-compare.sh — FDO against the external "tuned ASK master" Mono DK benchmark (RESULTS.md,
 # armbian-ask-master-20261010): PDR, connection rate, latency and the kernel path, on the generator rig with
-# the ASK2 DUT (ASK2_DUT, bin/testrig-env.sh). Their method: TRex PDR = highest rate with <= 0.5 % loss over both directions,
+# the FDO DUT (FDO_DUT, bin/testrig-env.sh). Their method: TRex PDR = highest rate with <= 0.5 % loss over both directions,
 # 8k sessions, the mean of 3 independent searches (+- max deviation); tsprobe NIC-timestamped latency at
 # idle and 10/50/90 % of PDR; 20k new connections/s plus 20k held, with and without NAT.
 #
-# Before: cold-boot the DUT, `DUT_HOST=<ASK2 DUT host> bin/testrig-combo-matrix.sh setup`. Never while the
+# Before: cold-boot the DUT, `DUT_HOST=<FDO DUT host> bin/testrig-combo-matrix.sh setup`. Never while the
 # churn soak runs (same generators and DUT; this script refuses). The kpath section floods the kernel path and
-# disengages/re-engages ASK on eth3/eth4 through the VyOS CLI; it runs last.
+# disengages/re-engages FDO on eth3/eth4 through the VyOS CLI; it runs last.
 #
 #   bin/testrig-compare.sh [pdr] [lat] [kpath] [cps]      (default: all four, in this order; cps last because
 #                                                         a connection storm is the hardest on the control plane)
@@ -22,7 +22,7 @@
 set -u
 cd "$(dirname "$0")/.."
 . bin/testrig-env.sh
-rig_require GEN1 GEN2 ASK2_DUT
+rig_require GEN1 GEN2 FDO_DUT
 SIZES=${SIZES:-64 570 1518 imix}; SESSIONS=${SESSIONS:-8192}; REPS=${REPS:-3}; export STEPS=${STEPS:-10}
 CPS_RATES=${CPS_RATES:-5000 10000 20000}; CPS_SECS=${CPS_SECS:-30}; CPS_HOLD=${CPS_HOLD:-20000}
 LAT_COUNT=${LAT_COUNT:-5000}; LAT_LOADS=${LAT_LOADS:-10 50 90}; LAT_SIZE=${LAT_SIZE:-64}
@@ -30,18 +30,18 @@ KPATH_MAXPPS=${KPATH_MAXPPS:-1000000}
 D=${OUT_DIR:-$RIG_OUT/compare-$(date +%Y%m%d-%H%M)}; mkdir -p "$D"
 SSHO="-o BatchMode=yes -o ConnectTimeout=8 $RIG_SSHK"; IF=$GEN_IF
 D1="ssh -n $SSHO $GEN1"; D2="ssh -n $SSHO $GEN2"
-DUT="ssh -n $SSHO $ASK2_DUT"; FMREG=${FMREG:-}
+DUT="ssh -n $SSHO $FDO_DUT"; FMREG=${FMREG:-}
 PG=bin/testrig-pktgen.sh
 exec > >(tee -a "$D/run.log") 2>&1
 say(){ echo "[$(date -u +%T)] $*"; }
 
 $D2 'cat ~/soak/STATUS 2>/dev/null' | grep -qE '^state=(ARMING|RUNNING|SETTLING)' &&
   { echo "a churn soak is running on gen2 (~/soak/STATUS); not starting"; exit 1; }
-if [ -n "$FMREG" ]; then scp -q $SSHO "$FMREG" "$ASK2_DUT:/tmp/fmreg.py" || exit 1; fi
+if [ -n "$FMREG" ]; then scp -q $SSHO "$FMREG" "$FDO_DUT:/tmp/fmreg.py" || exit 1; fi
 
 nat_on=0; off=0; srv=0; refl=0
 cleanup(){
-  [ $nat_on = 1 ] && $DUT 'sudo nft delete table ip ask2c' && say "NAT table removed"
+  [ $nat_on = 1 ] && $DUT 'sudo nft delete table ip fdoc' && say "NAT table removed"
   [ $off = 1 ] && offload on
   # by name: the server's forked workers outlive their parent; [t] keeps pkill from matching its own shell
   [ $srv = 1 ] && $D2 "pkill -f '[t]estrig-cps.py serve'"
@@ -52,11 +52,11 @@ trap cleanup EXIT
 cli(){ # VyOS config commands -> one commit; a script-template commit returns 0 even when it fails
   local out
   { echo '#!/bin/vbash'; echo 'source /opt/vyatta/etc/functions/script-template'; echo configure
-    printf '%s\n' "$@"; echo commit; echo exit; } | ssh $SSHO $ASK2_DUT 'cat > /tmp/compare-cli.sh'
+    printf '%s\n' "$@"; echo commit; echo exit; } | ssh $SSHO $FDO_DUT 'cat > /tmp/compare-cli.sh'
   out=$($DUT 'vbash /tmp/compare-cli.sh 2>&1')
   if grep -qi 'commit failed' <<<"$out"; then echo "$out"; return 1; fi
 }
-offload(){ # on|off: ASK engage on eth3/eth4, both families (the rig config)
+offload(){ # on|off: FDO engage on eth3/eth4, both families (the rig config)
   local v=set i f state armed faulted fault_state c=()
   [ $1 = off ] && v=delete
   for i in eth3 eth4; do for f in ipv4 ipv6; do c+=("$v interfaces ethernet $i offload $f"); done; done
@@ -135,7 +135,7 @@ sec_cps(){
   sleep 2
   for nat in 0 1; do
     if [ $nat = 1 ]; then
-      $DUT 'sudo nft add table ip ask2c && sudo nft "add chain ip ask2c post { type nat hook postrouting priority srcnat ; }" && sudo nft add rule ip ask2c post oifname eth4 ip saddr 10.99.1.0/24 masquerade' || exit 1
+      $DUT 'sudo nft add table ip fdoc && sudo nft "add chain ip fdoc post { type nat hook postrouting priority srcnat ; }" && sudo nft add rule ip fdoc post oifname eth4 ip saddr 10.99.1.0/24 masquerade' || exit 1
       nat_on=1
     fi
     for r in $CPS_RATES; do
@@ -151,7 +151,7 @@ sec_cps(){
         "$out" $nat "$c1" $((d1-d0)) $((t1-t0)) "$(awk -v a=$((u1-u0)) -v b=$((x1-x0)) 'BEGIN{print (b>0)? a/b : 0}')" \
         "$(awk -v r=$((r1-r0)) -v o=$((o1-o0)) 'BEGIN{print (o>0)? r/o : 0}')" "$st" | tee -a "$D/cps.jsonl"
     done
-    [ $nat = 1 ] && { $DUT 'sudo nft delete table ip ask2c'; nat_on=0; }
+    [ $nat = 1 ] && { $DUT 'sudo nft delete table ip fdoc'; nat_on=0; }
   done
   $D2 "pkill -f '[t]estrig-cps.py serve'"; srv=0
 }
@@ -165,7 +165,7 @@ lat_run(){ # label pdr_total bg_env...: probes at idle and at LAT_LOADS % of pdr
       pps=$((pdr * l / 100)); secs=$((LAT_COUNT / 1000 + 15))
       say "lat $label: background $pps pps ($l % of $pdr)"
       env "$@" OUT=$D/lat-bg.csv $PG trial port-v4 "$LAT_SIZE" "$pps" "$secs" > /dev/null & bg=$!
-      sleep 12  # BIDIR warm-up (~7 s + ask.ko's offload delay) then load
+      sleep 12  # BIDIR warm-up (~7 s + fdo.ko's offload delay) then load
     fi
     out=$($D1 "sudo python3 /tmp/testrig-latprobe.py probe $IF 10.99.1.112 10.99.2.113 $LAT_COUNT 1000")
     [ -n "$bg" ] && wait $bg

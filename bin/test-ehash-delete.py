@@ -1125,7 +1125,7 @@ def main() -> None:
     functions += "\n".join(extract_function(source, name) for name in after_sync)
     tail = extract_add_tail(source)
     guard = extract_add_guard(source)
-    with tempfile.TemporaryDirectory(prefix="ask2-ehash-delete-") as directory:
+    with tempfile.TemporaryDirectory(prefix="fdo-ehash-delete-") as directory:
         path = Path(directory)
         (path / "fman_ehash_add_guard.h").write_text(guard)
         code = path / "delete.c"
@@ -1310,7 +1310,7 @@ def main() -> None:
         )
         (path / "fman_debugfs_owner_body.h").write_text(debugfs)
         owner_constants = []
-        for owner in ("MASK", "ASK", "FLOWER", "NTUPLE", "WGFP", "DEBUGFS"):
+        for owner in ("MASK", "FDO", "ASK", "FLOWER", "NTUPLE", "WGFP", "DEBUGFS"):
             match = re.search(
                 rf"(?m)^#define FMAN_PCD_FE_OWNER_{owner}\b[^\n]*",
                 pcd_header,

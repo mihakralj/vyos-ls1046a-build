@@ -1,8 +1,8 @@
-# VPP DPAA1 Acceleration Specification for NXP LS1046A (ASK2 Architecture)
+# VPP DPAA1 Acceleration Specification for NXP LS1046A (FDO, formerly ASK2, Architecture)
 
-> **Status: draft, partly a design that was never built (updated 2026-12-10).** Shipped: VPP on `eth3`/`eth4` through the `af_xdp` plugin in zero-copy mode (sections 1 to 3 and steps 1, 2 and 4 of 6.2). Not built: the `ask_cp.so` plugin of sections 4, 6.1 and 7. How to use VPP: [`VPP.md`](../plans/VPP.md). State machine and CLI: [`DUAL-DATAPLANE.md`](../plans/DUAL-DATAPLANE.md); where this document differs, that one is right. ASK offload uses the external hash, not a CC tree.
+> **Status: draft, partly a design that was never built (updated 2026-12-10).** Shipped: VPP on `eth3`/`eth4` through the `af_xdp` plugin in zero-copy mode (sections 1 to 3 and steps 1, 2 and 4 of 6.2). Not built: the `fdo_cp.so` plugin of sections 4, 6.1 and 7. How to use VPP: [`VPP.md`](../plans/VPP.md). State machine and CLI: [`DUAL-DATAPLANE.md`](../plans/DUAL-DATAPLANE.md); where this document differs, that one is right. FDO offload uses the external hash, not a CC tree.
 
-This document defines the architecture, design boundaries, and integration interfaces for running the Vector Packet Processing (VPP) engine on NXP QorIQ LS1046A (DPAA1) hardware within VyOS. This specification supersedes all legacy out-of-tree userspace SDK (USDPAA) and proprietary DPDK Poll Mode Driver (PMD) approaches in favor of the modernized **ASK2 (`ask.ko`) dual-dataplane architecture**.
+This document defines the architecture, design boundaries, and integration interfaces for running the Vector Packet Processing (VPP) engine on NXP QorIQ LS1046A (DPAA1) hardware within VyOS. This specification supersedes all legacy out-of-tree userspace SDK (USDPAA) and proprietary DPDK Poll Mode Driver (PMD) approaches in favor of the modernized **FDO (`fdo.ko`) dual-dataplane architecture**.
 
 ---
 
@@ -13,10 +13,10 @@ Legacy DPAA1 acceleration models rely on userspace drivers (such as `dpaa_bus` o
 * **Memory Pool Contention:** Recreating buffer management inside VPP fragments system RAM and competes directly with Linux page allocators.
 * **Continuous ABI Drift:** Out-of-tree VPP device plugins break across upstream VPP releases due to changes in vector polling loops and `vnet_buffer_opaque` structures.
 
-The **ASK2 architecture** resolves these issues by establishing a clean separation of concerns:
+The **FDO architecture** resolves these issues by establishing a clean separation of concerns:
 1. **The Linux Kernel** retains ownership of the DPAA1 hardware portals via a modernized network device driver with native `AF_XDP` (XDP Socket) zero-copy support.
-2. **The `ask.ko` Kernel Module** acts as the direct hardware orchestrator for NXP Frame Manager (FMan) ASICs, Coarse Classification (CC) tables, and CAAM crypto job rings.
-3. **VPP** operates as a high-speed userspace dataplane consumer via its **unmodified upstream `af_xdp` plugin**, supplemented by a lightweight control-plane bridge plugin (`ask_cp.so`).
+2. **The `fdo.ko` Kernel Module** acts as the direct hardware orchestrator for NXP Frame Manager (FMan) ASICs, Coarse Classification (CC) tables, and CAAM crypto job rings.
+3. **VPP** operates as a high-speed userspace dataplane consumer via its **unmodified upstream `af_xdp` plugin**, supplemented by a lightweight control-plane bridge plugin (`fdo_cp.so`).
 
 ---
 
@@ -34,13 +34,13 @@ The **ASK2 architecture** resolves these issues by establishing a clean separati
 |     VPP Userspace Engine          |   |  Linux Kernel Space     |
 |                                   |   |                         |
 |  +-----------------------------+  |   |  +-------------------+  |
-|  | Upstream af_xdp Plugin      |  |   |  | ask.ko Accelerator|  |
+|  | Upstream af_xdp Plugin      |  |   |  | fdo.ko Accelerator|  |
 |  | (Zero-Copy Packet I/O)      |  |   |  | (FMan/QBMan/CC)   |  |
 |  +-----------------------------+  |   |  +-------------------+  |
 |                 ^                 |   |            ^            |
 |                 | (XSK / UMEM)    |   |            | (HW Offload|
 |  +-----------------------------+  |   |  +-------------------+  |
-|  | ask_cp.so Control Bridge    |=====>|  | Modernized DPAA1  |  |
+|  | fdo_cp.so Control Bridge    |=====>|  | Modernized DPAA1  |  |
 |  | (Metadata & Flow Steering)  |  |   |  | Netdev Driver     |  |
 |  +-----------------------------+  |   |  +-------------------+  |
 +-----------------------------------+   +------------|------------+
@@ -66,29 +66,29 @@ Measured with both ports in VPP on one core: 5.4 to 9.3 Gbit/s TCP at MTU 1500 (
 
 ---
 
-## 4. The `ask_cp.so` Control-Plane Bridge Plugin
+## 4. The `fdo_cp.so` Control-Plane Bridge Plugin
 
-To bridge VPP's software forwarding graph with the hardware capabilities of the NXP silicon, VPP loads `ask_cp.so`—a specialized out-of-tree control-plane and metadata plugin. This plugin does not perform packet I/O; instead, it optimizes the graph and manages silicon offloading via Netlink IPC to `ask.ko`.
+To bridge VPP's software forwarding graph with the hardware capabilities of the NXP silicon, VPP loads `fdo_cp.so`—a specialized out-of-tree control-plane and metadata plugin. This plugin does not perform packet I/O; instead, it optimizes the graph and manages silicon offloading via Netlink IPC to `fdo.ko`.
 
 ### 4.1 Hardware Parse Result (PR) Consumption
 The NXP FMan hardware parser evaluates L2, L3, and L4 headers at line rate before packet delivery.
 * **XDP Metadata Extraction:** The modernized DPAA1 kernel driver prepends FMan's hardware Parse Result (PR) into the XDP metadata area directly ahead of the packet payload.
-* **Graph Optimization:** `ask_cp.so` registers a feature arc node immediately after `af-xdp-input`. This node reads the hardware-calculated L3/L4 byte offsets and checksum validation flags from the XDP metadata, instantly populating `vnet_buffer(b)->l2_hdr_offset` and `l3_hdr_offset`.
+* **Graph Optimization:** `fdo_cp.so` registers a feature arc node immediately after `af-xdp-input`. This node reads the hardware-calculated L3/L4 byte offsets and checksum validation flags from the XDP metadata, instantly populating `vnet_buffer(b)->l2_hdr_offset` and `l3_hdr_offset`.
 * **CPU Cycle Savings:** Software parsing nodes (`ethernet-input`, `ip4-input-check`, `ip6-input-check`) are bypassed entirely for valid frames, routing vectors straight to `ip4-lookup` or `ip6-lookup`.
 
 ### 4.2 Coarse Classification (CC) Flow Steering
 
-> **Not built.** A future version would use the external hash of `ask.ko`, not CC tables.
+> **Not built.** A future version would use the external hash of `fdo.ko`, not CC tables.
 
 Active, persistent traffic flows (such as established NAT sessions, IPsec tunnels, or BGP-routed elephant flows) are offloaded from VPP software execution into NXP silicon.
-* **Flow Threshold Monitoring:** `ask_cp.so` monitors active forwarding tables. When a flow exceeds a configurable packet-per-second threshold, the plugin initiates a hardware offload request.
-* **Silicon Execution:** The plugin transmits the 5-tuple matching key and action (e.g., encapsulation, MAC rewrite, egress port) to `ask.ko` via Netlink.
-* **Hardware Switching:** `ask.ko` programs FMan's hardware Coarse Classification (CC) tables. Subsequent frames matching this 5-tuple are switched in the FMan ASIC and redirected to the egress physical port without waking VPP worker threads or consuming CPU cycles.
+* **Flow Threshold Monitoring:** `fdo_cp.so` monitors active forwarding tables. When a flow exceeds a configurable packet-per-second threshold, the plugin initiates a hardware offload request.
+* **Silicon Execution:** The plugin transmits the 5-tuple matching key and action (e.g., encapsulation, MAC rewrite, egress port) to `fdo.ko` via Netlink.
+* **Hardware Switching:** `fdo.ko` programs FMan's hardware Coarse Classification (CC) tables. Subsequent frames matching this 5-tuple are switched in the FMan ASIC and redirected to the egress physical port without waking VPP worker threads or consuming CPU cycles.
 
 ### 4.3 Hardware Policer & QoS Mirroring
 To defend VPP worker threads against volumetric DDoS attacks and line-rate bursts, QoS policing is pushed to ingress hardware.
-* **QoS API Interception:** `ask_cp.so` intercepts VPP QoS and policer definitions.
-* **Hardware Token Buckets:** The plugin translates software rate-limiting rules into FMan hardware token-bucket profiles via `ask.ko`.
+* **QoS API Interception:** `fdo_cp.so` intercepts VPP QoS and policer definitions.
+* **Hardware Token Buckets:** The plugin translates software rate-limiting rules into FMan hardware token-bucket profiles via `fdo.ko`.
 * **Silicon Drop & Coloring:** Traffic exceeding configured CIR/PIR thresholds is dropped or DSCP-remarked by the FMan ASIC before consuming BMan buffers or QMan descriptors.
 
 ### 4.4 Plugin Binary API (`.api`) Schema
@@ -99,7 +99,7 @@ syntax = "default";
 
 import "vnet/interface_types.api";
 
-/** \brief Enable/disable ask_cp hardware acceleration on an interface
+/** \brief Enable/disable fdo_cp hardware acceleration on an interface
     @param client_index - opaque cookie to identify the sender
     @param context - sender context, to match reply w/ request
     @param sw_if_index - target interface
@@ -107,7 +107,7 @@ import "vnet/interface_types.api";
     @param enable_flow_offload - enable automatic CC silicon offloading
     @param flow_offload_threshold_pps - packet rate to trigger CC offload
 */
-autoreply define ask_cp_interface_enable_disable {
+autoreply define fdo_cp_interface_enable_disable {
     u32 client_index;
     u32 context;
     vl_api_interface_index_t sw_if_index;
@@ -116,14 +116,14 @@ autoreply define ask_cp_interface_enable_disable {
     u32 flow_offload_threshold_pps;
 };
 
-/** \brief Dump active ask_cp silicon offloaded flows */
-define ask_cp_flow_dump {
+/** \brief Dump active fdo_cp silicon offloaded flows */
+define fdo_cp_flow_dump {
     u32 client_index;
     u32 context;
     vl_api_interface_index_t sw_if_index;
 };
 
-define ask_cp_flow_details {
+define fdo_cp_flow_details {
     u32 context;
     u32 src_ip;
     u32 dst_ip;
@@ -140,16 +140,16 @@ define ask_cp_flow_details {
 ## 5. Runtime State Machine & Reversibility
 
 > **Superseded by `plans/DUAL-DATAPLANE.md` §2.1** — the authoritative silicon
-> state machine is S0 (mainline/RSS) ↔ S1 (ASK) ↔ S2 (VPP overlay), **per
-> interface** (one port cannot be both ASK and VPP; other ports free). The
+> state machine is S0 (mainline/RSS) ↔ S1 (FDO) ↔ S2 (VPP overlay), **per
+> interface** (one port cannot be both FDO and VPP; other ports free). The
 > 3-state table below is the original VPP-centric framing, retained for the
-> `ask_cp.so` design context; do not implement against it.
+> `fdo_cp.so` design context; do not implement against it.
 
 | State | VPP Engine | Interface Control | Hardware & Driver State |
 |---|---|---|---|
 | **0: Dormant** | Stopped / Unloaded | Mainline Linux Kernel | Standard DPAA1 netdev driver active; RSS NAPI distributes frames to Linux network stack. |
-| **1: Kernel Offload** | Stopped / Unloaded | Mainline Linux Kernel | `ask.ko` active on the offloaded port(s); external hash with FE opcodes, misses go to the kernel. |
-| **2: VPP Overlay** | Active (`af_xdp`) | VPP on the assigned port(s), Linux elsewhere | BMan pools mapped to XSK UMEM; `ask_cp.so` (future) manages FMan CC flow steering and XDP hints. |
+| **1: Kernel Offload** | Stopped / Unloaded | Mainline Linux Kernel | `fdo.ko` active on the offloaded port(s); external hash with FE opcodes, misses go to the kernel. |
+| **2: VPP Overlay** | Active (`af_xdp`) | VPP on the assigned port(s), Linux elsewhere | BMan pools mapped to XSK UMEM; `fdo_cp.so` (future) manages FMan CC flow steering and XDP hints. |
 
 ---
 
@@ -161,14 +161,14 @@ The integration into VyOS abstracts all low-level VPP and Netlink operations beh
 
 > **ASPIRATIONAL — the `vpp-options` subtree below does not exist.** Settled
 > shipped CLIs: VPP assignment is `set vpp settings interface ethX`
-> (`plans/VPP.md`); ASK offload is `set interfaces ethernet eth<n> offload ipv4|ipv6`
+> (`plans/VPP.md`); FDO offload is `set interfaces ethernet eth<n> offload ipv4|ipv6`
 > (per-interface, `plans/DUAL-DATAPLANE.md` §3). The `vpp-options` schema is the
-> design intent for the future `ask_cp.so` plugin and is shown for that
+> design intent for the future `fdo_cp.so` plugin and is shown for that
 > implementation's reference only:
 
 ```
-# FUTURE (ask_cp.so, not implemented):
-set interfaces ethernet eth3 vpp-options offload-mode 'ask-xdp'
+# FUTURE (fdo_cp.so, not implemented):
+set interfaces ethernet eth3 vpp-options offload-mode 'fdo-xdp'
 set interfaces ethernet eth3 vpp-options hw-parser-metadata 'enable'
 set interfaces ethernet eth3 vpp-options flow-steering 'enable'
 set interfaces ethernet eth3 vpp-options flow-steering-threshold '15000'
@@ -177,9 +177,9 @@ set interfaces ethernet eth3 vpp-options rx-queues '2'
 
 ### 6.2 Commit Orchestration (`vpp_papi` Backend)
 During a VyOS configuration `commit`, the configuration backend executes a structured sequence:
-1. **Validation:** Verifies that the target interface is a supported 10G SFP+ port (`eth3` or `eth4`) and that `ask.ko` is loaded in the kernel.
+1. **Validation:** Verifies that the target interface is a supported 10G SFP+ port (`eth3` or `eth4`) and that `fdo.ko` is loaded in the kernel.
 2. **AF_XDP Binding:** Connects to VPP via `vpp_papi` and calls `af_xdp_create` to attach the target netdev with zero-copy mode explicitly requested (`mode 2`).
-3. **Bridge Activation:** Invokes `ask_cp_interface_enable_disable` via `vpp_papi` to activate hardware parser metadata extraction and CC flow steering thresholds.
+3. **Bridge Activation:** Invokes `fdo_cp_interface_enable_disable` via `vpp_papi` to activate hardware parser metadata extraction and CC flow steering thresholds.
 4. **Interface Up:** Brings the interface administratively up within the VPP forwarding graph (`sw_interface_set_flags`).
 
 ---
@@ -191,7 +191,7 @@ The plugin must register interactive commands with the VPP debug console (`vppct
 ### 7.1 Interface & Metadata Inspection
 Verifies that UMEM zero-copy mapping is active and shows the ratio of packets successfully using FMan Parse Results versus falling back to software parsing:
 ```
-vppctl show ask-cp interfaces
+vppctl show fdo-cp interfaces
 ```
 *Expected Output:*
 ```
@@ -206,7 +206,7 @@ Interface eth3 (sw_if_index 1):
 ### 7.2 Silicon Flow Table Dump
 Displays all active flows currently offloaded from VPP software execution into the NXP FMan Coarse Classification ASIC:
 ```
-vppctl show ask-cp flows
+vppctl show fdo-cp flows
 ```
 *Expected Output:*
 ```
@@ -219,5 +219,5 @@ Total Offloaded Flows: 2 | Total Silicon Switching Rate: 60,500 pps
 ### 7.3 Hardware Policer Telemetry
 Displays token-bucket drop statistics collected directly from the FMan hardware policers:
 ```
-vppctl show ask-cp policers
+vppctl show fdo-cp policers
 ```

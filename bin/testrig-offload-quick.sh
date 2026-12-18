@@ -11,14 +11,14 @@
 #
 # Rig: gen1 "dell1" (GEN_IF, .112) <-> DUT eth3, gen2 "dell2" (GEN_IF, .113) <-> DUT eth4
 # (persistent config: bin/testrig-dell-net.sh). Hosts, key and paths: bin/testrig-env.sh.
-# NAT cells use runtime nft tables (table ask2q) masquerading out of eth4; the VyOS
+# NAT cells use runtime nft tables (table fdoq) masquerading out of eth4; the VyOS
 # NAT66 rule is removed for the run and restored on exit. Nothing persistent changes.
 #
 # Combo cells (opt-in, not in the default run; name them or pass `combo`):
 #   nat-pppoe-up-v4  NAT44 masquerade on pppoe10, LAN -> PPPoE (encap + NAT, decap replies)
 #   nat-vlan-v4      NAT44 masquerade on eth4.20, VLAN 10 -> VLAN 20
 #   nat-vlan-v6      NAT66 masquerade on eth4.20, VLAN 10 -> VLAN 20
-# WAN cells (opt-in, name them or pass `wan`; need the environment bin/testrig-ask2-wan.sh sets up):
+# WAN cells (opt-in, name them or pass `wan`; need the environment bin/testrig-fdo-wan.sh sets up):
 #   wanfull-*  LAN (dell2) <-> WAN (dell1) over PPPoE on VLAN 7 (pppoe7 on eth3.7), NAT44 out of pppoe7,
 #              IPv6 routed over the same session
 #   portfwd-*  destination NAT on the WAN port: dell1 connects to the DUT's eth3 address, forwarded to dell2
@@ -35,7 +35,7 @@
 #        RIG_PRESERVE_RPS=1 leaves generator RPS settings untouched
 #        QUICK_G{1,2}_IPV{4,6}, QUICK_G{1,2}_VLAN{4,6} override routed test endpoints
 #        RIG_VERIFY_PORTS=1 requires traffic on both vendor DUT test ports
-#        IPERF_TIMEOUT (default DUR+45); DUT_TRACE=1 captures per-second ASK2 FE/MAC counters.
+#        IPERF_TIMEOUT (default DUR+45); DUT_TRACE=1 captures per-second FDO FE/MAC counters.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$(dirname "$0")/testrig-env.sh"
@@ -62,7 +62,7 @@ OUTDIR=${OUTDIR:-$RIG_OUT}
 OUT=${OUT:-$OUTDIR/quick-$(date +%Y%m%d-%H%M).csv}
 J=${J:-$OUTDIR/json-quick}; mkdir -p "$J"
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
-# DUT_KIND=ask2 (VyOS: sudo, HW proof = fe_ehash_stats record hits) or vendor (OpenWrt
+# DUT_KIND=fdo (VyOS: sudo, HW proof = fe_ehash_stats record hits; legacy alias: ask2) or vendor (OpenWrt
 # vendor ASK: root, no sudo/bash, HW proof = frames that never reach the kernel: ethtool -S
 # 'rx packets [TOTAL]', as baseline3.sh PROOF=kernelrx; the netdev rx_packets counts fast-path frames too).
 # DUT_KIND=opnsense (OPNsense/FreeBSD vendor ASK port: root, pf+CMM): CMM offloads pf states,
@@ -73,12 +73,13 @@ SSHO="-o BatchMode=yes -o ConnectTimeout=8"
 # received"; the dtsec ifnet counters include fast-path frames). CPU from kern.cp_time, where
 # interrupt time is reported in the softirq column.
 # RIG_NS=$VENDOR_NS runs the generator side inside that netns (the ports facing the second DUT).
-DUT_KIND=${DUT_KIND:-ask2}; RIG_NS=${RIG_NS:-}
+DUT_KIND=${DUT_KIND:-fdo}; RIG_NS=${RIG_NS:-}
+if [ "$DUT_KIND" = ask2 ]; then DUT_KIND=fdo; fi
 RIG_EXTERNAL_NAT_TOKEN=${RIG_EXTERNAL_NAT_TOKEN:-}
 if [ -n "$RIG_EXTERNAL_NAT_TOKEN" ] &&
-   { [ "$DUT_KIND" != vendor ] && [ "$DUT_KIND" != ask2 ] ||
+   { [ "$DUT_KIND" != vendor ] && [ "$DUT_KIND" != fdo ] ||
      ! [[ $RIG_EXTERNAL_NAT_TOKEN =~ ^[0-9a-f]{32}$ ]]; }; then
-  echo "RIG_EXTERNAL_NAT_TOKEN requires an ASK2/vendor DUT and a 32-digit hexadecimal owner token" >&2
+  echo "RIG_EXTERNAL_NAT_TOKEN requires an FDO/vendor DUT and a 32-digit hexadecimal owner token" >&2
   exit 2
 fi
 PPPOE_SERVER4=${PPPOE_SERVER4:-10.99.50.1}
@@ -99,7 +100,7 @@ fi
 DUT=${DUT:-$(rig_dut "$DUT_KIND")} || exit 2
 rig_require GEN1; [ "$RUN_ON" = dell2 ] || rig_require GEN2
 NSX=""; [ -n "$RIG_NS" ] && NSX="sudo ip netns exec $RIG_NS"
-dut(){ local c=$1; [ "$DUT_KIND" != ask2 ] && c=${c//sudo /}; ssh -n $SSHO $RIG_SSHK $DUT "$c"; }
+dut(){ local c=$1; [ "$DUT_KIND" != fdo ] && c=${c//sudo /}; ssh -n $SSHO $RIG_SSHK $DUT "$c"; }
 S=dut
 SI="ssh $SSHO $RIG_SSHK $DUT"
 D1="ssh -n $SSHO $RIG_SSHK $GEN1"; D2="ssh -n $SSHO $RIG_SSHK ${GEN2:-}"
@@ -179,7 +180,7 @@ CELLS_RUN="$CELLS_ALL"
 
 NAT66_RULE='oifname "eth4" ip6 saddr fd99:1::/64 counter masquerade comment "SRC-NAT66-100"'
 vyos_nat66_present=0
-if [ "$DUT_KIND" = ask2 ]; then
+if [ "$DUT_KIND" = fdo ]; then
   $S 'sudo nft list chain ip6 vyos_nat POSTROUTING 2>/dev/null' | grep -q SRC-NAT66-100 && vyos_nat66_present=1
 fi
 
@@ -187,7 +188,7 @@ pf_nat(){ $S "printf '%s\\n' '$1' | pfctl -q -a testrig -f -"; }
 nat_clear(){
   [ -z "$RIG_EXTERNAL_NAT_TOKEN" ] || return 0
   if [ "$DUT_KIND" = opnsense ]; then $S 'pfctl -q -a testrig -F nat 2>/dev/null; true'; return; fi
-  $S 'sudo nft delete table ip ask2q 2>/dev/null; sudo nft delete table ip6 ask2q 2>/dev/null; true'; }
+  $S 'sudo nft delete table ip fdoq 2>/dev/null; sudo nft delete table ip6 fdoq 2>/dev/null; true'; }
 nat_set(){
   if [ -n "$RIG_EXTERNAL_NAT_TOKEN" ]; then
     local listing rule iface suffix family=ip source=${2:-} dest=${3:-} owner nft_cmd=nft
@@ -204,7 +205,7 @@ nat_set(){
       6r) iface=eth3; suffix=nat6down; family=ip6 ;;
       *) echo "ERROR: external NAT does not support mode $1" >&2; return 1 ;;
     esac
-    [ "$DUT_KIND" != ask2 ] || nft_cmd='sudo nft'
+    [ "$DUT_KIND" != fdo ] || nft_cmd='sudo nft'
     listing=$($S "$nft_cmd -a list table $family vwn$RIG_EXTERNAL_NAT_TOKEN") || {
       echo "ERROR: external NAT table is unavailable" >&2; return 1;
     }
@@ -214,7 +215,7 @@ nat_set(){
     if [ -n "$suffix" ]; then
       rule=$(printf '%s\n' "$listing" | grep -F "comment \"$owner-$suffix\"") || return 1
       case "$DUT_KIND:$suffix" in
-        ask2:ppp|ask2:wg) source=10.99.2.0/24 ;;
+        fdo:ppp|fdo:wg) source=10.99.2.0/24 ;;
       esac
       [ "$(printf '%s\n' "$rule" | wc -l)" -eq 1 ] &&
         [ -n "$source" ] && [ -n "$dest" ] || {
@@ -275,17 +276,17 @@ nat_set(){
     return
   fi
   case $1 in
-    4) $S "sudo nft add table ip ask2q && sudo nft \"add chain ip ask2q post { type nat hook postrouting priority srcnat ; }\" && sudo nft add rule ip ask2q post oifname eth4 ip saddr $routed_source masquerade" ;;
-    4p) $S 'sudo nft add table ip ask2q && sudo nft "add chain ip ask2q post { type nat hook postrouting priority srcnat ; }" && sudo nft add rule ip ask2q post oifname pppoe10 ip saddr 10.99.2.0/24 masquerade' ;;
-    4v) $S 'sudo nft add table ip ask2q && sudo nft "add chain ip ask2q post { type nat hook postrouting priority srcnat ; }" && sudo nft add rule ip ask2q post oifname eth4.20 ip saddr 10.99.10.0/24 masquerade' ;;
-    4r) $S "sudo nft add table ip ask2q && sudo nft \"add chain ip ask2q post { type nat hook postrouting priority srcnat ; }\" && sudo nft add rule ip ask2q post oifname eth3 ip saddr $routed_source masquerade" ;;
-    6r) $S "sudo nft add table ip6 ask2q && sudo nft \"add chain ip6 ask2q post { type nat hook postrouting priority srcnat ; }\" && sudo nft add rule ip6 ask2q post oifname eth3 ip6 saddr $routed_source masquerade" ;;
-    6v) $S 'sudo nft add table ip6 ask2q && sudo nft "add chain ip6 ask2q post { type nat hook postrouting priority srcnat ; }" && sudo nft add rule ip6 ask2q post oifname eth4.20 ip6 saddr fd99:10::/64 masquerade' ;;
-    6) $S "sudo nft add table ip6 ask2q && sudo nft \"add chain ip6 ask2q post { type nat hook postrouting priority srcnat ; }\" && sudo nft add rule ip6 ask2q post oifname eth4 ip6 saddr $routed_source masquerade" ;;
-    4w) $S 'sudo nft add table ip ask2q && sudo nft "add chain ip ask2q post { type nat hook postrouting priority srcnat ; }" && sudo nft add rule ip ask2q post oifname pppoe7 ip saddr 10.99.2.0/24 masquerade' ;;
-    4wg) $S 'sudo nft add table ip ask2q && sudo nft "add chain ip ask2q post { type nat hook postrouting priority srcnat ; }" && sudo nft add rule ip ask2q post oifname wgw0 ip saddr 10.99.2.0/24 masquerade' ;;
-    dnat4) $S "sudo nft add table ip ask2q && sudo nft \"add chain ip ask2q pre { type nat hook prerouting priority dstnat ; }\" && sudo nft add rule ip ask2q pre iifname eth3 ip daddr 10.99.1.185 tcp dport $IPERF_PORT dnat to 10.99.2.113" ;;
-    dnat6) $S "sudo nft add table ip6 ask2q && sudo nft \"add chain ip6 ask2q pre { type nat hook prerouting priority dstnat ; }\" && sudo nft add rule ip6 ask2q pre iifname eth3 ip6 daddr fd99:1::185 tcp dport $IPERF_PORT dnat to fd99:2::113" ;;
+    4) $S "sudo nft add table ip fdoq && sudo nft \"add chain ip fdoq post { type nat hook postrouting priority srcnat ; }\" && sudo nft add rule ip fdoq post oifname eth4 ip saddr $routed_source masquerade" ;;
+    4p) $S 'sudo nft add table ip fdoq && sudo nft "add chain ip fdoq post { type nat hook postrouting priority srcnat ; }" && sudo nft add rule ip fdoq post oifname pppoe10 ip saddr 10.99.2.0/24 masquerade' ;;
+    4v) $S 'sudo nft add table ip fdoq && sudo nft "add chain ip fdoq post { type nat hook postrouting priority srcnat ; }" && sudo nft add rule ip fdoq post oifname eth4.20 ip saddr 10.99.10.0/24 masquerade' ;;
+    4r) $S "sudo nft add table ip fdoq && sudo nft \"add chain ip fdoq post { type nat hook postrouting priority srcnat ; }\" && sudo nft add rule ip fdoq post oifname eth3 ip saddr $routed_source masquerade" ;;
+    6r) $S "sudo nft add table ip6 fdoq && sudo nft \"add chain ip6 fdoq post { type nat hook postrouting priority srcnat ; }\" && sudo nft add rule ip6 fdoq post oifname eth3 ip6 saddr $routed_source masquerade" ;;
+    6v) $S 'sudo nft add table ip6 fdoq && sudo nft "add chain ip6 fdoq post { type nat hook postrouting priority srcnat ; }" && sudo nft add rule ip6 fdoq post oifname eth4.20 ip6 saddr fd99:10::/64 masquerade' ;;
+    6) $S "sudo nft add table ip6 fdoq && sudo nft \"add chain ip6 fdoq post { type nat hook postrouting priority srcnat ; }\" && sudo nft add rule ip6 fdoq post oifname eth4 ip6 saddr $routed_source masquerade" ;;
+    4w) $S 'sudo nft add table ip fdoq && sudo nft "add chain ip fdoq post { type nat hook postrouting priority srcnat ; }" && sudo nft add rule ip fdoq post oifname pppoe7 ip saddr 10.99.2.0/24 masquerade' ;;
+    4wg) $S 'sudo nft add table ip fdoq && sudo nft "add chain ip fdoq post { type nat hook postrouting priority srcnat ; }" && sudo nft add rule ip fdoq post oifname wgw0 ip saddr 10.99.2.0/24 masquerade' ;;
+    dnat4) $S "sudo nft add table ip fdoq && sudo nft \"add chain ip fdoq pre { type nat hook prerouting priority dstnat ; }\" && sudo nft add rule ip fdoq pre iifname eth3 ip daddr 10.99.1.185 tcp dport $IPERF_PORT dnat to 10.99.2.113" ;;
+    dnat6) $S "sudo nft add table ip6 fdoq && sudo nft \"add chain ip6 fdoq pre { type nat hook prerouting priority dstnat ; }\" && sudo nft add rule ip6 fdoq pre iifname eth3 ip6 daddr fd99:1::185 tcp dport $IPERF_PORT dnat to fd99:2::113" ;;
   esac
 }
 # dell1's mlx4 NIC cannot RSS-hash PPPoE frames, so every returning ACK lands on RX queue 0 / CPU0
@@ -351,7 +352,7 @@ verify_vendor_ports(){
 
 # Pre-flight single-flow UDP RX-queue spread check (catches dirty X710 GLQF_HASH_INSET after DPDK/TRex).
 if [ "${SKIP_RSS_CHECK:-0}" != 1 ] && [ -x "$HERE/testrig-gen-tune.sh" ] &&
-   { [ "$DUT_KIND" = ask2 ] || [ "$DUT_KIND" = vendor ]; }; then
+   { [ "$DUT_KIND" = fdo ] || [ "$DUT_KIND" = vendor ]; }; then
   RIG_NS="$RIG_NS" RSS_IPERF_PORT="$IPERF_PORT" "$HERE/testrig-gen-tune.sh" rss-check || {
     echo "ERROR: generator X710 RSS sanity check failed; reset X710 (bin/testrig-gen-tune.sh globr) or set SKIP_RSS_CHECK=1 to override" >&2
     exit 1
@@ -406,7 +407,7 @@ EOS
   fi
   sp=$!
   trace=""
-  if [ "${DUT_TRACE:-0}" = 1 ] && [ "$DUT_KIND" = ask2 ]; then
+  if [ "${DUT_TRACE:-0}" = 1 ] && [ "$DUT_KIND" = fdo ]; then
   $SI bash -s -- "$DUR" > "$J/$tag.duttrace.txt" <<'EOS' &
 dur=$1
 snap(){
@@ -442,7 +443,7 @@ done
 EOS
   trace=$!
   fi
-  # SAMPLE=1 (ASK2 only): per-second DUT sampler -> $J/$tag.dut.txt, lines
+  # SAMPLE=1 (FDO only): per-second DUT sampler -> $J/$tag.dut.txt, lines
   # "S <epoch> <dport-5201 conntrack entries> <HW_OFFLOAD> <software [OFFLOAD]> <cpu fields user..softirq>".
   # Entries with neither flag are not in the flowtable at all (kernel path).
   smp=""
@@ -496,7 +497,7 @@ EOS
   # per-record delta: records aged out inside the window must not cancel growth elsewhere
   hw=$(awk '/^cpu /{sec++; next} /^E /{if(sec==1) a[$2]=$3; else b[$2]=$3} END{for(k in b){d=((k in a) && b[k]>=a[k]) ? b[k]-a[k] : b[k]; s+=d}; print s+0}' "$statfile")
   est=$(awk -v g="$gbps" -v w="$win" -v mss="$mss" 'BEGIN{printf "%d", g*1e9/8/mss*w}')
-  if [ "$DUT_KIND" != ask2 ]; then   # frames the kernel never saw were forwarded by the fast path
+  if [ "$DUT_KIND" != fdo ]; then   # frames the kernel never saw were forwarded by the fast path
     krx=$(awk '/^cpu /{sec++; next} /^K /{if(sec==1) a[$2]=$3; else b[$2]=$3} END{for(k in b) s+=b[k]-a[k]; print s+0}' "$statfile")
     hw=$(( est > krx ? est - krx : 0 ))
   fi

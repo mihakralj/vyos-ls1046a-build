@@ -1,13 +1,13 @@
 #!/bin/bash
-# testrig-port-loop.sh: P4 per-port loop on one ASK2 DUT port (eth1, eth2, eth3 or eth4).
+# testrig-port-loop.sh: P4 per-port loop on one FDO DUT port (eth1, eth2, eth3 or eth4).
 # Idempotent engage, MTU steps, link down/up, N-cycle disengage/engage churn with a
-# ping running, then ask-check, MURAM and pcd-snapshot against the engaged baseline.
+# ping running, then fdo-check, MURAM and pcd-snapshot against the engaged baseline.
 #   DUT=vyos@192.168.1.185 PORT=eth3 CYCLES=100 PEER=10.99.1.112 bash bin/testrig-port-loop.sh
 # The 1G ports have no default peer; pass the link partner's IPv6 link-local address as PEER.
 # Never run on eth0 (SSH lifeline) and never while the A8 soak owns the DUT.
 set -u
 . "$(dirname "$0")/testrig-env.sh"
-DUT=${DUT:-${ASK2_DUT:-vyos@192.168.1.185}}; PORT=${PORT:-eth3}; CYCLES=${CYCLES:-100}
+DUT=${DUT:-${FDO_DUT:-vyos@192.168.1.185}}; PORT=${PORT:-eth3}; CYCLES=${CYCLES:-100}
 case $PORT in
   eth1) HW=0x0d ;;
   eth2) HW=0x09 ;;
@@ -22,11 +22,11 @@ fail=0
 chk(){ if [ "$2" = "$3" ]; then echo "PASS $1 ($3)"; else echo "FAIL $1: got '$2' want '$3'"; fail=$((fail+1)); fi; }
 used(){ d "sudo cat /sys/kernel/debug/fman_pcd/0/muram_budget | awk '/^used/{print \$2}'"; }
 snapdiff(){ d "sudo pcd-snapshot diff /tmp/pl-base.json 2>&1 | tail -2"; }
-tool(){ d "sudo /usr/local/bin/vyos-offload-ask --port $HW $*" 2>&1; }
+tool(){ d "sudo /usr/local/bin/vyos-offload-fdo --port $HW $*" 2>&1; }
 kerr(){ d "sudo dmesg | tail -200 | grep -ciE '\\boops\\b|BUG:|WARNING:|call trace'"; }
 
 echo "== $PORT ($HW) baseline"
-d "sudo ask-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
+d "sudo fdo-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
 d "sudo pcd-snapshot capture -o /tmp/pl-base.json >/dev/null 2>&1"
 BASE=$(used); echo "MURAM used baseline $BASE"
 K0=$(kerr)
@@ -68,6 +68,6 @@ sleep 3
 chk muram-after-churn "$(used)" "$BASE"
 echo "pcd-snapshot diff:"; snapdiff
 chk kernel-errors "$(kerr)" "$K0"
-d "sudo ask-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
+d "sudo fdo-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
 d "sudo rm -f /tmp/pl-base.json"
 echo "RESULT $PORT failures=$fail"; exit $((fail>0))

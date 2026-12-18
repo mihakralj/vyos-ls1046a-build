@@ -4,7 +4,7 @@
 #
 # Topology (DUT is swappable — see below):
 #   dell1 (admin@192.168.1.112) enp1s0f0np0/.10 (X710 p1) --SFP+--> DUT .185 eth3
-#   DUT routes eth3 <-> eth4 (HW ASK2 flowtable if present, else plain SW routing)
+#   DUT routes eth3 <-> eth4 (HW FDO flowtable if present, else plain SW routing)
 #   dell2 (admin@192.168.1.113) enp1s0f0np0/.20 (X710 p1) --SFP+--> DUT .185 eth4
 # Since 2026-10-09 the dells carry a second X710 port each (enp1s0f1np1) to DUT .106,
 # inside netns n106 with the same addresses, and a direct ConnectX-3 link (enp2s0,
@@ -52,12 +52,12 @@
 # labeled SW — this is a legitimate baseline, not a failure. Tracked FE
 # faults or incomplete fault readback are labeled UNKNOWN.
 #
-# KNOWN ISSUE (2026-10-02, ASK2/.185 only, VLAN offload armed): bidirectional
+# KNOWN ISSUE (2026-10-02, FDO/.185 only, VLAN offload armed): bidirectional
 # traffic on a vlan-port/vlan-vlan combo has wedged eth3 into the documented
-# "RX-deaf" state (plans/ASK2-PERFORMANCE-TEST-HARNESS.md §8/§8.1 — only a
+# "RX-deaf" state (plans/FDO-PERFORMANCE-TEST-HARNESS.md §8/§8.1 — only a
 # cold power-cycle clears it, warm reboot/link-bounce do not). Root cause:
 # the VLAN CC-tree does a full teardown/rebuild + FE disengage/re-engage on
-# both ports continuously under multi-stream churn (dmesg: "ask: vlan_cc:
+# both ports continuously under multi-stream churn (dmesg: "fdo: vlan_cc:
 # port 0x11 rebuild N remaining keys" / "FE re-engaged ... after VLAN CC
 # teardown"), observed even mid-flow, not just between test combos — bidir
 # roughly doubles the simultaneous-flow churn on the same port. Unidir VLAN
@@ -83,7 +83,7 @@ RUN_ON=${RUN_ON:-agent}
 
 DELL1="${DELL1:-${GEN1:-admin@192.168.1.112}}"
 DELL2="${DELL2:-${GEN2:-admin@192.168.1.113}}"
-DUT_HOST="${DUT_HOST:-${ASK2_DUT:-vyos@192.168.1.185}}"
+DUT_HOST="${DUT_HOST:-${FDO_DUT:-vyos@192.168.1.185}}"
 DUT_KEY="${DUT_KEY:-${RIG_KEY:-$HOME/.ssh/vyos_key}}"
 IPERF_PORT="${IPERF_PORT:-5001}"
 # Last octet of the DUT's PINNED data-plane addresses (10.99.X.<tail>).
@@ -189,7 +189,7 @@ detect_mode() {
 cmd_check() {
   log "DUT reachability + offload state ($DUT_HOST, tail=$DUT_TAIL)"
   SSHD 'uname -r' >/dev/null || { log "DUT unreachable"; return 1; }
-  SSHD 'sudo cat /sys/kernel/debug/fman_pcd/0/fe_arm 2>&1 || echo "(no fman_pcd debugfs — not an ASK2 board)"' | sed 's/^/  /'
+  SSHD 'sudo cat /sys/kernel/debug/fman_pcd/0/fe_arm 2>&1 || echo "(no fman_pcd debugfs — not an FDO board)"' | sed 's/^/  /'
   SSHD "sudo nft list ruleset 2>/dev/null | grep -A2 'flowtable' || echo '(no flowtable configured)'" | sed 's/^/  /'
   log "detected mode: $(detect_mode)"
 

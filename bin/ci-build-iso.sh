@@ -22,11 +22,16 @@ set -ex -o pipefail
 # Single-image build: one ISO named vyos-<version>-arm64.iso, where <version>
 # ends in the channel (rolling or trixie).
 BC_QUIET=1 source "${GITHUB_WORKSPACE:-.}/bin/common.sh"
+BOARD_ID="${BOARD_ID:-ls1046a}"
+if [ -f "${GITHUB_WORKSPACE:-.}/boards/${BOARD_ID}/board.env" ]; then
+  # shellcheck disable=SC1090
+  source "${GITHUB_WORKSPACE:-.}/boards/${BOARD_ID}/board.env"
+fi
 
 cd "${GITHUB_WORKSPACE:-.}/vyos-build"
 
 ### Pre-flight: verify custom kernel is present (defense-in-depth)
-# ASK2 (rewrite-in-progress): the legacy ASK-consume path
+# FDO (rewrite-in-progress): the legacy ASK-consume path
 # (ASK_KERNEL_TAG → data/live-build-config/packages.chroot/) was removed
 # on the ask20 branch. The kernel is now always built locally via
 # ci-build-packages.sh and stage it under vyos-build/packages/.
@@ -54,11 +59,11 @@ fi
 
 rm -rf packages/linux-headers-*
 
-### ASK2 (rewrite-in-progress): the legacy ask-modules-*.deb
+### FDO: the legacy ask-modules-*.deb
 ### --custom-package injection (for the OOT cdx/fci/auto_bridge modules
-### shipped via ASK_KERNEL_TAG) was removed on the ask20 branch. ASK2
-### will ship ask.ko + ask_bridge.ko via a new packaging path per
-### specs/ask2-rewrite-spec.md.
+### shipped via ASK_KERNEL_TAG) was removed. FDO
+### ships fdo.ko via a new packaging path per
+### specs/fdo-architecture-spec.md.
 
 # libssl3/openssl downgrade fix: VyOS rolling repo has older versions than
 # Debian bookworm.  Modify live-build's Apt() function to always pass
@@ -203,7 +208,7 @@ fi
 # The ISO's /live/vmlinuz MUST be byte-identical to the freshly-built
 # linux-image .deb's packaged vmlinuz. If the persistent chroot's apt install
 # was a no-op (stale kernel, same version), the ISO would ship the PREVIOUS
-# run's kernel (old module-signing keyring) against a fresh squashfs/ask.ko ->
+# run's kernel (old module-signing keyring) against a fresh squashfs/fdo.ko ->
 # "Key was rejected by service" on the board. Fail the build here instead.
 KIMG_DEB=$(find "$GITHUB_WORKSPACE/vyos-build/scripts/package-build" \
   -maxdepth 2 -name 'linux-image-*-vyos_*_arm64.deb' 2>/dev/null | head -1)
@@ -331,7 +336,8 @@ python3 "$GITHUB_WORKSPACE/bin/ci-verify-iso-manifest.py" \
   --out-dir "." \
   --prefix "${IMAGE_NAME}" \
   --workspace "$GITHUB_WORKSPACE" \
-  --build-version "${BUILD_VERSION:-}"
+  --build-version "${BUILD_VERSION:-}" \
+  --board "${BOARD_ID}"
 
 # T-OA-B7: Sign the release manifest alongside the ISO
 if [ -f "$MINISIGN_SECKEY_FILE" ]; then

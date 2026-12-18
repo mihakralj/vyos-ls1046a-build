@@ -64,7 +64,7 @@ EXCLUDED_HANDLER_KMODS: Dict[str, str] = {
 
 # Packages that MUST be installed (`Status: install ok installed`) in every
 # qualified LS1046A ISO. Prefix match is used for versioned packages (e.g.
-# linux-image-, ask-modules-).
+# linux-image-, vyos-fdo-modules-).
 REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
     "vyos-1x",
     "accel-ppp-ng",
@@ -115,13 +115,13 @@ REQUIRED_PACKAGE_VERSION_MARKERS: Dict[str, str] = {
 
 REQUIRED_INSTALLED_PREFIXES: Tuple[str, ...] = (
     "linux-image-",
-    "ask-modules-",
+    "vyos-fdo-modules-",
 )
 
 # Normalized kernel module names that MUST exist in /lib/modules/<kver>/
 # (loadable or builtin) in every qualified LS1046A ISO.
 REQUIRED_KMODS: Tuple[str, ...] = (
-    "ask",
+    "fdo",
     "jool",
     "jool_common",
     "jool_siit",
@@ -134,7 +134,11 @@ REQUIRED_KMODS: Tuple[str, ...] = (
 
 # Relative paths (no leading slash) that MUST exist in the ISO rootfs.
 REQUIRED_ROOTFS_FILES: Tuple[str, ...] = (
-    "usr/local/bin/ask-ipfix-exporter",
+    "usr/local/bin/fdo-ipfix-exporter",
+    "usr/local/bin/fdo-check",
+    "usr/local/bin/vyos-offload-fdo",
+    "usr/share/ynl/specs/fdo.yaml",
+    "etc/modules-load.d/fdo.conf",
     "usr/bin/jool",
     "usr/bin/jool_siit",
     "usr/bin/joold",
@@ -324,6 +328,26 @@ def verify_rootfs_state(
         norm_rel = rel.lstrip("./").lstrip("/")
         if norm_rel not in norm_files:
             errors.append(f"MISSING required rootfs binary/file: /{norm_rel}")
+
+    # 3b. Negative rootfs assertions (no stale legacy ask-modules / ask.ko / ask.conf)
+    legacy_pkgs = sorted(p for p in installed_pkgs if p.startswith("ask-modules-"))
+    if legacy_pkgs:
+        errors.append(
+            f"FORBIDDEN legacy package(s) installed: {', '.join(legacy_pkgs)}"
+        )
+    for kmod_name in ("ask", "ask_kunit"):
+        if kmod_name in available_kmods:
+            errors.append(f"FORBIDDEN legacy kernel module present: {kmod_name}")
+    legacy_ko_re = re.compile(
+        r"^(?:usr/)?lib/modules/[^/]+/extra/ask[^/]*\.ko(?:\.(?:xz|zst|gz))?$"
+    )
+    for rel_path in sorted(norm_files):
+        if legacy_ko_re.match(rel_path):
+            errors.append(f"FORBIDDEN legacy module file in rootfs: /{rel_path}")
+    if "etc/modules-load.d/ask.conf" in norm_files:
+        errors.append("FORBIDDEN legacy autoload config in rootfs: /etc/modules-load.d/ask.conf")
+    if "usr/share/ynl/specs/ask.yaml" in norm_files:
+        errors.append("FORBIDDEN legacy YNL spec in rootfs: /usr/share/ynl/specs/ask.yaml")
 
     # 4. T-OA-A4 static handler-to-backend audit
     excluded_hits: Dict[str, Dict[str, object]] = {}
@@ -526,6 +550,31 @@ def extract_from_rootfs_dir(rootfs_dir: Path) -> Tuple[str, Set[str], str, Path]
     return dpkg_text, rootfs_files, builtin_text, handlers_dir, rootfs_dir
 
 
+def load_board_env(workspace: Path, board_id: str) -> Dict[str, str]:
+    """Load key=value pairs from boards/<board_id>/board.env if present (T-FR-P1)."""
+    env_path = workspace / "boards" / board_id / "board.env"
+    if not env_path.is_file():
+        return {}
+    out: Dict[str, str] = {}
+    for raw in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        out[key] = val
+    return out
+
+
+def _board_list(board_env: Dict[str, str], key: str, default: Sequence[str]) -> Tuple[str, ...]:
+    if key not in board_env:
+        return tuple(default)
+    return tuple(tok for tok in board_env[key].split() if tok)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     src = parser.add_mutually_exclusive_group(required=True)
@@ -535,7 +584,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--prefix", type=str, required=True, help="Output filename prefix (e.g. image_name)")
     parser.add_argument("--workspace", type=Path, default=Path("."), help="Repo root for provenance metadata")
     parser.add_argument("--build-version", type=str, default=os.environ.get("BUILD_VERSION", ""))
+    parser.add_argument("--board", type=str, default=os.environ.get("BOARD_ID", "ls1046a"),
+                        help="Board layer identifier under boards/<id>/board.env (default: ls1046a)")
     args = parser.parse_args(argv)
+
+    board_env = load_board_env(args.workspace, args.board)
+    req_prefixes = _board_list(board_env, "REQUIRED_INSTALLED_PREFIXES", REQUIRED_INSTALLED_PREFIXES)
+    req_kmods = _board_list(board_env, "REQUIRED_KMODS", REQUIRED_KMODS)
+    req_files = _board_list(board_env, "REQUIRED_ROOTFS_FILES", REQUIRED_ROOTFS_FILES)
+    offload_backend = board_env.get("OFFLOAD_BACKEND", "fdo-dpaa1")
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     work_dir = Path(tempfile.mkdtemp(prefix="iso-verify."))
@@ -553,6 +610,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         rolling_channel = is_rolling(args.workspace)
         errors, audit_report = verify_rootfs_state(
             installed_pkgs, available_kmods, rootfs_files, handler_kmods,
+            required_prefixes=req_prefixes,
+            required_kmods=req_kmods,
+            required_files=req_files,
             version_prefixes={} if rolling_channel
             else REQUIRED_PACKAGE_VERSION_PREFIXES,
         )
@@ -597,7 +657,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "libxdp1",
             )
         }
-        for pfx in REQUIRED_INSTALLED_PREFIXES:
+        for pfx in req_prefixes:
             for p, v in sorted(installed_pkgs.items()):
                 if p.startswith(pfx) and not p.endswith("-dbg"):
                     key_pkgs[p] = v
@@ -605,6 +665,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         vyos_build_repo = args.workspace / "vyos-build"
         manifest: Dict[str, object] = {
             "schema_version": 1,
+            "board_id": args.board,
+            "offload_backend": offload_backend,
             "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "build_version": args.build_version,
             "iso": {

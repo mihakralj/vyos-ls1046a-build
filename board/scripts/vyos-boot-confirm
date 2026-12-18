@@ -1,0 +1,126 @@
+#!/bin/bash
+# vyos-boot-confirm — Confirm healthy LS1046A boot and clear U-Boot vyos_try,
+# or finalize /boot/vyos.env rollback after an unattended U-Boot vyos_rescue.
+#
+# Zero QSPI writes on normal boots (only calls fw_setenv when vyos_try is set
+# AND /boot/vyos.env still targets the currently running image, so a newly
+# staged `add system image` upgrade is never disarmed before reboot).
+
+set -u
+
+MODE="${1:-timer}"
+FW_ENV_CONFIG="/etc/fw_env.config"
+
+compat="/proc/device-tree/compatible"
+if [ ! -f "$compat" ] || ! tr '\0' '\n' < "$compat" | grep -q "fsl,ls1046a"; then
+    exit 0
+fi
+
+if [ "$MODE" != "--shutdown" ]; then
+    waited=0
+    while [ "$waited" -lt 120 ]; do
+        if [ -f /tmp/vyos-config-status ] && \
+           (systemctl is-active --quiet serial-getty@ttyS0.service 2>/dev/null || \
+            systemctl is-active --quiet ssh.service 2>/dev/null || \
+            systemctl is-active --quiet sshd.service 2>/dev/null); then
+            break
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+    if [ ! -f /tmp/vyos-config-status ]; then
+        logger -t vyos-boot-confirm -p daemon.warn \
+            "VyOS config commit did not complete within 120s; leaving vyos_try armed"
+        exit 1
+    fi
+else
+    # Do not confirm boot on shutdown if VyOS never finished initializing.
+    [ -f /tmp/vyos-config-status ] || exit 0
+fi
+
+running_img=$(grep -oP '(?<=vyos-union=/boot/)[^ ]+' /proc/cmdline 2>/dev/null || true)
+if [ -z "$running_img" ]; then
+    running_img=$(grep -oP '(?<=BOOT_IMAGE=/boot/)[^/]+' /proc/cmdline 2>/dev/null || true)
+fi
+
+find_persistence_root() {
+    local r=""
+    r=$(python3 -c 'from vyos.system import disk; print(disk.find_persistence() or "")' 2>/dev/null || true)
+    if [ -n "$r" ] && [ -d "$r/boot" ]; then
+        echo "$r"
+        return 0
+    fi
+    for cand in /usr/lib/live/mount/persistence /run/live/persistence ""; do
+        if [ -f "${cand}/boot/vyos.env" ]; then
+            echo "$cand"
+            return 0
+        fi
+    done
+    echo ""
+}
+
+pers_root=$(find_persistence_root)
+
+# Handle one-time post-rescue promotion on timer boot confirmation (never on
+# --shutdown, so an operator installing a new image D from a rescued session
+# does not have D reverted to running_img at reboot).
+if grep -qw 'vyos\.rescued=1' /proc/cmdline 2>/dev/null && [ -n "$running_img" ]; then
+    if [ "$MODE" != "--shutdown" ] && [ ! -f /run/vyos-rescue-promoted ]; then
+        if [ -x /usr/local/bin/vyos-postinstall ]; then
+            /usr/local/bin/vyos-postinstall --rescued "$running_img" >/dev/null 2>&1 || true
+        fi
+        python3 - "$running_img" <<'PY' 2>/dev/null || true
+import sys
+from vyos.system import disk, grub
+img = sys.argv[1]
+root = disk.find_persistence() or ''
+vars_file = f'{root}{grub.CFG_VYOS_VARS}'
+cur = grub.vars_read(vars_file)
+cur['default'] = grub.gen_version_uuid(img)
+grub.vars_write(vars_file, cur)
+PY
+        mkdir -p /etc/motd.d /run 2>/dev/null || true
+        touch /run/vyos-rescue-promoted
+        msg="NOTICE: Unattended U-Boot rescue rolled back to known-good image ${running_img} after the trial image failed to boot."
+        printf '\n%s\n\n' "$msg" > /run/vyos-rescue-notice
+        printf '\n%s\n\n' "$msg" > /etc/motd.d/99-vyos-rescue 2>/dev/null || true
+        logger -t vyos-boot-confirm -p daemon.crit "$msg"
+        pers_root=$(find_persistence_root)
+    fi
+elif [ "$MODE" != "--shutdown" ]; then
+    rm -f /etc/motd.d/99-vyos-rescue 2>/dev/null || true
+fi
+
+env_img=""
+if [ -f "${pers_root}/boot/vyos.env" ]; then
+    env_img=$(sed -n 's/^vyos_image=//p' "${pers_root}/boot/vyos.env" 2>/dev/null | head -1)
+fi
+
+# Only clear vyos_try if /boot/vyos.env currently names running_img. If an
+# operator already staged a new image for next boot (env_img != running_img),
+# leave vyos_try=1 armed for U-Boot!
+if [ -z "$running_img" ] || [ -z "$env_img" ] || [ "$env_img" != "$running_img" ]; then
+    exit 0
+fi
+
+# Clear vyos_try ONLY if currently set in QSPI (zero flash wear on normal boots)
+if command -v fw_printenv >/dev/null 2>&1 && \
+   command -v fw_setenv >/dev/null 2>&1 && \
+   [ -f "$FW_ENV_CONFIG" ]; then
+    mtd_dev=$(awk '/^[^#]/ {print $1; exit}' "$FW_ENV_CONFIG")
+    if [ -z "$mtd_dev" ] || [ -e "$mtd_dev" ]; then
+        cur_try=$(fw_printenv -n vyos_try 2>/dev/null || true)
+        if [ -n "$cur_try" ]; then
+            if fw_setenv vyos_try; then
+                logger -t vyos-boot-confirm -p daemon.notice \
+                    "Confirmed healthy boot of ${running_img} (cleared vyos_try=${cur_try})"
+            else
+                logger -t vyos-boot-confirm -p daemon.err \
+                    "Failed to clear vyos_try=${cur_try} via fw_setenv"
+                exit 1
+            fi
+        fi
+    fi
+fi
+
+exit 0

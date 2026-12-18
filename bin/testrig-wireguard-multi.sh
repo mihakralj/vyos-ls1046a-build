@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# testrig-wireguard-multi.sh — N parallel WireGuard tunnels through the DUT (stage 2b of plans/archive/ask2-wireguard-plan.md).
+# testrig-wireguard-multi.sh — N parallel WireGuard tunnels through the DUT (plans/FDO-WIREGUARD-FASTPATH-PLAN.md).
 #
 # Each tunnel has a distinct outer UDP 5-tuple and an ordered per-peer receive stage.
 # Crypto workers can run across CPUs, and WGFP can spread distinct inner TX flows
@@ -11,9 +11,9 @@
 # Usage: bin/testrig-wireguard-multi.sh [run|setup|teardown]
 # Env:   TUNNELS=4 ACTIVE=<n>  (n of the tunnels carry traffic; default all)   DIRS="up down"  DUR=30 STEADY_FROM=10
 #        MEASURE_TO defaults to DUR-1; TCP uses duration-weighted complete intervals.
-#        STREAMS=2 (per tunnel)  REPS=3  DUT_KIND=ask2|vendor  OUT=<csv>
+#        STREAMS=2 (per tunnel)  REPS=3  DUT_KIND=fdo|vendor   OUT=<csv>
 #        WGFP=1 binds the DPAA WireGuard fast path to all wgm<K> after setup (multi-peer gate)
-#        ASK2 software and WGFP runs both require the exclusive wgfp_peer_lease reservation.
+#        FDO software and WGFP runs both require the exclusive wgfp_peer_lease reservation.
 #        WG_SKIP_SERVERS=1 leaves servers untouched; for run also set WG_EXTERNAL_IPERF=1.
 #        WG_IPERF_BASE selects the externally managed server ports (default 5240).
 #        WGFP_COUNTER_LOG=<path> gates each cell and a post-run settle sample.
@@ -34,7 +34,8 @@ if [ "${RIG_PARITY:-0}" = 1 ]; then . "$HERE/testrig-parity-profile.sh" || exit 
 . "$(dirname "$0")/testrig-wgfp-counters.sh"
 . "$(dirname "$0")/testrig-wg-lease.sh"
 . "$(dirname "$0")/testrig-wg-resource.sh"
-DUT_KIND=${DUT_KIND:-ask2}
+DUT_KIND=${DUT_KIND:-fdo}
+if [ "$DUT_KIND" = ask2 ]; then DUT_KIND=fdo; fi
 DUT=${DUT:-$(rig_dut "$DUT_KIND")} || exit 2
 if [ "$DUT_KIND" = vendor ]; then RIG_NS=${RIG_NS:-$VENDOR_NS}; else RIG_NS=${RIG_NS:-}; fi
 rig_require GEN1 GEN2
@@ -64,8 +65,8 @@ fi
 if [ "$IPERF_BASE" != 5240 ] && [ "${WG_SKIP_SERVERS:-0}" != 1 ]; then
   echo "WG_IPERF_BASE requires WG_SKIP_SERVERS=1 and externally managed servers" >&2; exit 2
 fi
-OUT=${OUT:-/mnt/builds/ask2-review/oracle/wgm-$(date +%Y%m%d-%H%M)-${DUT_KIND}.csv}
-J=${J:-/mnt/builds/ask2-review/oracle/json-wg}
+OUT=${OUT:-$RIG_OUT/wgm-$(date +%Y%m%d-%H%M)-${DUT_KIND}.csv}
+J=${J:-$RIG_OUT/json-wg}
 SSHO="-o BatchMode=yes -o ConnectTimeout=8 $RIG_SSHK"
 NSX="sudo"; [ -n "$RIG_NS" ] && NSX="sudo ip netns exec $RIG_NS"
 dut(){ local c=$1; [ "$DUT_KIND" = vendor ] && c=${c//sudo /}; ssh -n $SSHO $DUT "$c"; }
@@ -192,7 +193,7 @@ teardown(){
 }
 
 setup(){
-  [ "$DUT_KIND" = ask2 ] || dut 'sudo modprobe wireguard 2>/dev/null; true'
+  [ "$DUT_KIND" = fdo ] || dut 'sudo modprobe wireguard 2>/dev/null; true'
   local k s p k1 k2 p1 p2 expected="" aliases="" a6d="" a6f=""
   for k in $(seq 0 $((TUNNELS-1))); do
     s=$(sub $k); p=$(wport $k)
@@ -297,7 +298,7 @@ fi
 case $cmd in
   teardown) wg_lease_load && teardown && wg_lease_end || exit 4; echo "torn down"; exit 0;;
   setup)
-    [ "$DUT_KIND" != ask2 ] || dut 'sudo modprobe wireguard 2>/dev/null; true'
+    [ "$DUT_KIND" != fdo ] || dut 'sudo modprobe wireguard 2>/dev/null; true'
     wgfp_require_unbound || exit 4
     wg_lease_begin || exit 4
     trap wg_multi_cleanup EXIT
@@ -318,7 +319,7 @@ wgfp_counter_preflight || exit 4
 
 ENVTXT=$(dut 'echo "kernel: $(uname -r)"; echo "lockdep: $([ -e /proc/lockdep ] && echo PRESENT || echo absent)"; echo "gov: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null) $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null)"' 2>/dev/null); echo "$ENVTXT"
 if echo "$ENVTXT" | grep -q "lockdep: PRESENT"; then echo "REFUSING: lock debugging kernel" >&2; exit 5; fi
-[ "$DUT_KIND" != ask2 ] || dut 'sudo modprobe wireguard 2>/dev/null; true'
+[ "$DUT_KIND" != fdo ] || dut 'sudo modprobe wireguard 2>/dev/null; true'
 wgfp_require_unbound || exit 4
 wg_lease_begin || exit 4
 trap wg_multi_cleanup EXIT

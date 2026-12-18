@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# FDO - Kconfig (out-of-tree)
+#
+# PR1: skeleton config. Hard dependencies on FSL_DPAA / CAAM_QI / etc.
+# will be tightened in later PRs as the corresponding subsystems start
+# referencing those facilities.
+
+config NET_FDO
+	tristate "FDO hardware-accelerated forwarding (LS1046A)"
+	depends on NET
+	depends on ARM64 || COMPILE_TEST
+	default n
+	help
+	  FDO (FMan DPAA1 Offload, formerly ASK2) is a clean-room
+	  reimplementation of the flow/IPsec offload stack for the NXP
+	  LS1046A board using mainline DPAA1 / CAAM drivers and standard
+	  Linux callback infrastructure (nf_flow_table, xfrmdev_ops,
+	  flow_block_cb).
+
+	  Exposes a generic-netlink family to query and configure the
+	  offload datapath.
+
+	  Say M here to build as a module (recommended). Say N if unsure.
+
+config NET_FDO_DEBUG_FS
+	bool "FDO debugfs diagnostics (dev/bring-up only)"
+	depends on NET_FDO
+	depends on DEBUG_FS
+	default n
+	help
+	  Expose /sys/kernel/debug/fdo/ control + diagnostics files.
+
+	  This is for silicon bring-up and development ONLY. It is NOT a
+	  production interface: debugfs is not a stable ABI and the VyOS
+	  configuration path must never depend on it. PRODUCTION images MUST
+	  disable this option so no /sys/kernel/debug/fdo nodes exist at all;
+	  the production control surface is the generic-netlink family
+	  (see NET_FDO help).
+
+	  Say N in production. Say Y when iterating on hardware.
+
+config NET_FDO_KUNIT_TEST
+	tristate "FDO kunit test harness"
+	depends on NET_FDO
+	depends on KUNIT
+	default n
+	help
+	  Build the FDO kunit test harness as a separate module
+	  (fdo_kunit.ko). Loading the module on a kunit-enabled kernel
+	  registers every FDO kunit suite and prints KTAP results to
+	  dmesg + /sys/kernel/debug/kunit/.
+
+	  This is a build-and-test convenience for developers and CI; it
+	  is NOT shipped on production images. Say N if unsure.

@@ -193,7 +193,7 @@ def test_missing_backend_stops_before_agent_setup(monkeypatch):
     config = SimpleNamespace(
         _ask_broken=None, getoption=lambda name: name == "--lab-run",
         _ask_lab_preflight={"ok": True, "dut": "dut1",
-                            "nodes": {"dut": {"capabilities": {"ask2": True}}}})
+                            "nodes": {"dut": {"capabilities": {"fdo": True}}}})
     item = SimpleNamespace(config=config, get_closest_marker=lambda name: name == "hardware",
                            iter_markers=lambda name: [pytest.mark.backend("native_flowtable", "kasan").mark])
     with pytest.raises(pytest.skip.Exception, match="kasan, native_flowtable"):

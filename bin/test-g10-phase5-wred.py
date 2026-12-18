@@ -7,7 +7,7 @@ Verifies:
      - kernel/common/files/drivers/soc/fsl/qbman/qman_ceetm.c
      - kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_ceetm.{c,h}
      - kernel/common/files/include/linux/fsl/dpaa_flow_offload.h
-     - kernel/ask/oot-modules/ask/ask_flow_offload.c
+     - kernel/fdo/oot-modules/fdo/fdo_flow_offload.c
      - bin/kernel-fixups/F_330.py
      - bin/ci-setup-kernel.sh
   2. ASan/UBSan C behavioral harness covering:
@@ -34,7 +34,7 @@ QMAN_CEETM_C = REPO / "kernel/common/files/drivers/soc/fsl/qbman/qman_ceetm.c"
 DPAA_CEETM_C = REPO / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_ceetm.c"
 DPAA_CEETM_H = REPO / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_ceetm.h"
 FLOW_OFFLOAD_H = REPO / "kernel/common/files/include/linux/fsl/dpaa_flow_offload.h"
-ASK_FLOW_C = REPO / "kernel/ask/oot-modules/ask/ask_flow_offload.c"
+FDO_FLOW_C = REPO / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
 F330 = REPO / "bin/kernel-fixups/F_330.py"
 CI_SETUP = REPO / "bin/ci-setup-kernel.sh"
 
@@ -105,13 +105,13 @@ def check_sources() -> None:
     )
 
     require_contains(
-        ASK_FLOW_C,
+        FDO_FLOW_C,
         [
             "dpaa_ceetm_red_qdisc_offloaded(dev, cq->handle)",
             "dpaa_ceetm_red_soft_pending(dev)",
-            "if (soft && changed && !ask_tc_qdisc_withdraw_dev(dev))",
+            "if (soft && changed && !fdo_tc_qdisc_withdraw_dev(dev))",
         ],
-        "ask_flow_offload.c",
+        "fdo_flow_offload.c",
     )
 
     require_contains(

@@ -1,0 +1,31 @@
+diff --git a/op-mode-definitions/show-interfaces-ethernet.xml.in b/op-mode-definitions/show-interfaces-ethernet.xml.in
+index 08da21a..84fcf6c 100644
+--- a/op-mode-definitions/show-interfaces-ethernet.xml.in
++++ b/op-mode-definitions/show-interfaces-ethernet.xml.in
+@@ -50,6 +50,26 @@
+                       </leafNode>
+                     </children>
+                   </node>
++                  <node name="offload">
++                    <properties>
++                      <help>Show hardware offload state for specified ethernet interface</help>
++                    </properties>
++                    <children>
++                      <node name="fdo">
++                        <properties>
++                          <help>Show FDO (FMan DPAA1 Offload) FE-VM offload state (NXP LS1046A)</help>
++                        </properties>
++                        <children>
++                          <leafNode name="flows">
++                            <properties>
++                              <help>Show flows offloaded to FDO silicon on this interface</help>
++                            </properties>
++                            <command>${vyos_op_scripts_dir}/show_fdo_offload.py --intf-name="$4"</command>
++                          </leafNode>
++                        </children>
++                      </node>
++                    </children>
++                  </node>
+                   <leafNode name="statistics">
+                     <properties>
+                       <help>Show physical device statistics for specified ethernet interface</help>

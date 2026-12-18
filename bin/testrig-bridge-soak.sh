@@ -1,5 +1,5 @@
 #!/bin/bash
-# Bridge B6 soak (plans/ASK2-BRIDGE-OFFLOAD-PLAN.md §13.30): learned-MAC churn under line-rate
+# Bridge B6 soak (plans/FDO-BRIDGE-OFFLOAD-PLAN.md §13.30): learned-MAC churn under line-rate
 # bridged traffic. Bridge eth3+eth4 on .185 as in testrig-bridge-b6.sh; iperf3 dell1 -> dell2
 # across the bridge for the whole run keeps 2 base records (one per direction). Each cycle sends
 # one IPv4 frame from 32 new source MACs per dell (64 learned MACs, 64 records, each taken over as
@@ -15,7 +15,7 @@ RUN_ON=${RUN_ON:-agent}
 FAILS=0
 CYCLES=${CYCLES:-100}; JOIN_EVERY=${JOIN_EVERY:-10}
 SSHO="-o BatchMode=yes -o ConnectTimeout=8"
-DUT="ssh -n $SSHO ${RIG_SSHK:--i $HOME/.ssh/vyos_key} ${DUT:-${ASK2_DUT:-vyos@192.168.1.185}}"
+DUT="ssh -n $SSHO ${RIG_SSHK:--i $HOME/.ssh/vyos_key} ${DUT:-${FDO_DUT:-vyos@192.168.1.185}}"
 D1="ssh -n $SSHO $RIG_SSHK ${GEN1:-admin@192.168.1.112}"
 if [ "$RUN_ON" = dell2 ]; then
   D2="bash -c"
@@ -25,7 +25,7 @@ fi
 NS=${NS:-}; NX=""; [ -n "$NS" ] && NX="ip netns exec $NS"
 IF=${IF:-${GEN_IF:-enp1s0f0np0}}
 M1=$($D1 "sudo $NX cat /sys/class/net/$IF/address"); M2=$($D2 "sudo $NX cat /sys/class/net/$IF/address")
-P=/sys/module/ask/parameters/bridge_offload; PCD=/sys/kernel/debug/fman_pcd/0; BR=br-b6
+P=/sys/module/fdo/parameters/bridge_offload; PCD=/sys/kernel/debug/fman_pcd/0; BR=br-b6
 ERR='F-256|SYNC timed out|DMA bus error|WARNING:|BUG:|Oops|circular locking|inconsistent lock|suspicious RCU|re-engage failed'
 
 dut(){ $DUT "$1"; }

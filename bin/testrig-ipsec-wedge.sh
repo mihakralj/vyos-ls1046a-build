@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# testrig-ipsec-wedge.sh: reproduce and capture the IPsec DPAA network wedge (ASK2-MASTER-PLAN.md §5 known defects).
+# testrig-ipsec-wedge.sh: reproduce and capture the IPsec DPAA network wedge (FDO-MASTER-PLAN.md §5 known defects).
 #
 # A Linux xfrm tunnel (AES-GCM, CAAM-JR) between the DUT's eth4 and dell2; dell1 sends through it:
 #   dell1 10.99.1.112 --eth3--> DUT (encrypt) --ESP--> eth4 --> dell2 10.99.2.113 (decrypt) -> 10.99.201.113 (lo)
@@ -14,7 +14,7 @@
 # never power-cycles.
 #
 # Usage: bin/testrig-ipsec-wedge.sh setup|run|teardown
-# Env:   MODE=plain|natt|frag|v6  REPS=10  DUR=20  STREAMS=4  DIR=up|down|bidir  DISENGAGE=1 (disengage ASK2 on
+# Env:   MODE=plain|natt|frag|v6  REPS=10  DUR=20  STREAMS=4  DIR=up|down|bidir  DISENGAGE=1 (disengage FDO on
 #        eth3/eth4 for the run, as in the original report; re-engaged by teardown)  SER_HOST, SER_PORT (serial relay)
 #        IPERF_EXTRA (extra iperf3 client flags, e.g. "-b 250M" per stream)
 #        RIG_NS (generator network namespace that faces the DUT, e.g. $VENDOR_NS; empty = root namespace)
@@ -23,7 +23,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . bin/testrig-env.sh
 MODE=${MODE:-natt} REPS=${REPS:-10} DUR=${DUR:-20} STREAMS=${STREAMS:-4} DIR=${DIR:-up} DISENGAGE=${DISENGAGE:-1}
-DUT=${DUT:-${ASK2_DUT:?set ASK2_DUT}} GEN1=${GEN1:?set GEN1} GEN2=${GEN2:?set GEN2}
+rig_require FDO_DUT GEN1 GEN2
+DUT=${DUT:-$FDO_DUT}
 SER_HOST=${SER_HOST:?set SER_HOST (serial relay)} SER_PORT=${SER_PORT:?set SER_PORT}
 OUT=${OUT:-$RIG_OUT/ipsec-wedge-$MODE-$(date -u +%Y%m%d-%H%M%S)}
 SSHO=(-n -o BatchMode=yes -o ConnectTimeout=8 -o IdentitiesOnly=yes ${RIG_KEY:+-i "$RIG_KEY"})
@@ -62,7 +63,7 @@ xfrm_side(){ # side_cmd local remote lnet rnet spi_out spi_in key_out key_in fwd
 setup(){
   local k1 k2
   k1=0x$(openssl rand -hex 20) k2=0x$(openssl rand -hex 20)
-  if [ "$DISENGAGE" = 1 ]; then d 'sudo vyos-offload-ask --port 0x10 disengage; sudo vyos-offload-ask --port 0x11 disengage' >/dev/null; fi
+  if [ "$DISENGAGE" = 1 ]; then d 'sudo vyos-offload-fdo --port 0x10 disengage; sudo vyos-offload-fdo --port 0x11 disengage' >/dev/null; fi
   # a wedged run never tears down, so clear what an earlier run left on the peer (and the DUT) first
   d "$(pol_del $L $R $LNET $RNET) sudo ip xfrm state deleteall reqid 77; $(xfrm_side x $L $R $LNET $RNET 0x7701 0x7702 $k1 $k2 1) && sudo $IP route replace $RNET via $R dev eth4 $MTU"
   g2 "$(pol_del $R $L $RNET $LNET) sudo ip xfrm state deleteall reqid 77; $(xfrm_side x $R $L $RNET $LNET 0x7702 0x7701 $k2 $k1 0) && sudo $IP addr replace $RIN dev lo && sudo $IP route replace $LNET via $L"
@@ -76,7 +77,7 @@ teardown(){
   g1 "sudo $IP route del $RNET via $DUT3" 2>/dev/null || true
   g2 "pkill -f '^iperf3 -s -p 5277'; [ -f /tmp/natt4500.pid ] && sudo kill \$(cat /tmp/natt4500.pid) && sudo rm -f /tmp/natt4500.pid; $(pol_del $R $L $RNET $LNET) sudo ip xfrm state deleteall reqid 77; sudo $IP addr del $RIN dev lo" 2>/dev/null || true
   d "[ -f /tmp/natt4500.pid ] && sudo kill \$(cat /tmp/natt4500.pid) && sudo rm -f /tmp/natt4500.pid; $(pol_del $L $R $LNET $RNET) sudo ip xfrm state deleteall reqid 77; sudo $IP route del $RNET" 2>/dev/null || true
-  if [ "$DISENGAGE" = 1 ]; then d 'sudo vyos-offload-ask --port 0x10 engage; sudo vyos-offload-ask --port 0x11 engage' >/dev/null || true; fi
+  if [ "$DISENGAGE" = 1 ]; then d 'sudo vyos-offload-fdo --port 0x10 engage; sudo vyos-offload-fdo --port 0x11 engage' >/dev/null || true; fi
 }
 
 # serial: log the console continuously; "collect" logs in and runs the wedge capture

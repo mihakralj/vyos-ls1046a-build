@@ -1,19 +1,15 @@
 # FMan Microcode 210.10.1 Programming Reference
 
-**Version 2.0.0 · 2026-08-06 · HADS 1.0.0**
+**Version 2.0.0 · 2026-08-06**
 
 **Board:** NXP LS1046A board (FMan v3, DPAA1)
 **Microcode:** QEF 210.10.1 ("Microcode version 210.10.1 for LS1043 r1.0"), `caps=0x17`
 **Blob:** 51652 bytes, 12851 code words, SPI `mtd3` @ `0x400000`, DT node `/soc/fman@1a00000/fman-firmware/fsl,firmware`
 
-## AI READING INSTRUCTION
-
 This is the register-level reference for the proprietary FMan microcode that
 runs on this board: what the blob is, how it is loaded, and how to program
 every hardware block it exposes (KeyGen, BMI ports, FM_CTL, FE-VM, header
-manipulation, policer, DDR ehash). Read `[SPEC]` blocks for binding facts,
-`[NOTE]` for rationale, `[BUG]` for defect classes (symptom + cause + fix),
-`[?]` for open questions. Companion documents: `arch/fman-fe-ehash.md`
+manipulation, policer, DDR ehash). Companion documents: `arch/fman-fe-ehash.md`
 (FE/ehash init contract), `arch/fman-pcd.md` (pipeline narrative),
 `specs/fman-keygen-flow-key-spec.md` (flow-key formats). Where documents
 disagree, the most recent board-verified finding wins.
@@ -51,7 +47,7 @@ that motivated pulling this resource in.
 
 ## 1. Identity and Scope
 
-**[SPEC]** The FMan v3 microcode is a QEF container (`struct qe_firmware`,
+The FMan v3 microcode is a QEF container (`struct qe_firmware`,
 magic `"QEF"`) loaded by U-Boot from SPI flash into FMan IRAM at boot. It
 implements a table-driven Parse–Classify–Distribute pipeline. The kernel
 programs it by writing MURAM-resident configuration tables through FMan CCSR
@@ -102,14 +98,14 @@ F-284 confirms those frames execute on 210.10.1, while the separate
 | **107** | + | + | + | − | − | − | + | − |
 | **108** | + | + | + | + | + | + | − | + |
 
-**[NOTE] The coarse/fine terminology trap.** NXP's naming is inverted
+**Note — The coarse/fine terminology trap.** NXP's naming is inverted
 relative to the networking meaning: **KeyGen** hashes a key and spreads flows
 across a *set* of frame queues → statistical/**coarse** (this is mainline's
 RSS). The **Coarse Classifier (CC)** — despite the name — is the
 **exact-match lookup tree** → deterministic per-flow steering → the fine
 classifier. NXP named it "coarse" relative to the byte-by-byte Parser.
 
-**[SPEC]** Work with `210`, never request an open-source `106`. Patch `0117`
+Work with `210`, never request an open-source `106`. Patch `0117`
 loads the DTB-injected blob and must never `request_firmware()` a `106` blob
 from `/lib/firmware`; no such code path exists.
 
@@ -128,7 +124,7 @@ layout and compared against this board's running blob (pulled from `.185`'s
 | `eccr` | `0x20800000` (identical across all three) | | |
 | `code_offset` | `244` (identical — 124-byte header + one 120-byte `qe_microcode` descriptor) | | |
 
-**[SPEC]** The "LS1043" label is **cosmetic and inert**: neither loader
+The "LS1043" label is **cosmetic and inert**: neither loader
 validates `soc.model` against chip identity (the QE loader only formats it
 into an informational printk; this kernel's `load_fman_ctrl_code()` never
 references it). LS1043A and LS1046A share identical FMan v3 silicon.
@@ -179,7 +175,7 @@ unused `vtraps[8]` field.
 | 22 | 7810 | 9049 | **12388** | unidentified | largest absolute target; big 210 jump |
 | 23 | — | — | — | — | |
 
-**[NOTE]** What this establishes: all three tiers are builds of the *same*
+**Note:** What this establishes: all three tiers are builds of the *same*
 microcode source tree and entry-point contract (identical populated/reserved
 shape). Slot 19 is a structurally-identified 210-only dispatch handler.
 Slots 3/6/7/22 grow disproportionately in 210 — the most promising starting
@@ -193,7 +189,7 @@ high-confidence**: three independent signals agree — structurally 210-only
 slot (this table), its target region byte-unique vs both public blobs
 (absolute target w8669, 21 words inside the 1,615-word unique island
 w8648–w10262; `decomp/maps/`), and the vendor-source opcode name
-(`HC_HCOR_OPCODE_CC_UPDATE_WITH_AGING`, an `[ASK]`-added HC wrapper —
+(`HC_HCOR_OPCODE_CC_UPDATE_WITH_AGING`, an NXP ASK `[NXP-ASK]`-added HC wrapper —
 `arch/fman-function-inventory.md` §2).
 
 **Basic disassembly probes.** Whole-code entropy is 6.29 bits/byte (210) —
@@ -251,7 +247,7 @@ flowchart LR
     Exit --> Kernel[Kernel RSS FQ]
 ```
 
-**[SPEC]** The programming model is table-driven. The driver writes
+The programming model is table-driven. The driver writes
 MURAM-resident Action Descriptors (16 B each), FE objects (4–28 B each), CC
 match tables, HM command tables, and policer profile records; the microcode
 reads them as frames traverse the pipeline. There is no runtime opcode
@@ -322,7 +318,7 @@ flowchart LR
   uploads to FMan IRAM, and `fdt_fixup_fman_firmware()` injects the blob into
   the kernel DTB. The `fman_ucode` env var is a volatile boot-computed RAM
   address — **never `saveenv` it**.
-- **[BUG] clear_iram wipes the microcode; patch 0117 reloads it.** Mainline
+- **Known defect — clear_iram wipes the microcode; patch 0117 reloads it.** Mainline
   `fman_init()` calls `clear_iram()`, which erases the U-Boot-uploaded FM_CTL
   microcode, and mainline never reloads it — the `AC_CC` handler vanishes and
   CC dispatch silently dies. Patch `0117` `load_fman_ctrl_code()` runs right
@@ -353,14 +349,14 @@ sudo firmware-check
 
 ### 3.2 Vendor userspace observability on `.106` — why `cmm`'s counters are not a usable oracle
 
-**[NOTE]** This subsection is deliberately out of scope for the register
+**Note:** This subsection is deliberately out of scope for the register
 content of this document. `cmm` (Connection/Fast-Forward Manager) is pure
 userspace plumbing on top of Linux netfilter conntrack — but `.106`'s `cmm`
 counters are the obvious first place to look for HIT/MISS ground truth on the
 vendor reference board, and this section exists to save a future session from
 repeating that dead end.
 
-**[BUG] `cmm` never populates its connection table on `.106`.** Symptom:
+**Known defect — `cmm` never populates its connection table on `.106`.** Symptom:
 `cmm -c "query connections"` and `/proc/fqid_stats/pcd/*/*` stay empty/zero
 for all traffic, including TTL-verified multi-hop transit flows. Cause: the
 kernel conntrack layer is healthy (`conntrack -C` increments) and `cmm`'s
@@ -375,7 +371,7 @@ broken userspace layer, not FMan hardware state. Use direct register/MURAM
 reads instead (`bin/kg-scheme-read.py`, `bin/muram-mmap-dump.py` — read-only
 `mmap()` on `/dev/mem`, proven safe on this build).
 
-Operational notes: boot sequence on `.106` is `cdx_module_init` (applies
+Operational notes: boot sequence on `.106` (NXP ASK) is `cdx_module_init` (applies
 `/etc/cdx_pcd.xml` via `dpa_app`/`fmc` automatically) → `ls1046a-ask.service`
 (`/usr/bin/cmm -f /etc/config/fastforward`). **Never run `fmc`/`dpa_app` by
 hand** — doing so once made a board briefly unreachable, requiring a reboot.
@@ -416,7 +412,7 @@ To read or write a scheme word:
 | **16** | `kgse_spc` | `[31:0]` | **Scheme Packet Counter** (read-only) |
 | **23** | (upper words) | | Additional configuration words for advanced features |
 
-**[SPEC] CCOBASE, board-confirmed (`.106` vendor stack, `bin/kg-scheme-read.py`):**
+**CCOBASE, board-confirmed (`.106` vendor stack, `bin/kg-scheme-read.py`):**
 the vendor's 12 enabled schemes on one port show `kgse_mode` values
 `0x8b000006` down to `0x80000006` (scheme 0→11), i.e. `EN | (CCOBASE=11..0)<<24 | NIA_ENG_FM_CTL|AC_CC`,
 with `kgse_ccbs=0x00000000` on every scheme. This confirms: (a) `kgse_ccbs`
@@ -434,7 +430,7 @@ Key mode encodings:
 | **Policer steering** | `0xC04C0000` | EN, `NIA_ENG_PLCR` with policer profile in low bits |
 | **Scheme disabled** | `0x00000000` | EN clear; scheme skipped during selection |
 
-**[SPEC]** For AC_CC dispatch, `kgse_ccbs` MUST be `0x00000000`. A non-zero
+For AC_CC dispatch, `kgse_ccbs` MUST be `0x00000000`. A non-zero
 CCBS triggers an implicit CC group-table walk — a different dispatch
 mechanism that does not work for FE-VM on 210.10.1.
 
@@ -484,7 +480,7 @@ Common targets:
   production: aliases TCP and UDP flows sharing the same IP:port pair (silent
   misforwarding).
 
-**[SPEC] Extraction byte order is MSB-first (descending EKFC bit position).**
+**Extraction byte order is MSB-first (descending EKFC bit position).**
 The mechanism: the SDK's `fm_kg.c` sorts extracted fields by
 `GetKnownFieldId(bitMask)`, a leading-zero-count from bit 31 — the highest
 set EKFC bit gets the lowest ID and sorts first. For the 5-tuple key:
@@ -497,7 +493,7 @@ Field: SIP────────  DIP────────  PROTO  SPORT  D
 Software constructing an ehash flow key MUST assemble bytes in this order or
 the FE-VM comparator will not HIT.
 
-**[BUG] IPsec SPI bit on non-IPsec schemes.** Setting bit 9 on a non-IPsec
+**Known defect — IPsec SPI bit on non-IPsec schemes.** Setting bit 9 on a non-IPsec
 scheme makes the parser read random bytes → unpredictable per-frame key. The
 mainline `DEFAULT_HASH_KEY_EXTRACT_FIELDS = 0x00180206` (in `fman_keygen.c`)
 includes bit 9; when `keygen_port_hashing_init()` applies it, the KG hash for
@@ -517,7 +513,7 @@ protocol combination to match, and set `SI=1`.
 
 ### 4.5 Hash algorithm
 
-**[SPEC]** CRC-64-ECMA-182, reflected polynomial `0xC96C5795D7870F42`, seed
+CRC-64-ECMA-182, reflected polynomial `0xC96C5795D7870F42`, seed
 `0xFFFFFFFFFFFFFFFF`, **no final complement**, applied over the assembled key
 bytes in the §4.3 extraction order. The 64-bit result is stored at Internal
 Context offset `0x48`.
@@ -593,7 +589,7 @@ buffer-start-relative and `be32_to_cpu(*(__be32*)(vaddr + hash_offset))` is
 correct. Formula: `hash_result_offset = ext_buf_offset + 40` for the standard
 `pass_prs_result + pass_time_stamp + pass_hash_result` configuration.
 Mainline uses `ext_buf_offset = 16` (from `DPAA_TX_PRIV_DATA_SIZE = 16`) →
-offset 56; ASK SDK production uses 96.
+offset 56; NXP ASK SDK production uses 96.
 
 ### 5.1 NIA-field decode (RM §8.5)
 
@@ -628,7 +624,7 @@ KeyGen. To engage the KG for either RSS or AC_CC, rewrite RFPNE to
 `hash_result_offset`, dump RFPNE and confirm bits [22:16] = `0x48`; if
 `0x50`, the KG did not run and the annotation hash slot is not populated.
 
-**[NOTE]** `NIA_KG_DIRECT` alone does not explain the RX stall observed under
+**Note:** `NIA_KG_DIRECT` alone does not explain the RX stall observed under
 `cc_test`-driven AC_CC dispatch (F-162 added it, board-confirmed live and
 correctly encoded, stall persisted — see `plans/archive/CC-TREE-REBUILD-PLAN.md`). It
 is documented here because it is a real vendor-required field this branch was
@@ -636,7 +632,7 @@ missing, not because it is a proven fix for that stall.
 
 ### 5.2 Vendor register comparison (`.106` vs `.185`) and the port-wedge investigation
 
-**[NOTE]** Context: arming AC_CC/FE_ENTER dispatch on port `0x11` via this
+**Note:** Context: arming AC_CC/FE_ENTER dispatch on port `0x11` via this
 branch's `fe_arm engage` debugfs verb historically wedged the port
 immediately and reproducibly — zero fault signature anywhere (no `FMFP_PS`
 STL bit, all DCSR fault registers clean), clearable only by cold power cycle.
@@ -660,11 +656,11 @@ matches exactly between vendor and our armed state and is not listed):
 | `FMBM_RICP` (Internal Context Params) | `0x14` | `0x00000007` (ic 112 B at offset 0) | `0x000e0203` | **Closed — live-tested negative.** The vendor's flib driver hardcodes `tmp = 0x00000007` regardless of computed config; ours comes from mainline's RSS-oriented `fman_port_cfg_buf_prefix_content()`. F-166 set the exact vendor value on arm — wedge persisted; reverted (commits `d2f3e875`/`2262727a`). |
 | `FMBM_RSTC` (Statistics control) | `0x200` | `0x80000000` (enabled) | `0x00000000` | Explains why `FMBM_RFRC` reads 0 on `.185` under working traffic — a counting-enable difference, **not a health signal**. A disabled counter cannot block RX. |
 | `FMBM_RFNE` (pre-parser next engine) | `0x20` | `0x10440000` | `0x00440000` | Bit 28 undecoded. Open, low priority — upstream of the parser. |
-| `FMBM_RPSO` (Parse Start Offset) | `0x2C` | `0x00000060` (96 B) | `0x00000000` | **Measured 2026-10-30 (R13, `.185`, 2026.10.30-1612, read-only `/dev/mem`):** on every engaged RX port (eth3 `0x10`, eth4 `0x11`, an engaged 1G port `0x09`) `FMBM_RIM = 0x60000000` and `FMBM_RPSO = 0x00000060`, identical to the vendor; on a non-engaged port (eth0 `0x0b`) both are 0. So the ASK2 parser reach on engaged ports matches the vendor's 96-byte margin: headers ending beyond that are not parsed (long IPv6 extension chains, SRv6) and such frames are not offloaded. Original note: Open. Possibly paired with `FMBM_RIM` (both 0 together may be self-consistent for manip-free config). |
+| `FMBM_RPSO` (Parse Start Offset) | `0x2C` | `0x00000060` (96 B) | `0x00000000` | **Measured 2026-10-30 (R13, `.185`, 2026.10.30-1612, read-only `/dev/mem`):** on every engaged RX port (eth3 `0x10`, eth4 `0x11`, an engaged 1G port `0x09`) `FMBM_RIM = 0x60000000` and `FMBM_RPSO = 0x00000060`, identical to the vendor; on a non-engaged port (eth0 `0x0b`) both are 0. So the FDO (formerly ASK2) parser reach on engaged ports matches the vendor's 96-byte margin: headers ending beyond that are not parsed (long IPv6 extension chains, SRv6) and such frames are not offloaded. Original note: Open. Possibly paired with `FMBM_RIM` (both 0 together may be self-consistent for manip-free config). |
 | `FMBM_RPP` (Policer Profile) | `0x30` | `0x01000000` | `0x00000000` | Likely orthogonal — rate limiting is separate from classification dispatch. |
-| `FMBM_RFENE` / `FMBM_RCMNE` | `0x70` / `0x7C` | `0x00000022` / `0x0000000e` | `0x00d40000` / `0x00000000` | **Deprioritized.** Traced to `AttachPCD()`'s NIA-restore mechanism, which is **dormant** for standard CC-tree/AC_CC setups in the SDK source (only `fm_manip.c` ever sets the flags, and only for an OH-port manip case). Most likely general port-init tuning. **⚠ CORRECTED 2026-10-04:** not dormant. In the ASK SDK, `FM_PORT_SetPCD` arms both whenever `FmPcdIsAdvancedOffloadSupported()` is true, which `dpa_app` always enables: RFENE via `UPDATE_NIA_FENE` (`fm_port.c:5115-5118`), RCMNE `0x0e` via `FM_PORT_ConfigureMuramPage` (`:4843-4852`, called at `:5151`), plus params `misc \|= OFFLOAD_SUPPORT_EN` (`:4863-4866`). `AttachPCD` then writes them (`:1737-1758`). The live vendor `.106` (2026-10-04) shows `0x22`/`0x0e` and params `misc = 0x40000100`; ASK2 has `misc = 0x00000100`. This is the E1 lead in `plans/archive/ASK2-REWRITE-PLAN.md` §4.4 (E1 itself: `plans/archive/ASK2-REWRITE-PLAN-2026-10-09.md` Phase 1). **⚠ RESOLVED 2026-10-09 [SILICON, `.185`]:** the triple does not fix the VLAN FE-leak freeze (E1), but it is **required for the IP fragmenter**: with `frag_options` `0x000c` and a real pool, ENQ bpid set, the 210.10.1 microcode emits one fragment per oversize frame and port RX dies after 11 fragmented frames unless the triple is applied; with it, IPv4 DF-clear and IPv6 oversize are fragmented in hardware (100/100 delivered as 2 fragments), IPv4 DF-set is host-punted (ICMP frag-needed), and the microcode never sends IPv6 Packet Too Big. F-262 applies it at FE engage and restores the saved values at disengage. |
+| `FMBM_RFENE` / `FMBM_RCMNE` | `0x70` / `0x7C` | `0x00000022` / `0x0000000e` | `0x00d40000` / `0x00000000` | **Deprioritized.** Traced to `AttachPCD()`'s NIA-restore mechanism, which is **dormant** for standard CC-tree/AC_CC setups in the SDK source (only `fm_manip.c` ever sets the flags, and only for an OH-port manip case). Most likely general port-init tuning. **⚠ CORRECTED 2026-10-04:** not dormant. In the NXP ASK SDK, `FM_PORT_SetPCD` arms both whenever `FmPcdIsAdvancedOffloadSupported()` is true, which `dpa_app` always enables: RFENE via `UPDATE_NIA_FENE` (`fm_port.c:5115-5118`), RCMNE `0x0e` via `FM_PORT_ConfigureMuramPage` (`:4843-4852`, called at `:5151`), plus params `misc \|= OFFLOAD_SUPPORT_EN` (`:4863-4866`). `AttachPCD` then writes them (`:1737-1758`). The live vendor `.106` (2026-10-04) shows `0x22`/`0x0e` and params `misc = 0x40000100`; FDO has `misc = 0x00000100`. This is the E1 lead in `plans/archive/ASK2-REWRITE-PLAN.md` §4.4 (E1 itself: `plans/archive/ASK2-REWRITE-PLAN-2026-10-09.md` Phase 1; ASK2 in this historical record = FDO). **⚠ RESOLVED 2026-10-09 [SILICON, `.185`]:** the triple does not fix the VLAN FE-leak freeze (E1), but it is **required for the IP fragmenter**: with `frag_options` `0x000c` and a real pool, ENQ bpid set, the 210.10.1 microcode emits one fragment per oversize frame and port RX dies after 11 fragmented frames unless the triple is applied; with it, IPv4 DF-clear and IPv6 oversize are fragmented in hardware (100/100 delivered as 2 fragments), IPv4 DF-set is host-punted (ICMP frag-needed), and the microcode never sends IPv6 Packet Too Big. F-262 applies it at FE engage and restores the saved values at disengage. |
 
-**[?] Does `.106` actually exercise ehash? Most likely no.** Three
+**Open question — Does `.106` actually exercise ehash? Most likely no.** Three
 independent signals: (1) `cmm` never populates a single flow (§3.2,
 reconfirmed on a fresh boot). (2) Live MURAM read of hwport `0x11`'s group
 table (`FMBM_RCCB=0x48e00`) at the two genuine `keysize=14` rows:
@@ -696,18 +692,18 @@ cleanly, not that classification works. Keep two questions separate: "can
 implementation get a HIT" (the HC requirement may not apply to us at all).
 
 **[IMPORTANT CORRECTION, 2026-08-07]** `.106`'s deployed kernel is **this
-project's own VyOS graft** — a VyOS-side kernel build with ASK kernel
-patches applied, not a pristine, unmodified original `we-are-mono/ASK`
+project's own VyOS graft** — a VyOS-side kernel build with NXP ASK kernel
+patches applied, not a pristine, unmodified original NXP ASK `we-are-mono/ASK`
 reference build. Every claim above ("vendor stack" on `.106`) describes
 *userspace* fidelity (`cdx`/`cmm`/`dpa_app`, genuinely vendor code) riding
 on *this project's own graft kernel* underneath — not a guarantee that
 `.106`'s specific deployment matches what a genuinely pristine vendor
 build would do. The user's position is that the **original, unmodified**
-`we-are-mono/ASK` is guaranteed to achieve real hardware offload; this
+NXP ASK `we-are-mono/ASK` is guaranteed to achieve real hardware offload; this
 section's "most likely no" finding is about `.106`'s *current graft*
 specifically, and does not by itself contradict that. Do not conflate
 "this project's graft on `.106` may not exercise ehash" with "vendor's
-real, original ASK doesn't either" — they are different systems, and only
+real, original NXP ASK doesn't either" — they are different systems, and only
 the deep vendor-source reads (§10.2a, §12, `arch/fman-config-value-ledger.md`)
 speak to what original vendor code actually does.
 
@@ -728,7 +724,7 @@ RM Table 5-8 walks a genuine hash-table classification example:
 | HIT terminal | Type `0x00` | "The next processing stage after the FMan Controller is determined by the NIA configured in this AD. FQID... is also configured in this AD." |
 | MISS terminal | Type `0x10` | "Invoked when no exact match entry is found... does not affect the FQID. The default FQID programmed in FMBM_RFQID is used." |
 
-**[SPEC]** This is a **two-stage AD chain** (bucket-select `0x2C`, then
+This is a **two-stage AD chain** (bucket-select `0x2C`, then
 bucket-walk `0x2D`) — not the single "group-table entry" model this project's
 earlier decode assumed.
 
@@ -756,7 +752,7 @@ opcodes: `0x00` Policer Profile, `0x01` KeyGen, `0x02` SYNC, `0x03` dynamic
 CC-table update (general), `0x04` Aging support, `0x10` IP Reassembly Timeout,
 `0x11` IP Fragmentation.
 
-**[NOTE]** This branch's own ehash implementation does not implement or
+**Note:** This branch's own ehash implementation does not implement or
 request aging (`fe_ehash set <mask> <keysize> <hashshift>` has no aging
 parameter; `hash_fe`'s decoded words show no AGE_MASK-shaped field) — so this
 specific HC requirement, if real, may apply only to the vendor's
@@ -784,7 +780,7 @@ wait; (d) copy the remaining bytes of the new AD over the old location **in
 reverse order** (last bytes first, first 4 bytes last); (e) assert SYNC
 again, wait; (f) old structures may now be freed.
 
-**[SPEC] Register facts.** `FMFP_EXTC` absolute address =
+**Register facts.** `FMFP_EXTC` absolute address =
 `0x01a00000 (FMAN_CCSR_BASE) + 0x0C3000 (FM_MM_FPM) + 0x074 = 0x01ac3074` —
 cross-checked against both the vendor SDK's `fsl_fman.h` and this kernel's
 `fman.c` (identical `struct fman_fpm_regs` layout, `fmfp_extc` at struct
@@ -796,7 +792,7 @@ reads `0x00000000` idle, `echo sync` clears immediately (0 polls), all fault
 taps clean, port healthy — **the register itself is safe and responsive in
 isolation.**
 
-**[NOTE] FPM SYNC scope.** The RM gives a general ordering contract beyond
+**Note — FPM SYNC scope.** The RM gives a general ordering contract beyond
 the Action Descriptor example in §5.12.14.1: §5.6 says a SYNC task stalls
 until all tasks ahead of it have finished, and §5.7.3.14 maps `FMFP_EXTC`
 `INVn` to execution of an external-request TNUM. The 210.10.1 FE external-hash
@@ -809,7 +805,7 @@ reclamation barrier; it is not hardware lifecycle validation.
 
 ### 5.4 The SYNC requirement in practice: F-168, and what remains open
 
-**[BUG] The AC_CC/FE_ENTER port-wedge — FIXED for the `off=0` scaffold arm
+**Known defect — The AC_CC/FE_ENTER port-wedge — FIXED for the `off=0` scaffold arm
 path.** Symptom: every `fe_arm engage 11 0` wedged port `0x11` immediately,
 zero fault signature, cold-boot-only recovery. Cause: this branch's arm path
 never asserted the RM-required SYNC before enabling dispatch into a
@@ -824,7 +820,7 @@ re-engage (verified by direct `/dev/mem` read: `fmbm_rfpne = 0x00480200`,
 `fmbm_rccb` = fresh scaffold offset). First time in the project's history
 AC_CC dispatch stayed up under real traffic, reproducible from a clean boot.
 
-**[NOTE] Reconciling with the vendor source.** `FmPcdHcSync()` appears
+**Note — Reconciling with the vendor source.** `FmPcdHcSync()` appears
 exactly once in the entire vendor `fm_port.c` — inside `DetachPCD()`
 (teardown), never on arm; `SetPcd()` contains no synchronization of any kind
 around either write. The source reading was correct and remains correct:
@@ -838,7 +834,7 @@ regardless of `useClsPlan` and only gates an optional validation check that
 doesn't execute for plain-EKFC schemes — not a hardware requirement this
 branch is missing.
 
-**[?] Open: the FE_ENTER-direct (`off != 0`) arm path still stalls, even with
+**Open question — Open: the FE_ENTER-direct (`off != 0`) arm path still stalls, even with
 F-168.** The first genuine-HIT attempt built the full ehash chain via debugfs
 (`fe_port set 11` → `fe_ehash set 0xfff 14 0` → `fe_pool get` →
 `fe_singletons build` → `fe_hashfe build` → `fe_enq build 0x200` →
@@ -890,11 +886,11 @@ offset of the per-port FE buffer management free-list (written at arm time);
 fields are only written when `FmPortSetFESupport` is called; they stay zero
 for bare exact-match CC.
 
-**[NOTE 2026-10-04]** The vendor ASK SDK additionally ORs
+**Note (2026-10-04):** The vendor NXP ASK SDK additionally ORs
 `OFFLOAD_SUPPORT_EN` into `+0x40` at `FM_PORT_SetPCD` time when advanced
 offload is on (`fm_port.c:4863-4866`). The live vendor `.106` reads
-`+0x40 = 0x40000100`. ASK2 writes `0x00000100` only (`fman_port.c:2542`).
-See `plans/archive/ASK2-REWRITE-PLAN.md` §4.4 (E1: `plans/archive/ASK2-REWRITE-PLAN-2026-10-09.md` Phase 1).
+`+0x40 = 0x40000100`. FDO writes `0x00000100` only (`fman_port.c:2542`).
+See `plans/archive/ASK2-REWRITE-PLAN.md` §4.4 (E1: `plans/archive/ASK2-REWRITE-PLAN-2026-10-09.md` Phase 1; ASK2 in this historical record = FDO).
 
 ---
 
@@ -931,15 +927,15 @@ DDR bucket walk → key comparison → HIT/MISS dispatch.
 | `w5` | `0x14` | `nextFEPtr`: **HIT** link = MURAM offset of the MUX singleton | `pcd->fe_mux_off` |
 | `w6` | `0x18` | `missNextFE`: **MISS** link = MURAM offset of the EXIT singleton | `pcd->fe_exit_off` |
 
-**[SPEC] Critical address-space split.** `table_base_hi/lo` (`w2`/`w3`) carry
+**Critical address-space split.** `table_base_hi/lo` (`w2`/`w3`) carry
 a DDR bus address (`dma_addr_t` from `dma_alloc_coherent`). `nextFEPtr` and
 `missNextFE` (`w5`/`w6`) carry MURAM offsets (gen_pool offsets). Do not mix
 them.
 
-**[SPEC] contextSize** (`w1[15:8]`, encoded as `contextSize - 1`) MUST equal
+**contextSize** (`w1[15:8]`, encoded as `contextSize - 1`) MUST equal
 the EKFC extracted key length (13 for 5-tuple), NOT the DDR record size.
 
-**[BUG] contextSize = 256 stalls the port.** Patch 0131's
+**Known defect — contextSize = 256 stalls the port.** Patch 0131's
 `fman_pcd_fe_hash_encode()` hardcoded `FMAN_FE_HASH_CONTEXT_SIZE=256` (the
 DDR record size) in the `contextSize` field, making the EXT_HASH FE compare
 256 bytes per DDR entry. Fix: derive from `t->key_size`. For 5-tuple,
@@ -964,7 +960,7 @@ staging area; `0` selects this default and works in ASK1 production.
 | `w2` | `0x08` | context — SDK writes `(rspid << 24) \| fqid` |
 | `w3` | `0x0C` | next-FE MURAM offset (chain, e.g. EXIT) |
 
-**[BUG] ENQ is NOT a viable MISS→kernel delivery terminal (silicon-proven).**
+**Known defect — ENQ is NOT a viable MISS→kernel delivery terminal (silicon-proven).**
 Three variants failed with the workspace pool armed: (1) NIA-mode
 `w0=0x02000008, w1=0x00500002` — zero sustained delivery (one ARP reply
 passed, then the path died, consistent with FE-buffer depletion); (2) vendor
@@ -1024,7 +1020,7 @@ path; `NIA_ORDER_RESTOR` is the QMan order-restoration flag.
 governed by microcode-internal state and controlled through
 `contextOffsetInWS` in the EXT_HASH FE (§7.2).
 
-**[SPEC] FE_ENTER must target the chain head, not the terminal.** The 0158
+**FE_ENTER must target the chain head, not the terminal.** The 0158
 compose function once used the first ENQ FE's offset as the FE_ENTER target —
 frames bypassed the ehash lookup entirely, going straight to the ENQ
 disposition. Fixed (F-084, commit `67647d0`): target is `pcd->fe_hash_off`
@@ -1395,7 +1391,7 @@ confirmed defect.
 
 Phase 0 of `plans/archive/EHASH-DUAL-FIX-VERIFICATION-PLAN.md` read
 the full, live `ext_hash_add_key()`/`ext_hash_lookup()`/
-`ext_hash_table_create()` bodies from `we-are-mono/ASK`'s
+`ext_hash_table_create()` bodies from NXP ASK `we-are-mono/ASK`'s
 `patches/kernel/002-mono-gateway-ask-kernel_linux_6_12.patch` (branch
 `mt-6.12.y`, kernel-6.12 family — the same generation this project targets,
 gated by `DPAA_VERSION >= 11`, applicable to package-210 microcode per §1.1's
@@ -1436,7 +1432,7 @@ evidence:
   << 4)]` — confirming the earlier GitHub-forensics finding
   (`ext_hash_get_key_result()`) was reading the live insert path correctly,
   not a stale/alternate structure.
-- The 2026-07-14 note "ASK2 ehash bucket pointer verification"
+- The 2026-07-14 note "FDO (formerly ASK2) ehash bucket pointer verification"
   ("Hardware flow matching is now VERIFIED — buckets contain valid pointers
   to DDR flow records") verified only that **this project's own software**
   wrote a self-consistent 16-byte-stride pointer at the address its own
@@ -1502,7 +1498,7 @@ Each DDR flow record is 256 bytes:
 Collision chain: head-insert at bucket. Chains are LIFO: head-add,
 head-first walk, reverse insert order. Inverse MUST drain LIFO.
 
-**[SPEC] Entry sizing.** DDR flow records are 256 bytes
+**Entry sizing.** DDR flow records are 256 bytes
 (`FMAN_EHASH_FLOW_REC_SIZE`). The comparison size is controlled by
 `contextSize` in the EXT_HASH FE (§7.2), NOT by the DDR record size.
 `contextSize` MUST equal the EKFC key length; setting it to 256 stalls the
@@ -1510,7 +1506,7 @@ BMI port.
 
 ### 10.2a Vendor source cross-check: the record header and the HIT-dispatch divergence
 
-**[SPEC]** The 8-byte record header above is confirmed **bit-exact** against
+The 8-byte record header above is confirmed **bit-exact** against
 the genuine NXP LSDK source (`nxp-sdk` branch,
 `inc/Peripherals/fm_ehash.h`, `struct en_ehash_entry`):
 
@@ -1529,7 +1525,7 @@ struct en_ehash_entry {
 } __attribute__((packed));
 ```
 
-**[BUG] The "after key: 4B next-FE MURAM offset" row is this project's own
+**Known defect — The "after key: 4B next-FE MURAM offset" row is this project's own
 design, not a documented vendor mechanism.** The real `flags` field is a
 packed bitfield:
 
@@ -1601,7 +1597,7 @@ All bucket and record memory is DDR. gen_pool `used` is unchanged.
 
 ### 10.5 Per-port FE workspace (`FmPortSetFESupport`) and the keysize=13 bug class
 
-**[SPEC] Workspace pool layout (board-confirmed on port 0x11).** Params page
+**Workspace pool layout (board-confirmed on port 0x11).** Params page
 `+0x54=0x00056500` (internalFEBufferManagementIndexAddr). FE buffer pool at
 MURAM `0x54400` (8192 B = 16 tnums × 512 B, `BMI_FIFO_UNITS=0x100`),
 management index at `0x56500` (21 B = 5+16). dmesg: `fman_pcd: FE support on
@@ -1615,7 +1611,7 @@ ring `0..tnums-1` then `0xFF` sentinel.
 offset from `+0x54`, clear `+0x54`, free pool, free index. Do not detach PCD
 before zeroing `+0x54` — that writes to freed MURAM.
 
-**[BUG] keysize=13 BMI stall (F-063).** Symptom: engaging the FE-VM with
+**Known defect — keysize=13 BMI stall (F-063).** Symptom: engaging the FE-VM with
 keysize=13 caused immediate BMI port stall — RX counters frozen, all frames
 dropped, port deaf after disengage. Cause: the build lacked
 `FmPortSetFESupport` (params page `+0x54=0`), so the microcode FE_ENTER
@@ -1626,33 +1622,33 @@ MURAM corruption. Fix: arm `FmPortSetFESupport` before any FE-VM activity
 the port-deafness-after-disengage symptom (corruption survived warm reboot,
 required cold boot).
 
-**[SPEC] Verified configuration values.** EXT_HASH FE word1 = `0x7fff0d00` →
+**Verified configuration values.** EXT_HASH FE word1 = `0x7fff0d00` →
 hashMask=`0x7fff`, contextSize-1=`0x0d` (13) → contextSize = 14 = EKFC key
 length ✓. The DDR record is 256 B — ample space for the 14-byte key at
 offset 8, no DDR access past boundary. Bucket-index formula verified end to
 end (§4.5's worked example).
 
-**[NOTE] The CONT_LOOKUP scaffold is conditional, not unconditional.** F-083
+**Note — The CONT_LOOKUP scaffold is conditional, not unconditional.** F-083
 once made the scaffold overwrite `fe_enter_off` regardless of the caller's
 value, pointing RCCB at the group table instead of the FE_ENTER AD — frames
 bypassed the FE-VM entirely. Current behavior (F-165, commit `e4f23948`):
 `fe_enter_off==0` → scaffold (CONT_LOOKUP pass-through); `fe_enter_off!=0` →
 RCCB→FE_ENTER direct (FE-VM active).
 
-**[SPEC] EKFC 4th arg confirmed.** `engage 11 0 2B9 801C0006` → dmesg shows
+**EKFC 4th arg confirmed.** `engage 11 0 2B9 801C0006` → dmesg shows
 `ekfc=0x801c0006 (slot->ekfc=0x801c0006)`. The strsep tokenizer correctly
 parses the 4th arg and propagates it through `fman_pcd_kg_port_arm_fe` →
 `keygen_scheme_setup` → `keygen_write_scheme`. **SUPERSEDED NOTE:** The original text documented `1C0006` (13-byte `0x001C0006`). Current target is `801C0006` (14-byte `0x801C0006` with PORT_ID).
 
 ### 10.5a Key format: 13 vs 14 bytes — the PORT_ID question, resolved
 
-**[NOTE] The vendor discovery (F-163).** The genuine vendor `cdx.ko` driver
+**Note — The vendor discovery (F-163).** The genuine vendor `cdx.ko` driver
 classifies every accelerated flow via `ExternalHashTableAddKey()`, and its
 external-hash key always carries a leading port-ID byte (`union dpa_key`,
 `cdx_common.h`): `portid(1B)|SIP|DIP|PROTO|SPORT|DPORT` = 14 bytes. F-163
 (commit `f212c701`) added `KG_SCH_KN_PORT_ID` (bit 31) to the EKFC →
-`0x801C0006`, bumped `ASK_FE_KEY_SIZE`/`_V6` 13/37→14/38, and prefixed
-`k[0]=port_id` in `ask_fe_build_key()`/`_v6()`. Since bit 31 is the highest
+`0x801C0006`, bumped `FDO_FE_KEY_SIZE`/`_V6` 13/37→14/38, and prefixed
+`k[0]=port_id` in `fdo_fe_build_key()`/`_v6()`. Since bit 31 is the highest
 EKFC bit and extraction is MSB-first descending (§4.3's `GetKnownFieldId`
 mechanism assigns it ID 0, first field), the byte layout matches the vendor's
 exactly.
@@ -1669,10 +1665,10 @@ comparator. One residual observed: MURAM `used` settled at 1344 B vs the
 720 B baseline (624 B residual; ≥256 B very likely the intentionally
 persistent FM_CTL params page).
 
-**[SPEC] CORRECTED 2026-08-07 — the "GEC" claim below (point 2, original
+**CORRECTED 2026-08-07 — the "GEC" claim below (point 2, original
 text) was wrong.** Fetched vendor's real, pristine, public FMC source
 (`github.com/nxp-qoriq/fmc` @ `5b9f4b16a864e9dfa58cdcc860be278a7f66ac18`, the
-exact commit this project's own `meta-ask/recipes-ask/fmc/fmc_git.bb` pins)
+exact commit this project's legacy NXP ASK `meta-ask/recipes-ask/fmc/fmc_git.bb` pins)
 and traced `<combine>` end to end: `FMCPCDReader.cpp` parses it into a
 `CCombineEntry` (`offsetInFqid`), `FMCPCDModel.cpp` sets
 `combine.type = e_FM_PCD_KG_EXTRACT_PORT_PRIVATE_INFO` and pushes it to
@@ -1689,7 +1685,7 @@ this branch" framing as the reason EKFC can't replicate vendor's portid
 byte; the real reason is simpler: vendor's portid byte was never in the
 *key* to begin with, it only ever influenced *FQID selection*.
 
-**[SPEC] Second correction, same date — where does `KG_SCH_KN_PORT_ID`
+**Second correction, same date — where does `KG_SCH_KN_PORT_ID`
 (EKFC bit 31, the actual *key*-extraction path, unrelated to `<combine>`)
 draw its value from?** Cross-checked `t_FmPcdExtractEntry` (`fm_pcd_ext.h`):
 the key-extraction-array entry struct has no dedicated union member for
@@ -1737,7 +1733,7 @@ known value) `kgse_dv0`/`kgse_dv1` in this project's own EKFC-override path,
 then retest — this closes the confound outright, regardless of the still-
 unresolved width/byte-position question.
 
-**[SPEC] Original 2026-07-13 conclusion, SUPERSEDED 2026-08-07/08 — do not act on the recommendation below.** The `<combine portid="true".../>` = GEC premise this conclusion rested on was itself wrong: reading vendor's real FMC source (`FMCPCDReader.cpp`/`FMCPCDModel.cpp`/`FMCCModelOutput.cpp`, 2026-08-07) proved `<combine>` builds the KeyGen "extractedOrs"/OR-Data-Vector array (FQID-only), a structurally different mechanism from `KG_SCH_KN_PORT_ID` (EKFC bit 31), which genuinely IS part of the raw comparison key. The 14-byte `PORT_ID|SIP|DIP|PROTO|SPORT|DPORT` format (`EKFC=0x801C0006`, `PORT_ID=0x00` for eth4/port 0x11) is HW-confirmed correct via CRC-64 hash match 3 independent times (2026-08-06 brute force, 2026-08-07 batch test, 2026-08-08 independent re-confirmation). **A properly-EKFC-synced 14-byte key still does not HIT** — PORT_ID/key-format is a CLOSED lead, not the open one. F-163 should NOT be reverted. The original text is preserved below as the historical record.
+**Original 2026-07-13 conclusion, SUPERSEDED 2026-08-07/08 — do not act on the recommendation below.** The `<combine portid="true".../>` = GEC premise this conclusion rested on was itself wrong: reading vendor's real FMC source (`FMCPCDReader.cpp`/`FMCPCDModel.cpp`/`FMCCModelOutput.cpp`, 2026-08-07) proved `<combine>` builds the KeyGen "extractedOrs"/OR-Data-Vector array (FQID-only), a structurally different mechanism from `KG_SCH_KN_PORT_ID` (EKFC bit 31), which genuinely IS part of the raw comparison key. The 14-byte `PORT_ID|SIP|DIP|PROTO|SPORT|DPORT` format (`EKFC=0x801C0006`, `PORT_ID=0x00` for eth4/port 0x11) is HW-confirmed correct via CRC-64 hash match 3 independent times (2026-08-06 brute force, 2026-08-07 batch test, 2026-08-08 independent re-confirmation). **A properly-EKFC-synced 14-byte key still does not HIT** — PORT_ID/key-format is a CLOSED lead, not the open one. F-163 should NOT be reverted. The original text is preserved below as the historical record.
 
 **[HISTORICAL — 2026-08-06, SUPERSEDED 2026-08-07/08]** Original 2026-07-13 conclusion, still standing as the primary recommendation regardless of the above correction: this branch's `fe_ehash` tables are per-scheme, not `shared="true"` across multiple ports/schemes the way vendor's are — so there is no FQID collision for vendor's real portid mechanism (`<combine>`/extractedOrs, confirmed above) to disambiguate in the first place, and no `KG_SCH_KN_PORT_ID` key-extraction mechanism to replicate either, once it's understood vendor's actual portid byte was never in the *key* to begin with. **Recommendation unchanged: drop PORT_ID from the ehash key — revert to the 13-byte `SIP|DIP|PROTO|SPORT|DPORT` format (`EKFC=0x001C0006`)**, which remains the most rigorously silicon-validated key this project has (hardware CRC-64 match, independently re-confirmed via the same clean isolated-capture method, unique match). F-163 (`f212c701`) should be reverted or gated off for the single-port ehash path. The 14-byte/`KG_SCH_KN_PORT_ID` question can stay open (now with a clear, actionable resolving experiment above) only if someone wants to chase it further before reverting.
 
@@ -1823,13 +1819,13 @@ identically on bare exact-match CC.
 | PCD pipeline: parser, KeyGen, CC, HM, policer, replication | `arch/fman-pcd.md` |
 | 106 vs 210.10.1 distinction, QEF format, load path | this document (§1.1, §3) |
 | EKFC extraction, CRC64 hash, FE-VM dispatch, ehash flow-table architecture | `specs/fman-keygen-flow-key-spec.md` |
-| ASK2 fman_pcd subsystem API | `specs/ask2-rewrite-spec.md` §13 |
+| FDO `fman_pcd` subsystem API | `specs/fdo-rewrite-spec.md` §13 |
 | Full microcode function inventory | `specs/dpaa1-afxdp-modernization-spec.md` §2.2.1 |
 | MURAM budget, 750-flow ceiling, 327× ENOMEM risk | `arch/muram.md` |
 | Dual-dataplane mode state machine (S0↔S1), reversibility contract | `plans/DUAL-DATAPLANE.md` |
-| Production-proven FE-VM working bodies (lf-5.4 LSDK) | `we-are-mono/ASK` `999-layerscape-ask-kernel_linux_5_4_3_00_0.patch` (local: `/home/vyos/ask-ref/ask/patches/kernel/`) |
-| NXP qoriq Linux kernel tree (sdk_fman/dpaa/qbman overlays) | `nxp-qoriq/linux` branch `ask-6.6-port` (local: `/home/vyos/ask-ref/linux/`) |
-| NXP RSR 10.3.0.B1 reference stack (official 5.4-era ASK image for LS1046ARDB) | `RSR/ls1046a-rdb/` in this tree |
+| Production-proven FE-VM working bodies (lf-5.4 LSDK) | NXP ASK `we-are-mono/ASK` `999-layerscape-ask-kernel_linux_5_4_3_00_0.patch` (local: `/home/vyos/ask-ref/ask/patches/kernel/`) |
+| NXP qoriq Linux kernel tree (sdk_fman/dpaa/qbman overlays) | `nxp-qoriq/linux` branch `ask-6.6-port` (NXP ASK; local: `/home/vyos/ask-ref/linux/`) |
+| NXP RSR 10.3.0.B1 reference stack (official 5.4-era NXP ASK image for LS1046ARDB) | `RSR/ls1046a-rdb/` in this tree |
 | Public microcode capability matrix | `github.com/nxp-qoriq/qoriq-fm-ucode` (readme) |
 | FMan firmware-check script | `board/scripts/firmware-check` |
 | `cmm`/conntrack root cause (why `cmm` counters aren't a usable oracle) | this document §3.2; `specs/conntrack-root-cause-analysis.md` (`nxp-sdk` branch) |

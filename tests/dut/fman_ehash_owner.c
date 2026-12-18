@@ -22,7 +22,7 @@ struct hlist_head { struct hlist_node *first; };
 
 #define FMAN_EHASH_FLOW_KEY_OFF 8
 #define FMAN_PCD_FE_OWNER_MASK 0xffU
-#define FMAN_PCD_FE_OWNER_ASK 0x00U
+#define FMAN_PCD_FE_OWNER_FDO 0x00U
 #define FMAN_PCD_FE_OWNER_FLOWER 0x01U
 #define FMAN_PCD_FE_OWNER_WGFP 0x03U
 #define NBUCKETS 4
@@ -67,7 +67,7 @@ int main(void)
 	struct fman_pcd_ehash_table t = { .key_size = 2, .hash_mask = 3 };
 	u8 a[2] = { 1, 7 }, b[2] = { 5, 9 }, c[2] = { 1, 8 }, wrong[3] = { 1, 7, 0 };
 
-	put(&t, 0, 1, 7, FMAN_PCD_FE_OWNER_ASK);
+	put(&t, 0, 1, 7, FMAN_PCD_FE_OWNER_FDO);
 	put(&t, 1, 5, 9, FMAN_PCD_FE_OWNER_FLOWER);	/* same bucket as a */
 
 	assert(fman_pcd_ehash_lookup(&t, a, 2) == &flows[0]);
@@ -81,12 +81,12 @@ int main(void)
 	t.bidx[1].first = flows[2].bnode.next;
 
 	/* Same owner: not foreign, so F-219 eviction/delete proceeds. */
-	assert(!fman_pcd_ehash_foreign(&t, a, 2, FMAN_PCD_FE_OWNER_ASK));
+	assert(!fman_pcd_ehash_foreign(&t, a, 2, FMAN_PCD_FE_OWNER_FDO));
 	assert(!fman_pcd_ehash_foreign(&t, b, 2, FMAN_PCD_FE_OWNER_FLOWER));
 	/* Other owners are refused, both directions. */
 	assert(fman_pcd_ehash_foreign(&t, a, 2, FMAN_PCD_FE_OWNER_FLOWER));
 	assert(fman_pcd_ehash_foreign(&t, a, 2, FMAN_PCD_FE_OWNER_WGFP));
-	assert(fman_pcd_ehash_foreign(&t, b, 2, FMAN_PCD_FE_OWNER_ASK));
+	assert(fman_pcd_ehash_foreign(&t, b, 2, FMAN_PCD_FE_OWNER_FDO));
 	/* Only the low byte is the owner. */
 	assert(!fman_pcd_ehash_foreign(&t, b, 2,
 				       0x100U | FMAN_PCD_FE_OWNER_FLOWER));

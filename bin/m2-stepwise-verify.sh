@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0
 #
-# m2-stepwise-verify.sh — bisect the ASK2 M2 gate configuration to find
+# m2-stepwise-verify.sh — bisect the FDO M2 gate configuration to find
 # which exact step breaks DUT eth3/eth4 SFP+ RX.
 #
 # Hypothesis (2026-05-22): A clean reboot of the DUT restores SFP+
@@ -155,15 +155,15 @@ step_reboot() {
                 sleep 5
         fi
         wait_dut_ssh
-        # Give DPAA + ASK a moment to fully come up (FMan PCD chain message,
+        # Give DPAA + FDO a moment to fully come up (FMan PCD chain message,
         # systemd target reached, etc).
-        log "sleeping 20s for full bring-up (DPAA1 FMan + ASK PCD chain)"
+        log "sleeping 20s for full bring-up (DPAA1 FMan + FDO PCD chain)"
         sleep 20
-        # Make sure ask.ko is loaded.
-        if ssh_dut "lsmod | grep -q '^ask '"; then
-                ok "ask.ko loaded"
+        # Make sure fdo.ko is loaded.
+        if ssh_dut "lsmod | grep -q '^fdo '"; then
+                ok "fdo.ko loaded"
         else
-                bad "ask.ko NOT loaded after reboot — abort"
+                bad "fdo.ko NOT loaded after reboot — abort"
                 exit 1
         fi
 }
@@ -224,10 +224,10 @@ step_hw_offload() {
 }
 
 step_install_offload_table() {
-        hdr "STEP 7 — install inet ask_offload table (flowtable + forward + conntrack_promote)"
-        ssh_dut "sudo nft delete table inet ask_offload 2>/dev/null || true"
+        hdr "STEP 7 — install inet fdo_offload table (flowtable + forward + conntrack_promote)"
+        ssh_dut "sudo nft delete table inet fdo_offload 2>/dev/null || true"
         ssh_dut "sudo nft -f - <<EOF
-table inet ask_offload {
+table inet fdo_offload {
         flowtable ft1 {
                 hook ingress priority 0
                 devices = { $IFACE_IN, $IFACE_OUT }
@@ -244,19 +244,19 @@ table inet ask_offload {
         }
 }
 EOF"
-        ssh_dut "sudo nft list table inet ask_offload | head -20"
-        PROBE_L3=1 PROBE_IPERF=1 run_probes "install ask_offload table" || return 1
+        ssh_dut "sudo nft list table inet fdo_offload | head -20"
+        PROBE_L3=1 PROBE_IPERF=1 run_probes "install fdo_offload table" || return 1
 }
 
 step_full_m2_smoke() {
-        hdr "STEP 8 — full M2 smoke (verify-ask-flow-offload.sh, 10s/2 streams)"
-        log "running: DURATION=10 PARALLEL=2 bin/verify-ask-flow-offload.sh"
-        DURATION=10 PARALLEL=2 bash bin/verify-ask-flow-offload.sh
+        hdr "STEP 8 — full M2 smoke (verify-fdo-flow-offload.sh, 10s/2 streams)"
+        log "running: DURATION=10 PARALLEL=2 bin/verify-fdo-flow-offload.sh"
+        DURATION=10 PARALLEL=2 bash bin/verify-fdo-flow-offload.sh
 }
 
 # ----------------------------------------------------------------- main
 main() {
-        hdr "ASK2 M2 stepwise verifier — DUT=$DUT  $IFACE_IN/$IFACE_OUT  gen=ct$GEN_CT sink=ct$SINK_CT"
+        hdr "FDO M2 stepwise verifier — DUT=$DUT  $IFACE_IN/$IFACE_OUT  gen=ct$GEN_CT sink=ct$SINK_CT"
         step_reboot
         step_baseline
         step_add_eth3_ip       || { log "stopping at step 2"; exit 1; }

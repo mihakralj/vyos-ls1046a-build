@@ -9,7 +9,7 @@ the structural/register reference doc. For field-*value* cross-checks
 function-level relevance/status, not the specific numbers each function
 writes.
 
-**Source note:** most of §12.1 below was gathered from `we-are-mono/ASK`
+**Source note:** most of §12.1 below was gathered from NXP ASK `we-are-mono/ASK`
 (branch `mt-6.12.y`) — tag `[6.12-diff]` in the ledger's terms. A second,
 independent vendor snapshot (`~/ask-ref/ask/patches/kernel/999-layerscape-
 ask-kernel_linux_5_4_3_00_0.patch`, kernel 5.4 base — tag `[999-5.4]`) was
@@ -44,20 +44,20 @@ distinct from HC SYNC frames sent through the dedicated O/H port. F-284
 confirmed the latter's transport and confirmation on `.185` with 210.10.1;
 it does not prove ehash-walker quiescence. See `FmHcPcdSync()` below.
 
-**[NOTE]** "210-only" labels here describe caps-bit gating and driver
+**Note:** "210-only" labels here describe caps-bit gating and driver
 consumption. Per the main reference doc's entry-point analysis, code for
 features like Frame Replicator, IP Reassembly, and IP Fragmentation
 exists in the public blobs too — it is simply never advertised or invoked
 there.
 
-## 2. Vendor Source Function Catalogue (complete read, `we-are-mono/ASK` + pristine NXP SDK base + `999-5.4`)
+## 2. Vendor Source Function Catalogue (complete read, NXP ASK `we-are-mono/ASK` + pristine NXP SDK base + `999-5.4`)
 
 Every `Fm*`/`FM_*`/`fm_*` function this project has actually read (not
 grepped) across both vendor snapshots and the pristine `nxp-qoriq/linux-
 extras` base (`[6.12-diff]` patches against commit
 `b9482121ae39ba7c297870670ecbfefb179af402`), gathered across three deep-read
-passes done to find the still-open ehash-HIT gap. `[ASK]` = added or
-modified by the ASK patch; `[SDK]` = unmodified pristine NXP function,
+passes done to find the still-open ehash-HIT gap. `[NXP ASK]` = added or
+modified by the NXP ASK patch; `[SDK]` = unmodified pristine NXP function,
 read for context only. `E` = directly relevant to the ehash comparator;
 `T` = tooling/debug only; `D` = confirmed dead code for this board's
 active config (`USE_ENHANCED_EHASH=1`).
@@ -66,23 +66,23 @@ active config (`USE_ENHANCED_EHASH=1`).
 
 | Function | Relevance | Notes |
 |---|---|---|
-| `BuildSchemeRegs()` | E | Builds all `kgse_*` scheme registers from `t_FmPcdKgScheme`. EKFC (`knownTmp`→`kgse_ekfc`) and GEC (`kgse_gec[]`) are **not parallel** — GEC is fallback-only for fields with no known-field bit. `[ASK]` unconditionally OR's `KG_SCH_KN_PORT_ID` into every scheme (`//bmr` hack, no guard) — see the ledger's open `PORT_ID` row. Confirmed identical in both `[6.12-diff]` and `[999-5.4]`. |
+| `BuildSchemeRegs()` | E | Builds all `kgse_*` scheme registers from `t_FmPcdKgScheme`. EKFC (`knownTmp`→`kgse_ekfc`) and GEC (`kgse_gec[]`) are **not parallel** — GEC is fallback-only for fields with no known-field bit. `[NXP ASK]` unconditionally OR's `KG_SCH_KN_PORT_ID` into every scheme (`//bmr` hack, no guard) — see the ledger's open `PORT_ID` row. Confirmed identical in both `[6.12-diff]` and `[999-5.4]`. |
 | `GetKnownFieldId(bitMask)` | E | `[SDK]` MSB-first field-ID assignment (leading-zero-count from bit 31). `PORT_ID` (bit 31) → ID 0, sorts first. |
 | `GetKnownProtMask()` | E | `[SDK]` Maps a protocol/field pair to its `KG_SCH_KN_*` bitmask, or returns 0 (triggering the GEC fallback). |
 | `GetGenHdrCode()` / `GetGenFieldCode()` / `GetGenCode()` | — | `[SDK]` GEC opcode helpers for the non-known-field fallback path. Not exercised by a standard 5-tuple scheme. |
-| `disp_sch_info()` | T | `[ASK]` debug printk of scheme id/matchVector. |
+| `disp_sch_info()` | T | `[NXP ASK]` debug printk of scheme id/matchVector. |
 | `FmPcdKgGetSchemeId()` / `FmPcdKgGetVspe()` | — | `[SDK]` trivial accessors. |
 
 **`Peripherals/FM/Pcd/fm_cc.c`** (CC-tree / classification build)
 
 | Function | Relevance | Notes |
 |---|---|---|
-| `copy_td_to_ccbase()` | **E, key finding** | `[ASK]`. Writes the ehash `en_exthash_node`'s 4 words **directly into the CC-tree root's own AD slot** — the same MURAM location `FMBM_RCCB` points at. Write order `word_1, table_base_lo, word_2, word_0` (word_0, the type/valid bits, written **last** — torn-write avoidance). No group-AD/match-table indirection. Confirms this project's `F_147`/`F_148` (direct-RCCB topology) independently arrived at the same mechanism. `[999-5.4]` note: there are actually TWO variants of this function, gated by a nested `#ifndef EXCLUDE_FMAN_IPR_OFFLOAD` inside the outer `#ifdef USE_ENHANCED_EHASH` — a 3-arg reassembly-aware version and a 2-arg version matching this board's `EXCLUDE_FMAN_IPR_OFFLOAD` config. Both write the same 4 words in the same order — confirmed no divergence in the part that matters. |
-| `FM_PCD_CcRootBuild()` | E | `[ASK]`-modified, `#ifdef USE_ENHANCED_EHASH`. Calls `copy_td_to_ccbase()` for every root entry whose next-engine is `e_FM_PCD_CC`. The pristine locking block (`FmPcdLockTryLockAll`/`Unlock`) is `#ifdef`'d **out** for this path with comment `// jyos following code is crashing in case of EHASH` — software mutex only, no register writes skipped. `[999-5.4]` confirms the same structure, no additional register writes or "arm"/"enable" step beyond building and writing these AD words. |
+| `copy_td_to_ccbase()` | **E, key finding** | `[NXP ASK]`. Writes the ehash `en_exthash_node`'s 4 words **directly into the CC-tree root's own AD slot** — the same MURAM location `FMBM_RCCB` points at. Write order `word_1, table_base_lo, word_2, word_0` (word_0, the type/valid bits, written **last** — torn-write avoidance). No group-AD/match-table indirection. Confirms this project's `F_147`/`F_148` (direct-RCCB topology) independently arrived at the same mechanism. `[999-5.4]` note: there are actually TWO variants of this function, gated by a nested `#ifndef EXCLUDE_FMAN_IPR_OFFLOAD` inside the outer `#ifdef USE_ENHANCED_EHASH` — a 3-arg reassembly-aware version and a 2-arg version matching this board's `EXCLUDE_FMAN_IPR_OFFLOAD` config. Both write the same 4 words in the same order — confirmed no divergence in the part that matters. |
+| `FM_PCD_CcRootBuild()` | E | `[NXP ASK]`-modified, `#ifdef USE_ENHANCED_EHASH`. Calls `copy_td_to_ccbase()` for every root entry whose next-engine is `e_FM_PCD_CC`. The pristine locking block (`FmPcdLockTryLockAll`/`Unlock`) is `#ifdef`'d **out** for this path with comment `// jyos following code is crashing in case of EHASH` — software mutex only, no register writes skipped. `[999-5.4]` confirms the same structure, no additional register writes or "arm"/"enable" step beyond building and writing these AD words. |
 | `CcUpdateParam()` | D | Calls `FmPortSetFESupport()` only in the `#ifndef USE_ENHANCED_EHASH` branch; that branch is dead code on this build (`USE_ENHANCED_EHASH` unconditionally `1`, see `fm_pcd_ext.h`). The `#else` (active) branch has the call explicitly commented out (`// FmPortSetFESupport(h_FmPort);`) and just returns `E_OK`. `FmPortSetFESupport`/`internalFEBufferManagementIndexAddr` is **not wired up under the active path** — ruled out as a missing-wiring hypothesis, re-confirmed via full `[999-5.4]` guard-boundary read 2026-08-07. |
 | `set_reassembly_tds()` | — | IP-reassembly table descriptors, unrelated to plain ehash. |
 
-**`Peripherals/FM/Pcd/fm_ehash.c`** (new file, complete — `we-are-mono/ASK` and `999-5.4` both ship this as a wholesale new file, no pristine equivalent)
+**`Peripherals/FM/Pcd/fm_ehash.c`** (new file, complete — NXP ASK `we-are-mono/ASK` and `999-5.4` both ship this as a wholesale new file, no pristine equivalent)
 
 | Function | Relevance | Notes |
 |---|---|---|
@@ -105,12 +105,12 @@ active config (`USE_ENHANCED_EHASH=1`).
 
 | Function | Relevance | Notes |
 |---|---|---|
-| `FM_PCD_Init()` | **E, key finding** | `[ASK]`-extended, `DPAA_VERSION>=11`/`USE_ENHANCED_EHASH`-gated. Allocates (a) a 100-slot × 28-byte FE-object MURAM pool (`AllocFEObjs()`) pre-building Mux-FE/Transition-FE/Exit-FE/HM-FE singletons, and (b) a 32 KiB+ "internal buffer management" MURAM pool whose compressed offset becomes `en_exthash_node.word_2`'s `int_buf_pool_addr`/`global_mem_offset` (see `fm_ehash.c` above), stored as `p_FmPcd->InternalBufMgmtMuramArea` — critically, `>>= 8`'d in place here, BEFORE `ExternalHashTableSet()` ever reads it (confirmed via full `[999-5.4]` read — this is why the direct-assignment-looking line in `fm_ehash.c` is still bit-exact-correct against this project's own explicit `>>8` shift). Also allocates `extHashTsInfo`, a 4-slot timestamp pool (see below). |
+| `FM_PCD_Init()` | **E, key finding** | `[NXP ASK]`-extended, `DPAA_VERSION>=11`/`USE_ENHANCED_EHASH`-gated. Allocates (a) a 100-slot × 28-byte FE-object MURAM pool (`AllocFEObjs()`) pre-building Mux-FE/Transition-FE/Exit-FE/HM-FE singletons, and (b) a 32 KiB+ "internal buffer management" MURAM pool whose compressed offset becomes `en_exthash_node.word_2`'s `int_buf_pool_addr`/`global_mem_offset` (see `fm_ehash.c` above), stored as `p_FmPcd->InternalBufMgmtMuramArea` — critically, `>>= 8`'d in place here, BEFORE `ExternalHashTableSet()` ever reads it (confirmed via full `[999-5.4]` read — this is why the direct-assignment-looking line in `fm_ehash.c` is still bit-exact-correct against this project's own explicit `>>8` shift). Also allocates `extHashTsInfo`, a 4-slot timestamp pool (see below). |
 | `FM_PCD_Free()` | — | Frees both pools above. |
 | `AllocFEObjs()` / `FmPcdGetFE()` | E | FE-singleton pool allocator/lookup, dedup'd by `memcmp` on `t_FmPcdFEParams`. This project's own `fman_pcd_fe_singletons_build()` is the from-scratch equivalent — already board-validated byte-correct against `t_ExtHashFe`. |
 | `FmPcdCcBuildFE()` | — | Declared/used; the real (non-stub) implementation lives in the *older* LSDK 5.4 oracle — confirmed this project's F-175 byte-matches it. |
 | `FM_PCD_UpdateExtTimeStamp(id, val)` / `FM_PCD_GetExtTimeStampAddr(id)` / `FM_PCD_GetExtTsRef(id)` | E | Manage the 4-slot `extHashTsInfo` MURAM pool that every key's forced `TIMESTAMP_EN` bit references via its `timestamp_counter` field. Kept alive by `cdx/cdx_timer.c`'s periodic kernel timer calling `dpa_update_timestamp()` — infrastructure entirely **outside** `sdk_fman`, easy to omit in a from-scratch reimplementation. This project's `F-176` intentionally sets `TIMESTAMP_EN=0` (Phase 1 correction) rather than implement this pool — board-tested clean, see the ledger, resolved 2026-08-07. |
-| `FM_PCD_SetAdvancedOffloadSupport()` | — | `[ASK]` gained an `ASK_UCODE_PACKAGE_NUMBER` version-check diagnostic; not functional. `[999-5.4]` confirms this gate is orthogonal to `USE_ENHANCED_EHASH`'s own init path (unconditional, not gated on `advancedOffloadSupport`) — ruled out as relevant to the ehash mechanism, 2026-08-07. |
+| `FM_PCD_SetAdvancedOffloadSupport()` | — | `[NXP ASK]` gained an `ASK_UCODE_PACKAGE_NUMBER` version-check diagnostic; not functional. `[999-5.4]` confirms this gate is orthogonal to `USE_ENHANCED_EHASH`'s own init path (unconditional, not gated on `advancedOffloadSupport`) — ruled out as relevant to the ehash mechanism, 2026-08-07. |
 
 **`Peripherals/FM/Port/fm_port.c`** (OO port-level PCD attach)
 
@@ -133,7 +133,7 @@ active config (`USE_ENHANCED_EHASH=1`).
 |---|---|---|
 | `FmHcPcdSync()` | **E, F-284 transport board-validated; production barrier not integrated** | `[SDK]`, read completely. Builds a genuine `HC_HCOR_OPCODE_SYNC` **Host Command frame** and enqueues it via `EnQFrm()` to the FMan's dedicated HC port/queue — a real hardware frame dispatch, not a CCSR register poke. Correction 2026-11-05: `caps=0x17` bit 3 is self-assigned by our patch `0086a`, not decoded from the microcode. Vendor `.70` runs the same 210.10.1 blob and uses this call as its ehash barrier via O/H port 0x02 (channel 0x809). F-284 (`fman_pcd_hc.c`, debugfs `fman_pcd/<N>/hc`) confirmed HC SYNC completion on `.185` image 0553: 110,101/110,101 frames confirmed; max measured round-trip 161 µs. Production ehash retirement still uses INV0; the next step is an opt-in HC-plus-INV0 barrier in F-269 with fail-closed retention. Since `ExternalHashTableAddKey()`'s fast path never calls it anyway, this evidence does not establish a need for insert-side sync. |
 | `FmHcPcdCcDoDynamicChange()` | — | `[SDK]` Same HC-frame pattern, `HC_HCOR_OPCODE_CC` — used for live AD swaps via Host Command; not ported (only SYNC is probed by F-284). |
-| `FmHcPcdCcDoDynamicChangeWithAging()` / `FmHcPcdCcResetAgingMask()` | — | `[ASK]`-added, aging-specific HC opcodes (`HC_HCOR_OPCODE_CC_UPDATE_WITH_AGING`, `HC_HCOR_OPCODE_CC_AGE_MASK`). This branch's own `fe_ehash` does not request aging — not applicable. |
+| `FmHcPcdCcDoDynamicChangeWithAging()` / `FmHcPcdCcResetAgingMask()` | — | `[NXP ASK]`-added, aging-specific HC opcodes (`HC_HCOR_OPCODE_CC_UPDATE_WITH_AGING`, `HC_HCOR_OPCODE_CC_AGE_MASK`). This branch's own `fe_ehash` does not request aging — not applicable. |
 | `FmHcGetPort()` | — | Trivial accessor. |
 | `FmHcPcdDbgUcodeHCmd()` / `FmHcPcdDbgUcodeTest()` / `FmHcPcdDMAreadTest()` | T | `[999-5.4]` only, gated `CONFIG_DBG_UCODE_INFRA`/`CONFIG_DMAR_TEST` — debug/DMA-test HC opcodes, all still Host-Command-frame-based (not ported; see the `FmHcPcdSync()` correction above). |
 
@@ -142,9 +142,9 @@ active config (`USE_ENHANCED_EHASH=1`).
 | Function | Relevance | Notes |
 |---|---|---|
 | `FmPcdManipGetInternaltHmTdAndNonHmAd()` / `FmPcdManipLocalHMGetParams()` | — | HM-FE context-building support; only relevant if the ehash table's next-engine involves header manipulation (this project's test config does not). |
-| `SetProfileNia()` | — | `[ASK]` gained 2 new policer next-engine targets; unrelated to ehash. |
-| `FM_Init()` | — | `[ASK]` gained an extra `CONFIG_FMAN_ARM`-gated FM-reset step + `FM_ReadTimeStamp()`/`FM_GetTimeStampIncrementPerUsec()` (reads `fpm_reg->fmfp_tsp`, the FMan free-running HW timestamp — a *second*, independent consumer of timestamp infra alongside `extHashTsInfo`, used by the legacy `fmc`/`fmd` userspace stack via `lnxwrp_ioctls_fm.c`'s `FM_IOC_READ_TIMESTAMP`). No `FMFP_EXTC` reference anywhere in this file. |
-| `get_muram_data()` | T | `[ASK]`-added, `EXPORT_SYMBOL`'d full-MURAM-snapshot debug helper — a potentially useful live-diff tool, not itself a finding. |
+| `SetProfileNia()` | — | `[NXP ASK]` gained 2 new policer next-engine targets; unrelated to ehash. |
+| `FM_Init()` | — | `[NXP ASK]` gained an extra `CONFIG_FMAN_ARM`-gated FM-reset step + `FM_ReadTimeStamp()`/`FM_GetTimeStampIncrementPerUsec()` (reads `fpm_reg->fmfp_tsp`, the FMan free-running HW timestamp — a *second*, independent consumer of timestamp infra alongside `extHashTsInfo`, used by the legacy `fmc`/`fmd` userspace stack via `lnxwrp_ioctls_fm.c`'s `FM_IOC_READ_TIMESTAMP`). No `FMFP_EXTC` reference anywhere in this file. |
+| `get_muram_data()` | T | `[NXP ASK]`-added, `EXPORT_SYMBOL`'d full-MURAM-snapshot debug helper — a potentially useful live-diff tool, not itself a finding. |
 | `FM_VSP_GetRelativeProfileId()` | — | Trivial getter; buffer-prefix/IC-copy computation itself is untouched from pristine SDK in this file. |
 
 **Wrapper/ioctl layer** (`src/wrapper/lnxwrp_*.c`) — swept, tooling-relevant only

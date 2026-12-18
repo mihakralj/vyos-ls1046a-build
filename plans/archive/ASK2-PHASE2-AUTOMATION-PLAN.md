@@ -1,12 +1,6 @@
 # ASK2 Phase 2 — Flow Offload Automation Architecture & Plan
 
-**Version 1.0.0 · 2026-07-09 · HADS 1.0.0**
-
-## AI READING INSTRUCTION
-
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
+**Version 1.0.0 · 2026-07-09**
 
 This plan is subordinate to `specs/ask2-rewrite-spec.md` (architecture) and
 `plans/DUAL-DATAPLANE.md` (state machine). Where this plan and those documents
@@ -16,7 +10,6 @@ disagree, they win.
 
 ## 0. Status at Entry (2026-07-09)
 
-**[SPEC]**
 - M2 hard gate PASSED: 7.37 Gbps / 0.16% CPU (dual-board cross-connect, manual `fe_flow add`)
 - M2 stretch PASSED: ≥7 Gbps
 - M2 NXP parity: BLOCKED — TX at 3.20 Gbps (kernel fsl_dpa) vs 8.58 Gbps (cdx.ko direct-QMan). Manual HIT hits 6.65 Gbps
@@ -30,7 +23,7 @@ disagree, they win.
   - **ehash path** (FE-VM, vyos-offload-ask flow-add): 13-byte key, EKFC=0x001C0006 — SIP(4)+DIP(4)+PROTO(1)+SPORT(2)+DPORT(2). Uses PTYPE1 instead of IPSECSPI to distinguish TCP/UDP flows.
 - `ask_hw.c` line 581 still writes `"set 0x7FFF 12 0"` to `fe_ehash` — **BUG** (should be 13 for ehash path)
 
-**[BUG] ask_hw.c:581 still uses keysize=12 for fe_ehash**
+**Known defect: ask_hw.c:581 still uses keysize=12 for fe_ehash**
 - Symptom: `ask.ko`'s debugfs bridge writes `"set 0x7FFF 12 0"` to `fe_ehash`, but the KG ehash-path composite is 13 bytes (EKFC=0x001C0006). CRC64 bucket index computed over wrong byte range → flow insertion fails to HIT.
 - Cause: `vyos-offload-ask` was F-063 (key_size=8, fixed to 13 on 2026-07-14) but the parallel debugfs bridge in `ask_hw.c` was not.
 - Fix: change `"set 0x7FFF 12 0"` to `"set 0x7FFF 13 0"` in `ask_hw.c:581`.
@@ -68,7 +61,7 @@ graph TD
     style PathB fill:#87CEEB
 ```
 
-**[SPEC]** Path C (manual debugfs) is the only proven path today. Path A (nft) is the target. Path B (YNL) is the interim bridge.
+Path C (manual debugfs) is the only proven path today. Path A (nft) is the target. Path B (YNL) is the interim bridge.
 
 ### 1.2 nft Flowtable Offload Chain (Path A — detailed)
 
@@ -98,32 +91,32 @@ flow_block_cb.cb_list[...] → ask_flow_offload_setup_tc_block_cb(REPLACE, cls)
     → ask_hw_flow_insert()          [program FE-VM ehash]
 ```
 
-**[SPEC]** The `FLOW_BLOCK_BINDER_TYPE_FT` enum does NOT exist on kernel 6.18 — both nft and tc-flower use `FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS` (qdrant: PR14n). The distinction is purely the delivery mechanism: tc-flower uses `ndo_setup_tc` directly, nft uses `flow_indr_dev_register()` which internally calls `ndo_setup_tc(TC_SETUP_FT)`.
+The `FLOW_BLOCK_BINDER_TYPE_FT` enum does NOT exist on kernel 6.18 — both nft and tc-flower use `FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS` (qdrant: PR14n). The distinction is purely the delivery mechanism: tc-flower uses `ndo_setup_tc` directly, nft uses `flow_indr_dev_register()` which internally calls `ndo_setup_tc(TC_SETUP_FT)`.
 
 ### 1.3 Known Failure Modes (from qdrant archaeology)
 
-**[BUG] FLOW_ACTION_MANGLE before REDIRECT — parse_action returns -EOPNOTSUPP**
+**Known defect: FLOW_ACTION_MANGLE before REDIRECT — parse_action returns -EOPNOTSUPP**
 - Kernel 6.18 `nf_flow_table_offload.c` emits `FLOW_ACTION_MANGLE` (dst-MAC + TTL) BEFORE `FLOW_ACTION_REDIRECT` in the flow_action list
 - FIXED (PR14q, commit 61654da): added `FLOW_ACTION_MANGLE` / `FLOW_ACTION_ADD` no-op case arms
 - Status: ✅ COMPILED in ask_flow_offload.c
 
-**[BUG] Egress-echo filter — FLOW_CLS_REPLACE delivered twice per cookie**
+**Known defect: Egress-echo filter — FLOW_CLS_REPLACE delivered twice per cookie**
 - nft delivers REPLACE to every netdev in `devices = { eth3, eth4 }` — the egress side is an echo
 - FIXED (PR14z6): ingress-side filter — if `ingress_dev == egress_dev`, skip
 - Status: ✅ COMPILED in ask_flow_offload.c
 
-**[BUG] FLOW_BLOCK_UNBIND not fired on nft delete**
+**Known defect: FLOW_BLOCK_UNBIND not fired on nft delete**
 - nft table delete only fires per-cookie `FLOW_CLS_DESTROY`, not `FLOW_BLOCK_UNBIND`
 - Consequence: silicon scheme graft persists after `nft delete table`
 - Fix direction: per-port cookie refcount → auto-unbind on last DESTROY
 - Status: ⚠️ RECOGNIZED but not implemented in current ask.ko
 
-**[BUG] ask20 GRAFT model wedges RX (OBSOLETE on dpaa1)**
+**Known defect: ask20 GRAFT model wedges RX (OBSOLETE on dpaa1)**
 - On ask20 branch: KGSE_CCBS graft replaced scheme FQ hash with CC tree → ARP failed, martian sources, RX dead until reboot
 - On dpaa1 branch: **NOT APPLICABLE** — we use AC_CC dispatch (not CCBS graft), and the FE/ehash path with `EXIT-DEALLOCATE` as terminal MISS disposition was proven to NOT park on 2026-07-05
 - Status: ✅ IRRELEVANT on dpaa1 (different architecture)
 
-**[BUG] nft ingress hook breaks forwarding (CURRENT BLOCKER)**
+**Known defect: nft ingress hook breaks forwarding (CURRENT BLOCKER)**
 - When `flags offload` flowtable is installed with hook ingress, the nft ingress hook permanently breaks kernel forwarding
 - Symptom: 0 packets forwarded, `conntrack -L` empty, iperf3 fails
 - Root cause (hypothesis): the ingress hook intercepts frames but never returns `NF_ACCEPT` for unclassified traffic. The `flow add` rule in the forward chain never fires because ingress hook swallows frames first.
@@ -143,7 +136,7 @@ The nft flowtable `flags offload` path is physically compiled (two commits: 8d37
 
 ### 2.2 Investigation Plan
 
-**[SPEC] Test matrix for nft hook placement:**
+**Test matrix for nft hook placement:**
 
 | Hook | Expected behavior | Risk |
 |------|------------------|------|
@@ -152,7 +145,7 @@ The nft flowtable `flags offload` path is physically compiled (two commits: 8d37
 | `hook forward priority 0` | Flowtable processes forwarded frames only. Does NOT break L2-local or ingress-terminated traffic. | Low — safest option |
 | No hook (YNL-only) | Bypass nft entirely. `vyos-offload-ask` drives flow insert via genl → `fe_flow add`. | Low — proven manual path |
 
-**[SPEC] Experimental sequence on DUT (.185, 192.168.1.185):**
+**Experimental sequence on DUT (.185, 192.168.1.185):**
 
 1. **Test hook=forward variant:**
    ```bash
@@ -170,7 +163,7 @@ The nft flowtable `flags offload` path is physically compiled (two commits: 8d37
 
 ### 2.3 Interim Architecture: Path B (YNL)
 
-**[SPEC]** If nft flowtable path cannot be made reliable within Phase 2, the interim automation path is:
+If nft flowtable path cannot be made reliable within Phase 2, the interim automation path is:
 
 ```
 vyos-offload-ask engage eth3
@@ -182,7 +175,7 @@ vyos-offload-ask flow-add <src_ip> <dst_ip> <sport> <dport> <proto> <oif_index>
          → fe_flow add (via fman_pcd API or debugfs bridge)
 ```
 
-**[SPEC] ask_hw_flow_insert() implementation:**
+**ask_hw_flow_insert() implementation:**
 
 ```c
 int ask_hw_flow_insert(struct ask_flow_key *key, u32 oif_index,
@@ -217,7 +210,7 @@ int ask_hw_flow_insert(struct ask_flow_key *key, u32 oif_index,
 
 ### 2.4 Fix: ask_hw.c:581 keysize bug
 
-**[SPEC] One-line fix:** change `"set 0x7FFF 12 0"` to `"set 0x7FFF 16 0"` in `ask_hw.c` line 581.
+**One-line fix:** change `"set 0x7FFF 12 0"` to `"set 0x7FFF 16 0"` in `ask_hw.c` line 581.
 
 ```c
 -               debugfs_fe_write("fe_ehash", "set 0x7FFF 12 0", 16);
@@ -230,18 +223,18 @@ int ask_hw_flow_insert(struct ask_flow_key *key, u32 oif_index,
 
 ### 3.1 Status
 
-**[SPEC]** Commit 0b196d1 injected `case TC_SETUP_FT:` into `dpaa_setup_tc()`. This is a post-patch sed fixup in `ci-setup-kernel.sh` — it runs AFTER all patches are applied. The fixup adds:
+Commit 0b196d1 injected `case TC_SETUP_FT:` into `dpaa_setup_tc()`. This is a post-patch sed fixup in `ci-setup-kernel.sh` — it runs AFTER all patches are applied. The fixup adds:
 
 ```c
 case TC_SETUP_FT:
     return dpaa_setup_tc_block(net_dev, type_data);
 ```
 
-**[?]** Build #28840239878 was queued with this fix but its completion status is unknown. The next CI build must be verified.
+*(Unverified)* Build #28840239878 was queued with this fix but its completion status is unknown. The next CI build must be verified.
 
 ### 3.2 Verification Sequence
 
-**[SPEC]** On the DUT after ISO install:
+On the DUT after ISO install:
 
 ```bash
 # 1. Verify CONFIG_NF_FLOW_TABLE_OFFLOAD=m
@@ -271,7 +264,7 @@ dmesg -w | grep '^ask:'
 
 ### 4.1 Architecture
 
-**[SPEC]** Per qdrant findings (2026-05-24, Phase 4 simplification):
+Per qdrant findings (2026-05-24, Phase 4 simplification):
 
 The existing `FMAN_PCD_ACTION_MANIPULATE` arm in `fman_pcd_cc.c` (`cc_encode_ad`, board patch 0016) already encodes RM §8.7.3.4 semantics:
 - `nia = RESULT_CF | NADEN`
@@ -280,7 +273,7 @@ The existing `FMAN_PCD_ACTION_MANIPULATE` arm in `fman_pcd_cc.c` (`cc_encode_ad`
 
 Silicon walker ordering: AD → HMTD → HMCT → enqueue to AD.fqid. This IS `FORWARD_FQ_WITH_MANIP` semantics.
 
-**[SPEC]** What's needed for the flow insert path:
+What's needed for the flow insert path:
 
 ```c
 /* Build MANIP chain: RMV_ETHERNET + INSRT_GENERIC + IPV4_FORWARD */
@@ -299,17 +292,17 @@ struct fman_pcd_action action = {
 fman_pcd_cc_node_add_key(node, &key, &action, &hw_flow_id);
 ```
 
-**[NOTE]** The MANIP chain API was built as patch 0137 (`fman-pcd-manip-create-chain.patch`) and is compiled in-tree. The per-flow L2-rewrite MANIP insrt (patch 0033: `MANIP_RMV_ETHERNET`, `MANIP_INSRT_GENERIC`, `MANIP_FIELD_UPDATE_IPV4_FORWARD`) exists in the archived ask20 patch set. These need to be forward-ported to dpaa1 as a new board patch.
+**Note:** The MANIP chain API was built as patch 0137 (`fman-pcd-manip-create-chain.patch`) and is compiled in-tree. The per-flow L2-rewrite MANIP insrt (patch 0033: `MANIP_RMV_ETHERNET`, `MANIP_INSRT_GENERIC`, `MANIP_FIELD_UPDATE_IPV4_FORWARD`) exists in the archived ask20 patch set. These need to be forward-ported to dpaa1 as a new board patch.
 
 ### 4.2 Minimum Viable Path (T3 scope)
 
-**[SPEC]** For Phase 2, the minimum viable path does NOT require full L2 MANIP chain. The dual-board cross-connect test (2026-07-07, 7.37 Gbps) proved that:
+For Phase 2, the minimum viable path does NOT require full L2 MANIP chain. The dual-board cross-connect test (2026-07-07, 7.37 Gbps) proved that:
 
 - The FE-VM `fe_enq` (ENQ FE object) pointing at a valid QMan TX FQ is **sufficient** for silicon forwarding
 - The L2 header on the egress frame is written by the **kernel fsl_dpa TX path** (the TX confirm bypass path, patch 0136)
 - MANIP chain L2 rewrite is needed for **pure silicon-to-silicon** forwarding without kernel involvement
 
-**[SPEC] T3 scope:**
+**T3 scope:**
 1. Wire `fman_port_set_silicon_hit_release_mode()` (TX bypass, patch 0136) into `ask_hw.c` engage path
 2. HIT frames bypass QMan → directly to TX confirmation → MAC egress
 3. This eliminates the QMan TX FQ depth bottleneck (~1.35-2.06 Gbps/flow) that caps ASK2 TX at 3.20 Gbps
@@ -317,7 +310,7 @@ fman_pcd_cc_node_add_key(node, &key, &action, &hw_flow_id);
 
 ### 4.3 TX Bypass Wiring
 
-**[SPEC] engage sequence in ask_hw.c:**
+**engage sequence in ask_hw.c:**
 
 ```c
 /* Before arming FE chain: enable silicon hit release on all ports */
@@ -326,7 +319,7 @@ fman_port_set_silicon_hit_release_all(ask_fman_dev, true);
 /* ... build FE chain + fe_flow + arm ... */
 ```
 
-**[SPEC] disengage sequence:**
+**disengage sequence:**
 
 ```c
 /* After disarming: disable silicon hit release */
@@ -339,7 +332,7 @@ fman_port_set_silicon_hit_release_all(ask_fman_dev, false);
 
 ### 5.1 Current State
 
-**[SPEC]** `ask_flow_offload.c` (~1969 LOC) has:
+`ask_flow_offload.c` (~1969 LOC) has:
 - BIND handler: wired, fires on nft flowtable install
 - REPLACE handler: compiled, parses match/action, calls `ask_flow_insert()` → `ask_hw_flow_insert()` → currently **-EOPNOTSUPP stub**
 - DESTROY handler: compiled
@@ -348,14 +341,14 @@ fman_port_set_silicon_hit_release_all(ask_fman_dev, false);
 - Egress-echo filter: compiled (PR14z6)
 - FLOW_ACTION_MANGLE accept: compiled (PR14q)
 
-**[SPEC]** `ask_hw.c` (~1042 LOC) has:
+`ask_hw.c` (~1042 LOC) has:
 - `fman_pcd_offload_engage()`: builds FE chain via debugfs bridge (fe_pool→singletons→ehash→hashfe→enq→enter→arm)
 - `fman_pcd_offload_disengage()`: tears down
 - `ask_hw_flow_insert()`: **-EOPNOTSUPP stub** — the gap to fill
 
 ### 5.2 Implementation
 
-**[SPEC] `ask_hw_flow_insert()` full body (~80 LOC):**
+**`ask_hw_flow_insert()` full body (~80 LOC):**
 
 ```c
 int ask_hw_flow_insert(struct ask_flow_key *key, struct net_device *egress_dev,
@@ -398,7 +391,7 @@ int ask_hw_flow_insert(struct ask_flow_key *key, struct net_device *egress_dev,
 }
 ```
 
-**[SPEC] `ask_build_ehash_key_v4()` key layout:**
+**`ask_build_ehash_key_v4()` key layout:**
 
 | Offset | Size | Field | Source |
 |--------|------|-------|--------|
@@ -410,7 +403,7 @@ int ask_hw_flow_insert(struct ask_flow_key *key, struct net_device *egress_dev,
 
 Total: 16 bytes. Matches `ASK_HW_V4_KEY_WIDTH=16` and `EKFC=0x00180206` (qdrant: M3 root cause 2026-07-09).
 
-**[SPEC] `ask_hw_flow_remove()` (~30 LOC):**
+**`ask_hw_flow_remove()` (~30 LOC):**
 
 ```c
 int ask_hw_flow_remove(struct ask_hw_flow_cookie *cookie)
@@ -422,7 +415,7 @@ int ask_hw_flow_remove(struct ask_hw_flow_cookie *cookie)
 
 ### 5.3 API Surface Needed from Board Patches
 
-**[SPEC]** The following in-tree board API must exist (write new patches if absent):
+The following in-tree board API must exist (write new patches if absent):
 
 | Function | Patch | Status |
 |----------|-------|--------|
@@ -439,7 +432,7 @@ int ask_hw_flow_remove(struct ask_hw_flow_cookie *cookie)
 
 ### 6.1 Test Setup
 
-**[SPEC]** Dual-board configuration (from 2026-07-07 reference):
+Dual-board configuration (from 2026-07-07 reference):
 
 ```
 Board .185 (ASK2, 192.168.1.185)  ←10G SFP+ eth3→  Board .106 (vanilla fsl_dpa, sender)
@@ -496,7 +489,7 @@ mpstat -P ALL 5 6 | grep -E "Average|CPU"
 
 ### 7.1 Symptom
 
-**[BUG]** After engage/disengage cycle on eth4 (hw port 0x11), the port reports `Link detected: yes` at 10G but passes zero traffic. arping gets 0 responses. Only reboot recovers.
+**Known defect:** After engage/disengage cycle on eth4 (hw port 0x11), the port reports `Link detected: yes` at 10G but passes zero traffic. arping gets 0 responses. Only reboot recovers.
 
 ### 7.2 Hypothesis
 
@@ -536,7 +529,7 @@ ethtool -S eth4 | grep -E 'rx_|tx_|error|drop'
 dmesg | grep -i 'sfp\|eth4\|phy'
 ```
 
-**[?]** If `pcd-snapshot diff` is byte-clean after disengage but eth4 is still broken, the root cause is likely FMan internal FIFO state (not captured by our CCSR register dump). Mitigation: test eth3-only first for Phase 2, defer eth4 debugging.
+*(Unverified)* If `pcd-snapshot diff` is byte-clean after disengage but eth4 is still broken, the root cause is likely FMan internal FIFO state (not captured by our CCSR register dump). Mitigation: test eth3-only first for Phase 2, defer eth4 debugging.
 
 ---
 

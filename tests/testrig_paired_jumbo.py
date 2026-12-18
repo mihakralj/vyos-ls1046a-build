@@ -35,23 +35,23 @@ def snapshots():
             "qdiscs": [{"kind": "fq"}], "link": "Speed: 10000Mb/s",
             "vlan": {"mtu": 1500, "addresses": ["192.0.2.10/24"]}}
     baseline = {"kernel": "test", "iperf": "iperf 3.22", "iperf_sha256": "a" * 64,
-                "ports": {"ask2": copy.deepcopy(port), "vendor": copy.deepcopy(port)}}
-    ask_before = copy.deepcopy(baseline)
-    ask_after = copy.deepcopy(baseline)
+                "ports": {"fdo": copy.deepcopy(port), "vendor": copy.deepcopy(port)}}
+    fdo_before = copy.deepcopy(baseline)
+    fdo_after = copy.deepcopy(baseline)
     vendor_before = copy.deepcopy(baseline)
     vendor_after = copy.deepcopy(baseline)
-    for data, board in ((ask_before, "ask2"), (ask_after, "ask2"),
+    for data, board in ((fdo_before, "fdo"), (fdo_after, "fdo"),
                         (vendor_before, "vendor"), (vendor_after, "vendor")):
         data["ports"][board]["mtu"] = 9000
         data["ports"][board]["vlan"]["mtu"] = 9000
-    return baseline, ask_before, ask_after, vendor_before, vendor_after
+    return baseline, fdo_before, fdo_after, vendor_before, vendor_after
 
 
 def test_schedule_alternates_dut1_then_dut2_for_each_row_and_repetition(jumbo):
     plan = jumbo.schedule(["unicast-9k", "nat-9k"], 3)
     assert plan == [(row, rep, board)
                     for row in ("unicast-9k", "nat-9k")
-                    for rep in (1, 2, 3) for board in ("ask2", "vendor")]
+                    for rep in (1, 2, 3) for board in ("fdo", "vendor")]
 
 
 @pytest.mark.parametrize(("rows", "reps"), [
@@ -66,10 +66,10 @@ def test_matched_jumbo_generator_conditions_are_accepted(jumbo):
     jumbo.compare_group(*snapshots())
 
 
-@pytest.mark.parametrize("board", ["ask2", "vendor"])
+@pytest.mark.parametrize("board", ["fdo", "vendor"])
 def test_pre_traffic_snapshot_rejects_drift(jumbo, board):
-    baseline, ask_before, _, vendor_before, _ = snapshots()
-    current = ask_before if board == "ask2" else vendor_before
+    baseline, fdo_before, _, vendor_before, _ = snapshots()
+    current = fdo_before if board == "fdo" else vendor_before
     jumbo.compare_snapshot(baseline, current, board, "before")
     current["ports"][board]["rings"] = "RX: 512"
     with pytest.raises(ValueError, match="conditions changed"):
@@ -78,22 +78,22 @@ def test_pre_traffic_snapshot_rejects_drift(jumbo, board):
 
 @pytest.mark.parametrize("field", ["kernel", "iperf", "iperf_sha256"])
 def test_missing_generator_identity_is_rejected(jumbo, field):
-    baseline, ask_before, ask_after, vendor_before, vendor_after = snapshots()
-    for data in (baseline, ask_before, ask_after, vendor_before, vendor_after):
+    baseline, fdo_before, fdo_after, vendor_before, vendor_after = snapshots()
+    for data in (baseline, fdo_before, fdo_after, vendor_before, vendor_after):
         data.pop(field)
     with pytest.raises(ValueError):
-        jumbo.compare_group(baseline, ask_before, ask_after, vendor_before, vendor_after)
+        jumbo.compare_group(baseline, fdo_before, fdo_after, vendor_before, vendor_after)
 
 
 @pytest.mark.parametrize("defect", [
     "active-drift", "inactive-drift", "post-drift", "iperf", "vlan-mtu", "both-drift",
 ])
 def test_jumbo_snapshot_drift_is_rejected(jumbo, defect):
-    baseline, ask_before, ask_after, vendor_before, vendor_after = snapshots()
+    baseline, fdo_before, fdo_after, vendor_before, vendor_after = snapshots()
     if defect == "active-drift":
-        ask_before["ports"]["ask2"]["rings"] = "RX: 512"
+        fdo_before["ports"]["fdo"]["rings"] = "RX: 512"
     elif defect == "inactive-drift":
-        ask_before["ports"]["vendor"]["rps"] = ["ff"]
+        fdo_before["ports"]["vendor"]["rps"] = ["ff"]
     elif defect == "post-drift":
         vendor_after["ports"]["vendor"]["rss"] = "0: 0 0"
     elif defect == "iperf":
@@ -101,11 +101,11 @@ def test_jumbo_snapshot_drift_is_rejected(jumbo, defect):
     elif defect == "vlan-mtu":
         vendor_before["ports"]["vendor"]["vlan"]["mtu"] = 1500
     else:
-        for data, board in ((ask_before, "ask2"), (ask_after, "ask2"),
+        for data, board in ((fdo_before, "fdo"), (fdo_after, "fdo"),
                             (vendor_before, "vendor"), (vendor_after, "vendor")):
             data["ports"][board]["rps"] = ["ff"]
     with pytest.raises(ValueError):
-        jumbo.compare_group(baseline, ask_before, ask_after, vendor_before, vendor_after)
+        jumbo.compare_group(baseline, fdo_before, fdo_after, vendor_before, vendor_after)
 
 
 def write_trial(csv_path, json_path, cell, bidir, family):
@@ -131,14 +131,14 @@ def trials(tmp_path, jumbo):
     vendor = tmp_path / "vendor"
     vendor.mkdir()
     boot = "020b5ec3-7705-49a0-859a-db4d0fac67af"
-    (tmp_path / "boot-ask2.txt").write_text(boot + "\n")
+    (tmp_path / "boot-fdo.txt").write_text(boot + "\n")
     (tmp_path / "boot-vendor.txt").write_text(boot + "\n")
-    (tmp_path / "ask2-unicast-9k-r1.complete").write_text(f"boot={boot}\n")
+    (tmp_path / "fdo-unicast-9k-r1.complete").write_text(f"boot={boot}\n")
     (vendor / "COMPLETE").write_text(f"mode=run-routed\nboot={boot}\n")
-    baseline, ask_before, ask_after, vendor_before, vendor_after = snapshots()
+    baseline, fdo_before, fdo_after, vendor_before, vendor_after = snapshots()
     for directory, before, after in (
         (tmp_path / "baseline", baseline, None),
-        (tmp_path / "ask2-unicast-9k-r1-snapshot", ask_before, ask_after),
+        (tmp_path / "fdo-unicast-9k-r1-snapshot", fdo_before, fdo_after),
         (tmp_path / "vendor-unicast-9k-r1-snapshot", vendor_before, vendor_after),
     ):
         directory.mkdir()
@@ -149,7 +149,7 @@ def trials(tmp_path, jumbo):
     for column, cell, bidir in jumbo.cells("unicast-9k"):
         family = 6 if column.endswith("v6") else 4
         tag = cell + ("-bidir" if bidir else "")
-        stem = tmp_path / f"ask2-unicast-9k-{column}-r1"
+        stem = tmp_path / f"fdo-unicast-9k-{column}-r1"
         write_trial(stem.with_suffix(".csv"), Path(f"{stem}-json") / f"{tag}.json",
                     cell, bidir, family)
         write_trial(vendor / f"quick9k-{tag}-r1.csv",
@@ -174,7 +174,7 @@ def test_record_requires_and_scores_all_six_raw_pairs(jumbo, tmp_path, profile_e
     for path in pairs:
         pair = json.loads(path.read_text())
         assert pair["profile"]["mtu"] == 9000
-        assert [row["board"] for row in pair["measurements"]] == ["ask2", "vendor"]
+        assert [row["board"] for row in pair["measurements"]] == ["fdo", "vendor"]
 
 
 def test_record_rejects_mismatched_endpoint_without_partial_results(jumbo, tmp_path, profile_env):

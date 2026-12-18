@@ -13,46 +13,34 @@
 ## Origin of the Path A Recommendation
 
 
-## AI READING INSTRUCTION
-
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
----
-
 ## 1. DOCUMENT METADATA
 
-**[SPEC]**
 - Date: 2026-05-23
 - Branch: `ask20`
 - Status: Authoritative — supersedes earlier drafts
 - Source corpus: `tmp-mono-ask/` (clone of `we-are-mono/ASK` branch `mt-6.12.y`, ~30 k LOC), cross-referenced with `kernel/ask/oot-modules/ask/ask_hw.c` (PR14z13 graft model) and `specs/ask2-rewrite-spec.md` v1.1.
 
-**[NOTE]**
+**Note:**
 Author context: written after PR14z13/z15/z18 graft model wedged eth3/eth4 RX at every PCD activation on mainline 6.18.31.
 
 ---
 
 ## 2. TL;DR — THE ONE-SENTENCE DIVERGENCE
 
-**[SPEC]**
 - Original ASK owns the entire DPAA1 ingress pipeline at the silicon level: it ships its own forked kernel (`drivers/net/ethernet/freescale/sdk_dpaa/`, the vendored NXP SDK driver — NOT mainline `dpaa_eth`), and allocates its own KeyGen schemes via a separate userspace pre-loader (`dpa_app` → `fmc` → `libfman`) before any netdev exists. The kernel netdev is wired downstream of that PCD chain from boot.
 - ASK2 (the PR14z13 graft model) keeps mainline `dpaa_eth` in charge: `dpaa_eth` allocates KG schemes 3 and 4 for its built-in flow hash, then ASK2 post-hoc rewrites `KGSE_CCBS` and `KGSE_MODE.NIA` to redirect those schemes into the CC tree at runtime.
 
-**[NOTE]**
+**Note:**
 The graft mutates live silicon under the running netdev. On ungraft we can only restore the two registers we touched — anything `fman_pcd_cc_node_create()` set elsewhere (BMI port FMBM_RFPNE, PCD action descriptors, scheme-group registers) stays mutated, which is exactly the residual state that freezes `KGSE_SPC` on schemes 3/4 after ungraft. The original ASK never has this problem because it never grafts: the schemes belong to it from boot; the kernel never wrote them in the first place.
 
 ---
 
 ## 3. BUILD-SYSTEM & DEPLOYMENT EVIDENCE (THE SMOKING GUN)
 
-**[SPEC]**
 Three artifacts in `tmp-mono-ask/` prove the original ASK is NOT a mainline-graft architecture.
 
 ### 3.1 The kernel patch is 17,900 lines and touches `sdk_dpaa/`, not `dpaa/`
 
-**[SPEC]**
 ```text
 $ wc -l tmp-mono-ask/patches/kernel/002-mono-gateway-ask-kernel_linux_6_12.patch
 17900
@@ -67,16 +55,15 @@ $ grep '^diff --git' …002…6_12.patch | awk '{print $4}' | sort -u | head
  b/include/linux/fsl_oh_port.h                        ← SDK OH port uapi
 ```
 
-**[SPEC]**
 - `sdk_dpaa/` and `sdk_fman/` are the legacy NXP SDK overlays that pre-date the mainline DPAA1 conversion (~kernel 4.20) and were deleted from mainline by Madalin Bucur's clean-up series.
 - On a kernel that has only `dpaa_eth.c`, `fman.c`, `fman_keygen.c`, `fman_port.c` (mainline 6.18.31 / `lts-6.6-ls1046a`), the original ASK simply does not link.
 
-**[NOTE]**
+**Note:**
 Mono's ASK still uses those overlays — its kernel build resurrects them as an out-of-tree-style overlay applied on top of LSDK 6.12. This is the first-order architectural fact every later finding flows from.
 
 ### 3.2 The Makefile clones SDK-aware fmlib and fmc, applies more patches on top
 
-**[NOTE]**
+**Note:**
 From `tmp-mono-ask/README.md`:
 > `make` automatically:
 > 1. Clones NXP fmlib and fmc from GitHub at tag `lf-6.12.49-2.2.0`, **applies ASK extension patches**, cross-compiles them
@@ -85,13 +72,11 @@ From `tmp-mono-ask/README.md`:
 > 4. **Builds kernel modules against the configured kernel tree**
 > 5. Builds CMM, FMC, and dpa_app against the patched libraries
 
-**[SPEC]**
 - The ASK kernel modules (`cdx.ko`, `fci.ko`, `auto_bridge.ko`) are built against the patched SDK kernel, against headers that exist only in that patched tree (`include/linux/fmd/*`, `include/linux/fsl_oh_port.h`, the SDK `lnxwrp_fsl_fman.h`).
 - They cannot be built against mainline.
 
 ### 3.3 The FMan microcode is the ASK-extended variant, loaded by U-Boot pre-Linux
 
-**[SPEC]**
 From `tmp-mono-ask/cdx/cdx_main.c` `cdx_module_init()`:
 ```c
 #define CDX_MIN_FW_PACKAGE 209
@@ -107,21 +92,19 @@ if (pkg < CDX_MIN_FW_PACKAGE) {
 }
 ```
 
-**[SPEC]**
 - The ASK control plane is microcode-gated. Original ASK ships against `v210.10.1`; stock NXP mainline microcode (`fsl_fman_ucode_ls1046_r1.0.bin`) is package 106.
 - Without the ASK microcode the chip lacks the AD opcodes, soft-parser variants, and host-command dispatch the original CDX expects.
 
-**[NOTE]**
+**Note:**
 Implication: even if we forklifted the original `cdx.ko` source onto a 6.18 kernel, the firmware in flash on our DUTs is package 106 — `cdx_module_init()` would immediately bail with `-ENODEV`. The ASK microcode is "a proprietary NXP binary, not included" (`README.md`), and we don't have it.
 
 ---
 
 ## 4. CONTROL-PLANE SEQUENCING — ORIGINAL ASK vs. ASK2
 
-**[NOTE]**
+**Note:**
 This is the runtime sequence of who programs the silicon first, and it is where the architectural divergence becomes a wedge.
 
-**[SPEC]**
 Original ASK control-plane sequence:
 ```mermaid
 sequenceDiagram
@@ -151,7 +134,6 @@ sequenceDiagram
     Note over CDX: 5. CDX runtime: per-flow,<br/>insert HW key into the<br/>pre-built CC tree via libfci<br/>(no scheme reprogramming).
 ```
 
-**[SPEC]**
 ASK2 graft model (PR14z13) control-plane sequence:
 ```mermaid
 sequenceDiagram
@@ -178,7 +160,6 @@ sequenceDiagram
     Note over FM: KGSE_CCBS = 0,<br/>KGSE_MODE.NIA = BMI restored.<br/>But: KGSE_SPC on scheme 3/4 FROZEN.<br/>Schemes 0/1/2 (mgmt) keep counting.<br/>Packets stop reaching KG on eth3/4.<br/>Only a full reboot recovers.
 ```
 
-**[SPEC]**
 The architectural divergence is the inversion of control:
 
 | Aspect | Original ASK | ASK2 PR14z13 (graft) |
@@ -190,19 +171,17 @@ The architectural divergence is the inversion of control:
 | Where does the netdev sit relative to PCD? | **Downstream** of the PCD chain from the first packet | **Upstream** ownership of the same silicon we're trying to redirect |
 | Recovery from teardown? | N/A — the PCD chain is *the* config, never torn down at runtime | **Cannot** restore everything the graft mutated → wedge |
 
-**[NOTE]**
+**Note:**
 The original ASK has no "ungraft" problem because it has no graft. Its PCD chain is the only state the silicon has ever known.
 
 ---
 
 ## 5. WHY THE GRAFT WEDGES — THE RESIDUAL-STATE MODEL
 
-**[SPEC]**
 PR14z15 + PR14z18 explicitly save and restore exactly two register fields per scheme:
 1. `KGSE_CCBS` — CC tree handle (0 when unbound)
 2. `KGSE_MODE.NIA` (bits encoding next-invoked-action engine, FM_CTL ↔ BMI)
 
-**[SPEC]**
 But `fman_pcd_cc_node_create()` and the helpers invoked between graft and ungraft also write — directly or via SDK-derived helpers in PR14a/b/c/d/e/f — to silicon that is not per-scheme:
 
 | Register / state | Programmed by | Restored by our ungraft? |
@@ -216,12 +195,12 @@ But `fman_pcd_cc_node_create()` and the helpers invoked between graft and ungraf
 | Parser config (per port) | left default on the graft path | ❌ untouched (good) |
 | Scheme-group / hash-mask registers | `fman_pcd_kg_scheme_create()` (owned by `dpaa_eth`) | ❌ untouched (good — we don't recreate) |
 
-**[BUG] Graft+ungraft wedges eth3/eth4 RX (KGSE_SPC frozen)**
+**Known defect: Graft+ungraft wedges eth3/eth4 RX (KGSE_SPC frozen)**
 - Symptom: after a graft+ungraft+iperf3 cycle on the live board (regdump recorded in qdrant 2026-05-22), schemes 3/4 `KGSE_SPC` (silicon packet counter) freeze at 14887572 / 2163140; schemes 0/1/2 (mgmt eth0/1/2) keep incrementing; `KGSE_MODE` and `KGSE_CCBS` on 3/4 are clean (restored); packets reaching the chip on eth3/4 stop reaching KG entirely; ARP times out; only a full reboot recovers.
 - Cause: the BMI port-side path (`FMBM_RFPNE`) and/or `fmkg_pe_sp` port-to-scheme binding were re-routed upstream of KG by CC-tree creation and were NOT restored on ungraft (only `KGSE_CCBS`/`KGSE_MODE.NIA` are saved/restored). Frozen `KGSE_SPC` with clean `KGSE_MODE` means the silicon believes the schemes are valid and idle while routing is mutated upstream.
 - Fix: the only path that restores routing is a full DPAA1 cold-init (reboot). Architecturally, adopt Path A (boot-time PCD installation, no graft) so the netdev never owns schemes 3/4 and nothing needs restoring.
 
-**[NOTE]**
+**Note:**
 The original ASK also writes those registers — but it writes them at boot, from XML, before `dpaa_eth` (or `sdk_dpaa`) exists, and they stay programmed forever. The kernel netdev driver is forked specifically to respect the PCD chain at probe time instead of clobbering it. Mainline `dpaa_eth` is forked from the opposite direction: it assumes it owns the chip.
 
 ---
@@ -230,7 +209,6 @@ The original ASK also writes those registers — but it writes them at boot, fro
 
 ### 6.1 Original ASK module init (`cdx_main.c:cdx_module_init`)
 
-**[SPEC]**
 ```mermaid
 graph LR
     A[insmod cdx.ko] --> B[cdx_check_fman_firmware<br/>verify ucode pkg ≥ 209]
@@ -244,13 +222,11 @@ graph LR
     I --> J[cdx ready — sdk_dpaa already up,<br/>netdevs were created downstream of PCD]
 ```
 
-**[SPEC]**
 - Step G: the kernel module invokes `/usr/bin/dpa_app` from inside its own `module_init` via `call_usermodehelper_exec(UMH_WAIT_PROC)` and blocks on dpa_app completing before declaring init success.
 - If dpa_app fails, `cdx_module_init` rolls back via `cdx_module_deinit` and returns `-EIO`. The PCD chain is therefore a prerequisite of cdx initialization, not a runtime add-on.
 
 ### 6.2 ASK2 graft model (`ask_hw.c:ask_hw_bind`)
 
-**[SPEC]**
 ```mermaid
 graph LR
     A[boot → mainline dpaa_eth probe] --> B[KG scheme 3 ← eth3<br/>KG scheme 4 ← eth4<br/>direct hash dispatch ACTIVE]
@@ -263,41 +239,37 @@ graph LR
     H --> I[KGSE_MODE/KGSE_CCBS restored<br/>but BMI/fmkg_pe_sp NOT restored<br/>KGSE_SPC on 3/4 frozen<br/>only reboot recovers]
 ```
 
-**[NOTE]**
+**Note:**
 The two pipelines do fundamentally different things at fundamentally different times. The original ASK never has to "restore" — it owns the chip from boot. We are trying to do reversible hardware re-routing under a live kernel netdev, and the silicon does not have a clean reversibility primitive for that.
 
 ---
 
 ## 7. VERIFYING THE DIVERGENCE AGAINST `specs/ask2-rewrite-spec.md` v1.1
 
-**[SPEC]**
 The ASK2 spec (v1.1, §3 "Architectural model") explicitly chose mainline `dpaa_eth` co-existence over the SDK fork:
 > §3.2 — ASK2 modules MUST coexist with the mainline `dpaa_eth` netdev driver. The kernel netdev retains full ownership of the RX path; ASK2 attaches a CC tree downstream of the mainline-allocated KG scheme. **No fork of the SDK overlay is permitted.**
 
-**[NOTE]**
+**Note:**
 That decision was made to keep the codebase maintainable on mainline kernels (LSDK 6.12 → 6.18 → forward), avoid a 30 k-LOC SDK overlay, and stay aligned with the upstream DPAA1 cleanup direction. It is the right strategic call for the project.
 
-**[SPEC]**
 The decision implies a hard constraint that PR14z13/z15/z18 violate:
 > ASK2 must never mutate silicon state that `dpaa_eth` will not tolerate seeing on its next packet.
 
-**[SPEC]**
 The graft model violates this because:
 - BMI port FMBM_RFPNE is shared between the kernel default hash path and the CC tree path.
 - `fmkg_pe_sp` may be mutated by CC tree creation when the kernel's per-port scheme set is promoted from direct-hash to fanout.
 - These registers are not save/restorable from outside the SDK PCD context because mainline `fman_pcd.c` doesn't expose them — they're touched as a side effect of `fman_pcd_cc_node_create()` deep inside PR14c body code derived from SDK `fm_cc.c`.
 
-**[NOTE]**
+**Note:**
 ASK2 spec §11.1 ("M2 acceptance gate") expects ≥7 Gbps at <5% kernel-net CPU. That target is achievable only with silicon offload on this hardware, and silicon offload here requires owning the PCD chain at the level the original ASK owns it. The spec's "co-existence with mainline `dpaa_eth`" constraint is in tension with that.
 
 ---
 
 ## 8. WHY WE CANNOT JUST "SAVE AND RESTORE FMBM_RFPNE"
 
-**[NOTE]**
+**Note:**
 A naïve fix would be to extend PR14z18 to also snapshot `FMBM_RFPNE` (and related BMI/port regs) on graft and restore on ungraft. This does not work, for three reasons.
 
-**[SPEC]**
 1. No clean enumeration of what gets mutated: the mutation happens deep in SDK-derived code in `fman_pcd_cc.c` / `fman_pcd_kg.c` (PR14c/d/e body patches), often depending on whether other CC nodes already exist in the same FM. There is no public `fman_pcd_get_dirty_regs()` API, and the SDK source is not structured to expose one.
 2. MURAM allocations leak forward: even if BMI regs are restored, the AD records and HMCT chains that CC node creation allocated remain, and `dpaa_eth`'s probe-time MURAM accounting does not see them. Repeated graft/ungraft cycles fragment MURAM until allocation fails (cf. historical ASK 1.x MURAM exhaustion failure mode).
 3. The race window is wide and unbounded: `dpaa_eth` processes RX packets continuously through the same chip during the graft. Any RX FQ event mid-graft sees half-programmed silicon. The original ASK has no such race because the chip starts in the final PCD state at boot and never changes.
@@ -308,7 +280,6 @@ A naïve fix would be to extend PR14z18 to also snapshot `FMBM_RFPNE` (and relat
 
 ### 9.1 Path A — Boot-time PCD installation (mimics original ASK)
 
-**[SPEC]**
 - Move ASK2's CC tree creation out of `ask_hw_bind` (runtime, on nft trigger) into `dpaa_eth`'s probe path or a boot-time service that runs before `dpaa_eth` registers the netdev. The kernel netdev then comes up downstream of the ASK2 PCD chain, never owning schemes 3/4 directly, and there is no graft.
 - Implementation:
   - Add a `pcd_install_pre_netdev()` hook to mainline `dpaa_eth` (a one-line in-tree addition, gated on a Kconfig like `CONFIG_FSL_DPAA_PCD_INSTALL_HOOK`).
@@ -317,26 +288,24 @@ A naïve fix would be to extend PR14z18 to also snapshot `FMBM_RFPNE` (and relat
   - nft-delete-flow → `cc_remove_key`; the CC tree itself stays installed forever (matches original ASK's never-tear-down model).
 - Cost: one in-tree patch (~20 LOC, the hook), restructure of `ask_hw_bind` to no-op after first call. Estimated 1 PR + 1 retest.
 
-**[NOTE]**
+**Note:**
 The CC tree being installed at boot means ASK2 is always-on-or-always-off (cf. original ASK), but that is the cost.
 
-**[BUG] Empty CC tree may cost idle CPU**
+**Known defect: Empty CC tree may cost idle CPU**
 - Symptom: ASK2 could consume CPU even with zero offloaded flows.
 - Cause: the boot-installed empty CC tree might not be a true silicon no-op when no keys are inserted.
 - Fix: verify with idle PPS measurement on the live board before claiming victory.
 
 ### 9.2 Path B — Offline-host port indirection (PR14j / PR14u / PR14x path, archived)
 
-**[SPEC]**
 - Use FMan offline-host ports as the classification step, leaving `dpaa_eth`'s schemes 3/4 untouched. Ingress packet → eth3 BMI → OH port 1 (parser/KG/CC tree owned by ASK2) → re-injected into eth4 TX FQ; the kernel netdev is unaware of the offload because the packet never reaches the kernel RX FQ for offloaded flows.
 - Status: explored in PR14j/PR14o/PR14u/PR14x design docs. Blocked at the 6-OH-ceiling for unique flows and at the manip-chain primitive (PR14x landed kernel-side manip chain on 2026-05-18 as `patch 0036`, lifting the ceiling to 255 CC keys).
 
-**[NOTE]**
+**Note:**
 Why it didn't ship as M2: the kernel→OH redirection costs measurable latency and the OH ports are a finite resource shared with the IPsec offload path (per original ASK `cdx_cfg.xml`: `OFFLINE number="1" → IPsec, number="2" → WiFi`). It would land but with a smaller flow-count ceiling than Path A.
 
 ### 9.3 Path C — Fork the SDK overlay (mimics original ASK exactly)
 
-**[SPEC]**
 - Resurrect `drivers/net/ethernet/freescale/sdk_dpaa/` and `sdk_fman/` on top of 6.18, replicate the 17,900-line ASK kernel patch, build `cdx.ko` against it, ship the ASK microcode (which we don't have).
 - Cost: prohibitive. ASK2 spec v1.1 §12.9 already costed this at 15–30 k LOC forward-port. The microcode dependency alone is a showstopper (proprietary, not redistributable). Rejected at spec time.
 
@@ -344,19 +313,18 @@ Why it didn't ship as M2: the kernel→OH redirection costs measurable latency a
 
 ## 10. RECOMMENDATION
 
-**[SPEC]**
 - Adopt Path A. The cost is one in-tree hook and a restructure of `ask_hw_bind`.
 - Abandon the graft model (PR14z13/z15/z18) and drop those patches from the stack on `ask20` once Path A lands.
 - Keep PR14a/b/c/d/e/f/g (the in-tree fman_pcd subsystem and exports) — Path A reuses them. Drop only the runtime graft (PR14z13/z15/z18).
 
-**[NOTE]**
+**Note:**
 The graft model is architecturally unable to satisfy ASK2 spec §3.2 ("must not mutate state `dpaa_eth` won't tolerate") and §11.1 (≥7 Gbps at <5% CPU) simultaneously on this silicon. Path A is the smallest delta to the existing PR14a–PR14x patch stack that resolves both constraints by relocating where the CC tree lives in time, not in space.
 
 ---
 
 ## 11. OPEN QUESTIONS
 
-**[?]**
+*(Open / unverified)*
 1. Does mainline `dpaa_eth` 6.18.31 have a place to insert the pre-netdev hook that doesn't conflict with the upstream cleanup direction? (Likely yes — `dpaa_eth_probe()` calls `dpaa_eth_init_one()` per MAC, with a clean spot after `fman_port_bind()` and before `register_netdev()`.)
 2. Does the empty CC tree cost idle CPU when no keys are installed? Needs measurement on the live board.
 3. Path A means ASK2 must be loaded before `dpaa_eth` probes (or registered as a hook before probe). For VyOS that means either built-in (`ask.ko` → `ask`-built-in via `select`) or an initramfs early-load. The build system already supports this (CONFIG_FSL_DPAA1=y is mandatory), but loading order needs verification.
@@ -366,7 +334,6 @@ The graft model is architecturally unable to satisfy ASK2 spec §3.2 ("must not 
 
 ## 12. REFERENCES
 
-**[SPEC]**
 - `tmp-mono-ask/README.md` — original ASK build/deploy overview (clone of `we-are-mono/ASK#mt-6.12.y`)
 - `tmp-mono-ask/cdx/cdx_main.c` — `cdx_module_init` ucode check + `start_dpa_app` user-helper invocation
 - `tmp-mono-ask/patches/kernel/002-mono-gateway-ask-kernel_linux_6_12.patch` — 17,900-line kernel patch targeting `sdk_dpaa/` + `sdk_fman/` + `fsl_qbman/`
@@ -383,17 +350,8 @@ The graft model is architecturally unable to satisfy ASK2 spec §3.2 ("must not 
 # Part 2 — Architecture Review: What to Change (May 2026)
 ## Adopting the Five Simplifications Enabled by Path A
 
-## AI READING INSTRUCTION
-
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
----
-
 ## 1. METADATA
 
-**[SPEC]**
 - Date: 2026-05-24
 - Branch: `ask20`
 - Status: Review / proposal — feeds into ASK2 spec v1.3
@@ -403,10 +361,9 @@ Read `[NOTE]` only if additional context is needed.
 
 ## 2. TL;DR
 
-**[NOTE]**
+**Note:**
 There is a cleaner, more streamlined architecture ASK2 should adopt. The comparative review correctly identifies that the graft model is unrecoverable and recommends Path A — boot-time PCD installation. This review goes further: once you commit to "ASK2 owns the PCD chain from boot, no graft", several other current-spec complications collapse.
 
-**[SPEC]**
 The five proposed simplifications enabled by committing to Path A:
 1. The §13 PCD subsystem can shrink from ~10 000 LOC to ~5 500 LOC by dropping the entire OH-port "two-stage classify→re-inject" pipeline (`fman_pcd_oh.c` + L2-rewrite MANIP tags) in favour of letting the CC tree's action *be* `FORWARD_FQ(egress_tx_fqid)` with an inline MANIP chain attached to the CC node itself (mainline FMan supports this per RM §8.7.3, "CC next-engine = TX port with MANIP"). The OH-port detour was a workaround for the graft model's inability to mutate the RX-port BMI safely.
 2. The §12 wire-format / opcode-dispatch layer (`ask_hostcmd.c` ~600 LOC + golden-hex kunit + PR12's `fmd_host_cmd_send`) is fully dead code and should be deleted, not preserved against a hypothetical future custom microcode. The QEF microcode does not and will not implement opcode dispatch.
@@ -414,20 +371,17 @@ The five proposed simplifications enabled by committing to Path A:
 4. `ask_bridge.ko` as a separate module is gone in v1.2 (already correct — bridging rides `nf_flow_table` HW-offload via `flow_block_cb`). `ask-load` (the "~1200 LOC" early-load init component in AGENTS.md) is also redundant once boot-time PCD install is the model; `module_init`/`late_initcall` + the existing `data/hooks/97-ask-modules.chroot` + `MODULES_LOAD` already handles it.
 5. `libask_fci.so.1` (~800 LOC) — drop entirely; preserved only for legacy `libfci.so.1` ABI compatibility, which spec §6.7 already says is not preserved.
 
-**[SPEC]**
 - Net architecture: ~9 000 LOC instead of the v1.2 spec's ~25 000 LOC — a 2.7× reduction, with the same §11.1 performance gates and better recoverability (no graft means no wedge, ever).
 
 ---
 
 ## 3. THE SINGLE ARCHITECTURAL PRINCIPLE
 
-**[SPEC]**
 > ASK2 owns the FMan PCD chain from boot. It never grafts onto live silicon. It never restores state. `dpaa_eth` co-exists by being downstream of the PCD chain, not upstream of it.
 
-**[NOTE]**
+**Note:**
 The comparative review (§7 Path A) already says this. The current v1.2 spec §3.2 still says "ASK2 modules MUST coexist with the mainline `dpaa_eth` netdev driver. The kernel netdev retains full ownership of the RX path; ASK2 attaches a CC tree downstream of the mainline-allocated KG scheme." That sentence is the source of the wedge; the amendment is one word: upstream → downstream.
 
-**[SPEC]**
 Proposed spec §3.2 amendment:
 ```diff
 - The kernel netdev retains full ownership of the RX path; ASK2 attaches a CC tree downstream of the mainline-allocated KG scheme.
@@ -440,10 +394,9 @@ Proposed spec §3.2 amendment:
 
 ### 4.1 OH-port subsystem (`fman_pcd_oh.c` + L2-rewrite MANIP tags) — delete entirely
 
-**[NOTE]**
+**Note:**
 The OH-port detour exists only because the graft model couldn't safely mutate the RX-port BMI to add a MANIP chain inline on the CC action. The PR14g finding ("classification-only path peaks at 6.9 Gbps / 55% CPU because the kernel still does the L2-rewrite") was diagnosed correctly but the fix was wrong. The correct fix is to let the CC node's `FORWARD_FQ` action carry a MANIP-chain reference (RM §8.7.3.4). The SDK did this directly: a CC key entry can carry `e_FM_PCD_CC_KEY_FLAG_DO_MANIP_BEFORE_NE | DO_NE_FORWARD_TO_TX_PORT`, bundling the MANIP-chain handle and the egress TX FQ as the action atom — the hardware walks the MANIP chain (RMV_ETH + INSRT_GENERIC + IPV4_FIELD_UPDATE) and re-enqueues to the egress TX FQ in one silicon transaction. The OH-port re-inject pipeline is the right answer for IPsec re-inject only.
 
-**[SPEC]**
 Concrete delta vs v1.2 spec:
 
 | v1.2 component | Disposition |
@@ -457,10 +410,9 @@ Concrete delta vs v1.2 spec:
 
 ### 4.2 §12 host-command protocol + `ask_hostcmd.c` wire-format encoders — delete
 
-**[NOTE]**
+**Note:**
 The current spec hedges: §12 documents the opcode space "as reference material" and §12.8 defers opcode-dispatch "indefinitely" while §13.5 keeps the wire encoders "preserved against a future custom-microcode path." This is a hedge that costs forever and pays nothing — the QEF microcode is the only microcode that will ever be loaded on a shipped Mono Gateway DK; NXP does not publish a custom-opcode-dispatch microcode and there is no funded engineering to write one. The §12 protocol is dead documentation, not infrastructure.
 
-**[SPEC]**
 Concrete delta:
 
 | v1.2 component | Disposition |
@@ -477,7 +429,6 @@ Concrete delta:
 
 ### 4.3 `askd` userspace daemon — shrink hard or delete
 
-**[SPEC]**
 Spec §6.2 reasons for askd, with modern Linux 6.18 alternatives:
 
 | Reason | Modern Linux 6.18 alternative |
@@ -488,21 +439,18 @@ Spec §6.2 reasons for askd, with modern Linux 6.18 alternatives:
 | VPP handoff orchestration | Delete (defer to v1.1) or ~200 LOC of `tc-flower` redirect + `nf_flow_table` exclusion ACL — no daemon. |
 | Prometheus metrics | Sysfs/debugfs + `node_exporter --collector.textfile`; write `/run/ask/metrics.prom` from a 5 s in-kernel periodic. ~50 LOC, no HTTP server. |
 
-**[SPEC]**
 Two viable trajectories:
 - Trajectory A (preferred): delete `askd` entirely from v1.0. Operators use `nft` + `ynl --family ask` + `ip xfrm` + `node_exporter`. Ship `/etc/ask/exclude-alg.nft` as the canonical ALG-exclusion example.
 - Trajectory B (compromise): ship a ~600 LOC `Type=oneshot` daemon that does only VPP handoff (no event loop, no Varlink), runs at `set system offload ask promote vpp acl N` commit, installs tc rules, exits. Renamed `askd` → `ask-vpp-promote`.
 
-**[SPEC]**
 - Pick A for v1.0; pick B for v1.1 if a real user surfaces VPP-hybrid use cases.
 - Net LOC removed: 4000 LOC userspace daemon + 800 LOC Python CLI + meson build files + systemd unit + polkit policy.
 
 ### 4.4 `libask_fci.so.1` and `ask-load` — already dead, remove from budget
 
-**[NOTE]**
+**Note:**
 AGENTS.md lists (under "ASK2 (rewrite-in-progress)") component LOC estimates that are inconsistent with spec v1.2.
 
-**[SPEC]**
 Reconciliation of AGENTS.md vs spec §15.1 v1.2:
 
 | AGENTS.md component | Spec §15.1 v1.2 | Disposition |
@@ -515,17 +463,15 @@ Reconciliation of AGENTS.md vs spec §15.1 v1.2:
 
 ### 4.5 The ABI surface — mainline-genl-only, no shims
 
-**[NOTE]**
+**Note:**
 Spec §6.7 and §19 commit to "no legacy ABI compatibility shim" (no `/dev/cdx_ctrl`, no `libfci.so.1`, no `NETLINK_KEY=32`). But AGENTS.md still lists "ABI compatibility surfaces to be preserved" (`/etc/cdx_*.xml` format, `/dev/cdx_ctrl` chardev symlink, `libfci.so.1` SONAME, `/etc/config/fastforward` toggle), each contradicting the spec.
 
-**[SPEC]**
 - Delete that sentence from AGENTS.md; the spec is right. Mono builds the whole stack and recompiles when shipping ASK2 — there is no installed base of third-party tools linking `libfci.so.1` on this hardware.
 
 ---
 
 ## 5. THE NEW ARCHITECTURE IN ONE DIAGRAM
 
-**[SPEC]**
 ```mermaid
 sequenceDiagram
     autonumber
@@ -559,14 +505,13 @@ sequenceDiagram
     Note over FM: Key removed. Tree stays installed.<br/>NO graft, NO ungraft, NO BMI mutation,<br/>NO restore-on-teardown.<br/>Recoverable: yes. Wedgeable: no.
 ```
 
-**[NOTE]**
+**Note:**
 Single sequence, no double-track "control plane vs data plane", no userspace coordination, no boot-time XML, no opcode dispatch, no OH-port detour.
 
 ---
 
 ## 6. COMPONENT LOC BUDGET — v1.2 SPEC vs PROPOSED v1.3
 
-**[SPEC]**
 
 | Component | v1.2 spec | v1.3 proposed | Delta |
 |---|---|---|---|
@@ -584,14 +529,13 @@ Single sequence, no double-track "control plane vs data plane", no userspace coo
 | Documentation | 1500 | 1000 | −500 (no §12 protocol chapter, no askd ops guide, no ask-cli manpage) |
 | **Total** | **~24 950** | **~12 700** | **−12 250 (49% reduction)** |
 
-**[NOTE]**
+**Note:**
 The §11.1 performance gates do not move. The recoverability story improves (graft model removed entirely). The maintenance surface roughly halves.
 
 ---
 
 ## 7. WHAT WE KEEP FROM THE v1.2 SPEC, UNCHANGED
 
-**[SPEC]**
 Everything that depends on mainline kernel facilities and not on graft/OH-port/§12-opcode-dispatch:
 - §1.3 "shape of the modern design" — three-component diagram still accurate (one component, `askd`, is now empty, but the kernel-module + standard-Linux-subsystems + silicon layering is right).
 - §3 `ask.ko` file layout, concurrency model (RCU dataflow + mutex control), kunit testing — unchanged.
@@ -605,9 +549,8 @@ Everything that depends on mainline kernel facilities and not on graft/OH-port/�
 
 ## 8. RISKS OF THE PROPOSED SIMPLIFICATION
 
-**[?]** The biggest risk (#1) is unverified silicon behaviour; verify before committing.
+*(Unverified)* The biggest risk (#1) is unverified silicon behaviour; verify before committing.
 
-**[SPEC]**
 Risk register:
 
 | # | Risk | Likelihood | Mitigation |
@@ -620,14 +563,13 @@ Risk register:
 | 6 | Deleting `0003-fman-host-command-api` removes evidence of completed PR12 work | Cosmetic | Patch series renumbered; commit history preserves the work. |
 | 7 | Deleting `ask_hostcmd.c` removes golden-hex kunit tests | None — tests test deleted code | Tests go with the code. The PCD subsystem (§13) gets its own kunit tests. |
 
-**[NOTE]**
+**Note:**
 No risk above is unmitigable. The biggest is #1 — if CC-inline MANIP doesn't work as RM documents, we're back at v1.2's OH-port architecture for L3 forwarding, having lost ~2 weeks. That is the worst case and it is bounded.
 
 ---
 
 ## 9. IMPLEMENTATION PLAN (DELTAS RELATIVE TO v1.2)
 
-**[SPEC]**
 Assumes Path A has been adopted and the v1.2 spec is being revised to v1.3:
 1. Amend ASK2 spec v1.2 → v1.3. Rewrite §3.2 per §3 of this document. Update §13 to remove `fman_pcd_oh.c`. Delete §12 (preserve a 1-page hardware note as §2.x). Update §15.1 LOC table. Mark `askd`/`ask-cli`/`libask_fci.so.1`/`ask-load` as deleted in §19.
 2. Sync AGENTS.md. Reconcile the "ABI compatibility surfaces to be preserved" sentence with spec §19. Update component-LOC list and the ASK2 components enumeration.
@@ -640,25 +582,23 @@ Assumes Path A has been adopted and the v1.2 spec is being revised to v1.3:
 9. Delete `fman_pcd_oh.c` + DT-binding `oh@<addr>` nodes from `board/dtb/mono-gateway-dk.dts` — leave the OH-port nodes in `fsl-ls1046a.dtsi` with `status = "disabled"`, don't override to `"okay"` for L3 forwarding. (When IPsec re-inject ships in v1.1, override only `oh@d4000`.)
 10. Bring up M2-perf gate (§11.1: IPv4 1518 B ≥ 18 Gbps + CPU < 20 % at 17 Gbps) on PR14m hardware — the decisive measurement.
 
-**[NOTE]**
+**Note:**
 Steps 1–2 cost <1 day. Steps 3–6 are PR14m (boot-time PCD install) — "1 PR + 1 retest", consistent with ~26 eng-days of PR14a–g foundational work reusable verbatim. Steps 7–9 are pure deletions, <2 days. Step 10 is the gating measurement.
 
 ---
 
 ## 10. RECOMMENDATION
 
-**[SPEC]**
 - Adopt this review in conjunction with Path A from `plans/ASK-VS-ASK2-COMPARATIVE-REVIEW.md`. Net effect: ASK2 becomes a single kernel module + one in-tree PCD subsystem + one tiny pre-register hook, with operator UX delivered through existing mainline Linux tools (`nft`, `ip xfrm`, `ynl`, `node_exporter`).
 - Outcome: 2.7× less code, zero graft surface, same performance gates, drop-in mainline UX. Adopt.
 
-**[NOTE]**
+**Note:**
 The two documents are complementary: the comparative review establishes why the graft model is wrong (residual silicon state, BMI/fmkg_pe_sp not restorable) and what to replace it with (boot-time PCD install); this review establishes how much else can be deleted. The closest precedent in upstream is the mlx5 / nfp / sfc tc-flower offload model — that is what ASK2 should match, not the legacy "vendor daemon + chardev + XML config" model.
 
 ---
 
 ## 11. REFERENCES
 
-**[SPEC]**
 - `plans/ASK-VS-ASK2-COMPARATIVE-REVIEW.md` (2026-05-23) — Path A recommendation, residual-state model, graft-model failure analysis.
 - `specs/ask2-rewrite-spec.md` v1.2 (2026-05-16) — current authoritative architecture (the document this review proposes to revise to v1.3).
 - `tmp-mono-ask/cdx/cdx_main.c` — original ASK module-init sequence, `start_dpa_app` user-helper, `CDX_MIN_FW_PACKAGE 209` ucode gate.

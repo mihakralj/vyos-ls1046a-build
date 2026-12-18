@@ -3,17 +3,8 @@
 
 ---
 
-## AI READING INSTRUCTION
+## 1. The Silicon: Hardware Acceleration & FMan
 
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
----
-
-## 1. THE SILICON: HARDWARE ACCELERATION & FMAN
-
-**[SPEC]**
 - The NXP QorIQ LS1046A combines 4× Cortex-A72 cores (@ up to 1.8 GHz) with the Data Path Acceleration Architecture (DPAA1).
 - Key hardware blocks:
   - **FMan (Frame Manager)**: Packet parsing, classification, KeyGen hash distribution, rate policing, and BMI DMA.
@@ -23,7 +14,6 @@ Read `[NOTE]` only if additional context is needed.
 
 ### 1.1 SoC Block Diagram
 
-**[SPEC]**
 ```mermaid
 graph TB
     subgraph "LS1046A SoC"
@@ -74,7 +64,6 @@ graph TB
 
 ### 1.2 Function Execution Matrix
 
-**[SPEC]**
 
 | Function | Execution Location | Operation Details |
 |----------|-------------------|-------------------|
@@ -91,18 +80,16 @@ graph TB
 
 ### 1.3 FMan Microcode Variants
 
-**[SPEC]**
 - Microcode is loaded from SPI flash (`mtd3` `fman-ucode` @ `0x400000`) and injected into the device tree by U-Boot.
 - Open-Source Baseline (`106.4.18`): Performs L2–L4 classification and KeyGen RSS distribution; always enqueues to QMan.
 - Proprietary Production Microcode (`v210.10.1`): Adds Coarse Classifier CONT_LOOKUP group-table support and FE-VM opcode/manip chain execution (STRIP_ETH_HDR, TTL_DECREMENT, ETH_HEADER_REBUILD, ENQUEUE_PKT).
 
 ---
 
-## 2. KERNEL DATAPLANE & DPAA1 DRIVER
+## 2. Kernel Dataplane & DPAA1 Driver
 
 ### 2.1 Kernel Frame Path
 
-**[SPEC]**
 ```mermaid
 sequenceDiagram
     participant Wire as "Wire (SFP+ / RJ45)"
@@ -130,7 +117,6 @@ sequenceDiagram
 
 ### 2.2 Per-Packet Cost Analysis
 
-**[SPEC]**
 
 | Processing Step | Estimated CPU Overhead | Cache & Memory Impact |
 |-----------------|------------------------|-----------------------|
@@ -147,11 +133,10 @@ sequenceDiagram
 
 ---
 
-## 3. VPP & AF_XDP INTEGRATION
+## 3. VPP & AF_XDP Integration
 
 ### 3.1 Architecture Overview
 
-**[SPEC]**
 - VPP operates as a vector-based userspace forwarding engine processing batches of up to 256 packets.
 - Interfaces hand off from kernel `fsl_dpa` to VPP via AF_XDP sockets using shared UMEM rings.
 - Linux Control Plane (LCP) TAP interfaces mirror control packets (ARP, BGP, SSH) back to Linux.
@@ -189,7 +174,6 @@ graph LR
 
 ### 3.2 Performance Metrics on LS1046A board
 
-**[SPEC]**
 
 | Metric | Measured Parameter | Hardware Value |
 |--------|-------------------|----------------|
@@ -202,11 +186,11 @@ graph LR
 
 ---
 
-## 4. ASK2 HARDWARE OFFLOAD ENGINE
+## 4. FDO (formerly ASK2) Hardware Offload Engine
 
 ### 4.1 Shipping Architecture: FE-VM ehash + Per-Flow Opcode/Manip Chains
 
-The shipping HW-offload architecture is **FE-VM external-hash (ehash) classification with per-flow opcode/manip chains stored in DDR records**. Hardware HIT is confirmed and this is the production path: the first packet of a flow takes the CPU slow path, `ask.ko` installs a DDR ehash record, and every subsequent packet executes in silicon and egresses at line rate with ~0 incremental CPU. This is the Linux flow-offload model built on the vendor's real classifier — NXP `cdx.ko` classifies every accelerated flow via `ExternalHashTableAddKey()` (F-163). See `plans/ASK2-MASTER-PLAN.md` for the live work program.
+The shipping HW-offload architecture is **FE-VM external-hash (ehash) classification with per-flow opcode/manip chains stored in DDR records**. Hardware HIT is confirmed and this is the production path: the first packet of a flow takes the CPU slow path, `fdo.ko` installs a DDR ehash record, and every subsequent packet executes in silicon and egresses at line rate with ~0 incremental CPU. This is the Linux flow-offload model built on the vendor's real classifier — NXP `cdx.ko` classifies every accelerated flow via `ExternalHashTableAddKey()` (F-163). See `plans/FDO-MASTER-PLAN.md` for the live work program.
 
 - Dispatch: `RCCB → FE_ENTER` direct (vendor mechanism, `copy_td_to_ccbase()`). The CC group-table dispatch topology is dead (F-157/158, F-175).
 - Per-flow opcode chain (vendor-verified): `PREEMPTIVE_CHECKS_ON_PKT(0x05) → STRIP_ALL_VLAN_HDRS(0x12) → UPDATE_TTL(0x21) → INSERT_L2_HDR(0x41) → ENQUEUE_PKT(0x01)` → per-egress-interface direct-to-wire TX FQ (F-198/F-199, no QMan confirm hop).
@@ -222,17 +206,17 @@ Working capabilities (board gates for image `2026.10.09-0415-rolling` on `.185`;
 | VLAN 802.1Q single tag | Inline ehash path (patches 0215–0218) | 9.31 / 9.22 Gbit/s |
 | PPPoE encap/decap | F-260 decap (opcode `0x14`), F-261 encap (opcode `0x43`) | 9.09–9.35 Gbit/s |
 | NAT44 over PPPoE, VLAN-VLAN NAT44 | Composed chains | 9.20 / 9.33 Gbit/s |
-| MTU-shrink fragmentation | HW frag for IPv4 DF-clear; IPv6 HW frag default-on (`ask.ipv6_hw_frag=0` opts out to RFC 8200 behavior) | 1000/1000 probe packets delivered |
+| MTU-shrink fragmentation | HW frag for IPv4 DF-clear; IPv6 HW frag default-on (`fdo.ipv6_hw_frag=0` opts out to RFC 8200 behavior) | 1000/1000 probe packets delivered |
 | Bridge | Learned/static unicast + B7a same-tagging hold dated silicon acceptance | current-image repeat pending |
 
-CPU cost at these rates is ~3% DUT CPU; A6 bidirectional measured within −0.5%/+1.0% of the vendor NXP ASK stack. Engage granularity is per port plus per IP family (`offload ipv4` / `offload ipv6`); VLAN, NAT, PPPoE and bridge are automatic parts of an engaged port, with global kill switches `ask.vlan_offload`, `ask.pppoe_offload`, `ask.nat44_offload`, `ask.nat66_offload`, `ask.ipv6_hw_frag`, `ask.bridge_offload`. The current ASK MTU admission range is 1280–9000, not a validation of every MTU or workload. Order-0 RX buffers use scatter-gather for larger frames; selected 9000-MTU FE tests passed, but intermittent bidirectional 9k collapse was observed on a later image. WireGuard fast-path limits and scatter-gather handling differ: its sink currently releases non-contiguous frames instead of processing them. Still open (not parity yet): IPsec ESP, multicast, QinQ/802.1ad, tunnels, QoS on ASK-forwarded traffic, and the F-266 TCP FIN/RST control punt (implemented, default-off) — tracked in `plans/ASK2-MASTER-PLAN.md` §1.2.
+CPU cost at these rates is ~3% DUT CPU; A6 bidirectional measured within −0.5%/+1.0% of the vendor NXP ASK stack. Engage granularity is per port plus per IP family (`offload ipv4` / `offload ipv6`); VLAN, NAT, PPPoE and bridge are automatic parts of an engaged port, with global kill switches `fdo.vlan_offload`, `fdo.pppoe_offload`, `fdo.nat44_offload`, `fdo.nat66_offload`, `fdo.ipv6_hw_frag`, `fdo.bridge_offload`. The current FDO MTU admission range is 1280–9000, not a validation of every MTU or workload. Order-0 RX buffers use scatter-gather for larger frames; selected 9000-MTU FE tests passed, but intermittent bidirectional 9k collapse was observed on a later image. WireGuard fast-path limits and scatter-gather handling differ: its sink currently releases non-contiguous frames instead of processing them. Still open (not parity yet): IPsec ESP, multicast, QinQ/802.1ad, tunnels, QoS on FDO-forwarded traffic, and the F-266 TCP FIN/RST control punt (implemented, default-off) — tracked in `plans/FDO-MASTER-PLAN.md` §1.2.
 
 Historical numbers — do not cite as HW-offload proof:
 - **M2 CC pass-through** (CONT_LOOKUP numKeys=0 → miss-AD → kernel FQ): 7.37 Gbps @ 0.16% CPU (2026-07-07) — MISS→kernel delivery, not offload.
 - **M5 "CC-tree + SW flowtable"**: 10.259 Gbps @ 0.16% CPU (2026-07-24) — real throughput, mechanism unresolved (most likely kernel `nf_flowtable`).
-- **NXP cdx.ko** (vendor production stack): 8.58 Gbps — the reference ASK2 now matches.
+- **NXP cdx.ko** (vendor production stack): 8.58 Gbps — the reference FDO now matches.
 
-CC-tree status: never produced a confirmed HIT; the `ask.ko` insert path was deleted by CR-007 and the `cc_test` harness is retired (F-159–F-162). CC-tree scale-out is deferred (T-M6-5); it remains useful only for bounded coarse dispatch/policy roles and must not displace the proven ehash flow store. (Hardware allows 255 keys/node and ~8 nodes in the 64 KiB MURAM arena — design input only, not the flow-scale architecture.)
+CC-tree status: never produced a confirmed HIT; the `fdo.ko` insert path was deleted by CR-007 and the `cc_test` harness is retired (F-159–F-162). CC-tree scale-out is deferred (T-M6-5); it remains useful only for bounded coarse dispatch/policy roles and must not displace the proven ehash flow store. (Hardware allows 255 keys/node and ~8 nodes in the 64 KiB MURAM arena — design input only, not the flow-scale architecture.)
 
 ### 4.2 Offload Flow Architecture
 
@@ -243,18 +227,18 @@ sequenceDiagram
     participant CC as "FE-VM ehash"
     participant QMan as "QMan"
     participant Kernel as "Linux Kernel"
-    participant ASK as "ask.ko Engine"
+    participant FDO as "fdo.ko Engine"
 
-    Note over Wire,ASK: Phase 1: Connection Setup (Slow Path)
+    Note over Wire,FDO: Phase 1: Connection Setup (Slow Path)
     Wire->>FMan: Initial SYN packet
     FMan->>CC: EXT_HASH lookup → MISS
     CC->>QMan: Enqueue to default RX FQ
     QMan->>Kernel: Kernel processes & establishes conntrack
 
-    Note over Wire,ASK: Phase 2: Offload Arming
-    ASK->>FMan: Install DDR ehash record (per-flow opcode/manip chain)
+    Note over Wire,FDO: Phase 2: Offload Arming
+    FDO->>FMan: Install DDR ehash record (per-flow opcode/manip chain)
 
-    Note over Wire,ASK: Phase 3: Hardware Offloaded (Fast Path)
+    Note over Wire,FDO: Phase 3: Hardware Offloaded (Fast Path)
     Wire->>FMan: Subsequent data packet
     FMan->>CC: EXT_HASH lookup → HIT!
     CC->>FMan: Opcode chain (CHECKS→STRIP_VLAN→TTL_DEC→INSERT_L2→ENQ)
@@ -265,7 +249,7 @@ sequenceDiagram
 
 This section documents the **deferred CC-tree comparator** (no confirmed HIT; §4.1) — silicon reference for any future bounded coarse-policy use, not the production classifier. Production ehash keys are the 50-byte dual-lane GEC key (routed) and the 16-byte L2 key (bridge B7a).
 
-**[SPEC]** The CC comparator reads **KG-emitted bytes**, not a re-extracted canonical composite. Patch 0108 (`kernel/common/patches/board/0108-fman-pcd-cc-pack-key-kg-emitted-composite.patch`) rewrote `cc_pack_key()` to the silicon-truth KG-emitted composite:
+The CC comparator reads **KG-emitted bytes**, not a re-extracted canonical composite. Patch 0108 (`kernel/common/patches/board/0108-fman-pcd-cc-pack-key-kg-emitted-composite.patch`) rewrote `cc_pack_key()` to the silicon-truth KG-emitted composite:
 
 ```
 [SIP(4)|DIP(4)|SPI(4)=0|SPORT(2)|DPORT(2)] = 16 bytes
@@ -273,7 +257,7 @@ This section documents the **deferred CC-tree comparator** (no confirmed HIT; §
 
 The old 0098 layout (`[ETYPE|PROTO|FLAGS|SRCIP|DSTIP|SPORT|DPORT]`) "could NEVER match" because the CC comparator sees what KG emitted, not a software-reconstructed canonical form.
 
-**[SPEC]** EKFC extraction order is MSB-first/descending-bit: PORT_ID, SIP, DIP, PROTO, SPORT, DPORT (14 bytes, EKFC=0x801C0006). Settled 2026-08-06/07/08 by hardware CRC-64 match (184,320-candidate brute force, 16-candidate batch test, independent re-confirmation). PORT_ID = `0x00` for eth4/port 0x11. The old 13-byte `0x001C0006` (2026-07-13) is superseded. The CC comparator's 16-byte compare window uses the KG-emitted composite (patch 0108), which includes a zero-filled SPI slot — a structurally different layout from the 14-byte EKFC extraction.
+EKFC extraction order is MSB-first/descending-bit: PORT_ID, SIP, DIP, PROTO, SPORT, DPORT (14 bytes, EKFC=0x801C0006). Settled 2026-08-06/07/08 by hardware CRC-64 match (184,320-candidate brute force, 16-candidate batch test, independent re-confirmation). PORT_ID = `0x00` for eth4/port 0x11. The old 13-byte `0x001C0006` (2026-07-13) is superseded. The CC comparator's 16-byte compare window uses the KG-emitted composite (patch 0108), which includes a zero-filled SPI slot — a structurally different layout from the 14-byte EKFC extraction.
 
 ### 4.4 FE-VM ehash (EXT_HASH DDR Lookup) — Production Classifier (settled)
 
@@ -287,11 +271,10 @@ FE-VM ehash is the production classification mechanism, not an experiment:
 
 ---
 
-## 5. ARCHITECTURAL COMPARISON MATRIX
+## 5. Architectural Comparison Matrix
 
-**[SPEC]**
 
-| Dimension | Linux Kernel | VPP (AF_XDP) | ASK2 (`ask.ko`) |
+| Dimension | Linux Kernel | VPP (AF_XDP) | FDO (`fdo.ko`) |
 |-----------|--------------|--------------|-----------------|
 | **Forwarding Engine** | CPU (kernel IP stack) | CPU (VPP graph) | FMan Silicon (FE-VM ehash + per-flow opcode/manip) |
 | **Per-Packet CPU Cost** | ~700–1100 ns | ~250–400 ns | **0 ns** (offloaded) |

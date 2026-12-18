@@ -4,7 +4,7 @@
   reflect IFACE ADDR                 dell2: answer probes arriving on ADDR (UDP 319) until killed.
   probe IFACE SRC DST COUNT [RATE]   dell1: COUNT probes at RATE/s (default 1000) from SRC to the reflector
                                      at DST. The first 5000 (5 s at 1000/s) are warm-up and are not counted
-                                     (ask.ko offloads a flow only once it is offload_delay_ms old, ~1-3 s).
+                                     (fdo.ko offloads a flow only once it is offload_delay_ms old, ~1-3 s).
                                      Prints one JSON line, in microseconds.
   selftest                           loopback with software timestamps, no rig, no root.
 
@@ -35,7 +35,7 @@ def hwtstamp(ifname, on):
 
 
 def ptp(seq):   # PTPv2 Delay_Req: 34-byte header + 10-byte originTimestamp
-    return struct.pack('!BBHBBHq4s10sHBb10s', 1, 2, 44, 0, 0, 0, 0, b'', b'ask2-probe', seq & 0xffff, 1, 0x7f, b'')
+    return struct.pack('!BBHBBHq4s10sHBb10s', 1, 2, 44, 0, 0, 0, 0, b'', b'fdo-probe\x00', seq & 0xffff, 1, 0x7f, b'')
 
 
 def seq_of(data):

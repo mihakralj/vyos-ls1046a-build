@@ -140,7 +140,7 @@ def parity(tmp_path):
         "TESTRIG_ENV": str(tmp_path / "no-rig-config"),
         "GEN1": "test@gen1",
         "GEN2": "test@gen2",
-        "ASK2_DUT": "test@dut",
+        "FDO_DUT": "test@dut",
         "VENDOR_DUT": "test@dut",
         "DUT": "",
         "RIG_KEY": "",
@@ -160,7 +160,7 @@ def parity(tmp_path):
     }
 
     def run(**extra):
-        who = extra.pop("WHO", "ask2")
+        who = extra.pop("WHO", "fdo")
         result = subprocess.run(
             ["bash", str(bindir / "wg-parity.sh"), who],
             env=env | extra,

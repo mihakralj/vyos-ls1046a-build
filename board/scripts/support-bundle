@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# support-bundle — collect a paste-ready ASK2/VyOS diagnostic report.
+# support-bundle — collect a paste-ready FDO/VyOS diagnostic report.
 #
 # Usage:
 #   support-bundle                 # broad report, privileged probes may SKIP
-#   sudo support-bundle            # full ask-check / firmware-check depth
+#   sudo support-bundle            # full fdo-check / firmware-check depth
 #   support-bundle > bundle.txt    # preferred for issue reports
 #
 # No interactive vbash/configure session is used. Active config comes from
 # cli-shell-api showCfg, and op-mode commands use vyatta-op-cmd-wrapper.
 #
 # Exit codes:
-#   0 — ask-check and firmware-check both healthy (or unavailable sections only)
-#   1 — ask-check or firmware-check reported a real failure
+#   0 — fdo-check and firmware-check both healthy (or unavailable sections only)
+#   1 — fdo-check or firmware-check reported a real failure
 #   2 — not an LS1046A board
 
 set -u
@@ -103,14 +103,14 @@ offload_state() {
         echo "nft unavailable"
     fi
 
-    echo "--- ASK per-port helper status ---"
-    if command -v vyos-offload-ask >/dev/null 2>&1; then
+    echo "--- FDO per-port helper status ---"
+    if command -v vyos-offload-fdo >/dev/null 2>&1; then
         for port in 0x10 0x11; do
             echo "port $port:"
-            vyos-offload-ask --port "$port" status 2>&1 || true
+            vyos-offload-fdo --port "$port" status 2>&1 || true
         done
     else
-        echo "vyos-offload-ask unavailable"
+        echo "vyos-offload-fdo unavailable"
     fi
 
     echo "--- FE arm state (read-only) ---"
@@ -145,19 +145,19 @@ dmesg_tail() {
         echo "dmesg unavailable (run with sudo for kernel-log depth)"
         return 0
     fi
-    dmesg | grep -iE 'ask:|fman_pcd|fe_arm|Err FD status|list_del|list_add|BUG|panic|POISON|Oops|RTNL|WARNING' | tail -200 || true
+    dmesg | grep -iE 'fdo:|fman_pcd|fe_arm|Err FD status|list_del|list_add|BUG|panic|POISON|Oops|RTNL|WARNING' | tail -200 || true
 }
 
 # run_section uses set -e internally, so enable it only after helper definitions.
 set -e
 
-section "ASK2 SUPPORT BUNDLE"
+section "FDO SUPPORT BUNDLE"
 identity
 [ "$RUN_AS_ROOT" = "yes" ] || echo "NOTE: re-run with sudo for flash, symbols, debugfs, and dmesg depth."
 
 run_section "SHOW VERSION" show_version_noninteractive
 run_section "OFFLOAD CONFIGURATION AND LIVE STATE" offload_state
-run_section "ASK-CHECK" run_tool ask-check
+run_section "FDO-CHECK" run_tool fdo-check
 run_section "FIRMWARE-CHECK" run_tool firmware-check
 run_section "KERNEL LOG EXTRACT" dmesg_tail
 

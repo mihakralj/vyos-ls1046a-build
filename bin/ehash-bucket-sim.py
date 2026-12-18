@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""ehash-bucket-sim.py <flows>...: bucket occupancy of the TRex ladder flow sets (stl/ask2_udp.py shapes) in ASK2's per-port ehash tables (offline model).
-Key: fman_pcd.c ask_fe_build_key_dual (50 B): [0]=0x40, SIP@1, DIP@5, proto@41, sport@42, dport@44 (BE), rest 0.
+"""ehash-bucket-sim.py <flows>...: bucket occupancy of the TRex ladder flow sets (stl/fdo_udp.py shapes) in FDO's per-port ehash tables (offline model).
+Key: fman_pcd.c fdo_fe_build_key_dual (50 B): [0]=0x40, SIP@1, DIP@5, proto@41, sport@42, dport@44 (BE), rest 0.
 Hash: fman_pcd_crc64 (reflected ECMA-182 poly 0xC96C5795D7870F42, seed ~0, no final xor); bucket = (crc >> 48) & 0x7FFF
 (hash_shift 0, mask 0x7FFF: F-307 prediction, confirmed on silicon 2026-11-08)."""
 import collections, sys

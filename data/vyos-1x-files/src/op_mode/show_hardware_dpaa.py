@@ -134,7 +134,7 @@ def get_nft_flowtable_offloads() -> dict:
                     has_offload = True
                 if '}' in line and cur_devs:
                     for d in cur_devs:
-                        devs[d] = 'ASK2' if has_offload else 'SW-Flowtable'
+                        devs[d] = 'FDO' if has_offload else 'SW-Flowtable'
                     cur_devs = []
                     has_offload = False
     except OSError:
@@ -166,7 +166,7 @@ def get_interfaces_info(xsk_info: dict):
         elif xsk_info.get(iface, {}).get('armed', 0) > 0 or xsk_info.get(iface, {}).get('redirect', 0) > 0:
             offload_state = 'AF_XDP'
         elif info['hw_port'] in armed_ports:
-            offload_state = 'ASK2'
+            offload_state = 'FDO'
         elif iface in nft_offloads:
             offload_state = nft_offloads[iface]
         else:

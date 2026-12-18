@@ -5,14 +5,14 @@ working on the LS1046A board (LS1046A). It covers three stacks:
 
 | Label | Stack | Fast path | Board(s) |
 |---|---|---|---|
-| **ASK2** | VyOS with ASK2 (this repository) | nftables HW flowtable → FMan ehash | `.185` (primary), `.145` |
+| **FDO** | VyOS with FDO (formerly ASK2, this repository) | nftables HW flowtable → FMan ehash | `.185` (primary), `.145` |
 | **OWRT** | OpenWrt 25.12 with NXP ASK (vendor reference) | CMM + CDX | DUT2 `.184` |
-| **OPNS** | OPNsense with the vendor ASK port | pf + CMM | not on the rig now |
+| **OPNS** | OPNsense with the vendor NXP ASK port | pf + CMM | not on the rig now |
 
 Scope:
 
-- **Includes** capabilities the vendor has and ASK2 does not yet have (§4).
-  These rows become regression tests once ASK2 implements them.
+- **Includes** capabilities the vendor has and FDO does not yet have (§4).
+  These rows become regression tests once FDO implements them.
 - **Defines** where results are stored (§7) and which tests run on each build,
   how often and with how many repetitions (§6).
 - **Planning only:** no traffic tests were executed for this catalogue.
@@ -25,13 +25,13 @@ Related documents:
 - `perf/catalogue.csv` is the authoritative machine-readable list. The tables
   in §3 and §4 are generated from it by `bin/perf-catalogue-render.py`. Edit
   the CSV, then re-render. `--check` fails when the doc is stale.
-- `plans/ASK2-PERFORMANCE-TEST-HARNESS.md` is the runbook for rig setup,
+- `plans/FDO-PERFORMANCE-TEST-HARNESS.md` is the runbook for rig setup,
   per-stack DUT configuration and the drivers.
-- `plans/ASK2-VENDOR-PARITY.md` keeps the verdict history.
+- `plans/FDO-VENDOR-PARITY.md` keeps the verdict history.
 
 The acceptance rule set on 2026-10-14 applies to every comparative row:
 
-- If ASK2 is slower than the vendor stack on any measured cell, the cell is a
+- If FDO is slower than the vendor stack on any measured cell, the cell is a
   FAIL to investigate, not noise.
 - First repeat the cell n ≥ 3 times, alternating boards.
 - Then find the cause before declaring a pass.
@@ -40,7 +40,7 @@ The acceptance rule set on 2026-10-14 applies to every comparative row:
 
 ```mermaid
 flowchart LR
-  subgraph have["ASK2 has a hardware path"]
+  subgraph have["FDO has a hardware path"]
     R[Routed R01-R09]
     N[NAT N01-N06]
     V[VLAN V01-V13]
@@ -57,7 +57,7 @@ flowchart LR
     Q[Policer Q01]
     W[Software reference W01]
   end
-  subgraph gap["Vendor only, ASK2 gap"]
+  subgraph gap["Vendor only, FDO gap"]
     G[G01-G23 multicast, IPsec, tunnels,<br/>egress QoS, QinQ, PPPoE-over-VLAN,<br/>IRB / dispatch]
   end
   have --> sys
@@ -79,7 +79,7 @@ share as well as the rate, using a per-stack proof. The verdict comes from
 
 | Stack | Hardware proof | Driver mode |
 |---|---|---|
-| ASK2 | Growth of `pkt_count` per record in `fe_ehash_stats` (YNL `get-flow`), with `fe_arm` showing the port armed | `DUT_KIND=ask2` |
+| FDO | Growth of `pkt_count` per record in `fe_ehash_stats` (YNL `get-flow`), with `fe_arm` showing the port armed | `DUT_KIND=fdo` (formerly ASK2 alias `ask2`) |
 | OWRT | Frames that never reach the kernel: `ethtool -S ethN` `rx packets [TOTAL]` against the data packets the generator sent | `DUT_KIND=vendor` |
 | OPNS | Packets that never reach the FreeBSD IP stack: `netstat -s` IP/IPv6 "total packets received" | `DUT_KIND=opnsense` |
 
@@ -94,12 +94,12 @@ bridge. Inspect the actual UDP data tuples, not iperf3's TCP control flow.
 
 Traps that have produced wrong verdicts before:
 
-- ASK2 folds offloaded counters into netdev `rx_packets` in batches of about
-  3 s. Never use netdev counters as the hardware proof on ASK2.
-- ASK2 does not offload ICMP. Prove offload with TCP or UDP, never ping.
+- FDO folds offloaded counters into netdev `rx_packets` in batches of about
+  3 s. Never use netdev counters as the hardware proof on FDO.
+- FDO does not offload ICMP. Prove offload with TCP or UDP, never ping.
 - Reusing a 4-tuple while the old connection is in TIME_WAIT reuses a stale
   record. Use random source ports.
-- `ask-check` journal lines are history, not current state.
+- `fdo-check` (formerly `ask-check`) journal lines are history, not current state.
 
 Status values in the tables:
 
@@ -109,18 +109,18 @@ Status values in the tables:
 | **HW-open** | Offloaded, but a parity deficit or an acceptance gate is open (see the evidence column in the CSV) |
 | **PASS / FAIL** | Result of a functional gate (not a throughput comparison) |
 | **SW** | Software path by design on that stack |
-| **gap** | No hardware path in ASK2 yet. Both boards must PASS functionally; ASK2 runs in software (slower is valid), with no stale hardware record |
+| **gap** | No hardware path in FDO yet. Both boards must PASS functionally; FDO runs in software (slower is valid), with no stale hardware record |
 | **src** | The vendor code has a handler, but it has not been proven on this rig. The row still runs on both boards; source support is not a benchmark |
 | **open** | Implemented, never accepted on a current image |
 | **-** | Not measured on that stack |
-| **n/a** | Does not apply (ASK2-internal mechanism) |
+| **n/a** | Does not apply (FDO-internal mechanism) |
 
 The T0/T1/T2 column gives repetitions **per variant and offered-load point,
 per stack** (§6). A 0 means the row is not in that tier. Missing hardware,
 unsupported configurations and missing drivers are recorded as `BLOCKED`,
 `UNSUPPORTED` or `NOT_RUN`, never a pass or an invented zero measurement.
 
-## 3. Catalogue: capabilities with an ASK2 hardware path
+## 3. Catalogue: capabilities with an FDO hardware path
 
 ### 3.1 Routed forwarding
 
@@ -171,7 +171,7 @@ unsupported configurations and missing drivers are recorded as `BLOCKED`,
 | V13 | Routed tagged frames with PCP != 0 (PCP preserved or clean SW fallback) | `tests/ask_vlan_pcp.py::test_routed_vlan_pcp_fallback` | frames per PCP, forward-hook/FMan hit deltas | PCP 1–7 unchanged on the egress wire; all probes accounted for; no stale record | FAIL | - | - | 0/1/1 | DUT1 warm: sysctl 1 rewrites ingress priority from TOS; test-only sysctl 0 restored 1; no-flowtable PCP 0–7 then passed; PCP-0 ASK control passed; established/fresh flowtable probes still emit PCP 0 or mix PCP 2/0 with incomplete path accounting; clean teardown and ask-check 43/45 |
 <!-- END TABLE:vlan -->
 
-**V13 (P0-3/G12).** On a cold-booted DUT1 with ASK2 armed and the standard
+**V13 (P0-3/G12).** On a cold-booted DUT1 with FDO armed and the standard
 two-generator rig, run:
 
 ```sh
@@ -182,7 +182,7 @@ The test owns temporary VLANs 3911 and 3912 on the data ports and both
 generators. Keep those VLANs and `198.18.71.0/24`–`198.18.72.0/24` free of
 overlaps, NAT and firewall drops; both links must pass the temporary tags.
 The runner needs native Scapy packet capture on the WAN parent and the DUT
-needs `nft`, `conntrack` and ASK2 `ynl dump-flows`. The scratch DUT VIFs map
+needs `nft`, `conntrack` and FDO `ynl dump-flows`. The scratch DUT VIFs map
 PCP to skb priority and back; Linux routing alone need not preserve PCP when
 these mappings are absent. The test records `ip_forward_update_priority`,
 temporarily sets it to `0` to isolate VLAN PCP handling from IPv4's TOS-to-
@@ -193,7 +193,7 @@ The probes are echoed UDP rather than ICMP so they can establish a flow that
 the production nft flowtable can offer to hardware. PCP 0 must first prove
 hardware hits. Then send PCP 1–7 on that same tuple and on fresh tuples, using
 sequence-tagged payloads and physical WAN captures to catch loss, duplicates
-and PCP rewrites. The matching Linux `FORWARD` counter plus ASK2's per-flow
+and PCP rewrites. The matching Linux `FORWARD` counter plus FDO's per-flow
 hardware hit delta must account for every captured request; an installed but
 idle hardware record is not hit evidence. Retain the `pcp-*-capture`,
 `pcp-*-path` and `pcp-*-wire` artifacts with the board result.
@@ -267,7 +267,7 @@ idle hardware record is not hit evidence. Retain the `pcp-*-capture`,
 
 These rows check that offload never breaks traffic it does not carry. This
 includes ICMP, connection setup, TTL expiry, neighbour changes and control
-protocols. Several of them are the current ASK2 blockers.
+protocols. Several of them are the current FDO blockers.
 
 <!-- BEGIN TABLE:safety -->
 | ID | Test | Driver | Metric | Pass rule | ASK2 | OWRT | OPNS | T0/T1/T2 | Last evidence |
@@ -283,7 +283,7 @@ protocols. Several of them are the current ASK2 blockers.
 | X09 | 30-minute mixed-feature soak (routed+NAT+VLAN+PPPoE concurrent) | TBD (testrig-combo-matrix.sh setup + parallel cells) | - | 0 kernel errors; MURAM flat; throughput stable | open | - | - | 0/0/1 | pending |
 <!-- END TABLE:safety -->
 
-### 3.10 Control plane and reversibility (ASK2 only)
+### 3.10 Control plane and reversibility (FDO only)
 
 <!-- BEGIN TABLE:control -->
 | ID | Test | Driver | Metric | Pass rule | ASK2 | OWRT | OPNS | T0/T1/T2 | Last evidence |
@@ -322,9 +322,9 @@ driver changes move it, and it is the reference for the "SW cost" comparison.
 ### 3.13 UDP throughput, loss and jitter (all three stacks)
 
 TCP throughput does not cover UDP forwarding, packet loss or jitter. F02 is
-only a 2-second, 30 Mbit/s ASK2 MTU/wedge check; it does **not** replace these
-tests. Run U01–U06 as the recurring cross-OS baseline on VyOS ASK2, OpenWrt
-vendor ASK and OPNsense vendor ASK. U07–U14 exercise UDP-specific NAT checksum,
+only a 2-second, 30 Mbit/s FDO MTU/wedge check; it does **not** replace these
+tests. Run U01–U06 as the recurring cross-OS baseline on VyOS FDO, OpenWrt
+vendor NXP ASK and OPNsense vendor NXP ASK. U07–U14 exercise UDP-specific NAT checksum,
 VLAN, PPPoE, bridge and combined rewrite paths. Historical TCP HW verdicts do
 not count as evidence for these new UDP rows.
 
@@ -363,7 +363,7 @@ keep the NAT mapping established from inside and test outbound and return
 traffic as separate variants; do not equate a new outside connection with a
 return packet. U13 has twelve variants: three bridge modes × two families ×
 two directions. U14 has six: three combo paths × outbound/return. Apply
-configuration using each stack's supported mechanism, not ASK2 commands on
+configuration using each stack's supported mechanism, not FDO commands on
 other OSes.
 
 The offered points are fixed across OSes, **not** percentages of each DUT's
@@ -433,7 +433,7 @@ Sources: [iperf3 option semantics](https://software.es.net/iperf/invoking.html)
 [ESnet tool comparison](https://fasterdata.es.net/performance-testing/network-troubleshooting-tools/throughput-tool-comparision/).
 The existing quick driver/parser is TCP-only; U-row automation is still TBD.
 
-## 4. Capabilities without an ASK2 hardware path (gap rows)
+## 4. Capabilities without an FDO hardware path (gap rows)
 
 Every row runs on both boards and must PASS functionally on both. Nothing is
 vendor-proof-only. When a stack has no hardware path, the traffic runs in
@@ -448,13 +448,13 @@ software: it must still be correct, only slower.
    lands. Rows whose pass rule names a vendor-only mechanism (qm shaper,
    ff_rate, expt_rate, secfailstats) use the generic Linux equivalent (tc,
    nftables limit) on a software stack, with the same functional expectation.
-3. **Measure the gain when the owner gate lands.** Once ASK2 implements the
+3. **Measure the gain when the owner gate lands.** Once FDO implements the
    capability, the row becomes a normal T1 regression row with a hardware
-   verdict and an "ASK2 ≥ vendor" pass rule.
+   verdict and an "FDO ≥ vendor" pass rule.
 
 If the vendor path turns out to be software, the row moves to §5.
 
-Owner IDs refer to `plans/ASK2-MASTER-PLAN.md` §1.2 and
+Owner IDs refer to `plans/FDO-MASTER-PLAN.md` §1.2 and
 `plans/OFFLOAD-CAPABILITY-PLAN.md` §2.
 
 iperf3 cannot generate multicast; G01–G03 need iperf2 or a multicast packet
@@ -463,7 +463,7 @@ and verify traffic does not leak to non-listeners. For G04–G08 include both
 ESP directions, supported cipher suites, replay/ESN and invalid-SA handling,
 rekey/expiry and encrypted MTU/fragmentation cases. On SEC's IPsec
 protocol path GCM stays refused until the corrected descriptor passes
-(`ASK2-IPSEC-OFFLOAD-PLAN.md` §2b); a crypto-engine hit alone does not prove full
+(`FDO-IPSEC-OFFLOAD-PLAN.md` §2b); a crypto-engine hit alone does not prove full
 FMan→CAAM→FMan forwarding. These lifecycle/correctness checks need captures
 and protocol tools in addition to iperf.
 
@@ -527,7 +527,7 @@ flowchart TD
 
 | Tier | Trigger | Boot | Rows | Reps | Duration per rep | Wall time |
 |---|---|---|---|---|---|---|
-| **T0 smoke** | Every installed build, on whichever OS is being evaluated | Warm is fine for ordinary smoke; cold for silicon experiments | 22 rows. Bidirectional per feature (R05, R06, N05, N06, V09–V12) with per-direction numbers and `hw_ratio`; one-way sanity for routed and NAT (R01, R03, N01, N03); PPPoE one-way (P01–P04, no bidir driver yet); combos C01–C03; UDP bidir U05–U06; K03 (ASK2 only) | 1 per point | 20 s including 5 s warmup | ~15–20 min |
+| **T0 smoke** | Every installed build, on whichever OS is being evaluated | Warm is fine for ordinary smoke; cold for silicon experiments | 22 rows. Bidirectional per feature (R05, R06, N05, N06, V09–V12) with per-direction numbers and `hw_ratio`; one-way sanity for routed and NAT (R01, R03, N01, N03); PPPoE one-way (P01–P04, no bidir driver yet); combos C01–C03; UDP bidir U05–U06; K03 (FDO only) | 1 per point | 20 s including 5 s warmup | ~15–20 min |
 | **T1 regression** | Every release candidate; also weekly during active development | **Cold** | 77 rows: T0, all one-way directions (R/N/V/P), single stream, U01–U06, software baseline SW01–SW04 (offload off), MTU, fragments, bridge, pps, delay, safety and control | TCP ×5; UDP ×3 per load point; SW01–SW04 and S01/S02 and starvation ×3; delay ×20; other counts in CSV | 30 s including 10 s warmup for throughput | ~4–5 h |
 | **T2 cross-OS** | Quarterly; after a vendor or OPNS update; before any parity claim | **Cold**, each DUT | All 116 catalogue rows, including vendor gaps and U07–U14; exclude only explicitly inapplicable rows | TCP and U01–U06 ×10 paired rounds; U07–U14 and G rows ×3 per variant/point; other counts in CSV | 30 s including 10 s warmup for throughput | Several days for three stacks |
 
@@ -559,7 +559,7 @@ Why these repetition counts:
     previous release (T1).
   - Start cross-OS comparisons with ten alternating pairs and a paired
     bootstrap (20k resamples, seed 10551), matching the existing
-    `ask2-campaign.py` protocol. Ten pairs do not guarantee resolution of a
+    `ask2-campaign.py` protocol (ASK2 in this historical record = FDO). Ten pairs do not guarantee resolution of a
     0.1–0.7% difference; retain the uncertainty and add rounds when needed.
 - **UDP:** three repetitions at each fixed T1 point detect repeatable rate,
   loss and jitter changes; ten paired T2 rounds characterize the full curve.
@@ -630,16 +630,16 @@ of credentials and IPsec keys.
 
 `verdict` records `PASS`, `FAIL`, `INVALID`, `UNVERIFIED`, `NOT_RUN`, `BLOCKED`
 or `UNSUPPORTED`; the separate `hw_ratio` determines HW/PARTIAL/SW (§2).
-Missing proof stays empty, not zero. A known ASK2 gap passing its correct
+Missing proof stays empty, not zero. A known FDO gap passing its correct
 software-fallback check is a functional `PASS` with SW proof, not HW parity.
 
 Identifiers:
 
 | Field | Format | Example / notes |
 |---|---|---|
-| `campaign_id` | `<tier>-<dut_os>-<image>-<UTC stamp>` | `t1-vyos-ask2-2026.10.25-2105-20261026T1500Z` |
+| `campaign_id` | `<tier>-<dut_os>-<image>-<UTC stamp>` | `t1-vyos-fdo-2026.10.25-2105-20261026T1500Z` |
 | `run_id` | `<campaign_id>/<test_id>/<variant_id>/<rep>` | One invocation; metric rows share this ID |
-| `dut_os` | one of `vyos-ask2`, `owrt-ask`, `opns-ask` | — |
+| `dut_os` | one of `vyos-fdo`, `owrt-ask`, `opns-ask` (NXP ASK) | — |
 | `slot` | `A` or `B` | §10 |
 | `variant_id` | stable slug for the exact traffic configuration | `routed-v4-fwd-l1400-p4-load90-hw-on`; SW controls use a distinct slug |
 | `pair_id` | shared comparison/variant/round identifier, independent of OS | Same value on adjacent OS runs; empty for unpaired runs |
@@ -654,16 +654,16 @@ Raw iperf3 JSON, pktgen counters, captures and `manifest.json` stay where the
 controller writes them:
 
 - dell2 `~/testrig/campaigns/<campaign_id>/`, mirrored to
-  `/mnt/builds/ask2-review/oracle/<campaign_id>/`.
+  `/mnt/builds/ask2-review/oracle/<campaign_id>/` (ASK2 in this historical record = FDO).
 - `raw_ref` holds the path relative to that root.
 - Do not commit raw JSON.
 
 Future backfill can give the first T1 a baseline (not part of this task):
 
-- `parity-10x10-20261015T2130Z` (ASK2 + OWRT).
-- `ask2-10x10-2149-20261017T0000Z`.
+- `parity-10x10-20261015T2130Z` (FDO + OWRT).
+- `ask2-10x10-2149-20261017T0000Z` (ASK2 in this historical record = FDO).
 - `opns-10x10-20261016T0643Z` and `opns-battery-20261018`.
-- The partial `ask2-10x10-2105-20261025` (145/240, `status=aborted`).
+- The partial `ask2-10x10-2105-20261025` (ASK2 in this historical record = FDO; 145/240, `status=aborted`).
 
 The existing campaign columns
 `rep,mode,board,cell,…,gbps,dut_busy,dut_softirq,gen_cpu,retrans,hw_pkts,…,hw_ratio,verdict,raw_csv`
@@ -679,7 +679,7 @@ Hard fail, any tier:
 - A cell expected to run in hardware loses its HW verdict (not an expected SW
   fallback or a blocked capability).
 - A functional gate fails.
-- New kernel errors appear (`dmesg` WARN/BUG, `fman_pcd`/`ask` errors).
+- New kernel errors appear (`dmesg` WARN/BUG, `fman_pcd`/`fdo` errors).
 - `muram_budget used` does not return to its baseline after disengage.
 - `pcd-snapshot diff` is not clean.
 
@@ -691,7 +691,7 @@ T1 TCP regression flag (UDP thresholds follow below):
 
 - **Condition:** the 5-rep median is more than 1.0% below the previous
   release median, **and** the drift sentinel moved by less than 0.5%.
-- **Drift adjustment:** if the sentinel moved too, compare the ASK2-minus-
+- **Drift adjustment:** if the sentinel moved too, compare the FDO-minus-
   sentinel deltas. The rig drifts from day to day, so a release-to-release
   comparison without a same-session reference is not evidence.
 - **Reporting:** give the median and the count of upper MSS-step reps. Do not
@@ -699,11 +699,11 @@ T1 TCP regression flag (UDP thresholds follow below):
 
 T2 verdict:
 
-- Paired bootstrap of ASK2 minus vendor per cell.
-- Apply the existing strict paired-mean rule: lower ASK2 throughput is a
+- Paired bootstrap of FDO minus vendor per cell.
+- Apply the existing strict paired-mean rule: lower FDO throughput is a
   **FAIL to investigate even if the 95% CI includes zero**. An overlapping
   interval reports uncertainty, not equivalence or a pass.
-- Any cell where ASK2 is lower gets n ≥ 3 more alternating reps and a cause
+- Any cell where FDO is lower gets n ≥ 3 more alternating reps and a cause
   analysis (2026-10-14 rule).
 
 Pps rows: report the capacity at ≤ 0.001% loss **and** the loss curve. The
@@ -745,7 +745,7 @@ UDP-specific gates (all three stacks):
   path, except in an explicitly isolated fragmentation test. Record effective
   MTU and encapsulation overhead; never accidentally send jumbo frames into a
   smaller-MTU port.
-- [ ] On the ASK2 DUT:
+- [ ] On the FDO DUT:
   - `ask-check` clean, and `muram_budget used` at its baseline (52922 on
     current images);
   - `pcd-snapshot capture` taken before the run;
@@ -756,7 +756,7 @@ UDP-specific gates (all three stacks):
 - [ ] PPPoE rows: the vendor `pppoe10` session is up, and dell1 RPS is set to
   `fe` (otherwise decap caps at about 5–6 Gbit/s on the generator).
 - [ ] Bidir rows: one iperf3 client with `--bidir`. Never two clients, because
-  ASK2 starvation (X01) can turn them into two sequential unidir runs.
+  FDO starvation (X01) can turn them into two sequential unidir runs.
 - [ ] Source ports randomised. TCP/UDP only for hardware proof.
 - [ ] UDP eligibility, offered rate, measured-window receiver statistics and
   endpoint drop counters captured as specified in §3.13.
@@ -777,8 +777,8 @@ once:
 - **Slot A:** X710 port 1, root namespace.
 - **Slot B:** X710 port 2, netns `n106`.
 
-VyOS ASK2 stays in slot A as the common anchor. Slot B rotates between OWRT and
-OPNS. That way every cross-OS comparison is paired against the same ASK2
+VyOS FDO stays in slot A as the common anchor. Slot B rotates between OWRT and
+OPNS. That way every cross-OS comparison is paired against the same FDO
 board. An OWRT-versus-OPNS comparison through that anchor is indirect, not
 proof of equivalence. For a direct claim, rotate the two OSes on the same
 reference hardware and remeasure the anchor each session. A slot/board swap
@@ -786,13 +786,13 @@ control in T2 distinguishes a hardware/port bias from an OS effect.
 
 ```mermaid
 flowchart LR
-  d1[dell1 .112<br/>X710 p1 / p2] --- A[Slot A: root ns<br/>.185 VyOS ASK2]
+  d1[dell1 .112<br/>X710 p1 / p2] --- A[Slot A: root ns<br/>.185 VyOS FDO]
   d1 --- Bs[Slot B: netns n106]
   A --- d2[dell2 .113<br/>X710 p1 / p2]
   Bs --- d2
   Bs -->|T2 round 1| OW[DUT2 .184<br/>OWRT + NXP ASK]
-  Bs -->|T2 round 2| OP[OPNS board<br/>vendor ASK port]
-  Bs -->|between T2 rounds| V2[.145 VyOS<br/>second ASK2]
+  Bs -->|T2 round 2| OP[OPNS board<br/>vendor NXP ASK port]
+  Bs -->|between T2 rounds| V2[.145 VyOS<br/>second FDO]
 ```
 
 Slot B currently holds `.145` (VyOS). To start T2 against OWRT:
@@ -806,10 +806,10 @@ There is no OPNS board on the rig at the moment.
 
 ## 11. Open items (2026-10-26 snapshot)
 
-Rows that currently fail or are open on ASK2, in rough priority order:
+Rows that currently fail or are open on FDO, in rough priority order:
 
 1. **X01 slow-path starvation (FAIL).**
-   - ASK2: ping averages 4.1–4.5 s and 3–6 of 10 connects succeed beside
+   - FDO: ping averages 4.1–4.5 s and 3–6 of 10 connects succeed beside
      offloaded bulk traffic (image `0217`).
    - Vendor: 0.57 ms and 10/10 connects.
    - The F-199 work-queue fix is in production fixups. A retest after the fix
@@ -831,13 +831,13 @@ Rows that currently fail or are open on ASK2, in rough priority order:
    - B03: the B7b silicon gate passed (`.155`, 2026-10-20), but parity and
      soak are open.
    - Q01: policer cap accuracy is not measured at wire level.
-5. **P05: PPPoE fragmentation.** ASK2 passes. The vendor half is the
+5. **P05: PPPoE fragmentation.** FDO passes. The vendor half is the
    historical UDP-header corruption, which needs a same-session matrix on
    DUT2.
 6. **Never accepted on a current image (open):** V13, P06, P07, B05, B06, S03,
    S04, S07, X02, X08 and X09.
 7. **The 2105 campaign died.**
-   - `ask2-10x10-2105-20261025` stopped at 145/240.
+   - `ask2-10x10-2105-20261025` (ASK2 in this historical record = FDO) stopped at 145/240.
    - It was in round 7, cell `unicast-v6`; that run's log holds only the
      header.
    - `status.json` still reads `RUNNING` (last update 2026-10-25T23:18Z), and

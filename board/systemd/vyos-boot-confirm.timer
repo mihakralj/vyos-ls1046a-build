@@ -1,0 +1,10 @@
+[Unit]
+Description=Timer to confirm healthy VyOS boot after 60s uptime (LS1046A)
+ConditionPathExists=/proc/device-tree/compatible
+
+[Timer]
+OnBootSec=60s
+Unit=vyos-boot-confirm.service
+
+[Install]
+WantedBy=timers.target

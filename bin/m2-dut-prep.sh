@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0
 #
-# m2-dut-prep.sh — idempotent DUT prerequisites for the ASK2 M2 gate.
+# m2-dut-prep.sh — idempotent DUT prerequisites for the FDO M2 gate.
 #
-# The PR14g/M2 acceptance gate (bin/verify-ask-flow-offload.sh) measures
+# The PR14g/M2 acceptance gate (bin/verify-fdo-flow-offload.sh) measures
 # performance but does NOT bring up the DUT-side prerequisites. This
 # script bakes the three out-of-band steps that the operator otherwise
 # has to do by hand on every fresh boot:
@@ -15,16 +15,16 @@
 #
 #   2. Enable hw-tc-offload on both ingress/egress netdevs. Required
 #      for the kernel to deliver FLOW_BLOCK_BIND down through
-#      ndo_setup_tc to dpaa_eth, which is the path ask.ko hooks.
+#      ndo_setup_tc to dpaa_eth, which is the path fdo.ko hooks.
 #
-#   3. Install an `inet ask_offload` table containing:
+#   3. Install an `inet fdo_offload` table containing:
 #        - flowtable ft1 hook ingress priority 0
 #          devices = {iface_in, iface_out}
 #          flags offload
 #        - chain forward type filter hook forward priority -200 policy accept
 #        - rule: ip protocol {tcp, udp} flow add @ft1
 #
-#      This is the netfilter-flowtable bind that ask.ko's indr_dev
+#      This is the netfilter-flowtable bind that fdo.ko's indr_dev
 #      callback consumes (PR14n) to install HW flow entries via the
 #      FMan PCD chain.
 #
@@ -98,7 +98,7 @@ for iface in "$IFACE_IN" "$IFACE_OUT"; do
         esac
 done
 
-# 3. ask_offload table + flowtable + forward chain + conntrack-promoting rule.
+# 3. fdo_offload table + flowtable + forward chain + conntrack-promoting rule.
 #
 # The forward chain references @ft1 (flowtable lookup) but the flowtable
 # only sees ASSURED conntrack entries.  conntrack itself only confirms a
@@ -114,13 +114,13 @@ done
 # this rule, `conntrack -L` returned ZERO entries during active 7 Gbps
 # forwarding, the flowtable never engaged, and the 4.5-6.3% softirq we
 # measured pre-fix WAS the full unaccelerated kernel forward plane.
-log "step 3/4: install inet ask_offload table with flowtable ft1 + forward + conntrack_promote"
-if ssh_dut "sudo -n nft list table inet ask_offload" >/dev/null 2>&1; then
-        log "       table inet ask_offload already exists — leaving it in place"
-        log "       (run: sudo nft delete table inet ask_offload  to force re-create)"
+log "step 3/4: install inet fdo_offload table with flowtable ft1 + forward + conntrack_promote"
+if ssh_dut "sudo -n nft list table inet fdo_offload" >/dev/null 2>&1; then
+        log "       table inet fdo_offload already exists — leaving it in place"
+        log "       (run: sudo nft delete table inet fdo_offload  to force re-create)"
 else
         ssh_dut "sudo -n nft -f - <<'EOF'
-table inet ask_offload {
+table inet fdo_offload {
         flowtable ft1 {
                 hook ingress priority 0
                 devices = { $IFACE_IN, $IFACE_OUT }
@@ -136,8 +136,8 @@ table inet ask_offload {
                 ct state new tcp sport 5201 counter accept
         }
 }
-EOF" || fail "could not install ask_offload table"
-        log "       installed ask_offload table (incl. conntrack_promote chain)"
+EOF" || fail "could not install fdo_offload table"
+        log "       installed fdo_offload table (incl. conntrack_promote chain)"
 fi
 
 # Defensive: if the table existed already from a previous run that pre-dates
@@ -145,15 +145,15 @@ fi
 # pattern handles semicolons & braces cleanly, unlike escaped shell args).
 # `add chain` with a pre-existing chain definition is idempotent in nft.
 ssh_dut "sudo -n nft -f - <<'EOF'
-add chain inet ask_offload conntrack_promote { type filter hook prerouting priority -150; policy accept; }
-flush chain inet ask_offload conntrack_promote
-add rule inet ask_offload conntrack_promote ct state new tcp dport 5201 counter accept
-add rule inet ask_offload conntrack_promote ct state new tcp sport 5201 counter accept
+add chain inet fdo_offload conntrack_promote { type filter hook prerouting priority -150; policy accept; }
+flush chain inet fdo_offload conntrack_promote
+add rule inet fdo_offload conntrack_promote ct state new tcp dport 5201 counter accept
+add rule inet fdo_offload conntrack_promote ct state new tcp sport 5201 counter accept
 EOF" || fail "could not arm conntrack_promote chain"
 log "       conntrack_promote chain armed (ct state new tcp {dport,sport} 5201)"
 
 # Sanity: confirm flowtable lists both devices with offload flag
-LIST=$(ssh_dut "sudo -n nft list flowtable inet ask_offload ft1" 2>/dev/null || true)
+LIST=$(ssh_dut "sudo -n nft list flowtable inet fdo_offload ft1" 2>/dev/null || true)
 if ! grep -q "$IFACE_IN"  <<<"$LIST"; then fail "flowtable ft1 missing $IFACE_IN";  fi
 if ! grep -q "$IFACE_OUT" <<<"$LIST"; then fail "flowtable ft1 missing $IFACE_OUT"; fi
 if ! grep -q "offload"    <<<"$LIST"; then fail "flowtable ft1 missing offload flag"; fi
@@ -177,4 +177,4 @@ else
         log "       $SINK_IP -> dev $IFACE_OUT (connected route OK)"
 fi
 
-log "all prereqs in place — run bin/verify-ask-flow-offload.sh to measure"
+log "all prereqs in place — run bin/verify-fdo-flow-offload.sh to measure"

@@ -2,12 +2,9 @@
 
 **Version 2.31.0 · 2026-10-15**
 
-## AI READING INSTRUCTION
-
 This is the **single authoritative ASK2 execution plan**. For sequencing,
 milestones, gates, and the live work program, read this document and nothing
-else. `[SPEC]` = binding facts and requirements; `[NOTE]` = rationale;
-`[BUG]` = defect (symptom + cause + fix).
+else.
 
 Sources of truth that remain **live and binding** (this plan only sequences
 them): silicon contract `arch/fman-microcode-210-programming-reference.md` +
@@ -113,7 +110,7 @@ soft-parser investigation is in
 - The FE-VM ehash dispatch is `RCCB→FE_ENTER` direct (vendor's real mechanism,
   `copy_td_to_ccbase()`); the group-AD topology is dead (F-157/158, F-175).
 
-**[SPEC] Scale mechanism settled for the current architecture.** FE-VM external
+**Scale mechanism settled for the current architecture.** FE-VM external
 hash is the production classifier and the basis for scale; a single CC-tree
 node's historical 32-key software cap is not the flow-scale architecture.
 Ehash provides DDR bucket/record scale under an explicit resource budget.
@@ -134,7 +131,6 @@ soak — not a CC-tree-vs-ehash mechanism decision (§4.6).
 
 ### 1.3 Binding silicon facts (settled on LS1046A hardware — do not re-litigate)
 
-**[SPEC]**
 
 - **EKFC extraction is MSB-first:** SIP→DIP→PROTO→SPORT→DPORT (+PORT_ID
   sorting first as the highest set bit, when present).
@@ -218,7 +214,7 @@ soak — not a CC-tree-vs-ehash mechanism decision (§4.6).
   normal traffic, so its *absence* on a matching frame is evidence of a
   MISS, not an inconclusive result. `fe_arm`'s 3rd argument is inert on the
   `off != 0` path — the live dispatch target is `fe_enq build <fqid>`.
-- **[SPEC] Production HIT currently reinjects to a kernel RX FQ, which is the
+- **Production HIT currently reinjects to a kernel RX FQ, which is the
   ~1.5 Gbps ceiling by design (2026-08-15).** F-197 resolves eth3 to `0x200`
   and eth4 to `0x300`. These are kernel-delivery RX FQIDs: the E25/E26 gate
   used own-port RX enqueue precisely so a HIT is observable as ordinary NAPI
@@ -310,7 +306,7 @@ on HELGA is a Windows SCHEDULED TASK (`ask2_iperf3_v6`, SYSTEM,
 
 ## 2. Binding architecture decisions
 
-**[SPEC]** Binding on all future work:
+Binding on all future work:
 
 1. **EKFC-only, no GEC.** `kgse_gec[]` stays zero (per-frame latency).
 2. **Raw CRC-64, no final complement** (§1.3).
@@ -412,7 +408,7 @@ graph LR
 
 ## 4. Work program
 
-**[SPEC]** Ordered by priority. Owner slots (`@___`) assigned at session
+Ordered by priority. Owner slots (`@___`) assigned at session
 start. Stub-fix IDs per `plans/archive/TF-2026-07-18-001-function-inventory.md`. The
 orphaned P1–P3 closure series (`4493ce8`→`9970745`) is recoverable via
 `git reflog` — re-land behind `bin/test-fixups.sh`, never before it passes.
@@ -485,7 +481,7 @@ CC-tree replacement harness (§4.4) is no longer gated on Phase A/C.
 
 ### 4.4 T-M6-5 — CC-tree scale-out (DEFERRED — no confirmed CC-tree HIT; ehash is the scale mechanism)
 
-**[SPEC]** Raising `FMAN_CC_MAX_STATIC_KEYS` alone has zero effect: CR-007
+Raising `FMAN_CC_MAX_STATIC_KEYS` alone has zero effect: CR-007
 (commit `dd364494`) deleted every caller of the CC-tree insert functions
 those constants gate. CC-tree is only for bounded coarse dispatch/policy
 roles (§1.1). Actual scope when scheduled:
@@ -522,7 +518,7 @@ roles (§1.1). Actual scope when scheduled:
 
 ### 4.6 M6 — full vendor-capability breadth
 
-**[SPEC] Architecture goal.** ASK2 MUST reproduce the useful NXP ASK outcome
+**Architecture goal.** ASK2 MUST reproduce the useful NXP ASK outcome
 surface without porting the ASK 1.x parallel control plane. The vendor stack
 needed `cmm` (conntrack/rtnl/xfrm listeners) → FCI/libfci → `cdx.ko` because its
 old kernel lacked modern offload frameworks. ASK2 runs on kernel 6.18: the
@@ -563,7 +559,7 @@ flowchart TB
 
 #### 4.6.1 Binding control-plane rule — kernel authority, hardware cache
 
-**[SPEC] MUST:**
+**MUST:**
 
 1. `nf_flow_table` / tc flower is authoritative for routed flows, NAT actions,
    VLAN actions, egress redirect, and flow lifetime.
@@ -581,7 +577,7 @@ flowchart TB
 6. Hardware state is disposable cache state. Kernel state MUST remain complete
    enough to continue forwarding after flush/disengage/reboot.
 
-**[BUG] ASK 1.x parallel-state architecture**
+**Known defect: ASK 1.x parallel-state architecture**
 
 - **Symptom:** `cmm` duplicated conntrack/route/XFRM/bridge state in userspace,
   FCI transported a second object model, and `cdx.ko` owned independent
@@ -592,7 +588,7 @@ flowchart TB
   not port `cmm`, FCI/libfci, `dpa_app`, FMC, or XML-as-runtime-configuration.
   Vendor code/XML remains a byte-level semantic oracle only.
 
-**[SPEC] NEVER:**
+**NEVER:**
 
 - NEVER add an `askd`/`cmm`-style daemon that subscribes to conntrack, rtnetlink,
   XFRM, or bridge events and duplicates kernel state.
@@ -609,7 +605,7 @@ flowchart TB
 
 #### 4.6.2 Canonical offload intent and one action compiler
 
-**[SPEC]** Every ingest adapter MUST normalize its framework object into one
+Every ingest adapter MUST normalize its framework object into one
 canonical ASK intent before allocating hardware resources. The intent is an
 internal kernel API, not a stable userspace ABI:
 
@@ -629,7 +625,7 @@ struct ask_offload_intent {
 };
 ```
 
-**[SPEC]** `ask_action` MUST be typed — decrement TTL/hop-limit, rewrite IPv4 or
+`ask_action` MUST be typed — decrement TTL/hop-limit, rewrite IPv4 or
 IPv6 address, rewrite TCP/UDP port, update checksum, pop/push VLAN, strip/insert
 L2, enqueue, policer, replicate, CAAM/SEC — and compiled by one shared FE record
 builder. A feature is a composition of actions, not a separate module-specific
@@ -643,7 +639,7 @@ record format. The compiler MUST:
 - publish atomically under the same lifecycle lock used by delete/flush;
 - return the exact unsupported action to the caller for software fallback.
 
-**[SPEC] Lifecycle requirements.** Every object has one owner cookie +
+**Lifecycle requirements.** Every object has one owner cookie +
 generation. REPLACE is create-or-replace; DESTROY is idempotent; delayed
 DESTROY for an older generation MUST NOT remove a newer record. F-202
 `pcd->fe_lock` serialization is the floor, not the complete object model.
@@ -703,7 +699,7 @@ comparison campaign and the board gates in §1.1.
 
 ##### Phase M6-C — parser safety and remaining protocol recognition
 
-**[SPEC] Vendor source oracle.** The literal FMC reference is stored at
+**Vendor source oracle.** The literal FMC reference is stored at
 `specs/reference/nxp-ask-fmc/` (from `we-are-mono/ASK@fe36f30`):
 `cdx_sp.xml` (194 lines, SHA-256
 `321efa2b33d1a8d5fc2121f0ba0166669e075966f4e24e8de1b7751e7821dbe2`),
@@ -715,11 +711,11 @@ IPv4, IPv6, UDP, TCP, and ESP. It includes PPPoE `ccbase += 0x30`, TTL/hop-limit
 punt, multicast stop, 6-in-4 re-dispatch, UDP/4500 ISAKMP marker punt, TCP
 SYN/FIN/RST punt, fragment-result fixups, and non-PPPoE policer steering.
 
-**[SPEC] MUST:** TCP SYN/FIN/RST and IKE/NAT-T control packets remain visible to
+**MUST:** TCP SYN/FIN/RST and IKE/NAT-T control packets remain visible to
 the kernel; established-flow hardware offload MUST NOT steal conntrack setup,
 teardown, SA negotiation, TTL-expired, or unsupported multicast traffic.
 
-**[SPEC] NEVER:** do not load the vendor compiled sequence unmodified. It is
+**NEVER:** do not load the vendor compiled sequence unmodified. It is
 relocatable only with knowledge of the target layout: `$ccbase + 0x30` is an
 FMC-assigned PPPoE relay-table offset and NIAs `0x4C0000`/`0x500002` target the
 vendor policer/host topology. ASK2 MUST remap/relocate those references to its
@@ -863,7 +859,7 @@ FMan→CAAM→FMan fast path) split, with a measurement gate between them.
 
 #### 4.6.5 Per-feature acceptance contract
 
-**[SPEC]** No capability is DONE until all applicable gates pass:
+No capability is DONE until all applicable gates pass:
 
 1. **Semantic gate:** packet capture proves every requested rewrite/action on
    wire; unsupported cases demonstrably remain software.
@@ -891,7 +887,7 @@ FMan→CAAM→FMan fast path) split, with a measurement gate between them.
 
 #### 4.6.6 Global MUST / DO-NOT checklist
 
-**[SPEC] MUST:**
+**MUST:**
 
 - preserve the proven ehash + direct-to-wire IPv4 path as the regression oracle;
 - keep separate match/key types and, where required, separate tables for IPv4,
@@ -905,7 +901,7 @@ FMan→CAAM→FMan fast path) split, with a measurement gate between them.
 - gate every feature independently; the rest of the datapath stays usable;
 - keep the VyOS image single/flavor-neutral and select dataplanes per interface.
 
-**[SPEC] DO NOT:**
+**DO NOT:**
 
 - do not port CMM/FCI/dpa_app/FMC runtime architecture or add XML runtime config;
 - do not share one mutable global flow object between ports/families/features;
@@ -964,7 +960,7 @@ are archived. **VPP is out of scope** for M8.
 
 ## 5. Open defects
 
-**[SPEC]** Only open or partially-closed defects are listed here; each gates
+Only open or partially-closed defects are listed here; each gates
 the milestone shown. Closed defects (CR-004, CR-011, CR-012, CR-013, F-231,
 BUG 3b flood half, hw-tc-offload lost on cycling, nft ingress hook) are in the
 archive (see the map at the end).
@@ -984,7 +980,6 @@ archive (see the map at the end).
 
 ## 6. Experiment and gate rules (binding)
 
-**[SPEC]**
 
 - **Always cold-boot before silicon experiments** — a warm reboot does not
   clear BMI/MURAM. Record the boot type per result.
@@ -1028,7 +1023,6 @@ archive (see the map at the end).
 
 ## 7. Environment
 
-**[SPEC]**
 
 - **DUTs:** `.185` is ASK2 (`6.18.55-vyos`, image `2026.10.15-0551-rolling`);
   `.106` is the live NXP ASK comparison DUT (`6.12.103`). Both are active
@@ -1058,7 +1052,7 @@ archive (see the map at the end).
 
 ## 8. Live reference documents
 
-**[SPEC]** These documents are live and own their domains; do not author new
+These documents are live and own their domains; do not author new
 ASK2 plan documents — extend this plan or the owning reference.
 
 | Document | Owns |
@@ -1084,7 +1078,7 @@ ASK2 plan documents — extend this plan or the owning reference.
 | `plans/VPP-AFXDP-ZC-FULLSPEED.md` | VPP AF_XDP zero-copy follow-up |
 | `plans/ASK-ISO-BUILD-AND-INSTALL.md` | Operator build/install how-to |
 
-**[NOTE]** Retired 2026-10-05 (see `plans/archive/README.md` and the
+**Note:** Retired 2026-10-05 (see `plans/archive/README.md` and the
 `<name>.archive-note.md` files there): CC-TREE-REBUILD-PLAN,
 NXP-106-DEEP-DIVE-PLAN, TF-2026-07-18-001, ZC-RX-SCOPE, ASK2-VLAN-REARCH (+
 EXECUTION), ASK2-PRODUCTION-ARCHITECTURE, EHASH-DUAL-FIX-VERIFICATION-PLAN,
@@ -1092,7 +1086,7 @@ MODULE-INVENTORY, PATCH-FOLD-CAMPAIGN-PLAN, ASK1-VS-ASK2-TESTS, skip-ledger,
 and needs-forward-port/. The full pre-prune snapshot of this plan is
 `plans/archive/ASK2-MASTER-PLAN-2026-10-09.md` (v2.28.0).
 
-**[NOTE]** Maintenance rule: when a milestone gate passes, flip its §3
+**Note:** Maintenance rule: when a milestone gate passes, flip its §3
 status, delete the achieved item from §4/§5 (keep only the open remainder and
 add a one-line entry to the Archived sections map), and log evidence to qdrant
 in the same change. When a task spawns a defect, add it to §5.
@@ -1107,7 +1101,7 @@ snapshot; section numbers in the archive equal the numbers below).
 
 | Old section / task | Disposition |
 |---|---|
-| Header + AI READING INSTRUCTION | kept here (version bumped to 2.29.0) |
+| Header + scope overview | kept here (version bumped to 2.29.0) |
 | §1 / §1.1 Position (dated board-result history prose) | kept here as Baseline + open board gates; history archived in archive §1.1, pruned 2026-10-09 |
 | §1.1 preview checklist: ticked items; "Raise the order-1 ASK MTU clamp to 1280–7500" gate | ticked items archived §1.1; MTU 7500 gate OBSOLETE — retired by F-222 (clamp 1280–3600); open items (CR-003 cold-boot, `ask-check`, prerelease notes) kept here |
 | §1.2 Layer status | kept here (compact) |

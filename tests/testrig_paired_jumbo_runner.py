@@ -66,9 +66,9 @@ for arg in "$@"; do
 done
 case "$cmd" in
   'cat /proc/sys/kernel/random/boot_id')
-    if [ "$host" = test@ask2 ]; then echo "$BOOT1"; else echo "$BOOT2"; fi ;;
+    if [ "$host" = test@fdo ]; then echo "$BOOT1"; else echo "$BOOT2"; fi ;;
   'cat /etc/os-release')
-    if [ "$host" = test@ask2 ]; then echo ID=vyos; else echo ID=openwrt; fi ;;
+    if [ "$host" = test@fdo ]; then echo ID=vyos; else echo ID=openwrt; fi ;;
   *'wgfp_peer'*) echo off ;;
   *'show configuration commands'*) echo 'set system host-name test' ;;
   *'systemctl is-active dhclient'*) : ;;
@@ -96,20 +96,20 @@ case "$cmd" in
   *) echo "unexpected ssh: $host $cmd" >&2; exit 1 ;;
 esac
 """)
-    executable(bindir / "testrig-ask2-9k.sh", """#!/usr/bin/env bash
+    executable(bindir / "testrig-fdo-9k.sh", """#!/usr/bin/env bash
 set -eu
-lease="$XDG_STATE_HOME/testrig-ask2-jumbo/lease"
+lease="$XDG_STATE_HOME/testrig-fdo-jumbo/lease"
 case $1 in
   preflight)
-    echo 'preflight ask' >> "$CALLS"
-    [ "${FAIL_ASK_PREFLIGHT:-0}" = 0 ] ;;
+    echo 'preflight fdo' >> "$CALLS"
+    [ "${FAIL_FDO_PREFLIGHT:-0}" = 0 ] ;;
   up)
-    echo 'ask up' >> "$CALLS"
+    echo 'fdo up' >> "$CALLS"
     mkdir -p "$(dirname "$lease")"
-    printf '%s\\n' "$RIG_ASK2_JUMBO_TOKEN" > "$lease" ;;
+    printf '%s\\n' "$RIG_FDO_JUMBO_TOKEN" > "$lease" ;;
   down)
-    [ "$(cat "$lease")" = "$RIG_ASK2_JUMBO_TOKEN" ] || exit 1
-    echo 'ask down' >> "$CALLS"
+    [ "$(cat "$lease")" = "$RIG_FDO_JUMBO_TOKEN" ] || exit 1
+    echo 'fdo down' >> "$CALLS"
     rm "$lease" ;;
 esac
 """)
@@ -122,7 +122,7 @@ case $1 in
       head -n 2 "$1/../schedule.tsv" > "$1/../short-schedule"
       mv "$1/../short-schedule" "$1/../schedule.tsv"
     fi ;;
-  */ask2-*-snapshot) kind=ask ;;
+  */fdo-*-snapshot) kind=fdo ;;
   */vendor-*-snapshot) kind=vendor ;;
   *) exit 1 ;;
 esac
@@ -172,9 +172,9 @@ printf 'mode=run-routed\\nboot=%s\\n' "$BOOT2" > "$run/COMPLETE"
             tag = cell + ("-bidir" if bidir else "")
             write_trial(templates / f"{tag}.csv", templates / f"{tag}.json",
                         cell, bidir, 6 if "-v6" in cell else 4)
-    baseline, ask_before, ask_after, vendor_before, vendor_after = snapshots()
-    for name, value in (("baseline-before", baseline), ("ask-before", ask_before),
-                        ("ask-after", ask_after), ("vendor-before", vendor_before),
+    baseline, fdo_before, fdo_after, vendor_before, vendor_after = snapshots()
+    for name, value in (("baseline-before", baseline), ("fdo-before", fdo_before),
+                        ("fdo-after", fdo_after), ("vendor-before", vendor_before),
                         ("vendor-after", vendor_after)):
         (snaps / f"{name}.json").write_text(json.dumps(value))
     for gen in (1, 2):
@@ -187,7 +187,7 @@ printf 'mode=run-routed\\nboot=%s\\n' "$BOOT2" > "$run/COMPLETE"
     }
     (reference / "protocol.json").write_text(json.dumps(profile))
     (reference / "PARTIAL").write_text("successfully completed runnable rows\n")
-    for board, boot, platform in (("ask2", BOOT1, "vyos"), ("vendor", BOOT2, "openwrt")):
+    for board, boot, platform in (("fdo", BOOT1, "vyos"), ("vendor", BOOT2, "openwrt")):
         (reference / f"boot-{board}.txt").write_text(boot + "\n")
         (reference / f"platform-{board}.txt").write_text(f"ID={platform}\n")
         (reference / f"controls-{board}.txt").write_text(f"controls test@{board}\n")
@@ -199,8 +199,8 @@ printf 'mode=run-routed\\nboot=%s\\n' "$BOOT2" > "$run/COMPLETE"
     env = os.environ | {
         "PATH": f"{fakebin}:{os.environ['PATH']}", "TESTRIG_ENV": str(tmp_path / "none"),
         "RIG_OUT": str(tmp_path / "output"), "RUN_DIR": str(tmp_path / "run"),
-        "PARITY_REFERENCE_DIR": str(reference), "PARITY_ASK2_COLD_BOOT_ID": BOOT1,
-        "PARITY_VENDOR_COLD_BOOT_ID": BOOT2, "ASK2_DUT": "test@ask2",
+        "PARITY_REFERENCE_DIR": str(reference), "PARITY_FDO_COLD_BOOT_ID": BOOT1,
+        "PARITY_VENDOR_COLD_BOOT_ID": BOOT2, "FDO_DUT": "test@fdo",
         "VENDOR_DUT": "test@vendor", "GEN1": "test@gen1", "GEN2": "test@gen2",
         "GEN_IF": "testnic0", "GEN_IF_NS": "testnic1", "VENDOR_NS": "testns",
         "BR_G1_IPV4": "192.0.2.1", "BR_G2_IPV4": "192.0.2.2",
@@ -233,27 +233,27 @@ def test_coordinator_runs_paired_best_of_three_and_records_six_cells(bench):
     run, calls, state, _, result_dir = bench
     result = run()
     assert result.returncode == 0, result.stderr
-    operations = [line for line in calls() if line.startswith(("ask ", "quick ", "vendor "))]
+    operations = [line for line in calls() if line.startswith(("fdo ", "quick ", "vendor "))]
     assert operations == ([
-        "ask up", "quick unicast-v4", "quick unicast-v6",
+        "fdo up", "quick unicast-v4", "quick unicast-v6",
         "quick unicast-v4-rev", "quick unicast-v6-rev",
         "quick unicast-v4-bidir", "quick unicast-v6-bidir",
-        "ask down", "vendor unicast-9k",
+        "fdo down", "vendor unicast-9k",
     ] * 3)
     assert len(list(result_dir.glob("pair-*.json"))) == 18
     assert (result_dir / "COMPLETE").exists()
     assert not list(state.glob("server-*"))
-    assert not (state / "testrig-ask2-jumbo/lease").exists()
+    assert not (state / "testrig-fdo-jumbo/lease").exists()
 
 
 def test_coordinator_cleans_owned_resources_on_trial_failure(bench):
     run, calls, state, _, result_dir = bench
     result = run(FAIL_QUICK="unicast-v4-rev")
     assert result.returncode != 0
-    assert "ask down" in calls()
+    assert "fdo down" in calls()
     assert not any(line.startswith("vendor ") for line in calls())
     assert not list(state.glob("server-*"))
-    assert not (state / "testrig-ask2-jumbo/lease").exists()
+    assert not (state / "testrig-fdo-jumbo/lease").exists()
     assert not (result_dir / "COMPLETE").exists()
 
 
@@ -261,21 +261,21 @@ def test_coordinator_retains_lease_if_server_cleanup_is_uncertain(bench):
     run, calls, state, _, result_dir = bench
     result = run(FAIL_QUICK="unicast-v4-rev", FAIL_STOP="1")
     assert result.returncode != 0
-    assert "ask down" not in calls()
-    assert (state / "testrig-ask2-jumbo/lease").exists()
+    assert "fdo down" not in calls()
+    assert (state / "testrig-fdo-jumbo/lease").exists()
     assert not any(line.startswith("vendor ") for line in calls())
     assert not (result_dir / "COMPLETE").exists()
 
 
 def test_coordinator_does_not_touch_foreign_jumbo_lease(bench):
     run, calls, state, _, _ = bench
-    lease = state / "testrig-ask2-jumbo/lease"
+    lease = state / "testrig-fdo-jumbo/lease"
     lease.parent.mkdir()
     lease.write_text("foreign\n")
     result = run()
     assert result.returncode != 0
     assert lease.read_text() == "foreign\n"
-    assert not any(line.startswith(("ask ", "quick ", "vendor ")) for line in calls())
+    assert not any(line.startswith(("fdo ", "quick ", "vendor ")) for line in calls())
 
 
 def test_coordinator_rejects_changed_reference_harness(bench):
@@ -283,26 +283,26 @@ def test_coordinator_rejects_changed_reference_harness(bench):
     (reference / "source").write_text("changed\n")
     result = run()
     assert result.returncode != 0
-    assert not any(line.startswith(("ask ", "quick ", "vendor ")) for line in calls())
+    assert not any(line.startswith(("fdo ", "quick ", "vendor ")) for line in calls())
 
 
 def test_preflight_validates_without_changing_or_completing_a_battery(bench):
     run, calls, state, _, result_dir = bench
     result = run("--preflight", "unicast-9k")
     assert result.returncode == 0, result.stderr
-    assert calls() == ["preflight ask", "preflight vendor"]
-    assert not any(line.startswith(("ask ", "quick ", "vendor ")) for line in calls())
-    assert not (state / "testrig-ask2-jumbo/lease").exists()
+    assert calls() == ["preflight fdo", "preflight vendor"]
+    assert not any(line.startswith(("fdo ", "quick ", "vendor ")) for line in calls())
+    assert not (state / "testrig-fdo-jumbo/lease").exists()
     assert not (result_dir / "COMPLETE").exists()
 
 
-@pytest.mark.parametrize("failure", ["FAIL_ASK_PREFLIGHT", "FAIL_VENDOR_PREFLIGHT"])
+@pytest.mark.parametrize("failure", ["FAIL_FDO_PREFLIGHT", "FAIL_VENDOR_PREFLIGHT"])
 def test_adapter_preflight_failure_stops_before_any_changes(bench, failure):
     run, calls, state, _, result_dir = bench
     result = run(**{failure: "1"})
     assert result.returncode != 0
-    assert not any(line.startswith(("ask ", "quick ", "vendor ")) for line in calls())
-    assert not (state / "testrig-ask2-jumbo/lease").exists()
+    assert not any(line.startswith(("fdo ", "quick ", "vendor ")) for line in calls())
+    assert not (state / "testrig-fdo-jumbo/lease").exists()
     assert not (result_dir / "COMPLETE").exists()
 
 
@@ -317,11 +317,11 @@ def test_coordinator_rejects_unfinished_reference(bench):
 
 def test_coordinator_rejects_a_different_cold_boot(bench):
     run, calls, state, _, _ = bench
-    result = run(PARITY_ASK2_COLD_BOOT_ID=BOOT2)
+    result = run(PARITY_FDO_COLD_BOOT_ID=BOOT2)
     assert result.returncode != 0
     assert "cold boot" in result.stderr
-    assert not any(line.startswith(("ask ", "quick ", "vendor ")) for line in calls())
-    assert not (state / "testrig-ask2-jumbo/lease").exists()
+    assert not any(line.startswith(("fdo ", "quick ", "vendor ")) for line in calls())
+    assert not (state / "testrig-fdo-jumbo/lease").exists()
 
 
 def test_coordinator_never_completes_a_truncated_schedule(bench):
@@ -336,7 +336,7 @@ def test_coordinator_rejects_different_board_endpoints_before_changes(bench):
     run, calls, _, _, _ = bench
     result = run(QUICK_G1_IPV4="192.0.2.99")
     assert result.returncode != 0
-    assert not any(line.startswith(("ask ", "quick ", "vendor ")) for line in calls())
+    assert not any(line.startswith(("fdo ", "quick ", "vendor ")) for line in calls())
 
 
 def test_coordinator_rejects_unsafe_endpoint_before_remote_execution(bench):
@@ -352,16 +352,16 @@ def test_coordinator_refuses_active_or_uninspectable_test_sockets(bench, failure
     run, calls, state, _, _ = bench
     result = run(**failure)
     assert result.returncode != 0
-    assert not any(line.startswith(("ask ", "quick ", "vendor ")) for line in calls())
-    assert not (state / "testrig-ask2-jumbo/lease").exists()
+    assert not any(line.startswith(("fdo ", "quick ", "vendor ")) for line in calls())
+    assert not (state / "testrig-fdo-jumbo/lease").exists()
 
 
 def test_coordinator_retains_lease_if_foreign_socket_appears_before_restore(bench):
     run, calls, state, _, _ = bench
     result = run(BUSY_AFTER_QUICK="1", FAIL_QUICK="unicast-v4-rev")
     assert result.returncode != 0
-    assert "ask down" not in calls()
-    assert (state / "testrig-ask2-jumbo/lease").exists()
+    assert "fdo down" not in calls()
+    assert (state / "testrig-fdo-jumbo/lease").exists()
 
 
 @pytest.mark.parametrize(("namespace", "protocol", "address"), [

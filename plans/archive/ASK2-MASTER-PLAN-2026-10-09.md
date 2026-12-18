@@ -7,12 +7,9 @@
 
 **Version 2.28.0 · 2026-10-08**
 
-## AI READING INSTRUCTION
-
 This is the **single authoritative ASK2 execution plan**. For sequencing,
 milestones, gates, and the live work program, read this document and nothing
-else. `[SPEC]` = binding facts and requirements; `[NOTE]` = rationale;
-`[BUG]` = defect (symptom + cause + fix).
+else.
 
 Sources of truth that remain **live and binding** (this plan only sequences
 them): silicon contract `arch/fman-microcode-210-programming-reference.md` +
@@ -29,7 +26,7 @@ documents disagree, they win — update this plan.
 
 ### 1.1 Position
 
-**[SPEC] CURRENT STATUS (2026-08-26).** The FE-VM ehash path is the proven
+**CURRENT STATUS (2026-08-26).** The FE-VM ehash path is the proven
 production mechanism and **T-M7-2 is complete for plain routed unicast**: S1
 (F-198, hardware TX terminal — `INSERT_L2_HDR`→`ENQUEUE_PKT` direct-to-wire),
 S4 (F-199, per-egress `FQ_TYPE_TX_NO_CONFIRM` TX FQ, RTNL fix), and S3 (F-200,
@@ -116,7 +113,7 @@ silicon acceptance remain open.
 - [ ] Prerelease release notes/package and one external validation cycle using
   the operator procedure in `plans/ASK-ISO-BUILD-AND-INSTALL.md`.
 
-**[NOTE — superseded]** The earlier framing below (F-198-era) described only S1
+**Note (superseded):** The earlier framing below (F-198-era) described only S1
 as passed with S2/S3/S4 open and release gated on T-M7-3, citing ~2.2 Gbps: that
 was the lxc202-harness-limited result, kept here as history. It is superseded by
 the S3/S4/T-M7-3 passes and the ~10 Gbit/s heidi↔HELGA battery above. ~~The
@@ -134,7 +131,7 @@ S2/S3 opcode completeness; release gated on T-M7-3.~~
 | M5's 10.259 Gbps | Real throughput number; **mechanism unresolved** — most likely kernel `nf_flowtable` software forwarding, not hardware classification. Do not cite it as HW-offload proof. |
 | M2's 7.37 Gbps CC pass-through | Real — but it is MISS→kernel delivery (CONT_LOOKUP numKeys=0), not offload. |
 
-**[SPEC] Scale mechanism settled for the current architecture.** FE-VM external
+**Scale mechanism settled for the current architecture.** FE-VM external
 hash is the production classifier and the basis for scale; a single CC-tree
 node's historical 32-key software cap is not the flow-scale architecture.
 Ehash provides DDR bucket/record scale under an explicit resource budget.
@@ -155,7 +152,6 @@ soak — not a CC-tree-vs-ehash mechanism decision (§4.6).
 
 ### 1.3 Binding silicon facts (settled on LS1046A hardware — do not re-litigate)
 
-**[SPEC]**
 
 - **EKFC extraction is MSB-first:** SIP→DIP→PROTO→SPORT→DPORT (+PORT_ID
   sorting first as the highest set bit, when present).
@@ -239,7 +235,7 @@ soak — not a CC-tree-vs-ehash mechanism decision (§4.6).
   normal traffic, so its *absence* on a matching frame is evidence of a
   MISS, not an inconclusive result. `fe_arm`'s 3rd argument is inert on the
   `off != 0` path — the live dispatch target is `fe_enq build <fqid>`.
-- **[SPEC] Production HIT currently reinjects to a kernel RX FQ, which is the
+- **Production HIT currently reinjects to a kernel RX FQ, which is the
   ~1.5 Gbps ceiling by design (2026-08-15).** F-197 resolves eth3 to `0x200`
   and eth4 to `0x300`. These are kernel-delivery RX FQIDs: the E25/E26 gate
   used own-port RX enqueue precisely so a HIT is observable as ordinary NAPI
@@ -290,7 +286,7 @@ soak — not a CC-tree-vs-ehash mechanism decision (§4.6).
 
 ## 2. Binding architecture decisions
 
-**[SPEC]** Binding on all future work:
+Binding on all future work:
 
 1. **EKFC-only, no GEC.** `kgse_gec[]` stays zero (per-frame latency).
 2. **Raw CRC-64, no final complement** (§1.3).
@@ -380,10 +376,10 @@ graph LR
     M4["M4 AF_XDP true-ZC RX<br/>BLOCKED - libxdp ISO install"] -.-> M8
 ```
 
-**[NOTE]** M3 gates nothing downstream; it is the validation track for the
+**Note:** M3 gates nothing downstream; it is the validation track for the
 ehash mechanism, not a sequencing blocker for M6/M7/M8.
 
-**[NOTE] Production-path follow-up — 2026-08-15.** E25/E26 closes the manual
+**Note — Production-path follow-up — 2026-08-15.** E25/E26 closes the manual
 debugfs ehash mechanism only; it does not prove the `nft`/YNL flowtable path.
 The first F-192 production-adjacent E2 discriminator on `.185` inserted TCP
 source port `51283` while `iperf3` used ephemeral source port `57184`; that
@@ -392,7 +388,7 @@ invalid because `vyos-offload-ask hit-engage 14 801c0006` displayed its EKFC
 argument but invoked `fe_arm` only as `<port> <fe_enter_off>`, leaving scheme
 4 at boot-default `0x00180006` (12-byte extraction).
 
-**[NOTE] Corrected F-192 E2 result — 2026-08-15.** The harness now explicitly
+**Note — Corrected F-192 E2 result — 2026-08-15.** The harness now explicitly
 writes F-169 `echo "set 4 <ekfc>" > fe_kg_ekfc` before the arm operation and
 uses only guarded `fe_port del` then `fe_arm disengage` cleanup. On `.185`,
 eth3/port `0x10` armed with the exact 14-byte key
@@ -406,7 +402,7 @@ F-192 workspace remained untouched and F-189 ehash writeback stayed
 correct configuration but did not localize the drop because scheme-4 `kgse_spc`
 and raw IC/hash were absent from that capture.
 
-**[NOTE] F-192 SPC discriminator — 2026-08-15.** The retained F-136 shared
+**Note — F-192 SPC discriminator — 2026-08-15.** The retained F-136 shared
 chain is byte-readable and reusable: singleton descriptors, a 14-byte ehash
 table, the key record, `FE_ENTER=0x56c00`, and the eth3 workspace exist.
 Rebuilding it is invalid: `fe_singletons build` returns `-EEXIST` after an
@@ -416,7 +412,7 @@ actual controlled source is **lxc202**, not lxc201: on Proxmox `.15`,
 through `.185`; lxc201 instead has only `10.99.1.2/30`. The exact one-shot
 injection is `printf X | nc -n -s 10.99.1.201 -p 51283 -w 1 10.99.2.106 5201`.
 
-**[NOTE] Bounded result.** With scheme 4 explicitly set/read as
+**Note — Bounded result.** With scheme 4 explicitly set/read as
 `EKFC=0x801c0006`, eth3/port `0x10` armed against `0x56c00`, and the exact
 14-byte record installed, a direct read of the hardware-native `kgse_spc`
 changed `0 → 5` across one `nc` attempt. Its value is an aggregate sample,
@@ -432,7 +428,7 @@ ehash writeback. It is not a source-access, tuple-width, EKFC, or pre-KeyGen
 dispatch failure. This does not identify the post-KeyGen AC_CC/FE handoff
 versus EXT_HASH comparator substage; do not change F-185/F-186 from it.
 
-**[SPEC] F-192 discriminator superseded by production proof (2026-08-15).**
+**F-192 discriminator superseded by production proof (2026-08-15).**
 F-195 corrected the OOT caller to pass the actual ingress hardware port;
 F-196 proved params-page FQID zero with same-port scheme bases `0x200`/`0x300`;
 F-197 added the unique same-port scheme fallback. Image
@@ -513,14 +509,14 @@ opcode terminal, not comparator correctness.
 
 ## 4. Work program
 
-**[SPEC]** Ordered by priority. Owner slots (`@___`) assigned at session
+Ordered by priority. Owner slots (`@___`) assigned at session
 start. Stub-fix IDs per `plans/archive/TF-2026-07-18-001-function-inventory.md`. The
 orphaned P1–P3 closure series (`4493ce8`→`9970745`) is recoverable via
 `git reflog` — re-land behind `bin/test-fixups.sh`, never before it passes.
 
 ### 4.1 T-M3-R — first genuine HIT test of the corrected ehash chain (PASSED 2026-08-12, E25/E26)
 
-**[SPEC — updated 2026-08-12]** T-M3-R is PASSED. The structural blocker
+**Updated 2026-08-12:** T-M3-R is PASSED. The structural blocker
 (wrong AD species at `FMBM_RCCB`) was resolved by F-185 (vendor VARIANT B
 `en_exthash_node` at RCCB, E23 Ghidra decode) and the miss action corrected
 by F-186 (ENQUE + own-port fqb — the NIA form infinitely loops on 210.10.1).
@@ -546,7 +542,7 @@ the F-181/F-182 inline opcode-script record delivers; Delta 3
 | F-171 | (this session) | `fe_group` debugfs verb — wraps the existing FE_ENTER chain in a genuine `CONT_LOOKUP` group AD (RM §7.11) with an all-wildcard match row, instead of writing FE_ENTER directly to `RCCB`. Attempt 5's test vehicle — conclusive negative, see below. |
 | F-172 | (this session) | Extends `fe_group` to accept an explicit key+mask instead of F-171's hardcoded wildcard. Attempt 6's test vehicle — closes the F-158/F-168 temporal confound (real key+mask, never before tested with F-168 present). |
 
-**[BUG] T-M3-R attempt 1 (2026-08-06) — stalled.** `fe_arm engage 11 0x57200 0x200`
+**Known defect: T-M3-R attempt 1 (2026-08-06) — stalled.** `fe_arm engage 11 0x57200 0x200`
 → port `0x11` STALLED (`fmfp_ps=0x80800000`). Root confound: KeyGen scheme4's
 EKFC was still `0x00180006` (12-byte) against the 14-byte ehash key at arm
 time — F-169 was built to close this.
@@ -646,7 +642,7 @@ built and byte-verified an equivalent group/match/AD-table structure via a
 confirmed not dispatching) — so this is not guaranteed to be the fix, but it
 is the most concrete untested structural gap.
 
-**[BUG] Attempt 5 (F-171, `fe_group`, all-wildcard) — conclusive negative:
+**Known defect: Attempt 5 (F-171, `fe_group`, all-wildcard) — conclusive negative:
 the group-AD topology does not discriminate HIT from MISS at all.** Built
 the chain exactly as attempts 2–4, wrapped in the genuine `CONT_LOOKUP`
 group AD (`fe_group build 0x300`), armed at the group AD's offset. First
@@ -705,7 +701,7 @@ since F-168 (2026-08-06); port `0x17`'s cosmetic stall requires a cold boot
 to clear between attempts but has no observed functional consequence. Pings
 only, never flood. Explicit user go-ahead before arming.
 
-**[SPEC — superseded by 2026-08-07 events, attempt 6 never run as planned.]**
+**Superseded by 2026-08-07 events (attempt 6 never run as planned):**
 The vendor-source read (binding facts above) confirmed the direct topology
 is correct and the group-AD topology is not, making attempt 6's planned
 "real key+mask through the group AD" test moot before it was scheduled.
@@ -944,7 +940,7 @@ symptom — construction-level, sync-related, config-value, and now
 key-content — has been tested and found negative. The 14-byte-`portid`
 theory remained directly contradictory with the 2026-07-13 13-byte
 measurement at the time (see `arch/fman-vendor-source-extraction-2026-08-07.md`
-§5). **[NOTE — superseded by E25/E26 and the 2026-08-15 production HIT]:** this
+§5). **Note (superseded by E25/E26 and the 2026-08-15 production HIT):** this
 was an accurate open question for that experiment; the current settled key is
 the 14-byte PORT_ID-prefixed form and it produces silicon HITs. Preserve this
 paragraph only as the chronology of the failed pre-HIT search.
@@ -1236,7 +1232,7 @@ most concrete untested candidate for the latter.
 
 ### 4.2 PR-001 / T-M7-1 production HIT + T-M7-2 hardware TX terminal (DONE)
 
-**[SPEC] CLOSED (2026-08-17).** T-M7-1 proved the production nft/YNL flowtable
+**CLOSED (2026-08-17).** T-M7-1 proved the production nft/YNL flowtable
 HIT; T-M7-2 replaced RX reinjection with the hardware TX opcode chain to the
 per-egress no-confirm TX FQ (F-198/F-199) and added IPv4 TTL/checksum (F-200).
 T-M7-3 and the later MTU battery passed. The former prohibition on M6/M8 work
@@ -1270,7 +1266,7 @@ intent, kernel-authority, lifecycle, and per-feature gates.
   baseline (no leak — the earlier "leak" was F-133's stale diagnostic tracker).
 
 - [ ] **T-M7-2 — hardware TX opcode terminal (CRITICAL PATH, S1 SILICON-PASS; S2/S3/S4 OPEN).**
-  **[BUG] RX-reinjection HIT terminal caps at the kernel-forward ceiling.**
+  **Known defect: RX-reinjection HIT terminal caps at the kernel-forward ceiling.**
   **Symptom:** production transit is loss-free ≤200 Mbit/s, 0.19% loss at
   300 Mbit/s (1 s) / 2.42% (3 s); 500 Mbit/s produces 39% loss then a hard
   FMan wedge requiring a cold power cycle. At 300 Mbit/s `rx dropped [CPU 0]`
@@ -1305,7 +1301,7 @@ intent, kernel-authority, lifecycle, and per-feature gates.
   the pass bar is multi-Gbps with no RX reinjection. Never flood before the
   terminal is in place. Implement one opcode/FQ variable per cold-boot build.
 
-  **[SPEC] S1 SILICON-PASS (2026-08-15, F-198, commit `04779515`, image
+  **S1 SILICON-PASS (2026-08-15, F-198, commit `04779515`, image
   `2026.08.15-2312-rolling`, board `.185`).** F-198 threads the resolved
   per-egress TX FQ (eth3 TX `0x281`, eth4 TX `0x2a5`, from `dpaa_get_tx_fqid`)
   and neighbour MACs into the FE record, which now emits `INSERT_L2_HDR(0x41)`
@@ -1335,7 +1331,7 @@ intent, kernel-authority, lifecycle, and per-feature gates.
     workqueue with no RTNL) was fixed by taking RTNL inside the helper
     (commit `9d051517`).
 
-    **[NOTE] The ~2.2 Gbps figure is the test harness, not the board.** With
+    **Note — The ~2.2 Gbps figure is the test harness, not the board.** With
     4 TCP streams the board is ~80% idle (0% softirq) yet throughput stays
     ~2.2 Gbps, identical to S1 — the lxc202 generator (4 cores, single
     src/responder) is the cap. S1's earlier "2.2 Gbps = TX-confirm ceiling"
@@ -1405,7 +1401,7 @@ intent, kernel-authority, lifecycle, and per-feature gates.
   is the management lifeline. ASK 1.x's static all-five XML proves capability
   only—it does not waive any ASK2 lifecycle/reversibility gate.
 
-**[NOTE]** F-193/F-196 are diagnostic and should be folded into durable
+**Note:** F-193/F-196 are diagnostic and should be folded into durable
 flow-add observability once T-M7-2 lands. F-195/F-197 are real behavior fixes
 and stay: they make the RX-reinjection terminal correct, which is the
 prerequisite the TX terminal builds on. F-133's `muram_allocations` tracker is
@@ -1415,12 +1411,12 @@ remove it so it stops emitting false reversibility failures.
 
 ### 4.3 NXP-106 deep-dive — vendor oracle track (parallel; unblocks CC-tree)
 
-**[SPEC]** Owned by `plans/archive/NXP-106-DEEP-DIVE-PLAN.md`. Phase A: `t_ExtHashFe`
+Owned by `plans/archive/NXP-106-DEEP-DIVE-PLAN.md`. Phase A: `t_ExtHashFe`
 decode of `.106`'s live `FMBM_RCCB` targets — the byte-level oracle for this
 branch's chain. Phase C: Fork-B gap punch-list. Feeds both T-M3-R failure
 analysis and the CC-tree replacement harness.
 
-**[NOTE — 2026-08-11]** Phases A/B of the NXP-106 oracle are now **answered**
+**Note (2026-08-11):** Phases A/B of the NXP-106 oracle are now **answered**
 and stored in qdrant (the live `.106` ASK stack was fully mapped over SSH
 2026-08-11): complete arming/offload process (`qdrant: ask-arm-offload-every-step`),
 HIT/PASS encoding decode from the 999-patch source (`qdrant:
@@ -1434,7 +1430,7 @@ same three-delta attempt-5.
 
 ### 4.4 T-M6-5 — CC-tree scale-out ⛔ BLOCKED on T-M3-R + Phase A/C
 
-**[SPEC]** Raising `FMAN_CC_MAX_STATIC_KEYS` alone has zero effect: CR-007
+Raising `FMAN_CC_MAX_STATIC_KEYS` alone has zero effect: CR-007
 (commit `dd364494`) deleted every caller of the CC-tree insert functions
 those constants gate. Actual scope when unblocked:
 
@@ -1470,7 +1466,7 @@ those constants gate. Actual scope when unblocked:
 
 ### 4.6 M6 — full vendor-capability breadth
 
-**[SPEC] Architecture goal.** ASK2 MUST reproduce the useful NXP ASK outcome
+**Architecture goal.** ASK2 MUST reproduce the useful NXP ASK outcome
 surface without porting the ASK 1.x parallel control plane. The vendor stack
 needed `cmm` (conntrack/rtnl/xfrm listeners) → FCI/libfci → `cdx.ko` because its
 old kernel lacked modern offload frameworks. ASK2 runs on kernel 6.18: the
@@ -1511,7 +1507,7 @@ flowchart TB
 
 #### 4.6.1 Binding control-plane rule — kernel authority, hardware cache
 
-**[SPEC] MUST:**
+**MUST:**
 
 1. `nf_flow_table` / tc flower is authoritative for routed flows, NAT actions,
    VLAN actions, egress redirect, and flow lifetime.
@@ -1529,7 +1525,7 @@ flowchart TB
 6. Hardware state is disposable cache state. Kernel state MUST remain complete
    enough to continue forwarding after flush/disengage/reboot.
 
-**[BUG] ASK 1.x parallel-state architecture**
+**Known defect: ASK 1.x parallel-state architecture**
 
 - **Symptom:** `cmm` duplicated conntrack/route/XFRM/bridge state in userspace,
   FCI transported a second object model, and `cdx.ko` owned independent
@@ -1540,7 +1536,7 @@ flowchart TB
   not port `cmm`, FCI/libfci, `dpa_app`, FMC, or XML-as-runtime-configuration.
   Vendor code/XML remains a byte-level semantic oracle only.
 
-**[SPEC] NEVER:**
+**NEVER:**
 
 - NEVER add an `askd`/`cmm`-style daemon that subscribes to conntrack, rtnetlink,
   XFRM, or bridge events and duplicates kernel state.
@@ -1557,7 +1553,7 @@ flowchart TB
 
 #### 4.6.2 Canonical offload intent and one action compiler
 
-**[SPEC]** Every ingest adapter MUST normalize its framework object into one
+Every ingest adapter MUST normalize its framework object into one
 canonical ASK intent before allocating hardware resources. The intent is an
 internal kernel API, not a stable userspace ABI:
 
@@ -1577,7 +1573,7 @@ struct ask_offload_intent {
 };
 ```
 
-**[SPEC]** `ask_action` MUST be typed — decrement TTL/hop-limit, rewrite IPv4 or
+`ask_action` MUST be typed — decrement TTL/hop-limit, rewrite IPv4 or
 IPv6 address, rewrite TCP/UDP port, update checksum, pop/push VLAN, strip/insert
 L2, enqueue, policer, replicate, CAAM/SEC — and compiled by one shared FE record
 builder. A feature is a composition of actions, not a separate module-specific
@@ -1591,7 +1587,7 @@ record format. The compiler MUST:
 - publish atomically under the same lifecycle lock used by delete/flush;
 - return the exact unsupported action to the caller for software fallback.
 
-**[SPEC] Lifecycle requirements.** Every object has one owner cookie +
+**Lifecycle requirements.** Every object has one owner cookie +
 generation. REPLACE is create-or-replace; DESTROY is idempotent; delayed
 DESTROY for an older generation MUST NOT remove a newer record. F-202
 `pcd->fe_lock` serialization is the floor, not the complete object model.
@@ -1993,7 +1989,7 @@ record it does not own.
 
 ##### Phase M6-C — soft parser and PPPoE/tunnel recognition
 
-**[SPEC] Vendor source oracle.** The literal FMC reference is now stored at
+**Vendor source oracle.** The literal FMC reference is now stored at
 `specs/reference/nxp-ask-fmc/` (from `we-are-mono/ASK@fe36f30`):
 `cdx_sp.xml` (194 lines, SHA-256
 `321efa2b33d1a8d5fc2121f0ba0166669e075966f4e24e8de1b7751e7821dbe2`),
@@ -2005,11 +2001,11 @@ IPv4, IPv6, UDP, TCP, and ESP. It includes PPPoE `ccbase += 0x30`, TTL/hop-limit
 punt, multicast stop, 6-in-4 re-dispatch, UDP/4500 ISAKMP marker punt, TCP
 SYN/FIN/RST punt, fragment-result fixups, and non-PPPoE policer steering.
 
-**[SPEC] MUST:** TCP SYN/FIN/RST and IKE/NAT-T control packets remain visible to
+**MUST:** TCP SYN/FIN/RST and IKE/NAT-T control packets remain visible to
 the kernel; established-flow hardware offload MUST NOT steal conntrack setup,
 teardown, SA negotiation, TTL-expired, or unsupported multicast traffic.
 
-**[SPEC] NEVER:** do not load the vendor compiled sequence unmodified. It is
+**NEVER:** do not load the vendor compiled sequence unmodified. It is
 relocatable only with knowledge of the target layout: `$ccbase + 0x30` is an
 FMC-assigned PPPoE relay-table offset and NIAs `0x4C0000`/`0x500002` target the
 vendor policer/host topology. ASK2 MUST remap/relocate those references to its
@@ -2194,7 +2190,7 @@ FMan→CAAM→FMan fast path) split, with a measurement gate between them.
 
 #### 4.6.5 Per-feature acceptance contract
 
-**[SPEC]** No capability is DONE until all applicable gates pass:
+No capability is DONE until all applicable gates pass:
 
 1. **Semantic gate:** packet capture proves every requested rewrite/action on
    wire; unsupported cases demonstrably remain software.
@@ -2222,7 +2218,7 @@ FMan→CAAM→FMan fast path) split, with a measurement gate between them.
 
 #### 4.6.6 Global MUST / DO-NOT checklist
 
-**[SPEC] MUST:**
+**MUST:**
 
 - preserve the proven ehash + direct-to-wire IPv4 path as the regression oracle;
 - keep separate match/key types and, where required, separate tables for IPv4,
@@ -2236,7 +2232,7 @@ FMan→CAAM→FMan fast path) split, with a measurement gate between them.
 - gate every feature independently; the rest of the datapath stays usable;
 - keep the VyOS image single/flavor-neutral and select dataplanes per interface.
 
-**[SPEC] DO NOT:**
+**DO NOT:**
 
 - do not port CMM/FCI/dpa_app/FMC runtime architecture or add XML runtime config;
 - do not share one mutable global flow object between ports/families/features;
@@ -2424,10 +2420,10 @@ FMan→CAAM→FMan fast path) split, with a measurement gate between them.
 
 ## 5. Open defects
 
-**[SPEC]** Only open or partially-closed defects are listed here; each gates
+Only open or partially-closed defects are listed here; each gates
 the milestone shown.
 
-**[NOTE] Closed 2026-08-15.** F-141/M3 remains closed by E25/E26. PR-001 and
+**Note — Closed 2026-08-15.** F-141/M3 remains closed by E25/E26. PR-001 and
 T-M7-1 are closed by F-195/F-197 production transit proof. The CR-001 "MURAM
 leak" signal was false: authoritative `muram_budget` returns to the intentional
 34,992 B F-136 warm-chain baseline. **F-133 REMOVED 2026-08-17:** its
@@ -2435,7 +2431,7 @@ diagnostic free-side removal was mis-anchored inside F-131's stale-offset branch
 so normal frees retained records (52,634 B false total), added a latent lock
 inversion, and leaked tracker nodes. `muram_budget` remains authoritative.
 
-**[NOTE] Closed since the previous table revision:** T-M7-2's RX-reinjection
+**Note — Closed since the previous table revision:** T-M7-2's RX-reinjection
 ceiling is closed by F-198/F-199/F-200 and T-M7-3 (~10 Gbit/s later battery);
 F-133 is removed rather than repaired. Kept in git/qdrant history, not listed as
 open defects.
@@ -2463,7 +2459,6 @@ open defects.
 
 ## 6. Experiment and gate rules (binding)
 
-**[SPEC]**
 
 - **Always cold-boot before silicon experiments** — a warm reboot does not
   clear BMI/MURAM. Record the boot type per result.
@@ -2507,7 +2502,6 @@ open defects.
 
 ## 7. Environment
 
-**[SPEC]**
 
 - **DUT:** `.185` Mono Gateway: eth0 management (`192.168.1.185`), eth3
   `10.99.1.185/24`, eth4 `10.99.2.185/24`; both transit ports 10G. `.106` is
@@ -2534,7 +2528,7 @@ open defects.
 
 ## 8. Live reference documents
 
-**[SPEC]** These documents are live and own their domains; do not author new
+These documents are live and own their domains; do not author new
 ASK2 plan documents — extend this plan or the owning reference.
 
 | Document | Owns |
@@ -2555,13 +2549,13 @@ ASK2 plan documents — extend this plan or the owning reference.
 | `plans/VPP-AFXDP-ZC-FULLSPEED.md` | VPP AF_XDP zero-copy follow-up |
 | `plans/ASK-ISO-BUILD-AND-INSTALL.md` | Operator build/install how-to |
 
-**[NOTE]** Retired 2026-10-05 (see `plans/archive/README.md` and the
+**Note:** Retired 2026-10-05 (see `plans/archive/README.md` and the
 `<name>.archive-note.md` files there): CC-TREE-REBUILD-PLAN,
 NXP-106-DEEP-DIVE-PLAN, TF-2026-07-18-001, ZC-RX-SCOPE, ASK2-VLAN-REARCH (+
 EXECUTION), ASK2-PRODUCTION-ARCHITECTURE, EHASH-DUAL-FIX-VERIFICATION-PLAN,
 MODULE-INVENTORY, PATCH-FOLD-CAMPAIGN-PLAN, ASK1-VS-ASK2-TESTS, skip-ledger,
 and needs-forward-port/.
 
-**[NOTE]** Maintenance rule: when a milestone gate passes, flip its §3
+**Note:** Maintenance rule: when a milestone gate passes, flip its §3
 status, check off §4 items, and log evidence to qdrant in the same change.
 When a task spawns a defect, add it to §5.

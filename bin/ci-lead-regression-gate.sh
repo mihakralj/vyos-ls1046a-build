@@ -1,7 +1,7 @@
 #!/bin/bash
 # ci-lead-regression-gate.sh — T-OA-G1 host-side lead regression gate.
 #
-# Runs the fast, deterministic host checks protecting ASK2's lead features
+# Runs the fast, deterministic host checks protecting FDO's lead features
 # and Milestone 1 release-contract invariants:
 #   - Kernel fixup gate (bin/test-fixups.sh)
 #   - G7 Track 0 Suricata/NFQUEUE guard (vyos-1x-062)
@@ -23,7 +23,7 @@ python3 bin/test-g10-vyos-cli.py
 python3 bin/test-lynx10g-cdr.py
 
 echo "=== [3/6] Static checks on auto-flowtable (058) and NetFlow warning (064) ==="
-grep -q 'VYOS_FLOWTABLE_ASK_AUTO' data/vyos-1x-058-offload-auto-flowtable.patch
+grep -q 'VYOS_FLOWTABLE_FDO_AUTO' data/vyos-1x-058-offload-auto-flowtable.patch
 grep -q 'priority 10' data/vyos-1x-058-offload-auto-flowtable.patch
 grep -q '21' data/vyos-1x-058-offload-auto-flowtable.patch
 grep -q '5060' data/vyos-1x-058-offload-auto-flowtable.patch
@@ -39,12 +39,17 @@ echo "=== [4/6] Python syntax check on CI & board tooling ==="
 python3 -m py_compile \
   bin/ci-verify-iso-manifest.py \
   bin/qualify-iso.py \
-  board/scripts/ask-ipfix-exporter.py \
-  data/vyos-1x-files/python/vyos/ask_inspection_guard.py
+  board/scripts/fdo-ipfix-exporter.py \
+  data/vyos-1x-files/python/vyos/fdo_inspection_guard.py \
+  data/vyos-1x-files/python/vyos/frontier_capability.py
 
 echo "=== [5/6] Shell syntax check on CI pipeline scripts ==="
 for sh in \
   bin/ci-install-deps.sh \
+  bin/ci-install-verify-tools.sh \
+  bin/assemble-sources.sh \
+  bin/prepare-sonar-workspace.sh \
+  bin/verify-assembled.sh \
   bin/ci-setup-vyos1x.sh \
   bin/ci-build-packages.sh \
   bin/ci-build-accel-ppp.sh \
@@ -53,7 +58,8 @@ for sh in \
   bin/ci-check-required-packages.sh \
   bin/ci-pick-packages.sh \
   bin/ci-build-iso.sh \
-  bin/ci-lead-regression-gate.sh; do
+  bin/ci-lead-regression-gate.sh \
+  kernel/common/scripts/sync-kernel-version.sh; do
   bash -n "$sh"
 done
 
@@ -62,12 +68,25 @@ pytest -p pytester -q --noconftest \
   tests/test_milestone1_gates.py \
   tests/fan_configuration.py \
   tests/show_hardware_fan.py \
-  tests/vpp_ask_mutex.py \
+  tests/vpp_fdo_mutex.py \
   tests/vpp_dpaa_mtu.py \
   tests/wireguard_psk_policy.py \
   tests/test_crypto_inventory.py \
   tests/fman_port_recover_offset.py \
-  tests/ask_check_klog.py
+  tests/fdo_check_klog.py \
+  tests/test_board_layering.py \
+  tests/test_capability_schema.py \
+  tests/test_kernel_resolver.py \
+  tests/test_vyview_readonly_contract.py \
+  tests/fdo_fragment_policy.py \
+  tests/test_p0_6_alloc_fault_model.py \
+  tests/test_ipsec_p2g_vti_pcpu.py \
+  tests/test_t_oa_d4_wgfp_wedge_guard.py \
+  tests/test_w3_1_dscp_pcp.py \
+  tests/test_w3_2_qinq.py \
+  tests/test_w3_3_tunnels.py \
+  tests/test_w3_4_pppoe_bridge.py \
+  tests/test_w3_5_multicast.py
 pytest -p pytester -q --noconftest \
   tests/_harness_tests.py \
   -k "not test_dhcp_options_preserve_authoritative_isolated_server"

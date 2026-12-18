@@ -75,7 +75,7 @@ def test_owned_battery_port_is_used_in_dnat_rules(mode, family, address):
     nat = script[script.index("nat_clear(){"):script.index("# dell1's mlx4 NIC")]
     result = subprocess.run(
         ["bash", "-c",
-         'S=echo DUT_KIND=ask2 RIG_EXTERNAL_NAT_TOKEN= IPERF_PORT=5278\n'
+         'S=echo DUT_KIND=fdo RIG_EXTERNAL_NAT_TOKEN= IPERF_PORT=5278\n'
          f'{nat}\nnat_set {mode}\n'],
         capture_output=True, text=True,
     )
@@ -135,21 +135,21 @@ def test_external_nat_accepts_owned_dnat(
     token = "a" * 32
     suffix = mode
     listing = (
-        f'comment "ask2-wan-{token}"\n'
+        f'comment "fdo-wan-{token}"\n'
         f'iifname "eth3" {family} daddr {destination} tcp dport 5201 '
-        f'dnat to {target} comment "ask2-wan-{token}-{suffix}"\n'
+        f'dnat to {target} comment "fdo-wan-{token}-{suffix}"\n'
     )
     script = SCRIPT.read_text()
     nat = script[script.index("nat_clear(){"):script.index("# dell1's mlx4 NIC")]
     result = subprocess.run(
         ["bash", "-c",
          'mock_dut(){ printf "%s\\n" "$LISTING"; }\n'
-         'S=mock_dut DUT_KIND=ask2\n'
+         'S=mock_dut DUT_KIND=fdo\n'
          f'{nat}\nnat_set "$MODE" 192.0.2.1 "$DEST"\n'],
         env={
             "PATH": "/usr/bin:/bin", "LISTING": listing,
             "RIG_EXTERNAL_NAT_TOKEN": token,
-            "RIG_EXTERNAL_NAT_OWNER": f"ask2-wan-{token}",
+            "RIG_EXTERNAL_NAT_OWNER": f"fdo-wan-{token}",
             "MODE": mode, "DEST": destination,
         },
         capture_output=True, text=True, check=False,
@@ -172,7 +172,7 @@ def test_external_nat_rejects_prefix_only_address_match(tmp_path):
 def test_default_nat_behavior_is_unchanged(tmp_path):
     result, calls = run_nat(tmp_path, "", "")
     assert result.returncode == 0, result.stderr
-    assert "nft add table ip ask2q" in calls
+    assert "nft add table ip fdoq" in calls
     assert "oifname pppoe7" in calls
     assert "oifname wgw0" in calls
 
@@ -279,7 +279,8 @@ def test_rps_can_be_preserved_for_an_externally_owned_rig(tmp_path):
 @pytest.mark.parametrize("port", ["0", "65536", "-1", "5201;false"])
 def test_invalid_iperf_port_is_rejected_before_bench_access(tmp_path, port):
     env = os.environ | {"TESTRIG_ENV": str(tmp_path / "missing"), "OUTDIR": str(tmp_path),
-                        "IPERF_PORT": port, "DUT_KIND": "ask2"}
+                        "IPERF_PORT": port, "DUT_KIND": "fdo"}
+    env.pop("FDO_DUT", None)
     env.pop("ASK2_DUT", None)
     result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
     assert result.returncode != 0

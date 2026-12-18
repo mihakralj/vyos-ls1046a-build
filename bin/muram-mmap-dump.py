@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Dump live FMan MURAM contents via mmap() on /dev/mem.
 
-Same technique as bin/ask-pcd-regdump.py: STRICT_DEVMEM is disabled on
+Same technique as bin/fdo-pcd-regdump.py: STRICT_DEVMEM is disabled on
 both the dpaa1 and nxp-sdk kernel flavors (confirmed 2026-08-01 on `.106`
 and `.185` via live /proc/config.gz), but a plain read()/`dd` against
 /dev/mem still fails with EFAULT against MURAM's physical range because

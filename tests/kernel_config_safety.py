@@ -217,8 +217,8 @@ def test_kernel_cache_key_separates_debug_builds(tmp_path):
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin/ci-build-packages.sh").write_text(PACKAGES.read_text())
     for name in ("kernel-config/90-kunit.config", "kasan-config/91-kasan.config"):
-        (tmp_path / "kernel/ask" / name).parent.mkdir(parents=True)
-        (tmp_path / "kernel/ask" / name).write_text("CONFIG_A=y\n")
+        (tmp_path / "kernel/fdo" / name).parent.mkdir(parents=True)
+        (tmp_path / "kernel/fdo" / name).write_text("CONFIG_A=y\n")
     keys = {
         (kunit, kasan): kernel_cache_hash(tmp_path, KUNIT=kunit, KASAN=kasan)
         for kunit in ("false", "true") for kasan in ("false", "true")
@@ -228,5 +228,5 @@ def test_kernel_cache_key_separates_debug_builds(tmp_path):
 
     for name in ("kernel-config/90-kunit.config", "kasan-config/91-kasan.config"):
         before = kernel_cache_hash(tmp_path, KUNIT="true", KASAN="true")
-        (tmp_path / "kernel/ask" / name).write_text("CONFIG_B=y\n")
+        (tmp_path / "kernel/fdo" / name).write_text("CONFIG_B=y\n")
         assert kernel_cache_hash(tmp_path, KUNIT="true", KASAN="true") != before, name

@@ -4,8 +4,8 @@
 #
 # Modes:
 #   (no arg)    — full ISO build (default flow)
-#   ask-mod     — build only the ASK2 OOT kernel module against an
-#                 existing dev-loop kernel tree. Inputs:
+#   fdo-mod     — build only the FDO OOT kernel module against an
+#                 existing dev-loop kernel tree (alias: ask-mod). Inputs:
 #                   $KSRC  — absolute path to the kernel source tree
 #                            (default: /opt/kernel-ls1046a-build/work/linux-*)
 #                   $PKG_DIR — where the .deb should land
@@ -20,27 +20,27 @@ set -e -o pipefail
 WORKSPACE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$WORKSPACE"
 
-# ─── Mode dispatch: ask-mod (OOT-module-only fast iteration) ───────────
-if [ "${1:-}" = "ask-mod" ]; then
+# ─── Mode dispatch: fdo-mod (OOT-module-only fast iteration) ───────────
+if [ "${1:-}" = "fdo-mod" ] || [ "${1:-}" = "ask-mod" ]; then
     # Resolve KSRC: explicit env wins, then the standard dev-loop location.
     if [ -z "${KSRC:-}" ]; then
         # Pick the newest linux-* dir under the dev-loop kernel workspace.
         KSRC=$(ls -1d /opt/kernel-ls1046a-build/work/linux-[0-9]* 2>/dev/null | sort -V | tail -1)
     fi
     if [ -z "${KSRC:-}" ] || [ ! -d "$KSRC" ]; then
-        echo "FATAL: ask-mod mode requires a built kernel source tree."
+        echo "FATAL: fdo-mod mode requires a built kernel source tree."
         echo "       Set KSRC=/path/to/linux-X.Y.Z or build the dev-loop kernel first:"
         echo "         cd /opt/kernel-ls1046a-build && bash bin/build-local.sh kernel"
         exit 1
     fi
     PKG_DIR="${PKG_DIR:-$WORKSPACE}"
-    BUILDER="$WORKSPACE/kernel/ask/oot-modules/ask/ci-build.sh"
+    BUILDER="$WORKSPACE/kernel/fdo/oot-modules/fdo/ci-build.sh"
     if [ ! -x "$BUILDER" ]; then
         echo "FATAL: $BUILDER missing or not executable"
         exit 1
     fi
     echo "============================================================"
-    echo "==> ask-mod: building ASK2 OOT module"
+    echo "==> fdo-mod: building FDO OOT module"
     echo "==>   KSRC    = $KSRC"
     echo "==>   PKG_DIR = $PKG_DIR"
     echo "============================================================"
@@ -49,9 +49,9 @@ if [ "${1:-}" = "ask-mod" ]; then
         bash "$BUILDER" "$KSRC" "$PKG_DIR"
     echo
     echo "============================================================"
-    echo "ASK OOT module build complete"
+    echo "FDO OOT module build complete"
     echo "============================================================"
-    ls -la "$PKG_DIR"/ask-modules-*.deb 2>/dev/null || true
+    ls -la "$PKG_DIR"/vyos-fdo-modules-*.deb 2>/dev/null || true
     exit 0
 fi
 
@@ -168,7 +168,7 @@ export OCAML_VERSION=4.14.2
 
 step "Setup vyos-1x patches" bash bin/ci-setup-vyos1x.sh
 
-# ASK2 (rewrite-in-progress): the legacy ASK kernel staging steps
+# FDO (rewrite-in-progress): the legacy ASK kernel staging steps
 # (local-stage-ask-kernel.sh, ci-consume-ask-kernel.sh, ci-setup-kernel-ask.sh)
 # were removed on the ask20 branch. The kernel is now always built locally
 # from the upstream-tracked source via ci-setup-kernel.sh + ci-build-packages.sh.
@@ -187,6 +187,10 @@ step "Setup vyos-build" bash bin/ci-setup-vyos-build.sh
 KVER_FOR_CLONE="${KERNEL_VERSION:-$(awk -F'"' '/^[[:space:]]*kernel_version[[:space:]]*=/{print $2; exit}' vyos-build/data/defaults.toml 2>/dev/null)}"
 [ -n "$KVER_FOR_CLONE" ] || KVER_FOR_CLONE="6.18.38"
 step "Clone Linux Kernel (git repo, not tarball)" bash bin/clone-kernel.sh "$KVER_FOR_CLONE"
+
+if [ "${SKIP_VERIFY:-0}" != "1" ]; then
+  step "Verify assembled post-patch sources (pre-compile gate)" bash bin/verify-assembled.sh
+fi
 
 step "Build image packages" bash bin/ci-build-packages.sh
 step "Pick packages" bash bin/ci-pick-packages.sh

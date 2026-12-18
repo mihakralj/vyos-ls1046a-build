@@ -238,7 +238,8 @@ for device in {([self.dut['lan_if'], self.dut['wan_if']] if role == 'dut' else [
 config = pathlib.Path("/proc/config.gz")
 caps = {{"native_flowtable": pathlib.Path("/proc/cdx_flowtable").exists(),
         "legacy_cdx": pathlib.Path("/sys/module/cdx").exists(),
-        "ask2": pathlib.Path("/sys/module/ask").exists(),
+        "fdo": pathlib.Path("/sys/module/fdo").exists(),
+        "ask2": pathlib.Path("/sys/module/fdo").exists(),
         "ehash_stats": pathlib.Path("/sys/kernel/debug/fman_pcd/0/fe_ehash_stats").exists(),
         "kasan": False, "kmemleak": pathlib.Path("/sys/kernel/debug/kmemleak").exists(),
         "failslab": pathlib.Path("/sys/kernel/debug/failslab").exists(),

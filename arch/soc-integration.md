@@ -96,7 +96,7 @@ GIC-400 (256 IRQs). DPAA SPIs — bake these into DTS:
 | **204 + 2n** | **QMan portal n** (n=0..9 → 204,206,…,222, even) |
 | **205 + 2n** | **BMan portal n** (odd: 205,207,…,223) |
 
-> ⚠ **Discrepancy to track:** ASK2 spec §2.4 cites FMan event SPI44/IRQ59 and err SPI45, which differ
+> ⚠ **Discrepancy to track:** FDO spec §2.4 cites FMan event SPI44/IRQ59 and err SPI45, which differ
 > from the RM's 76/77. Reconcile against the actual DTS at integration time — the stock QEF 210.10.1
 > ucode does **not** use CEV doorbell / REV events, so the FMan "event" path may differ from the RM's
 > generic numbering. Treat the **DTS** as ground truth and this table as the silicon reference.
@@ -138,12 +138,12 @@ per-core WFI/L2 gating — relevant only if the board does deep idle.
 
 ---
 
-## 7. ASK2 relevance
+## 7. FDO relevance
 
-| SoC facility | ASK2 impact |
+| SoC facility | FDO impact |
 |---|---|
 | CCSR map + GIC SPIs | what the DTS must encode for FMan/QMan/BMan/SEC |
-| RCW `SRDS_PRTCL` `0x1133` | fixes the netdev↔MAC↔lane identity ASK2 PCD targets |
+| RCW `SRDS_PRTCL` `0x1133` | fixes the netdev↔MAC↔lane identity FDO PCD targets |
 | `SCFG_SNPCNFGCR` + `MCFGR` | **mandatory** for coherent IPsec offload via SEC QI |
 | `SCFG_QOS1/2` | DPAA throughput under load (raise from default) |
 | ICID / SMMU | per-flow isolation; portal stream IDs |
@@ -152,4 +152,4 @@ per-core WFI/L2 gating — relevant only if the board does deep idle.
 
 *Related: all sibling docs — this is the integration substrate. See especially
 [`serdes-ethernet.md`](serdes-ethernet.md) (RCW SerDes), [`sec-caam.md`](sec-caam.md) (snoop/QoS),
-and the spec `../specs/ask2-rewrite-spec.md` §2 (hardware context), §2.4 (interrupts).*
+and the spec `../specs/fdo-rewrite-spec.md` §2 (hardware context), §2.4 (interrupts).*

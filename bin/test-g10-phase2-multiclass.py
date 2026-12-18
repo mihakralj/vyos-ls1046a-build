@@ -2,8 +2,8 @@
 """G10 (T-M6-QOS) Phase 2 host gate: 2-level CEETM HQoS, ct->mark steering, and VyOS CLI.
 
 Verifies:
-  1. Source contracts in dpaa_flow_offload.h, dpaa_ceetm.c, ask_internal.h,
-     ask_hw.c, ask_flow_offload.c, and data/vyos-1x-061-qos-ceetm-offload.patch.
+  1. Source contracts in dpaa_flow_offload.h, dpaa_ceetm.c, fdo_internal.h,
+     fdo_hw.c, fdo_flow_offload.c, and data/vyos-1x-061-qos-ceetm-offload.patch.
   2. ASan/UBSan C behavioral harness covering:
      - 2-level HTB offload lifecycle: CREATE -> LEAF_ALLOC(root) ->
        LEAF_TO_INNER(1:1 -> 1:10 prio 0) -> LEAF_ALLOC(1:1 -> 1:20 prio 7) ->
@@ -22,9 +22,9 @@ import tempfile
 REPO = Path(__file__).resolve().parent.parent
 DPAA_CEETM_C = REPO / "kernel/common/files/drivers/net/ethernet/freescale/dpaa/dpaa_ceetm.c"
 FLOW_OFF_H = REPO / "kernel/common/files/include/linux/fsl/dpaa_flow_offload.h"
-ASK_INT_H = REPO / "kernel/ask/oot-modules/ask/include/ask_internal.h"
-ASK_HW_C = REPO / "kernel/ask/oot-modules/ask/ask_hw.c"
-ASK_FO_C = REPO / "kernel/ask/oot-modules/ask/ask_flow_offload.c"
+FDO_INT_H = REPO / "kernel/fdo/oot-modules/fdo/include/fdo_internal.h"
+FDO_HW_C = REPO / "kernel/fdo/oot-modules/fdo/fdo_hw.c"
+FDO_FO_C = REPO / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
 VYOS_PATCH = REPO / "data/vyos-1x-061-qos-ceetm-offload.patch"
 
 
@@ -66,31 +66,31 @@ def check_sources() -> None:
     )
 
     require_contains(
-        ASK_INT_H,
+        FDO_INT_H,
         [
             "u32    ceetm_classid;",
         ],
-        "ask_internal.h",
+        "fdo_internal.h",
     )
 
     require_contains(
-        ASK_HW_C,
+        FDO_HW_C,
         [
             "dpaa_ceetm_fqid_is_live(",
             "dpaa_ceetm_offload_egress_fqid_hashed(",
             "key->ceetm_classid",
         ],
-        "ask_hw.c",
+        "fdo_hw.c",
     )
 
     require_contains(
-        ASK_FO_C,
+        FDO_FO_C,
         [
-            "ask_flow_cookie_mark(",
+            "fdo_flow_cookie_mark(",
             "CONFIG_NF_CONNTRACK_MARK",
             "key.ceetm_classid",
         ],
-        "ask_flow_offload.c",
+        "fdo_flow_offload.c",
     )
 
     require_contains(

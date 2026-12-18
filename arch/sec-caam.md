@@ -90,7 +90,7 @@ sequenceDiagram
 
 ---
 
-## 3. IPsec ESP offload (the ASK2 use case)
+## 3. IPsec ESP offload (the FDO use case)
 
 SEC accelerates whole protocols via a **PROTOCOL OPERATION** command in the Shared Descriptor, backed
 by a per-SA **Protocol Data Block (PDB)** in system memory (SPI, SeqNum/ESN, IV/Salt, anti-replay
@@ -108,9 +108,9 @@ scorecard). The DECO reads + writes back the PDB **every packet**.
 - **Sharing type matters:** use **SERIAL** for IPsec so only one DECO advances the PDB SeqNum at a
   time. `ALWAYS` risks duplicate sequence numbers.
 
-> **ASK2 `0001-caam-qi-share-descriptors.patch`:** ASK2 reuses mainline CAAM but needs the QI shared-
+> **FDO `0001-caam-qi-share-descriptors.patch`:** FDO reuses mainline CAAM but needs the QI shared-
 > descriptor path so the FMan fast path can dequeue→SEC→reinject (OP1 offline port, [`fman.md`](fman.md))
-> without the CPU. The xfrm packet-mode/`xfrmdev_ops` in `ask.ko` drives SA setup; SEC does the per-
+> without the CPU. The xfrm packet-mode/`xfrmdev_ops` in `fdo.ko` drives SA setup; SEC does the per-
 > packet ESP. Order is preserved via SERIAL sharing + QMan ORP if spread across cores
 > ([`qman-ceetm.md`](qman-ceetm.md) §5).
 
@@ -140,12 +140,12 @@ if the board uses secure boot / trusted firmware.
 
 ---
 
-## 6. ASK2 relevance
+## 6. FDO relevance
 
-| SEC facility | ASK2 use |
+| SEC facility | FDO use |
 |---|---|
 | QI on DCP2 | the in-silicon IPsec dequeue/enqueue path (`0001-caam-qi-share`) |
-| PROTOCOL OP + PDB | per-SA ESP state; `ask.ko` xfrmdev installs SAs |
+| PROTOCOL OP + PDB | per-SA ESP state; `fdo.ko` xfrmdev installs SAs |
 | DPOVRD via FD STATUS/CMD | per-packet override — the inline kernel path |
 | SERIAL sharing | correct SeqNum ordering for offloaded tunnels |
 | AESA GCM/CMAC | the only route to MACsec (no HW MACsec engine) |

@@ -34,6 +34,6 @@ This audit inspects Kconfig symbols and resolved `.config` output for kernel mod
 1. **Linux 6.18.x (`rolling`)**: **No change.** Neither ML-DSA nor stateful hash-based signatures (LMS/XMSS) exist in 6.18 Kconfig, and Debian 12 OpenSSL 3.0.x cannot generate or sign ML-DSA keys. Retain `CONFIG_MODULE_SIG_KEY_TYPE_RSA=y` with `CONFIG_MODULE_SIG_SHA512=y` and `CONFIG_MODULE_SIG_FORCE=y`.
 2. **Linux 7.4.x (`trixie`)**: **Keep `CONFIG_MODULE_SIG_KEY_TYPE_RSA=y` for the current release.** ML-DSA module signing (`CONFIG_MODULE_SIG_KEY_TYPE_MLDSA_65` / `_87`) is present in 7.4-rc6 and `CONFIG_OPENSSL_SUPPORTS_ML_DSA=y` already evaluates true in the trixie builder, but switching is deferred pending PQ7 review and end-to-end verification of:
    - `scripts/sign-file` and `CONFIG_PKCS7_WAIVE_AUTHATTRS_REJECTION_FOR_MLDSA` with OpenSSL 3.5.9,
-   - out-of-tree module signing (`ask.ko`, `jool`, `accel-ppp`, `ipt_NETFLOW`) against `ask-persistent-keys/signing_key.pem`,
+   - out-of-tree module signing (`fdo.ko`, `jool`, `accel-ppp`, `ipt_NETFLOW`) against `ask-persistent-keys/signing_key.pem`,
    - `CONFIG_SYSTEM_TRUSTED_KEYS` compatibility with `board/mok/MOK.pem` (currently RSA-4096).
 3. **Never add LMS/XMSS/SLH-DSA symbols** to any kernel config fragment until they exist in the target kernel's Kconfig, and always verify resolved `.config` after `olddefconfig`.

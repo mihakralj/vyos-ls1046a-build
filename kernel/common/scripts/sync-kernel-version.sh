@@ -74,11 +74,28 @@ _extract_lock_field() {
 }
 
 _valid_kver() {
-    [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+    [[ "$1" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-rc[0-9]+)?$ ]]
+}
+
+_derive_kseries() {
+    local v="$1"
+    if [[ "$v" =~ ^([0-9]+\.[0-9]+) ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+        return 0
+    fi
+    return 1
 }
 
 _valid_krev() {
     [[ "$1" =~ ^[0-9]+$ ]]
+}
+
+_valid_sha1() {
+    [[ "$1" =~ ^[0-9a-fA-F]{40}$ ]]
+}
+
+_valid_sha256() {
+    [[ "$1" =~ ^[0-9a-fA-F]{64}$ ]]
 }
 
 # ── Resolve the authoritative value ───────────────────────────────────
@@ -121,12 +138,30 @@ if ! _valid_kver "$_UPSTREAM_KVER"; then
     return 1 2>/dev/null || exit 1
 fi
 
-# Derive series (X.Y) from full version (X.Y.Z)
-_UPSTREAM_SERIES="${_UPSTREAM_KVER%.*}"
+# Derive series (X.Y) from full version (X.Y.Z, X.Y-rcN, or X.Y.0-rcN)
+_UPSTREAM_SERIES="$(_derive_kseries "$_UPSTREAM_KVER")"
+
+# Optional source provenance pins (T-FR-C2): validated fail-closed if set.
+if [[ -z "${KERNEL_SOURCE_COMMIT:-}" ]]; then
+    KERNEL_SOURCE_COMMIT="$(_extract_lock_field KERNEL_SOURCE_COMMIT "$_VERSIONS_LOCK" 2>/dev/null || true)"
+fi
+if [[ -n "${KERNEL_SOURCE_COMMIT:-}" ]] && ! _valid_sha1 "$KERNEL_SOURCE_COMMIT"; then
+    echo "sync-kernel-version: ERROR — invalid KERNEL_SOURCE_COMMIT '${KERNEL_SOURCE_COMMIT}'" >&2
+    return 1 2>/dev/null || exit 1
+fi
+if [[ -z "${KERNEL_SOURCE_SHA256:-}" ]]; then
+    KERNEL_SOURCE_SHA256="$(_extract_lock_field KERNEL_SOURCE_SHA256 "$_VERSIONS_LOCK" 2>/dev/null || true)"
+fi
+if [[ -n "${KERNEL_SOURCE_SHA256:-}" ]] && ! _valid_sha256 "$KERNEL_SOURCE_SHA256"; then
+    echo "sync-kernel-version: ERROR — invalid KERNEL_SOURCE_SHA256 '${KERNEL_SOURCE_SHA256}'" >&2
+    return 1 2>/dev/null || exit 1
+fi
 
 # Export for any caller that sourced us
 export KERNEL_VERSION="$_UPSTREAM_KVER"
 export KERNEL_SERIES="$_UPSTREAM_SERIES"
+export KERNEL_SOURCE_COMMIT="${KERNEL_SOURCE_COMMIT:-}"
+export KERNEL_SOURCE_SHA256="${KERNEL_SOURCE_SHA256:-}"
 
 # VyOS internal kernel revision (vyos-build T9591): the release string is
 # <kernel_version>-<kernel_revision>-vyos, e.g. 6.18.64-1-vyos.
@@ -148,6 +183,12 @@ if [[ "$_IS_CLI" == "1" ]]; then
         print|"")
             printf 'KERNEL_VERSION=%s\nKERNEL_SERIES=%s\nKERNEL_REVISION=%s\nSOURCE=%s\n' \
                 "$KERNEL_VERSION" "$KERNEL_SERIES" "$KERNEL_REVISION" "$_SOURCE"
+            if [[ -n "${KERNEL_SOURCE_COMMIT:-}" ]]; then
+                printf 'KERNEL_SOURCE_COMMIT=%s\n' "$KERNEL_SOURCE_COMMIT"
+            fi
+            if [[ -n "${KERNEL_SOURCE_SHA256:-}" ]]; then
+                printf 'KERNEL_SOURCE_SHA256=%s\n' "$KERNEL_SOURCE_SHA256"
+            fi
             ;;
         --check|check)
             lock_kver="$(_extract_lock_field KERNEL_VERSION "$_VERSIONS_LOCK" 2>/dev/null || echo "")"

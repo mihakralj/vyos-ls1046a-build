@@ -1,13 +1,11 @@
 # ASK2 Offloading Capabilities — Silicon-Verified
 **2026-08-05 · dpaa1 branch · Board B (.185) kernel 6.18.38-vyos · Version 2.1**
 
-## AI READING INSTRUCTION
-
 This document is the living inventory of silicon-verified offload capabilities for
 the Mono Gateway DK LS1046A board (NXP 210.10.1 microcode). Every entry was
 exercised on real hardware and the test traffic walked the FMan datapath.
 
-> **⚠ STATUS CORRECTION (2026-08-05) — the two "shipping"/"DEAD END" [SPEC] lines below are
+> **⚠ STATUS CORRECTION (2026-08-05) — the two "shipping"/"DEAD END" summary lines below are
 > SUPERSEDED.** Reality as of 2026-08-05: **no flow-classification dispatch path has a confirmed
 > hardware HIT on this branch.** (1) FE-VM ehash is UN-RETIRED (F-163, commit `f212c701`): the
 > deployed vendor `cdx.ko`'s production classification **is** external-hash; this branch's key
@@ -22,22 +20,22 @@ exercised on real hardware and the test traffic walked the FMan datapath.
 > §4's "RETIRED" column entries below should be read as "built and byte-verified, never dispatched
 > a confirmed HIT, un-retired and under re-validation."
 
-**[SPEC — 2026-08-01, SUPERSEDED above]** ~~Shipping HW-offload = CC-tree classification (top-N) + kernel SW
+**2026-08-01 (SUPERSEDED above):** ~~Shipping HW-offload = CC-tree classification (top-N) + kernel SW
 flowtable (tail) + manip-chain forwarding.~~ (Intended architecture; never implemented in `ask.ko`.)
 
-**[SPEC — 2026-08-01, SUPERSEDED above]** ~~FE-VM ehash HIT path (Fork-B) = DEAD END / never worked (~1.5 Gbps
+**2026-08-01 (SUPERSEDED above):** ~~FE-VM ehash HIT path (Fork-B) = DEAD END / never worked (~1.5 Gbps
 DDR ceiling), experimental/retired, NOT shipping.~~ (Un-retired F-163; ceiling unmeasured; no confirmed HIT but never genuinely tested — F-165.)
 
-**[SPEC]** CC comparator reads KG-emitted bytes (patch 0108); old 0098 "could
+CC comparator reads KG-emitted bytes (patch 0108); old 0098 "could
 NEVER match". EKFC MSB-first (SIP,DIP,PROTO,SPORT,DPORT). *(2026-08-05: F-161 realigned
 `cc_pack_key()` to the board-confirmed live EKFC `0x00180006`; the F-163 ehash key is a different,
 14-byte PORT_ID-prefixed format on `EKFC 0x801C0006` — do not conflate the two key builders.)*
 
-**[SPEC]** CC-tree scales: 32-key software caps vs 255 HW keys/node, 64KiB MURAM
+CC-tree scales: 32-key software caps vs 255 HW keys/node, 64KiB MURAM
 → ~8 nodes → ~2000+ flows; long tail in kernel nf_flowtable. *(Arithmetic stands; mechanism has no
 confirmed HIT and no wired insert path.)*
 
-**[SPEC]** M3/M5 HIT "PASSED" were false positives (FQID 0x200 ambiguity). M2
+M3/M5 HIT "PASSED" were false positives (FQID 0x200 ambiguity). M2
 7.37 Gbps real pass-through. Only real HIT: RCCB→FE_ENTER direct (2026-07-04).
 
 ---
@@ -70,7 +68,7 @@ confirmed HIT and no wired insert path.)*
 
 ## 3. CC-Tree Classification — Intended HW Offload Path (not wired; harness broken)
 
-**[SPEC — updated 2026-08-05]** This was headed "Shipping HW Offload Path." Reality: CC-tree
+**Updated 2026-08-05:** This was headed "Shipping HW Offload Path." Reality: CC-tree
 classification (top-N flows) + kernel nf_flowtable (tail) + manip-chain forwarding is the
 *intended* architecture — it is **not implemented in `ask.ko`** (CR-007 deleted the insert path)
 and its `cc_test` hardware harness is **architecturally broken** (F-159–F-162: five vendor-verified
@@ -94,7 +92,7 @@ classified 400+ frames in the same session). `cc_test` is to be retired; replace
 
 ## 4. FE-VM ehash HIT Path — UN-RETIRED 2026-08-05 (F-163), under re-validation
 
-**[SPEC — updated 2026-08-05]** Fork-B FE-VM ehash was called a DEAD END here until F-163
+**Updated 2026-08-05:** Fork-B FE-VM ehash was called a DEAD END here until F-163
 established it is the vendor's real production classification mechanism (deployed `cdx.ko`,
 `ExternalHashTableAddKey()`). The "~1.5 Gbps DDR ceiling" is an unmeasured theoretical bound.
 All entries below are **built and byte-verified on silicon, but none has ever dispatched a

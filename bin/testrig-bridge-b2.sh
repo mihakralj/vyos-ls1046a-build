@@ -1,6 +1,6 @@
 #!/bin/bash
-# Bridge B1-close / B2 short-frame check (plans/ASK2-BRIDGE-OFFLOAD-PLAN.md §13.20).
-# Needs a CONFIG_NET_ASK_DEBUG_FS (kunit=true) image on .185, freshly COLD-booted.
+# Bridge B1-close / B2 short-frame check (plans/FDO-BRIDGE-OFFLOAD-PLAN.md §13.20).
+# Needs a CONFIG_NET_FDO_DEBUG_FS (kunit=true) image on .185, freshly COLD-booted.
 # Arms eth3 (0x10) with the L2_DA profile and one (DA, 0x0800) record -> eth4, then sends
 # 20 frames per case from dell1. Non-IPv4 cases must MISS (pkt_count +0, kernel rx +20);
 # the IPv4 case must HIT (pkt_count +20, dell2 port.rx_unicast +20). Restores ROUTED at the end.
@@ -14,7 +14,7 @@ D1="ssh -n $SSHO ${GEN1:-admin@192.168.1.112}"; D2="ssh -n $SSHO ${GEN2:-admin@1
 NS=${NS:-}; NX=""; [ -n "$NS" ] && NX="ip netns exec $NS"
 IF=${IF:-enp1s0f0np0}; DA=02:00:00:aa:bb:01; N=20
 SA=$($D1 "sudo $NX cat /sys/class/net/$IF/address")
-OFF=/sys/kernel/debug/ask/offload; PCD=/sys/kernel/debug/fman_pcd/0
+OFF=/sys/kernel/debug/fdo/offload; PCD=/sys/kernel/debug/fman_pcd/0
 
 dut(){ $DUT "$1"; }
 ctl(){ dut "echo '$1' | sudo tee $OFF >/dev/null" || echo "!! '$1' failed"; }
@@ -36,7 +36,7 @@ sendp(f,iface='$IF',count=$N,inter=0.01,verbose=0)\""; }
 dut 'uname -r; grep -o "vyos-union=[^ ]*" /proc/cmdline; uptime'
 
 echo "== 1. built-in KUnit (boot)"; dut 'sudo dmesg | grep -cE "^\[.*\] +not ok" ; sudo dmesg | grep -E "# (Totals|fman)" | tail -5'
-echo "== 2. ask_bridge KUnit"; dut 'sudo modprobe ask_kunit; sudo cat /sys/kernel/debug/kunit/ask_bridge/results 2>&1 | grep -E "ok|not ok" | tail -8'
+echo "== 2. fdo_bridge KUnit"; dut 'sudo modprobe fdo_kunit; sudo cat /sys/kernel/debug/kunit/fdo_bridge/results 2>&1 | grep -E "ok|not ok" | tail -8'
 
 echo "== 3. arm"; dut 'sudo /usr/local/bin/pcd-snapshot capture -o /tmp/b2-baseline.json >/dev/null && echo baseline captured'
 ctl "disengage 0x10"; dut 'sudo ip link set eth3 promisc on'

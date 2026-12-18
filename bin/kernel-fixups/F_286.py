@@ -210,7 +210,7 @@ EDITS = (
     (PCD, OLD_SIG, NEW_SIG, 2),
     (PCD, "\t\t\t\t      l2_dst, l2_src, eth_type, NULL, vlan);\n",
      "\t\t\t\t      l2_dst, l2_src, eth_type, NULL, vlan,\n"
-     "\t\t\t\t      FMAN_PCD_FE_OWNER_ASK, 0);\n", 1),
+     "\t\t\t\t      FMAN_PCD_FE_OWNER_FDO, 0);\n", 1),
     (PCD, "\tflow = kzalloc(sizeof(*flow), GFP_KERNEL);\n"
           "\tif (!flow)\n\t\treturn -ENOMEM;\n",
      "\tflow = kzalloc(sizeof(*flow), GFP_KERNEL);\n"

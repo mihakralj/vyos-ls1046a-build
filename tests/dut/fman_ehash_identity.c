@@ -22,7 +22,7 @@ typedef u64 __be64;
 #define FMAN_FE_FLOW_KEY_MAX 56
 #define FMAN_EHASH_FLOW_KEY_OFF 8
 #define FMAN_PCD_FE_OWNER_MASK 0xffU
-#define FMAN_PCD_FE_OWNER_ASK 0U
+#define FMAN_PCD_FE_OWNER_FDO 0U
 #define FMAN_PCD_FE_OWNER_FLOWER 1U
 #define FMAN_PCD_FE_OWNER_DEBUGFS 4U
 #define S64_MAX INT64_MAX
@@ -298,7 +298,7 @@ static void test_owner_identity(void)
 	a.flags = FMAN_PCD_FE_OWNER_DEBUGFS;
 	assert(fman_pcd_fe_flow_add(&fm, 0x10, &a) == -EINVAL);
 	assert(!add_calls);
-	a.flags = FMAN_PCD_FE_OWNER_ASK;
+	a.flags = FMAN_PCD_FE_OWNER_FDO;
 	table.pcd = NULL;
 	assert(fman_pcd_fe_flow_add(&fm, 0x10, &a) == -ENODEV);
 	table.pcd = &pcd;
@@ -308,12 +308,12 @@ static void test_owner_identity(void)
 	pcd.fman = &fm;
 	assert(!fman_pcd_fe_flow_add(&fm, 0x10, &a));
 	assert(sync_writes == 1);
-	assert(live.owner == FMAN_PCD_FE_OWNER_ASK && live.owner_token == 100);
+	assert(live.owner == FMAN_PCD_FE_OWNER_FDO && live.owner_token == 100);
 	live.owner = FMAN_PCD_FE_OWNER_DEBUGFS;
 	a.owner_token = 200;
 	assert(fman_pcd_fe_flow_add(&fm, 0x10, &a) == -EEXIST);
 	assert(live.owner == FMAN_PCD_FE_OWNER_DEBUGFS);
-	live.owner = FMAN_PCD_FE_OWNER_ASK;
+	live.owner = FMAN_PCD_FE_OWNER_FDO;
 	a.owner_token = 200;
 	assert(!fman_pcd_fe_flow_add(&fm, 0x10, &a));
 	assert(live.owner_token == 200);
@@ -330,39 +330,39 @@ static void test_owner_identity(void)
 	assert(add_calls == before && live.owner_token == 200);
 
 	/* A failed add before eviction must not retag the existing owner. */
-	a.flags = FMAN_PCD_FE_OWNER_ASK;
+	a.flags = FMAN_PCD_FE_OWNER_FDO;
 	add_rc = -ENOMEM;
 	assert(fman_pcd_fe_flow_add(&fm, 0x10, &a) == -ENOMEM);
-	assert(live.owner == FMAN_PCD_FE_OWNER_ASK && live.owner_token == 200);
+	assert(live.owner == FMAN_PCD_FE_OWNER_FDO && live.owner_token == 200);
 	add_rc = 0;
 
 	*(u64 *)(record + 256) = htobe64(123);
 	*(u64 *)(record + 264) = htobe64(456);
 	*(u32 *)(record + 272) = htobe32(7);
 	assert(fman_pcd_fe_flow_get_stats_identified(&fm, 0x10, a.key, 2,
-			FMAN_PCD_FE_OWNER_ASK, 100, &packets, &bytes, &ts) == -ESTALE);
+			FMAN_PCD_FE_OWNER_FDO, 100, &packets, &bytes, &ts) == -ESTALE);
 	assert(packets == 999 && bytes == 999 && ts == 999);
 	assert(fman_pcd_fe_flow_get_stats_identified(&fm, 0x10, a.key, 2,
 			FMAN_PCD_FE_OWNER_FLOWER, 200, &packets, &bytes, &ts) == -ESTALE);
 	assert(fman_pcd_fe_flow_get_stats_identified(&fm, 0x10, a.key, 2,
-			FMAN_PCD_FE_OWNER_ASK, 0, &packets, &bytes, &ts) == -EINVAL);
+			FMAN_PCD_FE_OWNER_FDO, 0, &packets, &bytes, &ts) == -EINVAL);
 	assert(!fman_pcd_fe_flow_get_stats_identified(&fm, 0x10, a.key, 2,
-			FMAN_PCD_FE_OWNER_ASK, 200, &packets, &bytes, &ts));
+			FMAN_PCD_FE_OWNER_FDO, 200, &packets, &bytes, &ts));
 	assert(packets == 123 && bytes == 456 && ts == 7);
 	assert(!fman_pcd_fe_flow_get_stats(&fm, 0x10, a.key, 2,
 					   &packets, &bytes, &ts));
 
 	before = delete_calls;
 	assert(fman_pcd_fe_flow_del_identified(&fm, 0x10, a.key, 2,
-					       FMAN_PCD_FE_OWNER_ASK, 100) == -ESTALE);
+					       FMAN_PCD_FE_OWNER_FDO, 100) == -ESTALE);
 	assert(fman_pcd_fe_flow_del_owner(&fm, 0x10, a.key, 2,
-					  FMAN_PCD_FE_OWNER_ASK) == -EBUSY);
+					  FMAN_PCD_FE_OWNER_FDO) == -EBUSY);
 	assert(fman_pcd_fe_flow_del_identified(&fm, 0x10, a.key, 2,
-					       FMAN_PCD_FE_OWNER_ASK, 0) == -EINVAL);
+					       FMAN_PCD_FE_OWNER_FDO, 0) == -EINVAL);
 	assert(fman_pcd_fe_flow_del_identified(&fm, 0x10, NULL, 0,
-					       FMAN_PCD_FE_OWNER_ASK, 200) == -EINVAL);
+					       FMAN_PCD_FE_OWNER_FDO, 200) == -EINVAL);
 	assert(fman_pcd_fe_flow_del_owner(&fm, 0x10, NULL, 0,
-					  FMAN_PCD_FE_OWNER_ASK) == -EOPNOTSUPP);
+					  FMAN_PCD_FE_OWNER_FDO) == -EOPNOTSUPP);
 	assert(fman_pcd_fe_flow_del_owner(&fm, 0x10, NULL, 0,
 					  FMAN_PCD_FE_OWNER_FLOWER) == -EOPNOTSUPP);
 	assert(delete_calls == before && live.owner_token == 200);
@@ -371,21 +371,21 @@ static void test_owner_identity(void)
 	table.poisoned = true;
 	recover_rc = -ETIMEDOUT;
 	assert(fman_pcd_fe_flow_del_identified(&fm, 0x10, a.key, 2,
-					       FMAN_PCD_FE_OWNER_ASK, 100) == -ETIMEDOUT);
+					       FMAN_PCD_FE_OWNER_FDO, 100) == -ETIMEDOUT);
 	assert(recover_calls == 1 && delete_calls == before);
 	table.draining = true;
 	assert(fman_pcd_fe_flow_del_identified(&fm, 0x10, a.key, 2,
-					       FMAN_PCD_FE_OWNER_ASK, 100) == -ESHUTDOWN);
+					       FMAN_PCD_FE_OWNER_FDO, 100) == -ESHUTDOWN);
 	assert(recover_calls == 1);
 	table.draining = false;
 	recover_rc = 0;
 	assert(fman_pcd_fe_flow_del_identified(&fm, 0x10, a.key, 2,
-					       FMAN_PCD_FE_OWNER_ASK, 100) == -ESTALE);
+					       FMAN_PCD_FE_OWNER_FDO, 100) == -ESTALE);
 	assert(recover_calls == 2 && !table.poisoned && delete_calls == before);
 	assert(!fman_pcd_fe_flow_del_identified(&fm, 0x10, a.key, 2,
-						FMAN_PCD_FE_OWNER_ASK, 200));
+						FMAN_PCD_FE_OWNER_FDO, 200));
 	assert(!fman_pcd_fe_flow_del_identified(&fm, 0x10, a.key, 2,
-						FMAN_PCD_FE_OWNER_ASK, 100));
+						FMAN_PCD_FE_OWNER_FDO, 100));
 	assert(!pcd.fe_lock.held);
 }
 

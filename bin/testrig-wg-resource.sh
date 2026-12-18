@@ -84,8 +84,8 @@ wg_binding_status() {
 
 wg_reserve_binding() {
   local marker="$WG_LEASE_DIR/binding"
-  if [ "$DUT_KIND" != ask2 ]; then
-    [ "$WG_LEASE_WGFP" != 1 ] || { echo "ERROR: WGFP requires an ASK2 DUT" >&2; return 1; }
+  if [ "$DUT_KIND" != fdo ] && [ "$DUT_KIND" != ask2 ]; then
+    [ "$WG_LEASE_WGFP" != 1 ] || { echo "ERROR: WGFP requires an FDO DUT" >&2; return 1; }
     return 0
   fi
   WG_BINDING_UNATTEMPTED=1
@@ -139,7 +139,7 @@ wg_activate_binding() {
 
 wg_prepare_binding_cleanup() {
   local marker="$WG_LEASE_DIR/binding" journal
-  [ "$DUT_KIND" = ask2 ] || return 0
+  [ "$DUT_KIND" = fdo ] || [ "$DUT_KIND" = ask2 ] || return 0
   if [ -e "$marker" ] || [ -L "$marker" ]; then
     if [ -L "$marker" ] || [ ! -f "$marker" ]; then
       echo "ERROR: WGFP reservation has uncertain ownership" >&2

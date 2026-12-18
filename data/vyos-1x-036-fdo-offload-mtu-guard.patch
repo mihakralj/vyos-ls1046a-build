@@ -1,0 +1,39 @@
+diff --git a/src/conf_mode/interfaces_ethernet.py b/src/conf_mode/interfaces_ethernet.py
+index e3c8d51..d998138 100644
+--- a/src/conf_mode/interfaces_ethernet.py
++++ b/src/conf_mode/interfaces_ethernet.py
+@@ -67,6 +67,14 @@ def cli_path(option_path: str) -> str:
+     """ Undo key mangling of a dotted option path for user-facing messages """
+     return option_path.replace('.', ' ').replace('_', '-')
+ 
++# FDO configuration permits MTUs 1280..9000; 1280 is the IPv6 floor.
++# Selected routed FE tests at MTU 9000 passed, not all traffic scenarios.
++# CPU RX can assemble scatter-gather frames; FE forwarding is a separate path.
++# Jumbo VLAN/PPPoE and other scenarios have unverified cases and caveats;
++# WireGuard fastpath scatter-gather frames can be dropped.
++FDO_OFFLOAD_MTU_MIN = 1280
++FDO_OFFLOAD_MTU_MAX = 9000
++
+ def update_bond_options(conf: Config, eth_conf: dict) -> list:
+     """
+     Return list of blocked options if interface is a bond member
+@@ -414,6 +422,19 @@ def verify_offload(ethernet: dict, ethtool: Ethtool):
+             raise ConfigError(
+                 f'Interface {ifname} does not support FDO offload (supported: eth0, eth1, eth2, eth3, eth4)'
+             )
++        # Reject explicitly configured MTUs outside 1280..9000; an absent
++        # MTU is not checked here. This range is a configuration guard, not a
++        # guarantee that every packet path or jumbo scenario has been tested.
++        mtu = ethernet.get('mtu')
++        if mtu is not None:
++            mtu_val = int(mtu)
++            if mtu_val < FDO_OFFLOAD_MTU_MIN or mtu_val > FDO_OFFLOAD_MTU_MAX:
++                raise ConfigError(
++                    f'Interface {ifname} FDO offload requires MTU between '
++                    f'{FDO_OFFLOAD_MTU_MIN} and {FDO_OFFLOAD_MTU_MAX} '
++                    f'(configured MTU {mtu} is outside the configured range). '
++                    f'Set a supported MTU.'
++                )
+ 
+     if dict_search('offload.rps', ethernet) != None:
+         if not os.path.exists(f'/sys/class/net/{ethernet["ifname"]}/queues/rx-0/rps_cpus'):

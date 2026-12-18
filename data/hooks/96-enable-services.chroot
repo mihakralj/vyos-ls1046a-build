@@ -24,6 +24,21 @@ for svc in vyos-postinstall fman-fq-qdisc sfp-tx-enable-sdk \
   fi
 done
 
+# U-Boot 3-boot auto-rollback confirmation timer + clean-shutdown confirmation
+if [ -f /etc/systemd/system/vyos-boot-confirm.timer ]; then
+  mkdir -p /etc/systemd/system/timers.target.wants
+  ln -sf ../vyos-boot-confirm.timer /etc/systemd/system/timers.target.wants/vyos-boot-confirm.timer
+  echo "  enabled: vyos-boot-confirm.timer → timers.target"
+fi
+if [ -f /etc/systemd/system/vyos-boot-confirm-shutdown.service ]; then
+  for tgt in reboot halt poweroff; do
+    mkdir -p "/etc/systemd/system/${tgt}.target.wants"
+    ln -sf ../vyos-boot-confirm-shutdown.service \
+           "/etc/systemd/system/${tgt}.target.wants/vyos-boot-confirm-shutdown.service"
+  done
+  echo "  enabled: vyos-boot-confirm-shutdown.service → reboot/halt/poweroff.target"
+fi
+
 # sysinit.target services
 # Note: persistence-bindmount must run before any consumer of
 # vyos.system.disk.find_persistence() (vyos-grub-update.service,

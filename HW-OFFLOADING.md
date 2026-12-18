@@ -1,52 +1,46 @@
-# HW-Offloading on the NXP LS1046A SoC
-### TL;DR: A DPAA1 driver and ASK are both required for HW-offloading in the LS1064A SoC. Different versions exist with different functionality. Both are being rebuilt for use with VyOS on Kernel 6.18
+# Hardware Offloading on the NXP LS1046A (`HW-OFFLOADING.md`)
 
-Achieving wire-speed throughput on the LS1046A board requires utilising the HW-offloading capabilities of the LS1046A SoC, specifically it's I/O ASIC. Here we provide an overview of what this is, how it works, and why rebuilding parts of the SW machinery as 'ASK2' for use modern Kernels (6.18+), as used in VyOS 'Rolling', is now essential.
+> **Executive Summary:** Four 1.6 GHz Cortex-A72 cores cannot software-route 20 Gbit/s of small packets while running stateful firewalling, QoS, and BGP. Reaching wire speed on the LS1046A requires programming its on-die **DPAA1** packet engine. VyOS Frontier pairs a modernized mainline Linux DPAA1 driver (`AF_XDP` zero-copy + in-kernel FMan PCD + QMan CEETM) with **FDO** (FMan DPAA1 Offload, formerly ASK2; `fdo.ko`). Together they deliver `18.4 to 18.9 Gbit/s` bidirectional TCP and `6.08 Mpps` 64-byte forwarding on Linux `6.18+` and `7.x`.
 
-If you want a deep-dive on this topic - see [arch/README.md](arch/README.md)
-
-For an accessible higher-level overview - continue below.
+For register-level silicon manuals, jump to [`arch/README.md`](arch/README.md), [`specs/fdo-rewrite-spec.md`](specs/fdo-rewrite-spec.md), and [`specs/fman-keygen-flow-key-spec.md`](specs/fman-keygen-flow-key-spec.md). Read on for how the silicon blocks fit together and why Frontier rebuilt the offload stack on mainline Linux.
 
 ---
-# 1. DPAA1/ASK Network Architecture Overview
 
-To understand HW-offload on the LS1046A SoC you first need to understand the DPAA1 architecture, and how the various parts of it work together. These parts include the DPAA1 kernel driver, the NXP microcode the ASIC itself loads, and how ASK programmes these functions collectively to enable HW-offloading.
+# 1. DPAA1 & FDO Architecture at a Glance
 
-Lots of acronyms. Lets unpack.
-
-- ASIC = [Application Silicon Integrated Circuit](https://en.wikipedia.org/wiki/Application-specific_integrated_circuit) — Built to do specific things, really well
-- DPAA = Data Path Acceleration Architecture — Defines the ASIC accelerator functions
-- ASK = Application Solutions Kit — Defines how the ASIC functions interoperate
-- Microcode — In this specific context, defines which ASIC functions are enabled
-
-This is a big topic, best approached by first visualising the outcome, as below.
+Network engineers meeting an NXP Layerscape SoC run into four core hardware blocks plus one kernel module:
+- **DPAA1 (Data Path Acceleration Architecture v1):** The hardware packet complex inside the LS1046A. Note that DPAA1 is unrelated to the later DPAA2 bus on LX2160A chips.
+- **FMan (Frame Manager v3):** A `~700 MHz` RISC packet engine with `384 KiB` of MURAM. It parses headers, hashes flow keys, rewrites NAT/VLAN/PPPoE frames, and polices ingress rates.
+- **QMan & BMan (Queue & Buffer Managers):** Hardware allocators managing `64` buffer pools, `24-bit` frame queues, per-CPU portals, and the **CEETM** hardware egress shaper.
+- **CAAM (`SEC 5.4`):** Hardware crypto engine wired directly to QMan portal `DCP2`. It handles inline IPsec ESP encryption and `/dev/hwrng` entropy.
+- **FDO (`fdo.ko`, formerly ASK2):** Frontier's kernel-native offload module ([`kernel/fdo/`](kernel/fdo/README.md)). It programs Linux `nf_flowtable`, `xfrmdev_ops`, and bridge state directly into FMan `210.10.1` `ehash` tables.
 
 ```mermaid
 flowchart TB
-  subgraph CORES ["4× Cortex-A72 Cores"]
-    C0("Core 0") & C1("Core 1") & C2("Core 2") & C3("Core 3")
+  subgraph CORES ["4x ARM Cortex-A72 Cores (1.6 GHz)"]
+    C0["Core 0"] --- C1["Core 1"] --- C2["Core 2"] --- C3["Core 3"]
   end
 
-  subgraph PORTALS ["HW Portals (1 per core)"]
-    BP("BMan") & QP("QMan")
+  subgraph QBMAN ["QMan (Queues & CEETM QoS) + BMan (Buffer Pools) + CAAM SEC"]
+    PORTALS["Affine Per-Core Portals + DCP0 (FMan) + DCP2 (CAAM)"]
   end
 
-  subgraph FMAN ["FMan"]
+  subgraph FMAN ["FMan v3 Packet Engine (Microcode 210.10.1, 384 KiB MURAM)"]
     direction LR
-    M0("MEMAC 4\neth0 SGMII")
-    M1("MEMAC 5\neth1 SGMII")
-    M2("MEMAC 1\neth2 SGMII")
-    M3("MEMAC 9\neth3 10G")
-    M4("MEMAC 10\neth4 10G")
+    M0["mEMAC5 (0xe8000): eth0"]
+    M1["mEMAC6 (0xea000): eth1"]
+    M2["mEMAC2 (0xe2000): eth2"]
+    M3["mEMAC9 (0xf0000): eth3"]
+    M4["mEMAC10 (0xf2000): eth4"]
   end
 
-  subgraph PHY ["PHY Layer"]
+  subgraph PHY ["Front-Panel Transceivers (Left to Right)"]
     direction LR
-    G0("GPY115C\nMDIO :00") & G1("GPY115C\nMDIO :01") & G2("GPY115C\nMDIO :02") & S1("SFP+\nfixed-link") & S2("SFP+\nfixed-link")
-  end
-
-  subgraph ASIC ["I/O ASIC"]
-    PORTALS <-->|"DMA"| FMAN
+    G0["Left 1G RJ45 (GPY115C :00)"]
+    G1["Center 1G RJ45 (GPY115C :01)"]
+    G2["Right 1G RJ45 (GPY115C :02)"]
+    S1["Left 10G SFP+ (sfp-xfi0)"]
+    S2["Right 10G SFP+ (sfp-xfi1)"]
   end
 
   M0 --- G0
@@ -54,114 +48,49 @@ flowchart TB
   M2 --- G2
   M3 --- S1
   M4 --- S2
-  CORES <-->|"dequeue/enqueue"| PORTALS
-  
-  style FMAN fill:#4a7,stroke:#333,color:#fff
-  style M0 fill:#640,stroke:#333,color:#fff
-  style M1 fill:#640,stroke:#333,color:#fff
-  style M2 fill:#640,stroke:#333,color:#fff
-  style M3 fill:#640,stroke:#333,color:#fff
-  style M4 fill:#640,stroke:#333,color:#fff
-  style PORTALS fill:#4a7,stroke:#333,color:#fff
-  style BP fill:#668,stroke:#333,color:#fff
-  style QP fill:#668,stroke:#333,color:#fff 
-  style PHY fill:#963,stroke:#333,color:#fff
-  style G0 fill:#48a,stroke:#333,color:#fff
-  style G1 fill:#48a,stroke:#333,color:#fff
-  style G2 fill:#48a,stroke:#333,color:#fff
-  style S1 fill:#48a,stroke:#333,color:#fff
-  style S2 fill:#48a,stroke:#333,color:#fff
-  style CORES fill:#aaa,stroke:#333,color:#111
-  style C0 fill:#963,stroke:#333,color:#fff
-  style C1 fill:#963,stroke:#333,color:#fff
-  style C2 fill:#963,stroke:#333,color:#fff
-  style C3 fill:#963,stroke:#333,color:#fff
-  style ASIC fill:#aaa,stroke:#333,color:#111
+  FMAN <-->|"128-bit Frame Descriptors"| PORTALS
+  CORES <-->|"First-Packet Miss / Control Plane"| PORTALS
 ```
-A visual overview of DPAA1 of the LS1064A SoC in the LS1046A board development kit. 
 
->**NOTE:** The I/O ASIC sits between the Physical network port PHYs (bottom) and the CPU (top). If the HW-offloading does it's job well, packets enter and leave the device without ever needing to touch the CPU. That is what HW-Offloading means. It leaves the CPU 'free' to do other work.
+Look at where FMan and QMan sit in that diagram. They sit **between the physical transceivers and the four CPU cores**.
 
-One diagram in and more Acronyms to expand.
+When a new TCP or UDP flow arrives, FMan punts its opening packets up through an affine QMan portal. Linux `nftables` checks firewall policy and creates a conntrack state entry. Once the flow carries `16` packets, `fdo.ko` writes an external-hash (`ehash`) record into DMA memory. Every later packet of that flow enters FMan, gets its MAC/IP/port/VLAN/PPPoE headers rewritten in silicon, crosses QMan CEETM shaping, and leaves on the egress MAC. The CPU cores sit at **1 to 3% load**.
 
-- FMan = Frame manager — inspects, splits, enqueues on ingress/egress
-- QMan = Queue manager — controls input/output queues and scheduling for other functions
-- BMan = Buffer manager — controls frame/data buffers in memory for other functions
-- CAAM (not shown) = Cryptographic Accelerator and Assurance Module — performs accelerated crypto functions
-
-The curious can find more detail in existing public NXP documentation on [QorIQ DPAA1](https://docs.nxp.com/bundle/GUID-39A0A446-70E5-4ED7-A580-E7508B61A5F1/page/GUID-194DD21B-FC7F-4AF4-BB44-86F4B4A402D2.html) and [Layerscape DPAA/DPAA1](https://docs.nxp.com/bundle/LLDPUG_L6.1.36_2.1.0/page/topics/introduction_003.html) two names, same thing. The name change was to differentiate from the (unrelated) DPAA2 architecture that launched later.
-
-''DPAA1' as a term is more commonly used to refer to the kernel DPAA1 driver for the SoC architecture of the same name. There are parallels between this DPAA1 driver and those of a simple network device, along with the added complexity associated with driving an entire I/O ASIC.
-
-## 1.1 A (brief) history of ~~time~~ relevant DPAA1 driver versions
-
-- **NXP lf-5.4 LSDK** — End of active NXP ASK development. This uses the original NXP source for their hard-detached fork of kernel 5.4 branch. From a time when coding discipline was... _Different._ 
-- **NXP lf-6.12.49** — **(what Mono shipped)** — A forward-port to another hard-detached NXP fork of the 6.12.y kernel branch that also stubs older 5.4 patches. Mono ships a version of this made with `Claude`.
-- **OPNsense 26.1** — A re-port of the full lf-5.4 SDK + ASK 1.x user-space to FreeBSD, using a Linux shim.
-- **NXP lf-6.6.y** — Forward-port that also stubbed older 5.4 patches, used in an initial Vyos build
-- **VyOS** — **(Now)** — Modernising DPAA1, e.g. adding AF_XDF (adds 'zero copy') support; actively rebuilding ASK as 'ASK2' for the mainline Kernel 6.18 branch used in VyOS 1.5.x 'Rolling'
-
-> **NOTE:** There is a significant divergence between the NXP hard-detached forked kernels, denoted lf-X.X.Y above, and their present mainline Kernel equivalents. There is no route back.
-## 1.2 Choose your own DPAA1/ASK adventure
-
-For an slightly less brief overview of DPAA1 and ASK, read on.
-If you prefer a direct deep dive on this topic, see - [plans/NETWORKING-DEEP-DIVE.md](plans/NETWORKING-DEEP-DIVE.md)
-
-> **NOTE:** It is hard to sufficiently <u>underscore</u> just how much has changed in Linux kernel-land networking since the initial DPAA1 + ASK were created. Less 'new page', more 'entirely new book'. This makes it is significantly more complex and expensive to maintain this legacy code moving forward, than to instead fundamentally rebuild the DPAA1 driver and ASK2 using modern paradigms.
+For a deep walk-through of Frame Descriptors, affine portals, and the three-driver split (`fsl_dpaa_mac`, `fsl_dpa`, `fsl_dpaa_eth`), read [`plans/NETWORKING-DEEP-DIVE.md`](plans/NETWORKING-DEEP-DIVE.md).
 
 ---
-# 2. Overview: Using the DPAA1 Driver(s), Microcode & ASK
 
-Multiple different versions, combinations and capabilities exist under the same 'DPAA1 driver' banner. Lets unpick.
+# 2. Comparing the Three DPAA1 Software Lineages
 
-## 2.1 Open Source, but limited: NXP DPAA1 (mainline 4.1-)
+Teams shipping software on the LS1046A have chosen three distinct designs. Each choice makes sense for the constraints its authors faced:
 
-NXP DPAA1/Layerscape DPAA, have been around in the mainline Linux Kernel in various iterations since at least 2015, and were first merged in Kernel mainline 4.1.x. [NXP QorIQ SDK 2.0](https://www.nxp.com/docs/en/release-note/QORIQ-SDK-2-0_RN.pdf) release notes echo this, and some quick Kernel tree archaeology unearths the initial Kernel FMAN (network device) commits landed in [Dec 2015](https://github.com/torvalds/linux/commits/f31c00c377ccf07c85442712f7c940a855cb3371/drivers/net/ethernet/freescale/fman?since=2015-12-01&until=2015-12-31), and initial QMan/BMan SoC commits followed within a year in [Sept 2016](https://github.com/torvalds/linux/commits/master/drivers/soc/fsl/qbman?since=2016-09-01&until=2016-09-30). This is an old codebase, with a long legacy.
+| Stack Lineage | Kernel & Microcode | Control-Plane Model | Architectural Trade-Off |
+| :--- | :--- | :--- | :--- |
+| **Upstream Mainline DPAA1** (stock Linux `4.1`..`6.x`) | Mainline `dpaa_eth` + open-source FMan microcode `106.4.18` | Standard Linux stack (`RSS` hashing only) | Easy upstream maintenance, zero hardware flow offload or CEETM QoS (`106.4.18` lacks `210.10.1` `ehash` opcodes). |
+| **Vendor NXP ASK** (`we-are-mono/ASK` on OpenWrt `lf-6.12` & OPNsense FreeBSD) | Vendor LSDK `sdk_dpaa` + `cdx.ko` + proprietary microcode `210.10.1` | Userspace `cmm`/`fci` daemon (classic 1.x) or `ask_flowtable` (`mono-1.2+`) driving `cdx.ko` | Proven telecom pedigree and cross-OS reach (including FreeBSD `pf`), paid for by maintaining detached LSDK driver forks (`lf-5.4` -> `lf-6.12`). |
+| **VyOS Frontier (`FDO` + Modernized Mainline DPAA1)** | Mainline Linux `6.18+` / `7.x` `dpaa_eth` + in-kernel `fman_pcd` + `fdo.ko` + microcode `210.10.1` | Direct Linux `nf_flowtable`, `xfrmdev_ops`, `tc`, and switchdev hooks + YNL (`fdo`) | Zero userspace offload daemon, native `page_pool` and `AF_XDP` zero-copy coexistence with VPP (`S2`), and clean rebasing onto Linux `7.x`. |
 
-### 2.1.1 Limitations
+### Why Frontier Chose a Clean-Room Mainline Rebuild
 
-The mainline DPAA1 driver is built to leverage the Coarse Classifier functions of the open-source `106.4.18` NXP microcode that is [freely available](https://github.com/nxp-qoriq/qoriq-fm-ucode). As the function's name suggests, this classifier enables comparatively limited functionality of the underlying ASIC, and this microcode version enables comparatively little. In performance terms, this combination was designed for a previous era of Linux networking. A more detailed diff of the available microcode can be found in [arch/README.md](arch/README.md)
+Vendor NXP ASK solved a real problem back on Linux `5.4`. Native kernel hardware `nf_flowtable` callbacks were still young, so pairing an out-of-tree `sdk_dpaa` driver with `cdx.ko` and a userspace Conntrack Monitor (`cmm`) was the pragmatic path to market. Mono's GPL v2.0 release of [`we-are-mono/ASK`](https://github.com/we-are-mono/ASK) and forward-ports to `lf-6.12` (OpenWrt) and FreeBSD (OPNsense `26.1`) gave the whole LS1046A community a proven reference oracle.
 
-## 2.2 Faster, but old: NXP DPAA1 (NXP ASK)
+Then upstream VyOS `1.5.x` jumped from Linux `6.6` to **`6.18+`** (and **`7.x`** on `trixie`). Carrying a detached `266`-file LSDK `sdk_dpaa` fork across modern kernels stopped paying rent. Mainline Linux had standardized `page_pool`, zero-copy `AF_XDP`, native `nf_flow_table_offload`, and `xfrmdev_ops`. Worse, running two incompatible DPAA1 drivers would break Frontier's single-image design, where any port switches live between Linux (`S0`), FDO hardware offload (`S1`), and VPP `AF_XDP` (`S2`).
 
-The ASIC within the SoC LS1046A is capable of far greater performance when using an alternative (out-of tree) NXP DPAA1 ASK driver and the proprietary (closed-source) `210.10.1` NXP-signed microcode blob that also ships with the LS1046A board. Critically, this microcode version enables a fine-grain PCD (Parse-Classify-Distribute) classifier along with a wide range of other HW accelerator functions. This makes HW-offloading both far more capable, and more performant.
-
-### 2.2.1 Limitations
-
-The NXP provided DPAA1 driver and ASK, are based on the NXP lf-5.4x LTS Kernel branch. The Kernel 5.4 was released in Nov 2019, and reached End of Life (EoL) in December 2025. It is no longer supported. It is faster, but it still lacks the optimisations and improvements common to modern high-speed networking.
-
-During the development of the LS1046A board, Mono purchased NXP ASK, and with permission, [released the ASK source](https://github.com/we-are-mono/ASK) under GPL v2.0, but the onboard `210.10.1` microcode remains proprietary. This is why [Mono firmware](https://firmware.mono.si/) sits behind authentication.
-
-### 2.2.2 Forward-ports
-
-Mono presented their solution to the (EoL) lf-5.4 kernel [in a video](https://www.youtube.com/watch?v=xRvi3k8XV8E), discussing using supervised AI to port the aging Kernel lf-5.4 NXP DPAA1+ASK code forward to the newer NXP lf-6.12.49 Kernel branch. This is what Mono then shipped in the default [OpenWRT build](https://github.com/we-are-mono/OpenWRT-ASK) installed on the LS1046A boards.
-
-Subsequent official [OPNsense builds](https://opnsense.mono.si/) utilised a similar repeat forward-port process of the full NXP lf-5.4 SDK patches + ASK user-space components over to FreeBSD, on which OPNsense is based, along with a Linux-compatibility shim.
+We retired the legacy `sdk_dpaa`, `cdx.ko`, and `cmm` tree altogether (`arch/nxp-ask-vs-fdo-module-comparison.md`) and built two clean layers on mainline Linux:
+1. **Modernized mainline `dpaa_eth` + in-tree `fman_pcd` & `qman_ceetm`** (`kernel/common/patches/board/`): one shared kernel binary providing `ndo_xsk_wakeup` zero-copy `AF_XDP`, FMan Parse/Classify/Distribute (`KeyGen`, `CC`, `HM`, `Policer`, `FE-VM ehash`), and QMan CEETM shaping.
+2. **Out-of-tree `fdo.ko`** ([`kernel/fdo/`](kernel/fdo/README.md)): a compact RCU and `rhashtable` kernel module with zero userspace daemon. It programs FMan `210.10.1` straight from Linux hooks and exports counters over Generic Netlink (`ynl --family fdo`).
 
 ---
-# 3. Modernising DPAA1 & ASK for VyOS
 
-The creation of an initial VyOS build for LS1046A boards is described in [STARTING-GATE.md](STARTING-GATE.md), and leveraged the VyOS 1.5.x 'Rolling' release sources built for the Kernel 6.6 LTS branch. As porting from lf-5.4 LTS to lf-6.12.49 had been proven by Mono, porting from lf-5.4 to 6.6 LTS for VyOS 'Rolling' for a proof of concept build, proved achievable. Getting this to boot still proved challenging as [STARTING-GATE.md](STARTING-GATE.md) outlines
+# 3. What Ships on Silicon Today
 
-VyOS 'Rolling' was subsequently rebased from Kernel `6.6.137 LTS` to the near-experimental `6.18 Mainline`, representing a significant shift in the underlying kernel structures and primitives. What was portable from `5.4`, or `6.6` to `6.12`, fundamentally breaks if porting to mainline `6.18`. Too much has changed, and a new approach is now required. 
+Every feature below ships in one Frontier ISO. Detailed contracts live in [`plans/DUAL-DATAPLANE.md`](plans/DUAL-DATAPLANE.md), [`specs/fdo-rewrite-spec.md`](specs/fdo-rewrite-spec.md), and [`specs/dpaa1-afxdp-modernization-spec.md`](specs/dpaa1-afxdp-modernization-spec.md); cold-boot numbers live in [`benchmarks.md`](benchmarks.md):
 
-Rather than continue to carry-forward the now *historical* DPAA1 and ASK codebase, attempting to continue modernising it for more recent Kernel releases, a decision was taken to fundamentally rebuild ASK as ASK2. This enables a more holistic modernisation of both ASK and the DPAA1 driver to utilise modern Kernel networking performance improvements like zero-copy forwarding with AF_XDF.
+- **Wire-speed L3 routing & NAT (`S1` FDO):** IPv4 and IPv6 TCP/UDP routing, NAT44, NAT66, and DNAT hit `9.42 / 9.29 Gbit/s` one-way (`18.4 / 18.1 Gbit/s` bidirectional at MTU 1500; `18.8 Gbit/s` at MTU 9000). Small-packet rate reaches `6.08 Mpps` (IPv4) and `6.40 Mpps` (IPv6) at 64 B.
+- **Single-pass VLAN, PPPoE & L2 Bridge offload:** FMan handles 802.1Q VLAN pop/push/translate, PPPoE encap/decap, stacked `NAT + PPPoE + VLAN` (`9.34 Gbit/s` up/down), and L2 bridge MAC-pair forwarding (`18.2 Gbit/s` bidirectional).
+- **Inline IPsec ESP & WireGuard Fast Path (`WGFP`):** Tunnel-mode IPsec ESP crosses QMan `DCP2` and CAAM SEC without CPU forwarding (`4.14 to 4.16 Gbit/s`, [`plans/FDO-IPSEC-OFFLOAD-PLAN.md`](plans/FDO-IPSEC-OFFLOAD-PLAN.md)). `WGFP` pairs `sk_buff`-free DPAA1 queues with 4-core ARM64 NEON SIMD (`4.70 to 4.77 Gbit/s`, [`plans/FDO-WIREGUARD-FASTPATH-PLAN.md`](plans/FDO-WIREGUARD-FASTPATH-PLAN.md)).
+- **QMan CEETM Hardware QoS & FMan Policer:** Hardware egress shaping runs at `9.42 Gbit/s` with frame-mode WRED (`0.43 ms` loaded latency), 8-CQ WBFS fair queuing, and `srTCM`/`trTCM` ingress policing ([`plans/FDO-QOS-CEETM-PLAN.md`](plans/FDO-QOS-CEETM-PLAN.md)).
+- **300k-Flow DDR Scaling & IPFIX Telemetry:** DDR-backed `ehash` tables hold `303,104` active flows at `3 Mpps` with `0.0044%` loss ([`plans/FDO-FLOW-SCALING-PLAN.md`](plans/FDO-FLOW-SCALING-PLAN.md)). `fdo-ipfix-exporter` streams RFC 7011 counters with `0.000%` drift ([`plans/FDO-SILICON-TELEMETRY-PLAN.md`](plans/FDO-SILICON-TELEMETRY-PLAN.md)).
+- **Coexisting `AF_XDP` Zero-Copy for VPP (`S2`):** XSK-backed BMan pools and dedicated QMan channels let FD.io VPP forward `5.4 to 9.3 Gbit/s` TCP on `eth3`/`eth4` on one core while `eth0`..`eth2` stay in Linux or FDO ([`plans/VPP.md`](plans/VPP.md)).
 
-# 3.1 A Modern DPAA1 Driver
-
-An ongoing effort modernises the mainline DPAA1 driver into a single shared kernel binary (consumed in different runtime modes — kernel `default`, `vpp` AF_XDP, `ask` offload, all shipping in one image) with HW-accelerated AF_XDP and four FMan/QMan hardware offloads. Full design and per-milestone status: [specs/dpaa1-afxdp-modernization-spec.md](specs/dpaa1-afxdp-modernization-spec.md).
-
-**Shipping and board-validated today:**
-
-- **Flavor-ops abstraction (M0)** — per-`dpaa_priv` ops tables, RCU-NULL-safe; byte-identical to mainline when no flavor module is loaded.
-- **AF_XDP zero-copy plumbing (M1–M3-3)** — `ndo_xsk_wakeup`, XSK-backed BMan pool, per-CPU NAPI + dedicated QMan channels per qband, cluster-aware pinning. Driver proven to drop **0%** at line rate; ~5.57 Gbit/s aggregate RX measured (bottleneck is the single userspace receiver, not the NIC).
-- **HW capability layer** — FMan PCD caps live-probed (`0x17` = CC HM POL PARSER on ucode 210).
-- **HM VLAN-strip offload (M3-3c)** — live on hardware (`ethtool -k` → `rx-vlan-offload: on`).
-- **Policer + CEETM scaffolds (M3-3d/e)** — install/stub APIs compiled in and cap-probed, stable contracts for the VyOS CLI consumers.
-
-**What remains for a feature-complete driver** (see the spec's "What remains for a complete DPAA1 driver" table):
-
-- **Two real kernel forward-ports** — the FMan PCD subsystem (unblocks CC steering and the productive HM/Policer datapaths) and the QMan-CEETM driver (~4500 LOC, absent from mainline 6.18, needed for HW egress shaping).
-- **Non-kernel glue** — vyos-1x CLI consumers for HM/Policer/CEETM, a traffic generator for the functional datapath gates, and a multi-core receiver to record the literal ≥7 Gbps figure.
-
-No further *architectural* work is required — the ops abstraction and capability layer already accommodate every remaining consumer.
+For open milestones beyond vendor parity, see **[`plans/FDO-MASTER-PLAN.md`](plans/FDO-MASTER-PLAN.md)**.

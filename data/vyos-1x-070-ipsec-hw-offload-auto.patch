@@ -2,11 +2,11 @@ From: Miha Kralj <miha.kralj@outlook.com>
 Subject: [PATCH] ipsec: let site-to-site tunnels use hardware ESP offload
 
 strongSwan's "auto" asks the port of the local address for esp-hw-offload and
-uses software if the port or the driver refuses. ask.ko offers it only with
-ask.ipsec=1, and only for ports with "offload ipv4".
+uses software if the port or the driver refuses. fdo.ko offers it only with
+fdo.ipsec=1, and only for ports with "offload ipv4".
 
 diff --git a/data/templates/ipsec/swanctl/peer.j2 b/data/templates/ipsec/swanctl/peer.j2
-index f38291866..db9da0450 100644
+index f382918..db9da04 100644
 --- a/data/templates/ipsec/swanctl/peer.j2
 +++ b/data/templates/ipsec/swanctl/peer.j2
 @@ -113,6 +113,8 @@
@@ -27,7 +27,7 @@ index f38291866..db9da0450 100644
                  start_action = none
  {%         elif peer_conf.connection_type is vyos_defined('initiate') %}
 diff --git a/smoketest/scripts/cli/test_vpn_ipsec.py b/smoketest/scripts/cli/test_vpn_ipsec.py
-index 87ca56aed..b662211e7 100755
+index 8b77ae3..918956f 100755
 --- a/smoketest/scripts/cli/test_vpn_ipsec.py
 +++ b/smoketest/scripts/cli/test_vpn_ipsec.py
 @@ -581,6 +581,7 @@ def test_site_to_site_vti(self):

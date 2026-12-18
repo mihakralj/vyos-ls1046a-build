@@ -16,7 +16,7 @@ path — only **Frame Descriptors** (FDs) do.
 - All accelerators (NICs, crypto) are abstracted into **enqueue/dequeue operations** on QMan. There
   is no per-device datapath driver — there is one QMan portal driver, and blocks talk through queues.
 - A **network flow** is a series of packets sharing processing + ordering requirements. Software
-  picks the granularity freely: a broad class (all TCP) or a single 5-tuple session (what ASK2 does).
+  picks the granularity freely: a broad class (all TCP) or a single 5-tuple session (what FDO does).
 - DPAA is **not all-or-nothing.** Legacy/software classification can coexist with hardware queueing;
   you can offload just the parts that pay off.
 - Two offload categories:
@@ -167,22 +167,22 @@ sequenceDiagram
     F->>W: 10b. transmit from mEMAC, release buffers to BMan
 ```
 
-**The ASK2 fast path collapses steps 4–9:** when the PCD classifies a flow directly to an egress FQ
+**The FDO fast path collapses steps 4–9:** when the PCD classifies a flow directly to an egress FQ
 (with inline NAT/TTL/checksum via `FORWARD_FQ_WITH_MANIP`, and optionally a SEC dequeue via DCP2),
 the CPU is **bypassed entirely**. The CPU only sees the *first* packet of a flow (slow path), then
-`ask.ko` programs a CC-table row so subsequent packets stay in silicon. That is the whole point of
+`fdo.ko` programs a flow entry so subsequent packets stay in silicon. That is the whole point of
 the architecture — see [`fman-pcd.md`](fman-pcd.md).
 
 ---
 
-## 6. Why this matters for ASK2
+## 6. Why this matters for FDO
 
 - The FD's **STATUS/CMD** and **compound-frame** semantics are how SEC results come back — relevant
   to `0001-caam-qi-share` and the xfrm packet-mode path.
 - The **16-SG-entry / no-compound** FMan limit shapes how large frames and crypto pairs are handled.
-- **ICID isolation** is why ASK2 doesn't (and can't) forge DMA contexts from software — it programs
+- **ICID isolation** is why FDO doesn't (and can't) forge DMA contexts from software — it programs
   classification, and the silicon enforces the StreamID.
-- The **enqueue/dequeue-everywhere** model is why ASK2 needs *no* new datapath driver: it reprograms
+- The **enqueue/dequeue-everywhere** model is why FDO needs *no* new datapath driver: it reprograms
   the PCD's FQID selection and the CC action, and the existing QMan/BMan/FMan plumbing carries it.
 
 ---

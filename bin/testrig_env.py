@@ -35,6 +35,18 @@ def load():
     for key, value in os.environ.items():
         if value:
             settings[key] = value
+    for new_key, old_key in (
+        ("FDO_DUT", "ASK2_DUT"),
+        ("FDO_KIND", "ASK2_KIND"),
+        ("RIG_FDO_JUMBO_TOKEN", "RIG_ASK2_JUMBO_TOKEN"),
+        ("PARITY_FDO_COLD_BOOT_ID", "PARITY_ASK2_COLD_BOOT_ID"),
+    ):
+        new_val = settings.get(new_key, "")
+        old_val = settings.get(old_key, "")
+        if new_val and old_val and new_val != old_val:
+            raise ValueError(f"Conflicting {new_key}={new_val!r} and {old_key}={old_val!r}")
+        if not new_val and old_val:
+            settings[new_key] = old_val
     settings["_FILE"] = path
     return settings
 

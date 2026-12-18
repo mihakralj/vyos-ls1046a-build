@@ -1,13 +1,12 @@
 diff --git a/src/conf_mode/firewall.py b/src/conf_mode/firewall.py
-index da385b0..e1f2a3c 100755
+index 3950a63..c4f2e01 100644
 --- a/src/conf_mode/firewall.py
 +++ b/src/conf_mode/firewall.py
-@@ -527,6 +527,44 @@ def verify(firewall):
- 
+@@ -574,6 +574,44 @@ def verify(firewall):
                  for ifname in interfaces:
                      verify_hardware_offload(ifname)
  
-+    # LS1046A ASK2 (2026-08-21): a `global-options state-policy established`
++    # LS1046A FDO (2026-08-21): a `global-options state-policy established`
 +    # (or `related`) with action `accept` compiles to a
 +    # VYOS_STATE_POLICY_<HOOK> chain that is JUMPed FIRST in the forward hook
 +    # and terminates traversal (accept verdict) for every established/related

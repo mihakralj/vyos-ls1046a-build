@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Host gate for ASK2 G7 Track 0 (D8) Suricata/NFQUEUE silent-bypass guard
-and ask-check scope banner contract."""
+"""Host gate for FDO G7 Track 0 (D8) Suricata/NFQUEUE silent-bypass guard
+and fdo-check scope banner contract."""
 
 import ast
 import importlib.util
@@ -15,10 +15,10 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GUARD_SRC = ROOT / 'data/vyos-1x-files/python/vyos/ask_inspection_guard.py'
+GUARD_SRC = ROOT / 'data/vyos-1x-files/python/vyos/fdo_inspection_guard.py'
 SHOW_OFFLOAD_SRC = ROOT / 'data/vyos-1x-files/src/op_mode/show_offload.py'
 PATCH_062 = ROOT / 'data/vyos-1x-062-suricata-offload-bypass-guard.patch'
-ASK_CHECK = ROOT / 'board/scripts/ask-check'
+FDO_CHECK = ROOT / 'board/scripts/fdo-check'
 VYOS1X_REPO = Path(os.environ.get('VYOS1X_REPO', '/mnt/builds/vyos-1x'))
 PINNED_COMMIT = re.search(
     r'^VYOS1X_COMMIT=([0-9a-f]{40})$',
@@ -35,7 +35,7 @@ def load_guard_module():
     vyos_pkg.ConfigError = FakeConfigError
     sys.modules['vyos'] = vyos_pkg
 
-    spec = importlib.util.spec_from_file_location('vyos.ask_inspection_guard', GUARD_SRC)
+    spec = importlib.util.spec_from_file_location('vyos.fdo_inspection_guard', GUARD_SRC)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod, FakeConfigError
@@ -65,7 +65,7 @@ def test_guard_logic():
         'br1': {'member': {'interface': {'eth1': {}}}},
     }
 
-    # --- Combination A: Passive Suricata vs ASK2 hardware offload ---
+    # --- Combination A: Passive Suricata vs FDO hardware offload ---
     # 1. Direct ethernet offload conflict rejected
     assert_raises(
         ConfigError,
@@ -309,19 +309,26 @@ def test_guard_logic():
     )
     assert any('WARNING:' in l and 'allow-queue-offload-bypass' in l for l in q_lines), q_lines
 
-    print('PASS [1]: ask_inspection_guard unit tests (14 scenarios)')
+    print('PASS [1]: fdo_inspection_guard unit tests (14 scenarios)')
 
 
-def test_ask_check_banner():
-    text = ASK_CHECK.read_text()
-    hw_m = re.search(r"hardware scope:.*", text)
-    sw_m = re.search(r"software fallback:.*", text)
-    assert hw_m and sw_m, 'Missing hardware scope / software fallback lines in ask-check'
-    assert 'bridge' in hw_m.group(0), hw_m.group(0)
-    assert 'NAT44' in hw_m.group(0), hw_m.group(0)
-    assert not re.search(r'\bbridge\b', sw_m.group(0)), f'bridge still in software fallback: {sw_m.group(0)}'
-    assert re.search(r'\bIPsec\b', sw_m.group(0)), f'IPsec missing from software fallback: {sw_m.group(0)}'
-    print('PASS [2]: ask-check scope banner contract')
+def test_fdo_check_banner():
+    text = FDO_CHECK.read_text()
+    hw_lines = re.findall(r"hardware scope:.*", text)
+    sw_lines = re.findall(r"software fallback:.*", text)
+    assert len(hw_lines) >= 2 and len(sw_lines) >= 2, (
+        'Missing hardware scope / software fallback lines in fdo-check'
+    )
+    for hw in hw_lines:
+        assert 'bridge' in hw, hw
+        assert 'NAT44' in hw, hw
+    for sw in sw_lines:
+        assert not re.search(r'\bbridge\b', sw), f'bridge still in software fallback: {sw}'
+    # ipsec=Y branch puts IPsec in hardware scope; else branch puts IPsec in software fallback
+    assert re.search(r'\bIPsec\b', hw_lines[0]), f'IPsec missing from ipsec=Y hardware scope: {hw_lines[0]}'
+    assert not re.search(r'\bIPsec\b', sw_lines[0]), f'IPsec unexpectedly in ipsec=Y software fallback: {sw_lines[0]}'
+    assert re.search(r'\bIPsec\b', sw_lines[1]), f'IPsec missing from ipsec!=Y software fallback: {sw_lines[1]}'
+    print('PASS [2]: fdo-check scope banner contract')
 
 
 def test_patch_stack_apply_and_syntax():
@@ -368,7 +375,7 @@ def test_patch_stack_apply_and_syntax():
             'src/conf_mode/firewall.py',
             'src/conf_mode/interfaces_ethernet.py',
             'src/conf_mode/interfaces_bridge.py',
-            'python/vyos/ask_inspection_guard.py',
+            'python/vyos/fdo_inspection_guard.py',
             'src/op_mode/show_offload.py',
         ):
             p = tmp / rel
@@ -392,9 +399,9 @@ def test_patch_stack_apply_and_syntax():
 
 def main():
     test_guard_logic()
-    test_ask_check_banner()
+    test_fdo_check_banner()
     test_patch_stack_apply_and_syntax()
-    print('OK: G7 Track 0 Suricata/NFQUEUE bypass guard + ask-check banner gate PASS')
+    print('OK: G7 Track 0 Suricata/NFQUEUE bypass guard + fdo-check banner gate PASS')
 
 
 if __name__ == '__main__':

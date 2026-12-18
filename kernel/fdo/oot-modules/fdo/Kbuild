@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# FDO - out-of-tree kernel module Kbuild
+#
+# Compiles into a single fdo.ko containing the genl family registration
+# and all FDO offload subsystems.
+
+ccflags-y += -I$(src)/include
+ccflags-y += -I$(src)/include/uapi
+
+# KUnit harness builds: ci-build.sh passes CONFIG_NET_FDO_KUNIT_TEST on the
+# make command line (the OOT Kconfig is inert for M= builds). Only then is
+# FDO_KUNIT_EXPORTS defined, which flips in the conditional
+# EXPORT_SYMBOL_GPL()s the separate fdo_kunit.ko links against (the suite
+# pins internals: the key builders, intent lowering, the flow lifecycle and
+# the PCD handle getter). Production fdo.ko is compiled without the define,
+# so its export surface is byte-identical to before.
+ifeq ($(origin CONFIG_NET_FDO_KUNIT_TEST),command line)
+ccflags-y += -DFDO_KUNIT_EXPORTS
+endif
+
+# Bring-up debugfs (B2 l2 verbs etc.): ci-build.sh passes
+# CONFIG_NET_FDO_DEBUG_FS=y on the command line only for KUNIT debug builds.
+ifeq ($(origin CONFIG_NET_FDO_DEBUG_FS),command line)
+ccflags-y += -DCONFIG_NET_FDO_DEBUG_FS
+endif
+
+obj-$(CONFIG_NET_FDO) += fdo.o
+
+fdo-y := \
+	fdo_main.o \
+	fdo_genl.o \
+	fdo_genl_attr.o \
+	fdo_hw.o \
+	fdo_flow.o \
+	fdo_flow_offload.o \
+	fdo_vlan_cc.o \
+	fdo_xfrm.o \
+	fdo_caam.o \
+	fdo_bridge.o \
+	fdo_neigh.o \
+	fdo_op.o \
+	fdo_stats.o \
+	fdo_align.o \
+	fdo_debugfs.o
+
+# KUnit test harness. Built as a SEPARATE module (fdo_kunit.ko) only when
+# CONFIG_NET_FDO_KUNIT_TEST is set, so the production fdo.ko stays free
+# of test code. See tests/Kbuild for the subdirectory build rules and
+# tests/fdo_test_main.c for the suite registration entry point.
+obj-$(CONFIG_NET_FDO_KUNIT_TEST) += tests/

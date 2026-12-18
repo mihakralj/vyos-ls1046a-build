@@ -15,7 +15,7 @@ Design (frozen in plans/LED-DAEMON.md Part 2):
     per second, converted to frames/s via delta-over-interval, and
     log10-mapped over a frame-rate curve (1 kfps floor -> 3 Mfps ceiling).
     The FMan counts every frame it moves, so this tracks load whether a
-    frame is forwarded by the Linux kernel OR by the ASK/FMan hardware
+    frame is forwarded by the Linux kernel OR by the FDO/FMan hardware
     classifier — the latter bypasses kernel netdev byte counters entirely,
     so the old sysfs-bytes source read idle at full hardware line rate.
 
@@ -68,7 +68,7 @@ STEP_CLAMP = 2             # max step change per tick (surge idle->saturated ~= 
 # Primary throughput source: the FMan QMI enqueue/dequeue TOTAL FRAME
 # counters. These count every frame that crosses the FMan<->QMan boundary,
 # so they track load whether a frame is forwarded by the Linux kernel OR by
-# the ASK/FMan hardware classifier (which bypasses kernel netdev counters
+# the FDO/FMan hardware classifier (which bypasses kernel netdev counters
 # entirely). This is the only signal that reflects hardware-offloaded load.
 #   /sys/kernel/debug/fman_pcd/<N>/dcsr/qmi_err : fmqm_etfc / fmqm_dtfc
 # Both are 32-bit registers (wrap at 2^32) reported as unsigned decimal.
@@ -291,7 +291,7 @@ def sample_qmi_frames() -> int:
 
 def sample_port_bytes() -> dict[str, int]:
     """Fallback: {ifc: rx_bytes+tx_bytes} per interface (kernel-forwarded
-    traffic only; blind to ASK hardware offload). A missing interface yields
+    traffic only; blind to FDO hardware offload). A missing interface yields
     -1 (skipped by the caller)."""
     out: dict[str, int] = {}
     for ifc in INTERFACES:

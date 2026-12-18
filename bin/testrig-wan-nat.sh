@@ -6,7 +6,7 @@ token=${2:-}
 case "$token" in *[!0-9a-f]*|'') echo "ERROR: invalid WAN NAT token" >&2; exit 2;; esac
 [ "${#token}" -eq 32 ] || { echo "ERROR: invalid WAN NAT token" >&2; exit 2; }
 table="vwn$token"
-owner="ask2-wan-$token"
+owner="fdo-wan-$token"
 
 delete_owned() {
     family=$1

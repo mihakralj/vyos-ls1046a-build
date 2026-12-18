@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host gate for F-324 (G5b full mixed-profile Bridge IRB) and ask.ko G5b wiring.
+"""Host gate for F-324 (G5b full mixed-profile Bridge IRB) and fdo.ko G5b wiring.
 
 Verifies:
   1. F_324.py applies cleanly on top of F_323.py and is idempotent on re-run.
@@ -22,8 +22,8 @@ Verifies:
      - Detach after MAC updates restores original cold-boot prev_code (all
        zeros), clears KG scheme to LS1046A reset defaults, zeroes MURAM row,
        and frees the DDR ehash table.
-  4. Static source gates for ask.ko G5b integration (ask_hw.c, ask_bridge.c,
-     ask_genl.c, ask_flow_offload.c).
+  4. Static source gates for fdo.ko G5b integration (fdo_hw.c, fdo_bridge.c,
+     fdo_genl.c, fdo_flow_offload.c).
 """
 
 import os
@@ -519,34 +519,34 @@ int main(void) {
     print(run.stdout.strip())
 
 
-def check_ask_sources():
-    hw_c = (ROOT / "kernel/ask/oot-modules/ask/ask_hw.c").read_text()
-    br_c = (ROOT / "kernel/ask/oot-modules/ask/ask_bridge.c").read_text()
-    fl_c = (ROOT / "kernel/ask/oot-modules/ask/ask_flow_offload.c").read_text()
-    gn_c = (ROOT / "kernel/ask/oot-modules/ask/ask_genl.c").read_text()
+def check_fdo_sources():
+    hw_c = (ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c").read_text()
+    br_c = (ROOT / "kernel/fdo/oot-modules/fdo/fdo_bridge.c").read_text()
+    fl_c = (ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c").read_text()
+    gn_c = (ROOT / "kernel/fdo/oot-modules/fdo/fdo_genl.c").read_text()
 
     required = [
-        ("ask_hw.c", hw_c, "ask_hw_port_l2_only"),
-        ("ask_hw.c", hw_c, "ask_hw_l2_class_attach"),
-        ("ask_hw.c", hw_c, "ask_hw_l2_class_detach"),
-        ("ask_hw.c", hw_c, "ask_hw_g4_pause_port"),
-        ("ask_hw.c", hw_c, "ask_hw_g4_resume_port"),
-        ("ask_hw.c", hw_c, "ask_hw_g4_detach_port"),
-        ("ask_hw.c", hw_c, "fman_pcd_fe_class_flow_del_identified"),
-        ("ask_hw.c", hw_c, "fman_pcd_fe_class_flow_get_stats_identified"),
-        ("ask_hw.c", hw_c, "fman_pcd_fe_class_update_macs"),
-        ("ask_bridge.c", br_c, "ask_bridge_port_wants_l2_class"),
-        ("ask_bridge.c", br_c, "ask_bridge_sync_port_class"),
-        ("ask_bridge.c", br_c, "ask_bridge_sync_classes_rtnl"),
-        ("ask_bridge.c", br_c, "vlan_dev_real_dev(v) == in"),
-        ("ask_bridge.c", br_c, "NETDEV_CHANGEADDR"),
-        ("ask_genl.c", gn_c, "ask_bridge_sync_port_class"),
-        ("ask_flow_offload.c", fl_c, "netif_is_bridge_master"),
-        ("ask_flow_offload.c", fl_c, "ask_devchg_queue_bridge_lowers"),
+        ("fdo_hw.c", hw_c, "fdo_hw_port_l2_only"),
+        ("fdo_hw.c", hw_c, "fdo_hw_l2_class_attach"),
+        ("fdo_hw.c", hw_c, "fdo_hw_l2_class_detach"),
+        ("fdo_hw.c", hw_c, "fdo_hw_g4_pause_port"),
+        ("fdo_hw.c", hw_c, "fdo_hw_g4_resume_port"),
+        ("fdo_hw.c", hw_c, "fdo_hw_g4_detach_port"),
+        ("fdo_hw.c", hw_c, "fman_pcd_fe_class_flow_del_identified"),
+        ("fdo_hw.c", hw_c, "fman_pcd_fe_class_flow_get_stats_identified"),
+        ("fdo_hw.c", hw_c, "fman_pcd_fe_class_update_macs"),
+        ("fdo_bridge.c", br_c, "fdo_bridge_port_wants_l2_class"),
+        ("fdo_bridge.c", br_c, "fdo_bridge_sync_port_class"),
+        ("fdo_bridge.c", br_c, "fdo_bridge_sync_classes_rtnl"),
+        ("fdo_bridge.c", br_c, "vlan_dev_real_dev(v) == in"),
+        ("fdo_bridge.c", br_c, "NETDEV_CHANGEADDR"),
+        ("fdo_genl.c", gn_c, "fdo_bridge_sync_port_class"),
+        ("fdo_flow_offload.c", fl_c, "netif_is_bridge_master"),
+        ("fdo_flow_offload.c", fl_c, "fdo_devchg_queue_bridge_lowers"),
     ]
     missing = [f"{fn}: missing {sym}" for fn, src, sym in required if sym not in src]
-    assert not missing, "ask.ko G5b static gate failed:\n  " + "\n  ".join(missing)
-    print(f"ask.ko G5b static gates: {len(required)}/{len(required)} OK")
+    assert not missing, "fdo.ko G5b static gate failed:\n  " + "\n  ".join(missing)
+    print(f"fdo.ko G5b static gates: {len(required)}/{len(required)} OK")
 
 
 def main():
@@ -555,7 +555,7 @@ def main():
     tmp = apply_f323_and_f324(tree)
     try:
         run_asan_harness(tmp)
-        check_ask_sources()
+        check_fdo_sources()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS: test-f324-g5b-fixup.py")

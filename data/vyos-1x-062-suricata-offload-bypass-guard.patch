@@ -1,5 +1,5 @@
 diff --git a/interface-definitions/include/firewall/global-options.xml.i b/interface-definitions/include/firewall/global-options.xml.i
-index 9cbdcc99b..a14a4b2bb 100644
+index 9cbdcc9..a14a4b2 100644
 --- a/interface-definitions/include/firewall/global-options.xml.i
 +++ b/interface-definitions/include/firewall/global-options.xml.i
 @@ -188,6 +188,12 @@
@@ -16,7 +16,7 @@ index 9cbdcc99b..a14a4b2bb 100644
        <properties>
          <help>Policy for handling IPv4 packets with source route option</help>
 diff --git a/interface-definitions/service_suricata.xml.in b/interface-definitions/service_suricata.xml.in
-index e0159e2ba..746f88dea 100644
+index e0159e2..746f88d 100644
 --- a/interface-definitions/service_suricata.xml.in
 +++ b/interface-definitions/service_suricata.xml.in
 @@ -9,6 +9,12 @@
@@ -33,23 +33,23 @@ index e0159e2ba..746f88dea 100644
              <properties>
                <help>Address group name</help>
 diff --git a/src/conf_mode/firewall.py b/src/conf_mode/firewall.py
-index fd80dcb8a..fd5c7ba42 100644
+index c641d5a..e1c7802 100644
 --- a/src/conf_mode/firewall.py
 +++ b/src/conf_mode/firewall.py
 @@ -18,6 +18,10 @@
  from glob import glob
  
  from sys import exit
-+from vyos.ask_inspection_guard import (
++from vyos.fdo_inspection_guard import (
 +    verify_queue_offload_guard,
 +    verify_suricata_offload_guard,
 +)
  from vyos.base import Warning
  from vyos.config import Config
  from vyos.configdict import is_node_changed
-@@ -205,6 +209,27 @@ def get_config(config=None):
+@@ -206,6 +210,27 @@ def get_config(config=None):
  
-     firewall['ask_auto_flowtable'] = get_ask_auto_flowtable(conf, firewall)
+     firewall['fdo_auto_flowtable'] = get_fdo_auto_flowtable(conf, firewall)
  
 +    # G7 Track 0 (D8): snapshot Suricata, ethernet, and bridge state for
 +    # commit-time silent-bypass validation.
@@ -75,8 +75,8 @@ index fd80dcb8a..fd5c7ba42 100644
      return firewall
  
  def verify_jump_target(firewall, hook, jump_target, family, recursive=False):
-@@ -608,6 +633,20 @@ def verify(firewall):
-     for ifname in sorted(set(sum(firewall.get('ask_auto_flowtable', {}).values(), []))):
+@@ -615,6 +640,20 @@ def verify(firewall):
+     for ifname in sorted(set(sum(firewall.get('fdo_auto_flowtable', {}).values(), []))):
          verify_hardware_offload(ifname)
  
 +    # G7 Track 0 (D8): reject silent inspection bypass combinations unless the
@@ -97,14 +97,14 @@ index fd80dcb8a..fd5c7ba42 100644
          for flowtable, flowtable_conf in firewall['flowtable'].items():
              if 'interface' not in flowtable_conf:
 diff --git a/src/conf_mode/interfaces_bridge.py b/src/conf_mode/interfaces_bridge.py
-index e25880c99..6b8af48a5 100644
+index e25880c..53d32a0 100644
 --- a/src/conf_mode/interfaces_bridge.py
 +++ b/src/conf_mode/interfaces_bridge.py
 @@ -14,6 +14,10 @@
  
  from sys import exit
  
-+from vyos.ask_inspection_guard import (
++from vyos.fdo_inspection_guard import (
 +    verify_queue_offload_guard,
 +    verify_suricata_offload_guard,
 +)
@@ -165,18 +165,18 @@ index e25880c99..6b8af48a5 100644
      verify_vrf(bridge)
      verify_mtu_ipv6(bridge)
 diff --git a/src/conf_mode/interfaces_ethernet.py b/src/conf_mode/interfaces_ethernet.py
-index b706be81d..8458f21ad 100644
+index 9e25055..594aa20 100644
 --- a/src/conf_mode/interfaces_ethernet.py
 +++ b/src/conf_mode/interfaces_ethernet.py
 @@ -16,6 +16,7 @@
  
  from sys import exit
  
-+from vyos.ask_inspection_guard import verify_suricata_offload_guard
++from vyos.fdo_inspection_guard import verify_suricata_offload_guard
  from vyos.base import Warning
  from vyos.config import Config
  from vyos.configdep import set_dependents
-@@ -263,6 +264,38 @@ def get_config(config=None):
+@@ -267,6 +268,38 @@ def get_config(config=None):
          if {'ipv4', 'ipv6'} & set(tmp):
              set_dependents('firewall', conf)
  
@@ -215,9 +215,9 @@ index b706be81d..8458f21ad 100644
      for node, key in {
          'disable-flow-control': 'flow_control_changed',
          'ring-buffer': 'ring_buffer_changed',
-@@ -414,6 +447,13 @@ def verify_offload(ethernet: dict, ethtool: Ethtool):
+@@ -420,6 +453,13 @@ def verify_offload(ethernet: dict, ethtool: Ethtool):
              raise ConfigError(
-                 f'Interface {ifname} cannot be configured for ASK offload while assigned to VPP!'
+                 f'Interface {ifname} cannot be configured for FDO offload while assigned to VPP!'
              )
 +        if 'disable' not in ethernet:
 +            verify_suricata_offload_guard(
@@ -230,14 +230,14 @@ index b706be81d..8458f21ad 100644
          # is management by convention; offloading it is the operator's choice.
          if ifname not in ('eth0', 'eth1', 'eth2', 'eth3', 'eth4'):
 diff --git a/src/conf_mode/service_suricata.py b/src/conf_mode/service_suricata.py
-index 25c9dea7c..7b3136e15 100644
+index 25c9dea..98c61bb 100644
 --- a/src/conf_mode/service_suricata.py
 +++ b/src/conf_mode/service_suricata.py
 @@ -16,6 +16,7 @@
  
  from sys import exit
  
-+from vyos.ask_inspection_guard import verify_suricata_offload_guard
++from vyos.fdo_inspection_guard import verify_suricata_offload_guard
  from vyos.base import Warning
  from vyos.config import Config
  from vyos.template import render
@@ -246,7 +246,7 @@ index 25c9dea7c..7b3136e15 100644
                                      get_first_key=True, with_recursive_defaults=True)
  
 +    # G7 Track 0 (D8): snapshot offload/flowtable/bridge state for commit-time
-+    # silent-bypass validation against ASK2 hardware offload.
++    # silent-bypass validation against FDO hardware offload.
 +    suricata['_g7_ethernet'] = conf.get_config_dict(
 +        ['interfaces', 'ethernet'],
 +        key_mangling=('-', '_'),

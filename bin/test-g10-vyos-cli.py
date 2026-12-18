@@ -8,7 +8,7 @@ patched files, and exercises:
      - clsact coexistence (uses clsact + ingress when legacy ingress qdisc is
        absent; preserves parent ffff: when legacy ingress qdisc exists)
      - A460 L2 MTU padding (+14 B Ethernet header) when peak-bandwidth is set
-     - preserves hw-tc-offload when ASK2 offload, explicit hw-tc-offload, or
+     - preserves hw-tc-offload when FDO offload, explicit hw-tc-offload, or
        in_hw tc filters (e.g. Phase 3 DSCP) are present
   2. vyos-1x-061 (TrafficShaper._update_offload + src/conf_mode/qos.py):
      - Phase 5a hardware WRED rendering (queue-type random-detect -> tc red
@@ -300,11 +300,11 @@ def test_025_ingress_policer(tree: Path):
     assert len(add2) == 1 and "parent ffff:" in add2[0], f"expected parent ffff:, got {add2}"
     assert not any("clsact" in c for c in f2.cmds), f"should not add clsact over legacy ingress: {f2.cmds}"
 
-    # 3. Deleting policer while ASK2 offload is enabled MUST NOT disable hw-tc-offload
+    # 3. Deleting policer while FDO offload is enabled MUST NOT disable hw-tc-offload
     f3 = FakeIf("eth3")
     fn(f3, {"offload": {"ipv4": {}}})
     assert not any("hw-tc-offload off" in c for c in f3.cmds), (
-        f"must not disable hw-tc-offload when ASK2 ipv4 offload is active: {f3.cmds}"
+        f"must not disable hw-tc-offload when FDO ipv4 offload is active: {f3.cmds}"
     )
 
     # 4. Deleting policer while Phase 3 DSCP in_hw egress filter exists MUST NOT disable hw-tc-offload

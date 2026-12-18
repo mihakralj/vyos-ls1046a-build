@@ -1,13 +1,13 @@
 #!/bin/bash
-# testrig-concurrent.sh: P4 concurrent eth3<->eth4 load on the ASK2 DUT.
+# testrig-concurrent.sh: P4 concurrent eth3<->eth4 load on the FDO DUT.
 # Baseline: gen1 -> gen2 alone. Then iperf3 --bidir (both directions at once, 4 streams
 # each) for DUR s. Pass: each direction >= MIN_FRAC of the single-direction rate, hardware
-# hits grow, MURAM returns to baseline, no kernel errors, ask-check clean.
+# hits grow, MURAM returns to baseline, no kernel errors, fdo-check clean.
 #   bin/testrig-concurrent.sh      (hosts and key from bin/testrig-env.sh)
 # Never run while the A8 soak owns the rig.
 set -u
 . "$(dirname "$0")/testrig-env.sh"
-DUT=${DUT:-$(rig_dut ask2)} || exit 2
+DUT=${DUT:-$(rig_dut fdo)} || exit 2
 rig_require GEN1
 DUR=${DUR:-30}; MIN_FRAC=${MIN_FRAC:-0.90}
 GEN2_IP=${GEN2_IP:-10.99.2.113}; SRC_IP=${SRC_IP:-10.99.1.112}
@@ -53,6 +53,6 @@ done
 sleep 3
 chk muram-after "$(used)" "$BASE"
 chk kernel-errors "$(kerr)" "$K0"
-d "sudo ask-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
+d "sudo fdo-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
 rm -f /tmp/conc.out
 echo "RESULT concurrent failures=$fail"; exit $((fail>0))

@@ -1,31 +1,20 @@
 # Changelog — VyOS LS1046A build
-**Version 1.0.0** · 2026-06-09 · HADS 1.0.0
+**Version 1.0.0** · 2026-06-09
 
 ---
 
-## AI READING INSTRUCTION
+## 1. Scope & Conventions
 
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
----
-
-## 1. SCOPE & CONVENTIONS
-
-**[SPEC]**
 - All notable changes to the VyOS LS1046A build.
 - Forked from `huihuimoe/vyos-arm64-build` (https://github.com/huihuimoe/vyos-arm64-build), specialized for the LS1046A board (NXP LS1046A).
-- This document is version history; entries below are preserved in chronological (newest-first) order — each is a factual `[SPEC]`-class record of what changed in that release.
+- This document is version history; entries below are preserved in chronological (newest-first) order — each is a factual record of what changed in that release.
 
-**[NOTE]**
 Entries are factual. The humor is in the bugs.
 
 ---
 
-## 2. CHANGELOG
+## 2. Changelog
 
-**[SPEC]**
 Historical change records, newest first. Subheadings (Fixed / Added / Improved / Changed / Removed) are preserved per release.
 
 ### 2.1 Unreleased
@@ -35,7 +24,7 @@ Changes on `dpaa1` since release `2026.12.07-2151-frontier`. Test build: `2026.1
 **Fixed**
 - **Kernel crashes while VPP owns a port.** VPP's wakeup could process another CPU's packet queue, and adding a second port could switch VPP to an unsafe copy mode. VPP ports now use zero-copy or the commit fails.
 - **SFP+ port showed link without a partner (#54).** Patch 4005 forced the link up and is removed. Stuck or flapping 10G lanes are now reset automatically (#53, #55).
-- **VPP was accepted on a port with ASK offload.** The commit is now refused before anything changes, also for members of a hardware flowtable.
+- **VPP was accepted on a port with FDO offload.** The commit is now refused before anything changes, also for members of a hardware flowtable.
 - **Deleting `vpn ipsec` together with its VTI interface blocked the commit for 90 seconds** and left strongSwan in a failed state.
 - **Commits failed with "Configuration system temporarily locked"** when the fan daemon held the lock.
 - **`service https api mcp` did not start,** because the image contained the wrong HTTP API package.
@@ -53,7 +42,7 @@ Changes on `dpaa1` since release `2026.12.07-2151-frontier`. Test build: `2026.1
 ### 2.1.1 Released after 2026.03.21-2144-rolling
 
 **Added**
-- **Factory default enables ASK2 offload (2026-10-16, `c84499e5`).** Fresh installs and live boots get `offload ipv4 ipv6` on eth1–eth4 (not eth0, the management port), a hardware flowtable `FT` over eth1–eth4 with `hardware-offload-delay 500`, and IPv4/IPv6 forward rule 10 → `offload`. `add system image` keeps the existing config.
+- **Factory default enables FDO (formerly ASK2) offload (2026-10-16, `c84499e5`).** Fresh installs and live boots get `offload ipv4 ipv6` on eth1–eth4 (not eth0, the management port), a hardware flowtable `FT` over eth1–eth4 with `hardware-offload-delay 500`, and IPv4/IPv6 forward rule 10 → `offload`. `add system image` keeps the existing config.
 - **`caam-check` reports IPsec transform selection (2026-10-16).** A new section 5b shows which driver wins `authenc(hmac(sha256),cbc(aes))`, `rfc4106(gcm(aes))` and related transforms, with priorities and self-test results, plus CAAM debugfs job counters. The check now fails when no CAAM algorithm is registered or a CAAM self-test has not passed. Stale FLAVOR and ASK 1.x sections were removed.
 
 **Fixed**
@@ -62,10 +51,10 @@ Changes on `dpaa1` since release `2026.12.07-2151-frontier`. Test build: `2026.1
 - **CAAM QI kernel pin used a non-existent symbol (2026-10-16).** `CONFIG_CRYPTO_DEV_FSL_CAAM_QI` is replaced with `CRYPTO_API` and `CRYPTO_API_QI` pins. The resolved config is unchanged.
 
 **Added**
-- **Hardware VLAN offload (802.1Q pop, push and translate), IPv4 and IPv6 (2026-10-05, `dpaa1`).** Routed flows between VLAN sub-interfaces, and between VLAN and untagged ports, are offloaded through the same FMan ehash path as routed traffic, using the vendor's opcode chain (`04 11 12 21 42 41 01`). The feature is on by default (`ask.vlan_offload`, `ask.vlan_push_only`). Bidir: VLAN↔VLAN 15.6–15.9 Gbit/s and VLAN↔untagged 11.7 Gbit/s, against the vendor reference's 16.9 / 12.8 Gbit/s on the same rig. Board patches 0215–0218.
+- **Hardware VLAN offload (802.1Q pop, push and translate), IPv4 and IPv6 (2026-10-05, `dpaa1`).** Routed flows between VLAN sub-interfaces, and between VLAN and untagged ports, are offloaded through the same FMan ehash path as routed traffic, using the vendor's opcode chain (`04 11 12 21 42 41 01`). The feature is on by default (`fdo.vlan_offload`, `fdo.vlan_push_only`). Bidir: VLAN↔VLAN 15.6–15.9 Gbit/s and VLAN↔untagged 11.7 Gbit/s, against the vendor reference's 16.9 / 12.8 Gbit/s on the same rig. Board patches 0215–0218.
 
 **Fixed**
-- **VLAN offload delivered nothing (2026-10-05).** ask.ko passed the push TCI/TPID in network order to code that byte-swaps again, so offloaded frames left with EtherType `0x0081` and were dropped. TCP backoff then made the hardware hit counter look like a "21-packet FE-VM freeze". Fixed with `ntohs`.
+- **VLAN offload delivered nothing (2026-10-05).** `fdo.ko` passed the push TCI/TPID in network order to code that byte-swaps again, so offloaded frames left with EtherType `0x0081` and were dropped. TCP backoff then made the hardware hit counter look like a "21-packet FE-VM freeze". Fixed with `ntohs`.
 - **VLAN tag never rewritten / RX port wedge (2026-10-05).** The VLAN records lacked `STRIP_ETH_HDR` (0x11). Adding it as the first opcode wedges the RX port until a cold power-cycle; any opcode before it works. Patch 0215 emits `04 11`.
 - **Untagged→VLAN offload wedged the ingress port (2026-10-05).** Pushing a tag grows the frame in front of its start, and mainline reserved no RX internal margin. Patch 0217 programs the vendor's 96 B margin and parse-start offset (`FMBM_RIM 0x60000000`, `FMBM_RPSO 0x60`) on every RX port.
 - **`Err FD status = 0x00080000` log floods under VLAN↔untagged bidir (2026-10-05).** These are MAC RX FIFO overflows, which the vendor stack sees too. Patch 0218 discards them in BMI as the vendor does; the mEMAC `rdrp`/`rerr` counters still record them.
@@ -74,18 +63,18 @@ Changes on `dpaa1` since release `2026.12.07-2151-frontier`. Test build: `2026.1
 - The separate VPP source build (vyos-build patch 008 and the xdp-tools fixer); the ISO uses the upstream VyOS `vpp` package (2026-10-04).
 
 **Added**
-- **DPAA1 FMan hardware routing offload for IPv4 and IPv6 (ASK2).** Routed TCP/UDP unicast flows are offloaded to the Frame Manager's coarse-classifier + FE opcode engine: the CPU is bypassed for established flows while conntrack/nftables remain authoritative. Enabled per interface and per family with `set interfaces ethernet eth<n> offload ipv4` and/or `offload ipv6` (the older single `offload ask` knob is removed; an automatic config migration rewrites it to both families). All five ports are offloadable; each ingress port gets its own hardware flow table. The FE engine decrements IPv4 TTL / IPv6 hop-limit and rebuilds the L2 header in hardware; any flow it cannot represent (ICMP, fragments, NAT/VLAN, unresolved neighbour) falls back cleanly to software forwarding. Measured ~7.3 Gbit/s unidirectional and ~12.9 Gbit/s bidirectional aggregate per 10G port at near-zero CPU. Offloaded MTU is clamped to the 1280–3600 range. Silicon-validated on the LS1046A: mixed v4+v6 bidirectional soak, flow churn/aging (no MURAM or memory leak), TTL/hop-limit decrement, software-fallback edge cases, and the five-port engage matrix.
+- **DPAA1 FMan hardware routing offload for IPv4 and IPv6 (FDO, formerly ASK2).** Routed TCP/UDP unicast flows are offloaded to the Frame Manager's coarse-classifier + FE opcode engine: the CPU is bypassed for established flows while conntrack/nftables remain authoritative. Enabled per interface and per family with `set interfaces ethernet eth<n> offload ipv4` and/or `offload ipv6` (the older single `offload ask` knob is removed; an automatic config migration rewrites it to both families — ASK2 in this historical record = FDO). All five ports are offloadable; each ingress port gets its own hardware flow table. The FE engine decrements IPv4 TTL / IPv6 hop-limit and rebuilds the L2 header in hardware; any flow it cannot represent (ICMP, fragments, NAT/VLAN, unresolved neighbour) falls back cleanly to software forwarding. Measured ~7.3 Gbit/s unidirectional and ~12.9 Gbit/s bidirectional aggregate per 10G port at near-zero CPU. Offloaded MTU is clamped to the 1280–3600 range. Silicon-validated on the LS1046A: mixed v4+v6 bidirectional soak, flow churn/aging (no MURAM or memory leak), TTL/hop-limit decrement, software-fallback edge cases, and the five-port engage matrix.
 
 **Fixed**
 - **Kernel panic under sustained mixed v4+v6 hardware offload** — an FMan-forwarded HIT frame whose TX-confirm descriptor landed on a confirmed egress frame queue was misread by `dpaa_cleanup_tx_fd()` as a kernel skb/XDP buffer, dereferencing an absent software back-pointer (`xdp_return_frame` NULL dereference). Fixed two ways: the offload REPLACE path now fails closed to software forwarding unless it recovers a real per-egress no-confirm TX frame queue, and a defensive guard in `dpaa_cleanup_tx_fd()` ignores any confirm descriptor whose buffer belongs to a live BMan RX pool (kernel TX buffers always carry `FSL_DPAA_BPID_INV`), so an unexpected FMan frame can never crash or double-free. Validated by re-running the exact soak that previously panicked.
 - **Software-forwarding skb leak while offload engaged** — the global TX-confirm bypass that suppressed confirmations for all TX ports was removed, so kernel-forwarded (software fastpath / plain-routed) skbs are freed normally again; hardware-offloaded frames self-release in the Frame Manager.
 
 **Improved**
-- **Repo Markdown Documentation Consolidation & HADS 1.0.0 Standard Alignment** — Reviewed all markdown files across repository (`arch/`, `specs/`, `plans/`, `kernel/`, `patches/`, root). Consolidated redundant boot documentation by merging `plans/UBOOT.md` into `plans/BOOT-PROCESS.md` (v1.1.0, single authoritative boot spec) and archiving `UBOOT.md`. Converted `DEV-LOOP.md` and `NETWORKING-DEEP-DIVE.md` to strict HADS 1.0.0 format with `[SPEC]`, `[NOTE]`, `[BUG]` paragraph annotations, version headers, and AI reading instructions. Updated `plans/archive/README.md` file index.
+- **Repo Markdown Documentation Consolidation** — Reviewed all markdown files across repository (`arch/`, `specs/`, `plans/`, `kernel/`, `patches/`, root). Consolidated redundant boot documentation by merging `plans/UBOOT.md` into `plans/BOOT-PROCESS.md` (v1.1.0, single authoritative boot spec) and archiving `UBOOT.md`. Converted `DEV-LOOP.md` and `NETWORKING-DEEP-DIVE.md` to structured format (since retired). Updated `plans/archive/README.md` file index.
 
 **Fixed**
-- **`ipsec_flow_fini` kernel panic on reboot** — ASK `ipsec_flow_fini()` operates on a global table (`ipsec_flow_table_global`) but is called per-network-namespace via `xfrm_net_exit()`. When init_net and Docker namespaces both call fini, the second call does `kfree()` on already-freed `hash_table` pointer → BUG at `mm/slub.c:448`. Fixed by NULLing the pointer after free and guarding against double-free.
-- **ASK `fp_netfilter_init` boot crash** — `comcerto_fp_netfilter.c` used `module_init()` which runs at `device_initcall` level 6, but was linked before `nf_conntrack` in the Makefile. `nf_ct_netns_get(&init_net)` called before conntrack per-net data existed → NULL pointer dereference. Fixed by changing to `late_initcall()`.
+- **`ipsec_flow_fini` kernel panic on reboot** — NXP ASK `ipsec_flow_fini()` operates on a global table (`ipsec_flow_table_global`) but is called per-network-namespace via `xfrm_net_exit()`. When init_net and Docker namespaces both call fini, the second call does `kfree()` on already-freed `hash_table` pointer → BUG at `mm/slub.c:448`. Fixed by NULLing the pointer after free and guarding against double-free.
+- **NXP ASK `fp_netfilter_init` boot crash** — `comcerto_fp_netfilter.c` used `module_init()` which runs at `device_initcall` level 6, but was linked before `nf_conntrack` in the Makefile. `nf_ct_netns_get(&init_net)` called before conntrack per-net data existed → NULL pointer dereference. Fixed by changing to `late_initcall()`.
 - **`accel-ppp-ng` ARM64 dependency failure** — VyOS upstream added `accel-ppp-ng` as a `vyos-1x` dependency, but no ARM64 build exists. `ci-setup-vyos1x.sh` now strips it from `debian/control` via sed. **TODO:** re-add when ARM64 package becomes available.
 - **DPAA1 FMan ingress policer BUG 3a — frames dropped before metering (100% policed-ping loss)** — the FMan1 Policer (FMPL) block at CCSR `0x01AC0000` ships with its General Config Register `FMPL_GCR` master-enable `EN` (`0x80000000`) **and** stats-enable `STEN` (`0x40000000`) both clear at boot (live `0x00500002`), so the whole policer block is disabled and any KeyGen-routed frame drops at the PLCR entry gate before the meter (TPC frozen at 0). The bug was **NOT** profile addressing — three register theories (`NIA_PLCR_ABSOLUTE` mode, the per-port `FMBM_RPP` window, `RELATIVE`+`FMPL_PMR` window) were each tested on hardware and disproven (the `FMPL_PMR` one rebooted the board under traffic). Fixed in board patch `0100` by `plcr_enable_block()` doing RMW `gcr |= EN|STEN` (`→0xC0500002`) after profile commit. HW-validated on a clean cold boot (image `2026.06.09-2032-rolling`, kernel 6.18.34-vyos): policer apply auto-flips GCR, policed ping 100% loss → **0% loss (8/8)**, TPC increments. Always characterize the policer with a few pings, never a flood (a stuck-PLCR scheme survives a warm/watchdog reset and clears only on cold reboot).
 - **DPAA1 FMan ingress policer BUG 3b — scheme not reverted on `delete`** — VyOS `update()`→`super().update()` issued `tc qdisc del` so `__tcf_block_put()` unbound the block-cb *before* `tcf_block_flush_all_chains()` destroyed the matchall filter, so `TC_CLSMATCHALL_DESTROY` never reached the driver and the port stayed routed to PLCR. Fixed in `0104` by registering the DPAA tc block-cb via `flow_block_cb_alloc(... release ...)` (a release callback now reverts the scheme + destroys the profile on every block-unbind) plus a `vyos-1x-025` reorder that deletes the filter before `super().update()`. delete→re-apply verified clean; eth3-dead-after-delete symptom gone. (The iperf3 flood-crash half of 3b remains deliberately uncharacterized — needs serial-console + cold power-cycle.)
@@ -95,7 +84,7 @@ Changes on `dpaa1` since release `2026.12.07-2151-frontier`. Test build: `2026.1
 
 **Added**
 - **Kernel config: KVM, NFS, VFIO, CMA, thermal** — New `ls1046a-extras.config` fragment brings CI build kernel in line with dev kernel: KVM virtualization, NFSv4.1 client, VFIO framework, 32MB CMA for DMA/USDPAA, `power_allocator` thermal governor. Removes unnecessary `fair_share`/`bang_bang` thermal governors and `ladder` cpuidle governor. Disables `STRICT_DEVMEM` for DPDK DPAA PMD `/dev/mem` access.
-- **ASK (Application Solutions Kit) SDK kernel integration** — NXP SDK FMan/QBMan/DPAA drivers ported to mainline kernel 6.6 for ASK hardware offload support. Split into two artifacts: `ask-nxp-sdk-sources.tar.gz` (67 files, static) and `003-ask-kernel-hooks.patch` (75 files, adapts to kernel updates). All verified against mainline v6.6 with zero patch failures.
+- **NXP ASK (Application Solutions Kit) SDK kernel integration** — NXP SDK FMan/QBMan/DPAA drivers ported to mainline kernel 6.6 for ASK 1.x hardware offload support. Split into two artifacts: `ask-nxp-sdk-sources.tar.gz` (67 files, static) and `003-ask-kernel-hooks.patch` (75 files, adapts to kernel updates). All verified against mainline v6.6 with zero patch failures.
 - **DPAA1 AF_XDP true zero-copy RX — HW-validated (M3-3 step 7 complete)** — FMan RX BMI now DMAs ingress frames directly into the AF_XDP UMEM's BMan pool; the driver recognises those frames, recovers the owning `xdp_buff` via a sorted-DMA reverse-map (`bsearch`), and `xdp_do_redirect()`s into the XSKMAP — no `build_skb()`, no copy. The productive oracle `xsk_zc_rx_redirect` fired **0 → 7 → 8** reproducibly on hardware (image `2026.06.10-0124-rolling`, kernel 6.18.34-vyos). Closing patches: `0102` (exported `fman_port_set_rx_bpool()` reprogram-WRITE, persistent-table fix for the `kfree(port->cfg)` `-EINVAL`), `0102b` (BMI `FMBM_EBMPI` readback proving the live-port BPID flips 3→5 in silicon and restores 5→3 on detach), `0103a` (reverse-map, because kernel 6.18.x has no `xsk_buff_recv()` retrieve-by-DMA), `0103f` (dispatch the rx_hook before the `dpaa_bpid2pool` NULL-guard — the root cause of the stuck-at-0 oracle), and `0103g` (per-band `MEM_TYPE_XSK_BUFF_POOL` `xdp_rxq_info` registration, the i40e idiom, fixing a NULL-`xdp.rxq` Oops at `__xsk_map_redirect+0x6c`; reprogram gated on it). Crash-free + reversible (serial-capture clean). A high-rate throughput number still needs bulk-flow steering onto the XSK default FQ (not gate-3-blocking — copy-mode already meets capacity).
 - **DPAA1 FMan CC steering — exact-match HW classifier, lifecycle HW-validated (M3-3b)** — `0106` wires the datapath via the HW-proven KGSE_CCBS graft (CCBS ← CC root group-table MURAM offset dispatches the CC walk implicitly, NIA stays at BMI direct-enqueue); `0107` adds a debugfs harness (`/sys/kernel/debug/fman_pcd/<N>/cc_test`) that drives install→graft→detach. Board-validated (image `2026.06.10-0124-rolling`): install builds a tree at MURAM `group=0x5ac00`, silicon readback shows eth3's RSS scheme 3 `KGSE_CCBS=0x0005ac00`, miss-path ICMP 5/5, matching UDP 3/3 delivered crash-free, `clear` restores `KGSE_CCBS=0`. (Per-key FQ enqueue-AD encoding for actual steering is the remaining step.)
 - **DPAA1 FMan policer datapath steering (M3-3d)** — `0097`+`0104` reprogram the port's existing RSS KeyGen scheme in place to next-engine=PLCR (`fman_pcd_kg_port_attach_policer`/`_detach_policer` via `kg_find_port_scheme()`), and flip the RX port `fmbm_rfpne` to KeyGen (`fman_port_use_kg_hash`) so the installed profile is actually reached; `0100` is the srTCM/trTCM MURAM/FMPL encoder. The `fman_pcd_kg_bind_port` port-id guard was widened to `0x3f` (10G RX ports are BMI id `0x10/0x11`).
@@ -281,12 +270,10 @@ Changes on `dpaa1` since release `2026.12.07-2151-frontier`. Test build: `2026.1
 
 ---
 
-## 3. PRE-FORK HISTORY (huihuimoe/vyos-arm64-build)
+## 3. Pre-Fork History (huihuimoe/vyos-arm64-build)
 
-**[NOTE]**
 Generic ARM64 VyOS build maintained by @huihuimoe (https://github.com/huihuimoe). Weekly automated builds with upstream VyOS tracking. See the upstream repo (https://github.com/huihuimoe/vyos-arm64-build) for full history.
 
-**[SPEC]**
 Notable upstream milestones:
 - 2025.02.06 — Initial ARM64 build with Scaleway serial console support
 - 2025.02.19 — Kernel module signing with MOK

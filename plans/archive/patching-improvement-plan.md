@@ -1,13 +1,10 @@
 # Improvement Plan: Scalable and Resilient Patching Pipeline
 
-**Document ID:** IP-2026-07-19-003 · **Version 1.3.0** · **HADS 1.0.0**
+**Document ID:** IP-2026-07-19-003 · **Version 1.3.0**
 **Repository:** `mihakralj/vyos-ls1046a-build`, branch `dpaa1`, reviewed at `9f67b56`
 **Baseline:** `plans/TA-2026-07-18-002-patch-architecture.md` v1.3, implemented across ~35 commits (`9a6cec4..9f67b56`)
 **Purpose:** Score Phase 0 + Phase R + Phase 2a + §17 implementation, register the new defects surfaced by count-gating, and lay out remaining work for the corrected sequencing.
 
-## AI READING INSTRUCTION
-
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts. Read `[NOTE]` for rationale.
 Sections marked **v1.3 update** are new since the v1.2 baseline.
 
 ---
@@ -94,11 +91,11 @@ Sections marked **v1.3 update** are new since the v1.2 baseline.
 
 ## 3. Synthesis
 
-**[SPEC — v1.2]** Phase 0 achieved its goal: drift is now loud. Phase R restored the workstream. Phase 2a deleted three zombies and absorbed one correction. The count-gating investment paid off: two genuine anchor drifts were caught in CI before they shipped — confirming that every bare `sed -i` was a latent defect waiting to happen.
+**v1.2:** Phase 0 achieved its goal: drift is now loud. Phase R restored the workstream. Phase 2a deleted three zombies and absorbed one correction. The count-gating investment paid off: two genuine anchor drifts were caught in CI before they shipped — confirming that every bare `sed -i` was a latent defect waiting to happen.
 
-**[SPEC]** The NF-01/NF-02 emergency that defined the v1.1 plan is closed. All five tool regressions (NF-03/NF-04/NF-05/NF-08) are fixed. The count-gating has produced two new findings (NF-10, NF-11) that would have been silent regressions under the old bare-sed regime.
+The NF-01/NF-02 emergency that defined the v1.1 plan is closed. All five tool regressions (NF-03/NF-04/NF-05/NF-08) are fixed. The count-gating has produced two new findings (NF-10, NF-11) that would have been silent regressions under the old bare-sed regime.
 
-**[SPEC]** 14 permanent fixups remain. These are architectural features (debug probes, SDK-correct descriptor writes, settle topology enforcement) that should be folded into their owning patches during the tree-canonical migration — not individually, but as part of the full rebase-and-clean up. The REPLACEMENT block in `ci-setup-kernel.sh` has accumulated structural if/fi imbalances from 30+ commits of surgical edits and cannot safely absorb more individual deletions without a full restructuring pass.
+14 permanent fixups remain. These are architectural features (debug probes, SDK-correct descriptor writes, settle topology enforcement) that should be folded into their owning patches during the tree-canonical migration — not individually, but as part of the full rebase-and-clean up. The REPLACEMENT block in `ci-setup-kernel.sh` has accumulated structural if/fi imbalances from 30+ commits of surgical edits and cannot safely absorb more individual deletions without a full restructuring pass.
 
 ---
 
@@ -210,7 +207,7 @@ The count-gating investment has already paid for itself: two silent regressions 
 
 ## 10. v1.2 Additions — Phase 2a Canary Lesson
 
-**[BUG — RESOLVED v1.2] The REPLACEMENT block has accumulated structural if/fi imbalance from 30+ commits of surgical edits.** Symptom: attempting to remove an `if ... fi` block from the REPLACEMENT string in `ci-setup-kernel.sh` causes cascading `fi` mismatches at unrelated locations. Cause: the if/fi nesting was never validated as a structural invariant; each edit removed or inserted individual lines without re-verifying the overall balance. The wrong-but-working balance became an accidental invariant that resists further change.
+**Resolved defect (v1.2): The REPLACEMENT block has accumulated structural if/fi imbalance from 30+ commits of surgical edits.** Symptom: attempting to remove an `if ... fi` block from the REPLACEMENT string in `ci-setup-kernel.sh` causes cascading `fi` mismatches at unrelated locations. Cause: the if/fi nesting was never validated as a structural invariant; each edit removed or inserted individual lines without re-verifying the overall balance. The wrong-but-working balance became an accidental invariant that resists further change.
 
 **Resolution (this session):** The Phase 2a fold-in was achieved by replacing fixup calls with `:` no-ops — preserving the exact if/fi structure without deletion. This is a tourniquet: the block still carries dead code, but the zombie files are deleted and the manifest is accurate.
 
@@ -220,7 +217,7 @@ The count-gating investment has already paid for itself: two silent regressions 
 
 ## 11. v1.3 Additions — §17 Three-Tripwire Architecture
 
-**[SPEC — v1.3]** The §17 static_assert + KUnit work (TA R8) landed at `9f67b56`. The three-time ENQ regression (wrong NIA in descriptor word 1) survived because nothing between "edit" and "silicon" knew the correct value. The three-tripwire architecture makes this class of regression structurally impossible:
+**v1.3:** The §17 static_assert + KUnit work (TA R8) landed at `9f67b56`. The three-time ENQ regression (wrong NIA in descriptor word 1) survived because nothing between "edit" and "silicon" knew the correct value. The three-tripwire architecture makes this class of regression structurally impossible:
 
 | Tripwire | Mechanism | When | Catches |
 |---|---|---|---|

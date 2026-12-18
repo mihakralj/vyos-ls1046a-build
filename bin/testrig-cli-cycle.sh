@@ -1,8 +1,8 @@
 #!/bin/bash
-# testrig-cli-cycle.sh: P4 CLI remove/reapply on one ASK2 DUT port (eth3 or eth4 only).
+# testrig-cli-cycle.sh: P4 CLI remove/reapply on one FDO DUT port (eth3 or eth4 only).
 # N times: delete + commit then set + commit `interfaces ethernet <port> offload ipv4|ipv6`
 # with a ping through the DUT running. MURAM must return to baseline, no kernel errors,
-# ask-check clean. Never run on eth0.
+# fdo-check clean. Never run on eth0.
 #   PORT=eth3 CYCLES=10 bin/testrig-cli-cycle.sh
 set -u
 DUT=${DUT:-vyos@192.168.1.185}; PORT=${PORT:-eth3}; CYCLES=${CYCLES:-10}
@@ -37,5 +37,5 @@ done
 d "kill \$(cat /tmp/cc-ping.pid); sleep 1; tail -3 /tmp/cc-ping.log"
 chk muram-final "$(used)" "$BASE"
 chk kernel-errors "$(kerr)" "$K0"
-d "sudo ask-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
+d "sudo fdo-check 2>&1 | grep -E 'FAIL|Summary' | head -3"
 echo "RESULT cli-cycle $PORT failures=$fail"; exit $((fail>0))

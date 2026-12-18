@@ -1,5 +1,5 @@
 diff --git a/interface-definitions/include/version/interfaces-version.xml.i b/interface-definitions/include/version/interfaces-version.xml.i
-index bf518b1d7fdf0e25e2ee06a63feb1328b5d8fdf5..c214f07bbe1ae43460d0c15ce522a16194324bae 100644
+index c214f07..3801671 100644
 --- a/interface-definitions/include/version/interfaces-version.xml.i
 +++ b/interface-definitions/include/version/interfaces-version.xml.i
 @@ -1,3 +1,3 @@
@@ -8,7 +8,7 @@ index bf518b1d7fdf0e25e2ee06a63feb1328b5d8fdf5..c214f07bbe1ae43460d0c15ce522a161
 +<syntaxVersion component='interfaces' version='38'></syntaxVersion>
  <!-- include end -->
 diff --git a/interface-definitions/interfaces_ethernet.xml.in b/interface-definitions/interfaces_ethernet.xml.in
-index 604b722493ab565db4c56f0ac78ce81f487aff06..9a8c9d1e262a8a2551a2cb05d5395cd04f940b4d 100644
+index 3d219b5..d503b1d 100644
 --- a/interface-definitions/interfaces_ethernet.xml.in
 +++ b/interface-definitions/interfaces_ethernet.xml.in
 @@ -113,18 +113,6 @@
@@ -17,13 +17,13 @@ index 604b722493ab565db4c56f0ac78ce81f487aff06..9a8c9d1e262a8a2551a2cb05d5395cd0
                </leafNode>
 -              <leafNode name="vlan">
 -                <properties>
--                  <help>ASK2 hardware offload for single-tag 802.1Q VLAN pop/push on forwarded flows (NXP LS1046A FMan CC+HMTD)</help>
+-                  <help>FDO hardware offload for single-tag 802.1Q VLAN pop/push on forwarded flows (NXP LS1046A FMan CC+HMTD)</help>
 -                  <valueless/>
 -                </properties>
 -              </leafNode>
 -              <leafNode name="pppoe">
 -                <properties>
--                  <help>ASK2 hardware offload for PPPoE sessions sourced on this interface (NXP LS1046A FMan; clamp TCP MSS on the pppoe interface)</help>
+-                  <help>FDO hardware offload for PPPoE sessions sourced on this interface (NXP LS1046A FMan; clamp TCP MSS on the pppoe interface)</help>
 -                  <valueless/>
 -                </properties>
 -              </leafNode>
@@ -31,52 +31,52 @@ index 604b722493ab565db4c56f0ac78ce81f487aff06..9a8c9d1e262a8a2551a2cb05d5395cd0
                  <properties>
                    <help>Enable Receive Packet Steering</help>
 diff --git a/python/vyos/ifconfig/ethernet.py b/python/vyos/ifconfig/ethernet.py
-index 922e205f5234dbd42c0c10b0403f8d67a41b5dd2..d393ebd21f1a7b6d13f8d5f70599ecae99402ab0 100644
+index a5c2f27..ba118bd 100644
 --- a/python/vyos/ifconfig/ethernet.py
 +++ b/python/vyos/ifconfig/ethernet.py
-@@ -366,27 +366,16 @@ def set_hw_tc_offload(self, state, warn=True):
+@@ -370,27 +370,16 @@ def set_hw_tc_offload(self, state, warn=True):
              'hw-tc-offload', 'hw-tc-offload', state, enabled, fixed, warn
          )
  
--    def set_ask_offload(self, family_mask: int, vlan: bool = False, bridge: bool = False,
+-    def set_fdo_offload(self, family_mask: int, vlan: bool = False, bridge: bool = False,
 -                        pppoe: bool = False):
-+    def set_ask_offload(self, family_mask: int):
++    def set_fdo_offload(self, family_mask: int):
          """
-         Apply per-interface ASK2 family selection. bit0=IPv4, bit1=IPv6;
+         Apply per-interface FDO family selection. bit0=IPv4, bit1=IPv6;
          mask 0 disengages the port. The kernel scheme/table is family-neutral;
-         ask.ko gates flow admission by this per-port mask.
+         fdo.ko gates flow admission by this per-port mask.
  
 -        @vlan arms this port's single-tag 802.1Q VLAN pop/push offload
--        (CLI `offload vlan`), carried to ask.ko as the genl ASK_ATTR_VLAN
+-        (CLI `offload vlan`), carried to fdo.ko as the genl FDO_ATTR_VLAN
 -        bit alongside the family mask so both are set atomically on engage.
 -
 -        @bridge arms this port's L2 bridge FDB offload (T-M6-2), carried as
--        ASK_ATTR_BRIDGE alongside the family mask. There is no CLI leafNode
+-        FDO_ATTR_BRIDGE alongside the family mask. There is no CLI leafNode
 -        for this -- the caller (this method's own bridge-membership check
 -        below, or interfaces_bridge.py for a membership change) computes it
 -        automatically: bridge offload is on whenever the port is both a
 -        current bridge member AND already has family offload armed.
 -
 -        @pppoe arms offload of PPPoE sessions whose source-interface is this
--        port (CLI `offload pppoe`), carried as ASK_ATTR_PPPOE: session decap
+-        port (CLI `offload pppoe`), carried as FDO_ATTR_PPPOE: session decap
 -        (PPPoE -> LAN) and encap (LAN -> PPPoE) in hardware.
 +        Granularity is per port (engaged or not) plus per IP family. VLAN,
 +        NAT, PPPoE, L2 bridge and IPv6 fragmentation are automatic parts of an
-+        engaged port; the global ask.* module parameters are their kill
++        engaged port; the global fdo.* module parameters are their kill
 +        switches.
          """
          # Physical ingress FMan hwport IDs (DT-authoritative, all five ports).
          port_map = {
-@@ -401,7 +390,7 @@ def set_ask_offload(self, family_mask: int, vlan: bool = False, bridge: bool = F
+@@ -405,7 +394,7 @@ def set_fdo_offload(self, family_mask: int, vlan: bool = False, bridge: bool = F
          if not os.path.exists(tool):
-             raise ConfigError(f'ASK offload helper not found: {tool}')
+             raise ConfigError(f'FDO offload helper not found: {tool}')
  
--        # ask.ko's own engage (family/vlan/bridge) is inert without this:
-+        # ask.ko's own engage (family mask) is inert without this:
+-        # fdo.ko's own engage (family/vlan/bridge) is inert without this:
++        # fdo.ko's own engage (family mask) is inert without this:
          # the production nft hardware flowtable cannot reach a port whose
-         # ethtool hw-tc-offload feature is off, even though ask.ko itself
-         # reports the port "engaged" -- ask_hw_offload_engage() and the
-@@ -419,14 +408,9 @@ def set_ask_offload(self, family_mask: int, vlan: bool = False, bridge: bool = F
+         # ethtool hw-tc-offload feature is off, even though fdo.ko itself
+         # reports the port "engaged" -- fdo_hw_offload_engage() and the
+@@ -423,14 +412,9 @@ def set_fdo_offload(self, family_mask: int, vlan: bool = False, bridge: bool = F
          if int(family_mask) != 0:
              self._popen(f'ethtool -K {self.ifname} hw-tc-offload on')
  
@@ -93,14 +93,14 @@ index 922e205f5234dbd42c0c10b0403f8d67a41b5dd2..d393ebd21f1a7b6d13f8d5f70599ecae
          out, rc = self._popen(cmd)
          if rc:
              msg = (out or '').strip().splitlines()
-@@ -805,23 +789,7 @@ def update(self, config):
+@@ -809,23 +793,7 @@ def update(self, config):
          # bit0=IPv4, bit1=IPv6; mask 0 disengages the port.
-         ask_mask = ((1 if dict_search('offload.ipv4', config) is not None else 0) |
+         fdo_mask = ((1 if dict_search('offload.ipv4', config) is not None else 0) |
                      (2 if dict_search('offload.ipv6', config) is not None else 0))
 -        # offload vlan is a per-port modifier of an engaged port (verified to
--        # require ipv4 or ipv6). Passed with the family mask so ask.ko arms
+-        # require ipv4 or ipv6). Passed with the family mask so fdo.ko arms
 -        # both atomically; ignored by the helper on a disengaging (mask 0) call.
--        ask_vlan = dict_search('offload.vlan', config) is not None
+-        fdo_vlan = dict_search('offload.vlan', config) is not None
 -        # T-M6-2: bridge offload has no CLI leafNode -- it's automatic
 -        # whenever this port is both a current bridge member (populated
 -        # generically by get_interface_dict()'s is_member() check, same
@@ -109,17 +109,17 @@ index 922e205f5234dbd42c0c10b0403f8d67a41b5dd2..d393ebd21f1a7b6d13f8d5f70599ecae
 -        # on a port that's already in a bridge" direction; the reverse
 -        # direction (bridge membership itself changing) is handled by
 -        # interfaces_bridge.py re-arming affected members directly.
--        ask_bridge = ask_mask != 0 and dict_search('is_bridge_member', config) is not None
+-        fdo_bridge = fdo_mask != 0 and dict_search('is_bridge_member', config) is not None
 -        # offload pppoe: per-port modifier like vlan (verified to require
 -        # ipv4 or ipv6), for PPPoE sessions sourced on this port.
--        ask_pppoe = dict_search('offload.pppoe', config) is not None
--        self.set_ask_offload(ask_mask, ask_vlan, ask_bridge, ask_pppoe)
-+        self.set_ask_offload(ask_mask)
+-        fdo_pppoe = dict_search('offload.pppoe', config) is not None
+-        self.set_fdo_offload(fdo_mask, fdo_vlan, fdo_bridge, fdo_pppoe)
++        self.set_fdo_offload(fdo_mask)
  
          # RPS - Receive Packet Steering
          self.set_rps(dict_search('offload.rps', config) is not None)
 diff --git a/src/conf_mode/interfaces_bridge.py b/src/conf_mode/interfaces_bridge.py
-index ba98e6ce80adc8bd9ca67fa6f81547f6e501a81b..e25880c9979980097f16149ad4b6495aec92b999 100644
+index fcd86df..e25880c 100644
 --- a/src/conf_mode/interfaces_bridge.py
 +++ b/src/conf_mode/interfaces_bridge.py
 @@ -26,7 +26,6 @@
@@ -134,21 +134,21 @@ index ba98e6ce80adc8bd9ca67fa6f81547f6e501a81b..e25880c9979980097f16149ad4b6495a
  def generate(bridge):
      return None
  
--def apply_ask_bridge_offload(bridge, conf):
+-def apply_fdo_bridge_offload(bridge, conf):
 -    """
 -    T-M6-2: L2 bridge FDB hardware offload has no CLI leafNode of its own --
--    it arms automatically for a member port that already has ASK hardware
+-    it arms automatically for a member port that already has FDO hardware
 -    offload enabled (`offload ipv4`/`offload ipv6`), the moment that port
 -    joins a bridge, and disarms the moment it leaves. This is the "bridge
 -    membership changed" direction; the reverse direction (toggling offload
 -    ipv4/ipv6 on a port that's already a bridge member) is handled inside
 -    EthernetIf.update() itself, which detects current bridge membership via
 -    the same is_bridge_member field this file already checks (see
--    ethernet.py's set_ask_offload()/update()).
+-    ethernet.py's set_fdo_offload()/update()).
 -
 -    A port with no family offload armed at all is left alone -- there is
 -    nothing to arm/disarm bridge offload against, matching the "automatic
--    only when ASK hw offload is enabled" design.
+-    only when FDO hw offload is enabled" design.
 -    """
 -    changed = []
 -    if 'member' in bridge:
@@ -158,7 +158,7 @@ index ba98e6ce80adc8bd9ca67fa6f81547f6e501a81b..e25880c9979980097f16149ad4b6495a
 -            changed += [(i, False) for i in bridge['member']['interface_remove']]
 -
 -    for interface, joined in changed:
--        # Only physical ASK-capable ports run FMan hardware offload at all;
+-        # Only physical FDO-capable ports run FMan hardware offload at all;
 -        # vxlan/wlan/vtun/etc. members are always software-only here.
 -        if not interface.startswith('eth'):
 -            continue
@@ -174,7 +174,7 @@ index ba98e6ce80adc8bd9ca67fa6f81547f6e501a81b..e25880c9979980097f16149ad4b6495a
 -            continue
 -        vlan = dict_search('offload.vlan', eth) is not None
 -        pppoe = dict_search('offload.pppoe', eth) is not None
--        EthernetIf(interface).set_ask_offload(mask, vlan, joined, pppoe)
+-        EthernetIf(interface).set_fdo_offload(mask, vlan, joined, pppoe)
 -
  def apply(bridge):
      br = BridgeIf(bridge['ifname'])
@@ -183,52 +183,43 @@ index ba98e6ce80adc8bd9ca67fa6f81547f6e501a81b..e25880c9979980097f16149ad4b6495a
      else:
          br.update(bridge)
  
--    apply_ask_bridge_offload(bridge, Config())
+-    apply_fdo_bridge_offload(bridge, Config())
 -
      tmp = []
      if 'member' in bridge:
          if 'interface_remove' in bridge['member']:
 diff --git a/src/conf_mode/interfaces_ethernet.py b/src/conf_mode/interfaces_ethernet.py
-index 4a2b550d4f2c40b5d682567a0304d76cd1b31ce3..1af615bc929c66cf4af3cb462c2d5b1ea4004000 100644
+index 3de2e0f..2af2c62 100644
 --- a/src/conf_mode/interfaces_ethernet.py
 +++ b/src/conf_mode/interfaces_ethernet.py
-@@ -417,30 +417,6 @@ def verify_offload(ethernet: dict, ethtool: Ethtool):
-                 f'Interface {ifname} does not support ASK offload (supported: eth0, eth1, eth2, eth3, eth4)'
+@@ -423,30 +423,6 @@ def verify_offload(ethernet: dict, ethtool: Ethtool):
+                 f'Interface {ifname} does not support FDO offload (supported: eth0, eth1, eth2, eth3, eth4)'
              )
  
--    # `offload vlan` is a modifier on an ASK-engaged port: it needs ipv4 or
+-    # `offload vlan` is a modifier on an FDO-engaged port: it needs ipv4 or
 -    # ipv6 offload on the same interface (VLAN flows classify via the CC tree
 -    # whose miss row chains to the routed/NAT ehash path). eth0 is management;
 -    # VLAN offload on it is rejected (matches the kernel eth0 exclusion).
 -    if dict_search('offload.vlan', ethernet) is not None:
 -        ifname = ethernet.get('ifname')
--        if not _ask_on:
+-        if not _fdo_on:
 -            raise ConfigError(
 -                f'Interface {ifname}: "offload vlan" requires "offload ipv4" and/or "offload ipv6"'
 -            )
 -        if ifname == 'eth0':
--            raise ConfigError('ASK VLAN offload is not supported on the eth0 management port')
+-            raise ConfigError('FDO VLAN offload is not supported on the eth0 management port')
 -
--    # `offload pppoe` is likewise a modifier on an ASK-engaged port: PPPoE
+-    # `offload pppoe` is likewise a modifier on an FDO-engaged port: PPPoE
 -    # sessions whose source-interface is this port are offloaded through the
 -    # same per-port ehash path, so it needs ipv4 and/or ipv6 offload here.
 -    if dict_search('offload.pppoe', ethernet) is not None:
 -        ifname = ethernet.get('ifname')
--        if not _ask_on:
+-        if not _fdo_on:
 -            raise ConfigError(
 -                f'Interface {ifname}: "offload pppoe" requires "offload ipv4" and/or "offload ipv6"'
 -            )
 -        if ifname == 'eth0':
--            raise ConfigError('ASK PPPoE offload is not supported on the eth0 management port')
+-            raise ConfigError('FDO PPPoE offload is not supported on the eth0 management port')
          # Reject explicitly configured MTUs outside 1280..9000; an absent
          # MTU is not checked here. This range is a configuration guard, not a
          # guarantee that every packet path or jumbo scenario has been tested.
-@@ -453,7 +429,7 @@ def verify_offload(ethernet: dict, ethtool: Ethtool):
-                     f'{ASK_OFFLOAD_MTU_MIN} and {ASK_OFFLOAD_MTU_MAX} '
-                     f'(configured MTU {mtu} is outside the configured range). '
-                     f'Set a supported MTU '
--                    f'or disable "offload ask" first.'
-+                    f'or disable "offload ipv4"/"offload ipv6" first.'
-                 )
- 
-     if dict_search('offload.rps', ethernet) != None:

@@ -404,7 +404,7 @@ kernel_comp_addr_r = 0x90000000
 
 ---
 
-**[NOTE] ⚠️ Partition numbering shifted in kernel 6.18. The uboot-env partition is now at `/dev/mtd2` (was `/dev/mtd3` before 2026-04-03). The diagram below may have other stale mtd labels — for the definitive current `/proc/mtd` layout see `plans/BOOT-PROCESS.md`.**
+> **Note:** Partition numbering shifted in kernel 6.18. The uboot-env partition is now at `/dev/mtd2` (was `/dev/mtd3` before 2026-04-03). The diagram below may have other stale mtd labels — for the definitive current `/proc/mtd` layout see `plans/BOOT-PROCESS.md`.
 
 ## MTD Flash Layout
 
@@ -670,4 +670,4 @@ CONFIG_NLS_UTF8=y               # FAT UTF-8
 - [LS1046A board Getting Started](https://github.com/we-are-mono/meta-mono/blob/master/gateway-development-kit/getting-started.md) -- factory setup, serial console, Recovery Linux
 - [LS1046A board Hardware Description](https://github.com/we-are-mono/meta-mono/blob/master/gateway-development-kit/hardware-description.md) -- port pinouts, GPIO, M.2, fan headers
 - [nix repo (Mono NixOS build)](https://github.com/nicator-company/nix) -- official DTS source, kernel patches (FMan ethernet-alias ordering, INA234 hwmon), defconfig
-- [OpenWRT-ASK (Mono OpenWrt fork)](https://github.com/nicator-company/OpenWRT-ASK) -- NXP SDK DPAA driver, SDK DTS overlays, upgrade scripts
+- [OpenWRT-ASK (Mono OpenWrt fork)](https://github.com/nicator-company/OpenWRT-ASK) -- NXP SDK DPAA driver (NXP ASK), SDK DTS overlays, upgrade scripts

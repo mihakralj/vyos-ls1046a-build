@@ -6,9 +6,9 @@ This directory is the **in-repo, distilled silicon reference** for the NXP LS104
 Acceleration Architecture (DPAA1). It exists because the authoritative sources — the LS1046A
 Reference Manual (`LS1046ARM`), the DPAA Reference Manual (`LS1046ADPAARM`), and the SEC Reference
 Manual (`LS1046ASECRM`) — are **NDA-gated PDFs that cannot live in the repo**, yet
-[`specs/ask2-rewrite-spec.md`](../specs/ask2-rewrite-spec.md) tells every implementer to *"read RM
+[`specs/fdo-rewrite-spec.md`](../specs/fdo-rewrite-spec.md) tells every implementer to *"read RM
 §8.7–8.10 before touching FMan code."* These documents close that gap: they capture the
-register-level, resource-count, and dataflow facts an agent needs to implement **ASK2** (`ask.ko` +
+register-level, resource-count, and dataflow facts an agent needs to implement **FDO** (formerly ASK2; `fdo.ko` +
 the `fman_pcd` subsystem) without holding the NDA manuals open.
 
 > **Provenance.** Every fact here is distilled from the NXP reference manuals (cited inline by
@@ -24,7 +24,7 @@ the `fman_pcd` subsystem) without holding the NDA manuals open.
 | Directory | Answers | Authority |
 |---|---|---|
 | `arch/` (this dir) | *"What does the silicon do, and how is it programmed?"* | NXP reference manuals (hardware truth) |
-| [`specs/`](../specs) | *"What are we building on top of it?"* (ASK2 `ask.ko`, `fman_pcd` patches, AF_XDP) | Project design intent |
+| [`specs/`](../specs) | *"What are we building on top of it?"* (FDO `fdo.ko`, `fman_pcd` patches, AF_XDP) | Project design intent |
 | [`plans/`](../plans) | *"In what order, and what is done?"* (phases, gates, course corrections) | Project execution |
 
 The arch docs are the **bedrock** the specs stand on. Where a spec says *"per RM §8.7.3.4"* or
@@ -38,18 +38,18 @@ The arch docs are the **bedrock** the specs stand on. Where a spec says *"per RM
 |---|---|---|
 | [`dpaa1-architecture.md`](dpaa1-architecture.md) | DPAA programming model, Frame Descriptor, FQ/WQ/Channel, ICID, packet walk-through | Touching any datapath code |
 | [`fman.md`](fman.md) | FMan v3 internals — BMI, QMI, FPM, DMA, ports, mEMAC, 210 ucode | Working on RX/TX, ports, FMan probe |
-| [`fman-pcd.md`](fman-pcd.md) | **Parse / Classify / Distribute** — Parser, KeyGen, Coarse Classifier, Policer, Header-Manip, Replicator | **Implementing `fman_pcd_*.c` or `ask.ko` flow tables** |
-| [`fman-pcd-api-reference.md`](fman-pcd-api-reference.md) | **FMan PCD Kernel API Reference** (HADS, v2.1.0) — every exported `fman_*` wrapper (~84 functions, 14 groups), public structs/enums, §16 defensive-coding requirements + defect register | **Calling any `fman_pcd_*` / `fman_port_*` / `fman_bmi_*` function from kernel code** |
+| [`fman-pcd.md`](fman-pcd.md) | **Parse / Classify / Distribute** — Parser, KeyGen, Coarse Classifier, Policer, Header-Manip, Replicator | **Implementing `fman_pcd_*.c` or `fdo.ko` flow tables** |
+| [`fman-pcd-api-reference.md`](fman-pcd-api-reference.md) | **FMan PCD Kernel API Reference** (v2.1.0) — every exported `fman_*` wrapper (~84 functions, 14 groups), public structs/enums, §16 defensive-coding requirements + defect register | **Calling any `fman_pcd_*` / `fman_port_*` / `fman_bmi_*` function from kernel code** |
 | [`fman-microcode-210-programming-reference.md`](fman-microcode-210-programming-reference.md) | **FMan Microcode 210.10.1 Programming Reference** — authoritative register-level reference: KeyGen schemes, BMI ports, FE types, FE-VM opcodes, ehash DDR flow store, HM opcodes, policer profiles, resource ceilings. Supersedes scattered register facts in `fman-pcd.md` and `fman-fe-ehash.md` for raw programming-surface facts | **Looking up register encodings, FE object layouts, or resource limits while writing `fman_pcd_*.c` code** |
 | [`qman-ceetm.md`](qman-ceetm.md) | Queue Manager — portals, FQ states, scheduling, congestion, ORP, **CEETM** | FQ config, QoS, shaping, congestion |
 | [`bman.md`](bman.md) | Buffer Manager — pools, FBPR, depletion, portals | Buffer pool sizing, depletion handling |
-| [`muram.md`](muram.md) | FMan shared RAM — budget, partitioning, allocator, **the ASK2 flow-table ceiling** | Sizing CC trees / manip chains (Risk #13) |
+| [`muram.md`](muram.md) | FMan shared RAM — budget, partitioning, allocator, **the FDO flow-table ceiling** | Sizing CC trees / manip chains (Risk #13) |
 | [`fman-fe-ehash.md`](fman-fe-ehash.md) | **Frame-Engine objects & External Hash** — the M0 offload-init oracle: byte-exact `AllocFEObjs`/`FmPortSetFESupport`/`ExternalHashTableSet` contract, params-page +0x54/+0x58, the two CC dispatch paths & the M3-3b disposition fork | **Implementing M2 HW classification / the S0↔S1 PCD mode-switch** |
 | [`sec-caam.md`](sec-caam.md) | SEC/CAAM — Job Rings, QI, DECO, CHA inventory, protocol accel | IPsec offload, `0001-caam-qi-share` |
 | [`serdes-ethernet.md`](serdes-ethernet.md) | SerDes lanes, MAC↔lane map, mEMAC registers, 1588, XFI/KR | PHY/link bring-up, port map, 10G |
 | [`soc-integration.md`](soc-integration.md) | CCSR/memory map, reset/clock/RCW, GIC interrupts, SCFG/DCFG/DEVDISR, SMMU/ICID | Probe order, IRQ wiring, coherency |
-| [`software-stack-ask.md`](software-stack-ask.md) | SDK vs ASK vs ASK2 vs mainline; FLib/FMC/dpaa_eth; how SW maps to HW | Orienting in the codebase |
-| [`ask1-vs-ask2-module-comparison.md`](ask1-vs-ask2-module-comparison.md) | **ASK 1.x vs ASK2 module mapping** (HADS, v1.0.0) — every vendor component (`cdx`/`fci`/`auto_bridge`/comcerto/`cmm`/`dpa_app`/`fmc`/QOSMARK) mapped to its ASK2 successor or recorded as deleted; control/data-path diagrams, shared silicon invariants, maturity comparison, reference locations | Mapping a vendor ASK 1.x mechanism to its ASK2 equivalent, or deciding whether a 1.x component has a successor |
+| [`software-stack-fdo.md`](software-stack-fdo.md) | SDK vs NXP ASK vs FDO vs mainline; FLib/FMC/dpaa_eth; how SW maps to HW | Orienting in the codebase |
+| [`nxp-ask-vs-fdo-module-comparison.md`](nxp-ask-vs-fdo-module-comparison.md) | **ASK 1.x vs FDO module mapping** (v1.0.0) — every vendor component (`cdx`/`fci`/`auto_bridge`/comcerto/`cmm`/`dpa_app`/`fmc`/QOSMARK) mapped to its FDO successor or recorded as deleted; control/data-path diagrams, shared silicon invariants, maturity comparison, reference locations | Mapping a vendor ASK 1.x mechanism to its FDO equivalent, or deciding whether a 1.x component has a successor |
 
 ---
 
@@ -78,7 +78,7 @@ flowchart LR
 Key idea: **every block-to-block handoff is an enqueue/dequeue on QMan.** Priority and CPU affinity
 are chosen per-handoff by selecting the destination Work Queue / Channel. The CPU can be bypassed
 entirely (HW fast path) when the PCD classifies a flow straight to an egress FQ — this is exactly
-what ASK2 programs.
+what FDO programs.
 
 ---
 
@@ -148,15 +148,15 @@ QMan/BMan **software-portal data windows** are *separate* 36-bit regions at `0x0
 
 ---
 
-## 6. ASK2 relevance map
+## 6. FDO relevance map
 
-How each hardware block maps onto the ASK2 implementation (per
-[`specs/ask2-rewrite-spec.md`](../specs/ask2-rewrite-spec.md) §13):
+How each hardware block maps onto the FDO implementation (per
+[`specs/fdo-rewrite-spec.md`](../specs/fdo-rewrite-spec.md) §13):
 
 ```mermaid
 flowchart TD
-    subgraph SW["ask.ko (OOT module)"]
-        FLOW["RCU flow table<br/>YNL family 'ask'<br/>xfrmdev_ops"]
+    subgraph SW["fdo.ko (OOT module)"]
+        FLOW["RCU flow table<br/>YNL family 'fdo'<br/>xfrmdev_ops"]
     end
     subgraph PCD["fman_pcd_*.c (in-tree shared-board patches 0092/0097-0100)"]
         KG[fman_pcd_kg.c<br/>KeyGen]
@@ -182,7 +182,7 @@ flowchart TD
     CC -.->|see| fmanpcd
 ```
 
-| ASK2 artifact | Grounded by | Hardware ceiling that constrains it |
+| FDO artifact | Grounded by | Hardware ceiling that constrains it |
 |---|---|---|
 | `fman_pcd_kg.c` (exact-match lookup) | [`fman-pcd.md` §KeyGen](fman-pcd.md) | 32 schemes; 56-byte key; CRC-64 hash |
 | `fman_pcd_cc.c` (flow table) | [`fman-pcd.md` §Coarse Classifier](fman-pcd.md) | 16 roots/port, 255 entries/table, ≤3 nested lookups, ≤128 B table for line-rate |
@@ -195,4 +195,4 @@ flowchart TD
 ---
 
 *Maintainers: when you add a silicon fact, cite the RM section and (if it changes an implementation
-constraint) note the affected `fman_pcd`/`ask.ko` artifact.*
+constraint) note the affected `fman_pcd`/`fdo.ko` artifact.*

@@ -1,0 +1,11 @@
+[Unit]
+Description=Confirm healthy VyOS boot and clear U-Boot trial counter (LS1046A)
+After=multi-user.target vyos-router.service vyos-postinstall.service
+ConditionPathExists=/proc/device-tree/compatible
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vyos-boot-confirm
+RemainAfterExit=yes
+TimeoutStartSec=180
+StandardOutput=journal

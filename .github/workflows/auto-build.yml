@@ -41,12 +41,17 @@ on:
         required: false
         default: false
       kunit:
-        description: 'KUnit debug build (opt-in): enable CONFIG_KUNIT + FMan PCD suites in the kernel (they run at boot and emit KTAP), compile the ask_kunit.ko OOT test harness, and enable CONFIG_DEBUG_LIST/PROVE_RCU/PROVE_LOCKING for ASK2 invariant stress (CR-004, CR-009, CR-010). Production images must leave this false — none of this is applied to production builds.'
+        description: 'KUnit debug build (opt-in): enable CONFIG_KUNIT + FMan PCD suites in the kernel (they run at boot and emit KTAP), compile the fdo_kunit.ko OOT test harness, and enable CONFIG_DEBUG_LIST/PROVE_RCU/PROVE_LOCKING for FDO invariant stress (CR-004, CR-009, CR-010). Production images must leave this false — none of this is applied to production builds.'
         type: boolean
         required: false
         default: false
       kasan:
         description: 'KASAN debug build (opt-in): generic inline KASAN + vmalloc for board test runs (large slowdown; not for throughput measurements). Production images must leave this false.'
+        type: boolean
+        required: false
+        default: false
+      coderabbit:
+        description: 'Run CodeRabbit CLI delta review on assembled post-patch sources before compiling'
         type: boolean
         required: false
         default: false
@@ -58,6 +63,10 @@ on:
       DISCORD_BOT_KEY:
         required: false
       OPENROUTER_KEY:
+        required: false
+      CODERABBIT_KEY:
+        required: false
+      SEMGREP_APP_TOKEN:
         required: false
 
 env:
@@ -102,9 +111,10 @@ jobs:
     runs-on: ${{ inputs.runs_on || 'ARM64-runner2' }}
     permissions:
       contents: write
-    # Single-image build: there is one ISO. The ask.ko / VPP dataplanes ship
+      security-events: write
+    # Single-image build: there is one ISO. The fdo.ko / VPP dataplanes ship
     # dormant in it and are switched at runtime (set interfaces ethernet ethN
-    # offload ask / set vpp settings), not selected at build time. The FLAVOR
+    # offload ipv4|ipv6 / set vpp settings), not selected at build time. The FLAVOR
     # env var was removed 2026-07-26. See plans/DUAL-DATAPLANE.md.
     # No `container:` — build runs natively on the self-hosted ARM64 runner.
     # The runner host (Debian 12 bookworm aarch64) provides all build deps
@@ -325,13 +335,9 @@ jobs:
           python3 bin/test-fixups.sh
           bin/ci-setup-kernel.sh
 
-      # ASK2 (rewrite-in-progress): the legacy ASK 1.x build steps
-      # (Consume prebuilt ASK kernel, Setup ASK fast-path kernel) were
-      # removed on the ask20 branch. Until ASK2 components land
-      # (ask.ko, ask_bridge.ko, askd, ask-load, libask_fci) per
-      # specs/ask2-rewrite-spec.md, the single image ships
-      # without ASK userspace or an SDK kernel; ASK engages at runtime
-      # (set system offload ask) once those components are built in.
+      # FDO (formerly ASK2): the legacy NXP ASK 1.x build steps were removed;
+      # FDO (fdo.ko) per specs/fdo-rewrite-spec.md engages at runtime
+      # (set interfaces ethernet ethN offload ipv4|ipv6).
 
       - name: Compile Mono DTB from DTS (always rebuild from source)
         run: bin/ci-compile-mono-dtb.sh
@@ -369,12 +375,50 @@ jobs:
           # The clone goes to vyos-build/scripts/package-build/linux-kernel/linux/
           # build.py skips the tarball download when this directory exists.
 
+      - name: Verify assembled post-patch sources before compile
+        env:
+          CODERABBIT_KEY: ${{ secrets.CODERABBIT_KEY }}
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+          RUN_CR_INPUT: ${{ inputs.coderabbit }}
+          IS_PUBLISH_REF: ${{ github.ref_name == 'main' || (github.ref_name == 'trixie' && inputs.publish) }}
+        run: |
+          VERIFY_ARGS=(--report-dir "${GITHUB_WORKSPACE}/work/verify-report")
+          if [ "$RUN_CR_INPUT" = "true" ] || { [ "$IS_PUBLISH_REF" = "true" ] && [ -n "${CODERABBIT_KEY:-}" ]; }; then
+            su -m vyos -c 'if ! command -v coderabbit >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/coderabbit" ]; then curl -fsSL https://cli.coderabbit.ai/install.sh | sh; fi'
+            VERIFY_ARGS+=(--coderabbit)
+          fi
+          mkdir -p "${GITHUB_WORKSPACE}/work"
+          chown -R vyos:vyos "${GITHUB_WORKSPACE}/work" 2>/dev/null || true
+          rc=0
+          su -m vyos -c "PATH=\"/home/vyos/.local/bin:\$PATH\" bash \"${GITHUB_WORKSPACE}/bin/verify-assembled.sh\" ${VERIFY_ARGS[*]}" || rc=$?
+          # Reclaim assembled working trees before the ~14GB kernel build while
+          # preserving work/verify-report/ for SARIF + artifact upload.
+          rm -rf "${GITHUB_WORKSPACE}/work/assembled"
+          exit "$rc"
+
+      - name: Upload pre-compile verification SARIF to GitHub Code Scanning
+        if: always() && hashFiles('work/verify-report/merged.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: work/verify-report/merged.sarif
+          category: precompile-assembled-${{ github.ref_name }}
+
+      - name: Upload pre-compile verification report artifact
+        if: always() && hashFiles('work/verify-report/summary.md') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-report-${{ steps.set_env_variables.outputs.build_version || github.run_id }}
+          path: work/verify-report/
+          retention-days: 15
+          if-no-files-found: ignore
+
       - name: Build Image Packages
         env:
           # KUnit debug build (opt-in): forwarded to ci-setup-kernel.sh's
           # injected post-defconfig block (kernel CONFIG_KUNIT etc.) and to
-          # bin/ci-build-packages.sh -> kernel/ask/.../ci-build.sh which
-          # additionally compiles ask_kunit.ko. Production builds never set
+          # bin/ci-build-packages.sh -> kernel/fdo/.../ci-build.sh which
+          # additionally compiles fdo_kunit.ko. Production builds never set
           # this and stay byte-identical.
           KUNIT: ${{ inputs.kunit }}
           # KASAN reaches build-kernel.sh's post-defconfig block and the kernel
@@ -384,7 +428,7 @@ jobs:
           # with no build id, so a rebuilt kernel keeps the SAME apt version and
           # the persistent chroot's apt install is a no-op -> the ISO shipped the
           # PREVIOUS run's vmlinuz (stale kernel + old signing key) against a
-          # fresh squashfs/ask.ko. Expose BUILD_VERSION so bindeb-pkg can embed a
+          # fresh squashfs/fdo.ko. Expose BUILD_VERSION so bindeb-pkg can embed a
           # monotonic per-build suffix and force apt to upgrade every run.
           BUILD_VERSION: ${{ steps.set_env_variables.outputs.build_version }}
         run: bin/ci-build-packages.sh
@@ -466,6 +510,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      security-events: write
     # main publishes -rolling (version.json), trixie publishes -trixie
     # (version-trixie.json on the trixie branch), nxp-sdk the nxp-ask track.
     # trixie publishes only when dispatched with publish=true.

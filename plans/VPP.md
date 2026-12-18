@@ -1,12 +1,12 @@
 # VPP on the LS1046A board
 
-How VPP works in this image, how to configure it and what limits it. Open work and defect history: [`VPP-AFXDP-ZC-FULLSPEED.md`](VPP-AFXDP-ZC-FULLSPEED.md). The rules for switching a port between the kernel, ASK and VPP: [`DUAL-DATAPLANE.md`](DUAL-DATAPLANE.md).
+How VPP works in this image, how to configure it and what limits it. Open work and defect history: [`VPP-AFXDP-ZC-FULLSPEED.md`](VPP-AFXDP-ZC-FULLSPEED.md). The rules for switching a port between the kernel, FDO and VPP: [`DUAL-DATAPLANE.md`](DUAL-DATAPLANE.md).
 
 **Use an image from `2026.12.10-0229-frontier` on.** Earlier images, including the published `2026.12.07-2151-frontier`, contain two faults that can crash the kernel while VPP owns a port.
 
 ## Overview
 
-VPP ships in every image and is off until you configure it. It takes over only the ports you assign to it. All other ports stay with the kernel, and can use ASK offload.
+VPP ships in every image and is off until you configure it. It takes over only the ports you assign to it. All other ports stay with the kernel, and can use FDO offload.
 
 ```mermaid
 flowchart LR
@@ -62,7 +62,7 @@ The image also contains an example, `/opt/vyatta/etc/config.boot.vpp`. It uses t
 - **Zero-copy only.** `vpp.py` requests zero-copy. If the kernel refuses it, the commit fails and VyOS restores the previous VPP configuration. Copy mode is not safe on these ports, because four CPUs would feed one socket without a lock.
 - **Do not raise the MTU of a `defunct_*` port.** The kernel then refuses zero-copy at the next VPP start.
 - **Assign both ports of a path to VPP.** If only one is in VPP, traffic crosses the tap and reaches only 1.0 to 2.3 Gbit/s TCP.
-- **No hardware flow offload.** VPP forwards on the CPU. A port is either in VPP or in ASK.
+- **No hardware flow offload.** VPP forwards on the CPU. A port is either in VPP or in FDO.
 
 ## Measured
 
@@ -74,7 +74,7 @@ TCP streams   Forward          Reverse
 4             6.9 to 9.3       6.9 to 9.3 Gbit/s
 ```
 
-100 cycles of ASK, kernel, VPP, kernel and ASK under traffic left hardware memory unchanged and caused no kernel errors. 20 of 1000 pings through VPP were lost. Packet rates with small frames have not been measured.
+100 cycles of FDO, kernel, VPP, kernel and FDO under traffic left hardware memory unchanged and caused no kernel errors. 20 of 1000 pings through VPP were lost. Packet rates with small frames have not been measured.
 
 ## Checks
 
@@ -96,7 +96,7 @@ If a commit that assigns a port fails, check the port's MTU and the number of fr
 data/vyos-1x-010-vpp-platform-bus.patch               accepts the fsl_dpa driver, enables the af_xdp plugin
 data/vyos-1x-022-vpp-af-xdp-no-dpaa-rebind.patch      keeps the kernel driver bound
 data/vyos-1x-030-vpp-arm64-resource-defaults.patch    resource defaults for this SoC
-data/vyos-1x-031-offload-ask-cli.patch                refuses ASK and VPP on one port
+data/vyos-1x-031-offload-fdo-cli.patch                refuses FDO and VPP on one port
 data/vyos-1x-032-afxdp-bpf-prog.patch                 BPF program and explicit zero-copy mode
 kernel/common/files/drivers/net/ethernet/freescale/dpaa/af_xdp_pool/   zero-copy pool
 kernel/common/patches/board/4023, 4024, 4027-4029     receive, transmit and portal fixes

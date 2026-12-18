@@ -7,5 +7,5 @@ ACTION=="add", SUBSYSTEM=="net", KERNEL=="eth[0-4]", RUN+="/usr/sbin/ethtool -K 
 
 # NOTE: RPS is NOT set here. VyOS's EthernetIf owns rps_cpus and resets it on
 # every config commit, so use `set interfaces ethernet ethN offload rps`.
-# ASK ports default to RPS off: FMan RSS already spreads kernel-path traffic
+# FDO ports default to RPS off: FMan RSS already spreads kernel-path traffic
 # across all four CPUs, and the extra RPS hop only adds latency.

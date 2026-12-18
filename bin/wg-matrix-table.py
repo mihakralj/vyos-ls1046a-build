@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Median (min - max) table of the full WireGuard matrix for two DUTs. Usage: wg-matrix-table.py [outdir] [tag]"""
 import csv, statistics as st, sys, collections, os
-d = sys.argv[1] if len(sys.argv) > 1 else '/mnt/builds/ask2-review/oracle'
+d = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser('~/testrig/out')
 tag = sys.argv[2] if len(sys.argv) > 2 else 'wgfull'
 def load(who):
     g = collections.defaultdict(list)

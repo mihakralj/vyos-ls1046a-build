@@ -1,68 +1,54 @@
-# CLI Commands & Bundled Tools — LS1046A board (LS1046A)
+# CLI Commands & Bundled Tools (`CLI-AND-TOOLS.md`)
 
-Everything this build adds on top of stock VyOS: new configuration commands,
-operational (`show`) commands, shell diagnostics, and third-party tools baked
-into the ISO. Sources: `data/vyos-1x-*.patch`, `data/vyos-1x-files/`,
-`board/scripts/`, `bin/ci-build-iso.sh`, `bin/ci-install-extra-packages.sh`.
+Stock VyOS knows nothing about Frame Manager external-hash tables, QMan CEETM shapers, or I2C RGBW LED matrices. This reference catalogues every configuration node, operational `show` command, `/usr/local/bin` diagnostic utility, and third-party package added by VyOS Frontier on the LS1046A board.
 
-Hardware-control recipes (LED, fan sysfs) are in [HWCTL.md](HWCTL.md);
-installation is in [INSTALL.md](INSTALL.md).
+Sources live in `data/vyos-1x-*.patch`, `data/vyos-1x-files/`, [`board/scripts/`](board/scripts/), [`bin/ci-build-iso.sh`](bin/ci-build-iso.sh), and [`bin/ci-install-extra-packages.sh`](bin/ci-install-extra-packages.sh). For direct `sysfs`/`/dev/i2c` recipes, LED palettes, and thermal behavior, see [`HWCTL.md`](HWCTL.md); for installation, see [`INSTALL.md`](INSTALL.md).
 
 ```mermaid
 flowchart LR
-    A[Configuration mode<br/>set / commit] --> B[Hardware offload<br/>ASK2 FMan]
-    A --> D[Policer, firewall, conntrack, HTTPS API/MCP]
-    E[Operational mode<br/>show ...] --> F[offload / hardware]
-    G[Shell tools<br/>/usr/local/bin] --> H[*-check, led, support-bundle]
+    Cfg["Config Mode (set / commit)"] --> FDO["FDO Offload (routed, NAT, VLAN, PPPoE, bridge, IPsec, WGFP)"]
+    Cfg --> QoS["Hardware QoS (CEETM shaper & FMan ingress policer)"]
+    Cfg --> Svc["Control Plane (RPZ DNS, fan/LED policy, PQ crypto, MCP)"]
+    Op["Operational Mode (show / update)"] --> Obs["show offload, show hardware, show dns forwarding filtering"]
+    Shell["Shell Tools (/usr/local/bin)"] --> Probes["8x *-check probes, support-bundle, led, pcd-snapshot, ynl"]
 ```
 
-## 1. Configuration commands
+---
 
-All are entered in configuration mode (`configure` … `commit` / `save`).
+## 1. Configuration Commands
 
-### 1.1 Hardware routing offload (ASK2)
+Enter all commands below inside configuration mode (`configure` -> `set ...` -> `commit` -> `save`).
 
-Patches: `031`, `036`, `039`, `053`/`054` (final form), `051`, `052`.
+### 1.1 Hardware Routing, L2 & Tunnel Offload (`FDO`)
 
-```
+Implemented by `vyos-1x` patches `031`, `036..039`, `043`, `051..055`, `058`, `059`, `062..064`, and `070`.
+
+```text
 set interfaces ethernet eth<n> offload ipv4
 set interfaces ethernet eth<n> offload ipv6
 ```
 
-| Item | Detail |
-|------|--------|
-| Meaning | Engages FMan hardware forwarding on that port for the given IP family. Each family is independent. |
-| Ports | `eth0`–`eth4` (eth0 is management by convention; avoid it). |
-| Automatic parts | VLAN, NAT44/NAT66/PAT, PPPoE (on the PPPoE source port) and bridge offload follow an engaged port. There are **no** `offload vlan` / `offload pppoe` leaves (removed by patch `054`), and no `ask` keyword. |
-| Side effects | Enables `hw-tc-offload`. RPS stays off unless `offload rps` is set. |
-| Validation | Commit fails if the helper `/usr/local/bin/vyos-offload-ask` is missing/errors, or if a configured MTU is outside **1280–9000**. This is an admission range, not validation of every MTU and traffic combination. |
+| Property | Runtime Behavior |
+| :--- | :--- |
+| **Effect** | Arms FMan external-hash (`ehash`) hardware forwarding on `eth<n>` for that address family (`ipv4` and `ipv6` arm independently). |
+| **Eligible ports** | `eth0`..`eth4` (by convention `eth0` stays un-offloaded as your out-of-band SSH lifeline). |
+| **Automatic protocol coverage** | Engaging a port automatically enables hardware acceleration for routed TCP/UDP, NAT44/NAT66/PAT, 802.1Q VLAN pop/push/translate, PPPoE (including PPPoE-over-VLAN), L2 bridging, WireGuard outer-path fastpath (`WGFP`, patch `059`), and site-to-site IPsec ESP (`hw_offload = auto` when `fdo.ipsec=1`, patch `070`). Separate `offload vlan`, `offload pppoe`, and legacy pre-FDO `offload` sub-leaves are retired (`039`, `054`). |
+| **Netdev flags** | Enables `hw-tc-offload` (`052`); keeps software RPS disabled unless `offload rps` is explicitly configured. |
+| **Commit guards** | Commit aborts if `/usr/local/bin/vyos-offload-fdo` returns an error or if port MTU falls outside **`1280`..`9000`** (`037`). When Suricata IPS or software NetFlow accounting is active on an offloaded port, commit emits an explicit bypass warning (`062`, `064`). |
 
-The ISO's factory default config (`board/vyos-config/config.boot.dhcp`, installed as
-`/opt/vyatta/etc/config.boot.default`) ships with `offload ipv4` and `offload ipv6`
-on eth1–eth4 (not eth0, the management port), plus the hardware flowtable `FT`
-over eth1–eth4, and IPv4 and IPv6 forward rule 10 `action offload`. Delete them to
-boot without hardware offload.
+#### Zero-Boilerplate Flow Learning (`VYOS_FLOWTABLE_FDO_AUTO`)
 
-Engaging a port is enough for routed flows (patch `058`, G1). Every engaged
-port that no user `firewall flowtable` lists joins the generated hardware
-flowtable `VYOS_FLOWTABLE_ASK_AUTO` (per family: `offload ipv4` ports in the IPv4
-table, `offload ipv6` ports in the IPv6 table). A generated forward chain
-`VYOS_ASK_AUTO_FORWARD` at priority `filter + 10` runs after the filter chains, so
-it sees only packets the firewall accepted, and offloads established TCP/UDP
-flows. ALG control sessions stay in software: TCP 21 (FTP), TCP 1723 (PPTP) and
-UDP 5060 (SIP), matched on the original destination port. Deleting the `offload`
-leaves removes the port from the generated flowtable. A user flowtable always
-wins: a port it lists is never in the generated one (a device can be in only one
-flowtable per table, and unbinding a hardware flowtable disengages the ASK port).
-The global options `hardware-offload-min-packets` and `hardware-offload-delay` apply to both. Bridged traffic uses
-static FDB entries instead (see "Bridge offload" below).
+Factory default config (`board/vyos-config/config.boot.dhcp`) enables `offload ipv4` and `offload ipv6` on `eth1`..`eth4` along with an explicit hardware flowtable `FT` covering `eth1`..`eth4`. Under patch `058`, even if you delete `FT` or build a fresh config from scratch, you do not have to write manual `firewall flowtable` stanzas to offload routed traffic:
+- Any FDO-armed port not listed in a user-defined `firewall flowtable` automatically joins the generated hardware flowtable `VYOS_FLOWTABLE_FDO_AUTO` for its armed IP families.
+- A generated chain `VYOS_FDO_AUTO_FORWARD` at priority `filter + 10` runs *after* your firewall filter chains, so only firewall-accepted established TCP/UDP flows enter FMan silicon.
+- Control-plane ALG ports stay in Linux software automatically: **TCP `21` (FTP)**, **TCP `1723` (PPTP)**, **TCP `5060` / `5061` (SIP)**, and **UDP `5060` / `5061` (SIP)**.
+- Deleting the `offload` leaves removes the port from the generated flowtable cleanly.
 
-#### Flow learning: explicit hardware flowtable (optional)
+#### Optional Explicit Hardware Flowtable & Admission Tuning
 
-Use an explicit flowtable to control which traffic offloads (custom match rules,
-other exclusions); its ports leave the generated one.
+Define an explicit `firewall flowtable` whenever you want custom per-rule exclusions; ports listed there leave the auto-generated table automatically:
 
-```
+```text
 set firewall flowtable FT interface eth3
 set firewall flowtable FT interface eth4
 set firewall flowtable FT offload hardware
@@ -70,181 +56,199 @@ set firewall ipv4 forward filter rule 10 action offload
 set firewall ipv4 forward filter rule 10 offload-target FT
 set firewall ipv4 forward filter rule 10 state established
 set firewall ipv4 forward filter rule 10 state related
+
+# Global admission thresholds (apply to both auto and explicit flowtables)
+set firewall global-options hardware-offload-min-packets 16
+set firewall global-options hardware-offload-delay 0
 ```
 
-* `action offload` is non-terminal: an earlier `accept` rule matching established
-  traffic in the same chain shadows it (commit warns for global state-policy accepts, patch `038`).
-* `set firewall global-options hardware-offload-min-packets <0-10000>` (patch `063`): a flow is offloaded after this many packets, default `16`, so short connections stay in software. `0` turns the limit off. The rules in `nft list ruleset` show it as `ct packets >= 16`.
-* `set firewall global-options hardware-offload-delay <0-60000>` (patch `055`): minimum flow age in ms, default `0` (no extra wait). It writes `/sys/module/ask/parameters/offload_delay_ms`.
-* Flowtable MTU guard (`037`) checks the live physical-interface MTU against 1280–9000 when readable; VLAN sub-interfaces are handled when the parent is listed (`043`).
-* Add the same flowtable rule for `ipv6` for IPv6 flows.
+- `action offload` is non-terminal: place it ahead of any broad `state established action accept` rule so established packets are not accepted before hitting the offload target (patch `038` warns on global state-policy shadowing).
+- `hardware-offload-min-packets <0-10000>` (`063`, default `16`): keeps short 2-packet DNS queries and scans out of hardware tables (`ct packets >= 16`); `0` offloads immediately.
+- `hardware-offload-delay <0-60000>` (`055`, default `0` ms): writes `/sys/module/fdo/parameters/offload_delay_ms`.
+- Repeat the forward filter `action offload` rule under `firewall ipv6` for IPv6 traffic when using an explicit flowtable.
 
-#### Bridge offload
+#### L2 Bridge Hardware Offload
 
-When ports that are members of the same bridge are engaged, the FMan forwards
-known-unicast traffic between them. No flowtable and no static entries are
-needed: the first frames of each conversation go through the software bridge,
-then the pair (source MAC, destination MAC) is forwarded in hardware.
+Arming member ports of a Linux bridge (`br<n>`) offloads known-unicast IPv4/IPv6 forwarding between them without requiring a flowtable (`051`):
 
-```
+```text
 set interfaces bridge br0 member interface eth3
 set interfaces bridge br0 member interface eth4
 set interfaces ethernet eth3 offload ipv4
 set interfaces ethernet eth4 offload ipv4
 ```
 
-* `show bridge br0 fdb` marks hosts whose traffic is in hardware with
-  `offload`; learned ones also show `extern_learn`, because ask.ko takes them
-  over from the bridge's ageing and ages them itself from hardware hit counts
-  (same ageing time). A host that moves to another port is picked up from its
-  first frame there.
-* Static entries (`bridge fdb replace <mac> dev eth4 master static`) work too
-  and are never aged or taken over.
-* Only IPv4 and IPv6 frames are offloaded, for the families engaged on the
-  ingress port (`offload ipv4` alone → IPv4 only). ARP, broadcast, multicast and
-  unknown destinations take the software bridge.
-* Not offloaded: VLAN-aware bridges (`enable-vlan`), member ports with VLAN
-  sub-interfaces, ports not in STP forwarding, isolated or locked ports.
-* A bridge member port does bridge offload only: its routed, VLAN and PPPoE
-  offload stops until it leaves the bridge.
-* Bridge-family firewall rules see the first frames of each MAC pair; a pair
-  they accept is then forwarded in hardware without them, as on NXP's ASK.
+- Initial packets traverse the Linux bridge so bridge-family `nftables` filters evaluate normally; accepted `(src_mac, dst_mac)` pairs then program into FMan and appear in `show bridge br0 fdb` with `offload extern_learn`, aged directly from silicon hit counters.
+- ARP, broadcast, multicast, unknown-unicast floods, STP non-forwarding ports, and isolated/locked ports stay in software.
 
-#### Kill switches (diagnosis)
+#### Disabling Offload & Module Parameters
 
-Global `ask.ko` parameters, all default on and not persistent across reboots:
-`bridge_offload`, `vlan_offload`, `pppoe_offload`, `nat44_offload`,
-`nat66_offload`, `ipv6_hw_frag`.
+To disarm hardware offload on an interface cleanly:
 
-```
-echo 0 | sudo tee /sys/module/ask/parameters/bridge_offload   # removes all bridge records
-```
-
-#### Disable
-
-```
+```text
 delete interfaces ethernet eth3 offload
 ```
 
-This removes both family leaves. Flowtable traffic does not re-enable a
-disabled port; only restoring `offload ipv4` and/or `offload ipv6` does.
-Images up to and including `2026.10.16-0357-rolling` had a bug where new flows
-re-armed the port within seconds of the disable; later images fix it (pending
-board validation).
+For bench diagnosis without editing `config.boot`, `fdo.ko` exposes parameters under `/sys/module/fdo/parameters/`:
+- **Writable runtime kill switches (`0644`, non-persistent across reboots, default `1`):** `bridge_offload`, `vlan_offload`, `vlan_push_only`, `pppoe_offload`, `nat44_offload`, `nat66_offload`, `ipv6_hw_frag`, `tcp_ctl_punt`, and `ttl_punt`:
+  ```bash
+  echo 0 | sudo tee /sys/module/fdo/parameters/bridge_offload
+  ```
+- **Read-only module-load parameters (`0444`, set at `modprobe fdo ...` load time):** `ipsec` (default `1`), `ipsec_steer` (default `1`), and `ipsec_ports`.
 
-### 1.2 Hardware ingress policer (FMan Policer)
+---
 
-Patches `024`, `025`.
+### 1.2 Hardware QoS: QMan CEETM Shaper & FMan Ingress Policer
 
+#### Egress Hierarchical Shaping, WRED & WBFS (`vyos-1x-061`)
+
+Adding the `offload` leaf to a VyOS HTB shaper moves egress rate limiting, priority classes, frame-mode WRED (`random-detect`), and 8-class-queue Weighted Bandwidth Fair Scheduling (`WBFS`) into the LS1046A QMan CEETM hardware block ([`plans/FDO-QOS-CEETM-PLAN.md`](plans/FDO-QOS-CEETM-PLAN.md)):
+
+```text
+set qos policy shaper WAN-OUT bandwidth '2gbit'
+set qos policy shaper WAN-OUT offload
+set qos policy shaper WAN-OUT default bandwidth '100%'
+set qos policy shaper WAN-OUT default queue-type 'random-detect'
+set qos interface eth4 egress 'WAN-OUT'
 ```
+
+Shaped traffic sustains `9.42 Gbit/s` line rate at `0.43 ms` loaded WRED latency (`1.66 ms` under tail-drop FIFO) without loading the Cortex-A72 cores.
+
+#### Ingress Hardware Policer (`vyos-1x-024`, `025`)
+
+Programs an in-silicon FMan Policer profile (`srTCM`, upgraded to two-rate `trTCM` when `peak-bandwidth` is set) via `tc matchall -> police` (`skip_sw` / `in_hw`):
+
+```text
 set interfaces ethernet eth3 ingress-policer bandwidth 1gbit
 set interfaces ethernet eth3 ingress-policer burst 256kb
 set interfaces ethernet eth3 ingress-policer peak-bandwidth 2gbit
 ```
 
-| Leaf | Meaning |
-|------|---------|
-| `bandwidth` | **Required.** CIR; `<n>`, `bit`, `kbit`, `mbit`, `gbit`, `tbit`. |
-| `burst` | Burst bytes (`<n>`, `kb`, `mb`, `gb`). |
-| `peak-bandwidth` | Optional PIR; upgrades srTCM to two-rate trTCM. |
+Verify hardware residency with `tc -s filter show dev eth3 ingress` (software counters stay `0` because drops execute inside FMan). **Test policer edits with a small ping burst rather than an `iperf3` flood** (`AGENTS.md` safety rule).
 
-Auto-enables `hw-tc-offload` on the port and installs a matchall→police filter
-(`skip_sw`/`in_hw`). Verify with `tc -s filter show dev eth3 ingress`.
-Software `tc police` counters stay 0 because the policer is fully offloaded.
-Test with a few pings, **never a flood** (open issue in the policer-removal path).
+---
 
-### 1.3 Conntrack: WireGuard bypass
+### 1.3 WireGuard Conntrack Bypass & Post-Quantum Crypto Policy
 
-Patches `056`, `057`. WireGuard listen-port UDP flows are **not tracked by default** (fast path).
+- **WireGuard outer-UDP conntrack bypass (`056`, `057`):** WireGuard listen-port UDP packets skip netfilter conntrack by default so `WGFP` avoids per-packet conntrack lock contention. Re-enable tracking only if stateful outer-UDP firewall rules require it:
+  ```text
+  set system conntrack disable-wireguard-bypass
+  ```
+- **WireGuard PQ pre-shared key policy (`082`):** `set interfaces wireguard wg0 require-preshared-key` rejects commits where any enabled peer omits a 256-bit `preshared-key` ([`specs/wireguard-pq-psk.md`](specs/wireguard-pq-psk.md)).
+- **IPsec hybrid ML-KEM (`067`):** `additional-key-exchange` under IPsec IKE/ESP groups pairs post-quantum ML-KEM with classical DH groups on strongSwan `6.0.7+` / `6.1.0`.
+- **SSH post-quantum KEX (`066`):** Exposes hybrid PQ key-exchange algorithms (`sntrup761x25519-sha512` / `mlkem768x25519-sha256`) under `service ssh key-exchange`.
 
+---
+
+### 1.4 Native DNS Response Policy Zone (RPZ) Filtering (`vyos-1x-079`, `080`)
+
+Compiles HTTPS RPZ blocklists and local allow/block domain rules directly into PowerDNS Recursor without running a second DNS proxy container ([`specs/dns-forwarding-filtering-spec.md`](specs/dns-forwarding-filtering-spec.md)):
+
+```text
+set service dns forwarding filtering list oisd url 'https://big.oisd.nl/rpz'
+set service dns forwarding filtering list oisd update-interval '24'
+set service dns forwarding filtering list oisd max-size '16'
+set service dns forwarding filtering allow-domain 'example.org'
+set service dns forwarding filtering block-domain 'telemetry.example.com'
 ```
-set system conntrack disable-wireguard-bypass     # track them again
-```
 
-### 1.4 HTTPS API and MCP server (default off)
+*(Total `max-size` across all configured feeds is capped at `64 MiB`, `1`..`32 MiB` per feed.)*
 
-Patch `041` (+ `vyos-http-api-tools` rebuild by `bin/ci-build-http-api-tools.sh`).
+---
 
-```
+### 1.5 HTTPS API & Model Context Protocol (`MCP`) Endpoint (`vyos-1x-041`)
+
+Disabled by default. Exposes an authenticated MCP server over HTTPS or SSH `stdio` (`vyos-mcp`, see [`docs/agent-mcp-status-mock.md`](docs/agent-mcp-status-mock.md)):
+
+```text
 set service https api keys id mykey key '<secret>'
 set service https api mcp
 set service https api mcp mode read-only        # default; or read-write
 set service https api mcp introspection         # expose schema resources
 ```
 
-Local stdio access for an agent: `ssh vyos@<board> vyos-mcp` (exits non-zero
-with "MCP is not enabled" until `api mcp` is configured).
+---
 
-### 1.5 Console / system tweaks
+### 1.6 Console, Port Pinning, MTU & Image Management Adjustments
 
-* `set system console device ttyS0 speed 115200` — console is `ttyS0` (patch `001`).
-* `set interfaces ethernet eth<n> hw-id <mac>` — pins a port name; always wins over the DT-based ordering (patch `027`/`047`).
-* Hidden: LRO/TSO ethtool offload leaves are not offered (hardware-impossible, patch `034`). Supported: `gro gso sg rps`.
-* Jumbo frames: kernel parameter `fsl_dpaa_fman.fsl_fm_max_frm=9600` (RJ45 MTU up to 9578); this hardware ceiling is distinct from the ASK admission range. DPAA uses order-0 RX buffers and scatter-gather for larger frames. Selected 9000-MTU ASK tests passed, but intermittent bidirectional 9k collapse was observed on a later image; the full range is not validated for all workloads. WireGuard fast-path MTU and scatter-gather handling differ: its sink currently releases non-contiguous frames rather than processing them, so ASK jumbo results do not establish WireGuard jumbo support.
+- **Serial console (`001`, `023`):** Defaults to `ttyS0` at `115200` without restarting `serial-getty` on unrelated commits.
+- **Deterministic port order (`027`):** Maps `eth0`..`eth4` left-to-right across the front panel via FMan DT unit-address sorting; explicit `set interfaces ethernet eth<n> hw-id <mac>` always overrides DT position.
+- **Ethtool offloads (`034`):** Hides unsupported `lro`/`tso` hardware leaves while exposing `gro`, `gso`, `sg`, and `rps`.
+- **MTU ceilings (`037`, `069`):** Kernel DPAA1 ports allow up to `9578` MTU (`fsl_dpaa_fman.fsl_fm_max_frm=9600`), FDO admits `1280`..`9000` MTU, and VPP `AF_XDP` ports enforce `<= 1766` MTU under default XSK buffer sizing ([`plans/FDO-JUMBO-MTU-PLAN.md`](plans/FDO-JUMBO-MTU-PLAN.md)).
+- **Image lifecycle (`006`, `009`, `011`, `028`, `074`, `077`):** `add system image latest` / `<url>` stages kernel + DTB, updates `/boot/vyos.env`, preserves config groups, and self-heals NOR `bootcmd`; `install image` remains restricted to live USB / `toram` media.
 
-### 1.6 Image management (behaviour changes, same commands)
+---
 
-| Command | LS1046A behaviour |
-|---------|-------------------|
-| `add system image latest` / `<url>` | Copies kernel, DTB, writes `/boot/vyos.env` and re-asserts the U-Boot boot order (`006`, `011`, `028`). |
-| `show system image` | Works under U-Boot (live-boot detection `009`). |
-| `install image` | USB-live only; never on an installed system. |
+### 1.7 Chassis Thermal & Status LED Policy
 
-## 2. Operational commands
+Persistent configuration nodes in `data/vyos-1x-files/interface-definitions/system_hardware_{fan,led}.xml.in` drive `fan-pid` and `monoledd` ([`HWCTL.md`](HWCTL.md)):
 
-| Command | Shows |
-|---------|-------|
-| `show offload config` | Per-port IPv4/IPv6/NAT44/NAT66/policer offload intent vs. live FMan armed state, active/max flow directions, and per-cause software fallback counters. |
-| `show offload flow` | Flows the FMan has learned (via `ynl --family ask`), including NAT44/NAT66 translations, flow age, packet/byte totals, and software fallback summary. |
-| `show interfaces ethernet eth<n> offload ask flows` | Offloaded flows for one port, including NAT translations, offload state (`hw`/`sw`), age, and packet/byte totals. |
-| `show hardware dpaa` / `… ports` / `… fman` / `… raw` | DPAA1 complex, MEMAC↔interface map, FMan + MURAM, JSON. |
-| `show hardware crypto` / `… all` / `… raw` | CAAM SEC 5.4 status, all registered algorithms, JSON. |
-| `show hardware fan` | Thermal zones and EMC2305 fan controller. |
-| `show hardware led` | Status LED mode and current color. The configured value is under `show system hardware` in configuration mode; there is no operational `show system hardware`. |
-| `show hardware firmware` | Boot firmware and FMan microcode inventory. |
-| `show interfaces ethernet eth<n> physical offload` | ethtool offload feature state (LRO/TSO hidden). |
-| `show cpu` / `show hardware` | ARM64-aware CPU and hardware info (`015`, `029`). |
+```text
+# Configure target setpoint and critical threshold (0-100 C) for any of the 8 thermal zones:
+# Zones: memory, serdes, fman, cpu-int, crypto, pcb, cpu-ext, sfp-plus
+set system hardware fan zone sfp-plus setpoint '60'
+set system hardware fan zone sfp-plus critical '80'
 
-## 3. Shell tools shipped by this build
+# Configure front-panel LP5812 RGBW status LED behavior:
+# Modes: auto (monoledd FMan frame-rate ramp), fixed (static RRGGBBWW color), off
+set system hardware led mode 'auto'
+set system hardware led mode 'fixed'
+set system hardware led color '00336600'
+```
 
-Installed in `/usr/local/bin/`. Diagnostics use exit codes **0** healthy,
-**1** fault, **2** wrong board / feature absent. Full table: [HWCTL.md §3](HWCTL.md).
+---
 
-| Tool | Purpose |
-|------|---------|
-| `dpaa1-check` | DPAA1 networking posture (FMan/QMan/BMan, drivers, ports). |
-| `sfp-check` | Decode SFP/SFP+ EEPROM, print quirk line for rollball modules. |
-| `fan-check` | Thermal zones, PWM/RPM, `fan-pid` health. |
-| `caam-check` | CAAM crypto engine, job rings, hwrng. |
-| `ask-check` | ASK2 datapath health, layer by layer. Use `sudo`. |
-| `firmware-check` | U-Boot, QSPI, FMan microcode, `vyos.env`. Use `sudo`. |
-| `support-bundle` | One paste-ready report: `sudo support-bundle > bundle.txt`. |
-| `pcd-snapshot capture\|diff\|show` | Capture/diff FMan PCD register state (reversibility gate; mutate eth3 only, never eth0). |
-| `vyos-offload-ask` | Low-level ASK engage/disengage helper called by the CLI; avoid direct use. |
-| `ynl --family ask …` | Vendored YNL client talking straight to `ask.ko`. |
-| `ask-ipfix-exporter` | RFC 7011 IPFIX v10 UDP exporter polling `ask.ko` via YNL (IPv4/IPv6 flows, NAT44/NAT66, EOF records, and SW-fallback coverage options). Use `sudo`. |
-| `led` | RGBW status LED: `led 17`, `led R G B W`, `led '#33003300'`, `led off`. See [HWCTL.md §1.6](HWCTL.md). |
-| `fan-pid` / `monoledd` / `fman-fq-qdisc` | Daemons (systemd): PID fan control, load-driven LED, `fq` qdisc on 10G ports. |
-| `vyos-postinstall` | Writes U-Boot env and `/boot/vyos.env` (runs automatically). |
-| `vyos-mcp` | MCP stdio endpoint (see 1.4). |
+## 2. Operational Commands
 
-## 4. Third-party tools in the image
+| Command | Output & Mechanism |
+| :--- | :--- |
+| `show offload config` | Per-port IPv4/IPv6/NAT44/NAT66/policer CLI intent vs live FMan armed state, active/max flow counts, and per-cause software fallback counters. |
+| `show offload flow` | Live FMan hardware flow table dump (`ynl --family fdo`), including NAT translations, age, packet/byte counters, and fallback totals. |
+| `show interfaces ethernet eth<n> offload fdo flows` | Hardware-offloaded flows scoped to a single ingress/egress port (`hw`/`sw` state, age, packets, bytes). |
+| `show hardware dpaa [ports\|fman\|raw]` | DPAA1 complex summary, `mEMAC`-to-`ethN` map, FMan microcode & 384 KiB MURAM occupancy, or raw JSON. |
+| `show hardware crypto [all\|raw]` | CAAM SEC 5.4 Job Ring status, registered `/proc/crypto` hardware ciphers, or JSON. |
+| `show hardware fan` | All 8 thermal zones (5 SoC TMU + 3 board `TMP431`) and `EMC2305` PWM duty + scaled RPM (`/run/fan-pid/floors`). |
+| `show hardware led` | Front-panel `LP5812` RGBW LED mode (`monoledd`) and active channel values. |
+| `show hardware firmware` | Running vs on-flash U-Boot, QSPI `/proc/mtd` layout, FMan microcode version, and `/boot/vyos.env`. |
+| `show interfaces ethernet eth<n> physical offload` | Active `ethtool -k` offload flags (with impossible LRO/TSO rows omitted). |
+| `show cpu` / `show hardware` | ARM64 Cortex-A72 topology and board DT/EEPROM summary (`029`). |
+| `show dns forwarding filtering {sources\|lists\|list <name>\|statistics}` | RPZ feed requirements, active feed health, per-feed refresh logs, and PowerDNS RPZ hit statistics (`079`, `080`). |
+| `update dns forwarding filtering list <name>` | Queues an immediate asynchronous HTTPS refresh of a configured RPZ blocklist (`079`). |
 
-**Debian packages** (`--custom-package` in `bin/ci-build-iso.sh`):
+---
 
-| Category | Packages |
-|----------|----------|
-| Editors / shell | `vim-tiny`, `tmux`, `tree`, `jq`, `ripgrep`, `ncdu`, `btop` |
-| Network testing | `iperf3`, `netperf`, `nuttcp`, `flent`, `hping3`, `fping`, `mtr-tiny`, `socat`, `ngrep`, `iftop` |
-| Network inspection | `ethtool`, `iproute2`, `nftables`, `conntrack`, `wget` |
-| DDoS detection | `fastnetmon` |
-| Debugging | `strace`, `lsof`, `psmisc`, `sysstat`, `binutils` |
-| Boot / firmware | `u-boot-tools`, `libubootenv-tool` (`fw_printenv`/`fw_setenv`), `grub-efi-arm64-signed` |
-| Containers | `containernetworking-plugins`, `skopeo`, `catatonit`, `uidmap`, `fuse-overlayfs` |
+## 3. Shell Utilities in `/usr/local/bin/`
 
-**Static binaries** (`bin/ci-install-extra-packages.sh`, best-effort): Ookla
-`speedtest`, `bandwhich`, `trippy`, `gping`, `doggo`.
+All eight `*-check` probes return **`0` healthy**, **`1` fault**, **`2` wrong board / feature absent** (full guide in [`HWCTL.md`](HWCTL.md#1-built-in--check-diagnostic-scripts)):
 
-**Built from source in CI:** `accel-ppp-ng` (PPPoE/IPoE daemon plus `ipoe.ko`/`vlan_mon.ko`), rebuilt `vyos-http-api-tools` (MCP SDK), patched `vyos-1x`, and the Linux kernel with signed out-of-tree modules (`ask.ko`, LP5812 LED driver).
+| Utility | Role |
+| :--- | :--- |
+| `dpaa1-check` | Audits FMan/QMan/BMan DT nodes, built-in DPAA1 drivers, MURAM, mEMACs, MDIO, and `AF_XDP` counters. |
+| `sfp-check` | Decodes SFP/SFP+ EEPROMs (`ethtool -m`) and emits `SFP_QUIRK_F(...)` lines for Rollball `10GBASE-T` modules. |
+| `fan-check` | Audits all 8 thermal zones (5 TMU + 3 `TMP431`), `EMC2305` duty/scaled RPM, and `fan-pid.service` health. |
+| `caam-check` | Audits CAAM SEC 5.4 Job Rings, `/proc/crypto` ciphers, `caam-rng`, and FDO-to-SEC queues. |
+| `xsk-zc-check` | Audits `AF_XDP` zero-copy RX ring state (**dormant**, **ZC-armed**, or **fault**) on `eth3`/`eth4`. |
+| `fdo-check` | Layer-by-layer read-only health audit of `fdo.ko`, `fdo` netlink, VyOS config, and `nftables` flowtables. |
+| `vpp-check` | Audits VPP `AF_XDP` zero-copy posture (`isolcpus=3`, hugepages, `libxdp.so`, `xsks_map`, `ZCBIND`). |
+| `firmware-check` | Audits U-Boot, QSPI `/proc/mtd` fingerprints, FMan `210.10.1` QEF header, and `/boot/vyos.env` (run with `sudo`). |
+| `support-bundle` | Aggregates version, config, `fdo-check`, `firmware-check`, and `dmesg` into one paste-ready report (`sudo support-bundle`). |
+| `pcd-snapshot` | Captures/diffs FMan PCD registers (`capture\|diff\|show`) for `S0`/`S1` reversibility proofs (test on `eth3` only, never `eth0`). |
+| `fdo-ipfix-exporter` | RFC 7011 IPFIX v10 UDP flow exporter polling silicon-backed counters from `fdo.ko` via YNL ([`plans/FDO-SILICON-TELEMETRY-PLAN.md`](plans/FDO-SILICON-TELEMETRY-PLAN.md)). |
+| `ynl` | Vendored Linux kernel Python YNL client (`ynl --family fdo ...`; see [`board/ynl/VENDORED.md`](board/ynl/VENDORED.md)). |
+| `led` | Smooth 50 ms RGBW LED CLI + 32-step throughput palette ([`HWCTL.md`](HWCTL.md#2-front-panel-rgbw-status-led-led--monoledd)). |
+| `fan-pid` / `monoledd` / `fman-fq-qdisc` | Systemd background services: 8-zone PID fan control, FMan QMI frame-rate LED driver, and 10G `fq` qdisc tuning. |
+| `vyos-offload-fdo` / `vyos-postinstall` / `vyos-mcp` | Internal CLI/boot/MCP helpers invoked by `vyos-1x` and `ssh vyos@<router> vyos-mcp`. |
 
-**Hardware related:** `libatomic1`; `fancontrol.service` is masked in favour of `fan-pid`.
+---
+
+## 4. Bundled Third-Party Packages & CI-Built Components
+
+- **Debian & custom packages (`--custom-package` in [`bin/ci-build-iso.sh`](bin/ci-build-iso.sh) + `arm64.toml`):**
+  - *Shell & editors:* `vim-tiny`, `tmux`, `tree`, `jq`, `ripgrep`, `ncdu`, `btop`
+  - *Traffic generation & benchmarking:* `iperf3`, `netperf`, `nuttcp`, `flent`, `hping3`, `fping`, `mtr-tiny`, `socat`, `ngrep`, `iftop`
+  - *Packet & flow inspection:* `ethtool`, `iproute2`, `nftables`, `conntrack`, `wget`, `fastnetmon`
+  - *Tracing & runtime libs:* `strace`, `lsof`, `psmisc`, `sysstat`, `binutils`, `libatomic1` (via `arm64.toml`)
+  - *Boot & firmware:* `u-boot-tools`, `libubootenv-tool` (`fw_printenv`/`fw_setenv`), `grub-efi-arm64-signed`
+  - *Containers:* `containernetworking-plugins`, `skopeo`, `catatonit`, `uidmap`, `fuse-overlayfs`
+- **Static CLI binaries ([`bin/ci-install-extra-packages.sh`](bin/ci-install-extra-packages.sh)):** Ookla `speedtest`, `bandwhich`, `trippy` (installed on `$PATH` as `trip`), `gping`, and `doggo`.
+- **Compiled from source in CI:** Linux kernel (`6.18.y` on `rolling`, `7.x` on `trixie`) with built-in `lp5812` LED driver (`CONFIG_LEDS_LP5812=y`), MOK-signed out-of-tree modules (`fdo.ko` in `vyos-fdo-modules`, `accel-ppp-ng` `ipoe.ko`/`vlan_mon.ko`, `jool`, `nat-rtsp`, `vyos-ipt-netflow`), patched `vyos-1x`, and rebuilt `vyos-http-api-tools` (MCP SDK).

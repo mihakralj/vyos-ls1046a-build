@@ -11,7 +11,7 @@
 #
 # The default|ask|vpp FLAVOR variable was removed 2026-07-26. The flavor
 # split was retired on 2026-06-14 in favour of a single flavor-neutral
-# dual-dataplane image (mainline/RSS at boot, ASK or VPP engaged at runtime
+# dual-dataplane image (mainline/RSS at boot, FDO or VPP engaged at runtime
 # per plans/DUAL-DATAPLANE.md). FLAVOR had resolved to "default" in every
 # build since: no workflow set it and data/flavor.pin never existed, so every
 # ask/vpp branch it guarded was unreachable.

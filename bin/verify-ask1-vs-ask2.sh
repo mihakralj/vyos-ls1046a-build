@@ -1,12 +1,12 @@
 #!/bin/bash
-# verify-ask1-vs-ask2.sh — comparative tests: ASK 1.0 vs ASK2
+# verify-ask1-vs-ask2.sh — comparative tests: ASK 1.0 vs FDO (formerly ASK2)
 #
 # ASK 1.0  = NXP vendor stack (cdx.ko + fci + cmm, no XML at runtime) on
 #            OpenWrt "Mono" root@192.168.1.110 (board .110)
-# ASK2     = in-tree fman_pcd + ask.ko on VyOS vyos@192.168.1.185 (board .185)
+# FDO      = in-tree fman_pcd + fdo.ko on VyOS vyos@192.168.1.185 (board .185)
 #
 # Lanes (both live simultaneously; select DUT by source subnet):
-#   ASK2 lane: heidi 10.99.1.15 -> .185 eth3 10.99.1.185 -> eth4 10.99.2.185 -> HELGA 10.99.2.16
+#   FDO  lane: heidi 10.99.1.15 -> .185 eth3 10.99.1.185 -> eth4 10.99.2.185 -> HELGA 10.99.2.16
 #   ASK1 lane: heidi 10.99.11.15 -> .110 eth3 10.99.1.110 -> eth4 10.99.2.110 -> HELGA 10.99.12.16
 #
 # Generators:
@@ -17,9 +17,9 @@
 #
 # Usage:
 #   verify-ask1-vs-ask2.sh check
-#   verify-ask1-vs-ask2.sh throughput [ask1|ask2|both] [-P N] [-t SEC]
-#   verify-ask1-vs-ask2.sh offload-evidence [ask1|ask2|both] [-t SEC]
-#   verify-ask1-vs-ask2.sh cpu-profile [ask1|ask2|both] [-P N] [-t SEC]
+#   verify-ask1-vs-ask2.sh throughput [ask1|fdo|ask2|both] [-P N] [-t SEC]
+#   verify-ask1-vs-ask2.sh offload-evidence [ask1|fdo|ask2|both] [-t SEC]
+#   verify-ask1-vs-ask2.sh cpu-profile [ask1|fdo|ask2|both] [-P N] [-t SEC]
 #   verify-ask1-vs-ask2.sh ask1-fastpath [-P N] [-t SEC]
 #   verify-ask1-vs-ask2.sh all [-P N] [-t SEC]
 
@@ -34,7 +34,7 @@ KHD="$HOME/.ssh/id_ed25519"
 H110="root@192.168.1.110"
 S110() { $SSH_BASE -i "$K110" "$H110" "$@"; }
 
-# .185 (ASK2, VyOS)
+# .185 (FDO, VyOS)
 H185="vyos@192.168.1.185"
 S185() { $SSH_BASE -i "$K185" "$H185" "$@"; }
 
@@ -67,8 +67,8 @@ cmd_check() {
   local ok=1
   log "checking .110 (ASK1 board)"
   S110 'uname -r; cmm --version 2>/dev/null; echo vwd=$(cat /sys/class/vwd/vwd0/vwd_fast_path_enable 2>/dev/null); lsmod | grep -cE "^(cdx|fci) "' || ok=0
-  log "checking .185 (ASK2 board)"
-  S185 'uname -r; sudo ynl --family ask --do get-info 2>/dev/null | head -c 200' || ok=0
+  log "checking .185 (FDO board)"
+  S185 'uname -r; sudo ynl --family fdo --do get-info 2>/dev/null | head -c 200' || ok=0
   log "checking heidi"
   SHD 'iperf3 --version | head -1; ip -br addr show vmbr0 | grep -o "10.99.\(1\|11\).15"' || ok=0
   log "checking HELGA"
@@ -76,7 +76,7 @@ cmd_check() {
   log "lane pings (TCP-only liveness: HELGA drops ICMP on secondary IPs)"
   helga_server_up 10.99.2.16 5201
   helga_server_up 10.99.12.16 5202
-  log "  ask2 lane (via .185): $(SHD 'iperf3 -c 10.99.2.16 -B 10.99.1.15 -p 5201 -t 2 2>&1 | tail -1' 2>/dev/null)"
+  log "  fdo  lane (via .185): $(SHD 'iperf3 -c 10.99.2.16 -B 10.99.1.15 -p 5201 -t 2 2>&1 | tail -1' 2>/dev/null)"
   log "  ask1 lane (via .110): $(SHD 'iperf3 -c 10.99.12.16 -B 10.99.11.15 -p 5202 -t 2 2>&1 | tail -1' 2>/dev/null)"
   [ $ok -eq 1 ] && log "check: OK" || fail "check failed"
 }
@@ -140,8 +140,8 @@ EOF
 # offload evidence per DUT
 # ---------------------------------------------------------------------------
 offload_185() {
-  log "  .185 ASK2 offload evidence:"
-  S185 'sudo ynl --family ask --dump dump-flows --output-json 2>/dev/null | python3 -c "
+  log "  .185 FDO offload evidence:"
+  S185 'sudo ynl --family fdo --dump dump-flows --output-json 2>/dev/null | python3 -c "
 import json,sys
 d=json.load(sys.stdin)
 hw=[f for f in d if f.get(\"offloaded\")]
@@ -258,7 +258,7 @@ cmd_all() {
   cmd_ask1_fastpath "$@"
 }
 
-lane_of() { case "$1" in ask1|110) echo "$LANE_ASK1";; ask2|185) echo "$LANE_ASK2";; *) echo "$1";; esac; }
+lane_of() { case "$1" in ask1|110) echo "$LANE_ASK1";; fdo|ask2|185) echo "$LANE_ASK2";; *) echo "$1";; esac; }
 
 # ---------------------------------------------------------------------------
 sub="${1:-check}"

@@ -7,14 +7,14 @@
 # Unsupported rows remain explicitly blocked; no historical samples are reused.
 # BIDIR=0 also accepts one-way/reverse quick cells. This runner never changes MTUs.
 # Env: REPS TAG RUN_DIR DUR STEADY_FROM MEASURE_TO STREAMS PARITY_CC PARITY_MTU.
-# Result files are labelled ask2-* and vendor-*.
+# Result files are labelled fdo-* and vendor-*.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testrig-env.sh"
 . "$HERE/testrig-parity-profile.sh"
 export RIG_PARITY=1
-rig_require GEN1 GEN2 ASK2_DUT VENDOR_DUT
+rig_require GEN1 GEN2 FDO_DUT VENDOR_DUT
 VENDOR_KIND=${VENDOR_KIND:-vendor}
 TAG=${TAG:-$(date -u +%Y%m%dT%H%M%SZ)}
 RUN_DIR=${RUN_DIR:-$RIG_OUT/paired-bidir-$TAG}
@@ -105,19 +105,19 @@ snapshot_generators(){
 }
 if [[ $RESUME != 1 ]]; then snapshot_generators before; fi
 
-config=$("${SSH[@]}" "$ASK2_DUT" '/bin/vbash -ic "show configuration commands"')
+config=$("${SSH[@]}" "$FDO_DUT" '/bin/vbash -ic "show configuration commands"')
 if grep -E "^set interfaces ethernet eth[34] address '?dhcp(v6)?'?$" <<<"$config"; then
-    fail "ASK2 traffic ports still have DHCP configured"
+    fail "FDO traffic ports still have DHCP configured"
 fi
-"${SSH[@]}" "$ASK2_DUT" '
+"${SSH[@]}" "$FDO_DUT" '
 for e in 3 4; do
     state=$(systemctl is-active dhclient@eth$e)
     [ "$state" = inactive ] || { echo "eth$e dhclient state: $state" >&2; exit 1; }
 done'
 boots=()
-for board in ask2 vendor; do
-    dut=$ASK2_DUT
-    [[ "$board" = ask2 ]] || dut=$VENDOR_DUT
+for board in fdo vendor; do
+    dut=$FDO_DUT
+    [[ "$board" = fdo ]] || dut=$VENDOR_DUT
     boot=$("${SSH[@]}" "$dut" 'cat /proc/sys/kernel/random/boot_id')
     [[ $boot =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
         fail "cannot identify $board boot"
@@ -130,7 +130,7 @@ for board in ask2 vendor; do
     fi
     if [[ $BATTERY = 1 ]]; then
         "${SSH[@]}" "$dut" 'cat /etc/os-release' > "$RUN_DIR/platform-$board.txt"
-        if [[ $board = ask2 ]]; then
+        if [[ $board = fdo ]]; then
             grep -q '^ID=vyos$' "$RUN_DIR/platform-$board.txt" || fail "DUT1 must be VyOS"
             [[ $("${SSH[@]}" "$dut" 'sudo -n cat /sys/module/wireguard/parameters/wgfp_peer') = off ]] ||
                 fail "WGFP is bound; do not start a routed battery"
@@ -160,7 +160,7 @@ cat /proc/sys/net/core/rps_sock_flow_entries' > "$RUN_DIR/controls-$board.txt"
 done
 check_boots(){
     local index=0 dut
-    for dut in "$ASK2_DUT" "$VENDOR_DUT"; do
+    for dut in "$FDO_DUT" "$VENDOR_DUT"; do
         [[ $("${SSH[@]}" "$dut" 'cat /proc/sys/kernel/random/boot_id') = "${boots[$index]}" ]] ||
             fail "a DUT rebooted; paired campaign is incomplete"
         index=$((index+1))
@@ -171,7 +171,7 @@ if [[ "$MODE" = preflight ]]; then
     exit 0
 fi
 if [[ $PARITY_MTU = 9000 ]]; then
-    [[ ${PARITY_ASK2_COLD_BOOT_ID:-} = "${boots[0]}" &&
+    [[ ${PARITY_FDO_COLD_BOOT_ID:-} = "${boots[0]}" &&
        ${PARITY_VENDOR_COLD_BOOT_ID:-} = "${boots[1]}" ]] ||
         fail "jumbo traffic requires independently confirmed cold-boot IDs for both DUTs"
 fi
@@ -257,11 +257,11 @@ if [[ $BATTERY = 1 ]]; then
             fi
             snapshot_generators "$group"
         fi
-        kind=ask2; dut=$ASK2_DUT; ns=; sudo_prefix="sudo -n "
+        kind=fdo; dut=$FDO_DUT; ns=; sudo_prefix="sudo -n "
         if [[ $board = vendor ]]; then kind=vendor; dut=$VENDOR_DUT; ns=$VENDOR_NS; sudo_prefix=; fi
         "${SSH[@]}" "$dut" "${sudo_prefix}nft list tables" > "$RUN_DIR/nft-$group-$column.txt"
-        if grep -Eq '^table (ip|ip6) ask2q$' "$RUN_DIR/nft-$group-$column.txt"; then
-            fail "foreign ask2q table exists; refusing to replace shared NAT state"
+        if grep -Eq '^table (ip|ip6) fdoq$' "$RUN_DIR/nft-$group-$column.txt"; then
+            fail "foreign fdoq table exists; refusing to replace shared NAT state"
         fi
         stem=$RUN_DIR/$board-$row-$column-r$rep
         echo "##### $(date -u +%FT%TZ) row=$row rep=$rep board=$board column=$column"
@@ -272,7 +272,7 @@ if [[ $BATTERY = 1 ]]; then
             tag=$cell
             [[ $bidir = 0 ]] || tag=$cell-bidir
             BIDIR=$bidir python3 "$HERE/testrig_parity.py" pair \
-                "$RUN_DIR/ask2-$row-$column-r$rep.csv" "$RUN_DIR/ask2-$row-$column-r$rep-json/$tag.json" \
+                "$RUN_DIR/fdo-$row-$column-r$rep.csv" "$RUN_DIR/fdo-$row-$column-r$rep-json/$tag.json" \
                 "$stem.csv" "$stem-json/$tag.json" \
                 "$RUN_DIR/pair-$row-$column-r$rep.json" --cell "$cell"
             python3 "$HERE/testrig_parity.py" battery-report "$RUN_DIR"
@@ -285,11 +285,11 @@ if [[ $BATTERY = 1 ]]; then
 fi
 
 for ((rep=1; rep<=REPS; rep++)); do
-    boards=(ask2 vendor)
-    (( rep % 2 == 1 )) || boards=(vendor ask2)
+    boards=(fdo vendor)
+    (( rep % 2 == 1 )) || boards=(vendor fdo)
     for cell in "$@"; do
         for board in "${boards[@]}"; do
-            kind=ask2; dut=$ASK2_DUT; ns=
+            kind=fdo; dut=$FDO_DUT; ns=
             if [[ "$board" = vendor ]]; then
                 kind=$VENDOR_KIND; dut=$VENDOR_DUT; ns=$VENDOR_NS
             fi
@@ -301,14 +301,14 @@ for ((rep=1; rep<=REPS; rep++)); do
         tag=$cell
         [[ $BIDIR = 0 ]] || tag=$cell-bidir
         python3 "$HERE/testrig_parity.py" pair \
-            "$RUN_DIR/ask2-$cell-r$rep.csv" "$RUN_DIR/ask2-$cell-r$rep-json/$tag.json" \
+            "$RUN_DIR/fdo-$cell-r$rep.csv" "$RUN_DIR/fdo-$cell-r$rep-json/$tag.json" \
             "$RUN_DIR/vendor-$cell-r$rep.csv" "$RUN_DIR/vendor-$cell-r$rep-json/$tag.json" \
             "$RUN_DIR/pair-$cell-r$rep.json" --cell "$cell"
     done
     snapshot_generators "r$rep"
 done
 index=0
-for dut in "$ASK2_DUT" "$VENDOR_DUT"; do
+for dut in "$FDO_DUT" "$VENDOR_DUT"; do
     [[ $("${SSH[@]}" "$dut" 'cat /proc/sys/kernel/random/boot_id') = "${boots[$index]}" ]] ||
         fail "a DUT rebooted; paired campaign is incomplete"
     index=$((index+1))
