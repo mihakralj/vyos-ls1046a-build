@@ -1,11 +1,8 @@
 # ASK2 Production Architecture & Course-Correction Plan
 
-**Version 1.0 · 2026-08-11 · HADS 1.0.0**
+**Version 1.0 · 2026-08-11**
 
-## AI READING INSTRUCTION
-
-**[SPEC]** = binding fact/requirement/contract. **[NOTE]** = rationale/history.
-**[BUG]** = symptom+cause+fix. **[?]** = unverified. This plan is the
+This plan is the
 course-correction from the debugfs-driven bring-up architecture to a
 production architecture: mainline-Linux control plane, NXP DPAA1 silicon
 (FMan/BMan/QMan/SEC) used to its documented capability, **no debugfs in
@@ -18,7 +15,7 @@ status. Read those first if a claim here is unclear.
 
 ## 1. Why this plan exists
 
-**[NOTE]** ASK2's data path is currently driven through **debugfs**
+**Note:** ASK2's data path is currently driven through **debugfs**
 (`fe_arm`, `fe_flow`, `fe_pool`, `fe_ehash`, `fe_hash`, `fe_enq`,
 `fe_enter`, `hash_probe`, `muram_budget` in the `fman_pcd` kernel patches;
 plus `ask`'s own `offload` file). That was correct for silicon bring-up but
@@ -29,7 +26,7 @@ on it. The vendor stack proves the correct shape — a daemon
 with the PCD built once at boot by `dpa_app`. We do **not** clone that
 daemon; we use mainline equivalents.
 
-**[SPEC]** Hard constraints for the target architecture:
+Hard constraints for the target architecture:
 1. Mainline Linux control plane only (genl/YNL + netfilter flowtable).
 2. NXP DPAA1 silicon does the data-plane work (FMan PCD classify, KeyGen,
    FE-VM ehash, BMan buffers, QMan FQs; SEC deferred to M6).
@@ -42,7 +39,7 @@ daemon; we use mainline equivalents.
 
 ## 2. Current state (honest baseline)
 
-**[SPEC]** From `plans/ASK2-MASTER-PLAN.md` (do not re-derive):
+From `plans/ASK2-MASTER-PLAN.md` (do not re-derive):
 
 | Gate | Status | Meaning |
 |---|---|---|
@@ -54,7 +51,7 @@ daemon; we use mainline equivalents.
 | M7 | DONE-surface | CLI wired; release claim gated by CR-001. |
 | M8 | DONE | Soak, 87+ cycles. |
 
-**[SPEC]** Control-plane reality today:
+Control-plane reality today:
 - `kernel/ask/uapi/ask.yaml` already defines the full genl surface:
   `get-info`, `get-muram`, `dump-flows`, `get-flow`, `dump-sas`,
   `flush-flows`, `flush-sas`, `set-policer`, `engage`, `disengage`
@@ -72,12 +69,12 @@ daemon; we use mainline equivalents.
 
 ### 3.0 Silicon contract — use the NXP blocks as documented
 
-**[SPEC]** FMan microcode 210.10.1, ASK package gate `ASK_UCODE_PACKAGE_NUMBER
+FMan microcode 210.10.1, ASK package gate `ASK_UCODE_PACKAGE_NUMBER
 = 209` (`IS_OFFLOAD_PACKAGE(num) = num==106 || num==108 || num>=209`). Our
 board ships 210.10.1 → ASK-capable. This is the same firmware the vendor
 `.106` reports (`cdx: FMAN firmware 210.10.1 - ASK supported`).
 
-**[SPEC]** QMan FQID layout (decoded from `.106` `cdx_pcd.xml` + live
+QMan FQID layout (decoded from `.106` `cdx_pcd.xml` + live
 `/proc/fqid_stats`, verified): `FQID = (portid << 8) | dist_base`.
 - Port IDs: eth0=1, eth1=4, eth2=5, eth3=6, eth4=7, oh1=9 (IPsec),
   oh2=10 (WiFi).
@@ -88,7 +85,7 @@ board ships 210.10.1 → ASK-capable. This is the same firmware the vendor
   Wq 3.
 - RX distribution FQs → channel 9 (FMan Rx), Wq 5, "Prefer in cache".
 
-**[SPEC]** KeyGen: 14-byte portid-prefixed key, EKFC `0x801C0006`,
+KeyGen: 14-byte portid-prefixed key, EKFC `0x801C0006`,
 `PORT_ID|SIP|DIP|PROTO|SPORT|DPORT`, PORT_ID=`0x00` for eth4/port `0x11`.
 HW-confirmed via CRC-64 ×3. KG hash = fixed silicon CRC-64 (ECMA-182,
 reflected poly `0xC96C5795D7870F42`), raw (no final complement). This is
@@ -96,7 +93,7 @@ reflected poly `0xC96C5795D7870F42`), raw (no final complement). This is
 
 ### 3.1 Kernel data plane (ask.ko + fman_pcd patches)
 
-**[SPEC]** PCD arming sequence (the vendor `dpa_app` order, ported to
+PCD arming sequence (the vendor `dpa_app` order, ported to
 mainline `fman_pcd`):
 1. `FM_PCD_Open(USE_ENHANCED_EHASH)` equivalent — pre-allocate the global
    internal-buffer pool, global_mem area, ext-ts timers, and the singleton
@@ -117,7 +114,7 @@ mainline `fman_pcd`):
 6. `RFPNE = 0x00480200` (`NIA_ENG_KG | NIA_KG_CC_EN`) — vendor value; ours is
    `0x00480304` (KG_DIRECT scheme 4). Reconcile to the vendor form.
 
-**[SPEC]** ehash HIT encoding (the 999-patch decode — delta #2):
+ehash HIT encoding (the 999-patch decode — delta #2):
 - Table AD = `en_exthash_node` (16 B CC-tree leaf):
   `w0 = table_base_hi:16 | hash_bytes_offset:2 | reserved:6 | key_size:6 |
   miss_action_type:2`; `w1 = table_base_lo` (40-bit DDR table phys);
@@ -138,14 +135,14 @@ mainline `fman_pcd`):
 - MISS: `miss_action_type ∈ {DONE=0, NIA=1, ENQUE=2, DROP=3}`; MISS→KG =
   `NIA_ENG_KG | NIA_KG_DIRECT | scheme_id | NIA_KG_CC_EN`.
 
-**[BUG] ASK2 record encoding is structurally wrong (the M3 gap).**
+**Known defect: ASK2 record encoding is structurally wrong (the M3 gap).**
 Symptom: zero ehash HIT across attempts 1–4. Cause: `0128` writes a single
 u32 ENQ FE MURAM offset after the key (`fe_ptr_off = 8 + align8(keysize)`);
 the vendor writes the 16 B `t_ExtHashResult` (context + monitor) and builds
 a per-flow MUX chain. Fix: port the per-flow context build + result write
 (§4 Phase 2).
 
-**[SPEC]** Per-flow opcodes available in the FE chain (for HM on HIT):
+Per-flow opcodes available in the FE chain (for HM on HIT):
 `ENQUEUE_PKT 0x01`, `REPLICATE_PKT 0x02`, `ENQUEUE_ONLY 0x03`,
 `UPDATE_ETH_RX_STATS 0x04`, `STRIP_ETH_HDR 0x11`, `STRIP_ALL_VLAN_HDRS 0x12`,
 `UPDATE_TTL 0x21`, `UPDATE_SIP_V4 0x22`, `UPDATE_DIP_V4 0x24`,
@@ -154,25 +151,25 @@ a per-flow MUX chain. Fix: port the per-flow context build + result write
 
 ### 3.2 Flow learning — mainline netfilter flowtable (not a cmm clone)
 
-**[SPEC]** Use `nft flowtable … flags offload` → `flow_indr_dev_register` →
+Use `nft flowtable … flags offload` → `flow_indr_dev_register` →
 `TC_SETUP_FT` in `ask_flow_offload.c`. Vendor `cmm` learns from conntrack via
 nfnetlink and pushes `CMD_IPV4_SOCK_OPEN/UPDATE/CLOSE` over `/dev/cdx_ctrl`;
 the mainline equivalent is the flowtable offload path.
 
-**[BUG] Per-flow REPLACE never reaches ask (2026-05-17).** Symptom: flows
+**Known defect: Per-flow REPLACE never reaches ask (2026-05-17).** Symptom: flows
 bind but per-flow HW programming never fires. Cause: binder type mismatch —
 flowtable (FT) vs CLSACT_INGRESS. Fix: register for the FT offload type and
 handle `FLOW_CLS_REPLACE` in the FT path. This is the flow-learning
 course-correction (§4 Phase 3).
 
-**[NOTE]** Only **forwarded transit** flows are offload candidates — INPUT
+**Note:** Only **forwarded transit** flows are offload candidates — INPUT
 flows to the box are not (vendor `.106` confirms: iperf/SSH to the box get
 `flow NOT found` / `conntrack not allowed`). ASK2 inherits this; the VyOS
 fast-path use case is transit routing, so this is correct.
 
 ### 3.3 Control plane — genl/YNL only, no debugfs in production
 
-**[SPEC]** The `ask` genl family (`ask.yaml` UAPI) is the **sole** production
+The `ask` genl family (`ask.yaml` UAPI) is the **sole** production
 control surface. Required commands and their status:
 
 | Command | Purpose | Today | Target |
@@ -186,7 +183,7 @@ control surface. Required commands and their status:
 | `set-policer` | per-port policer | stub | implement |
 | `dump-sas`/`flush-sas` | IPsec (M6) | stub | M6 |
 
-**[SPEC]** debugfs gating:
+debugfs gating:
 - `ask.ko`: wrap `ask_debugfs.c` (`offload` file) in `#ifdef
   CONFIG_ASK_DEBUG_FS`.
 - `fman_pcd` patches: wrap the entire `fe_*` debugfs surface
@@ -199,12 +196,12 @@ control surface. Required commands and their status:
 
 ### 3.4 VyOS integration
 
-**[SPEC]** `set interfaces ethernet ethX offload ask` → VyOS configd → genl
+`set interfaces ethernet ethX offload ask` → VyOS configd → genl
 `engage`/`disengage`. Per-interface ASK↔VPP mutex stays (one port can't be
 both). `set system offload classify` remains deprecated (RSS+parser silent
 defaults; ASK is the sole offload switch).
 
-**[SPEC]** Reversibility gate: every engage/disengage cycle must pass
+Reversibility gate: every engage/disengage cycle must pass
 `pcd-snapshot capture`/`diff` byte-exact against the warm-S0 baseline.
 `pcd-snapshot` mutates eth3 only — never eth0 (SSH lifeline).
 
@@ -212,7 +209,7 @@ defaults; ASK is the sole offload switch).
 
 ## 4. Course-correcting plan (phases)
 
-**[NOTE]** Ordered so each phase is independently verifiable and reversible.
+**Note:** Ordered so each phase is independently verifiable and reversible.
 Phases 1–3 are the course-correction; 4–6 are capability build-out. Do not
 start Phase 2 silicon work without the qdrant gate (AGENTS.md S0).
 
@@ -280,7 +277,7 @@ start Phase 2 silicon work without the qdrant gate (AGENTS.md S0).
   M2 throughput regression monitor green. — PENDING board cycle (operator).
 
 ### Phase 2 — Silicon correctness (M3 attempt 5): the three deltas
-**[SPEC]** Qdrant gate first (S0): query FMan PCD/FE/ehash/KG/CC before any
+Qdrant gate first (S0): query FMan PCD/FE/ehash/KG/CC before any
 change; cross-check `arch/fman-microcode-210-programming-reference.md` and
 `specs/fman-keygen-flow-key-spec.md`.
 - [x] **Delta 1 — RCCB AD species:** DONE (F-185, 2026-08-12) — vendor
@@ -333,7 +330,6 @@ change; cross-check `arch/fman-microcode-210-programming-reference.md` and
 
 ## 5. Risks
 
-**[SPEC]**
 - **Delta 1 is unproven** — the bare-root wedge (E-HM9/E-HM14) is strong
   evidence but the vendor-faithful root form has not been built in ASK2.
   Attempt 5 may still not HIT; if so, the fault is bracketed between KG
@@ -348,7 +344,7 @@ change; cross-check `arch/fman-microcode-210-programming-reference.md` and
 
 ## 6. Open questions
 
-**[?]**
+*(Unverified / open questions)*
 - Does the vendor-faithful CC-root form alone close M3, or is the
   record-side `t_ExtHashResult` also required for the first HIT? (Attempt 5
   should land Delta 1 first, alone, to isolate the variable.)

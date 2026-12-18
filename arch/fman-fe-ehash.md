@@ -1,10 +1,8 @@
 # FMan Frame-Engine (FE) Objects & External Hash — FE-VM ehash characterization
 
-**Version 2.1.0 · HADS 1.0.0**
+**Version 2.1.0**
 
 > **Current status (2026-12-10).** The external-hash path (FE opcode VM, "ehash", "Fork-B" in older text) is the shipping offload mechanism and forwards flows in hardware. The CC-tree model ("top-N flows plus software tail") was never shipped and is retired. The current contract is in [`DUAL-DATAPLANE.md`](../plans/DUAL-DATAPLANE.md) §1 and measured results are in [`benchmarks.md`](../benchmarks.md). Passages below that call ehash retired, experimental or without a confirmed hit, or CC-tree the shipping path, date from August 2026 and are superseded. Register layouts, offsets and keys are not affected.
-
-## AI READING INSTRUCTION
 
 This document is the **FE-VM ehash characterization** — the byte-level record of the FE-VM external-hash path that was built, debugged, and proven byte-perfect but has never achieved CC dispatch *on this branch* (and per F-165 was never genuinely exercised with correct inputs). It is the M0 vendor-oracle deliverable for the DUAL-DATAPLANE M2/M3 milestones and — since the 2026-08-05 un-retirement (F-163: the deployed vendor `cdx.ko` classifies production flows via `ExternalHashTableAddKey()`) — again the live reference for the vendor's real classification mechanism. See the un-retirement banner at top and [`specs/fdo-rewrite-spec.md`](../specs/fdo-rewrite-spec.md).
 
@@ -18,7 +16,7 @@ This document is the **FE-VM ehash characterization** — the byte-level record 
 
 ## 1. The one-paragraph verdict
 
-**[NOTE — RETIRED 2026-08-01, UN-RETIRED 2026-08-05]** The FE-VM ehash HIT path documented in this section was fully characterized and proven byte-perfect (F-156/F-157/F-158) without achieving CC dispatch — then F-163 established it is the vendor's real production mechanism and F-165 showed the most recent MISS test never exercised the chain. See the un-retirement banner at top.
+**Note (retired 2026-08-01, un-retired 2026-08-05):** The FE-VM ehash HIT path documented in this section was fully characterized and proven byte-perfect (F-156/F-157/F-158) without achieving CC dispatch — then F-163 established it is the vendor's real production mechanism and F-165 showed the most recent MISS test never exercised the chain. See the un-retirement banner at top.
 
 On the shipping **210.10.1** microcode, a KeyGen scheme set to **AC_CC** (`kgse_mode = 0x8X000006`, next-engine = coarse-classification dispatch) reliably delivers a classified frame to its egress FQ **only when the Coarse-Classifier root Action Descriptor enters the FE (Frame-Engine) opcode VM** — i.e. the external-hash path (`pcAndOffsets = 0xF6` = `FE_ENTER`, root-AD `gmask` repurposed as the MURAM offset of an FE struct, 256-byte flow records in DDR executed by the FE VM, which performs the terminal enqueue / NAT / strip / insert / stats). A **bare exact-match** Coarse-Classifier node (`MatchTableSet`, `externalHash = FALSE`, no FE buffer) is a *real and SDK-supported* primitive, but on this ucode our static grafts of it **park** — the `CONTRL_FLOW` (FQID-override) exit walks the key then never frees the frame's BMI FIFO allocation, the 24 KB port RX FIFO fills at ~45 frames, BMI admission stalls, and the port goes deaf under traffic (the open **M3-3b CC-disposition defect**). The FE/ehash structures are therefore **not a deferrable scale option — they are the disposition mechanism** the exact-match path lacks. ~~**However, the FE-VM ehash path proved unsuitable for production** (per-frame DDR lookup ceiling ~1.5 Gbps, ALLOCATE/DEALLOCATE churn, non-vendor architecture); the shipping path uses CC-tree pass-through + kernel SW flowtable.~~ **(2026-08-05: that verdict is reversed — F-163 refuted "non-vendor architecture", the ceiling is unmeasured, and F-165 showed the chain was never genuinely tested. This path is un-retired and under re-validation; CC-tree has no confirmed HIT either.)**
 
@@ -26,7 +24,7 @@ On the shipping **210.10.1** microcode, a KeyGen scheme set to **AC_CC** (`kgse_
 
 ## 2. Two CC dispatch paths — the disposition fork
 
-**[NOTE — updated 2026-08-05]** The FE-VM ehash path (Path 1 / Fork B) was RETIRED 2026-08-01 and UN-RETIRED 2026-08-05 (F-163: it is the vendor's production classification path). Neither path has a confirmed HIT on this branch. The RCCB→FE_ENTER direct HIT (2026-07-04) was a CC-bypassing cross-check, not the shipping topology.
+**Note (updated 2026-08-05):** The FE-VM ehash path (Path 1 / Fork B) was RETIRED 2026-08-01 and UN-RETIRED 2026-08-05 (F-163: it is the vendor's production classification path). Neither path has a confirmed HIT on this branch. The RCCB→FE_ENTER direct HIT (2026-07-04) was a CC-bypassing cross-check, not the shipping topology.
 
 ```mermaid
 flowchart TD
@@ -207,7 +205,7 @@ The §3 FE pool holds 28-byte slots because the largest FE record is the **exter
 
 ### 5.2 The HIT record encoding — `en_ehash_entry` + `t_ExtHashResult` (decoded 2026-08-11)
 
-**[SPEC — decoded from the genuine NXP ASK lf-5.4 LSDK `999-layerscape-ask-kernel` patch (authoritative source), cross-checked against the `.106` vendor stack.]** The DDR flow record written by `ExternalHashTableAddKey()` is **not** "key + next-FE u32" (our `0128` form) — it is the vendor's `en_ehash_entry` with a **16-byte HIT result payload** after the key:
+**Decoded from the genuine NXP ASK lf-5.4 LSDK `999-layerscape-ask-kernel` patch (authoritative source), cross-checked against the `.106` vendor stack:** The DDR flow record written by `ExternalHashTableAddKey()` is **not** "key + next-FE u32" (our `0128` form) — it is the vendor's `en_ehash_entry` with a **16-byte HIT result payload** after the key:
 
 | Offset | Field | Encoding |
 |---|---|---|
@@ -254,7 +252,7 @@ The live minimal-config capture is reserved as a fallback only if an M2 ambiguit
 
 ## 8. What M2 must do with this oracle (decision criterion)
 
-**[NOTE — updated 2026-08-05]** The FE-VM ehash path (Fork B) was RETIRED 2026-08-01 and UN-RETIRED 2026-08-05 (F-163 — the vendor's real production path). This section is retained as the decision record; the "shipping path is CC-tree" framing is superseded (CC-tree has no confirmed HIT and no wired insert path either — see top banner and `plans/FDO-MASTER-PLAN.md`).
+**Note (updated 2026-08-05):** The FE-VM ehash path (Fork B) was RETIRED 2026-08-01 and UN-RETIRED 2026-08-05 (F-163 — the vendor's real production path). This section is retained as the decision record; the "shipping path is CC-tree" framing is superseded (CC-tree has no confirmed HIT and no wired insert path either — see top banner and `plans/FDO-MASTER-PLAN.md`).
 
 The dpaa1 board substrate today steers via **Path 2** (exact-match: `0098` static CC install + `0108` per-key FQ enqueue-AD + `0106` KGSE→AC_CC). Its 100× S0↔S1 soak passed **control-plane-only** (no traffic) precisely because traffic triggers the Path-2 stall (M3-3b).
 
@@ -286,7 +284,7 @@ Three findings bound the stall; a fourth (the iter-42 disassembly) corrects an e
 
 **Option B is exhausted (§8.2) — Fork B was the active M2 path at the time; it was retired 2026-08-01 and un-retired 2026-08-05 (F-163 — it IS the vendor's production datapath, per the deployed `cdx.ko`, not just the SDK archives).** Adopt the vendor's proven production datapath: external-hash + FE opcode VM (this doc §3–§5). It is **proven to flow** on 210.10.1 (vendor stack) but is large (~1700 LOC: FE pool + singletons + `FE_ENTER` AD + per-port `FmPortSetFESupport` + DDR buckets + opcode-VM entries + `PORT_ID` in EKFC) with **high MURAM risk** (§6) — buckets must live in **DDR** to avoid the vendor 327×-ENOMEM wall. **⚠ Source-of-truth caveat:** the §3–§5 *allocation* skeleton is genuine in the lf-6.6.y archive, but the FE-VM *programming* core (`FmPcdCcBuildFE`, `FmPcdCcBuildContextByFE`, `get_indexed_hash_bucket`) is **stubbed** there (Provenance caveat) — Fork B must lift those three from the **lf-5.4 LSDK** (NXP ASK `we-are-mono/ASK` `999-…patch`; the lf-6.12.49 mono port *also* stubs the two FE builders, so it is **not** a usable source). Fork B was the eventual M2/M3 substrate for full features (NAT/frag/stats) regardless.
 
-**[NOTE — RETIRED 2026-08-01, UN-RETIRED 2026-08-05]** The FE-VM ehash path (Fork B) was retired on 2026-08-01 on three grounds: F-156/F-157/F-158 never dispatched a HIT, the ~1.5 Gbps DDR-per-frame ceiling, and "not vendor architecture." F-163 refuted the third leg outright (the deployed vendor `cdx.ko` classifies via `ExternalHashTableAddKey()`), fixed the key format to the vendor's 14-byte PORT_ID-prefixed `union dpa_key`, and F-165 then showed the most recent MISS test never exercised the chain (engage-path scaffold overwrite). The first two legs remain open evidence problems, not closed verdicts. The fe_scaffold oracle (F-158), dedicated TX FQ 0x2b9, and the F-156/F-157/F-158 fixups remain valuable diagnostic tooling.
+**Note (retired 2026-08-01, un-retired 2026-08-05):** The FE-VM ehash path (Fork B) was retired on 2026-08-01 on three grounds: F-156/F-157/F-158 never dispatched a HIT, the ~1.5 Gbps DDR-per-frame ceiling, and "not vendor architecture." F-163 refuted the third leg outright (the deployed vendor `cdx.ko` classifies via `ExternalHashTableAddKey()`), fixed the key format to the vendor's 14-byte PORT_ID-prefixed `union dpa_key`, and F-165 then showed the most recent MISS test never exercised the chain (engage-path scaffold overwrite). The first two legs remain open evidence problems, not closed verdicts. The fe_scaffold oracle (F-158), dedicated TX FQ 0x2b9, and the F-156/F-157/F-158 fixups remain valuable diagnostic tooling.
 
 ### 8.4 Ruled out — the `106.4.18` ucode swap
 

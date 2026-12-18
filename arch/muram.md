@@ -1,6 +1,6 @@
 # MURAM — FMan Internal RAM & the FDO (formerly ASK2) Flow-Table Budget
 
-**Version 2.1 · HADS 1.0.0**
+**Version 2.1**
 
 > **Current status (2026-12-10).** The external-hash path (FE opcode VM, "ehash", "Fork-B" in older text) is the shipping offload mechanism and forwards flows in hardware. The CC-tree model ("top-N flows plus software tail") was never shipped and is retired. The current contract is in [`DUAL-DATAPLANE.md`](../plans/DUAL-DATAPLANE.md) §1 and measured results are in [`benchmarks.md`](../benchmarks.md). Passages below that call ehash retired, experimental or without a confirmed hit, or CC-tree the shipping path, date from August 2026 and are superseded. Register layouts, offsets and keys are not affected.
 
@@ -14,9 +14,7 @@ port FIFOs, per-frame Internal Context, and the Coarse-Classifier exact-match ta
 Descriptors + header-manip command descriptors. It is **384 KB total** on LS1046A and it is shared by
 all FMan modules.
 
-## AI READING INSTRUCTION
-
-**[SPEC]** This document defines the MURAM allocation model (gen_pool arena, match tables, manip chain). Flow records and hash buckets of the shipping ehash path are in DDR and use no MURAM per flow.
+This document defines the MURAM allocation model (gen_pool arena, match tables, manip chain). Flow records and hash buckets of the shipping ehash path are in DDR and use no MURAM per flow.
 
 ```mermaid
 flowchart TB
@@ -53,11 +51,11 @@ flowchart TB
 
 ## 2. The CC-tree allocation model (64 KiB gen_pool arena)
 
-**[SPEC]** The active HW-offload memory model is the **CC-tree** (match tables + manip chain), served
+The active HW-offload memory model is the **CC-tree** (match tables + manip chain), served
 from a dedicated **64 KiB gen_pool** arena carved from the CC region. (The FE-VM ehash DDR table,
 §5, lives outside this arena — in DMA-coherent DDR — and is un-retired as of 2026-08-05.)
 
-**[SPEC]** `FMAN_PCD_MURAM_RESERVED_BYTES = 64 * 1024` (patch `0126`). The reservation is
+`FMAN_PCD_MURAM_RESERVED_BYTES = 64 * 1024` (patch `0126`). The reservation is
 sub-allocated via a dedicated `gen_pool` (`FMAN_PCD_MURAM_ORDER = 8`, 256-byte granule) so PCD
 allocations are bounded to this arena and never compete with the global MURAM free list. On LS1046A
 the post-CAM/FIFO global free tail is only ~21 KiB — far too small for the FE/ehash internal-buffer
@@ -66,15 +64,15 @@ dead-weight and `fman_pcd_muram_alloc()` silently fell back to the tiny global t
 
 ### 2.1 CC-tree node memory budget
 
-**[SPEC]** A CC match table row = key (up to 16 B) + mask (up to 16 B) = **32 B/row** for a 16-byte
+A CC match table row = key (up to 16 B) + mask (up to 16 B) = **32 B/row** for a 16-byte
 key with local mask. At 255 keys/node (the CC hard limit, RM §5.12), one full CC node consumes
 **~8 KiB** (255 × 32 B = 8 160 B, plus the table descriptor and ADs).
 
-**[SPEC]** With 64 KiB available and ~8 KiB/node, **~8 CC nodes** fit in the gen_pool arena. This
+With 64 KiB available and ~8 KiB/node, **~8 CC nodes** fit in the gen_pool arena. This
 yields **~2 000+ HW-offloaded flows** (8 nodes × 255 keys), with **zero per-frame DDR access** —
 every lookup, match, and action-descriptor fetch is on-chip MURAM.
 
-**[NOTE]** The old "~750 flow ceiling" framing (based on ~128 B/flow including AD + manip overhead
+The old "~750 flow ceiling" framing (based on ~128 B/flow including AD + manip overhead
 in a ~96 KB window) is superseded. The 64 KiB gen_pool arena with 32 B/row match tables is the
 canonical budget. The 750 number was a conservative estimate that included per-flow manip descriptors;
 in practice, manip chains are shared across flows (one NAT rewrite chain serves many 5-tuple entries),
@@ -82,7 +80,7 @@ so the per-flow marginal cost is just the match-table row.
 
 ### 2.2 Proven throughput
 
-**[SPEC]** Silicon-proven throughput on the CC-tree path:
+Silicon-proven throughput on the CC-tree path:
 
 | Configuration | Throughput | Source |
 |---|---|---|
@@ -90,7 +88,7 @@ so the per-flow marginal cost is just the match-table row.
 | M5 HW-IPsec + CC-tree | **10.259 Gbps** | `fman-pcd-api-reference.md` §16.4 |
 | NXP cdx.ko (FE-VM DDR path, reference) | **8.58 Gbps** | `fman-fe-ehash.md` §10 |
 
-**[NOTE]** The CC-tree path achieves 7.37–10.259 Gbps with zero DDR traffic per frame. The NXP
+The CC-tree path achieves 7.37–10.259 Gbps with zero DDR traffic per frame. The NXP
 cdx.ko 8.58 Gbps is the FE-VM DDR path — a reference architecture, not the shipping path.
 
 ---
@@ -144,7 +142,7 @@ flowchart TD
 
 ## 5. FE-VM ehash DDR path (un-retired 2026-08-05; previously "retired")
 
-> **[NOTE — 2026-08-05]** This section was headed "Retired: FE-VM ehash DDR path (historical
+> **Note (2026-08-05):** This section was headed "Retired: FE-VM ehash DDR path (historical
 > reference)" until F-163 un-retired the path: the genuine deployed vendor `cdx.ko` driver
 > classifies production flows via external-hash (`ExternalHashTableAddKey()`), so this is the
 > vendor's real architecture, not a historical fork. The retirement rationale below is preserved
@@ -153,12 +151,12 @@ flowchart TD
 > correctly exercised (F-165: the engage path overwrote the caller's FE_ENTER target with an empty
 > scaffold). On this branch the path is **un-validated, not dead**.
 
-**[SPEC — 2026-08-01, SUPERSEDED as a verdict, kept as the constraint record]** The FE-VM
+**Historical constraint record (2026-08-01, superseded as a verdict):** The FE-VM
 external-hash path (Frame-Engine opcode VM, DDR bucket tables, `FE_ENTER` AD,
 `pcAndOffsets=0xF6`) was retired from the shipping dataplane on 2026-08-01. It is documented here
 for historical completeness and as a reference architecture.
 
-**[NOTE]** The FE-VM ehash path was the M0 vendor-oracle deliverable and the original M2 target.
+The FE-VM ehash path was the M0 vendor-oracle deliverable and the original M2 target.
 It was retired because:
 
 1. **DDR ceiling ~1.5 Gbps** — every classified frame hits DDR for the bucket-table lookup, bounding
@@ -174,7 +172,7 @@ It was retired because:
    `MatchTableSet`, and `AllocStatsObjs` hit ENOMEM → `dpa_app rc=65280`. The CC-tree path avoids
    this entirely by never touching the ehash allocator.
 
-**[SPEC]** The FE-VM ehash path achieved **8.58 Gbps** in the NXP cdx.ko production stack
+The FE-VM ehash path achieved **8.58 Gbps** in the NXP cdx.ko production stack
 (`fman-fe-ehash.md` §10), proving the FE opcode VM is functional on 210.10.1 microcode. ~~The
 CC-tree path exceeds this at 10.259 Gbps with lower complexity and zero DDR traffic.~~
 **[Correction 2026-08-05]** the 10.259 Gbps M5 figure is under retraction review — M5's mechanism
@@ -182,7 +180,7 @@ is unresolved and most likely measured kernel `nf_flowtable` software forwarding
 classification (no confirmed HW hit); neither CC-tree nor ehash has a confirmed
 hardware HIT on this branch.
 
-**[NOTE]** The full FE/ehash init contract (allocation sizes, `FE_ENTER` AD encoding, per-port
+The full FE/ehash init contract (allocation sizes, `FE_ENTER` AD encoding, per-port
 `FmPortSetFESupport`, DDR bucket layout, reversibility inverse) is preserved in
 [`fman-fe-ehash.md`](fman-fe-ehash.md) §3–§6. That document remains the authoritative byte-level
 reference for the path.

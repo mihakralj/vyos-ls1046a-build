@@ -1,5 +1,5 @@
 # ASK2 Development Plan — from dormant substrate to operational offload
-**Version 1.0.0 · 2026-06-16 · HADS 1.0.0**
+**Version 1.0.0 · 2026-06-16**
 
 > **⚠ SUPERSEDED 2026-07-18 by [`plans/ASK2-JOURNEY-REVIEW-2026-07-18.md`](ASK2-JOURNEY-REVIEW-2026-07-18.md).**
 > This document is frozen at the 2026-06-16 state (M0 oracle delivery, Fork-B decision).
@@ -11,12 +11,6 @@
 
 ---
 
-## AI READING INSTRUCTION
-
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
 This plan is execution-oriented and subordinate to two sources of truth: the
 silicon contract in [`arch/fman-fe-ehash.md`](../arch/fman-fe-ehash.md) and the
 state machine in [`plans/DUAL-DATAPLANE.md`](DUAL-DATAPLANE.md). Where this plan
@@ -26,7 +20,6 @@ and those documents disagree, they win. Section 9 is the live execution log.
 
 ## 1. Current state (ground truth, 2026-06-16)
 
-**[SPEC]**
 The silicon-programming substrate is complete, reversible, and HW-proven
 dormant. The remaining work is five capabilities, surfaced as the five `[FAIL]`
 lines of `board/scripts/ask-check` run on the lab board (192.168.1.190, image
@@ -44,7 +37,6 @@ lines of `board/scripts/ask-check` run on the lab board (192.168.1.190, image
 | ESP hardware-offload advertise | **FAIL** (stub 1 KB) | `ask_xfrm.c` |
 | `set system offload ask` CLI | **FAIL** (not started) | — |
 
-**[SPEC]**
 Fork A (classic exact-match `CONT_LOOKUP`) is dead on the 210.10.1 microcode.
 iter-49/50 fault-capture (2026-06-16) proved the stall latches zero hardware
 fault (`fmdmsr=0`, `fmfp_ee` unchanged, every fault register clean) — it is a
@@ -52,7 +44,7 @@ disposition-less WAIT, not a fixable arming bug. Fork B (external-hash + FE
 opcode VM) is the only configuration proven to flow on this silicon, and the
 dormant `0122`→`0131` chain *is* Fork B fully assembled.
 
-**[NOTE]**
+**Note:**
 The specs lag the code. `specs/ask2-rewrite-spec.md` §15.1 still lists `ask.ko`
 as "NOT STARTED", but on disk its control plane is substantially built (the
 ~400-byte files `ask_bridge.c`/`ask_caam.c`/`ask_neigh.c`/`ask_op.c`/
@@ -64,7 +56,7 @@ plan enumerates the doc corrections.
 ---
 
 
-**[NOTE]** The NXP ASK performance parity analysis and cdx.ko-class
+**Note:** The NXP ASK performance parity analysis and cdx.ko-class
 direct-QMan TX fastpath modernization plan are in
 `[plans/ASK2-PERFORMANCE-MODERNIZATION.md](plans/ASK2-PERFORMANCE-MODERNIZATION.md)`.
 That plan supersedes the acceptance gate targets in §6 for NXP ASK parity
@@ -72,7 +64,6 @@ That plan supersedes the acceptance gate targets in §6 for NXP ASK parity
 
 ## 2. Critical path
 
-**[SPEC]**
 Phase 1 (the arm) gates the other four capabilities. Nothing downstream offloads
 until a classified frame reaches its egress FQ. Phases 3 and 4 parallelize once
 Phase 2 passes the throughput gate.
@@ -94,7 +85,6 @@ graph LR
 
 ## 3. Non-negotiable discipline (every kernel patch)
 
-**[SPEC]**
 From [`arch/fman-fe-ehash.md`](../arch/fman-fe-ehash.md) §8.6, mandatory because
 a wrong FE image stalls with no latched fault (invisible to traffic tests):
 
@@ -114,7 +104,6 @@ a wrong FE image stalls with no latched fault (invisible to traffic tests):
 - Characterize new silicon paths with **pings, never floods** (watchdog-reset
   risk until the §8 traffic harness exists).
 
-**[SPEC]**
 FE-VM core fidelity: `FmPcdCcBuildFE`, `FmPcdCcBuildContextByFE`, and
 `get_indexed_hash_bucket` must be ported byte-for-byte from the **lf-5.4
 Layerscape SDK** (`we-are-mono/ASK` `patches/kernel/999-…patch`, L8883 / L8954 /
@@ -127,7 +116,6 @@ three (`UNUSED()` no-ops); they are not usable sources for the datapath core.
 
 ### 4.1 Phase 0 — validate the dormant chain against the oracle
 
-**[SPEC]**
 Gates Phase 1; no new datapath code. With eth3 quiescent, dump every `fe_*`
 debugfs node (`fe_pool`, `fe_port`, `fe_singletons`, `fe_ehash`, `fe_enq`,
 `fe_enter`, `fe_flow`, `fe_hashfe`) and diff the live MURAM/DDR image against the
@@ -138,18 +126,17 @@ seed `~0`). Audit `0127`/`0128`/`0131` encoders for lf-5.4 fidelity (Risk #15).
 **Gate:** a clean byte-diff report archived in-repo; any mismatch fixes the
 encoder before arming.
 
-**[NOTE]**
+**Note:**
 `pcd-snapshot` captures KeyGen / BMI / CC-tree / params-page / `gen_pool` budget
 but does not yet dump the FE objects — Phase 0 uses the `fe_*` readback nodes for
 the FE structures and `pcd-snapshot` for the surrounding S0 state.
 
-**[SPEC] Phase 0 SATISFIED (2026-06-16).** Built + byte-validated + torn down on
+**Phase 0 SATISFIED (2026-06-16).** Built + byte-validated + torn down on
 the lab board; the chain matches the oracle byte-for-byte and `pcd-snapshot diff`
 is clean. Full evidence in §9; derived Phase 1 entry conditions in §10.
 
 ### 4.2 Phase 1 — D9-B: arm the classifier→FE link  ▶ clears board §4
 
-**[SPEC]**
 The highest-value task in the program. Deliver board patch `0132` (the
 explicitly-approved arm experiment): on eth3 only, switch the KeyGen scheme
 RSS→AC_CC (`kgse_mode = 0x8X000006`) and point the BMI CC-root AD at the
@@ -161,7 +148,7 @@ flood) → frame reaches its egress FQ, port stays alive under sustained ping,
 that flow's kernel softirq drops to ~0 → disengage → `pcd-snapshot` byte-exact to
 the S0 baseline; eth0/SSH unaffected throughout.
 
-**[BUG] Armed FE image may still WAIT with no fault**
+**Known defect: Armed FE image may still WAIT with no fault**
 - Symptom: after the arm, the port stalls (`FMFP_PS[0x10]=0x80800000`) yet every
   fault register reads clean — identical to the M3-3b signature.
 - Cause: an infidelity in the ported FE-VM core or a wrong FE-struct byte.
@@ -171,7 +158,6 @@ the S0 baseline; eth0/SSH unaffected throughout.
 
 ### 4.3 Phase 2 — ask.ko drives the FE path + flow population
 
-**[SPEC]**
 Re-point `ask_hw.c`'s `fman_pcd_offload_engage` (today the coarse `KGSE_CCBS`
 graft, which parks under traffic) at the Phase-1 FE arm. Connect the existing
 `ask_flow_offload.c` `flow_block_cb` to `fman_pcd` ehash add/remove on
@@ -181,7 +167,7 @@ graft, which parks under traffic) at the Phase-1 FE arm. Connect the existing
 offloads; throughput ≥2 Gbps at ≤5% kernel-net CPU (stretch ≥7 Gbps), with
 `gen_pool` MURAM accounting flat across flow churn.
 
-**[BUG] Per-flow MANIP exhausts MURAM (the 327× -ENOMEM wall)**
+**Known defect: Per-flow MANIP exhausts MURAM (the 327× -ENOMEM wall)**
 - Symptom: `fman_pcd_manip_chain_create … failed: -12` at ~21% CPU under load.
 - Cause: one header-manip chain allocated per flow fragments the tiny MURAM.
 - Fix: de-duplicate by adjacency — one shared manip handle per
@@ -190,7 +176,6 @@ offloads; throughput ≥2 Gbps at ≤5% kernel-net CPU (stretch ≥7 Gbps), with
 
 ### 4.4 Phase 3 — broaden flow types + ask_bridge.ko  ▶ clears board §6
 
-**[SPEC]**
 IPv4 → IPv6 → multicast (`fman_pcd_replic`) → L2 bridge. Replace the 417-byte
 `ask_bridge.c` stub with the switchdev-notifier offload.
 **Gate:** 2-port hardware bridge offload; SW-flowtable fallback verified when
@@ -198,7 +183,6 @@ MURAM is full; `rmmod`/`modprobe` clean.
 
 ### 4.5 Phase 4 — HW IPsec  ▶ clears board §7  *(parallel with Phase 3)*
 
-**[SPEC]**
 Three tasks: (a) forward-port `0001-caam-qi-share` from
 `kernel/ask/patches/` into `kernel/common/patches/board/` and wire it
 into `bin/ci-setup-kernel.sh`'s common (not `FLAVOR=ask`) path — this restores
@@ -209,7 +193,7 @@ SPI flow → CAAM RX FQ; (c) fill the `ask_caam.c` descriptor-lifecycle stub.
 **Gate:** `ip xfrm state … offload packet` → SA visible, `esp-hw-offload=on`;
 ESP tunnel throughput at the M4 target; SA delete tears down the ehash row.
 
-**[BUG] GCM cipher contradiction in the spec**
+**Known defect: GCM cipher contradiction in the spec**
 - Symptom: spec §11.1 sets the M4 gate at AES-GCM-128 ≥3 Gbps, but §5.3 says GCM
   MUST be refused (`-EOPNOTSUPP`).
 - Cause: FMan/CAAM emits duplicate sequence numbers on the wire for GCM
@@ -220,7 +204,6 @@ ESP tunnel throughput at the M4 target; SA delete tears down the ehash row.
 
 ### 4.6 Phase 5 — operator CLI + mutual exclusion  ▶ clears board §8
 
-**[SPEC]**
 `data/vyos-1x-0NN` patch adding `set system offload ask [interface ethN]`;
 op-mode `show offload ask flows` via `ynl --family ask`; a commit-time validator
 enforcing global ASK↔VPP mutual exclusion (DUAL-DATAPLANE §3.2 v1).
@@ -230,7 +213,6 @@ from the existing `system offload classify` (`vyos-1x-026`).
 
 ### 4.7 Phase 6 — productization soak  ▶ flips board to exit 0
 
-**[SPEC]**
 The trafficked 100× engage/disengage soak (Phase 1 proved control-plane
 reversibility without traffic; this proves data-plane recovery): `pcd-snapshot`
 clean every cycle, zero MURAM leak, VPP AF_XDP binds + iperf3 passes after the
@@ -243,7 +225,6 @@ on consecutive days with two commits.
 
 ## 5. ask-check burndown mapping
 
-**[SPEC]**
 `board/scripts/ask-check` is the burndown chart; no script change is needed as
 ASK completes — its exit code flips 1→0 at Phase 6.
 
@@ -259,10 +240,9 @@ ASK completes — its exit code flips 1→0 at Phase 6.
 
 ## 6. Acceptance gates (from the spec, corrected here)
 
-**[SPEC]**
 - M2 hard gate: ≥2 Gbps + ≤5% kernel-net CPU (stretch ≥7 Gbps, **NXP-ASK-parity stretch ≥8 Gbps**). ✅ PASSED 2026-07-07 at 7.37 Gbps / 0.16% CPU — hard + stretch exceeded; parity stretch gated on nft flowtable offload automation (commits 8d37d54 + 0b196d1, build #28840239878).
   (PR14z21): 6.955 Gbps PASS / 21.40% CPU FAIL — the MURAM-dedup fix targets this.
-- IPsec (M4): ≥3 Gbps, cipher per the §4.5 `[BUG]` resolution (not GCM).
+- IPsec (M4): ≥3 Gbps, cipher per the §4.5 defect resolution (not GCM).
 - Reversibility: byte-identical `pcd-snapshot` after each S1→S0; 100× toggle
   clean with zero MURAM leak; VPP traffic immediately after the 100th disengage.
 - Quality: kunit ≥80% on `ask_flow.c`/`ask_genl_attr.c`; `checkpatch --strict`,
@@ -275,7 +255,7 @@ ASK completes — its exit code flips 1→0 at Phase 6.
 
 ## 6a. NXP ASK Performance Parity Targets (2026-07-07)
 
-**[SPEC]** Dual-board 10G SFP+ cross-connect test (2026-07-07) established
+Dual-board 10G SFP+ cross-connect test (2026-07-07) established
 definitive head-to-head throughput between NXP ASK (.112, kernel 6.12.49
 with cdx.ko advanced drivers) and ASK2 (.185, kernel 6.18.36 with mainline
 fsl_dpa). The root cause of performance asymmetry is not kernel config tuning
@@ -286,7 +266,7 @@ but a fundamental difference in the DPAA Ethernet driver stack:
 | .112 (NXP ASK) | 6.12.49 | CONFIG_FSL_DPAA_ADVANCED_DRIVERS + cdx.ko | **8.58 Gbps** | 3.20 Gbps |
 | .185 (ASK2) | 6.18.36 | mainline fsl_dpa + board patches | 3.20 Gbps | **8.19 Gbps** |
 
-**[SPEC]** Two drivers, two fast paths:
+Two drivers, two fast paths:
 
 - **NXP ASK TX:** cdx.ko (659 KB, loaded with fci.ko) provides a direct-QMan
   TX fastpath that bypasses kernel fsl_dpa entirely. cdx_module_init calls
@@ -304,7 +284,7 @@ but a fundamental difference in the DPAA Ethernet driver stack:
   era, unresolved in mainline. The AC_CC FE/ehash flow offload pipeline is the
   path to closing this gap.
 
-**[SPEC] ASK2 TX parity target:** match or exceed NXP ASK's 8.58 Gbps TX
+**ASK2 TX parity target:** match or exceed NXP ASK's 8.58 Gbps TX
 single-stream by completing the AC_CC flow offload automation loop:
 
 ```
@@ -329,11 +309,11 @@ gap is the nft flowtable → ask.ko REPLACE handler automation (staged in
 kernel config commit 8d37d54 + TC_SETUP_FT handler commit 0b196d1, build
 #28840239878).
 
-**[SPEC] Revised M2 stretch target:** ≥8 Gbps TX single-stream (matching NXP
+**Revised M2 stretch target:** ≥8 Gbps TX single-stream (matching NXP
 ASK cdx.ko). The existing ≥7 Gbps stretch target is retained as the floor;
 the new stretch target represents full NXP ASK TX parity.
 
-**[NOTE]** FMan microcode is identical between both boards (210.10.1); CPU
+**Note:** FMan microcode is identical between both boards (210.10.1); CPU
 frequency is identical (1.60 GHz qoriq_cpufreq); QMan portal allocation is
 identical (4 portals, 1 per CPU). The entire performance delta is explained
 by (a) which DPAA driver handles TX and (b) whether it uses direct QMan
@@ -341,7 +321,6 @@ enqueue or the kernel fsl_dpa TX path.
 
 ## 7. Effort & risk
 
-**[SPEC]**
 - Net new code ≈ 2,700 LOC (the ~10,000-LOC PCD backplane already ships): the
   `0132` arm patch, FE-flow wiring in `ask_flow_offload.c`, `ask_bridge.c`
   (~400), `ask_xfrm.c` (~250) + `ask_caam.c`, the `0001` forward-port, and
@@ -354,12 +333,11 @@ enqueue or the kernel fsl_dpa TX path.
 
 ## 8. Discrepancies to resolve in the docs
 
-**[SPEC]**
 1. `COMPLETION-PLAN.md` §6 names Fork-A "MANIP-dedup" as the M2 next step — it is
    dead. Repoint to the Fork-B arm (D9-B). *(Done in this commit.)*
 2. `ask2-rewrite-spec.md` §15.1 lists `ask.ko` as NOT STARTED — refresh to
    reflect the built control plane and the genuine stub set.
-3. GCM contradiction (§4.5 `[BUG]`) — reconcile §5.3 and §11.1.
+3. GCM contradiction (§4.5 defect) — reconcile §5.3 and §11.1.
 4. `0001`/`0002`/`0003` are "landed PR10/11/12" in the spec but absent from the
    single image; only `0001` is needed (Phase 4). Document `0002` (superseded by
    the common PCD tc path) and `0003` (dead on 210.10.1) as retired for the
@@ -369,12 +347,12 @@ enqueue or the kernel fsl_dpa TX path.
 
 ## 9. Execution log
 
-**[NOTE]**
+**Note:**
 2026-06-16 — Plan created. `COMPLETION-PLAN.md` §6 repointed to Fork B. Board
 confirmed on image `2026.06.17-0315-rolling` carrying the full dormant chain
 (`fe_hashfe`/`0131` present).
 
-**[SPEC] Phase 0 — PASS (2026-06-16, board 192.168.1.190, kernel 6.18.34-vyos).**
+**Phase 0 — PASS (2026-06-16, board 192.168.1.190, kernel 6.18.34-vyos).**
 The dormant FE/ehash chain was built, byte-validated against the oracle, and torn
 down via the single-writer `fe_*` debugfs verbs. Bring-up grammar (verified on
 silicon): `fe_pool get|put`, `fe_singletons build|clear`, `fe_ehash set <mask>
@@ -399,12 +377,12 @@ state matched the oracle byte-for-byte:
   `pcd-snapshot diff` vs the boot S0 baseline = **clean (fully reversible)**;
   high-water 36096 monotonic/ignored. eth0/SSH unaffected throughout.
 
-**[NOTE]**
+**Note:**
 Phase 0 verdict: the §8.6-item-6 byte-gate is satisfied — the dormant chain is
 faithful to the lf-5.4 oracle and reversible. This unblocks Phase 1 (the D9-B
 arm). Phase 1 entry conditions are recorded in §10.
 
-**[SPEC] Phase 1 — `0132` authored + compiles clean (2026-06-17, commit
+**Phase 1 — `0132` authored + compiles clean (2026-06-17, commit
 `770d882`, branch `dpaa1`).** Board patch
 `0132-fman-pcd-fe-arm-debugfs.patch` delivers the classifier→FE arm via a
 `fe_arm` debugfs node. Implemented as **Path 2**: the node lives in
@@ -421,16 +399,16 @@ BMI direct-enqueue); prototypes in `include/linux/fsl/fman_pcd.h`. Verbs:
 `LOCALVERSION=-vyos`. Not yet armed on silicon — gated on a CI ISO build.
 **(The `KGSE_CCBS` arm encoding described here is a placebo that never
 dispatches the CC walk; corrected to real AC_CC by board `0133` — see the
-`[BUG]` immediately below.)**
+defect immediately below.)**
 
-**[NOTE]**
+**Note:**
 The prior pre-Path-2 iteration of `0132` (separate `fman_pcd_fe_arm.c` TU +
 Makefile object + `fman_pcd_internal.h` proto) was abandoned — it tripped
 three compile blockers (opaque-struct deref across TUs, missing arm/disarm
 protos, dead local KGSE register mirror under `CONFIG_WERROR`). Superseded
 in full by the Path 2 rewrite.
 
-**[SPEC] Phase 1 — D9-B arm ARMED + REVERSIBLE ON SILICON (2026-06-17, board
+**Phase 1 — D9-B arm ARMED + REVERSIBLE ON SILICON (2026-06-17, board
 192.168.1.190, ISO `2026.06.17-1547-rolling`, CI run `27701485878`, kernel
 6.18.34-vyos).** `0132` shipped in a CI ISO, installed, and the
 `engage`/`disengage` cycle was executed against live eth3 (hw port `0x10`) with
@@ -466,7 +444,7 @@ present at `/sys/kernel/debug/fman_pcd/0/`. Sequence and results:
 - **eth0/SSH untouched** across the entire arm→disarm→teardown cycle; no port
   diversion ever reached the management port.
 
-**[NOTE]**
+**Note:**
 Phase 1 §10 gate condition (1) — **control-plane arm/disarm with byte-clean
 reversibility — is SATISFIED on silicon.** Gate condition (2) — a programmed
 `fe_flow` key HITs → egress FQ with that flow's kernel softirq → ~0 — remains
@@ -476,7 +454,7 @@ accessible SDKs (FE-VM opcode execution is stubbed). The arm mechanism and the
 MISS disposition are now both proven; only the HIT-path datapath measurement is
 outstanding, and it is decoupled from the (now-complete) reversibility gate.
 
-**[BUG] `0132` armed the KGSE_CCBS placebo, not real AC_CC — corrected by board
+**Known defect: `0132` armed the KGSE_CCBS placebo, not real AC_CC — corrected by board
 `0133` (2026-06-17)**
 - Symptom: `0132`'s `fman_pcd_kg_port_arm_fe()` set `slot->next_engine=2`,
   `cc_bits_sel=fe_enter_off` → `keygen_scheme_setup` emits `KGSE_MODE`
@@ -512,7 +490,7 @@ outstanding, and it is decoupled from the (now-complete) reversibility gate.
 
 ## 10. Phase 1 entry conditions (derived from the Phase 0 silicon capture)
 
-**[NOTE] Status (2026-06-17):** condition-set below is **partially demonstrated
+**Note — Status (2026-06-17):** condition-set below is **partially demonstrated
 on silicon** — see §9. The control-plane writes + their byte-exact inverses + the
 FE-chain teardown (the reversibility half of the gate) are **PROVEN** (arm
 reprogrammed BMI `rccb→0x00059200`, disarm restored `→0`, two `pcd-snapshot`
@@ -521,7 +499,6 @@ with softirq→~0 — is **deferred** (HIT-path 8-byte key / CRC64 bucket-select
 unconfirmed). The empty-store MISS path was exercised and does **not** park
 (EXIT-DEALLOCATE terminal disposition confirmed).
 
-**[SPEC]**
 The arm (`0132`) must, on eth3 (hw port `0x10`) only, perform two writes and
 their inverses, after building the dormant chain to the validated state above:
 
@@ -533,14 +510,13 @@ their inverses, after building the dormant chain to the validated state above:
 2. **KeyGen scheme RSS→AC_CC.** Switch eth3's scheme `kgse_mode` to `0x8X000006`
    (the engage primitive from `0106`/`0129`), so frames dispatch to the CC root.
 
-**[SPEC]**
 Inverse (same patch): restore eth3's saved `fmbm_*` CC-base and `kgse_*` words
 verbatim, then tear down the FE chain (the Phase 0 teardown sequence). Gate:
 `pcd-snapshot` byte-clean before arm; ping (never flood) a programmed flow on
 eth3 → reaches its egress FQ, port stays alive, that flow's kernel softirq → ~0;
 disengage → `pcd-snapshot` byte-clean. eth0/SSH untouched.
 
-**[BUG] A real fe_flow key + fe_enq must be programmed before arming**
+**Known defect: A real fe_flow key + fe_enq must be programmed before arming**
 - Symptom: arming with an empty ehash store (no `fe_flow add`) or a `t_ExtHashFe`
   whose HIT link points only at the MUX singleton (no terminal ENQ) would let a
   classified frame enter the FE VM with no egress disposition → WAIT/park.
@@ -550,7 +526,7 @@ disengage → `pcd-snapshot` byte-clean. eth0/SSH untouched.
 - Fix: before the KG→AC_CC switch, `fe_flow add <tbl> <key=test-5tuple>
   <enq_off=the fe_enq @0x4af00>` so a matching frame HITs → ENQ FE → egress FQ.
 
-**[SPEC] The arm crux — reuse the existing port-attach primitive with the FE
+**The arm crux — reuse the existing port-attach primitive with the FE
 root AD.** `fman_pcd_offload_engage` (`0129`) is the dead Fork-A path: it does
 `fman_pcd_cc_static_install` → `fman_pcd_cc_static_get_base` →
 `fman_pcd_kg_port_attach_cc(pcd, port, cc_base)` where `cc_base` is an
@@ -567,14 +543,14 @@ FE-VM core it dispatches into (`0124`/`0127`/`0131`) is already byte-validated
 `fe_flow`/`fe_enq` HIT→ENQ resolution.
 
 
-**[SPEC] Phase 2 — M2 Gate PASSED (2026-07-07, commit ec8299a, build #28835707141,
+**Phase 2 — M2 Gate PASSED (2026-07-07, commit ec8299a, build #28835707141,
 kernel 6.18.36-vyos, board .185).** Dual-board 10G SFP+ cross-connect test:
 .185 (ASK2, AC_CC FE/ehash) ↔ .106 (vanilla fsl_dpa, sender). AC_CC dispatch
 achieved 7.37 Gbps single-stream at 0.16% CPU — 3.7× above the 2 Gbps hard
 gate and 31× below the 5% CPU ceiling. Zero retransmits, zero QMan errors.
 MTU 9000 is mandatory (MTU 1500 caps at ~1.5 Gbps with catastrophic retransmits).
 
-**[SPEC] Phase 2 — HIT Path Verified (2026-07-07, commit ec8299a).** With a
+**Phase 2 — HIT Path Verified (2026-07-07, commit ec8299a).** With a
 matching flow key programmed via `vyos-offload-ask flow-add`, the HIT path
 achieved 6.65 Gbps single-stream (peak 8.67 Gbps, P4 aggregate 7.14 Gbps).
 MISS path (P4 traffic through the matching flow): 7.14 Gbps aggregate. Flow
@@ -585,10 +561,10 @@ EKFC=0x001C0006 (5-tuple with PTYPE1, no IPSECSPI). The earlier ascending
 (EKFC=0x00180206 with SPI bit) and is now known wrong for this path.
 CRC-64 is raw (no final complement), confirmed by hash-match.
 
-**[SPEC] Phase 2 — AC_CC Overhead (2026-07-07).** AC_CC dispatch vs RSS
+**Phase 2 — AC_CC Overhead (2026-07-07).** AC_CC dispatch vs RSS
 baseline: 7.00 vs 7.26 Gbps → 3.6% overhead, well within acceptable range.
 
-**[SPEC] Phase 2 — NXP ASK Performance Baseline (2026-07-07).** Third board
+**Phase 2 — NXP ASK Performance Baseline (2026-07-07).** Third board
 (.112, kernel 6.12.49 + cdx.ko, NXP SDK advanced drivers) added to the test
 matrix. Head-to-head comparison established:
 - NXP ASK TX: 8.58 Gbps (cdx.ko direct-QMan fastpath)
@@ -599,7 +575,7 @@ Root cause confirmed: different DPAA driver stacks (CONFIG_FSL_DPAA_ADVANCED
 vs mainline fsl_dpa), not config tuning. ASK2 TX parity target set at ≥8 Gbps
 single-stream through AC_CC flow offload pipeline.
 
-**[SPEC] Phase 2 — Flow Offload Automation (2026-07-07).** Two blockers
+**Phase 2 — Flow Offload Automation (2026-07-07).** Two blockers
 identified and fixed to enable nft flowtable 'flags offload' → ask.ko
 REPLACE handler automation:
 1. CONFIG_NF_FLOW_TABLE_OFFLOAD=m added (commit 8d37d54) — nf_flow_table.ko
@@ -610,7 +586,7 @@ REPLACE handler automation:
    Previously dpaa_setup_tc() returned -EOPNOTSUPP for TC_SETUP_FT, blocking
    the entire offload path before flow_indr_dev_setup_offload() could fire.
 
-**[NOTE]**
+**Note:**
 16 builds attempted 2026-07-07, 6 succeeded. Dominant failure mode: git apply
 --3way context matching in fman_pcd.c patches (9 of 10 failures). Mitigated by
 using sed injection instead of .patch files for small, well-bounded source
@@ -618,14 +594,14 @@ modifications.
 
 ## §9 2026-07-16: Dispatch Topology SETTLED — CONT_LOOKUP Pass-Through, FE-VM Dormant
 
-**[SPEC] Settled direction (supersedes the 2026-07-10 "RCCB→FE_ENTER direct" ruling).**
+**Settled direction (supersedes the 2026-07-10 "RCCB→FE_ENTER direct" ruling).**
 MISS→kernel delivery uses **AC_CC + CONT_LOOKUP group-table pass-through**: `numKeys=0` →
 miss-AD → port KG-default/PCD FQ → kernel. The FE-VM chain (pool, singletons, ehash,
 EXT_HASH, MUX/Transition/ENQ) stays in-tree but **dormant**, reserved for the future HIT
 phase (`numKeys>0` match entry → FE_ENTER). Authoritative spec:
 `specs/fman-keygen-flow-key-spec.md` v4.0 §6.1. Reference: microcode doc §7.11.
 
-**[SPEC] Evidence backing the reversal:**
+**Evidence backing the reversal:**
 1. CONT_LOOKUP pass-through is the only silicon-proven kernel-delivery mechanism —
    build 28809182051 (2026-07-06): ping 3/3, zero QMan errors; M2 gate **7.37 Gbps /
    0.16% CPU**. It never enters the FE-VM, so the F-072 invalidation does not taint it.
@@ -641,7 +617,7 @@ phase (`numKeys>0` match entry → FE_ENTER). Authoritative spec:
 4. The vendor CDX topology resolves MISS at the CC layer (fall-through to KG distribution
    FQ); the FE-VM executes only on HIT.
 
-**[SPEC] Implementation:** modify patch `0132-fman-pcd-fe-arm-debugfs.patch` DIRECTLY
+**Implementation:** modify patch `0132-fman-pcd-fe-arm-debugfs.patch` DIRECTLY
 (no more sed layering) to carry the corrected CONT_LOOKUP scaffold; remove F-047
 stripping and all its ci-setup-kernel.sh remnants in the same commit. Scaffold must fix:
 (a) disengage inverse frees group+node (+36 B/cycle leak), pcd-snapshot `used==0` gate;
@@ -651,7 +627,7 @@ stripping and all its ci-setup-kernel.sh remnants in the same commit. Scaffold m
 0x292), never hardcoded; (d) `vyos-offload-ask` pass-through mode — no `fe_port set`,
 no `fe_enq`, no flow insert while shipping.
 
-**[BUG] F-076 port deafness after disengage — OPEN.** After any engage→disengage cycle
+**Known defect: F-076 port deafness after disengage — OPEN.** After any engage→disengage cycle
 with the FE-VM armed, port RX stays at zero despite pcd-snapshot-clean hardware state
 (schemes=RSS, RCCB=0, RFPNE=0x00480000) and SFP link UP at 10G. `fe_arm.engaged`
 software state also stays YES (blocks re-engage). Cold boot required. Suspected
@@ -662,7 +638,7 @@ clean disengage on 2026-07-06).
 
 ## §9 2026-07-14: Board .185 DAC Confirmed — Dual-Port Topology Unblocked
 
-**[SPEC] 2026-07-14 — Board .185 (kernel 6.18.38-vyos, ISO 2026.07.14-2236-rolling).**
+**2026-07-14 — Board .185 (kernel 6.18.38-vyos, ISO 2026.07.14-2236-rolling).**
 Both SFP+ ports confirmed DAC (`SFP-H10GB-CU1M`, `ethtool` reports `Port: Direct Attach Copper`),
 10G full-duplex, link up on eth3 and eth4:
 
@@ -671,7 +647,6 @@ eth3: SFP-H10GB-CU1M  sn CSC251022070171  Link is Up - 10Gbps/Full
 eth4: SFP-H10GB-CU1M  sn CSC240509160290  Link is Up - 10Gbps/Full
 ```
 
-**[SPEC]**
 Previous analysis flagged an "eth3 copper SFP broken on kernel 6.18" blocker
 (RTL8261 rollball PHY I2C probe failure). That applies only to copper SFP modules,
 not DAC. Board .185 uses DAC on both cages → the blocker does **not** apply.
@@ -681,12 +656,12 @@ available: **ingress on eth3 RX → AC_CC classify → FE-VM ehash HIT → ENQ �
 egress on eth4 TX**, disambiguating HW-forwarding throughput from kernel receive
 throughput.
 
-**[NOTE]**
+**Note:**
 This is the same topology the NXP ASK parity test used (Board A → Board B across
 DAC). The entire M2→ASK-parity measurement chain is now unblocked on a single
 board pair.
 
-**[SPEC] ASK2 state after boot:**
+**ASK2 state after boot:**
 - ask.ko loaded (77824 bytes, refcount 1)
 - vyos-offload-ask: `ASK offload: NO (FE_ENTER root: 0x0)`
 - MURAM `used=0, free=65536, high-water=144`

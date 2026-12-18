@@ -1,8 +1,6 @@
 # NXP ASK 1.x vs FDO (formerly ASK2) — Module Comparison
 
-**Version 1.0 · HADS 1.0.0 · 2026-08-12**
-
-## AI READING INSTRUCTION
+**Version 1.0 · 2026-08-12**
 
 This document maps every component of the NXP ASK 1.x offload stack to its
 FDO (formerly ASK2) equivalent (or records that the component was deliberately deleted).
@@ -18,7 +16,7 @@ pin described in §8.
 
 ## 1. Scope and sources
 
-**[SPEC]** ASK 1.x = the NXP/Mindspeed-heritage offload stack as shipped on
+ASK 1.x = the NXP/Mindspeed-heritage offload stack as shipped on
 the vendor reference node (`.106`, OpenWrt) and mirrored in
 `we-are-mono/openwrt` (branch `mono`, NXP ASK pin `b4c31a46`, NXP tag
 `lf-6.12.49-2.2.0`, vendor kernel `df24f9428e38`). Its components: `cdx.ko`,
@@ -27,14 +25,14 @@ the vendor reference node (`.106`, OpenWrt) and mirrored in
 and the XML config set (`cdx_pcd.xml`, `cdx_cfg.xml`, `cdx_sp.xml`,
 `fastforward`).
 
-**[SPEC]** FDO (formerly ASK2) = this repository's rewrite: the OOT module `fdo.ko`
+FDO (formerly ASK2) = this repository's rewrite: the OOT module `fdo.ko`
 (`kernel/fdo/oot-modules/fdo/`) plus the in-tree `fman_pcd` subsystem
 (board patches 0092–0169, `CONFIG_FSL_FMAN_PCD=y`) plus the VyOS CLI
 patches (`data/vyos-1x-031-offload-fdo-cli.patch`,
 `data/vyos-1x-033-op-mode-fdo-flows.patch`), engaged per interface via
 `set interfaces ethernet eth<n> offload ipv4` and `offload ipv6`.
 
-**[NOTE]** Provenance discipline (spec v1.1 onward): ASK 1.x and the NXP
+Provenance discipline (spec v1.1 onward): ASK 1.x and the NXP
 SDK are used as silicon-behaviour cross-references only. FDO copies no
 code or struct layouts from them; legacy ABI surfaces (`/dev/cdx_ctrl`,
 `libfci.so.1`, `/etc/cdx_*.xml`) are forbidden in FDO (spec v1.3).
@@ -43,7 +41,7 @@ code or struct layouts from them; legacy ABI surfaces (`/dev/cdx_ctrl`,
 
 ## 2. The fundamental architectural delta
 
-**[SPEC]** ASK 1.x is a **userspace-daemon-driven** stack bolted onto the
+ASK 1.x is a **userspace-daemon-driven** stack bolted onto the
 vendored NXP SDK drivers: `cmm` watches conntrack in userspace and pushes
 flows through a custom netlink protocol (FCI) into `cdx.ko`, while
 `dpa_app` + `fmc` compile an XML PCD graph at boot, before netdevs exist.
@@ -53,7 +51,7 @@ module programs an in-tree PCD subsystem through kernel APIs, and the
 whole dataplane mode is switched per interface from the VyOS CLI with a
 byte-exact reversibility contract (`pcd-snapshot`).
 
-**[NOTE]** ASK 1.x is a port of the Mindspeed/Comcerto C2000 Forward Path
+ASK 1.x is a port of the Mindspeed/Comcerto C2000 Forward Path
 Processor control plane re-pointed at NXP SDK FMan (Mindspeed copyright in
 `auto_bridge.c`, Comcerto FPP heritage in `cmm`); it is not native DPAA
 classification. FDO is designed natively against the DPAA1 programming
@@ -63,7 +61,7 @@ model with mainline drivers.
 
 ## 3. Module-for-module mapping
 
-**[SPEC]** The table below is the normative mapping. "Deleted" means the
+The table below is the normative mapping. "Deleted" means the
 component has **no successor by design**; its function is either absorbed
 by a mainline kernel mechanism or dropped from scope.
 
@@ -81,11 +79,11 @@ by a mainline kernel mechanism or dropped from scope.
 | `cmm` (~43 kLOC daemon: conntrack monitor, route/neighbor caches, keytrack, QoS modules, cmmctl CLI) | Software brain | **Deleted.** Split into mainline pieces: conntrack events → nf_flowtable promotion (in-kernel); route/neigh resolution performed by kernel flowtable infra before REPLACE; policy = VyOS firewall config; operator surface = `vyos-1x-031` CLI + `033` op-mode | CLI shipping (per-interface `offload ipv4`/`ipv6`, FDO↔VPP mutex, `show flows` via ynl) |
 | `dpa_app` (boot-time PCD loader via `call_usermodehelper`, reads the XML set) | PCD baseline programmer | **Deleted.** Replaced by engage-at-config-commit: `fman_pcd_fe_engage()`/`_disengage()` (patch 0153) through dpaa flavor-ops (patches 0068/0069); boot always lands S0 (mainline RSS) | Engage works in dev builds (debugfs path); genl end-to-end engage is the open course-correction (`plans/archive/ASK2-PRODUCTION-ARCHITECTURE.md`, 2026-08-11) |
 | `fmc` + `fmlib` (XML→PCD compiler, `FM_PCD_*` userspace API) | PCD graph compiler | **Deleted.** Replaced by in-tree `fman_pcd` kernel API: KeyGen (0097), CC (0098, 0105–0108, 0115–0118, 0166–0167), HM chains (0099, 0119–0120, 0137), PLCR (0100), FE-VM/ehash (0122–0135) | Layer 1 shipping |
-| iptables `QOSMARK`/`QOSCONNMARK` extensions (64-bit qosmark) | QoS marking consumed by offload | **Not carried forward.** nftables `meta mark`/`ct mark` + tc-flower / hw-tc-offload cover the role | **[?]** no 64-bit qosmark concept exists in FDO |
+| iptables `QOSMARK`/`QOSCONNMARK` extensions (64-bit qosmark) | QoS marking consumed by offload | **Not carried forward.** nftables `meta mark`/`ct mark` + tc-flower / hw-tc-offload cover the role | *(Unverified)* no 64-bit qosmark concept exists in FDO |
 | `libcli` + cmmctl | Operator CLI | ynl Python + VyOS op-mode commands | Surface shipping (M7); release claim gated by CR-001 |
 | Config: `cdx_pcd.xml`, `cdx_cfg.xml`, `cdx_sp.xml`, `/etc/config/fastforward` | Declarative PCD topology + port→policy binding | **Forbidden legacy surfaces** (spec v1.3). PCD topology is code: EKFC `0x801C0006`, 14-byte key `PORT_ID\|SIP\|DIP\|PROTO\|SPORT\|DPORT`, raw CRC-64 — constants in `fman_pcd` per `specs/fman-keygen-flow-key-spec.md` v2.0 | — |
 
-**[NOTE]** Size comparison: ASK 1.x totals roughly 100 kLOC of C plus a
+Size comparison: ASK 1.x totals roughly 100 kLOC of C plus a
 17.9k-line kernel patch and the vendored SDK driver fork (kernel pinned to
 6.12.49 — the SDK Kconfig is rejected by the 6.18 parser). FDO totals
 ~11 kLOC (`fdo.ko` ~5.6 kLOC measured 2026-08-12 + `fman_pcd` subsystem
@@ -97,7 +95,7 @@ measured tree is authoritative.
 
 ## 4. Control and data paths side by side
 
-**[SPEC]** Data flow (both stacks, identical silicon): packet → Parser →
+Data flow (both stacks, identical silicon): packet → Parser →
 KeyGen hash → classification lookup → HIT: header-manipulation opcodes →
 FMan TX (zero CPU); MISS: default RX FQID → kernel network stack.
 
@@ -124,7 +122,7 @@ flowchart TB
     end
 ```
 
-**[NOTE]** The ASK 1.x flow-install path is strictly
+The ASK 1.x flow-install path is strictly
 conntrack → cmm → FCI → cdx → FMan PCD; there is no alternative path, and
 it is bootstrap-deadlocked on the SDK kernel (`enable_hooks=false` gates
 conntrack hook registration). FDO removes the deadlock because flow
@@ -134,7 +132,7 @@ selection and delivery both live in the kernel.
 
 ## 5. Deliberately not carried forward
 
-**[SPEC]** The following ASK 1.x mechanisms have no FDO successor:
+The following ASK 1.x mechanisms have no FDO successor:
 
 1. **OH-port detour** (two FMan datapath trips with a DDR round-trip for
    IPsec/WiFi re-inject) — replaced by the single-stage inline-manip
@@ -155,7 +153,7 @@ selection and delivery both live in the kernel.
 
 ## 6. Shared invariants
 
-**[SPEC]** Both stacks share these silicon-level facts:
+Both stacks share these silicon-level facts:
 
 1. Same firmware: FMan microcode **210.10.1**, NXP ASK package gate ≥ 209.
    `cdx_module_init()` checks `fm_get_fw_rev()`; `fdo.ko` encodes the same
@@ -177,7 +175,7 @@ selection and delivery both live in the kernel.
 
 ## 7. Maturity comparison (honest state, 2026-08-12 historical snapshot)
 
-**[SPEC]** (ASK2 in this historical record = FDO.)
+(ASK2 in this historical record = FDO.)
 
 | Axis | ASK 1.x | FDO (2026-08-12) |
 |---|---|---|
@@ -192,7 +190,7 @@ selection and delivery both live in the kernel.
 
 ## 8. Where the ASK 1.x reference lives
 
-**[SPEC]** Verified 2026-08-12:
+Verified 2026-08-12:
 
 1. **`we-are-mono/openwrt`** (branch `mono`, default) — the complete NXP ASK
    1.x integration tree. Pins: NXP ASK `b4c31a46` (`package/ask/ask-version.mk`),
@@ -221,7 +219,7 @@ selection and delivery both live in the kernel.
    byte-level oracle per `plans/archive/NXP-106-DEEP-DIVE-PLAN.md`. Its `/proc`
    counters are not a HIT/MISS oracle (§7).
 
-**[NOTE]** The comcerto fastpath (`CPE_FAST_PATH`, `enable_hooks`) is
+The comcerto fastpath (`CPE_FAST_PATH`, `enable_hooks`) is
 introduced by the NXP ASK kernel patch series (010–070) applied onto the
 pristine vendor kernel — patch `050-ask-conntrack-offload.patch` adds
 `enable_hooks` to `nf_conntrack_standalone.c`. Anyone bisecting conntrack

@@ -1,8 +1,6 @@
 # FMan PCD — Parse · Classify · Distribute
 
-**Version 2.0 · HADS 1.0.0**
-
-## AI READING INSTRUCTION
+**Version 2.0**
 
 > **Current status (2026-12-10).** The external-hash path (FE opcode VM, "ehash", "Fork-B" in older text) is the shipping offload mechanism and forwards flows in hardware. The CC-tree model ("top-N flows plus software tail") was never shipped and is retired. The current contract is in [`DUAL-DATAPLANE.md`](../plans/DUAL-DATAPLANE.md) §1 and measured results are in [`benchmarks.md`](../benchmarks.md). Passages below that call ehash retired, experimental or without a confirmed hit, or CC-tree the shipping path, date from August 2026 and are superseded. Register layouts, offsets and keys are not affected.
 
@@ -13,8 +11,6 @@ only insert path currently wired — un-retired 2026-08-05 (F-163) but still wit
 only real ehash HIT was RCCB→FE_ENTER direct (2026-07-04, keysize=8 ICMP). Read the sections below as
 describing silicon capability and the *intended* architecture, not a currently-functioning production
 forward path.
-
-**[SPEC]** facts are binding. **[NOTE]** is rationale/history. **[BUG]** has symptom+cause+fix.
 
 ---
 
@@ -99,7 +95,7 @@ flowchart TD
     CMP -->|no match| DEF["FMKG_GCR[DEFNIA]"]
 ```
 
-> **[SPEC]** A scheme with `match_vector ≠ 0` is how `fman_pcd_kg.c` pins specific parsed-protocol
+> A scheme with `match_vector ≠ 0` is how `fman_pcd_kg.c` pins specific parsed-protocol
 > combinations to a scheme that then steers into the CC flow table. Schemes with `SI=0` (not
 > initialised, `FMKG_SE_MODE`) are skipped.
 
@@ -113,25 +109,25 @@ flowchart TD
 
 ### EKFC extraction order (canonical, HW-verified)
 
-**[SPEC]** EKFC extraction is **MSB-first**: PORT_ID → SIP → DIP → PROTO → SPORT → DPORT. 14 bytes at
+EKFC extraction is **MSB-first**: PORT_ID → SIP → DIP → PROTO → SPORT → DPORT. 14 bytes at
 `EKFC=0x801C0006` (PORT_ID|IPSRC1|IPDST1|PTYPE1|L4PSRC|L4PDST). HW-verified 2026-08-06/07/08
 via CRC-64 match (184,320-candidate brute force, 16-candidate batch test, independent re-confirmation).
 PORT_ID = `0x00` for eth4/port 0x11 (NOT raw hw_port_id `0x11`). The old 13-byte `0x001C0006` layout
 (2026-07-13) is superseded — correct for what it tested (byte order), predates the PORT_ID requirement.
 Ascending-bit and size-grouped models DISPROVEN. See `specs/fman-keygen-flow-key-spec.md` §2–3.
 
-**[SPEC]** The CC comparator reads KG-emitted bytes in the order `[SIP|DIP|SPI=0|SPORT|DPORT]` (patch
+The CC comparator reads KG-emitted bytes in the order `[SIP|DIP|SPI=0|SPORT|DPORT]` (patch
 0108 `cc_pack_key` rewrite). The old 0098 layout (ethertype/proto/flags/IP/ports) "could NEVER match"
 — it was a different byte order than what KG emits. EKFC-only, no GEC.
 
-**[SPEC]** PTYPE1 bit 18 MUST be set for 5-tuple (adds protocol byte). 4-tuple `0x00180006` aliases
+PTYPE1 bit 18 MUST be set for 5-tuple (adds protocol byte). 4-tuple `0x00180006` aliases
 TCP/UDP sharing IP:port = silent misforwarding. IPsec SPI bit 9 MUST NOT be set on non-IPsec schemes
 (no SPI offset → random bytes → unpredictable key; F-043 origin).
 
 ### Hash & FQID
 
 - **CRC-64-ECMA-182**, init `0xFFFF_…FFFF`, over the assembled key → 64-bit hash.
-- **[SPEC]** HW KG hash = RAW CRC-64, no final complement. Silicon stores `crc64_raw(key)` @IC offset
+- HW KG hash = RAW CRC-64, no final complement. Silicon stores `crc64_raw(key)` @IC offset
   0x48 (seed `~0ULL`, NO final `~crc` XOR). CRC-64/XZ finalized variant does NOT match. Verified
   2026-07-13: `crc64_raw(SIP|DIP|6|0xAD9C|0xD903) = 0x600824e70ae4d573` = captured hash.
 - **Symmetric hash** (`SYM`): XOR src/dst pairs (MAC, IP, L4 port) before hashing → **both directions
@@ -153,10 +149,10 @@ MURAM-resident tables. This is the **SHIPPING HW-offload flow table** — the pr
 
 > **⚠ CORRECTION (2026-08-04):** the "production" framing below describes the 2026-08-01 architectural
 > *decision*, not current code. `fdo.ko`'s CC-tree insert path was deleted by CR-007 (`dd364494`,
-> 2026-07-27) and never restored — see the AI READING INSTRUCTION banner at the top of this file for
+> 2026-07-27) and never restored — see the current-status banner at the top of this file for
 > the full evidence trail. Currently no live path installs CC-tree entries.
 
-**[SPEC]** The production PCD forward path is a two-tier architecture (as of the 2026-08-01 decision;
+The production PCD forward path is a two-tier architecture (as of the 2026-08-01 decision;
 **CC-tree's insert path is not currently implemented in `fdo.ko`, see correction above**):
 
 1. **CC-tree (HW):** exact-match tables in MURAM, ≤3 nested lookups, ≤255 entries per table. First
@@ -165,7 +161,7 @@ MURAM-resident tables. This is the **SHIPPING HW-offload flow table** — the pr
 2. **Kernel nf_flowtable (SW):** the long tail. CC-tree caps at ~8 nodes (~2000+ flows) due to 64 KiB
    MURAM budget. Flows beyond the CC-tree capacity are handled by the kernel software flowtable.
 
-**[NOTE — updated 2026-08-05]** The FE-VM ehash HIT path (Fork-B, `FE_ENTER` → DDR buckets → ehash
+**Note (updated 2026-08-05):** The FE-VM ehash HIT path (Fork-B, `FE_ENTER` → DDR buckets → ehash
 lookup) was called a "retired experimental dead-end" here until F-163 un-retired it (the vendor's
 real production path **is** external-hash; key format corrected to the 14-byte PORT_ID-prefixed
 `union dpa_key`). It has still never dispatched a confirmed HIT on this branch — but the F-163
@@ -219,11 +215,11 @@ dst/src/src+dst · `0x0F/10` IPv6 dst/src · `0x1F/20/21` L4 src/dst/src+dst por
 TTL==1** · **`0x2A` IPv6 HopLimit==1** · `0x2C` **IC-Index (hash bucket → ≤4096 ADs)** · `0x25/27/2B`
 generic-from-PR/frame/IC (≤56 B).
 
-> **[SPEC]** `FORWARD_FQ_WITH_MANIP`: a CC entry whose action both selects an egress FQID *and* points
+> `FORWARD_FQ_WITH_MANIP`: a CC entry whose action both selects an egress FQID *and* points
 > at a header-manip chain is the core fast-path primitive. `0x29`/`0x2A` (TTL/hop-limit == 1) are how
 > the router punts expired packets to the slow path in hardware.
 
-> **[NOTE]** The `CONT_LOOKUP` AD is the universal v3 CC primitive. On the shipping **210.10.1**
+> The `CONT_LOOKUP` AD is the universal v3 CC primitive. On the shipping **210.10.1**
 > microcode, a classified frame's terminal disposition (BMI-FIFO free) is performed by the
 > **Frame-Engine (FE) opcode VM**, which exists only on the **external-hash** dispatch path (root AD
 > `FE_ENTER`, `pcAndOffsets=0xF6`, DDR buckets). A bare exact-match node that exits via `CONTRL_FLOW`
@@ -253,7 +249,7 @@ MURAM.
 This block **is** FDO's inline NAT: 0x0C rewrites IP addr + decrements TTL + fixes the IP checksum
 automatically; 0x0E rewrites L4 ports + fixes the L4 checksum incrementally.
 
-> ⚠ **[BUG] Risk #13 (FDO spec §16 / §13.3 — `muram.md`):** each manip chain must total **≤ 1 KiB
+> ⚠ **Known defect — Risk #13 (FDO spec §16 / §13.3 — `muram.md`):** each manip chain must total **≤ 1 KiB
 > MURAM**. On the board after PR14z21, `fman_pcd_manip_chain_create(3 manips)` failed `-ENOMEM` (errno
 > 12) **327×** while `gen_pool` still had ~320 KiB free → needs instrumentation. `fman_pcd_manip.c`
 > must budget AD entries (≤4/chain) and MURAM carefully. See [`muram.md`](muram.md).
@@ -335,12 +331,12 @@ flowchart TD
     CPU -.programs.-> LOOKUP
 ```
 
-**[SPEC]** This is the whole FDO (formerly ASK2) thesis: **first packet misses the CC table → goes to the CPU →
+This is the whole FDO (formerly ASK2) thesis: **first packet misses the CC table → goes to the CPU →
 `fdo.ko` installs a flow entry → every subsequent packet of that flow stays in silicon** (parse →
 match → NAT/TTL/cksum → police → egress), never touching a core. Flows beyond CC-tree capacity (~2000+)
 fall back to the kernel nf_flowtable software path.
 
-**[NOTE — updated 2026-08-05]** The FE-VM ehash HIT path (Fork-B) is not shown in this diagram. It
+**Note (updated 2026-08-05):** The FE-VM ehash HIT path (Fork-B) is not shown in this diagram. It
 was called a "retired experimental dead-end" here until F-163 un-retired it (vendor production
 path; 14-byte PORT_ID key) — it has no confirmed HIT on this branch yet, but the question is open
 (F-165 retest), not closed. See §3 and `fman-fe-ehash.md`.
@@ -354,7 +350,7 @@ performs which packet-flow task, and in which domain:
 > **⚠ CORRECTION (2026-08-04):** this table describes the intended/silicon-capable division of labor,
 > not `fdo.ko`'s current wiring. The row below marked † is not exercised by any live insert path today
 > — `fdo.ko`'s only wired mechanism is FE-VM ehash (`fdo_fe_flow_insert()` →
-> `fman_pcd_ehash_add_key()`), proven to never dispatch a HIT. See the AI READING INSTRUCTION banner.
+> `fman_pcd_ehash_add_key()`), proven to never dispatch a HIT. See the current-status banner at the top of this file.
 
 | Task | Component | Domain |
 |---|---|---|

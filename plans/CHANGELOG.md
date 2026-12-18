@@ -1,31 +1,20 @@
 # Changelog — VyOS LS1046A build
-**Version 1.0.0** · 2026-06-09 · HADS 1.0.0
+**Version 1.0.0** · 2026-06-09
 
 ---
 
-## AI READING INSTRUCTION
+## 1. Scope & Conventions
 
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
----
-
-## 1. SCOPE & CONVENTIONS
-
-**[SPEC]**
 - All notable changes to the VyOS LS1046A build.
 - Forked from `huihuimoe/vyos-arm64-build` (https://github.com/huihuimoe/vyos-arm64-build), specialized for the LS1046A board (NXP LS1046A).
-- This document is version history; entries below are preserved in chronological (newest-first) order — each is a factual `[SPEC]`-class record of what changed in that release.
+- This document is version history; entries below are preserved in chronological (newest-first) order — each is a factual record of what changed in that release.
 
-**[NOTE]**
 Entries are factual. The humor is in the bugs.
 
 ---
 
-## 2. CHANGELOG
+## 2. Changelog
 
-**[SPEC]**
 Historical change records, newest first. Subheadings (Fixed / Added / Improved / Changed / Removed) are preserved per release.
 
 ### 2.1 Unreleased
@@ -81,7 +70,7 @@ Changes on `dpaa1` since release `2026.12.07-2151-frontier`. Test build: `2026.1
 - **Software-forwarding skb leak while offload engaged** — the global TX-confirm bypass that suppressed confirmations for all TX ports was removed, so kernel-forwarded (software fastpath / plain-routed) skbs are freed normally again; hardware-offloaded frames self-release in the Frame Manager.
 
 **Improved**
-- **Repo Markdown Documentation Consolidation & HADS 1.0.0 Standard Alignment** — Reviewed all markdown files across repository (`arch/`, `specs/`, `plans/`, `kernel/`, `patches/`, root). Consolidated redundant boot documentation by merging `plans/UBOOT.md` into `plans/BOOT-PROCESS.md` (v1.1.0, single authoritative boot spec) and archiving `UBOOT.md`. Converted `DEV-LOOP.md` and `NETWORKING-DEEP-DIVE.md` to strict HADS 1.0.0 format with `[SPEC]`, `[NOTE]`, `[BUG]` paragraph annotations, version headers, and AI reading instructions. Updated `plans/archive/README.md` file index.
+- **Repo Markdown Documentation Consolidation** — Reviewed all markdown files across repository (`arch/`, `specs/`, `plans/`, `kernel/`, `patches/`, root). Consolidated redundant boot documentation by merging `plans/UBOOT.md` into `plans/BOOT-PROCESS.md` (v1.1.0, single authoritative boot spec) and archiving `UBOOT.md`. Converted `DEV-LOOP.md` and `NETWORKING-DEEP-DIVE.md` to structured format (since retired). Updated `plans/archive/README.md` file index.
 
 **Fixed**
 - **`ipsec_flow_fini` kernel panic on reboot** — NXP ASK `ipsec_flow_fini()` operates on a global table (`ipsec_flow_table_global`) but is called per-network-namespace via `xfrm_net_exit()`. When init_net and Docker namespaces both call fini, the second call does `kfree()` on already-freed `hash_table` pointer → BUG at `mm/slub.c:448`. Fixed by NULLing the pointer after free and guarding against double-free.
@@ -281,12 +270,10 @@ Changes on `dpaa1` since release `2026.12.07-2151-frontier`. Test build: `2026.1
 
 ---
 
-## 3. PRE-FORK HISTORY (huihuimoe/vyos-arm64-build)
+## 3. Pre-Fork History (huihuimoe/vyos-arm64-build)
 
-**[NOTE]**
 Generic ARM64 VyOS build maintained by @huihuimoe (https://github.com/huihuimoe). Weekly automated builds with upstream VyOS tracking. See the upstream repo (https://github.com/huihuimoe/vyos-arm64-build) for full history.
 
-**[SPEC]**
 Notable upstream milestones:
 - 2025.02.06 — Initial ARM64 build with Scaleway serial console support
 - 2025.02.19 — Kernel module signing with MOK

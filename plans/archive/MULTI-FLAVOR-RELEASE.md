@@ -1,36 +1,25 @@
 # Multi-Flavor Release Plan: One Tag, Three ISOs — ⚠️ RETIRED 2026-06-14
-**Version 1.0.0** · Status as of 2026-05-11 · 2026-06-09 · **RETIRED 2026-06-14** · HADS 1.0.0
+**Version 1.0.0** · Status as of 2026-05-11 · 2026-06-09 · **RETIRED 2026-06-14**
 
 ---
 
 ## ⚠️ RETIRED (2026-06-14) — DO NOT IMPLEMENT
 
-**[SPEC]**
 The three-flavor (`default | ask | vpp`) build split this plan coordinates **was retired on 2026-06-14**. CI now produces a **single flavor-neutral ISO** (`vyos-<version>-LS1046A-arm64.iso`) and a **single `version.json` feed**; `version-{default,ask,vpp}.json` are kept as identical byte-for-byte aliases so fielded installs keep updating. Both dataplanes (VPP AF_XDP and, once it lands, `ask.ko`) ship in that one image, dormant until selected at runtime per `plans/DUAL-DATAPLANE.md`. **The multi-flavor release machinery described below is historical** and is retained only for context — do **not** implement it.
 
 ---
 
-## AI READING INSTRUCTION
+## 1. Goal & Status
 
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
----
-
-## 1. GOAL & STATUS
-
-**[SPEC]**
 - Goal: a single CI dispatch produces three ISOs — `default`, `vpp`, and (when ready) `ask` — that share one `build_version` tag, attach to one GitHub Release, and update three independent `version-<flavor>.json` feeds atomically.
 
-**[NOTE]**
+**Note:**
 Status as of 2026-05-11: today the workflow is single-flavor — each `gh workflow run "VyOS LS1046A build (self-hosted)" -f flavor=X` produces one ISO with its own `YYYY.MM.DD-HHMM-rolling` tag and its own GitHub Release. Three flavors = three back-to-back dispatches = three tags, three Releases, three `version-*.json` commits. That is wrong; the flavors should be coalesced.
 
 ---
 
 ## 2. CONSTRAINTS TO RESPECT
 
-**[SPEC]**
 Non-negotiable per `AGENTS.md` and live experience — any plan that breaks one is rejected:
 1. One shared self-hosted runner. The Cobalt 100 ARM64 VM has a single registered runner (`vm-runner-2`, label `ARM64`). Two flavor builds cannot run in parallel — their `vyos-build/` trees, `kernel/` extractions, and `RUNNER_TOOL_CACHE` paths collide. Builds MUST be serial on that runner.
 2. Idle-deallocate daemon owns VM lifecycle. CI NEVER calls `az vm deallocate` (re-introduces the 2026-05-06 race). The 10-min idle timer powers off after the last job.
@@ -43,7 +32,6 @@ Non-negotiable per `AGENTS.md` and live experience — any plan that breaks one 
 
 ## 3. HIGH-LEVEL DESIGN
 
-**[SPEC]**
 Add a third workflow `multi-flavor-release.yml` (dispatchable) that:
 1. Computes ONE `build_version` (timestamp `YYYY.MM.DD-HHMM-rolling`) up front in a hosted-runner setup job.
 2. Starts the Azure VM once.
@@ -51,17 +39,15 @@ Add a third workflow `multi-flavor-release.yml` (dispatchable) that:
 4. Skips per-flavor publishing inside `auto-build.yml` for batch runs (new input `skip_publish: true`).
 5. After all builds succeed, runs ONE final hosted-runner publish job that downloads all ISO artifacts, writes all `version-<flavor>.json` (+ legacy `version.json` mirror) in a single commit, tags `${build_version}` once, and publishes ONE GitHub Release with all six files (3× ISO + 3× `.minisig`).
 
-**[SPEC]**
 - `self-hosted-build.yml` (single-flavor) stays as-is for ad-hoc per-flavor rebuilds and dev iteration.
 
 ---
 
 ## 4. WHY SERIAL-NOT-MATRIX ON THE SAME VM
 
-**[NOTE]**
+**Note:**
 A `strategy.matrix` with `max-parallel: 1` is wrong here: each matrix leg re-checks-out and re-runs `bin/ci-set-version.sh`, re-deriving three different timestamps unless pinned via input; the matrix loses a shared early-exit gate on `build_version`; and sequencing via `needs:` in three explicit jobs is more readable and gives individual job names (`build_default`, `build_vpp`, `build_ask`) without `(matrix)` suffixes.
 
-**[SPEC]**
 - Use three explicit `needs:`-chained reusable-workflow calls with one shared `build_version`, computed once.
 
 ---
@@ -70,7 +56,6 @@ A `strategy.matrix` with `max-parallel: 1` is wrong here: each matrix leg re-che
 
 ### 5.1 New file `.github/workflows/multi-flavor-release.yml`
 
-**[SPEC]**
 ```yaml
 name: VyOS LS1046A multi-flavor release
 
@@ -195,13 +180,11 @@ jobs:
         env: { GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} }
 ```
 
-**[SPEC]**
 - Key sequencing: `build_vpp` `needs: build_default`, `build_ask` `needs: build_vpp` — guarantees serial execution on the shared runner without a `concurrency:` hack.
 - If a leg fails, later legs are skipped (default `needs:` semantics) but `publish` still runs (`if: always() && …`) and publishes whatever succeeded — partial release is better than no release.
 
 ### 5.2 Add `skip_publish` input to `auto-build.yml`
 
-**[SPEC]**
 - Add `skip_publish: { type: boolean, default: false }` to `workflow_call.inputs`.
 - Gate the entire publish block (release notes, per-flavor feed write, git auto-commit, GH Release publish, delete-older-releases) on `if: ${{ !inputs.skip_publish }}`.
 - Keep the artifact upload (`actions/upload-artifact@v4` for ISO + minisig) UNCONDITIONAL — multi-flavor publish needs to download them.
@@ -210,7 +193,6 @@ jobs:
 
 ### 5.3 New helper `bin/ci-publish-multi-flavor.sh`
 
-**[SPEC]**
 Owns "write all three feeds + compose release notes + assemble file list". Pseudocode:
 ```bash
 #!/bin/bash
@@ -266,7 +248,6 @@ $( [ "$ASK_RESULT"     != "success" ] && echo "- ❌ ask ($ASK_RESULT)" )
 EOF
 ```
 
-**[SPEC]**
 - Snapshot the previous feeds (for the changelog window) right after `actions/checkout@v5` and before the script:
 ```yaml
 - name: snapshot previous feeds
@@ -275,23 +256,20 @@ EOF
 
 ### 5.4 Extract `start-vm` into reusable `_start-vm.yml`
 
-**[SPEC]**
 - New file `.github/workflows/_start-vm.yml` with `on: workflow_call:` containing the `start-vm` job verbatim.
 - `self-hosted-build.yml`'s `start-vm` becomes `uses: ./.github/workflows/_start-vm.yml`; `multi-flavor-release.yml` references the same.
 
-**[NOTE]**
+**Note:**
 DRY win, no behavior change. The leading underscore is convention for "reusable building block, don't dispatch directly" — no GitHub-enforced semantics, just a visual flag.
 
 ### 5.5 Optional: `flavor` argument to `bin/ci-set-version.sh` propagation
 
-**[SPEC]**
 - `ci-set-version.sh` reads `FEED="version-${FLAVOR}.json"` to derive `PREVIOUS_SUCCESS_BUILD_TIMESTAMP`. In the multi-flavor path that variable is computed in `ci-publish-multi-flavor.sh`, so per-flavor `auto-build.yml` runs with `skip_publish: true` compute it but it isn't used downstream. Leave as-is — no change needed.
 
 ---
 
 ## 6. PICKING WHICH FLAVORS TO BUILD
 
-**[SPEC]**
 Three independent boolean checkboxes in the "Run workflow" dropdown:
 
 | Checkbox | Default | Meaning |
@@ -300,7 +278,6 @@ Three independent boolean checkboxes in the "Run workflow" dropdown:
 | `build_vpp` | ✅ checked | Build vpp flavor (AF_XDP/VPP) |
 | `build_ask` | ⬜ unchecked | Build ask flavor (NXP SDK + ASK fast-path) — keep OFF until ASK is production-ready |
 
-**[SPEC]**
 Any subset of the seven non-empty combinations is valid:
 
 | Operator selection | What runs | What's published |
@@ -314,13 +291,11 @@ Any subset of the seven non-empty combinations is valid:
 | `default + vpp + ask` | all three → `publish` | 3 ISOs, all three feeds + legacy alias updated |
 | (none) | `setup` job validates and **fails fast** | nothing |
 
-**[SPEC]**
 Three enforcement layers, smallest blast radius first:
 1. Workflow input checkboxes — defaults (`true`, `true`, `false`) match the most common dispatch.
 2. Per-job `if:` gates — each `build_<flavor>` carries `if: always() && inputs.build_<flavor> && needs.start-vm.result == 'success'`. An unchecked box makes the job `skipped` (no runner time, no artifacts, not a failure). `always() && ...` is required so a skipped upstream doesn't propagate-skip a checked downstream.
 3. Per-flavor `auto-build.yml` gates already in the source tree — e.g. `Consume prebuilt ASK kernel` is `if: env.FLAVOR == 'ask' || env.FLAVOR == ''`; `bin/ci-build-packages.sh` ASK userspace block is `if [ "${FLAVOR:-default}" = "ask" ]`. Belt-and-braces.
 
-**[SPEC]**
 `publish` discriminates skipped vs failed via tri-state branching (skipped flavors are silent in release notes):
 ```bash
 # Only mention a flavor in release notes if it was actually attempted.
@@ -335,7 +310,6 @@ for f in default vpp ask; do
 done
 ```
 
-**[SPEC]**
 - Feed-write side effect (correct): the script walks `artifacts/*/` and writes feed JSON only for flavors that produced an ISO. A skipped job produces no artifact, so its `version-<flavor>.json` is not written and existing field installs keep their previous release — no spurious "update available" notifications.
 - Legacy `version.json` alias is mirrored from `version-default.json` only when `build_default` was checked AND succeeded; a `vpp + ask`-only dispatch leaves `version.json` untouched (pre-flavor-split installs continue tracking the previous default build).
 - Re-enabling ASK by default is a one-line edit: `build_ask` `default: false` → `default: true` once ASK is production-ready (no script/job-graph changes).
@@ -346,7 +320,6 @@ done
 
 ## 7. ATOMICITY GUARANTEES
 
-**[SPEC]**
 - Single tag: `BUILD_VERSION` computed once in `setup`, passed to all three `auto-build.yml` invocations; each `ci-set-version.sh` sees `INPUT_BUILD_VERSION` and uses it verbatim.
 - Single GitHub Release: only the final `publish` job calls `softprops/action-gh-release` with the shared tag; all three ISOs in `files:` upload as one transactional release write.
 - Single commit to `main`: `git-auto-commit-action` in `publish` writes all three `version-*.json` in one commit (message + `tagging_message` = `${BUILD_VERSION}`).
@@ -356,7 +329,6 @@ done
 
 ## 8. FAILURE MODES AND MITIGATIONS
 
-**[SPEC]**
 
 | Failure | Effect today | Effect after | Mitigation |
 |---|---|---|---|
@@ -371,21 +343,19 @@ done
 
 ## 9. MIGRATION PATH (INCREMENTAL, EACH STEP INDEPENDENTLY SHIPPABLE)
 
-**[SPEC]**
 1. Step A — extract `_start-vm.yml`. Mechanical refactor, no behavior change. Merge to `main`.
 2. Step B — add `skip_publish` input to `auto-build.yml` (`default: false`) and gate the publish block. Merge to `main`. Single-flavor builds continue to publish as today.
 3. Step C — write `bin/ci-publish-multi-flavor.sh` and unit-test locally with hand-rolled `artifacts/` directories. No CI change yet.
 4. Step D — add `multi-flavor-release.yml`. First dispatch runs all three flavors back-to-back (~25–35 min total, 3× ~8–12 min warm). Verify one Release with 3 ISOs + 3 `.minisig` and a single `main` commit bumping all three feeds.
 5. Step E (optional) — add `concurrency:` group to both dispatchable workflows.
 
-**[NOTE]**
+**Note:**
 Steps A and B are pure refactors (either order). C is independent. D depends on A+B+C. E is optional polish.
 
 ---
 
 ## 10. WHAT I AM NOT PROPOSING
 
-**[SPEC]**
 - Don't run flavors in parallel (one runner, one VM — parallel collides on `vyos-build/`, kernel source extraction, build cache, `RUNNER_TOOL_CACHE`).
 - Don't add `workflow_dispatch:` to `auto-build.yml` (AGENTS.md hard rule — burns Actions minutes).
 - Don't manage VM start/stop from the new workflow (the idle daemon does this; just `uses: ./.github/workflows/_start-vm.yml`).
@@ -396,7 +366,7 @@ Steps A and B are pure refactors (either order). C is independent. D depends on 
 
 ## 11. OPEN QUESTIONS
 
-**[?]**
+*(Open / unverified)*
 1. Should the changelog window be per-flavor or unified? The multi-flavor unified release notes use the OLDEST of the three previous timestamps. Read: single window with the oldest cutoff is simpler and avoids hiding commits.
 2. Tag prefix for multi-flavor releases? Today tags are bare `YYYY.MM.DD-HHMM-rolling`; could prefix `release-`. Probably not needed — the release body lists included flavors.
 3. Should `default` always be in the batch? Operator can omit it; a `vpp,ask`-only dispatch leaves the legacy `version.json` alias untouched (correct — default wasn't rebuilt). Document in the input description.
@@ -406,7 +376,6 @@ Steps A and B are pure refactors (either order). C is independent. D depends on 
 
 ## 12. EFFORT ESTIMATE
 
-**[SPEC]**
 
 | Step | LOC | Risk |
 |---|---|---|

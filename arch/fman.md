@@ -1,15 +1,11 @@
 # Frame Manager (FMan v3) — Internals, Ports, mEMAC
 
-**Version 2.2 · HADS 1.0.0**
-
-## AI READING INSTRUCTION
+**Version 2.2**
 
 This is the FMan v3 PLUMBING doc (BMI, QMI, FPM, DMA, ports, mEMAC). For the *classification*
 pipeline (Parser, KeyGen, Coarse Classifier, Policer, Manip) see [`fman-pcd.md`](fman-pcd.md).
 
 > **Current status (2026-12-10).** The external-hash path (FE opcode VM, "ehash", "Fork-B" in older text) is the shipping offload mechanism and forwards flows in hardware. The CC-tree model ("top-N flows plus software tail") was never shipped and is retired. The current contract is in [`DUAL-DATAPLANE.md`](../plans/DUAL-DATAPLANE.md) §1 and measured results are in [`benchmarks.md`](../benchmarks.md). Passages below that call ehash retired, experimental or without a confirmed hit, or CC-tree the shipping path, date from August 2026 and are superseded. Register layouts, offsets and keys are not affected.
-
-**[SPEC]** facts are binding. **[NOTE]** is rationale/history. **[BUG]** has symptom+cause+fix.
 
 ---
 
@@ -239,7 +235,7 @@ XFI/10GBASE-KR, see [`serdes-ethernet.md`](serdes-ethernet.md).
 
 ## 9. FDO relevance
 
-**[SPEC]** The FDO (formerly ASK2) forward-path architecture position is **see the
+The FDO (formerly ASK2) forward-path architecture position is **see the
 banner above**. The 2026-08-01 position (CC-tree + kernel SW flowtable + manip chain shipping, FE-VM
 ehash retired) lost its "not vendor architecture" leg to F-163; later shipping builds use FE-VM ehash.
 
