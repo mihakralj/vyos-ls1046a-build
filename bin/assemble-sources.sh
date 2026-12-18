@@ -29,6 +29,10 @@
 # shellcheck disable=SC2030,SC2031
 set -euo pipefail
 
+# Bypass any root-owned ~/.cache/ccache left by privileged build jobs when
+# running Kconfig / syntax probes unprivileged on self-hosted runners.
+export CCACHE_DISABLE=1
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${REPO_ROOT}/work/assembled"
 PINNED=0
