@@ -136,7 +136,9 @@ if [ "$found" -gt 0 ]; then
     echo "--- link health diagnostic ---"
 
     kver=$(uname -r 2>/dev/null)
+    # shellcheck disable=SC2034
     kver_major=$(echo "$kver" | cut -d. -f1)
+    # shellcheck disable=SC2034
     kver_minor=$(echo "$kver" | cut -d. -f2)
 
     has_phylink_issue=0

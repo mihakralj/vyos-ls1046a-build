@@ -273,7 +273,8 @@ dim "  log:         $BUILD_LOG"
 set +e
 (
     cd "$SRC_DIR"
-    export DEB_BUILD_OPTIONS="nocheck parallel=$(nproc_any)"
+    DEB_BUILD_OPTIONS="nocheck parallel=$(nproc_any)"
+    export DEB_BUILD_OPTIONS
     dpkg-buildpackage \
         --build=binary \
         -uc -us \

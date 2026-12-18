@@ -1343,7 +1343,8 @@ git clean -fdxq || true
 # touches one of them fails even though the file is right there.
 if [ -d "${PATCH_DIR}/../files" ]; then
     cp -a "${PATCH_DIR}/../files/." .
-    git -c user.email=ci@local -c user.name=ci add -A -- $(cd "${PATCH_DIR}/../files" && find . -type f | sed 's#^\./##')
+    (cd "${PATCH_DIR}/../files" && find . -type f -print0 | sed -z 's#^\./##') \
+        | xargs -0 -r git -c user.email=ci@local -c user.name=ci add -A --
     git -c user.email=ci@local -c user.name=ci commit -q -m "kernel pristine + LS1046A new-file source tree" --allow-empty
 fi
 
@@ -3532,6 +3533,7 @@ BINDEB_REPLACE = (
     'KDEB_SUFFIX="$(printf "%s" "${BUILD_VERSION:-}" | tr -cd "0-9." | sed "s/^[.]*//;s/[.]*$//")"\n'
     '[ -n "$KDEB_SUFFIX" ] || KDEB_SUFFIX="$(date -u +%Y%m%d.%H%M%S)"\n'
     'echo "I: FDO kernel .deb version = ${KERNEL_VERSION}-${KERNEL_REVISION}+b${KDEB_SUFFIX} (per-build, forces chroot upgrade)"\n'
+    '# shellcheck disable=SC2046\n'
     "make bindeb-pkg BUILD_TOOLS=1 LOCALVERSION=${KERNEL_SUFFIX} "
     'KDEB_PKGVERSION="${KERNEL_VERSION}-${KERNEL_REVISION}+b${KDEB_SUFFIX}"'
 )

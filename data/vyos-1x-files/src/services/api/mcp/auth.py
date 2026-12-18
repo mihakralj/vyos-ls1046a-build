@@ -34,7 +34,7 @@ async def mcp_auth(request: Request):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail=str(e)
-            )
+            ) from e
 
     # Check for API key in headers or query parameters
     api_key = request.headers.get("apikey") or request.query_params.get("apikey")

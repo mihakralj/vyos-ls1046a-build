@@ -268,7 +268,8 @@ GITATTR
     set +e
     (
         cd "$src_dir"
-        export DEB_BUILD_OPTIONS="nocheck parallel=$(nproc_any)"
+        DEB_BUILD_OPTIONS="nocheck parallel=$(nproc_any)"
+        export DEB_BUILD_OPTIONS
         dpkg-buildpackage \
             --build=binary \
             -uc -us 2>&1

@@ -418,7 +418,7 @@ def main():
         raise SystemExit(show_flow())
     except RuntimeError as e:
         print(e)
-        raise SystemExit(1)
+        raise SystemExit(1) from e
 
 
 if __name__ == '__main__':

@@ -97,6 +97,7 @@ nproc_any() { nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4; }
 #
 # Caller may opt out by setting CCACHE_DISABLE=1 in the environment.
 setup_ccache() {
+    # shellcheck disable=SC2034 # exported array consumed by sourcing scripts
     CCACHE_MAKE_ARGS=()
     [[ "${CCACHE_DISABLE:-0}" == "1" ]] && return 0
     command -v ccache >/dev/null 2>&1 || return 0
@@ -114,6 +115,7 @@ setup_ccache() {
     cc_bin="${cc_bin:-/usr/bin/${CROSS_COMPILE:-}gcc}"
     hostcc_bin="${hostcc_bin:-/usr/bin/gcc}"
 
+    # shellcheck disable=SC2034 # exported array consumed by sourcing scripts
     CCACHE_MAKE_ARGS=(
         "CC=ccache $cc_bin"
         "HOSTCC=ccache $hostcc_bin"
@@ -165,7 +167,7 @@ classify_path() {
 # Reads files-changed list from the given bare/normal git dir.
 classify_commit() {
     local gitdir="$1" sha="$2"
-    local files has_t1=0 has_t2=0 has_t3=0 t
+    local files has_t1=0 has_t2=0 t
     files=$(git --git-dir="$gitdir" show --name-only --format= "$sha" | grep -v '^$' || true)
     while IFS= read -r f; do
         [[ -z "$f" ]] && continue
@@ -173,7 +175,7 @@ classify_commit() {
         case "$t" in
             T2) has_t2=1 ;;
             T1) has_t1=1 ;;
-            T3) has_t3=1 ;;
+            T3) ;;
         esac
     done <<< "$files"
     if   (( has_t2 )); then echo "T2"
@@ -246,7 +248,8 @@ split_patch_per_file() {
 
 # fetch_state_read <name>      → echoes previous ID (empty if none)
 fetch_state_read() {
-    local name="$1" state="$WORK_DIR/.${name}.state"
+    local name="$1"
+    local state="$WORK_DIR/.${name}.state"
     [[ -f "$state" ]] || { echo ""; return 0; }
     # shellcheck disable=SC2002
     cat "$state" | awk -F= '$1=="ID"{print $2; exit}'

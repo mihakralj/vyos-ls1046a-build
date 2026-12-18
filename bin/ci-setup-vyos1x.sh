@@ -95,6 +95,7 @@ cp -a data/vyos-1x-files "$PATCH_STAGING/"
 # Reference for host replay and patch-rot checks, not a build pin or a board
 # qualification. Rolling builds the upstream rolling HEAD resolved below.
 VYOS1X_COMMIT=d76ec78ef2ffde3c3d37042ce3654022cf8bd5e0
+# shellcheck disable=SC2034 # parsed by bin/ci-verify-iso-manifest.py
 VYOS1X_COMMIT_DATE=2026-12-15T20:53:40+02:00
 VYOS1X_COMMIT=$(git ls-remote https://github.com/vyos/vyos-1x.git refs/heads/rolling | cut -f1)
 [[ "$VYOS1X_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot resolve vyos-1x rolling HEAD"; exit 1; }

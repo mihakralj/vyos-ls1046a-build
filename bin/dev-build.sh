@@ -227,6 +227,7 @@ _extract_from_iso() {
     local iso="$1" mode="$2"
     info "Source ISO: $iso"
     local tmp; tmp=$(mktemp -d)
+    # shellcheck disable=SC2064 # expand local tmp path eagerly at registration
     trap "rm -rf '$tmp'" RETURN
 
     # xorriso extracts the ISO9660 contents without root/loop mount.
