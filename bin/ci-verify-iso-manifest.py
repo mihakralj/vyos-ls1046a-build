@@ -573,6 +573,31 @@ def extract_from_rootfs_dir(rootfs_dir: Path) -> Tuple[str, Set[str], str, Path]
     return dpkg_text, rootfs_files, builtin_text, handlers_dir, rootfs_dir
 
 
+def load_board_env(workspace: Path, board_id: str) -> Dict[str, str]:
+    """Load key=value pairs from boards/<board_id>/board.env if present (T-FR-P1)."""
+    env_path = workspace / "boards" / board_id / "board.env"
+    if not env_path.is_file():
+        return {}
+    out: Dict[str, str] = {}
+    for raw in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        out[key] = val
+    return out
+
+
+def _board_list(board_env: Dict[str, str], key: str, default: Sequence[str]) -> Tuple[str, ...]:
+    if key not in board_env:
+        return tuple(default)
+    return tuple(tok for tok in board_env[key].split() if tok)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     src = parser.add_mutually_exclusive_group(required=True)
@@ -582,7 +607,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--prefix", type=str, required=True, help="Output filename prefix (e.g. image_name)")
     parser.add_argument("--workspace", type=Path, default=Path("."), help="Repo root for provenance metadata")
     parser.add_argument("--build-version", type=str, default=os.environ.get("BUILD_VERSION", ""))
+    parser.add_argument("--board", type=str, default=os.environ.get("BOARD_ID", "ls1046a"),
+                        help="Board layer identifier under boards/<id>/board.env (default: ls1046a)")
     args = parser.parse_args(argv)
+
+    board_env = load_board_env(args.workspace, args.board)
+    req_prefixes = _board_list(board_env, "REQUIRED_INSTALLED_PREFIXES", REQUIRED_INSTALLED_PREFIXES)
+    req_kmods = _board_list(board_env, "REQUIRED_KMODS", REQUIRED_KMODS)
+    req_files = _board_list(board_env, "REQUIRED_ROOTFS_FILES", REQUIRED_ROOTFS_FILES)
+    offload_backend = board_env.get("OFFLOAD_BACKEND", "fdo-dpaa1")
 
     try:
         staged_versions = staged_package_versions(args.workspace / "vyos-build" / "packages")
@@ -603,7 +636,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         handler_kmods = scan_handlers_dir(handlers_dir)
         errors, audit_report = verify_rootfs_state(
-            installed_pkgs, available_kmods, rootfs_files, handler_kmods, staged_versions
+            installed_pkgs,
+            available_kmods,
+            rootfs_files,
+            handler_kmods,
+            staged_versions,
+            required_prefixes=req_prefixes,
+            required_kmods=req_kmods,
+            required_files=req_files,
         )
         errors += check_feed_pins(installed_pkgs, read_feed_pins(args.workspace))
         crypto_inventory, crypto_errors = ci_crypto_inventory.build_crypto_inventory(
@@ -646,7 +686,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "libxdp1",
             )
         }
-        for pfx in REQUIRED_INSTALLED_PREFIXES:
+        for pfx in req_prefixes:
             for p, v in sorted(installed_pkgs.items()):
                 if p.startswith(pfx) and not p.endswith("-dbg"):
                     key_pkgs[p] = v
@@ -654,6 +694,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         vyos_build_repo = args.workspace / "vyos-build"
         manifest: Dict[str, object] = {
             "schema_version": 1,
+            "board_id": args.board,
+            "offload_backend": offload_backend,
             "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "build_version": args.build_version,
             "iso": {

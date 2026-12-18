@@ -1,14 +1,6 @@
 #!/usr/bin/env bash
-# sync-kernel-version.sh — resolve KERNEL_VERSION / KERNEL_SERIES / KERNEL_REVISION.
-#
-# CI exports the resolved upstream version. Without that, use the offline
-# version in versions.lock.
-#
-# Source it:   . kernel/common/scripts/sync-kernel-version.sh
-# Or run it:   bash kernel/common/scripts/sync-kernel-version.sh   # prints values
-# A vyos-build checkout's data/defaults.toml is never a source: CI writes the
-# resolved version into it (bin/ci-setup-vyos-build.sh) so its consumers agree.
-
+# sync-kernel-version.sh — resolve KERNEL_VERSION / KERNEL_SERIES / KERNEL_REVISION
+# from versions.lock (trixie channel; supports -rcN and optional source commit/SHA256).
 set -euo pipefail
 
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,9 +34,25 @@ if ! [[ "$KERNEL_REVISION" =~ ^[0-9]+$ ]]; then
     echo "sync-kernel-version: ERROR — invalid KERNEL_REVISION '${KERNEL_REVISION}'" >&2
     return 1 2>/dev/null || exit 1
 fi
+if [[ -n "${KERNEL_SOURCE_COMMIT:-}" ]] && ! [[ "$KERNEL_SOURCE_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]; then
+    echo "sync-kernel-version: ERROR — invalid KERNEL_SOURCE_COMMIT '${KERNEL_SOURCE_COMMIT}'" >&2
+    return 1 2>/dev/null || exit 1
+fi
+if [[ -n "${KERNEL_SOURCE_SHA256:-}" ]] && ! [[ "$KERNEL_SOURCE_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "sync-kernel-version: ERROR — invalid KERNEL_SOURCE_SHA256 '${KERNEL_SOURCE_SHA256}'" >&2
+    return 1 2>/dev/null || exit 1
+fi
 export KERNEL_VERSION KERNEL_SERIES KERNEL_REVISION
+export KERNEL_SOURCE_COMMIT="${KERNEL_SOURCE_COMMIT:-}"
+export KERNEL_SOURCE_SHA256="${KERNEL_SOURCE_SHA256:-}"
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     printf 'KERNEL_VERSION=%s\nKERNEL_SERIES=%s\nKERNEL_REVISION=%s\nSOURCE=%s\n' \
         "$KERNEL_VERSION" "$KERNEL_SERIES" "$KERNEL_REVISION" "$_SOURCE"
+    if [[ -n "${KERNEL_SOURCE_COMMIT:-}" ]]; then
+        printf 'KERNEL_SOURCE_COMMIT=%s\n' "$KERNEL_SOURCE_COMMIT"
+    fi
+    if [[ -n "${KERNEL_SOURCE_SHA256:-}" ]]; then
+        printf 'KERNEL_SOURCE_SHA256=%s\n' "$KERNEL_SOURCE_SHA256"
+    fi
 fi
