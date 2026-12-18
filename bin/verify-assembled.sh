@@ -447,21 +447,15 @@ if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
         echo "  WARN: $CR_REASON"
         [[ "$REQUIRE_CODERABBIT" -eq 1 ]] && { echo "ERROR: --require-coderabbit set" >&2; exit 1; }
     else
-        # In headless GitHub Actions CI only, authenticate using CODERABBIT_KEY / CODERABBIT_API_KEY
-        # if provided via workflow secrets and not already logged in.
+        # In headless GitHub Actions CI, pass CODERABBIT_KEY / CODERABBIT_API_KEY
+        # directly via `coderabbit review --api-key` so no OS keychain is required.
+        CR_INLINE_KEY=""
         if [[ "${GITHUB_ACTIONS:-false}" == "true" ]]; then
-            auth_json="$("$CR_BIN" auth status --agent 2>/dev/null || true)"
-            if ! printf '%s' "$auth_json" | grep -q '"authenticated":[[:space:]]*true'; then
-                if [[ -n "${CODERABBIT_KEY:-}" ]]; then
-                    "$CR_BIN" auth login --api-key "$CODERABBIT_KEY" >/dev/null 2>&1 || true
-                elif [[ -n "${CODERABBIT_API_KEY:-}" ]]; then
-                    "$CR_BIN" auth login --api-key "$CODERABBIT_API_KEY" >/dev/null 2>&1 || true
-                fi
-            fi
+            CR_INLINE_KEY="${CODERABBIT_KEY:-${CODERABBIT_API_KEY:-}}"
         fi
 
         auth_json="$("$CR_BIN" auth status --agent 2>/dev/null || true)"
-        if ! printf '%s' "$auth_json" | grep -q '"authenticated":[[:space:]]*true'; then
+        if [[ -z "$CR_INLINE_KEY" ]] && ! printf '%s' "$auth_json" | grep -q '"authenticated":[[:space:]]*true'; then
             CR_STATUS="unauthenticated"
             CR_REASON="CodeRabbit CLI is not authenticated (set secrets.CODERABBIT_KEY in CI or run 'coderabbit auth login' locally)"
             echo "  WARN: $CR_REASON"
@@ -469,16 +463,23 @@ if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
         else
             CR_STATUS="ran"
             CR_REASON=""
+            cr_auth_args=()
+            if [[ -n "$CR_INLINE_KEY" ]]; then
+                cr_auth_args+=(--api-key "$CR_INLINE_KEY")
+            fi
             RESOLVED_BASE_REF="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("baseline_ref",""))' "$ASSEMBLED_DIR/assembly-manifest.json")"
 
-            # 8a. Review repo-level delta (rolling vs origin/main, or main vs HEAD^1)
+            # 8a. Review repo-level delta (rolling vs origin/main, or HEAD^1 when already merged)
             if [[ -n "$RESOLVED_BASE_REF" ]] && git -C "$REPO_ROOT" rev-parse --verify -q "${RESOLVED_BASE_REF}^{commit}" >/dev/null 2>&1; then
                 mbase="$(git -C "$REPO_ROOT" merge-base "$RESOLVED_BASE_REF" HEAD)"
-                if [[ "$mbase" != "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]] || ! git -C "$REPO_ROOT" diff --quiet; then
-                    echo "  reviewing repo delta against merge-base ${mbase:0:12} ($RESOLVED_BASE_REF)..."
+                if [[ "$mbase" == "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]] && git -C "$REPO_ROOT" rev-parse --verify -q 'HEAD^1^{commit}' >/dev/null 2>&1; then
+                    mbase="$(git -C "$REPO_ROOT" rev-parse 'HEAD^1^{commit}')"
+                fi
+                if [[ "$mbase" != "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]]; then
+                    echo "  reviewing repo delta against ${mbase:0:12} ($RESOLVED_BASE_REF)..."
                     (
                         cd "$REPO_ROOT"
-                        "$CR_BIN" review --agent --base-commit "$mbase" \
+                        "$CR_BIN" review --agent --committed "${cr_auth_args[@]}" --base-commit "$mbase" \
                             > "$REPORT_DIR/raw/coderabbit/repo.ndjson" 2>"$REPORT_DIR/raw/coderabbit/repo.err"
                     ) || true
                 fi
@@ -494,7 +495,7 @@ if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
                         echo "  reviewing assembled $tree_name delta (${base_sha:0:12}..verify-assembled)..."
                         (
                             cd "$tdir"
-                            "$CR_BIN" review --agent --committed --base-commit "$base_sha" \
+                            "$CR_BIN" review --agent --committed "${cr_auth_args[@]}" --base-commit "$base_sha" \
                                 > "$REPORT_DIR/raw/coderabbit/${tree_name}.ndjson" \
                                 2>"$REPORT_DIR/raw/coderabbit/${tree_name}.err"
                         ) || true
@@ -745,11 +746,15 @@ for ndjson_file in sorted(cr_dir.glob("*.ndjson")):
         except json.JSONDecodeError:
             continue
     status = "incomplete"
+    err_note = ""
     target_findings = 0
     for ev in events:
         etype = ev.get("type", "")
         if etype == "complete":
             status = ev.get("status", "completed")
+        elif etype in ("error", "action_required"):
+            status = ev.get("status") or etype
+            err_note = str(ev.get("message") or ev.get("error") or ev.get("reason") or "")[:200]
         elif etype in ("finding", "comment", "issue", "review_comment") or ("severity" in ev and ("fileName" in ev or "file" in ev)):
             raw_sev = str(ev.get("severity", "info")).lower()
             if raw_sev == "none":
@@ -763,7 +768,10 @@ for ndjson_file in sorted(cr_dir.glob("*.ndjson")):
             ) else ("warning" if raw_sev in ("critical", "major", "minor") else "info")
             add_finding("CodeRabbit", mapped_sev, str(base_dir / f_rel), ln, f"CR-{raw_sev.upper()}", msg)
             target_findings += 1
-    cr_reviews.append({"target": target, "status": status, "findings": target_findings, "events": len(events)})
+    err_file = ndjson_file.with_suffix(".err")
+    if not err_note and status == "incomplete" and err_file.exists():
+        err_note = err_file.read_text(errors="replace").strip().splitlines()[-1][:200] if err_file.read_text(errors="replace").strip() else ""
+    cr_reviews.append({"target": target, "status": status, "findings": target_findings, "events": len(events), "note": err_note})
 
 # Strip internal _dedup key
 for f in findings:
@@ -919,7 +927,8 @@ for t in tools:
 if cr_reviews:
     md.extend(["", "### CodeRabbit Delta Review Targets", ""])
     for r in cr_reviews:
-        md.append(f"- `{r['target']}`: status=`{r['status']}`, findings=`{r['findings']}`")
+        note_sfx = f" ({r['note']})" if r.get("note") else ""
+        md.append(f"- `{r['target']}`: status=`{r['status']}`, findings=`{r['findings']}`{note_sfx}")
 
 errs = [f for f in findings if f["severity"] == "error"]
 warns = [f for f in findings if f["severity"] == "warning"]

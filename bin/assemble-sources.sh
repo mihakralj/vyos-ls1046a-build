@@ -133,14 +133,14 @@ resolve_default_baseline_ref() {
         fi
         if git -C "$REPO_ROOT" rev-parse --verify -q 'origin/main^{commit}' >/dev/null 2>&1; then
             main_sha="$(git -C "$REPO_ROOT" rev-parse 'origin/main^{commit}')"
-            if [[ "$branch" != "main" ]] && [[ "$head_sha" != "$main_sha" ]]; then
+            if [[ "$branch" != "main" ]] && ! git -C "$REPO_ROOT" merge-base --is-ancestor "$head_sha" "$main_sha" 2>/dev/null; then
                 echo "origin/main"
                 return 0
             fi
         fi
         if git -C "$REPO_ROOT" rev-parse --verify -q 'main^{commit}' >/dev/null 2>&1; then
             main_sha="$(git -C "$REPO_ROOT" rev-parse 'main^{commit}')"
-            if [[ "$branch" != "main" ]] && [[ "$head_sha" != "$main_sha" ]]; then
+            if [[ "$branch" != "main" ]] && ! git -C "$REPO_ROOT" merge-base --is-ancestor "$head_sha" "$main_sha" 2>/dev/null; then
                 echo "main"
                 return 0
             fi
