@@ -600,10 +600,15 @@ if [[ "$WITH_BASELINE" -eq 1 ]]; then
     [[ -n "$base_krev" ]] || base_krev="$RESOLVED_KREV"
     [[ -n "$base_v1x" ]] || base_v1x="$RESOLVED_VYOS1X_COMMIT"
 
-    # Skip Kconfig compile check on historical baseline for speed; do not abort
-    # current-branch verification if a historical baseline commit fails assembly.
-    if ! ( assemble_from_source_root "$BASE_WT" "verify-baseline" "0" "$base_vb" "$base_v1x" "$base_kver" "$base_krev" ); then
-        echo "WARN: historical baseline '${BASELINE_REF}' assembly incomplete; falling back to repo merge-base delta" >&2
+    # Assemble baseline against the same target upstream kernel tag first so
+    # verify-baseline..verify-assembled captures only LS1046A patch/fixup deltas
+    # (not upstream rc-to-rc kernel diffs); fall back to historical base_kver if needed.
+    if ! ( assemble_from_source_root "$BASE_WT" "verify-baseline" "0" "$base_vb" "$base_v1x" "$RESOLVED_KVER" "$RESOLVED_KREV" ); then
+        if [[ "$base_kver" != "$RESOLVED_KVER" ]] && ( assemble_from_source_root "$BASE_WT" "verify-baseline" "0" "$base_vb" "$base_v1x" "$base_kver" "$base_krev" ); then
+            :
+        else
+            echo "WARN: historical baseline '${BASELINE_REF}' assembly incomplete; falling back to repo merge-base delta" >&2
+        fi
     fi
     cleanup_wt
     trap - EXIT

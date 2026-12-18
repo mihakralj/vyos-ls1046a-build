@@ -447,17 +447,22 @@ if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
         echo "  WARN: $CR_REASON"
         [[ "$REQUIRE_CODERABBIT" -eq 1 ]] && { echo "ERROR: --require-coderabbit set" >&2; exit 1; }
     else
-        # In headless GitHub Actions CI, pass CODERABBIT_KEY / CODERABBIT_API_KEY
-        # directly via `coderabbit review --api-key` so no OS keychain is required.
+        # Prefer an active host OAuth session (`coderabbit auth login` on persistent
+        # self-hosted runner); otherwise use inline CODERABBIT_KEY / CODERABBIT_API_KEY
+        # via `coderabbit review --api-key` without requiring a desktop keychain.
+        auth_json="$("$CR_BIN" auth status --agent 2>/dev/null || true)"
+        HOST_CR_AUTH=0
+        if printf '%s' "$auth_json" | grep -q '"authenticated":[[:space:]]*true'; then
+            HOST_CR_AUTH=1
+        fi
         CR_INLINE_KEY=""
-        if [[ "${GITHUB_ACTIONS:-false}" == "true" ]]; then
+        if [[ "$HOST_CR_AUTH" -eq 0 ]] && [[ "${GITHUB_ACTIONS:-false}" == "true" ]]; then
             CR_INLINE_KEY="${CODERABBIT_KEY:-${CODERABBIT_API_KEY:-}}"
         fi
 
-        auth_json="$("$CR_BIN" auth status --agent 2>/dev/null || true)"
-        if [[ -z "$CR_INLINE_KEY" ]] && ! printf '%s' "$auth_json" | grep -q '"authenticated":[[:space:]]*true'; then
+        if [[ "$HOST_CR_AUTH" -eq 0 ]] && [[ -z "$CR_INLINE_KEY" ]]; then
             CR_STATUS="unauthenticated"
-            CR_REASON="CodeRabbit CLI is not authenticated (set secrets.CODERABBIT_KEY in CI or run 'coderabbit auth login' locally)"
+            CR_REASON="CodeRabbit CLI is not authenticated (set secrets.CODERABBIT_KEY in CI or run 'coderabbit auth login' on runner)"
             echo "  WARN: $CR_REASON"
             [[ "$REQUIRE_CODERABBIT" -eq 1 ]] && { echo "ERROR: --require-coderabbit set" >&2; exit 1; }
         else
@@ -485,7 +490,9 @@ if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
                 fi
             fi
 
-            # 8b. Review assembled post-patch source deltas where verify-baseline..verify-assembled differs
+            # 8b. Review assembled post-patch source deltas where verify-baseline..verify-assembled differs.
+            # Materialize a 2-commit linear branch (verify-baseline -> verify-assembled tree) so
+            # `--base-commit` always sees an ancestor commit on the current branch.
             for tree_name in linux vyos-1x vyos-build; do
                 tdir="$ASSEMBLED_DIR/$tree_name"
                 [[ -d "$tdir/.git" ]] || continue
@@ -495,9 +502,13 @@ if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
                         echo "  reviewing assembled $tree_name delta (${base_sha:0:12}..verify-assembled)..."
                         (
                             cd "$tdir"
+                            git checkout -q -B assembled-cr-delta "$base_sha"
+                            git read-tree --reset -u verify-assembled
+                            git -c user.email=verify@local -c user.name=verify commit -q --allow-empty -m "assembled delta vs baseline"
                             "$CR_BIN" review --agent --committed "${cr_auth_args[@]}" --base-commit "$base_sha" \
                                 > "$REPORT_DIR/raw/coderabbit/${tree_name}.ndjson" \
-                                2>"$REPORT_DIR/raw/coderabbit/${tree_name}.err"
+                                2>"$REPORT_DIR/raw/coderabbit/${tree_name}.err" || true
+                            git checkout -q -f verify-assembled
                         ) || true
                     else
                         echo "  assembled $tree_name unchanged vs baseline — skipping review"
@@ -920,6 +931,9 @@ for t in tools:
     c = counts[t]
     if t == "CodeRabbit" and cr_status != "ran":
         st = f"SKIPPED ({cr_reason})"
+    elif t == "CodeRabbit" and cr_reviews and all(r["status"] in ("error", "incomplete") for r in cr_reviews):
+        first_note = next((r["note"].splitlines()[0] for r in cr_reviews if r.get("note")), "review did not complete")
+        st = f"SKIPPED ({first_note})"
     else:
         st = "FAIL" if c["error"] > 0 else ("WARN" if c["warning"] > 0 else "PASS")
     md.append(f"| **{t}** | {st} | {c['error']} | {c['warning']} | {c['info']} |")
