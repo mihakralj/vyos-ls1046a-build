@@ -8,6 +8,8 @@
 #   bin/prepare-sonar-workspace.sh [--assembled-dir DIR] [--out-dir DIR] [--verify-syntax]
 set -euo pipefail
 
+export CCACHE_DISABLE=1
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ASSEMBLED_DIR="${REPO_ROOT}/work/assembled"
 SONAR_DIR="${REPO_ROOT}/work/sonar-staged"
