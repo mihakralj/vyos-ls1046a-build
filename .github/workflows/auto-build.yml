@@ -49,6 +49,11 @@ on:
         type: boolean
         required: false
         default: false
+      coderabbit:
+        description: 'Run CodeRabbit CLI delta review on assembled post-patch sources before compiling'
+        type: boolean
+        required: false
+        default: false
     secrets:
       MOK_KEY:
         required: false
@@ -57,6 +62,10 @@ on:
       DISCORD_BOT_KEY:
         required: false
       OPENROUTER_KEY:
+        required: false
+      CODERABBIT_KEY:
+        required: false
+      SEMGREP_APP_TOKEN:
         required: false
 
 env:
@@ -97,6 +106,7 @@ jobs:
     runs-on: ${{ inputs.runs_on || 'ARM64-runner2' }}
     permissions:
       contents: write
+      security-events: write
     # Single-image build: there is one ISO. The fdo.ko / VPP dataplanes ship
     # dormant in it and are switched at runtime (set interfaces ethernet ethN
     # offload ipv4|ipv6 / set vpp settings), not selected at build time. The FLAVOR
@@ -360,6 +370,44 @@ jobs:
           # The clone goes to vyos-build/scripts/package-build/linux-kernel/linux/
           # build.py skips the tarball download when this directory exists.
 
+      - name: Verify assembled post-patch sources before compile
+        env:
+          CODERABBIT_KEY: ${{ secrets.CODERABBIT_KEY }}
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+          RUN_CR_INPUT: ${{ inputs.coderabbit }}
+          IS_PUBLISH_REF: ${{ github.ref_name == 'main' || (github.ref_name == 'trixie' && inputs.publish) }}
+        run: |
+          VERIFY_ARGS=(--report-dir "${GITHUB_WORKSPACE}/work/verify-report")
+          if [ "$RUN_CR_INPUT" = "true" ] || { [ "$IS_PUBLISH_REF" = "true" ] && [ -n "${CODERABBIT_KEY:-}" ]; }; then
+            su -m vyos -c 'if ! command -v coderabbit >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/coderabbit" ]; then curl -fsSL https://cli.coderabbit.ai/install.sh | sh; fi'
+            VERIFY_ARGS+=(--coderabbit)
+          fi
+          mkdir -p "${GITHUB_WORKSPACE}/work"
+          chown -R vyos:vyos "${GITHUB_WORKSPACE}/work" 2>/dev/null || true
+          rc=0
+          su -m vyos -c "PATH=\"/home/vyos/.local/bin:\$PATH\" bash \"${GITHUB_WORKSPACE}/bin/verify-assembled.sh\" ${VERIFY_ARGS[*]}" || rc=$?
+          # Reclaim assembled working trees before the ~14GB kernel build while
+          # preserving work/verify-report/ for SARIF + artifact upload.
+          rm -rf "${GITHUB_WORKSPACE}/work/assembled"
+          exit "$rc"
+
+      - name: Upload pre-compile verification SARIF to GitHub Code Scanning
+        if: always() && hashFiles('work/verify-report/merged.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: work/verify-report/merged.sarif
+          category: precompile-assembled-${{ github.ref_name }}
+
+      - name: Upload pre-compile verification report artifact
+        if: always() && hashFiles('work/verify-report/summary.md') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-report-${{ steps.set_env_variables.outputs.build_version || github.run_id }}
+          path: work/verify-report/
+          retention-days: 15
+          if-no-files-found: ignore
+
       - name: Build Image Packages
         env:
           # KUnit debug build (opt-in): forwarded to ci-setup-kernel.sh's
@@ -462,6 +510,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      security-events: write
     # main publishes -rolling (version.json), trixie publishes -trixie
     # (version-trixie.json on the trixie branch), nxp-sdk the nxp-ask track.
     # trixie publishes only when dispatched with publish=true.

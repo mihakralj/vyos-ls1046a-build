@@ -48,6 +48,10 @@ python3 -m py_compile \
 echo "=== [5/6] Shell syntax check on CI pipeline scripts ==="
 for sh in \
   bin/ci-install-deps.sh \
+  bin/ci-install-verify-tools.sh \
+  bin/assemble-sources.sh \
+  bin/prepare-sonar-workspace.sh \
+  bin/verify-assembled.sh \
   bin/ci-setup-vyos1x.sh \
   bin/ci-build-packages.sh \
   bin/ci-build-accel-ppp.sh \

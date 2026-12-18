@@ -1,17 +1,18 @@
-From f7cda02f6d0e604d340b81d4a54e1e674f13d65d Mon Sep 17 00:00:00 2001
+From d5c030ed19299aa20c9642c568e4a35b7d7b32b8 Mon Sep 17 00:00:00 2001
 From: "miha.kralj" <miha.kralj@outlook.com>
-Date: Mon, 20 Jul 2026 03:56:43 +0000
-Subject: [PATCH] temp: vyos-1x-020-find-persistence-by-label.patch
+Date: Fri, 18 Dec 2026 02:46:13 +0000
+Subject: [PATCH] vyos-1x-020: import realpath locally in find_persistence
+ fallback
 
 ---
- python/vyos/system/disk.py | 26 +++++++++++++++++++++++---
- 1 file changed, 23 insertions(+), 3 deletions(-)
+ python/vyos/system/disk.py | 27 ++++++++++++++++++++++++---
+ 1 file changed, 24 insertions(+), 3 deletions(-)
 
 diff --git a/python/vyos/system/disk.py b/python/vyos/system/disk.py
-index 359afa2..62a3f09 100644
+index 359afa2aa..8a0fcd2fe 100644
 --- a/python/vyos/system/disk.py
 +++ b/python/vyos/system/disk.py
-@@ -47,15 +47,35 @@ def disk_cleanup(drive_path: str) -> None:
+@@ -47,15 +47,36 @@ def disk_cleanup(drive_path: str) -> None:
  
  
  def find_persistence() -> str:
@@ -36,6 +37,7 @@ index 359afa2..62a3f09 100644
              return partition.mountpoint
 +
 +    # Fallback: match by backing device of /dev/disk/by-label/persistence
++    from os.path import realpath as _realpath
 +    try:
 +        target = _realpath('/dev/disk/by-label/persistence')
 +    except Exception:
