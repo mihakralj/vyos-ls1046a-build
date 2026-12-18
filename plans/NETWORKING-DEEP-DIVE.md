@@ -3,17 +3,8 @@
 
 ---
 
-## AI READING INSTRUCTION
+## 1. The Silicon: Hardware Acceleration & FMan
 
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
----
-
-## 1. THE SILICON: HARDWARE ACCELERATION & FMAN
-
-**[SPEC]**
 - The NXP QorIQ LS1046A combines 4× Cortex-A72 cores (@ up to 1.8 GHz) with the Data Path Acceleration Architecture (DPAA1).
 - Key hardware blocks:
   - **FMan (Frame Manager)**: Packet parsing, classification, KeyGen hash distribution, rate policing, and BMI DMA.
@@ -23,7 +14,6 @@ Read `[NOTE]` only if additional context is needed.
 
 ### 1.1 SoC Block Diagram
 
-**[SPEC]**
 ```mermaid
 graph TB
     subgraph "LS1046A SoC"
@@ -74,7 +64,6 @@ graph TB
 
 ### 1.2 Function Execution Matrix
 
-**[SPEC]**
 
 | Function | Execution Location | Operation Details |
 |----------|-------------------|-------------------|
@@ -91,18 +80,16 @@ graph TB
 
 ### 1.3 FMan Microcode Variants
 
-**[SPEC]**
 - Microcode is loaded from SPI flash (`mtd3` `fman-ucode` @ `0x400000`) and injected into the device tree by U-Boot.
 - Open-Source Baseline (`106.4.18`): Performs L2–L4 classification and KeyGen RSS distribution; always enqueues to QMan.
 - Proprietary Production Microcode (`v210.10.1`): Adds Coarse Classifier CONT_LOOKUP group-table support and FE-VM opcode/manip chain execution (STRIP_ETH_HDR, TTL_DECREMENT, ETH_HEADER_REBUILD, ENQUEUE_PKT).
 
 ---
 
-## 2. KERNEL DATAPLANE & DPAA1 DRIVER
+## 2. Kernel Dataplane & DPAA1 Driver
 
 ### 2.1 Kernel Frame Path
 
-**[SPEC]**
 ```mermaid
 sequenceDiagram
     participant Wire as "Wire (SFP+ / RJ45)"
@@ -130,7 +117,6 @@ sequenceDiagram
 
 ### 2.2 Per-Packet Cost Analysis
 
-**[SPEC]**
 
 | Processing Step | Estimated CPU Overhead | Cache & Memory Impact |
 |-----------------|------------------------|-----------------------|
@@ -147,11 +133,10 @@ sequenceDiagram
 
 ---
 
-## 3. VPP & AF_XDP INTEGRATION
+## 3. VPP & AF_XDP Integration
 
 ### 3.1 Architecture Overview
 
-**[SPEC]**
 - VPP operates as a vector-based userspace forwarding engine processing batches of up to 256 packets.
 - Interfaces hand off from kernel `fsl_dpa` to VPP via AF_XDP sockets using shared UMEM rings.
 - Linux Control Plane (LCP) TAP interfaces mirror control packets (ARP, BGP, SSH) back to Linux.
@@ -189,7 +174,6 @@ graph LR
 
 ### 3.2 Performance Metrics on LS1046A board
 
-**[SPEC]**
 
 | Metric | Measured Parameter | Hardware Value |
 |--------|-------------------|----------------|
@@ -202,7 +186,7 @@ graph LR
 
 ---
 
-## 4. FDO (formerly ASK2) HARDWARE OFFLOAD ENGINE
+## 4. FDO (formerly ASK2) Hardware Offload Engine
 
 ### 4.1 Shipping Architecture: FE-VM ehash + Per-Flow Opcode/Manip Chains
 
@@ -265,7 +249,7 @@ sequenceDiagram
 
 This section documents the **deferred CC-tree comparator** (no confirmed HIT; §4.1) — silicon reference for any future bounded coarse-policy use, not the production classifier. Production ehash keys are the 50-byte dual-lane GEC key (routed) and the 16-byte L2 key (bridge B7a).
 
-**[SPEC]** The CC comparator reads **KG-emitted bytes**, not a re-extracted canonical composite. Patch 0108 (`kernel/common/patches/board/0108-fman-pcd-cc-pack-key-kg-emitted-composite.patch`) rewrote `cc_pack_key()` to the silicon-truth KG-emitted composite:
+The CC comparator reads **KG-emitted bytes**, not a re-extracted canonical composite. Patch 0108 (`kernel/common/patches/board/0108-fman-pcd-cc-pack-key-kg-emitted-composite.patch`) rewrote `cc_pack_key()` to the silicon-truth KG-emitted composite:
 
 ```
 [SIP(4)|DIP(4)|SPI(4)=0|SPORT(2)|DPORT(2)] = 16 bytes
@@ -273,7 +257,7 @@ This section documents the **deferred CC-tree comparator** (no confirmed HIT; §
 
 The old 0098 layout (`[ETYPE|PROTO|FLAGS|SRCIP|DSTIP|SPORT|DPORT]`) "could NEVER match" because the CC comparator sees what KG emitted, not a software-reconstructed canonical form.
 
-**[SPEC]** EKFC extraction order is MSB-first/descending-bit: PORT_ID, SIP, DIP, PROTO, SPORT, DPORT (14 bytes, EKFC=0x801C0006). Settled 2026-08-06/07/08 by hardware CRC-64 match (184,320-candidate brute force, 16-candidate batch test, independent re-confirmation). PORT_ID = `0x00` for eth4/port 0x11. The old 13-byte `0x001C0006` (2026-07-13) is superseded. The CC comparator's 16-byte compare window uses the KG-emitted composite (patch 0108), which includes a zero-filled SPI slot — a structurally different layout from the 14-byte EKFC extraction.
+EKFC extraction order is MSB-first/descending-bit: PORT_ID, SIP, DIP, PROTO, SPORT, DPORT (14 bytes, EKFC=0x801C0006). Settled 2026-08-06/07/08 by hardware CRC-64 match (184,320-candidate brute force, 16-candidate batch test, independent re-confirmation). PORT_ID = `0x00` for eth4/port 0x11. The old 13-byte `0x001C0006` (2026-07-13) is superseded. The CC comparator's 16-byte compare window uses the KG-emitted composite (patch 0108), which includes a zero-filled SPI slot — a structurally different layout from the 14-byte EKFC extraction.
 
 ### 4.4 FE-VM ehash (EXT_HASH DDR Lookup) — Production Classifier (settled)
 
@@ -287,9 +271,8 @@ FE-VM ehash is the production classification mechanism, not an experiment:
 
 ---
 
-## 5. ARCHITECTURAL COMPARISON MATRIX
+## 5. Architectural Comparison Matrix
 
-**[SPEC]**
 
 | Dimension | Linux Kernel | VPP (AF_XDP) | FDO (`fdo.ko`) |
 |-----------|--------------|--------------|-----------------|

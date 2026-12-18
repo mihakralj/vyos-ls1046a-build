@@ -1,8 +1,6 @@
 # ASK2 Journey Review & Forward Plan
 
-**Version 1.0 · 2026-07-18 · HADS 1.0.0**
-
-## AI READING INSTRUCTION
+**Version 1.0 · 2026-07-18**
 
 This document is the complete ASK2 status and forward plan, covering the journey
 from the 2026-06-16 baseline through 2026-07-18. It supersedes
@@ -18,7 +16,6 @@ recent commits) → §4 (gaps to close) → §5 (forward milestones).
 
 ### 1.1 What we have built
 
-**[SPEC]**
 The ASK2 substrate spans five domains, all at various stages of completion.
 Here is what exists in the tree as of commit `1017612` (branch `dpaa1`):
 
@@ -32,13 +29,12 @@ Here is what exists in the tree as of commit `1017612` (branch `dpaa1`):
 | **fman_pcd_port_recover** | 0163, F-086 | LANDED | HW-validated; debugfs `fe_recover` wired today |
 | **FmPortSetFESupport auto-arm** | F-072b/c/d, 0123 | LANDED | Gate A proven; MURAM leak fixed (F-072d) |
 
-**[SPEC]**
 107 board patches total. Kernel 6.18.38-vyos. Single dual-dataplane ISO.
 `default | vpp | ask` flavor split retired 2026-06-14.
 
 ### 1.2 Silicon-proven facts
 
-**[NOTE]**
+**Note:**
 These are all verified on real LS1046A hardware (board 192.168.1.185 or 192.168.1.190).
 
 | Fact | Date | Build | Evidence |
@@ -70,7 +66,6 @@ These are all verified on real LS1046A hardware (board 192.168.1.185 or 192.168.
 
 ### 2.1 What the NXP SDK does that we must replicate
 
-**[SPEC]**
 From the lf-5.4 LSDK `999-layerscape-ask-kernel` patch (the only SDK with
 working FE-VM programming — lf-6.6 and lf-6.12.49 both stub the three core
 functions):
@@ -89,7 +84,7 @@ functions):
 | `cdx.ko` OH-port driver | devoh.c (17KB) | Offline Host port for L2 rewrite + forward | **NOT PORTED — Fork-B path** | Skipped by design |
 | `cdx_ehash.c` | 124 KB | FE-VM flow store management | **NOT PORTED** | We implement our own ehash |
 
-**[NOTE]**
+**Note:**
 **Fork-B (FE-VM ehash) is the path we chose.** The Fork-A (CONT_LOOKUP exact-match
 without FE, MANIP-dedup, OH-port) path was the original ASK2 M2 target but was
 hardware-proven to park frames on 210.10.1 (Fork A is "disposition-less WAIT" per
@@ -110,7 +105,6 @@ settled topology), FE-VM ehash for HIT→forward.
 
 ### 2.3 Key SDK reference facts we verified
 
-**[SPEC]**
 From the lf-5.4 SDK oracle, confirmed on our silicon:
 
 1. **CRC-64 is raw, no final complement.** Self-test: `crc64_raw("123456789") = 0x66A2364420E6C605`. The finalized CRC-64/XZ variant does NOT match hardware.
@@ -124,7 +118,7 @@ From the lf-5.4 SDK oracle, confirmed on our silicon:
 
 ## 3. Last 5 Commits — F-086/F-086c/fman_pcd_port_recover
 
-**[NOTE]**
+**Note:**
 The last 5 commits (2026-07-18, 04:36–17:30 UTC) are all infrastructure hardening
 around `fman_pcd_port_recover` (patch 0163) and its debugfs wiring:
 
@@ -136,7 +130,6 @@ around `fman_pcd_port_recover` (patch 0163) and its debugfs wiring:
 | `319f83c` | 0163: fix two compile errors (fops + mdelay) | Build fix — complete 0163 landing |
 | `0a2f794` | F-086 base64 Python (avoids `\n\t` in sed) | Build fix — prior sed escaped wrong |
 
-**[SPEC]**
 Together these wire the `fman_pcd_port_recover()` function (patch 0163) into a
 debugfs write node `fe_recover` under `fman_pcd/<N>/`, completing the M3-3f
 milestone. The recover path zeroes the per-port internal FE buffer free-list and
@@ -146,7 +139,6 @@ near-instant de-wedge — a critical productivity unlock for the HIT-gate campai
 
 ### 3.1 Combined with prior session's work (0164 true-ZC fix)
 
-**[SPEC]**
 The immediately prior commit (`dd34d39`, patch 0164) fixed two API conformance
 gaps in the AF_XDP true-ZC path:
 
@@ -164,7 +156,6 @@ climbs under traffic, true-ZC RX becomes productive for the first time.
 
 ### 4.1 Gap A — FE-VM HIT gate (M3) 🔴 BLOCKING
 
-**[SPEC]**
 The FE-VM ehash chain is built, dormant, and byte-verified against the SDK
 oracle. It has never produced a HIT under live traffic. The current state:
 
@@ -182,7 +173,7 @@ oracle. It has never produced a HIT under live traffic. The current state:
 | fman_pcd_port_recover | Debugfs `fe_recover` wired | ✅ Just landed — de-wedge available |
 | keysize=13 stall | Unknown current status | 🔴 Was observed on old build (no F-072b); retest needed |
 
-**[NOTE]**
+**Note:**
 The keysize=13 BMI stall observed on 2026-07-12 was from a build WITHOUT
 FmPortSetFESupport auto-armed (F-072b landed 2026-07-17 23:47 UTC — AFTER
 all prior keysize testing). With F-072b/c/d now in the tree, the workspace
@@ -211,7 +202,6 @@ echo 'add 0A99016A0A9901B906D6DA270F 0x55500' > /sys/kernel/debug/fman_pcd/0/fe_
 
 ### 4.2 Gap B — AF_XDP true-ZC RX productive oracle (M3-3 step 7) 🟡 LANDED, AWAITING HW
 
-**[SPEC]**
 Patch 0164 (port accessor + params page fix) is committed. Once deployed:
 - `fman_port_set_rx_bpool()` should return 0 (not -22)
 - First detach of 0103c code path → `fman_port_disable(rxp)` → `fman_port_set_rx_bpool(rxp, xsk_bpid, kernel_bpid)` → `fman_port_enable(rxp)` all now use the correct RX port
@@ -219,7 +209,7 @@ Patch 0164 (port accessor + params page fix) is committed. Once deployed:
 
 ### 4.3 Gap C — Cross-track alignment (CC+HM+Policer → FE-VM HIT) ⬜ PLANNED
 
-**[NOTE]**
+**Note:**
 The settled architecture (spec v4.0 §6.1) places CC-layer CONT_LOOKUP as the
 MISS→kernel path and FE-VM as the HIT→forward path. The CC match-table insert
 path needs to target `FE_ENTER` for HIT entries, not the current group-table
@@ -228,14 +218,13 @@ miss-AD. This is the architectural handshake that connects the CC subsystem
 
 ### 4.4 Gap D — fman_pcd_budget post 0166 (MURAM tracking) ⬜ PLANNED
 
-**[NOTE]**
+**Note:**
 Documented in `arch/fman-pcd-api-reference.md` §16. The latent MURAM leak in
 scaffold operations (F-075) was fixed (0152). The new objects from 0164
 (per-attach params page) need to be tracked in the muram_budget debugfs node.
 
 ### 4.5 Gap E — VyOS CLI + ask.ko datapath activation ⬜ GATED ON A
 
-**[SPEC]**
 Blocked on FE-VM HIT working. The `set system offload ask` CLI path
 (`plans/DUAL-DATAPLANE.md` §4) composes the debugfs-proven verbs into a
 single commit-triggered engage/disengage cycle. This is architectural glue,
@@ -298,7 +287,6 @@ not new silicon work — it's ready to wire once the FE-VM path is proven.
 
 ## 6. Architecture Decision Record — Key Choices
 
-**[SPEC]**
 These decisions are binding on all future work:
 
 1. **Fork-B (FE-VM ehash)** — Fork-A (CONT_LOOKUP exact-match without FE) was

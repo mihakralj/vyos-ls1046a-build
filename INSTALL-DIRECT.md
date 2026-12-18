@@ -1,113 +1,110 @@
-# Install VyOS on LS1046A board without USB (console-only)
+# Console-Only VyOS Install (Without USB)
 
-> **STATUS: EXPERIMENTAL; RECOVERY DOWNLOAD AND EMMC WRITE VERIFIED.**
-> This guide is published so testers can try it and report back. Every step ends with a **checkpoint**: if the output does not match, stop and file a report (template at the bottom) instead of improvising.
+> [!WARNING]
+> **STATUS: EXPERIMENTAL (RECOVERY DOWNLOAD AND EMMC WRITE VERIFIED; STEPS 3 TO 6 PENDING TESTER SIGN-OFF)**
 >
-> Hardware progress, 2026-10-19: Recovery DHCP, ISO digest verification, and the Step 2 eMMC write/read-back passed with `2026.10.16-2149-rolling`. Live boot and installation (Steps 3-6) remain unvalidated.
+> Every step below ends with a hard **Checkpoint**. If your console output diverges from a checkpoint, stop immediately and file a report using the template at the bottom rather than improvising.
+>
+> **Hardware verification status (`2026-10-19`):** NOR Recovery DHCP, release feed SHA-256 verification, and Step 2 raw eMMC write plus full sector read-back passed with `2026.10.16-2149-rolling`. Live `toram` boot and self-repartitioning (`Steps 3-6`) await external tester confirmation.
 
 ## Overview
 
-This installs the published VyOS LS1046A ISO onto a LS1046A board that currently runs OPNsense/OpenWrt, using **only the serial console and the ability to power-cycle the board**. No USB stick, no DIP switch changes, no PC-side imaging.
+Remote racks and bench setups do not always have hands on site to swap USB sticks. This runbook installs a published VyOS Frontier ISO onto an LS1046A board currently running OPNsense or OpenWrt using **only the USB-C serial console, network access on one copper port, and remote power control**. You need no USB drive, no DIP-switch flip, and no workstation disk-imaging step.
 
-| You need | Why |
-|----------|-----|
-| Serial console, **115200 8N1** | All interaction happens here |
-| Power on/off control | To restart into U-Boot |
-| Ethernet cable with internet on one copper port (eth0 to eth2) | Recovery Linux downloads the ISO |
-| DIP switch already on **NOR** (RIGHT) | Gate 0 verifies this; you cannot continue without it |
+| Prerequisite | Why It Matters |
+| :--- | :--- |
+| **Serial console (`115200 8N1`)** | Drives U-Boot, NOR Recovery Linux, and the VyOS live installer |
+| **Power-cycle control** | Enters the U-Boot countdown cleanly between stages |
+| **Internet on one 1G RJ45 port (`eth0`..`eth2`)** | Lets NOR Recovery Linux fetch `version.json` and the `.iso` |
+| **PCB DIP switch already on `NOR` (RIGHT)** | Mandatory safety invariant checked in Gate 0 before touching eMMC |
 
-**Keep the DIP switch on NOR throughout this procedure.** Use only the tools already present in Recovery Linux and the board's U-Boot console; no extra recovery binaries or packages are required.
+**Keep the DIP switch on `NOR` for the entire procedure.** Every command uses stock utilities already baked into NOR Recovery Linux (`udhcpc`, `curl`, `dd`, `sha256sum`, `fdisk`) and NOR U-Boot.
 
-**What gets destroyed:** everything on the eMMC (the existing OPNsense/OpenWrt installation, its config, and the eMMC boot firmware region). NOR U-Boot, its environment and recovery Linux are not touched until the VyOS installer writes its boot environment at the end. Step 3 uses temporary U-Boot settings, not `saveenv`.
+**What gets overwritten:** the entire 32 GB eMMC (`/dev/mmcblk0`), including the previous OPNsense/OpenWrt OS, its local configuration, and the eMMC's lower 32 MiB backup firmware copy. NOR U-Boot, NOR U-Boot environment variables, and NOR Recovery Linux stay untouched until Step 4's `install image` updates `bootcmd` at the end.
 
 ---
 
-## How it works
+## How the Mechanism Works
 
-1. **The board must boot from NOR.** The saved boot command depends on the existing OPNsense/OpenWrt installation and firmware; it does not identify the boot source. Confirm NOR in Gate 0. Wiping the eMMC then leaves NOR U-Boot and recovery Linux available.
-2. **Recovery Linux can download.** It is reached with `run recovery` and has `udhcpc`, a full `curl`, `dd`, `sha256sum` and a RAM root of about 3.8 GB, enough for the roughly 571 MiB ISO.
-3. **The ISO carries its own partition table.** The release ISO is hybrid: an MBR with two partitions.
+1. **NOR flash owns boot recovery.** Confirming NOR boot in Gate 0 guarantees that wiping `/dev/mmcblk0` never removes your bootloader or `run recovery` safety net.
+2. **Recovery Linux runs entirely from RAM.** Typing `run recovery` at the U-Boot prompt boots a ~3.8 GB RAM-backed rootfs with `curl` and `sha256sum`, leaving plenty of room in `/tmp` for a ~571 MiB VyOS ISO.
+3. **Writing the hybrid ISO turns eMMC into temporary live media.** The release ISO carries its own MBR with two partitions:
 
-   | Partition | Start | Size | Type | Contents |
-   |-----------|-------|------|------|----------|
-   | p1 | 0 MiB | 495 MiB | 0x17 | ISO9660 with `live/filesystem.squashfs` |
-   | p2 | 495 MiB | 76 MiB | 0x0C FAT32 | `live/vmlinuz`, `live/initrd.img`, `mono-gw.dtb`, `boot.scr` |
+   | Partition | Start | Approximate Size | MBR Type | Contents |
+   | :--- | :--- | :--- | :--- | :--- |
+   | `p1` | `0 MiB` | `495 MiB` | `0x17` | ISO9660 holding `live/filesystem.squashfs` |
+   | `p2` | `495 MiB` | `76 MiB` | `0x0C` (FAT32) | `live/vmlinuz`, `live/initrd.img`, `mono-gw.dtb`, `boot.scr` |
 
-   (Measured on `2026.10.16-2149-rolling`. Later builds may differ in size; the layout is the same.)
+   *(Sizes measured on `2026.10.16-2149-rolling`; later builds vary slightly in byte count while keeping the identical partition geometry.)*
 
-   Writing the ISO raw to `/dev/mmcblk0` turns the eMMC into the equivalent of the USB stick in [INSTALL.md](INSTALL.md). U-Boot can then `fatload mmc 0:2`.
-4. **U-Boot starts the VyOS live system.** Writing the ISO does not replace the running Recovery Linux kernel or install VyOS. The tested recovery image lacks `fw_printenv`, `fw_setenv`, and `/etc/fw_env.config`, so this guide reboots into the existing U-Boot console instead of editing NOR from Recovery.
-5. **`toram` is intended to let VyOS install onto the disk it booted from.** It copies the squashfs into RAM before userspace starts, so `install image` can repartition the eMMC under the running live system. This eMMC path still needs hardware validation; Checkpoint 4a must pass before installing. (`boot.cmd` warns against `toram` because of LS1046A USB xHCI stalls; this procedure uses eMMC, not USB.)
+   Streaming the raw ISO onto `/dev/mmcblk0` turns eMMC into the exact block layout U-Boot normally reads from a USB stick in [`INSTALL.md`](INSTALL.md), allowing `fatload mmc 0:2` in Step 3.
+4. **Session-only U-Boot variables launch the live kernel.** Because stock Recovery Linux omits `fw_printenv`, `fw_setenv`, and `/etc/fw_env.config`, Step 3 sets temporary addresses in RAM at the U-Boot `=>` prompt without calling `saveenv`.
+5. **`toram` detaches the live rootfs from `/dev/mmcblk0` before repartitioning.** Passing `toram` copies `filesystem.squashfs` into DDR4 during `initramfs` boot so `install image` can overwrite the underlying eMMC partition table safely. Note that [`board/scripts/boot.cmd`](board/scripts/boot.cmd) forbids `toram` on USB sticks because 680 MiB sustained USB bulk reads trigger LS1046A DWC3 xHCI stalls; HS200 eMMC (`mmcblk0`) does not traverse the xHCI bus.
+6. **`vyos-postinstall` writes the persistent NOR `bootcmd`.** Once `install image` finishes, NOR `bootcmd` switches cleanly to `run vyos || run recovery`.
 
 ```mermaid
 flowchart LR
-  recovery["NOR Recovery Linux"] -->|"Step 2: write and verify"| media["eMMC: raw ISO, p1 ISO9660 and p2 FAT32"]
-  recovery -->|"Step 3: reboot and interrupt countdown"| uboot["NOR U-Boot"]
-  media -->|"Load kernel, DTB and initrd"| uboot
-  uboot -->|"booti with toram"| live["VyOS live in RAM"]
-  live -->|"Step 4: install image"| installed["eMMC: VyOS, 64 MiB reserved, p1, p2, p3 ext4"]
+  recovery["NOR Recovery Linux (/tmp in RAM)"] -->|"Step 2: dd + SHA-256 readback"| media["eMMC raw ISO (p1 ISO9660 + p2 FAT32)"]
+  recovery -->|"Step 3: reboot to U-Boot"| uboot["NOR U-Boot (session vars only)"]
+  media -->|"fatload mmc 0:2"| uboot
+  uboot -->|"booti + toram"| live["VyOS Live in DDR4 RAM"]
+  live -->|"Step 4: install image"| installed["Installed VyOS on eMMC (p3 ext4 > 64 MiB)"]
 ```
 
-### Why this differs from OpenWrt installation
+### Why This Differs from Mono's OpenWrt Procedure
 
-The [Mono OpenWrt guide](https://docs.mono.si/gateway-development-kit/installing-openwrt/) writes a ready-to-boot system image using two `dd` commands: the first 4 KiB, then everything from 32 MiB onward. That preserves the eMMC firmware region between 4 KiB and 32 MiB. It still requires a one-time interactive U-Boot setup; its later `mono-fw-setenv` commands run inside installed OpenWrt, not Recovery Linux.
+The [Mono OpenWrt installation guide](https://docs.mono.si/gateway-development-kit/installing-openwrt/) writes a pre-installed disk image in two split `dd` passes (the first `4 KiB`, then `32 MiB` onward) to preserve the eMMC firmware copy between `4 KiB` and `32 MiB`.
 
-The VyOS ISO is live installer media, not an installed-system disk image. **Do not use OpenWrt's split-write commands on this ISO:** skipping 4 KiB through 32 MiB would omit required ISO data. The whole-disk write in Step 2 deliberately overwrites the eMMC firmware region. **Do not follow OpenWrt's instruction to switch to eMMC boot afterwards; remain on NOR.**
+The VyOS artifact is **hybrid live installer media**, not a pre-installed root disk. **Never use OpenWrt's split `dd` commands on a VyOS ISO:** skipping `4 KiB` through `32 MiB` slices 32 MiB straight out of the ISO9660 squashfs payload. Step 2 deliberately writes from byte 0, and you keep the board on **NOR** boot permanently afterward.
 
 ---
 
-## Gate 0: Confirm the board boots from NOR
+## Gate 0: Prove the Board Boots from NOR
 
-Confirm that the DIP switch is already on **NOR** (RIGHT), or use an explicit boot-source indication in the board's startup log. If you cannot establish the boot source, stop before writing anything. Power-cycle the board and **press any key** during the U-Boot countdown, then record its boot command:
+Verify physically that the PCB DIP switch sits on **NOR** (RIGHT), or confirm the boot source from an explicit early boot banner. Do not guess from `bootcmd` alone, because both NOR and eMMC environments can hold similar strings. Power-cycle the board, **press any key** during the U-Boot countdown, and record `bootcmd`:
 
-```
+```text
 => printenv bootcmd
 ```
 
 **Checkpoint 0**
-- NOR boot is confirmed independently of `bootcmd`, and the boot command includes the recovery fallback. The existing OPNsense/OpenWrt boot command alone is not proof of NOR boot.
-- **If the boot source is uncertain or the recovery fallback is missing: STOP.** If the board boots U-Boot from eMMC, Step 2 makes it unbootable until someone physically flips the DIP switch.
+- NOR boot is confirmed independently of `bootcmd`, and `bootcmd` includes `run recovery` (or `recovery` exists in `printenv recovery`).
+- **STOP if the boot source is uncertain.** If the board actually boots U-Boot from eMMC, Step 2 erases that bootloader and requires opening the chassis to flip the DIP switch to NOR.
 
 ---
 
-## Step 0: Back up the existing configuration
+## Step 0: Back Up Existing Router Configuration
 
-Turn on session logging in your terminal program. Boot the existing OPNsense/OpenWrt installation and save its configuration before proceeding.
+Enable terminal session logging on your workstation, boot your current OPNsense or OpenWrt system one last time, and export its configuration off the box:
+- **OPNsense:** Select **`8) Shell`** on serial and capture `cat /conf/config.xml` (or download a backup XML from the web UI).
+- **OpenWrt:** Export `sysupgrade -b` off the device over SCP or LuCI. Any file left on `/dev/mmcblk0` disappears in Step 2.
 
-For OPNsense, choose **8) Shell** and capture the configuration:
-
-```sh
-cat /conf/config.xml
-```
-
-For OpenWrt, use its supported configuration backup/export procedure. Keep the backup off the eMMC; a backup left on this disk will be erased in Step 2.
-
-Save the logged output or exported backup. The network served by this box is **down from Step 2 until VyOS is configured**. Plan the downtime.
+Plan your maintenance window: routing drops offline at Step 2 until VyOS commits its new configuration.
 
 ---
 
-## Step 1: Recovery Linux, network, download, verify
+## Step 1: Boot Recovery Linux, Download, and Verify the ISO
 
-Power-cycle and interrupt U-Boot, then:
+Power-cycle, interrupt U-Boot, and enter NOR Recovery Linux:
 
-```
+```text
 => run recovery
 ```
 
-Log in as `root` (no password). Find the port with a live cable and get an address (replace `eth0` in both commands if using another port). Interfaces may initially show `DOWN`; check for `UP,LOWER_UP` after bringing your port up:
+Log in as `root` (no password). Bring up the copper RJ45 port carrying upstream DHCP (note that raw kernel probe order in Recovery Linux differs from VyOS front-panel naming; see [`HARDWARE.md`](HARDWARE.md#3-network-port-layout)):
 
 ```sh
 ip -br link
 ip link set eth0 up
 udhcpc -i eth0
-ip -4 addr; ip route                           # expect an address and a default route
-date -u                                       # check the clock; TLS needs a correct one
-df -h /tmp                                     # need at least ~600 MB free
+ip -4 addr; ip route                           # confirm IPv4 address + default route
+date -u                                        # TLS certificate checks require a sane UTC clock
+df -h /tmp                                     # confirm >= 600 MB free in RAM tmpfs
 ```
 
-The tested Recovery Linux image does not include `ntpd`. If the clock is wrong, set the current UTC time manually as described under "Recovery Linux: `curl` fails with a TLS or certificate error" before downloading.
+If `date -u` shows an epoch year in the past (Recovery Linux ships no `ntpd`), set UTC manually (`date -u -s "YYYY-MM-DD HH:MM:SS"`) so GitHub TLS handshakes succeed.
 
-Download the latest release named in the project's update feed:
+Fetch the latest published ISO URL and version tag from `version.json`:
 
 ```sh
 cd /tmp
@@ -118,7 +115,7 @@ echo "$VER  $URL"
 curl -fL -o vyos.iso "$URL"
 ```
 
-Verify it against GitHub's published asset digest:
+Compare your downloaded file's SHA-256 and byte length against GitHub's release API metadata:
 
 ```sh
 curl -fsSL https://api.github.com/repos/mihakralj/vyos-ls1046a-build/releases/tags/$VER \
@@ -128,20 +125,18 @@ wc -c vyos.iso
 ```
 
 **Checkpoint 1**
-- `sha256sum` equals the `sha256:` digest printed under the `vyos-...-LS1046A-arm64.iso` name.
-- `wc -c` equals the ISO size on the release page (598736896 for `2026.10.16-2149-rolling`).
+- `sha256sum vyos.iso` matches the `sha256:` digest printed under the `.iso` asset name from `$URL` (such as `vyos-<date>-<HHMM>-<channel>-arm64.iso`), and `wc -c vyos.iso` matches the published byte size (`598736896` bytes on `2026.10.16-2149-rolling`, divisible by `512`).
 
-> **Stronger check (optional, on your PC):** download the `.iso` and `.iso.minisig`, then run
-> `minisign -Vm vyos-*.iso -P RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL`
-> (key from [data/vyos-ls1046a.minisign.pub](data/vyos-ls1046a.minisign.pub)) and compare the PC's `sha256sum` with the device's.
+> [!TIP]
+> **Optional cryptographic check on a workstation:** Download the `.iso` and `.iso.minisig` on a PC, run `minisign -Vm vyos-*.iso -P RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL` ([`data/vyos-ls1046a.minisign.pub`](data/vyos-ls1046a.minisign.pub)), and confirm the PC's SHA-256 matches the board's `sha256sum`.
 
-**Nothing has been changed on the board yet.** You can stop here safely.
+Nothing on flash or eMMC has changed yet; stopping here leaves the previous OS intact.
 
 ---
 
-## Step 2: Write the ISO to the eMMC (point of no return)
+## Step 2: Stream the ISO to eMMC (Point of No Return)
 
-Run this block in the recovery Bash shell. The trailing `&&` operators stop the sequence if any command fails. The ISO must have a positive size that is an exact multiple of 512 bytes. **This overwrites the eMMC; confirm NOR boot and your backup before proceeding.**
+Run the entire pipeline below in Recovery Linux. BusyBox `1.37.0` in Recovery rejects `dd conv=fsync` and `head -c`, so this block flushes with `sync` and reads back the exact 512-byte sector count under `set -o pipefail`:
 
 ```sh
 set -o pipefail &&
@@ -154,26 +149,21 @@ printf '%s\n' "$READBACK_SHA" &&
 fdisk -l /dev/mmcblk0
 ```
 
-This uses the basic operands supported by the tested BusyBox `dd`; `conv=fsync` and `head -c` are unavailable in that recovery build. `sync` flushes the write before verification. `pipefail` and the captured read-back output prevent a failed read from printing a misleading hash of empty input. **If any command prints usage or an error: STOP; do not reboot into Step 3.**
-
 **Checkpoint 2**
-- The read-back `sha256sum` equals the ISO hash from Checkpoint 1.
-- `fdisk -l` shows a DOS/MBR table with `mmcblk0p1` starting at sector 0 (type `0x17`, about 495M) and `mmcblk0p2` (type `0x0c`, about 76M, FAT32).
-- **If either check fails: STOP.** Do not continue to Step 3 until the read-back hash and partition table match the verified ISO.
+- `READBACK_SHA` matches the Checkpoint 1 ISO SHA-256 byte for byte (never `e3b0c442...`, which is the SHA-256 of zero bytes), and `fdisk -l /dev/mmcblk0` reports a DOS/MBR label (`0x56594f53`) with `mmcblk0p1` at sector `0` (type `0x17`, ~495 MiB) and `mmcblk0p2` (type `0x0c`, ~76 MiB FAT32).
+- **STOP if either check fails.** Do not reboot into Step 3 until the read-back digest and MBR layout match.
 
-Hardware result for `2026.10.16-2149-rolling` (2026-10-19): `598736896` bytes written and read back with SHA-256 `504ad58f5e562cb8011ecb616a5a4cbe439eb67738e66571c9c712bd629dbedb`. The resulting DOS disk identifier was `0x56594f53`; p1 started at sector `0` with `1013760` sectors, and p2 at sector `1013760` with `155648` sectors. The read-back covered `1169408` sectors of 512 bytes.
-
-The previous OPNsense/OpenWrt installation is now gone. This also overwrote the eMMC firmware region (first 32 MiB). A NOR-booted board does not read it, and a VyOS install breaks eMMC boot anyway ([issue #24](https://github.com/mihakralj/vyos-ls1046a-build/issues/24)). See "Optional: restore the eMMC firmware region" below.
+*(Hardware benchmark on `2026.10.16-2149-rolling`: `598736896` bytes / `1169408` sectors written and verified at SHA-256 `504ad58f5e562cb8011ecb616a5a4cbe439eb67738e66571c9c712bd629dbedb`, `p1` = `1013760` sectors at `0`, `p2` = `155648` sectors at `1013760`.)*
 
 ---
 
-## Step 3: Live-boot VyOS from the eMMC
+## Step 3: Live-Boot VyOS in RAM (`toram`) from eMMC
 
-Keep the DIP switch on **NOR**. After Checkpoint 2 passes, run `reboot` in Recovery Linux (or power-cycle), then **press any key** during the U-Boot countdown. Simply letting autoboot continue would still run the previous OPNsense/OpenWrt boot command, not the VyOS ISO.
+Keep the DIP switch on **NOR**. Run `reboot` (or power-cycle) and **interrupt the U-Boot countdown** at `=>` so U-Boot does not execute the old OS's saved `bootcmd`.
 
-Paste these **one line at a time** at the U-Boot prompt. These `setenv` commands only change the current session: **do not run `saveenv` or replace `bootcmd` here.** Keep the initrd load **last**, so `${filesize}` holds the initrd size for `booti`.
+Paste these commands **one line at a time**. Do **not** run `saveenv`. Load `initrd.img` last so `${filesize}` holds the exact ramdisk byte count for `booti`:
 
-```
+```text
 setenv kernel_addr_r 0x82000000
 setenv fdt_addr_r 0x88000000
 setenv ramdisk_addr_r 0xa4000000
@@ -185,11 +175,9 @@ mmc part
 fatls mmc 0:2 live
 ```
 
-Before loading anything, confirm a DOS table with p1 type `17`, p2 type `0c`, and a listing containing `vmlinuz` and `initrd.img`. **If any check fails: STOP** and use the U-Boot troubleshooting section below.
+Confirm `mmc part` shows DOS partitions `1` (`0x17`) and `2` (`0x0c`) and `fatls` lists `vmlinuz` and `initrd.img`. Then load and boot:
 
-Then load and boot:
-
-```
+```text
 fatload mmc 0:2 ${kernel_addr_r} live/vmlinuz
 fatload mmc 0:2 ${fdt_addr_r} mono-gw.dtb
 fatload mmc 0:2 ${ramdisk_addr_r} live/initrd.img
@@ -197,18 +185,16 @@ setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio,0x21c0500 boot=live 
 booti ${kernel_addr_r} ${ramdisk_addr_r}:${filesize} ${fdt_addr_r}
 ```
 
-These bootargs follow [board/scripts/boot.cmd](board/scripts/boot.cmd), with `live-media=/dev/mmcblk0p1` (where the squashfs lives), `toram`, and `panic=60` to match the VyOS default and avoid a parameter-mismatch kexec. USB-specific options are omitted. Expect a pause during early boot while the squashfs is copied into RAM. The DTB address `0x88000000` is separate from the decompression scratch area at `0x90000000`.
+Expect an early-boot pause while `live-boot` copies the squashfs from `/dev/mmcblk0p1` into `tmpfs` RAM. Notice `fdt_addr_r` (`0x88000000`) and `ramdisk_addr_r` (`0xa4000000`) stay clear of `kernel_comp_addr_r` (`0x90000000..0x91600000`) and `ramoops@b0000000`.
 
 **Checkpoint 3**
-- `fatls` lists `vmlinuz` and `initrd.img`.
-- Each `fatload` prints `N bytes read`.
-- The boot ends at a `vyos login:` prompt.
+- `fatls` lists `vmlinuz` and `initrd.img`, each `fatload` reports `N bytes read`, and Linux reaches `vyos login:`.
 
 ---
 
-## Step 4: Install to eMMC
+## Step 4: Verify `toram` Isolation and Install to eMMC
 
-Log in as **vyos** / **vyos**. Before installing, **prove the live system runs from RAM**:
+Log in with **`vyos`** / **`vyos`**. Before touching the installer, **prove that `/run/live/medium` is no longer backed by `/dev/mmcblk0p1`**:
 
 ```sh
 findmnt -n -o SOURCE /run/live/medium
@@ -216,54 +202,50 @@ grep -o toram /proc/cmdline
 ```
 
 **Checkpoint 4a**
-- `findmnt` prints anything **except** `/dev/mmcblk0p1` (typically `tmpfs`).
-- `grep` prints `toram`.
-- **If `findmnt` shows `/dev/mmcblk0p1`: STOP. Do not run `install image`.** You would overwrite the running system. Reboot and repeat Step 3, checking the `bootargs` line for typos.
+- `findmnt` prints `tmpfs` (or anything **other than** `/dev/mmcblk0p1`), and `grep` prints `toram`.
+- **STOP if `findmnt` prints `/dev/mmcblk0p1`.** Running `install image` while mounted directly on eMMC overwrites the live rootfs mid-flight. Reboot and re-check the `bootargs` line in Step 3.
 
-```
+Once Checkpoint 4a passes, run the standard installer:
+
+```text
 install image
 ```
 
-- Select installation target: **`mmcblk0`**
-- Enter a root password
-- Accept defaults for the rest
+Select target drive **`mmcblk0`**, enter a strong password for `vyos`, and accept the remaining defaults.
 
 **Checkpoint 4b**
-- `mmcblk0` is offered as a target. If it is not, the installer still sees it as the live boot medium, which means `toram` did not take effect. Report this.
-- The installer completes without errors and mentions writing the U-Boot environment (`fw_setenv`).
+- `mmcblk0` appears as an eligible installation disk, partitioning completes cleanly, and `vyos-postinstall` logs successful `fw_setenv` writes to NOR.
 
 ---
 
-## Step 5: Reboot into installed VyOS
+## Step 5: Reboot into Installed VyOS
 
-```
+```text
 reboot
 ```
 
-The installer's `vyos-postinstall` has written this to the NOR U-Boot environment, replacing the previous OPNsense/OpenWrt `bootcmd`:
+`vyos-postinstall` has now written the canonical NOR U-Boot `bootcmd` (`usb_vyos` is also defined in NOR for manual `run usb_vyos` sessions at `=>`):
 
-```
-bootcmd=run usb_vyos || run vyos || run recovery
+```text
+bootcmd=run vyos || run recovery
 ```
 
 **Checkpoint 5**
-- The board boots VyOS from eMMC to a `vyos login:` prompt, and the password from Step 4 works.
-- `show version` reports the version from Step 1.
-
-> **First boot may fail once.** After a fresh eMMC format, U-Boot's ext4 driver occasionally fails with `Failed to load '/boot/vyos.env'` and falls through to recovery. Power-cycle again. This is the same known quirk as in [INSTALL.md](INSTALL.md).
+- The board boots from eMMC (`mmc 0:3`) to `vyos login:`, your new password authenticates, and `show version` matches `$VER` from Step 1.
+- *(If the initial boot after formatting hits U-Boot's `Failed to load '/boot/vyos.env'` ext4 quirk and lands in Recovery, power-cycle once more per [`INSTALL.md`](INSTALL.md#step-3-install-to-emmc).)*
 
 ---
 
-## Step 6: Remove the shipped SSH key (do this before connecting WAN)
+## Step 6: Replace the Public Factory SSH Key Before Connecting WAN
 
-The shipped images preconfigure user `vyos` with a public key whose **private key is published** in [INSTALL.md](INSTALL.md). Replace it with your own:
+Because factory configs carry the public convenience key documented in [`vyos_sshkey.md`](vyos_sshkey.md) and [`INSTALL.md`](INSTALL.md#ssh-access-default-factory-vanity-key), replace it immediately:
 
-```
+```text
 show system login user vyos authentication public-keys
 configure
-delete system login user vyos authentication public-keys <name-shown-above>
-set system login user vyos authentication public-keys me key <your-ed25519-public-key-body>
-set system login user vyos authentication public-keys me type ssh-ed25519
+delete system login user vyos authentication public-keys <existing-key-id>
+set system login user vyos authentication public-keys admin key <your-ed25519-public-key-base64>
+set system login user vyos authentication public-keys admin type ssh-ed25519
 commit
 save
 exit
@@ -273,94 +255,68 @@ exit
 
 ## Troubleshooting
 
-### Recovery Linux: `curl` fails with a TLS or certificate error
-Check `date -u` first. The tested recovery image does not include `ntpd`. If the clock is wrong, set the current UTC time by hand, for example `date -u -s "2026-10-19 05:00:00"` (replace this example with the actual current UTC time), then check `date -u` and retry the download. Do not disable TLS certificate verification.
+### Recovery Linux: `curl` fails TLS verification
+Check `date -u`. Without `ntpd`, an unset RTC clock invalidates server certificates. Set current UTC manually (`date -u -s "2026-12-17 21:00:00"`) and retry; never pass `curl -k` to download an OS image.
 
-### Recovery Linux: `dd` prints usage or the read-back hashes empty input
-The tested BusyBox 1.37.0 build rejects `dd ... conv=fsync`, so that command exits before writing the ISO. Its `head` also rejects `-c`. The digest `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` is SHA-256 of empty input; after a failed `head`, it does not describe the eMMC contents. Use the corrected Step 2 block, which calls `sync` separately and reads the exact number of 512-byte blocks instead of using `head -c`.
+### Recovery Linux: why not write `/dev/mtd*` directly instead of pasting U-Boot commands?
+Recovery Linux lacks `fw_setenv`, and its MTD numbering differs from VyOS (`uboot-env` sits on `/dev/mtd2` in VyOS's [`board/dtb/mono-gateway-dk.dts`](board/dtb/mono-gateway-dk.dts) vs `/dev/mtd3` in older Recovery DTBs, where `/dev/mtd2` is the U-Boot binary itself!). Raw `dd` writes to `/dev/mtd*` lack U-Boot CRC headers and risk overwriting NOR U-Boot. Session-only U-Boot commands in Step 3 carry zero flash risk.
 
-### Recovery Linux: why not edit U-Boot settings and just reboot?
-The tested recovery image has neither `fw_printenv` nor `fw_setenv`, and no `/etc/fw_env.config`. This procedure does not add tools to Recovery. Use the existing U-Boot console in Step 3 for a temporary live boot; the VyOS installer configures persistent booting later.
+### Recovery Linux: `udhcpc` gets no lease on `eth0`
+Raw kernel MAC probe order in Recovery Linux maps physical RJ45 ports as `eth1` (left), `eth2` (center), `eth0` (right); see [`HARDWARE.md`](HARDWARE.md#32-the-hardware-order-as-enumerated-1-2-0-3-4). Check `ip -br link` for `LOWER_UP` across `eth0..eth2`, or assign a static address (`ip addr add 192.168.1.50/24 dev eth0 && ip route add default via 192.168.1.1`).
 
-`dd` copies bytes; it does not construct an environment with a valid CRC or perform the NOR erase/program handling needed to update it. **Do not use raw writes to `/dev/mtd*` to change boot variables.** Device numbering also differs between the two Linux environments: the tested Recovery labels `/dev/mtd3` as `uboot-env` and `/dev/mtd2` as `uboot`, whereas VyOS uses `/dev/mtd2` for the environment. Copying VyOS's device path into Recovery would target U-Boot itself.
+### U-Boot: `booti` complains `kernel_comp_addr_r or kernel_comp_size is not provided`
+Define the decompression scratch arena clear of `fdt_addr_r` (`0x88000000`) and retry `booti`:
 
-### Recovery Linux: no DHCP lease
-Try the other copper ports (`eth0`, `eth1`, `eth2`). The Mono's physical-to-logical port mapping is not intuitive; see [HARDWARE.md](HARDWARE.md) section 3. Static fallback:
-```sh
-ip addr add 192.168.1.50/24 dev eth0
-ip route add default via 192.168.1.1
-echo "nameserver 1.1.1.1" > /etc/resolv.conf
-```
-
-### U-Boot: `booti` says `kernel_comp_addr_r or kernel_comp_size is not provided`
-Your NOR environment is missing the decompression scratch area. Set it and retry the `booti` line:
-```
+```text
 setenv kernel_comp_addr_r 0x90000000
 setenv kernel_comp_size 0x1600000
 ```
-Never load the DTB at `0x90000000`: decompression overwrites it.
 
-### U-Boot: `Can't set block device` or `fatls mmc 0:2` shows nothing
-Run these one line at a time:
-```
-mmc dev 0 0
-mmc rescan
-mmc part
-fatinfo mmc 0:2
-```
-Expect a DOS/MBR table with partition 1 type `17` and partition 2 type `0c` (FAT32). Two DOS partitions alone are not sufficient: a FAT32 boot partition at sector `65536` followed by a type `a5` (FreeBSD) partition at sector `229376` is a leftover FreeBSD layout, not the raw VyOS ISO. `fatload` cannot read that FreeBSD partition as FAT32; changing the filename or bootargs will not fix it.
+### U-Boot: `fatls mmc 0:2` shows nothing or leftover FreeBSD (`0xa5`) partitions
+Run `mmc dev 0 0`, `mmc rescan`, `mmc part`, and `fatinfo mmc 0:2` one line at a time. If `mmc part` still shows an old FreeBSD (`0xa5`) or GPT table instead of `0x17` + `0x0c`, boot `run recovery` and repeat Step 1 and Step 2 (remember `/tmp/vyos.iso` lives in RAM and vanishes across reboots).
 
-Return to NOR recovery with `run recovery`, inspect `fdisk -l /dev/mmcblk0`, and check the Step 2 read-back hash before deciding whether to retry the write. Files in `/tmp` do not survive a reboot; if `vyos.iso` is missing, repeat the download and verification in Step 1 before comparing it with the eMMC. Do not continue to Step 3 while the table still shows the old layout.
-
-### Live boot drops to an initramfs shell, unable to find the live medium
-Check the `live-media=/dev/mmcblk0p1` spelling in `bootargs`. As a fallback, remove `live-media=...` and let live-boot scan all block devices.
-
-### After install, the board lands in recovery instead of VyOS
-If it persists after a second power-cycle, `fw_setenv` probably failed. Interrupt U-Boot and paste the block from [INSTALL.md, "Manual U-Boot environment setup"](INSTALL.md#manual-u-boot-environment-setup-recovery-fallback).
+### Installed boot drops into Recovery repeatedly
+If a second power-cycle still skips VyOS, `fw_setenv` did not commit NOR variables during Step 4. Interrupt U-Boot and paste the manual environment block from [`INSTALL.md`](INSTALL.md#manual-u-boot-environment-setup-recovery-fallback).
 
 ---
 
-## Rollback
+## Rollback Matrix & Restoring eMMC Firmware
 
-| Where you stopped | State | How to recover |
-|-------------------|-------|----------------|
-| Before Step 2 | Existing OPNsense/OpenWrt installation intact | Power-cycle; the saved boot command starts the existing OS |
-| After Step 2 | eMMC holds the raw ISO, previous OPNsense/OpenWrt installation gone | Repeat Step 3, or reinstall the previous OS from Recovery Linux using its installation procedure and restore the saved configuration |
-| After Step 4 | VyOS installed | Normal VyOS operation; `run recovery` is still the fallback in `bootcmd` |
+| Point Reached | System State | Recovery Action |
+| :--- | :--- | :--- |
+| **Before Step 2** | Previous OPNsense/OpenWrt untouched | Power-cycle; saved `bootcmd` boots existing OS |
+| **After Step 2** | eMMC holds raw VyOS ISO | Repeat Step 3, or run `run recovery` to re-flash OpenWrt/OPNsense and restore your Step 0 backup |
+| **After Step 4** | VyOS installed on `mmc 0:3` | Normal operation; `run recovery` remains fallback in `bootcmd` |
 
-Recovery Linux remains reachable from the U-Boot prompt with `run recovery` at every stage, because both live in NOR.
-
-## Optional: restore the eMMC firmware region
-
-A NOR-booted board does not need it. If you want eMMC boot capability back (for example to go back to OpenWRT or Armbian later), boot recovery from NOR with `boot_medium=nor` and run `firmware update`, which rewrites the eMMC firmware region (4 KiB to 32 MiB). VyOS keeps its partitions above 64 MiB, so this does not touch the install. mono-imager's **Update eMMC firmware** menu option automates it. Details: [FIRMWARE.md](FIRMWARE.md).
+**Optional eMMC bootloader restoration:** A NOR-booted VyOS router never reads the eMMC firmware region, and VyOS leaves bytes `4 KiB` to `64 MiB` unpartitioned. If you ever return to an eMMC-booted OS, boot NOR Recovery (`run recovery`) and run `firmware update` targeting eMMC as documented in [`FIRMWARE.md`](FIRMWARE.md).
 
 ---
 
-## Test report template
+## Tester Report Template
 
-Please open an issue (or post in the Discord thread) with this filled in. A failed run is as useful as a successful one.
+Open a GitHub issue or post in Discord with this checklist filled out (failed checkpoints are just as valuable as clean runs):
 
-```
+```text
 ### Console-only install test report
 
 - VyOS version (from Step 1):
-- Previous OS on eMMC: OPNsense/OpenWrt <name and version> / other:
-- Board: LS1046A board / other:
-- NOR boot evidence (known DIP position or startup boot-source indication):
+- Previous OS on eMMC:
+- Board revision:
+- NOR boot evidence (physical DIP position or startup log):
 - `printenv bootcmd` output (Gate 0):
-- Network port used in recovery (eth0/1/2), DHCP or static:
+- Recovery network port used (eth0/eth1/eth2) & DHCP/static:
 
-| Checkpoint | Pass/Fail | Notes (paste the relevant console lines) |
-|------------|-----------|------------------------------------------|
+| Checkpoint | Pass/Fail | Console Notes |
+|------------|-----------|---------------|
 | 0 NOR boot confirmed       | | |
-| 1 Download + hash match    | | |
-| 2 dd + read-back hash      | | |
+| 1 Download + SHA-256 match | | |
+| 2 dd + read-back SHA-256   | | |
 | 3 Live boot to login       | | |
 | 4a toram active (findmnt)  | | `findmnt` output: |
 | 4b install image completes | | |
-| 5 Boots from eMMC          | | needed 2nd power-cycle? y/n |
-| 6 SSH key replaced         | | |
+| 5 Boots from eMMC          | | Needed 2nd power-cycle? y/n |
+| 6 Factory SSH key replaced | | |
 
-- Anything you had to do differently:
-- Full console log attached: y/n
+- Any step where you deviated:
+- Full serial log attached: y/n
 ```

@@ -1,5 +1,5 @@
 # Build the single LS1046A image and install it on the live board
-**Version 1.1.0** · 2026-06-14 · HADS 1.0.0
+**Version 1.1.0** · 2026-06-14
 
 > Part of the FDO (formerly ASK2) documentation set. Execution plan: [`plans/FDO-MASTER-PLAN.md`](FDO-MASTER-PLAN.md) (single authoritative). Architecture index: `specs/fdo-rewrite-spec.md`.
 
@@ -18,17 +18,8 @@
 
 ---
 
-## AI READING INSTRUCTION
+## 1. Overview
 
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
----
-
-## 1. OVERVIEW
-
-**[SPEC]**
 End-to-end recipe, three stages:
 - Build the single LS1046A ISO on this Cobalt 100 ARM64 VM.
 - Publish it to the LXC 200 HTTP relay.
@@ -37,7 +28,6 @@ End-to-end recipe, three stages:
   `set interfaces ethernet eth<n> offload ipv4|ipv6` (already on for eth1–eth4
   in the factory default config of fresh installs).
 
-**[SPEC]**
 - The HTTP relay on LXC 200 is a systemd service (`tftp-http.service`, rooted at `/srv/tftp/`, listening on `:8080`).
 - It survives reboots and replaces the ad-hoc interactive `python3 -m http.server`.
 
@@ -45,7 +35,6 @@ End-to-end recipe, three stages:
 
 ## 2. TL;DR
 
-**[SPEC]**
 ```bash
 # PREFERRED (2026-10-05): CI on the self-hosted runner, then deploy (§5a)
 gh workflow run "VyOS LS1046A build (self-hosted)" --ref rolling
@@ -70,9 +59,8 @@ commit ; save
 
 ---
 
-## 3. ARCHITECTURE
+## 3. Architecture
 
-**[SPEC]**
 ```mermaid
 flowchart LR
     A[Cobalt 100 ARM64 VM<br/>native build host] -->|bin/dev-build.sh iso| B[bin/local-build.sh<br/>= same CI chain]
@@ -82,7 +70,6 @@ flowchart LR
     E --> F[eMMC mmcblk0p3<br/>new /boot/&lt;image&gt;/]
 ```
 
-**[SPEC]**
 Two artefact paths coexist on `/srv/tftp/`; the same HTTP daemon (rooted at `/srv/tftp/`) serves both:
 
 | Path on LXC 200 | Purpose | Consumer |
@@ -92,14 +79,12 @@ Two artefact paths coexist on `/srv/tftp/`; the same HTTP daemon (rooted at `/sr
 
 ---
 
-## 4. ONE-TIME SETUP
+## 4. One-Time Setup
 
-**[NOTE]**
-These steps have already been done; documented here for reproducibility.
+**Note:** These steps have already been done; documented here for reproducibility.
 
 ### 4.1 LXC 200 HTTP service
 
-**[SPEC]**
 `/etc/systemd/system/tftp-http.service` on `lxc200` (= 192.168.1.137):
 
 ```ini
@@ -132,16 +117,15 @@ ssh lxc200 'sudo systemctl is-active tftp-http && curl -sI http://localhost:8080
 
 ### 4.2 `/srv/tftp/iso/` directory
 
-**[SPEC]**
 ```bash
 ssh lxc200 'sudo install -d -m 0755 -o admin -g admin /srv/tftp/iso'
 ```
 
 ---
 
-## 5a. CI BUILD AND DEPLOY (preferred)
+## 5a. CI Build and Deploy (preferred)
 
-**[SPEC]** Use the CI workflow for every image that goes onto a board.
+Use the CI workflow for every image that goes onto a board.
 `bin/dev-build.sh iso` (§5) builds the **dirty working tree** and differs from
 CI in several ways (2026-10-04 findings):
 - it exports `CC="ccache gcc"`;
@@ -171,16 +155,14 @@ curl -sI http://192.168.1.137:8080/iso/latest.iso | head -1   # HTTP/1.0 200 OK
 The CI `.minisig` is a real 341-byte signature. Only `latest.iso` is an alias
 (no per-flavor aliases).
 
-## 5. THE LOCAL BUILD COMMAND — `bin/dev-build.sh iso` (not for board images)
+## 5. The Local Build Command — `bin/dev-build.sh iso` (not for board images)
 
-**[SPEC]**
 - The `iso` subcommand wraps the full CI chain (`bin/local-build.sh`) and the LXC-200 publish step.
 
 ```bash
 bin/dev-build.sh iso
 ```
 
-**[SPEC]**
 What it does, in order:
 1. Re-invokes under `sudo` if not already root (`local-build.sh` installs apt build-deps).
 2. Verifies LXC 200 is reachable over SSH with the dev key.
@@ -200,7 +182,6 @@ What it does, in order:
 6. Refreshes the stable alias symlink `/srv/tftp/iso/latest.iso → <name>.iso` so dev workflows can hit a stable URL without knowing the exact version.
 7. Prints the exact `add system image` command to copy-paste into the board's CLI.
 
-**[SPEC]**
 Build wall time on the Cobalt 100:
 
 | Cache state | Wall time |
@@ -212,9 +193,8 @@ Build wall time on the Cobalt 100:
 
 ---
 
-## 6. INSTALLING ON THE BOARD
+## 6. Installing on the Board
 
-**[SPEC]**
 Once the ISO is on `/srv/tftp/iso/`, from the running VyOS operational shell on 192.168.1.190:
 
 ```bash
@@ -243,9 +223,8 @@ reboot
 
 ---
 
-## 7. VERIFYING THE NEW IMAGE HAS FDO BITS
+## 7. Verifying the New Image Has FDO Bits
 
-**[SPEC]**
 After reboot, run:
 
 ```bash
@@ -255,9 +234,8 @@ scp /home/vyos/vyos-ls1046a-build/board/scripts/fdo-check vyos@192.168.1.190:/tm
 ssh vyos sudo /tmp/fdo-check
 ```
 
-**[NOTE] Historical probe table (ASK 1.x kernel patches; ASK 1.x / ask20 in this historical record refers to the early prototype replaced by FDO; the numbered patches below were superseded when the FMan PCD subsystem moved into the common board stack, patches 0092–0164). For current state of each probe see `plans/FDO-MASTER-PLAN.md` §1. The legacy ASK-1.x kernel component names (`fmd_host_cmd`, `askd.service`, `ask-cli`) are retained here for archaeological cross-reference only — none of them exist in the current single-image build.**
+**Note — Historical probe table (ASK 1.x kernel patches; ASK 1.x / ask20 in this historical record refers to the early prototype replaced by FDO; the numbered patches below were superseded when the FMan PCD subsystem moved into the common board stack, patches 0092–0164). For current state of each probe see `plans/FDO-MASTER-PLAN.md` §1. The legacy ASK-1.x kernel component names (`fmd_host_cmd`, `askd.service`, `ask-cli`) are retained here for archaeological cross-reference only — none of them exist in the current single-image build.**
 
-**[SPEC]**
 What historically changed once offload was engaged (ASK2 in this historical record = FDO):
 
 | Probe | offload disabled | offload engaged (`set interfaces ethernet eth<n> offload ipv4\|ipv6`) |
@@ -270,19 +248,18 @@ What historically changed once offload was engaged (ASK2 in this historical reco
 | `/sys/module/ask`, `genl_family 'ask'` (ASK2 in this historical record; now `/sys/module/fdo`, `genl_family 'fdo'`) | absent | **TBD** — historical ask20 bring-up (superseded by `fdo.ko`) |
 | `askd.service`, `ask-cli`, `set system ask` CLI (historical ASK 1.x) | absent | **TBD** — historical prototype |
 
-**[NOTE]**
-Historical note. Today `fdo.ko` ships in every image and the `offload ipv4|ipv6` leaves engage it; `fdo-check` is installed at `/usr/local/bin/fdo-check`.
+**Note:** Historical note. Today `fdo.ko` ships in every image and the `offload ipv4|ipv6` leaves engage it; `fdo-check` is installed at `/usr/local/bin/fdo-check`.
 
 ---
 
-## 8. TROUBLESHOOTING
+## 8. Troubleshooting
 
-**[BUG] Build fails at "Install host base deps" (no sudo)**
+**Known defect: Build fails at "Install host base deps" (no sudo)**
 - Symptom: build fails at the host base-deps install step with a permission error.
 - Cause: the user isn't in `sudoers` with `NOPASSWD` for the apt steps (`bin/dev-build.sh iso` re-invokes itself under `sudo` automatically, but a manual root run can still hit permission errors elsewhere).
 - Fix: grant the user `NOPASSWD` sudo for the apt build-dep steps, then re-run.
 
-**[BUG] `add system image` returns "Could not connect to …"**
+**Known defect: `add system image` returns "Could not connect to …"**
 - Symptom: `add system image` cannot reach the relay.
 - Cause: the `tftp-http` service on lxc200 is down or not listening on `:8080`.
 - Fix: verify from the board and lxc200, then restart the unit:
@@ -296,7 +273,7 @@ Historical note. Today `fdo.ko` ships in every image and the `offload ipv4|ipv6`
   ```
   If dead: `sudo systemctl restart tftp-http` and inspect `journalctl -u tftp-http -n 50`.
 
-**[BUG] `add system image` succeeds but board boots into old image**
+**Known defect: `add system image` succeeds but board boots into old image**
 - Symptom: install completes, but the board reboots into the previous image.
 - Cause: `/boot/vyos.env` (what U-Boot reads, NOT `/boot/grub/grub.cfg`) was not updated by patch `vyos-1x-011-vyos-env-boot.patch`.
 - Fix: on the board, inspect and rewrite `vyos.env`:
@@ -307,23 +284,22 @@ Historical note. Today `fdo.ko` ships in every image and the `offload ipv4|ipv6`
   sudo reboot
   ```
 
-**[BUG] "No ISO matching vyos-\*-arm64.iso"**
+**Known defect: "No ISO matching vyos-\*-arm64.iso"**
 - Symptom: the post-build step finds no ISO.
 - Cause: `local-build.sh` did not produce an ISO because a prior step (the ISO step is last) failed.
 - Fix: scroll up for the failing step. Common culprits:
   - `ci-build-packages.sh` fails because vyos-1x patches don't apply cleanly → run `bin/ci-setup-vyos1x.sh` standalone to see the patch error.
   - `ci-build-iso.sh` fails in live-build because a chroot hook errored → check `vyos-build/build/build.log` or the most recent `*.log` under `vyos-build/build/`.
 
-**[BUG] `latest.iso` symlink points to an old ISO**
+**Known defect: `latest.iso` symlink points to an old ISO**
 - Symptom: the stable alias resolves to a stale or missing ISO.
 - Cause: the publish step's `ln -sfn '$iso_name' /srv/tftp/iso/latest.iso` target was renamed or deleted manually, so the symlink dangles.
 - Fix: remove the symlink or re-run `bin/dev-build.sh iso`.
 
 ---
 
-## 9. CLEANUP / GARBAGE COLLECTION
+## 9. Cleanup / Garbage Collection
 
-**[SPEC]**
 - `/srv/tftp/iso/` accumulates one ISO per build (~300 MB each).
 - To keep only the 3 newest:
 
@@ -331,7 +307,6 @@ Historical note. Today `fdo.ko` ships in every image and the `offload ipv4|ipv6`
 ssh lxc200 'cd /srv/tftp/iso && ls -1t vyos-*-arm64.iso 2>/dev/null | tail -n +4 | xargs -r sudo rm -v'
 ```
 
-**[SPEC]**
 Or nuke everything and rebuild (the `tftp-http.service` keeps serving the empty directory; the next `bin/dev-build.sh iso` repopulates it):
 
 ```bash

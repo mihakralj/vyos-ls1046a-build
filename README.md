@@ -71,6 +71,8 @@ The design specs and deep-dives behind the build. Start here to understand *how*
 | [specs/fdo-rewrite-spec.md](specs/fdo-rewrite-spec.md)                             | **FDO hardware accelerator** — the FMan/QMan offload engine: out-of-tree `fdo.ko`, the in-kernel FMan PCD subsystem, and independent per-interface IPv4/IPv6 controls (`set interfaces ethernet eth<n> offload ipv4 / ipv6`)       |
 | [specs/vpp-dpaa1-ls1046a-spec.md](specs/vpp-dpaa1-ls1046a-spec.md)                 | **VPP AF_XDP overlay** — kernel-bypass dataplane on the 10G SFP+ ports, thermal constraints, and the kernel↔VPP coexistence model                                                                                               |
 | [plans/PORTING.md](plans/PORTING.md)                                               | **Porting postmortem** — driver archaeology, the boot-flow rework, and what broke (and why) bringing mainline VyOS up on the LS1046A                                                                                            |
+| [plans/README.md](plans/README.md)                                                 | **Complete `plans/` index** — every active FDO capability plan, performance matrix, VPP zero-copy plan, build/patch procedure, and historical [`plans/archive/`](plans/archive/README.md) record                                |
+| [specs/README.md](specs/README.md)                                                 | **Complete `specs/` index** — all design specifications, FMan KeyGen/table contracts, Frontier multi-board schemas, kernel/VPP feature spikes, and post-quantum security specs                                                  |
 
 ## Build and Release Assets
 

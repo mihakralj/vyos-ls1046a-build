@@ -1,15 +1,9 @@
 # ASK / ASK2 Documentation Hub
-**Version 1.0.0** · Authoritative index · 2026-06-09 · HADS 1.0.0
+**Version 1.0.0** · Authoritative index · 2026-06-09
 
 ---
 
-## AI READING INSTRUCTION
-
 This is the **single entry point** for all ASK and ASK2 planning documents.
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
 Do **not** consult the individual ASK plan files in isolation — start here, then
 follow the canonical reading order in §5. The architectural source-of-truth is the
 spec (§1), never a plan document.
@@ -31,7 +25,7 @@ the plans only track *execution* and *history*. Active plans stay in `plans/`;
 superseded / dated-snapshot plans live in `plans/archive/` (indexed by
 `plans/archive/README.md`).
 
-`[NOTE]` This hub consolidates the previously-scattered ASK plans (4 active in
+**Note:** This hub consolidates the previously-scattered ASK plans (4 active in
 `plans/`, interleaved with 12 unrelated docs; 5 archived in `plans/archive/`)
 into one navigable index. It does **not** merge the documents — they serve
 distinct, deliberately-layered concerns (operational how-to vs. architecture
@@ -42,7 +36,7 @@ layering invariant recorded in `AGENTS.md`.
 
 ## 2. SOURCE-OF-TRUTH HIERARCHY
 
-`[SPEC]` Consult these in **descending order of authority**. A plan document never
+Consult these in **descending order of authority**. A plan document never
 overrides a spec.
 
 | Rank | Document | Version / Date | Role |
@@ -57,7 +51,7 @@ overrides a spec.
 
 ## 3. ACTIVE ASK PLANS (`plans/`)
 
-`[SPEC]` These four documents are current. Three are the **Path A lineage**
+These four documents are current. Three are the **Path A lineage**
 (comparative review → architecture review → execution plan); the fourth is the
 standalone operator install guide.
 
@@ -70,7 +64,7 @@ standalone operator install guide.
 
 ## 4. ARCHIVED ASK PLANS (`plans/archive/`)
 
-`[NOTE]` Kept for bisect/audit and to keep older Qdrant memory entries' file paths
+**Note:** Kept for bisect/audit and to keep older Qdrant memory entries' file paths
 valid. **Do not consult for current architecture.** Full index with rationale:
 [`plans/archive/README.md`](archive/README.md).
 
@@ -82,7 +76,7 @@ valid. **Do not consult for current architecture.** Full index with rationale:
 | [`archive/ASK2-CMM-TEST-PARITY.md`](archive/ASK2-CMM-TEST-PARITY.md) | Parity matrix mapping the 38 legacy `cmm/unit_tests` shell tests to ASK2 | The `cmm`/`we-are-mono/ASK` corpus was deleted; ASK2 offload has no CLI harness. |
 | [`archive/ASK-UPSTREAM-SYNC.md`](archive/ASK-UPSTREAM-SYNC.md) | Legacy ASK 1.x SDK upstream-sync workflow (vs `we-are-mono/ASK@mt-6.12.y`) | ASK 1.x fork deleted; project pivoted to patching mainline 6.18 directly. See [`archive/ASK-UPSTREAM-SYNC.md.archive-note.md`](archive/ASK-UPSTREAM-SYNC.md.archive-note.md). |
 
-`[NOTE]` Numerous `PR14*-DESIGN.md` documents in `plans/archive/` are ASK2
+**Note:** Numerous `PR14*-DESIGN.md` documents in `plans/archive/` are ASK2
 sub-PR design notes (graft-model and OH-port eras). They are indexed in
 `plans/archive/README.md` and intentionally excluded from this table — they are
 per-PR design artifacts, not standalone ASK plans.
@@ -91,7 +85,7 @@ per-PR design artifacts, not standalone ASK plans.
 
 ## 5. CANONICAL READING ORDER
 
-`[SPEC]` Pick the entry point that matches your task.
+Pick the entry point that matches your task.
 
 **New contributor (understand ASK2 from scratch):**
 1. `specs/dpaa1-afxdp-modernization-spec.md` — the shared DPAA1 backplane.
@@ -118,13 +112,13 @@ per-PR design artifacts, not standalone ASK plans.
 
 ## 6. CURRENT ASK2 STATUS SNAPSHOT
 
-`[SPEC]` As of spec v1.8 (2026-06-14), ASK2 is **scaffold-only** at the source
+As of spec v1.8 (2026-06-14), ASK2 is **scaffold-only** at the source
 level and ships **dormant in the single image**: `set system offload ask` is a
 no-op until the v1.6 components land (`ask.ko` ~1500 LOC in-tree at
 `drivers/net/ethernet/freescale/dpaa/ask/`, plus the FMan PCD subsystem now
 built-in via the common board patches).
 
-`[BUG]` **Live Phase-4 blocker — M2 acceptance gate: throughput PASS / CPU FAIL.**
+**Known defect —** **Live Phase-4 blocker — M2 acceptance gate: throughput PASS / CPU FAIL.**
 On the mono board (kernel `6.18.31-vyos`), Path A activation is verified
 (`claimed=5 declined=0 failed=0`), throughput reaches **6.955 Gbps** (PASS, gate
 ≥ 2 Gbps) but kernel-net CPU is **~21–30 %** (FAIL, gate ≤ 5 %). Root cause:
@@ -183,7 +177,7 @@ graph TD
 
 ## 8. MAINTENANCE RULES
 
-`[SPEC]` Keep this hub coherent:
+Keep this hub coherent:
 
 - When an active ASK plan is **archived**, move its row from §3 to §4, add the
   rationale, and update `plans/archive/README.md` in the same change.

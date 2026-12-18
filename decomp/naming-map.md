@@ -2,7 +2,7 @@
 
 **2026-08-08 · Synthesized from architecture documents, NXP documentation, vendor source, and verified board observations · Consumed by the Ghidra `fman-risc` module + labeling scripts**
 
-The `fman-risc` disassembly invents ad-hoc names (`dmem`, `r3`, `unk`, `slotNN_wM`). This file maps those to the **authoritative NXP/SDK/project vocabulary** already established in the architecture documents and cited primary sources, so Ghidra's output is consistent with the rest of the corpus and so labeling actually adds meaning. Confidence tags: **[FACT]** documented/verified, **[STRONG]** well-supported hypothesis, **[?]** plausible, unverified.
+The `fman-risc` disassembly invents ad-hoc names (`dmem`, `r3`, `unk`, `slotNN_wM`). This file maps those to the **authoritative NXP/SDK/project vocabulary** already established in the architecture documents and cited primary sources, so Ghidra's output is consistent with the rest of the corpus and so labeling actually adds meaning. Confidence tags: **[FACT]** documented/verified, **[STRONG]** well-supported hypothesis, **[UNVERIFIED]** plausible, unverified.
 
 ## 1. The two data regions the microcode addresses (the big helper)
 
@@ -23,7 +23,7 @@ SLEIGH currently lumps all loads/stores into one `dmem` space. They are really *
 | `0x50+` | beyond IC copy window | workspace scratch |
 | `0xC4` | **Current-NIA / action slot** | `e9c9` guarded-store cascade (w75–w103) writes the incoming NIA/action here before action-table dispatch |
 
-Total IC ≈ 246 B (`0xF6`). **[?]** If `ctx` base = `0xd000`, then `ctx[0xd020]`=parse_result, `ctx[0xd048]`=kg_hash. This base alignment is a hypothesis to confirm (the exact `0xd000→IC-0x00` mapping is not proven; an oracle probe on a parse/hash-dependent `ctx` read would settle it). iter-42 observed the AC_CC handler reading `0xd00c/0x14/0x18/0x1c/0x24/0x98/0x9c`.
+Total IC ≈ 246 B (`0xF6`). **[UNVERIFIED]** If `ctx` base = `0xd000`, then `ctx[0xd020]`=parse_result, `ctx[0xd048]`=kg_hash. This base alignment is a hypothesis to confirm (the exact `0xd000→IC-0x00` mapping is not proven; an oracle probe on a parse/hash-dependent `ctx` read would settle it). iter-42 observed the AC_CC handler reading `0xd00c/0x14/0x18/0x1c/0x24/0x98/0x9c`.
 
 ### 1.2 `muram` = MURAM structures — `~0x0300–0x4b00`
 
@@ -33,7 +33,7 @@ Total IC ≈ 246 B (`0xF6`). **[?]** If `ctx` base = `0xd000`, then `ctx[0xd020]
 - CC match tables / 16 B Action Descriptors / ≤256 B HMCD chains / FE objects.
 - MURAM base = CCSR `0x1A00000` (`ccsr_fman.muram` at FMan offset 0); 384 KB populated.
 
-**[?]** The `0x1080`-class hot struct at `0x0843–0x087d` (115 accesses) is a prime candidate for the FM_CTL params page or a per-task register block — identity still open (`anchors.json` Q03). Its tight 58-byte window matches a ~256 B page's active fields.
+**[UNVERIFIED]** The `0x1080`-class hot struct at `0x0843–0x087d` (115 accesses) is a prime candidate for the FM_CTL params page or a per-task register block — identity still open (`anchors.json` Q03). Its tight 58-byte window matches a ~256 B page's active fields.
 
 **Ghidra action**: create two named memory blocks in the data space — `ctx` at `0xd000` (256 B) and `muram` at `0x0300` — and name the IC sub-fields (`ctx_parse_result`, `ctx_kg_hash`). Then `ld r3,[0xd0d4]` reads as `ld r3, ctx+0xd4`.
 
@@ -74,17 +74,17 @@ Total IC ≈ 246 B (`0xF6`). **[?]** If `ctx` base = `0xd000`, then `ctx[0xd020]
 
 | Slot | target | Name | Confidence |
 |---|---|---|---|
-| 0 | w633 | `hc_policer_profile` / `done` | [?] |
+| 0 | w633 | `hc_policer_profile` / `done` | `[UNVERIFIED]` |
 | 1 | w653 | `hc_keygen` (HCOR 0x01) | [STRONG] |
-| 2 | w651 | `hc_sync` / `prs` | [?] |
+| 2 | w651 | `hc_sync` / `prs` | `[UNVERIFIED]` |
 | 3 | w1626 | `hc_cc_update` (HCOR 0x03) | [STRONG] |
-| 4 | w2628 | `hwk` / aging (HCOR 0x04) | [?] |
-| 5 | w2432 | `bmi` | [?] |
+| 4 | w2628 | `hwk` / aging (HCOR 0x04) | `[UNVERIFIED]` |
+| 5 | w2432 | `bmi` | `[UNVERIFIED]` |
 | 6 | w8622 | `qmi_enq` | [STRONG] |
 | 7 | w12172 | `qmi_deq` | [STRONG] |
 | 8 | w80 | `fm_ctl_a` (guarded-store cascade) | [FACT] byte-identical all tiers |
-| 9 | w227 | `fm_ctl_b` | [?] |
-| 11 | w406 | `frame_replicator` | [?] |
+| 9 | w227 | `fm_ctl_b` | `[UNVERIFIED]` |
+| 11 | w406 | `frame_replicator` | `[UNVERIFIED]` |
 | 12 | w75 | `cc_dispatch` (fixed 27 w all tiers) | [STRONG] |
 | 13 | w585 | `fm_ctl_action_table` (action-dispatch preamble) | [FACT] 2026-08-08 (was `ipr_timeout`) |
 | 16 | w583 | `fm_ctl_action_table` (action-dispatch preamble) | [FACT] 2026-08-08 (was `ipr_timeout`) |
@@ -137,13 +137,13 @@ A starter script can bulk-apply §3 (function renames) + §2 (equates) via the G
 
 **[IMPORTANT 2026-08-09, E-HM18]** the `0xf000`/`0xf800` dmem windows are FM_CTL **engine-internal** (the microcode's own flat 16-bit data space), NOT host-visible MURAM at physical 0x1A00000+offset. Live `/dev/mem` reads at `0x1A0F000`/`0x1A0F800` on both test systems return differing volatile packet or configuration data rather than a static handler table. The host cannot read or populate the FE-type dispatch slots that `2c3ff000` at w242 indexes. E-HM17's "pristine reads return clean 0x00000000" was a transient artifact (misread of the same aliased window); CAND-1's original "aliased to volatile userspace memory / not a kernel-populated MURAM table" conclusion is RESTORED.
 
-**Common per-slot header at `+0x500–0x548` (every workspace slot):** byte offsets `0x500/0x502/0x504/0x508/0x510/0x518/0x534/0x538/0x53c/0x540` appear in *all* 13+ 0x800-slots — a fixed 0x48-byte per-tnum control block the FE-VM writes uniformly (pointers/counters). **[?]** individual field identity open.
+**Common per-slot header at `+0x500–0x548` (every workspace slot):** byte offsets `0x500/0x502/0x504/0x508/0x510/0x518/0x534/0x538/0x53c/0x540` appear in *all* 13+ 0x800-slots — a fixed 0x48-byte per-tnum control block the FE-VM writes uniformly (pointers/counters). **[UNVERIFIED]** individual field identity open.
 
-**`0x79XX` = an instruction family (DISPATCH STUBS), NOT data** (re-corrected 2026-08-09, E-HM18). The 2026-08-08 "0x79XX = DATA" correction was based on the old (WRONG) `b7ff` decode `(48+imm16)*4` which made w585 unreachable. With the corrected signed-relative-word model, **w0 (`b7ff0249`) → w585**, so w585 is the FIRST instruction executed: `0x7902f800`. The 16 words `w585–w606` (`0x7902f800`, `0x7904f800`, …, `0x791ef800`, `0x7900f800`) are a DISPATCH CHAIN of `0x79`-family action-code stubs: constant low16 `0xf800`, middle byte = action code (0x02 ENQ, 0x04, 0x06 CC, 0x08/0x0a IND_MODE, 0x0c HC, 0x0e POP_TO_N_STEP, 0x10/0x12/0x14/0x18 BMI-fetch variants, 0x1a PRE_BMI_ENQ, 0x1e DISCARD, 0x00 wrap) → each "dispatch action code <n> via the `0xf800` handler window". w603 (`m_78 r2,[0xf800]`) reads the resolved pointer. **[?]** exact 0x79 semantics (indirect jump vs load) open — but they are CODE, and the whole-image census shows only these 17 `0x79`-family words.
+**`0x79XX` = an instruction family (DISPATCH STUBS), NOT data** (re-corrected 2026-08-09, E-HM18). The 2026-08-08 "0x79XX = DATA" correction was based on the old (WRONG) `b7ff` decode `(48+imm16)*4` which made w585 unreachable. With the corrected signed-relative-word model, **w0 (`b7ff0249`) → w585**, so w585 is the FIRST instruction executed: `0x7902f800`. The 16 words `w585–w606` (`0x7902f800`, `0x7904f800`, …, `0x791ef800`, `0x7900f800`) are a DISPATCH CHAIN of `0x79`-family action-code stubs: constant low16 `0xf800`, middle byte = action code (0x02 ENQ, 0x04, 0x06 CC, 0x08/0x0a IND_MODE, 0x0c HC, 0x0e POP_TO_N_STEP, 0x10/0x12/0x14/0x18 BMI-fetch variants, 0x1a PRE_BMI_ENQ, 0x1e DISCARD, 0x00 wrap) → each "dispatch action code <n> via the `0xf800` handler window". w603 (`m_78 r2,[0xf800]`) reads the resolved pointer. **[UNVERIFIED]** exact 0x79 semantics (indirect jump vs load) open — but they are CODE, and the whole-image census shows only these 17 `0x79`-family words.
 
 **AD-type extraction idiom (CC engine):** `c600001e` (shift right 30) extracts the **AD type field bits[31:30]** (`0x40000000` CONT_LOOKUP→1, `0x80000000` RESULT→2, `0xc0000000` BYPASS→3) — the CC engine's dispatch on the action descriptor at RCCB. Sibling `c600001a` / `op_eb r14,0x1a` (shift 26) sites (w121/192/241/347 in the CC region; w9067/9111/9241/9435/9487 in the FE interpreter) extract the **FE type field bits[31:26]**. Both confirm anchors N01–N03: type/opcode fields are decoded field-wise, never compared as full 32-bit constants.
 
-**`e9c9` guarded-store cascade (CC dispatch stub, w75–w103):** pairs of `b3ff <skip>` + `e9c9 <imm>` with immediates `0x0e/0x06/0x1e/0x16/0x3e/0x36/ 0x01/0xc2/0x142/0x200/0x40a/0x802` — conditional stores to `ctx[0xd0c4]` (the current-NIA/action slot) that dispatch on the incoming action before converging at w104 → `b7ff0217` → w583 (action table). The imm values straddle the FM_CTL action-code space (0x06/0x0e/0x1e) and NIA values (0x200 KG-CC_EN, 0x40a/0x802) — **[?]** exact compare semantics open.
+**`e9c9` guarded-store cascade (CC dispatch stub, w75–w103):** pairs of `b3ff <skip>` + `e9c9 <imm>` with immediates `0x0e/0x06/0x1e/0x16/0x3e/0x36/ 0x01/0xc2/0x142/0x200/0x40a/0x802` — conditional stores to `ctx[0xd0c4]` (the current-NIA/action slot) that dispatch on the incoming action before converging at w104 → `b7ff0217` → w583 (action table). The imm values straddle the FM_CTL action-code space (0x06/0x0e/0x1e) and NIA values (0x200 KG-CC_EN, 0x40a/0x802) — **[UNVERIFIED]** exact compare semantics open.
 
 ## 8. Parse-Result / Result-Array field vocabulary (authoritative)
 

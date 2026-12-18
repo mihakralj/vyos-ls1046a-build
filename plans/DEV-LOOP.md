@@ -1,5 +1,5 @@
 # Dev-Test Loop: Fast Iteration for VyOS LS1046A
-**Version 1.1.0** · 2026-07-22 · HADS 1.0.0
+**Version 1.1.0** · 2026-07-22
 
 > **Read first (2026-10-05).** Build kernels and board images through CI
 > (`gh workflow run "VyOS LS1046A build (self-hosted)" --ref rolling`; deploy
@@ -18,17 +18,8 @@
 
 ---
 
-## AI READING INSTRUCTION
+## 1. Overview & Network Topology
 
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
----
-
-## 1. OVERVIEW & NETWORK TOPOLOGY
-
-**[SPEC]**
 - Reduces dev-test iteration cycle from ~60–90 min (full ISO build + flash) down to ~3 min for kernel changes and ~10–30 s for DTB or config changes.
 - Development host: Cobalt 100 Azure ARM64 VM (`arm64-runner`, Debian 12, native aarch64, 32 cores, 125 GB RAM).
 - Relay host: LXC 200 (`vyos-builder`, 192.168.1.137) serving TFTP/HTTP files on the local network.
@@ -59,14 +50,13 @@ flowchart TD
     HTTP -->|HTTP fetch= squashfs| KERNEL
 ```
 
-**[NOTE]**
+**Note:**
 All development occurs natively on the Cobalt 100 ARM64 VM. Build artifacts are rsync'd to LXC 200 over Tailscale; the board fetches boot files exclusively from LXC 200 on the local GbE network.
 
 ---
 
-## 2. ITERATION TIMINGS
+## 2. Iteration Timings
 
-**[SPEC]**
 
 | Change Type | CI + USB Flash | LXC 200 Cross-Build | Cobalt 100 Native | Acceleration Method |
 |-------------|----------------|---------------------|-------------------|---------------------|
@@ -78,11 +68,10 @@ All development occurs natively on the Cobalt 100 ARM64 VM. Build artifacts are 
 
 ---
 
-## 3. QUICK START & PROVISIONING
+## 3. Quick Start & Provisioning
 
 ### 3.1 Prereqs & Host Verification
 
-**[SPEC]**
 - Cobalt 100 VM includes pre-installed `aarch64-linux-gnu-gcc`, native `gcc`, `make`, `ccache`, `dtc`, `xorriso`, `rsync`, `git`, `gh`.
 - SSH verification from VM to LXC 200:
   ```bash
@@ -91,7 +80,6 @@ All development occurs natively on the Cobalt 100 ARM64 VM. Build artifacts are 
 
 ### 3.2 Seeding TFTP Relay
 
-**[SPEC]**
 - Seed the TFTP relay with kernel and initrd from the latest published ISO:
   ```bash
   bin/dev-build.sh iso-live
@@ -99,7 +87,6 @@ All development occurs natively on the Cobalt 100 ARM64 VM. Build artifacts are 
 
 ### 3.3 U-Boot `dev_boot` Setup
 
-**[SPEC]**
 - Interrupt U-Boot on serial console and set environment variables:
   ```
   setenv ethact fm1-mac5
@@ -110,18 +97,17 @@ All development occurs natively on the Cobalt 100 ARM64 VM. Build artifacts are 
   saveenv
   ```
 
-**[NOTE]**
+**Note:**
 - `ethact fm1-mac5` forces U-Boot to use the rightmost RJ45 port for TFTP. Copper SFP-10G-T modules cannot run TFTP in U-Boot (no U-Boot RTL8261 PHY driver).
 - `vyos-union=/boot/<IMAGE>` must match the installed VyOS image directory on eMMC partition 3.
 
-**[BUG] DTB address corruption causing boot failure**
+**Known defect: DTB address corruption causing boot failure**
 - Symptom: `ERROR: Did not find a cmdline Flattened Device Tree` during U-Boot kernel boot.
 - Cause: DTB loaded at `0x90000000` (`kernel_comp_addr_r`). The kernel decompression engine uses `0x90000000` as scratch space, overwriting the DTB.
 - Fix: Always load DTB at `${fdt_addr_r}` = `0x88000000`.
 
 ### 3.4 Dev Iteration Execution
 
-**[SPEC]**
 ```bash
 # On Cobalt 100 VM:
 bin/dev-build.sh kernel    # native build + rsync to LXC 200 TFTP
@@ -134,15 +120,13 @@ ssh vyos sudo reboot
 
 ---
 
-## 4. NETWORK LIVE BOOT (`dev_boot_live`)
+## 4. Network Live Boot (`dev_boot_live`)
 
-**[SPEC]**
 - `dev_boot_live` allows testing full ISO/squashfs changes without flashing USB media or touching eMMC.
 - Kernel, initrd, and DTB are pulled via TFTP; `filesystem.squashfs` streams over HTTP into tmpfs during initramfs stage.
 
 ### 4.1 Deploy Live Artifacts
 
-**[SPEC]**
 ```bash
 bin/dev-build.sh iso-live
 # or with explicit ISO file:
@@ -151,20 +135,18 @@ bin/dev-build.sh iso-live /tmp/vyos-<version>-arm64.iso
 
 ### 4.2 U-Boot `dev_boot_live` Environment
 
-**[SPEC]**
 ```
 setenv dev_boot_live 'tftp ${kernel_addr_r} vmlinuz; tftp ${fdt_addr_r} mono-gw.dtb; tftp ${ramdisk_addr_r} initrd.img; setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio,0x21c0500 boot=live rootdelay=10 components noeject nopersistence noautologin nonetworking union=overlay net.ifnames=0 fsl_dpaa_fman.fsl_fm_max_frm=9600 usbcore.autosuspend=-1 fetch=http://192.168.1.137:8080/filesystem.squashfs; booti ${kernel_addr_r} ${ramdisk_addr_r}:${filesize} ${fdt_addr_r}'
 saveenv
 ```
 
-**[NOTE]**
+**Note:**
 Live-boot `fetch=` supports `http://`, `ftp://`, and `file:`, but NOT TFTP. HTTP on GbE transfers the ~515 MB squashfs into tmpfs in ~5–10 s.
 
 ---
 
-## 5. BUILD MODES & SCRIPT REFERENCE
+## 5. Build Modes & Script Reference
 
-**[SPEC]**
 
 | Command | Action | Execution Time |
 |---------|--------|----------------|
@@ -176,11 +158,10 @@ Live-boot `fetch=` supports `http://`, `ftp://`, and `file:`, but NOT TFTP. HTTP
 
 ---
 
-## 6. KERNEL CONFIGURATION RULES
+## 6. Kernel Configuration Rules
 
 ### 6.1 Fragment Merging
 
-**[SPEC]**
 - Kernel configuration requires merging 7 fragments from `vyos-build/scripts/package-build/linux-kernel/config/*.config` on top of `vyos_defconfig`.
 - Wired automatically by `bin/dev-build.sh` via `stage-kernel.sh`:
   ```bash
@@ -192,12 +173,11 @@ Live-boot `fetch=` supports `http://`, `ftp://`, and `file:`, but NOT TFTP. HTTP
 
 ### 6.2 `scripts/config --set-val` Requirement
 
-**[BUG] `scripts/config --enable` failing to upgrade modules**
+**Known defect: `scripts/config --enable` failing to upgrade modules**
 - Symptom: Built kernel missing built-in drivers for TFTP boot.
 - Cause: `scripts/config --enable` does NOT change `=m` (module) to `=y` (built-in).
 - Fix: Use `scripts/config --set-val CONFIG_NAME y` for all critical drivers.
 
-**[SPEC]**
 Critical options that MUST be `=y`:
 - Filesystems: `SQUASHFS`, `SQUASHFS_XZ`, `OVERLAY_FS`, `EXT4_FS`, `FUSE_FS`
 - Block & eMMC: `BLK_DEV_LOOP`, `MMC`, `MMC_SDHCI`, `MMC_SDHCI_OF_ESDHC`
@@ -206,9 +186,8 @@ Critical options that MUST be `=y`:
 
 ---
 
-## 7. M2 ACCEPTANCE-GATE TEST RIG
+## 7. M2 Acceptance-Gate Test Rig
 
-**[SPEC]**
 - Evaluates nft-flowtable hardware offload throughput and CPU utilization on an isolated /30 network topology.
 - Topology: `lxc201` (10.99.1.2/30) ↔ board `eth3` (10.99.1.1/30) ↔ board `eth4` (10.11.1.1/30) ↔ `lxc202` (10.11.1.2/30).
 - Gate execution command:

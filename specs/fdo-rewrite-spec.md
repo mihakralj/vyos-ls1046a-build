@@ -6,9 +6,7 @@
 
 **Status:** Architecture index. This document maps the FDO (formerly ASK2) architecture landscape and does not contain the architecture itself. The full rewrite spec (v1.1–v1.7) was retired on 2026-07-14.
 
-## AI READING INSTRUCTION
-
-This document is an index. For silicon facts, go to `arch/`. For design intent, go to `specs/`. For sequencing, go to `plans/`.
+This document is an index. For silicon facts, go to `arch/`. For design intent, go to [`specs/README.md`](README.md). For sequencing, go to [`plans/README.md`](../plans/README.md).
 
 ---
 
@@ -34,12 +32,13 @@ This document is an index. For silicon facts, go to `arch/`. For design intent, 
 
 | Document | Topic |
 |---|---|
-| `specs/fman-keygen-flow-key-spec.md` | EKFC extraction, CRC-64 hash, flow key layout and extraction order. |
-| `specs/dpaa1-afxdp-modernization-spec.md` | Shared kernel driver substrate (PCD, QMgmt, AF_XDP ZC) serving all consumers. |
-| `specs/vpp-dpaa1-ls1046a-spec.md` | VPP AF_XDP integration on DPAA1. |
-| `plans/DUAL-DATAPLANE.md` | S0↔S1↔S2 dataplane state machine, reversibility contract and per-interface CLI (`offload ipv4`, `offload ipv6`). S1 (FDO) = external hash with FE opcodes; misses go to the kernel. |
-| `plans/FDO-MASTER-PLAN.md` | **Single authoritative execution plan** — milestones M2–M8, gates, live TODO list. |
-| `plans/archive/ASK2-PRODUCTION-ARCHITECTURE.md` | **Course-correction plan (2026-08-11; ASK2 in this historical record = FDO)** — production architecture (mainline control plane, NXP DPAA1 data plane, **no debugfs in production**) + 6-phase plan (Phases 1–6). The three silicon deltas for M3 OPEN: RCCB AD species, `t_ExtHashResult` record, `OFFLOAD_SUPPORT_EN`/FE-pool. Supersedes the v1.11 "FE-VM ehash dead end" framing for the HIT path. |
+| [`specs/README.md`](README.md) | Complete index of all active design specifications, silicon contracts, feature spikes, and security memos in `specs/`. |
+| [`specs/fman-keygen-flow-key-spec.md`](fman-keygen-flow-key-spec.md) | EKFC extraction, CRC-64 hash, flow key layout and extraction order. |
+| [`specs/dpaa1-afxdp-modernization-spec.md`](dpaa1-afxdp-modernization-spec.md) | Shared kernel driver substrate (PCD, QMgmt, AF_XDP ZC) serving all consumers. |
+| [`specs/vpp-dpaa1-ls1046a-spec.md`](vpp-dpaa1-ls1046a-spec.md) | VPP AF_XDP integration on DPAA1. |
+| [`plans/DUAL-DATAPLANE.md`](../plans/DUAL-DATAPLANE.md) | S0↔S1↔S2 dataplane state machine, reversibility contract and per-interface CLI (`offload ipv4`, `offload ipv6`). S1 (FDO) = external hash with FE opcodes; misses go to the kernel. |
+| [`plans/FDO-MASTER-PLAN.md`](../plans/FDO-MASTER-PLAN.md) | **Single authoritative execution plan** — milestones M2–M8, gates, live TODO list. |
+| [`plans/archive/ASK2-PRODUCTION-ARCHITECTURE.md`](../plans/archive/ASK2-PRODUCTION-ARCHITECTURE.md) | **Course-correction plan (2026-08-11; ASK2 in this historical record = FDO)** — production architecture (mainline control plane, NXP DPAA1 data plane, **no debugfs in production**) + 6-phase plan (Phases 1–6). The three silicon deltas for M3 OPEN: RCCB AD species, `t_ExtHashResult` record, `OFFLOAD_SUPPORT_EN`/FE-pool. Supersedes the v1.11 "FE-VM ehash dead end" framing for the HIT path. |
 
 ## 3. Hardware silicon reference (arch/)
 

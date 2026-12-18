@@ -1,30 +1,19 @@
 # LS1046A board — Firmware Update Guide
-**Version 1.0.0** · 2026-06-09 · HADS 1.0.0
+**Version 1.0.0** · 2026-06-09
 
 ---
 
-## AI READING INSTRUCTION
+## 1. Scope
 
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
----
-
-## 1. SCOPE
-
-**[SPEC]**
 - Covers updating NXP LS1046A board factory firmware (SPI NOR + eMMC).
 - If the board already boots to a U-Boot prompt, skip to `INSTALL.md`.
 
-**[NOTE]**
-Most VyOS users never need this guide — it exists only for recovery and factory-restore scenarios.
+**Note:** Most VyOS users never need this guide — it exists only for recovery and factory-restore scenarios.
 
 ---
 
-## 2. WHEN YOU NEED THIS
+## 2. When You Need This
 
-**[SPEC]**
 Use this procedure when:
 - Board is bricked (no U-Boot prompt on serial)
 - Restoring a board from OpenWrt back to factory state before VyOS install
@@ -32,24 +21,21 @@ Use this procedure when:
 
 ---
 
-## 3. ORDERING REQUIREMENT
+## 3. Ordering Requirement
 
-**[SPEC]**
 - Firmware and VyOS can be flashed in either order without mutual corruption.
 - VyOS uses a 4-entry shrunk GPT (< 2 KiB, occupying LBAs 0–2), which ends well before the 4 KiB (LBA 8) firmware start.
 - When flashing firmware with `dd if=firmware-emmc.bin of=/dev/mmcblk0 bs=4096 skip=1 seek=1`, the 4 KiB GPT region is skipped and the primary GPT is preserved.
 - When installing VyOS via `install image`, the installer probes for an existing valid shrunk GPT and prompts to retain it and the eMMC firmware.
 
-**[SPEC]**
 Re-flash after VyOS install (data survival):
 - All VyOS data survives a firmware re-flash.
 - The primary GPT (LBAs 0–2) and all partitions (p1 at 64 MiB, p2 at 65 MiB, p3 at ~321 MiB) sit outside the 4 KiB–64 MiB firmware zone — no reinstall needed, just reboot.
 
 ---
 
-## 4. PARTITION OFFSET COMPLIANCE
+## 4. Partition Offset Compliance
 
-**[SPEC]**
 - Firmware images place payload starting at 4 KiB offset up to 64 MiB.
 - VyOS GPT layout complies: primary GPT at LBAs 0–2 (< 2 KiB), firmware zone from 4 KiB to 64 MiB, p1 (BIOS boot) at 64 MiB, p2 (EFI) at 65 MiB, p3 (VyOS root) at ~321 MiB.
 - Firmware re-flash (`dd bs=4096 skip=1 seek=1`) writes strictly into the 4 KiB–64 MiB zone — all partitions and GPT structures survive.
@@ -57,20 +43,18 @@ Re-flash after VyOS install (data survival):
 
 ---
 
-## 5. EQUIPMENT REQUIRED
+## 5. Equipment Required
 
-**[SPEC]**
 - Serial console: USB-to-UART adapter, 115200 8N1 (J6 header)
 - USB-A storage: ≥ 1 GB, FAT32, firmware files at root
 - Firmware files: `firmware-nor.bin` + `firmware-emmc.bin` (from LS1046A board support)
 
 ---
 
-## 6. PROCEDURE
+## 6. Procedure
 
 ### 6.1 Prepare USB
 
-**[SPEC]**
 Copy both firmware files to the root of a FAT32 USB drive, then insert into a board USB-A port:
 
 ```
@@ -80,13 +64,11 @@ firmware-emmc.bin
 
 ### 6.2 Enter U-Boot (NOR recovery)
 
-**[SPEC]**
 - Connect serial console, power on, press a key within 3 seconds to stop autoboot at the U-Boot prompt.
 - If U-Boot is dead, hold the NOR recovery button while powering on to boot the minimal rescue U-Boot from the protected read-only NOR partition.
 
 ### 6.3 Flash eMMC
 
-**[SPEC]**
 At the U-Boot prompt:
 
 ```
@@ -101,7 +83,6 @@ Writes the eMMC firmware image from block 0 (byte 0); the first 4 KB (GPT primar
 
 ### 6.4 Verify eMMC
 
-**[SPEC]**
 ```
 mmc read $loadaddr 0 8
 md.b $loadaddr 0x200
@@ -110,7 +91,6 @@ Confirm the first bytes match `firmware-emmc.bin` (typically a protective MBR `0
 
 ### 6.5 Flash SPI NOR
 
-**[SPEC]**
 ```
 sf probe
 fatload usb 0:1 $loadaddr firmware-nor.bin
@@ -120,7 +100,6 @@ sf write $loadaddr 0 $filesize
 
 ### 6.6 Verify NOR
 
-**[SPEC]**
 ```
 sf read $loadaddr 0 0x100
 md.b $loadaddr 0x100
@@ -128,15 +107,13 @@ md.b $loadaddr 0x100
 
 ### 6.7 Power Cycle
 
-**[SPEC]**
 - Remove USB drive, power cycle, confirm U-Boot boots normally and reaches the autoboot prompt.
 - Then proceed to `INSTALL.md` to install VyOS.
 
 ---
 
-## 7. DIP SWITCH REFERENCE
+## 7. DIP Switch Reference
 
-**[SPEC]**
 
 | Boot Source | SW1 Setting |
 |-------------|-------------|
@@ -149,9 +126,8 @@ md.b $loadaddr 0x100
 
 ---
 
-## 8. SPI NOR LAYOUT REFERENCE
+## 8. SPI NOR Layout Reference
 
-**[SPEC]**
 Verified against live `/proc/mtd` (2026-03-29, U-Boot 2025.04). Matches the `fixed-partitions` in `data/dtb/mono-gateway-dk.dts`. Linux creates `/dev/mtd0` (whole flash) + `/dev/mtd1`–`/dev/mtd8`. Erase sector = 4 KiB.
 
 | MTD | Offset | Size | Content |
@@ -167,7 +143,7 @@ Verified against live `/proc/mtd` (2026-03-29, U-Boot 2025.04). Matches the `fix
 
 - `/etc/fw_env.config` → `/dev/mtd2 0x0 0x2000 0x1000` (8 KiB env, 4 KiB sector).
 
-**[BUG] MTD partition numbering drift across builds**
+**Known defect: MTD partition numbering drift across builds**
 - Symptom: `fw_setenv` writes to the wrong MTD; the U-Boot env is not updated or becomes corrupted.
 - Cause: partition numbering changed between builds — older builds placed `uboot-env` at `mtd3`, current builds at `mtd2`.
 - Fix: always verify with `cat /proc/mtd` before pointing `fw_env.config` at a device.

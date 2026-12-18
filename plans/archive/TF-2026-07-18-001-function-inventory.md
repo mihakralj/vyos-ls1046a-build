@@ -1,11 +1,7 @@
 # Technical Finding: Incomplete Function Inventory
 
-**Version 1.1.0 · 2026-08-01 · HADS 1.0.0**
+**Version 1.1.0 · 2026-08-01**
 
-## AI READING INSTRUCTION
-
-Read `**[SPEC]**` and `**[BUG]**` blocks for authoritative facts.
-Read `**[NOTE]**` for rationale and history.
 This document is a static analysis audit of the ASK2 codebase against the
 `arch/fman-pcd-api-reference.md` v3.0.0 API contract. Each finding includes
 symptom, evidence, impact, and fix. The Prioritized Remediation Plan in §5
@@ -26,13 +22,13 @@ ranks findings by cost-to-value ratio.
 
 ## 1. Executive Summary
 
-**[SPEC]** Twenty-three findings across six categories. Nine are hard blockers for shipped features (IPsec offload, VyOS op-mode integration, `NETIF_F_HW_ESP` advertisement). Eight are spec/code drift where the v3.0.0 API mandates a signature or symbol the tree does not carry. Six are intentional deferrals correctly marked, listed for auditor visibility.
+Twenty-three findings across six categories. Nine are hard blockers for shipped features (IPsec offload, VyOS op-mode integration, `NETIF_F_HW_ESP` advertisement). Eight are spec/code drift where the v3.0.0 API mandates a signature or symbol the tree does not carry. Six are intentional deferrals correctly marked, listed for auditor visibility.
 
-**[SPEC] CANONICAL SILICON REALITY (2026-08-01):** The shipping HW-offload dataplane is **CC-tree + kernel SW flowtable + manip-chain forwarding**. The FE-VM ehash HIT path (Fork-B) is **RETIRED/DEAD-END** — it never achieved a production HIT, is bounded by a ~1.5 Gbps DDR ceiling, and exists only as experimental diagnostic infrastructure. F-156/F-157/F-158 plus `fe_scaffold` plus dedicated TX FQ `0x2b9` proved the CC-match stage is not production-worthy. CC-tree scales to ~2000+ flows (32 software caps × 255 HW keys per node). All FE-VM ehash HIT path entries in this inventory are annotated as **retired/experimental** and are NOT production re-land targets. The CC-tree/SW-flowtable/manip-chain items remain the shipping re-land target.
+**CANONICAL SILICON REALITY (2026-08-01):** The shipping HW-offload dataplane is **CC-tree + kernel SW flowtable + manip-chain forwarding**. The FE-VM ehash HIT path (Fork-B) is **RETIRED/DEAD-END** — it never achieved a production HIT, is bounded by a ~1.5 Gbps DDR ceiling, and exists only as experimental diagnostic infrastructure. F-156/F-157/F-158 plus `fe_scaffold` plus dedicated TX FQ `0x2b9` proved the CC-match stage is not production-worthy. CC-tree scales to ~2000+ flows (32 software caps × 255 HW keys per node). All FE-VM ehash HIT path entries in this inventory are annotated as **retired/experimental** and are NOT production re-land targets. The CC-tree/SW-flowtable/manip-chain items remain the shipping re-land target.
 
-**[SPEC] CANONICAL SILICON REALITY (2026-08-05), SUPERSEDING the paragraph above:** (1) FE-VM ehash is **UN-RETIRED** (F-163, commit `f212c701`) — the deployed vendor `cdx.ko` classifies production flows via external-hash (`ExternalHashTableAddKey()`); this branch's key builder gained the vendor's leading PORT_ID byte (14-byte `union dpa_key`, `EKFC 0x801C0006`). (2) "CC-tree shipping" was never implemented in `ask.ko` (CR-007, `dd364494`) and the `cc_test` harness is architecturally broken (F-159–F-162: five vendor-verified register fixes, RX-silent within 17–30 frames vs `.106` vendor stack's 400+; `cc_test` to be retired). (3) "Proved the CC-match stage is not production-worthy" is overstated — F-165 (commit `e4f23948`) showed every prior arm test pointed the port at an empty scaffold, so the corrected chain has never been genuinely exercised. **Effect on this inventory: rows marked RETIRED on FE-VM grounds are re-land candidates again** (ehash is the only wired insert path and the near-term HIT candidate — T-M3-R retest pending); read "RETIRED" below as "FE-VM ehash path — un-retired 2026-08-05, no confirmed HIT, under re-validation." No dispatch path has a confirmed hardware HIT on this branch.
+**CANONICAL SILICON REALITY (2026-08-05), SUPERSEDING the paragraph above:** (1) FE-VM ehash is **UN-RETIRED** (F-163, commit `f212c701`) — the deployed vendor `cdx.ko` classifies production flows via external-hash (`ExternalHashTableAddKey()`); this branch's key builder gained the vendor's leading PORT_ID byte (14-byte `union dpa_key`, `EKFC 0x801C0006`). (2) "CC-tree shipping" was never implemented in `ask.ko` (CR-007, `dd364494`) and the `cc_test` harness is architecturally broken (F-159–F-162: five vendor-verified register fixes, RX-silent within 17–30 frames vs `.106` vendor stack's 400+; `cc_test` to be retired). (3) "Proved the CC-match stage is not production-worthy" is overstated — F-165 (commit `e4f23948`) showed every prior arm test pointed the port at an empty scaffold, so the corrected chain has never been genuinely exercised. **Effect on this inventory: rows marked RETIRED on FE-VM grounds are re-land candidates again** (ehash is the only wired insert path and the near-term HIT candidate — T-M3-R retest pending); read "RETIRED" below as "FE-VM ehash path — un-retired 2026-08-05, no confirmed HIT, under re-validation." No dispatch path has a confirmed hardware HIT on this branch.
 
-**[BUG] F-01** `ask_xfrm_state_add` returns success without installing an SA, which becomes silent packet loss the moment `NETIF_F_HW_ESP` is advertised.
+**Known defect: F-01** `ask_xfrm_state_add` returns success without installing an SA, which becomes silent packet loss the moment `NETIF_F_HW_ESP` is advertised.
 
 ### 1.1 Severity Definitions
 
@@ -46,11 +42,11 @@ ranks findings by cost-to-value ratio.
 
 ### 1.2 Current Branch State — P1–P3 closure reset out (2026-07-18)
 
-**[BUG] The entire P1–P3 remediation series was implemented, CI-failed, and reset off `dpaa1`.** On 2026-07-18 the Priority-1/2/3 fixes (§5) were committed as `4493ce8` (F-08 `fman_pcd_fe_verify`) → `ec61aa2` (P1: F-08/F-09/F-10/F-11/F-12/F-15) → `cb2ebbd` (P2: F-093/F-13/F-16/F-17/F-18/F-19 + type hygiene) → `28ed22d` (P3: F-01/F-02/F-07/F-20/F-21/F-22/F-23) → `9970745` (F-13 `sh`-init CI fix). Every CI run of the series failed in a cascade of escape-sequence bugs inside the `bin/ci-setup-kernel.sh` REPLACEMENT / base64-Python / heredoc fixup blocks that inject the C changes into the kernel tree: F-11 and F-12 Python `SyntaxError` (raw `\n`/`\t` in triple-quoted strings), F-088 forward-declaration + heredoc-marker collisions, a bash `syntax error` at line 449 (`\n` in a comment), the F093PY `\n`-inside-triple-quote fault, and finally `NameError: name 'sh' is not defined` in the F-13 edit (`sh` used before assignment). The nearest-green kernel still tripped the OOT-module builder guard `FATAL: …/linux-6.18.38/certs/signing_key.pem missing — MODULE_SIG_KEYS broken?` because `kernel/ask/oot-modules/ask/ci-build.sh:67` only switches to the headers-snapshot tree when `Module.symvers` is absent, not when only `certs/signing_key.pem` was wiped. The branch was reset to `73e39e9` (this doc's origin) to recover; `159752e` then added `bin/test-fixups.sh`, which decodes the REPLACEMENT block and every base64 Python blob and runs `bash -n` + `compile()` on them BEFORE any push — the missing pre-flight gate whose absence produced the cascade.
+**Known defect: The entire P1–P3 remediation series was implemented, CI-failed, and reset off `dpaa1`.** On 2026-07-18 the Priority-1/2/3 fixes (§5) were committed as `4493ce8` (F-08 `fman_pcd_fe_verify`) → `ec61aa2` (P1: F-08/F-09/F-10/F-11/F-12/F-15) → `cb2ebbd` (P2: F-093/F-13/F-16/F-17/F-18/F-19 + type hygiene) → `28ed22d` (P3: F-01/F-02/F-07/F-20/F-21/F-22/F-23) → `9970745` (F-13 `sh`-init CI fix). Every CI run of the series failed in a cascade of escape-sequence bugs inside the `bin/ci-setup-kernel.sh` REPLACEMENT / base64-Python / heredoc fixup blocks that inject the C changes into the kernel tree: F-11 and F-12 Python `SyntaxError` (raw `\n`/`\t` in triple-quoted strings), F-088 forward-declaration + heredoc-marker collisions, a bash `syntax error` at line 449 (`\n` in a comment), the F093PY `\n`-inside-triple-quote fault, and finally `NameError: name 'sh' is not defined` in the F-13 edit (`sh` used before assignment). The nearest-green kernel still tripped the OOT-module builder guard `FATAL: …/linux-6.18.38/certs/signing_key.pem missing — MODULE_SIG_KEYS broken?` because `kernel/ask/oot-modules/ask/ci-build.sh:67` only switches to the headers-snapshot tree when `Module.symvers` is absent, not when only `certs/signing_key.pem` was wiped. The branch was reset to `73e39e9` (this doc's origin) to recover; `159752e` then added `bin/test-fixups.sh`, which decodes the REPLACEMENT block and every base64 Python blob and runs `bash -n` + `compile()` on them BEFORE any push — the missing pre-flight gate whose absence produced the cascade.
 
-**[NOTE]** The orphaned closure commits (`4493ce8`, `ec61aa2`, `cb2ebbd`, `28ed22d`, `9970745`) are NOT in the branch but remain reachable via `git reflog` / `git cherry-pick` (not yet garbage-collected). The design and code for every P1–P3 finding are therefore recoverable — the reset unwound the *landing*, not the *work*. Re-land discipline: run `bin/test-fixups.sh` and confirm it passes before every push; land the OOT-builder snapshot-fallback broadening (switch to the snapshot whenever the source tree is missing ANY of `Module.symvers` / `scripts/sign-file` / `certs/signing_key.pem`, not only `Module.symvers`) in the same series so the `signing_key.pem` FATAL cannot recur.
+**Note:** The orphaned closure commits (`4493ce8`, `ec61aa2`, `cb2ebbd`, `28ed22d`, `9970745`) are NOT in the branch but remain reachable via `git reflog` / `git cherry-pick` (not yet garbage-collected). The design and code for every P1–P3 finding are therefore recoverable — the reset unwound the *landing*, not the *work*. Re-land discipline: run `bin/test-fixups.sh` and confirm it passes before every push; land the OOT-builder snapshot-fallback broadening (switch to the snapshot whenever the source tree is missing ANY of `Module.symvers` / `scripts/sign-file` / `certs/signing_key.pem`, not only `Module.symvers`) in the same series so the `signing_key.pem` FATAL cannot recur.
 
-**[SPEC]** Because the series was reset out, the authoritative status of every finding on `dpaa1` HEAD `9f67b56` is **open** — including F-08, which §2 previously marked resolved via `4493ce8`. Treat every row in §2 as fully open until the re-land is confirmed green in CI and merged into `dpaa1`. Section-level statuses in §3 that read "RESOLVED" describe the orphaned implementation, not the current branch.
+Because the series was reset out, the authoritative status of every finding on `dpaa1` HEAD `9f67b56` is **open** — including F-08, which §2 previously marked resolved via `4493ce8`. Treat every row in §2 as fully open until the re-land is confirmed green in CI and merged into `dpaa1`. Section-level statuses in §3 that read "RESOLVED" describe the orphaned implementation, not the current branch.
 
 ---
 
@@ -88,7 +84,7 @@ ranks findings by cost-to-value ratio.
 
 ### F-01 (CRITICAL): `ask_xfrm_state_add` returns success without installing SA
 
-**[BUG]**
+**Known defect:**
 
 **Location:** `kernel/ask/oot-modules/ask/ask_xfrm.c:12-25`
 
@@ -117,7 +113,6 @@ No CAAM Job Ring descriptor is built, no PDB is written, no SPI is programmed in
 
 ### F-02 (HIGH): `ask_caam.c` is 21-line init/exit stub
 
-**[SPEC]**
 
 **Location:** `kernel/ask/oot-modules/ask/ask_caam.c`
 
@@ -133,7 +128,6 @@ No CAAM Job Ring descriptor is built, no PDB is written, no SPI is programmed in
 
 ### F-03 (HIGH): `ask_neigh.c` is 21-line init/exit stub
 
-**[SPEC]**
 
 **Location:** `kernel/ask/oot-modules/ask/ask_neigh.c`
 
@@ -147,7 +141,6 @@ No CAAM Job Ring descriptor is built, no PDB is written, no SPI is programmed in
 
 ### F-04 (HIGH): `ask_op.c` is 21-line init/exit stub
 
-**[SPEC]**
 
 **Location:** `kernel/ask/oot-modules/ask/ask_op.c`
 
@@ -161,7 +154,6 @@ No CAAM Job Ring descriptor is built, no PDB is written, no SPI is programmed in
 
 ### F-05 (HIGH): `ask_stats.c` is 21-line init/exit stub
 
-**[SPEC]**
 
 **Location:** `kernel/ask/oot-modules/ask/ask_stats.c`
 
@@ -169,7 +161,7 @@ No CAAM Job Ring descriptor is built, no PDB is written, no SPI is programmed in
 
 **Impact:** `tc -s` on any offloaded flow reports zeros for silicon-forwarded packets, because the software counter does not increment on the CC-tree HIT path (which never touches `dpaa_eth_napi_poll`), and no reader reads the FMan CC per-key counters silicon is already computing. Also blocks M4 acceptance measurement.
 
-**[NOTE]** The original text referenced the FE-VM ehash HIT path, which is retired (§1). The CC-tree HIT path has the same observability gap: CC per-key counters are computed by silicon but never read back to the software flowtable.
+**Note:** The original text referenced the FE-VM ehash HIT path, which is retired (§1). The CC-tree HIT path has the same observability gap: CC per-key counters are computed by silicon but never read back to the software flowtable.
 
 **Fix:** Wire a 1 Hz workqueue that reads per-CC-key counters via F-17, applies them via `ask_flow_update_stats`.
 
@@ -177,7 +169,6 @@ No CAAM Job Ring descriptor is built, no PDB is written, no SPI is programmed in
 
 ### F-06 (HIGH): `ask_bridge.c` is 21-line init/exit stub
 
-**[SPEC]**
 
 **Location:** `kernel/ask/oot-modules/ask/ask_bridge.c`
 
@@ -191,7 +182,6 @@ No CAAM Job Ring descriptor is built, no PDB is written, no SPI is programmed in
 
 ### F-07 (HIGH): `xdo_dev_state_delete` callback does not exist
 
-**[SPEC]**
 
 **Location:** `kernel/ask/oot-modules/ask/ask_xfrm.c`
 
@@ -205,11 +195,10 @@ No CAAM Job Ring descriptor is built, no PDB is written, no SPI is programmed in
 
 ### F-08 (RETIRED — [ ] OPEN, impl reset out): `fman_pcd_fe_verify` — FE-VM diagnostic infra, not production re-land
 
-**[SPEC]** Status on `dpaa1` HEAD `9f67b56`: **OPEN.** The implementation described below landed in commit `4493ce8` but was reset off the branch (§1.2); `grep fman_pcd_fe_verify bin/ci-setup-kernel.sh` returns zero hits in the current tree. The account below documents the orphaned implementation for re-land.
+Status on `dpaa1` HEAD `9f67b56`: **OPEN.** The implementation described below landed in commit `4493ce8` but was reset off the branch (§1.2); `grep fman_pcd_fe_verify bin/ci-setup-kernel.sh` returns zero hits in the current tree. The account below documents the orphaned implementation for re-land.
 
-**[SPEC] CANONICAL SILICON REALITY (2026-08-01, SUPERSEDED 2026-08-05 — see §1's second CANONICAL note):** The FE-VM ehash HIT path (Fork-B) was marked RETIRED. **2026-08-05: un-retired (F-163); the corrected chain has never been genuinely tested (F-165).** This function (`fman_pcd_fe_verify`) validates FE descriptor layouts for a path that is again a re-land candidate.
+**CANONICAL SILICON REALITY (2026-08-01, SUPERSEDED 2026-08-05 — see §1's second CANONICAL note):** The FE-VM ehash HIT path (Fork-B) was marked RETIRED. **2026-08-05: un-retired (F-163); the corrected chain has never been genuinely tested (F-165).** This function (`fman_pcd_fe_verify`) validates FE descriptor layouts for a path that is again a re-land candidate.
 
-**[SPEC]**
 
 **Location:** `bin/ci-setup-kernel.sh` F-088 fixup (heredoc Python3, injects into `drivers/net/ethernet/freescale/fman/fman_pcd.c`). Commit `4493ce8` (2026-07-18).
 
@@ -219,19 +208,18 @@ No CAAM Job Ring descriptor is built, no PDB is written, no SPI is programmed in
 
 **Fix:** Land as a self-contained function that walks group AD, miss-AD, EXT_HASH words, each ENQ FE, EXIT singleton, FE_ENTER, and params page `+0x54`/`+0x58` against `§17.1` through `§17.6` tables. Refuse `fman_pcd_fe_engage` with `-EPROTO` on any mismatch. Expose as debugfs `fe_verify` for board sessions.
 
-**[NOTE]** Highest return on investment in this document for FE-VM diagnostic sessions. One board session saved pays for it in engineer-hours. However, with the FE-VM path retired, this function's value is limited to historical validation of descriptor layouts that may inform future CC-tree descriptor work.
+**Note:** Highest return on investment in this document for FE-VM diagnostic sessions. One board session saved pays for it in engineer-hours. However, with the FE-VM path retired, this function's value is limited to historical validation of descriptor layouts that may inform future CC-tree descriptor work.
 
 ---
 
 ### F-09 (MEDIUM): `dpaa_get_rx_default_fqid` absent from tree
 
-**[SPEC]**
 
 **Location:** Specified in `arch/fman-pcd-api-reference.md` v3.0.0 §14.2. Zero hits across `kernel/common/patches/board/*.patch`.
 
 **Impact:** Rule T8 (FQID direction validated at API boundary) is spec text only. Currently the RX default FQID is scraped by shell from `/sys/class/net/*/fqids` at engage time, or, in `0158`, read from params page `+0x0C` via an inline helper local to `fman_pcd.c`. Both are workarounds; neither is available to other builders.
 
-**[NOTE]** The FE-VM compose path that consumed this (F-15) is retired (§1). The function remains useful for CC-tree dispatch and general PCD FQID resolution.
+**Note:** The FE-VM compose path that consumed this (F-15) is retired (§1). The function remains useful for CC-tree dispatch and general PCD FQID resolution.
 
 **Fix:** Promote `fman_pcd_resolve_miss_fqid` (already in `0158:19-47`) to a `dpaa_get_rx_default_fqid(net_dev)` export, retype return to `fman_fqid_t` with direction tag `FMAN_FQ_DIR_RX_KERNEL`.
 
@@ -239,7 +227,6 @@ No CAAM Job Ring descriptor is built, no PDB is written, no SPI is programmed in
 
 ### F-10 (MEDIUM): `dpaa_get_rx_pcd_fqid_range` absent from tree
 
-**[SPEC]**
 
 **Location:** Specified in `arch/fman-pcd-api-reference.md` v3.0.0 §14.2. Zero hits.
 
@@ -251,9 +238,8 @@ No CAAM Job Ring descriptor is built, no PDB is written, no SPI is programmed in
 
 ### F-11 (RETIRED): `fman_pcd_fe_flow_add` uses `unsigned long enq_off` — FE-VM path, retired
 
-**[SPEC] CANONICAL SILICON REALITY (2026-08-01, SUPERSEDED 2026-08-05 — see §1's second CANONICAL note):** The FE-VM ehash HIT path (Fork-B) was marked RETIRED. **2026-08-05: un-retired (F-163); this function (`fman_pcd_fe_flow_add`) is on the only currently-wired insert path and is a re-land candidate again.** ~~The CC-tree flow-add path (`fman_cc_key_insert`) is the shipping equivalent~~ (CC-tree insert path deleted from `ask.ko` per CR-007; harness broken per F-159–F-162).
+**CANONICAL SILICON REALITY (2026-08-01, SUPERSEDED 2026-08-05 — see §1's second CANONICAL note):** The FE-VM ehash HIT path (Fork-B) was marked RETIRED. **2026-08-05: un-retired (F-163); this function (`fman_pcd_fe_flow_add`) is on the only currently-wired insert path and is a re-land candidate again.** ~~The CC-tree flow-add path (`fman_cc_key_insert`) is the shipping equivalent~~ (CC-tree insert path deleted from `ask.ko` per CR-007; harness broken per F-159–F-162).
 
-**[SPEC]**
 
 **Location:** `kernel/common/patches/board/0153-fman-pcd-fe-engage-api.patch:72`
 
@@ -268,15 +254,14 @@ int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,
 
 **Fix:** Retype to `const struct fman_pcd_fe_flow_action *action`. Materialize the action as the flow's result/context pair per §17.5. Two callers to update.
 
-**[NOTE]** This fix is retained for historical completeness but is NOT prioritized for re-land. The FE-VM path is retired; the CC-tree path (`fman_cc_key_insert`) is the production flow-add API.
+**Note:** This fix is retained for historical completeness but is NOT prioritized for re-land. The FE-VM path is retired; the CC-tree path (`fman_cc_key_insert`) is the production flow-add API.
 
 ---
 
 ### F-12 (RETIRED): `fman_pcd_fe_context_build` writes DDR through `void __iomem *` — FE-VM path, retired
 
-**[SPEC] CANONICAL SILICON REALITY (2026-08-01, SUPERSEDED 2026-08-05 — see §1's second CANONICAL note):** The FE-VM ehash HIT path (Fork-B) was marked RETIRED. **2026-08-05: un-retired (F-163); this function is a re-land candidate again.**
+**CANONICAL SILICON REALITY (2026-08-01, SUPERSEDED 2026-08-05 — see §1's second CANONICAL note):** The FE-VM ehash HIT path (Fork-B) was marked RETIRED. **2026-08-05: un-retired (F-163); this function is a re-land candidate again.**
 
-**[SPEC]**
 
 **Location:** `kernel/common/patches/board/0135-fman-pcd-fe-context-build.patch:44`
 
@@ -290,13 +275,12 @@ int fman_pcd_fe_context_build(void __iomem *ctx, u16 offset, ...)
 
 **Fix:** Retype to `struct fman_ddr_region *ctx`. Body uses `cpu_to_be32` CPU stores at `ctx->cpu + offset`, not iowrite. One caller path (`0146-fman-pcd-fe-context-build-integration.patch`) to update in the same series.
 
-**[NOTE]** This fix is retained for historical completeness but is NOT prioritized for re-land. The FE-VM path is retired.
+**Note:** This fix is retained for historical completeness but is NOT prioritized for re-land. The FE-VM path is retired.
 
 ---
 
 ### F-13 (MEDIUM): `fman_pcd_kg_unbind_port` missing `port_id` parameter
 
-**[SPEC]**
 
 **Location:** `kernel/common/patches/board/0151-fman-pcd-kg-unbind-detach.patch:20`
 
@@ -315,7 +299,6 @@ int fman_pcd_kg_unbind_port(struct fman_pcd_kg_scheme *scheme)
 
 ### F-14 (MEDIUM): `fman_port_lookup_rx` typed `void *fm`
 
-**[SPEC]**
 
 **Location:** `drivers/net/ethernet/freescale/fman/fman_port.c` per spec §12 as-built note
 
@@ -327,9 +310,8 @@ int fman_pcd_kg_unbind_port(struct fman_pcd_kg_scheme *scheme)
 
 ### F-15 (RETIRED): Hardcoded `tx_fqid = 0x200` in FE-VM compose path — FE-VM path, retired
 
-**[SPEC] CANONICAL SILICON REALITY (2026-08-01, SUPERSEDED 2026-08-05 — see §1's second CANONICAL note):** The FE-VM ehash HIT path (Fork-B) was marked RETIRED. **2026-08-05: un-retired (F-163); the corrected chain has never been genuinely tested (F-165); this finding is a re-land candidate again.**
+**CANONICAL SILICON REALITY (2026-08-01, SUPERSEDED 2026-08-05 — see §1's second CANONICAL note):** The FE-VM ehash HIT path (Fork-B) was marked RETIRED. **2026-08-05: un-retired (F-163); the corrected chain has never been genuinely tested (F-165); this finding is a re-land candidate again.**
 
-**[SPEC]**
 
 **Location:** `kernel/common/patches/board/0158-fman-pcd-fqid-resolution-compose.patch:69`
 
@@ -343,13 +325,12 @@ const u32 tx_fqid       = 0x200;  /* TODO: dedicated offload TX FQ */
 
 **Fix:** Consume `dpaa_get_tx_fqid` (present per spec §14.2) or a dedicated offload TX FQ once F-09 lands. Same TODO comment references the fix.
 
-**[NOTE]** This fix is retained for historical completeness but is NOT prioritized for re-land. The FE-VM path is retired; the CC-tree path uses `fman_cc_key_insert` with its own TX FQ resolution.
+**Note:** This fix is retained for historical completeness but is NOT prioritized for re-land. The FE-VM path is retired; the CC-tree path uses `fman_cc_key_insert` with its own TX FQ resolution.
 
 ---
 
 ### F-16 (MEDIUM): `fman_pcd_kg_scheme_counter_read` absent
 
-**[SPEC]**
 
 **Location:** Specified in `arch/fman-pcd-api-reference.md` v3.0.0 §6. Zero hits.
 
@@ -361,7 +342,6 @@ const u32 tx_fqid       = 0x200;  /* TODO: dedicated offload TX FQ */
 
 ### F-17 (MEDIUM): `fman_cc_key_stats_get` absent
 
-**[SPEC]**
 
 **Location:** Specified in `arch/fman-pcd-api-reference.md` v3.0.0 §7. Zero hits.
 
@@ -373,7 +353,6 @@ const u32 tx_fqid       = 0x200;  /* TODO: dedicated offload TX FQ */
 
 ### F-18 (MEDIUM): `fman_policer_counters_get` absent
 
-**[SPEC]**
 
 **Location:** Specified in `arch/fman-pcd-api-reference.md` v3.0.0 §9. Zero hits.
 
@@ -385,7 +364,6 @@ const u32 tx_fqid       = 0x200;  /* TODO: dedicated offload TX FQ */
 
 ### F-19 (MEDIUM): `ASK_CMD_GET_MURAM` returns `-EOPNOTSUPP`
 
-**[SPEC]**
 
 **Location:** `kernel/ask/oot-modules/ask/ask_genl.c:108-112`
 
@@ -399,7 +377,6 @@ const u32 tx_fqid       = 0x200;  /* TODO: dedicated offload TX FQ */
 
 ### F-20 (MEDIUM): `ASK_CMD_SET_POLICER` returns `-EOPNOTSUPP`
 
-**[SPEC]**
 
 **Location:** `kernel/ask/oot-modules/ask/ask_genl.c:141-148`
 
@@ -411,7 +388,6 @@ const u32 tx_fqid       = 0x200;  /* TODO: dedicated offload TX FQ */
 
 ### F-21 (MEDIUM): `ASK_CMD_DUMP_SAS` returns `-EOPNOTSUPP`
 
-**[SPEC]**
 
 **Location:** `kernel/ask/oot-modules/ask/ask_genl.c:126-129`
 
@@ -423,7 +399,6 @@ const u32 tx_fqid       = 0x200;  /* TODO: dedicated offload TX FQ */
 
 ### F-22 (MEDIUM): `ASK_CMD_FLUSH_SAS` returns `-EOPNOTSUPP`
 
-**[SPEC]**
 
 **Location:** `kernel/ask/oot-modules/ask/ask_genl.c:138-141`
 
@@ -435,23 +410,23 @@ const u32 tx_fqid       = 0x200;  /* TODO: dedicated offload TX FQ */
 
 ### F-23 (RETIRED): `fman_pcd_fe_flow_stats_get` — FE-VM path, retired
 
-**[SPEC] CANONICAL SILICON REALITY (2026-08-01, SUPERSEDED 2026-08-05 — see §1's second CANONICAL note):** The FE-VM ehash HIT path (Fork-B) was marked RETIRED. **2026-08-05: un-retired (F-163); this function is a re-land candidate again.** The CC-tree equivalent is F-17 (`fman_cc_key_stats_get`).
+**CANONICAL SILICON REALITY (2026-08-01, SUPERSEDED 2026-08-05 — see §1's second CANONICAL note):** The FE-VM ehash HIT path (Fork-B) was marked RETIRED. **2026-08-05: un-retired (F-163); this function is a re-land candidate again.** The CC-tree equivalent is F-17 (`fman_cc_key_stats_get`).
 
-**[NOTE]**
+**Note:**
 
-**Location:** Specified in `arch/fman-pcd-api-reference.md` v3.0.0 §10.1 with `[?]` marker. Zero hits.
+**Location:** Specified in `arch/fman-pcd-api-reference.md` v3.0.0 §10.1 with unverified marker. Zero hits.
 
 **Impact:** Reserved for M4 monitoring milestone. Signature is fixed in spec so the conntrack-sync consumer can be written against it. No blocker today because M4 has not started.
 
 **Fix:** Land the header declaration returning `-ENOSYS` in the M4 base patch so callers can compile against it. Real body ships with the monitor-buffer DDR allocation extension to flow-add/del.
 
-**[NOTE]** This fix is retained for historical completeness but is NOT prioritized for re-land. The FE-VM path is retired; use F-17 (`fman_cc_key_stats_get`) for CC-tree per-key stats.
+**Note:** This fix is retained for historical completeness but is NOT prioritized for re-land. The FE-VM path is retired; use F-17 (`fman_cc_key_stats_get`) for CC-tree per-key stats.
 
 ---
 
 ## 4. Intentional No-Ops Correctly Marked (Auditor Note)
 
-**[NOTE]** For completeness so future review does not flag these:
+**Note:** For completeness so future review does not flag these:
 
 - `FLOW_ACTION_MANGLE` treated as no-op in `ask_flow_offload.c:907`. Header rewrite fidelity deferred; removing breaks REDIRECT chaining.
 - `FLOW_ACTION_ADD` treated as no-op in `ask_flow_offload.c:908`. Same rationale.
@@ -464,7 +439,7 @@ const u32 tx_fqid       = 0x200;  /* TODO: dedicated offload TX FQ */
 
 ## 5. Prioritized Remediation Plan
 
-**[SPEC — updated 2026-08-05]** Ranked by cost-to-value ratio and dependency ordering. FE-VM ehash HIT path items (F-08, F-11, F-12, F-15, F-23) were marked RETIRED and excluded from the production re-land plan at 08-01 — **that exclusion is lifted (§1's second CANONICAL note): the ehash path is un-retired and these are re-land candidates again.**
+**Updated 2026-08-05:** Ranked by cost-to-value ratio and dependency ordering. FE-VM ehash HIT path items (F-08, F-11, F-12, F-15, F-23) were marked RETIRED and excluded from the production re-land plan at 08-01 — **that exclusion is lifted (§1's second CANONICAL note): the ehash path is un-retired and these are re-land candidates again.**
 
 ### Priority 1 — Before next board session
 
@@ -516,8 +491,8 @@ const u32 tx_fqid       = 0x200;  /* TODO: dedicated offload TX FQ */
 
 ## 6. Sign-Off
 
-**[NOTE]** Findings F-09, F-10, F-13, and F-14 close general PCD infrastructure gaps and cost fewer than 150 lines total. Recommend landing as a single series before further CC-tree board testing.
+**Note:** Findings F-09, F-10, F-13, and F-14 close general PCD infrastructure gaps and cost fewer than 150 lines total. Recommend landing as a single series before further CC-tree board testing.
 
-**[NOTE — updated 2026-08-05]** The FE-VM ehash HIT path items (F-08, F-11, F-12, F-15, F-23) were retired per the canonical silicon reality of 2026-08-01 — **superseded by §1's second CANONICAL note (2026-08-05): un-retired (F-163), never genuinely tested (F-165), re-land candidates again.**
+**Note (updated 2026-08-05):** The FE-VM ehash HIT path items (F-08, F-11, F-12, F-15, F-23) were retired per the canonical silicon reality of 2026-08-01 — **superseded by §1's second CANONICAL note (2026-08-05): un-retired (F-163), never genuinely tested (F-165), re-land candidates again.**
 
-**[SPEC]** The `arch/fman-pcd-api-reference.md` v3.0.0, `plans/ASK2-MASTER-PLAN.md`, and the `plans/DUAL-DATAPLANE.md` v1.2 milestone tracker should be cross-referenced against this inventory to ensure no finding contradicts a released gate claim.
+The `arch/fman-pcd-api-reference.md` v3.0.0, `plans/ASK2-MASTER-PLAN.md`, and the `plans/DUAL-DATAPLANE.md` v1.2 milestone tracker should be cross-referenced against this inventory to ensure no finding contradicts a released gate claim.

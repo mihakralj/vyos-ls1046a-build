@@ -1,106 +1,84 @@
-# How-to: Update firmware of the LS1046A board
+# How-To: Update Boot Firmware on the LS1046A Router
 
-The primary source of truth for the Mono firmware is the [LS1046A board development kit - flashing-firmware](https://docs.mono.si/gateway-development-kit/flashing-firmware). This documentation builds on this foundation, and addresses the quirks.
+Official Mono firmware releases and baseline flashing notes live in the [Mono Gateway Development Kit firmware guide](https://docs.mono.si/gateway-development-kit/flashing-firmware). This guide explains how firmware partitions map onto the board, why VyOS cares about what sits in `mtd2` and `mtd3`, and how to update both flash chips without locking yourself out.
 
-\*\*\* WARNING: ONLY UPDATE THE FIRMWARE ON ONE STORAGE DEVICE AT A TIME \*\*\*
+> [!CAUTION]
+> **Two Non-Negotiable Rules Before Touching Flash**
+> 1. **Update only one storage device (`eMMC` or `NOR`) per boot.**
+> 2. **Never overwrite the storage device you just booted from.**
+>
+> Violating both rules at once leaves neither chip bootable ("soft-bricked"), forcing recovery over a JTAG probe or an RMA return. Follow the ping-pong sequence in [Chapter 3](#3-the-firmware-update-process) and you always keep a working bootloader one DIP-switch flip away.
 
-\*\*\* WARNING: NEVER UPDATE THE DEVICE YOU USED TO BOOT \*\*\*
-
->**WARNING:** Failure to follow this guidance may result in the soft *'bricking'* of your device. Recovery from a *'bricked'* state requires either: additional hardware like a JTAG programmer, OR returning the device to Mono to rebuild. To avoid a bad outcome - **follow these two rules!**
+For engineering guardrails around QSPI flash access from inside Linux, see [`plans/FIRMWARE.md`](plans/FIRMWARE.md). To inspect your currently running firmware and FMan microcode without changing anything, run `sudo firmware-check` ([`HWCTL.md`](HWCTL.md)).
 
 ---
 
 # 1. Overview
 
-Updating the firmware of your LS1046A board is ***not*** essential.
+You do **not** have to flash new board firmware just to run VyOS Frontier; every shipped board already carries FMan microcode `210.10.1` in NOR. Updating firmware is worthwhile when you want Mono's newer Recovery Linux environment, quieter TF-A/U-Boot boot banners, GPIO power-off support, and the signed `firmware` update tool.
 
-However, updating your firmware provides the significant benefits of Mono's continued firmware development. This includes: useful helper tools, functionality, bug-fixes, polish, and suppresses the verbose `INFO` logging seen at boot on the shipped firmware. For highlights, see: [§1.1](#11-Major-firmware-changes) 
-
-The majority of the Mono firmware code is available and may be explored in the associated [meta-mono](https://github.com/we-are-mono/meta-mono/tree/master) repo, but excludes the (licensed NXP-proprietary) microcode injected at build-time. Final Mono firmware releases are available separately at [firmware.mono.si](https://firmware.mono.si/), see: [§2.4.4](#244-offline-update-requirements)
+Mono's open-source Yocto layers live in [`we-are-mono/meta-mono`](https://github.com/we-are-mono/meta-mono/tree/master) (excluding NXP's proprietary FMan microcode binary, which is injected at build time under NXP EULA). Compiled firmware artifacts publish at [`firmware.mono.si`](https://firmware.mono.si/).
 
 ## 1.1 Major firmware changes
 
-For the full detailed changelog, see: [we-are-mono/CHANGELOG.md](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md). 
-
-#### **Highlights include:**
-
-- Addition of the `firmware` update validator & helper - [2026-03-30](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-03-30--add-firmware-management-tool-and-calver-versioning)
-
-	- Detects boot medium - [2026-04-11](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-04-11--add-boot-medium-detection-and-simplify-firmware-update-tool)
-
-	- Adds --usb PATH & auto RO mount - [2026-04-18](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-04-18--add-usb-firmware-update-path)
-
-	- Adds --preserve-env option to retain U-boot env args - [2026-04-18](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-04-18--default-firmware-update-to-full-rewrite-add---preserve-env)
-
-	- Adds --url arg for local HTTP/TFTP firmware staging - [2026-06-12](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-04-18--add-usb-firmware-update-path)
-
-- Reversion of the cosmetic `udev` port remapping - [2026-03-28](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-03-28--remove-fman-ethernet-alias-ordering-patch-and-dt-aliases) - see also [HARDWARE.md](HARDWARE.md#3-network-port-layout)
-
-- Enables Power-off/halt via GPIO functionality - [2026-04-15](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-04-15--add-usb-storage-support-gpio-poweroff-and-fix-regressions)
-
-- Adds: [Firmware signing](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-03-30--add-optional-ecdsa-p-256-signing-for-firmware-images); [USB mass storage](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-04-15--add-usb-storage-support-gpio-poweroff-and-fix-regressions); [IPv6 DNS](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-06-13--security-review-follow-ups-supply-chain-pinning-cve-scanning); [vim-tiny + coloured PS1](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-06-13--recovery-ux-polish-colored-prompt-vim-tiny-firmware-tool-output)
-
-- Fixes: [Fix eMMC recovery](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-03-28--split-u-boot-environment-for-qspi-and-emmc-boot-media); [Fix LED](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-02-06--fix-package-name-collision-for-debapt-backends-5); [Fix FAT32 USB](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-04-18--add-usb-firmware-update-path); [Fix RTC](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-04-11--harden-firmware-security-fix-rtc-improve-build-quality)
+Full upstream release notes live in [`we-are-mono/meta-mono/CHANGELOG.md`](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md). Key milestones affecting VyOS operators:
+- **`firmware` validator and flasher utility** ([`2026-03-30`](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-03-30--add-firmware-management-tool-and-calver-versioning)): added ECDSA P-256 signature verification, automatic active-boot-medium detection ([`2026-04-11`](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-04-11--add-boot-medium-detection-and-simplify-firmware-update-tool)), `--usb` and `--preserve-env` ([`2026-04-18`](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-04-18--add-usb-firmware-update-path)), and `--url` HTTP/TFTP staging (`2026-06-12`).
+- **Removal of firmware-level `udev`/DT Ethernet alias remapping** ([`2026-03-28`](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-03-28--remove-fman-ethernet-alias-ordering-patch-and-dt-aliases)): Recovery Linux now exposes raw FMan probe order (`1, 2, 0, 3, 4`), while VyOS maps ports `eth0..eth4` left-to-right in userspace ([`HARDWARE.md`](HARDWARE.md#3-network-port-layout)).
+- **GPIO power-off, RTC & USB storage fixes** ([`2026-04-11`](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-04-11--harden-firmware-security-fix-rtc-improve-build-quality), [`2026-04-15`](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-04-15--add-usb-storage-support-gpio-poweroff-and-fix-regressions)): fixed FAT32 USB mounting in Recovery, PCF2131 RTC handling, and clean GPIO halt.
+- **Recovery UX & DNS polish** ([`2026-06-13`](https://github.com/we-are-mono/meta-mono/blob/master/CHANGELOG.md#2026-06-13--recovery-ux-polish-colored-prompt-vim-tiny-firmware-tool-output)): added IPv6 DNS support, `vim-tiny`, and a distinct shell prompt so you can tell updated Recovery apart from factory Recovery at a glance.
 
 ---
 
 # 2. Requirements
 
-**Before updating the firmware – read this chapter carefully.**
-
-This chapter covers what you will ***need***, and what you ***need to know*.**
-
-The ***next*** chapter provides a walk-through of the update process itself.
+Read this chapter once before removing the lid. Knowing which U-Boot environment variables you want to preserve and which RJ45 jack Recovery Linux calls `eth1` prevents every common misstep.
 
 ## 2.1 Physical preparation
 
-All methods to perform firmware updates will require access to the small dip-switch on the main PCB. To access this, first remove the 4x T10 Torx screws and gently remove the clear plastic lid. For a visual guide see: [Mono's disassembly instructions](https://docs.mono.si/gateway-development-kit/hardware-description#disassembly-instructions)
+Flashing both chips requires flipping the PCB boot DIP switch between **NOR** and **eMMC**. Unscrew the four **T10 Torx** screws on the top cover and lift the acrylic lid gently; see Mono's [visual disassembly guide](https://docs.mono.si/gateway-development-kit/hardware-description#disassembly-instructions).
 
 ## 2.2 Firmware release files
 
-The firmware files available in each release from [firmware.mono.si](https://firmware.mono.si/) are listed below, along with their intended usage.
+Each release bundle on [`firmware.mono.si`](https://firmware.mono.si/) publishes seven artifacts (verified with Mono's ECDSA P-256 public key):
 
->**NOTE:** Depending on how you intend to update your firmware (see: [§2.4](#24-firmware-update-requirements)), you may never interact with these files directly.
-
-```bash
-firmware-emmc-gateway-dk.bin		# 'eMMC' eSDHC firmware
-firmware-emmc-gateway-dk.bin.sig	# Sig used to validate 'eMMC' firmware
-firmware-qspi-gateway-dk.bin		# 'NOR' qspi flash firmware
-firmware-qspi-gateway-dk.bin.sig	# Sig used to validate 'NOR' firmware
-firmware-signing.pub				# Mono public signing key used in validation
-uboot-emmc-gateway-dk.env			# Default 'eMMC' U-Boot environment variables
-uboot-qspi-gateway-dk.env			# Default 'NOR' U-Boot environment variables
+```text
+firmware-emmc-gateway-dk.bin       # Complete eMMC boot/recovery firmware image
+firmware-emmc-gateway-dk.bin.sig   # ECDSA P-256 signature for eMMC image
+firmware-qspi-gateway-dk.bin       # Complete QSPI NOR flash firmware image
+firmware-qspi-gateway-dk.bin.sig   # ECDSA P-256 signature for QSPI NOR image
+firmware-signing.pub               # Mono public verification key
+uboot-emmc-gateway-dk.env          # Default eMMC U-Boot environment template
+uboot-qspi-gateway-dk.env          # Default QSPI NOR U-Boot environment template
 ```
-
->**NOTE:** Firmware is now signed using the Mono ECDSA P-256 private key, and validated against the provided public key during the integrity-check of the `*.bin` firmware images.
 
 ### 2.2.1 Firmware structure
 
-Firmware is not monolithic, and it is helpful to understanding both what is 'in' firmware, and how it is practically used. Taking the NOR firmware as an example, this has the below structure, where RO = Read-only, and RW = Read/write.
+Board firmware is a partitioned flash layout rather than a single opaque binary. On the `64 MiB` Micron `MT25QU512A` QSPI NOR chip ([`board/dtb/mono-gateway-dk.dts`](board/dtb/mono-gateway-dk.dts)), VyOS enumerates `/proc/mtd` as follows:
 
-| Block | Offset (MB) | Offset(hex) | Component                            | RO/RW |
-| ----- | ----------- | ----------- | ------------------------------------ | ----- |
-| mtd0  | 0           | 0x000000    | Reset codeword (RCW)+ BL2 bootloader | RO    |
-| mtd1  | 1           | 0x000000    | U-boot binary                        | RO    |
-| mtd2  | 3           | 0x000000    | U-boot-env - environment variables   | RW    |
-| mtd3  | 4           | 0x000000    | Fman microcode (v210.10.1)           | RO    |
-| mtd4  | 5           | 0x000000    | Device tree (Recovery)               | RO    |
-| mtd5  | 6           | 0x000000    | Backup/reserved                      | RO    |
-| mtd6  | 10          | 0x000000    | Kernel+initramfs (Recovery)          | RO    |
+| VyOS MTD | Offset (MiB) | Offset (Hex) | Size | Label & Payload | Access |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `mtd0` | `0 MiB` | `0x00000000` | `1 MiB` | `rcw-bl2`: Reset Configuration Word (RCW) + TF-A `BL2` | RO |
+| `mtd1` | `1 MiB` | `0x00100000` | `2 MiB` | `uboot`: U-Boot + TF-A `BL31` payload | RO |
+| `mtd2` | `3 MiB` | `0x00300000` | `1 MiB` | `uboot-env`: U-Boot environment (`8 KiB` CRC block; `fw_setenv` target) | **RW** |
+| `mtd3` | `4 MiB` | `0x00400000` | `1 MiB` | `fman-ucode`: NXP FMan v3 microcode (`210.10.1` QEF container) | RO |
+| `mtd4` | `5 MiB` | `0x00500000` | `1 MiB` | `recovery-dtb`: Device tree for Recovery Linux | RO |
+| `mtd5` | `6 MiB` | `0x00600000` | `4 MiB` | `backup`: Reserved backup slot | RO |
+| `mtd6` | `10 MiB` | `0x00a00000` | `22 MiB` | `kernel-initramfs`: Recovery Linux kernel + RAM rootfs | RO |
+| `mtd7` | `32 MiB` | `0x02000000` | `32 MiB` | `unallocated`: Upper half of the `64 MiB` NOR flash | RO |
 
-**Succinctly:** 
-- mtd0-2: Configures, initialises and boots the hardware
-- mtd3: Unlocks the HW-offloading capabilities of the LS1046A SoC, see: [HW-OFFLOADING.md](HW-OFFLOADING.md)
-- mtd4-6: Provides the 'Recovery Linux' ramfs environment
+*(Note: Some older Recovery Linux DTBs index `mtd` starting at `1`, shifting `uboot-env` to `/dev/mtd3` inside Recovery while VyOS maps it to `/dev/mtd2`. Always let `firmware update` or VyOS `fw_setenv` address partitions by their matched config rather than guessing raw `/dev/mtdN` numbers!)*
+
+In functional terms:
+- **`mtd0`..`mtd2`** initialize clocks, DDR4, SerDes lanes, and U-Boot's boot script (`bootcmd`).
+- **`mtd3`** loads FMan microcode `210.10.1`, unlocking Parse-Classify-Distribute (PCD) hardware offload ([`HW-OFFLOADING.md`](HW-OFFLOADING.md)).
+- **`mtd4`..`mtd6`** boot the standalone Recovery Linux rescue environment (`run recovery`).
 
 ### 2.2.2 Board serial number
 
-Serial numbers for LS1046A boards units of the form `MT-R01A-0326-0XXXX` where `XXXX` indicates position in the initial 1000 units.
+Production serial numbers follow `MT-R01A-0326-0XXXX` and sit in the ID EEPROM at `0x50` on `/dev/i2c-3`. From VyOS, read yours without opening the case:
 
-The serial number can be pulled from EEPROM using the following python snippet:
-
-```python
-sudo python3 - <<"EOF"
+```bash
+sudo python3 - <<'EOF'
 import os, fcntl
 fd = os.open("/dev/i2c-3", os.O_RDWR)
 fcntl.ioctl(fd, 0x0706, 0x50)
@@ -109,506 +87,165 @@ print(os.read(fd, 64).split(b"\x00")[0].decode())
 EOF
 ```
 
-Other methods for obtaining this info can be found in the official Mono docs, see: [getting started](https://docs.mono.si/gateway-development-kit/getting-started#reading-serial-number-and-mac-addresses-from-eeprom)
+Additional EEPROM MAC/serial recipes appear in Mono's [getting started guide](https://docs.mono.si/gateway-development-kit/getting-started#reading-serial-number-and-mac-addresses-from-eeprom).
 
 ## 2.3 (All methods) Common requirements
 
-**Have:**
-- 1x USB-C cable (for serial console)
-- 1x ethernet cable (to connect to an existing network / router / ISP gateway)
-- (If required) Backed-up U-boot environment variables, see - [§2.4.1](#241-u-boot-environment-variables)
-
-**Know:**
-- How to get into the 'Recovery Linux' environment, see: [§2.3.1](#231-recovery-linux-101) or [getting started](https://docs.mono.si/gateway-development-kit/getting-started#first-boot)).
-- How to use the serial console, see: [§2.3.2](#232-serial-console-101) or [getting started](https://docs.mono.si/gateway-development-kit/getting-started#first-boot)).
-- Which port/interface you plugged the ethernet cable into - see [HARDWARE.md](HARDWARE.md#31-as-shipped-with-cosmetic-correction-applied)
-- How the boot process works, see: [HARDWARE.md](HARDWARE.md#2-boot-chain)
-- The private IP range used by your local connected network (e.g. IPv4 192.168.0.0/24, or 10.0.0.0/24 etc)
-- The IP of your upstream router / modem (e.g. 192.168.0.1/24, or 10.0.0.1/24, etc)
-- Your DNS server IP (only if different to your existing router e.g. a PiHole or simila, see - [§2.3.3](#233-custom-dns-101))
-- How to debug network issues from the Linux CLI with `ip`, `ping` & `nslookup`
+Have ready on your bench:
+- **USB-C serial cable** connected to the board's console port (`115200 8N1`).
+- **Ethernet cable** from one of the board's 1G RJ45 ports (`eth0`..`eth2`) to an upstream LAN switch/router with internet (or local HTTP/USB staging).
+- **Your LAN subnet, gateway IP, and DNS IP** (plus a backup of U-Boot environment variables if keeping an installed OS; see [`§2.4.1`](#241-u-boot-environment-variables)).
 
 ### 2.3.1 'Recovery Linux' 101
 
-This is the small read-only linux environment that exists to enable firmware updates, and device recovery. It is part of the firmware image, as shown in [§2.2.1](#221-firmware-structure)
-
-**To access the 'Recovery Linux':**
-
-1) Power on
-2) Wait until prompted
-3) Press any key to interrupt boot
-4) Type `run recovery` + press `Enter` 
-5) Login as `root` (no password)
+To enter the RAM-resident Recovery Linux shell from either boot flash:
+1. Power on the board with your serial terminal open.
+2. Press any key during the U-Boot countdown to stop at `=>`.
+3. Run `run recovery` and press `Enter`.
+4. Log in as **`root`** (no password).
 
 ### 2.3.2 Serial console 101
 
-On Windows, use [Putty](https://www.chiark.greenend.org.uk/~sgtatham/putty/latest.html): 
-Select connection type `serial`, speed `11520`, and serial line `COM1`. NB: If in doubt, check Windows Device Manager for the correct COM# port number.
-
-On Linux, open a terminal and use `tio`:
-```bash
-ls /dev/ttyUSB*				# Find the right ttyUSB device, usually /dev/ttyUSB0
-
-tio /dev/ttyUSB0			# Opens the required serial port 
-```
+- **Linux / macOS:** Identify `/dev/ttyUSB0` (or `/dev/cu.usbserial-*`) and open `tio -b 115200 /dev/ttyUSB0` (or `screen /dev/ttyUSB0 115200`).
+- **Windows:** Open [PuTTY](https://www.chiark.greenend.org.uk/~sgtatham/putty/latest.html), choose **Serial**, set Serial line to the COM port listed in Device Manager, and set Speed to **`115200`** (`8N1`, flow control `None`).
 
 ### 2.3.3 Custom DNS 101
 
-If you have a custom DNS setup, e.g. using a PiHole at `192.168.1.254`, ensure you define this DNS server in `/etc/resolv.conf`. 
+If configuring a static IP in Recovery Linux or running behind a local resolver (such as Pi-hole at `192.168.1.254`), append a nameserver line to `/etc/resolv.conf` and test resolution before calling `firmware update`:
 
-Additional nameservers should follow the format of any existing default entries
 ```bash
-cat /etc/resolv.conf	# Check the format used in your firmware version
-
-echo 'nameserver 192.168.1.254 pihole' >> /etc/resolv.conf		# Adds pihole DNS
-
-nslookup google.com		# Check DNS resolution works
+cat /etc/resolv.conf
+echo 'nameserver 192.168.1.254' >> /etc/resolv.conf
+nslookup firmware.mono.si
 ```
 
 ## 2.4 Firmware update requirements
 
-There are four\* main methods to update the firmware of the LS1046A board:
+Four supported paths exist depending on your starting firmware version:
+1. **`mono-imager` (Guided CLI tool):** Interactive community automation ([`HAHermsen/mono-imager`](https://github.com/HAHermsen/mono-imager)); see [`§3.1`](#31-using-mono-imager).
+2. **`Legacy` manual bootstrap (Required once on early factory firmware):** First-batch factory Recovery Linux predates the `firmware` CLI helper, so you flash eMMC once via `curl` + `dd`, boot into the newly updated eMMC Recovery, and then use `firmware update` to flash NOR; see [`§2.4.2`](#242-legacy-update-requirements) and [`§3.2`](#32-legacy-method).
+3. **`Normal` online update (Recommended once `firmware` helper is present):** Uses `firmware update --preserve-env` directly against `firmware.mono.si`; see [`§2.4.3`](#243-normal-update-requirements) and [`§3.3`](#33-normal-method-using-firmware-helper).
+4. **`Offline` staged update:** Uses `firmware update --usb`, `--url`, or `--from` on air-gapped benches; see [`§2.4.4`](#244-offline-update-requirements) and [`§3.4`](#34-offline-method).
 
-This section will cover pre-requisites and requirements for each method. 
-
->**NOTE:** If performing the update for the first time you ***MUST*** use the 'Legacy' method. 
-
-1) ***'Legacy'*** – (1st time) Manual updating via standard Linux CLI tools - `ip`, `curl`, `dd`, `flashcp`, see: [§2.4.2](#242-legacy-update-requirements)
-
-2) ***'Normal'*** – (Recommended) Using the new `firmware` helper, and the latest [firmware.mono.si](https://firmware.mono.si/)  firmware, see: [§2.4.3](#243-normal-update-requirements)
-
-3) ***'Offline'*** – (Advanced) Using the new `firmware` helper, with locally staged firmware - e.g. via USB, TFTP, local HTTP server, see: [§2.4.4](#244-offline-update-requirements)
-
-4) ***'Mono Imager'*** – See: [mono-imager](https://github.com/HAHermsen/mono-imager)
-
->\***NOTE:** Semi-hosting via JTAG debugger provides a further option of last resort which is also used to enable the recovery of **'bricked'** (unbootable) devices. This is out of scope for this guide. If required, see other community resources: e.g. [moshevds/mono-gateway-uart-recovery](https://github.com/moshevds/mono-gateway-uart-recovery/tree/main) or seek help via the [Mono Discord](https://discord.com/invite/FGHJ3J5v5W). 
+*(Out-of-band UART/JTAG unbricking for completely dead boards is covered in [`moshevds/mono-gateway-uart-recovery`](https://github.com/moshevds/mono-gateway-uart-recovery/tree/main) and the [Mono Discord](https://discord.com/invite/FGHJ3J5v5W).)*
 
 ### 2.4.1 U-Boot environment variables
 
-These are located within the firmware at the 3 MB offset (see [§2.2.1](#221-firmware-structure)), and direct what OS U-Boot boots into after the hardware is initialised and initial boot self-tests have completed.
+> [!WARNING]
+> **Flashing NOR without preserving U-Boot environment variables resets `bootcmd` to factory OpenWrt defaults.** If you already have VyOS installed on eMMC, either pass `firmware update --preserve-env`, save your `printenv` output beforehand, or re-paste the VyOS `bootcmd` block from [`INSTALL.md`](INSTALL.md#manual-u-boot-environment-setup-recovery-fallback) afterward.
 
->**WARNING: If you have installed an OS (OPNsense, OpenWRT, VyOS) that you want to keep, ensure you have backed-up your U-boot environment variables before proceeding. By default, the firmware update process will reset these to default. This may leave you unable to boot into a previous installed OS**
-
->NOTE: If you are updating firmware, AND intend to re-install your OS, OR install a new one, you do not need to save these variables.
-
-There are two methods to save/retain the U-boot environment variables:
-
-#### A)  Manually copy your current variables to a text editor 
-
->**NOTE:** If updating firmware for the 1st time and/or using the 'legacy' method, this is your only option
-
-1) Power on
-2) Interrupt boot to drop into the U-boot prompt
-3) Enter `pri` + hit return
-4) Select and copy the output to a text editor
-5) Complete the firmware update process
-6) Return to U-boot prompt, type `setenv` + return
-7) Paste the variables form your text editor
-8) Save by typing `saveenv` + return
-
-#### B) Use the --preserve-env flag with the `firmware` helper using the 'Normal' method
-
-```bash
-firmware update --preserve-env			# Update firmware; retain U-Boot env vars
-```
+Two ways to preserve your boot environment:
+- **Option A (Works on every firmware version):** Stop at the U-Boot `=>` prompt before flashing, run `printenv`, copy the text into a local file, and restore variables with `setenv` + `saveenv` afterward if reset.
+- **Option B (`Normal` / `Offline` helper):** Pass `--preserve-env`:
+  ```bash
+  firmware update --preserve-env
+  ```
 
 ### 2.4.2 *'Legacy'* update requirements
 
->**NOTE:** **If performing the update for the first time - this is your only manual option**
-
-The 'legacy' method requires some awareness of some common linux CLI tools, as outlined below:
-```bash
-ip link set up <device>									# Brings up link
-ip link set up eth1										# e.g. for eth1
-
-ip address add <ip address/CIDR> dev <device>			# Sets IP address
-ip address add 10.0.0.200/24 dev eth1					# e.g. IP for eth1
-
-ip route add default via <router IP> dev <device>		# Sets default route
-ip route add default via 10.0.0.1 dev eth1				# e.g. route via eth1
-
-ping 8.8.8.8											# Test ping internet
-nslookup google.com										# Tests DNS lookup
-
-curl -u <user>:<password> -O <file location>			# Downloads file as <user>
-dd if=<image file> of=<device> bs=4096 skip=1 seek=1	# Writes image to device
-```
-
-You may note the `dd` command passes several additional arguments. These can be understood more clearly when read alongside the firmware structure shown in §2.2.1. 
+On early factory firmware lacking `/usr/sbin/firmware`, you bring up an RJ45 port manually in NOR Recovery Linux, fetch `firmware-emmc-gateway-dk.bin` with HTTP Basic Auth (`mono:<device-mac-lowercase>`), and write it to `/dev/mmcblk0` with `bs=4096 skip=1 seek=1`:
 
 ```bash
-...bs=4096 							# Write in 4kB chunks
-...skip=1  							# Skip reading the first N input blocks
-...seek=1 							# Skip writing the first N output blocks
+ip link set up eth1
+ip address add 10.0.0.200/24 dev eth1
+ip route add default via 10.0.0.1 dev eth1
+ping -c 2 8.8.8.8
+nslookup firmware.mono.si
+
+curl -fL -u mono:xx:xx:xx:xx:xx:xx -O https://firmware.mono.si/firmware-emmc-gateway-dk.bin
+dd if=firmware-emmc-gateway-dk.bin of=/dev/mmcblk0 bs=4096 skip=1 seek=1
+sync
 ```
-In short, the `dd` command skips reading and writing to the first offset position. This is because the *'Reset codeword (RCW)+ BL2 bootloader'* located at the mtd0 / 0MB offset remains unchanged between firmware versions. The usable RCW configuration is effectively fixed by the implemented PCB design.
 
-### 2.4.3 *'Normal'* Update requirements 
+Why `bs=4096 skip=1 seek=1`? On eMMC, the first `4 KiB` block (`0x0000..0x0fff`) holds the partition table header (MBR/GPT protective sector), while the LS1046A eSDHC boot ROM fetches RCW/PBL starting at byte `4096` (`0x1000`). Skipping block 0 updates the entire `4 KiB..32 MiB` firmware region without wiping the MBR/GPT header at LBA 0.
 
->**NOTE:** **When available - this is the recommended option.**
+### 2.4.3 *'Normal'* Update requirements
 
-By default, LS1046A board firmware updates are performed using the `firmware` helper application. This downloads, authenticates and verifies the firmware files prior to applying the firmware update. 
-
-No further preparation required - Move onto [§3](#3-the-firmware-update-process) to update your firmware.
+Once Recovery Linux includes the `firmware` utility (any `2026-03-30` or newer build), `firmware update` authenticates, downloads, verifies the ECDSA P-256 `.sig`, and flashes the inactive storage medium automatically. Proceed straight to [`§3.3`](#33-normal-method-using-firmware-helper).
 
 ### 2.4.4 *'Offline'* update requirements
 
->**NOTE:** This is ***not*** recommended, especially for the initial *'as-shipped'* firmware due to known issues (resolved in later firmware releases) with mounting FAT32 USB devices.
-
-To prepare to perform an *'offline'* firmware update, you must: 
-
-#### A) Obtain the firmware release files 
-
-Mono firmware can be obtained from [firmware.mono.si](https://firmware.mono.si/), using username: `mono`, and utilising a MAC address of your device, in the form `xx:xx:xx:xx:xx:xx` as the password. 
-
->**NOTE:** MAC addresses are noted on a physical sticker on the base of the unit, or can be found via use of the `ip address show` command within the 'Recovery Linux' environment.
-
-#### B) Stage firmware files in an accessible location
-
->**NOTE:** On the 'as-shipped' shipped firmware, known bugs will frustrate the use of USB drives. 
-
-**USB drive:**
-Move the firmware files onto a FAT32 formatted USB stick, either in the drive root or 'firmware/' folder. Insert the prepared USB drive into the middle USB-C slot on the LS1046A board Development kit. For a visual reference, see: [Mono's Port Description](https://docs.mono.si/gateway-development-kit/hardware-description#port-description)
-
->**NOTE:** The USB data port is USB-C. A USB-A to USB-C adaptor may be required.
-
-**Locally hosted web-server:**
-Firmware can also staged on a local web server, and retrieved via the same `curl` approach used in the 'Legacy' method. Make note of the URL for the staging location.
-
-With the firmware staged, move onto [§3](#3-the-firmware-update-process) to update your firmware.
+For air-gapped racks (avoid USB staging on `2026-02` factory firmware, whose Recovery kernel lacked FAT32 USB mass-storage modules):
+1. **Download artifacts** from [`firmware.mono.si`](https://firmware.mono.si/) using username **`mono`** and one of your router's hardware MAC addresses (`xx:xx:xx:xx:xx:xx`, printed on the bottom sticker or `ip link`) as the password.
+2. **Stage the files** either on a FAT32 USB stick (in `/` or `/firmware/`, plugged into the middle USB-C data port) or on a local HTTP server reachable from the bench LAN.
 
 ---
 
 # 3. The firmware update process
 
-\*\*\* WARNING: ONLY UPDATE THE FIRMWARE ON ONE STORAGE DEVICE AT A TIME \*\*\*
+Every safe update follows the same two-step ping-pong dance so the chip you booted from is never the chip being erased:
 
-\*\*\* WARNING: NEVER UPDATE THE DEVICE YOU USED TO BOOT \*\*\*
-
->**WARNING:** Failure to follow this guidance may result in the soft *'bricking'* of your device. Recovery from a *'bricked'* state requires either: additional hardware like a JTAG programmer, OR returning the device to Mono to rebuild. To avoid a bad outcome - **follow these two rules!
-
-### Update methods
-
->**NOTE:** If performing the update for the first time you ***MUST*** use the 'Legacy' method. 
-
-- Using `Mono-imager`, see: [§3.1](#31-using-mono-imager)
-
-- ***'Legacy'*** method, see: [§3.2](#32-legacy-method)
-
-- ***'Normal'*** method, see: [§3.3](#33-normal-method-using-firmware-helper)
-
-- ***'Offline'*** method, see: [§3.4](#34-offline-method)
+```mermaid
+flowchart LR
+    S1["1. DIP = NOR: Boot NOR Recovery"] --> S2["2. Flash eMMC (inactive medium)"]
+    S2 --> S3["3. Flip DIP = eMMC & Reboot"]
+    S3 --> S4["4. Boot eMMC Recovery (proves flash!)"]
+    S4 --> S5["5. Flash QSPI NOR (now inactive)"]
+    S5 --> S6["6. Flip DIP = NOR & Reboot"]
+```
 
 ## 3.1 Using `Mono-imager`
 
-This is the newest of the firmware update methods and aims to provide a streamlined and guided firmware update and OS installation process. **This should be your first choice in Firmware update methods**
-
-Full documentation for using `mono-imager` can be found in the [mono-imager](https://github.com/HAHermsen/mono-imager) GitHub repo.
+If you want a menu-driven wrapper that automates firmware updates and OS imaging over serial/network, see [`HAHermsen/mono-imager`](https://github.com/HAHermsen/mono-imager).
 
 ## 3.2 'Legacy' method
 
->**NOTE:** If performing the update for the first time you ***MUST*** use start here
+Use this path **once** if your NOR Recovery Linux is original factory firmware without the `firmware` command:
 
-**Before you start: - READ: [§2 Requirements](#2-requirements)**
-
-Ensure you have all the information you will need to complete this process.
-
-### START
-
->**STEP #1** Set the dip-switch on the PCB to 'NOR'
->**NOTE: (This is the default position) You are booting from NOR**
-
----
-
->**STEP #2** Power-on your device
-
----
-
->**STEP #3** When prompted, interrupt boot
-
----
-
->**STEP #4** Type `run recovery` + hit return
-
----
-
->**STEP #5** login as user `root` (no password)
-
----
-
->**STEP #6** Connect a network cable from your existing router to the LS1046A board
-
----
-
->**STEP #7** Using the commands outlined in [§2.4.2](#242-legacy-update-requirements) enable the interface you have used to connect the LS1046A board development kit, define an IP address, and default route.
-
-```bash
-# EXAMPLE: To config up eth1, with an IP of 10.0.0.200 with the 10.0.0.0/24 network, with your (existing router) at 10.0.0.1:
-
-ip link set up eth1										# set eth1 admin up
-ip address add 10.0.0.200/24 dev eth1					# add IP for eth1
-ip route add default via 10.0.0.1 dev eth1				# add route via eth1
-
-```
-
----
-
->**STEP #8** Test your connection:
-
-```bash
-ping 8.8.8.8											# Test ping internet
-nslookup google.com										# Tests DNS lookup
-```
----
-
->**STEP #9** Download firmware for eMMC, replacing `XX:XX:XX:XX:XX:XX` with your MAC (see sticker on base)
-```bash
-curl -ku mono:XX:XX:XX:XX:XX:XX -O https://firmware.mono.si/firmware-emmc-gateway-dk.bin 
-```
-
----
-
->**STEP #10** Flash the eMMC firmware
-
->\*\* **WARNING: If you have installed an OS (OPNsense, OpenWRT, VyOS) that you want to keep, ensure you have backed-up your U-boot environment variables before proceeding. The next operation will reset these, and may render your existing OS unbootable** \*\*
-
-```bash
-dd if=firmware-emmc-gateway-dk.bin of=/dev/mmcblk0 bs=4096 skip=1 seek=1 
-```
-
----
-
->**STEP #11** Flip the dip-switch on the PCB to 'eMMC'
->**NOTE: You will now boot from eMMC**
-
----
-
->**STEP #12** Reboot (from eMMC)
-
-```bash
-reboot
-```
-
----
-
->**STEP #13** Test eMMC boot works
-
-If it boots - eMMC flashed successfully, and you are 50% done. If you get no output, go back to STEP #1 and retry.
-
----
-
->**STEP #14** (now) Repeat steps #3 to #8 to setup your IP, test your connection and prepare to update the NOR flash.
->**NOTE:** You may note that the 'Recovery Linux' prompt looks different - this is expected
-
----
-
->**STEP #15** You can now use the new `firmware` helper to flash NOR
-
->\*\* **WARNING: If you have installed an OS (OPNsense, OpenWRT, VyOS) that you want to keep, ensure you have backed-up your U-boot environment variables before proceeding. The next operation will reset these, and may render your existing OS unbootable** \*\*
-
-```bash
-firmware update					# Update firmware; restore default U-Boot env vars
-
-firmware update --preserve-env	# Update firmware; preserve U-Boot env vars
-
-# Follow the prompts, and wait for the process to complete.
-``````
-
-\*\*\* DO NOT INTERRUPT THE PROCESS ONCE STARTED \*\*\*
-
----
-
->**STEP #16** Flip the dip-switch on the PCB back to 'NOR'
->**NOTE: You will now boot from NOR**
-
----
-
->**STEP #17** Reboot (from NOR)
-```bash
-reboot
-```
-
----
-
->**STEP #18** Test NOR boot works
-
-If it boots, then NOR flashed successfully. **You are 100% done.** 
-If you get no output, go back to step STEP #11 and retry.
-
----
-### FINISH!
-
----
+1. **Boot from NOR:** Confirm PCB DIP switch is on **NOR**, power on, stop U-Boot at `=>`, run `run recovery`, and log in as `root`.
+2. **Bring up network:** Configure your live RJ45 port (`udhcpc -i eth1` or static `ip addr add` / `ip route add` as in [`§2.4.2`](#242-legacy-update-requirements)), confirm `date -u` is current UTC (set with `date -u -s "YYYY-MM-DD HH:MM:SS"` if TLS rejects an epoch clock), and verify `nslookup firmware.mono.si`.
+3. **Download and flash eMMC** (replace `xx:xx:xx:xx:xx:xx` with your sticker MAC address; note this overwrites the `4 KiB..32 MiB` eMMC firmware area):
+   ```bash
+   curl -fL -u mono:xx:xx:xx:xx:xx:xx -O https://firmware.mono.si/firmware-emmc-gateway-dk.bin
+   dd if=firmware-emmc-gateway-dk.bin of=/dev/mmcblk0 bs=4096 skip=1 seek=1
+   sync
+   ```
+4. **Test the new eMMC firmware:** Power down or prepare to reboot, **flip the PCB DIP switch to `eMMC`**, boot, interrupt U-Boot, and run `run recovery`. If eMMC fails to boot, flip back to `NOR` (still untouched!) and repeat Step 3.
+5. **Flash QSPI NOR using the new `firmware` helper:** Now inside the updated eMMC Recovery Linux (remember port naming shifted to raw `1, 2, 0, 3, 4` per [`HARDWARE.md`](HARDWARE.md#32-the-hardware-order-as-enumerated-1-2-0-3-4)), bring up networking and run:
+   ```bash
+   firmware update --preserve-env   # or omit --preserve-env for a clean factory env
+   ```
+   Wait for completion without cutting power.
+6. **Return to NOR:** **Flip the PCB DIP switch back to `NOR`**, reboot, and confirm NOR U-Boot starts cleanly. If VyOS was already installed on eMMC, verify `sudo firmware-check` once booted.
 
 ## 3.3 'Normal' method (using `firmware` helper)
 
-**Before you start: - READ: [§2 Requirements](#2-requirements)**
+When NOR Recovery already includes the `firmware` CLI (`2026-03-30+`):
 
-Ensure you have all the information you will need to complete the process.
-
-### START
-
->**STEP #1** Set the dip-switch on the PCB to 'NOR'
->**NOTE: (This is the default position) You are booting from NOR**
-
----
-
->**STEP #2** Power-on your device
-
----
-
->**STEP #3** When prompted, interrupt boot
-
----
-
->**STEP #4** Type `run recovery` + hit return
-
----
-
->**STEP #5** login as user `root` (no password)
-
----
-
->**STEP #6** Connect a network cable from your existing router to the LS1046A board
-
----
-
->**STEP #7** Using the commands outlined in 2.3.2 enable the interface you have used to connect the LS1046A board development kit, define an IP address, and default route.
-
-```bash
-# EXAMPLE: To config up eth1, with an IP of 10.0.0.200 with the 10.0.0.0/24 network, with your (existing router) at 10.0.0.1:
-
-ip link set up eth1										# set eth1 admin up
-ip address add 10.0.0.200/24 dev eth1					# add IP for eth1
-ip route add default via 10.0.0.1 dev eth1				# add route via eth1
-```
-
----
-
->**STEP #8** Test your connection:
-
-```bash
-ping 8.8.8.8											# Test ping internet
-nslookup google.com										# Tests DNS lookup
-```
----
-
->**STEP #9** Use the `firmware` helper to flash eMMC
-
-\*\* **WARNING: If you have installed an OS (OPNsense, OpenWRT, VyOS) that you want to keep, ensure you have backed-up your U-boot environment variables before proceeding. The next operation will reset these, and may render your existing OS unbootable** \*\*
-
-```bash
-firmware update					# Update firmware; restore default U-Boot env vars
-
-firmware update --preserve-env	# Update firmware; preserve U-Boot env vars
-
-# Follow the prompts, and wait for the process to complete.
-```
-
-
----
-
->**STEP #10** Flip the dip-switch on the PCB to 'eMMC'
->**NOTE: You will now boot from eMMC**
-
----
-
->**STEP #11** Reboot (from eMMC)
-
-```bash
-reboot
-```
-
----
-
->**STEP #12** Test eMMC boot works
-
-If it boots - eMMC flashed successfully, and you are 50% done. If you get no output, go back to STEP #1 and retry.
-
----
-
->**STEP #13** (now) Repeat steps #3 to #8 to setup your IP, test your connection and prepare to update the NOR flash.
->**NOTE:** You may note that the 'Recovery Linux' prompt looks different - this is expected
-
----
-
->**STEP #14** You can now use the new `firmware` helper to flash NOR
-
-```bash
-firmware update					# Update firmware; restore default U-Boot env vars
-
-firmware update --preserve-env	# Update firmware; preserve U-Boot env vars
-
-# Follow the prompts, and wait for the process to complete.
-```
-
-\*\*\* DO NOT INTERRUPT THE PROCESS ONCE STARTED \*\*\*
-
----
-
->**STEP #15** Flip the dip-switch on the PCB back to 'NOR'
->**NOTE: You will now boot from NOR**
-
----
-
->**STEP #16** Reboot (from NOR)
-```bash
-reboot
-```
-
----
-
->**STEP #17** Test NOR boot works
-
-If it boots, then NOR flashed successfully. **You are 100% done.** 
-If you get no output, go back to step STEP #11 and retry.
-
----
-### FINISH!
-
----
+1. **Boot NOR Recovery:** Confirm DIP switch is on **NOR**, stop U-Boot, run `run recovery`, log in as `root`, and bring up networking (`udhcpc -i eth1` or static IP + DNS).
+2. **Update eMMC (inactive chip):**
+   ```bash
+   firmware update --preserve-env
+   ```
+3. **Flip and verify eMMC:** Flip the PCB DIP switch to **`eMMC`**, reboot, interrupt U-Boot, and enter `run recovery`. Confirm the new version boots cleanly (if not, flip back to `NOR` and retry).
+4. **Update QSPI NOR (now inactive):** Bring up networking inside eMMC Recovery and run:
+   ```bash
+   firmware update --preserve-env
+   ```
+   Do not interrupt power while NOR blocks erase and verify.
+5. **Return to NOR:** Flip the PCB DIP switch back to **`NOR`**, reboot into VyOS (or Recovery), and run `sudo firmware-check` to confirm both flash chips report matching firmware and `210.10.1` FMan microcode.
 
 ## 3.4 'Offline' method
 
-**Before you start: - READ: §2!** 
-
-Ensure you have all the information you will need to complete the process.
-
-This is a variation of the process shown in [§3.3](#33-normal-method-using-firmware-helper) with a singular modification in steps #9 + #14 which directs the `firmware` helper where to source the firmware `*.bin` files. 
-
->**NOTE:** For the full range of available options, run `firmware help`
+Follow the exact ping-pong sequence in [`§3.3`](#33-normal-method-using-firmware-helper), substituting your local artifact source at Steps 2 and 4 (`firmware help` lists all flags):
 
 ```bash
-# For firmware located on a FAT32 USB drive in / or /firmware/ use:
-firmware update --usb
+# From a FAT32 USB stick plugged into the USB-C data port (/ or /firmware/):
+firmware update --usb --preserve-env
 
-# For firmware located on a local webserver at URL use:
-firmware update --url URL
+# From a local HTTP/TFTP server on your bench LAN:
+firmware update --url http://192.168.1.10:8000/ --preserve-env
 
-# For firmware located locally at PATH [e.g. previously obtained via curl] use:
-firmware update --from PATH
+# From files already copied into /tmp in Recovery RAM:
+firmware update --from /tmp --preserve-env
 ```
-
-
 
 ## 3.5 Troubleshooting
 
-Some basic troubleshooting tips.
-
 ### 3.5.1 If ping fails
 
-1) Check your network cable is actually in eth1... 
+Run `ip -br link` (or `ip a show`). If the interface you configured shows `NO-CARRIER`, your cable sits in a different physical RJ45 jack because Recovery Linux enumerates copper ports left-to-right as **`eth1`, `eth2`, `eth0`** ([`HARDWARE.md`](HARDWARE.md#32-the-hardware-order-as-enumerated-1-2-0-3-4)). Move the IP configuration to the interface showing `LOWER_UP`, then check upstream firewall rules.
 
-```bash
-ip a show						# prints interface IPs, MACs, link state
-```
+### 3.5.2 If nslookup fails
 
-If your configured interface, e.g. `eth1` shows `no-carrier` - you've have likely configured another interface by mistake, and not the one with the network cable. For why this may happen, see: [HARDWARE.md](HARDWARE.md#31-as-shipped-with-cosmetic-correction-applied). Fix by moving the cable to the correct interface, at which point the `no-carrier` next to your configured interface will no longer be observed in the output of `ip a show`.
-
-2) Check any upstream firewall is not blocking/dropping traffic - if so, configure it accordingly.
-
-### 3.5.2 If nslookup fails:
-
-1) Ensure you have a working, accessible DNS server defined in `/etc/resolv.conf` and retry. For how to modify the local DNS configuration, see: [§2.3.3](FIRMWARE.md#233-custom-dns-101)
-
-2) Check any upstream firewall is not blocking/dropping traffic - if so, configure it accordingly.
+Inspect `/etc/resolv.conf` ([`§2.3.3`](#233-custom-dns-101)). Static IP configurations do not populate DNS resolvers automatically; add `nameserver 1.1.1.1` (or your LAN resolver) and re-test `nslookup firmware.mono.si`.

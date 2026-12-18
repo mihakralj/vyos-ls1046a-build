@@ -1,32 +1,24 @@
 # ASK2 Performance Modernization — cdx.ko-Class Direct QMan TX Fastpath
-**Version 1.0.0 · 2026-07-07 · HADS 1.0.0**
-
----
-
-## AI READING INSTRUCTION
-
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
+**Version 1.0.0 · 2026-07-07**
 
 ---
 
 ## 1. The Performance Gap
 
-**[SPEC]** Dual-board 10G SFP+ cross-connect (2026-07-07) established:
+Dual-board 10G SFP+ cross-connect (2026-07-07) established:
 
 | Metric | NXP ASK (.112, cdx.ko) | ASK2 (.185, ask.ko) | Gap |
 |--------|------------------------|---------------------|-----|
 | TX single-stream | 8.58 Gbps (peak 9.58) | 3.20 Gbps | 2.68× |
 | RX single-stream | 3.20 Gbps | 8.19 Gbps | 2.56× (ASK2 wins) |
 
-**[NOTE]** The RX gap favors ASK2 — mainline fsl_dpa has years of upstream NAPI/buffer-recycling optimizations that the NXP Advanced driver lacks. No RX changes needed. The TX gap is the focus of this plan.
+**Note:** The RX gap favors ASK2 — mainline fsl_dpa has years of upstream NAPI/buffer-recycling optimizations that the NXP Advanced driver lacks. No RX changes needed. The TX gap is the focus of this plan.
 
 ---
 
 ## 2. Root Cause: cdx.ko's Secret Sauce
 
-**[SPEC]** cdx.ko achieves 8.58 Gbps TX through a three-layer architecture that eliminates kernel software from the data path entirely:
+cdx.ko achieves 8.58 Gbps TX through a three-layer architecture that eliminates kernel software from the data path entirely:
 
 ### 2.1 Hardware Classification (FMan PCD ehash)
 
@@ -39,7 +31,7 @@ Each entry maps `{src_ip, dst_ip, proto, src_port, dst_port, port_id} → opcode
 
 ### 2.2 Hardware Opcode Chain (FMan Microcode)
 
-**[SPEC]** The FMan microcode (210.10.1, identical on both boards) executes an **opcode chain** stored in each ehash entry on HIT:
+The FMan microcode (210.10.1, identical on both boards) executes an **opcode chain** stored in each ehash entry on HIT:
 
 ```
 PREEMPTIVE_CHECKS_ON_PKT  → MTU validation, ingress policing
@@ -54,15 +46,15 @@ ENQUEUE_PKT               → hardware enqueue to QMan TX FQ
 
 ### 2.3 Hardware Enqueue (FMan → QMan → Wire)
 
-**[SPEC]** The `ENQUEUE_PKT` opcode contains the target QMan Frame Queue ID, MTU, buffer pool ID, and stats pointer in its operand. The FMan's internal enqueue unit reads these and performs the QMan enqueue in hardware — **no `qman_enqueue()` kernel call ever occurs in the fastpath.** The QMan delivers the frame to the egress port's channel/work-queue and it goes out the wire.
+The `ENQUEUE_PKT` opcode contains the target QMan Frame Queue ID, MTU, buffer pool ID, and stats pointer in its operand. The FMan's internal enqueue unit reads these and performs the QMan enqueue in hardware — **no `qman_enqueue()` kernel call ever occurs in the fastpath.** The QMan delivers the frame to the egress port's channel/work-queue and it goes out the wire.
 
-**[NOTE]** cdx.ko creates dedicated `DPAA_FWD_TX_QUEUES` FQs per Ethernet interface at init time (via `qman_create_fq` + `qman_init_fq` with SCHED scheduling to `eth_info->tx_channel_id + eth_info->tx_wq`). The FQID is stored in the ehash entry's enqueue params and used by the hardware `ENQUEUE_PKT` opcode.
+**Note:** cdx.ko creates dedicated `DPAA_FWD_TX_QUEUES` FQs per Ethernet interface at init time (via `qman_create_fq` + `qman_init_fq` with SCHED scheduling to `eth_info->tx_channel_id + eth_info->tx_wq`). The FQID is stored in the ehash entry's enqueue params and used by the hardware `ENQUEUE_PKT` opcode.
 
 ---
 
 ## 3. ASK2 Architecture — What We Already Have
 
-**[SPEC]** ASK2's AC_CC FE/ehash pipeline already provides the core classification+enqueue capability. The hardware infrastructure shipped in board patches is substantial:
+ASK2's AC_CC FE/ehash pipeline already provides the core classification+enqueue capability. The hardware infrastructure shipped in board patches is substantial:
 
 | Component | Patches | Status |
 |-----------|---------|--------|
@@ -78,13 +70,13 @@ ENQUEUE_PKT               → hardware enqueue to QMan TX FQ
 | FE flow insert (manual debugfs flow_add) | 0128 | PROVEN (6.65 Gbps HIT) |
 | Flow offload REPLACE/DESTROY (dormant) | ask_flow_offload.c | BUILT, awaiting trigger |
 
-**[NOTE]** The HIT path (manual `fe_flow add` → AC_CC engage) already achieves 6.65 Gbps single-stream (peak 8.67 Gbps) — within 8% of cdx.ko's peak. The remaining gap is: (a) automating the flow insert (nft flowtable → ask.ko REPLACE, being fixed now), and (b) adding the full opcode chain for L3/L4 forwarding (MANIP offload).
+**Note:** The HIT path (manual `fe_flow add` → AC_CC engage) already achieves 6.65 Gbps single-stream (peak 8.67 Gbps) — within 8% of cdx.ko's peak. The remaining gap is: (a) automating the flow insert (nft flowtable → ask.ko REPLACE, being fixed now), and (b) adding the full opcode chain for L3/L4 forwarding (MANIP offload).
 
 ---
 
 ## 4. What's Missing — The Gap Analysis
 
-**[SPEC]** ASK2's current FE/ehash pipeline does L2 forwarding only (HIT → ENQ with no header modification). To match cdx.ko's full forwarding capability, we need:
+ASK2's current FE/ehash pipeline does L2 forwarding only (HIT → ENQ with no header modification). To match cdx.ko's full forwarding capability, we need:
 
 ### 4.1 L3 Forwarding: MAC Rewrite + TTL Decrement
 
@@ -114,7 +106,7 @@ ENQUEUE_PKT               → hardware enqueue to QMan TX FQ
 
 ### 4.4 MURAM Efficiency
 
-**[SPEC]** cdx.ko stores a full opcode chain per flow entry in MURAM. Without deduplication, N flows = N × opcode_chain_size, exhausts MURAM at ~327 flows. cdx.ko solves this by sharing the MANIP chain across flows that share the same nexthop — the ehash entry points to a shared MANIP handle. ASK2 has the infrastructure (patch 0120: `fman_hm_nexthop_get/put`) but needs to wire it into the flow insert path.
+cdx.ko stores a full opcode chain per flow entry in MURAM. Without deduplication, N flows = N × opcode_chain_size, exhausts MURAM at ~327 flows. cdx.ko solves this by sharing the MANIP chain across flows that share the same nexthop — the ehash entry points to a shared MANIP handle. ASK2 has the infrastructure (patch 0120: `fman_hm_nexthop_get/put`) but needs to wire it into the flow insert path.
 
 ---
 
@@ -122,7 +114,7 @@ ENQUEUE_PKT               → hardware enqueue to QMan TX FQ
 
 ### 5.1 Phase 2a: L2 Flow Offload Automation (THIS WEEK)
 
-**[SPEC]** Close the nft flowtable → ask.ko REPLACE → FMan PCD loop. This enables automated L2 forwarding at 6-7 Gbps per flow:
+Close the nft flowtable → ask.ko REPLACE → FMan PCD loop. This enables automated L2 forwarding at 6-7 Gbps per flow:
 
 ```mermaid
 flowchart LR
@@ -141,7 +133,7 @@ flowchart LR
 
 ### 5.2 Phase 3a: L3 Forwarding with MANIP Offload (1-2 WEEKS)
 
-**[SPEC]** Add the Ethernet rebuild + TTL decrement opcode chain to the per-flow FE/ehash entry. This enables full L3 forwarding (MAC rewrite, TTL decrement, IP checksum update) in hardware:
+Add the Ethernet rebuild + TTL decrement opcode chain to the per-flow FE/ehash entry. This enables full L3 forwarding (MAC rewrite, TTL decrement, IP checksum update) in hardware:
 
 ```
 HIT → STRIP_ETH_HDR → TTL_DECREMENT → ETH_HEADER_REBUILD → ENQUEUE_PKT
@@ -158,7 +150,7 @@ HIT → STRIP_ETH_HDR → TTL_DECREMENT → ETH_HEADER_REBUILD → ENQUEUE_PKT
 
 ### 5.3 Phase 5: Full NAT Offload (2-3 WEEKS, AFTER Phase 3a)
 
-**[SPEC]** Add NAT opcodes to the MANIP chain for full SNAT/DNAT in hardware:
+Add NAT opcodes to the MANIP chain for full SNAT/DNAT in hardware:
 
 ```
 HIT → STRIP_ETH_HDR → NAT_REPLACE_{SIP,SPORT} → TTL_DECREMENT → ETH_HEADER_REBUILD → ENQUEUE_PKT
@@ -176,7 +168,7 @@ HIT → STRIP_ETH_HDR → NAT_REPLACE_{SIP,SPORT} → TTL_DECREMENT → ETH_HEAD
 
 ## 6. FMan Microcode Opcode Reference (210.10.1)
 
-**[SPEC]** The FMan microcode 210.10.1 supports these opcodes (confirmed from cdx.ko source and hardware tests):
+The FMan microcode 210.10.1 supports these opcodes (confirmed from cdx.ko source and hardware tests):
 
 | Opcode Name | Purpose | Param Size (bytes) | Used by cdx.ko | ASK2 Status |
 |-------------|---------|--------------------|------------|-------------|
@@ -198,13 +190,13 @@ HIT → STRIP_ETH_HDR → NAT_REPLACE_{SIP,SPORT} → TTL_DECREMENT → ETH_HEAD
 | ENQUEUE_PKT | Hardware enqueue to QMan FQ | 32 | ✅ All flows | **PARTIAL** (fe_enq) |
 | REPLICATE_PKT | Multicast replication | 64 | ✅ Multicast | Phase 3 |
 
-**[NOTE]** The opcode format follows the FMan Reference Manual §8.7.4.1 (Header Manipulation) and §8.7.4.3 (Preemptive Checks). The exact operand layout for each opcode is defined in the NXP SDK headers (`dpa_offload.h`, `fm_pcd_ext.h`). Our board patches 0090a and 0091a provide the productive struct definitions for HM and Policer; we need to extend these with the full opcode operand layouts for the missing opcodes.
+**Note:** The opcode format follows the FMan Reference Manual §8.7.4.1 (Header Manipulation) and §8.7.4.3 (Preemptive Checks). The exact operand layout for each opcode is defined in the NXP SDK headers (`dpa_offload.h`, `fm_pcd_ext.h`). Our board patches 0090a and 0091a provide the productive struct definitions for HM and Policer; we need to extend these with the full opcode operand layouts for the missing opcodes.
 
 ---
 
 ## 7. RISK: MURAM Budget
 
-**[SPEC]** The FMan MURAM budget is 64 KiB per FMan instance. Current usage:
+The FMan MURAM budget is 64 KiB per FMan instance. Current usage:
 
 | Component | MURAM (bytes) |
 |-----------|---------------|
@@ -224,7 +216,7 @@ At 128 bytes per unique (nexthop, action_type) MANIP handle, we can support ~200
 
 ## 8. RISK: git apply --3way Context Matching
 
-**[NOTE]** 9 of 16 build attempts failed on 2026-07-07 due to `git apply --3way` context matching failures in `fman_pcd.c` after 14 prior board patches shifted line numbers. Mitigations:
+**Note:** 9 of 16 build attempts failed on 2026-07-07 due to `git apply --3way` context matching failures in `fman_pcd.c` after 14 prior board patches shifted line numbers. Mitigations:
 
 1. **Sed injection for small patches:** For ≤5-line source modifications, use sed injection in `ci-setup-kernel.sh` instead of .patch files (used successfully for TC_SETUP_FT handler in commit 0b196d1).
 2. **New code in separate files:** Add new MANIP opcode builders as a new `fman_pcd_manip_ops.c` file (not modifying existing files).

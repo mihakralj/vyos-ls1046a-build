@@ -1,23 +1,14 @@
 # U-Boot Reference: Mono Gateway LS1046A
-**Version 1.0.0** · Updated 2026-04-17 · 2026-06-09 · HADS 1.0.0
+**Version 1.0.0** · Updated 2026-04-17 · 2026-06-09
 
 ---
 
-## AI READING INSTRUCTION
+## 1. Scope
 
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
----
-
-## 1. SCOPE
-
-**[SPEC]**
 - Low-level U-Boot reference and seamless-boot specification.
 - For boot architecture and kernel config rationale, see `PORTING.md`. For install instructions, see `INSTALL.md`.
 
-**[NOTE]**
+**Note:**
 This is the stuff you need when you're staring at a serial console at 115200 baud wondering why nothing happened.
 
 ---
@@ -26,10 +17,9 @@ This is the stuff you need when you're staring at a serial console at 115200 bau
 
 ### 2.1 Design: `/boot/vyos.env` replaces `fw_setenv`
 
-**[NOTE]**
+**Note:**
 The old approach wrote the image name into U-Boot's SPI flash via `fw_setenv` on every install and upgrade — four moving parts (`libubootenv-tool`, `/dev/mtd2`, a QSPI driver, a helper script) for a one-line config change.
 
-**[SPEC]**
 - Current approach: U-Boot reads the default image name from a text file on the eMMC ext4 partition. VyOS writes this file as part of normal image management; no SPI flash writes after initial setup.
 
 ```
@@ -46,7 +36,6 @@ eMMC partition 3 (ext4):
 
 ### 2.2 Boot chain
 
-**[SPEC]**
 ```mermaid
 flowchart TD
     PO["Power On"] --> UB["U-Boot 2025.04"]
@@ -67,7 +56,6 @@ flowchart TD
 
 ### 2.3 When `fw_setenv` is used
 
-**[SPEC]**
 - Only during `install image` from USB live boot (forced every time via `vyos-postinstall --root`). It sets:
   - `bootcmd` = `run usb_vyos || run vyos || run recovery`
   - `vyos` = single combined variable: reads `/boot/vyos.env`, loads kernel/dtb/initrd, sets bootargs, calls `booti`
@@ -77,7 +65,6 @@ flowchart TD
 
 ### 2.4 User experience
 
-**[SPEC]**
 
 | Operation | User Action | Automated |
 |-----------|------------|-----------|
@@ -93,7 +80,6 @@ flowchart TD
 
 ## 3. U-BOOT ENVIRONMENT (TARGET STATE)
 
-**[SPEC]**
 - Set once during first `install image` by `vyos-postinstall` Phase 1 via `fw_setenv`. Re-written (forced) on every subsequent `install image`. Never modified by `boot.scr`.
 - Only 3 variables are written to SPI flash:
 
@@ -116,13 +102,11 @@ vyos=ext4load mmc 0:3 ${load_addr} /boot/vyos.env; env import -t ${load_addr} ${
 recovery=sf probe 0:0; sf read ${kernel_addr_r} ${kernel_addr} ${kernel_size}; sf read ${fdt_addr_r} ${fdt_addr} ${fdt_size}; booti ${kernel_addr_r} - ${fdt_addr_r}
 ```
 
-**[SPEC]**
 - Hugepages are NOT in default bootargs — added dynamically when VPP is configured via `set vpp settings`, which triggers a one-time kexec to apply `hugepagesz=2M hugepages=512`.
 - No `earlycon=` — stock VyOS does not use it; it adds uart8250 spam to the pre-userspace log. `quiet` limits kernel console to KERN_WARNING+ (loglevel 4), matching stock VyOS on amd64.
 
 ### 3.1 `/boot/vyos.env` format
 
-**[SPEC]**
 Single line, U-Boot `env import -t` compatible (written by VyOS's image installer after every `install image` / `add system image`):
 ```
 vyos_image=2026.03.24-0338-rolling
@@ -132,7 +116,6 @@ vyos_image=2026.03.24-0338-rolling
 
 ## 4. REFERENCE: U-BOOT VERSION
 
-**[SPEC]**
 ```
 U-Boot 2025.04-g9f13d11658f6 (Feb 06 2026 - 09:41:56 +0000)
 aarch64-oe-linux-gcc (GCC) 14.3.0
@@ -143,7 +126,6 @@ GNU ld (GNU Binutils) 2.44.0.20250715
 
 ## 5. MEMORY MAP
 
-**[SPEC]**
 
 | Variable | Address | Notes |
 |----------|---------|-------|
@@ -162,7 +144,6 @@ GNU ld (GNU Binutils) 2.44.0.20250715
 
 ## 6. BOOT COMMANDS (DEPLOYED — vyos.env ARCHITECTURE)
 
-**[SPEC]**
 - Set automatically by `vyos-postinstall` Phase 1 via `fw_setenv` during every `install image`. Manual paste is only needed for recovery if `fw_setenv` failed. Each `setenv` line stays under 500 chars.
 
 ```bash
@@ -183,10 +164,8 @@ saveenv
 
 - After `saveenv`, the board auto-boots from eMMC via `/boot/vyos.env` on every power cycle; inserting a USB with `boot.scr` boots from USB instead (live mode). Future `add system image` upgrades only update `/boot/vyos.env`.
 
-**[SPEC]**
 Quoting note: `setenv bootargs` does NOT need double quotes around the value. U-Boot's `setenv` treats everything after the variable name as the value; removing `"..."` avoids nested quote parsing issues in the hush shell.
 
-**[SPEC]**
 Critical bootargs (get any wrong and the boot fails silently):
 - `BOOT_IMAGE=/boot/${vyos_image}/vmlinuz` — must be FIRST arg; VyOS `is_live_boot()` regex requires it (U-Boot's `booti` does not set it like GRUB does).
 - `boot=live` — initramfs uses live-boot mode.
@@ -195,19 +174,17 @@ Critical bootargs (get any wrong and the boot fails silently):
 - `panic=60` — MUST match config.boot.default or `system_option.py` triggers a kexec reboot.
 - `usbcore.autosuspend=-1` — required on LS1046A DWC3 xHCI to prevent USB autosuspend stalls.
 
-**[BUG] Missing `boot=live` or `vyos-union=` drops to BusyBox**
+**Known defect: Missing `boot=live` or `vyos-union=` drops to BusyBox**
 - Symptom: boot lands in an initramfs BusyBox shell with no explanation.
 - Cause: `boot=live` or `vyos-union=` absent from bootargs — the live-boot initramfs has nothing to mount.
 - Fix: ensure both `boot=live` and `vyos-union=/boot/${vyos_image}` are present.
 
-**[SPEC]**
 Critical load order: initrd must be loaded LAST so `${filesize}` captures the initrd size; the ramdisk arg MUST be `${ramdisk_addr_r}:${filesize}` (colon+size format).
 
 ---
 
 ## 7. BOOT FROM USB (FOR INITIAL INSTALL)
 
-**[SPEC]**
 - The USB is a hybrid ISO written via `dd`: partition 1 is ISO9660 (squashfs), partition 2 is FAT32 (boot files). One-liner via `boot.scr`:
 
 ```bash
@@ -216,12 +193,12 @@ usb start; fatload usb 0:2 ${load_addr} boot.scr; source ${load_addr}
 
 - `boot.scr` loads vmlinuz, DTB, and initrd from the FAT32 partition, sets bootargs (including `usbcore.autosuspend=-1` for DWC3 xHCI stability), and calls `booti`. Full source: `data/scripts/boot.cmd`.
 
-**[BUG] `usb 0:0` auto-detection fails on the hybrid MBR**
+**Known defect: `usb 0:0` auto-detection fails on the hybrid MBR**
 - Symptom: USB boot fails when using `usb 0:0`.
 - Cause: LS1046A U-Boot auto-detection (`usb 0:0`) fails on the hybrid MBR.
 - Fix: always use `usb 0:2`.
 
-**[BUG] `fatload` says "File not found"**
+**Known defect: `fatload` says "File not found"**
 - Symptom: `fatload` cannot find the kernel/initrd.
 - Cause: the kernel has a version suffix (e.g. `vmlinuz-6.6.128-vyos`).
 - Fix: run `fatls usb 0:2 live` and use the full name.
@@ -230,7 +207,6 @@ usb start; fatload usb 0:2 ${load_addr} boot.scr; source ${load_addr}
 
 ## 8. FACTORY BOOT COMMANDS (OpenWrt — PRE-INSTALL)
 
-**[SPEC]**
 ```bash
 # Factory default: try eMMC OpenWrt, then SPI recovery
 bootcmd=run emmc || run recovery
@@ -251,7 +227,6 @@ recovery=sf probe 0:0; sf read ${kernel_addr_r} ${kernel_addr} ${kernel_size};
 
 ## 9. EFI/GRUB: NOT AVAILABLE
 
-**[SPEC]**
 - U-Boot on this board was compiled without EFI support (`CONFIG_CMD_EFIDEBUG` disabled). Confirmed 2026-04-17:
 
 ```
@@ -266,12 +241,12 @@ Unknown command 'efidebug' - try 'help'
 
 ## 10. FAILED BOOT ATTEMPTS (REFERENCE)
 
-**[BUG] `booti` without `:${filesize}` on ramdisk**
+**Known defect: `booti` without `:${filesize}` on ramdisk**
 - Symptom: "Wrong Ramdisk Image Format / Ramdisk image is corrupt or invalid" from `booti ${kernel_addr_r} ${ramdisk_addr_r} ${fdt_addr_r}`.
 - Cause: `booti` needs the ramdisk in `addr:size` format.
 - Fix: use `${ramdisk_addr_r}:${filesize}`.
 
-**[BUG] `booti` kernel-only (no initrd, stale bootargs)**
+**Known defect: `booti` kernel-only (no initrd, stale bootargs)**
 - Symptom: kernel boots (all 5 FMan MACs probe) but hangs at "Waiting for root device /dev/mmcblk0p1...".
 - Cause: bootargs still `root=/dev/mmcblk0p1` from the factory env, and no initrd means no live-boot initramfs to mount the squashfs.
 - Fix: load the initrd and set the live-boot bootargs (`boot=live` + `vyos-union=`).
@@ -280,7 +255,6 @@ Unknown command 'efidebug' - try 'help'
 
 ## 11. ETHERNET INTERFACES
 
-**[SPEC]**
 
 | Physical Position | DT Node | MAC Address | PHY Addr | VyOS Name | Type |
 |-------------------|---------|-------------|----------|-----------|------|
@@ -290,12 +264,10 @@ Unknown command 'efidebug' - try 'help'
 | SFP1 | `1af0000.ethernet` | `E8:F6:D7:00:16:02` | fixed-link | **eth3** | XGMII 10GBase-R |
 | SFP2 | `1af2000.ethernet` | `E8:F6:D7:00:16:03` | fixed-link | **eth4** | XGMII 10GBase-R |
 
-**[SPEC]**
 - Physical RJ45 port order differs from DT node address order. Port remapping is handled by udev rule `10-fman-port-order.rules`, which calls `fman-port-name` to map FMan MAC DT address → physical port name. On installed systems, VyOS `vyos_net_name` (hw-id matching) takes precedence.
 
 ### 11.1 MAC addresses (from U-Boot env)
 
-**[SPEC]**
 
 | Variable | Address | Interface |
 |----------|---------|-----------|
@@ -311,7 +283,6 @@ Unknown command 'efidebug' - try 'help'
 
 ## 12. CLOCK TREE & CPU FREQUENCY
 
-**[SPEC]**
 - sysclk: 100 MHz (oscillator).
 
 | Clock | Rate | Source | Notes |
@@ -328,7 +299,7 @@ Unknown command 'efidebug' - try 'help'
 | `cg-hwaccel0` | 700 MHz | PLL2-div2 | FMan clock |
 | `cg-pll0-div2` | 300 MHz | PLL0 | SPI (DSPI controller) |
 
-**[BUG] CPU stuck at 700 MHz if CPUFREQ is a module**
+**Known defect: CPU stuck at 700 MHz if CPUFREQ is a module**
 - Symptom: CPU runs at 700 MHz instead of 1800 MHz (raid6 neonx8 ~2056 MB/s vs ~4816 MB/s — not subtle).
 - Cause: `CONFIG_QORIQ_CPUFREQ=m` loads after `clk: Disabling unused clocks` (T+12s) releases the PLL clock parents.
 - Fix: `CONFIG_QORIQ_CPUFREQ=y` (built-in) claims PLL clock parents before the unused-clock disable runs.
@@ -337,7 +308,6 @@ Unknown command 'efidebug' - try 'help'
 
 ## 13. SPI FLASH (MTD) LAYOUT
 
-**[SPEC]**
 ```
 1550000.spi (accessed via U-Boot sf commands only):
   1M(rcw-bl2)          — Reset Config Word + BL2
@@ -349,7 +319,7 @@ Unknown command 'efidebug' - try 'help'
  22M(kernel-initramfs) — Recovery kernel + initramfs
 ```
 
-**[BUG] `/proc/mtd` empty and `fw_setenv` fails without `CONFIG_SPI_FSL_QSPI=y`**
+**Known defect: `/proc/mtd` empty and `fw_setenv` fails without `CONFIG_SPI_FSL_QSPI=y`**
 - Symptom: `/proc/mtd` is empty and `fw_setenv` fails with "Configuration file wrong or corrupted."
 - Cause: `CONFIG_SPI_FSL_QSPI` not built-in, so the QSPI controller (hence MTD partitions) never appears.
 - Fix: set `CONFIG_SPI_FSL_QSPI=y`; MTD partitions then appear (`/dev/mtd0`–`/dev/mtdN`). `fw_setenv` uses `/dev/mtd2` (uboot-env). VyOS ships `libubootenv-tool` (not classic `u-boot-tools`), which requires its own `/etc/fw_env.config` format (`/dev/mtd2 0x0 0x2000 0x1000`).
@@ -358,7 +328,6 @@ Unknown command 'efidebug' - try 'help'
 
 ## 14. USB DEVICE DETECTION
 
-**[SPEC]**
 ```
 SanDisk 3.2Gen1 (USB 2.10 mode on XHCI)
 VID:PID = 0x0781:0x5581
@@ -368,7 +337,6 @@ Access via: fatload usb 0:2 (auto-detection 0:0 fails on hybrid MBR)
 
 ### 14.1 USB contents (from `fatls usb 0:2`)
 
-**[SPEC]**
 ```
 boot.scr                     (U-Boot boot script)
 live/vmlinuz                  (~10 MB, gzip-compressed Image.gz)
@@ -381,7 +349,6 @@ mono-gw.dtb                   (94 KB)
 
 ## 15. LIVE SYSTEM STATE (2026-03-24, eMMC INSTALLED)
 
-**[SPEC]**
 - Version: 2026.03.24-0338-rolling
 - Kernel: 6.6.128-vyos `#1 SMP PREEMPT_DYNAMIC`
 - FRRouting: 10.5.2

@@ -1,19 +1,10 @@
 # Boot Process & U-Boot Reference — VyOS LS1046A (LS1046A board)
-**Version 1.1.0** · 2026-07-22 · HADS 1.0.0
+**Version 1.1.0** · 2026-07-22
 
 ---
 
-## AI READING INSTRUCTION
+## 1. Overview & Seamless Boot Architecture
 
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
----
-
-## 1. OVERVIEW & SEAMLESS BOOT ARCHITECTURE
-
-**[SPEC]**
 - Authoritative specification for U-Boot configuration, hardware memory map, clock tree, interface mapping, and boot sequence for the NXP LS1046A (LS1046A board).
 - Supersedes `plans/archive/UBOOT.md` (archived). For low-level kernel driver architecture, see `NETWORKING-DEEP-DIVE.md` and `PORTING.md`. For initial board setup, see `INSTALL.md`.
 - Two primary boot paths share the same static U-Boot environment:
@@ -26,12 +17,10 @@ Read `[NOTE]` only if additional context is needed.
 - Both paths use `booti` (raw ARM64 `Image` format).
 - `bootm` (uImage) and `bootefi` (EFI) are NOT used. GRUB is not involved on this board.
 
-**[NOTE]**
-The legacy installation approach wrote the default image name into U-Boot's SPI flash via `fw_setenv` on every install and upgrade. The seamless boot architecture uses `/boot/vyos.env` on eMMC partition 3, so image selection happens in userspace without touching SPI NOR flash after initial provision.
+**Note:** The legacy installation approach wrote the default image name into U-Boot's SPI flash via `fw_setenv` on every install and upgrade. The seamless boot architecture uses `/boot/vyos.env` on eMMC partition 3, so image selection happens in userspace without touching SPI NOR flash after initial provision.
 
 ### 1.1 Seamless Boot Chain
 
-**[SPEC]**
 ```mermaid
 flowchart TD
     PO["Power On"] --> UB["U-Boot 2025.04"]
@@ -52,7 +41,6 @@ flowchart TD
 
 ### 1.2 User Experience Matrix
 
-**[SPEC]**
 
 | Operation | User Action | Automated System Action |
 |-----------|------------|------------------------|
@@ -66,9 +54,8 @@ flowchart TD
 
 ---
 
-## 2. U-BOOT ENVIRONMENT (TARGET STATE)
+## 2. U-Boot Environment (Target State)
 
-**[SPEC]**
 - Stored in SPI NOR flash at `/dev/mtd2` ("uboot-env", QSPI, 4 KiB erase sector, 8 KiB env size).
 - Written automatically by `vyos-postinstall` Phase 1 (`setup_uboot_env_once`) via `fw_setenv` on first boot. Manual U-Boot console setup is the fallback if `fw_setenv` fails.
 - Config: `/etc/fw_env.config` → `/dev/mtd2 0x0 0x2000 0x1000`.
@@ -93,13 +80,11 @@ vyos=ext4load mmc 0:3 ${load_addr} /boot/vyos.env; env import -t ${load_addr} ${
 recovery=sf probe 0:0; sf read ${kernel_addr_r} ${kernel_addr} ${kernel_size}; sf read ${fdt_addr_r} ${fdt_addr} ${fdt_size}; booti ${kernel_addr_r} - ${fdt_addr_r}
 ```
 
-**[SPEC]**
 - Hugepages are NOT in default bootargs — added dynamically when VPP is configured via `set vpp settings`, which triggers a one-time kexec to apply `hugepagesz=2M hugepages=512`.
 - `loglevel=4` (KERN_WARNING) limits kernel console spam to match stock VyOS on amd64. `earlycon` is omitted in normal operation to prevent pre-userspace console flooding.
 
 ### 2.1 Memory Map & Addresses
 
-**[SPEC]**
 
 | Variable | Address | Size | Notes / Contents |
 |----------|---------|------|------------------|
@@ -109,7 +94,6 @@ recovery=sf probe 0:0; sf read ${kernel_addr_r} ${kernel_addr} ${kernel_size}; s
 | `kernel_comp_addr_r` | `0x90000000` | — | Compressed kernel decompress area |
 | `load_addr` | `0xa0000000` | 4 KB | Generic load address / `vyos.env` scratch |
 
-**[SPEC]**
 - System DRAM: 8 GB total.
   - Bank 0: `0x80000000` – `0xfbdfffff` (1982 MB)
   - Bank 1: `0x880000000` – `0x9ffffffff` (6144 MB)
@@ -117,18 +101,17 @@ recovery=sf probe 0:0; sf read ${kernel_addr_r} ${kernel_addr} ${kernel_size}; s
 
 ### 2.2 Load Ordering Constraint
 
-**[BUG] "Wrong Ramdisk Image Format" when initrd is not loaded last**
+**Known defect: "Wrong Ramdisk Image Format" when initrd is not loaded last**
 - Symptom: `booti` fails with "Wrong Ramdisk Image Format / Ramdisk image is corrupt or invalid".
 - Cause: U-Boot's `${filesize}` holds the byte count of the most recently loaded file; `booti` requires `${ramdisk_addr_r}:${filesize}` (address:size). If initrd is not loaded last, `${filesize}` captures the DTB or kernel size.
 - Fix: Always load initrd last so `${filesize}` represents the initrd byte count.
 
 ---
 
-## 3. PATH A: USB LIVE BOOT
+## 3. Path A: USB Live Boot
 
 ### 3.1 Prerequisites
 
-**[SPEC]**
 - The USB drive is a hybrid ISO written via `dd` (or Rufus DD mode):
   - Partition 1 (ISO9660): contains squashfs.
   - Partition 2 (FAT32): contains boot files (`boot.scr`, `vmlinuz`, `initrd.img`, `mono-gw.dtb`).
@@ -147,7 +130,6 @@ recovery=sf probe 0:0; sf read ${kernel_addr_r} ${kernel_addr} ${kernel_size}; s
 
 ### 3.2 Boot Sequence
 
-**[SPEC]**
 ```mermaid
 flowchart TD
     P[Power on] --> POST[U-Boot POST + memory init]
@@ -171,7 +153,6 @@ flowchart TD
 
 ### 3.3 Kernel Bootargs (USB Live)
 
-**[SPEC]**
 ```
 BOOT_IMAGE=/live/vmlinuz
 console=ttyS0,115200
@@ -189,7 +170,6 @@ fsl_dpaa_fman.fsl_fm_max_frm=9600
 quiet
 ```
 
-**[SPEC]**
 Key parameters:
 - `boot=live` — activates live-boot initramfs scripts.
 - `live-media=/dev/sda` — USB whole-disk FAT32 containing squashfs.
@@ -199,11 +179,10 @@ Key parameters:
 
 ---
 
-## 4. PATH B: eMMC INSTALLED BOOT
+## 4. Path B: eMMC Installed Boot
 
 ### 4.1 Prerequisites
 
-**[SPEC]**
 - eMMC (`mmc 0`) partitioned by `install image`:
 
   | Partition | U-Boot | Type | Size | Contents |
@@ -231,7 +210,6 @@ Key parameters:
 
 ### 4.2 Boot Sequence
 
-**[SPEC]**
 ```mermaid
 flowchart TD
     P[Power on] --> POST[U-Boot POST + memory init]
@@ -257,7 +235,6 @@ flowchart TD
 
 ### 4.3 Kernel Bootargs (eMMC Installed)
 
-**[SPEC]**
 ```
 BOOT_IMAGE=/boot/2026.03.27-0142-rolling/vmlinuz
 console=ttyS0,115200
@@ -272,7 +249,6 @@ usbcore.autosuspend=-1
 vyos-union=/boot/2026.03.27-0142-rolling
 ```
 
-**[SPEC]**
 Key parameters:
 - `BOOT_IMAGE=/boot/<image>/vmlinuz` — required first argument; enables `is_live_boot()` detection.
 - `boot=live` — required even on installed system; VyOS initramfs depends on it.
@@ -281,9 +257,8 @@ Key parameters:
 
 ---
 
-## 5. IMAGE SELECTION MECHANISM (`vyos.env`)
+## 5. Image Selection Mechanism (`vyos.env`)
 
-**[SPEC]**
 - `/boot/vyos.env` is a plain-text key=value file read by U-Boot's `env import -t`.
 - Write paths (all call `vyos-postinstall` or `grub.set_default()`):
 
@@ -305,9 +280,8 @@ Key parameters:
 
 ---
 
-## 6. DTB DELIVERY
+## 6. DTB Delivery
 
-**[SPEC]**
 The device tree blob `mono-gw.dtb` must be present in two locations:
 
 | Location | Used by | Written by |
@@ -319,9 +293,8 @@ The device tree blob `mono-gw.dtb` must be present in two locations:
 
 ---
 
-## 7. KEXEC & DOUBLE-BOOT MECHANISM
+## 7. Kexec & Double-Boot Mechanism
 
-**[SPEC]**
 - VyOS `system_option.py` compares `/proc/cmdline` against the `config.boot` `MANAGED_PARAMS` (crashkernel, isolcpus, nohz_full, rcu_nocbs, hugepages, panic, mitigations, ...). On a mismatch during boot it runs `kexec -l /boot/vmlinuz --command-line=<corrected>` and `systemctl kexec`.
 - U-Boot never reads GRUB, where VyOS stores those options. `vyos-postinstall` therefore copies them into `vyos.env` as `vyos_extra_args`, and `vyos_boot` appends `"${bootargs} ${vyos_extra_args}"` before `booti`, so the first kernel already matches and no kexec happens. Without that (U-Boot env without `vyos_extra_args`), every boot with `system option kdump` or kernel tuning kexecs once.
 - After a `set system option kernel ...` commit, save and reboot, the first boot still kexecs once: the GRUB entry is new but `vyos.env` is refreshed by `vyos-postinstall.service` during that boot; later boots do not.
@@ -330,9 +303,8 @@ The device tree blob `mono-gw.dtb` must be present in two locations:
 
 ---
 
-## 8. SPI NOR FLASH (MTD) LAYOUT
+## 8. SPI NOR Flash (MTD) Layout
 
-**[SPEC]**
 - QSPI NOR flash (Micron mt25qu512a, 64 MiB, 4 KiB erase sector). Verified against live `/proc/mtd`.
 - `mtd0` is the whole flash device; `mtd1`–`mtd7` are DTS-defined partitions:
 
@@ -349,16 +321,15 @@ The device tree blob `mono-gw.dtb` must be present in two locations:
 
 - `/etc/fw_env.config` configuration: `/dev/mtd2 0x0 0x2000 0x1000` (8 KiB env size, 4 KiB sector). Used by `fw_setenv`/`fw_printenv` from `libubootenv-tool`.
 
-**[BUG] `/proc/mtd` empty and `fw_setenv` fails without `CONFIG_SPI_FSL_QSPI=y`**
+**Known defect: `/proc/mtd` empty and `fw_setenv` fails without `CONFIG_SPI_FSL_QSPI=y`**
 - Symptom: `/proc/mtd` is empty and `fw_setenv` fails with "Configuration file wrong or corrupted."
 - Cause: `CONFIG_SPI_FSL_QSPI` missing from kernel config.
 - Fix: `CONFIG_SPI_FSL_QSPI=y` forced in `00-board.config`.
 
 ---
 
-## 9. HARDWARE CLOCK TREE & CPU FREQUENCY
+## 9. Hardware Clock Tree & CPU Frequency
 
-**[SPEC]**
 - System Reference Clock (sysclk): 100 MHz oscillator.
 
 | Clock | Rate | Source | Notes |
@@ -373,12 +344,12 @@ The device tree blob `mono-gw.dtb` must be present in two locations:
 | `cg-hwaccel0` | 700 MHz | PLL2-div2 | FMan clock |
 | `cg-pll0-div2` | 300 MHz | PLL0 | DSPI controller clock |
 
-**[BUG] CPU stuck at 700 MHz if CPUFREQ is a module**
+**Known defect: CPU stuck at 700 MHz if CPUFREQ is a module**
 - Symptom: CPU stays at 700 MHz instead of 1600–1800 MHz (raid6 neonx8 ~2056 MB/s vs ~4816 MB/s).
 - Cause: `CONFIG_QORIQ_CPUFREQ=m` loads after `clk: Disabling unused clocks` (T+12s) releases PLL parents.
 - Fix: `CONFIG_QORIQ_CPUFREQ=y` (built-in) claims PLL parents before unused clock disable runs.
 
-**[BUG] CPU stuck at 700 MHz even with `CONFIG_QORIQ_CPUFREQ=y` — bootloader never raises the core mux**
+**Known defect: CPU stuck at 700 MHz even with `CONFIG_QORIQ_CPUFREQ=y` — bootloader never raises the core mux**
 - Symptom: `cpuinfo_max_freq` reports only 700000 (a single entry), `scaling_available_frequencies` has one value, despite `CONFIG_QORIQ_CPUFREQ=y` built-in and no module-load race (verified via dmesg timestamps: driver probe completes before `clk: Disabling unused clocks`). Discovered 2026-07-22 comparing `.185` (this project's own U-Boot, stuck at 700 MHz) against `.106` (NXP stock ASK U-Boot, correctly reaches 1.6 GHz — NXP ASK) — same board hardware, identical SVR `0x87070010` rev 1.0, and byte-identical RCW (`cmp -l` over the 4 KiB RCW region: zero differences). `/sys/kernel/debug/clk/clk_summary` shows the *full* PLL ladder (`cg-pll1-div1`=1600MHz, `cg-pll2-div2`=700MHz, etc.) alive and correctly rated on both boards — the PLLs are not the problem.
 - Cause: `drivers/clk/clk-qoriq.c`'s `create_one_cmux()` reads whatever clksel the core-mux register is **currently set to at Linux probe time** and treats that as "the rated maximum core frequency", then excludes every faster (but perfectly valid, already-locked) PLL tap from the cpufreq frequency table. This is a documented-fragile upstream heuristic (see the comment directly above the read in that function: *"If this is an incorrect assumption, certain clock options ... may be inappropriately excluded on certain chips."*). NXP's stock U-Boot pre-selects the fast PLL1/div1 tap before jumping to Linux, so the heuristic happens to be correct there. This project's U-Boot never touches that register, so it's still parked wherever BL2/reset left it (PLL2/div2, 700 MHz), and Linux permanently locks in 700 MHz as the ceiling on every future boot — not a hardware limit, not an RCW difference, purely this one register read.
 - Confirmed not a probe-timing artifact: unbinding/rebinding the `qoriq-cpufreq` platform driver at runtime re-runs `qoriq_cpufreq_cpu_init()` but not `create_one_cmux()` (that's in the separate `clk-qoriq` clockgen driver, registered once via `CLK_OF_DECLARE` very early in boot) — rebind alone does not recover the missing frequencies.
@@ -386,9 +357,8 @@ The device tree blob `mono-gw.dtb` must be present in two locations:
 
 ---
 
-## 10. ETHERNET INTERFACE & MAC MAPPING
+## 10. Ethernet Interface & MAC Mapping
 
-**[SPEC]**
 
 | Physical Position | DT Node | MAC Address (board default) | PHY / SerDes | VyOS Interface | Type |
 |-------------------|---------|-----------------------------|--------------|----------------|------|
@@ -398,15 +368,13 @@ The device tree blob `mono-gw.dtb` must be present in two locations:
 | SFP1 (left SFP+ cage) | `1af0000.ethernet` | `eth3addr` (`...:16:02`) | fixed-link / XFI | **eth3** | XGMII 10G |
 | SFP2 (right SFP+ cage) | `1af2000.ethernet` | `eth4addr` (`...:16:03`) | fixed-link / XFI | **eth4** | XGMII 10G |
 
-**[SPEC]**
 - Physical RJ45 port order differs from DT unit-address order (`e2000`, `e8000`, `ea000`, `f0000`, `f2000`).
 - Rename layer `vyos-1x-027` `vyos_net_name` maps DT node address to physical port name (`eth0`–`eth4`). On installed systems, `config.boot` `hw-id` MAC matching takes precedence.
 
 ---
 
-## 11. U-BOOT BUILD REFERENCE & FACTORY BOOT
+## 11. U-Boot Build Reference & Factory Boot
 
-**[SPEC]**
 Target U-Boot build output on LS1046A board:
 ```
 U-Boot 2025.04-g9f13d11658f6 (Feb 06 2026 - 09:41:56 +0000)
@@ -416,7 +384,6 @@ GNU ld (GNU Binutils) 2.44.0.20250715
 
 ### 11.1 Factory Boot Commands (OpenWrt Pre-Install)
 
-**[SPEC]**
 ```bash
 # Factory default: try eMMC OpenWrt, then SPI recovery
 bootcmd=run emmc || run recovery
@@ -435,9 +402,8 @@ recovery=sf probe 0:0; sf read ${kernel_addr_r} ${kernel_addr} ${kernel_size};
 
 ---
 
-## 12. EFI & GRUB STATUS
+## 12. EFI & GRUB Status
 
-**[SPEC]**
 - U-Boot on this board is compiled without EFI debug support (`CONFIG_CMD_EFIDEBUG` disabled):
   ```
   => efidebug devices
@@ -448,46 +414,46 @@ recovery=sf probe 0:0; sf read ${kernel_addr_r} ${kernel_addr} ${kernel_size};
 
 ---
 
-## 13. FAILURE MODES & TROUBLESHOOTING
+## 13. Failure Modes & Troubleshooting
 
-**[BUG] Missing `boot=live` or `vyos-union=` drops to BusyBox**
+**Known defect: Missing `boot=live` or `vyos-union=` drops to BusyBox**
 - Symptom: Boot lands in an initramfs BusyBox shell (`(initramfs)` prompt).
 - Cause: `boot=live` or `vyos-union=` missing from bootargs — live-boot initramfs cannot mount squashfs.
 - Fix: Verify `boot=live` and `vyos-union=/boot/${vyos_image}` are in bootargs.
 
-**[BUG] `booti` without `:${filesize}` on ramdisk**
+**Known defect: `booti` without `:${filesize}` on ramdisk**
 - Symptom: "Wrong Ramdisk Image Format / Ramdisk image is corrupt or invalid".
 - Cause: `booti` requires `addr:size` format for ramdisk.
 - Fix: Ensure initrd is loaded last and specify `${ramdisk_addr_r}:${filesize}`.
 
-**[BUG] `usb 0:0` auto-detection fails on hybrid MBR**
+**Known defect: `usb 0:0` auto-detection fails on hybrid MBR**
 - Symptom: USB boot fails when using `usb 0:0`.
 - Cause: LS1046A U-Boot auto-detection (`usb 0:0`) fails on hybrid MBR ISOs.
 - Fix: Explicitly specify partition 2: `usb 0:2` (`fatload usb 0:2 ...`).
 
-**[BUG] `No partition table - usb 0` / `Couldn't find partition usb 0:1`**
+**Known defect: `No partition table - usb 0` / `Couldn't find partition usb 0:1`**
 - Symptom: U-Boot cannot find USB partition 1.
 - Cause: Hybrid ISO partition 1 is ISO9660, partition 2 is FAT32.
 - Fix: Use `fatload usb 0:2 ${load_addr} boot.scr`.
 
-**[BUG] `Can't set block device`**
+**Known defect: `Can't set block device`**
 - Symptom: U-Boot fails to set eMMC block device.
 - Cause: Attempting to load from `mmc 0:1` (partition 1 is raw BIOS boot gap).
 - Fix: Use `mmc 0:3` for VyOS root filesystem.
 
-**[BUG] `ERROR: Did not find a cmdline Flattened Device Tree`**
+**Known defect: `ERROR: Did not find a cmdline Flattened Device Tree`**
 - Symptom: Kernel reports no DTB present.
 - Cause: DTB loaded at `0x90000000` (`kernel_comp_addr_r`), overwritten by kernel decompression.
 - Fix: Load DTB at `${fdt_addr_r}` = `0x88000000`.
 
-**[BUG] Kexec boot loop**
+**Known defect: Kexec boot loop**
 - Symptom: System reboots continuously after kernel start.
 - Cause: `panic` parameter in bootargs doesn't match `config.boot`.
 - Fix: Include `panic=60` in U-Boot bootargs.
 
 ---
 
-## 14. RELATED DOCUMENTS
+## 14. Related Documents
 
 - `plans/DEV-LOOP.md` — Fast dev loop (TFTP / network boot without re-flashing)
 - `plans/DUAL-DATAPLANE.md` — Dual-dataplane architecture (S0/S1/S2 runtime model)

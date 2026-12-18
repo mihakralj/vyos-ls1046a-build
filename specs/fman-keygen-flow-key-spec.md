@@ -60,14 +60,14 @@ The FMan v3 (LS1046A, microcode 210.10.1) implements a Parse → Classify → Di
 
 ### 1.1 Shipping Architecture: CC-tree + SW Flowtable
 
-**[SPEC]** The shipping HW-offload classifier is the **CC-tree** (Coarse Classifier CONT_LOOKUP group table with match entries), not the FE-VM ehash. This is the Linux flow-offload model: a TCAM-style classifier (CC-tree) for top-N flows, with the kernel SW flowtable (`nf_flowtable`) handling the long tail.
+The shipping HW-offload classifier is the **CC-tree** (Coarse Classifier CONT_LOOKUP group table with match entries), not the FE-VM ehash. This is the Linux flow-offload model: a TCAM-style classifier (CC-tree) for top-N flows, with the kernel SW flowtable (`nf_flowtable`) handling the long tail.
 
-**[SPEC]** Performance data (silicon-proven):
+Performance data (silicon-proven):
 - **M2 pass-through** (numKeys=0, no FE-VM entry): 7.37 Gbps @ 0.16% CPU
 - **M5 CC-tree + SW flowtable** (CC match → FE-VM opcode/manip → ENQ): 10.259 Gbps @ 0.16% CPU
 - **NXP cdx.ko** (vendor production stack, opcode/manip chain): 8.58 Gbps
 
-**[SPEC]** CC-tree scaling:
+CC-tree scaling:
 - Hardware supports **255 keys per node** (RM §8.7.4)
 - Software caps `FMAN_CC_MAX_STATIC_KEYS=32` and `FMAN_PCD_CC_HW_MAX_KEYS=32` are **software limits**, not silicon limits
 - MURAM arena 64 KiB → ~8 nodes → **~2000+ HW flows**, zero per-frame DDR access
@@ -75,7 +75,7 @@ The FMan v3 (LS1046A, microcode 210.10.1) implements a Parse → Classify → Di
 
 ### 1.2 Retired: FE-VM ehash (EXT_HASH DDR Lookup)
 
-**[NOTE]** The FE-VM ehash HIT path (Fork-B: EXT_HASH → DDR bucket table → MUX → ENQ) is a **dead end** and never worked. Evidence:
+**Note:** The FE-VM ehash HIT path (Fork-B: EXT_HASH → DDR bucket table → MUX → ENQ) is a **dead end** and never worked. Evidence:
 
 1. **Per-frame DDR hash lookup** (~50–100 ns) imposes a ~1.5 Gbps ceiling — fundamentally unscalable for line-rate forwarding
 2. **Per-frame ALLOCATE/DEALLOCATE churn** in the FE-VM workspace pool adds overhead on every frame
@@ -83,11 +83,11 @@ The FMan v3 (LS1046A, microcode 210.10.1) implements a Parse → Classify → Di
 4. **Not the Linux flow-offload model**: `TC Flower`/`nf_flowtable` offload is a TCAM-classifier-table abstraction (i.e. CC-tree), not a per-frame hash lookup
 5. **F-156/F-157/F-158 proved the scaffold byte-perfect** (H1 mask CLOSED, H2 padding CLOSED) but the CC engine still does not dispatch to the FE-VM — the compare-window layout hypothesis remains untested and is not being pursued further
 
-**[NOTE]** The FE-VM **opcode execution** remains correct and shipping (10.259 Gbps, M5). Only the ehash *matching* sub-mechanism is retired. Scale beyond the software-configured 32-key cap is via multi-node CC allocation, not ehash.
+**Note:** The FE-VM **opcode execution** remains correct and shipping (10.259 Gbps, M5). Only the ehash *matching* sub-mechanism is retired. Scale beyond the software-configured 32-key cap is via multi-node CC allocation, not ehash.
 
 ### 1.2a UN-RETIRED (2026-08-05): the vendor's real path is external-hash
 
-**[NOTE — SUPERSEDES §1.2's "not the vendor architecture" claim]** §1.2 point 3 asserted "NXP's production `cdx.ko` uses a hardware opcode/manip chain, not a per-frame DDR hash." That claim was based on the lf-6.6.y/lf-5.4 SDK *archives* (stubbed FE-VM programming core, per this doc's own Provenance caveats — see `arch/fman-fe-ehash.md`), not the genuine shipping vendor driver. Reading the actual vendor `cdx.ko` source (`kernel/flavors/ask/sources/cdx/cdx-5.03.1/cdx_ehash.c`, nxp-sdk branch — obtained from board `.106`'s real deployment, not an SDK archive) shows the opposite: `insert_entry_in_classif_table()` — the function `cmm`'s connection-tracker calls for every accelerated TCP/UDP/ESP flow — builds a key via `fill_key_info()` and inserts it with `ExternalHashTableAddKey()`. This **is** the external-hash mechanism (Path 1 in §2 below), not CC-tree exact-match (Path 2).
+**Note (supersedes §1.2's "not the vendor architecture" claim):** §1.2 point 3 asserted "NXP's production `cdx.ko` uses a hardware opcode/manip chain, not a per-frame DDR hash." That claim was based on the lf-6.6.y/lf-5.4 SDK *archives* (stubbed FE-VM programming core, per this doc's own Provenance caveats — see `arch/fman-fe-ehash.md`), not the genuine shipping vendor driver. Reading the actual vendor `cdx.ko` source (`kernel/flavors/ask/sources/cdx/cdx-5.03.1/cdx_ehash.c`, nxp-sdk branch — obtained from board `.106`'s real deployment, not an SDK archive) shows the opposite: `insert_entry_in_classif_table()` — the function `cmm`'s connection-tracker calls for every accelerated TCP/UDP/ESP flow — builds a key via `fill_key_info()` and inserts it with `ExternalHashTableAddKey()`. This **is** the external-hash mechanism (Path 1 in §2 below), not CC-tree exact-match (Path 2).
 
 Reconciling this with the CC-tree pass-through performance numbers in §1.1 (M2 7.37 Gbps, M5 10.259 Gbps, cdx.ko 8.58 Gbps): those numbers are real and unaffected — they measure *this branch's own* CC-tree implementation, which is a legitimate, independently-useful SDK-supported primitive (RM §8.7.4.1). What's corrected is the *comparison claim*, not the numbers: CC-tree pass-through was never actually validated against genuine vendor ehash traffic, because (a) the SDK archives available at the time stub the ehash programming core, and (b) `cmm`'s ehash insertion call has a separate, confirmed bug on the currently deployed `.106` image (never fires — `arch/fman-microcode-210-programming-reference.md` §3.2) that prevented observing it live. The vendor's *intended* production path is ehash; whether this branch should pursue CC-tree, ehash, or both is an open architectural question again, not a settled one.
 
@@ -95,7 +95,7 @@ The immediate, concrete consequence: F-163 (§3.4/§4.1 below) fixes a real, pre
 
 ### 1.3 CC Comparator: KG-Emitted Composite
 
-**[SPEC]** The CC comparator reads **KG-EMITTED bytes**, not a re-extracted canonical composite. Patch 0108 (`kernel/common/patches/board/0108-fman-pcd-cc-pack-key-kg-emitted-composite.patch`) rewrote `cc_pack_key()` to the silicon-truth KG-emitted composite:
+The CC comparator reads **KG-EMITTED bytes**, not a re-extracted canonical composite. Patch 0108 (`kernel/common/patches/board/0108-fman-pcd-cc-pack-key-kg-emitted-composite.patch`) rewrote `cc_pack_key()` to the silicon-truth KG-emitted composite:
 
 ```
 [SIP(4)|DIP(4)|SPI(4)=0|SPORT(2)|DPORT(2)] = 16 bytes
@@ -103,7 +103,7 @@ The immediate, concrete consequence: F-163 (§3.4/§4.1 below) fixes a real, pre
 
 The old 0098 layout (`[ETYPE|PROTO|FLAGS|SRCIP|DSTIP|SPORT|DPORT]`) "could NEVER match" because the CC comparator sees what KG emitted, not a software-reconstructed canonical form.
 
-**[NOTE]** The EKFC extraction order (MSB-first/descending-bit: SIP,DIP,PROTO,SPORT,DPORT) was settled 2026-07-13 by hardware CRC-64 match. **This order is proven for the EHASH/DDR workspace key only.** What the CC CONT_LOOKUP comparator's 16-byte compare window actually contains for *this* EKFC config (`0x001C0006`) has never been directly observed — it is a distinct, open question, not settled by the above. A sibling branch (ask20, patch 0108) hit the analogous question for a *different* EKFC config (`0x00180206`) and found the CC comparator reads raw KG-emitted bytes, not a hand-derived canonical composite — but that specific byte layout does not transfer here; only the observation method does. Full analysis, evidence table, and the experiment protocol to resolve it: `specs/cc-comparator-compare-window-hypothesis.md`. Do not assume the EHASH settlement above and the CC comparator's actual content are the same fact.
+**Note:** The EKFC extraction order (MSB-first/descending-bit: SIP,DIP,PROTO,SPORT,DPORT) was settled 2026-07-13 by hardware CRC-64 match. **This order is proven for the EHASH/DDR workspace key only.** What the CC CONT_LOOKUP comparator's 16-byte compare window actually contains for *this* EKFC config (`0x001C0006`) has never been directly observed — it is a distinct, open question, not settled by the above. A sibling branch (ask20, patch 0108) hit the analogous question for a *different* EKFC config (`0x00180206`) and found the CC comparator reads raw KG-emitted bytes, not a hand-derived canonical composite — but that specific byte layout does not transfer here; only the observation method does. Full analysis, evidence table, and the experiment protocol to resolve it: `specs/cc-comparator-compare-window-hypothesis.md`. Do not assume the EHASH settlement above and the CC comparator's actual content are the same fact.
 
 ## 2. KeyGen Extraction Mechanisms
 
@@ -248,9 +248,9 @@ PORT_ID = `0x00` for eth4/port 0x11 (NOT raw hw_port_id `0x11`). HW-confirmed vi
 
 The software-side serializers in `fdo_flow_offload.c` (ehash path) and `fman_pcd_key_serialize_v4()` already use this order.
 
-**[NOTE]** This settlement covers the **EHASH/DDR workspace key** — verified via hardware CRC-64 hash match. The **CC CONT_LOOKUP comparator** uses the KG-emitted composite (patch 0108, §1.3), which is a 16-byte layout `[SIP(4)|DIP(4)|SPI(4)=0|SPORT(2)|DPORT(2)]` — structurally different from the 13-byte EKFC extraction. Do not assume the two settlements describe the same byte layout.
+**Note:** This settlement covers the **EHASH/DDR workspace key** — verified via hardware CRC-64 hash match. The **CC CONT_LOOKUP comparator** uses the KG-emitted composite (patch 0108, §1.3), which is a 16-byte layout `[SIP(4)|DIP(4)|SPI(4)=0|SPORT(2)|DPORT(2)]` — structurally different from the 13-byte EKFC extraction. Do not assume the two settlements describe the same byte layout.
 
-**[NOTE — F-163, 2026-08-05]** The 13-byte layout above predates the PORT_ID field (§4.3a). It remains the correct, silicon-verified byte order for the five fields it covers; PORT_ID is a new 14th byte prepended at offset 0, not a revision of the existing five. The MSB-first-descending rule this settlement established is exactly what predicts PORT_ID's position (bit 31 > bit 20, so it sorts first) — the extension follows from this settlement, it does not contradict it. `fdo_fe_build_key()`/`fdo_fe_build_key_v6()` (`kernel/fdo/oot-modules/fdo/fdo_flow_offload.c`) implement the extended 14/38-byte layout; the kunit reference vector in `tests/fdo_test_flow_offload.c` was updated to match (with a test-fixture `0x11` PORT_ID byte, not an independent silicon capture of that field specifically).
+**Note (F-163, 2026-08-05):** The 13-byte layout above predates the PORT_ID field (§4.3a). It remains the correct, silicon-verified byte order for the five fields it covers; PORT_ID is a new 14th byte prepended at offset 0, not a revision of the existing five. The MSB-first-descending rule this settlement established is exactly what predicts PORT_ID's position (bit 31 > bit 20, so it sorts first) — the extension follows from this settlement, it does not contradict it. `fdo_fe_build_key()`/`fdo_fe_build_key_v6()` (`kernel/fdo/oot-modules/fdo/fdo_flow_offload.c`) implement the extended 14/38-byte layout; the kunit reference vector in `tests/fdo_test_flow_offload.c` was updated to match (with a test-fixture `0x11` PORT_ID byte, not an independent silicon capture of that field specifically).
 
 **[CORRECTION — 2026-08-05]** F-163's rationale text (and this session's initial write-up) described the MSB-first-descending order as "independently silicon-confirmed" without citing *why* the silicon behaves that way — that mechanism was actually already identified on 2026-07-12 ("FMan KeyGen EKFC Extraction Byte Order — Definitive Answer") but never cross-referenced from this doc until now. The NXP SDK's `fm_kg.c` (`sdk_fman/Peripherals/FM/Pcd/`) sorts extracted fields by `GetKnownFieldId(bitMask)` — a leading-zero-count from bit 31, so the highest set EKFC bit gets the *lowest* ID and sorts first. This is the actual mechanism behind the empirical MSB-first result in §3.4, and it independently assigns `KG_SCH_KN_PORT_ID` (bit 31) **ID 0 — the first field, ahead of every other bit including IPSRC1's ID 11.** In other words: the 2026-07-12 entry already contained everything needed to predict PORT_ID's position three weeks before F-163 added the bit — it was simply never acted on. **Caveat carried over from that same entry, not yet independently resolved:** the genuine vendor `cdx.ko`/`dpa_app` configures its own KeyGen scheme via FMC/GEC (software-declared byte ranges), not EKFC, and `fill_key_info()`'s `portid` byte is written by software at insert time, not extracted by any hardware field — so this specific mechanism (EKFC `KG_SCH_KN_PORT_ID` causing *silicon's real-time lookup key* to also carry portid first) has not been directly observed on the vendor's own scheme, only inferred by analogy to §2.3's already-established "EKFC and FMC/GEC carry the same information content in different byte orders" design decision. Silicon confirmation of this specific bit is still open (task tracked as wiring FE_ENTER live, see `arch/fman-microcode-210-programming-reference.md` §10.5a).
 
@@ -512,7 +512,7 @@ Without it, the microcode does read-modify-write bookkeeping at MURAM offset 0 a
 
 ### 6.1.3 CC-tree Match-Table Row Format (board-confirmed 2026-08-01)
 
-**[SPEC]** The CC CONT_LOOKUP match-table row format, board-confirmed byte-perfect via the F-158 `fe_scaffold` debugfs oracle (ISO `2026.08.01-0549-rolling`, 2026-08-01 06:13 UTC):
+The CC CONT_LOOKUP match-table row format, board-confirmed byte-perfect via the F-158 `fe_scaffold` debugfs oracle (ISO `2026.08.01-0549-rolling`, 2026-08-01 06:13 UTC):
 
 Each match-table entry is **32 bytes**, not the 16-byte bare key one might assume from §6.1.1's group-AD `keySize` field alone:
 
@@ -537,7 +537,7 @@ This matched the intended write exactly — and the CC engine still did not disp
 
 ### 6.1.4 CC-tree Scaling (Hardware Capability)
 
-**[SPEC]** The CC-tree hardware supports **255 keys per node** (RM §8.7.4). The software caps `FMAN_CC_MAX_STATIC_KEYS=32` and `FMAN_PCD_CC_HW_MAX_KEYS=32` are **software limits**, not silicon limits. With the MURAM arena at 64 KiB and each node consuming ~8 KiB (256B group table + 32B×256 match table + 16B×257 AD table ≈ 12.3 KiB), ~8 nodes fit → **~2000+ HW flows**, all with zero per-frame DDR access. The long tail of flows beyond the CC-tree capacity is handled by the kernel SW flowtable (`nf_flowtable`).
+The CC-tree hardware supports **255 keys per node** (RM §8.7.4). The software caps `FMAN_CC_MAX_STATIC_KEYS=32` and `FMAN_PCD_CC_HW_MAX_KEYS=32` are **software limits**, not silicon limits. With the MURAM arena at 64 KiB and each node consuming ~8 KiB (256B group table + 32B×256 match table + 16B×257 AD table ≈ 12.3 KiB), ~8 nodes fit → **~2000+ HW flows**, all with zero per-frame DDR access. The long tail of flows beyond the CC-tree capacity is handled by the kernel SW flowtable (`nf_flowtable`).
 
 ### 6.2 FE-VM Action Descriptors
 
@@ -715,7 +715,7 @@ Adding `PTYPE1` (one byte) to go from 4-tuple to 5-tuple has negligible performa
 
 ### 9.2 Dispatch Topology
 
-**[SPEC]** The shipping CC-tree + SW flowtable path involves:
+The shipping CC-tree + SW flowtable path involves:
 
 1. KeyGen extraction and hash (per-frame, in silicon)
 2. CC CONT_LOOKUP match walk: one MURAM group-entry fetch + up to numKeys match-row fetches
@@ -726,7 +726,7 @@ Measured: **10.259 Gbps / 0.16% CPU** (M5 gate, CC-tree + SW flowtable).
 
 The pass-through path (numKeys=0, no FE-VM entry) is also validated: **7.37 Gbps / 0.16% CPU / zero QMan errors** (M2 gate, build 28809182051).
 
-**[NOTE]** The retired FE-VM ehash path (EXT_HASH DDR lookup) would add per-frame DDR latency (~50–100 ns) imposing a ~1.5 Gbps ceiling — fundamentally unscalable for line-rate forwarding. This is one of the reasons the path is retired (§1.2).
+**Note:** The retired FE-VM ehash path (EXT_HASH DDR lookup) would add per-frame DDR latency (~50–100 ns) imposing a ~1.5 Gbps ceiling — fundamentally unscalable for line-rate forwarding. This is one of the reasons the path is retired (§1.2).
 
 ### 9.3 EKFC vs GEC
 
@@ -769,15 +769,15 @@ The EKFC order problem is a one-time engineering cost paid at development time. 
 
 ### 11.1 FmPortSetFESupport Confirmed Working
 
-**[SPEC]** FmPortSetFESupport is confirmed working on port 0x11 (eth4). Params page `+0x54=0x00056500`, FE buffer pool at MURAM `0x54400` (8192 B = 16 tnums × 512 B), management index at `0x56500` (21 B). This was the missing subsystem that caused the BMI stall in earlier builds (F-063, 2026-07-12). Without it, params page `+0x54=0` and the microcode FE_ENTER ALLOCATE carved workspaces at garbage MURAM offset 0, causing cumulative corruption. With it present, the workspace is properly allocated from the per-port pool.
+FmPortSetFESupport is confirmed working on port 0x11 (eth4). Params page `+0x54=0x00056500`, FE buffer pool at MURAM `0x54400` (8192 B = 16 tnums × 512 B), management index at `0x56500` (21 B). This was the missing subsystem that caused the BMI stall in earlier builds (F-063, 2026-07-12). Without it, params page `+0x54=0` and the microcode FE_ENTER ALLOCATE carved workspaces at garbage MURAM offset 0, causing cumulative corruption. With it present, the workspace is properly allocated from the per-port pool.
 
-**[NOTE]** The original F-072 v3 `fman_pcd_fe_buffer_teardown` (2026-07-15) only cleared `+0x54` without freeing the pool and index MURAM allocations — a leak of `tnums×512 + (5+tnums)` bytes per engage/disengage cycle (~8.2 KB for tnums=16). SDK `FmPortDeleteFESupport` (~L14604) frees both. Fixed in F-072d (2026-07-17): teardown now reads `+0x54` → index offset → pool offset from index bytes 1-3 (masked 24-bit, byte0=0x04 cursor), then `fman_pcd_muram_free`s both after zeroing `+0x54`.
+**Note:** The original F-072 v3 `fman_pcd_fe_buffer_teardown` (2026-07-15) only cleared `+0x54` without freeing the pool and index MURAM allocations — a leak of `tnums×512 + (5+tnums)` bytes per engage/disengage cycle (~8.2 KB for tnums=16). SDK `FmPortDeleteFESupport` (~L14604) frees both. Fixed in F-072d (2026-07-17): teardown now reads `+0x54` → index offset → pool offset from index bytes 1-3 (masked 24-bit, byte0=0x04 cursor), then `fman_pcd_muram_free`s both after zeroing `+0x54`.
 
 ### 11.2 keysize=13 Resolution
 
-**[BUG] keysize=13 BMI stall (F-063).** Symptom: keysize=13 (5-tuple EKFC=0x001C0006, pre-PORT_ID) caused BMI port stall on first frame. **Cause:** build without FmPortSetFESupport — params page `+0x54=0` → FE_ENTER ALLOCATE corrupting MURAM at offset 0. **Fix:** arm FmPortSetFESupport before FE-VM activity (F-072). **Note:** current target is 14-byte `0x801C0006` (PORT_ID + 5-tuple); the 13-byte stall was a pre-PORT_ID-era symptom, not a current concern.
+**Known defect — keysize=13 BMI stall (F-063).** Symptom: keysize=13 (5-tuple EKFC=0x001C0006, pre-PORT_ID) caused BMI port stall on first frame. **Cause:** build without FmPortSetFESupport — params page `+0x54=0` → FE_ENTER ALLOCATE corrupting MURAM at offset 0. **Fix:** arm FmPortSetFESupport before FE-VM activity (F-072). **Note:** current target is 14-byte `0x801C0006` (PORT_ID + 5-tuple); the 13-byte stall was a pre-PORT_ID-era symptom, not a current concern.
 
-**[SPEC]** With FmPortSetFESupport present:
+With FmPortSetFESupport present:
 - DDR record is 256 B (`FMAN_EHASH_FLOW_REC_SIZE`), ample for 14-byte key at offset 8
 - EXT_HASH FE contextSize = 14 (word1 = `0x7fff0d00`), matching EKFC key length
 - Bucket index formula: `(crc64_raw >> 48) & 0x7fff` (HIGH bits, not low bits)
@@ -785,17 +785,17 @@ The EKFC order problem is a one-time engineering cost paid at development time. 
 
 ### 11.3 F-083 / F-084 Findings
 
-**[NOTE] F-083 (scaffold always) and HIT path are mutually exclusive.** F-083 made the CONT_LOOKUP scaffold unconditional, overwriting `fe_enter_off = gro` (group table) regardless of caller-provided value. RCCB pointed at the group table, not the FE_ENTER AD, bypassing the FE-VM entirely. For HIT, the scaffold must be conditional (0161 behavior): `fe_enter_off==0` → scaffold (CONT_LOOKUP pass-through), `fe_enter_off!=0` → RCCB→FE_ENTER direct (FE-VM active). F-083 was removed in commit 9a0954a (2026-07-17).
+**Note — F-083 (scaffold always) and HIT path are mutually exclusive.** F-083 made the CONT_LOOKUP scaffold unconditional, overwriting `fe_enter_off = gro` (group table) regardless of caller-provided value. RCCB pointed at the group table, not the FE_ENTER AD, bypassing the FE-VM entirely. For HIT, the scaffold must be conditional (0161 behavior): `fe_enter_off==0` → scaffold (CONT_LOOKUP pass-through), `fe_enter_off!=0` → RCCB→FE_ENTER direct (FE-VM active). F-083 was removed in commit 9a0954a (2026-07-17).
 
-**[NOTE] F-084 compose fix.** The 0158 compose function used the first ENQ FE's MURAM offset as the FE_ENTER target. This is architecturally wrong: FE_ENTER dispatches to the chain head (opcode/manip chain), not the terminal disposition (ENQ FE). With the ENQ offset as target, frames bypassed the opcode chain entirely. **Fix (commit 67647d0):** single-line sed `e->muram_off` → `pcd->fe_hash_off`. Board-verified: FE_ENTER word3 = `0x0004af00` (chain head), not `0x0004b000` (ENQ).
+**Note — F-084 compose fix.** The 0158 compose function used the first ENQ FE's MURAM offset as the FE_ENTER target. This is architecturally wrong: FE_ENTER dispatches to the chain head (opcode/manip chain), not the terminal disposition (ENQ FE). With the ENQ offset as target, frames bypassed the opcode chain entirely. **Fix (commit 67647d0):** single-line sed `e->muram_off` → `pcd->fe_hash_off`. Board-verified: FE_ENTER word3 = `0x0004af00` (chain head), not `0x0004b000` (ENQ).
 
 ### 11.4 EKFC 4th Arg Confirmed
 
-**[SPEC]** `engage 11 0 2B9 801C0006` → dmesg shows `ekfc=0x801c0006 (slot->ekfc=0x801c0006)`. The strsep tokenizer (0160) correctly parses the 4th arg and propagates it through `fman_pcd_kg_port_arm_fe` → `keygen_scheme_setup` → `keygen_write_scheme`. **SUPERSEDED NOTE:** The original text documented `1C0006` (13-byte `0x001C0006`). Current target is `801C0006` (14-byte `0x801C0006` with PORT_ID).
+`engage 11 0 2B9 801C0006` → dmesg shows `ekfc=0x801c0006 (slot->ekfc=0x801c0006)`. The strsep tokenizer (0160) correctly parses the 4th arg and propagates it through `fman_pcd_kg_port_arm_fe` → `keygen_scheme_setup` → `keygen_write_scheme`. **SUPERSEDED NOTE:** The original text documented `1C0006` (13-byte `0x001C0006`). Current target is `801C0006` (14-byte `0x801C0006` with PORT_ID).
 
 ### 11.5 CONT_LOOKUP Pass-Through Validated
 
-**[SPEC]** The pass-through path (RCCB → CONT_LOOKUP → miss-AD → kernel FQ) is validated:
+The pass-through path (RCCB → CONT_LOOKUP → miss-AD → kernel FQ) is validated:
 - Throughput: 6.87 Gbps (93% of 7.37 Gbps M2 gate, within AC_CC overhead ~3.6%)
 - Ping: 0% loss on both management and dataplane
 - MURAM: used=0 after disengage, high-water=304 B (256B group table + 16B match table + 32B AD table)
@@ -804,15 +804,15 @@ The EKFC order problem is a one-time engineering cost paid at development time. 
 
 ### 11.6 Milestone Corrections
 
-**[NOTE] M3/M5 "HIT gate PASSED" were false positives.** The FQID 0x200 ambiguity (KG-default FQ for eth3 overlapped with the PCD FQ range) caused frames delivered via the miss-AD path to appear as HIT deliveries. The F-141 fix for this ambiguity is **unvalidated** — no build has confirmed correct FQID discrimination between miss-AD and HIT-ENQ paths.
+**Note — M3/M5 "HIT gate PASSED" were false positives.** The FQID 0x200 ambiguity (KG-default FQ for eth3 overlapped with the PCD FQ range) caused frames delivered via the miss-AD path to appear as HIT deliveries. The F-141 fix for this ambiguity is **unvalidated** — no build has confirmed correct FQID discrimination between miss-AD and HIT-ENQ paths.
 
-**[NOTE] Only real HIT was RCCB→FE_ENTER direct (2026-07-04, keysize=8 ICMP).** This was a cross-check experiment, not the shipping topology. It proved the FE-VM can execute an opcode chain on a classified frame, but it bypassed the CC-tree match stage entirely — the frame entered the FE-VM unconditionally. This is not a production configuration.
+**Note — Only real HIT was RCCB→FE_ENTER direct (2026-07-04, keysize=8 ICMP).** This was a cross-check experiment, not the shipping topology. It proved the FE-VM can execute an opcode chain on a classified frame, but it bypassed the CC-tree match stage entirely — the frame entered the FE-VM unconditionally. This is not a production configuration.
 
 ### 11.7 CC-tree + SW Flowtable: The Shipping Path
 
-**[SPEC]** The shipping HW-offload path is:
+The shipping HW-offload path is:
 1. CC-tree match (CONT_LOOKUP with numKeys>0) → FE_ENTER → opcode/manip chain → ENQ → TX FQ
 2. Kernel SW flowtable (`nf_flowtable`) for flows beyond CC-tree capacity
 3. Pass-through (numKeys=0) for ports without offload engaged
 
-**[SPEC]** CC-tree match-table entries use the KG-emitted composite layout (patch 0108): `[SIP(4)|DIP(4)|SPI(4)=0|SPORT(2)|DPORT(2)]` = 16 bytes. The mask field (§6.1.3) controls which bytes participate in the comparison.
+CC-tree match-table entries use the KG-emitted composite layout (patch 0108): `[SIP(4)|DIP(4)|SPI(4)=0|SPORT(2)|DPORT(2)]` = 16 bytes. The mask field (§6.1.3) controls which bytes participate in the comparison.

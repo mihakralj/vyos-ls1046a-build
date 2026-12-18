@@ -44,7 +44,7 @@ distinct from HC SYNC frames sent through the dedicated O/H port. F-284
 confirmed the latter's transport and confirmation on `.185` with 210.10.1;
 it does not prove ehash-walker quiescence. See `FmHcPcdSync()` below.
 
-**[NOTE]** "210-only" labels here describe caps-bit gating and driver
+**Note:** "210-only" labels here describe caps-bit gating and driver
 consumption. Per the main reference doc's entry-point analysis, code for
 features like Frame Replicator, IP Reassembly, and IP Fragmentation
 exists in the public blobs too — it is simply never advertised or invoked

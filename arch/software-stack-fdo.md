@@ -1,8 +1,6 @@
 # Software Stack — SDK / NXP ASK / FDO (formerly ASK2) / LSDK & how it binds to the silicon
 
-**Version 2.2 · HADS 1.0.0**
-
-## AI READING INSTRUCTION
+**Version 2.2**
 
 This document maps the FDO (formerly ASK2) software stack onto DPAA1 silicon. §7 and §8 describe the shipping mechanism; the binding contract is [`DUAL-DATAPLANE.md`](../plans/DUAL-DATAPLANE.md).
 
@@ -177,7 +175,7 @@ set interfaces ethernet eth<n> offload ipv6
 3. **Maintain:** neighbour, route, MTU and link changes update or remove the affected records (`fdo_neigh.c`, `fdo_flow_offload.c`). Hardware counters flow back to conntrack.
 4. **Disengage:** deleting the leaves removes all records and restores the port's saved register values. `pcd-snapshot` verifies this.
 
-**[SPEC]** YNL family `fdo` provides the netlink control plane. `vyos-offload-fdo` is the
+YNL family `fdo` provides the netlink control plane. `vyos-offload-fdo` is the
 userspace CLI tool that speaks YNL to `fdo.ko`.
 
 *Related: every sibling doc — this one is the map from code to silicon. Primary spec:

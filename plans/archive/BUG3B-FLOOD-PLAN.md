@@ -1,24 +1,15 @@
 # BUG 3b Flood-Crash Characterization Plan — ingress-policer under sustained load
-**Version 1.0.0** · 2026-06-09 · HADS 1.0.0
+**Version 1.0.0** · 2026-06-09
 
 ---
 
-## AI READING INSTRUCTION
+## 1. Objective
 
-Read `[SPEC]` and `[BUG]` blocks for authoritative facts.
-Read `[NOTE]` only if additional context is needed.
-`[?]` blocks are unverified — treat with lower confidence.
-
----
-
-## 1. OBJECTIVE
-
-**[SPEC]**
 - Close the last open half of BUG 3b: characterize (and if necessary fix) the **flood-crash** behaviour of the DPAA1 hardware ingress-policer under sustained iperf3 load on the current fixed image.
 - BUG 3b's **non-revert half is already FIXED + HW-verified** (kernel `0104` `flow_block_cb_alloc(... release ...)` + `vyos-1x-025` filter-del reorder; delete → ping 5/5, delete→re-apply clean). See `specs/dpaa1-afxdp-modernization-spec.md` §5.6.
 - **Bonus on success:** the final ladder step doubles as the §8.3 quantitative throughput-cap measurement (goodput ≈ CIR on offered ≫ CIR) — closing the last open M3-3d acceptance item in the same session.
 
-**[BUG]**
+**Defect context:**
 - The crash evidence is from a **reverted** build: the `4e0cd6f` `FMPL_PMR`-window build watchdog-reset the board under a policed `iperf3 -R` flood (2026-06-09). That build wrote `0x80000000` to `0x1AC0240` — suspected wrong/misdocumented CCSR register.
 - The **current shipped build** (`1a48948`, board patch `0100` `plcr_enable_block()` GCR-enable, RELATIVE addressing, **no** PMR write) has **never been flood-tested**. Hypothesis H1: the crash was specific to the bogus PMR write and the current build is flood-safe. Hypothesis H2: the crash is in the shared red-discard / congestion path and will reproduce.
 
@@ -26,7 +17,6 @@ Read `[NOTE]` only if additional context is needed.
 
 ## 2. KNOWN FACTS & RISK MODEL
 
-**[SPEC]**
 - A stuck-PLCR KeyGen scheme **survives a warm/watchdog reset**; only a clean **cold power-cycle** clears it. Worst case after a crash: eth3 stays dead across warm reboots until an operator power-cycles the board.
 - DUT is the dev board (`192.168.1.190`, branch `dpaa1` stream) — an eth3 outage is tolerable; prod (`192.168.1.2`) is untouched.
 - `panic=60` is in U-Boot bootargs → a kernel panic auto-reboots in 60 s; installed-system boot ≈ 82 s → self-recovery to SSH in ≈ 2.5 min for panic-class crashes.
@@ -34,14 +24,13 @@ Read `[NOTE]` only if additional context is needed.
 - Serial relay `telnet 192.168.1.16:5555` is **single-client**; a background TCP reader gives a live console record independent of pstore.
 - Repro/characterize the policer with a few ping packets by default; floods ONLY inside this plan's escalation protocol.
 
-**[NOTE]**
+**Note:**
 Crash self-recovery matrix: panic → `panic=60` reboot (pstore captures). Hard lockup → imx2-wdt reset *if armed* (Phase 1 verifies the reset agent of the original crash). Either way the board reboots into the **saved** config — which is why the safety rail below forbids saving the policer config.
 
 ---
 
 ## 3. SAFETY RAILS (mandatory, all phases)
 
-**[SPEC]**
 1. **Ephemeral policer config — NEVER `save`.** Apply via vbash commit only (`/tmp/kilo/set_policer.sh` on DUT). A crash-reboot then returns with **no policer** in `config.boot` → clean FMan/KeyGen state programmed from scratch at boot.
 2. **Serial logger running before any policed flood:** background `socat - TCP:192.168.1.16:5555 > /tmp/kilo/serial-bug3b.log` (or python TCP reader) from this VM. Verify nothing else holds the single-client relay.
 3. **Pre-staged teardown:** `/tmp/kilo/del_policer.sh` already on DUT; run it after every ladder step.
@@ -53,7 +42,6 @@ Crash self-recovery matrix: panic → `panic=60` reboot (pstore captures). Hard 
 
 ## 4. PHASE 0 — PREREQUISITES (no traffic)
 
-**[SPEC]**
 - [ ] DUT on image `2026.06.09-2032-rolling` (kernel `6.18.34-vyos`) or later; `dpaa1` HEAD deployed.
 - [ ] Verify pstore live: `ls /sys/fs/pstore/` mounts; `dmesg | grep -i ramoops` shows the `0xb0000000` region registered. Optional canary: `echo bug3b-canary | sudo tee /dev/pmsg0`, `sudo reboot` (warm), confirm `pmsg-ramoops-0` appears post-boot.
 - [ ] Determine watchdog posture: is `/dev/watchdog0` opened by anything (`sudo lsof /dev/watchdog0`; systemd `RuntimeWatchdogSec`)? Record — this identifies the reset agent if a hard lockup occurs.
@@ -65,7 +53,6 @@ Crash self-recovery matrix: panic → `panic=60` reboot (pstore captures). Hard 
 
 ## 5. PHASE 1 — DESK REVIEW (no traffic)
 
-**[SPEC]**
 - [ ] **Build delta audit:** `git diff 4e0cd6f..1a48948 -- kernel/common/patches/board/0100-fman-pcd-plcr-install.patch kernel/common/patches/board/0097-fman-pcd-keygen.patch` — enumerate every register-write difference between the crashing PMR build and the current GCR build. Expected: PMR writes (`0x1AC0240/44`) removed, GCR RMW added, KeyGen mode unchanged RELATIVE. Confirms/refutes H1 on paper.
 - [ ] **Red-path review:** walk the red-discard NIA path (`PERNIA = 0x805000c1` [DISCARD]) for buffer-pool / congestion interaction under sustained discard; identify which FMPL error registers (`EVR @0x008`, `SERC @0x100`, `UPCR @0x104`) capture anomalies for post-step readout (already in `fmpl-status-read.py`).
 - [ ] Do NOT guess register bits — anything new must come from the LS1046A RM §8.7.6 / SDK refs in `/tmp/kilo/sdk_*.c`.
@@ -74,7 +61,6 @@ Crash self-recovery matrix: panic → `panic=60` reboot (pstore captures). Hard 
 
 ## 6. PHASE 2 — ESCALATION LADDER
 
-**[SPEC]**
 Router-path flood per `plans/TRAFFIC-HARNESS.md`: lxc201 → DUT eth3 (ingress, **policed**) → forward → eth4 → lxc202. UDP gives precise offered-load control; TCP reproduces the original crash profile. Policer under test: `set interfaces ethernet eth3 ingress-policer bandwidth 1gbit` (ephemeral, rail 1).
 
 | Step | Policer | Load (lxc201 → lxc202) | Dur | Expected | Pass criteria |
@@ -107,14 +93,12 @@ After the ladder (pass or crash recovery): run `del_policer.sh`, re-verify ping 
 
 ### 7A. Ladder passes (H1 confirmed)
 
-**[SPEC]**
 - BUG 3b flood-crash half → **CLOSED** (crash was specific to the reverted bogus PMR write).
 - Record the L5 measured cap → closes the §8.3 policer quantitative gate.
 - Doc-sync: spec §5.6 BUG 3b paragraph, `plans/COMPLETION-PLAN.md` §4.4, `AGENTS.md` policer paragraph (drop "flood-crash half OPEN"; record the cap number). `qdrant-store` the result.
 
 ### 7B. Crash reproduces (H2)
 
-**[SPEC]**
 1. Wait ≤ 3 min for self-recovery (`panic=60` + boot); SSH retry loop.
 2. Collect: `/sys/fs/pstore/*` (console + dmesg records), the serial log, `dmesg`.
 3. Stuck-scheme check: `sudo python3 /tmp/kilo/fman-kg-read.py` — does the eth3 scheme MODE still carry the PLCR engine bits? `fmpl-status-read.py` for GCR/EVR/SERC. Ping test.
@@ -126,7 +110,6 @@ After the ladder (pass or crash recovery): run `del_policer.sh`, re-verify ping 
 
 ## 8. ACCEPTANCE — "BUG 3b cleared" means
 
-**[SPEC]**
 - Full ladder L1–L5 passes on the shipped image with zero crash/oops/watchdog signatures in dmesg + serial + pstore, AND
 - post-ladder `delete ingress-policer` leaves eth3 fully healthy (ping + iperf3 sanity), AND
 - the L5 throughput cap is recorded in spec §5.6/§8.3, AND
@@ -136,7 +119,6 @@ After the ladder (pass or crash recovery): run `del_policer.sh`, re-verify ping 
 
 ## 9. CROSS-REFERENCES
 
-**[SPEC]**
 - `specs/dpaa1-afxdp-modernization-spec.md` §5.6 (BUG 3a/3b authoritative narrative), §8 (validation matrix).
 - `plans/COMPLETION-PLAN.md` §4.4 (policer status), §6.
 - `plans/TRAFFIC-HARNESS.md` (topology, access, iperf3 invocation).
