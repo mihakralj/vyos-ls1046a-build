@@ -4,15 +4,15 @@ Date: Mon, 20 Jul 2026 03:56:42 +0000
 Subject: [PATCH] temp: vyos-1x-011-vyos-env-boot.patch
 
 ---
- python/vyos/system/grub.py     | 23 +++++++++++++++++++++++
- src/op_mode/image_installer.py | 25 +++++++++++++++++++++++++
- 2 files changed, 48 insertions(+)
+ python/vyos/system/grub.py     | 75 ++++++++++++++++++++++++++++++++++++++++++
+ src/op_mode/image_installer.py | 25 ++++++++++++++
+ 2 files changed, 100 insertions(+)
 
 diff --git a/python/vyos/system/grub.py b/python/vyos/system/grub.py
-index fea12d803..e4a9eba17 100644
+index fea12d803..7af4ee37f 100644
 --- a/python/vyos/system/grub.py
 +++ b/python/vyos/system/grub.py
-@@ -361,6 +361,29 @@ def set_default(version_name: str, root_dir: str = '') -> None:
+@@ -361,6 +361,81 @@ def set_default(version_name: str, root_dir: str = '') -> None:
      vars_current['default'] = gen_version_uuid(version_name)
      vars_write(vars_file, vars_current)
  
@@ -24,18 +24,70 @@ index fea12d803..e4a9eba17 100644
 +    # U-Boot's ext4load does not replay the journal, so checkpoint it (EXT4_IOC_CHECKPOINT,
 +    # _IOW('f', 43, __u32) = 0x4004662b); after sync alone U-Boot can read stale blocks.
 +    try:
++        import fcntl, os, struct, subprocess
 +        env_path = Path(f'{root_dir}/boot/vyos.env')
 +        extra = get_boot_opts(version_name, root_dir).removeprefix(
 +            BOOT_OPTS_STEM + version_name).strip()
-+        env_path.write_text(f'vyos_image={version_name}\n'
-+                            + (f'vyos_extra_args={extra}\n' if extra else ''))
-+        import fcntl, os, struct
++        old_vals: dict[str, str] = {}
++        if env_path.is_file():
++            for line in env_path.read_text().splitlines():
++                if '=' in line:
++                    k, v = line.split('=', 1)
++                    old_vals[k.strip()] = v.strip()
++        old_img = old_vals.get('vyos_image', '')
++        old_extra = old_vals.get('vyos_extra_args', '')
++        old_prev = old_vals.get('vyos_prev_image', '')
++        old_prev_extra = old_vals.get('vyos_prev_extra_args', '')
++        cmdline_tokens = (Path('/proc/cmdline').read_text().split()
++                          if Path('/proc/cmdline').is_file() else [])
++        cmdline_rescued = 'vyos.rescued=1' in cmdline_tokens
++        running_img = ''
++        for tok in cmdline_tokens:
++            if tok.startswith('vyos-union=/boot/'):
++                running_img = tok.removeprefix('vyos-union=/boot/')
++                break
++        prev_img = ''
++        prev_extra = ''
++        switched = False
++        if cmdline_rescued and running_img == version_name:
++            pass
++        elif (cmdline_rescued and running_img and running_img != version_name
++                and Path(f'{root_dir}/boot/{running_img}/vmlinuz').is_file()):
++            prev_img = running_img
++            prev_extra = get_boot_opts(running_img, root_dir).removeprefix(
++                BOOT_OPTS_STEM + running_img).strip()
++            switched = True
++        elif (old_img and old_img != version_name
++                and Path(f'{root_dir}/boot/{old_img}/vmlinuz').is_file()):
++            prev_img = old_img
++            prev_extra = old_extra
++            switched = True
++        elif (old_img == version_name and old_prev and old_prev != version_name
++                and Path(f'{root_dir}/boot/{old_prev}/vmlinuz').is_file()):
++            prev_img = old_prev
++            prev_extra = old_prev_extra
++        lines = [f'vyos_image={version_name}']
++        if extra:
++            lines.append(f'vyos_extra_args={extra}')
++        if prev_img:
++            lines.append(f'vyos_prev_image={prev_img}')
++            if prev_extra:
++                lines.append(f'vyos_prev_extra_args={prev_extra}')
++        env_path.write_text('\n'.join(lines) + '\n')
 +        os.sync()
 +        fd = os.open(env_path, os.O_RDONLY)
 +        try:
 +            fcntl.ioctl(fd, 0x4004662b, struct.pack('I', 0))
 +        finally:
 +            os.close(fd)
++        compat = Path('/proc/device-tree/compatible')
++        if (switched and prev_img and compat.is_file()
++                and b'fsl,ls1046a' in compat.read_bytes()
++                and Path('/etc/fw_env.config').is_file()
++                and Path('/dev/mtd2').exists()):
++            subprocess.run(['fw_setenv', 'vyos_try', '1'],
++                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
++                           check=False)
 +    except Exception:
 +        pass
 +
@@ -43,10 +95,10 @@ index fea12d803..e4a9eba17 100644
  def common_write(root_dir: str = '', grub_common: dict[str, str] = {}) -> None:
      """Write common GRUB configuration file (overwrite everything)
 diff --git a/src/op_mode/image_installer.py b/src/op_mode/image_installer.py
-index cf077cecc..a6f5eae64 100755
+index d21861417..2df3255c6 100755
 --- a/src/op_mode/image_installer.py
 +++ b/src/op_mode/image_installer.py
-@@ -1125,6 +1125,31 @@ def install_image() -> None:
+@@ -1054,6 +1054,31 @@ def install_image() -> None:
          # copy saved encrypted config volume
          copy_previous_encrypted_config(f'{DIR_DST_ROOT}/luks', image_name)
  

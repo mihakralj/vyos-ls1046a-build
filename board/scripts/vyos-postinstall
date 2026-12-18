@@ -164,7 +164,8 @@ setup_uboot_env_once() {
         local current_vyos
         current_vyos=$(fw_printenv -n vyos 2>/dev/null || true)
         if echo "$current_vyos" | grep -q "vyos.env" || \
-           (fw_printenv -n vyos_load 2>/dev/null | grep -q "vyos.env"); then
+           (fw_printenv -n vyos_load 2>/dev/null | grep -q "vyos.env") || \
+           (fw_printenv -n vyos_env_load 2>/dev/null | grep -q "vyos.env"); then
             local stale=0
             if echo "$current_vyos" | grep -qw "nopersistence"; then
                 echo "  Detected stale 'nopersistence' in vyos env — refreshing."
@@ -177,16 +178,24 @@ setup_uboot_env_once() {
             # Detect the old inline-bootargs format (pre-split vyos_load/vyos_boot).
             # The old format inlines the full bootargs into the vyos variable,
             # which exceeds U-Boot's ~512-byte execution limit when VPP params
-            # (isolcpus/hugepages) are present. The new format uses 'run vyos_load;
-            # run vyos_boot' to stay under the limit.
+            # (isolcpus/hugepages) are present. The new format uses 'run vyos_load'
+            # to stay under the limit.
             if ! echo "$current_vyos" | grep -q "run vyos_load"; then
                 echo "  Detected old inline-bootargs vyos format — refreshing for VPP bootarg space."
                 stale=1
             fi
-            # vyos_boot must append vyos.env's vyos_extra_args (the GRUB kernel options), else every boot
-            # kexecs once in system_option.py to add them.
-            if ! fw_printenv -n vyos_boot 2>/dev/null | grep -q 'vyos_extra_args'; then
-                echo "  Detected vyos_boot without vyos_extra_args — refreshing (avoids the boot-time kexec)."
+            # Detect missing 3-boot auto-rollback rescue helpers (vyos_env_load/vyos_check/vyos_rescue_load/vyos_rescue).
+            if [ -z "$(fw_printenv -n vyos_check 2>/dev/null || true)" ] || \
+               [ -z "$(fw_printenv -n vyos_rescue_load 2>/dev/null || true)" ] || \
+               [ -z "$(fw_printenv -n vyos_rescue 2>/dev/null || true)" ] || \
+               [ -z "$(fw_printenv -n vyos_env_load 2>/dev/null || true)" ]; then
+                echo "  Detected missing U-Boot auto-rollback rescue scripts — refreshing."
+                stale=1
+            fi
+            # vyos_boot must append vyos.env's vyos_extra_args (the GRUB kernel options) and vyos_rescue_arg.
+            if ! fw_printenv -n vyos_boot 2>/dev/null | grep -q 'vyos_extra_args' || \
+               ! fw_printenv -n vyos_boot 2>/dev/null | grep -q 'vyos_rescue_arg'; then
+                echo "  Detected vyos_boot missing vyos_extra_args or vyos_rescue_arg — refreshing."
                 stale=1
             fi
             # Heal a stale/non-standard bootcmd. The most common cause is the
@@ -230,17 +239,31 @@ setup_uboot_env_once() {
     # No quotes around values — fw_setenv handles escaping.
     # initrd always loaded LAST so ${filesize} captures its size.
 
-    # eMMC boot: split across two variables to stay under U-Boot's ~512-byte
-    # variable-value execution limit. vyos_load does the file I/O; vyos_boot
-    # sets bootargs and fires booti. The vyos entry-point runs both in sequence.
+    # eMMC boot with 3-boot unattended auto-rollback rescue:
+    # Split across compact variables so every value stays well below U-Boot's
+    # 512-byte hush execution ceiling and initrd.img is always loaded LAST so
+    # ${filesize} captures the ramdisk size for booti.
+    # Zero QSPI flash writes occur on normal boots when vyos_try is unset.
+    local vyos_env_load_val
+    vyos_env_load_val='setenv vyos_extra_args; setenv vyos_prev_image; setenv vyos_prev_extra_args; setenv vyos_rescue_arg; ext4load mmc 0:3 ${load_addr} /boot/vyos.env && env import -t ${load_addr} ${filesize}'
+
+    local vyos_check_val
+    vyos_check_val='setenv vyos_do_rescue 0; if test "${vyos_try}" = "4" && test -n "${vyos_prev_image}"; then setenv vyos_do_rescue 1; fi; if test "${vyos_try}" = "3"; then setenv vyos_try 4; saveenv; fi; if test "${vyos_try}" = "2"; then setenv vyos_try 3; saveenv; fi; if test "${vyos_try}" = "1"; then setenv vyos_try 2; saveenv; fi'
+
     local vyos_load_val
-    vyos_load_val='ext4load mmc 0:3 ${load_addr} /boot/vyos.env; env import -t ${load_addr} ${filesize}; ext4load mmc 0:3 ${kernel_addr_r} /boot/${vyos_image}/vmlinuz; ext4load mmc 0:3 ${fdt_addr_r} /boot/${vyos_image}/mono-gw.dtb; ext4load mmc 0:3 ${ramdisk_addr_r} /boot/${vyos_image}/initrd.img'
+    vyos_load_val='ext4load mmc 0:3 ${kernel_addr_r} /boot/${vyos_image}/vmlinuz && ext4load mmc 0:3 ${fdt_addr_r} /boot/${vyos_image}/mono-gw.dtb && ext4load mmc 0:3 ${ramdisk_addr_r} /boot/${vyos_image}/initrd.img'
+
+    local vyos_rescue_load_val
+    vyos_rescue_load_val='test -n "${vyos_prev_image}" && echo "VyOS RESCUE: rolling back to ${vyos_prev_image}" && setenv vyos_image ${vyos_prev_image} && setenv vyos_extra_args "${vyos_prev_extra_args}" && setenv vyos_rescue_arg vyos.rescued=1 && run vyos_load'
+
+    local vyos_rescue_val
+    vyos_rescue_val='run vyos_rescue_load && run vyos_boot'
 
     local vyos_boot_val
-    vyos_boot_val='setenv bootargs BOOT_IMAGE=/boot/${vyos_image}/vmlinuz console=ttyS0,115200 loglevel=4 systemd.show_status=true net.ifnames=0 boot=live rootdelay=5 noautologin fsl_dpaa_fman.fsl_fm_max_frm=9600 panic=60; setenv bootargs ${bootargs} sysctl.net.core.default_qdisc=fq usbcore.autosuspend=-1 vyos-union=/boot/${vyos_image}; setenv bootargs "${bootargs} ${vyos_extra_args}"; booti ${kernel_addr_r} ${ramdisk_addr_r}:${filesize} ${fdt_addr_r}'
+    vyos_boot_val='setenv bootargs BOOT_IMAGE=/boot/${vyos_image}/vmlinuz console=ttyS0,115200 loglevel=4 systemd.show_status=true net.ifnames=0 boot=live rootdelay=5 noautologin fsl_dpaa_fman.fsl_fm_max_frm=9600 panic=60; setenv bootargs ${bootargs} sysctl.net.core.default_qdisc=fq usbcore.autosuspend=-1 vyos-union=/boot/${vyos_image} ${vyos_rescue_arg}; setenv bootargs "${bootargs} ${vyos_extra_args}"; booti ${kernel_addr_r} ${ramdisk_addr_r}:${filesize} ${fdt_addr_r}'
 
     local vyos_val
-    vyos_val='run vyos_load; run vyos_boot'
+    vyos_val='run vyos_env_load && run vyos_check; if test "${vyos_do_rescue}" = "1"; then run vyos_rescue; run vyos_env_load; fi; run vyos_load && run vyos_boot; run vyos_rescue'
 
     # USB live boot: delegate to boot.scr on the USB FAT32 filesystem.
     # boot.scr handles all file loading and bootargs — no hardcoded paths here.
@@ -280,9 +303,33 @@ setup_uboot_env_once() {
         failed=1
     fi
 
+    echo "  Writing vyos_env_load..."
+    if ! fw_setenv vyos_env_load "$vyos_env_load_val"; then
+        echo "  ERROR: fw_setenv vyos_env_load failed"
+        failed=1
+    fi
+
+    echo "  Writing vyos_check..."
+    if ! fw_setenv vyos_check "$vyos_check_val"; then
+        echo "  ERROR: fw_setenv vyos_check failed"
+        failed=1
+    fi
+
     echo "  Writing vyos_load..."
     if ! fw_setenv vyos_load "$vyos_load_val"; then
         echo "  ERROR: fw_setenv vyos_load failed"
+        failed=1
+    fi
+
+    echo "  Writing vyos_rescue_load..."
+    if ! fw_setenv vyos_rescue_load "$vyos_rescue_load_val"; then
+        echo "  ERROR: fw_setenv vyos_rescue_load failed"
+        failed=1
+    fi
+
+    echo "  Writing vyos_rescue..."
+    if ! fw_setenv vyos_rescue "$vyos_rescue_val"; then
+        echo "  ERROR: fw_setenv vyos_rescue failed"
         failed=1
     fi
 
@@ -323,12 +370,18 @@ setup_uboot_env_once() {
     # Verify what we wrote
     echo ""
     echo "  Verifying..."
-    local verify_vyos verify_load verify_boot
+    local verify_vyos verify_env_load verify_load verify_boot verify_check verify_rescue
     verify_vyos=$(fw_printenv -n vyos 2>/dev/null || true)
+    verify_env_load=$(fw_printenv -n vyos_env_load 2>/dev/null || true)
     verify_load=$(fw_printenv -n vyos_load 2>/dev/null || true)
     verify_boot=$(fw_printenv -n vyos_boot 2>/dev/null || true)
-    if echo "$verify_load" | grep -q "vyos.env" && \
+    verify_check=$(fw_printenv -n vyos_check 2>/dev/null || true)
+    verify_rescue=$(fw_printenv -n vyos_rescue 2>/dev/null || true)
+    if echo "$verify_env_load" | grep -q "vyos.env" && \
+       echo "$verify_load" | grep -q "initrd.img" && \
        echo "$verify_boot" | grep -q "booti" && \
+       echo "$verify_check" | grep -q "vyos_try" && \
+       echo "$verify_rescue" | grep -q "vyos_rescue_load" && \
        echo "$verify_vyos" | grep -q "run vyos_load"; then
         echo "✓ U-Boot SPI flash configured successfully."
         echo "  bootcmd: $(fw_printenv -n bootcmd 2>/dev/null)"
@@ -413,6 +466,22 @@ detect_current_image() {
     local root="$1"
     local img
 
+    # 0. Rescue boot (vyos.rescued=1): U-Boot overrode vyos.env's failed trial
+    #    image and booted vyos_prev_image, so prefer the running image from
+    #    /proc/cmdline over vyos.env.
+    if grep -qw 'vyos\.rescued=1' /proc/cmdline 2>/dev/null; then
+        img=$(grep -oP '(?<=vyos-union=/boot/)[^ ]+' /proc/cmdline 2>/dev/null)
+        if [ -n "$img" ] && [ -d "${root}/boot/${img}" ]; then
+            echo "$img"
+            return 0
+        fi
+        img=$(grep -oP '(?<=BOOT_IMAGE=/boot/)[^/]+' /proc/cmdline 2>/dev/null)
+        if [ -n "$img" ] && [ -d "${root}/boot/${img}" ]; then
+            echo "$img"
+            return 0
+        fi
+    fi
+
     # 1. Existing vyos.env (preserves set-default-boot selection AND any
     #    just-installed `add system image` target that has not yet been
     #    booted into).
@@ -471,17 +540,82 @@ fs_checkpoint() {
         "$1" 2>/dev/null || echo "WARNING: ext4 journal checkpoint failed for $1; U-Boot sees it after the next clean shutdown" >&2
 }
 
+arm_vyos_try_if_available() {
+    local compat="/proc/device-tree/compatible"
+    [ -f "$compat" ] || return 0
+    tr '\0' '\n' < "$compat" | grep -q "fsl,ls1046a" || return 0
+    command -v fw_setenv >/dev/null 2>&1 || return 0
+    [ -f "$FW_ENV_CONFIG" ] || return 0
+    local mtd_dev
+    mtd_dev=$(awk '/^[^#]/ {print $1; exit}' "$FW_ENV_CONFIG")
+    if [ -n "$mtd_dev" ] && [ ! -e "$mtd_dev" ]; then
+        return 0
+    fi
+    if fw_setenv vyos_try 1 2>/dev/null; then
+        echo "✓ Armed U-Boot 3-boot trial counter (vyos_try=1)"
+    fi
+}
+
 write_vyos_env() {
     local image_name="$1"
     local root="$2"
+    local rescue_mode="${3:-0}"
     local env_path="${root}/boot/${VYOS_ENV_FILE}"
-    local extra
+    local extra old_img="" old_extra="" old_prev="" old_prev_extra=""
+    local prev_img="" prev_extra="" switched=0 running_img="" cmdline_rescued=0
     extra=$(grub_extra_args "$image_name" "$root")
 
+    if grep -qw 'vyos\.rescued=1' /proc/cmdline 2>/dev/null; then
+        cmdline_rescued=1
+        running_img=$(grep -oP '(?<=vyos-union=/boot/)[^ ]+' /proc/cmdline 2>/dev/null || true)
+        if [ -z "$running_img" ]; then
+            running_img=$(grep -oP '(?<=BOOT_IMAGE=/boot/)[^/]+' /proc/cmdline 2>/dev/null || true)
+        fi
+        if [ "$rescue_mode" -eq 0 ] && [ -n "$running_img" ] && [ "$image_name" = "$running_img" ]; then
+            rescue_mode=1
+        fi
+    fi
+
+    if [ -f "$env_path" ]; then
+        old_img=$(sed -n 's/^vyos_image=//p' "$env_path" 2>/dev/null | head -1)
+        old_extra=$(sed -n 's/^vyos_extra_args=//p' "$env_path" 2>/dev/null | head -1)
+        old_prev=$(sed -n 's/^vyos_prev_image=//p' "$env_path" 2>/dev/null | head -1)
+        old_prev_extra=$(sed -n 's/^vyos_prev_extra_args=//p' "$env_path" 2>/dev/null | head -1)
+    fi
+
+    # On rescue promotion (--rescued or vyos.rescued=1 with image_name == running_img),
+    # never record the failed trial image as vyos_prev_image and never re-arm vyos_try.
+    # If installing a NEW image from a rescued session (image_name != running_img),
+    # anchor rollback on running_img (the rescued known-good image).
+    if [ "$rescue_mode" -eq 0 ]; then
+        if [ "$cmdline_rescued" -eq 1 ] && [ -n "$running_img" ] && \
+           [ "$running_img" != "$image_name" ] && \
+           [ -f "${root}/boot/${running_img}/vmlinuz" ]; then
+            prev_img="$running_img"
+            prev_extra=$(grub_extra_args "$running_img" "$root")
+            switched=1
+        elif [ -n "$old_img" ] && [ "$old_img" != "$image_name" ] && \
+             [ -f "${root}/boot/${old_img}/vmlinuz" ]; then
+            prev_img="$old_img"
+            prev_extra="$old_extra"
+            switched=1
+        elif [ -n "$old_img" ] && [ "$old_img" = "$image_name" ] && \
+             [ -n "$old_prev" ] && [ "$old_prev" != "$image_name" ] && \
+             [ -f "${root}/boot/${old_prev}/vmlinuz" ]; then
+            prev_img="$old_prev"
+            prev_extra="$old_prev_extra"
+        fi
+    fi
+
     if { printf 'vyos_image=%s\n' "$image_name"
-         [ -z "$extra" ] || printf 'vyos_extra_args=%s\n' "$extra"; } > "$env_path"; then
-        echo "✓ Written: ${env_path} → vyos_image=${image_name}${extra:+ vyos_extra_args=${extra}}"
+         [ -z "$extra" ] || printf 'vyos_extra_args=%s\n' "$extra"
+         [ -z "$prev_img" ] || printf 'vyos_prev_image=%s\n' "$prev_img"
+         [ -z "$prev_img" ] || [ -z "$prev_extra" ] || printf 'vyos_prev_extra_args=%s\n' "$prev_extra"; } > "$env_path"; then
+        echo "✓ Written: ${env_path} → vyos_image=${image_name}${extra:+ vyos_extra_args=${extra}}${prev_img:+ vyos_prev_image=${prev_img}}"
         fs_checkpoint "$env_path"
+        if [ "$switched" -eq 1 ] && [ -n "$prev_img" ]; then
+            arm_vyos_try_if_available
+        fi
     else
         echo "ERROR: Cannot write ${env_path} — check permissions and mount state"
         RC=1
@@ -491,14 +625,19 @@ write_vyos_env() {
 # ─── Main ────────────────────────────────────────────────────────────────────
 
 main() {
-    # Parse arguments: [--root <path>] [<image-name>]
+    # Parse arguments: [--root <path>] [--rescued] [<image-name>]
     local explicit_root=""
     local image_name=""
+    local rescue_mode=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --root)
                 shift
                 explicit_root="${1:-}"
+                shift
+                ;;
+            --rescued)
+                rescue_mode=1
                 shift
                 ;;
             *)
@@ -556,7 +695,7 @@ main() {
     echo "Image:  ${image_name}"
     echo "Root:   ${root}"
     echo ""
-    write_vyos_env "$image_name" "$root"
+    write_vyos_env "$image_name" "$root" "$rescue_mode"
 
     echo ""
     echo "=== Done ==="

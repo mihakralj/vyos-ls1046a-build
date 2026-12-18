@@ -296,6 +296,28 @@ else
         record_fail 'YNL dump-flows failed'
         note "$(head -1 "$TMPDIR_CHECK/dump-flows.err")"
     fi
+
+    if echo "$ops" | grep -q '^get-port-stats '; then
+        if $YNL --family fdo --dump get-port-stats --output-json \
+            >"$TMPDIR_CHECK/port-stats.out" 2>"$TMPDIR_CHECK/port-stats.err"; then
+            record_ok 'YNL get-port-stats (HW vs CPU traffic split) works'
+            python3 - "$TMPDIR_CHECK/port-stats.out" <<'PY' 2>/dev/null | while IFS= read -r line; do note "$line"; done
+import json, sys
+try:
+    rows = json.load(open(sys.argv[1]))
+except Exception:
+    rows = []
+for r in rows:
+    hw_rx, hw_tx = r.get("hw-rx-bytes", 0), r.get("hw-tx-bytes", 0)
+    cpu_rx, cpu_tx = r.get("cpu-rx-bytes", 0), r.get("cpu-tx-bytes", 0)
+    if hw_rx or hw_tx or r.get("ifname", "").startswith("eth"):
+        print(f"{r.get('ifname','?')}: HW rx={hw_rx}B tx={hw_tx}B | CPU rx={cpu_rx}B tx={cpu_tx}B")
+PY
+        else
+            record_fail 'YNL get-port-stats failed'
+            note "$(head -1 "$TMPDIR_CHECK/port-stats.err")"
+        fi
+    fi
 fi
 
 # F-271 ehash SYNC counters (absent on kernels without F-271)

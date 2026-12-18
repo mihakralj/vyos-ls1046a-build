@@ -1,0 +1,15 @@
+[Unit]
+Description=Clear U-Boot trial boot counter on clean operator reboot/shutdown (LS1046A)
+DefaultDependencies=no
+ConditionPathExists=/proc/device-tree/compatible
+ConditionPathExists=/tmp/vyos-config-status
+Before=shutdown.target reboot.target halt.target poweroff.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vyos-boot-confirm --shutdown
+TimeoutStartSec=15
+StandardOutput=journal
+
+[Install]
+WantedBy=reboot.target halt.target poweroff.target

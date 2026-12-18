@@ -658,14 +658,20 @@ managed = "in-band-status";
 	mdio@fd000 {
 		sgmii_phy0: ethernet-phy@0 {
 			reg = <0x0>;
+			eee-broken-100tx;
+			eee-broken-1000t;
 		};
 
 		sgmii_phy1: ethernet-phy@1 {
 			reg = <0x1>;
+			eee-broken-100tx;
+			eee-broken-1000t;
 		};
 
 		sgmii_phy2: ethernet-phy@2 {
 			reg = <0x2>;
+			eee-broken-100tx;
+			eee-broken-1000t;
 		};
 	};
 };

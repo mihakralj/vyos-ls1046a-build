@@ -3296,6 +3296,16 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # F-344: W1-6f SEC packet-mode policer & 0x05 PREEMPT_POLICE_PKT.
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_344.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_f344_sec_policer.py" "$(pwd)" 2>&1
+    # F-345: 10G RX BMI tasks/DMAs params + FMBM_RSTC stats + ethtool BMI/EEE.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_345.py" 2>&1
+    # F-346: 1G fiber SFP Clause-37 <-> fixed 1000BASE-X RX-verified auto-fallback.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_346.py" 2>&1
+    # F-347: 210.10.1 ehash stats/timestamp MURAM big-endian contract & asserts.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_347.py" 2>&1
+    # F-348: logical upper netdev (VLAN/PPPoE/bridge) dev_get_stats offload fold-in.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_348.py" 2>&1
+    # F-349: Linux bonding .ndo_fill_forward_path for nf_flow_table hardware offload.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_349.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-f332-miss-rss.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_arm_table,fman_kg_arm_order 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fe-stats-lock.py" "$(pwd)" 2>&1
