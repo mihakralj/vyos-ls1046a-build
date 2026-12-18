@@ -51,7 +51,7 @@ else
   fi
 fi
 
-cd "$ACCEL_SRC"
+cd "$ACCEL_SRC" || exit 1
 git reset --hard HEAD 2>/dev/null || true
 git clean --force -d -x 2>/dev/null || true
 if ! git cat-file -e "${ACCEL_COMMIT}^{commit}" 2>/dev/null; then
@@ -125,7 +125,7 @@ echo "### Dependencies verified: libpcre2-8 and libssl present"
 ### Apply VyOS patches if present
 PATCH_DIR="$WORKSPACE/vyos-build/scripts/package-build/linux-kernel/patches/accel-ppp-ng"
 if [ -d "$PATCH_DIR" ]; then
-  cd "$ACCEL_SRC"
+  cd "$ACCEL_SRC" || exit 1
   # Drop .gitattributes so Mergiraf is wired as the merge driver for source
   # files when --3way needs to fall back to a real 3-way merge.
   cat > "$ACCEL_SRC/.gitattributes" <<'GITATTR'
@@ -150,7 +150,7 @@ fi
 echo "### Configuring accel-ppp-ng with cmake"
 rm -rf "$ACCEL_SRC/build"
 mkdir -p "$ACCEL_SRC/build"
-cd "$ACCEL_SRC/build"
+cd "$ACCEL_SRC/build" || exit 1
 
 # No VPP plugin on ARM64 — VPP build-from-source isn't available
 # VPP itself remains in the ISO as a pre-built package
@@ -175,20 +175,20 @@ if ! cmake -DBUILD_IPOE_DRIVER=TRUE \
 fi
 
 echo "### Building accel-ppp-ng"
-if ! make -j$(nproc) 2>&1; then
+if ! make -j"$(nproc)" 2>&1; then
   echo ""
   echo "### make FAILED. This is likely a kernel module build failure."
   echo "### Retrying WITHOUT kernel modules (daemon-only)..."
   rm -rf "$ACCEL_SRC/build"
   mkdir -p "$ACCEL_SRC/build"
-  cd "$ACCEL_SRC/build"
+  cd "$ACCEL_SRC/build" || exit 1
   cmake -DBUILD_IPOE_DRIVER=FALSE \
       -DBUILD_VLAN_MON_DRIVER=FALSE \
       -DCMAKE_INSTALL_PREFIX=/usr \
       -DLUA=5.3 \
       -DCPACK_TYPE=Debian12 \
       .. 2>&1 || { echo "ERROR: cmake daemon-only also failed"; exit 1; }
-  make -j$(nproc) 2>&1 || { echo "ERROR: make daemon-only also failed"; exit 1; }
+  make -j"$(nproc)" 2>&1 || { echo "ERROR: make daemon-only also failed"; exit 1; }
   echo "### Built daemon-only (no ipoe.ko/vlan_mon.ko kernel modules)"
 fi
 
@@ -239,7 +239,7 @@ if ! cpack -G DEB 2>&1; then
 fi
 
 ### Rename and collect output
-ACCEL_VER=$(cd "$ACCEL_SRC" && git describe --always --tags 2>/dev/null || echo "unknown")
+ACCEL_VER=$(cd "$ACCEL_SRC" || exit 1 && git describe --always --tags 2>/dev/null || echo "unknown")
 ARCH=$(dpkg --print-architecture)
 DEBS_FOUND=0
 

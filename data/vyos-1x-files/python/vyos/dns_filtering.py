@@ -255,7 +255,7 @@ def _zone_ttl(value):
         raise FilteringError('RPZ contains an invalid TTL')
     try:
         return dns_ttl.from_text(value)
-    except (getattr(dns_exception, 'DNSException'), ValueError) as error:
+    except (dns_exception.DNSException, ValueError) as error:
         raise FilteringError('RPZ contains an invalid TTL') from error
 
 
@@ -277,7 +277,7 @@ def _apex_record(record_type, fields, origin):
         apex = dns_name.from_text(origin + '.')
         return dns_rdata.from_text(dns_rdataclass.IN, record_type, ' '.join(fields),
                                    origin=apex, relativize=False)
-    except (getattr(dns_exception, 'DNSException'), ValueError) as error:
+    except (dns_exception.DNSException, ValueError) as error:
         raise FilteringError(f'RPZ contains an invalid apex {record_type} record') from error
 
 
@@ -290,7 +290,7 @@ def _validate_cname_target(target, origin):
         apex = dns_name.from_text(f'{origin}.')
         dns_rdata.from_text(dns_rdataclass.IN, 'CNAME', target, origin=apex,
                             relativize=False)
-    except (getattr(dns_exception, 'DNSException'), ValueError) as error:
+    except (dns_exception.DNSException, ValueError) as error:
         raise FilteringError('RPZ contains an invalid CNAME target') from error
 
 
@@ -1342,7 +1342,7 @@ def _publish_offline(include, candidate, previous, state):
         for path, old, save in state:
             restore.append((path, old, 0o600))
             save()
-    except (FilteringError, OSError):
+    except (FilteringError, OSError) as orig_error:
         failures = []
         for path, data, mode in restore:
             try:
@@ -1350,7 +1350,7 @@ def _publish_offline(include, candidate, previous, state):
             except (FilteringError, OSError) as error:
                 failures.append(f'{path.name}: {_safe_error_text(error)}')
         if failures:
-            raise FilteringError('Offline DNS filtering rollback failed: ' + '; '.join(failures))
+            raise FilteringError('Offline DNS filtering rollback failed: ' + '; '.join(failures)) from orig_error
         raise
 
 

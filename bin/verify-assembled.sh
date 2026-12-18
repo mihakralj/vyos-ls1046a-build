@@ -59,7 +59,7 @@ FAIL_ON_CR="${VERIFY_FAIL_ON_CR:-none}"
 PREPARE_SONAR="${VERIFY_PREPARE_SONAR:-0}"
 RUN_SONAR="${VERIFY_SONAR:-0}"
 
-while [ "$#" -gt 0 ]; do
+while [[ "$#" -gt 0 ]]; do
     case "$1" in
         --assembled-dir)
             ASSEMBLED_DIR="${2:?--assembled-dir requires DIR}"
@@ -126,7 +126,7 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-[ -n "$REPORT_DIR" ] || REPORT_DIR="${ASSEMBLED_DIR}/verify-report"
+[[ -n "$REPORT_DIR" ]] || REPORT_DIR="${ASSEMBLED_DIR}/verify-report"
 
 hdr() { printf '\n━━━ %s ━━━\n' "$*"; }
 
@@ -144,14 +144,14 @@ echo "  ruff:       $($RUFF_BIN --version)"
 echo "  semgrep:    $($SEMGREP_BIN --version)"
 
 # ── 2. Assemble post-patch sources (unless --skip-assemble) ────────────
-if [ "$SKIP_ASSEMBLE" -eq 0 ] || [ ! -f "$ASSEMBLED_DIR/assembly-manifest.json" ]; then
+if [[ "$SKIP_ASSEMBLE" -eq 0 ]] || [[ ! -f "$ASSEMBLED_DIR/assembly-manifest.json" ]]; then
     hdr "Assembling post-patch pre-compile source trees"
     asm_args=(--out "$ASSEMBLED_DIR")
-    [ "$PINNED" -eq 1 ] && asm_args+=(--pinned)
-    [ "$SKIP_KCONFIG" -eq 1 ] && asm_args+=(--skip-kconfig)
-    [ -n "$SOURCE_REF" ] && asm_args+=(--source-ref "$SOURCE_REF")
-    if [ "$RUN_CODERABBIT" -eq 1 ]; then
-        if [ -n "$BASELINE_REF" ]; then
+    [[ "$PINNED" -eq 1 ]] && asm_args+=(--pinned)
+    [[ "$SKIP_KCONFIG" -eq 1 ]] && asm_args+=(--skip-kconfig)
+    [[ -n "$SOURCE_REF" ]] && asm_args+=(--source-ref "$SOURCE_REF")
+    if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
+        if [[ -n "$BASELINE_REF" ]]; then
             asm_args+=(--with-baseline "$BASELINE_REF")
         else
             asm_args+=(--with-baseline)
@@ -219,6 +219,10 @@ r = subprocess.run(
     capture_output=True, text=True, check=True,
 )
 for rel in r.stdout.splitlines():
+    # Skip vendored upstream Linux kernel YNL tree and ad-hoc lab bench harnesses
+    # (matches board/ynl/VENDORED.md and sonar-project.properties).
+    if rel.startswith(("board/ynl/", "bin/testrig", "bin/trex/", "bin/m2-stepwise-verify.sh", "bin/ask-vendor-ladder-sampler.sh", "bin/verify-106-offload.sh")):
+        continue
     p = repo_root / rel
     kind = classify_script(p)
     if kind == "shell":
@@ -233,6 +237,8 @@ for tree_name in ("vyos-1x", "vyos-build"):
     if not manifest.exists():
         continue
     for rel in manifest.read_text().splitlines():
+        if rel.startswith("data/live-build-config/includes.chroot/usr/share/ynl/"):
+            continue
         p = tree_dir / rel
         kind = classify_script(p)
         if kind == "shell":
@@ -248,7 +254,7 @@ PY
 # ── 4. Run ShellCheck ──────────────────────────────────────────────────
 hdr "[1/5] Running ShellCheck"
 SC_JSON="$REPORT_DIR/raw/shellcheck.json"
-if [ -s "$REPORT_DIR/raw/shell-targets.txt" ]; then
+if [[ -s "$REPORT_DIR/raw/shell-targets.txt" ]]; then
     # Capture warnings + errors in JSON; Python post-processor gates hard fail on severity == "error".
     xargs -d '\n' -a "$REPORT_DIR/raw/shell-targets.txt" \
         "$SHELLCHECK_BIN" --format=json1 --severity=warning --external-sources \
@@ -261,7 +267,7 @@ fi
 hdr "[2/5] Running Ruff (fatal/undefined-name gate + bugbear/security audit)"
 RUFF_FATAL_JSON="$REPORT_DIR/raw/ruff-fatal.json"
 RUFF_AUDIT_JSON="$REPORT_DIR/raw/ruff-audit.json"
-if [ -s "$REPORT_DIR/raw/python-targets.txt" ]; then
+if [[ -s "$REPORT_DIR/raw/python-targets.txt" ]]; then
     xargs -d '\n' -a "$REPORT_DIR/raw/python-targets.txt" \
         "$RUFF_BIN" check --no-cache --output-format=json \
         --select E9,F63,F7,F82 \
@@ -269,6 +275,10 @@ if [ -s "$REPORT_DIR/raw/python-targets.txt" ]; then
     xargs -d '\n' -a "$REPORT_DIR/raw/python-targets.txt" \
         "$RUFF_BIN" check --no-cache --output-format=json \
         --select B,S102,S103,S307,S506,S602 \
+        --ignore B905 \
+        --extend-per-file-ignores "bin/test-*.py:S102,/**/bin/test-*.py:S102" \
+        --extend-per-file-ignores "bin/kernel-fixups/F_*.py:B007,/**/bin/kernel-fixups/F_*.py:B007" \
+        --extend-per-file-ignores "**/src/conf_mode/*.py:B007,/**/src/conf_mode/*.py:B007" \
         > "$RUFF_AUDIT_JSON" || true
 else
     printf '[]\n' > "$RUFF_FATAL_JSON"
@@ -280,15 +290,15 @@ hdr "[3/5] Running Semgrep CE (--baseline-commit verify-base)"
 run_semgrep_tree() {
     local name="$1" dir="$2" extra_pack="$3" use_baseline="$4"
     local out_json="$REPORT_DIR/raw/semgrep-${name}.json"
-    [ -d "$dir" ] || { printf '{"results":[],"errors":[]}\n' > "$out_json"; return 0; }
+    [[ -d "$dir" ]] || { printf '{"results":[],"errors":[]}\n' > "$out_json"; return 0; }
 
     local -a cmd=("$SEMGREP_BIN" scan --json --quiet --config "$REPO_ROOT/.semgrep/ls1046a.yaml")
-    if [ "$SEMGREP_REGISTRY" = "1" ] && [ -n "$extra_pack" ]; then
+    if [[ "$SEMGREP_REGISTRY" == "1" ]] && [[ -n "$extra_pack" ]]; then
         cmd+=(--config "$extra_pack")
     else
         cmd+=(--metrics=off)
     fi
-    if [ "$use_baseline" = "1" ]; then
+    if [[ "$use_baseline" == "1" ]]; then
         cmd+=(--baseline-commit verify-base)
     fi
 
@@ -310,7 +320,7 @@ echo "  scanning repo first-party scripts (bin/, board/, data/hooks/)..."
 (
     cd "$REPO_ROOT"
     sg_args=(scan --json --quiet --config "$REPO_ROOT/.semgrep/ls1046a.yaml")
-    if [ "$SEMGREP_REGISTRY" = "1" ]; then
+    if [[ "$SEMGREP_REGISTRY" == "1" ]]; then
         sg_args+=(--config "p/bash" --config "p/python")
     else
         sg_args+=(--metrics=off)
@@ -422,27 +432,27 @@ CR_STATUS="skipped"
 CR_REASON="not requested (pass --coderabbit to run)"
 mkdir -p "$REPORT_DIR/raw/coderabbit"
 
-if [ "$RUN_CODERABBIT" -eq 1 ]; then
+if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
     hdr "[5/5] Running CodeRabbit CLI delta review"
     CR_BIN="$(command -v coderabbit 2>/dev/null || true)"
-    if [ -z "$CR_BIN" ] && [ -x "${HOME:-/nonexistent}/.local/bin/coderabbit" ]; then
+    if [[ -z "$CR_BIN" ]] && [[ -x "${HOME:-/nonexistent}/.local/bin/coderabbit" ]]; then
         CR_BIN="${HOME}/.local/bin/coderabbit"
     fi
 
-            if [ -z "$CR_BIN" ] || [ ! -x "$CR_BIN" ]; then
+    if [[ -z "$CR_BIN" ]] || [[ ! -x "$CR_BIN" ]]; then
         CR_STATUS="unavailable"
         CR_REASON="CodeRabbit CLI binary not installed on host"
         echo "  WARN: $CR_REASON"
-        [ "$REQUIRE_CODERABBIT" -eq 1 ] && { echo "ERROR: --require-coderabbit set" >&2; exit 1; }
+        [[ "$REQUIRE_CODERABBIT" -eq 1 ]] && { echo "ERROR: --require-coderabbit set" >&2; exit 1; }
     else
         # In headless GitHub Actions CI only, authenticate using CODERABBIT_KEY / CODERABBIT_API_KEY
         # if provided via workflow secrets and not already logged in.
-        if [ "${GITHUB_ACTIONS:-false}" = "true" ]; then
+        if [[ "${GITHUB_ACTIONS:-false}" == "true" ]]; then
             auth_json="$("$CR_BIN" auth status --agent 2>/dev/null || true)"
             if ! printf '%s' "$auth_json" | grep -q '"authenticated":[[:space:]]*true'; then
-                if [ -n "${CODERABBIT_KEY:-}" ]; then
+                if [[ -n "${CODERABBIT_KEY:-}" ]]; then
                     "$CR_BIN" auth login --api-key "$CODERABBIT_KEY" >/dev/null 2>&1 || true
-                elif [ -n "${CODERABBIT_API_KEY:-}" ]; then
+                elif [[ -n "${CODERABBIT_API_KEY:-}" ]]; then
                     "$CR_BIN" auth login --api-key "$CODERABBIT_API_KEY" >/dev/null 2>&1 || true
                 fi
             fi
@@ -453,16 +463,16 @@ if [ "$RUN_CODERABBIT" -eq 1 ]; then
             CR_STATUS="unauthenticated"
             CR_REASON="CodeRabbit CLI is not authenticated (set secrets.CODERABBIT_KEY in CI or run 'coderabbit auth login' locally)"
             echo "  WARN: $CR_REASON"
-            [ "$REQUIRE_CODERABBIT" -eq 1 ] && { echo "ERROR: --require-coderabbit set" >&2; exit 1; }
+            [[ "$REQUIRE_CODERABBIT" -eq 1 ]] && { echo "ERROR: --require-coderabbit set" >&2; exit 1; }
         else
             CR_STATUS="ran"
             CR_REASON=""
             RESOLVED_BASE_REF="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("baseline_ref",""))' "$ASSEMBLED_DIR/assembly-manifest.json")"
 
             # 8a. Review repo-level delta (rolling vs origin/main, or main vs HEAD^1)
-            if [ -n "$RESOLVED_BASE_REF" ] && git -C "$REPO_ROOT" rev-parse --verify -q "${RESOLVED_BASE_REF}^{commit}" >/dev/null 2>&1; then
+            if [[ -n "$RESOLVED_BASE_REF" ]] && git -C "$REPO_ROOT" rev-parse --verify -q "${RESOLVED_BASE_REF}^{commit}" >/dev/null 2>&1; then
                 mbase="$(git -C "$REPO_ROOT" merge-base "$RESOLVED_BASE_REF" HEAD)"
-                if [ "$mbase" != "$(git -C "$REPO_ROOT" rev-parse HEAD)" ] || ! git -C "$REPO_ROOT" diff --quiet; then
+                if [[ "$mbase" != "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]] || ! git -C "$REPO_ROOT" diff --quiet; then
                     echo "  reviewing repo delta against merge-base ${mbase:0:12} ($RESOLVED_BASE_REF)..."
                     (
                         cd "$REPO_ROOT"
@@ -475,7 +485,7 @@ if [ "$RUN_CODERABBIT" -eq 1 ]; then
             # 8b. Review assembled post-patch source deltas where verify-baseline..verify-assembled differs
             for tree_name in linux vyos-1x vyos-build; do
                 tdir="$ASSEMBLED_DIR/$tree_name"
-                [ -d "$tdir/.git" ] || continue
+                [[ -d "$tdir/.git" ]] || continue
                 if git -C "$tdir" rev-parse --verify -q 'verify-baseline^{commit}' >/dev/null 2>&1; then
                     if ! git -C "$tdir" diff --quiet verify-baseline..verify-assembled; then
                         base_sha="$(git -C "$tdir" rev-parse 'verify-baseline^{commit}')"
@@ -499,7 +509,7 @@ fi
 
 # ── 8c. Optional: Prepare SonarQube Cloud workspace & compile_commands.json ─
 SONAR_DIR="${REPO_ROOT}/work/sonar-staged"
-if [ "$PREPARE_SONAR" -eq 1 ]; then
+if [[ "$PREPARE_SONAR" -eq 1 ]]; then
     hdr "Preparing SonarQube Cloud workspace & Kbuild compile_commands.json"
     bash "$REPO_ROOT/bin/prepare-sonar-workspace.sh" \
         --assembled-dir "$ASSEMBLED_DIR" \
@@ -949,31 +959,32 @@ print(md_text)
 sys.exit(1 if total_errors > 0 else 0)
 PY
 
-if [ "$EXIT_RC" -ne 0 ]; then
+if [[ "$EXIT_RC" -ne 0 ]]; then
     echo "ERROR: Pre-compile verification gate FAILED (see $REPORT_DIR/summary.md)" >&2
     exit "$EXIT_RC"
 fi
 
 # ── 10. Optional local/CLI SonarQube Cloud execution (--sonar) ─────────
-if [ "$RUN_SONAR" -eq 1 ]; then
+if [[ "$RUN_SONAR" -eq 1 ]]; then
     hdr "Running SonarQube Cloud Scanner (--sonar)"
-    if [ -z "${SONAR_TOKEN:-}" ]; then
+    if [[ -z "${SONAR_TOKEN:-}" ]]; then
         echo "  WARN: SONAR_TOKEN is not set (OIDC secretless tokens are issued inside GitHub Actions via sonarqube-auth-action); skipping upload."
     else
         SONAR_BIN="$(command -v sonar-scanner 2>/dev/null || true)"
-        CACHE_BASE="${RUNNER_TOOL_CACHE:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}}"
+        CACHE_BASE="${VERIFY_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}}"
         SONAR_VER="8.5.0.16571"
         case "$(uname -m)" in
             aarch64|arm64) s_arch="linux-aarch64" ;;
             x86_64|amd64)  s_arch="linux-x64" ;;
             *) s_arch="" ;;
         esac
-        if [ -z "$SONAR_BIN" ] && [ -n "$s_arch" ]; then
+        if [[ -z "$SONAR_BIN" ]] && [[ -n "$s_arch" ]]; then
             SONAR_HOME="${CACHE_BASE}/sonar-scanner-${SONAR_VER}-${s_arch}"
-            if [ ! -x "$SONAR_HOME/bin/sonar-scanner" ]; then
+            if [[ ! -x "$SONAR_HOME/bin/sonar-scanner" ]]; then
                 echo "  downloading sonar-scanner-cli ${SONAR_VER} (${s_arch})..."
                 tmp_s="$(mktemp -d)"
-                curl -fsSL "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${SONAR_VER}-${s_arch}.zip" \
+                curl --proto '=https' --tlsv1.2 -fsSL \
+                    "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${SONAR_VER}-${s_arch}.zip" \
                     -o "$tmp_s/scanner.zip"
                 python3 -c 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$tmp_s/scanner.zip" "$CACHE_BASE"
                 chmod +x "$SONAR_HOME/bin/sonar-scanner" "$SONAR_HOME/jre/bin/java" 2>/dev/null || true
@@ -981,7 +992,7 @@ if [ "$RUN_SONAR" -eq 1 ]; then
             fi
             SONAR_BIN="$SONAR_HOME/bin/sonar-scanner"
         fi
-        if [ -z "$SONAR_BIN" ] || [ ! -x "$SONAR_BIN" ]; then
+        if [[ -z "$SONAR_BIN" ]] || [[ ! -x "$SONAR_BIN" ]]; then
             echo "ERROR: sonar-scanner CLI unavailable for $(uname -m)" >&2
             exit 1
         fi

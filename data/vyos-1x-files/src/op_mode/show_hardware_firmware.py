@@ -493,7 +493,7 @@ def render_microcode(flash_ucode):
                          f'model=0x{qef["soc_model"]:04x} rev '
                          f'{qef["soc_major"]}.{qef["soc_minor"]}'])
             rows.append(['Class', ucode_classify(running)])
-            h = hashlib.md5()
+            h = hashlib.md5(usedforsecurity=False)  # nosemgrep: insecure-hash-algorithm-md5
             maxlen = min(qef['length'], 16 * 1024 * 1024)
             h.update(data[:maxlen])
             rows.append(['MD5 (first %d B)' % maxlen, h.hexdigest()])

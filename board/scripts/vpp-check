@@ -198,7 +198,12 @@ else
 fi
 
 # Check defunct interfaces in sysfs
-DEFUNCT_IFACES=$(ls -d /sys/class/net/defunct_* 2>/dev/null | xargs -n1 basename 2>/dev/null || true)
+defunct_list=()
+for _dn in /sys/class/net/defunct_*; do
+    [ -e "$_dn" ] || continue
+    defunct_list+=("$(basename "$_dn")")
+done
+DEFUNCT_IFACES="${defunct_list[*]}"
 if [ -n "$DEFUNCT_IFACES" ]; then
     ok "Kernel Handoff: defunct netdevs present ($DEFUNCT_IFACES)"
 fi

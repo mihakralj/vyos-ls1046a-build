@@ -104,7 +104,7 @@ def _read_state_operational(path_str):
     try:
         res = session.show(path)
     except ConfigSessionError as e:
-        raise ValueError(str(e))
+        raise ValueError(str(e)) from e
     except Exception as e:
         LOG.error(f'Failed to run operational command {path}: {e}')
         raise

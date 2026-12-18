@@ -237,7 +237,7 @@ def _modify_configuration(arguments):
         return out or 'Configuration committed successfully.'
     except ConfigSessionError as e:
         session.discard()
-        raise ValueError(str(e))
+        raise ValueError(str(e)) from e
     except Exception:
         session.discard()
         raise
@@ -271,7 +271,7 @@ def _manage_system_image(arguments):
         else:
             raise ValueError(f'Unknown image action: {action}')
     except ConfigSessionError as e:
-        raise ValueError(str(e))
+        raise ValueError(str(e)) from e
 
 
 def _reboot_system(arguments):
@@ -283,7 +283,7 @@ def _reboot_system(arguments):
     try:
         return session.reboot(path)
     except ConfigSessionError as e:
-        raise ValueError(str(e))
+        raise ValueError(str(e)) from e
 
 
 def _poweroff_system(arguments):
@@ -295,7 +295,7 @@ def _poweroff_system(arguments):
     try:
         return session.poweroff(path)
     except ConfigSessionError as e:
-        raise ValueError(str(e))
+        raise ValueError(str(e)) from e
 
 
 def _save_configuration(arguments):
@@ -307,7 +307,7 @@ def _save_configuration(arguments):
     try:
         return session.save_config(file_path)
     except ConfigSessionError as e:
-        raise ValueError(str(e))
+        raise ValueError(str(e)) from e
 
 
 _TOOL_HANDLERS = {

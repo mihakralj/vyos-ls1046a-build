@@ -384,6 +384,7 @@ if [ -r /proc/mtd ] && grep -q '^mtd' /proc/mtd; then
         size=$(echo "$line" | awk '{print $2}')
         name=$(echo "$line" | sed 's/.*"\(.*\)".*/\1/')
         MTD_NAME[$dev]=$name
+        # shellcheck disable=SC2034
         MTD_SIZE[$dev]=$size
         printf "         %s%-6s %8d KiB  %s%s\n" "$C_DIM" "$dev" $(( 0x$size / 1024 )) "$name" "$C_RST"
     done < /proc/mtd
@@ -438,6 +439,7 @@ if [ "$IS_ROOT" = "1" ] && [ -e /dev/mtd0 ]; then
                 if qef_decode "/dev/$dev"; then
                     ok "$dev ($name): QEF ok — \"$QEF_ID\" ($QEF_LEN bytes)"
                     FLASH_UCODE_ID=$QEF_ID
+                    # shellcheck disable=SC2034
                     FLASH_UCODE_LEN=$QEF_LEN
                 else
                     fail "$dev ($name): no valid QEF microcode header"
