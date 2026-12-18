@@ -26,6 +26,9 @@
 #                       /srv/tftp/iso/latest.iso to the just-built
 #                       ISO. Roughly ~40 min cold, ~7 min warm caches.
 #   push                Just rsync work/dev-tftp/ -> admin@LXC200:/srv/tftp/.
+#   verify [opts...]    Assemble post-patch sources (linux+fdo, vyos-1x,
+#                       vyos-build) and run ShellCheck, Ruff, Semgrep CE, and
+#                       optional --coderabbit delta review without compiling.
 #   help                This message.
 #
 # Environment:
@@ -333,6 +336,7 @@ case "${1:-help}" in
     iso-live)   shift; cmd_iso_live  "$@" ;;
     iso)        shift; cmd_iso       "$@" ;;
     push)       shift; cmd_push      "$@" ;;
+    verify)     shift; exec bash "$REPO_ROOT/bin/verify-assembled.sh" "$@" ;;
     help|-h|--help)
         # Print only the leading header comment block (lines starting with #).
         awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0"

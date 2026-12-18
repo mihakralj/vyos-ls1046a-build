@@ -1,0 +1,169 @@
+name: Pre-compile assembled source verification
+
+# Assembles the complete post-patch, pre-compile source trees (linux + fdo.ko,
+# vyos-1x, vyos-build + includes.chroot) on free GitHub-hosted ARM64 runners
+# without waking the Azure self-hosted build VM, then runs:
+#   - ShellCheck (repo scripts + assembled chroot/hooks)
+#   - Ruff (repo Python + assembled vyos-1x & chroot Python)
+#   - Semgrep CE (--baseline-commit verify-base + .semgrep/ls1046a.yaml + registry packs)
+#   - VyOS config.boot & stacked XML schema sanity checks
+#   - CodeRabbit CLI delta review (no-PR workflow: compares rolling vs origin/main,
+#     or main vs HEAD^1 right after a `git merge --no-ff origin/rolling`)
+#   - SonarQube Cloud (US region: https://sonarqube.us) secretless OIDC analysis
+#     over first-party sources + deduplicated post-patch assembled trees +
+#     synthesized Kbuild compile_commands.json + external SARIF import
+#
+# Results appear in:
+#   1. Actions Run "Summary" tab ($GITHUB_STEP_SUMMARY)
+#   2. GitHub Security -> Code scanning tab (SARIF upload)
+#   3. SonarQube Cloud dashboard (https://sonarqube.us/dashboard?id=mihakralj_vyos-ls1046a-build)
+#   4. Downloadable `verify-report-*` workflow artifact
+
+on:
+  push:
+    branches:
+      - rolling
+      - trixie
+      - main
+    paths-ignore:
+      - 'version*.json'
+      - '**.md'
+  workflow_dispatch:
+    inputs:
+      coderabbit:
+        description: 'Run CodeRabbit CLI delta review against baseline (uses secrets.CODERABBIT_KEY)'
+        type: boolean
+        default: true
+      sonarcloud:
+        description: 'Run secretless OIDC SonarQube Cloud scan (requires Automatic Analysis disabled in SonarQube Cloud)'
+        type: boolean
+        default: true
+      sonar_region:
+        description: 'SonarQube Cloud region (us = sonarqube.us, eu = sonarcloud.io)'
+        type: string
+        default: 'us'
+      baseline_ref:
+        description: 'Optional baseline git ref override (default: origin/main on rolling, HEAD^1 on main)'
+        type: string
+        default: ''
+      pinned:
+        description: 'Use exact versions.lock pins instead of live upstream rolling HEADs'
+        type: boolean
+        default: false
+
+concurrency:
+  group: verify-assembled-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      security-events: write
+      id-token: write  # required for SonarQube Cloud OIDC secretless authentication
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          lfs: true
+
+      - name: Install host prerequisites (ShellCheck, clang, flex/bison for Kconfig)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            shellcheck clang flex bison bc libssl-dev python3-venv python3-tomli jq rsync curl ca-certificates gpg dirmngr
+
+      - name: Cache verification virtualenv, SonarScanner, & upstream git mirrors
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/vyos-verify-venv
+            ~/.cache/vyos-verify-git
+            ~/.sonar/cache
+          key: vyos-verify-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('versions.lock', 'bin/ci-install-verify-tools.sh') }}
+          restore-keys: |
+            vyos-verify-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install CodeRabbit CLI (when CODERABBIT_KEY is configured)
+        env:
+          HAS_CR_KEY: ${{ secrets.CODERABBIT_KEY != '' }}
+          WANT_CR: ${{ github.event_name != 'workflow_dispatch' || inputs.coderabbit }}
+        run: |
+          if [ "$HAS_CR_KEY" = "true" ] && [ "$WANT_CR" = "true" ]; then
+            curl -fsSL https://cli.coderabbit.ai/install.sh | sh
+            echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Assemble final post-patch sources and run verification suite
+        env:
+          CODERABBIT_KEY: ${{ secrets.CODERABBIT_KEY }}
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+          WANT_CR: ${{ github.event_name != 'workflow_dispatch' || inputs.coderabbit }}
+          WANT_SONAR: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
+          INPUT_BASELINE: ${{ inputs.baseline_ref }}
+          INPUT_PINNED: ${{ inputs.pinned }}
+        run: |
+          ARGS=(
+            --semgrep-registry
+            --report-dir "${GITHUB_WORKSPACE}/work/verify-report"
+          )
+          if [ "$WANT_SONAR" = "true" ]; then
+            ARGS+=(--prepare-sonar)
+          fi
+          if [ "$INPUT_PINNED" = "true" ]; then
+            ARGS+=(--pinned)
+          fi
+          if [ -n "$INPUT_BASELINE" ]; then
+            ARGS+=(--baseline-ref "$INPUT_BASELINE")
+          fi
+          if [ -n "${CODERABBIT_KEY:-}" ] && [ "$WANT_CR" = "true" ]; then
+            ARGS+=(--coderabbit)
+          fi
+          bash bin/verify-assembled.sh "${ARGS[@]}"
+
+      - name: Authenticate with SonarQube Cloud via OIDC (secretless)
+        id: sonar_auth
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
+        continue-on-error: true
+        uses: SonarSource/sonarqube-auth-action@v1
+        with:
+          sonar-region: ${{ inputs.sonar_region || 'us' }}
+
+      - name: Run SonarQube Cloud Analysis on assembled C/Python/Shell sources
+        id: sonar_scan
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) && steps.sonar_auth.outcome == 'success' }}
+        continue-on-error: true
+        uses: SonarSource/sonarqube-scan-action@v9
+        with:
+          args: >
+            -Dsonar.organization=${{ steps.sonar_auth.outputs.organization || 'mihakralj' }}
+            -Dsonar.projectKey=${{ steps.sonar_auth.outputs.project-key || 'mihakralj_vyos-ls1046a-build' }}
+            -Dsonar.sources=bin,board,data/hooks,data/vyos-1x-files,kernel/common/files,kernel/common/scripts,kernel/fdo/oot-modules/fdo,work/sonar-staged
+            -Dsonar.cfamily.compile-commands=work/sonar-staged/compile_commands.json
+            -Dsonar.sarifReportPaths=work/verify-report/sonar.sarif
+
+      - name: Report SonarQube Cloud OIDC status
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) && (steps.sonar_auth.outcome != 'success' || steps.sonar_scan.outcome != 'success') }}
+        run: |
+          {
+            echo ""
+            echo "> [!WARNING]"
+            echo "> **SonarQube Cloud scan skipped or failed** (auth=\`${{ steps.sonar_auth.outcome }}\`, scan=\`${{ steps.sonar_scan.outcome }}\`). Verify Secretless Analysis is enabled in Organization Settings and **Automatic Analysis is turned OFF** under \`Project -> Administration -> Analysis Method\` on https://sonarqube.us/project/analysis_method?id=mihakralj_vyos-ls1046a-build."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload SARIF to GitHub Security -> Code Scanning
+        if: always() && hashFiles('work/verify-report/merged.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: work/verify-report/merged.sarif
+          category: precompile-assembled-${{ github.ref_name }}
+
+      - name: Upload verification report artifact
+        if: always() && hashFiles('work/verify-report/summary.md') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-report-${{ github.ref_name }}-${{ github.run_number }}
+          path: work/verify-report/
+          retention-days: 15
+          if-no-files-found: ignore

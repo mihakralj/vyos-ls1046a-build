@@ -31,6 +31,10 @@ on:
         description: 'trixie only: publish this build as a -trixie release and feed entry (main always publishes)'
         type: boolean
         default: false
+      coderabbit:
+        description: 'Run CodeRabbit CLI delta review on assembled post-patch sources before compiling (auto-enabled on main/publish builds when CODERABBIT_KEY is configured)'
+        type: boolean
+        default: false
 
 jobs:
   # ── Step 1: Power on the Azure ARM64 VM ──────────────────────────
@@ -114,7 +118,8 @@ jobs:
     uses: ./.github/workflows/auto-build.yml
     permissions:
       contents: write
-      actions: read     # notify reads failed-job logs for the Discord summary
+      actions: read          # notify reads failed-job logs for the Discord summary
+      security-events: write # upload pre-compile SARIF to GitHub Code Scanning
     with:
       runs_on: ARM64-runner2
       BUILD_BY: ${{ github.event.inputs.BUILD_BY }}
@@ -123,11 +128,14 @@ jobs:
       kunit: ${{ github.event.inputs.kunit == 'true' }}
       kasan: ${{ github.event.inputs.kasan == 'true' }}
       publish: ${{ github.event.inputs.publish == 'true' }}
+      coderabbit: ${{ github.event.inputs.coderabbit == 'true' }}
     secrets:
       MOK_KEY: ${{ secrets.MOK_KEY }}
       MINISIGN_PRIVATE_KEY: ${{ secrets.MINISIGN_PRIVATE_KEY }}
       DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
       OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}
+      CODERABBIT_KEY: ${{ secrets.CODERABBIT_KEY }}
+      SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
 
   # NOTE: VM deallocation is intentionally NOT a CI step. The VM runs a
   # systemd timer (idle-deallocate.service) that self-deallocates after 10

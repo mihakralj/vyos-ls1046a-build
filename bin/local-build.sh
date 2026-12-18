@@ -188,6 +188,10 @@ KVER_FOR_CLONE="${KERNEL_VERSION:-$(awk -F'"' '/^[[:space:]]*kernel_version[[:sp
 [ -n "$KVER_FOR_CLONE" ] || KVER_FOR_CLONE="6.18.38"
 step "Clone Linux Kernel (git repo, not tarball)" bash bin/clone-kernel.sh "$KVER_FOR_CLONE"
 
+if [ "${SKIP_VERIFY:-0}" != "1" ]; then
+  step "Verify assembled post-patch sources (pre-compile gate)" bash bin/verify-assembled.sh
+fi
+
 step "Build image packages" bash bin/ci-build-packages.sh
 step "Pick packages" bash bin/ci-pick-packages.sh
 step "Install extra packages" bash bin/ci-install-extra-packages.sh

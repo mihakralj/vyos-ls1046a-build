@@ -81,7 +81,9 @@ apt-get install -y \
   `# vyos-http-api-tools rebuild (dh-virtualenv venv + mcp SDK): see` \
   `# bin/ci-build-http-api-tools.sh. dh-virtualenv drives the venv .deb;` \
   `# python3-venv provides the builtin venv module it wraps.` \
-  dh-virtualenv python3-venv
+  dh-virtualenv python3-venv \
+  `# Pre-compile source verification (bin/verify-assembled.sh)` \
+  shellcheck
 
 # ---------------------------------------------------------------------------
 # Mergiraf — AST-aware 3-way merge driver. Wired as the merge driver for
