@@ -40,7 +40,8 @@ python3 -m py_compile \
   bin/ci-verify-iso-manifest.py \
   bin/qualify-iso.py \
   board/scripts/fdo-ipfix-exporter.py \
-  data/vyos-1x-files/python/vyos/fdo_inspection_guard.py
+  data/vyos-1x-files/python/vyos/fdo_inspection_guard.py \
+  data/vyos-1x-files/python/vyos/frontier_capability.py
 
 echo "=== [5/6] Shell syntax check on CI pipeline scripts ==="
 for sh in \
@@ -53,7 +54,8 @@ for sh in \
   bin/ci-check-required-packages.sh \
   bin/ci-pick-packages.sh \
   bin/ci-build-iso.sh \
-  bin/ci-lead-regression-gate.sh; do
+  bin/ci-lead-regression-gate.sh \
+  kernel/common/scripts/sync-kernel-version.sh; do
   bash -n "$sh"
 done
 
@@ -67,7 +69,15 @@ pytest -p pytester -q --noconftest \
   tests/wireguard_psk_policy.py \
   tests/test_crypto_inventory.py \
   tests/fman_port_recover_offset.py \
-  tests/fdo_check_klog.py
+  tests/fdo_check_klog.py \
+  tests/test_board_layering.py \
+  tests/test_capability_schema.py \
+  tests/test_kernel_resolver.py \
+  tests/test_vyview_readonly_contract.py \
+  tests/fdo_fragment_policy.py \
+  tests/test_p0_6_alloc_fault_model.py \
+  tests/test_ipsec_p2g_vti_pcpu.py \
+  tests/test_t_oa_d4_wgfp_wedge_guard.py
 pytest -p pytester -q --noconftest \
   tests/_harness_tests.py \
   -k "not test_dhcp_options_preserve_authoritative_isolated_server"

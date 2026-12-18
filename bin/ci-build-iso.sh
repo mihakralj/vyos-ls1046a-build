@@ -22,6 +22,11 @@ set -ex -o pipefail
 # Single-image build: one ISO named vyos-<version>-arm64.iso, where <version>
 # ends in the channel (rolling or trixie).
 BC_QUIET=1 source "${GITHUB_WORKSPACE:-.}/bin/common.sh"
+BOARD_ID="${BOARD_ID:-ls1046a}"
+if [ -f "${GITHUB_WORKSPACE:-.}/boards/${BOARD_ID}/board.env" ]; then
+  # shellcheck disable=SC1090
+  source "${GITHUB_WORKSPACE:-.}/boards/${BOARD_ID}/board.env"
+fi
 
 cd "${GITHUB_WORKSPACE:-.}/vyos-build"
 
@@ -331,7 +336,8 @@ python3 "$GITHUB_WORKSPACE/bin/ci-verify-iso-manifest.py" \
   --out-dir "." \
   --prefix "${IMAGE_NAME}" \
   --workspace "$GITHUB_WORKSPACE" \
-  --build-version "${BUILD_VERSION:-}"
+  --build-version "${BUILD_VERSION:-}" \
+  --board "${BOARD_ID}"
 
 # T-OA-B7: Sign the release manifest alongside the ISO
 if [ -f "$MINISIGN_SECKEY_FILE" ]; then

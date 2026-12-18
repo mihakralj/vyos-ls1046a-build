@@ -288,6 +288,8 @@ struct fdo_xfrm_sa {
 	u8 natt_in_table_idx;
 	u8 natt_in_slot;
 	u16 vlan_tag;			/* 1..4094 private SA provenance tag */
+	u32 if_id;			/* XFRM interface ID (0 for policy-based) */
+	u32 pcpu_num;			/* RFC 9611 XFRMA_SA_PCPU (U32_MAX if none) */
 	u16 oh_esp_mtu;			/* WAN MTU programmed on O/H 0x05 row 1 */
 	u16 esp_oh;			/* worst-case per-suite ESP expansion bytes */
 	__be16 sport, dport;
@@ -930,8 +932,9 @@ static int fdo_xfrm_in_match_sa(const struct flow_offload_tuple *t,
 	struct fdo_xfrm_sa *sa;
 	u64 cand_ids[16];
 	u16 cand_tags[16];
+	u32 cand_pcpu[16];
 	struct xfrm_state *cand_x[16];
-	unsigned int n = 0, i;
+	unsigned int n = 0, i, pcpu_matches = 0, non_pcpu_matches = 0;
 	u16 family;
 	u64 epoch;
 	int ret = -EOPNOTSUPP;
@@ -977,6 +980,7 @@ static int fdo_xfrm_in_match_sa(const struct flow_offload_tuple *t,
 			continue;
 		cand_ids[n] = sa->id;
 		cand_tags[n] = sa->vlan_tag;
+		cand_pcpu[n] = sa->pcpu_num;
 		cand_x[n] = x;
 		n++;
 	}
@@ -985,11 +989,27 @@ static int fdo_xfrm_in_match_sa(const struct flow_offload_tuple *t,
 	for (i = 0; i < n; i++) {
 		if (xfrm_flowtable_fwd_check(&init_net, &fl, family, cand_x[i]) ==
 		    XFRM_FT_FWD_ALLOW_SA) {
-			*in_id = cand_ids[i];
-			*in_tag = cand_tags[i];
-			*policy_epoch = epoch;
-			ret = 0;
-			break;
+			if (cand_pcpu[i] != U32_MAX)
+				pcpu_matches++;
+			else
+				non_pcpu_matches++;
+			if (pcpu_matches > 1 || (pcpu_matches && non_pcpu_matches)) {
+				/* Multiple RFC 9611 per-CPU inbound SAs (or a fallback non-pcpu
+				 * SA paired with a per-CPU SA) match the same FWD policy with
+				 * distinct provenance tags; keep inbound flows on WAN G4 ESP ->
+				 * SEC -> to_cp rather than binding a single O/H 0x05 vlan_tag. */
+				*in_id = 0;
+				*in_tag = 0;
+				*policy_epoch = 0;
+				ret = -EOPNOTSUPP;
+				break;
+			}
+			if (ret != 0) {
+				*in_id = cand_ids[i];
+				*in_tag = cand_tags[i];
+				*policy_epoch = epoch;
+				ret = 0;
+			}
 		}
 	}
 	for (i = 0; i < n; i++)
@@ -2035,6 +2055,8 @@ static int fdo_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 		sa->daddr = p.daddr;
 	}
 	sa->spi = p.spi;
+	sa->if_id = x->if_id;
+	sa->pcpu_num = x->pcpu_num;
 	if (p.encap && fdo_ipsec_steer) {
 		ret = fdo_steer_params(x, dev, port, sa, &p);
 		if (ret)
@@ -2099,9 +2121,11 @@ static int fdo_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 				    STEER_OH_PORT, sa->natt ? "NAT-T" : "ESP",
 				    be32_to_cpu(x->id.spi), ret);
 		} else {
-			fdo_pr_info("IPsec: outbound %sSA 0x%08x steered -> SEC FQ 0x%x -> O/H 0x%02x row %u (mtu %u -> TX FQ 0x%x)\n",
+			fdo_pr_info("IPsec: outbound %sSA 0x%08x%s steered -> SEC FQ 0x%x -> O/H 0x%02x row %u (mtu %u -> TX FQ 0x%x)\n",
 				    sa->natt ? "NAT-T " : "",
-				    be32_to_cpu(x->id.spi), caam_esp_sa_fqid(sa->sec),
+				    be32_to_cpu(x->id.spi),
+				    sa->pcpu_num != U32_MAX ? " (pcpu)" : "",
+				    caam_esp_sa_fqid(sa->sec),
 				    STEER_OH_PORT,
 				    sa->natt ? 0 : sa->oh_esp_class_idx, wan_mtu,
 				    steer.egress[sa->wan_port].tx_fqid);

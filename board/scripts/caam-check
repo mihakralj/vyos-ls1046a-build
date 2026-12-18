@@ -318,6 +318,48 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 5c. LS1046A SCFG snoop & CCI QoS registers (read-only decode)
+# ---------------------------------------------------------------------------
+hdr "5c) LS1046A SCFG snoop & CCI QoS registers"
+
+if [ "$(id -u)" = "0" ] && [ -r /dev/mem ] && command -v python3 >/dev/null 2>&1; then
+    SCFG_OUT=$(python3 -c '
+import mmap, os, struct
+PG = 4096
+BASE = 0x01570000
+REGS = {
+    "SCFG_QOS1": 0x16C,
+    "SCFG_QOS2": 0x170,
+    "SCFG_SNPCNFGCR": 0x1A4,
+}
+fd = os.open("/dev/mem", os.O_RDONLY | os.O_SYNC)
+try:
+    m = mmap.mmap(fd, PG, mmap.MAP_SHARED, mmap.PROT_READ, offset=BASE)
+    vals = {k: struct.unpack(">I", m[off:off+4])[0] for k, off in REGS.items()}
+    m.close()
+finally:
+    os.close(fd)
+for k in ("SCFG_SNPCNFGCR", "SCFG_QOS1", "SCFG_QOS2"):
+    v = vals[k]
+    nibbles = " ".join(f"{(v >> s) & 0xF:x}" for s in range(28, -1, -4))
+    print(f"{k}=0x{v:08x} nibbles=[{nibbles}]")
+' 2>/dev/null || true)
+    if [ -n "$SCFG_OUT" ]; then
+        ok "SCFG snoop/QoS registers read (big-endian CCSR 0x01570000)"
+        printf "%s\n" "$SCFG_OUT" | while IFS= read -r line; do
+            note "  $line"
+        done
+        if printf "%s\n" "$SCFG_OUT" | grep -q 'SCFG_QOS1=0x00000000'; then
+            warn "SCFG_QOS1 is 0x00000000 (all CCI QoS weights at lowest default priority)"
+        fi
+    else
+        skip "could not read SCFG registers via /dev/mem (CONFIG_STRICT_DEVMEM or unsupported SoC)"
+    fi
+else
+    skip "SCFG snoop/QoS register decode skipped (requires root + /dev/mem + python3)"
+fi
+
+# ---------------------------------------------------------------------------
 # 6. Hardware RNG (CAAM RNG4)
 # ---------------------------------------------------------------------------
 hdr "6) Hardware RNG (caamrng / RNG4)"
