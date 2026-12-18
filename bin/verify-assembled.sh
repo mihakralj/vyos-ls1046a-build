@@ -929,13 +929,17 @@ md.extend([
 ])
 for t in tools:
     c = counts[t]
-    if t == "CodeRabbit" and cr_status != "ran":
+    if c["error"] > 0:
+        st = "FAIL"
+    elif c["warning"] > 0:
+        st = "WARN"
+    elif t == "CodeRabbit" and cr_status != "ran":
         st = f"SKIPPED ({cr_reason})"
     elif t == "CodeRabbit" and cr_reviews and all(r["status"] in ("error", "incomplete") for r in cr_reviews):
         first_note = next((r["note"].splitlines()[0] for r in cr_reviews if r.get("note")), "review did not complete")
         st = f"SKIPPED ({first_note})"
     else:
-        st = "FAIL" if c["error"] > 0 else ("WARN" if c["warning"] > 0 else "PASS")
+        st = "PASS"
     md.append(f"| **{t}** | {st} | {c['error']} | {c['warning']} | {c['info']} |")
 
 if cr_reviews:

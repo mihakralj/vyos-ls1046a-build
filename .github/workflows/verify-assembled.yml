@@ -153,7 +153,7 @@ jobs:
           if [[ -n "$INPUT_BASELINE" ]]; then
             ARGS+=(--baseline-ref "$INPUT_BASELINE")
           fi
-          if [[ -n "${CODERABBIT_KEY:-}" ]] && [[ "$WANT_CR" == "true" ]]; then
+          if [[ "$WANT_CR" == "true" ]]; then
             ARGS+=(--coderabbit)
           fi
           bash bin/verify-assembled.sh "${ARGS[@]}"
