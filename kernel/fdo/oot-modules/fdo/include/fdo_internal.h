@@ -678,8 +678,15 @@ u8     nat_flags; /* FDO_NATF_* bits from <uapi/linux/fdo/fdo.h> */
 #define FDO_VLANF_PUSH	BIT(1)	/* insert one egress 802.1Q tag */
 #define FDO_VLANF_PPPOE_STRIP	BIT(2)	/* T-M6-SP4: strip the ingress PPPoE session hdr */
 #define FDO_VLANF_PPPOE_INSERT	BIT(3)	/* T-M6-SP4: insert the egress PPPoE session hdr */
+#define FDO_VLANF_PUSH2	BIT(4)	/* W3-2: 2-tag QinQ push (outer S-tag in tci2/tpid2) */
+/* Bits forwarded verbatim to fman_pcd_fe_flow_action.vlan_flags (never
+ * alias FMAN_PCD_VLANF_BRIDGE at bit 4). */
+#define FDO_VLANF_HW_MASK \
+	(FDO_VLANF_POP | FDO_VLANF_PUSH | FDO_VLANF_PPPOE_STRIP | FDO_VLANF_PPPOE_INSERT)
 	__be16 vlan_push_tci;
 	__be16 vlan_push_tpid;
+	__be16 vlan_push_tci2;		/* W3-2: outer S-tag TCI (0 = single-tag) */
+	__be16 vlan_push_tpid2;		/* W3-2: outer S-tag TPID (0 = single-tag) */
 	/*
 	 * T-M6-8 (2026-08-25): the ingress VID to hand the STRIP_ALL_VLAN
 	 * opcode. The vendor insert_remove_vlan_hm() writes the real ingress

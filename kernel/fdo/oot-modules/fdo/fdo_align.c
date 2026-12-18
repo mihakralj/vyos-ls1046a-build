@@ -74,6 +74,8 @@ static unsigned int fdo_align_class(u8 vlan_edit_flags)
 		delta += 4;
 	if (vlan_edit_flags & FDO_VLANF_PUSH)
 		delta -= 4;
+	if (vlan_edit_flags & FDO_VLANF_PUSH2)
+		delta -= 4;
 	if (vlan_edit_flags & FDO_VLANF_PPPOE_STRIP)
 		delta += 8;
 	if (vlan_edit_flags & FDO_VLANF_PPPOE_INSERT)

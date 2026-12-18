@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<interfaceDefinition>
+  <node name="show">
+    <children>
+      <node name="system">
+        <children>
+          <node name="acceleration">
+            <properties>
+              <help>Show vendor-neutral dataplane acceleration status and capabilities</help>
+            </properties>
+            <command>sudo ${vyos_op_scripts_dir}/show_system_acceleration.py --action=summary</command>
+            <children>
+              <leafNode name="capabilities">
+                <properties>
+                  <help>Show per-feature hardware acceleration capability matrix</help>
+                </properties>
+                <command>sudo ${vyos_op_scripts_dir}/show_system_acceleration.py --action=capabilities</command>
+              </leafNode>
+              <leafNode name="json">
+                <properties>
+                  <help>Show validated backend capability document in JSON format</help>
+                </properties>
+                <command>sudo ${vyos_op_scripts_dir}/show_system_acceleration.py --action=json</command>
+              </leafNode>
+            </children>
+          </node>
+        </children>
+      </node>
+    </children>
+  </node>
+</interfaceDefinition>
