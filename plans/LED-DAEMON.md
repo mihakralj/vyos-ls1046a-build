@@ -26,8 +26,11 @@ hardware and the same `trigger=none` convention:
    6- or 8-hex, `off`), all animated by a baked-in 200 ms fade.
    Calling it with **no arguments** prints the current LED state.
    Implementation-grade spec in [Part 1](#part-1--led--manual-cli).
-2. **`monoledd`** — autonomous load-driven daemon (not implemented
-   yet). 16-step black-body / iron colour ramp tied to NIC throughput.
+2. **`monoledd`** — autonomous load-driven daemon (implemented in
+   `board/scripts/monoledd`, `board/systemd/monoledd.service`,
+   `board/systemd/monoledd.tmpfiles`, `board/scripts/10-lp5812-monoledd.rules`,
+   and `data/vyos-1x-files/python/vyos/led_control.py`). 16-step black-body /
+   iron colour ramp tied to NIC throughput.
    Plan-grade spec in [Part 2](#part-2--monoledd--autonomous-daemon).
 
 They share **mutual exclusion semantics**: `monoledd` claims the LED

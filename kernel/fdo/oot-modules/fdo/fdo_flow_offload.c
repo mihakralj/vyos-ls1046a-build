@@ -142,6 +142,112 @@ MODULE_PARM_DESC(vlan_push_only,
 		 "Offload push-only VLAN flows (untagged ingress -> tagged egress); "
 		 "needs the RX internal margin from patch 0217 (default on)");
 
+/* W3-1 / W3-2: opt-in hardware offload gates (default off until cold-boot DUT1
+ * wire-PCP and FMPR_PxCTPID 0x88A8 verification passes). */
+static bool fdo_dscp_pcp_offload;
+module_param_named(dscp_pcp_offload, fdo_dscp_pcp_offload, bool, 0644);
+MODULE_PARM_DESC(dscp_pcp_offload,
+		 "W3-1: enable INSERT_VLAN_HDR bit 30 DSCP->PCP lookup on "
+		 "egress ports with homogeneous VLAN egress-qos-map (default off)");
+
+static bool fdo_qinq_offload;
+module_param_named(qinq_offload, fdo_qinq_offload, bool, 0644);
+MODULE_PARM_DESC(qinq_offload,
+		 "W3-2: enable 2-tag QinQ (802.1ad/802.1Q) VLAN push offload "
+		 "via INSERT_VLAN_HDR num_hdrs=2 (default off)");
+
+/* W3-2: resolve the target egress VLAN upper for single-tag or 2-tag QinQ push. */
+static struct net_device *
+fdo_find_push_vlan_dev_rcu(struct net_device *base,
+			   const struct fdo_flow_key *key)
+{
+	u16 vid = ntohs(key->vlan_push_tci) & VLAN_VID_MASK;
+
+	if (key->vlan_edit_flags & FDO_VLANF_PUSH2) {
+		u16 outer_vid = ntohs(key->vlan_push_tci2) & VLAN_VID_MASK;
+		struct net_device *outer;
+
+		outer = __vlan_find_dev_deep_rcu(base, key->vlan_push_tpid2,
+						 outer_vid);
+		if (!outer)
+			return NULL;
+		return __vlan_find_dev_deep_rcu(outer, key->vlan_push_tpid, vid);
+	}
+	return __vlan_find_dev_deep_rcu(base, key->vlan_push_tpid, vid);
+}
+
+/* W3-1: compare two VLAN netdevs' full egress_priority_map hash tables under RCU. */
+static bool fdo_vlan_egress_maps_equal_rcu(const struct net_device *a,
+					   const struct net_device *b)
+{
+	const struct vlan_dev_priv *pa = vlan_dev_priv(a);
+	const struct vlan_dev_priv *pb = vlan_dev_priv(b);
+	unsigned int bucket;
+
+	if (pa->nr_egress_mappings != pb->nr_egress_mappings)
+		return false;
+	for (bucket = 0; bucket < ARRAY_SIZE(pa->egress_priority_map); bucket++) {
+		const struct vlan_priority_tci_mapping *mp;
+
+		for (mp = rcu_dereference(pa->egress_priority_map[bucket]);
+		     mp;
+		     mp = rcu_dereference(mp->next)) {
+			if (vlan_dev_get_egress_qos_mask(
+				    (struct net_device *)b, mp->priority) !=
+			    mp->vlan_qos)
+				return false;
+		}
+	}
+	return true;
+}
+
+struct fdo_vlan_homog_ctx {
+	const struct net_device *ref_vlan;
+	bool conflict;
+};
+
+static int fdo_vlan_homog_walk_cb(struct net_device *upper,
+				  struct netdev_nested_priv *priv)
+{
+	struct fdo_vlan_homog_ctx *ctx = priv->data;
+
+	if (!is_vlan_dev(upper) || upper == ctx->ref_vlan)
+		return 0;
+	if (!fdo_vlan_egress_maps_equal_rcu(ctx->ref_vlan, upper)) {
+		ctx->conflict = true;
+		return 1;
+	}
+	return 0;
+}
+
+/* W3-1: fail-closed per-port DSCP->PCP homogeneity check. Unwraps all nested
+ * VLAN levels to the physical port and walks all upper VLAN devices under RCU. */
+static bool fdo_vlan_port_dscp_pcp_homogeneous(const struct net_device *phys,
+					       const struct net_device *egress_vlan,
+					       bool *has_map)
+{
+	struct fdo_vlan_homog_ctx ctx = {
+		.ref_vlan = egress_vlan,
+		.conflict = false,
+	};
+	struct netdev_nested_priv priv = {
+		.data = &ctx,
+	};
+
+	*has_map = false;
+	if (!phys || !egress_vlan || !is_vlan_dev(egress_vlan))
+		return true;
+	while (is_vlan_dev(phys))
+		phys = vlan_dev_real_dev(phys);
+	if (vlan_dev_priv(egress_vlan)->nr_egress_mappings == 0)
+		return true;
+
+	*has_map = true;
+	netdev_walk_all_upper_dev_rcu((struct net_device *)phys,
+				      fdo_vlan_homog_walk_cb, &priv);
+	return !ctx.conflict;
+}
+
 /* Shared with the bridge offload: a bridge access->trunk push is the same
  * frame-growing push-only case. */
 bool fdo_vlan_push_only_enabled(void)
@@ -1892,12 +1998,9 @@ static void fdo_flow_pending_poll_fn(struct work_struct *work)
 			 * physical (6faab5aa).
 			 */
 			if (p->key.vlan_edit_flags & FDO_VLANF_PUSH) {
-				struct net_device *vlan_dev;
-				u16 vid = ntohs(p->key.vlan_push_tci) &
-					  VLAN_VID_MASK;
-
-				vlan_dev = __vlan_find_dev_deep_rcu(
-					dev_try, p->key.vlan_push_tpid, vid);
+				struct net_device *vlan_dev =
+					fdo_find_push_vlan_dev_rcu(dev_try,
+								   &p->key);
 				if (vlan_dev)
 					dev_try = vlan_dev;
 			}
@@ -2550,14 +2653,28 @@ static int fdo_parse_action(struct flow_cls_offload *f,
 				return rc;
 			break;
 		case FLOW_ACTION_VLAN_PUSH:
-			/* Single 802.1Q tag only. 802.1ad/QinQ and tc-only PCP/DEI
-			 * semantics stay in software until independently proven. */
-			if (++vlan_push_seen > 1)
+			/* Linux nf_flow_table_offload emits VLAN_PUSH OUTER-FIRST
+			 * (encap[0] = outer S-tag, encap[1] = inner C-tag).
+			 * Single 802.1Q tag by default; W3-2 opt-in (qinq_offload)
+			 * permits a 2-tag stack (outer 802.1ad/802.1Q + inner 802.1Q). */
+			++vlan_push_seen;
+			if (vlan_push_seen == 1) {
+				bool ok_tpid = (act->vlan.proto == htons(ETH_P_8021Q)) ||
+					       (READ_ONCE(fdo_qinq_offload) &&
+						act->vlan.proto == htons(ETH_P_8021AD));
+				if (!ok_tpid ||
+				    act->vlan.vid > VLAN_VID_MASK ||
+				    act->vlan.prio > 7)
+					return -EOPNOTSUPP;
+			} else if (vlan_push_seen == 2 &&
+				   READ_ONCE(fdo_qinq_offload)) {
+				if (act->vlan.proto != htons(ETH_P_8021Q) ||
+				    act->vlan.vid > VLAN_VID_MASK ||
+				    act->vlan.prio > 7)
+					return -EOPNOTSUPP;
+			} else {
 				return -EOPNOTSUPP;
-			if (act->vlan.proto != htons(ETH_P_8021Q) ||
-			    act->vlan.vid > VLAN_VID_MASK ||
-			    act->vlan.prio > 7)
-				return -EOPNOTSUPP;
+			}
 			rc = fdo_intent_add_vlan(&intent, FDO_ACTION_VLAN_PUSH,
 						 act->vlan.vid, act->vlan.proto,
 						 act->vlan.prio);
@@ -2623,17 +2740,37 @@ static int fdo_parse_action(struct flow_cls_offload *f,
 			key->vlan_edit_flags |= FDO_VLANF_POP;
 			break;
 		case FDO_ACTION_VLAN_PUSH:
-			key->vlan_edit_flags |= FDO_VLANF_PUSH;
-			/* Compose the 16-bit TCI: PCP<<13 | DEI(0) | VID. The
-			 * flowtable path supplies prio=0; DEI has no Linux field. */
-			key->vlan_push_tci = htons(((u16)e->nat.vlan.prio << VLAN_PRIO_SHIFT) |
-						   (e->nat.vlan.vid & VLAN_VID_MASK));
-			key->vlan_push_tpid = e->nat.vlan.tpid;
+			/* Linux emits OUTER-FIRST: when a 2nd push arrives, the
+			 * 1st push moves to outer (tci2/tpid2) and the 2nd push
+			 * becomes inner (tci/tpid). */
+			if (!(key->vlan_edit_flags & FDO_VLANF_PUSH)) {
+				key->vlan_edit_flags |= FDO_VLANF_PUSH;
+				key->vlan_push_tci = htons(
+					((u16)e->nat.vlan.prio << VLAN_PRIO_SHIFT) |
+					(e->nat.vlan.vid & VLAN_VID_MASK));
+				key->vlan_push_tpid = e->nat.vlan.tpid;
+			} else if (!(key->vlan_edit_flags & FDO_VLANF_PUSH2)) {
+				key->vlan_edit_flags |= FDO_VLANF_PUSH2;
+				key->vlan_push_tci2 = key->vlan_push_tci;
+				key->vlan_push_tpid2 = key->vlan_push_tpid;
+				key->vlan_push_tci = htons(
+					((u16)e->nat.vlan.prio << VLAN_PRIO_SHIFT) |
+					(e->nat.vlan.vid & VLAN_VID_MASK));
+				key->vlan_push_tpid = e->nat.vlan.tpid;
+			} else {
+				return -EOPNOTSUPP;
+			}
 			break;
 		default:
 			break;
 		}
 	}
+
+	/* Reject bare single-tag 802.1ad (0x88A8 without inner 802.1Q). */
+	if ((key->vlan_edit_flags & FDO_VLANF_PUSH) &&
+	    !(key->vlan_edit_flags & FDO_VLANF_PUSH2) &&
+	    key->vlan_push_tpid != htons(ETH_P_8021Q))
+		return -EOPNOTSUPP;
 
 	/* Lower the canonical intent to the legacy (oif, action_flags) pair.
 	 * For the IPv4-unicast flow this yields the exact pre-A1 values.
@@ -3487,14 +3624,56 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key,
 		    !(key->vlan_edit_flags & FDO_VLANF_POP) &&
 		    !fdo_vlan_push_only)
 			return -EOPNOTSUPP;
-		action.vlan_flags = key->vlan_edit_flags;
+		action.vlan_flags = key->vlan_edit_flags & FDO_VLANF_HW_MASK;
 		action.vlan_ingress_vid = key->vlan_ingress_vid;
 		/* key holds __be16; the 0209 emitter takes host order and
 		 * does its own cpu_to_be*() (raw copy put TPID 0x0081 on the
 		 * wire -> every VLAN PUSH HIT frame dropped, 2026-10-04). */
 		action.vlan_push_tci = ntohs(key->vlan_push_tci);
 		action.vlan_push_tpid = ntohs(key->vlan_push_tpid);
+		if (key->vlan_edit_flags & FDO_VLANF_PUSH2) {
+			if (!READ_ONCE(fdo_qinq_offload) ||
+			    (key->vlan_edit_flags & FDO_VLANF_PPPOE_INSERT))
+				return -EOPNOTSUPP;
+			action.vlan_push_tci2 = ntohs(key->vlan_push_tci2);
+			action.vlan_push_tpid2 = ntohs(key->vlan_push_tpid2);
+		}
 		action.pppoe_sid = key->pppoe_push_sid;	/* F-261 */
+		/* W3-1: opt-in DSCP->PCP lookup on tagged egress; fail closed
+		 * to software if sibling VLANs on the same physical port have
+		 * conflicting egress-qos-map tables. */
+		if (READ_ONCE(fdo_dscp_pcp_offload) &&
+		    (key->vlan_edit_flags & FDO_VLANF_PUSH)) {
+			bool homogeneous = true, has_map = false;
+
+			rcu_read_lock();
+			{
+				struct net_device *odev =
+					(struct net_device *)egress_dev;
+				struct net_device *phys, *vdev;
+
+				if (!odev && key->oif_phys_ifindex)
+					odev = dev_get_by_index_rcu(
+						&init_net,
+						key->oif_phys_ifindex);
+				phys = (odev && is_vlan_dev(odev)) ?
+				       vlan_dev_real_dev(odev) : odev;
+				vdev = (odev && is_vlan_dev(odev)) ?
+				       odev :
+				       (phys ? fdo_find_push_vlan_dev_rcu(
+						       phys, key) : NULL);
+				if (phys && vdev)
+					homogeneous =
+						fdo_vlan_port_dscp_pcp_homogeneous(
+							phys, vdev, &has_map);
+			}
+			rcu_read_unlock();
+			if (!homogeneous) {
+				fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
+				return -EOPNOTSUPP;
+			}
+			action.dscp_pcp_map = has_map;
+		}
 	}
 
 	/* G10 Phase 3: on flows without a live CEETM class match egressing the
@@ -5561,6 +5740,11 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	 * ingress-owner heuristic above picked. A tagged session arrives with
 	 * FLOW_ACTION_VLAN_POP; STRIP_ALL_VLAN validates that VID.
 	 */
+	/* W3-2: PPPoE-over-QinQ is explicitly refused (vendor pppoe.md:267). */
+	if (pppoe && (key.vlan_edit_flags & FDO_VLANF_PUSH2)) {
+		fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
+		return -EOPNOTSUPP;
+	}
 	if (pppoe == FDO_PPPOE_DECAP) {
 		key.pppoe_sid = pppoe_info.sid;
 		key.vlan_ingress_vid = pppoe_info.vid;
@@ -6039,12 +6223,9 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 			if (bm && netif_is_bond_master(bm)) {
 				nd = bm;
 				if (key.vlan_edit_flags & FDO_VLANF_PUSH) {
-					u16 vid = ntohs(key.vlan_push_tci) &
-						  VLAN_VID_MASK;
 					struct net_device *vdev =
-						__vlan_find_dev_deep_rcu(bm,
-							key.vlan_push_tpid,
-							vid);
+						fdo_find_push_vlan_dev_rcu(bm,
+									   &key);
 
 					if (vdev)
 						nd = vdev;
@@ -6059,12 +6240,9 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 		    (key.vlan_edit_flags & FDO_VLANF_PUSH) &&
 		    egress_dev && !is_vlan_dev(egress_dev)) {
 			struct net_device *vdev;
-			u16 vid = ntohs(key.vlan_push_tci) & VLAN_VID_MASK;
 
 			rcu_read_lock();
-			vdev = __vlan_find_dev_deep_rcu(egress_dev,
-							key.vlan_push_tpid,
-							vid);
+			vdev = fdo_find_push_vlan_dev_rcu(egress_dev, &key);
 			if (vdev) {
 				dev_hold(vdev);
 				neigh_dev = vdev;

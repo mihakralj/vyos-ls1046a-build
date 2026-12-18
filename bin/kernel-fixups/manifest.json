@@ -145,9 +145,11 @@
     "F_346.py": "pcs-lynx.h, pcs-lynx.c, fman_memac.c: add pcs_1g_autoneg (2=auto default, 1=Clause-37 AN, 0=fixed 1000BASE-X) and 1 Hz memac_1g_pcs_auto_step() state machine for 1000BASE-X SFP optics (3s link-down toggle, 10s RX-frame-verified fixed-mode lock, revert to Clause-37 AN on quiet/drop).",
     "F_347.py": "fman_pcd.h, fman_pcd.c: define struct fman_ehash_stats_ext with compile-time static_asserts (+272 timestamp, +280 timestamp_counter, 32B size) and fman_pcd_muram_write_timestamp_be32()/read_timestamp_be32() helpers enforcing the 210.10.1 microcode big-endian MURAM timestamp contract.",
     "F_348.py": "dpaa_flow_offload.h, dpaa_eth.c, net/core/dev.c: export dpaa_accumulate_offload_stats() and invoke it from dev_get_stats() so logical upper interfaces (VLAN, PPPoE, bridge) report hardware-offloaded packet/byte counters without double-counting DPAA physical ports or bond masters.",
-    "F_349.py": "drivers/net/bonding/bond_main.c: implement bond_fill_forward_path() (.ndo_fill_forward_path) resolving active TX slaves under RCU for active-backup, 802.3ad LACP, balance-xor, and balance-rr so nf_flow_table offloads flows over Linux bond interfaces."
+    "F_349.py": "drivers/net/bonding/bond_main.c: implement bond_fill_forward_path() (.ndo_fill_forward_path) resolving active TX slaves under RCU for active-backup, 802.3ad LACP, balance-xor, and balance-rr so nf_flow_table offloads flows over Linux bond interfaces.",
+    "F_350.py": "fman_pcd.h, fman_pcd.c (W3-1/W3-2): add vlan_push_tci2/vlan_push_tpid2 (2-tag QinQ INSERT_VLAN_HDR 0x42 with inner C-tag first and outer S-tag carrying inner TPID, refusing PPPoE-over-QinQ) and dscp_pcp_map (bit 30 of INSERT_VLAN_HDR control word). Byte-identical when unused.",
+    "F_351.py": "dpaa_eth.c (T-FR-X3): harden tc-flower / nft ingress flags offload static ACL drop — fix inverted IPv6 exact-mask check, reject unsupported dissector used_keys and control flags, require exact TCP/UDP ports, widen cookie_lo to 64-bit unsigned long cookie, and handle FLOW_CLS_STATS."
   },
-  "count": 136,
+  "count": 138,
   "count_note": "Total *.py in bin/kernel-fixups/ (active + mutate.py helper). test-fixups.sh check[5] asserts this equals the file count on disk.",
   "dormant": {},
   "removed_dead": [

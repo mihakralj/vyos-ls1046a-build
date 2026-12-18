@@ -3306,6 +3306,10 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_348.py" 2>&1
     # F-349: Linux bonding .ndo_fill_forward_path for nf_flow_table hardware offload.
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_349.py" 2>&1
+    # F-350: W3-1 DSCP->PCP bit 30 + W3-2 QinQ 2-tag INSERT_VLAN_HDR (0x42).
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_350.py" 2>&1
+    # F-351: T-FR-X3 nft ingress flags offload + IPv6 mask/cookie/used_keys hardening.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_351.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-f332-miss-rss.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_arm_table,fman_kg_arm_order 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fe-stats-lock.py" "$(pwd)" 2>&1
