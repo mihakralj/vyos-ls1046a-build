@@ -26,9 +26,10 @@ Keep every other ESP-offload-capable DUT interface down throughout the test:
 stock strongSwan installs IKE bypass policies on all active ESP offload
 interfaces. If the management port advertises ESP offload, this harness
 refuses to start; do not change eth0 to make this gate pass.
-Both sides need charon-systemd, swanctl and kernel-netlink/socket-default;
-the private config lives in a mode-0700 directory under /etc/swanctl, away
-from conf.d. The only traffic is one bounded, paced ping stream.
+Both sides need charon-systemd, swanctl and kernel-netlink/socket-default.
+The daemon config and VICI socket live in a private directory under
+/etc/swanctl, away from conf.d. The ephemeral PSK stays in an anonymous
+memory-backed file. The only traffic is one bounded, paced ping stream.
 
 Host-only checks: pytest --noconftest -m host tests/fdo_ipsec_ike_cbc.py.
 Natural expiry, forced replay/reordering, hardware resource reclamation
@@ -78,10 +79,11 @@ def require(condition, message):
         raise GateError(message)
 
 
-def run(*argv, timeout=5):
+def run(*argv, timeout=5, pass_fds=()):
     # Never propagate command output, environment, or input in an exception.
     try:
-        result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                                pass_fds=pass_fds)
     except (OSError, subprocess.TimeoutExpired):
         raise GateError(f"{Path(argv[0]).name} could not complete within its budget") from None
     require(result.returncode == 0, f"{Path(argv[0]).name} {argv[1]} exited {result.returncode}")
@@ -319,9 +321,20 @@ class Side:
         return {"boot_id": self.boot, "kernel": os.uname().release, "strongswan": version,
                 "image": a.image if self.hardware else None}
 
-    def swan(self, op, *args, timeout=5):
+    def swan(self, op, *args, timeout=5, pass_fds=()):
         require(self.daemon is not None and self.daemon.poll() is None, "private IKE daemon stopped")
-        return run("swanctl", op, "--uri", self.uri, *args, timeout=timeout)
+        return run("swanctl", op, "--uri", self.uri, *args, timeout=timeout, pass_fds=pass_fds)
+
+    def load_config(self, secret):
+        a = self.args
+        fd = os.memfd_create("w11-swanctl", os.MFD_CLOEXEC)
+        with os.fdopen(fd, "w", encoding="ascii") as config:
+            config.write(connection(a.local, a.remote, a.inner, a.far_inner, self.hardware, secret))
+            config.flush()
+            path = f"/proc/self/fd/{fd}"
+            loaded = self.swan("--load-conns", "--file", path, pass_fds=(fd,))
+            require(f"loaded connection '{IKE}'" in loaded, "private test connection was not loaded")
+            self.swan("--load-creds", "--noprompt", "--file", path, pass_fds=(fd,))
 
     def start(self, stack, secret):
         self.idle()
@@ -332,7 +345,6 @@ class Side:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ask-w11-", dir="."))).absolute()
         self.uri = f"unix://{root}/vici"
         daemon = root / "strongswan.conf"
-        config = root / "swanctl.conf"
         plugins = "\n".join(f"  {name} {{ load = yes }}" for name in
                             ("aes", "sha2", "hmac", "kdf", "nonce", "random", "gmp", "openssl"))
         # The software peer need not scan its interfaces for hardware bypass.
@@ -361,8 +373,6 @@ charon {{
 }}
 charon-systemd {{ journal {{ default = -1 }} }}
 """)
-        a = self.args
-        config.write_text(connection(a.local, a.remote, a.inner, a.far_inner, self.hardware, secret))
         exe = shutil.which("charon-systemd")
         self.daemon = subprocess.Popen([exe], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.DEVNULL,
@@ -384,10 +394,7 @@ charon-systemd {{ journal {{ default = -1 }} }}
                             self.swan("--version", "--daemon"))
         require(version is not None, "unable to identify private charon-systemd version")
         require(self.hardware or version[1].startswith("6.1."), "peer IKE daemon must be strongSwan 6.1")
-        loaded = self.swan("--load-conns", "--file", str(config))
-        require(f"loaded connection '{IKE}'" in loaded, "private test connection was not loaded")
-        self.swan("--load-creds", "--noprompt", "--file", str(config))
-        config.unlink()
+        self.load_config(secret)
         return version[1]
 
     def check_cleanup(self):
@@ -694,6 +701,26 @@ def test_xfrm_mib_requires_error_counters_before_starting():
 def test_swanctl_version_is_read_without_a_daemon():
     assert swanctl_version("strongSwan 6.1.0 swanctl\nloaded plugins: aesni random\nusage:\n") == "6.1.0"
     assert swanctl_version("error: connecting to 'default' URI failed\n") is None
+
+
+def test_swanctl_loads_ephemeral_config_from_an_inherited_memfd(monkeypatch):
+    side = Side(argparse.Namespace(local="198.18.0.1", remote="198.18.0.2",
+                                   inner="198.18.1.1", far_inner="198.18.1.2",
+                                   cold_boot_id=None))
+    calls = []
+
+    def fake_swan(op, *args, pass_fds):
+        path = args[-1]
+        assert os.readlink(path).startswith("/memfd:")
+        assert run(sys.executable, "-c", "import pathlib, sys; print(pathlib.Path(sys.argv[1]).read_text())",
+                   path, pass_fds=pass_fds).count("secret = 0x" + "0" * 64) == 1
+        calls.append((op, path))
+        return f"loaded connection '{IKE}'"
+
+    monkeypatch.setattr(side, "swan", fake_swan)
+    side.load_config("0" * 64)
+    assert [op for op, _ in calls] == ["--load-conns", "--load-creds"]
+    assert not Path(calls[0][1]).exists()
 
 
 def test_offload_scope_refuses_global_ike_bypass_on_management(monkeypatch):
