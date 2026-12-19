@@ -4,7 +4,7 @@
 
 ## 1. Forensic Evidence (`/mnt/builds/wgfp/plan/wedge-106/`, captured 2026-11-10)
 
-Inspection of the archived `.106` wedge capture reveals two simultaneous failures:
+Inspection of the archived `device-b` wedge capture reveals two simultaneous failures:
 
 1. **Global QMan management-command stall (`wgfp-stats.txt`):** every single one of the 9 QMan sink FQs (`0x2bf..0x2c9`, across both ports 5 and 6 and all 4 CPUs + ORP channel) timed out on `QUERYFQ_NP` with `query_err=-110` (`-ETIMEDOUT`), alongside `xmit_fail=1683` and `orp_wait_fail=12`.
 2. **Secondary FMan INV0 stall (`fe_extc.txt` & `dmesg.txt`):** `fmfp_extc: 0x80000000 (INV0=1)` (`F-256 delete SYNC failed (-110)`).

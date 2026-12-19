@@ -197,7 +197,7 @@ The shipping HW-offload architecture is **FE-VM external-hash (ehash) classifica
 - Flow keys: 50-byte dual-lane GEC key (routed); distinct 16-byte L2 key for bridge (B7a). The historical 14-byte EKFC-only model (`EKFC 0x801C0006`, §4.3) is settled silicon fact but is not the routed recipe.
 - Scale: DDR bucket/record store under an explicit resource budget; per-flow MURAM allocation is zero in the production path, so the MURAM ~2000-flow CC-tree ceiling does not apply. The long tail is handled by kernel `nf_flowtable`.
 
-Working capabilities (board gates for image `2026.10.09-0415-rolling` on `.185`; current production image `2026.10.15-0551-rolling`, kernel `6.18.55-vyos`):
+Working capabilities (board gates for image `2026.10.09-0415-rolling` on `device-a`; current production image `2026.10.15-0551-rolling`, kernel `6.18.55-vyos`):
 
 | Capability | HW state | 2026-10-09 gate result |
 |---|---|---|

@@ -1,6 +1,8 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # FDO (formerly ASK2) bridge offload: current status and remaining work
 
-**2026-11-25 · dpaa1 · Status: B6/B7a/B7b, G4 multi-table dispatch (`F-323`), G5a/G5b mixed-profile IRB (`F-324` + `irb_mixed_profile=1`), and `F-325` bridge-leave IPv6 ND fix are cold-boot silicon-verified on `.185`; QinQ, PPPoE-session bridging, multicast/MDB, and B7b paired parity remain open.**
+**2026-11-25 · dpaa1 · Status: B6/B7a/B7b, G4 multi-table dispatch (`F-323`), G5a/G5b mixed-profile IRB (`F-324` + `irb_mixed_profile=1`), and `F-325` bridge-leave IPv6 ND fix are cold-boot silicon-verified on `device-a`; QinQ, PPPoE-session bridging, multicast/MDB, and B7b paired parity remain open.**
 
 This document is written to be read by an independent reviewer without any
 previous context. It separates the bridge functionality that is already present
@@ -77,9 +79,9 @@ roles remain in software. This is the safe contract for the current silicon path
 
 | Stage | Required outcome | Dependency / gate |
 |---|---|---|
-| Current-image repeat | Learned/static/move/age/visibility plus B7a rows and software controls | `bridge` (`18.2/18.0` bidir, `+4.5%`/`+5.4%` vs DUT2) and `bridge-9k` (`18.9/18.8` bidir, `+0.7%`/`+1.2%` vs DUT2) cold-boot verified on `2026.11.24-1847-rolling`; B2/capacity debugfs repeats remain open |
-| B7b | Access↔trunk tag pop/push and translation | Cold-boot silicon + regression gate passed 2026-10-20 (`.155`/`0326`, `1e845e2d`); paired parity vs DUT2 remains open |
-| Multi-table dispatch (G4) | Multiple class-specific tables on one ingress port | **Cold-boot verified 2026-11-24** (`F-323`, `.185`, `6.18.65-1-vyos`): top-down secondary KG schemes (`31` down), CCOBASE rows `1..3` in existing 256 B `scaffold_gro` (0 extra MURAM), byte-exact `pcd-snapshot` S1→S0 |
+| Current-image repeat | Learned/static/move/age/visibility plus B7a rows and software controls | `bridge` (`18.2/18.0` bidir, `+4.5%`/`+5.4%` vs device B) and `bridge-9k` (`18.9/18.8` bidir, `+0.7%`/`+1.2%` vs device B) cold-boot verified on `2026.11.24-1847-rolling`; B2/capacity debugfs repeats remain open |
+| B7b | Access↔trunk tag pop/push and translation | Cold-boot silicon + regression gate passed 2026-10-20 (`.155`/`0326`, `1e845e2d`); paired parity vs device B remains open |
+| Multi-table dispatch (G4) | Multiple class-specific tables on one ingress port | **Cold-boot verified 2026-11-24** (`F-323`, `device-a`, `6.18.65-1-vyos`): top-down secondary KG schemes (`31` down), CCOBASE rows `1..3` in existing 256 B `scaffold_gro` (0 extra MURAM), byte-exact `pcd-snapshot` S1→S0 |
 | IRB & routed + bridged same port (G5a/G5b) | Route through bridge and bridge untagged/VLAN frames on one port with independent lifetimes | **Cold-boot verified 2026-11-24** (`F-324` + `fdo.ko irb_mixed_profile=1`, `F-325` `fman_memac` allmulti fix on `2026.11.24-1847-rolling`): IPv4 IRB `16.48 Gbps` bidir, IPv6 IRB `14.31 Gbps` bidir, untagged L2 `17.25 Gbps` bidir, VLAN-200 L2 `18.20 Gbps` bidir, `NETDEV_CHANGEADDR` in-place MAC update, bridge-leave IPv6 ND 0% loss |
 | QinQ / 802.1ad | Stacked-tag membership and rewrite semantics | Shared VLAN work (G12); unsupported depths remain software |
 | PPPoE bridging | Session frames forwarded without short-frame freeze | Cold-boot non-IP de-risk and session separation first |
@@ -198,7 +200,7 @@ is still wrong never hits and ages out.
 software.
 
 **Silicon run 1 (2026-10-19, image `vyos-2026.10.19-2223-rolling`, DUT
-`.155` (the former `.106` board), warm boot, `bin/testrig-bridge-b7b.sh`):
+`.155` (the former `device-b` board), warm boot, `bin/testrig-bridge-b7b.sh`):
 FAIL, no pop/push record ever installed.** Software forwarding was correct
 (push frames left tagged VLAN 30, pop frames left untagged, TTL and hop limit
 64), ARP, PCP 5 and kill-switch fallback rows passed, `pcd-snapshot diff` was
@@ -271,7 +273,7 @@ Throughput ranged from 9.144 to 9.325 Gbit/s; hardware-hit ratios were
 offload smoke check, not zero-loss, wire-level NAT correctness or
 same-session vendor-parity acceptance.
 
-`bin/testrig-bridge-b6.sh`, with `DUT=vyos@192.168.1.155`, `NS=n106`,
+`bin/testrig-bridge-b6.sh`, with `DUT=vyos@198.18.41.163`, `NS=n106`,
 `IF=enp1s0f1np1`, `VLAN=1` and `THROUGHPUT=1`, reported zero failures.
 Learned/static/moved/aged FDB entries, STP/isolation/family invalidation,
 ARP/unknown-DA/broadcast fallback, B7a tagged/PCP records, VLAN-interface
@@ -286,7 +288,7 @@ and discovers the generator MACs, retaining the original root-namespace
 defaults. Its unlearned VID 30 rows remain software-forwarding checks;
 they are not a claim that B7b pop/push is unsupported. The temporary
 namespace PPPoE concentrator and its policy rules were removed afterwards.
-The restoration warm reboot changed DUT2's DHCP address from `.155` to
+The restoration warm reboot changed device B's DHCP address from `.155` to
 `.156` (same SSH Ed25519 host key and eth2 MAC `e8:f6:d7:00:16:a9`).
 Boot `4345907c-6317-457a-9659-945e5503abf2` restored eth3/eth4 addresses and
 eth3.10/eth4.20; `fdo-check` reported 36/36 OK, with 52922 bytes of MURAM used.
@@ -299,7 +301,7 @@ Separate F-266/A14 correctness gates, PPPoE churn and vendor parity remain
 open in their owning plans. PPPoE exhaustion and soak passed on 2026-10-20 (see
 `FDO-PPPOE-OFFLOAD-PLAN.md`).
 
-### 6.2 DUT2 B2 and capacity (2026-10-20, `.156`, image 0326, debugfs build)
+### 6.2 device B B2 and capacity (2026-10-20, `.156`, image 0326, debugfs build)
 
 **B2 short-frame check: PASS.** All cases behaved as expected. After restore,
 MURAM `used` was 52922 and `pcd-snapshot diff` reported `[OK]`. Log:
@@ -322,7 +324,7 @@ Root cause, narrowed:
 - **Manual check:** record 0 hit while it was alone in its bucket and stopped
   hitting once a new head linked to it. Its own bytes did not change.
 
-The 2026-10-13 `.185` pass did not exercise chained entries on the probed
+The 2026-10-13 `device-a` pass did not exercise chained entries on the probed
 indices. It used a different key layout, so this is either specific to the
 16-byte key or a regression, with F-267 (per-table `dma_pool` records,
 2026-10-16) as the first suspect.
@@ -388,7 +390,7 @@ That gives 3 keys per node for the 50-byte routed key, and 10 for a 14-byte key.
   in their bucket hit, and all 944 records sharing a bucket hit, with 0 misses.
   This confirms the stride-56 node layout on silicon. Teardown left 0 records,
   MURAM used was back to 52922, and dmesg showed no SYNC timeout.
-- Bridge capacity, N=8192 (`DUT=vyos@192.168.1.158 NS=n106 IF=enp1s0f1np1`):
+- Bridge capacity, N=8192 (`DUT=vyos@198.18.41.20 NS=n106 IF=enp1s0f1np1`):
   0 insert failures (33.7 s), 8192 records with keysz=16. DA `00:00:00`,
   `00:10:00` and `00:1f:ff` each got 20/20 hits and 20/20 frames at dell2.
   Delete was clean, MURAM unchanged, pcd-snapshot OK, 0 kernel errors. On

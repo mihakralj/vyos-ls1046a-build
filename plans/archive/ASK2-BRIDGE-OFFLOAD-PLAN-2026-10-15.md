@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK2 L2 bridge HW offload — switchdev FDB → L2 ehash (`PORT_ID|DA|SA|ETYPE`) → FE-VM `ENQUEUE_PKT`
 
 **2026-10-09 · dpaa1 · T-M6-2 · Implementation plan (B0 done, B1 code written but dormant; DA-only key; production gap review and decisions in §13).**
@@ -83,7 +85,7 @@ composition, not new silicon research:
 `KG_SCH_KN_TCI1/2` (bits 28/27) are all hard-parser known-field bits
 (`arch/fman-microcode-210-programming-reference.md:416-420`,
 `specs/fman-keygen-flow-key-spec.md:292-296`). The **vendor** proves L2 is a
-first-class offloaded class on this exact silicon: live `.106` scheme 11
+first-class offloaded class on this exact silicon: live `device-b` scheme 11
 `0xe4000000` = `PORT_ID|MACDST|MACSRC|ETYPE` (`kgse_mode 0x80000006`, AC_CC)
 carried **1,225,734 packets — the busiest scheme on the board**
 (`arch/fman-vendor-source-extraction-2026-08-07.md:145-146`). The vendor FMC
@@ -322,7 +324,7 @@ Reference drivers to mirror (API-identical, HW backend differs): DPAA2 switch
     kernel tree (same patch series + fixups), `fman/` compiles,
     `test-fixups.sh` [1]-[4] OK; ask.ko and `ask_kunit.ko` compile.
     Still to do: CI build, KUnit run (`kunit` input), and a routed
-    regression run on `.185` showing ROUTED ports are byte-identical
+    regression run on `device-a` showing ROUTED ports are byte-identical
     (`pcd-snapshot`, A6 spot check).
   - *Known ceiling:* every ehash record's `ENQUEUE_PKT` param carries
     MTU 1500 (routed records too); bridged jumbo frames need that
@@ -415,7 +417,7 @@ Reference drivers to mirror (API-identical, HW backend differs): DPAA2 switch
 ## 8. Unresolved silicon questions (resolve read-only before arming)
 
 1. **CC comparator window for a DA-bearing key — RESOLVED 2026-09-15.** Live
-   `probe3` mode 2 capture on `.185`/eth1 (widened-RICP, `bin/kernel-fixups/
+   `probe3` mode 2 capture on `device-a`/eth1 (widened-RICP, `bin/kernel-fixups/
    F_240.py`/`F_241.py` + this session's mode-2 extension, F-247/F-248) directly
    observed the KeyGen-extracted composite for the armed L2 scheme
    (EKFC `0xe4000000`) against a real live frame. DST_MAC and ETHERTYPE landed
@@ -794,7 +796,7 @@ two-port bridge forwarding a known-unicast static entry in hardware with the
 kprobe A/B, broadcast, unknown unicast and BPDU still in software, and no
 routed regression on ports outside the bridge.
 
-### 13.8 B2 results (2026-10-11, board .185, image 2026.10.11-0257, partial)
+### 13.8 B2 results (2026-10-11, board device-a, image 2026.10.11-0257, partial)
 
 Boot type was not confirmed cold (operator install and reboot), so rows 1–3 are provisional until repeated on a cold boot.
 
@@ -818,7 +820,7 @@ Findings:
 - Vendor cross-check (`kernel/flavors/ask/sources/cdx/cdx-5.03.1/cdx_ehash.c` in the nxp-sdk worktree, `insert_bridge_flow_in_classif_table` / `fill_bridge_actions()`): the vendor bridge record is keyed `portid + DA + SA + ethertype` (15 B), consistent with §13.2. Every allocation step (`hw_ct`, `ExternalHashTableAllocEntry`, action building, `ExternalHashTableAddKey`) fails closed through a single `err_ret` that frees what was taken and returns FAILURE. It never falls back to another table. This confirms the B3a requirement: a failed per-port table allocation in `__fman_pcd_fe_arm_engage` (F-220/F-221 in `0173`, which currently falls back to the global template) must fail the engage and unwind. Needs a count-gated fixup, not a hand edit of `0173`.
 - Vendor VLAN handling uses strip/insert header-manipulation opcodes on bridge records (`VLAN_STRIP_HM_VALID`, `VLAN_ADD_HM_VALID`); a DA-only record has none, so B3a keeps failing closed for VLAN-filtering bridges.
 
-### 13.10 Image 0348 results (2026-10-11, DUT 192.168.1.185, reboot via add-image, cold/warm not confirmed)
+### 13.10 Image 0348 results (2026-10-11, DUT 198.18.41.3, reboot via add-image, cold/warm not confirmed)
 
 - G1 VERIFIED: `l2engage eth3` on the ROUTED-engaged port now fails with `Device or resource busy` and logs `ask: hw: port 0x10 already engaged with profile 0`; same-profile `engage 0x10` stays idempotent (rc 0). `muram_budget` used 52922 B.
 - Row 1 re-run with the corrected counters: 500 IPv4/UDP frames to the hit DA → `pkt_count` +500, CPU rx counters unchanged.
@@ -878,7 +880,7 @@ Follow-up on the same boot: `fe_ehash_stats` later read `pkt_count=8 pkt_bytes=4
 - eth4 tx BMI (ports 0x30/0x31, `TSTC` enabled; `TFRC` at +0x204) moved by only 1–2 frames, so the stalled frames are not being transmitted either.
 - Open: what state outside the workspace pool the non-IP hit consumes. Candidates: the egress FQ/channel taking the frames without transmitting, or a counter-based limit in the ENQUEUE_PKT FE. Next: cold boot, enable eth4 tx `TSTC` first, then correlate tx `TFRC`/`TFDC` with each of the first 8 hits.
 
-### 13.16 The trigger is short non-IPv4/IPv6 frames, not "non-IP" (2026-10-11, DUT .185, ISO 0348, one cold boot per case)
+### 13.16 The trigger is short non-IPv4/IPv6 frames, not "non-IP" (2026-10-11, DUT device-a, ISO 0348, one cold boot per case)
 
 Each case: fresh cold boot, `L2_DA` record on eth3, 20 frames, then 20 IPv4/UDP hit frames. `pkt_count` from `fe_ehash_stats`, dell2 from `port.rx_unicast`.
 
@@ -941,7 +943,7 @@ The §13.18 "wrap with `STRIP_ETH_HDR`/`INSERT_L2_HDR`" hypothesis was re-examin
 
 ### 13.20 B1-closing verification runbook (prepared 2026-10-12, not yet executed)
 
-Both the prod (`vyos-2026.10.12-0117-rolling`, already on `.185`) and debug/KUnit
+Both the prod (`vyos-2026.10.12-0117-rolling`, already on `device-a`) and debug/KUnit
 (`vyos-2026.10.12-0139-rolling`, staged on lxc200, not yet installed) ISOs
 built clean in CI from commit `9acaab6c`. This is the exact sequence to close
 B1 (and, with it, re-run the §13.16 stall repro) once the debug ISO is
@@ -975,7 +977,7 @@ ROUTED-armed. The production image has no `ask` debugfs
      pre-fix), then 20× IPv4/UDP matching ethertype `0x0800` (regression —
      must still hit).
    - After each burst, read `cat /sys/kernel/debug/ask/fe_ehash_stats` on
-     `.185` and `port.rx_unicast` on dell2.
+     `device-a` and `port.rx_unicast` on dell2.
    - **Pass:** ARP/0x88b5 bursts produce **zero** `pkt_count` increment (they
      structurally miss the 8-byte key, fall to the kernel software bridge —
      no port wedge, no stall on the subsequent IPv4 burst). IPv4 burst still
@@ -999,7 +1001,7 @@ rebooting — this would be the first hardware falsification of the
 DA+EtherType key hypothesis and needs root-causing before any further B1/B2
 attempt.
 
-### 13.21 B1 closed: DA+EtherType key verified on silicon (2026-10-13, DUT .185, image 2026.10.12-0139-rolling debug/KUnit, kernel 6.18.55-vyos)
+### 13.21 B1 closed: DA+EtherType key verified on silicon (2026-10-13, DUT device-a, image 2026.10.12-0139-rolling debug/KUnit, kernel 6.18.55-vyos)
 
 Boot type: the operator rebooted after `add system image`. A cold power-cycle
 was not confirmed, so the boot type is unknown. The result is a pass, and
@@ -1122,7 +1124,7 @@ deletes eth3.10/eth4.20 and the eth3/eth4 addresses.
 - Leaving the bridge takes it to 0, triggers the role change back, and must
   leave `pcd-snapshot diff` clean.
 
-### 13.23 B3a gate passed on silicon (2026-10-13, DUT .185, image 2026.10.13-1557-rolling KUnit/PROVE_LOCKING, commit 23b62683)
+### 13.23 B3a gate passed on silicon (2026-10-13, DUT device-a, image 2026.10.13-1557-rolling KUnit/PROVE_LOCKING, commit 23b62683)
 
 Boot type: post-install boot by the operator; cold or warm was not confirmed.
 CI run 38426326707: F-255 with the G6 edit, 0 FATALs, `ask_kunit.ko` built.
@@ -1156,7 +1158,7 @@ B3a is closed. Still open:
 - Bridge throughput: these rows only counted frames, so line rate through
   the bridge has not been measured.
 
-### 13.24 B3b invalidation and bridge throughput on silicon (2026-10-13, DUT .185, image 1557, warm boot)
+### 13.24 B3b invalidation and bridge throughput on silicon (2026-10-13, DUT device-a, image 1557, warm boot)
 
 `bin/testrig-bridge-b3a.sh`, extended with B3b rows and a throughput pair.
 Two full runs; the table below is run 2, which uses the corrected test method.
@@ -1200,7 +1202,7 @@ Still open:
 - B2 row 7 capacity.
 - B5.
 
-### 13.25 B4 churn soak passed on silicon (2026-10-13, DUT .185, image 1557, warm boot)
+### 13.25 B4 churn soak passed on silicon (2026-10-13, DUT device-a, image 1557, warm boot)
 
 The boot was warm, after about 8 bridge setup/teardown cycles that each ended
 with `pcd-snapshot` clean.
@@ -1251,7 +1253,7 @@ B4 is closed on this image. Remaining before B5:
 - Throughput on a production build.
 - The B5 matrix and `ASK_CAP_BRIDGE`.
 
-### 13.26 B2 row 7: L2_DA table capacity (2026-10-13, DUT .185, image 1557)
+### 13.26 B2 row 7: L2_DA table capacity (2026-10-13, DUT device-a, image 1557)
 
 `bin/testrig-bridge-capacity.sh` engages eth3 as L2_DA through debugfs and
 inserts N `(02:00:dd:xx:xx:xx, 0x0800) → eth4` records into the one table. It
@@ -1313,7 +1315,7 @@ Debug and production ask.ko variants compile W=1 clean against the replayed
 6.18.55 tree. Not yet CI-built or board-tested. Harness record counts are
 unchanged on the rig (eth3/eth4 engage with `family_mask=0x3`).
 
-### 13.28 B5 on the production image (2026-10-13, DUT .185, image 2026.10.13-2002-rolling, commit aee5bbbf)
+### 13.28 B5 on the production image (2026-10-13, DUT device-a, image 2026.10.13-2002-rolling, commit aee5bbbf)
 
 Production kernel 6.18.55-vyos (no KUnit/PROVE_LOCKING). The operator
 installed it and rebooted; cold or warm was not confirmed.
@@ -1372,7 +1374,7 @@ VyOS FDB table already prints iproute2's flags.
 **Key.** The L2 profile becomes EKFC `0x64000000` = `KG_SCH_KN_MACDST |
 KG_SCH_KN_MACSRC | KG_SCH_KN_ETYPE`, 14 bytes `DA(6)|SA(6)|ETYPE(2)`.
 Qdrant gate: MACSRC is bit 29 / 6 B in `fman_keygen.c`, spec §2 table line
-293 and the 210 reference §438; the vendor's live scheme 11 on .106 runs
+293 and the 210 reference §438; the vendor's live scheme 11 on device-b runs
 `0xe4000000` (the same plus PORT_ID, unneeded with per-port tables) and
 carried 1.2 M frames (`arch/fman-vendor-source-extraction-2026-08-07.md`
 §4). Extraction is MSB-first, so DA precedes SA. The SA is what makes learned
@@ -1450,7 +1452,7 @@ port and of static/local; `br_fdb_offloaded_set()` is the only writer of
 `BR_FDB_OFFLOADED` besides `br_fdb_clear_offload()`; `br_fdb_find_port()`
 needs rtnl; `CONFIG_NETFILTER_FAMILY_BRIDGE=y`.
 
-### 13.31 B6 passed on silicon (2026-10-14, DUT .185, image 2026.10.13-2319-rolling production, commit d2311554)
+### 13.31 B6 passed on silicon (2026-10-14, DUT device-a, image 2026.10.13-2319-rolling production, commit d2311554)
 
 Boot: operator install then power cycle (cold) for the gate; the routed
 check and the soak ran after a warm `reboot`.
@@ -1500,7 +1502,7 @@ VLAN-aware bridging.
   extract TCI `0x0000`: F-179 zeroes `kgse_ekdv`, which selects the global
   default register, and mainline zeroes `fmkg_gdv0r` at init. That is an
   inference, not a measurement (the vendor's TCI1 scheme 10 carried 0
-  frames on .106), so **the B7a gate must re-prove untagged hits first**:
+  frames on device-b), so **the B7a gate must re-prove untagged hits first**:
   if untagged frames extract anything else, B6 untagged bridging breaks.
   TCI includes PCP/DEI, so each PCP value of a flow is its own record.
 - With the tag in the key a record only matches frames of the VLAN it was
@@ -1555,7 +1557,7 @@ layout with TCI `0xa00a`. Production, debug and KUnit modules compile W=1
 clean. Harness: `testrig-bridge-b6.sh` gained the B7a rows (VLAN=0 skips),
 all harnesses count `keysz=16`.
 
-Board result on `.185` (fresh boot, `THROUGHPUT=0` for the rows): every B6
+Board result on `device-a` (fresh boot, `THROUGHPUT=0` for the rows): every B6
 and B7a row passes: tagged VID 10 on a non-filtering bridge (hits both ways),
 PCP 5 is its own record, a vif for the VID on the ingress port removes its
 records and the frames go to the vif, access VID 1 and trunk VID 20 on a

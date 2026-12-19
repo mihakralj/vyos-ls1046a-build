@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK2 implementation plan — PR breakdown
 
 **Status:** active. Drives the implementation of ASK2 per
@@ -68,7 +70,7 @@ architecture source-of-truth. When the two disagree, **the spec wins**
 | 14m | M2.5m — `fman_pcd_cc.c` empty-CC-node default-capacity fix: `fman_pcd_cc_node_create()` captured `keys->num_keys = 0` verbatim into `node->max_keys`, so the body-1/body-2 v4-TCP `add_key` guard (`num_keys >= max_keys → -ENOSPC`) fired on every per-flow insert. Reinterpret `keys->num_keys == 0` as "use FMan v3 silicon hard limit (255) as default capacity". MURAM cost at ASK_HW_V4_KEY_WIDTH (13 B): ~10.5 KB of the 64 KB PCD reservation. | ask20 | landed (commit `f58ee08`, patch slot 0035) |
 | 14n | M2.5n — `ask.ko` flow_indr_dev_register() wire-up so nft flowtables with `flags offload` actually reach `ask_flow_offload_setup_tc()`. Two-part change in OOT-module-only (no kernel patch): (1) widen the L532 binder-type guard in `ask_flow_offload.c::ask_flow_offload_setup_tc()` to accept `FLOW_BLOCK_BINDER_TYPE_FT` in addition to `FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS`; (2) add `flow_indr_dev_register(ask_flow_indr_setup_cb, NULL)` at module init (and `_unregister` at exit) with a callback that dispatches `TC_SETUP_BLOCK`/`TC_SETUP_FT` to the existing setup_tc helper. **Needed because** the M2 harness on 2026-05-17 (with PR14m kernel) measured 6.374 Gbps / 61.84 % CPU FAIL — conntrack showed `[OFFLOAD]` (SW flowtable) and zero `ask:` dmesg events during traffic, proving `ask.ko` never saw `FLOW_CLS_REPLACE` because nft flowtable bind routes through the `flow_indr_dev` path (not `ndo_setup_tc`). Also fixes a latent ci-setup-kernel.sh wiring bug where PR14m's patch slot 0035 was authored but never added to the glob/case/count guard (35→36... actually 34→35), so the running ISO was effectively pre-PR14m. ~110 LOC delta in `ask_flow_offload.c` + 3 lines in `bin/ci-setup-kernel.sh`. | ask20 | landed (commit `448d446`) **[ARCHIVED v1.3: graft/OH-port era, see plans/ASK2-COURSE-CORRECTION.md]** |
 | 14o | M2.5o — cb-entry pr_info tracing in `ask_flow_offload_setup_tc_block_cb()` to prove whether `FLOW_CLS_REPLACE` is delivered at all. On 2026-05-17 with kernel 6.18.28-LS1046A+PR14m+PR14n the M2 gate measured 6.883 Gbps / 48.01 % CPU FAIL — but the trace fired hundreds of times per 30 s burst, **disproving PR14n's "REPLACE never arrives" hypothesis**. REPLACE *is* being delivered to ask.ko via the indr-dev path; the bug is silent fallback to SW *inside* `ask_flow_offload_replace()` after the cb-entry log. | ask20 | landed (commit pending, OOT-module-only, no patch slot) **[ARCHIVED v1.3: graft/OH-port era, see plans/ASK2-COURSE-CORRECTION.md]** |
-| 14p | M2.5p — diagnostic `pr_info_ratelimited` at *every* early-return inside `ask_flow_offload_replace()` AND inside `ask_flow_insert()` HW dispatch, plus a per-REPLACE installed-tier line (`HW` vs `SW-fallback`). New SW-fallback arm for `-EAGAIN` (neigh unresolved) so the M2 burst doesn't error out while ARP completes — previously fell into the hard-fail path. Also two QoL: `bin/m2-dut-prep.sh` (idempotent DUT nft+ethtool+notrack prep) and `bin/verify-ask-flow-offload.sh` defaults rewritten to match the actually-cabled rig (lxc201→eth3→eth4→lxc200 192.168.1.137) so no env overrides are needed. **Acceptance:** post-build the gate run's dmesg must contain exactly one early-return line per REPLACE so PR14q can target the right failure point. | ask20 | landed (commit 07c7883, OOT-module-only + QoL scripts) — gate 2026-05-17 captured "REPLACE early-return (parse_action=-95)" for EVERY REPLACE, root-cause located: `FLOW_ACTION_MANGLE` emitted by kernel 6.18 nft flowtable offload is unhandled in `ask_parse_action()` switch → returns -EOPNOTSUPP → no flow ever installed **[ARCHIVED v1.3: graft/OH-port era, see plans/ASK2-COURSE-CORRECTION.md]** |
+| 14p | M2.5p — diagnostic `pr_info_ratelimited` at *every* early-return inside `ask_flow_offload_replace()` AND inside `ask_flow_insert()` HW dispatch, plus a per-REPLACE installed-tier line (`HW` vs `SW-fallback`). New SW-fallback arm for `-EAGAIN` (neigh unresolved) so the M2 burst doesn't error out while ARP completes — previously fell into the hard-fail path. Also two QoL: `bin/m2-dut-prep.sh` (idempotent DUT nft+ethtool+notrack prep) and `bin/verify-ask-flow-offload.sh` defaults rewritten to match the actually-cabled rig (lxc201→eth3→eth4→lxc200 198.18.41.5) so no env overrides are needed. **Acceptance:** post-build the gate run's dmesg must contain exactly one early-return line per REPLACE so PR14q can target the right failure point. | ask20 | landed (commit 07c7883, OOT-module-only + QoL scripts) — gate 2026-05-17 captured "REPLACE early-return (parse_action=-95)" for EVERY REPLACE, root-cause located: `FLOW_ACTION_MANGLE` emitted by kernel 6.18 nft flowtable offload is unhandled in `ask_parse_action()` switch → returns -EOPNOTSUPP → no flow ever installed **[ARCHIVED v1.3: graft/OH-port era, see plans/ASK2-COURSE-CORRECTION.md]** |
 | 14q | M2.5q — accept `FLOW_ACTION_MANGLE` and `FLOW_ACTION_ADD` as no-ops in `ask_parse_action()` so the trailing `FLOW_ACTION_REDIRECT` actually gets parsed and `oif` is set. Header-rewrite fidelity (TTL decrement, dst-MAC overwrite from MANGLE) is deferred to PR14r/PR14s — the OH-port chain already pushes the next-hop L2 header from neigh_lookup so the kernel's MANGLE-emitted dst-MAC rewrite is redundant for our HW path; TTL decrement is implicit in the silicon forward queue. Default `switch` arm now logs the unknown `act->id` before returning -EOPNOTSUPP so any new kernel-emitted action type surfaces in dmesg. **Acceptance:** post-build gate run must show the PR14p installed-tier line (`HW` or `SW-fallback`) for every REPLACE, not `parse_action=-95`. | ask20 | landed (commit `61654da`) **[ARCHIVED v1.3: graft/OH-port era, see plans/ASK2-COURSE-CORRECTION.md]** |
 | 14r | M2.5r — `fman_pcd_cc.c` capacity 255 + cookie dedupe + tier-tag cleanup. (1) Make the FMan v3 silicon hard limit (255 keys/CC node) the explicit default capacity when callers pass `num_keys = 0` (PR14m made this implicit; PR14r enshrines it). (2) Cookie dedupe: `ask_hw_flow_insert_v4_tcp()` checks `xa_find()` for an existing identical 5-tuple cookie before allocating a new one, so a kernel REPLACE for an already-installed flow is idempotent instead of consuming a fresh CC slot per duplicate REPLACE storm (observed up to 8× duplicate REPLACEs per single nft flow during M2 burst ramp). (3) Drop the misleading "HW-tier-1" / "HW-tier-2" dmesg tags from PR14p — only one tier exists in v1.2 (KG+CC+OH); the tier-tag was a v1.1-era artefact and confused gate-run log analysis. | ask20 | landed (commit `0f16656`) **[ARCHIVED v1.3: graft/OH-port era, see plans/ASK2-COURSE-CORRECTION.md]** |
 | 14s | M2.5s — per-flow OH-port pool to eliminate the shared-OH-chain rewrite race. PR14j initially used a single shared OH port (`oh_v4_tcp`) whose chain was rewritten on every flow insert, so concurrent inserts during the M2 traffic burst raced on chain-template MURAM, corrupting silicon state mid-flow and forcing 56 % of packets to kernel slow-path (M2 gate run 2026-05-17: 6.667 Gbps / 56.48 % CPU FAIL). Rewrite `struct ask_hw_pcd` to own an `oh_pool[ASK_HW_NUM_OH_PORTS=6]` array (claims OH cell-indices 0x2..0x7 at PCD bringup, accepts partial success), an `oh_pool_count`, and an `oh_alloc_bitmap` guarded by `h->lock`. `ask_hw_flow_insert_v4_tcp()` picks the first clear bitmap bit under the lock, stashes `{oh_idx, oh_owned}` in the per-flow cookie, programs THAT port's chain exactly once (`[m_v4_rmv, ck.m_insrt, m_v4_ipv4] → peer_tx_fqid`), and uses THAT port's `input_fqid` as the CC FORWARD_FQ target. `ask_hw_flow_remove()` disarms the CC slot + owning OH port's chain + clears the bitmap bit, all under `h->lock`. New `err_release_oh_slot` rollback arm. ~207 insertions / 81 deletions in `ask_hw.c` + cookie-struct fields in `ask_internal.h`. **M2 gate re-run pending CI dispatch.** | ask20 | landed (commit `2c1d4d1`) — gate verification pending **[ARCHIVED v1.3: graft/OH-port era, see plans/ASK2-COURSE-CORRECTION.md]** |
@@ -119,7 +121,7 @@ Status legend:
 ## Hardware loop
 
 The Mono Gateway DK is **continuously available** over the LAN,
-reached via Tailscale subnet routing (the `192.168.0.0/16` route is
+reached via Tailscale subnet routing (the `198.18.0.0/16` route is
 advertised by a node in the LAN and accepted by this VM):
 
 - The dev-loop **build host is now the Cobalt 100 Azure ARM64 VM**
@@ -131,24 +133,24 @@ advertised by a node in the LAN and accepted by this VM):
   toolchain, no cross-compile penalty. Iteration script:
   `bin/dev-build.sh kernel|dtb|extract|iso-live|push`.
 - The **artefact serving host** is **LXC 200** (`vyos-builder` LXC
-  inside the `heidi` Proxmox host at `192.168.1.15`, container LAN IP
-  `192.168.1.137`). It owns `/srv/tftp/` (tftpd-hpa on UDP/69) and the
+  inside the `heidi` Proxmox host at `198.18.41.63`, container LAN IP
+  `198.18.41.5`). It owns `/srv/tftp/` (tftpd-hpa on UDP/69) and the
   HTTP server on port 8080 that the board's `dev_boot_live` U-Boot env
   fetches the squashfs from. **LXC 200 is no longer a build host** —
   it has been decommissioned to pure serving relay. `bin/dev-build.sh`
-  on Cobalt 100 rsyncs artefacts to `admin@192.168.1.137:/srv/tftp/`
+  on Cobalt 100 rsyncs artefacts to `admin@198.18.41.5:/srv/tftp/`
   via `--rsync-path="sudo rsync"` (admin has passwordless sudo).
 - Iteration times per `plans/DEV-LOOP.md`: native arm64 incremental
   kernel build ≈30 s, full ≈2–3 min, DTB only ≈10 s.
 - All hosts are reachable over SSH via the `ssh` MCP server with
   six pre-configured connections:
-  - `heidi` (192.168.1.15) — Proxmox host PVE 8.x running on the LAN
-  - `lxc200` (192.168.1.137) — `vyos-builder` LXC on heidi; owns
+  - `heidi` (198.18.41.63) — Proxmox host PVE 8.x running on the LAN
+  - `lxc200` (198.18.41.5) — `vyos-builder` LXC on heidi; owns
     `/srv/tftp/` and serves it over TFTP/HTTP (artefact host only)
-  - `vyos` (192.168.1.190) — management address on eth0 (Mono Gateway)
-  - `vyos-eth1` (192.168.1.185) — middle RJ45
-  - `vyos-eth2` (192.168.1.189) — leftmost RJ45
-  - `vyos-eth4` (192.168.1.192) — right SFP+
+  - `vyos` (198.18.41.188) — management address on eth0 (Mono Gateway)
+  - `vyos-eth1` (198.18.41.3) — middle RJ45
+  - `vyos-eth2` (198.18.41.151) — leftmost RJ45
+  - `vyos-eth4` (198.18.41.8) — right SFP+
   These are wired into `/home/vyos/.config/ssh-mcp-config.json` and
   available to any session as `ssh_execute_command`, `ssh_upload_file`,
   `ssh_download_file` without further setup. The `vyos*` and `lxc200`
@@ -162,7 +164,7 @@ advertised by a node in the LAN and accepted by this VM):
   netdevs bound (`dpaa-ethernet.0` through `dpaa-ethernet.4`).
 - Boot-image cycle is **`ssh vyos sudo reboot` → U-Boot → TFTP `run dev_boot`**
   (which is wired into the SPI env to fetch vmlinuz/DTB/initrd from
-  `192.168.1.137:/srv/tftp/` on LXC 200). One reboot ≈30–45 s wall-clock
+  `198.18.41.5:/srv/tftp/` on LXC 200). One reboot ≈30–45 s wall-clock
   from `ssh reboot` to login prompt on the new kernel; the SSH
   connection drops mid-cycle and is re-established after a short sleep.
   **`kexec` is NOT a routine iteration path on this target.** Verified

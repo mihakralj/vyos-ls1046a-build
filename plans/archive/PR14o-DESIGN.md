@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # PR14o — Root cause analysis and design for HW path activation
 
 **Status:** in progress, post-PR14n M2 gate run (2026-05-17)
@@ -49,7 +51,7 @@ The common path calls `flow_offload_eth_src/eth_dst` which need a resolved neigh
 without one those fail and the entire alloc returns NULL.
 
 For the eth3 → eth4 forward test, the neighbour for the next-hop (host
-`192.168.1.137` on eth4) is resolved (kernel SW-fastpath proves it), so this
+`198.18.41.5` on eth4) is resolved (kernel SW-fastpath proves it), so this
 shouldn't be the killer. But there are five other failure sites in
 `nf_flow_rule_route_common` (decap_tunnel, encap_tunnel, eth_src, eth_dst,
 flow_offload_redirect). Any one of them silently aborts the offload.

@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK2 F-195 Progress and Resolver Diagnosis
 **Version 1.1.0** · VyOS LS1046A · 2026-08-15
 
@@ -5,7 +7,7 @@
 
 ## 1. Scope
 
-This report records the production hardware-flowtable validation after F-195, the remaining target-FQID failure, and the diagnostic required before changing FMan queue-resolution behavior. It applies to board `192.168.1.185`, kernel `6.18.44-vyos`, image `VyOS 2026.08.15-1751-rolling`.
+This report records the production hardware-flowtable validation after F-195, the remaining target-FQID failure, and the diagnostic required before changing FMan queue-resolution behavior. It applies to board `198.18.41.3`, kernel `6.18.44-vyos`, image `VyOS 2026.08.15-1751-rolling`.
 
 ## 2. Completed Work
 
@@ -26,7 +28,7 @@ The production flowtable test established all of the following:
 - F-192 workspace cursors advanced on both ports.
 - F-189 ehash records observed packet writeback: `pkt_count=1,8,10,1`; `pkt_bytes=66,824,684,66`.
 - No kernel BUG, WARN, Oops, panic, or management-path loss occurred.
-- Board `.185` and source container `lxc202` retained `3/3` pings to `10.99.2.106`.
+- Board `device-a` and source container `lxc202` retained `3/3` pings to `10.99.2.106`.
 
 ## 3. Active Failure
 
@@ -101,7 +103,7 @@ Verify payload delivery, record writeback, workspace state, ehash statistics, in
 ## 8. Deployment Result
 
 Image `2026.08.15-1855-rolling` (CI `31902476844`, commit
-`e8692203`, kernel `6.18.44-vyos`) contains F-196/F-197. Board `.185` produced
+`e8692203`, kernel `6.18.44-vyos`) contains F-196/F-197. Board `device-a` produced
 the required proof on every production flow insert:
 
 ```text

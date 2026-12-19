@@ -93,7 +93,7 @@ The data-plane addresses are fixed by the scripts:
 | PPPoE session (on eth3) | server `10.99.50.1`, `fd99:50::1` | client `10.99.50.10`, `fd99:50::10` |
 | WireGuard inner | `10.99.200.0/24`, `fd99:200::/64` | — |
 
-Every DUT presents the same `.185` data-plane addresses. Switching DUTs is
+Every DUT presents the same `device-a` data-plane addresses. Switching DUTs is
 then a cable move, not a generator reconfiguration. A second DUT can be wired
 to a second X710 port on each generator. That port lives in a network
 namespace (`VENDOR_NS`, default `n106`; the name is only a label) with identical addresses, so the two DUT
@@ -255,8 +255,8 @@ In the reference DUT, FreeBSD names the cages `dtsec3` (eth3) and `dtsec4`
 |---|---|---|
 | opt1 | `dtsec3` | `10.99.1.106/24` (native) + alias `10.99.1.185/24`; `fd99:1::106/64` + alias `fd99:1::185/64` |
 | opt2 | `dtsec4` | `10.99.2.106/24` + alias `10.99.2.185/24`; matching IPv6 |
-| opt3 | `vlan01` = VLAN 10 on `dtsec3` | `10.99.10.106/24` + alias `.185`; matching IPv6 |
-| opt4 | `vlan02` = VLAN 20 on `dtsec4` | `10.99.20.106/24` + alias `.185`; matching IPv6 |
+| opt3 | `vlan01` = VLAN 10 on `dtsec3` | `10.99.10.106/24` + alias `device-a`; matching IPv6 |
+| opt4 | `vlan02` = VLAN 20 on `dtsec4` | `10.99.20.106/24` + alias `device-a`; matching IPv6 |
 
 - Leave **pf enabled**. CMM offloads pf states, so with pf disabled nothing is
   offloaded.

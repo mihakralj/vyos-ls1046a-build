@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK2 Master Plan — Single Authoritative Execution Plan
 
 **Version 2.31.0 · 2026-10-15**
@@ -23,12 +25,12 @@ the end says where each removed section went.
 
 ---
 
-## 1. Current state (branch `dpaa1` · diagnostic DUT `.185`: kernel `6.18.55-vyos`)
+## 1. Current state (branch `dpaa1` · diagnostic DUT `device-a`: kernel `6.18.55-vyos`)
 
 ### 1.1 Position
 
-**Continuation checkpoint (2026-10-15).** `.185` runs the operator-installed
-production image `2026.10.15-0551-rolling` (`6.18.55-vyos`); `.106` is the
+**Continuation checkpoint (2026-10-15).** `device-a` runs the operator-installed
+production image `2026.10.15-0551-rolling` (`6.18.55-vyos`); `device-b` is the
 live NXP ASK comparison DUT (`6.12.103`). The 0551 image includes the F-199
 WQ6 starvation fix, F-266 (implemented but default-off), `offload_delay_ms=0`,
 and the publication fixes for module dependency generation and safe
@@ -36,7 +38,7 @@ disengage. F-266 has not passed an end-to-end FIN/RST transit test, so TCP
 conntrack entries can still linger and the punt remains disabled.
 
 **Active parity verification (2026-10-15).** A dell2-local systemd campaign
-is comparing `.185` and `.106` under paired, alternating conditions: 10 runs
+is comparing `device-a` and `device-b` under paired, alternating conditions: 10 runs
 per board for 16 one-way and 8 bidirectional routed/NAT/VLAN cells (480
 attempts total). At the 21:43 UTC status check it was still running, with
 27/480 attempts complete and zero reported measurement issues. This is only a
@@ -68,7 +70,7 @@ soft-parser investigation is in
 | Bridge | B0 dormant host plumbing done (2026-09-10); B1 L2 ehash key builder + FE-VM emitter written (`ad20dfa9`), dormant and not CI-built. Decisions D1 and D8 operator-CONFIRMED 2026-10-09. Plan: `plans/ASK2-BRIDGE-OFFLOAD-PLAN.md` §13. |
 | Last CI image recorded by this historical baseline | Run `37976997166` from `98d3deba`, ISO `vyos-2026.10.09-1858-rolling`. Newer installed image and parity campaign are recorded in the continuation checkpoint above; do not use the 1858/0415 throughput values as current parity evidence. |
 
-**Historical board gates for image `2026.10.09-0415-rolling`** (run 2026-10-09 on `.185`; CSVs `/mnt/builds/ask2-review/oracle/quick-20261009-*`):
+**Historical board gates for image `2026.10.09-0415-rolling`** (run 2026-10-09 on `device-a`; CSVs `/mnt/builds/ask2-review/oracle/quick-20261009-*`):
 
 - [x] Cold boot; `dmesg` shows "advanced offload on" (ports 0x10/0x11: misc `0x40000100`, rcmne `0x0e`, rfene `0x22`; re-applied on every CLI re-engage).
 - [x] VLAN and PPPoE auto-arm with only `offload ipv4|ipv6` configured (eth3/eth4 carry only `gro gso ipv4 ipv6 sg`; every VLAN and PPPoE cell HW).
@@ -193,7 +195,7 @@ soak — not a CC-tree-vs-ehash mechanism decision (§4.6).
   variants failed on silicon).
 - A bare CC node with no FE entry parks frames with no terminal disposition
   (210.10.1 silicon). Some FE-VM entry on HIT is required.
-- `cmm`'s conntrack ingestion on `.106` is deaf (vendored
+- `cmm`'s conntrack ingestion on `device-b` is deaf (vendored
   libnetfilter_conntrack 1.1.0 never invokes `__cmmCtCatch()`).
   `/proc/fqid_stats/pcd/*/*` is **NOT a HIT/MISS oracle**. Use
   `bin/kg-scheme-read.py` / `bin/muram-mmap-dump.py`.
@@ -397,7 +399,7 @@ graph LR
 | Milestone | Status | Open remainder |
 |---|---|---|
 | **M2** performance gate | DONE (7.37 Gbps / 0.16% CPU) | Regression monitor: every build changing `fman_pcd.c` or `dpaa_eth.c` re-runs the CONT_LOOKUP pass-through iperf3 gate. |
-| **M3** FE-VM ehash HIT gate | DONE 2026-08-12 (E25/E26, `.185`, 6.18.44-vyos) | None. Gate definition (binding): a matching frame visibly dispatches through the flow record's target FQID with a discriminator that cannot confuse HIT with MISS delivery — the target-FQID split (miss fqid `0x200`/eth3 vs record fqid `0x300`/eth4), single-pass `kgse_spc`, bucket/chain/writeback verification. M3 gates nothing downstream. |
+| **M3** FE-VM ehash HIT gate | DONE 2026-08-12 (E25/E26, `device-a`, 6.18.44-vyos) | None. Gate definition (binding): a matching frame visibly dispatches through the flow record's target FQID with a discriminator that cannot confuse HIT with MISS delivery — the target-FQID split (miss fqid `0x200`/eth3 vs record fqid `0x300`/eth4), single-pass `kgse_spc`, bucket/chain/writeback verification. M3 gates nothing downstream. |
 | **M4** AF_XDP true-ZC RX | BLOCKED | Gate: `xsk_zc_rx_redirect` > 0 under XDP_ZEROCOPY bind + steered flow. Work: §4.5. VPP is out of scope for M8. |
 | **M5** CC-tree + SW flowtable + manip chain | DONE (throughput); mechanism unresolved | 10.259 Gbps / 0.16% CPU / 0% loss (MTU 9000, 3-node 10G plane) is a throughput result, not HW-classification proof (§1.1). |
 | **M6** capability breadth | IN PROGRESS | Remaining: F-266 transit safety validation; PPPoE churn/fragment-pool and fallback gates; IPsec, bridge (B1–B5), multicast, conditional MACVLAN, generic fragments, 3-tuple wiring, tunnels, QoS. The basic routed/NAT/VLAN/PPPoE data paths already exist; the active 0551 parity campaign is a measurement gate, not new implementation. CC-tree scale-out remains deferred (§4.4). |
@@ -472,7 +474,7 @@ diagnostic-only; F-195/F-197 are real behavior fixes and stay.
 ### 4.3 NXP-106 deep-dive — vendor oracle track (answered)
 
 Phases A/B of the NXP-106 oracle are answered and stored in qdrant
-(live `.106` ASK stack fully mapped 2026-08-11): complete arming/offload process
+(live `device-b` ASK stack fully mapped 2026-08-11): complete arming/offload process
 `ask-arm-offload-every-step`, HIT/PASS encoding decode
 `hit-pass-flow-encoding-decoded`, ASK2↔vendor difference inventory
 `ask2-vendor-diff-inventory`. The `t_ExtHashFe` decode and DDR record-side
@@ -493,14 +495,14 @@ roles (§1.1). Actual scope when scheduled:
    ahead of `ask_fe_flow_insert()`.
 3. Build a new hardware harness — `cc_test` is retired (F-159–F-162: five
    vendor-verified register fixes, RX-silent within 17–30 frames on every
-   install, reboot-required, while `.106`'s vendor stack classified 400+
+   install, reboot-required, while `device-b`'s vendor stack classified 400+
    frames at 0% loss in the same session).
 4. Then raise the capacity constants and implement multi-node allocation per
    `plans/archive/CC-TREE-REBUILD-PLAN.md` (Phase 0 oracle test → Phase 4 scale-out).
 
 ### 4.5 M4 — AF_XDP true-ZC RX
 
-- [ ] **T-M4-5a** `@___` — **Install the libxdp VPP ISO on `.185` + cold
+- [ ] **T-M4-5a** `@___` — **Install the libxdp VPP ISO on `device-a` + cold
   boot** (hugepages/isolcpus come from U-Boot). ISO 0201 (CI 29888749801)
   deployed to lxc200. Root cause chain: stock VyOS VPP is built without
   libxdp → its XDP program never enters DRV mode (`run_cnt=0`); the raw XSK
@@ -746,7 +748,7 @@ own PCD objects and prove readback.
   silicon-validated on image `2320` (2026-10-09); the history is in
   `plans/archive/ASK2-MASTER-PLAN-2026-10-09.md` §4.6.4 T-M6-SP4 and
   `plans/ASK2-PPPOE-OFFLOAD-PLAN.md`. **Open remainder:**
-  - Same-session `.106`/`.185` PPPoE throughput comparison on current images,
+  - Same-session `device-b`/`device-a` PPPoE throughput comparison on current images,
     including vendor runtime `pppoe10` and RPS on dell1. The prior 0551
     measurements are not a same-session comparison.
   - Re-run the PPPoE fragmentation correctness matrix and verify IPv6's
@@ -835,7 +837,7 @@ FMan→CAAM→FMan fast path) split, with a measurement gate between them.
   protocol separation; teardown/fallback.
   **Landed 2026-09-14 (patch 0203):** key-packer primitive `cc_pack_key_3tuple()`
   + `CC_KEY_SIZE_3TUPLE=10` in `fman_pcd_cc.c` (field list
-  `PORT_ID+SIP+DIP+PROTO` = 10 B; live `.106` readback via
+  `PORT_ID+SIP+DIP+PROTO` = 10 B; live `device-b` readback via
   `bin/kg-scheme-read.py` + `bin/fman-full-capture.py --follow-rccb`, scheme 6,
   `ekfc=0x801c0000`, CCOBASE=5 → `FMBM_RCCB+0x50`, group-table keysize field =
   **10**, no truncation), KUnit-pinned (`tests/fman_pcd_cc_3tuple_key_test.c`),
@@ -972,7 +974,7 @@ archive (see the map at the end).
 | **CR-007** | Dead Fork-A shadow/HM bookkeeping burdens the FE-VM path; CC-tree insert plumbing deleted | PARTIAL | M6 (T-M6-5) | Finish dead-bookkeeping removal; reimplementation tracked in §4.4 |
 | **F-120** | `ASK_CMD_FLUSH_FLOWS` SW/HW divergence | CLOSED 2026-10-09 on `0415`: CLI disengage after HW traffic took 18 records to 0, `dump-flows` 0 entries, no ports armed, `pcd-snapshot` byte-exact | M6 / M8 | Validate together with CR-003 (the commit-path helper calls `flush-flows`): conntrack flushed, `dump-flows` empty, `pcd-snapshot diff` byte-exact. (The old "T-M6-6 (§4.5)" owner pointer named a task that does not exist.) |
 | **F-122** | `fe_arm engage` returns `-EINVAL` on an already-engaged port (not idempotent) | CODE-CLOSED (`F_122.py`, wired `ci-setup-kernel.sh`); board re-confirm at M8 soak | M7 polish / M8 soak | Implemented: `test_bit(port_id, pcd->fe_port_armed)` at the top of the shared `__fman_pcd_fe_arm_engage()` returns 0 (covers both debugfs and kernel-API paths), and the wrapper's F-107 `-EBUSY` guard now returns 0. Mirrors the F-116/F-120 idempotence rule. |
-| **eth4 intermittent** | Link 10G up, zero traffic after engage/disengage on port 0x11 | OPEN, narrowed 2026-09-14 | M3 (if eth4 used) | 3× production YNL engage/disengage cycles on eth4 (`.185`, image `2026.09.14-1431-rolling`) reproduced NO deafness (`pcd-snapshot diff` byte-exact; genuine `[HW_OFFLOAD]` re-verified). Likely narrows to the debugfs `hit-engage`/`hit-disengage` path (F-076's "DIRECT path"), not the production engage path. If it recurs, reproduce via `vyos-offload-ask hit-engage`/`hit-disengage` specifically, not the CLI/YNL path. |
+| **eth4 intermittent** | Link 10G up, zero traffic after engage/disengage on port 0x11 | OPEN, narrowed 2026-09-14 | M3 (if eth4 used) | 3× production YNL engage/disengage cycles on eth4 (`device-a`, image `2026.09.14-1431-rolling`) reproduced NO deafness (`pcd-snapshot diff` byte-exact; genuine `[HW_OFFLOAD]` re-verified). Likely narrows to the debugfs `hit-engage`/`hit-disengage` path (F-076's "DIRECT path"), not the production engage path. If it recurs, reproduce via `vyos-offload-ask hit-engage`/`hit-disengage` specifically, not the CLI/YNL path. |
 | **A6-LOSS** | F-143 copied the `en_exthash_node` template into ehash bucket 0, allowing a bucket-0 flow to corrupt the FMan walk; F-263 removed the copy. | CLOSED 2026-10-10 by operator decision: 1,123 verified-load cycles across three boots after F-263 had zero FMan RX stalls, deaf ports or kernel errors (one non-gating ARP transient). Throughput loss was separately closed by 0219; bidirectional results matched vendor within −0.5% to +1.0%. | Phase 1 (closed) | No Phase 1 work remains. Detailed 2026-10-10 run artifacts are on dell2 at `~/soak/churn-1010-1805-coldboot-1858-500-h2.{csv,log}`. Residual throughput comparison belongs in `plans/ASK2-VENDOR-PARITY.md`; TCP close visibility is tracked separately under F-266. |
 | **ZC refill under flood** | `refill_batches` freezes under sustained flood; pool drains at ~256 frames | OPEN | M4 throughput | Investigate after the ZC datapath flows (T-M4-4d) |
 
@@ -1024,8 +1026,8 @@ archive (see the map at the end).
 ## 7. Environment
 
 
-- **DUTs:** `.185` is ASK2 (`6.18.55-vyos`, image `2026.10.15-0551-rolling`);
-  `.106` is the live NXP ASK comparison DUT (`6.12.103`). Both are active
+- **DUTs:** `device-a` is ASK2 (`6.18.55-vyos`, image `2026.10.15-0551-rolling`);
+  `device-b` is the live NXP ASK comparison DUT (`6.12.103`). Both are active
   harness endpoints. Dell1 `.112` → DUT eth3/eth4 → dell2 `.113` is the
   current test path.
 - **Current rig:** dell1 `.112` – DUT – dell2 `.113`, driven by
@@ -1046,7 +1048,7 @@ archive (see the map at the end).
   `/srv/tftp/iso/<versioned>.iso`; refresh **both** symlinks —
   `latest.iso` **and** `latest.iso.minisig` (a stale sidecar fails signature
   verification on a good image). Operator URL:
-  `http://192.168.1.137:8080/iso/latest.iso`.
+  `http://198.18.41.5:8080/iso/latest.iso`.
 
 ---
 

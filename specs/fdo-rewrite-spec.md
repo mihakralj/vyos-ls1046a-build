@@ -60,7 +60,7 @@ This document is an index. For silicon facts, go to `arch/`. For design intent, 
 | `plans/archive/ASK2-PRODUCTION-ARCHITECTURE.md` | **Course-correction (2026-08-11; ASK2 in this historical record = FDO).** Production architecture + 6-phase plan. See the top correction banner for the M3 reframe and the genl-only/no-debugfs binding requirement. |
 | `plans/DUAL-DATAPLANE.md` | Dataplane state machine (S0/S1/S2) and CLI contract. |
 | `plans/archive/TF-2026-07-18-001-function-inventory.md` | Stub/type-drift inventory (F-01–F-23) feeding the master plan §5 re-land series. |
-| `plans/FDO-PERFORMANCE-TEST-HARNESS.md` | Current heidi→DUT `.185`→HELGA throughput harness (supersedes the retired LXC/third-board `plans/archive/TRAFFIC-HARNESS.md`). |
+| `plans/FDO-PERFORMANCE-TEST-HARNESS.md` | Current heidi→DUT `device-a`→HELGA throughput harness (supersedes the retired LXC/third-board `plans/archive/TRAFFIC-HARNESS.md`). |
 | `plans/OFFLOAD-CAPABILITY-PLAN.md` | Per-capability vendor-vs-FDO mechanism reference (supersedes the dated `plans/archive/OFFLOAD-CAPABILITIES.md` v2.1 snapshot). |
 | `plans/archive/MODULE-INVENTORY.md` | Delivered kernel patch inventory (107 board patches as of 2026-07-18). |
 

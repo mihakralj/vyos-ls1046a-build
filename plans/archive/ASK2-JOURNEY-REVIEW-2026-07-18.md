@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK2 Journey Review & Forward Plan
 
 **Version 1.0 · 2026-07-18**
@@ -35,7 +37,7 @@ Here is what exists in the tree as of commit `1017612` (branch `dpaa1`):
 ### 1.2 Silicon-proven facts
 
 **Note:**
-These are all verified on real LS1046A hardware (board 192.168.1.185 or 192.168.1.190).
+These are all verified on real LS1046A hardware (board 198.18.41.3 or 198.18.41.188).
 
 | Fact | Date | Build | Evidence |
 |---|---|---|---|
@@ -182,7 +184,7 @@ stall results are invalidated** because the underlying root cause (FE workspace
 pool at garbage offset 0) has been fixed. A retest with the current build
 is required to determine whether keysize=13 now works.
 
-**HIT gate test sequence (on board .185 with new ISO):**
+**HIT gate test sequence (on board device-a with new ISO):**
 
 ```bash
 # 1. Verify F-072b auto-arms (check dmesg for pool allocation after engage)
@@ -194,7 +196,7 @@ echo 'add 0A99016A0A9901B906D6DA270F 0x55500' > /sys/kernel/debug/fman_pcd/0/fe_
 # (SIP=10.99.1.106, DIP=10.99.1.185, PROTO=6, SPORT=55002, DPORT=9999)
 
 # 4. Send matching TCP SYN from peer
-# On .106: echo "test" | nc -w1 10.99.1.185 9999
+# On device-b: echo "test" | nc -w1 10.99.1.185 9999
 
 # 5. If stall: echo '10' > /sys/kernel/debug/fman_pcd/0/fe_recover
 #    If recover fails: cold boot

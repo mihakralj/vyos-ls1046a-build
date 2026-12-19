@@ -1,6 +1,6 @@
 # W3-2 (`G12` / `#22`): QinQ / 802.1ad Stacked VLAN Offload Specification
 
-**Status: Vendor-verified multi-tag `INSERT_VLAN_HDR` (`0x42`) encoding, `A050385` alignment math, and PPPoE-over-QinQ refusal tests landed; silicon KeyGen `VLAN2` (`0x06`) + `FMPR_PxCTPID` (`0x88A8`) board bring-up remains gated on cold DUT1.**
+**Status: Vendor-verified multi-tag `INSERT_VLAN_HDR` (`0x42`) encoding, `A050385` alignment math, and PPPoE-over-QinQ refusal tests landed; silicon KeyGen `VLAN2` (`0x06`) + `FMPR_PxCTPID` (`0x88A8`) board bring-up remains gated on cold device A.**
 
 ## 1. KeyGen & Single-Tag Invariant
 
@@ -19,7 +19,7 @@
 - **Double-pop:** `STRIP_FIRST_VLAN_HDR` (`0x18`) + `STRIP_VLAN_HDR` (`0x12`), always preceded by `0x04` (`UPDATE_ETH_RX_STATS`) + `0x11` (`STRIP_ETH_HDR`) per the 2026-10-05 positional rule (`0x11` must never be opcode 0).
 - **Alignment (`A050385` / `fdo_align.c`):** Pushing/popping 2 tags (`±8 B`) stays 8-byte aligned; single-to-double (`±4 B`) inherits the existing adaptive margin.
 
-## 3. Staged Cold-Boot Verification Order (DUT1)
+## 3. Staged Cold-Boot Verification Order (device A)
 
 1. Routed 802.1Q-in-802.1Q (`0x8100` + `0x8100`).
 2. Routed 802.1ad-in-802.1Q (`0x88A8` + `0x8100`) after `FMPR_PxCTPID` confirmation.

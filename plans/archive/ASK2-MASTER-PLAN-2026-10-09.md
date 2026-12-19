@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 > **ARCHIVED 2026-10-09** — full snapshot (v2.28.0) taken when achieved content was pruned from the live plan.
 > Live plan = [`plans/ASK2-MASTER-PLAN.md`](../ASK2-MASTER-PLAN.md).
 > Do not use this file for current state; it is the historical record of what was done and measured.
@@ -22,7 +24,7 @@ documents disagree, they win — update this plan.
 
 ---
 
-## 1. Current state (branch `dpaa1` · diagnostic DUT `.185`: kernel `6.18.44-vyos`)
+## 1. Current state (branch `dpaa1` · diagnostic DUT `device-a`: kernel `6.18.44-vyos`)
 
 ### 1.1 Position
 
@@ -32,7 +34,7 @@ production mechanism and **T-M7-2 is complete for plain routed unicast**: S1
 S4 (F-199, per-egress `FQ_TYPE_TX_NO_CONFIRM` TX FQ, RTNL fix), and S3 (F-200,
 `UPDATE_TTL` + IPv4 checksum, wire-verified TTL 64→63) all passed on silicon.
 **F-199's NXP SDK `FQ_FLAG_NO_TXCONFIRM` context_a `0x9a000000c0000000` was
-independently re-validated 2026-08-24** on `.185` image `0500`: a 7.76 Gbit/s
+independently re-validated 2026-08-24** on `device-a` image `0500`: a 7.76 Gbit/s
 bidirectional HIT run moved 13.6 GB (~9.7M frames), while eth4/eth3
 `tx confirm [TOTAL]` advanced only +9/+5 control-plane frames, F-227 remained
 zero, and the board stayed idle. The earlier B0V-cleared guess
@@ -146,7 +148,7 @@ soak — not a CC-tree-vs-ehash mechanism decision (§4.6).
 |---|---|
 | 1. FMan PCD subsystem (KG / CC / HM / PLCR) | Shipping — patches 0092–0118, 0151–0155 |
 | 2. FE-VM ehash substrate (pool, singletons, ehash, EXT_HASH, MUX/ENQ, arm) | Code complete. Manual E25/E26 proved a discriminator-verified silicon HIT, but F-192 production-adjacent diagnostics remain incomplete; the warm shared diagnostic chain is singleton-global and must be reused rather than rebuilt. |
-| 3. Classifier→FE arm | Direct vendor-node arm is proven. The manual `.185` eth3 arm explicitly applies scheme-4 EKFC and tears down safely; the retained chain is byte-readable. The fixed-tuple SPC capture proves KeyGen scheme-4 traversal but not the succeeding FE workspace/writeback stage. |
+| 3. Classifier→FE arm | Direct vendor-node arm is proven. The manual `device-a` eth3 arm explicitly applies scheme-4 EKFC and tears down safely; the retained chain is byte-readable. The fixed-tuple SPC capture proves KeyGen scheme-4 traversal but not the succeeding FE workspace/writeback stage. |
 | 4. ask.ko datapath (genl + flow table) | **IPv4 and IPv6 routed TCP/UDP unicast are complete and silicon-passed; IPv4/IPv6 NAT/PAT (nat44 + nat66) ship default-on; single-tag 802.1Q VLAN pop/push/translate is silicon-validated and ships default-on (2026-10-06, inline FE-VM/ehash path, `dpaa1` `1e8865d5`, patches 0215–0218; a CC+HMTD ("Option A") attempt was tried first and abandoned 2026-10-02 — see `plans/ASK2-REWRITE-PLAN.md` Phase 1).** Routed/NAT uses per-port 46-byte dual-family ehash tables, `UPDATE_TTL`/`UPDATE_HOPLIMIT`, bit-fused NAT rewrites (`0x33`/`0x27`/`0x2f`, F-230), `INSERT_L2_HDR`, and hardware enqueue. VLAN reuses the same ehash record: a tagged flow's opcode chain adds `STRIP_ETH_HDR`/`STRIP_ALL_VLAN_HDRS`/`INSERT_VLAN_HDR` ahead of `INSERT_L2_HDR`/`ENQUEUE_PKT`, with no separate CC-tree/HMTD stage and no miss-chain to maintain. The A6 bidir throughput gate now passes (17.3–17.8 Gbit/s on port↔port/vlan↔vlan, 12.6–12.8 on vlan↔port — vendor parity or better, 2026-10-06); eth0, 802.1ad, QinQ, IPv6 VLAN and stacked tags fall back to software. Sustained mixed-family routed traffic reached ~8 Gbit/s aggregate in the bounded durability gate and ~12.9 Gbit/s in the peak harness; masquerade NAT ~7.1–7.3 Gbit/s. Unsupported actions fail to software before publication. |
 | 5. VyOS CLI + mutual exclusion | **Shipping on eth0–eth4.** IPv4 and IPv6 are selected independently per interface with `offload ipv4` / `offload ipv6`; ASK↔VPP remains a per-interface mutex. Migration `34-to-35` rewrites the retired `offload ask` node to both family knobs. The hardware-offload MTU range is 1280–3600. Cold-boot config persistence, the four-port simultaneous engage matrix, and eth0 management survival are board-validated. |
 
@@ -214,7 +216,7 @@ soak — not a CC-tree-vs-ehash mechanism decision (§4.6).
   variants failed on silicon).
 - A bare CC node with no FE entry parks frames with no terminal disposition
   (210.10.1 silicon). Some FE-VM entry on HIT is required.
-- `cmm`'s conntrack ingestion on `.106` is deaf (vendored
+- `cmm`'s conntrack ingestion on `device-b` is deaf (vendored
   libnetfilter_conntrack 1.1.0 never invokes `__cmmCtCatch()`).
   `/proc/fqid_stats/pcd/*/*` is **NOT a HIT/MISS oracle**. Use
   `bin/kg-scheme-read.py` / `bin/muram-mmap-dump.py`.
@@ -381,7 +383,7 @@ ehash mechanism, not a sequencing blocker for M6/M7/M8.
 
 **Note — Production-path follow-up — 2026-08-15.** E25/E26 closes the manual
 debugfs ehash mechanism only; it does not prove the `nft`/YNL flowtable path.
-The first F-192 production-adjacent E2 discriminator on `.185` inserted TCP
+The first F-192 production-adjacent E2 discriminator on `device-a` inserted TCP
 source port `51283` while `iperf3` used ephemeral source port `57184`; that
 run was not a lookup result. A second eth3-only fixed-tuple run also remained
 invalid because `vyos-offload-ask hit-engage 14 801c0006` displayed its EKFC
@@ -390,7 +392,7 @@ argument but invoked `fe_arm` only as `<port> <fe_enter_off>`, leaving scheme
 
 **Note — Corrected F-192 E2 result — 2026-08-15.** The harness now explicitly
 writes F-169 `echo "set 4 <ekfc>" > fe_kg_ekfc` before the arm operation and
-uses only guarded `fe_port del` then `fe_arm disengage` cleanup. On `.185`,
+uses only guarded `fe_port del` then `fe_arm disengage` cleanup. On `device-a`,
 eth3/port `0x10` armed with the exact 14-byte key
 `000a6301c90a63026a06c8531451` (`00|10.99.1.201|10.99.2.106|TCP|51283|5201`),
 bucket `1431`, and `EKFC=0x801c0006`. The independent KeyGen register reader
@@ -409,7 +411,7 @@ Rebuilding it is invalid: `fe_singletons build` returns `-EEXIST` after an
 additional `fe_port set`/`fe_pool get`, because the objects are global. The
 actual controlled source is **lxc202**, not lxc201: on Proxmox `.15`,
 `pct exec 202 -- ip addr` shows `10.99.1.201/24`, with `10.99.2.0/24` routed
-through `.185`; lxc201 instead has only `10.99.1.2/30`. The exact one-shot
+through `device-a`; lxc201 instead has only `10.99.1.2/30`. The exact one-shot
 injection is `printf X | nc -n -s 10.99.1.201 -p 51283 -w 1 10.99.2.106 5201`.
 
 **Note — Bounded result.** With scheme 4 explicitly set/read as
@@ -445,7 +447,7 @@ opcode terminal, not comparator correctness.
 - **M3 — FE-VM ehash HIT gate. DONE (2026-08-12, E25/E26).** Gate: one flow
   HIT — a matching frame visibly dispatches through the flow record's target
   FQID with a discriminator that cannot confuse HIT with MISS delivery.
-  Passed on .185 (6.18.44-vyos): record (fqid 0x300, opcode script
+  Passed on device-a (6.18.44-vyos): record (fqid 0x300, opcode script
   `ENQUEUE_PKT`) HIT delivers to the kernel (RST, `curl rc=7`), discriminated
   by the split-target test (miss fqid 0x200/eth3 vs record fqid 0x300/eth4),
   single-pass `kgse_spc`, and bucket/chain/writeback verification. The old
@@ -565,14 +567,14 @@ independent of FQID/key format. Isolation testing (build-only, no arm →
 stays healthy; arm → flips within seconds, before any deliberate traffic)
 narrowed the trigger to `fe_arm` activation + ambient traffic, but it is
 assessed as **benign and unrelated to the HIT/MISS question** — confirmed on
-`.106` (vendor stack) that this same port slot is never even brought to
+`device-b` (vendor stack) that this same port slot is never even brought to
 "ready" state (`fmfp_ps=0`), so there is no vendor equivalent to compare
 against, and it does not explain any of the MISS results below.
 
 **Attempt 3 (correct FQID `0x300`) — clean engage, genuine matching SYN
-sent, no signal either way.** Sent a byte-exact matching TCP SYN from `.106`
-while tracing `dpaa_rx_fd` on `.185` — confirmed transmitted (TX counters,
-tcpdump on `.106`), but zero `dpaa_rx_fd` events fired on eth4. Initially
+sent, no signal either way.** Sent a byte-exact matching TCP SYN from `device-b`
+while tracing `dpaa_rx_fd` on `device-a` — confirmed transmitted (TX counters,
+tcpdump on `device-b`), but zero `dpaa_rx_fd` events fired on eth4. Initially
 read as inconclusive; **reinterpreted below** once the `EXIT`-disposition
 semantics were connected to this result.
 
@@ -744,11 +746,11 @@ not an occasional fallback.
 **T-M3-R Phase 1 — COMPLETE, 2026-08-07: un-tainted `F-176`, retested,
 negative confirmed real.** `F-176` changed from flags `0x3000` to `0x1000`
 (`STATS_EN` only — `TIMESTAMP_EN` dropped). CI build (run `31195846141`)
-deployed to `.185`, cold-booted, full attempt-8 chain rebuilt (`fe_pool` →
+deployed to `device-a`, cold-booted, full attempt-8 chain rebuilt (`fe_pool` →
 `fe_singletons` → `fe_ehash set 7fff 13 0` → `fe_hashfe` → `fe_enq` →
 `fe_enter`, `fe_kg_ekfc set 4 001c0006`, `fe_flow add` at bucket `0x6008`),
 armed (`fe_arm engage 11 54900 300`), 3× matching TCP SYN sent and confirmed
-on the wire via `tcpdump` on `.106` itself. **`fe_ehash_stats` after: `pkt_count`
+on the wire via `tcpdump` on `device-b` itself. **`fe_ehash_stats` after: `pkt_count`
 still `0`.** Disengaged cleanly. **This closes the Phase 1 question: the
 clean-negative HIT result is genuine, not an artifact of `TIMESTAMP_EN`
 lacking its backing pool. Proceeding to Phase 2.**
@@ -782,7 +784,7 @@ later in `fman_pcd.c`, near `fe_arm`'s fops — not visible at
 `fman_pcd_fe_flow_write()`'s earlier position; fixed by using
 self-contained local consts, matching `F-168`'s own established pattern
 for the same register). Third build (CI run `31199999991`) succeeded,
-deployed to lxc200, installed on `.185`. Board retest, same Phase 1
+deployed to lxc200, installed on `device-a`. Board retest, same Phase 1
 procedure: fresh boot confirmed (kernel `Fri Aug 7 16:59:31 UTC 2026`),
 clean 0% ping baseline, full chain rebuilt — `node` AD word_2 read back
 as `0x04c6f080` on-board, independently confirming Phase 2 item 1's
@@ -790,7 +792,7 @@ code-review finding live (`gmo=0x080 | mask_bits=0xf<<12 |
 int_buf=0x4c6<<16` — bit-exact). Flow inserted at bucket `0x6008` (same
 bucket every test with this key). Armed cleanly — dmesg confirmed
 `FMFP_EXTC SYNC cleared after 0 poll(s)` (F-177 fired). 3 matching TCP
-SYNs sent, confirmed on the wire via `tcpdump` on `.106`. **`fe_ehash_stats`
+SYNs sent, confirmed on the wire via `tcpdump` on `device-b`. **`fe_ehash_stats`
 after: `pkt_count` still `0`.** Disengaged cleanly. **Phase 2 is now fully
 negative — neither the buffer-pool encoding nor an FMan-walker sync nudge
 on the bucket-head publish was the gap. Proceeding to Phase 3.** (RX
@@ -852,7 +854,7 @@ previously-undetected discrepancy:
   above).
 
 **Tested, 2026-08-07 — negative.** `F-053` retracted (commit `ee276acb`),
-CI build `31206787307`, deployed to lxc200, installed on `.185`. Board
+CI build `31206787307`, deployed to lxc200, installed on `device-a`. Board
 retest, identical Phase 1/2 procedure: fresh boot confirmed (kernel `Fri
 Aug 7 18:27:00 UTC 2026`), clean baseline, chain rebuilt — `node` word_0
 read back as `0d000000` (bit 16 clear, confirming `hash_bytes_offset=0`
@@ -860,7 +862,7 @@ on-board, vs. the pre-fix `0d010000`), flow inserted at bucket `0x6008`
 (unchanged, as expected — the fix touches hardware's live derivation, not
 software's own insert-time computation, so the bucket didn't move). Armed
 cleanly, 3 matching TCP SYNs confirmed transmitted via `tcpdump` on
-`.106`. **`fe_ehash_stats` after: `pkt_count` still `0`.** Disengaged
+`device-b`. **`fe_ehash_stats` after: `pkt_count` still `0`.** Disengaged
 cleanly (RX deaf afterward, per the established direct-`FE_ENTER` pattern
 — cold boot needed, not itself a new finding).
 
@@ -924,7 +926,7 @@ implied by `<combine mask="0xF">`) for the identical 5-tuple. First
 required correcting the boot procedure mid-test: an agent-issued `sudo
 reboot` is a **warm** reboot and does not clear BMI/MURAM state (RM
 warning, §10.9 in the microcode doc) — the user corrected this and
-provided the smart-plug REST API (`192.168.1.187`, device 10) for a
+provided the smart-plug REST API (`198.18.41.77`, device 10) for a
 genuine power-cycle cold boot, which was then used. Fresh cold boot
 confirmed, chain rebuilt, all 16 candidate flows re-inserted at their
 (deterministic, unchanged) buckets, baseline confirmed clean across all
@@ -1007,7 +1009,7 @@ No new register-level code — two new call sites reusing a mechanism
 already written and already applied by CI.
 
 **Board-tested 2026-08-07 — fix confirmed applied, result negative.** CI
-build `31215715970`, deployed to lxc200, installed on `.185`, verified
+build `31215715970`, deployed to lxc200, installed on `device-a`, verified
 via a genuine power-cycle cold boot (not just `sudo reboot` — see the
 operational correction earlier this session). Chain rebuilt with the
 original 13-byte key / `EKFC=0x001c0006` combination (the exact config
@@ -1033,7 +1035,7 @@ new result: the frame reaches KeyGen, scheme 4 classifies it, and the
 trail goes cold immediately after.** In response to "does vendor ASK
 source include additional diagnostic capabilities" — `kgse_spc` (KeyGen
 per-scheme packet counter, RM-documented, already known to this project
-via `bin/kg-scheme-read.py`, built earlier for reading `.106`'s live
+via `bin/kg-scheme-read.py`, built earlier for reading `device-b`'s live
 scheme table) is a genuine, **persistent, hardware-native** counter,
 unlike `fe_probe`/`fe_hash_probe`'s transient async-populated workspace —
 it increments "for every frame the scheme classifies" and can be read at
@@ -1047,7 +1049,7 @@ clears it — a clean baseline for free), armed (`kgse_mode=0x80000006`
 confirming AC_CC dispatch active, `rfpne=0x00480304` confirming
 `NIA_KG_DIRECT` fired), confirmed `spc=0` immediately post-arm (before
 traffic). Sent 3 matching TCP SYNs, confirmed transmitted via `tcpdump`
-on `.106`. **`kgse_spc` read back as `1`** (only one of the three SYN
+on `device-b`. **`kgse_spc` read back as `1`** (only one of the three SYN
 retransmits registered — noted, not yet explained, secondary to the main
 result). **`fe_ehash_stats`: `pkt_count` still `0`, same test cycle.**
 
@@ -1075,7 +1077,7 @@ the trail narrows further and the 1-of-3 anomaly resolves as an
 artifact, not a finding.** In response to "which direction is most
 aligned to track vendor ASK SDK" — pursued the one genuinely vendor-used
 mechanism already flagged (§5.2's register comparison table: `FMBM_RSTC`
-is `0x80000000` on `.106`, `0x00000000` on `.185` — a real, known
+is `0x80000000` on `device-b`, `0x00000000` on `device-a` — a real, known
 divergence, not an invented probe), alongside a source re-read of
 `fm_cc.c`/`fm_cc_dbg.h` for any AC_CC-dispatch-verification mechanism not
 yet found (found `display_stats_ad()`, a debug dump for the **standard
@@ -1157,7 +1159,7 @@ from `<combine>`) draw its value from? `fm_pcd_ext.h`'s `t_FmPcdExtractEntry`
 has no dedicated union member for `PORT_PRIVATE_INFO`; `fm_kg.c`'s
 `BuildSchemeRegs()` assigns `kgse_dv0 = privateDflt0` / `kgse_dv1 =
 privateDflt1` — the same "scheme default" registers `t_FmPcdKgKeyExtractAndHashParams`
-exposes. Live-read on `.185` scheme 4: `kgse_dv0 = 0x0a0a0a0a`,
+exposes. Live-read on `device-a` scheme 4: `kgse_dv0 = 0x0a0a0a0a`,
 `kgse_dv1 = 0x0b0b0b0b` — an **exact byte-for-byte match** to this project's
 own mainline-derived `work/linux-6.18.34/.../fman_keygen.c`'s
 `DEFAULT_HASH_KEY_IPv4_ADDR`/`DEFAULT_HASH_KEY_L4_PORT` (`0x0A0A0A0A`/
@@ -1258,10 +1260,10 @@ intent, kernel-authority, lifecycle, and per-feature gates.
   candidates fail closed. Deployed in image `2026.08.15-1855-rolling`
   (CI `31902476844`, commit `e8692203`).
 
-- [x] **T-M7-1.4 — production transit HIT gate. DONE (2026-08-15).** On `.185`,
+- [x] **T-M7-1.4 — production transit HIT gate. DONE (2026-08-15).** On `device-a`,
   both ports engaged, `hw_insert OK`, conntrack `[HW_OFFLOAD]`, F-193
   own-port targets (eth3→`0x200`, eth4→`0x300`), and bounded UDP transit
-  lxc202 (`10.99.1.201`) → eth3 → eth4 → `.106` is **0% loss through
+  lxc202 (`10.99.1.201`) → eth3 → eth4 → `device-b` is **0% loss through
   200 Mbit/s**. Clean YNL disengage; MURAM returns to the 34,992 B warm-chain
   baseline (no leak — the earlier "leak" was F-133's stale diagnostic tracker).
 
@@ -1279,7 +1281,7 @@ intent, kernel-authority, lifecycle, and per-feature gates.
   matches the E25/E26 gate design (RX enqueue chosen for observability), not a
   production forwarding terminal.
   **Fix (direction verified 2026-08-15 against NXP RM + local
-  `we-are-mono/ASK@fe36f30`; live `.106` was unreachable):** replace the
+  `we-are-mono/ASK@fe36f30`; live `device-b` was unreachable):** replace the
   RX-reinjection terminal with the vendor plain-forward opcode bytes
   `PREEMPTIVE_CHECKS_ON_PKT(0x05) → STRIP_ALL_VLAN_HDRS(0x12) → UPDATE_TTL(0x21)
   → INSERT_L2_HDR(0x41) → ENQUEUE_PKT(0x01)`. `STRIP_ETH_HDR(0x11)` is not
@@ -1302,7 +1304,7 @@ intent, kernel-authority, lifecycle, and per-feature gates.
   terminal is in place. Implement one opcode/FQ variable per cold-boot build.
 
   **S1 SILICON-PASS (2026-08-15, F-198, commit `04779515`, image
-  `2026.08.15-2312-rolling`, board `.185`).** F-198 threads the resolved
+  `2026.08.15-2312-rolling`, board `device-a`).** F-198 threads the resolved
   per-egress TX FQ (eth3 TX `0x281`, eth4 TX `0x2a5`, from `dpaa_get_tx_fqid`)
   and neighbour MACs into the FE record, which now emits `INSERT_L2_HDR(0x41)`
   (control word `0x4000000e`, then dst=next-hop, src=egress, EtherType) →
@@ -1315,7 +1317,7 @@ intent, kernel-authority, lifecycle, and per-feature gates.
   ~920 Mbit/s delivered. TCP `-P2` = 2.2 Gbps stable (pre-S1 collapsed to 0).
   Disengage clean; `muram used` returns to the 34,992 B F-136 warm baseline.
   Note: F-193 `target_fqid` logs the F-197 RX resolver and is NOT the
-  TX-terminal discriminator; use `rx dropped` flatness + `.106` receipt.
+  TX-terminal discriminator; use `rx dropped` flatness + `device-b` receipt.
 
   - [x] **S1 — TX-FQ + `INSERT_L2_HDR`.** DONE (above).
   - [x] **S4 — per-egress no-confirm TX FQ (F-199, 2026-08-16, SILICON-PASS
@@ -1412,12 +1414,12 @@ remove it so it stops emitting false reversibility failures.
 ### 4.3 NXP-106 deep-dive — vendor oracle track (parallel; unblocks CC-tree)
 
 Owned by `plans/archive/NXP-106-DEEP-DIVE-PLAN.md`. Phase A: `t_ExtHashFe`
-decode of `.106`'s live `FMBM_RCCB` targets — the byte-level oracle for this
+decode of `device-b`'s live `FMBM_RCCB` targets — the byte-level oracle for this
 branch's chain. Phase C: Fork-B gap punch-list. Feeds both T-M3-R failure
 analysis and the CC-tree replacement harness.
 
 **Note (2026-08-11):** Phases A/B of the NXP-106 oracle are now **answered**
-and stored in qdrant (the live `.106` ASK stack was fully mapped over SSH
+and stored in qdrant (the live `device-b` ASK stack was fully mapped over SSH
 2026-08-11): complete arming/offload process (`qdrant: ask-arm-offload-every-step`),
 HIT/PASS encoding decode from the 999-patch source (`qdrant:
 hit-pass-flow-encoding-decoded`), and the ASK2↔vendor difference inventory
@@ -1441,14 +1443,14 @@ those constants gate. Actual scope when unblocked:
    ahead of `ask_fe_flow_insert()`.
 3. Build a new hardware harness — `cc_test` is retired (F-159–F-162: five
    vendor-verified register fixes, RX-silent within 17–30 frames on every
-   install, reboot-required, while `.106`'s vendor stack classified 400+
+   install, reboot-required, while `device-b`'s vendor stack classified 400+
    frames at 0% loss in the same session).
 4. Then raise the capacity constants and implement multi-node allocation per
    `plans/archive/CC-TREE-REBUILD-PLAN.md` (Phase 0 oracle test → Phase 4 scale-out).
 
 ### 4.5 M4 — AF_XDP true-ZC RX
 
-- [ ] **T-M4-5a** `@___` — **Install the libxdp VPP ISO on `.185` + cold
+- [ ] **T-M4-5a** `@___` — **Install the libxdp VPP ISO on `device-a` + cold
   boot** (hugepages/isolcpus come from U-Boot). ISO 0201 (CI 29888749801)
   deployed to lxc200. Root cause chain: stock VyOS VPP is built without
   libxdp → its XDP program never enters DRV mode (`run_cnt=0`); the raw XSK
@@ -1763,7 +1765,7 @@ record it does not own.
   PRODUCTIZATION STEPS 1–4 IMPLEMENTED DEFAULT-OFF 2026-08-19. Dispatch remains
   intentionally disabled pending CI and the gated production-board regression.
   - **Phase 0 prerequisite PASSED:** after a true cold boot, production IPv4 HIT
-    was re-confirmed end-to-end on `.185`: two `dump-flows` entries with
+    was re-confirmed end-to-end on `device-a`: two `dump-flows` entries with
     `offloaded=1`/HW flow IDs, conntrack `[HW_OFFLOAD]`, HELGA→DUT→heidi moved
     10,264,383,684 B in 12 s (~6.84 Gbit/s), and no RX-deaf/drop runaway.
   - **Phase 1 dormant plumbing:** v6 SW match parsing and 38-byte key builder
@@ -1846,7 +1848,7 @@ record it does not own.
       `pcd-snapshot` can remain byte-exact. With the default gate OFF, no second
       node/scheme/LCV write executes and the proven v4 path remains
       byte-identical.
-      **BOARD TEST 2026-08-19 (image 1730, `.185`) — v6 arm fires perfectly but
+      **BOARD TEST 2026-08-19 (image 1730, `device-a`) — v6 arm fires perfectly but
       v4 CO-EXISTENCE REGRESSES; NOT a HIT success.** Enabling
       `fsl_dpaa_fman.v6_enable=1` + re-engaging eth3/eth4 fired F-210/F-211/F-212
       exactly as designed (dmesg + byte-perfect register readback): v6 node at
@@ -1913,7 +1915,7 @@ record it does not own.
     * **Instruments (all already on the shipped image, no debug ISO needed):**
       `CONFIG_FMAN_PCD_DEBUG_FS=y` ships all `fman_pcd/0/` nodes; `/dev/mem`
       works; `bin/kg-scheme-read.py` reads every per-scheme reg (mode/ekfc/mv/
-      spc) via the `fmkg_ar` indirect protocol. Baseline captured on `.185`:
+      spc) via the `fmkg_ar` indirect protocol. Baseline captured on `device-a`:
       schemes 0-2 RSS `ekfc=0x00180006`, schemes 3-4 AC_CC `ekfc=0x801c0006`,
       **all `mv=0`**.
     * **Gate/discipline:** cold-boot, one variable, mutate a SACRIFICIAL 1G
@@ -2161,7 +2163,7 @@ FMan→CAAM→FMan fast path) split, with a measurement gate between them.
   protocol separation; teardown/fallback.
   **2026-09-14: key-packer primitive landed (patch 0203).** The 2-byte gap
   between the field list (`PORT_ID+SIP+DIP+PROTO`=10B) and the previously-cited
-  `keysize=8` is resolved: live silicon readback on `.106` (`bin/kg-scheme-read.py`
+  `keysize=8` is resolved: live silicon readback on `device-b` (`bin/kg-scheme-read.py`
   + `bin/fman-full-capture.py --follow-rccb`, scheme 6, `ekfc=0x801c0000`,
   CCOBASE=5 → `FMBM_RCCB+0x50`) shows the group-table row's real keysize field
   is **10**, matching the field list exactly with no truncation. (Scheme 7's
@@ -2362,7 +2364,7 @@ No capability is DONE until all applicable gates pass:
   -EAGAIN pending queue, idempotent `ask_hw_flow_remove`), and
   `hw_pcd_test_remove_unknown_cookie` now pins the current idempotent-0
    contract (it previously asserted the retired `-EINVAL` contract and would
-   fail the first CI run). **BOARD-VALIDATED GREEN 2026-08-29 (DUT .185,
+   fail the first CI run). **BOARD-VALIDATED GREEN 2026-08-29 (DUT device-a,
    KUnit ISO `vyos-2026.08.29-0242-rolling`, CI run `33229593634`, commits
    `136fc794` + `fad54f15`):** first-ever full on-DUT pass of
    `modprobe ask_kunit` — `ask_dummy` ok, `ask_flow` 20/20,
@@ -2440,19 +2442,19 @@ open defects.
 |---|---|---|---|---|
 | **F-076** | Port RX deaf after FE-VM-armed disengage; `fe_arm.engaged` stays YES | CLOSED on the scaffold path (`fe_disengage_full` + `fe_recover` proven); **DIRECT path still deaf** | M3 (T-M3-R uses the direct path) | Observe during T-M3-R; `fman_pcd_port_recover` de-wedge (0163) if hit |
 | **CR-003** | VyOS commit-path handling was fail-open: live flows could immediately re-arm after a bare disengage. | IMPLEMENTED 2026-08-17; board validation pending | Preview release | Helper now uses production YNL `flush-flows` + conntrack flush, YNL disengage, then read-only `fe_arm` verification; non-zero helper rc raises ConfigError (fail closed). Validate on the next image. |
-| **CR-004** | Stale-MAC remove/reinsert lifecycle can resurrect or lose flows | **Silicon stress CLOSED 2026-09-14** (`.185`, image `2026.09.14-1548-rolling`, first `CONFIG_DEBUG_LIST`/`PROVE_RCU`/`PROVE_LOCKING` debug build via the `kunit` CI toggle). 40 short-lived flows churned via heidi↔helga concurrently with an `ip neigh del` loop on eth4 every 2s for ~60s: `pcd-snapshot diff` byte-exact against pre-stress baseline, `dump-flows` showed 171/171 unique flow ids (no duplicate/resurrected cookies), `get-muram free-bytes` unchanged at 33382 (no leak), `MemAvailable` healthy, board fully responsive throughout (load stayed 0.08–0.40, no hang). No new WARN/BUG/poison/stall appeared during or after the stress window. | M6 / M8 | DONE. See also the new **CR-012** entry below — this same debug pass found a real (separate) lockdep issue while validating CR-004, not a CR-004 regression itself. |
-| **CR-012** | `ask_hw_resolve_oif_fqid()` → `dpaa_alloc_offload_tx_fq()` takes `rtnl_lock()` while `nf_flow_offload_tuple()` already holds `&flowtable->flow_block_lock`, closing a circular lock-order chain (`rtnl_mutex → &nft_net->commit_mutex → &flowtable->flow_block_lock`) with stock nftables code (module-load netdev-notifier registration under `commit_mutex`, then `nf_flow_table_offload_setup()`'s `down_write(&flow_block_lock)`). Found 2026-09-14 by `PROVE_LOCKING` on the CR-004 debug build (`.185`, image `2026.09.14-1548-rolling`) — fired on the very first hardware flow install during normal board setup, not even under deliberate stress. Full trace: `kworker/u16:0` holding `flow_block_lock` (via `ask_flow_offload_setup_tc_block_cb` → `ask_flow_offload_replace` → `ask_flow_insert_core` → `ask_hw_flow_preflight` → `ask_hw_resolve_oif_fqid` → `dpaa_alloc_offload_tx_fq`), blocking on `rtnl_lock()`. | **CLOSED — board-verified 2026-09-15** | M6-A / M8 | Fix in `ask_hw.c`: `ask_hw_prewarm_egress_fq()` resolves and caches the engaging port's own no-confirm egress TX FQ (`noconf_tx[]`) at genuinely-safe engage time instead of leaving the FIRST allocation to whichever flow happens to be first through `ask_hw_flow_preflight()`. Iterates `for_each_netdev()` under `rtnl_lock()` to map `hw_port_id → net_device`, drops the lock, then calls the existing (unmodified) `ask_hw_resolve_oif_fqid()` (re-takes `rtnl_lock()` itself on a cache miss; not recursive, confirmed no overlap by construction). `dpaa_alloc_offload_tx_fq()` itself (vendor/upstream) is untouched — this only relocates *when* it's first called for a given port. **v1 mistake, caught by board testing, not code review:** the first attempt called the prewarm from inside the shared `ask_hw_offload_engage()`, which is *also* reached from `ask_hw_port_bind()` — called by `ask_flow_offload_replace()` from inside the flow-install callback, `flow_block_lock` already held. `PROVE_LOCKING` immediately reproduced the identical circular-dependency splat through the prewarm's own new `rtnl_lock()`. v2 moved the call out to the two genuinely-safe callers only (the genl `ASK_CMD_ENGAGE` handler and the debugfs engage write), leaving `ask_hw_port_bind()`'s own call to `ask_hw_offload_engage()` untouched (no prewarm there — same narrow lazy-path risk as before this whole effort). Verified board-clean 2026-09-15 on `.185` (`kunit=true`/`PROVE_LOCKING` build): 46 real `flow_offload` callback invocations, 4 active `[HW_OFFLOAD]` conntrack flows, a manual disengage/re-engage cycle, `ask-check` 36/36 — zero circular-locking/BUG/WARNING/deadlock lines in the full boot journal. |
-| **CR-013** | `ask_hw_resolve_oif_fqid()`'s COLD-CACHE path (`dpaa_alloc_offload_tx_fq()` → `rtnl_lock()`) was reachable from inside the flow-insert hot path (`ask_flow_offload_replace` → `ask_hw_flow_preflight`/`ask_hw_flow_insert` → `ask_hw_resolve_oif_fqid`) while `nf_flow_offload_tuple()` already holds `&flowtable->flow_block_lock` — the *same* circular chain CR-012 closed (`rtnl_mutex → &nft_net->commit_mutex → &flowtable->flow_block_lock`), but through a different trigger. CR-012's fix (`ask_hw_prewarm_egress_fq()`) only pre-warms `noconf_tx[]` for the engaging port's own physical DPAA netdevice (needs `dpaa_get_rx_fman_port()` to resolve); a flow whose EGRESS interface is not a DPAA physical port — a veth, a tunnel, or any interface that starts carrying ASK-eligible traffic after its own port-engage already ran — could never be pre-warmed, so its first flow-insert still took the cold-cache `rtnl_lock()` path from inside the hot path, reproducing the exact hazard CR-012 was meant to close. | **CLOSED — board-verified 2026-09-16** | M6-A / M8 | Found live during T-M6-2 B2 bridge-offload silicon testing (`.185`, image `2026.09.15-1627-rolling`): a synthetic netns/veth transit topology's return-leg flow resolved `oif` to a veth ifindex, triggering `dpaa_alloc_offload_tx_fq()`'s cold-cache `rtnl_lock()` from inside `flow_offload_work_handler`'s held `flow_block_lock`. Fix in `ask_hw.c`: `ask_hw_resolve_oif_fqid()` gains an `allow_alloc` bool — on a cache miss, `allow_alloc=false` fails closed (`-ENODEV`, flow stays in software) instead of ever calling `dpaa_alloc_offload_tx_fq()`, extending the same FAIL-CLOSED philosophy CR-012 already used for outright allocation failure to also cover "cannot safely attempt allocation from this context." `ask_hw_flow_preflight()` and `ask_hw_flow_insert()` (both hot-path, always under `flow_block_lock`) now pass `allow_alloc=false`; only `ask_hw_prewarm_egress_fq()` (genuinely safe process context, no lock held) passes `true`. A cold cache slot self-heals on the port's next successful engage/prewarm — no change to `dpaa_alloc_offload_tx_fq()` itself (vendor/upstream, untouched, same constraint CR-012 established). **Board-verified 2026-09-16** (image `2026.09.16-0055-rolling`, `kunit=true`/`PROVE_LOCKING` build): re-ran the exact original veth-based repro that previously produced the full lockdep splat — zero circular-locking/BUG/WARNING/deadlock entries in the full boot journal this time, flow correctly fell back to software (0% UDP loss via the confirmed working path), `ask-check` clean throughout. Merged to `main` in `a2074f06`. |
+| **CR-004** | Stale-MAC remove/reinsert lifecycle can resurrect or lose flows | **Silicon stress CLOSED 2026-09-14** (`device-a`, image `2026.09.14-1548-rolling`, first `CONFIG_DEBUG_LIST`/`PROVE_RCU`/`PROVE_LOCKING` debug build via the `kunit` CI toggle). 40 short-lived flows churned via heidi↔helga concurrently with an `ip neigh del` loop on eth4 every 2s for ~60s: `pcd-snapshot diff` byte-exact against pre-stress baseline, `dump-flows` showed 171/171 unique flow ids (no duplicate/resurrected cookies), `get-muram free-bytes` unchanged at 33382 (no leak), `MemAvailable` healthy, board fully responsive throughout (load stayed 0.08–0.40, no hang). No new WARN/BUG/poison/stall appeared during or after the stress window. | M6 / M8 | DONE. See also the new **CR-012** entry below — this same debug pass found a real (separate) lockdep issue while validating CR-004, not a CR-004 regression itself. |
+| **CR-012** | `ask_hw_resolve_oif_fqid()` → `dpaa_alloc_offload_tx_fq()` takes `rtnl_lock()` while `nf_flow_offload_tuple()` already holds `&flowtable->flow_block_lock`, closing a circular lock-order chain (`rtnl_mutex → &nft_net->commit_mutex → &flowtable->flow_block_lock`) with stock nftables code (module-load netdev-notifier registration under `commit_mutex`, then `nf_flow_table_offload_setup()`'s `down_write(&flow_block_lock)`). Found 2026-09-14 by `PROVE_LOCKING` on the CR-004 debug build (`device-a`, image `2026.09.14-1548-rolling`) — fired on the very first hardware flow install during normal board setup, not even under deliberate stress. Full trace: `kworker/u16:0` holding `flow_block_lock` (via `ask_flow_offload_setup_tc_block_cb` → `ask_flow_offload_replace` → `ask_flow_insert_core` → `ask_hw_flow_preflight` → `ask_hw_resolve_oif_fqid` → `dpaa_alloc_offload_tx_fq`), blocking on `rtnl_lock()`. | **CLOSED — board-verified 2026-09-15** | M6-A / M8 | Fix in `ask_hw.c`: `ask_hw_prewarm_egress_fq()` resolves and caches the engaging port's own no-confirm egress TX FQ (`noconf_tx[]`) at genuinely-safe engage time instead of leaving the FIRST allocation to whichever flow happens to be first through `ask_hw_flow_preflight()`. Iterates `for_each_netdev()` under `rtnl_lock()` to map `hw_port_id → net_device`, drops the lock, then calls the existing (unmodified) `ask_hw_resolve_oif_fqid()` (re-takes `rtnl_lock()` itself on a cache miss; not recursive, confirmed no overlap by construction). `dpaa_alloc_offload_tx_fq()` itself (vendor/upstream) is untouched — this only relocates *when* it's first called for a given port. **v1 mistake, caught by board testing, not code review:** the first attempt called the prewarm from inside the shared `ask_hw_offload_engage()`, which is *also* reached from `ask_hw_port_bind()` — called by `ask_flow_offload_replace()` from inside the flow-install callback, `flow_block_lock` already held. `PROVE_LOCKING` immediately reproduced the identical circular-dependency splat through the prewarm's own new `rtnl_lock()`. v2 moved the call out to the two genuinely-safe callers only (the genl `ASK_CMD_ENGAGE` handler and the debugfs engage write), leaving `ask_hw_port_bind()`'s own call to `ask_hw_offload_engage()` untouched (no prewarm there — same narrow lazy-path risk as before this whole effort). Verified board-clean 2026-09-15 on `device-a` (`kunit=true`/`PROVE_LOCKING` build): 46 real `flow_offload` callback invocations, 4 active `[HW_OFFLOAD]` conntrack flows, a manual disengage/re-engage cycle, `ask-check` 36/36 — zero circular-locking/BUG/WARNING/deadlock lines in the full boot journal. |
+| **CR-013** | `ask_hw_resolve_oif_fqid()`'s COLD-CACHE path (`dpaa_alloc_offload_tx_fq()` → `rtnl_lock()`) was reachable from inside the flow-insert hot path (`ask_flow_offload_replace` → `ask_hw_flow_preflight`/`ask_hw_flow_insert` → `ask_hw_resolve_oif_fqid`) while `nf_flow_offload_tuple()` already holds `&flowtable->flow_block_lock` — the *same* circular chain CR-012 closed (`rtnl_mutex → &nft_net->commit_mutex → &flowtable->flow_block_lock`), but through a different trigger. CR-012's fix (`ask_hw_prewarm_egress_fq()`) only pre-warms `noconf_tx[]` for the engaging port's own physical DPAA netdevice (needs `dpaa_get_rx_fman_port()` to resolve); a flow whose EGRESS interface is not a DPAA physical port — a veth, a tunnel, or any interface that starts carrying ASK-eligible traffic after its own port-engage already ran — could never be pre-warmed, so its first flow-insert still took the cold-cache `rtnl_lock()` path from inside the hot path, reproducing the exact hazard CR-012 was meant to close. | **CLOSED — board-verified 2026-09-16** | M6-A / M8 | Found live during T-M6-2 B2 bridge-offload silicon testing (`device-a`, image `2026.09.15-1627-rolling`): a synthetic netns/veth transit topology's return-leg flow resolved `oif` to a veth ifindex, triggering `dpaa_alloc_offload_tx_fq()`'s cold-cache `rtnl_lock()` from inside `flow_offload_work_handler`'s held `flow_block_lock`. Fix in `ask_hw.c`: `ask_hw_resolve_oif_fqid()` gains an `allow_alloc` bool — on a cache miss, `allow_alloc=false` fails closed (`-ENODEV`, flow stays in software) instead of ever calling `dpaa_alloc_offload_tx_fq()`, extending the same FAIL-CLOSED philosophy CR-012 already used for outright allocation failure to also cover "cannot safely attempt allocation from this context." `ask_hw_flow_preflight()` and `ask_hw_flow_insert()` (both hot-path, always under `flow_block_lock`) now pass `allow_alloc=false`; only `ask_hw_prewarm_egress_fq()` (genuinely safe process context, no lock held) passes `true`. A cold cache slot self-heals on the port's next successful engage/prewarm — no change to `dpaa_alloc_offload_tx_fq()` itself (vendor/upstream, untouched, same constraint CR-012 established). **Board-verified 2026-09-16** (image `2026.09.16-0055-rolling`, `kunit=true`/`PROVE_LOCKING` build): re-ran the exact original veth-based repro that previously produced the full lockdep splat — zero circular-locking/BUG/WARNING/deadlock entries in the full boot journal this time, flow correctly fell back to software (0% UDP loss via the confirmed working path), `ask-check` clean throughout. Merged to `main` in `a2074f06`. |
 | **CR-007** | Dead Fork-A shadow/HM bookkeeping burdens the FE-VM path; CC-tree insert plumbing deleted | PARTIAL | M6 (T-M6-5) | Finish dead-bookkeeping removal; reimplementation tracked in §4.4 |
 | **CR-011** | Tests/comments still encode obsolete fake-ID and `-EAGAIN` contracts | **CLOSED 2026-08-28 with T-M8-5** — the stale packed-token/TOKEN_NONE fake-id prose in `ask_test_flow.c` and `ask_test_hw_pcd.c` now describes the live mechanisms (plain atomic-counter fake ids, `ask_flow::hw_backed` gating, PR14y `-EAGAIN` pending queue); `hw_pcd_test_remove_unknown_cookie` was asserting the retired `-EINVAL` contract and now pins the live idempotent-0 contract (F-116/F-120 rule). Compile-verified against the canonical 6.18.44 field. | M8 (T-M8-5) | None — closed; residual structural re-indent lives in T-M8-5 |
 | **F-120** | `ASK_CMD_FLUSH_FLOWS` SW/HW divergence | CODE-FIXED; silicon validation OPEN | M6 / M8 | T-M6-6 (§4.5) |
 | **F-122** | `fe_arm engage` returns `-EINVAL` on an already-engaged port (not idempotent) | CODE-CLOSED (`F_122.py`, wired `ci-setup-kernel.sh`); board re-confirm at M8 soak | M7 polish / M8 soak | Implemented: `test_bit(port_id, pcd->fe_port_armed)` at the top of the shared `__fman_pcd_fe_arm_engage()` returns 0 (covers both debugfs and kernel-API paths), and the wrapper's F-107 `-EBUSY` guard now returns 0. Mirrors the F-116/F-120 idempotence rule. |
 | **F-231** | Hardware ingress-policer never installed on any shipping image: `tc matchall action police skip_sw` → EOPNOTSUPP, `ask: flow_offload: unexpected tc_setup_type=4` (=`TC_SETUP_CLSMATCHALL`). The post-patch `TC_SETUP_FT` mutation in `ci-setup-kernel.sh` predated board patch 0145 and shadowed the policer-first `TC_SETUP_BLOCK` dispatch, so `dpaa_setup_tc_block()` (0104 matchall/police registrar) was never invoked; ASK's block cb then rejected CLSMATCHALL. Reproduced on ASK-armed eth3 AND ASK-unarmed eth2 (global). | **CLOSED — SILICON-VALIDATED 2026-08-23** (`aaf13008`, image `2026.08.23-1828`, CI `32658134206`). Corrected mutation = policer-first `TC_SETUP_BLOCK` + separate `case TC_SETUP_FT:`; ASK cb silently declines `TC_SETUP_CLSMATCHALL`. Board proof: `tc matchall police skip_sw` → `in_hw` via raw tc AND VyOS CLI; FMPL_GCR=`0xc0500002` (EN\|STEN), PMR window valid; rate-cap sweep on eth1 (ASK-free 100Mbps): 10/25/50/80 Mbit configured → 8.8/21.9/43.7/70.3 Mbit eth4 egress (0.88× = correct L2-overhead accounting on 1400B UDP); delete reverts scheme to `nia=0x02` + restores 86.5 Mbit uncapped forwarding. | M8 | DONE. **This is why the policer "was never finished" — it never installed in HW; BUG-3b flood was moot.** ASK-engaged ports (eth3/eth4) route AC_CC→FE-VM (BMI `rccb`≠0) and bypass the RSS→PLCR scheme by design — policer is for non-ASK ports (matches DUAL-DATAPLANE per-interface mutex). |
-| **BUG 3b flood half** | iperf3 flood under policer → watchdog reset | **CLOSED — NO-REPRO 2026-08-23 on corrected FMPL_PMR build** (`2026.08.23-1828`, `.185`). Original reset was an artifact of the reverted-FMPL_PMR experiment. | M8 | Full staged test on eth3 10G with ASK temporarily disengaged (`rccb=0`, RSS→PLCR), 1gbit policer `in_hw`: 1G offered UDP clean; 5G offered clean; final 9G UDP + TCP `-P8` (`7.25 Gbit/s`) clean. Uptime monotonic `6699→7054s`, load `0.03–0.16`, eth3 kernel `rx_dropped` nearly flat, no watchdog/RCU/lockup/build_skb/panic/ECIR/FMan-error lines. Meter held ~1gbit CIR under 9× overload entirely in FMan hardware. Serial relay was reachable and post-test console showed healthy `vyos login:`; the attempted live serial capture process had a syntax error, so the serial proof is post-hoc rather than continuous, but no reset occurred and SSH/uptime monitoring was continuous. Production eth3 ASK + routes fully restored, 0% loss. |
-| **eth4 intermittent** | Link 10G up, zero traffic after engage/disengage on port 0x11 | OPEN, narrowed 2026-09-14 | M3 (if eth4 used) | 3× production YNL engage/disengage cycles on eth4 (`.185`, image `2026.09.14-1431-rolling`) via `ConfigSession` reproduced NO deafness: connectivity clean after every cycle, `pcd-snapshot diff` byte-exact match against pre-cycling baseline, and a follow-up throughput test confirmed genuine `[HW_OFFLOAD]` in conntrack (3.17GB/12s @ 2.27 Gbit/s, re-verified after fixing the hw-tc-offload regression below — the first pass's throughput number was NOT confirmed HW_OFFLOAD and should not have been cited as proof; this entry corrects that). Likely narrows to the debugfs `hit-engage`/`hit-disengage` path (F-076's "DIRECT path", explicitly flagged short-term-verification-only, not reachable through any supported VyOS config) rather than the production engage path real operators use. If it recurs, reproduce via `vyos-offload-ask hit-engage`/`hit-disengage` specifically, not the CLI/YNL path. |
-| **hw-tc-offload lost on offload cycling** | `delete`/`set interfaces ethernet ethN offload ipv4/ipv6` via commit does NOT reapply `ethtool hw-tc-offload`, so after a disengage/re-engage cycle the port shows `ask.ko`-engaged (`fe_arm`, `ask-check` "engaged through the production ASK path") but `ethtool -k <if> hw-tc-offload` reads back **off** — the nft hardware flowtable then cannot actually reach that port, silently degrading to a state where the interface *looks* engaged but isn't reachable via the hw-tc-offload-gated flowtable path. Found 2026-09-14 while testing the eth4-intermittent defect above: 3 cycles left `ask-check` at 35/36 with `[FAIL] eth4 hw-tc-offload is not enabled (off)`. | **CLOSED — board-verified 2026-09-14/15** | M6-A / M8 | Two independent bugs, both fixed (`vyos-1x-052-hw-tc-offload-reapply.patch`): (1) `set_ask_offload()` didn't reapply `hw-tc-offload` on engage — added a best-effort `ethtool -K <if> hw-tc-offload on` whenever it arms a nonzero family mask. (2) The real reproducer of the *every-commit* symptom: `set_ingress_policer()` (called unconditionally near the end of every `EthernetIf.update()`) force-set `hw-tc-offload off` whenever no ingress-policer was configured, silently undoing (1) moments later on literally every commit, not just after a disengage/re-engage cycle — found by instrumenting `.185` live (logger calls bracketing each ethtool state change) and tracing the exact point in `update()` where the flag flipped back. Fixed by making that reset conditional on ASK offload (`offload ipv4`/`offload ipv6`) not also being engaged on the port. Verified: 3/3 engage→disengage cycles on eth1 on a real CI-built image (`2026.09.14-2332-rolling`), `ethtool -k eth1 hw-tc-offload` tracked on/off correctly every time; `ask-check` 36/36 on production. |
-| **nft ingress hook** | `flags offload` flowtable at hook ingress permanently breaks kernel forwarding | **CLOSED — STALE/UNREPRODUCED 2026-09-14.** The actual production flowtable (VyOS `firewall.py`-generated, no CLI knob exists to pick a different hook) has always used `hook ingress priority filter` — confirmed live in `config.boot` on `.185` — and has carried 10+ Gbit/s of sustained HW-offloaded traffic all session with zero forwarding breakage. Likely fixed indirectly by an earlier, unrelated change (e.g. the 2026-08-14 flowtable-chain-priority fix) and never marked closed, or was specific to a manual/ad-hoc test table that no longer exists. | M5 | Reopen only with a concrete reproduction; do not reproduce against the production flowtable given the "permanent" breakage claim — use a disposable manual nft table if revisited. |
-| **A6-LOSS** | ASK2 hardware-forwarded bidir traffic fell 20–29 % short of the vendor NXP ASK (OpenWrt, `.106`) with 10–15M TCP retransmits per 40 s run (2026-10-05). | **CLOSED on throughput 2026-10-06** (image `2026.10.06-0526-rolling`, `dc8591ae`): unidir line rate, bidir −0.5 % to +1.0 % vs vendor on all six combos. Three causes: (1) 0219 (`eb901a5f`) ehash duplicate-key eviction — removed the ~710k unidir port→port floor; (2) RX BMan pool exhaustion (BMI `fmbm_rodc` = retransmits 1:1; mainline seeds 128 buffers/CPU once, the CPU never refills on the hardware path) — `7ba747e1`, `FSL_DPAA_ETH_MAX_BUF_COUNT` 640 (vendor value); (3) RX data starting 16 B into a cache line (headroom 272, aligned 16) on a coherent FMan — a ~15.5 Gbit/s byte-rate ceiling — `dc8591ae`, data at 256 (vendor DT `buffer-layout <0x60 0x40>`). Earlier step-2/step-5 "BMI ruled out" readings were wrong (counters disabled at boot; `rfdc` ≠ `rodc`). **Residual:** port↔port/vlan↔vlan bidir retransmits 1.4–2.6× the vendor's at equal throughput. | ASK2-REWRITE-PLAN Phase 1 exit (A6) | Throughput gate met; churn gate REOPENED 2026-10-07: one 100/100 run passed on `0cb5a105`, the next stalled at cycle 84 (FMan RX STL, onset right after vlan↔vlan v4 records installed, before any delete). Idle aging `2d7c8268` and safe ehash delete F-254 are kept as real fixes; stalls #3-#5 recurred on F-254+F-256 builds (#4 and #5 with an identical signature, `0x2e000008f7` / `port_id 9 tnum 93`) and remain unexplained. F-257 (2026-10-08) closes a per-delete DMA context leak: hygiene only. Built (CI run `37711222593`, image `2026.10.08-0106-rolling`). A 10-cycle warm-boot smoke was clean and says nothing about the stall. **Cold-boot soak 2026-10-08 (verified 7.2/7.2 Gbit/s load): 576 cumulative cycles on one cold boot** (run 1: 76, cut off by a control-VM eviction; run 2: 500) with 0 deaf, 0 new kernel errors, MURAM flat at 52890 B, records back to 0 and `ask-check` 36/36, 4.5× past the latest earlier onset (cycle 129). That meets the run bar but is one boot, and F-257 does not explain the fault signature, so the gate stays REOPENED until a second independent cold-boot `CYCLES=500` run passes (`soakctl.sh`; see ASK2-REWRITE-PLAN, "Stability pass"). Optional: residual retransmit ratio; non-gating iperf3 control-channel burst failures under churn (13/3456, 12 IPv6, all three path types). Scoreboard: `plans/ASK2-VS-VENDOR-THROUGHPUT.md`. |
+| **BUG 3b flood half** | iperf3 flood under policer → watchdog reset | **CLOSED — NO-REPRO 2026-08-23 on corrected FMPL_PMR build** (`2026.08.23-1828`, `device-a`). Original reset was an artifact of the reverted-FMPL_PMR experiment. | M8 | Full staged test on eth3 10G with ASK temporarily disengaged (`rccb=0`, RSS→PLCR), 1gbit policer `in_hw`: 1G offered UDP clean; 5G offered clean; final 9G UDP + TCP `-P8` (`7.25 Gbit/s`) clean. Uptime monotonic `6699→7054s`, load `0.03–0.16`, eth3 kernel `rx_dropped` nearly flat, no watchdog/RCU/lockup/build_skb/panic/ECIR/FMan-error lines. Meter held ~1gbit CIR under 9× overload entirely in FMan hardware. Serial relay was reachable and post-test console showed healthy `vyos login:`; the attempted live serial capture process had a syntax error, so the serial proof is post-hoc rather than continuous, but no reset occurred and SSH/uptime monitoring was continuous. Production eth3 ASK + routes fully restored, 0% loss. |
+| **eth4 intermittent** | Link 10G up, zero traffic after engage/disengage on port 0x11 | OPEN, narrowed 2026-09-14 | M3 (if eth4 used) | 3× production YNL engage/disengage cycles on eth4 (`device-a`, image `2026.09.14-1431-rolling`) via `ConfigSession` reproduced NO deafness: connectivity clean after every cycle, `pcd-snapshot diff` byte-exact match against pre-cycling baseline, and a follow-up throughput test confirmed genuine `[HW_OFFLOAD]` in conntrack (3.17GB/12s @ 2.27 Gbit/s, re-verified after fixing the hw-tc-offload regression below — the first pass's throughput number was NOT confirmed HW_OFFLOAD and should not have been cited as proof; this entry corrects that). Likely narrows to the debugfs `hit-engage`/`hit-disengage` path (F-076's "DIRECT path", explicitly flagged short-term-verification-only, not reachable through any supported VyOS config) rather than the production engage path real operators use. If it recurs, reproduce via `vyos-offload-ask hit-engage`/`hit-disengage` specifically, not the CLI/YNL path. |
+| **hw-tc-offload lost on offload cycling** | `delete`/`set interfaces ethernet ethN offload ipv4/ipv6` via commit does NOT reapply `ethtool hw-tc-offload`, so after a disengage/re-engage cycle the port shows `ask.ko`-engaged (`fe_arm`, `ask-check` "engaged through the production ASK path") but `ethtool -k <if> hw-tc-offload` reads back **off** — the nft hardware flowtable then cannot actually reach that port, silently degrading to a state where the interface *looks* engaged but isn't reachable via the hw-tc-offload-gated flowtable path. Found 2026-09-14 while testing the eth4-intermittent defect above: 3 cycles left `ask-check` at 35/36 with `[FAIL] eth4 hw-tc-offload is not enabled (off)`. | **CLOSED — board-verified 2026-09-14/15** | M6-A / M8 | Two independent bugs, both fixed (`vyos-1x-052-hw-tc-offload-reapply.patch`): (1) `set_ask_offload()` didn't reapply `hw-tc-offload` on engage — added a best-effort `ethtool -K <if> hw-tc-offload on` whenever it arms a nonzero family mask. (2) The real reproducer of the *every-commit* symptom: `set_ingress_policer()` (called unconditionally near the end of every `EthernetIf.update()`) force-set `hw-tc-offload off` whenever no ingress-policer was configured, silently undoing (1) moments later on literally every commit, not just after a disengage/re-engage cycle — found by instrumenting `device-a` live (logger calls bracketing each ethtool state change) and tracing the exact point in `update()` where the flag flipped back. Fixed by making that reset conditional on ASK offload (`offload ipv4`/`offload ipv6`) not also being engaged on the port. Verified: 3/3 engage→disengage cycles on eth1 on a real CI-built image (`2026.09.14-2332-rolling`), `ethtool -k eth1 hw-tc-offload` tracked on/off correctly every time; `ask-check` 36/36 on production. |
+| **nft ingress hook** | `flags offload` flowtable at hook ingress permanently breaks kernel forwarding | **CLOSED — STALE/UNREPRODUCED 2026-09-14.** The actual production flowtable (VyOS `firewall.py`-generated, no CLI knob exists to pick a different hook) has always used `hook ingress priority filter` — confirmed live in `config.boot` on `device-a` — and has carried 10+ Gbit/s of sustained HW-offloaded traffic all session with zero forwarding breakage. Likely fixed indirectly by an earlier, unrelated change (e.g. the 2026-08-14 flowtable-chain-priority fix) and never marked closed, or was specific to a manual/ad-hoc test table that no longer exists. | M5 | Reopen only with a concrete reproduction; do not reproduce against the production flowtable given the "permanent" breakage claim — use a disposable manual nft table if revisited. |
+| **A6-LOSS** | ASK2 hardware-forwarded bidir traffic fell 20–29 % short of the vendor NXP ASK (OpenWrt, `device-b`) with 10–15M TCP retransmits per 40 s run (2026-10-05). | **CLOSED on throughput 2026-10-06** (image `2026.10.06-0526-rolling`, `dc8591ae`): unidir line rate, bidir −0.5 % to +1.0 % vs vendor on all six combos. Three causes: (1) 0219 (`eb901a5f`) ehash duplicate-key eviction — removed the ~710k unidir port→port floor; (2) RX BMan pool exhaustion (BMI `fmbm_rodc` = retransmits 1:1; mainline seeds 128 buffers/CPU once, the CPU never refills on the hardware path) — `7ba747e1`, `FSL_DPAA_ETH_MAX_BUF_COUNT` 640 (vendor value); (3) RX data starting 16 B into a cache line (headroom 272, aligned 16) on a coherent FMan — a ~15.5 Gbit/s byte-rate ceiling — `dc8591ae`, data at 256 (vendor DT `buffer-layout <0x60 0x40>`). Earlier step-2/step-5 "BMI ruled out" readings were wrong (counters disabled at boot; `rfdc` ≠ `rodc`). **Residual:** port↔port/vlan↔vlan bidir retransmits 1.4–2.6× the vendor's at equal throughput. | ASK2-REWRITE-PLAN Phase 1 exit (A6) | Throughput gate met; churn gate REOPENED 2026-10-07: one 100/100 run passed on `0cb5a105`, the next stalled at cycle 84 (FMan RX STL, onset right after vlan↔vlan v4 records installed, before any delete). Idle aging `2d7c8268` and safe ehash delete F-254 are kept as real fixes; stalls #3-#5 recurred on F-254+F-256 builds (#4 and #5 with an identical signature, `0x2e000008f7` / `port_id 9 tnum 93`) and remain unexplained. F-257 (2026-10-08) closes a per-delete DMA context leak: hygiene only. Built (CI run `37711222593`, image `2026.10.08-0106-rolling`). A 10-cycle warm-boot smoke was clean and says nothing about the stall. **Cold-boot soak 2026-10-08 (verified 7.2/7.2 Gbit/s load): 576 cumulative cycles on one cold boot** (run 1: 76, cut off by a control-VM eviction; run 2: 500) with 0 deaf, 0 new kernel errors, MURAM flat at 52890 B, records back to 0 and `ask-check` 36/36, 4.5× past the latest earlier onset (cycle 129). That meets the run bar but is one boot, and F-257 does not explain the fault signature, so the gate stays REOPENED until a second independent cold-boot `CYCLES=500` run passes (`soakctl.sh`; see ASK2-REWRITE-PLAN, "Stability pass"). Optional: residual retransmit ratio; non-gating iperf3 control-channel burst failures under churn (13/3456, 12 IPv6, all three path types). Scoreboard: `plans/ASK2-VS-VENDOR-THROUGHPUT.md`. |
 | **ZC refill under flood** | `refill_batches` freezes under sustained flood; pool drains at ~256 frames | OPEN | M4 throughput | Investigate after the ZC datapath flows (T-M4-4d) |
 
 ---
@@ -2503,10 +2505,10 @@ open defects.
 ## 7. Environment
 
 
-- **DUT:** `.185` Mono Gateway: eth0 management (`192.168.1.185`), eth3
-  `10.99.1.185/24`, eth4 `10.99.2.185/24`; both transit ports 10G. `.106` is
+- **DUT:** `device-a` Mono Gateway: eth0 management (`198.18.41.3`), eth3
+  `10.99.1.185/24`, eth4 `10.99.2.185/24`; both transit ports 10G. `device-b` is
   not an active harness endpoint; vendor behavior comes from captured RSR
-  artifacts/source and dated silicon evidence, not a live `.106` dependency.
+  artifacts/source and dated silicon evidence, not a live `device-b` dependency.
 - **Current performance harness** (`plans/ASK2-PERFORMANCE-TEST-HARNESS.md`):
   heidi/Proxmox `.15`, one physical 10G `enp35s0f1`/`vmbr0` carrying management
   + `10.99.1.15`; DUT eth3→route/offload→eth4; direct-DAC HELGA `Ethernet 4`
@@ -2522,7 +2524,7 @@ open defects.
   `/srv/tftp/iso/<versioned>.iso`; refresh **both** symlinks —
   `latest.iso` **and** `latest.iso.minisig` (a stale sidecar fails signature
   verification on a good image). Operator URL:
-  `http://192.168.1.137:8080/iso/latest.iso`.
+  `http://198.18.41.5:8080/iso/latest.iso`.
 
 ---
 
@@ -2539,7 +2541,7 @@ ASK2 plan documents — extend this plan or the owning reference.
 | `specs/fman-keygen-flow-key-spec.md` | Flow-key formats, EKFC encodings, CRC-64 contract |
 | `specs/cc-comparator-compare-window-hypothesis.md` | CC compare-window hypothesis + experiment protocol |
 | `plans/DUAL-DATAPLANE.md` | S0/S1/S2 state machine + CLI contract |
-| `plans/ASK2-REWRITE-PLAN.md` | Vendor-parity review (2026-10-03), `.106` vendor oracles (Phase 0), VLAN root cause and fixes 0215–0218 (Phase 1 / E3) |
+| `plans/ASK2-REWRITE-PLAN.md` | Vendor-parity review (2026-10-03), `device-b` vendor oracles (Phase 0), VLAN root cause and fixes 0215–0218 (Phase 1 / E3) |
 | `plans/ASK2-VS-VENDOR-THROUGHPUT.md` | A6 scoreboard: ASK2 vs vendor NXP ASK (OpenWrt) routed throughput and retransmits, unidir and bidir |
 | `plans/OFFLOAD-CAPABILITY-PLAN.md` | Per-capability vendor mechanism vs ASK2 mechanism |
 | `plans/CC-ACL-OFFLOAD-PLAN.md` | ACL / ntuple / tc-flower backend; CC match-walker verdict |

@@ -1,6 +1,8 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # CC-Tree Hardware-Offload Rebuild — Test & Implementation Plan
 
-**Note (2026-08-05 — FINAL VERDICT: this plan's `cc_test` track is CLOSED as architecturally broken; the plan is kept as the forensic record):** After the F-159 match-table byte-correction (below), three further vendor-verified register fixes landed and were board-tested on 2026-08-05: **F-160** (`4b6176bf` — `fman_pcd_kg_port_attach_cc()`'s `next_engine=2` confirmed no-op → real AC_CC `next_engine=3`, mode `0x80000006`), **F-161** (`a841769f` — `cc_pack_key()` realigned to the board-confirmed *live* EKFC `0x00180006` on hwport 0x11's scheme 4, superseding F-159's `0x001C0006` extrapolation), **F-162** (`28aa8cca`+`48f8be56` — `NIA_KG_DIRECT | physicalSchemeId` OR'd into `fmbm_rfpne`, per vendor SDK `FM_PORT_SetPCD()`'s `PRS_AND_KG_AND_CC` case; every prior board dmesg showed `rfpne 0x00480200` without it). **Result: every `cc_test install` still left the hwport totally RX-silent — matching AND non-matching traffic — surviving `clear`, requiring reboot.** The decisive stress test the same day: `.106`'s real vendor stack classified 400+ TCP/ICMP frames at 0% loss while `.185`'s `cc_test`-driven bare `CONT_LOOKUP` froze within 17–30 frames. **Five independently vendor-verified register fixes (F-159–F-162) still produced RX-silence — this settles that `cc_test`'s architecture is the problem, not any individual register.** Per `plans/NXP-106-DEEP-DIVE-PLAN.md`, `cc_test` is to be **retired rather than further patched**; the byte-level way forward is that plan's Phase A (`t_ExtHashFe` decode of the vendor board's live `FMBM_RCCB` targets) → Phase C (concrete Fork-B gap punch-list). The Phase 1+ scope below ("rewrite `fman_pcd_kg_port_attach_cc()`, retest via `cc_test`") is **superseded** — do not execute it as written.
+**Note (2026-08-05 — FINAL VERDICT: this plan's `cc_test` track is CLOSED as architecturally broken; the plan is kept as the forensic record):** After the F-159 match-table byte-correction (below), three further vendor-verified register fixes landed and were board-tested on 2026-08-05: **F-160** (`4b6176bf` — `fman_pcd_kg_port_attach_cc()`'s `next_engine=2` confirmed no-op → real AC_CC `next_engine=3`, mode `0x80000006`), **F-161** (`a841769f` — `cc_pack_key()` realigned to the board-confirmed *live* EKFC `0x00180006` on hwport 0x11's scheme 4, superseding F-159's `0x001C0006` extrapolation), **F-162** (`28aa8cca`+`48f8be56` — `NIA_KG_DIRECT | physicalSchemeId` OR'd into `fmbm_rfpne`, per vendor SDK `FM_PORT_SetPCD()`'s `PRS_AND_KG_AND_CC` case; every prior board dmesg showed `rfpne 0x00480200` without it). **Result: every `cc_test install` still left the hwport totally RX-silent — matching AND non-matching traffic — surviving `clear`, requiring reboot.** The decisive stress test the same day: `device-b`'s real vendor stack classified 400+ TCP/ICMP frames at 0% loss while `device-a`'s `cc_test`-driven bare `CONT_LOOKUP` froze within 17–30 frames. **Five independently vendor-verified register fixes (F-159–F-162) still produced RX-silence — this settles that `cc_test`'s architecture is the problem, not any individual register.** Per `plans/NXP-106-DEEP-DIVE-PLAN.md`, `cc_test` is to be **retired rather than further patched**; the byte-level way forward is that plan's Phase A (`t_ExtHashFe` decode of the vendor board's live `FMBM_RCCB` targets) → Phase C (concrete Fork-B gap punch-list). The Phase 1+ scope below ("rewrite `fman_pcd_kg_port_attach_cc()`, retest via `cc_test`") is **superseded** — do not execute it as written.
 
 **Note (2026-08-05):** This plan's Phase 2 ("wire into `ask_flow_offload_replace()`, demote ehash") was written the day before F-163 found that the genuine deployed vendor `cdx.ko` driver's own production classification path is external-hash (`ExternalHashTableAddKey()`, `cdx_ehash.c`), not CC-tree-only — see `arch/fman-fe-ehash.md`'s un-retirement banner and `specs/fman-keygen-flow-key-spec.md` §1.2a. This plan's CC-tree work isn't necessarily wrong (CC-tree avoids per-frame DDR access and has its own real MURAM-footprint advantages), but "demote ehash" as a premise should be re-examined in light of that finding before Phase 2 executes, not carried forward unexamined. A 2026-08-05 live board test of the corrected ehash key format (F-163) was byte-correct end-to-end but still produced a MISS — see `arch/fman-microcode-210-programming-reference.md` §10.5a — so neither path currently has a confirmed hardware HIT on this branch. **(Later same day: F-165 explained that MISS — the engage path never pointed the port at the built chain; `fmbm_rccb` read back the scaffold offset. The ehash question is open again; see `plans/ASK2-MASTER-PLAN.md` §2.1/T-M3-R.)**
 
@@ -8,23 +10,23 @@
 0a-2 found and fixed a second blocker (patch 0108 hardcoded the wrong branch's EKFC composite into
 `cc_pack_key()`) via new fixup `bin/kernel-fixups/F_159.py`, validated with `bin/test-fixups.sh`. 0b's
 ground-truth dump tooling is included in that same fixup. **0c partially executed on real hardware
-(`.185`, 2026-08-04):** installed a real CC-tree key via `cc_test`, mmap-dumped the raw match-table
+(`device-a`, 2026-08-04):** installed a real CC-tree key via `cc_test`, mmap-dumped the raw match-table
 bytes, got a byte-exact match against the predicted (buggy) layout — confirms the harness mechanics and
 the mmap-verification technique both work end-to-end on silicon. Fully reversible; board left clean.
 **Board's running kernel predated F-159 (built 2026-08-01), so that test only exercised the known-wrong
 layout as a mechanics/negative-control test.** A fresh ISO with F-159 has since been built and
-published (`vyos-2026.08.04-1736-rolling-LS1046A-arm64.iso`, `http://192.168.1.137:8080/iso/latest.iso`,
+published (`vyos-2026.08.04-1736-rolling-LS1046A-arm64.iso`, `http://198.18.41.5:8080/iso/latest.iso`,
 2026-08-04) after resolving 6 unrelated pre-existing local-build-infrastructure bugs (patch numbering
 collision, redundant/stale patches, a stale fixup-injection cache, and vyos-1x/vpp checkout staleness —
-full detail: qdrant tag `BUILD-SUCCESS`). **Deployed by the user on 2026-08-04 (`.185` and `.106`, the latter repurposed from NXP vendor oracle to
+full detail: qdrant tag `BUILD-SUCCESS`). **Deployed by the user on 2026-08-04 (`device-a` and `device-b`, the latter repurposed from NXP vendor oracle to
 a matched traffic-generation host — confirmed intentional).** Reran the install→dump procedure on
-`.185`: F-159's match-table hex dump shows byte-exact `SIP|DIP|PROTO|wildcard-SPORT|DPORT`, confirming
+`device-a`: F-159's match-table hex dump shows byte-exact `SIP|DIP|PROTO|wildcard-SPORT|DPORT`, confirming
 the corrected dpaa1 EKFC layout is genuinely written to hardware, not just in source. **Byte-correctness
 goal: CONFIRMED.** Did not attempt a HIT/MISS behavioral test this round — the install command used
 `fqid=0` (soft fall-through), which makes a HIT indistinguishable from a MISS in packet delivery, and no
-CC/KG hit counters are exposed on `.185`'s stock driver stack. **Exit criteria MET, with a clean MISS (2026-08-04).** Installed a real `target_fqid=0x6e` (eth3's
+CC/KG hit counters are exposed on `device-a`'s stock driver stack. **Exit criteria MET, with a clean MISS (2026-08-04).** Installed a real `target_fqid=0x6e` (eth3's
 genuine "Rx default" FQID, read from sysfs — a safe, already-valid redirect target) and sent real
-matching traffic from `.106` while capturing non-promiscuously on both eth3 and eth4. Result: the frame
+matching traffic from `device-b` while capturing non-promiscuously on both eth3 and eth4. Result: the frame
 appeared only on eth4 (normal path, kernel-generated RST), never on eth3 — a clean, unambiguous,
 board-confirmed **MISS** despite the byte-exact-correct match table. (A first attempt with default
 promiscuous tcpdump showed the frame on both interfaces — investigated and ruled out as cross-interface
@@ -32,7 +34,7 @@ promiscuous noise, not a real signal; no bridging exists between the two.)
 
 **Root cause found — not byte layout.** Reading `fman_pcd_kg_port_attach_cc()`'s actual implementation
 (patch 0106) shows it grafts the CC-tree pointer into the KeyGen scheme's `KGSE_CCBS` register. But the
-earlier `.106` oracle investigation (`plans/archive/NXP-106-ORACLE-VALIDATION-PLAN.md` Phase 2e, run on genuine
+earlier `device-b` oracle investigation (`plans/archive/NXP-106-ORACLE-VALIDATION-PLAN.md` Phase 2e, run on genuine
 working NXP vendor hardware before that board was reimaged today) found `kgse_ccbs = 0` on **every**
 AC_CC-mode scheme on a board that *was* dispatching hardware classification successfully — the real
 group-table pointer for AC_CC mode lives in the per-port `FMBM_RCCB` BMI register instead, which that
@@ -127,7 +129,7 @@ harness or the underlying kernel patches 0086b/0098/0108).
   for ehash; the same principle applies here). Reuse F-158's `fe_scaffold`-style debugfs ground-truth
   dump, adapted to read back the installed CC match-table content, to confirm the write landed
   byte-correct before trusting any traffic result.
-- **0c. (board-mutating — requires explicit confirmation before running) Execute on `.185`.** Install
+- **0c. (board-mutating — requires explicit confirmation before running) Execute on `device-a`.** Install
   the key, send matching traffic, observe which FQ it lands on. A genuine CC-tree HIT here is new
   information this project has never had. A MISS here (with a byte-confirmed-correct match table) would
   point at a genuine microcode/silicon limitation on 210.10.1, not a wiring bug — a materially different

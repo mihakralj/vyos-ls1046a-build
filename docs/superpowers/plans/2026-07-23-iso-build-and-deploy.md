@@ -1,6 +1,8 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK2 ISO Build and Deployment Implementation Plan
 
-**Goal:** Build a fresh VyOS LS1046A ISO containing recent kernel, `ask.ko` hardware opcode chain commits, and `vyos-1x` CLI updates, and deploy it to `lxc200` (`http://192.168.1.137:8080/iso/latest.iso`) for hardware verification on DUT `.185`.
+**Goal:** Build a fresh VyOS LS1046A ISO containing recent kernel, `ask.ko` hardware opcode chain commits, and `vyos-1x` CLI updates, and deploy it to `lxc200` (`http://198.18.41.5:8080/iso/latest.iso`) for hardware verification on DUT `device-a`.
 
 **Architecture:** Runs `./bin/dev-build.sh iso` (or `./bin/local-build.sh`) to build all VyOS packages and live ISO natively on the Cobalt 100 VM, signs/links the output ISO, and synchronizes the published artifacts to `lxc200` (`/srv/tftp/iso/`).
 
@@ -38,7 +40,7 @@ Expected: Output ISO file exists and size is ~550–590 MB.
 
 - [ ] **Step 1: Rsync ISO to `lxc200`**
 
-Run: `rsync -avz --progress vyos-*-LS1046A-arm64.iso admin@192.168.1.137:/srv/tftp/iso/`
+Run: `rsync -avz --progress vyos-*-LS1046A-arm64.iso admin@198.18.41.5:/srv/tftp/iso/`
 Expected: File transferred successfully.
 
 - [ ] **Step 2: Update `latest.iso` symlinks on `lxc200`**
@@ -52,5 +54,5 @@ Expected: `latest.iso` points to the newly built ISO.
 
 - [ ] **Step 1: Test HTTP header response for `latest.iso`**
 
-Run: `curl -I http://192.168.1.137:8080/iso/latest.iso`
+Run: `curl -I http://198.18.41.5:8080/iso/latest.iso`
 Expected: `HTTP/1.0 200 OK` with non-zero `Content-Length`.

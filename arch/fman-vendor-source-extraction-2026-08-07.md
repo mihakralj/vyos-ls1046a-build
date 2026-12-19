@@ -15,7 +15,7 @@ distinguishing **confirmed** facts from **genuinely still open** questions.
 | NXP ASK `we-are-mono/ASK`, branch `mt-6.12.y`, commit `a211ea865379362058c6656b9c448e4a7050e93c` | `/home/vyos/kernel-ls1046a-build/reference/ASK-mt-6.12.y/` | Already mirrored locally (sibling repo `kernel-ls1046a-build`, see its `reference/PROVENANCE.md`). No fetch needed. |
 | `nxp-qoriq/linux-extras`, commit `b9482121ae39ba7c297870670ecbfefb179af402` — `fm_kg.c` (3242 lines), `fm_cc.c` (7582 lines) | fetched via `gh api repos/nxp-qoriq/linux-extras/contents/...` | The pristine NXP SDK base these files patch against. Not locally mirrored; re-fetch if needed (small, fast). |
 | `dpa_app/files/etc/cdx_pcd.xml` | `/home/vyos/kernel-ls1046a-build/reference/ASK-mt-6.12.y/dpa_app/files/etc/cdx_pcd.xml` (NXP ASK) | The real, declarative production PCD config — ground truth for what vendor's schemes/classifications actually specify. Already locally available; previously only partially read (earlier 2026-07-13 note covered keysize/mask/aging but not the `<combine>` element or full distribution/classification pairing). |
-| `.106` live register dump (all 12 KeyGen schemes) | `fman-full-capture.py` output, this session | Cross-checked against the XML to identify which live scheme corresponds to which declared distribution. |
+| `device-b` live register dump (all 12 KeyGen schemes) | `fman-full-capture.py` output, this session | Cross-checked against the XML to identify which live scheme corresponds to which declared distribution. |
 
 **What was NOT achieved**: a complete pristine copy of `fm_kg.c`/`fm_cc.c`
 as customized by NXP ASK `we-are-mono/ASK` (the NXP ASK patch is a *diff* against a base
@@ -86,7 +86,7 @@ Confirmed: NXP ASK `we-are-mono/ASK`'s customization of `fm_kg.c` is tiny — a
 inserted unconditionally, right before the final `kgse_ekfc` assignment in
 `BuildSchemeRegs()`, with **no guard, no conditional** — every KeyGen scheme
 this vendor builds gets `PORT_ID` OR'd into its EKFC, regardless of what the
-XML actually declared for that specific scheme. This explains why `.106`'s
+XML actually declared for that specific scheme. This explains why `device-b`'s
 live scheme 11 EKFC (`0xe4000000`) has bit 31 set even though scheme 11
 turns out to be an Ethernet/L2 classification scheme, not an IP 5-tuple one
 — the PORT_ID bit is global, not evidence of a deliberate per-scheme design
@@ -112,7 +112,7 @@ Read in full (not grepped). Key findings:
   bits, a standard 5-tuple-plus-portid distribution produces a pure-EKFC
   scheme with `kgse_gec[]` unused for those fields — consistent with, not
   contradictory to, this project's EKFC-only approach.
-- Every scheme on `.106` shows the **identical** `kgse_gec0=0x880fa000`
+- Every scheme on `device-b` shows the **identical** `kgse_gec0=0x880fa000`
   regardless of its own EKFC/purpose (L2-only scheme 11, 3-tuple schemes
   6/7, 5-tuple-on-"header2" schemes 2/3 all show the same GEC0). A
   per-scheme, per-flow-content GEC value would vary with the scheme's
@@ -128,7 +128,7 @@ Read in full (not grepped). Key findings:
   *ordering rule*, not that PORT_ID necessarily lands in the ehash
   comparison key via this path at all — see §5.)
 
-## 4. `.106` live KeyGen scheme table (all 12 schemes, this session)
+## 4. `device-b` live KeyGen scheme table (all 12 schemes, this session)
 
 | Scheme | `kgse_ekfc` | Decode | `kgse_mode` | `kgse_spc` (live pkts) |
 |---|---|---|---|---|
@@ -152,7 +152,7 @@ top byte differing per scheme. Schemes 2/3 (using `IPSRC2`/`IPDST2` —
 carry real, substantial live traffic (316K–394K packets) — these are very
 plausibly the actual per-flow 5-tuple-equivalent ehash schemes for this
 port's traffic mix, using tunnel-inner fields rather than the outer header
-(worth checking whether `.106`'s live traffic on this port is genuinely
+(worth checking whether `device-b`'s live traffic on this port is genuinely
 tunneled, or whether "header 2" is simply how this particular parse profile
 labels the single IP header present). Scheme 11 (L2 fields, most traffic of
 all) is very plausibly the primary bridging/L2-classification scheme for
@@ -281,7 +281,7 @@ Configuration Compiler) source — `github.com/nxp-qoriq/fmc` @
 `5b9f4b16a864e9dfa58cdcc860be278a7f66ac18`, the exact commit this project's
 legacy NXP ASK `meta-ask/recipes-ask/fmc/fmc_git.bb` Yocto recipe pins (so this is
 provably the same tool vendor used to compile `cdx_pcd.xml` into what runs
-on `.106`). Traced `<combine>` through all three stages of FMC's own
+on `device-b`). Traced `<combine>` through all three stages of FMC's own
 pipeline:
 - `FMCPCDReader.cpp`: parses `<combine>` into a `CCombineEntry` struct
   (`offsetInFqid`, `size`, `kind` — `PORTDATA` for `portid="true"`).
@@ -312,7 +312,7 @@ further the same session found where it draws its extracted value from:
 `e_FM_PCD_KG_EXTRACT_PORT_PRIVATE_INFO`, and `fm_kg.c`'s `BuildSchemeRegs()`
 assigns `kgse_dv0 = privateDflt0` / `kgse_dv1 = privateDflt1` — the same
 "scheme default register 0/1" fields `t_FmPcdKgKeyExtractAndHashParams`
-exposes. Live-read on `.185` scheme 4: `kgse_dv0 = 0x0a0a0a0a`, `kgse_dv1 =
+exposes. Live-read on `device-a` scheme 4: `kgse_dv0 = 0x0a0a0a0a`, `kgse_dv1 =
 0x0b0b0b0b` — an exact match to this project's own mainline-derived
 `fman_keygen.c`'s `DEFAULT_HASH_KEY_IPv4_ADDR`/`DEFAULT_HASH_KEY_L4_PORT`
 RSS-fallback constants, set unconditionally for a purpose unrelated to port

@@ -15,7 +15,7 @@ Last measured 2026-10-06.
 
 | | ASK2 | NXP ASK (vendor) |
 |---|---|---|
-| Board | `.185` | `.106` |
+| Board | `device-a` | `device-b` |
 | Software (current) | VyOS image `2026.10.06-0526-rolling`, `dpaa1` `dc8591ae` (patches 0215–0219, RX buffer pool 640/CPU, RX data at 256), kernel 6.18.54-vyos | Vendor's own NXP ASK on OpenWrt (Mono 25.12.5, kernel 6.12.103) |
 | Offload proof | ehash hit counters: ~17.5M hits per unidir run, ~34M per bidir run | Kernel RX packets in the window: 1–4 per run |
 | Raw data | `/mnt/builds/ask2-review/oracle/a6-ask2-185-dc8591ae.csv` (current); earlier: `a6-ask2-185-align256.csv` (test DTB), `a6-ask2-185-bpool640.csv`, `a6-ask2-185.csv` | `/mnt/builds/ask2-review/oracle/a6-vendor-owrt-106.csv` |

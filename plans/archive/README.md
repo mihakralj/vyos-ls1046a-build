@@ -40,7 +40,7 @@ For current state, see (in order of authority):
 | `ASK2-PPPOE-OFFLOAD-PLAN-2026-10-15.md` | Exact parser probe, F-260/F-261/F-262, rig and fragmentation history | Active PPPoE plan holds remaining acceptance and missing vendor features; normal PPPoE no longer gated on soft parser |
 | `ASK2-IPSEC-OFFLOAD-PLAN-2026-10-15.md` | Original Tier 1/2 draft | Preserves the superseded CC-leaf, per-feature CLI and transport-mode scope proposals; current IPsec draft follows ehash and master-plan scope |
 | `ask2-wireguard-plan.md` | Completed WireGuard software-throughput work: baseline, stage -1 lockdep finding, patches 4011/056/057/4016, E1/E2, P2b-1 results, conntrack-hook analysis | Work done and shipped (`tx_lanes=3`); remaining items folded into `plans/ASK2-WIREGUARD-FASTPATH-PLAN.md` |
-| `ask2-wireguard-matrix-106-vs-185.md` | 2026-10-12/13 nine-cell WireGuard matrix, `.106` vs `.185` (image 2243) | Completed measurement record; re-run on the shipping image is an open task in the active WireGuard plan |
+| `ask2-wireguard-matrix-106-vs-185.md` | 2026-10-12/13 nine-cell WireGuard matrix, `device-b` vs `device-a` (image 2243) | Completed measurement record; re-run on the shipping image is an open task in the active WireGuard plan |
 | `OFFLOAD-CAPABILITY-PLAN-2026-10-15.md` | Exact pre-consolidation capability plan: vendor `.110` verification, shipped routed/NAT/policer/VLAN records (retired CC-leaf+HMTD path, freeze root cause), original build order | Active `OFFLOAD-CAPABILITY-PLAN.md` keeps remaining capabilities only |
 | `CC-ACL-OFFLOAD-PLAN-2026-10-15.md` | Exact pre-consolidation ACL plan: Phase 0, the CC match-walker root-cause hunt, `0193`, Phase 1 (`0194`, verified 2026-09-06) | Active `CC-ACL-OFFLOAD-PLAN.md` keeps the open Phase 2 drop ACL |
 | `DUAL-DATAPLANE-2026-10-15.md` | Exact v1.6 dual-dataplane plan: evidence base, M0–M2 results, CC-tree vs ehash re-litigation, original M0–M8 graph, superseded `offload ask` CLI | Active `DUAL-DATAPLANE.md` keeps the binding runtime/CLI contract |
@@ -81,19 +81,19 @@ For current state, see (in order of authority):
 | `ASK2-NAT-OFFLOAD-PLAN.md` | NAT44/NAT66 hardware offload task plan (T-M6-7) | Shipped — NAT44+NAT66 SHIPPING default-on, all gates PASS (2026-09-05) |
 | `ASK2-F195-PROGRESS-REPORT.md` | F-195 resolver diagnosis progress report | Dated snapshot (2026-08-15), folded into master plan's F-195/F-197 narrative (2026-09-05) |
 | `ask2-code-review.md` | 2026-08-05 code review | Historical churn record (multi-round self-correction banners); findings tracked in master plan defect register (2026-09-05) |
-| `NXP-106-ORACLE-VALIDATION-PLAN.md` | `.106` vendor-stack oracle validation (Phase 0-3) | All phases executed 2026-08-01; successor is the still-live `NXP-106-DEEP-DIVE-PLAN.md` (2026-09-05) |
+| `NXP-106-ORACLE-VALIDATION-PLAN.md` | `device-b` vendor-stack oracle validation (Phase 0-3) | All phases executed 2026-08-01; successor is the still-live `NXP-106-DEEP-DIVE-PLAN.md` (2026-09-05) |
 | `SOFT-PARSER-PPPOE.md` | 2026-07-14 soft-parser PPPoE roadmap stub | Superseded by full design specs (`specs/ask2-soft-parser-lcv-scheme-select.md` et al.); host-sequencing question closed (2026-09-05) |
-| `PERFORMANCE-BENCHMARKS.md` | `.185 ↔ .106` benchmark record | Self-declared SUPERSEDED — predates current harness/F-198…F-203 work; `.106` no longer an active harness endpoint (2026-09-05) |
+| `PERFORMANCE-BENCHMARKS.md` | `device-a ↔ device-b` benchmark record | Self-declared SUPERSEDED — predates current harness/F-198…F-203 work; `device-b` no longer an active harness endpoint (2026-09-05) |
 | `OFFLOAD-CAPABILITIES.md` | 2026-08-05 silicon-verified capability inventory (v2.1) | Dated snapshot; superseded by the actively cross-referenced `OFFLOAD-CAPABILITY-PLAN.md` (2026-10-15) |
 | `TRAFFIC-HARNESS.md` | LXC CT201/CT202 board-as-gateway traffic harness | Self-declared SUPERSEDED — retired topology; current standard is `ASK2-PERFORMANCE-TEST-HARNESS.md` (2026-09-05) |
-| `ASK1-VS-ASK2-TESTS.md` (+ gitignored `ASK1-VS-ASK2-TESTS/`) | ASK 1.0 `.110` vs ASK2 `.185` comparative harness (heidi/HELGA) | `.110` gone; replaced by the dell rig (`bin/testrig-combo-matrix.sh`) and the `.106` vendor comparison in `ASK2-REWRITE-PLAN.md` E3 (2026-10-05) |
+| `ASK1-VS-ASK2-TESTS.md` (+ gitignored `ASK1-VS-ASK2-TESTS/`) | ASK 1.0 `.110` vs ASK2 `device-a` comparative harness (heidi/HELGA) | `.110` gone; replaced by the dell rig (`bin/testrig-combo-matrix.sh`) and the `device-b` vendor comparison in `ASK2-REWRITE-PLAN.md` E3 (2026-10-05) |
 | `ASK2-PRODUCTION-ARCHITECTURE.md` | 2026-08-11 course-correction to a production architecture | Landed/re-planned in the master plan; the 2026-10-03 rewrite review replaces its vendor-difference inventory (2026-10-05) |
 | `ASK2-VLAN-REARCH.md` | CC-leaf → NADEN → HMTD VLAN path ("Option A") | Superseded by the inline FE-VM VLAN path, silicon-validated with patches 0215–0218 (2026-10-05) |
 | `ASK2-VLAN-REARCH-EXECUTION.md` | IPv6 VLAN execution plan on the CC/HMTD path | Superseded together with `ASK2-VLAN-REARCH.md` (2026-10-05) |
 | `CC-TREE-REBUILD-PLAN.md` | `cc_test` CC-tree rebuild track (F-159–F-162) | Closed as architecturally broken 2026-08-05; CC match walker absent in 210.10.1 per `CC-ACL-OFFLOAD-PLAN.md` (2026-10-05) |
 | `EHASH-DUAL-FIX-VERIFICATION-PLAN.md` | 2026-08-07 plan to reach the first genuine ehash HIT | Both defects fixed; M3 HIT gate passed 2026-08-12 (2026-10-05) |
 | `MODULE-INVENTORY.md` | Delivered/planned module inventory (v2.1, 2026-08-05) | Stale; master plan status tables and `arch/fman-function-inventory.md` are maintained (2026-10-05) |
-| `NXP-106-DEEP-DIVE-PLAN.md` | `.106` vendor deep-dive phases A–C | Answered 2026-08-11 (`arch/fman-fe-ehash.md`); oracle method continues in `ASK2-REWRITE-PLAN.md` Phase 0 (2026-10-05) |
+| `NXP-106-DEEP-DIVE-PLAN.md` | `device-b` vendor deep-dive phases A–C | Answered 2026-08-11 (`arch/fman-fe-ehash.md`); oracle method continues in `ASK2-REWRITE-PLAN.md` Phase 0 (2026-10-05) |
 | `PATCH-FOLD-CAMPAIGN-PLAN.md` | Patch provenance review + fold proposal (2026-08-29) | Executed 2026-08-29/30; authority stays `TA-2026-07-18-002-patch-architecture.md` (2026-10-05) |
 | `TF-2026-07-18-001-function-inventory.md` | Dated static-analysis finding on function inventory | Superseded statements; inventory maintained in `arch/fman-function-inventory.md` (2026-10-05) |
 | `ZC-RX-SCOPE.md` | True-ZC AF_XDP RX scope brief | Resolved 2026-06-10; follow-on work in `VPP-AFXDP-ZC-FULLSPEED.md` (2026-10-05) |

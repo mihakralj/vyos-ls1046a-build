@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # DPAA1 Driver Modernization for LS1046A
 
 **Target:** `mihakralj/vyos-ls1046a-build` → `specs/dpaa1-afxdp-modernization-spec.md`
@@ -65,7 +67,7 @@ The Notes column below carries the patch reference, commit SHA, and one-line out
 
 **Bottom line:** the driver core is done and dut-validated; the FMan PCD subsystem landed (the M3-3b CC wedge is cured, the M3-3c/d productive paths underpinned), and all four HW-offload milestones (CC, HM, Policer, CEETM) have shipped. What remains is lab measurement — the functional datapath wire tests and the literal throughput numbers via the §8 harness — plus one deliberately-deferred destructive test (the policer flood-crash half of BUG 3b) and DEFECT B documented as an LS1046A 8-channel CEETM silicon limitation. No additional *architectural* work is required; the M0 ops abstraction and capability layer already accommodate every remaining consumer.
 
-**Operator-visible non-issue noted on the eth0/eth1/eth2 management LAN:** three RJ45 ports DHCP-active on the same `192.168.1.0/24` switch produce martian-source storms. VyOS config / cabling issue, NOT a driver regression. Fix: leave only eth0 plugged in or `set interfaces ethernet ethN address dhcp` on a single port.
+**Operator-visible non-issue noted on the eth0/eth1/eth2 management LAN:** three RJ45 ports DHCP-active on the same `198.18.41.0/24` switch produce martian-source storms. VyOS config / cabling issue, NOT a driver regression. Fix: leave only eth0 plugged in or `set interfaces ethernet ethN address dhcp` on a single port.
 
 ---
 
@@ -609,7 +611,7 @@ int fman_port_recover(struct fman *fm, u8 port_id);
 2. `fman_port_recover(fm, 0x10)` returns `0`; success test passes; forwarding restored on eth3.
 3. **Cold-boot between every trial** (warm reboot inherits corruption → false negatives).
 4. If Tier 1 is proven insufficient for a given corruption class, `fman_port_recover()` returns `-EAGAIN` (not a false `0`), and only then is Tier 2 characterized on serial console.
-5. The `FM_RSTC` sequence and A007273 handling are cross-checked against the NXP SDK `FM_Reset()`, silicon reference docs, and the live `.106` NXP ASK reference **before any register is written**.
+5. The `FM_RSTC` sequence and A007273 handling are cross-checked against the NXP SDK `FM_Reset()`, silicon reference docs, and the live `device-b` NXP ASK reference **before any register is written**.
 
 ---
 

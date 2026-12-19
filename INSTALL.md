@@ -13,7 +13,7 @@ Two jobs, one file. The same `.iso` image installs VyOS onto a bare LS1046A boar
 A hybrid image layout makes that dual role work. The file is a valid ISO9660 filesystem (which VyOS `add system image` mounts directly) paired with an MBR and an appended FAT32 boot partition (which U-Boot reads from USB via `fatload usb 0:2`). One artifact feeds both boot paths cleanly.
 
 > [!IMPORTANT]
-> **First-boot SSH and boot triage:** Use the serial console to [enroll your own SSH key](#ssh-access-enroll-your-own-key) before connecting the router to an untrusted network. If a boot stalls or prints unfamiliar kernel messages, check [`board/BOOT-DIAGNOSTICS.md`](board/BOOT-DIAGNOSTICS.md).
+> **First-boot SSH and boot triage:** Use a trusted management network and see [SSH access](#ssh-access). If a boot stalls or prints unfamiliar kernel messages, check [`board/BOOT-DIAGNOSTICS.md`](board/BOOT-DIAGNOSTICS.md).
 
 ---
 
@@ -267,12 +267,17 @@ reset
 
 ---
 
-## SSH Access: Enroll Your Own Key
+## SSH Access
 
-Fresh factory profiles do not trust a shared user key and do not accept SSH
-passwords. Use an isolated management network and sign in over serial for
-initial setup. Generate a key on your workstation (`ssh-keygen -t ed25519`) or
-use a key you already manage. Copy only the base64 field from its `.pub` file:
+Fresh factory profiles include the intentionally public `vanityssh@vyos` key
+and do not accept SSH passwords. The matching private key is published in
+[`vyos_sshkey.md`](https://github.com/mihakralj/vyos-ls1046a-build/blob/fc67dc9d2d6299c3dc4dd079149cf9aa3bc4b9b3/vyos_sshkey.md).
+Use an isolated management network: anyone with that published private key can
+authenticate to a factory profile.
+
+To add your own SSH key, generate one on your workstation
+(`ssh-keygen -t ed25519`) or use a key you already manage. From the serial
+console, copy only the base64 field from its `.pub` file:
 
 ```text
 configure
@@ -283,15 +288,9 @@ save
 exit
 ```
 
-Keep the serial session open and verify SSH with the new key before connecting
-an untrusted network. Change the initial console password as part of setup.
-
-> [!WARNING]
-> Upgrades preserve existing credentials. If an earlier VyOS installation still
-> authorizes `vanityssh@vyos`, treat that key as compromised. Verify a replacement
-> key first, then delete `system login user vyos authentication public-keys vanityssh@vyos`,
-> commit, and save. Remove the same key from any OpenWrt Dropbear installations
-> that trusted it. Do not reuse the old key.
+Keep the serial session open and verify SSH with the new key. Restrict management
+access to trusted networks and change the initial console password as part of
+setup. Upgrades preserve existing credentials.
 
 ---
 

@@ -18,9 +18,9 @@ Companion plan for populating the VyOS columns (`VyOS CPU path` and `VyOS HW off
 
 ## 2. Rig & Execution Rules
 
-1. **Quiet rig only:** Do **not** run any wave while `pppoe-churn-10k` or any other dataplane soak is active on `dell1`/`dell2` + DUT1 (`eth3`/`eth4`).
+1. **Quiet rig only:** Do **not** run any wave while `pppoe-churn-10k` or any other dataplane soak is active on `dell1`/`dell2` + device A (`eth3`/`eth4`).
 2. **Independent execution:** Run all waves off `dell2` + `dell1` (`RUN_ON=dell2`, detached via `bin/soak-dell2.sh`) so the Azure build VM can deallocate safely.
-3. **Cold boot before Wave 1:** Cold power-cycle DUT1 (`2026.11.29-2050-rolling` or newer `6.18.65-1-vyos`), confirm `fdo-check` `0 FAIL` and `bin/testrig-gen-tune.sh check`.
+3. **Cold boot before Wave 1:** Cold power-cycle device A (`2026.11.29-2050-rolling` or newer `6.18.65-1-vyos`), confirm `fdo-check` `0 FAIL` and `bin/testrig-gen-tune.sh check`.
 4. **S0 / S1 pairing:** Within each wave, measure **S1 (FDO engaged)** and **S0 (FDO disengaged, CPU path)** back-to-back while the topology is configured to minimize DUT config churn. Record `REPS=3` (steady window `DUR=15 s`, `OMIT=3 s`) and report the mean per the matrix convention.
 5. **HW proof gate:** Every `VyOS HW offload (ASK2)` (ASK2 in this historical record = FDO) number requires non-zero `fe_ehash_stats` / `wgfp` HW counter growth and low DUT CPU (<10% on non-WG rows; `0` kernel errors).
 
@@ -43,18 +43,18 @@ flowchart LR
 ```
 
 ### Wave 1 — Zero-Reconfig Stream Sub-Rows, PPPoE IPv6 CPU & Host-Path Traffic (~25 min)
-**Rig:** Existing 2×10G SFP+ DAC wiring (`dell1` ↔ `eth3`, `dell2` ↔ `eth4`), persistent DUT1 config.
+**Rig:** Existing 2×10G SFP+ DAC wiring (`dell1` ↔ `eth3`, `dell2` ↔ `eth4`), persistent device A config.
 
 | CSV Category | Missing Flows | Columns | How to Measure |
 |---|---|---|---|
 | `NAT44 (IPv4 NAT)` | `Up/Down · 1 stream`, `Up/Down · 8 streams` | S0 (`v1`) + S1 (`v2`) | `iperf3 -P 1` and `-P 8` over existing `nat-v4` path (`testrig-offload-quick.sh`) |
 | `NAT66 (IPv6 NAT)` | `Up/Down · 1 stream`, `Up/Down · 8 streams` | S0 + S1 | `iperf3 -P 1` and `-P 8` over existing `nat-v6` path |
-| `PPPoE` | `Up/Down · 1 stream` | S0 + S1 | `iperf3 -P 1` over existing `pppoe10` (DUT1 PPPoE address ↔ `dell2` test address) |
+| `PPPoE` | `Up/Down · 1 stream` | S0 + S1 | `iperf3 -P 1` over existing `pppoe10` (device A PPPoE address ↔ `dell2` test address) |
 | `PPPoE IPv6` | `Up`, `Down`, `Both` | S0 (`v1` only; `v2` filled) | Disengage `fdo`, run `pppoe-up-v6`/`pppoe-down-v6`/bidir via `testrig-offload-quick.sh` |
 | `Routed IPv4, VLAN to VLAN` | `Up/Down · 1 stream`, `Up/Down · 8 streams` | S0 + S1 | `iperf3 -P 1` and `-P 8` over `eth3.10 ↔ eth4.20` |
 | `Routed IPv6, VLAN to VLAN` | `Up/Down · 1 stream`, `Up/Down · 8 streams` | S0 + S1 | Same over IPv6 (VLAN 10 ↔ VLAN 20 prefixes) |
 | `Port forward over PPPoE` | `Up/Down` (`all`, `1 stream`, `8 streams`), `Both` | S0 + S1 | Add 1 temporary DNAT rule on `pppoe10` forwarding to the `dell2` test address, run `iperf3`, remove rule |
-| `Traffic to and from the router` | `TCP to router (1 & 8 streams)`, `TCP sent by router`, `Fragmented UDP, routed` | S0 (`v1`) + S1 (`v2` for frag UDP) | Run `iperf3 -s` / `-c` directly on DUT1's `eth3` address (1 & 8 streams); for `Fragmented UDP, routed`, send 2000 B UDP (`iperf3 -u -l 2000 -b 0`) across `eth3 → eth4` at MTU 1500 |
+| `Traffic to and from the router` | `TCP to router (1 & 8 streams)`, `TCP sent by router`, `Fragmented UDP, routed` | S0 (`v1`) + S1 (`v2` for frag UDP) | Run `iperf3 -s` / `-c` directly on device A's `eth3` address (1 & 8 streams); for `Fragmented UDP, routed`, send 2000 B UDP (`iperf3 -u -l 2000 -b 0`) across `eth3 → eth4` at MTU 1500 |
 
 ### Wave 2 — Packet Rate (Mpps), Latency, CPS & CPU State Limit (~45 min)
 **Rig:** Existing 2×10G DACs, Dual-TRex v3.08 (`vfio-pci` on `dell1`/`dell2`), `bin/testrig-latprobe.py`, `bin/testrig-cps.py`.
@@ -67,7 +67,7 @@ flowchart LR
 | `512 / 1518-byte packets` | `Mpps` | S0 (`v1` only; `v2` filled) | Dual-TRex `SIZES="512 1518" FLOWS="1 1024"` with `fdo` disengaged |
 | `IMIX` | `Mpps` | S0 + S1 | Dual-TRex standard IMIX profile (`64B:7, 570B:4, 1518B:1`, 1024 flows, S0 + S1) |
 | `UDP` | `One way, no loss` | S0 + S1 | Single-direction TRex NDR (`≤0.001%` loss, 1518 B & 64 B — record 1518 B Gbps per table unit) |
-| `New connections` | `Per second, p99 0.73 ms`, `Per second, max` | S0 + S1 | `bin/testrig-cps.py` (TCP SYN/ACK CPS ramp on `dell1 → dell2` through DUT1; record max CPS and p99 connect latency) |
+| `New connections` | `Per second, p99 0.73 ms`, `Per second, max` | S0 + S1 | `bin/testrig-cps.py` (TCP SYN/ACK CPS ramp on `dell1 → dell2` through device A; record max CPS and p99 connect latency) |
 | `Concurrent states` | `Max` | S0 (`v1` only; `v2` = `303104`) | `bin/testrig-flow-ladder.sh` with `fdo` disengaged to find CPU conntrack/forwarding lossless max |
 | `Latency` | `Idle`, `Full load` | S0 + S1 | `bin/testrig-latprobe.py` (X710 hardware timestamps, µs): idle (no bulk) and under 90% NDR bulk load |
 
@@ -91,7 +91,7 @@ flowchart LR
 | `WireGuard over IPv6, 4 tunnels` | `Up`, `Down`, `Both` | S1 (`v2`; `v1` filled) | `OUTER=6 TUNNELS=4 WGFP=1 bin/testrig-wireguard-multi.sh` |
 
 ### Wave 5 — Bridge IPv6 CPU, 1-Stream Bridge & VLAN-Filtering Bridge B7b (~25 min)
-**Rig:** Existing 2×10G DACs. **Reboot DUT1 cleanly after this wave** (temporary bridge tears down routed `eth3`/`eth4` addresses).
+**Rig:** Existing 2×10G DACs. **Reboot device A cleanly after this wave** (temporary bridge tears down routed `eth3`/`eth4` addresses).
 
 | CSV Category | Missing Flows | Columns | How to Measure |
 |---|---|---|---|
@@ -104,13 +104,13 @@ flowchart LR
 
 | CSV Category | Missing Flows | Columns | How to Measure |
 |---|---|---|---|
-| `IPsec AES-GCM, 1 tunnel` | `Up/Down` (`all`, `1 stream`, `8 streams`), `Both` | `v1` (CAAM crypto) | StrongSwan / `ip xfrm` AES-128-GCM tunnel between DUT1 (`eth3`↔`dell1`) or DUT1↔`dell2` (peer on faster x86 `dell1` with AES-NI so DUT1 is the bottleneck); `iperf3 -P 1` & `-P 8`, Up/Down/Both |
+| `IPsec AES-GCM, 1 tunnel` | `Up/Down` (`all`, `1 stream`, `8 streams`), `Both` | `v1` (CAAM crypto) | StrongSwan / `ip xfrm` AES-128-GCM tunnel between device A (`eth3`↔`dell1`) or device A↔`dell2` (peer on faster x86 `dell1` with AES-NI so device A is the bottleneck); `iperf3 -P 1` & `-P 8`, Up/Down/Both |
 | `IPsec AES-GCM, 4 tunnels` | `Up`, `Down`, `Both` | `v1` (CAAM crypto) | 4 parallel AES-128-GCM SAs across 4 subnets, 2 streams/tunnel (`-P 2` × 4) |
 | `IPsec + NAT-T` | `Up/Down` (`all`, `1 stream`), `Both` | `v1` (CAAM crypto) | Same with UDP-4500 encapsulation (`encap espinudp`) |
-| `IPsec IPv6` | `Up`, `Down`, `Both` | `v1` (CAAM crypto) | AES-128-GCM over IPv6 outer transport (DUT1 `eth3` ↔ `dell1` IPv6 addresses) |
+| `IPsec IPv6` | `Up`, `Down`, `Both` | `v1` (CAAM crypto) | AES-128-GCM over IPv6 outer transport (device A `eth3` ↔ `dell1` IPv6 addresses) |
 | `IPsec AES-CBC + SHA` | `Up`, `Down`, `Both` | `v1` (CAAM crypto) | `aes128-sha256` ESP tunnel (verifies CAAM AEAD vs split cipher+HMAC path) |
-| `OpenVPN, UDP` | `Up`, `Down`, `Both` | `v1` | VyOS `interfaces openvpn vtun0` UDP AES-128-GCM between DUT1 and `dell1` |
-| `OpenVPN, DCO` | `Up`, `Down`, `Both` | `v1` *(if `ovpn-dco` shipped)* | Check `modinfo ovpn_dco_v2` / `ovpn` on DUT1; if absent, mark N/A |
+| `OpenVPN, UDP` | `Up`, `Down`, `Both` | `v1` | VyOS `interfaces openvpn vtun0` UDP AES-128-GCM between device A and `dell1` |
+| `OpenVPN, DCO` | `Up`, `Down`, `Both` | `v1` *(if `ovpn-dco` shipped)* | Check `modinfo ovpn_dco_v2` / `ovpn` on device A; if absent, mark N/A |
 
 ### Wave 7 — Multi-WAN, Software Tunnels, QinQ, NAT64/NPTv6, Multicast & Services (~60 min)
 **Rig:** Existing 2×10G DACs (multi-WAN simulated via 2 VLAN WANs on `eth3.10` + `eth3.30` towards `dell1`).
@@ -122,16 +122,16 @@ flowchart LR
 | `VLAN 802.1ad (QinQ)` | `Up`, `Down`, `Both` | `v1` only | `eth3` S-tag `802.1ad` 100 / C-tag 10 ↔ `eth4` S-tag 200 / C-tag 20; verify FDO stays clean SW fallback |
 | `NAT64` | `Up`, `Down`, `Both` | `v1` only | VyOS `nat64` (Jool/Tayga if present in image; check `show version` / `jool` first) |
 | `NPTv6` | `Up`, `Down`, `Both` | `v1` only | VyOS `nat nptv6` (inside /64 ↔ translated /64), `iperf3 -V -P 8` |
-| `GRE`, `GIF (IPv6 in IPv4)`, `VXLAN`, `L2TP / PPTP` | `Up`, `Down`, `Both` each | `v1` only | Point-to-point VyOS tunnel (`tun0` GRE / SIT, `vxlan0`, `l2tp0`) between DUT1 and `dell1`, `iperf3 -P 8` |
+| `GRE`, `GIF (IPv6 in IPv4)`, `VXLAN`, `L2TP / PPTP` | `Up`, `Down`, `Both` each | `v1` only | Point-to-point VyOS tunnel (`tun0` GRE / SIT, `vxlan0`, `l2tp0`) between device A and `dell1`, `iperf3 -P 8` |
 | `Multicast routing` | `Up`, `Down`, `Both` | `v1` only | VyOS `protocols pim` / static `mroute` forwarding `239.99.0.1` (`dell1 → dell2`), `iperf3 -u -B 239.99.0.1` |
 | `Suricata IDS` | `Up`, `Down`, `Both`, `One way · IDS on/off` | `v1` only | VyOS `service ids ddos-protection` / Suricata `AF_PACKET` passive capture on `eth3` (note: IDS is CPU path; disengage FDO so traffic isn't bypassed!) |
 | `Suricata IPS (inline)` | `Up`, `Down`, `Both` | `v1` only | Suricata `NFQUEUE` inline on `eth3↔eth4` (S0 CPU path; record throughput ceiling) |
-| `DNS resolver (Unbound)` | `Queries/s` | `v1` *(note PowerDNS)* | Enable VyOS `service dns forwarding` (PowerDNS Recursor) with cached local record, run `dnsperf` / `flame` from `dell1` → DUT1's `eth3` address (note engine is PowerDNS, not Unbound) |
+| `DNS resolver (Unbound)` | `Queries/s` | `v1` *(note PowerDNS)* | Enable VyOS `service dns forwarding` (PowerDNS Recursor) with cached local record, run `dnsperf` / `flame` from `dell1` → device A's `eth3` address (note engine is PowerDNS, not Unbound) |
 
 ### Wave 8 — Physical Wiring Needed / N/A Rows (Optional)
 | CSV Category | Status | Notes |
 |---|---|---|
-| `LAGG / LACP, 2 × 1G` & `LAGG failover` | **Requires cabling** | Wire DUT1 RJ45 `eth1` + `eth2` (2× 1G) to a LACP-capable switch or 2-port 1G NIC on `dell1`/`dell2`, create VyOS `bonding bond0 mode 802.3ad`, measure Up/Down/Both + timed cable pull. |
+| `LAGG / LACP, 2 × 1G` & `LAGG failover` | **Requires cabling** | Wire device A RJ45 `eth1` + `eth2` (2× 1G) to a LACP-capable switch or 2-port 1G NIC on `dell1`/`dell2`, create VyOS `bonding bond0 mode 802.3ad`, measure Up/Down/Both + timed cable pull. |
 | `CARP through the VIP` | **N/A on VyOS** | CARP is FreeBSD/OPNsense-only. Optionally measure **VRRP through the VIP** (2-node or single-master VRRP on `eth3`/`eth4`) and append as a custom row at the bottom of the CSV (`Load CSV` supports extra rows). |
 | `Captive portal`, `Web proxy` | **N/A on VyOS** | Not built-in VyOS router services; leave blank. |
 

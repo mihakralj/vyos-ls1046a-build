@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # FE-VM action interpreter — opcode dispatch + handler island (w8648–w9520)
 
 **Status: 2026-08-25 — extends `en-exthash-lookup.asm` past the opcode fetch into the action interpreter, driven by a standalone SLEIGH-model disassembler (`decomp/tools/fman-disasm.py`) on the live board blob (`/tmp/kilo/fman-ucode-mtd3.bin`, mtd3 dump, id "210.10.1", CRC OK).**
@@ -213,7 +215,7 @@ The full-table cross-reference had not been run against this region either (flag
 
 ## 2026-09-03 (cont'd) — live silicon probing: the shipped fix re-validated, plus a real crash bug found in diagnostic tooling
 
-Everything above this point was offline blob disassembly. This section is live board work (serial console to the DUT at `192.168.1.185` via the TCP relay at `192.168.1.16:5555`, and to the OpenWrt lab peer at `192.168.1.116` via `192.168.1.16:5556` / direct SSH), done specifically to answer the question this whole document keeps circling: **does VLAN offload actually sustain on real hardware today, past the historical 5+tnums=21 ceiling?**
+Everything above this point was offline blob disassembly. This section is live board work (serial console to the DUT at `198.18.41.3` via the TCP relay at `198.18.41.100:5555`, and to the OpenWrt lab peer at `198.18.41.244` via `198.18.41.100:5556` / direct SSH), done specifically to answer the question this whole document keeps circling: **does VLAN offload actually sustain on real hardware today, past the historical 5+tnums=21 ceiling?**
 
 ### A real, reproducible kernel panic in `fman_pcd_ic_probe_show`
 
@@ -245,7 +247,7 @@ Nontrivial TCP retransmits (14,853 over 25s) but bitrate stayed flat throughout 
 
 ## 2026-09-03 (cont'd) — the vendor's actual FmPortSetFESupport source, and the free-list array read live for the first time
 
-Pivoted to the still-open "why does the vendor's identical opcode chain sustain while ASK2's freezes" question. `.116` (the OpenWrt lab peer) confirmed via `dmesg` as running **the exact same microcode** (`FMan-Controller code (ver 210.10.1)`) as `.185` — rules out a microcode/firmware difference outright; whatever the asymmetry is, it's in the driver/software layer.
+Pivoted to the still-open "why does the vendor's identical opcode chain sustain while ASK2's freezes" question. `.116` (the OpenWrt lab peer) confirmed via `dmesg` as running **the exact same microcode** (`FMan-Controller code (ver 210.10.1)`) as `device-a` — rules out a microcode/firmware difference outright; whatever the asymmetry is, it's in the driver/software layer.
 
 ### The real vendor structure, from source, not inference
 
@@ -265,7 +267,7 @@ Also confirmed vendor's own `fill_actions()` (the *routed*-flow action builder i
 
 ### Board patch 0192 — read the array live, for the first time ever
 
-Every prior session read only `fe_buffer`'s two params-page fields (`+0x54` pointer, `+0x58` depletion counter); nobody had dumped what `+0x54` points *at*. `kernel/common/patches/board/0192-fman-pcd-fe-buffer-mgmt-index-dump.patch` extends the existing `fe_buffer` debugfs show function with a read-only hex dump of the full `5+tnums`-byte array, gated on `+0x54` being non-zero (FE armed). Built via the normal CI pipeline (`dpaa1` run `33717144707`, 9m41s, patch applied clean — "Verify round-trip patch identity" raised no complaint against it), published to the `lxc200` artifact host, installed on `.185` as image `2026.09.03-0501-rolling`, board rebooted into it clean.
+Every prior session read only `fe_buffer`'s two params-page fields (`+0x54` pointer, `+0x58` depletion counter); nobody had dumped what `+0x54` points *at*. `kernel/common/patches/board/0192-fman-pcd-fe-buffer-mgmt-index-dump.patch` extends the existing `fe_buffer` debugfs show function with a read-only hex dump of the full `5+tnums`-byte array, gated on `+0x54` being non-zero (FE armed). Built via the normal CI pipeline (`dpaa1` run `33717144707`, 9m41s, patch applied clean — "Verify round-trip patch identity" raised no complaint against it), published to the `lxc200` artifact host, installed on `device-a` as image `2026.09.03-0501-rolling`, board rebooted into it clean.
 
 First live read, both armed ports, board otherwise idle:
 
@@ -346,7 +348,7 @@ Attempted a follow-up test to isolate whether the FAMILY-byte defect above is sp
 
 **What happened:** after `ricp_widen` + `install_v6`, three consecutive `probe2` reads came back byte-for-byte identical — including the timestamp bytes, which should differ per frame — proving no new frame was being captured at all, not that the composite was genuinely all-zero. Forcing fresh traffic (ping from the OpenWrt peer) didn't change the capture either. Checked port health directly: `ip -s link show eth1` showed **1413 RX errors out of 5831 packets (~24%)**, climbing, with `dmesg` flooding `net_ratelimit: N callbacks suppressed` — real, measured corruption of concurrent background traffic, exactly the mechanism F-240's own safety comment warned about (an skb built against the stale 48-byte headroom assumption once BMI's copy window is 96 bytes) but had not yet been observed to actually manifest at scale.
 
-**Root cause of the exposure-window failure**: each debugfs round-trip over the slow serial-console relay (`192.168.1.16:5555`) takes several seconds (login handshake + drain timeouts), and this experiment needed several sequential commands (`ricp_widen`, `install_v6`, three `probe2` reads, a fresh-traffic ping, a health check) before `ricp_restore` ran — the window was open for on the order of a minute or more, not the few seconds the design assumed. On a port with continuous real background broadcast traffic (mDNS/SSDP/ARP, as this eth1 segment has throughout this session), that's long enough to corrupt on the order of a thousand real frames.
+**Root cause of the exposure-window failure**: each debugfs round-trip over the slow serial-console relay (`198.18.41.100:5555`) takes several seconds (login handshake + drain timeouts), and this experiment needed several sequential commands (`ricp_widen`, `install_v6`, three `probe2` reads, a fresh-traffic ping, a health check) before `ricp_restore` ran — the window was open for on the order of a minute or more, not the few seconds the design assumed. On a port with continuous real background broadcast traffic (mDNS/SSDP/ARP, as this eth1 segment has throughout this session), that's long enough to corrupt on the order of a thousand real frames.
 
 **Restoring immediately stopped it**: `ricp_restore` brought the error count to a hard stop (1512 errors both immediately after and ~15s later, vs. climbing before) and the `net_ratelimit` spam ceased entirely. No lasting damage — this is a live, transient, fully-reversible effect, not persistent corruption, and matches the "narrow exposure window" safety design's *intent* even though this particular sequence violated it in practice.
 
@@ -365,7 +367,7 @@ One capture landed on a real IPv4 frame (traffic is sparse/bursty; several attem
 | Field | Window offset | Captured | Decoded | Correct? |
 |---|---|---|---|---|
 | FAMILY | +48 | `00` | 0x00 | **NO** (expected `CC_KEY_DUAL_FAMILY_V4`=0x80) |
-| V4_SRC | +49..+52 | `c0 a8 01 c2` | 192.168.1.194 | plausible real address |
+| V4_SRC | +49..+52 | `[redacted]` | `[redacted]` | source address withheld |
 | V4_DST | +53..+56 | `ff ff ff ff` | 255.255.255.255 | real broadcast address |
 | PROTO | +89 | `11` | 17 (UDP) | **yes** |
 
@@ -395,7 +397,7 @@ One capture landed on a real IPv4 frame (traffic is sparse/bursty; several attem
      - `kgse_gec[0] = 0x80F07B00` (was `0x80FF2004`)
    - Completely bypasses the metadata defect by utilizing the silicon's proven frame-header reading engine (which already extracts 5 of 6 fields bit-perfect).
 
-3. **2026-09-03 Live Silicon Discovery & Resolution on DUT (.185):**
+3. **2026-09-03 Live Silicon Discovery & Resolution on DUT (device-a):**
    - Live hardware captures on `2026.09.03-1835-rolling` confirmed that in AC_CC mode, GEC slot 0 emits `0x00` (silicon default register substitution `FMKG_GDV0R = 0x00`).
    - Concurrently, live captures on both IPv4 and IPv6 proved that bytes `[1..45]` are extracted **100% bit-perfect** and the absent address lane is **deterministically zero-filled in hardware** (IPv4 produces 32 zeros in `[9..40]`; IPv6 produces 8 zeros in `[1..8]`).
    - The CC-tree miss was caused entirely by `cc_pack_key_dual()` asserting `key[0] = 0x40/0x60` under `msk[0] = 0xff` while hardware emits `0x00`.

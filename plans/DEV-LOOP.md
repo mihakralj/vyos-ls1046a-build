@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # Dev-Test Loop: Fast Iteration for VyOS LS1046A
 **Version 1.1.0** · 2026-07-22
 
@@ -22,7 +24,7 @@
 
 - Reduces dev-test iteration cycle from ~60–90 min (full ISO build + flash) down to ~3 min for kernel changes and ~10–30 s for DTB or config changes.
 - Development host: Cobalt 100 Azure ARM64 VM (`arm64-runner`, Debian 12, native aarch64, 32 cores, 125 GB RAM).
-- Relay host: LXC 200 (`vyos-builder`, 192.168.1.137) serving TFTP/HTTP files on the local network.
+- Relay host: LXC 200 (`vyos-builder`, 198.18.41.5) serving TFTP/HTTP files on the local network.
 - Target device: LS1046A board (NXP LS1046A, 4× Cortex-A72, 8 GB DDR4).
 
 ```mermaid
@@ -34,14 +36,14 @@ flowchart TD
         BUILD --> SCRIPT --> STAGING
     end
 
-    subgraph LXC["LXC 200 Relay (192.168.1.137)"]
+    subgraph LXC["LXC 200 Relay (198.18.41.5)"]
         TFTP["tftpd-hpa (UDP 69)\n/srv/tftp/"]
         HTTP["Python http.server (:8080)\nfilesystem.squashfs"]
     end
 
     subgraph DUT["LS1046A board LS1046A (DUT)"]
         UBOOT["U-Boot 2025.04\n`dev_boot` / `dev_boot_live`"]
-        KERNEL["VyOS 6.18 Kernel\neth0 MGMT (192.168.1.190)"]
+        KERNEL["VyOS 6.18 Kernel\neth0 MGMT (198.18.41.188)"]
     end
 
     STAGING -.->|rsync via Tailscale| TFTP
@@ -75,7 +77,7 @@ All development occurs natively on the Cobalt 100 ARM64 VM. Build artifacts are 
 - Cobalt 100 VM includes pre-installed `aarch64-linux-gnu-gcc`, native `gcc`, `make`, `ccache`, `dtc`, `xorriso`, `rsync`, `git`, `gh`.
 - SSH verification from VM to LXC 200:
   ```bash
-  ssh -i ~/.ssh/admin_key admin@192.168.1.137 'echo ok'
+  ssh -i ~/.ssh/admin_key admin@198.18.41.5 'echo ok'
   ```
 
 ### 3.2 Seeding TFTP Relay
@@ -90,8 +92,8 @@ All development occurs natively on the Cobalt 100 ARM64 VM. Build artifacts are 
 - Interrupt U-Boot on serial console and set environment variables:
   ```
   setenv ethact fm1-mac5
-  setenv serverip 192.168.1.137
-  setenv ipaddr 192.168.1.200
+  setenv serverip 198.18.41.5
+  setenv ipaddr 198.18.41.50
   setenv bootargs "console=ttyS0,115200 earlycon=uart8250,mmio,0x21c0500 net.ifnames=0 boot=live rootdelay=5 noautologin fsl_dpaa_fman.fsl_fm_max_frm=9600 hugepagesz=2M hugepages=512 panic=60 vyos-union=/boot/2026.03.25-0531-rolling"
   setenv dev_boot 'tftp 0xa0000000 vmlinuz; tftp ${fdt_addr_r} mono-gw.dtb; tftp 0xb0000000 initrd.img; booti 0xa0000000 0xb0000000:${filesize} ${fdt_addr_r}'
   saveenv
@@ -136,7 +138,7 @@ bin/dev-build.sh iso-live /tmp/vyos-<version>-arm64.iso
 ### 4.2 U-Boot `dev_boot_live` Environment
 
 ```
-setenv dev_boot_live 'tftp ${kernel_addr_r} vmlinuz; tftp ${fdt_addr_r} mono-gw.dtb; tftp ${ramdisk_addr_r} initrd.img; setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio,0x21c0500 boot=live rootdelay=10 components noeject nopersistence noautologin nonetworking union=overlay net.ifnames=0 fsl_dpaa_fman.fsl_fm_max_frm=9600 usbcore.autosuspend=-1 fetch=http://192.168.1.137:8080/filesystem.squashfs; booti ${kernel_addr_r} ${ramdisk_addr_r}:${filesize} ${fdt_addr_r}'
+setenv dev_boot_live 'tftp ${kernel_addr_r} vmlinuz; tftp ${fdt_addr_r} mono-gw.dtb; tftp ${ramdisk_addr_r} initrd.img; setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio,0x21c0500 boot=live rootdelay=10 components noeject nopersistence noautologin nonetworking union=overlay net.ifnames=0 fsl_dpaa_fman.fsl_fm_max_frm=9600 usbcore.autosuspend=-1 fetch=http://198.18.41.5:8080/filesystem.squashfs; booti ${kernel_addr_r} ${ramdisk_addr_r}:${filesize} ${fdt_addr_r}'
 saveenv
 ```
 

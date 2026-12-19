@@ -7,7 +7,7 @@
 
 Live status updated 2026-10-15. Vendor reference: the `nxp-sdk` branch and
 original vendor source; current performance comparison uses the live NXP ASK
-DUT `.106` and ASK2 DUT `.185`.
+DUT `device-b` and ASK2 DUT `device-a`.
 
 This file holds only what is still open or still binding. The full text as of
 2026-10-09 (measured history, falsified hypotheses and dated result logs
@@ -42,13 +42,13 @@ and `plans/ASK2-VENDOR-PARITY.md`.
 - **Historical CI checkpoint:** `vyos-2026.10.09-1858-rolling` from
   `98d3deba` (CI run `37976997166`: F-263 plus the PPPoE decap MTU bound).
   It is superseded by the live 0551 image below.
-- Current comparison endpoints are `.106` (vendor) and `.185` (ASK2);
+- Current comparison endpoints are `device-b` (vendor) and `device-a` (ASK2);
   traffic path is `dell1 (.112) → DUT eth3/eth4 → dell2 (.113)`.
 
 ## Live status (2026-10-15)
 
-- ASK2 `.185`: image `2026.10.15-0551-rolling`, kernel `6.18.55-vyos`.
-- Vendor `.106`: kernel `6.12.103`; it is active and is being re-tested rather
+- ASK2 `device-a`: image `2026.10.15-0551-rolling`, kernel `6.18.55-vyos`.
+- Vendor `device-b`: kernel `6.12.103`; it is active and is being re-tested rather
   than treated as a frozen baseline.
 - An independent dell2 systemd campaign is in progress: 10 runs per board for
   16 unidirectional and 8 bidirectional routed/NAT/VLAN cells (480 attempts).
@@ -102,10 +102,10 @@ is installed and the quick routed/NAT/VLAN/PPPoE throughput cells have
 single-run hardware-proven results. Do not repeat those completed checks as a
 substitute for the pending work below:
 
-- Finish the paired 10×10 `.185`/`.106` routed/NAT/VLAN campaign; use its
+- Finish the paired 10×10 `device-a`/`device-b` routed/NAT/VLAN campaign; use its
   summary to replace provisional parity verdicts in
   `plans/ASK2-VENDOR-PARITY.md`.
-- Repeat PPPoE throughput against `.106` in the same session; repeat the
+- Repeat PPPoE throughput against `device-b` in the same session; repeat the
   PPPoE fragmentation correctness matrix on both DUTs. The old vendor
   observations are not a current same-conditions comparison.
 - Validate F-266 end-to-end through the transit harness: FIN and RST are
@@ -252,7 +252,7 @@ Emission order for a routed record:
 
 Vendor build flags: `-DSEC_PROFILE_SUPPORT -DVLAN_FILTER -DWIFI_ENABLE
 -DENABLE_EGRESS_QOS -DDPA_IPSEC_OFFLOAD` [CODE `/mnt/builds/ASK/cdx/Kbuild:7-8`].
-**No OH port is used for routed VLAN** (confirmed on the live `.106` records,
+**No OH port is used for routed VLAN** (confirmed on the live `device-b` records,
 section 4.1a). OH ports serve IPsec (oh@2) and WiFi (oh@3)
 [CODE `/mnt/builds/ASK/dpa_app/files/etc/cdx_cfg.xml:13-23`]. The 2026-09-01
 "OH ports + HM queues" qdrant entry is **wrong** for routed VLAN.
@@ -268,7 +268,7 @@ Corrections to the table above from the live records:
 - `UPDATE_TTL 0x21` carries a 4-byte DSCP word (0 when unmarked)
   [CODE `cdx_ehash.c:2120-2160`]. `STRIP_ETH_HDR 0x11` has no param.
 
-#### 4.1a Vendor reference records (byte-exact, [SILICON 2026-10-04] `.106`)
+#### 4.1a Vendor reference records (byte-exact, [SILICON 2026-10-04] `device-b`)
 
 All four records share the same header layout:
 
@@ -308,9 +308,9 @@ changed since.
 | `en_exthash_node` word_2 | `int_buf_pool_addr<<16 \| global_mem_offset (32768>>8 = 0x80)<<4 \| mask_bits` [CODE `010...patch:5932-5933,12455-12460`] | `(fe_int_buf_off>>8)<<16 \| 0x80<<4 \| mask_bits` [CODE `REF/fman/fman_pcd.c:3765-3768`] | **Same (verified)** |
 | PCD-global FE int-buf + global mem | `EN_INTERNAL_BUFF_POOL_SIZE` (32768) + `en_exthash_global_mem`, 256-aligned [CODE `010...patch:8848-8869`] | `256*128 + 256`, 256-aligned, zeroed [CODE `REF/fman/fman_pcd.c:1813-1817,1877-1912`] | **Same (verified)** |
 | Per-port FE mgmt list / params page | `FmPortSetFESupport`: pool tnums×0x100×2, mgmt list of 5+tnums, params +0x54/+0x58 [CODE `010...patch:9380-9442`] | same shape [CODE `REF/fman/fman_pcd.c:712-753`] | Same |
-| **`FMBM_RFENE`** | `NIA_ENG_FM_CTL \| NIA_FM_CTL_AC_POST_BMI_ENQ` = **`0x00000022`** whenever advanced offload is on [CODE `fm_port.c:5115-5118,1751-1758`; `fm_common.h:402,421`]. `dpa_app` always enables it [CODE `/mnt/builds/ASK/dpa_app/dpa.c:258-269`; `fm_pcd.c:1559-1582`] | **`0x00D40000`** (`QMI_ENQ \| ORDER_RESTOR`) at boot [CODE `REF/fman/fman_port.c:605`] | **DIFFERENT, vendor value confirmed live** [SILICON 2026-10-04 `.106` vendor `0x00000022` on eth3+eth4; `.185` ASK2 `0x00d40000`] |
-| **`FMBM_RCMNE`** | `NIA_ENG_FM_CTL \| NIA_FM_CTL_AC_POP_TO_N_STEP` = **`0x0000000e`** under advanced offload, else `0x2C` [CODE `fm_port.c:4843-4849` (`FM_PORT_ConfigureMuramPage`, called unconditionally from `FM_PORT_SetPCD` at `:5151`), written by `AttachPCD` `:1737-1744`; `fm_common.h:414,427`] | **`0x00000000`**, no writer at boot [SILICON 2026-10-04 `.185`] | **DIFFERENT, vendor confirmed live** [SILICON 2026-10-04 `.106` `0x0000000e`]. Note: iter-31 tested `0x2C` (the NO_IPACC value), never `0x0e` [DOC `arch/fman-fe-ehash.md:298`] |
-| **Params page `misc` (+0x40)** | `ALWAYS_ON 0x100` at init [CODE `fm_port.c:2672`] then `\|= OFFLOAD_SUPPORT_EN 0x40000000` when advanced offload is on [CODE `fm_port.c:4863-4866`; `fm_common.h:471`] | **`0x00000100`** at boot [SILICON 2026-10-04 `.185` eth3+eth4; `FMAN_PP_MISC_ALWAYS_ON` CODE `REF/fman/fman_port.c:2487,2542`] | **DIFFERENT, vendor confirmed live** [SILICON 2026-10-04 `.106` `0x40000100`]. The ref doc labels this bit "enables FE-VM offload on this port" [DOC `arch/fman-microcode-210-programming-reference.md:860`] |
+| **`FMBM_RFENE`** | `NIA_ENG_FM_CTL \| NIA_FM_CTL_AC_POST_BMI_ENQ` = **`0x00000022`** whenever advanced offload is on [CODE `fm_port.c:5115-5118,1751-1758`; `fm_common.h:402,421`]. `dpa_app` always enables it [CODE `/mnt/builds/ASK/dpa_app/dpa.c:258-269`; `fm_pcd.c:1559-1582`] | **`0x00D40000`** (`QMI_ENQ \| ORDER_RESTOR`) at boot [CODE `REF/fman/fman_port.c:605`] | **DIFFERENT, vendor value confirmed live** [SILICON 2026-10-04 `device-b` vendor `0x00000022` on eth3+eth4; `device-a` ASK2 `0x00d40000`] |
+| **`FMBM_RCMNE`** | `NIA_ENG_FM_CTL \| NIA_FM_CTL_AC_POP_TO_N_STEP` = **`0x0000000e`** under advanced offload, else `0x2C` [CODE `fm_port.c:4843-4849` (`FM_PORT_ConfigureMuramPage`, called unconditionally from `FM_PORT_SetPCD` at `:5151`), written by `AttachPCD` `:1737-1744`; `fm_common.h:414,427`] | **`0x00000000`**, no writer at boot [SILICON 2026-10-04 `device-a`] | **DIFFERENT, vendor confirmed live** [SILICON 2026-10-04 `device-b` `0x0000000e`]. Note: iter-31 tested `0x2C` (the NO_IPACC value), never `0x0e` [DOC `arch/fman-fe-ehash.md:298`] |
+| **Params page `misc` (+0x40)** | `ALWAYS_ON 0x100` at init [CODE `fm_port.c:2672`] then `\|= OFFLOAD_SUPPORT_EN 0x40000000` when advanced offload is on [CODE `fm_port.c:4863-4866`; `fm_common.h:471`] | **`0x00000100`** at boot [SILICON 2026-10-04 `device-a` eth3+eth4; `FMAN_PP_MISC_ALWAYS_ON` CODE `REF/fman/fman_port.c:2487,2542`] | **DIFFERENT, vendor confirmed live** [SILICON 2026-10-04 `device-b` `0x40000100`]. The ref doc labels this bit "enables FE-VM offload on this port" [DOC `arch/fman-microcode-210-programming-reference.md:860`] |
 | PCD "enqueue frame" NIA | `GET_NIA_BMI_AC_ENQ_FRAME()` = `FM_CTL \| AC_PRE_BMI_ENQ_FRAME` = **`0x1A`** under advanced offload, used by KG, CC, PLCR and port [CODE `fm_common.h:443-447`; `fm_kg.c:1252`; `fm_cc.c:2221`; `fm_plcr.c:139,759`] | FE ENQ word1 `0x00500002` [CODE `REF/fman/fman_pcd.c:1483,1535`]; CC result `0x28` (NO_IPACC variant) [CODE `REF/fman/fman_pcd_cc.c:124-145`] | **DIFFERENT, untested** |
 | Parser | HW parser + soft parser (TCP flags punt, TTL≤1 punt, TCP `l3r` first/last-frag bits, non-PPPoE TCP `$nia=0x4C0000` to policer on ports <9) [CODE `cdx_sp.xml:49-174`] | HW parser only; LCV split exists for F-205 [CODE `REF/fman/fman_port.c:2125-2160`] | Different |
 | KeyGen | per-protocol schemes; v4 keysize 14, v6 38, portid combine offset 16 mask 0xF [CODE `cdx_pcd.xml:98-164`] | one dual-lane GEC scheme, 46 B (50 B since F-259), EKFC written 0, `kgse_hc=0` for AC_CC [CODE `REF/fman/fman_keygen.c:650-850`] | Different design; routed and VLAN sustain, so not a lead |
@@ -347,16 +347,16 @@ changed since.
 
 Captured read-only with the same tool on both boards
 (`bin/ask-pcd-regdump.py`, `/dev/mem`) [SILICON 2026-10-04]:
-- Vendor: `.106`, nxpask 6.12.49-vyos, `cdx`/`fci` loaded, idle with no
+- Vendor: `device-b`, nxpask 6.12.49-vyos, `cdx`/`fci` loaded, idle with no
   offloaded flows.
-- ASK2: `.185`, image 2026.10.03-0526, 6.18.54-vyos, ASK engaged on
+- ASK2: `device-a`, image 2026.10.03-0526, 6.18.54-vyos, ASK engaged on
   eth3/eth4.
 
 Raw dumps: `/mnt/builds/ask2-review/vendor-regdump-106-20261004.txt` and
 `ask2-regdump-185-20261004.txt`. eth3 (BMI `0x90000`) is shown below; eth4 is
 the same pattern, except for the per-port offsets and FQIDs.
 
-| Register | Off | Vendor `.106` | ASK2 `.185` | Note |
+| Register | Off | Vendor `device-b` | ASK2 `device-a` | Note |
 |---|---|---|---|---|
 | `rcfg` | 0x00 | `0x80000000` | `0x80000000` | same |
 | `ricp` | 0x14 | `0x00050203` | `0x000e0203` | IC external-buffer offset differs: vendor 5×16 = 80 B, ASK2 14×16 = 224 B. IC internal offset (32 B) and size (48 B) are the same [CODE `REF/fman/fman_port.c:566-573`, shifts 16/8, unit 16]. Not the same as the `0x00000007` recorded 2026-08-05 [DOC ref §5.2] |
@@ -389,7 +389,7 @@ port (patch 0217), BMI discard of physical errors was added in patch 0218
 
 The ref doc's 2026-08-05 verdict that RFENE/RCMNE are "dormant for standard
 CC-tree/AC_CC setups" [DOC `arch/fman-microcode-210-programming-reference.md:652`]
-is contradicted by the vendor code path above and by the live `.106` values.
+is contradicted by the vendor code path above and by the live `device-b` values.
 That doc carries a dated correction.
 
 ## 5. Target architecture
@@ -636,7 +636,7 @@ are a small targeted set run once per image, not a matrix.
     - `netdev_max_backlog=250000`
   - Use `/sbin/ethtool` and `/sbin/sysctl`; `/sbin` is not on the admin user's
     PATH.
-- **Generator sweep result [SILICON 2026-10-04, vendor .106, vlan↔vlan v4,
+- **Generator sweep result [SILICON 2026-10-04, vendor device-b, vlan↔vlan v4,
   warm boot, tuned Dells; `gensweep-tuned.csv`]:**
   - Unidir: every config from `-P 1 -Z` to `-P 16 -Z` gives 9.372–9.378 Gbps,
     with sender CPU 5–9 %. One `-Z` stream already reaches line rate.
@@ -657,7 +657,7 @@ are a small targeted set run once per image, not a matrix.
   10.99.1.0/24 → eth4 only, so the reverse leg of port→port bidir is routed.
   Configure ASK2 identically before comparing.
 
-**Vendor TCP thresholds** [SILICON 2026-10-04, vendor `.106` nxpask
+**Vendor TCP thresholds** [SILICON 2026-10-04, vendor `device-b` nxpask
 6.12.49, warm boot, tuned Dells; `oracle/baseline-iperf3Z.csv`]:
 
 - Values are steady Gbps, the median of 3 runs (min–max).

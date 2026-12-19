@@ -1,7 +1,9 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK 1.0 vs ASK2 — Comparative Test Suite
 
 Status: operational harness + test runner (2026-08-24). Boards: `.110` (ASK 1.0, OpenWrt
-"Mono" with cdx.ko + cmm) and `.185` (ASK2, VyOS with ask.ko + fman_pcd). Runner:
+"Mono" with cdx.ko + cmm) and `device-a` (ASK2, VyOS with ask.ko + fman_pcd). Runner:
 `bin/verify-ask1-vs-ask2.sh`.
 
 ## Harness topology
@@ -12,11 +14,11 @@ No route flapping is needed during a run — both lanes are always live.
 
 ```mermaid
 flowchart LR
-    subgraph heidi [heidi 192.168.1.15]
+    subgraph heidi [heidi 198.18.41.63]
         H1[10.99.1.15 - ASK2-lane src]
         H2[10.99.11.15 - ASK1-lane src]
     end
-    subgraph DUT185 [.185 VyOS ASK2]
+    subgraph DUT185 [device-a VyOS ASK2]
         A3[eth3 10.99.1.185]
         A4[eth4 10.99.2.185]
     end
@@ -24,7 +26,7 @@ flowchart LR
         B3[eth3 10.99.1.110]
         B4[eth4 10.99.2.110 + 10.99.60.110]
     end
-    subgraph HELGA [HELGA 192.168.1.16 Windows]
+    subgraph HELGA [HELGA 198.18.41.100 Windows]
         G1[10.99.2.16 - ASK2-lane dst]
         G2[10.99.12.16 - ASK1-lane dst]
     end
@@ -32,7 +34,7 @@ flowchart LR
     H2 -- 10G fabric --> B3
     A4 -- 10G fabric --> G1
     B4 -- 10G fabric --> G2
-    A1[.185 eth1 10.99.60.185] --- B1[.110 eth4 10.99.60.110]
+    A1[device-a eth1 10.99.60.185] --- B1[.110 eth4 10.99.60.110]
 ```
 
 | Path | src → dst | gateway | iperf3 server |
@@ -55,7 +57,7 @@ flowchart LR
   the sysfs file is the reliable toggle.
 - `.110` observability: `/proc/fqid_stats/pcd/{eth3,eth4}/<fqid>` (frame/byte counts),
   `/proc/fci` (FCI message counters), `/sys/class/vwd/vwd0/vwd_debug_stats`.
-- `.185` observability: `sudo ynl --family ask --dump dump-flows --output-json`
+- `device-a` observability: `sudo ynl --family ask --dump dump-flows --output-json`
   (per-flow packets/bytes + `offloaded`), `conntrack -L | grep HW_OFFLOAD`, `pcd-snapshot`.
 
 ## What differs, and how each test exposes it
@@ -63,7 +65,7 @@ flowchart LR
 1. **Automatic HW flow offload from conntrack (ASK2) vs daemon-driven cdx (ASK1).**
    ASK2 installs ehash flows from the nft flowtable (`offload hardware`) with no userspace
    process; ASK1 requires cmm watching conntrack and programming cdx. Test: `offload-evidence`
-   + `throughput` — dump-flows shows `offloaded:1` with per-flow silicon counters on `.185`;
+   + `throughput` — dump-flows shows `offloaded:1` with per-flow silicon counters on `device-a`;
    on `.110` the vwd/fqid stats show whether any packet ever took the fast path.
 2. **Per-flow hardware counters with byte-exact silicon match (ASK2, T-M8-3 proven).**
    `offload-evidence ask2` prints per-direction packet totals that grow with traffic and
@@ -100,8 +102,8 @@ All iperf3 runs use `-P N` (multi-core parallel streams) and `--bidir`. Raw JSON
 
 ## Why ASK2 CPU is ~20x ASK1 (root cause, 2026-08-24)
 
-Both dataplanes forward in silicon (kernel `rx packets`/`tx packets` ≈ 0 on `.185`), yet
-`.185` sits at 2.3–3.0 %/core and `.110` at 0.1–0.2 %/core. Root cause:
+Both dataplanes forward in silicon (kernel `rx packets`/`tx packets` ≈ 0 on `device-a`), yet
+`device-a` sits at 2.3–3.0 %/core and `.110` at 0.1–0.2 %/core. Root cause:
 
 **ASK2's FMan-HIT frames still generate QMan TX-confirmation frame descriptors that the
 mainline `fsl_dpa` driver dequeues and frees per-packet in `dpaa_tx_conf()` (NAPI/softirq).**
@@ -110,7 +112,7 @@ no confirmation and no kernel callback.
 
 Evidence (`ethtool -S`, full-rate load):
 
-| counter | ASK2 `.185` | ASK1 `.110` |
+| counter | ASK2 `device-a` | ASK1 `.110` |
 |---|---|---|
 | kernel `rx packets` total | ~0 | ~0 |
 | kernel `tx packets` total | ~116 | ~4,224 |
@@ -138,10 +140,10 @@ CPU toward ASK1's ~0.1 %.
 
 Methodology: `bin/verify-ask1-vs-ask2.sh sustained <lane> 8 60` — iperf3 `-P 8 --bidir`
 (16 data flows), 60 s, MTU 1500, both DUTs on `performance` governor at 1600 MHz, DUT CPU
-sampled over the steady-state window (t=10 s..57 s), conntrack flushed on `.185` first.
+sampled over the steady-state window (t=10 s..57 s), conntrack flushed on `device-a` first.
 ASK1 `.110` ran with `vwd_fast_path_enable=1` (as shipped).
 
-| metric | ASK2 (.185) | ASK1 (.110) |
+| metric | ASK2 (device-a) | ASK1 (.110) |
 |---|---|---|
 | aggregate throughput | 14.47 Gbit/s (7.24 + 7.23) | 14.17 Gbit/s (7.09 + 7.08) |
 | steady-state CPU per core | 2.3–3.0 % | 0.1–0.2 % |
@@ -164,7 +166,7 @@ switch-side confirmation and a maintenance window.
 
 ## First-run results (2026-08-24, P=4, 10 s)
 
-| metric | ASK2 lane (.185) | ASK1 lane (.110) |
+| metric | ASK2 lane (device-a) | ASK1 lane (.110) |
 |---|---|---|
 | aggregate throughput (sent+recv) | 7.25 + 7.23 Gbit/s | 7.13 + 7.11 Gbit/s |
 | DUT CPU during run | 98 % on all 4 cores | 41–63 % per core |
@@ -178,7 +180,7 @@ Open items to track down (ASK2 team):
   BMI/PCD/ehash silicon state was the cause, not a regression. Post-boot both directions
   HIT (eth3-ingress 7.6M pkts / eth4-ingress 1.67M pkts, 18/18 flows hw_offloaded) and
   steady-state DUT CPU drops to ~2.5–3 % (98 % pre-fix). Methodology note: always cold-boot
-  `.185` before offload tests; short iperf3 runs show inflated CPU from the SW warmup tail
+  `device-a` before offload tests; short iperf3 runs show inflated CPU from the SW warmup tail
   while fresh flows install — sample late-window CPU or run ≥30 s.
 - ASK1 (cdx/cmm) never took the fast path for routed eth3↔eth4 flows on this topology —
   plausible (PCD compiled for boot-time bridge/wan topology), but worth a cmm-eligibility

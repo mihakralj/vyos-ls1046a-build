@@ -1,7 +1,7 @@
 # ASK2 vs NXP ASK: offload feature parity
 
-**Live status (2026-10-15).** `.185` runs ASK2 image
-`2026.10.15-0551-rolling` (`6.18.55-vyos`); `.106` runs the NXP ASK vendor
+**Live status (2026-10-15).** `device-a` runs ASK2 image
+`2026.10.15-0551-rolling` (`6.18.55-vyos`); `device-b` runs the NXP ASK vendor
 image (`6.12.103`). The earlier one-run-per-cell comparison showed the two
 boards' unidirectional throughput shifting together by about one MSS-sized
 step. That is evidence of a rig-level shift, not evidence that ASK2 regressed.
@@ -34,9 +34,9 @@ from 10 s. "eth3→eth4" is dell1 → DUT eth3 → DUT eth4 → dell2 and "eth4�
 is the reverse, so each port is measured as ingress and as egress; each is one
 client. "bidir" is one client with `iperf3 --bidir` (8 streams each way, both
 directions' streams connect before data flows); Gbit/s is the sum of both
-directions. NXP ASK is `.106`, ASK2 is `.185`. Every cell is checked as
+directions. NXP ASK is `device-b`, ASK2 is `device-a`. Every cell is checked as
 hardware-forwarded (per-record hit counts on ASK2, frames that never reach the
-kernel on `.106`). Dates are 2026. "—" means not offloaded.
+kernel on `device-b`). Dates are 2026. "—" means not offloaded.
 
 A cell holding two numbers is written `v4 <Gbit/s> / v6 <Gbit/s>`: the label
 always comes before its number, so `v4 9.28 / v6 9.15` is IPv4 9.28 and IPv6
@@ -52,7 +52,7 @@ are provisional and superseded by the same-session campaign.
 ### Same-conditions vendor re-test (2026-10-15)
 
 The 0551 one-way numbers came out about 1.3 % below the earlier ASK2 batches
-(9.41 → 9.28, 9.28 → 9.15) on every cell, so `.106` was re-run back to back
+(9.41 → 9.28, 9.28 → 9.15) on every cell, so `device-b` was re-run back to back
 with the same harness and cells (`oracle/quick-106-retest-uni-2100.csv`,
 `oracle/quick-106-retest-bidir-2111.csv`). The vendor dropped by the same step,
 so the shift is the rig (the known MSS level step), not ASK2. One run per cell;
@@ -85,7 +85,7 @@ comparison by the active paired campaign.
 
 64 B rows use `testrig-pktgen.sh` (single primed flow).
 
-| Feature | Direction | NXP ASK (.106) | ASK2 (.185, 0551) | Verdict |
+| Feature | Direction | NXP ASK (device-b) | ASK2 (device-a, 0551) | Verdict |
 |---|---|---|---|---|
 | Routed | eth3→eth4 | v4 9.28 / v6 9.15 | v4 9.28 / v6 9.27 | provisional PASS (1 run) |
 | Routed | eth4→eth3 | v4 9.40 / v6 9.15 | v4 9.29 / v6 9.15 | provisional FAIL v4 (−1.2 %); campaign pending |
@@ -107,7 +107,7 @@ eth4) is not measured. VLAN↔port bidir is strip tag in one direction and add
 tag in the other at the same time; both boards lose frames at the MAC receive
 FIFO on this traffic mix, which caps both near 13 Gbit/s.
 
-| Feature | Direction | NXP ASK (.106) | ASK2 (.185, 0551) | Verdict |
+| Feature | Direction | NXP ASK (device-b) | ASK2 (device-a, 0551) | Verdict |
 |---|---|---|---|---|
 | Strip tag (VLAN in, untagged out) | eth3→eth4 | v4 9.38 / v6 9.13 | v4 9.26 / v6 9.13 | provisional FAIL v4 (−1.3 %); campaign pending |
 | Add tag (untagged in, VLAN out) | eth4→eth3 | v4 9.26 / v6 9.13 | v4 9.26 / v6 9.14 | provisional PASS (1 run) |
@@ -121,14 +121,14 @@ FIFO on this traffic mix, which caps both near 13 Gbit/s.
 
 ## PPPoE
 
-The vendor session is a runtime `pppd` client on `.106` eth3 named `pppoe10`
+The vendor session is a runtime `pppd` client on `device-b` eth3 named `pppoe10`
 against a second `pppoe-server` in dell1's `n106` namespace
 (`bin/testrig-pppoe-vendor.sh up|down|status`). Same credentials, concentrator
 addresses (10.99.50.1 / `fd99:50::1`) and route layout as the ASK2 session, so
 both boards see identical traffic. RPS is set on dell1's DUT-facing NIC for
 both boards (that NIC cannot RSS-hash PPPoE frames).
 
-| Feature | Direction | NXP ASK (.106) | ASK2 (.185, 0551) | Verdict |
+| Feature | Direction | NXP ASK (device-b) | ASK2 (device-a, 0551) | Verdict |
 |---|---|---|---|---|
 | PPPoE decap (PPPoE in on eth3, plain IP out on eth4) | eth3→eth4 | v4 9.28 / v6 9.11 | v4 9.25 / v6 9.11 | provisional only; not same-session |
 | PPPoE encap (plain IP in on eth4, PPPoE out on eth3) | eth4→eth3 | v4 9.23 / v6 9.14 | v4 9.23 / v6 9.10 | provisional only; not same-session |
@@ -156,7 +156,7 @@ first fragment's UDP header is all zeros, so the UDP layer rejects every
 datagram (0 of 6000 intact, v4 and v6). ASK2 previously delivered 6000/6000
 intact; re-verify on 0551.
 
-| Case | NXP ASK (.106) | ASK2 (.185, 0551) | Verdict |
+| Case | NXP ASK (device-b) | ASK2 (device-a, 0551) | Verdict |
 |---|---|---|---|
 | Control, 1000 B IP packet (no fragmentation), v4 and v6 | offloaded | pending | pending |
 | IPv4, DF clear, warm flow | hardware; **0 of 6000 intact** | pending (prev 6000/6000) | pending |
@@ -236,7 +236,7 @@ transmit worker lands on a different CPU with each new `wg0`, so a single
 tunnel is bimodal; the figure is the median of the reps). Run with
 `bin/wg-parity.sh 106|185` and build the table with `bin/wg-parity-table.py`.
 
-| Tunnel on | Direction | NXP ASK (.106) | ASK2 (.185, 0551) | Verdict |
+| Tunnel on | Direction | NXP ASK (device-b) | ASK2 (device-a, 0551) | Verdict |
 |---|---|---|---|---|
 | eth3 | up (DUT encrypts) | v4 1.39 / v6 1.27 | pending | pending |
 | eth3 | down (DUT decrypts) | v4 1.21 / v6 1.22 | pending | pending |
@@ -289,7 +289,7 @@ must be re-measured with `bin/testrig-compare.sh` / `bin/testrig-cps.py`.
 With `offload_delay_ms=0` every flow is offloaded from its first packet and the
 hardware swallows the FIN/RST, so a short TCP flow that ends while offloaded
 never lets its close reach conntrack. Measured with 300 sequential 20 KB TCP
-connections (`shortconn.py`): on `.185` at delay 0 all 300 entries stay
+connections (`shortconn.py`): on `device-a` at delay 0 all 300 entries stay
 `ESTABLISHED` (~7,300 s timeout) 125 s after the run; the vendor lets the close
 reach conntrack (286 `TIME_WAIT`, ages out in ~2 minutes). The same lingering
 happens for any long flow that ends while offloaded; the old start delay only
@@ -335,7 +335,7 @@ FAIL stays open.
    (`status.json` in the run directory above). Review missing/non-HW pairs,
    then publish paired means, uncertainty, and strict per-cell verdicts from
    its summary; replace this document's provisional rows with those values.
-2. Re-run PPPoE throughput against `.106` in the same session with
+2. Re-run PPPoE throughput against `device-b` in the same session with
    `pppoe10` up and RPS on dell1. Run the PPPoE fragmentation matrix on both
    boards. The current campaign does not include PPPoE.
 3. Validate F-266 end-to-end with the shortconn transit harness: establish and

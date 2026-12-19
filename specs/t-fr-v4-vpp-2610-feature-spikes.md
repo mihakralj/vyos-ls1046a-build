@@ -9,7 +9,7 @@ Evaluated by source inspection of FDio VPP `stable/2610` (`69027bb0929940ae153b3
 - **What it does:** Software Toeplitz RSS classifier and worker-thread handoff node (`soft_rss.h`, `node.c`). Includes an explicit ARM64 NEON indirection table path (`#if defined(__aarch64__) uint8x16x4_t reta_neon;`) and up to 4 custom match rules per IPv4/IPv6.
 - **Relevance to LS1046A (P6 multi-worker limit):** DPAA1 `af_xdp` zero-copy currently binds a single RX queue per port (P6), leaving extra VPP worker cores idle on single-port ingress. `soft-rss` lets one RX thread fan frames out across 2–3 worker cores by L3/L4 Toeplitz hash with NEON acceleration.
 - **Cost / risk:** Cross-core frame handoff (`vlib_buffer_enqueue_to_thread`) adds L2 cache-line bouncing on Cortex-A72; on 4 cores (1 main + 3 workers, or 1 main + 1 RX + 2 workers), net throughput gain must beat single-worker direct processing under multi-flow load.
-- **Decision:** **GO (benchmark after `T-FR-V3` passes).** Keep disabled by default in `startup.conf.j2`; run an A/B throughput + CPU measurement on DUT2 (1 worker vs `soft-rss` across 2–3 workers) before deciding whether to expose it in VyOS VPP config.
+- **Decision:** **GO (benchmark after `T-FR-V3` passes).** Keep disabled by default in `startup.conf.j2`; run an A/B throughput + CPU measurement on device B (1 worker vs `soft-rss` across 2–3 workers) before deciding whether to expose it in VyOS VPP config.
 
 ---
 

@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # PR14z22 — diagnose CC key mismatch on M2 acceptance gate
 
 ## State at 2026-05-23 20:00Z (post PR14z21)
@@ -5,7 +7,7 @@
 PR14z20 (revert of KGSE_MODE NIA-RMW) deployed via CI run 26341257545,
 ISO downloaded with `gh run download` (publish gated to `main`), staged at
 `lxc200:/srv/tftp/iso/latest-ask.iso`, installed via
-`add system image http://192.168.1.137:8080/iso/latest-ask.iso` and
+`add system image http://198.18.41.5:8080/iso/latest-ask.iso` and
 booted as Default.
 
 Live-silicon regdump captured DURING iperf3 -P 8 -t 10 confirms:
@@ -130,7 +132,7 @@ This document is committed as a checkpoint. Next session should:
 
 ISO built with patch `0053-diag-cc-miss-drop.patch` (commit `ae9b46c` on
 `origin/ask20`). Deployed via `add system image
-http://192.168.1.137:8080/iso/latest-ask.iso`, booted as Default.
+http://198.18.41.5:8080/iso/latest-ask.iso`, booted as Default.
 M2 gate (`bin/verify-ask-flow-offload.sh DURATION=20 PARALLEL=8`) executed.
 
 ### Result

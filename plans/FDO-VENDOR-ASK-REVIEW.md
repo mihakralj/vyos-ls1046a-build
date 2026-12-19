@@ -1,6 +1,8 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # NXP ASK mono-1.2.2 review: recommendations for FDO (formerly ASK2)
 
-Review date 2026-10-27/28. Vendor source: `we-are-mono/ASK`, local `/mnt/builds/ASK` at `edb9184` (tag `mono-1.2.2`, 2026-10-24), compared against `mono-1.0.7` (`38e212f`, 2026-09-13). Live reference: DUT2 `root@192.168.1.70` running Mono OpenWrt 25.12.6 with NXP ASK `mono-1.2.1` (`c229b43`). FDO state: branch `dpaa1` at `20b841e9`, kernel tree `work/linux-6.18.57`, `kernel/fdo/oot-modules/fdo/`, `bin/kernel-fixups/`.
+Review date 2026-10-27/28. Vendor source: `we-are-mono/ASK`, local `/mnt/builds/ASK` at `edb9184` (tag `mono-1.2.2`, 2026-10-24), compared against `mono-1.0.7` (`38e212f`, 2026-09-13). Live reference: device B `root@198.18.41.66` running Mono OpenWrt 25.12.6 with NXP ASK `mono-1.2.1` (`c229b43`). FDO state: branch `dpaa1` at `20b841e9`, kernel tree `work/linux-6.18.57`, `kernel/fdo/oot-modules/fdo/`, `bin/kernel-fixups/`.
 
 This document is a review with recommendations. It does not replace [`FDO-MASTER-PLAN.md`](FDO-MASTER-PLAN.md) as the task queue; recommendations accepted here should be absorbed there as task IDs.
 
@@ -132,7 +134,7 @@ Vendor finding. The microcode fragments a packet that exceeds the entry's MTU (I
 
 FDO state. F-262 (`bin/kernel-fixups/F_262.py`) configures the fragmenter with `frag_options` `0x000c`, a dedicated 2048 × 2048-byte BMan pool, ENQUEUE MTU and pool, `05 PREEMPTIVE_CHECKS`, and the receive-port register triple (params page misc `|= 0x40000000`, `FMBM_RCMNE = 0x0e`, `FMBM_RFENE = 0x22`). `fdo_flow_offload.c:2265-2278` installs the MTU check for IPv4 and, unless `ipv6_hw_frag=0`, for IPv6.
 
-The vendor's claim does not hold for FDO. On 2026-10-15 `bin/testrig-pppoe-frag.py` sent 6,000 UDP datagrams of 1500-byte IP into the 1492 PPPoE session through each DUT and counted datagrams the receiving socket accepted, which requires a valid UDP checksum over the whole payload (2026-10-15; the raw result files are not in the repository). FDO (.185, image 2026.10.14-0217) fragmented in hardware and delivered 6,000/6,000 for IPv4 DF-clear and 6,000/6,000 for IPv6, with the FMan frag-info counters showing two fragments per datagram. The vendor build on .106 at the time also fragmented in hardware, but the first fragment's UDP header was all zeros: IP reassembly succeeded and UDP rejected 5,999–6,000 of 6,000 (IPv4) and all 6,000 (IPv6). The current vendor `cdx_init_frag_module()` (`cdx/cdx_ehash.c:3315`) seeds a 512-buffer pool of `dpa_bp_size(NULL)` bytes with the same `frag_options`, so the pool, the buffer layout or the SDK receive path are the likely differences. None is proven.
+The vendor's claim does not hold for FDO. On 2026-10-15 `bin/testrig-pppoe-frag.py` sent 6,000 UDP datagrams of 1500-byte IP into the 1492 PPPoE session through each DUT and counted datagrams the receiving socket accepted, which requires a valid UDP checksum over the whole payload (2026-10-15; the raw result files are not in the repository). FDO (device-a, image 2026.10.14-0217) fragmented in hardware and delivered 6,000/6,000 for IPv4 DF-clear and 6,000/6,000 for IPv6, with the FMan frag-info counters showing two fragments per datagram. The vendor build on device-b at the time also fragmented in hardware, but the first fragment's UDP header was all zeros: IP reassembly succeeded and UDP rejected 5,999–6,000 of 6,000 (IPv4) and all 6,000 (IPv6). The current vendor `cdx_init_frag_module()` (`cdx/cdx_ehash.c:3315`) seeds a 512-buffer pool of `dpa_bp_size(NULL)` bytes with the same `frag_options`, so the pool, the buffer layout or the SDK receive path are the likely differences. None is proven.
 
 Two limits remain on the FDO side. The evidence covers only 1500-byte packets into a 1492 path. And IPv6 fragments reuse identification values under concurrency (2026-10-09, [`FDO-PPPOE-OFFLOAD-PLAN.md`](FDO-PPPOE-OFFLOAD-PLAN.md) §3.7): one flow is fine, but two unthrottled oversize flows between the same address pair delivered 1.7%.
 
@@ -154,7 +156,7 @@ Verification. With eth3 at MTU 1500 and a 9000-byte MTU on the dell side, send 2
 
 Vendor finding. Patch `104-sdk_dpaa-rx-stats-before-stack-verdict`: `netif_receive_skb()` returns `NET_RX_DROP` for a frame consumed by the `NF_NETDEV_INGRESS` hook, which is how the software flowtable forwards. The SDK driver counted only non-drop returns, so every software-forwarded frame vanished from `rx_packets`.
 
-FDO state. Mainline has the same pattern at `dpaa_eth.c:2826-2834`: a `NET_RX_DROP` return increments `rx_dropped`, and only other returns increment `rx_packets` and `rx_bytes`. Every frame the software flowtable forwards on FDO (flows not yet offloaded, software fallback, ports without `offload`) is counted as a drop. This is from code reading; it was not measured on .185 during this review because no software-flowtable traffic was flowing.
+FDO state. Mainline has the same pattern at `dpaa_eth.c:2826-2834`: a `NET_RX_DROP` return increments `rx_dropped`, and only other returns increment `rx_packets` and `rx_bytes`. Every frame the software flowtable forwards on FDO (flows not yet offloaded, software fallback, ports without `offload`) is counted as a drop. This is from code reading; it was not measured on device-a during this review because no software-flowtable traffic was flowing.
 
 Recommendation. Board patch: count `rx_packets` and `rx_bytes` before `netif_receive_skb()` and stop treating its return value as a drop report. The `fdo_stats.c` hardware fold is disjoint from this path and needs no change.
 
@@ -170,7 +172,7 @@ Recommendation. Reproduce before patching. Add a churn case to the dell harness:
 
 Verification. Zero conntracks reaped while their flow is live over the run, compared against an unpatched control.
 
-Result 2026-10-28 (`.185`, image `2026.10.28-0209`, `bin/testrig-udp-churn.sh`, IPv4, 500 tuples x 5 delete/reopen cycles with 1,000 ehash records offloaded, 150 s live hold): 0 conntracks destroyed while live, ehash 0 and MURAM 58764 (baseline) after teardown, 0 kernel errors. Not reproduced under forced `conntrack -D` reopen. The vendor's expiry-driven race (old flow awaiting hardware retirement) is not exercised by this variant; IPv6 and a long-timeout/16,384-tuple run remain open. Smoke rerun 2026-10-28 (N=200, CYCLES=3, HOLD=30): 0 live DESTROYs of 501, 0 kernel errors, same result.
+Result 2026-10-28 (`device-a`, image `2026.10.28-0209`, `bin/testrig-udp-churn.sh`, IPv4, 500 tuples x 5 delete/reopen cycles with 1,000 ehash records offloaded, 150 s live hold): 0 conntracks destroyed while live, ehash 0 and MURAM 58764 (baseline) after teardown, 0 kernel errors. Not reproduced under forced `conntrack -D` reopen. The vendor's expiry-driven race (old flow awaiting hardware retirement) is not exercised by this variant; IPv6 and a long-timeout/16,384-tuple run remain open. Smoke rerun 2026-10-28 (N=200, CYCLES=3, HOLD=30): 0 live DESTROYs of 501, 0 kernel errors, same result.
 
 ### R5 (P1): Bound the ingress congestion group by buffers
 
@@ -333,7 +335,7 @@ Board records: 2026-10-09 F-262 entries (fragmentation root cause, IPv6 fragment
 
 `bin/testrig-pktgen.sh trial port-v4 64`, 10 s, both DUTs on the same generators, HW share 1.000 on both:
 
-| Offered | Vendor `.70` loss | FDO `.185` loss |
+| Offered | Vendor `.70` loss | FDO `device-a` loss |
 |---|---|---|
 | 1.0 Mpps | 0.00000 % | 0.00003 % |
 | 1.5 Mpps | 0.00000 % | 0.00001 % |
@@ -356,7 +358,7 @@ Silicon cross-check (PPPoE 50-byte key layout, F-256/INV0 sync timeout, ehash ke
 
 **R7, decision: instrument first, no recovery yet.** One wedge in the project's lifetime, and it was a task frozen on a bus error, which a classifier bypass cannot fix. Step 1 (small, count-gated fixup on top of F-256): retry the `FMFP_EXTC[INV0]` sync a bounded number of times before declaring it timed out; on final timeout also log `FMDM_SR`, the per-port BMI status and the stuck task count; export counters `sync_timeouts`, `sync_recovered_by_retry`, `sync_wedged` in debugfs and `fdo-check`. Step 2, only once a second sample exists and the counters show a recoverable class (timeout without a bus error): the degraded mode in the review, disengage armed ports to RSS (reversible S1 to S0, checked by `pcd-snapshot`), retry the sync, free parked records only after a sync succeeds, re-engage rate-limited (three per ten minutes as the vendor). Silicon injection of a sync timeout is not available (the existing injection is a C-model test), so step 1 is verified by the model test plus a no-regression churn pass.
 
-## 11. PDR comparison on `.185`, 2026-10-29 (image 2026.10.29-0010-rolling, cold boot)
+## 11. PDR comparison on `device-a`, 2026-10-29 (image 2026.10.29-0010-rolling, cold boot)
 
 Run dir `/mnt/builds/ask2-review/oracle/compare-20261029-0541` (ASK2 in this historical record = FDO). Firewall offloaded, 8k sessions, bidirectional, PDR ≤ 0.5 %, mean of 3. **Correction:** the MAC RDRP columns of this run (all 0) are invalid, because `bin/testrig-fmreg.py` bus-faulted on some offsets; the reader is fixed (native 32-bit load) and the PDR/latency figures are unaffected.
 
@@ -369,10 +371,10 @@ Run dir `/mnt/builds/ask2-review/oracle/compare-20261029-0541` (ASK2 in this his
 
 - Offloaded latency: p50 about 7.2 µs round trip at every load level, with 0 probes lost. Kernel-path routing: 0.72 Mpps at 64 B with FDO disengaged, 0.99 Mpps on the engaged miss path.
 - CPS (no NAT / NAT, 20000 held): 5k/s and 10k/s clean (about 9.7k / 9.4k achieved). 20k/s collapses (1365 / 530 cps, mostly late or failed), so the sustained limit is between 10k and 20k cps.
-- Harness bug fixed: the `bin/testrig-compare.sh` re-engage check required exactly `Armed ports: 0x10 0x11`, but `.185` also arms 0x09 and 0x0d. It now matches both ports in any set. The cps stage was re-run after the fix.
+- Harness bug fixed: the `bin/testrig-compare.sh` re-engage check required exactly `Armed ports: 0x10 0x11`, but `device-a` also arms 0x09 and 0x0d. It now matches both ports in any set. The cps stage was re-run after the fix.
 - Vendor `.70` comparison still pending (ssh access denied).
 
-## 12. 2026-10-29 follow-ups on `.185` (cold boot, image 2026.10.29-0010)
+## 12. 2026-10-29 follow-ups on `device-a` (cold boot, image 2026.10.29-0010)
 
 - **A14 TTL/hop-limit, IPv4 and IPv6:** pass (ICMP time-exceeded 10/10, no wrapped TTL at gen2, MURAM at baseline, no kernel errors). The earlier IPv4 9/10 was the per-host ICMP error rate limit (burst 6, 1/s); `bin/testrig-a14.sh` now spaces the hop-limit batches by 7 s.
 - **F-266 `f266.sh` N=300, IPv4 and IPv6, with and without `REUSE=7`:** all pass (300/300 complete, 0 ehash, 0 HW_OFFLOAD, MURAM baseline, no kernel errors); `tcp_ctl_punt`=Y. Gate closed for IPv4/IPv6 routed flows. NAT44 FIN still unmeasured (the rig has no IPv4 NAT for `f266.sh`; CPS with NAT was clean to 10k/s).
@@ -381,7 +383,7 @@ Run dir `/mnt/builds/ask2-review/oracle/compare-20261029-0541` (ASK2 in this his
 
 **PDR re-run with the fixed RDRP reader (2026-10-29 15:29, cold boot, `compare-20261029-1529`):** PDR reproduces (64 B 3.74, 570 B 3.19, 1518 B 1.54, IMIX 3.98 Mpps; HW share 0.994-1.000). MAC RDRP summed over all trials of a search (including the above-PDR overload trials, which is why they are large): 64 B 362.6M / 400.7M, 570 B 24.7k / 1.88M, 1518 B 49.0k / 49.3k, IMIX 18.8M / 19.8M (eth3 / eth4). So the PDR is bounded by MAC FIFO overflow (loss happens at the MAC, before the FE), and the "+0" values in §11 above were a reader failure, not a measurement. Per-trial RDRP at the PDR rate itself is not separated in `summary.csv`.
 
-## 13. Paired bidirectional parity, FDO `.185` vs NXP ASK `.70` (2026-10-29)
+## 13. Paired bidirectional parity, FDO `device-a` vs NXP ASK `.70` (2026-10-29)
 
 `testrig-parity-bidir.sh unicast-v4 nat-v4`, `REPS=3`, run on dell2 (`RUN_ON=gen2`); vendor cells run inside generator netns `n106`. Both boards cabled identically (eth0 mgmt, DAC eth3/eth4 to dell1/dell2).
 
@@ -392,7 +394,7 @@ Run dir `/mnt/builds/ask2-review/oracle/compare-20261029-0541` (ASK2 in this his
 
 Result: parity at the generator ceiling; all cells verdict HW on both boards. Retransmits are in the same range (tens to hundreds of thousands) with no systematic difference.
 
-Rig notes: dell1 `n106` had lost its port (rerun `sudo bash ~/testrig-dell-net.sh dell1`); vendor cells need an `iperf3 -s -D` inside `n106` on both dells; dell2 needs the repo `bin/` copied to `~/testrig/repo/bin` (chmod +x) and fresh known_hosts for `.185` and `.70`.
+Rig notes: dell1 `n106` had lost its port (rerun `sudo bash ~/testrig-dell-net.sh dell1`); vendor cells need an `iperf3 -s -D` inside `n106` on both dells; dell2 needs the repo `bin/` copied to `~/testrig/repo/bin` (chmod +x) and fresh known_hosts for `device-a` and `.70`.
 
 ### 13.1 Routed VLAN (vlan-v4) ran in software on image 2026.10.29-1640: root cause and fix
 
@@ -408,7 +410,7 @@ Fix: the filter now compares the physical port that owns `true_iif` (vlan_dev_re
 logs the two previously silent PPPoE SW-fallback returns. Verify on the next image: `testrig-offload-quick.sh
 vlan-v4 vlan-v6` must report HW at ~18 Gbit/s with hw_pkts > 0.
 
-Verified on image 2026.10.29-2253-rolling (commit 8653ff37, `.185`): vlan-v4 9.38 / vlan-v6 9.25 Gbit/s
+Verified on image 2026.10.29-2253-rolling (commit 8653ff37, `device-a`): vlan-v4 9.38 / vlan-v6 9.25 Gbit/s
 one-way, and with `BIDIR=1` vlan-v4 18.15 / vlan-v6 18.05 Gbit/s. All four runs were HW (hw_ratio 1.06-1.09,
 DUT busy <= 0.4%). `fdo-check`: 45 OK / 2 WARN (eth1/eth2 no carrier) / 0 FAIL. F-271 SYNC counters
 (`ehash_sync_timeouts/recovered/wedged`) all 0 after the runs.

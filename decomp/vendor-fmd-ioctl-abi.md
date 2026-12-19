@@ -32,7 +32,7 @@ So the FMD chardev ioctl ABI was the remaining candidate register/memory window.
 - `fm_pcd_ioctls.h` (`/dev/fm0-pcd`): `FM_PCD_IOC_GET_COUNTER` (KG total, policer colours, parser stats), `FM_PCD_IOC_KG_SCHEME_GET_CNTR` (per-scheme SPC — **but only for a scheme handle created on the same fd**, so it cannot inspect schemes the kernel/CDX programmed independently), `FM_PCD_IOC_MATCH_TABLE_GET_KEY_STAT` / `..._MISS_STAT` / `HASH_TABLE_GET_MISS_STAT` (per-key/miss **counters** only — no key bytes, no next-engine).
 - `fm_port_ioctls.h` (this file, `/dev/fm0-port-*`): everything below.
 
-Consequence: to read actual FMan CCSR/MURAM state (KG scheme AR/AC, BMI bind, ehash record, FE descriptors) you **must** use `/dev/mem`+mmap — which works on our own DUT (`.185`, e.g. `pcd-snapshot`, `hash_probe`) but is **impossible on `.110`**. The vendor's live ehash record bytes are therefore not readable with the tooling that exists on `.110`; that specific unknown stays closed unless we build a vermagic-matched OpenWrt kernel module.
+Consequence: to read actual FMan CCSR/MURAM state (KG scheme AR/AC, BMI bind, ehash record, FE descriptors) you **must** use `/dev/mem`+mmap — which works on our own DUT (`device-a`, e.g. `pcd-snapshot`, `hash_probe`) but is **impossible on `.110`**. The vendor's live ehash record bytes are therefore not readable with the tooling that exists on `.110`; that specific unknown stays closed unless we build a vermagic-matched OpenWrt kernel module.
 
 ## What `fm_port_ioctls.h` actually provides
 

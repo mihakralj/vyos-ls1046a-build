@@ -1,11 +1,13 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # FDO (formerly ASK2) vs vendor NXP ASK: frame, flow, latency and feature battery (suites A–D)
 
 Head-to-head comparison of the two LS1046A DUTs under the same generators, using `bin/testrig-suite-abcd.sh`. It complements the throughput cells and campaigns in `FDO-PERFORMANCE-TEST-HARNESS.md` (§5); rig, generator setup and the validity checklist are defined there and are not repeated here.
 
-| | DUT1 | DUT2 |
+| | device A | device B |
 |---|---|---|
 | Role | FDO (`DUT_KIND=fdo`, formerly ASK2 alias `ask2`) | vendor reference (`DUT_KIND=vendor`) |
-| Host | `vyos@192.168.1.185`, VyOS, kernel 6.18.60-vyos | `root@192.168.1.70`, Mono OpenWrt 25.12.6 (kernel 6.12.112), NXP ASK mono-1.2.1 |
+| Host | `vyos@198.18.41.3`, VyOS, kernel 6.18.60-vyos | `root@198.18.41.66`, Mono OpenWrt 25.12.6 (kernel 6.12.112), NXP ASK mono-1.2.1 |
 | Offload | `set interfaces ethernet eth3\|eth4 offload ipv4\|ipv6`, flowtable `FT` hardware | `ask_flowtable` + `cdx` modules, flowtable on eth0/eth3/eth4 |
 | Flow capacity | `fdo.max_flows` = 32768 (historical default; current default 262144) | `nf_conntrack_max` 262144 |
 | Generator ports | dell1/dell2 `enp1s0f0np0`, root namespace | dell1/dell2 `enp1s0f1np1`, namespace `n106` |
@@ -91,8 +93,8 @@ Repeat each test three times, alternating DUTs, with a fresh `TAG` per round. A1
 
 ## 6. Preparation record (2026-10-30)
 
-- **DUT1 (.185):** up 24 min, `fdo-check` (formerly `ask-check`) 45/47 OK (the two warnings are eth1/eth2 with no carrier, unrelated), offload `ipv4`/`ipv6` on eth3 and eth4, `max_flows` 32768 (historical), `nf_conntrack_max` 262144.
-- **DUT2 (.70):** `cdx`, `ask_flowtable`, `nf_flow_table` loaded (NXP ASK); flowtable on eth0/eth3/eth4; lab addresses and VLAN 10/20 present; `nf_conntrack_max` 262144; `ip_forward` 1.
+- **device A (device-a):** up 24 min, `fdo-check` (formerly `ask-check`) 45/47 OK (the two warnings are eth1/eth2 with no carrier, unrelated), offload `ipv4`/`ipv6` on eth3 and eth4, `max_flows` 32768 (historical), `nf_conntrack_max` 262144.
+- **device B (.70):** `cdx`, `ask_flowtable`, `nf_flow_table` loaded (NXP ASK); flowtable on eth0/eth3/eth4; lab addresses and VLAN 10/20 present; `nf_conntrack_max` 262144; `ip_forward` 1.
 - **Generator off-by-one fixed.** pktgen's sequential port sweep treats `udp_*_max` as exclusive, so N flows had been N−1 flows. On FDO this left 63 of 64 flows offloaded and made the warm-up refuse to flood A1, A2 and D1. `pg_run` in `bin/testrig-pktgen.sh` now widens a sweep by one. After the fix, a 1 Mpps bidirectional 64-flow trial offloads 64 of 64 on FDO (loss 0.00002 %, hw 1.000) and runs clean on the vendor (loss 0, hw 1.000). Earlier multi-flow results from this harness covered one flow fewer than reported; the effect is small but is not zero for small N.
 - **Suite smoke test (D2, D3).** Both DUTs complete the full wiring (generators, latency/CPS helpers, ICMP and SSH probes, result CSV). D2 smoke values, one run each, unpaced flood: FDO delivered 7.4 Mpps with 51 % flood loss, 48 % and 42 % ICMP loss and 8 failed SSH connects; vendor delivered 13.1 Mpps with 91 % flood loss, 49 % and 65 % ICMP loss and 0 failed SSH connects. These are single smoke runs, not campaign results.
 - **An older vendor run** (`$RIG_OUT/suite-vendor-v1`, A1 only, 2.977 Mpps at 0 % loss, hw 1.000) predates the current runner and the generator fix; discard it.

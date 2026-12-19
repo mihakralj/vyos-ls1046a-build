@@ -6,7 +6,7 @@
 
 ### 0.1 Measured state
 
-Rig: DUT1 (`.185`), dell1 TRex v3.08, routed IPv4 UDP 64 B, bidirectional, flows differ by UDP port (single 16-bit counter up to 64511 flows, a 256 x N sport x dport grid above that; the grid avoids the SIP ports 5060/5061, which FDO keeps in software by design). Ladder step: drain, hold N flows at 200 kpps for 120 s, then a 30 s trial at 3 Mpps (half the 64 B ceiling). Data: dell2 `/mnt/builds/ask2-review/oracle/trex-ladder-*` (ASK2 in this historical record = FDO).
+Rig: device A (`device-a`), dell1 TRex v3.08, routed IPv4 UDP 64 B, bidirectional, flows differ by UDP port (single 16-bit counter up to 64511 flows, a 256 x N sport x dport grid above that; the grid avoids the SIP ports 5060/5061, which FDO keeps in software by design). Ladder step: drain, hold N flows at 200 kpps for 120 s, then a 30 s trial at 3 Mpps (half the 64 B ceiling). Data: dell2 `/mnt/builds/ask2-review/oracle/trex-ladder-*` (ASK2 in this historical record = FDO).
 
 - Forwarding is in silicon and lossless at every count up to the admission budget, 131,072 flows (262,144 directions), on the v2 harness (S0): 100 % offloaded, 0 of 90 M packets lost at 3 Mpps and at 0.5 Mpps, also with one or with back-to-back `conntrack -L` dumps running through hold and trial. The v1 harness collapsed at 131,072 flows (60-65 % loss, offloads torn down) on 3 of 3 runs, including with static ARP and with `max_flows` 524,288; neither ARP, the budget nor conntrack dumps reproduce it on v2, so it is attributed to the v1 procedure. Best remaining candidate: v1's drain wait gave up after 10 min, so a step could start while the previous step's overlapping tuples were still being torn down; S1's churn cases exercise that deliberately.
 - Throughput (best of all reps, image 0524, Mpps both directions): 64 B 4.71-4.94 (1 flow) and 6.06-6.09 (1024 flows); 512 B 3.62-3.76 (~80 % of line); 1518 B 1.53-1.62 (94-99 % of line). Curves are flat from NDR to MRR; MRR at 64 B is generator-limited to ~11 Mpps offered with a flow VM.
@@ -21,7 +21,7 @@ Rig: DUT1 (`.185`), dell1 TRex v3.08, routed IPv4 UDP 64 B, bidirectional, flows
 
 Each stage keeps the repository verification rules: silicon/spec cross-check before FMan PCD changes, failing check first, independent review for FMan/PCD diagnoses and fixes, CI build, cold-boot board verification.
 
-- **S0 Harness (no image change).** Ladder v2: sample `num-flows` from `get-info` and `vmstat`/`/proc/net/softnet_stat` every 1 s (offload completion with 1 s resolution, CPU and kernel-path packet rate), no `conntrack -L` during holds or trials; static neighbour entries for the generator hosts on the DUT for every TRex run (or keep TRex in service mode, measured for its own cost); trial rate as a parameter; tuple shapes as a parameter (single counter, power-of-two grid, non-power-of-two grid, stride) with the offline bucket histogram printed for each set; three reps per step, cold boot per ladder. Retest the TRex NDR cells with static ARP, since DUT2's sporadic low NDRs may be neighbour aging.
+- **S0 Harness (no image change).** Ladder v2: sample `num-flows` from `get-info` and `vmstat`/`/proc/net/softnet_stat` every 1 s (offload completion with 1 s resolution, CPU and kernel-path packet rate), no `conntrack -L` during holds or trials; static neighbour entries for the generator hosts on the DUT for every TRex run (or keep TRex in service mode, measured for its own cost); trial rate as a parameter; tuple shapes as a parameter (single counter, power-of-two grid, non-power-of-two grid, stride) with the offline bucket histogram printed for each set; three reps per step, cold boot per ladder. Retest the TRex NDR cells with static ARP, since device B's sporadic low NDRs may be neighbour aging.
 - **S1 Wide-variety baseline.** On the F-312 image with the S0 harness: flow counts 1 to 131,072 x tuple shapes, plus churn (new flows per second 1k/5k/20k with a fixed live set) and mixed frame sizes. Output one table per shape: completion time, peak blocked tasks, CPU, loss. This is the reference every later stage is judged against.
 - **S2 131,072-flow collapse.** Root-cause with S0 instrumentation: a 0.5 Mpps trial (overload vs miss), kernel-path packet rate during the trial (frames that missed hardware), per-bucket occupancy of the offloaded set, and A/B of dynamic vs static ARP and of the 0524 image, to settle regression vs procedure. Fix shape decided only after an independent review.
 - **S3 Insert path.** Profile one install burst at 64k flows (static perf build) to place the ~200 us per record. Candidate fixes, chosen by the profile: narrow `fdo_flow_lifecycle_lock` to per-flow or hash-sharded ownership, batch the FE insert under one `fe_lock` hold, move the F-177 always-on INV0 probe after the `fe_lock` release (silicon-facing ordering: Ask first, A/B on the ladder). Target: 64k flows installed in < 10 s with < 50 blocked tasks.
@@ -104,7 +104,7 @@ Non-goals:
 | Flowtable counter | `nftables-offload.j2` emits `counter`; `nf_flow_table_ip.c:460` calls `nf_ct_acct_update()` while the flow is in the software fastpath |
 | QMan query | `qman_query_fq_np()` is exported (`qman.c:2175-2201`); `fdo.ko` already uses it for `fq_probe` (`fdo_hw.c:1196-1263`) |
 | MURAM | `fdo_hw` owns the allocator; only a debugfs budget view exists today |
-| BMan free count | The portal Query command (`BM_MCC_VERB_CMD_QUERY 0x40`, `bman.c:141`) returns only the 64-pool availability and depletion bitmaps `BP_AS`/`BP_DS` (DPAA RM ch. 4), **not counts**. The free count is the CCSR register `POOL_CONTENT` at BMan base `0x01890000` + `0x600` + 4·BPID (NXP SDK `REG_POOL_CONTENT(n)`, `bm_pool_free_buffers()`); `bin/bman-pool-count.py` already reads it on `.185`. Mainline exports no accessor for either |
+| BMan free count | The portal Query command (`BM_MCC_VERB_CMD_QUERY 0x40`, `bman.c:141`) returns only the 64-pool availability and depletion bitmaps `BP_AS`/`BP_DS` (DPAA RM ch. 4), **not counts**. The free count is the CCSR register `POOL_CONTENT` at BMan base `0x01890000` + `0x600` + 4·BPID (NXP SDK `REG_POOL_CONTENT(n)`, `bm_pool_free_buffers()`); `bin/bman-pool-count.py` already reads it on `device-a`. Mainline exports no accessor for either |
 
 ## 3. Capacity-aware admission design
 
@@ -158,7 +158,7 @@ Queries are cheap: a handful of QMan portal commands per tick (5–7 no-confirm 
 
 ### 3.0 Measure first (gate before §3.1 onward)
 
-The problem this plan solves has not been measured on the current image. Before building the pressure monitor, run one experiment on `.185`: a DNS-like single-packet UDP flood (20k new flows/s) plus a 4-stream `iperf3` elephant, with `hardware-offload-delay 0` and then 500 ms (`offload_delay_ms`, already shipped). Record the insert and delete rate, `nf_ft_offload_*` kworker count, F-271 SYNC counters, p99 ping across the DUT and elephant throughput.
+The problem this plan solves has not been measured on the current image. Before building the pressure monitor, run one experiment on `device-a`: a DNS-like single-packet UDP flood (20k new flows/s) plus a 4-stream `iperf3` elephant, with `hardware-offload-delay 0` and then 500 ms (`offload_delay_ms`, already shipped). Record the insert and delete rate, `nf_ft_offload_*` kworker count, F-271 SYNC counters, p99 ping across the DUT and elephant throughput.
 
 - If 500 ms already removes the mouse churn without hurting the elephant, the first release is a static volume threshold (§3.3, §4.1) added beside the existing age gate, with no pressure monitor. That cuts §4.2, most of §4.3 and A4.
 - Build the adaptive bands below only if the static gate leaves a measured deficit: idle-time mice that should have been offloaded, or loaded-time churn that a fixed threshold cannot separate.
@@ -219,7 +219,7 @@ Effort 1–2 days.
 - Export `u32 bman_pool_free_count(u8 bpid)` from `bman_ccsr.c`, which already owns the CCSR mapping: a big-endian read of `POOL_CONTENT` at offset `0x600 + 4 * bpid`, `bpid < 64`. No portal command, so no MC/RR ownership question (the QMan MC hazards in `FDO-WIREGUARD-FASTPATH-PLAN.md` do not apply).
 - The portal Query command is not an alternative for counts: it returns only the `BP_AS`/`BP_DS` bitmaps. Those are useful as a cheap depletion flag (`BP_DS` bit set = below the software depletion threshold) if a boolean is enough, but they would need a new portal-command helper.
 - `fdo.ko` takes the BPID from the engaged port (`/sys/class/net/<if>/bpids` shows the same value; the DPAA private data holds the pool), so no new pool-object accessor is needed.
-- Validate against `bin/bman-pool-count.py` on `.185` at idle and under a 4-stream run.
+- Validate against `bin/bman-pool-count.py` on `device-a` at idle and under a 4-stream run.
 
 Effort 1–2 days. Risk: low — one exported read-only register accessor; the address and byte order are already proven on this board.
 
@@ -327,7 +327,7 @@ Effort 1.5–2 weeks.
 
 ## 10. Sequencing
 
-1. §3.0 measurement on `.185`, then 4.1 `fdo.ko` accounting read (host test, no board change). Add 4.2 only if the measurement justifies the pressure monitor.
+1. §3.0 measurement on `device-a`, then 4.1 `fdo.ko` accounting read (host test, no board change). Add 4.2 only if the measurement justifies the pressure monitor.
 2. 4.3 gate with baselines 0 merged first, A1 proves it inert.
 3. 4.4 CLI + sysctl, 4.5 observability.
 4. A2–A5 on the lab DUT with mice/elephant generators and pressure injection.
@@ -343,7 +343,7 @@ Effort 1.5–2 weeks.
 - `kernel/common/work/linux-6.18.60/net/netfilter/nf_flow_table_core.c:361-378` (refresh -> `nf_flow_offload_add`), `:533` (confirmed ct gate).
 - `kernel/common/work/linux-6.18.60/net/netfilter/nf_flow_table_ip.c:448, 460` (refresh and `nf_ct_acct_update` in the software fastpath).
 - `kernel/common/work/linux-6.18.60/include/net/netfilter/nf_conntrack_acct.h:30` (acct gated by `sysctl_acct`).
-- `kernel/common/work/linux-6.18.60/drivers/soc/fsl/qbman/bman.c:133-160` (portal Query command; result union carries no counts) and `bin/bman-pool-count.py` (CCSR `POOL_CONTENT` read, proven on `.185`).
+- `kernel/common/work/linux-6.18.60/drivers/soc/fsl/qbman/bman.c:133-160` (portal Query command; result union carries no counts) and `bin/bman-pool-count.py` (CCSR `POOL_CONTENT` read, proven on `device-a`).
 - `kernel/fdo/oot-modules/fdo/fdo_flow_offload.c:3124-3138` (`fdo_flow_cookie_pppoe()`: cookie → `struct flow_offload`).
 - `kernel/common/work/linux-6.18.60/net/netfilter/nf_flow_table_offload.c:1155-1188` (`NF_FLOW_PENDING`, `GFP_ATOMIC` work per REPLACE retry).
 - `kernel/common/patches/fixes/140,145,150` (close, final stats, owner-settled delete).

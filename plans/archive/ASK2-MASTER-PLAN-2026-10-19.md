@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK2 Master Plan
 
 **Version 2.33.2 · 2026-10-17**
@@ -16,8 +18,8 @@ remaining bridge/encapsulation gaps.
 
 ### 1.1 Working baseline
 
-ASK2 `.185` runs `2026.10.16-2012-rolling`, kernel `6.18.55-vyos`;
-the NXP ASK comparison campaign used `.106` on `6.12.103`.
+ASK2 `device-a` runs `2026.10.16-2012-rolling`, kernel `6.18.55-vyos`;
+the NXP ASK comparison campaign used `device-b` on `6.12.103`.
 Dell1 `.112` and dell2 `.113` drive eth3/eth4.
 Routed IPv4/IPv6, NAT44/NAT66/PAT, single-tag IPv4/IPv6 VLAN, PPPoE
 encap/decap and MTU-shrink fragmentation exist. Bridge learned/static unicast
@@ -37,7 +39,7 @@ with an interval that includes zero. Verdicts and raw data:
 `ASK2-VENDOR-PARITY.md`; campaign directory
 `~/testrig/campaigns/parity-10x10-20261015T2130Z/` on dell2.
 
-**Release smoke checkpoint, 2026-10-16:** the operator cold-booted `.185`
+**Release smoke checkpoint, 2026-10-16:** the operator cold-booted `device-a`
 on `2026.10.16-0357-rolling`, kernel `6.18.55-vyos`. Boot evidence: boot ID
 `2568c1f3`, up since 17:19:56 UTC; the previous boot's journal ends at
 17:19:42 without any shutdown sequence, which is consistent with a power cut,
@@ -62,7 +64,7 @@ configuration was restored, both ports were armed, `ask-check` passed 36/36,
 and there were no kernel error-level messages at the end.
 Qdrant anchor: `2026-10-16 cold-boot 0357 release smoke: per-port disable rearm`.
 
-**Fixed-image gate re-test, 2026-10-16:** `.185` was running
+**Fixed-image gate re-test, 2026-10-16:** `device-a` was running
 `2026.10.16-1941-rolling` (kernel `6.18.55-vyos`). With both eth3 offload
 families deleted, `ask-check` reported only eth4 configured and engaged
 (32/32 OK). The eth3→eth4 IPv4 and IPv6 test cells forwarded at 8.891 and
@@ -82,7 +84,7 @@ CI run `38960509088` succeeded on `38c40eaa` and produced
 `2026.10.16-2012-rolling`. The publish job was skipped; the ISO and its
 `.minisig` were deployed manually to lxc200 on 2026-10-16 21:01 and both
 `latest.iso` symlinks now point to `2012` (sidecar hash verified, HTTP 200).
-After a transient lab outage `.185` was still healthy on `1941` (`ask-check`
+After a transient lab outage `device-a` was still healthy on `1941` (`ask-check`
 36/36, no error-level dmesg). The operator subsequently deployed `2012`.
 
 **Installed-image gate, 2026-10-16 21:13–21:27 UTC:** `/proc/cmdline`
@@ -228,7 +230,7 @@ programming recipes. Resolve contradictions before touching code.
 | Priority | Work | Dependency / exit |
 |---|---|---|
 | ~~1~~ | ~~Fresh/live-boot validation of the published `2012` factory default~~ | DONE 2026-10-19, scope revised: fresh USB install of `2149` (the published build of the `2012` sources; build inputs identical) on `.145` (§4.1). Live (non-installed) boot not exercised; 1G forwarding on eth1 still uncabled |
-| 1a | Investigate the two persistent strict-mean FAIL cells and the bidirectional rerun delta | Same-session `0551`/`2149` A/B for the bidirectional delta; repeat vendor comparisons only after a vendor board is restored to NXP ASK (former `.106` now runs VyOS as `.145`) |
+| 1a | Investigate the two persistent strict-mean FAIL cells and the bidirectional rerun delta | Same-session `0551`/`2149` A/B for the bidirectional delta; repeat vendor comparisons only after a vendor board is restored to NXP ASK (former `device-b` now runs VyOS as `.145`) |
 | 2 | F-266 FIN/RST transit and NAT correctness; TTL safety | Must pass before connection-scale claims or new default-on safety paths |
 | 3 | Close existing-feature acceptance: PPPoE, bridge current-image repeat, resource failure, five-port breadth | Use owning runbooks; do not reimplement shipped paths |
 | 4 | IPsec Tier 1 tunnel gate and SW baseline, then Tier 2 design/bring-up | Tier 1 substrate verified 2026-10-16 (CAAM built in, wins priority, self-tests pass, snoop set); full path remains required for full parity |
@@ -251,7 +253,7 @@ programming recipes. Resolve contradictions before touching code.
   non-zero (checked under `h->lock`, `-ENODEV` = quiet SW fallback), and
   disengage clears the mask under `h->lock` before teardown. Built by CI run
   `38956672515` (head `087a40e5`) as `2026.10.16-1941-rolling`. The gate
-  passed on `.185` on `1941` and `2012` on 2026-10-16: deleting both eth3 leaves left eth3
+  passed on `device-a` on `1941` and `2012` on 2026-10-16: deleting both eth3 leaves left eth3
   unconfigured/disengaged while eth4 stayed engaged; generated eth3-ingress
   traffic was software-forwarded, reverse eth4-ingress traffic stayed in
   hardware, and no flowtable REPLACE re-engaged eth3 before the restore
@@ -272,7 +274,7 @@ programming recipes. Resolve contradictions before touching code.
   merge. On 2026-10-16 21:01 UTC,
   the ISO and sidecar were deployed to lxc200, both `latest.iso` symlinks
   were verified against `2012` (matching sidecar hash, HTTP 200). The operator
-  then upgraded `.185` to `2012`; `ask-check` passed 36/36 and the shipped
+  then upgraded `device-a` to `2012`; `ask-check` passed 36/36 and the shipped
   default file matched the source, but the running config was preserved.
   **Fresh-install gate PASSED 2026-10-19 (scope revised from `2012` to its
   published build `2149`).** The gate named the `2012` image, but `2012`
@@ -283,8 +285,8 @@ programming recipes. Resolve contradictions before touching code.
   (`*.md`, `.gitignore`) and the `version*.json` feeds: no kernel, board,
   `data/`, `bin/` or workflow file changed, and `config.boot.dhcp` hashes to
   `625b9756…8ba9` at both commits. `2012` itself was not installed fresh;
-  a live (non-installed) USB boot was not exercised. Test board: the former `.106` board
-  (now VyOS, DHCP `192.168.1.145` on eth2, SN MT-R01A-0326-00342), fresh USB
+  a live (non-installed) USB boot was not exercised. Test board: the former `device-b` board
+  (now VyOS, DHCP `198.18.41.47` on eth2, SN MT-R01A-0326-00342), fresh USB
   install of `2026.10.16-2149-rolling`, kernel `6.18.55-vyos`. The running
   config was the unmodified factory default (shipped file SHA-256
   `625b9756…8ba9` = `config.boot.dhcp`). The boot commit engaged all four
@@ -310,7 +312,7 @@ programming recipes. Resolve contradictions before touching code.
   historical OpenWrt; VLAN-translate IPv4 3→4 and bidirectional VLAN↔port
   IPv6 are the two material deficits in both campaigns. All eight
   bidirectional means were lower on the unpaired `2149` rerun (0.03–0.34%);
-  **Resolved 2026-10-19 by a same-session A/B on `.185`**. The arms ran
+  **Resolved 2026-10-19 by a same-session A/B on `device-a`**. The arms ran
   `2012` (the same sources as `2149`), then `0551`, then `2012` again, with a
   cold boot between arms. Each arm ran 5 rounds of 8 bidirectional cells
   (120 attempts total), and every attempt was hardware-offloaded with no
@@ -318,7 +320,7 @@ programming recipes. Resolve contradictions before touching code.
   zero; the deltas range from −0.56% to +0.47%. The two `2149` arms differed
   from each other by up to 1.57% (unicast-v6) and 0.6% (VLAN↔port). There is
   no image effect, and the earlier delta was rig or day drift.
-  Raw data is in `GEN2:~/testrig/campaigns/ab-bidir-0551-2149-20261019/`. The former `.106` vendor board now runs VyOS as `.145`; restore NXP ASK
+  Raw data is in `GEN2:~/testrig/campaigns/ab-bidir-0551-2149-20261019/`. The former `device-b` vendor board now runs VyOS as `.145`; restore NXP ASK
   before any refreshed vendor comparison. Preserve raw data; no jitter or
   outlier trimming.
 - **Harness verdicts:** the bridge harnesses (`bin/testrig-bridge-*.sh`) now
@@ -336,7 +338,7 @@ programming recipes. Resolve contradictions before touching code.
   exercise the feature. Do not use a flood for this gate. Keep the parameter
   off unless all checks pass. No software idle reaper: it cannot distinguish
   closed and quiet flows.
-  **2026-10-18 cold-boot transit test (FAIL, `.185`, `2012`, `6.18.55-vyos`):**
+  **2026-10-18 cold-boot transit test (FAIL, `device-a`, `2012`, `6.18.55-vyos`):**
   after the approved hard power-cycle, root `ask-check` passed 36/36 and both
   routed directions passed. With `tcp_ctl_punt=N`, 300/300 sequential 20-KB
   TCP flows completed; at 125 s all 300 conntrack entries remained
@@ -353,7 +355,7 @@ programming recipes. Resolve contradictions before touching code.
   TTL/hop-limit boundary cases separately from F-266: test 0 and 1 for routed
   IPv4 and IPv6, verify ICMP time-exceeded reaches the source, and check that
   no stale hardware record remains after route/neighbour replacement.
-  **2026-10-18 cold-boot A14 test (FAIL, `.185`, `2012`, `6.18.55-vyos`):**
+  **2026-10-18 cold-boot A14 test (FAIL, `device-a`, `2012`, `6.18.55-vyos`):**
   from dell1 `.112` to dell2 `.113`, IPv4 TTL 0/1 probes matching a live
   `[HW_OFFLOAD]` TCP tuple returned ICMP type 11/code 0 from `10.99.1.185`.
   Ordinary IPv6 ping hop-limit 1 and an unmatched IPv6 TCP probe returned
@@ -411,7 +413,7 @@ from generic netlink (`ask_genl.c`), and tears down its CC state from
 `ask_hw.c`. It is therefore an active path in this checkout, not dead code.
 This conflicts with the later inline-FE VLAN silicon notes and the Phase 2
 deletion item. Do not remove or fold it until the code path, deployed image,
-and silicon evidence are reconciled; the former `.106` vendor board now runs VyOS (`.145`), so the
+and silicon evidence are reconciled; the former `device-b` vendor board now runs VyOS (`.145`), so the
 vendor-ASK live cross-check is unavailable.
 
 - Physically remove dead `ask_vlan_cc.c` and Kbuild/genl/debugfs/stat proxies,
@@ -499,7 +501,7 @@ runbooks below are subordinate to this plan, not independent task priorities.
   over-VLAN and relay outcomes. Owner `ASK2-PPPOE-OFFLOAD-PLAN.md`.
   **2026-10-17 preflight:** `pppoe10` is up and the same-image 23-cell smoke
   battery has already passed; that does not close the 10,000-cycle,
-  fragmentation, exhaustion or soak gates. The former `.106` vendor board now runs VyOS (`.145`), so
+  fragmentation, exhaustion or soak gates. The former `device-b` vendor board now runs VyOS (`.145`), so
   the vendor comparison is unavailable.
   **2026-10-17 ASK2-side fragmentation run** (`bin/testrig-pppoe-frag.py ask2`,
   same image, fresh boot): both fitting controls and IPv4 DF-clear (cold and
@@ -520,10 +522,10 @@ runbooks below are subordinate to this plan, not independent task priorities.
   snoop bits set. `caam-check` §5b now reports and gates this. Remaining
   Tier 1 work: the strongSwan tunnel gate with debugfs counter proof and the
   software-only baseline.
-  **2026-10-17 Tier 1 run:** strongSwan 6.0.7 is present on `.185`
+  **2026-10-17 Tier 1 run:** strongSwan 6.0.7 is present on `device-a`
   (`/usr/sbin/swanctl`; not on the `vyos` user's PATH). strongSwan 6.1.0 was
   installed on dell2 `.113` as the peer. Runtime-only IKEv2 PSK tunnels
-  `.185` eth4 ↔ `.113` (selectors narrowed to tcp/5299) carried CAAM-proven
+  `device-a` eth4 ↔ `.113` (selectors narrowed to tcp/5299) carried CAAM-proven
   ESP for both `aes256-sha256` and `aes256gcm16`. The CAAM `ob_*`/`ib_*`
   counters move in lockstep with XFRM bytes. The software baseline used a
   `crypto_user` priority demotion, a CHILD_SA rekey under load lost nothing,
@@ -680,12 +682,12 @@ be silently consumed.
       armed. `d8437f7e` mirrors that gate in the expected mask.
   - ~~Production image board check~~ **PASSED 2026-10-19** on
     `2026.10.19-1504-rolling` (6.18.57-vyos, run 39274661356).
-    - On `.185`, during a `testrig-offload-quick.sh unicast-v4` run
+    - On `device-a`, during a `testrig-offload-quick.sh unicast-v4` run
       (9.24 Gbit/s, verdict HW), `get-flow` returned the same record as
       `dump-flows` for 3 live offloaded flows. Every field matched, counters
       included.
-    - On `.185` and `.147`, an unknown ID (`999999`) returns `-ENOENT`.
-    - On `.185` and `.147`, an empty request returns `-EINVAL` with the
+    - On `device-a` and `.147`, an unknown ID (`999999`) returns `-ENOENT`.
+    - On `device-a` and `.147`, an empty request returns `-EINVAL` with the
       extack "get-flow requires a flow id".
 - **Preview:** release notes/package plus an external operator validation
   cycle using `ASK-ISO-BUILD-AND-INSTALL.md`. Do not describe the historical
@@ -748,7 +750,7 @@ checklists are required to keep their closure.
   DUT ULAs, not temporary raw addresses lost on commit.
 - Operator installs images. Agents publish URL only, never run `add system
   image`/`install image`. Refresh both `latest.iso` and `latest.iso.minisig`;
-  operator URL `http://192.168.1.137:8080/iso/latest.iso`.
+  operator URL `http://198.18.41.5:8080/iso/latest.iso`.
 
 ## 7. Environment and evidence
 

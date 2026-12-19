@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK2 F3/F6 Unblock Proposal
 
 **Date:** 2026-07-09  
@@ -43,7 +45,7 @@ This proposal addresses two critical blockers preventing ASK2 Phase 2 validation
 | F2: CI build + deploy | ✅ Complete | Build 29046830412, ISO 2026.07.09-2008-rolling |
 | Fix vyos-offload-ask 12→16 byte keys | ✅ Complete | Commit a109a70 |
 | Add genl engage/disengage commands | ✅ Complete | Commit f79c66d |
-| DUT deployment | ✅ Complete | .185 running new image |
+| DUT deployment | ✅ Complete | device-a running new image |
 
 ### Blocker Status
 
@@ -82,7 +84,7 @@ This proposal addresses two critical blockers preventing ASK2 Phase 2 validation
 
 **Correction:** The debugfs path PASSED on ISO 2026.07.09-1516-rolling (commit 1f2dfc5):
 
-> "Phase 2 engage/disengage test PASSED on DUT 192.168.1.185, branch dpaa1, commit 1f2dfc5, kernel 6.18.38, ISO 2026.07.09-1516-rolling (CI run 29028822691). Byte-clean reversibility: FE_ENTER root 0x56100→0x0, MURAM 42773→0, rccb restored to 0x00000000. Idempotency verified, double-engage guarded by p->offload_engaged."
+> "Phase 2 engage/disengage test PASSED on DUT 198.18.41.3, branch dpaa1, commit 1f2dfc5, kernel 6.18.38, ISO 2026.07.09-1516-rolling (CI run 29028822691). Byte-clean reversibility: FE_ENTER root 0x56100→0x0, MURAM 42773→0, rccb restored to 0x00000000. Idempotency verified, double-engage guarded by p->offload_engaged."
 
 **The "port goes deaf" symptom is a REGRESSION** introduced between ISO 1516 (passing) and ISO 2008 (failing).
 
