@@ -575,12 +575,12 @@ jobs:
           git log --since "$SINCE" --format="%H" --reverse
           CHANGELOG_COMMIT_VYOS_BUILD=$(git log --since "$SINCE" --format="%H" --reverse | head -n1)
           [ -z "$CHANGELOG_COMMIT_VYOS_BUILD" ] && CHANGELOG_COMMIT_VYOS_BUILD="HEAD"
-          echo "CHANGELOG_COMMIT_VYOS_BUILD=${CHANGELOG_COMMIT_VYOS_BUILD}" >> $GITHUB_OUTPUT
+          echo "CHANGELOG_COMMIT_VYOS_BUILD=${CHANGELOG_COMMIT_VYOS_BUILD}" >> "$GITHUB_OUTPUT"
           cd ../vyos-1x
           git log --since "$SINCE" --format="%H" --reverse
           CHANGELOG_COMMIT_VYOS_1X=$(git log --since "$SINCE" --format="%H" --reverse | head -n1)
           [ -z "$CHANGELOG_COMMIT_VYOS_1X" ] && CHANGELOG_COMMIT_VYOS_1X="HEAD"
-          echo "CHANGELOG_COMMIT_VYOS_1X=${CHANGELOG_COMMIT_VYOS_1X}" >> $GITHUB_OUTPUT
+          echo "CHANGELOG_COMMIT_VYOS_1X=${CHANGELOG_COMMIT_VYOS_1X}" >> "$GITHUB_OUTPUT"
 
       - name: "Release publishing: generate changelog for vyos-1x"
         id: generate_changelog_for_vyos-1x
@@ -663,8 +663,8 @@ jobs:
             FLAVOR_PROMPT=" (NXP ASK / LSDK 5.4 flavor with native hardware acceleration)"
           fi
           {
-            cat <<PROMPT
-          You are writing GitHub release notes for "VyOS for the NXP LS1046A"${FLAVOR_PROMPT},
+            printf 'You are writing GitHub release notes for "VyOS for the NXP LS1046A"%s,\n' "${FLAVOR_PROMPT}"
+            cat <<'PROMPT'
           a bare-metal ARM64 router build. Audience: network operators running this on real
           hardware. Tone: friendly and confident, but technically precise. No marketing fluff,
           no emojis. Output GitHub-Flavored Markdown ONLY: no preamble, no sign-off, and do not
