@@ -43,3 +43,10 @@ timeout_func_only = true
 junit_family = "xunit2"
 junit_logging = "all"
 junit_log_passing_tests = false
+
+[tool.coverage.run]
+branch = true
+relative_files = true
+patch = ["subprocess"]
+include = ["*/bin/*", "*/board/*", "*/data/*", "*/kernel/*"]
+omit = ["*/tests/*"]

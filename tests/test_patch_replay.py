@@ -21,6 +21,17 @@ def test_latest_kernel_replay_is_a_hard_gate():
     assert 'kernel-replay.sh "$KERNEL_VERSION"' in step["run"]
 
 
+def test_target_checkout_and_replays_use_isolated_shell():
+    wf = yaml.safe_load(WF.read_text())
+    job = wf["jobs"]["check"]
+    assert job["defaults"]["run"]["shell"] == "bash .github/scripts/patch-rot-sandbox.sh {0}"
+    steps = _steps()
+    assert "shell" not in steps["Check out branch under test"]
+    assert steps["Prepare isolated replay workspace"]["shell"] == "bash"
+    assert all("ref" not in step.get("with", {}) for step in job["steps"]
+               if "actions/checkout@" in step.get("uses", ""))
+
+
 def test_vpp_replay_is_advisory_and_covers_all_branches():
     steps = _steps()
     vpp = steps["Replay VyOS VPP patches on stable/2510, stable/2610 and master (advisory)"]

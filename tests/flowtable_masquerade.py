@@ -10,7 +10,7 @@ import pytest_asyncio
 
 from ask_orch.client import Agent
 from ask_orch.uart import Console
-from _topology import LAN_NIC, TARGET_LAN_IF, TARGET_WAN_IF, lan_run_python
+from _topology import LAN_NIC, TARGET_LAN_IF, TARGET_WAN_IF, lan_run_python, wan_bind_address
 from _flowtable_connections import (FLOWS, healthy, peer)
 from _flowtable_rig import (artifact_dir, DPORT, TABLE, WAN_IP, command, console_command, status_text)
 from _flowtable_policy import (CONFIG, apply, candidate, stop)
@@ -265,7 +265,7 @@ print(json.dumps({{"replies": replies, "strangers": strangers}}))
         (public, port), = mapped
         # Unsolicited, from the WAN host's port the LAN socket never sent to.
         knock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        knock.bind((WAN_IP, stranger))
+        knock.bind((wan_bind_address(WAN_IP), stranger))
         for _ in range(30):
             knock.sendto(b"ASK-4787-stranger", (public, port))
             await asyncio.sleep(0.2)

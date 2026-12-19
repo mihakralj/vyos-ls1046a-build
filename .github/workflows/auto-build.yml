@@ -547,6 +547,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Clone vyos-build repo
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -882,6 +883,11 @@ jobs:
 
       - name: "Release publishing: create autocommit and tag"
         uses: stefanzweifel/git-auto-commit-action@ba8f12b1ba51822476f48735ae8e6308bd9f8be6 # v7
+        env: &release_git_auth
+          GH_TOKEN: ${{ github.token }}
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_0: '!gh auth git-credential'
         with:
           tagging_message: ${{ (github.ref_name == 'main' || github.ref_name == 'trixie') && needs.build_iso.outputs.build_version || '' }}
           commit_message: ${{ needs.build_iso.outputs.build_version }}
@@ -890,6 +896,7 @@ jobs:
 
       - name: "Release publishing: update git tag for nxp-ask"
         if: startsWith(github.ref_name, 'nxp-sdk')
+        env: *release_git_auth
         run: |
           git tag -f nxp-ask
           git push origin -f nxp-ask || true

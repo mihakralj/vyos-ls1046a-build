@@ -35,6 +35,11 @@ jobs:
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
+    env:
+      CHECK_BRANCH: ${{ matrix.branch }}
+    defaults:
+      run:
+        shell: bash .github/scripts/patch-rot-sandbox.sh {0}
     strategy:
       fail-fast: false
       matrix:
@@ -43,45 +48,48 @@ jobs:
         branch: [main, rolling]
     name: "check (${{ matrix.branch }})"
     steps:
-      # Two checkouts on purpose. The first is the branch this workflow ran
-      # from and supplies .github/scripts/patch-rot-probe.sh, so the probe
-      # logic never depends on the branch being probed (main does not carry
-      # the script). The second is the branch under test and supplies the
-      # patches — everything the probe reads lives under target/.
+      # Only the workflow's own revision is checked out on the host. Fetch
+      # the public branch under test inside the isolated replay workspace.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ matrix.branch }}
-          path: target
           persist-credentials: false
 
-      # Without Mergiraf, `git apply --3way` degrades to leaving conflict
-      # markers in the file AND returning exit 0 (see bin/ci-install-deps.sh).
-      # The real build installs it, so the check must too — otherwise it
-      # reports drift the build would have absorbed.
-      - name: Install Mergiraf
+      - name: Prepare isolated replay workspace
+        shell: bash
         run: |
           set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          scratch=$(mktemp -d "$RUNNER_TEMP/patch-rot.XXXXXXXX")
+          echo "PATCH_ROT_SCRATCH=$scratch" >> "$GITHUB_ENV"
+          mkdir -p "$scratch/.github/scripts"
+
+      # Use the same merge driver as the build for cumulative patch checks.
+      - name: Install Mergiraf in replay workspace
+        run: |
           ver="v0.17.0"
           url="https://codeberg.org/mergiraf/mergiraf/releases/download/${ver}/mergiraf_aarch64-unknown-linux-gnu.tar.gz"
           tmp=$(mktemp -d)
-          curl -fsSL "$url" -o "$tmp/m.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$tmp/m.tar.gz"
           tar -xzf "$tmp/m.tar.gz" -C "$tmp"
-          sudo install -m 0755 "$tmp"/mergiraf*/mergiraf /usr/local/bin/mergiraf 2>/dev/null \
-            || sudo install -m 0755 "$tmp/mergiraf" /usr/local/bin/mergiraf
+          install -D -m 0755 "$tmp"/mergiraf*/mergiraf /work/tools/mergiraf 2>/dev/null \
+            || install -D -m 0755 "$tmp/mergiraf" /work/tools/mergiraf
           mergiraf --version
 
-      # vyos-1x is built from rolling; vyos-build is pinned in versions.lock and
-      # checked against rolling here, so a broken patch shows before the pin moves.
+      - name: Check out branch under test
+        run: |
+          git clone --depth 1 --single-branch --branch "$CHECK_BRANCH" \
+            "https://github.com/$CHECK_REPO.git" target
+
       - name: Check vyos-1x patches against rolling (hard gate, mirrors ci-setup-vyos1x.sh)
         run: |
-          bash .github/scripts/patch-rot-probe.sh             https://github.com/vyos/vyos-1x.git rolling vyos-1x-probe 'target/data/vyos-1x-*.patch' target/data/vyos-1x-files
+          bash .github/scripts/patch-rot-probe.sh \
+            https://github.com/vyos/vyos-1x.git rolling vyos-1x-probe 'target/data/vyos-1x-*.patch' target/data/vyos-1x-files
 
       - name: Check vyos-build patches against rolling (hard gate, mirrors auto-build.yml)
         run: |
-          bash .github/scripts/patch-rot-probe.sh             https://github.com/vyos/vyos-build.git rolling vyos-build-probe 'target/data/vyos-build-*.patch'
+          bash .github/scripts/patch-rot-probe.sh \
+            https://github.com/vyos/vyos-build.git rolling vyos-build-probe 'target/data/vyos-build-*.patch'
 
       - name: Check kernel fixup gate (hard gate)
         run: |
@@ -94,7 +102,7 @@ jobs:
       - name: Fetch rolling vyos-build kernel patches
         run: |
           set -euo pipefail
-          [ -x target/bin/kernel-replay.sh ] || { echo "::notice::no bin/kernel-replay.sh on ${{ matrix.branch }}"; exit 0; }
+          [ -x target/bin/kernel-replay.sh ] || { echo "NOTICE: no bin/kernel-replay.sh on $CHECK_BRANCH"; exit 0; }
           . target/versions.lock
           git clone -q --filter=blob:none --no-checkout https://github.com/vyos/vyos-build.git vb-pin
           git -C vb-pin checkout -q "$VYOS_BUILD_COMMIT" -- scripts/package-build/linux-kernel/patches
@@ -103,7 +111,7 @@ jobs:
       - name: Replay kernel patches and fixups on the latest 7.x kernel (hard gate)
         run: |
           set -euo pipefail
-          [ -x target/bin/kernel-replay.sh ] || { echo "::notice::no bin/kernel-replay.sh on ${{ matrix.branch }}"; exit 0; }
+          [ -x target/bin/kernel-replay.sh ] || { echo "NOTICE: no bin/kernel-replay.sh on $CHECK_BRANCH"; exit 0; }
           . target/versions.lock
           VYOS_BUILD="$PWD/vb-pin" target/bin/kernel-replay.sh "$KERNEL_VERSION" replay-pin | tee -a "$GITHUB_STEP_SUMMARY"
 

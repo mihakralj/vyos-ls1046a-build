@@ -24,7 +24,7 @@ from _flowtable_rig import (
     console_json,
     read,
 )
-from _topology import TARGET_LAN_IF, TARGET_WAN_IF, lan_run_python
+from _topology import TARGET_LAN_IF, TARGET_WAN_IF, lan_run_python, wan_bind_address
 from ask_orch.client import Agent
 from ask_orch.uart import Console
 
@@ -239,7 +239,7 @@ def lockstep(destination, port, count, *, tos=0, payload_size=256, timeout=1.0):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.setsockopt(socket.IPPROTO_IP, socket.IP_TOS, tos)
-    sock.bind((WAN_IP, port))
+    sock.bind((wan_bind_address(WAN_IP), port))
     sock.settimeout(timeout)
     echoed = 0
     try:
@@ -267,7 +267,7 @@ def probe(destination, seconds, *, interval=0.01, timeout=0.25):
     """
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind((WAN_IP, PORT_PROBE))
+    sock.bind((wan_bind_address(WAN_IP), PORT_PROBE))
     rtts, lost, sent = [], 0, 0
     end = time.monotonic() + seconds
     try:

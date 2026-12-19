@@ -337,7 +337,6 @@ def show_config():
         print('\nInspection bypass status (G7 Track 0):')
         for line in guard_lines:
             print(f'  {line}')
-    return 0
 
 
 _ETH_P_IP = 2048       # 0x0800
@@ -390,7 +389,7 @@ def show_flow():
         fb_str = _fmt_fallbacks(_fetch_info())
         if fb_str and fb_str != 'none':
             print(f'Software fallbacks (since load): {fb_str}')
-        return 0
+        return
 
     rows.sort(key=lambda r: r[0])
     data = [r[1] for r in rows]
@@ -404,7 +403,6 @@ def show_flow():
     fb_str = _fmt_fallbacks(_fetch_info())
     if fb_str and fb_str != 'none':
         print(f'\nSoftware fallbacks (since load): {fb_str}')
-    return 0
 
 
 def main():
@@ -414,8 +412,9 @@ def main():
     args = parser.parse_args()
     try:
         if args.action == 'config':
-            raise SystemExit(show_config())
-        raise SystemExit(show_flow())
+            show_config()
+        else:
+            show_flow()
     except RuntimeError as e:
         print(e)
         raise SystemExit(1) from e

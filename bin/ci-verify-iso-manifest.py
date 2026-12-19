@@ -470,6 +470,8 @@ def _vyos1x_revision(workspace: Path) -> Dict[str, object]:
     v1x_repo = workspace / "vyos-build/scripts/package-build/vyos-1x/vyos-1x"
     # Cache hits can reuse the package without checking out its source.
     pin = os.environ.get("VYOS1X_COMMIT", "")
+    if pin and not re.fullmatch(r"[0-9a-f]{40}", pin):
+        sys.exit("::error::VYOS1X_COMMIT must be a full lowercase Git commit ID")
     if not pin and (v1x_repo / ".git").exists():
         pin = _git_cmd(v1x_repo, "rev-parse", "HEAD")
     info: Dict[str, object] = {"resolved_commit": pin}
@@ -498,7 +500,7 @@ def extract_from_iso(iso_path: Path, work_dir: Path) -> Tuple[str, Set[str], str
             "-osirrox",
             "on",
             "-indev",
-            str(iso_path),
+            str(iso_path.absolute()),
             "-extract",
             "/live/filesystem.squashfs",
             str(sqfs),
@@ -610,6 +612,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--board", type=str, default=os.environ.get("BOARD_ID", "ls1046a"),
                         help="Board layer identifier under boards/<id>/board.env (default: ls1046a)")
     args = parser.parse_args(argv)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.prefix):
+        parser.error("--prefix must be a filename prefix, not a path")
 
     board_env = load_board_env(args.workspace, args.board)
     req_prefixes = _board_list(board_env, "REQUIRED_INSTALLED_PREFIXES", REQUIRED_INSTALLED_PREFIXES)

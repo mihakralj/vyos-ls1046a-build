@@ -206,7 +206,8 @@ def test_vyos_cli_renders_nat_age_and_fallbacks():
     assert "get-info" in so
 
 
-def test_vyos_cli_formatting_helpers(monkeypatch):
+@pytest.fixture
+def offload_clis(monkeypatch):
     import importlib.util
     import sys
     import types
@@ -241,9 +242,11 @@ def test_vyos_cli_formatting_helpers(monkeypatch):
     monkeypatch.setitem(sys.modules, "vyos.fdo_inspection_guard",
                         _load(ROOT / "data/vyos-1x-files/python/vyos/fdo_inspection_guard.py",
                               "vyos.fdo_inspection_guard"))
-    so = _load(SHOW_OFFLOAD, "show_offload_test")
-    sa = _load(SHOW_FDO, "show_fdo_offload_test")
+    return _load(SHOW_OFFLOAD, "show_offload_test"), _load(SHOW_FDO, "show_fdo_offload_test")
 
+
+def test_vyos_cli_formatting_helpers(offload_clis):
+    so, sa = offload_clis
     for mod in (so, sa):
         assert mod._fmt_nat({}) == "-"
         assert mod._fmt_nat({
@@ -280,3 +283,17 @@ def test_vyos_cli_formatting_helpers(monkeypatch):
             "max-flows": 0,
         }
     }) == "admission-gate=12, unsupported-action=3"
+
+
+@pytest.mark.parametrize("per_interface", [False, True])
+def test_offload_cli_reports_ynl_failure(offload_clis, per_interface, monkeypatch, capsys):
+    import sys
+
+    so, sa = offload_clis
+    mod, args = (sa, ["--intf-name", "lo"]) if per_interface else (so, ["--action", "flow"])
+    monkeypatch.setattr(sys, "argv", [mod.__file__, *args])
+    monkeypatch.setattr(mod, "rc_cmd", lambda *_args, **_kwargs: (1, "test YNL unavailable"))
+    with pytest.raises(SystemExit) as exc:
+        mod.main()
+    assert exc.value.code == 1
+    assert "test YNL unavailable" in capsys.readouterr().out

@@ -311,6 +311,17 @@ wildcard.example CNAME *.
             with self.subTest(data=data[:60]), self.assertRaises(dns_filtering.FilteringError):
                 dns_filtering.parse_rpz_bytes(data)
 
+    def test_parser_reports_invalid_ttl_and_record_payloads(self):
+        cases = (
+            (SAMPLE_RPZ.replace(b'$TTL 3600', b'$TTL 1z'), 'invalid TTL'),
+            (SAMPLE_RPZ.replace(b'NS localhost.', b'NS bad..name.'), 'invalid apex NS'),
+            (SAMPLE_RPZ.replace(b'CNAME .', b'CNAME bad..name.'), 'invalid CNAME target'),
+        )
+        for data, message in cases:
+            with self.subTest(message=message), self.assertRaisesRegex(
+                    dns_filtering.FilteringError, message):
+                dns_filtering.parse_rpz_bytes(data)
+
     def test_local_policy_and_lua_rendering(self):
         apex, zone = dns_filtering.local_zone(
             ['Example.com', '*.ads.example'], 'vyos-allow', 'allow')

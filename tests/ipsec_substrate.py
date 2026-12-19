@@ -686,6 +686,7 @@ int main(void)
 		sa.outer_v6 = false; sa.inner_family = AF_INET; sa.natt = false; sa.iv_len = 8; sa.block_len = 4; sa.icv_len = 16; encrypting = true; in_v6 = false;
 		memset(room, 0, sizeof(room));
 		ip->version = 4; ip->ihl = 5; ip->tot_len = htons(100);
+		t = s; t.len = 0; assert(caam_esp_output(&sa, &t) == -EINVAL);
 		t = s; sec_status = 0x50000008; assert(caam_esp_output(&sa, &t) == -EINPROGRESS && result == -EIO);
 		memset(room, 0, sizeof(room)); sec_status = 0;
 		ip->version = 5; ip->ihl = 5; ip->tot_len = htons(100); t = s; assert(caam_esp_output(&sa, &t) == -EINVAL);

@@ -1,0 +1,63 @@
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.host
+PATH = Path(__file__).resolve().parents[1] / "bin/ci-sonar-gate.py"
+SPEC = importlib.util.spec_from_file_location("ci_sonar_gate", PATH)
+GATE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(GATE)
+
+
+def test_gate_is_bound_to_scanner_task_and_analysis(monkeypatch):
+    results = iter([
+        {"task": {"status": "PENDING"}},
+        {"task": {"status": "SUCCESS", "analysisId": "this-analysis"}},
+        {"projectStatus": {"status": "ERROR", "conditions": [
+            {"metricKey": "new_coverage", "actualValue": "79.5"},
+        ]}},
+    ])
+    calls = []
+
+    def fake_fetch(_opener, base, _credentials, endpoint, **query):
+        calls.append((base, endpoint, query))
+        return next(results)
+
+    monkeypatch.setattr(GATE, "fetch_json", fake_fetch)
+    monkeypatch.setattr(GATE.time, "sleep", lambda _: None)
+    assert GATE.gate_result(
+        "ceTaskId=this-task\nceTaskUrl=https://example.invalid/ignore", "us", "test-token",
+    ) == ("ERROR", "79.5")
+    assert calls == [
+        ("https://sonarqube.us", "ce/task", {"id": "this-task"}),
+        ("https://sonarqube.us", "ce/task", {"id": "this-task"}),
+        ("https://sonarqube.us", "qualitygates/project_status", {"analysisId": "this-analysis"}),
+    ]
+
+
+@pytest.mark.parametrize(("status", "error", "match"), [
+    ("PENDING", TimeoutError, "did not finish"),
+    ("FAILED", ValueError, "ended with status FAILED"),
+])
+def test_unfinished_or_failed_task_never_falls_back_to_project_gate(monkeypatch, status, error, match):
+    def fake_fetch(_opener, _base, _credentials, endpoint, **_query):
+        assert endpoint == "ce/task"
+        return {"task": {"status": status}}
+
+    monkeypatch.setattr(GATE, "fetch_json", fake_fetch)
+    with pytest.raises(error, match=match):
+        GATE.gate_result("ceTaskId=this-task", "eu", "test-token", timeout=0)
+
+
+def test_missing_metadata_does_not_publish_success(tmp_path, monkeypatch):
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GITHUB_RUN_ID", "25")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    monkeypatch.setenv("CI_SONAR_REGION", "us")
+    monkeypatch.setenv("SONAR_TOKEN", "test-token")
+    (tmp_path / "sonar-25-1.txt").write_text("ceTaskId=old-attempt", encoding="utf-8")
+    assert GATE.main() == 1
+    assert not output.exists()

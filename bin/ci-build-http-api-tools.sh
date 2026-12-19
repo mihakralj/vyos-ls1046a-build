@@ -90,7 +90,7 @@ echo "### requirements.in after MCP injection:"; cat requirements.in
 # system pip. A venv outside the workspace persists like /opt/opam.
 PIPTOOLS=/opt/pip-tools
 if [ ! -x "$PIPTOOLS/bin/pip-compile" ]; then
-  { python3 -m venv "$PIPTOOLS" && "$PIPTOOLS/bin/pip" install -q "pip-tools==7.7.0"; } \
+  { python3 -m venv "$PIPTOOLS" && "$PIPTOOLS/bin/pip" install --only-binary=:all: -q "pip-tools==7.7.0"; } \
     || { echo "ERROR: pip-tools (pip-compile) unavailable" >&2; exit 1; }
 fi
 if ! "$PIPTOOLS/bin/pip-compile" --quiet --output-file requirements.txt requirements.in; then

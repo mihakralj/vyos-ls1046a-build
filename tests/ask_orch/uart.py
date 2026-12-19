@@ -179,20 +179,23 @@ class Console:
         with self.lock:
             if self.log_fp:
                 self.log_fp.write(b"<SEND>" + data + b"</SEND>\n")
-            chunk = self.write_chunk_bytes or max(1, len(data))
-            for start in range(0, len(data), chunk):
-                self.ser.write(data[start:start + chunk])
-                while True:
-                    try:
-                        self.ser.flush()
-                        break
-                    except termios.error as error:
-                        # tcdrain can be interrupted by a child exiting.
-                        # The bytes were written already; retry only the drain.
-                        if error.args[0] != errno.EINTR:
-                            raise
-                if start + chunk < len(data):
-                    time.sleep(self.write_pause_s)
+            self._write(data)
+
+    def _write(self, data: bytes) -> None:
+        """Write with the port lock held, without logging the bytes."""
+        chunk = self.write_chunk_bytes or max(1, len(data))
+        for start in range(0, len(data), chunk):
+            self.ser.write(data[start:start + chunk])
+            while True:
+                try:
+                    self.ser.flush()
+                    break
+                except termios.error as error:
+                    # The bytes were written already; retry only the drain.
+                    if error.args[0] != errno.EINTR:
+                        raise
+            if start + chunk < len(data):
+                time.sleep(self.write_pause_s)
 
     def expect(self, pattern: re.Pattern[bytes] | bytes | str,
                timeout: float | None = None) -> tuple[re.Match[bytes], bytes]:
@@ -284,7 +287,7 @@ class Console:
                     # again from a fresh login prompt.
                     match, _ = self.expect(_AFTER_USER_RE, timeout=10.0)
                     if PASSWORD_RE.search(match.group(0)):
-                        self.send((password or "") + "\n")
+                        self._write(((password or "") + "\n").encode())
                         match, _ = self.expect(_AFTER_PASSWORD_RE, timeout=10.0)
                     if PROMPT_RE.search(match.group(0)):
                         return

@@ -16,7 +16,7 @@ name: Pre-compile assembled source verification
 #        - SonarQube Cloud US secretless OIDC analysis (CFamily compile_commands.json +
 #          Python/Shell + external SARIF import)
 #   4. notify (ubuntu-24.04, always):
-#        - Aggregates all job outcomes, SARIF counts, live SonarQube US metrics, and
+#        - Aggregates job outcomes, SARIF counts, the run's Sonar gate, live project metrics, and
 #          GitHub Code Scanning alerts into a Discord CI verdict card.
 #
 # Results appear in:
@@ -298,6 +298,9 @@ jobs:
       contents: read
       security-events: write
       id-token: write  # required for SonarQube Cloud OIDC secretless authentication
+    outputs:
+      sonar-status: ${{ steps.sonar_gate.outputs.status }}
+      sonar-coverage: ${{ steps.sonar_gate.outputs.coverage }}
     steps:
       - name: Reset workspace ownership and stale git hooks (self-hosted)
         run: |
@@ -340,6 +343,35 @@ jobs:
           fi
           bash bin/verify-assembled.sh "${ARGS[@]}"
 
+      - name: Measure host test coverage for SonarQube
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
+        env:
+          COVERAGE_FILE: ${{ github.workspace }}/work/verify-report/.coverage
+          HOST_C_COVERAGE_DIR: ${{ github.workspace }}/work/verify-report
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+        run: |
+          venv=$(mktemp -d)
+          trap 'rm -r -- "$venv"' EXIT
+          python3 -m venv "$venv"
+          python="$venv/bin/python"
+          "$python" -m pip install --only-binary=:all: -c tests/requirements.txt \
+            coverage==7.13.4 pytest==9.0.3 dnspython==2.8.0 PyYAML==6.0.3 tabulate==0.9.0
+          export COVERAGE_RCFILE="$PWD/tests/pyproject.toml"
+          "$python" -m coverage erase
+          "$python" -m coverage run -m pytest -c /dev/null --rootdir="$PWD" \
+            --noconftest -p no:cacheprovider \
+            -o markers='host: runs without the physical bench' \
+            tests/test_system_acceleration_cli.py tests/test_crypto_inventory.py \
+            tests/test_iso_manifest_inputs.py tests/xdp_rxcap_cli.py \
+            tests/test_f350_f351_w3_x3.py tests/fdo_align.py tests/fdo_vlan_egress.py \
+            tests/fdo_telemetry.py tests/test_hardware_diagnostics.py \
+            tests/test_mcp_error_handling.py tests/test_ci_sonar_gate.py
+          "$python" -m coverage run -m pytest -c /dev/null --rootdir="$PWD" \
+            --noconftest -p no:cacheprovider -o "pythonpath=$PWD/data/vyos-1x-files/python" \
+            -k test_parse data/vyos-1x-files/src/tests/test_dns_filtering.py
+          "$python" -m coverage combine
+          "$python" -m coverage xml -o work/verify-report/python-coverage.xml
+
       - name: Authenticate with SonarQube Cloud via OIDC (secretless)
         id: sonar_auth
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
@@ -357,7 +389,18 @@ jobs:
             -Dsonar.projectKey=${{ steps.sonar_auth.outputs.project-key || 'mihakralj_vyos-ls1046a-build' }}
             -Dsonar.sources=bin,board,data/hooks,data/vyos-1x-files,kernel/common/files,kernel/common/scripts,kernel/fdo/oot-modules/fdo,work/sonar-staged
             -Dsonar.cfamily.compile-commands=work/sonar-staged/compile_commands.json
+            -Dsonar.scanner.metadataFilePath=${{ runner.temp }}/sonar-${{ github.run_id }}-${{ github.run_attempt }}.txt
+            -Dsonar.python.coverage.reportPaths=work/verify-report/python-coverage.xml
+            -Dsonar.coverageReportPaths=work/verify-report/fdo_align-coverage.xml,work/verify-report/fdo_flow_offload-coverage.xml
             -Dsonar.sarifReportPaths=work/verify-report/sonar.sarif
+
+      - name: Read the quality gate for this Sonar analysis
+        id: sonar_gate
+        if: steps.sonar_scan.outcome == 'success'
+        continue-on-error: true
+        env:
+          CI_SONAR_REGION: ${{ inputs.sonar_region || 'us' }}
+        run: python3 bin/ci-sonar-gate.py
 
       - name: Report SonarQube Cloud OIDC failure
         if: ${{ failure() && (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) && (steps.sonar_auth.outcome == 'failure' || steps.sonar_scan.outcome == 'failure') }}
@@ -421,6 +464,9 @@ jobs:
           RES_SECURITY: ${{ needs.repo-security.result }}
           RES_CODEQL: ${{ needs.codeql.result }}
           RES_VERIFY: ${{ needs.verify.result }}
+          SONAR_REQUESTED: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
+          SONAR_STATUS: ${{ needs.verify.outputs.sonar-status }}
+          SONAR_COVERAGE: ${{ needs.verify.outputs.sonar-coverage }}
         run: |
           set -euo pipefail
           if [[ -z "${DISCORD_BOT_KEY}" ]]; then
@@ -434,6 +480,7 @@ jobs:
           import os
           import re
           import urllib.error
+          import urllib.parse
           import urllib.request
           from pathlib import Path
 
@@ -448,7 +495,8 @@ jobs:
           commit_url = f"https://github.com/{repo}/commit/{sha}"
           security_url = f"https://github.com/{repo}/security/code-scanning"
           sonar_url = "https://sonarqube.us/dashboard?id=mihakralj_vyos-ls1046a-build"
-          semgrep_url = f"https://semgrep.dev/orgs/vyos-ls1046a/findings?repo={repo}&ref=refs/heads/{ref_name}"
+          semgrep_query = urllib.parse.urlencode({"repo": repo, "ref": f"refs/heads/{ref_name}"})
+          semgrep_url = f"https://semgrep.dev/orgs/vyos-ls1046a/findings?{semgrep_query}"
           dashboards_value = f"[Code Scanning]({security_url}) · [SonarQube US]({sonar_url}) · [Semgrep Cloud]({semgrep_url}) · [Run #{run_number}]({run_url})"
 
           def read_text_file(path_str: str) -> str:
@@ -510,19 +558,20 @@ jobs:
                           warns += 1
               return (total, errs, warns)
 
-          def fetch_sonar() -> dict:
+          def fetch_sonar_project_debt() -> dict:
               url = (
                   "https://sonarqube.us/api/measures/component"
                   "?component=mihakralj_vyos-ls1046a-build"
-                  "&metricKeys=alert_status,bugs,vulnerabilities,code_smells,security_hotspots"
+                  "&metricKeys=bugs,vulnerabilities,code_smells,security_hotspots"
               )
               try:
                   req = urllib.request.Request(url, headers={"User-Agent": "vyos-ls1046a-ci-notify"})
                   with urllib.request.urlopen(req, timeout=15) as resp:
                       data = json.loads(resp.read().decode("utf-8"))
                   return {
-                      m["metric"]: m.get("value", "")
+                      m["metric"]: str(m["value"])
                       for m in (data.get("component") or {}).get("measures") or []
+                      if m.get("value") is not None
                   }
               except Exception:
                   return {}
@@ -535,11 +584,12 @@ jobs:
                   )
                   if not isinstance(alerts, list):
                       return (None, False, None)
+                  rules = (alert.get("rule") or {} for alert in alerts)
                   high = sum(
                       1
-                      for a in alerts
-                      if ((a.get("rule") or {}).get("security_severity_level") or (a.get("rule") or {}).get("severity") or "").lower()
-                      in ("critical", "high", "error")
+                      for rule in rules
+                      if (rule.get("severity") or "").lower() == "error"
+                      or (rule.get("security_severity_level") or "").lower() in ("critical", "high")
                   )
                   return (len(alerts), len(alerts) >= 100, high)
               except Exception:
@@ -662,12 +712,22 @@ jobs:
           gl_total, _, _ = count_sarif("work/scan/gitleaks.sarif")
           sg_ci_total, sg_ci_err, sg_ci_warn = count_sarif("work/scan/semgrep-ci.sarif")
 
-          sonar = fetch_sonar()
-          sonar_gate = sonar.get("alert_status", "N/A")
-          sonar_vulns = int(sonar.get("vulnerabilities") or 0)
-          sonar_bugs = int(sonar.get("bugs") or 0)
-          sonar_smells = int(sonar.get("code_smells") or 0)
-          sonar_hotspots = int(sonar.get("security_hotspots") or 0)
+          sonar_requested = os.environ["SONAR_REQUESTED"] == "true"
+          sonar_status = os.environ["SONAR_STATUS"]
+          sonar_gate = sonar_status or ("unavailable" if sonar_requested else "skipped")
+          sonar_coverage = os.environ["SONAR_COVERAGE"]
+          sonar_run_line = f"• **Sonar gate (this run):** `{sonar_gate}`"
+          if sonar_coverage:
+              sonar_run_line += f" · New-code coverage `{sonar_coverage}%`"
+          sonar = fetch_sonar_project_debt()
+          sonar_vulns = sonar.get("vulnerabilities", "N/A")
+          sonar_bugs = sonar.get("bugs", "N/A")
+          sonar_smells = sonar.get("code_smells", "N/A")
+          sonar_hotspots = sonar.get("security_hotspots", "N/A")
+          sonar_debt_line = (
+              f"• **Latest SonarQube US project debt:** `{sonar_vulns}` vulns · "
+              f"`{sonar_bugs}` bugs · `{sonar_smells}` smells · `{sonar_hotspots}` hotspots"
+          )
 
           cs_count, cs_plus, cs_high = fetch_code_scanning()
           if cs_count is None:
@@ -683,20 +743,23 @@ jobs:
               f"• **Assembled Gate:** `{v_errs}` err / `{v_warns}` warn — ShellCheck `{fmt_tool('ShellCheck')}` · Ruff `{fmt_tool('Ruff')}` · Semgrep `{fmt_tool('Semgrep')}` · VyOS `{fmt_tool('VyOS-Sanity')}` · CodeRabbit `{fmt_tool('CodeRabbit')}` (`{cr_status}`)",
               f"• **Repo Security:** Gitleaks `{gl_total}` · Semgrep Cloud `{sg_ci_total}` (`{sg_ci_err}`e/`{sg_ci_warn}`w)"
               + (f" · Advisory alerts: `{advisory_notes}`" if advisory_notes else ""),
-              f"• **SonarQube US:** Gate `{sonar_gate}` · `{sonar_vulns}` vulns · `{sonar_bugs}` bugs · `{sonar_smells}` smells · `{sonar_hotspots}` hotspots",
+              sonar_run_line,
+              sonar_debt_line,
               cs_line,
           ]
           metrics_block = "\n".join(metrics_lines)
 
           has_open_risks = (
-              sonar_gate == "ERROR"
-              or v_errs > 0
+              v_errs > 0
               or gl_total > 0
               or sg_ci_err > 0
-              or sonar_vulns > 0
-              or sonar_bugs > 0
+              or any(value.isdigit() and int(value) > 0 for value in (sonar_vulns, sonar_bugs))
               or cs_high_eff > 0
               or cs_plus
+          )
+          incomplete = (
+              sonar_gate in ("unavailable", "skipped", "NONE")
+              or not sonar or cs_count is None
           )
 
           footer_time = datetime.datetime.now(datetime.timezone.utc).strftime("%B %-d, %Y %-I:%M %p UTC")
@@ -722,13 +785,14 @@ jobs:
                   fields.append({"name": "Passed", "value": trunc(", ".join(passed_names)), "inline": False})
               fields.append({"name": "Dashboards", "value": dashboards_value, "inline": False})
           else:
-              if has_open_risks:
-                  title = f"⚠️ vyos-ls1046a Scan Passed — Open Findings on {ref_name}"
+              if incomplete or has_open_risks or sonar_gate in ("ERROR", "WARN"):
+                  qualifier = "Incomplete Results" if incomplete else "Open Findings"
+                  title = f"⚠️ vyos-ls1046a CI Jobs Passed — {qualifier} on {ref_name}"
                   color = 16753920
                   default_verdict = (
-                      f"CI gates passed ({len(passed_names)} jobs green, `{gl_total}` secrets, `{v_errs}` assembled errors), "
-                      f"but open debt remains: Sonar Gate `{sonar_gate}` (`{sonar_vulns}` vulns, `{sonar_bugs}` bugs, `{sonar_smells}` smells) "
-                      f"and `{cs_label}` open Code Scanning alerts (`{cs_high_eff}` high/error)."
+                      f"{len(passed_names)} CI jobs passed; this run's Sonar gate is `{sonar_gate}`. "
+                      f"The latest US project snapshot has `{sonar_vulns}` vulns and `{sonar_bugs}` bugs; "
+                      f"Code Scanning has `{cs_label}` open alerts."
                   )
               else:
                   title = f"✅ vyos-ls1046a Scan Clean on {ref_name}"
@@ -738,7 +802,7 @@ jobs:
                       f"`0` secrets, `0` assembled errors, and `0` high-severity Code Scanning alerts."
                   )
 
-              ai_verdict = ai_call(
+              ai_verdict = "" if incomplete else ai_call(
                   "You write a blunt, numbers-backed code quality verdict for a Discord CI card. "
                   "Give a 2-3 sentence judgement citing the exact counts (do not sugarcoat open vulnerabilities/bugs/errors even if CI passed), "
                   "and state the single highest-priority next fix. Plain Discord markdown, no preamble, max 600 characters.",
