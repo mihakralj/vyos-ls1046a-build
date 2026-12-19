@@ -224,6 +224,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           lfs: true
+          persist-credentials: false
 
       - name: Install Dependencies (host base + Mergiraf)
         # All host-side packages (apt + Mergiraf prebuilt) live in
@@ -261,6 +262,7 @@ jobs:
           repository: vyos/vyos-build
           path: vyos-build
           ref: ${{ steps.resolve_vyos_build_pin.outputs.vyos_build_commit }}
+          persist-credentials: false
           # T-OA-B4: pinned to VYOS_BUILD_COMMIT from versions.lock for
           # reproducible builds (was moving rolling HEAD). Update deliberately
           # alongside data/vyos-build-*.patch verification.
@@ -553,12 +555,14 @@ jobs:
           # The commit the image was built from (rolling resolves it at build time).
           ref: ${{ needs.build_iso.outputs.vyos_build_commit }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Clone vyos-1x source code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: vyos/vyos-1x
           path: vyos-1x
           fetch-depth: 0
+          persist-credentials: false
 
       - id: commit_ids
         name: Get commit IDs for changelog

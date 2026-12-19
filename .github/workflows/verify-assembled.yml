@@ -448,7 +448,8 @@ jobs:
           commit_url = f"https://github.com/{repo}/commit/{sha}"
           security_url = f"https://github.com/{repo}/security/code-scanning"
           sonar_url = "https://sonarqube.us/dashboard?id=mihakralj_vyos-ls1046a-build"
-          dashboards_value = f"[Code Scanning]({security_url}) · [SonarQube US]({sonar_url}) · [Run #{run_number}]({run_url})"
+          semgrep_url = f"https://semgrep.dev/orgs/vyos-ls1046a/findings?repo={repo}&ref=refs/heads/{ref_name}"
+          dashboards_value = f"[Code Scanning]({security_url}) · [SonarQube US]({sonar_url}) · [Semgrep Cloud]({semgrep_url}) · [Run #{run_number}]({run_url})"
 
           def read_text_file(path_str: str) -> str:
               p = Path(path_str)

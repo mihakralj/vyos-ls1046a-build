@@ -36,6 +36,9 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
 jobs:
   # ── Step 1: Power on the Azure ARM64 VM ──────────────────────────
   # Fast path: if the self-hosted runner is already 'online' via the GitHub
@@ -43,6 +46,8 @@ jobs:
   # runs). Only call az vm start when the runner is actually offline.
   start-vm:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       # Prefer a PAT with repo-admin rights if provided; fall back to the
       # default GITHUB_TOKEN (which lacks admin:actions and returns 403).

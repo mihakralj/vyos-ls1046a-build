@@ -76,7 +76,7 @@ def _parse_sshd_kex(sshd_cfg: Optional[str]) -> Optional[List[str]]:
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
-        m = re.match(r"(?i)^KexAlgorithms\s+(.+)$", line)
+        m = re.match(r"(?i)^KexAlgorithms[ \t]+(\S.*)$", line)
         if m:
             val = m.group(1).strip()
             return [a.strip() for a in val.split(",") if a.strip()]
@@ -90,7 +90,7 @@ def _parse_openssl_groups(openssl_cnf: Optional[str]) -> Optional[List[str]]:
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
-        m = re.match(r"(?i)^Groups\s*=\s*(.+)$", line)
+        m = re.match(r"(?i)^Groups[ \t]*=[ \t]*(\S.*)$", line)
         if m:
             val = m.group(1).strip()
             return [g.strip() for g in val.split(":") if g.strip()]

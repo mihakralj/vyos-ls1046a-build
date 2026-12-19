@@ -28,6 +28,7 @@ jobs:
         with:
           ref: ${{ matrix.branch }}
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Compare versions.lock with upstream vyos-build
         run: |

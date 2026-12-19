@@ -224,7 +224,7 @@ verify_deb_modules "$RTSP_DEB" \
 ###############################################################################
 echo "### Building jool (${JOOL_VERSION})"
 JOOL_TAR="$WORK_DIR/jool-${JOOL_VERSION}.tar.gz"
-curl -fsSL "$JOOL_URL" -o "$JOOL_TAR"
+curl --proto '=https' --tlsv1.2 -fsSL "$JOOL_URL" -o "$JOOL_TAR"
 tar -xzf "$JOOL_TAR" -C "$WORK_DIR"
 JOOL_SRC="$WORK_DIR/Jool-${JOOL_VERSION}"
 (

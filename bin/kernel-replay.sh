@@ -21,7 +21,7 @@ OUT=$(cd "$OUT" && pwd)
 LOG="$OUT/replay-$KVER.log"
 
 tar_xz="$TARBALLS/linux-$KVER.tar.xz"
-[ -s "$tar_xz" ] || curl -fsSL --retry 3 -o "$tar_xz" \
+[ -s "$tar_xz" ] || curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$tar_xz" \
     "https://cdn.kernel.org/pub/linux/kernel/v${KVER%%.*}.x/linux-$KVER.tar.xz"
 rm -rf "$OUT/linux-$KVER" "$OUT/patches" "$OUT/tmp"
 tar -C "$OUT" -xJf "$tar_xz"
