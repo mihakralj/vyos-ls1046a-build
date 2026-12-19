@@ -18,13 +18,9 @@
 #   iso-live [<iso>]    Extract live artefacts (kernel/initrd/dtb/squashfs)
 #                       for the dev_boot_live U-Boot env, push to TFTP.
 #                       With no arg, downloads the newest GitHub release.
-#   iso                 Run bin/local-build.sh to produce the single ISO
-#                       | vpp), then publish the resulting .iso (+ .minisig if
-#                       produced) to admin@LXC200:/srv/tftp/iso/ so the board
-#                       can pull it with `add system image http://192.168.1.137
-#                       :8080/iso/<name>.iso`. Symlinks
-#                       /srv/tftp/iso/latest.iso to the just-built
-#                       ISO. Roughly ~40 min cold, ~7 min warm caches.
+#   iso                 Run bin/local-build.sh, publish the verified ISO
+#                       and signature, and refresh both latest aliases.
+#                       Roughly ~40 min cold, ~7 min warm caches.
 #   push                Just rsync work/dev-tftp/ -> admin@LXC200:/srv/tftp/.
 #   verify [opts...]    Assemble post-patch sources (linux+fdo, vyos-1x,
 #                       vyos-build) and run ShellCheck, Ruff, Semgrep CE, and
@@ -276,12 +272,10 @@ cmd_iso_live() {
 # ── iso: full ISO build via bin/local-build.sh + publish to LXC 200 ───
 #
 # Builds the ISO locally using the same CI script chain that
-# self-hosted CI uses, then rsyncs the .iso (+ .minisig if produced) to
+# self-hosted CI uses, then rsyncs the verified .iso and .minisig to
 # admin@LXC200:/srv/tftp/iso/ so the running board can pull it with
 #   add system image http://192.168.1.137:8080/iso/<file>.iso
-# A symlink /srv/tftp/iso/latest.iso is updated to the just-
-# built ISO so dev workflows can always grab the freshest build from a
-# stable URL.
+# Both latest.iso and latest.iso.minisig point to the just-built pair.
 #
 # Requires sudo on this VM (local-build.sh installs host build-deps).
 cmd_iso() {
@@ -294,6 +288,8 @@ cmd_iso() {
             HOME="$HOME" bash "$0" iso "$@"
     fi
 
+    [[ -f "$REPO_ROOT/data/vyos-ls1046a.minisign.key" ]] \
+        || die "A Minisign signing key is required to publish an installable ISO"
     check_lxc_reachable
 
     # Clean any stale ISO so the post-build `ls` picks up only the new one.
@@ -311,14 +307,19 @@ cmd_iso() {
     local iso_name; iso_name=$(basename "$iso")
     info "Built: $iso_name ($(du -h "$iso" | cut -f1))"
 
-    hdr "Publishing to $LXC200_HOST:$TFTP_DIR_REMOTE/iso/"
-    ssh_lxc "sudo install -d -m 0755 -o admin -g admin $TFTP_DIR_REMOTE/iso"
-    rsync_lxc -av --info=progress2 "$iso" "$LXC200_HOST:$TFTP_DIR_REMOTE/iso/$iso_name"
-    if [ -f "$iso.minisig" ]; then
-        rsync_lxc -av "$iso.minisig" "$LXC200_HOST:$TFTP_DIR_REMOTE/iso/$iso_name.minisig"
-    fi
-    # Refresh the stable "latest" symlink.
-    ssh_lxc "sudo ln -sfn '$iso_name' '$TFTP_DIR_REMOTE/iso/latest.iso'"
+    [[ -f "$iso.minisig" ]] || die "Missing ISO signature: $iso.minisig"
+    "$REPO_ROOT/bin/minisign" -Vm "$iso" -x "$iso.minisig" \
+        -p "$REPO_ROOT/data/vyos-ls1046a.minisign.pub" || die "ISO signature verification failed"
+
+    local remote_dir="$TFTP_DIR_REMOTE/iso" remote_cmd
+    hdr "Publishing to $LXC200_HOST:$remote_dir/"
+    printf -v remote_cmd 'sudo install -d -m 0755 -o admin -g admin -- %q' "$remote_dir"
+    ssh_lxc "$remote_cmd" || die "Could not prepare ISO relay directory"
+    rsync_lxc -av --info=progress2 -- "$iso" "$iso.minisig" "$LXC200_HOST:$remote_dir/" \
+        || die "Could not upload the ISO and signature"
+    printf -v remote_cmd 'sudo ln -sfn -- %q %q && sudo ln -sfn -- %q %q' \
+        "$iso_name.minisig" "$remote_dir/latest.iso.minisig" "$iso_name" "$remote_dir/latest.iso"
+    ssh_lxc "$remote_cmd" || die "Could not refresh the latest ISO and signature aliases"
     ok "Published"
 
     local lxc_ip="${LXC200_HOST#*@}"
