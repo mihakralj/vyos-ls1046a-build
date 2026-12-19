@@ -4,7 +4,8 @@
 import argparse
 from pathlib import Path
 import sys
-import xml.etree.ElementTree as ET
+
+from defusedxml import ElementTree as ET
 
 
 def check_source(root, name):
@@ -15,7 +16,7 @@ def check_source(root, name):
 
 def check_reports(root, python_report, c_reports):
     root = root.resolve()
-    python = ET.parse(python_report).getroot()
+    python = ET.parse(python_report, forbid_dtd=True).getroot()
     classes = python.findall(".//class")
     if not classes or not any(int(line.get("hits", "0")) > 0 for line in python.findall(".//line")):
         raise ValueError(f"no executed Python coverage in {python_report}")
@@ -23,7 +24,7 @@ def check_reports(root, python_report, c_reports):
         check_source(root, entry.attrib["filename"])
 
     for report in c_reports:
-        coverage = ET.parse(report).getroot()
+        coverage = ET.parse(report, forbid_dtd=True).getroot()
         files = coverage.findall("file")
         if not files or not any(line.get("covered") == "true" for line in coverage.findall(".//lineToCover")):
             raise ValueError(f"no executed C coverage in {report}")
