@@ -236,14 +236,12 @@ bootcmd=run vyos || run recovery
 
 ---
 
-## Step 6: Replace the Public Factory SSH Key Before Connecting WAN
+## Step 6: Enroll Your SSH Key Before Connecting WAN
 
-Because factory configs carry the public convenience key documented in [`vyos_sshkey.md`](vyos_sshkey.md) and [`INSTALL.md`](INSTALL.md#ssh-access-default-factory-vanity-key), replace it immediately:
+From serial, add your own SSH public key. If upgrading an installation that still trusts the old shared key, remove `vanityssh@vyos` after verifying your replacement key works. See [SSH setup and upgrade guidance](INSTALL.md#ssh-access-enroll-your-own-key).
 
 ```text
-show system login user vyos authentication public-keys
 configure
-delete system login user vyos authentication public-keys <existing-key-id>
 set system login user vyos authentication public-keys admin key <your-ed25519-public-key-base64>
 set system login user vyos authentication public-keys admin type ssh-ed25519
 commit
@@ -315,7 +313,7 @@ Open a GitHub issue or post in Discord with this checklist filled out (failed ch
 | 4a toram active (findmnt)  | | `findmnt` output: |
 | 4b install image completes | | |
 | 5 Boots from eMMC          | | Needed 2nd power-cycle? y/n |
-| 6 Factory SSH key replaced | | |
+| 6 Operator SSH key enrolled and tested | | |
 
 - Any step where you deviated:
 - Full serial log attached: y/n
