@@ -368,7 +368,8 @@ jobs:
             tests/test_mcp_error_handling.py tests/test_ci_sonar_gate.py
           "$python" -m coverage run -m pytest -c /dev/null --rootdir="$PWD" \
             --noconftest -p no:cacheprovider -o "pythonpath=$PWD/data/vyos-1x-files/python" \
-            -k test_parse data/vyos-1x-files/src/tests/test_dns_filtering.py
+            -k 'test_parse or test_offline_withdrawal or test_offline_rollback' \
+            data/vyos-1x-files/src/tests/test_dns_filtering.py
           "$python" -m coverage combine
           "$python" -m coverage xml -o work/verify-report/python-coverage.xml
 

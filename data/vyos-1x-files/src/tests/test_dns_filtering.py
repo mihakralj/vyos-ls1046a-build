@@ -504,6 +504,41 @@ wildcard.example CNAME *.
                                                 reload_config=False)
                     self.assertEqual([path.read_bytes() for path in paths], old)
 
+    def test_offline_rollback_reports_restore_failure_and_continues(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            include = root / 'recursor.conf.lua'
+            manifest = root / 'manifest.json'
+            desired = root / 'desired.json'
+            for path in (include, manifest, desired):
+                path.write_bytes(b'old')
+
+            def save_manifest():
+                manifest.write_bytes(b'new')
+
+            def fail_desired():
+                desired.write_bytes(b'new')
+                raise OSError('desired state write failed')
+
+            restore_file = dns_filtering._restore_file
+
+            def restore(path, data, mode):
+                if path == manifest:
+                    raise OSError('manifest restore failed')
+                restore_file(path, data, mode)
+
+            state = [(manifest, b'old', save_manifest), (desired, b'old', fail_desired)]
+            with patch.object(dns_filtering, '_restore_file', side_effect=restore):
+                with self.assertRaisesRegex(
+                        dns_filtering.FilteringError,
+                        r'Offline DNS filtering rollback failed: manifest\.json: manifest restore failed',
+                ) as raised:
+                    dns_filtering._publish_offline(include, b'new', b'old', state)
+            self.assertIsInstance(raised.exception.__cause__, OSError)
+            self.assertEqual(str(raised.exception.__cause__), 'desired state write failed')
+            self.assertEqual(include.read_bytes(), b'old')
+            self.assertEqual(desired.read_bytes(), b'old')
+
     def test_worker_reload_yields_to_a_configuration_apply(self):
         barrier = {'pid': os.getpid() + 1, 'start_time': '0', 'boot_id': 'boot'}
         with (patch.object(dns_filtering, '_read_apply_barrier', return_value=barrier),
