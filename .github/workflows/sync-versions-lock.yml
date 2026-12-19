@@ -26,19 +26,27 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ matrix.branch }}
           fetch-depth: 1
           persist-credentials: false
 
       - name: Compare versions.lock with upstream vyos-build
+        env:
+          CHECK_BRANCH: ${{ matrix.branch }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -uo pipefail
+          set -euo pipefail
+          # Only read data from the branch under test; run the checker's own revision.
+          VERSIONS_LOCK=$(mktemp)
+          export VERSIONS_LOCK
+          trap 'rm -f -- "$VERSIONS_LOCK"' EXIT
+          gh api "repos/$GITHUB_REPOSITORY/contents/versions.lock?ref=$CHECK_BRANCH" \
+            -H 'Accept: application/vnd.github.raw+json' > "$VERSIONS_LOCK"
           # The runner shell is bash -e: capture rc with || so drift (rc 1) reaches the warning.
           rc=0; out=$(bash kernel/common/scripts/sync-kernel-version.sh --fetch --check 2>&1) || rc=$?
           echo "$out"
-          echo "### ${{ matrix.branch }}: $out" >> "$GITHUB_STEP_SUMMARY"
+          echo "### $CHECK_BRANCH: $out" >> "$GITHUB_STEP_SUMMARY"
           case $rc in
             0) ;;
-            1) echo "::warning title=Kernel pin drift (${{ matrix.branch }})::${out%%$'\n'*}" ;;
+            1) echo "::warning title=Kernel pin drift ($CHECK_BRANCH)::${out%%$'\n'*}" ;;
             *) echo "::error::sync-kernel-version.sh failed (rc=$rc)"; exit "$rc" ;;
           esac

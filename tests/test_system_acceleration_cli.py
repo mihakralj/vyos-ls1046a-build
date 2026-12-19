@@ -7,20 +7,44 @@ import importlib.util
 import json
 import subprocess
 import sys
+from types import ModuleType
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
 XML_PATH = ROOT / "data/vyos-1x-files/op-mode-definitions/show-system-acceleration.xml.in"
 SCRIPT_PATH = ROOT / "data/vyos-1x-files/src/op_mode/show_system_acceleration.py"
 CAP_PATH = ROOT / "data/vyos-1x-files/python/vyos/frontier_capability.py"
 
 
-def _load_cap():
-    spec = importlib.util.spec_from_file_location("frontier_capability", CAP_PATH)
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def _load_cap():
+    return _load("frontier_capability", CAP_PATH)
+
+
+def test_prefers_the_installed_capability_module(monkeypatch):
+    script = _load("show_system_acceleration", SCRIPT_PATH)
+    vyos = ModuleType("vyos")
+    vyos.frontier_capability = _load_cap()
+    monkeypatch.setitem(sys.modules, "vyos", vyos)
+    assert script._load_capability_module() is vyos.frontier_capability
+
+
+def test_reports_missing_capability_loader(monkeypatch):
+    script = _load("show_system_acceleration", SCRIPT_PATH)
+    monkeypatch.setitem(sys.modules, "vyos", ModuleType("vyos"))
+    monkeypatch.setattr(script.importlib.util, "spec_from_file_location", lambda *_: None)
+    with pytest.raises(RuntimeError, match="Unable to load frontier_capability"):
+        script._load_capability_module()
 
 
 def test_xml_definition_well_formed_and_complete():
@@ -130,3 +154,68 @@ def test_invalid_capability_json_fails_closed(tmp_path):
     )
     assert r.returncode == 1
     assert "validation failed" in r.stderr
+
+
+def _run_probe(tmp_path, body, action):
+    probe = tmp_path / "probe"
+    probe.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    probe.chmod(0o700)
+    return subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), f"--action={action}", f"--probe-bin={probe}"],
+        capture_output=True, text=True, timeout=15,
+    )
+
+
+def test_probe_supplies_degraded_backend_status(tmp_path):
+    cap = _load_cap()
+    doc = cap.build_capability_document(
+        board_id="ls1046a-mono", backend_id="fdo-dpaa1", driver="fdo",
+        version="6.18.60-vyos", firmware="210.10.1", backend_state="degraded",
+        degraded_reason="hardware unavailable", ports=[],
+    )
+    result = _run_probe(
+        tmp_path, '[ "$1" = "--capability-json" ] || exit 2\n'
+        f"cat <<'DOC'\n{json.dumps(doc)}\nDOC\n", "summary",
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Degraded:       hardware unavailable" in result.stdout
+    assert "Ports: none" in result.stdout
+
+
+@pytest.mark.parametrize(("action", "expected"), [
+    ("summary", "Ports: none"),
+    ("capabilities", "No accelerated ports reported."),
+])
+def test_missing_probe_renders_no_ports(tmp_path, action, expected):
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), f"--action={action}",
+         f"--probe-bin={tmp_path / 'missing'}"],
+        capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    assert expected in result.stdout
+
+
+@pytest.mark.parametrize(("body", "error"), [
+    ("echo 'not ready' >&2; exit 7\n", "backend probe failed (rc=7): not ready"),
+    ("exit 0\n", "backend probe failed (rc=0)"),
+    ("echo '{not-json'\n", "Expecting property name"),
+    ("echo '{}'\n", "capability schema validation failed"),
+])
+def test_probe_failure_is_not_reported_as_software_fallback(tmp_path, body, error):
+    result = _run_probe(tmp_path, body, "json")
+    assert result.returncode == 1
+    assert error in result.stderr
+    assert result.stdout == ""
+
+
+def test_input_rejects_parent_segments_even_when_file_exists(tmp_path):
+    (tmp_path / "child").mkdir()
+    data = tmp_path / "doc.json"
+    data.write_text("{}", encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), f"--input-json={tmp_path / 'child' / '..' / data.name}"],
+        capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == 1
+    assert "must not contain parent traversal segments" in result.stderr

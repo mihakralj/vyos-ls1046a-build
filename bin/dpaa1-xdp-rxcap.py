@@ -55,6 +55,7 @@ import argparse
 import ctypes
 import errno
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -298,11 +299,17 @@ def fmt_rate(dpkts, dbytes, secs):
     return f"{pps:,.0f} pps, {bps/1e9:.3f} Gbit/s"
 
 
+def interface_name(value):
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}", value):
+        raise argparse.ArgumentTypeError("invalid network interface name")
+    return value
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="DPAA1 true RX-capacity wire measurement via XDP_DROP "
                     "(spec §6.1.8 Option A — bypasses userspace socket drain).")
-    ap.add_argument("iface", help="DPAA1 netdev, e.g. eth4")
+    ap.add_argument("iface", type=interface_name, help="DPAA1 netdev, e.g. eth4")
     ap.add_argument("--hold", type=float, default=20.0,
                     help="seconds to hold the XDP_DROP prog while load runs (default 20)")
     ap.add_argument("--interval", type=float, default=2.0,

@@ -444,8 +444,11 @@ def _resolve_vyos1x_pin(workspace: Path) -> Dict[str, object]:
         if dm:
             pinned_date = dm.group(1)
     # -rolling resolves vyos-1x's HEAD at build time (ci-setup-vyos1x.sh).
-    if os.environ.get("VYOS1X_COMMIT", pin) != pin:
-        pin, pinned_date = os.environ["VYOS1X_COMMIT"], ""
+    override = os.environ.get("VYOS1X_COMMIT", pin)
+    if override != pin:
+        if not re.fullmatch(r"[0-9a-f]{40}", override):
+            sys.exit("::error::VYOS1X_COMMIT must be a full lowercase Git commit ID")
+        pin, pinned_date = override, ""
     info: Dict[str, object] = {"pinned_commit": pin}
     iso_date = ""
     v1x_repo = workspace / "vyos-build/scripts/package-build/vyos-1x/vyos-1x"
@@ -475,7 +478,7 @@ def extract_from_iso(iso_path: Path, work_dir: Path) -> Tuple[str, Set[str], str
             "-osirrox",
             "on",
             "-indev",
-            str(iso_path),
+            str(iso_path.absolute()),
             "-extract",
             "/live/filesystem.squashfs",
             str(sqfs),
@@ -587,6 +590,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--board", type=str, default=os.environ.get("BOARD_ID", "ls1046a"),
                         help="Board layer identifier under boards/<id>/board.env (default: ls1046a)")
     args = parser.parse_args(argv)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.prefix):
+        parser.error("--prefix must be a filename prefix, not a path")
 
     board_env = load_board_env(args.workspace, args.board)
     req_prefixes = _board_list(board_env, "REQUIRED_INSTALLED_PREFIXES", REQUIRED_INSTALLED_PREFIXES)

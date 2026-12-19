@@ -21,10 +21,11 @@ export RUN_ON=dell2 TAG=${TAG:-wgrps-${V//:/-}}
 dump(){ $SSHI 'for d in eth3 eth4; do for q in /sys/class/net/$d/queues/rx-*; do echo "$d $(basename $q) $(cat $q/rps_cpus) $(cat $q/rps_flow_cnt)"; done; done; echo "sock $(cat /proc/sys/net/core/rps_sock_flow_entries)"'; }
 restore(){
   [ -n "$M3$M4" ] || return 0
+  local restored
   $SSHI "while read d q c f; do if [ \$d = sock ]; then echo \$q | sudo tee /proc/sys/net/core/rps_sock_flow_entries >/dev/null; else echo \$f | sudo tee /sys/class/net/\$d/queues/\$q/rps_flow_cnt >/dev/null; echo \$c | sudo tee /sys/class/net/\$d/queues/\$q/rps_cpus >/dev/null; fi; done < $SAVE"
-  if [ "$(dump | md5sum)" = "$ORIG_SUM" ]; then echo "RPS restored (identical to the saved state)"; else echo "WARNING: RPS state differs from the saved one"; fi
+  if restored=$(dump) && [ "$restored" = "$ORIG" ]; then echo "RPS restored (identical to the saved state)"; else echo "WARNING: RPS state could not be verified against the saved one" >&2; fi
 }
-ORIG=$(dump); ORIG_SUM=$(printf '%s\n' "$ORIG" | md5sum)
+ORIG=$(dump) || { echo "refusing: could not read initial RPS state" >&2; exit 3; }
 printf '%s\n' "$ORIG" | ssh -o BatchMode=yes -i "$HOME/.ssh/vyos_key" vyos@192.168.1.185 "cat > $SAVE"
 [ "$($SSHI "wc -l < $SAVE")" -gt 0 ] || { echo "refusing: RPS save file is empty"; exit 3; }
 echo "original: $(printf '%s\n' "$ORIG" | awk '$1=="eth3"&&$2=="rx-0"||$1=="eth4"&&$2=="rx-0"||$1=="sock"{printf "%s ",$0}')"

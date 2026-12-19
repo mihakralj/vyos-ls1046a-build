@@ -213,6 +213,39 @@ def test_scheduled_sync_workflow_reports_drift_without_rewriting_pin():
     assert sync_job["permissions"]["contents"] == "read"
 
 
+def test_scheduled_sync_compares_selected_branch_lock_as_data(tmp_path):
+    repo = _make_fake_repo(tmp_path, lock_ver="6.18.62")
+    branch_lock = tmp_path / "branch.lock"
+    branch_lock.write_text(
+        ': "${KERNEL_VERSION:=6.18.64}"\n'
+        ': "${KERNEL_SERIES:=6.18}"\n'
+        ': "${KERNEL_REVISION:=1}"\n'
+    )
+    gh = tmp_path / "gh"
+    gh.write_text(
+        '#!/bin/sh\n'
+        '[ "$1" = api ] && [ "$2" = "repos/owner/repo/contents/versions.lock?ref=rolling" ] '
+        '|| exit 1\n'
+        'cat "$BRANCH_LOCK"\n'
+    )
+    gh.chmod(0o755)
+    summary = tmp_path / "summary"
+    env = _clean_env({
+        **_upstream(tmp_path, "6.18.64", "1"),
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "GITHUB_REPOSITORY": "owner/repo",
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "CHECK_BRANCH": "rolling",
+        "BRANCH_LOCK": str(branch_lock),
+    })
+    step = yaml.safe_load(SYNC_WORKFLOW_YML.read_text())["jobs"]["report"]["steps"][-1]
+    res = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=repo, env=env,
+                         capture_output=True, text=True, timeout=10)
+    assert res.returncode == 0, res.stderr
+    assert "6.18.64" in summary.read_text()
+    assert "::warning" not in res.stdout
+
+
 def test_ci_setup_writes_versions_lock_pin_into_vyos_build_defaults():
     text = (ROOT / "bin/ci-setup-vyos-build.sh").read_text()
     assert "bash kernel/common/scripts/sync-kernel-version.sh)" in text

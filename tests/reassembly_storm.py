@@ -15,7 +15,7 @@ import textwrap
 
 import pytest
 
-from _topology import lan_run, lan_run_python
+from _topology import lan_run, lan_run_python, wan_bind_address
 
 # Limit kmemleak matching to the software fragment path. Hardware-owned DPAA
 # buffers are invisible to its pointer scanner and produce unrelated reports.
@@ -76,7 +76,7 @@ async def test_reassembly_delivers(lan):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     # Read only once all is sent: the buffer holds every datagram.
     sock.setsockopt(socket.SOL_SOCKET, 33, 8 << 20)  # SO_RCVBUFFORCE
-    sock.bind((WAN_IPERF_IP, 5203))
+    sock.bind((wan_bind_address(WAN_IPERF_IP), 5203))
     sock.setblocking(False)
     payload = lambda i: i.to_bytes(4, "big") + bytes((i * 7 + k) % 251 for k in range(sizes[i] - 4))
     script = textwrap.dedent(f"""
