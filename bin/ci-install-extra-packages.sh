@@ -34,13 +34,13 @@ try_install() {
 install_speedtest() {
   local base="https://install.speedtest.net/app/cli"
   local version
-  version=$(curl -fsSL --max-time 30 https://packagecloud.io/ookla/speedtest-cli \
+  version=$(curl --proto '=https' --tlsv1.2 -fsSL --max-time 30 https://packagecloud.io/ookla/speedtest-cli \
     | grep -oP 'speedtest_\K[0-9]+\.[0-9]+\.[0-9]+' \
     | sort -V | tail -1 || true)
   [ -n "$version" ] || { echo "WARNING: Could not determine speedtest version" >&2; return 0; }
   local file="ookla-speedtest-${version}-linux-${ARCH}.tgz"
   echo "Downloading speedtest ${version} from ${base}/${file}"
-  curl -fSL --max-time 120 -o "${TMP_DIR}/${file}" "${base}/${file}"
+  curl --proto '=https' --tlsv1.2 -fSL --max-time 120 -o "${TMP_DIR}/${file}" "${base}/${file}"
   tar xzf "${TMP_DIR}/${file}" -C "$TMP_DIR"
   install -m 755 "${TMP_DIR}/speedtest" "$CHROOT/usr/local/bin/speedtest"
   echo "### Speedtest ${version} staged to includes.chroot/usr/local/bin/"
@@ -52,12 +52,12 @@ try_install "Ookla Speedtest CLI" install_speedtest
 ###############################################################################
 install_bandwhich() {
   local v
-  v=$(curl -fsSI --max-time 30 https://github.com/imsnif/bandwhich/releases/latest \
+  v=$(curl --proto '=https' --tlsv1.2 -fsSI --max-time 30 https://github.com/imsnif/bandwhich/releases/latest \
     | grep -i '^location:' | grep -oP 'v\K[0-9]+\.[0-9]+\.[0-9]+' || true)
   [ -n "$v" ] || { echo "WARNING: Could not determine bandwhich version" >&2; return 0; }
   local url="https://github.com/imsnif/bandwhich/releases/download/v${v}/bandwhich-v${v}-aarch64-unknown-linux-musl.tar.gz"
   echo "Downloading bandwhich ${v} from ${url}"
-  curl -fSL --max-time 120 -o "${TMP_DIR}/bandwhich.tar.gz" "$url"
+  curl --proto '=https' --tlsv1.2 -fSL --max-time 120 -o "${TMP_DIR}/bandwhich.tar.gz" "$url"
   tar xzf "${TMP_DIR}/bandwhich.tar.gz" -C "$TMP_DIR"
   install -m 755 "${TMP_DIR}/bandwhich" "$CHROOT/usr/local/bin/bandwhich"
   echo "### bandwhich ${v} staged to includes.chroot/usr/local/bin/"
@@ -69,12 +69,12 @@ try_install "bandwhich" install_bandwhich
 ###############################################################################
 install_trippy() {
   local v
-  v=$(curl -fsSI --max-time 30 https://github.com/fujiapple852/trippy/releases/latest \
+  v=$(curl --proto '=https' --tlsv1.2 -fsSI --max-time 30 https://github.com/fujiapple852/trippy/releases/latest \
     | grep -i '^location:' | grep -oP 'v?\K[0-9]+\.[0-9]+\.[0-9]+' || true)
   [ -n "$v" ] || { echo "WARNING: Could not determine trippy version" >&2; return 0; }
   local url="https://github.com/fujiapple852/trippy/releases/download/${v}/trippy-${v}-aarch64-unknown-linux-musl.tar.gz"
   echo "Downloading trippy ${v} from ${url}"
-  curl -fSL --max-time 120 -o "${TMP_DIR}/trippy.tar.gz" "$url"
+  curl --proto '=https' --tlsv1.2 -fSL --max-time 120 -o "${TMP_DIR}/trippy.tar.gz" "$url"
   tar xzf "${TMP_DIR}/trippy.tar.gz" -C "$TMP_DIR"
   local bin
   bin=$(find "$TMP_DIR" -name 'trip' -type f | head -1)
@@ -89,12 +89,12 @@ try_install "trippy" install_trippy
 ###############################################################################
 install_gping() {
   local v
-  v=$(curl -fsSI --max-time 30 https://github.com/orf/gping/releases/latest \
+  v=$(curl --proto '=https' --tlsv1.2 -fsSI --max-time 30 https://github.com/orf/gping/releases/latest \
     | grep -i '^location:' | grep -oP 'gping-v\K[0-9]+\.[0-9]+\.[0-9]+' || true)
   [ -n "$v" ] || { echo "WARNING: Could not determine gping version" >&2; return 0; }
   local url="https://github.com/orf/gping/releases/download/gping-v${v}/gping-Linux-musl-arm64.tar.gz"
   echo "Downloading gping ${v} from ${url}"
-  curl -fSL --max-time 120 -o "${TMP_DIR}/gping.tar.gz" "$url"
+  curl --proto '=https' --tlsv1.2 -fSL --max-time 120 -o "${TMP_DIR}/gping.tar.gz" "$url"
   tar xzf "${TMP_DIR}/gping.tar.gz" -C "$TMP_DIR"
   install -m 755 "${TMP_DIR}/gping" "$CHROOT/usr/local/bin/gping"
   echo "### gping ${v} staged to includes.chroot/usr/local/bin/"
@@ -114,7 +114,7 @@ install_doggo() {
   local v="1.1.0"
   local url="https://github.com/mr-karan/doggo/releases/download/v${v}/doggo_${v}_Linux_arm64.tar.gz"
   echo "Downloading doggo ${v} from ${url}"
-  curl -fSL --max-time 120 -o "${TMP_DIR}/doggo.tar.gz" "$url"
+  curl --proto '=https' --tlsv1.2 -fSL --max-time 120 -o "${TMP_DIR}/doggo.tar.gz" "$url"
   tar xzf "${TMP_DIR}/doggo.tar.gz" -C "$TMP_DIR"
   local bin
   bin=$(find "$TMP_DIR" -name 'doggo' -type f -executable | head -1)

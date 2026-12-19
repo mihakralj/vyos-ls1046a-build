@@ -50,7 +50,7 @@ if [[ -f "$TARBALL" ]]; then
     dim "tarball cached: $TARBALL"
 else
     info "Downloading ${URL_BASE}/linux-${VERSION}.tar.xz"
-    curl -fL --progress-bar -o "$TARBALL" "${URL_BASE}/linux-${VERSION}.tar.xz" \
+    curl --proto '=https' --tlsv1.2 -fL --progress-bar -o "$TARBALL" "${URL_BASE}/linux-${VERSION}.tar.xz" \
         || err "download failed"
     ok "downloaded $(du -h "$TARBALL" | cut -f1)"
 fi
