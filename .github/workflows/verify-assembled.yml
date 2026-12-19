@@ -29,8 +29,6 @@ on:
   push:
     branches:
       - main
-      - rolling
-      - trixie
     paths-ignore:
       - 'version*.json'
       - '**.md'
