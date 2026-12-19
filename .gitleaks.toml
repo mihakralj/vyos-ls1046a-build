@@ -16,11 +16,14 @@ regex = '''(?i)HUBITAT_TOKEN\s*[:=]\s*['"]?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[
 tags = ["key", "hubitat"]
 
 [allowlist]
-description = "Allow public certs/keys, vendored upstream trees, docs, and test fixtures"
+description = "Allow public certs/keys, documented default demo SSH key, upstream kernel patches, vendored trees, docs, and test fixtures"
 paths = [
+  '''^INSTALL\.md$''',
+  '''^vyos_sshkey\.md$''',
   '''^board/mok/MOK\.pem$''',
   '''\.minisign\.pub$''',
   '''^board/ynl/''',
+  '''^kernel/common/patches/''',
   '''^tests/''',
   '''^plans/''',
   '''^specs/''',
