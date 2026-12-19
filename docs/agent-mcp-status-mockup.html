@@ -106,6 +106,7 @@
 </style>
 </head>
 <body>
+<p>Network addresses in this document are anonymized examples; replace them with local values before running commands.</p>
 <div class="wrap">
 
   <header class="page">
@@ -113,7 +114,7 @@
     <h1>Agent &times; VyOS MCP — live status interaction</h1>
   </header>
   <p class="sub">Mock transcript. The agent answers a status request by calling the
-    <code>vyos</code> MCP server (<code>ssh vyos@192.168.1.185 vyos-mcp</code>),
+    <code>vyos</code> MCP server (<code>ssh vyos@198.18.41.3 vyos-mcp</code>),
     tool <code>vyos_execute_operational_command</code>, then renders the same
     data shape as the Mono dashboard.</p>
 
@@ -161,8 +162,8 @@
 <span class="h">Interface    IP Address              S/L   Description</span>
 <span class="h">---------    ----------              ---   -----------</span>
 eth0         -                       u/<span class="r">D</span>   
-eth1         192.168.1.1/24          <span class="g">u/u</span>   lan
-eth2         192.168.30.1/24         <span class="g">u/u</span>   iot
+eth1         198.18.41.53/24          <span class="g">u/u</span>   lan
+eth2         198.18.98.53/24         <span class="g">u/u</span>   iot
 eth3         -                       <span class="g">u/u</span>   
 eth4         198.51.100.155/32       <span class="g">u/u</span>   <span class="c">WAN</span>
 pppoe0       198.51.100.155/32       <span class="g">u/u</span>   </pre>
@@ -204,11 +205,11 @@ pppoe0       198.51.100.155/32       <span class="g">u/u</span>   </pre>
           </div>
           <div class="tool-args">{ <span class="k">"path"</span>: [<span class="s">"show"</span>, <span class="s">"dhcp"</span>, <span class="s">"server"</span>, <span class="s">"leases"</span>] }</div>
 <pre class="out"><span class="h">IP            MAC                Hostname         Expires</span>
-192.168.1.104 a4:83:e7:2b:19:0c  Gaming-PC        11h 12m
-192.168.1.140 dc:a6:32:44:8f:2e  Living-Room-TV    9h 03m
-192.168.1.156 f0:18:98:1d:77:a1  family-laptop     6h 44m
-192.168.1.181 b8:e6:0c:5a:3f:d2  Alices-iPhone     2h 20m
-192.168.20.44 9e:2f:11:c4:08:5b  <span class="a">(unknown)</span>            30m</pre>
+198.18.41.54 a4:83:e7:2b:19:0c  Gaming-PC        11h 12m
+198.18.41.116 dc:a6:32:44:8f:2e  Living-Room-TV    9h 03m
+198.18.41.200 f0:18:98:1d:77:a1  family-laptop     6h 44m
+198.18.41.109 b8:e6:0c:5a:3f:d2  Alices-iPhone     2h 20m
+198.18.236.120 9e:2f:11:c4:08:5b  <span class="a">(unknown)</span>            30m</pre>
         </div>
 
         <!-- tool call 6 -->
@@ -220,9 +221,9 @@ pppoe0       198.51.100.155/32       <span class="g">u/u</span>   </pre>
           </div>
           <div class="tool-args">{ <span class="k">"path"</span>: [<span class="s">"show"</span>, <span class="s">"firewall"</span>] } &nbsp;<span class="h">+ show system memory / storage, show ipv6 dhcpv6-client, fan-check</span></div>
 <pre class="out"><span class="h">Zone     Subnet            Default-Action   Members</span>
-lan      192.168.1.0/24    accept           7 hosts
-guest    192.168.20.0/24   drop (isolated)  2 hosts
-iot      192.168.30.0/24   drop (isolated)  3 hosts
+lan      198.18.41.0/24    accept           7 hosts
+guest    198.18.236.0/24   drop (isolated)  2 hosts
+iot      198.18.98.0/24   drop (isolated)  3 hosts
 <span class="h">mem: 41% of 8 GB ECC   storage: 22% of 32 GB   temp: 52 C   fan: 1980 rpm</span></pre>
         </div>
 
@@ -232,7 +233,7 @@ iot      192.168.30.0/24   drop (isolated)  3 hosts
         <div class="report">
           <div class="verdict">
             <div class="big">Your network is <b>healthy</b></div>
-            <div class="pill">source: vyos-mcp @ 192.168.1.185 · live</div>
+            <div class="pill">source: vyos-mcp @ 198.18.41.3 · live</div>
           </div>
 
           <div class="grid4">
@@ -300,9 +301,9 @@ iot      192.168.30.0/24   drop (isolated)  3 hosts
             <h3>Firewall zones <span class="live">3 zones</span></h3>
             <table>
               <tr><th>Zone</th><th>Subnet</th><th>DHCP range</th><th>Policy</th><th>Hosts</th></tr>
-              <tr><td>lan</td><td>192.168.1.0/24</td><td>.100&ndash;.200</td><td class="up">accept</td><td>7</td></tr>
-              <tr><td>guest</td><td>192.168.20.0/24</td><td>.100&ndash;.150</td><td class="down">isolated</td><td>2</td></tr>
-              <tr><td>iot</td><td>192.168.30.0/24</td><td>.100&ndash;.180</td><td class="down">isolated</td><td>3</td></tr>
+              <tr><td>lan</td><td>198.18.41.0/24</td><td>.100&ndash;.200</td><td class="up">accept</td><td>7</td></tr>
+              <tr><td>guest</td><td>198.18.236.0/24</td><td>.100&ndash;.150</td><td class="down">isolated</td><td>2</td></tr>
+              <tr><td>iot</td><td>198.18.98.0/24</td><td>.100&ndash;.180</td><td class="down">isolated</td><td>3</td></tr>
             </table>
           </section>
 
@@ -311,11 +312,11 @@ iot      192.168.30.0/24   drop (isolated)  3 hosts
             <h3>DHCP leases <span class="live">5 active</span></h3>
             <table>
               <tr><th>Device</th><th>MAC</th><th>IP</th><th>Expires</th></tr>
-              <tr><td>Gaming PC</td><td>a4:83:e7:2b:19:0c</td><td>192.168.1.104</td><td>11h 12m</td></tr>
-              <tr><td>Living Room TV</td><td>dc:a6:32:44:8f:2e</td><td>192.168.1.140</td><td>9h 03m</td></tr>
-              <tr><td>family-laptop</td><td>f0:18:98:1d:77:a1</td><td>192.168.1.156</td><td>6h 44m</td></tr>
-              <tr><td>Alice's iPhone</td><td>b8:e6:0c:5a:3f:d2</td><td>192.168.1.181</td><td>2h 20m</td></tr>
-              <tr><td class="na">Unknown device</td><td>9e:2f:11:c4:08:5b</td><td>192.168.20.44</td><td>30m</td></tr>
+              <tr><td>Gaming PC</td><td>a4:83:e7:2b:19:0c</td><td>198.18.41.54</td><td>11h 12m</td></tr>
+              <tr><td>Living Room TV</td><td>dc:a6:32:44:8f:2e</td><td>198.18.41.116</td><td>9h 03m</td></tr>
+              <tr><td>family-laptop</td><td>f0:18:98:1d:77:a1</td><td>198.18.41.200</td><td>6h 44m</td></tr>
+              <tr><td>Alice's iPhone</td><td>b8:e6:0c:5a:3f:d2</td><td>198.18.41.109</td><td>2h 20m</td></tr>
+              <tr><td class="na">Unknown device</td><td>9e:2f:11:c4:08:5b</td><td>198.18.236.120</td><td>30m</td></tr>
             </table>
           </section>
 

@@ -7,7 +7,7 @@
 > vendor's 14-byte PORT_ID-prefixed `union dpa_key` (`EKFC 0x801C0006`); (2) the "CC-tree shipping"
 > claim was never code — CR-007 (`dd364494`) deleted the insert path, and the `cc_test` hardware
 > harness is architecturally broken (F-159–F-162: five vendor-verified register fixes, RX-silent
-> within 17–30 frames vs `.106` vendor stack's 400+); (3) "proven to never dispatch a HIT" is
+> within 17–30 frames vs `device-b` vendor stack's 400+); (3) "proven to never dispatch a HIT" is
 > overstated — F-165 (commit `e4f23948`) showed every prior arm test pointed the port at an empty
 > scaffold, so the corrected chain has never been genuinely exercised. **Practical effect on this
 > review: CR items marked "applies to the ehash path (retired 08-01, UN-RETIRED 08-05 — production-relevant again, see top banner)" are production-relevant
@@ -55,14 +55,14 @@ The review found three P0 release blockers, five P1 correctness/resource defects
 
 ### 3.1 CR-001 P0 — production path switched to YNL, but end-to-end ownership/reversibility remains unproven
 
-**Known defect — Symptom (current, 2026-07-27).** After switching CLI control to YNL engage/disengage, both `.106` and `.185` still drift after a successful engage+disengage cycle (`pcd-snapshot` non-clean: KG/BMI state changes, MURAM delta), so the production path is still not release-safe.
+**Known defect — Symptom (current, 2026-07-27).** After switching CLI control to YNL engage/disengage, both `device-b` and `device-a` still drift after a successful engage+disengage cycle (`pcd-snapshot` non-clean: KG/BMI state changes, MURAM delta), so the production path is still not release-safe.
 
 **Note — CANONICAL SILICON-REALITY (SUPERSEDED 2026-08-05 — see top banner).** The FE-VM ehash HIT path (Fork-B) that `fman_pcd_fe_engage()` arms is RETIRED/DEAD-END. The shipping production path is CC-tree + kernel SW flowtable + manip-chain forwarding. The engage/disengage reversibility concern in this CR item is therefore specific to the FE-VM ehash experimental path. The CC-tree production path has its own correctness requirements (manip-chain teardown, SW flowtable convergence) that are not covered by this CR item's FE-VM focus.
 
 **Root cause.**
 
 1. `board/scripts/vyos-offload-ask` now calls `ynl --family ask --do engage|disengage` with `port-id`.
-2. Boards `.106` and `.185` now expose YNL ops `engage`/`disengage`; transport no longer depends on debugfs writes.
+2. Boards `device-b` and `device-a` now expose YNL ops `engage`/`disengage`; transport no longer depends on debugfs writes.
 3. Even with successful netlink return (`null` replies, rc 0/0), `pcd-snapshot diff` reports non-reversible drift on both DUTs (KG scheme[4], BMI `rfpne/rccb`, MURAM used change), so kernel disengage does not restore baseline.
 4. `ynl --do get-info` decode still fails (`driver-version` decode mismatch), indicating remaining ABI/schema/runtime mismatch in the shipped board environment.
 
@@ -77,7 +77,7 @@ The review found three P0 release blockers, five P1 correctness/resource defects
 3. Keep FE-record insertion transactional and ownership publication gated on successful FE install/readback.
 4. Couple flows to engagement generation and invalidate cached FE offsets on disengage.
 
-**Acceptance gate.** On both `.106` and `.185`, run three consecutive YNL engage/disengage cycles with zero `pcd-snapshot` drift first; only then run FE/HIT flow install/remove proofs.
+**Acceptance gate.** On both `device-b` and `device-a`, run three consecutive YNL engage/disengage cycles with zero `pcd-snapshot` drift first; only then run FE/HIT flow install/remove proofs.
 
 ### 3.2 CR-002 P0 — FE-VM key serialization reverses transport ports
 
@@ -248,7 +248,7 @@ This is not an active packet-loss defect today because ASK does not register the
 
 **Note — CANONICAL SILICON-REALITY (SUPERSEDED 2026-08-05 — see top banner).** This finding applies to the RETIRED/DEAD-END FE-VM ehash HIT path (Fork-B). The `fman_pcd_fe_engage()` call and its scaffold allocation are part of the experimental FE-VM ehash infrastructure. The shipping CC-tree production path does not use FE-VM engage. The MURAM leak fix (`F_125.py`) remains technically correct for the experimental path but is not production-critical.
 
-**Known defect — Symptom.** Measured on `.185` **and** `.106` (ISO `2026.07.27-0255`), byte-identically: `used=52282 free=13254` after one port engages, `port 0x11 ENGAGED` then `fman_pcd_fe_engage port 0x10 failed: -12`. Every subsequent failed engage leaks exactly **304 bytes**, monotonically (51514 → 51818 → 52122), reclaimable only by reboot.
+**Known defect — Symptom.** Measured on `device-a` **and** `device-b` (ISO `2026.07.27-0255`), byte-identically: `used=52282 free=13254` after one port engages, `port 0x11 ENGAGED` then `fman_pcd_fe_engage port 0x10 failed: -12`. Every subsequent failed engage leaks exactly **304 bytes**, monotonically (51514 → 51818 → 52122), reclaimable only by reboot.
 
 **The arena is NOT undersized.** Pristine post-init baseline is 43253 of 65536 and one engage costs 9029, so two ports need **61311 of 65536** — they fit by total bytes and fail on *placement*. The 33280-byte `int_buf` at `0x4c100` splits the arena into a ~5376-byte head and a ~26880-byte tail.
 
@@ -293,7 +293,7 @@ The following prior review findings are fixed in current code and remain closed:
 
 | Finding | Source anchors |
 |---|---|
-| CR-001 | `data/vyos-1x-031-offload-ask-cli.patch:set_ask_offload`; `board/scripts/vyos-offload-ask`; `ask_genl.c:ask_cmd_engage/disengage`; `ask_hw.c:ask_hw_offload_engage/disengage`; dual-DUT retest 2026-07-27 (.106/.185) |
+| CR-001 | `data/vyos-1x-031-offload-ask-cli.patch:set_ask_offload`; `board/scripts/vyos-offload-ask`; `ask_genl.c:ask_cmd_engage/disengage`; `ask_hw.c:ask_hw_offload_engage/disengage`; dual-DUT retest 2026-07-27 (device-b/device-a) |
 | CR-002 | `ask_flow_offload.c:ask_fe_flow_insert`, `ask_fe_flow_remove`; Qdrant verified key `0a63026a0a6302b906ad9cd903` — **applies to the ehash path (retired 08-01, UN-RETIRED 08-05 — production-relevant again, see top banner)** |
 | CR-003 | `data/vyos-1x-031-offload-ask-cli.patch:set_ask_offload`; helper `engage`, `disengage`, `hit_disengage`, `flow_clear` |
 | CR-004/005 | `ask_flow_offload.c:ask_flow_neigh_mac_changed`; `ask_flow.c:ask_flow_insert`, `ask_flow_remove` |

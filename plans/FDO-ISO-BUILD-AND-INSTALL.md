@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # Build the single LS1046A image and install it on the live board
 **Version 1.1.0** · 2026-06-14
 
@@ -41,10 +43,10 @@ gh workflow run "VyOS LS1046A build (self-hosted)" --ref rolling
 #   ... wait for success, then run the §5a deploy steps to lxc200
 
 # Then on the running board (operator only — the agent never runs this;
-# lab DUT is vyos@192.168.1.185):
-add system image http://192.168.1.137:8080/iso/latest.iso
+# lab DUT is vyos@198.18.41.3):
+add system image http://198.18.41.5:8080/iso/latest.iso
 # or pin to a specific build:
-add system image http://192.168.1.137:8080/iso/vyos-<version>-arm64.iso
+add system image http://198.18.41.5:8080/iso/vyos-<version>-arm64.iso
 
 # After install completes:
 set system image default-image vyos-<version>-arm64
@@ -65,8 +67,8 @@ commit ; save
 flowchart LR
     A[Cobalt 100 ARM64 VM<br/>native build host] -->|bin/dev-build.sh iso| B[bin/local-build.sh<br/>= same CI chain]
     B --> C[vyos-*-arm64.iso<br/>~300–400 MB]
-    C -->|rsync over ssh| D[LXC 200 / 192.168.1.137<br/>/srv/tftp/iso/]
-    D -->|HTTP :8080| E[LS1046A board<br/>192.168.1.190<br/>add system image]
+    C -->|rsync over ssh| D[LXC 200 / 198.18.41.5<br/>/srv/tftp/iso/]
+    D -->|HTTP :8080| E[LS1046A board<br/>198.18.41.188<br/>add system image]
     E --> F[eMMC mmcblk0p3<br/>new /boot/&lt;image&gt;/]
 ```
 
@@ -85,7 +87,7 @@ Two artefact paths coexist on `/srv/tftp/`; the same HTTP daemon (rooted at `/sr
 
 ### 4.1 LXC 200 HTTP service
 
-`/etc/systemd/system/tftp-http.service` on `lxc200` (= 192.168.1.137):
+`/etc/systemd/system/tftp-http.service` on `lxc200` (= 198.18.41.5):
 
 ```ini
 [Unit]
@@ -145,11 +147,11 @@ gh run download <run-id> -R mihakralj/vyos-ls1046a-build -n "$A" -D /tmp/ci-iso
 # 3. publish to lxc200 and refresh BOTH aliases (ISO and .minisig)
 V=$A.iso
 rsync -a --rsync-path='sudo rsync' -e "ssh -i ~/.ssh/admin_key" \
-  /tmp/ci-iso/$V /tmp/ci-iso/$V.minisig admin@192.168.1.137:/srv/tftp/iso/
-ssh -i ~/.ssh/admin_key admin@192.168.1.137 "cd /srv/tftp/iso && \
+  /tmp/ci-iso/$V /tmp/ci-iso/$V.minisig admin@198.18.41.5:/srv/tftp/iso/
+ssh -i ~/.ssh/admin_key admin@198.18.41.5 "cd /srv/tftp/iso && \
   sudo ln -sfn $V latest.iso && sudo ln -sfn $V.minisig latest.iso.minisig && \
   sha256sum latest.iso.minisig $V.minisig"     # the two hashes must match
-curl -sI http://192.168.1.137:8080/iso/latest.iso | head -1   # HTTP/1.0 200 OK
+curl -sI http://198.18.41.5:8080/iso/latest.iso | head -1   # HTTP/1.0 200 OK
 ```
 
 The CI `.minisig` is a real 341-byte signature. Only `latest.iso` is an alias
@@ -178,7 +180,7 @@ What it does, in order:
    - `ci-pick-packages.sh`
    - `ci-install-extra-packages.sh`
    - `ci-build-iso.sh` (live-build + isohybrid)
-5. rsyncs the resulting ISO (`vyos-<v>-arm64.iso` + its `.minisig` if produced) to `admin@192.168.1.137:/srv/tftp/iso/<name>.iso`.
+5. rsyncs the resulting ISO (`vyos-<v>-arm64.iso` + its `.minisig` if produced) to `admin@198.18.41.5:/srv/tftp/iso/<name>.iso`.
 6. Refreshes the stable alias symlink `/srv/tftp/iso/latest.iso → <name>.iso` so dev workflows can hit a stable URL without knowing the exact version.
 7. Prints the exact `add system image` command to copy-paste into the board's CLI.
 
@@ -195,11 +197,11 @@ Build wall time on the Cobalt 100:
 
 ## 6. Installing on the Board
 
-Once the ISO is on `/srv/tftp/iso/`, from the running VyOS operational shell on 192.168.1.190:
+Once the ISO is on `/srv/tftp/iso/`, from the running VyOS operational shell on 198.18.41.188:
 
 ```bash
-# From the running VyOS operational shell on 192.168.1.190
-add system image http://192.168.1.137:8080/iso/latest.iso
+# From the running VyOS operational shell on 198.18.41.188
+add system image http://198.18.41.5:8080/iso/latest.iso
 
 # VyOS will:
 #   1. curl the ISO to /tmp
@@ -230,7 +232,7 @@ After reboot, run:
 ```bash
 sudo /usr/local/bin/fdo-check    # if installed in the ISO
 # or, if fdo-check is not in the ISO yet:
-scp /home/vyos/vyos-ls1046a-build/board/scripts/fdo-check vyos@192.168.1.190:/tmp/fdo-check
+scp /home/vyos/vyos-ls1046a-build/board/scripts/fdo-check vyos@198.18.41.188:/tmp/fdo-check
 ssh vyos sudo /tmp/fdo-check
 ```
 
@@ -264,7 +266,7 @@ What historically changed once offload was engaged (ASK2 in this historical reco
 - Cause: the `tftp-http` service on lxc200 is down or not listening on `:8080`.
 - Fix: verify from the board and lxc200, then restart the unit:
   ```bash
-  curl -sI http://192.168.1.137:8080/iso/ | head -1   # expect: HTTP/1.0 200 OK
+  curl -sI http://198.18.41.5:8080/iso/ | head -1   # expect: HTTP/1.0 200 OK
   ```
   On `lxc200`:
   ```bash

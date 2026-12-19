@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # Console-Only VyOS Install (Without USB)
 
 > [!WARNING]
@@ -238,7 +240,8 @@ bootcmd=run vyos || run recovery
 
 ## Step 6: Enroll Your SSH Key Before Connecting WAN
 
-From serial, add your own SSH public key. If upgrading an installation that still trusts the old shared key, remove `vanityssh@vyos` after verifying your replacement key works. See [SSH setup and upgrade guidance](INSTALL.md#ssh-access-enroll-your-own-key).
+From serial, add your own SSH public key. The factory vanity key is public, so
+keep management access on a trusted network. See [SSH setup](INSTALL.md#ssh-access).
 
 ```text
 configure
@@ -260,7 +263,7 @@ Check `date -u`. Without `ntpd`, an unset RTC clock invalidates server certifica
 Recovery Linux lacks `fw_setenv`, and its MTD numbering differs from VyOS (`uboot-env` sits on `/dev/mtd2` in VyOS's [`board/dtb/mono-gateway-dk.dts`](board/dtb/mono-gateway-dk.dts) vs `/dev/mtd3` in older Recovery DTBs, where `/dev/mtd2` is the U-Boot binary itself!). Raw `dd` writes to `/dev/mtd*` lack U-Boot CRC headers and risk overwriting NOR U-Boot. Session-only U-Boot commands in Step 3 carry zero flash risk.
 
 ### Recovery Linux: `udhcpc` gets no lease on `eth0`
-Raw kernel MAC probe order in Recovery Linux maps physical RJ45 ports as `eth1` (left), `eth2` (center), `eth0` (right); see [`HARDWARE.md`](HARDWARE.md#32-the-hardware-order-as-enumerated-1-2-0-3-4). Check `ip -br link` for `LOWER_UP` across `eth0..eth2`, or assign a static address (`ip addr add 192.168.1.50/24 dev eth0 && ip route add default via 192.168.1.1`).
+Raw kernel MAC probe order in Recovery Linux maps physical RJ45 ports as `eth1` (left), `eth2` (center), `eth0` (right); see [`HARDWARE.md`](HARDWARE.md#32-the-hardware-order-as-enumerated-1-2-0-3-4). Check `ip -br link` for `LOWER_UP` across `eth0..eth2`, or assign a static address (`ip addr add 198.18.41.88/24 dev eth0 && ip route add default via 198.18.41.53`).
 
 ### U-Boot: `booti` complains `kernel_comp_addr_r or kernel_comp_size is not provided`
 Define the decompression scratch arena clear of `fdt_addr_r` (`0x88000000`) and retry `booti`:

@@ -12,7 +12,7 @@
 > vendor's 14-byte PORT_ID-prefixed `union dpa_key` (`EKFC 0x801C0006`). (2) "CC-tree shipping"
 > was never implemented in `ask.ko` (CR-007, `dd364494`) and the `cc_test` harness is
 > architecturally broken (F-159–F-162: five vendor-verified register fixes, RX-silent within
-> 17–30 frames vs `.106` vendor stack's 400+; `cc_test` to be retired). (3) "never dispatched a
+> 17–30 frames vs `device-b` vendor stack's 400+; `cc_test` to be retired). (3) "never dispatched a
 > single HIT" is overstated — F-165 (commit `e4f23948`) showed every prior arm test pointed the
 > port at an empty scaffold; the corrected chain has never been genuinely exercised (T-M3-R
 > retest pending). **No dispatch path has a confirmed hardware HIT on this branch.** Sections

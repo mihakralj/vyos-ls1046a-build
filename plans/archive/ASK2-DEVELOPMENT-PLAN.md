@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK2 Development Plan — from dormant substrate to operational offload
 **Version 1.0.0 · 2026-06-16**
 
@@ -22,7 +24,7 @@ and those documents disagree, they win. Section 9 is the live execution log.
 
 The silicon-programming substrate is complete, reversible, and HW-proven
 dormant. The remaining work is five capabilities, surfaced as the five `[FAIL]`
-lines of `board/scripts/ask-check` run on the lab board (192.168.1.190, image
+lines of `board/scripts/ask-check` run on the lab board (198.18.41.188, image
 `2026.06.17-0315-rolling`, kernel `6.18.34-vyos`):
 
 | Layer | State | Anchor |
@@ -257,14 +259,14 @@ ASK completes — its exit code flips 1→0 at Phase 6.
 
 Dual-board 10G SFP+ cross-connect test (2026-07-07) established
 definitive head-to-head throughput between NXP ASK (.112, kernel 6.12.49
-with cdx.ko advanced drivers) and ASK2 (.185, kernel 6.18.36 with mainline
+with cdx.ko advanced drivers) and ASK2 (device-a, kernel 6.18.36 with mainline
 fsl_dpa). The root cause of performance asymmetry is not kernel config tuning
 but a fundamental difference in the DPAA Ethernet driver stack:
 
 | Board | Kernel | Driver | TX (single) | RX (single) |
 |---|---|---|---|---|
 | .112 (NXP ASK) | 6.12.49 | CONFIG_FSL_DPAA_ADVANCED_DRIVERS + cdx.ko | **8.58 Gbps** | 3.20 Gbps |
-| .185 (ASK2) | 6.18.36 | mainline fsl_dpa + board patches | 3.20 Gbps | **8.19 Gbps** |
+| device-a (ASK2) | 6.18.36 | mainline fsl_dpa + board patches | 3.20 Gbps | **8.19 Gbps** |
 
 Two drivers, two fast paths:
 
@@ -352,7 +354,7 @@ enqueue or the kernel fsl_dpa TX path.
 confirmed on image `2026.06.17-0315-rolling` carrying the full dormant chain
 (`fe_hashfe`/`0131` present).
 
-**Phase 0 — PASS (2026-06-16, board 192.168.1.190, kernel 6.18.34-vyos).**
+**Phase 0 — PASS (2026-06-16, board 198.18.41.188, kernel 6.18.34-vyos).**
 The dormant FE/ehash chain was built, byte-validated against the oracle, and torn
 down via the single-writer `fe_*` debugfs verbs. Bring-up grammar (verified on
 silicon): `fe_pool get|put`, `fe_singletons build|clear`, `fe_ehash set <mask>
@@ -409,7 +411,7 @@ protos, dead local KGSE register mirror under `CONFIG_WERROR`). Superseded
 in full by the Path 2 rewrite.
 
 **Phase 1 — D9-B arm ARMED + REVERSIBLE ON SILICON (2026-06-17, board
-192.168.1.190, ISO `2026.06.17-1547-rolling`, CI run `27701485878`, kernel
+198.18.41.188, ISO `2026.06.17-1547-rolling`, CI run `27701485878`, kernel
 6.18.34-vyos).** `0132` shipped in a CI ISO, installed, and the
 `engage`/`disengage` cycle was executed against live eth3 (hw port `0x10`) with
 the dormant chain built to the §9 byte-validated state. All nine `fe_*` nodes
@@ -544,8 +546,8 @@ FE-VM core it dispatches into (`0124`/`0127`/`0131`) is already byte-validated
 
 
 **Phase 2 — M2 Gate PASSED (2026-07-07, commit ec8299a, build #28835707141,
-kernel 6.18.36-vyos, board .185).** Dual-board 10G SFP+ cross-connect test:
-.185 (ASK2, AC_CC FE/ehash) ↔ .106 (vanilla fsl_dpa, sender). AC_CC dispatch
+kernel 6.18.36-vyos, board device-a).** Dual-board 10G SFP+ cross-connect test:
+device-a (ASK2, AC_CC FE/ehash) ↔ device-b (vanilla fsl_dpa, sender). AC_CC dispatch
 achieved 7.37 Gbps single-stream at 0.16% CPU — 3.7× above the 2 Gbps hard
 gate and 31× below the 5% CPU ceiling. Zero retransmits, zero QMan errors.
 MTU 9000 is mandatory (MTU 1500 caps at ~1.5 Gbps with catastrophic retransmits).
@@ -636,9 +638,9 @@ corruption deafness (fixed). Must be root-caused before the shipping pass-throug
 can claim clean reversibility on the FE-VM-armed path (the pass-through-only path had
 clean disengage on 2026-07-06).
 
-## §9 2026-07-14: Board .185 DAC Confirmed — Dual-Port Topology Unblocked
+## §9 2026-07-14: Board device-a DAC Confirmed — Dual-Port Topology Unblocked
 
-**2026-07-14 — Board .185 (kernel 6.18.38-vyos, ISO 2026.07.14-2236-rolling).**
+**2026-07-14 — Board device-a (kernel 6.18.38-vyos, ISO 2026.07.14-2236-rolling).**
 Both SFP+ ports confirmed DAC (`SFP-H10GB-CU1M`, `ethtool` reports `Port: Direct Attach Copper`),
 10G full-duplex, link up on eth3 and eth4:
 
@@ -649,7 +651,7 @@ eth4: SFP-H10GB-CU1M  sn CSC240509160290  Link is Up - 10Gbps/Full
 
 Previous analysis flagged an "eth3 copper SFP broken on kernel 6.18" blocker
 (RTL8261 rollball PHY I2C probe failure). That applies only to copper SFP modules,
-not DAC. Board .185 uses DAC on both cages → the blocker does **not** apply.
+not DAC. Board device-a uses DAC on both cages → the blocker does **not** apply.
 The prior P4.1 throughput caveat — AC_CC ENQ sent frames back out the same port
 (eth4↔eth4 on one DAC) — is **resolved**. Proper multi-port topology is now
 available: **ingress on eth3 RX → AC_CC classify → FE-VM ehash HIT → ENQ →
@@ -670,7 +672,7 @@ board pair.
 
 ## §9 2026-07-05: Phase 1 AC_CC Arm Experiment — SATISFIED
 
-**Board:** DUT 192.168.1.185, kernel 6.18.36-vyos, ISO 2026.07.05-0730 (CI run 28733398715, dpaa1 branch).
+**Board:** DUT 198.18.41.3, kernel 6.18.36-vyos, ISO 2026.07.05-0730 (CI run 28733398715, dpaa1 branch).
 
 **Sequence:**
 ```

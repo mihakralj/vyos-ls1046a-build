@@ -1,6 +1,6 @@
 # W3-3 (`G11` / `#24`): 6in4 (`sit`) & 4in6 (`ip6_tnl`) Tunnel Offload Specification
 
-**Status: Soft-parser arena budget validator, `INSERT_L3_HDR` (`0x44`) / `REMOVE_FIRST_IP_HDR` (`0x19`) host encoders, and dynamic-DF/nesting refusal tests landed; silicon bring-up gated on cold DUT1 (prefer `trixie` `7.4` `struct flow_offload_tunnel` first).**
+**Status: Soft-parser arena budget validator, `INSERT_L3_HDR` (`0x44`) / `REMOVE_FIRST_IP_HDR` (`0x19`) host encoders, and dynamic-DF/nesting refusal tests landed; silicon bring-up gated on cold device A (prefer `trixie` `7.4` `struct flow_offload_tunnel` first).**
 
 ## 1. Owned Soft-Parser Arena (`T-M6-SP1` / `T-M6-SP2`)
 

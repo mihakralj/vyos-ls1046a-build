@@ -8,7 +8,7 @@ the runner, shared transport and documentation are adapted for this repository.
 The upstream snapshot is commit `b6638492706edefb211a21c26ed79a78410d1967`;
 the unchanged capacity module's Git blob matches that snapshot.
 
-See [testing.md](testing.md) for the `dell1`/`dell2`, `dut1`/`dut2` wiring,
+See [testing.md](testing.md) for the `dell1`/`dell2`, `device_a`/`device_b` wiring,
 dependency setup, safe invocation and existing image/TFTP tools.
 
 ## Files
@@ -30,7 +30,7 @@ dependency setup, safe invocation and existing image/TFTP tools.
 
 | Group | Required backend | Current rig |
 |---|---|---|
-| Portable cases in [smoke.py](smoke.py) | Existing dual-stack routing and SSH | Applicable to `dut1` and `dut2`; no offload claim |
+| Portable cases in [smoke.py](smoke.py) | Existing dual-stack routing and SSH | Applicable to `device_a` and `device_b`; no offload claim |
 | `flowtable_*` | Native Linux-flowtable/CDX adapter, status API and KASAN | Compatibility-skipped on both current images |
 | Multicast, reassembly and mixed profiles | Native-flowtable/CDX features and KASAN | Compatibility-skipped; retain feature-specific checks |
 | `ipsec_*`, `cdx_ioctl_*` and DPA tests | CDX, KASAN and the selected debug/feature interfaces | FDO is not CDX; vendor production image lacks instrumentation |
@@ -63,7 +63,7 @@ the DUT UART agent), so they and the host adapter checks are filtered out unless
 `FDO_INCLUDE_NON_FDO=1`. [fdo_offload.py](fdo_offload.py) holds 36 cases: `fdo.ko`
 loaded with both ports armed, plus IPv4/IPv6 UDP and TCP unicast forwarding
 proven by FMan ehash per-record packet counts. On 2026-10-10 34 pass live (the 2 planned-feature gates, bridge and IPsec, fail by design) on
-`dut1` (`.185`) through `dell2`, and the traffic tests fail with the ports disengaged
+`device_a` (`device-a`) through `dell2`, and the traffic tests fail with the ports disengaged
 (`vyos-offload-fdo --port 0x10|0x11 family 0`; re-engage with `family 3`).
 `dell2` needed `python3.14-venv`, `git`, `ethtool`, `conntrack`, `nftables`,
 `dnsmasq-base`, `ppp` and `python3-scapy`; `dell1` got the same tools except the

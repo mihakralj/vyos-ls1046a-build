@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # DPAA1 + VPP + ASK2 — Consolidated Completion Plan
 **Version 1.2.0** · 2026-06-14
 
@@ -146,7 +148,7 @@ The forward-ports and datapath debug are DONE (PCD, CEETM, true-ZC, CC steering,
 ## 8. THE TRAFFIC HARNESS — PROVISIONED 2026-06-08
 
 - Five separate acceptance gates were lab-blocked on the same missing piece — a controllable traffic generator on the board SFP+ peers. Now resolved.
-- The harness is two purpose-built Proxmox LXCs on heidi (`192.168.1.15`, root via `ssh heidi`), one per board SFP+ subnet, with the board as their L3 gateway so all CT201↔CT202 traffic is forced through the board router (eth3 → ip_forward → eth4).
+- The harness is two purpose-built Proxmox LXCs on heidi (`198.18.41.63`, root via `ssh heidi`), one per board SFP+ subnet, with the board as their L3 gateway so all CT201↔CT202 traffic is forced through the board router (eth3 → ip_forward → eth4).
 - Full reference: `plans/TRAFFIC-HARNESS.md`.
 
 | Peer | LXC | IP / gw | Board port |
@@ -178,7 +180,7 @@ The forward-ports and datapath debug are DONE (PCD, CEETM, true-ZC, CC steering,
 ## 2026-07-05: Phase 1 AC_CC Arm Experiment — COMPLETE
 
 **Build:** CI run 28733398715, dpaa1 branch, ISO 2026.07.05-0730, kernel 6.18.36-vyos
-**Board:** DUT 192.168.1.185, Mono Gateway DK LS1046A, FMan PCD caps=0x17
+**Board:** DUT 198.18.41.3, Mono Gateway DK LS1046A, FMan PCD caps=0x17
 
 **M2 gate condition (1): SATISFIED on silicon.**
 - FE VM EXIT-DEALLOCATE proven as terminal MISS disposition (port did NOT park)

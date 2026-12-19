@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # NXP ASK 1.x vs FDO (formerly ASK2) — Module Comparison
 
 **Version 1.0 · 2026-08-12**
@@ -17,7 +19,7 @@ pin described in §8.
 ## 1. Scope and sources
 
 ASK 1.x = the NXP/Mindspeed-heritage offload stack as shipped on
-the vendor reference node (`.106`, OpenWrt) and mirrored in
+the vendor reference node (`device-b`, OpenWrt) and mirrored in
 `we-are-mono/openwrt` (branch `mono`, NXP ASK pin `b4c31a46`, NXP tag
 `lf-6.12.49-2.2.0`, vendor kernel `df24f9428e38`). Its components: `cdx.ko`,
 `fci.ko`, `auto_bridge.ko`, comcerto fastpath (`CONFIG_CPE_FAST_PATH`),
@@ -179,8 +181,8 @@ Both stacks share these silicon-level facts:
 
 | Axis | ASK 1.x | FDO (2026-08-12) |
 |---|---|---|
-| L2 bridge offload | Proven in hardware (vendor node `.106`, CVAN 25.12.4: PCD counters moving) | Not implemented (`fdo_bridge.c` stub) |
-| Routed-flow HW offload | Pipeline proven end-to-end, but `cmm` conntrack ingestion on `.106` is deaf (vendored libnetfilter_conntrack 1.1.0 never invokes `__cmmCtCatch()`); historically blocked by `enable_hooks=false` and VyOS `notrack` | No confirmed silicon HIT (M3 open); zero-HIT reproduced across every key-format/topology hypothesis tested; fault bracketed between KeyGen completion and ehash comparator visibility |
+| L2 bridge offload | Proven in hardware (vendor node `device-b`, CVAN 25.12.4: PCD counters moving) | Not implemented (`fdo_bridge.c` stub) |
+| Routed-flow HW offload | Pipeline proven end-to-end, but `cmm` conntrack ingestion on `device-b` is deaf (vendored libnetfilter_conntrack 1.1.0 never invokes `__cmmCtCatch()`); historically blocked by `enable_hooks=false` and VyOS `notrack` | No confirmed silicon HIT (M3 open); zero-HIT reproduced across every key-format/topology hypothesis tested; fault bracketed between KeyGen completion and ehash comparator visibility |
 | Proven HW offload today | Bridge path | FMan ingress policer (HW-verified) + mainline RSS; M2 = 7.37 Gbps MISS→kernel pass-through @ 0.16% CPU |
 | Reversibility | None — PCD state persists across `rmmod cdx`; reboot-only recovery | Hard gate: S1→S0 `pcd-snapshot` byte-exact register/MURAM diff |
 | Kernel horizon | Dead at 6.12 (SDK Kconfig rejected by 6.18 parser) | Mainline-aligned (6.18.x, survives 7.x rebase) |
@@ -215,7 +217,7 @@ Verified 2026-08-12:
    from NXP ASK patches 010–070),
    NXP ASK `/home/vyos/kernel-ls1046a-build/reference/ASK-fix-security-hardening`
    (`165f402`, merged into master; missing patches 080–099).
-4. **Live oracle:** `root@192.168.1.106` — production ASK 1.x node;
+4. **Live oracle:** `root@198.18.41.128` — production ASK 1.x node;
    byte-level oracle per `plans/archive/NXP-106-DEEP-DIVE-PLAN.md`. Its `/proc`
    counters are not a HIT/MISS oracle (§7).
 

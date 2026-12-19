@@ -1,8 +1,10 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands. Set the DUT selector variables to the locally configured test profiles before running commands.
+
 # FDO (formerly ASK2) and Vendor NXP ASK Test Rig
 
 This suite uses two physical traffic hosts, `dell1` and `dell2`, and selects
-either `dut1` (FDO at `192.168.1.185`) or `dut2` (vendor NXP ASK at
-`192.168.1.106`). Management SSH is separate from the test links. No LAN VM,
+either `device_a` (FDO at `198.18.41.3`) or `device_b` (vendor NXP ASK at
+`198.18.41.128`). Management SSH is separate from the test links. No LAN VM,
 guest agent, always-running HTTP test service, or separate image builder is
 required.
 
@@ -13,49 +15,50 @@ The imported scenarios and their backend limits are listed in [README.md](README
 ```mermaid
 flowchart LR
     launcher["Build host / launcher"]
-    dell1["dell1: 192.168.1.112\nLAN traffic endpoint"]
-    dut1["dut1: 192.168.1.185\nFDO: eth3 to eth4"]
-    dut2["dut2: 192.168.1.106\nVendor NXP ASK: eth3 to eth4"]
-    dell2["dell2: 192.168.1.113\nWAN endpoint and pytest worker"]
-    relay["Existing LXC 200: 192.168.1.137\nTFTP / HTTP relay"]
+    dell1["dell1: 198.18.41.96\nLAN traffic endpoint"]
+    device_a["device_a: 198.18.41.3\nFDO: eth3 to eth4"]
+    device_b["device_b: 198.18.41.128\nVendor NXP ASK: eth3 to eth4"]
+    dell2["dell2: 198.18.41.133\nWAN endpoint and pytest worker"]
+    relay["Existing LXC 200: 198.18.41.5\nTFTP / HTTP relay"]
     launcher -. "Management SSH" .-> dell1
-    launcher -. "Management SSH" .-> dut1
-    launcher -. "Management SSH" .-> dut2
+    launcher -. "Management SSH" .-> device_a
+    launcher -. "Management SSH" .-> device_b
     launcher -. "Stage code and launch pytest" .-> dell2
-    dell1 -- "X710 port 1, root namespace" --> dut1
-    dut1 -- "X710 port 1, root namespace" --> dell2
-    dell1 -- "X710 port 2, n106 namespace" --> dut2
-    dut2 -- "X710 port 2, n106 namespace" --> dell2
+    dell1 -- "X710 port 1, root namespace" --> device_a
+    device_a -- "X710 port 1, root namespace" --> dell2
+    dell1 -- "X710 port 2, n106 namespace" --> device_b
+    device_b -- "X710 port 2, n106 namespace" --> dell2
     launcher -. "Existing build tools; optional artifacts" .-> relay
 ```
 
 | Node | Management | Role |
 |---|---|---|
-| `dut1` | `vyos@192.168.1.185` | FDO; LAN `eth3`, WAN `eth4`; `eth0` remains management |
-| `dut2` | `root@192.168.1.106` | Vendor reference; LAN `eth3`, WAN `eth4`; `eth0` remains management |
-| `dell1` | `admin@192.168.1.112` | LAN sender/receiver; controlled over SSH |
-| `dell2` | `admin@192.168.1.113` | WAN sender/receiver and the only hardware pytest worker |
+| `device_a` | `vyos@198.18.41.3` | FDO; LAN `eth3`, WAN `eth4`; `eth0` remains management |
+| `device_b` | `root@198.18.41.128` | Vendor reference; LAN `eth3`, WAN `eth4`; `eth0` remains management |
+| `dell1` | `admin@198.18.41.96` | LAN sender/receiver; controlled over SSH |
+| `dell2` | `admin@198.18.41.133` | WAN sender/receiver and the only hardware pytest worker |
 | Build host | Current repository checkout | Local collection, adapter checks, image builds and SSH launch |
-| LXC 200 | `192.168.1.137` | Existing TFTP/HTTP service; not required for normal test runs |
+| LXC 200 | `198.18.41.5` | Existing TFTP/HTTP service; not required for normal test runs |
 
-Both Dells use `enp1s0f0np0` in the root network namespace for `dut1` and
-`enp1s0f1np1` inside `n106` for `dut2`. These are independent physical paths;
+Both Dells use `enp1s0f0np0` in the root network namespace for `device_a` and
+`enp1s0f1np1` inside `n106` for `device_b`. These are independent physical paths;
 the namespace separates their deliberately reused data addresses.
 
-| Address | `dut1` path | `dut2` path |
+| Address | `device_a` path | `device_b` path |
 |---|---|---|
 | `dell1` | `10.99.1.112`, `fd99:1::112` | Same addresses inside `n106` |
 | DUT LAN gateway | `10.99.1.185` | `10.99.1.185` on the vendor board's test port |
 | DUT WAN gateway | `10.99.2.185` | `10.99.2.185` on the vendor board's test port |
 | `dell2` | `10.99.2.113`, `fd99:2::113` | Same addresses inside `n106` |
 
-Management `.106` does not imply a `.106` test gateway. Use the profile and
-live interface addresses, not an address derived from a board's management IP.
+A board's management address does not determine its test gateway. Use the profile
+and live interface addresses instead.
 
 ## Minimal Setup
 
-The configuration is [bench.json](bench.json). `--dut dut1` and `--dut dut2`
-are the primary selectors; `185` and `106` remain aliases. Use
+The configuration is [bench.json](bench.json). Set `DUT_A` and `DUT_B` to the
+appropriate configured selectors before running these examples; `device_a` and
+`device_b` are descriptive labels, not necessarily valid selectors. Use
 `--bench tests/bench.local.json` for local overrides; that file is ignored by Git.
 
 From the repository root, prepare the launcher's pinned Python environment:
@@ -130,8 +133,8 @@ Ordinary invocation collects only. Neither collection nor the host adapter
 checks opens a DUT connection:
 
 ```sh
-tests/.venv/bin/python tests/run_test.py --dut dut1 --collect-only
-tests/.venv/bin/python tests/run_test.py --dut dut2 --collect-only -k ipsec
+tests/.venv/bin/python tests/run_test.py --dut "$DUT_A" --collect-only
+tests/.venv/bin/python tests/run_test.py --dut "$DUT_B" --collect-only -k ipsec
 tests/.venv/bin/python -m pytest -c tests/pyproject.toml tests/_harness_tests.py
 tests/.venv/bin/python -m pytest -c tests/pyproject.toml tests/abi_snapshot.py
 ```
@@ -149,7 +152,7 @@ claim hardware acceleration. Existing forwarding and return routes must
 already be configured through the selected DUT.
 
 Pytest runs on `dell2`, not on the build host: upstream tests create local WAN
-sockets and native traffic processes. For `dut2`, the entire worker runs
+sockets and native traffic processes. For `device_b`, the entire worker runs
 inside `n106`. Its management SSH commands enter the host's management
 namespace before connecting, keeping control separate from the test path.
 `dell1` commands enter that host's matching namespace.
@@ -157,13 +160,13 @@ namespace before connecting, keeping control separate from the test path.
 Select imported coverage explicitly:
 
 ```sh
-tests/.venv/bin/python tests/run_test.py --dut dut2 --run -k flowtable_tcp
-tests/.venv/bin/python tests/run_test.py --dut dut1 --run -k flowtable_vlan
+tests/.venv/bin/python tests/run_test.py --dut "$DUT_B" --run -k flowtable_tcp
+tests/.venv/bin/python tests/run_test.py --dut "$DUT_A" --run -k flowtable_vlan
 ```
 
 On the current images these selections are compatibility skips, not passes.
-As verified on 2026-10-10, `dut1` has `fdo.ko` (formerly ASK2 `ask.ko`) and FDO ehash statistics;
-`dut2` has legacy `cdx.ko`. Neither exposes `/proc/cdx_flowtable` or KASAN.
+As verified on 2026-10-10, `device_a` has `fdo.ko` (formerly ASK2 `ask.ko`) and FDO ehash statistics;
+`device_b` has legacy `cdx.ko`. Neither exposes `/proc/cdx_flowtable` or KASAN.
 The imported Linux-flowtable/CDX scenarios cannot test FDO simply by changing
 their IP addresses. Porting those assertions to FDO needs genuine equivalent
 APIs and feature support; the runner does not fabricate cookies, counters or
@@ -174,7 +177,7 @@ also require `--allow-disruptive`. Sustained traffic and profiles require
 `--include-slow`. Both gates are checked before shared hardware setup:
 
 ```sh
-tests/.venv/bin/python tests/run_test.py --dut dut2 --run \
+tests/.venv/bin/python tests/run_test.py --dut "$DUT_B" --run \
     --allow-disruptive --include-slow -k flowtable_capacity
 ```
 
@@ -233,7 +236,7 @@ The existing relay serves TFTP artifacts from `/srv/tftp/` and ISOs from
 CI uses the existing [self-hosted workflow](../.github/workflows/self-hosted-build.yml).
 
 Image installation is the operator's task. The ISO URL is
-`http://192.168.1.137:8080/iso/latest.iso`, with its matching `.minisig`
+`http://198.18.41.5:8080/iso/latest.iso`, with its matching `.minisig`
 sidecar. The test runner never runs `add system image`, `install image`, or
 changes U-Boot environment. Cold boots required by silicon experiments are
 also operator-controlled and must be recorded with their results.

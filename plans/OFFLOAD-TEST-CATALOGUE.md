@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands. Set the DUT selector variables to the locally configured test profiles before running commands.
+
 # Hardware-offload test catalogue and regression plan
 
 2026-10-26. This plan lists every test that shows a hardware-offload capability
@@ -5,8 +7,8 @@ working on the LS1046A board (LS1046A). It covers three stacks:
 
 | Label | Stack | Fast path | Board(s) |
 |---|---|---|---|
-| **FDO** | VyOS with FDO (formerly ASK2, this repository) | nftables HW flowtable → FMan ehash | `.185` (primary), `.145` |
-| **OWRT** | OpenWrt 25.12 with NXP ASK (vendor reference) | CMM + CDX | DUT2 `.184` |
+| **FDO** | VyOS with FDO (formerly ASK2, this repository) | nftables HW flowtable → FMan ehash | `device-a` (primary), `.145` |
+| **OWRT** | OpenWrt 25.12 with NXP ASK (vendor reference) | CMM + CDX | device B `.184` |
 | **OPNS** | OPNsense with the vendor NXP ASK port | pf + CMM | not on the rig now |
 
 Scope:
@@ -168,14 +170,14 @@ unsupported configurations and missing drivers are recorded as `BLOCKED`,
 | V10 | VLAN translate IPv6 bidirectional | `bin/testrig-parity-bidir.sh vlan-v6` | Gbit/s | HW both directions; ASK2 >= vendor | HW | HW | HW | 1/5/10 | 10x10 2149 2026-10-17 |
 | V11 | VLAN<->port IPv4 bidirectional | `bin/testrig-parity-bidir.sh vlanport-v4` | Gbit/s | HW both directions; ASK2 >= vendor | HW | HW | HW | 1/5/10 | 10x10 2149 2026-10-17 |
 | V12 | VLAN<->port IPv6 bidirectional | `bin/testrig-parity-bidir.sh vlanport-v6` | Gbit/s | HW both directions; ASK2 >= vendor | HW-open | HW | HW | 1/5/10 | -0.70% FAIL in both 10x10 campaigns |
-| V13 | Routed tagged frames with PCP != 0 (PCP preserved or clean SW fallback) | `tests/ask_vlan_pcp.py::test_routed_vlan_pcp_fallback` | frames per PCP, forward-hook/FMan hit deltas | PCP 1–7 unchanged on the egress wire; all probes accounted for; no stale record | FAIL | - | - | 0/1/1 | DUT1 warm: sysctl 1 rewrites ingress priority from TOS; test-only sysctl 0 restored 1; no-flowtable PCP 0–7 then passed; PCP-0 ASK control passed; established/fresh flowtable probes still emit PCP 0 or mix PCP 2/0 with incomplete path accounting; clean teardown and ask-check 43/45 |
+| V13 | Routed tagged frames with PCP != 0 (PCP preserved or clean SW fallback) | `tests/ask_vlan_pcp.py::test_routed_vlan_pcp_fallback` | frames per PCP, forward-hook/FMan hit deltas | PCP 1–7 unchanged on the egress wire; all probes accounted for; no stale record | FAIL | - | - | 0/1/1 | Device A warm: sysctl 1 rewrites ingress priority from TOS; test-only sysctl 0 restored 1; no-flowtable PCP 0–7 then passed; PCP-0 ASK control passed; established/fresh flowtable probes still emit PCP 0 or mix PCP 2/0 with incomplete path accounting; clean teardown and ask-check 43/45 |
 <!-- END TABLE:vlan -->
 
-**V13 (P0-3/G12).** On a cold-booted DUT1 with FDO armed and the standard
+**V13 (P0-3/G12).** On a cold-booted device A with FDO armed and the standard
 two-generator rig, run:
 
 ```sh
-tests/.venv/bin/python tests/run_test.py --dut dut1 --run -k test_routed_vlan_pcp_fallback
+tests/.venv/bin/python tests/run_test.py --dut "$DUT_A" --run -k test_routed_vlan_pcp_fallback
 ```
 
 The test owns temporary VLANs 3911 and 3912 on the data ports and both
@@ -786,21 +788,21 @@ control in T2 distinguishes a hardware/port bias from an OS effect.
 
 ```mermaid
 flowchart LR
-  d1[dell1 .112<br/>X710 p1 / p2] --- A[Slot A: root ns<br/>.185 VyOS FDO]
+  d1[dell1 .112<br/>X710 p1 / p2] --- A[Slot A: root ns<br/>device-a VyOS FDO]
   d1 --- Bs[Slot B: netns n106]
   A --- d2[dell2 .113<br/>X710 p1 / p2]
   Bs --- d2
-  Bs -->|T2 round 1| OW[DUT2 .184<br/>OWRT + NXP ASK]
+  Bs -->|T2 round 1| OW[device B .184<br/>OWRT + NXP ASK]
   Bs -->|T2 round 2| OP[OPNS board<br/>vendor NXP ASK port]
   Bs -->|between T2 rounds| V2[.145 VyOS<br/>second FDO]
 ```
 
 Slot B currently holds `.145` (VyOS). To start T2 against OWRT:
 
-- Cable DUT2 `.184` eth3/eth4 into the `n106` DACs.
+- Cable device B `.184` eth3/eth4 into the `n106` DACs.
 - Apply the OWRT DUT configuration from the harness runbook §3.2 on top of the
   stripped network (`bin/owrt-strip-network.sh`).
-- Set `VENDOR_DUT=root@192.168.1.184`.
+- Set `VENDOR_DUT=root@198.18.41.220`.
 
 There is no OPNS board on the rig at the moment.
 
@@ -833,7 +835,7 @@ Rows that currently fail or are open on FDO, in rough priority order:
    - Q01: policer cap accuracy is not measured at wire level.
 5. **P05: PPPoE fragmentation.** FDO passes. The vendor half is the
    historical UDP-header corruption, which needs a same-session matrix on
-   DUT2.
+   device B.
 6. **Never accepted on a current image (open):** V13, P06, P07, B05, B06, S03,
    S04, S07, X02, X08 and X09.
 7. **The 2105 campaign died.**

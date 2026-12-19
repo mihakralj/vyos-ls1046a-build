@@ -3,7 +3,7 @@
 ## Problem statement
 
 Two orthogonal, independently-confirmed defects are blocking a genuine FE-VM
-ehash HIT on `.185`:
+ehash HIT on `device-a`:
 
 1. **CC-dispatch-layer negative** — the `CONT_LOOKUP` group-AD wrapper never
    hands off into the FE-VM chain. Confirmed three separate times by three
@@ -205,7 +205,7 @@ Trigger the one CI/ISO build, deploy to lxc200 per the existing convention.
 
 ## Phase 3 — Single board session, multiple sub-tests, zero rebuilds
 
-Push the Phase 2 build to TFTP, `run dev_boot_live` on `.185` **(explicit
+Push the Phase 2 build to TFTP, `run dev_boot_live` on `device-a` **(explicit
 go-ahead required before this step and before every `fe_arm engage`/flow-
 insert write, per standing session discipline)**. All of the following run
 against the *same* boot — no rebuild between them:

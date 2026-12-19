@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK2 prioritized task order
 
 Snapshot: 2026-10-23. This is a derived, ordered view of
@@ -13,14 +15,14 @@ is kept, so P1 and P3 are intentionally absent.
 
 | Item | State |
 |---|---|
-| Image under test | `.185` and `.164` run `2026.10.23-1724-rolling` (`6.18.57-vyos`, commit `62dd22fa`, F-266 fix v1: async HW delete at FIN/RST/SYN). It did NOT fix tuple reuse. Fix v2 (drop reused-tuple SYN until `NF_FLOW_HW_DEAD`) is pushed, CI run `40003181649` building |
+| Image under test | `device-a` and `.164` run `2026.10.23-1724-rolling` (`6.18.57-vyos`, commit `62dd22fa`, F-266 fix v1: async HW delete at FIN/RST/SYN). It did NOT fix tuple reuse. Fix v2 (drop reused-tuple SYN until `NF_FLOW_HW_DEAD`) is pushed, CI run `40003181649` building |
 | P5 hardening | Open: forced-failure A4, deferred-insert replay test, F-266 5-tuple reuse (see recap); IPsec Tier 1 closed 2026-10-21 |
 | PPPoE 10,000-cycle gate (A8) | FAILED on `.164`, image `2044`: stopped at cycle 1116/10000 (2026-10-23 ~16:38 UTC), all four flows (decap/encap v4/v6) delivered no data after a session-ID change; 1115 prior cycles clean, drain 0 records, MURAM 52922, `pcd-snapshot diff` clean, no kernel BUG. Cause not yet diagnosed (DUT offload vs `dell2` client). The earlier lockdep stop at 3482 was fixed in `be246329` but not yet passed |
 | Vendor comparison | BLOCKED: no board is running NXP ASK |
 
 Rig constraint: `.158` is occupied by the A8 run until it finishes. Do not
 touch `.158`, the dells' `n106` namespace or the dell1 concentrator meanwhile.
-`.185` uses the root-namespace generator ports; `.149` is the debugfs/KUnit
+`device-a` uses the root-namespace generator ports; `.149` is the debugfs/KUnit
 DUT. Both DUTs share rig addresses, so test one DUT at a time.
 
 ## Status recap (2026-10-23)
@@ -30,7 +32,7 @@ DUT. Both DUTs share rig addresses, so test one DUT at a time.
 - Routed, NAT, VLAN and PPPoE offload.
 - Bridge B6, B7a and B7b access↔trunk pop/push.
 - IPsec Tier 1 (host-terminated ESP on CAAM, reboot-clean).
-- P4 per-port hardening on `.185`: engage/disengage churn, MTU 1280-3600
+- P4 per-port hardening on `device-a`: engage/disengage churn, MTU 1280-3600
   (F-270), link flap, neighbour change under load (v4/v6, VLAN) and
   concurrent bidirectional traffic. `fe80::185/64` persistent on eth3/eth4.
 - Per-flow counters and the KUnit suite.
@@ -46,7 +48,7 @@ DUT. Both DUTs share rig addresses, so test one DUT at a time.
 - QoS: rate limit and CEETM (T-M6-QOS)
 - Generic fragment acceleration (T-M6-FR)
 
-**Gates and tests (2026-10-23, `.185`, harness `bin/testrig-a14.sh`):**
+**Gates and tests (2026-10-23, `device-a`, harness `bin/testrig-a14.sh`):**
 
 | Gate | Result |
 |---|---|
@@ -63,7 +65,7 @@ reused within milliseconds, which randomized client ports make rare.
 **Next tasks, in order:**
 
 1. Fix v2: when CI `40003181649` finishes, deploy to lxc200, operator
-   installs on `.185`; run `REUSE=2 FAM=6 bin/testrig-a14.sh f266` x N,
+   installs on `device-a`; run `REUSE=2 FAM=6 bin/testrig-a14.sh f266` x N,
    unforced v4/v6, then the `ttl`, `neigh` and `testrig-neigh-change.sh`
    regressions. Expect ~1 s retry delay on a reused tuple.
 2. Diagnose the `.164` churn stop at cycle 1116 (kernel log and `ask`
@@ -114,7 +116,7 @@ flowchart TD
 
 ### P4. Five-port and plain-forward hardening
 
-- **Done 2026-10-21 (`.185`, image 0729, eth3 and eth4):**
+- **Done 2026-10-21 (`device-a`, image 0729, eth3 and eth4):**
   `bin/testrig-port-loop.sh` (idempotent engage ×3, MTU 1280/2500/3600/1500,
   link down/up ×3, 100-cycle disengage/engage churn with a ping running).
   Both ports 0 failures: MURAM `used` 52922 throughout, `pcd-snapshot diff`
@@ -122,29 +124,29 @@ flowchart TD
 - **Done 2026-10-21 (eth4 only):** CLI remove/reapply ×10
   (`delete`/`set interfaces ethernet eth4 offload ipv4|ipv6`, commit each)
   with a ping through the DUT: MURAM 52922 after every cycle, `pcd-snapshot
-  diff` clean, `ask-check` 36/36, 0 kernel errors. eth3 run 2026-10-23 (`.185`, image 2044, `bin/testrig-cli-cycle.sh` ×10, ping running): MURAM 52922 after every cycle, 0 kernel errors, `ask-check` 36/36.
-- **Done 2026-10-22 (`.185`, image 1955, eth3→eth4 routed iperf3 4 streams,
+  diff` clean, `ask-check` 36/36, 0 kernel errors. eth3 run 2026-10-23 (`device-a`, image 2044, `bin/testrig-cli-cycle.sh` ×10, ping running): MURAM 52922 after every cycle, 0 kernel errors, `ask-check` 36/36.
+- **Done 2026-10-22 (`device-a`, image 1955, eth3→eth4 routed iperf3 4 streams,
   `bin/testrig-neigh-change.sh`):** neighbour flush under load costs one
   ~7.9 Gbit/s second and recovers; a 1.5 s wrong-MAC blackhole then restore
   returns the same flow to 9.4 Gbit/s with hardware hits (+3.3 M pkts/3 s) in
   about 6 s, MURAM 52922, 0 kernel errors, `ask-check` 36/36. A 10 s
   blackhole leaves the TCP flow stalled by RTO backoff, but a fresh flow runs
   at 9.41 Gbit/s, so this is not a hardware fault. eth3 side run 2026-10-23 (image 2044, gen2→gen1, OUTIF=eth3): same result, 2 s dip then 9.41 Gbit/s, hardware hits +3.4 M pkts/3 s, MURAM 52922, 0 kernel errors, 36/36. IPv6 run 2026-10-23 (eth3→eth4, NAT66 masquerade rule present, reverse neighbour pinned): same recovery, 9.28 Gbit/s, hits +3.4 M, MURAM 52922, 0 kernel errors. Finding: with the reverse neighbour unpinned the DUT's ND for gen1 on eth3 stays INCOMPLETE/FAILED when triggered by forwarded IPv6 traffic (no NS seen on the wire), though `ping -6 -I eth3` resolves it; unexplained, needs follow-up.
-- **Done 2026-10-23 (`.185`, image 2044, `bin/testrig-port-loop.sh`):** eth3 and eth4 each: idempotent engage, MTU 1280/2500/3600/1500, link down/up ×3, 100-cycle disengage/engage churn with ping: MURAM 52922 throughout, `pcd-snapshot diff` clean (S0↔S1 reversible), 0 kernel errors, 36/36.
-- **Done 2026-10-22 (`.185`, image 1955, `bin/testrig-concurrent.sh`):** concurrent
+- **Done 2026-10-23 (`device-a`, image 2044, `bin/testrig-port-loop.sh`):** eth3 and eth4 each: idempotent engage, MTU 1280/2500/3600/1500, link down/up ×3, 100-cycle disengage/engage churn with ping: MURAM 52922 throughout, `pcd-snapshot diff` clean (S0↔S1 reversible), 0 kernel errors, 36/36.
+- **Done 2026-10-22 (`device-a`, image 1955, `bin/testrig-concurrent.sh`):** concurrent
   eth3↔eth4 `--bidir` 4 streams: 8.95 / 9.02 Gbit/s per direction against 9.26
   single-direction (>= 0.97x), hardware hits +7.1 M pkts/3 s, MURAM 52922,
   0 kernel errors, `ask-check` 36/36.
-- **Module unload: refused by design 2026-10-22 (`.185`).** `rmmod ask` returns
+- **Module unload: refused by design 2026-10-22 (`device-a`).** `rmmod ask` returns
   "in use" (refcnt 1) with ports engaged, after disengaging both ports, and
   after `nft flush ruleset`: board patch `0145` `dpaa_register_flow_offload_handler()`
   takes `try_module_get(ops->owner)` on registration, so a loaded `ask.ko` pins
   itself and `ask_exit()` is unreachable. No unload-state hazard; disengage left
   MURAM at 35280 and ping worked; ruleset restored and ports re-engaged, 36/36.
   A real unload test would need an explicit handler-unregister path (not planned).
-- **Cold boot with offload engaged: PASS 2026-10-22 (`.185`, image 1955).**
+- **Cold boot with offload engaged: PASS 2026-10-22 (`device-a`, image 1955).**
   Auto-engage, `ask-check` 36/36, MURAM 52922, both ports ping.
-- **FIXED + HW-VERIFIED 2026-10-22 (F-270, ISO 2026.10.22-2044-rolling, .185): `bin/testrig-mtu-steps.sh` 1280/1500/1800/2500 = 36/36 PASS, ~9.2-9.5 Gbit/s, MURAM 52922, no wedge. UDP payload sweep at MTU 2500 (`bin/testrig-udp-sweep.sh`, 1472/1473/1480/1500/1800/2000/2400) 0 loss; 1473 no longer wedges. Churn gate relaunched on the old .158 (now .164). MTU 3000/3600 also pass (9.6 Gbit/s, MURAM 52922). Routed MTU-shrink (eth4 1400, 1472 payload) 0 loss, 0 kernel errors. Not run: PPPoE-specific shrink case.**
+- **FIXED + HW-VERIFIED 2026-10-22 (F-270, ISO 2026.10.22-2044-rolling, device-a): `bin/testrig-mtu-steps.sh` 1280/1500/1800/2500 = 36/36 PASS, ~9.2-9.5 Gbit/s, MURAM 52922, no wedge. UDP payload sweep at MTU 2500 (`bin/testrig-udp-sweep.sh`, 1472/1473/1480/1500/1800/2000/2400) 0 loss; 1473 no longer wedges. Churn gate relaunched on the old .158 (now .164). MTU 3000/3600 also pass (9.6 Gbit/s, MURAM 52922). Routed MTU-shrink (eth4 1400, 1472 payload) 0 loss, 0 kernel errors. Not run: PPPoE-specific shrink case.**
 - **(was) DEFECT 2026-10-22: MTU > 1500 with offload engaged wedges eth3 RX.**
   With DUT eth3/eth4 and both generators at the same MTU (1800 and 2500
   tested, three cold-boot repeats), pings pass but the first TCP burst freezes
@@ -196,7 +198,7 @@ flowchart TD
   flow-cookie allocation in `ask_hw_cookie_alloc()` (default 0 = off). Board gate:
   set N, run `testrig-a14.sh f266`, expect failed inserts fall back to software
   with flat MURAM and `pcd-snapshot diff` clean. DDR/MURAM/FQ injectors still open.
-- **IPsec Tier 1 reboot-clean: PASS 2026-10-21** (`.185`, image 0729, runtime
+- **IPsec Tier 1 reboot-clean: PASS 2026-10-21** (`device-a`, image 0729, runtime
   IKEv2 PSK tunnel with dell2, AES-CBC-256/SHA2-256). 20 s × 4 streams with a
   rekey at 8 s: CAAM `rq_dequeued` 809 → 1,030,444, `ib_bytes_decrypted`
   ~997 MB, 0 xfrm leftovers after teardown. After a cold boot: `/proc/crypto`
@@ -302,5 +304,5 @@ flowchart TD
   warm S0 byte-exactly after teardown, and MURAM/FQ/DDR return to baseline.
 - Operator installs images. Agents publish the URL only and never run
   `add system image` or `install image`. Refresh both `latest.iso` and
-  `latest.iso.minisig`; operator URL `http://192.168.1.137:8080/iso/latest.iso`.
+  `latest.iso.minisig`; operator URL `http://198.18.41.5:8080/iso/latest.iso`.
 - No auto-commit or push without an explicit request.

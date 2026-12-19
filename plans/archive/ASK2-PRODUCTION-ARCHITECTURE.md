@@ -7,7 +7,7 @@ course-correction from the debugfs-driven bring-up architecture to a
 production architecture: mainline-Linux control plane, NXP DPAA1 silicon
 (FMan/BMan/QMan/SEC) used to its documented capability, **no debugfs in
 production images**. It is grounded in three 2026-08-11 qdrant discoveries
-(vendor `.106` arming/offload process; 999-patch HIT/PASS encoding decode;
+(vendor `device-b` arming/offload process; 999-patch HIT/PASS encoding decode;
 ASK2↔vendor difference inventory) and the live `plans/ASK2-MASTER-PLAN.md`
 status. Read those first if a claim here is unclear.
 
@@ -72,9 +72,9 @@ Control-plane reality today:
 FMan microcode 210.10.1, ASK package gate `ASK_UCODE_PACKAGE_NUMBER
 = 209` (`IS_OFFLOAD_PACKAGE(num) = num==106 || num==108 || num>=209`). Our
 board ships 210.10.1 → ASK-capable. This is the same firmware the vendor
-`.106` reports (`cdx: FMAN firmware 210.10.1 - ASK supported`).
+`device-b` reports (`cdx: FMAN firmware 210.10.1 - ASK supported`).
 
-QMan FQID layout (decoded from `.106` `cdx_pcd.xml` + live
+QMan FQID layout (decoded from `device-b` `cdx_pcd.xml` + live
 `/proc/fqid_stats`, verified): `FQID = (portid << 8) | dist_base`.
 - Port IDs: eth0=1, eth1=4, eth2=5, eth3=6, eth4=7, oh1=9 (IPsec),
   oh2=10 (WiFi).
@@ -163,7 +163,7 @@ handle `FLOW_CLS_REPLACE` in the FT path. This is the flow-learning
 course-correction (§4 Phase 3).
 
 **Note:** Only **forwarded transit** flows are offload candidates — INPUT
-flows to the box are not (vendor `.106` confirms: iperf/SSH to the box get
+flows to the box are not (vendor `device-b` confirms: iperf/SSH to the box get
 `flow NOT found` / `conntrack not allowed`). ASK2 inherits this; the VyOS
 fast-path use case is transit routing, so this is correct.
 
@@ -349,7 +349,7 @@ change; cross-check `arch/fman-microcode-210-programming-reference.md` and
   record-side `t_ExtHashResult` also required for the first HIT? (Attempt 5
   should land Delta 1 first, alone, to isolate the variable.)
 - Is `OFFLOAD_SUPPORT_EN` required for the ehash comparator to run at all, or
-  only for stats/aging? (`.106` sets it; our params page never has.)
+  only for stats/aging? (`device-b` sets it; our params page never has.)
 - Exact `t_FmExtHashBucket` (256 B inline) vs `en_exthash_bucket` (16 B
   chained) selection — which does the 210.10.1 ehash use for the external
   table? (999 source has both; pick per the external-hash path.)
@@ -368,5 +368,5 @@ change; cross-check `arch/fman-microcode-210-programming-reference.md` and
 - 999-patch source:
   `/home/vyos/ask-ref/ask/patches/kernel/999-layerscape-ask-kernel_linux_5_4_3_00_0.patch`
   (authoritative for the encodings in §3.1).
-- qdrant (2026-08-11): vendor `.106` arming/offload process; HIT/PASS
+- qdrant (2026-08-11): vendor `device-b` arming/offload process; HIT/PASS
   encoding decode; ASK2↔vendor difference inventory.

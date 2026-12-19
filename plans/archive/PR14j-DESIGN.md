@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # PR14j (M2.5j) — ask.ko two-stage OH-port chain wire-up
 
 **Status:** design memo, 2026-05-16. Implementation pending.
@@ -509,7 +511,7 @@ Body of the spec budget was 200 LOC; the real number is closer to 520 net new LO
 3. **`patch-health.sh --flavor ask --source release`** — must show unchanged baseline (PR14j adds no in-tree patches).
 4. **CI full ISO build** via `gh workflow run "VyOS LS1046A build (self-hosted)" --ref ask20 -f flavor=ask`. Artefact name format `vyos-YYYY.MM.DD-HHMM-rolling-LS1046A-ask-arm64`.
 5. **Deploy to LXC200** via the same `gh run download` → `rsync` → `latest-ask.iso` symlink dance executed for the PR14g hardening ISO.
-6. **Install on mono** via `add system image http://192.168.1.137:8080/iso/latest-ask.iso`, set as default, reboot.
+6. **Install on mono** via `add system image http://198.18.41.5:8080/iso/latest-ask.iso`, set as default, reboot.
 7. **Run M2 perf gate**:
    ```bash
    bash bin/verify-ask-flow-offload.sh \

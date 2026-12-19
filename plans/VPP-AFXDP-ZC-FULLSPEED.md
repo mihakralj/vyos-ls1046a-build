@@ -2,7 +2,7 @@
 
 Owner of the VPP zero-copy follow-up in `plans/FDO-MASTER-PLAN.md` §4.5. Task IDs T-M4-5a and T-M4-4d to 4g keep their meaning; §8 maps them to the phases below.
 
-**Status (2026-12-10).** Zero-copy works in both directions on one queue per port. P2 (receive), P3 (wakeups and portal ownership) and P4 (transmit confirmation) passed on DUT2. On `2026.12.10-0229-frontier` (cold boot, VPP 25.10) both ports in VPP forward 5.4 to 9.3 Gbit/s TCP, and 100 FDO↔VPP cycles leave MURAM unchanged with no kernel errors. Open: P5 (performance), P6 (more than one worker) and P7 (MTU check and the release gate). How to use VPP: [`VPP.md`](VPP.md).
+**Status (2026-12-10).** Zero-copy works in both directions on one queue per port. P2 (receive), P3 (wakeups and portal ownership) and P4 (transmit confirmation) passed on device B. On `2026.12.10-0229-frontier` (cold boot, VPP 25.10) both ports in VPP forward 5.4 to 9.3 Gbit/s TCP, and 100 FDO↔VPP cycles leave MURAM unchanged with no kernel errors. Open: P5 (performance), P6 (more than one worker) and P7 (MTU check and the release gate). How to use VPP: [`VPP.md`](VPP.md).
 
 §2 describes the state before the fixes and is kept as the reason for the design in §3.
 
@@ -28,7 +28,7 @@ Constraints that hold in every phase:
 
 ## 2. Evidence
 
-### 2.1 Proven on DUT2
+### 2.1 Proven on device B
 
 Image 2026.11.11-2140, kernel 6.18.62, VPP 25.10, cold boot. VPP is bound to eth3/eth4 with `cpu-cores 1` and `poll-sleep-usec 100`.
 
@@ -41,12 +41,12 @@ Mechanism: `dpaa_xsk_build_dma_index()` snapshots `pool->heads[i]` DMA addresses
 
 ### 2.2 Defects found in source
 
-File: `kernel/common/files/drivers/net/ethernet/freescale/dpaa/af_xdp_pool/af_xdp_pool_main.c`, except where noted. "Source" means read in the code and checked against kernel 6.18.60. "DUT-consistent" means a live counter or log on DUT2 matches the prediction. None of these is DUT-proven by a controlled A/B test yet.
+File: `kernel/common/files/drivers/net/ethernet/freescale/dpaa/af_xdp_pool/af_xdp_pool_main.c`, except where noted. "Source" means read in the code and checked against kernel 6.18.60. "DUT-consistent" means a live counter or log on device B matches the prediction. None of these is DUT-proven by a controlled A/B test yet.
 
 | ID | Defect | Evidence | Effect |
 |---|---|---|---|
 | D1 | The recover index is a static snapshot of head DMA addresses, which is empty in unaligned mode (§2.1). | Proven | No ZC RX for VPP |
-| D2 | `xsk_chunk_map_len` is `DPAA1_XSK_INITIAL_SEED` (8192) while `heads_cnt` can be far larger (39139 on DUT2). `dpaa_xsk_chunk_record()` silently ignores larger indexes. | Source | Misses even in aligned mode with large UMEMs |
+| D2 | `xsk_chunk_map_len` is `DPAA1_XSK_INITIAL_SEED` (8192) while `heads_cnt` can be far larger (39139 on device B). `dpaa_xsk_chunk_record()` silently ignores larger indexes. | Source | Misses even in aligned mode with large UMEMs |
 | D3 | RX geometry. BMan receives `xsk_buff_xdp_get_dma()`, which is the XSK *data* address (`frame_dma + headroom + XDP_PACKET_HEADROOM`). FMan writes its buffer prefix there and the frame at FD offset, about 256 B later. The hook calls `xsk_buff_set_size(xdp, len)` without applying the FD offset, so VPP would get the prefix followed by a truncated frame. `fman_port_set_rx_bpool()` (patch 0102) swaps only the BPID and leaves the kernel pool size (3584) in `FMBM_EBMPI`, while VPP's usable frame is about 1792 B. A frame larger than the usable space overruns the next chunk. The hook also does not reject scatter/gather FDs, which become possible with `fsl_fm_max_frm=9600`. | Source; EBMPI size DUT-consistent | Wrong payload; UMEM overrun above about MTU 1500 |
 | D4 | Frame ownership is not exactly-once. A miss, no XDP program, `XDP_PASS`, `XDP_ABORTED` or a failed redirect returns false, and the mainline path drops the FD with no buffer owner. `XDP_DROP` sets `consumed` without `xsk_buff_free()`. The refill duplicate guard drops the round without freeing the handles it allocated. | Source | Pool drains to empty over time and RX stalls |
 | D5 | The TX ZC FD carries `bpid = xsk_bpid` with no `FM_FD_CMD_FCO` and no confirmation FQID. Mainline egress FQs are initialised with ContextA `EBD=1` ("deallocate buffers inside FMan", `dpaa_eth.c` `dpaa_fq_init()`). Mainline gets a TX confirmation only with `bpid = FSL_DPAA_BPID_INV`, `FCO` and `conf_fqid` (`dpaa_xmit()`). So FMan most likely releases each transmitted UMEM chunk into the XSK *RX* pool and sends no confirmation. | Source; DUT-consistent (`xsk_tx_conf_zc=0`, inflight stuck at 13) | VPP TX buffers never complete; TX chunks enter RX unrecorded |
@@ -169,7 +169,7 @@ P2 as built (patch 4023 plus `af_xdp_pool_main.c`), where it refines §3.1:
 - **TX is not quiesced by detach (P4).** TX submission and confirmations are not stopped before the DMA unmap. P4 must close this together with the confirmation-FQ work.
 - **Open.** `fdo_align.c` adapts the RX margin on ports with offloaded flows. It is not coordinated with an XSK-attached port.
 
-P2 board results (DUT2, cold boot, image `2026.11.12-0306-rolling`, patch 4023 live):
+P2 board results (device B, cold boot, image `2026.11.12-0306-rolling`, patch 4023 live):
 
 - **Probe-only RX (no VPP, bind probe with `--xskmap`), 10x attach/detach:** `rx_miss=0`, `rx_bad_fd=0`, `fill_bad_cookie=0`, `fill_dup=0` throughout. `xsk_pool_attach_ok`/`detach_ok` both 13, `attach_fail`/`detach_timeout` both 0. `map.live` returns to 0 on every detach (no BMan leak on bpid 5), and the restored non-XSK bpid/count (`3:5119`) looks sane, confirming `fman_port_set_rx_bpool()` restore is correct.
 - **MTU admission gate confirmed live:** with a pool attached (`data_max=3840`), `ip link set mtu 4000` is rejected (`EINVAL`); `mtu 1700` is accepted. Detaching clears `xsk_max_frm` and a plain `mtu 1500` then succeeds, as expected since the check is conditional on an attached pool.
@@ -181,11 +181,11 @@ P2 board results (DUT2, cold boot, image `2026.11.12-0306-rolling`, patch 4023 l
 
 ### P3: wakeup and refill (D7)
 
-- **Status: implemented, board gate passed** (DUT2, cold boot, `2026.12.09-2155-frontier`: no crash, each portal polled by one CPU only, 100 S1→S0→S2→S0→S1 cycles). Tx wakeups went to the owner CPU first; Rx wakeups kept running on VPP's CPU, which then walked the owner's QMan portal alongside it and double-freed a confirmed skb (reproduced on DUT2 with ftrace, cold boot, 6.18.65). Both now use the IPI, and patch 4027 makes `np->p` mean portal ownership: a poll that no portal interrupt scheduled neither walks nor unmasks the portal. Never enable threaded NAPI on these ports, because a portal must be polled on its own CPU.
-- **Port stop, implemented, 100-cycle loop passed** (DUT2, cold boot, `2026.12.10-0229-frontier`; the stall itself was never seen on a board)**:** a frame at the head of the shared portal for a port with a disabled NAPI left the portal interrupt masked, which stalls every port on that CPU. Patch 4028 keeps each port's NAPI enabled from probe to remove and drops frames that arrive while the port is down. An XDP program swap therefore no longer restarts the port, so it neither drops the link nor can fail halfway (`tests/dpaa_portal_sharing.py`).
+- **Status: implemented, board gate passed** (device B, cold boot, `2026.12.09-2155-frontier`: no crash, each portal polled by one CPU only, 100 S1→S0→S2→S0→S1 cycles). Tx wakeups went to the owner CPU first; Rx wakeups kept running on VPP's CPU, which then walked the owner's QMan portal alongside it and double-freed a confirmed skb (reproduced on device B with ftrace, cold boot, 6.18.65). Both now use the IPI, and patch 4027 makes `np->p` mean portal ownership: a poll that no portal interrupt scheduled neither walks nor unmasks the portal. Never enable threaded NAPI on these ports, because a portal must be polled on its own CPU.
+- **Port stop, implemented, 100-cycle loop passed** (device B, cold boot, `2026.12.10-0229-frontier`; the stall itself was never seen on a board)**:** a frame at the head of the shared portal for a port with a disabled NAPI left the portal interrupt masked, which stalls every port on that CPU. Patch 4028 keeps each port's NAPI enabled from probe to remove and drops frames that arrive while the port is down. An XDP program swap therefore no longer restarts the port, so it neither drops the link nor can fail halfway (`tests/dpaa_portal_sharing.py`).
 - **XDP redirect flush, implemented; the image with it passed the loop, but this path was not tested on its own:** a redirect outside the zero-copy path was flushed only if the polling port was also the receiving one. The portal is shared with the other ports, CAAM and WGFP, and after one miss the core never queues that target again. Patch 4029 flushes at the redirect. VPP's zero-copy path already flushed per frame and was not affected.
-- **Copy mode, closed and board-tested:** every hashed Rx queue registered as XDP queue 0, so in copy mode four CPUs fed one socket without a lock. VPP did fall back to it: `vpp-post-start.sh` raised the MTU of a port that was still `defunct_*` when VPP restarted, the kernel refused zero-copy for that MTU, and VPP's `auto` mode continued in copy mode without an error. On DUT2 (cold boot, `2026.12.10-0134-frontier`) adding eth4 to a VPP that held eth3 panicked the kernel under 4-stream TCP (`list_add corruption` in `__xsk_map_redirect`). Patch 4006 and the script are gone and `vpp.py` requests zero-copy. On `2026.12.10-0229-frontier` (DUT2, cold boot) the same steps keep both ports in zero-copy and forward 5.4 to 9.3 Gbit/s TCP. With the old script still active, the new `vpp.py` refused the commit and VyOS restored the previous VPP configuration.
-- **One port in VPP, the other in the kernel is slow:** traffic between them crosses the LCP tap. 1.0 to 2.3 Gbit/s TCP on DUT2, with as many `tap4096-tx no free tx slots` drops as TCP retransmits.
+- **Copy mode, closed and board-tested:** every hashed Rx queue registered as XDP queue 0, so in copy mode four CPUs fed one socket without a lock. VPP did fall back to it: `vpp-post-start.sh` raised the MTU of a port that was still `defunct_*` when VPP restarted, the kernel refused zero-copy for that MTU, and VPP's `auto` mode continued in copy mode without an error. On device B (cold boot, `2026.12.10-0134-frontier`) adding eth4 to a VPP that held eth3 panicked the kernel under 4-stream TCP (`list_add corruption` in `__xsk_map_redirect`). Patch 4006 and the script are gone and `vpp.py` requests zero-copy. On `2026.12.10-0229-frontier` (device B, cold boot) the same steps keep both ports in zero-copy and forward 5.4 to 9.3 Gbit/s TCP. With the old script still active, the new `vpp.py` refused the commit and VyOS restored the previous VPP configuration.
+- **One port in VPP, the other in the kernel is slow:** traffic between them crosses the LCP tap. 1.0 to 2.3 Gbit/s TCP on device B, with as many `tap4096-tx no free tx slots` drops as TCP retransmits.
 - **Still open, source review only:**
   - CPU hotplug moves the portal interrupt to another CPU, which breaks the per-CPU ownership.
   - A zero-copy detach that cannot drain keeps the Rx port disabled until it completes or the port is taken down and up. The port restart of a program detach used to re-enable it by accident. Enabling Rx as soon as the kernel pool is restored would close this, but it changes the detach order on silicon and needs its own board test.
@@ -197,7 +197,7 @@ P2 board results (DUT2, cold boot, image `2026.11.12-0306-rolling`, patch 4023 l
   - The first ping is answered.
   - No `napi_schedule_irqoff` warnings with lockdep enabled in a debug build.
 
-### P4: TX ZC confirmation (D5) — implemented (patch 4024) and verified on DUT2
+### P4: TX ZC confirmation (D5) — implemented (patch 4024) and verified on device B
 
 As implemented: ZC Tx FDs carry `bpid = 0xff`, `FM_FD_CMD_FCO` and the FQID of a
 module-owned confirmation FQ (`af_xdp_pool`, one per qband, created at attach and
@@ -207,7 +207,7 @@ FQ and egress ERN claim ZC FDs before skb cleanup. `ndo_xsk_wakeup(XDP_WAKEUP_TX
 schedules the owner CPU's NAPI (IPI when remote); without it VPP's Tx drained
 only on unrelated Rx polls.
 
-DUT2 result (CI image 2026.11.12-0433, VPP on eth3/eth4): ping 10/10 through VPP;
+device B result (CI image 2026.11.12-0433, VPP on eth3/eth4): ping 10/10 through VPP;
 `xsk_tx_conf_zc` equals the frames VPP transmitted (22/22, 13/13); no `F-227`
 lines; 5 attach/detach cycles via commit (`xsk_pool_detach_ok` 5, no timeout, no
 kernel warnings) followed by 5/5 ping. Not yet done: idle-inflight and BMan
@@ -217,7 +217,7 @@ because VPP owns them, so it is not an FDO regression signal.
 
 Original root-cause evidence follows.
 
-Board evidence (DUT2, same boot as the P2 run, VPP live on eth3/eth4): sent a
+Board evidence (device B, same boot as the P2 run, VPP live on eth3/eth4): sent a
 5-ping burst through VPP's ZC TX path and tracked `xsk_tx_zc_submit` (6->7,
 one frame per burst, `qman_enqueue` never returns `-EBUSY`) against
 `xsk_tx_conf_zc` (stayed at 0 across repeated bursts and 20+ s of idle wait).
@@ -362,7 +362,7 @@ Every driver change in this plan must pass these before it is reported done:
 
 ## 6. Bench and tooling
 
-- DUT2 (`.106`) carries VPP work. Access and serial details are in `.agents/local.md`. Traffic comes from dell1 and dell2 in the `n106` network namespace, and can only reach a ZC-armed port as peer-initiated traffic. DUT-local pings on the bound port use the probe's XSKMAP path.
+- device B (`device-b`) carries VPP work. Access and serial details are in `.agents/local.md`. Traffic comes from dell1 and dell2 in the `n106` network namespace, and can only reach a ZC-armed port as peer-initiated traffic. DUT-local pings on the bound port use the probe's XSKMAP path.
 - Oracles: `ethtool -S defunct_ethN | grep xsk_`, `/sys/kernel/debug/af_xdp_pool/qmap`, `bin/bman-pool-count.py`, `board/scripts/pcd-snapshot`, and VPP `show interface`, `show errors`, `show buffers` and `show runtime`.
 
 ## 7. Risks
@@ -388,7 +388,7 @@ Every driver change in this plan must pass these before it is reported done:
 
 ## 9. Not yet verified
 
-- Independent review confirmed D6 and D7, and rated D1, D3 and D5 as source-correct but hardware-dependent (D1 is empty only for never-allocated heads; D5's release to the RX pool is a hypothesis). D3 to D7 are source-derived. P0 must reproduce each on DUT2 or downgrade it.
+- Independent review confirmed D6 and D7, and rated D1, D3 and D5 as source-correct but hardware-dependent (D1 is empty only for never-allocated heads; D5's release to the RX pool is a hypothesis). D3 to D7 are source-derived. P0 must reproduce each on device B or downgrade it.
 - The FD data offset on the XSK pool, and whether the RX hook for a band always runs on `qmap[q].cpu`.
 - Whether the BMI can return any XSK buffer as part of a scatter/gather frame when the XSK pool size is programmed correctly.
 - The P6 claim that per-queue pools cannot work on one port.

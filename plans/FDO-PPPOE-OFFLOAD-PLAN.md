@@ -38,7 +38,7 @@ produces IPv6 PTB in the tested configuration. Keep MSS clamping recommended.
 
 | Gate | Required result |
 |---|---|
-| Same-session throughput | Current `.185` and `.106`, v4/v6 encap/decap, NAT over PPPoE; HW proof, CPU/retransmits, matched parameters |
+| Same-session throughput | Current `device-a` and `device-b`, v4/v6 encap/decap, NAT over PPPoE; HW proof, CPU/retransmits, matched parameters |
 | Fragmentation correctness | Both DUTs, fitting control, warm/new flow, DF clear/set, IPv6 default/opt-out; intact receiver datagrams and PMTU behavior |
 | Session lifecycle | 10,000 connect/reconnect/disconnect cycles under traffic; same/reused/new SID, peer/concentrator changes, no stale records or mappings |
 | MTU/MRU | Negotiated limits and changes, no oversized silent forwarding or invalid PPPoE length |
@@ -51,7 +51,7 @@ produces IPv6 PTB in the tested configuration. Keep MSS clamping recommended.
 The old single-session flap and fragmentation probes are archived successes,
 not substitutes for the unrun 10,000-cycle/exhaustion gates.
 
-**Historical 10,000-cycle lifecycle attempt (launched 2026-10-20 15:15 UTC).** DUT2 `.158`,
+**Historical 10,000-cycle lifecycle attempt (launched 2026-10-20 15:15 UTC).** device B `.158`,
 image `2026.10.20-1310-rolling`, 6.18.57-vyos. Boot type: the 14:04 UTC cold boot, which
 had already carried the F-269 shared-bucket and regression runs. Records and MURAM were
 back at baseline (0 / 52922) before launch, but the boot was not pristine. Driver:
@@ -91,7 +91,7 @@ survives control-VM restarts. Do not stop such a run with `pkill -f testrig-pppo
 SSH, because the pattern also matches the SSH command line and kills the session. Use `pgrep`
 plus `kill <pid>`.
 
-2026-10-18 warm smoke runs on `.185` (`2026.10.16-2012-rolling`, 6.18.55-vyos;
+2026-10-18 warm smoke runs on `device-a` (`2026.10.16-2012-rolling`, 6.18.55-vyos;
 validation of the driver, not gate evidence): one client cycle and one
 mixed client+server pair passed. Every flap produced a new SID (0x0003 → 0x0004
 → 0x0005), `pppoe10` teardown dropped all records to 0 (decap included), the
@@ -100,7 +100,7 @@ count (0) and the PCD snapshot returned to baseline. Records from completed
 flows remain until their conntrack entries expire (28 before the cycle-2 flap),
 which is why the drain step deletes the test entries.
 
-### 2026-10-20 evidence on DUT2 `.156` (image 0326, 6.18.57-vyos, cold boot)
+### 2026-10-20 evidence on device B `.156` (image 0326, 6.18.57-vyos, cold boot)
 
 These runs are FDO-only. Rig: generators in netns `n106` on dell1/dell2 (`enp1s0f1np1`), with
 `pppoe10` up over eth3, MTU 1492, `pppoe_offload=Y`, `ipv6_hw_frag=1`. Every run
@@ -179,7 +179,7 @@ Containment (`fdo_flow.c`, `fdo_v6frag_*`, host test `tests/fdo_v6frag_pair.py`)
 ## Rig and measurement controls
 
 Do not touch the rig until the active 10×10 campaign ends.
-Use `bin/testrig-pppoe-vendor.sh up|down|status` for `.106` runtime `pppoe10`;
+Use `bin/testrig-pppoe-vendor.sh up|down|status` for `device-b` runtime `pppoe10`;
 its OpenWrt forwarding requires both ingress and egress accept rules.
 Dell1 concentrator and current FDO client setup are recorded in archive §3a;
 do not recreate them merely because the old setup work moved.

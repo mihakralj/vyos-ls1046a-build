@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK2 Phase 2 — Flow Offload Automation Architecture & Plan
 
 **Version 1.0.0 · 2026-07-09**
@@ -145,7 +147,7 @@ The nft flowtable `flags offload` path is physically compiled (two commits: 8d37
 | `hook forward priority 0` | Flowtable processes forwarded frames only. Does NOT break L2-local or ingress-terminated traffic. | Low — safest option |
 | No hook (YNL-only) | Bypass nft entirely. `vyos-offload-ask` drives flow insert via genl → `fe_flow add`. | Low — proven manual path |
 
-**Experimental sequence on DUT (.185, 192.168.1.185):**
+**Experimental sequence on DUT (device-a, 198.18.41.3):**
 
 1. **Test hook=forward variant:**
    ```bash
@@ -435,7 +437,7 @@ The following in-tree board API must exist (write new patches if absent):
 Dual-board configuration (from 2026-07-07 reference):
 
 ```
-Board .185 (ASK2, 192.168.1.185)  ←10G SFP+ eth3→  Board .106 (vanilla fsl_dpa, sender)
+Board device-a (ASK2, 198.18.41.3)  ←10G SFP+ eth3→  Board device-b (vanilla fsl_dpa, sender)
         │                                                      │
         └── ASK2 AC_CC FE/ehash pipeline                       └── iperf3 client
             fe_flow populated via automation                       MTU 9000 mandatory
@@ -462,7 +464,7 @@ conntrack -L | grep -c OFFLOAD
 # Expected: >0 entries in ASSURED with [OFFLOAD] or [HW_OFFLOAD]
 
 # 5. iperf3 throughput test
-# On .106 (sender):
+# On device-b (sender):
 iperf3 -c 10.11.1.1 -B 10.11.1.3 -t 30 -P 4 --bitrate 0
 
 # 6. Verify silicon counters
@@ -541,7 +543,7 @@ graph LR
     F2 --> F3["T1: Test hook=forward\nnft flowtable variant\n(on DUT)"]
     F3 --> F4["T4: Fill ask_hw_flow_insert()\nfe_flow add body\n(~80 LOC in ask_hw.c)"]
     F4 --> F5["T3: Wire TX bypass\n0136 engage\n(~20 LOC in ask_hw.c)"]
-    F5 --> F6["T5: Throughput test\nautomated flow + iperf3\n(on DUT .185)"]
+    F5 --> F6["T5: Throughput test\nautomated flow + iperf3\n(on DUT device-a)"]
     F6 --> F7["T6: Debug eth4 if needed\n(optional, gated on T5 pass)"]
 ```
 

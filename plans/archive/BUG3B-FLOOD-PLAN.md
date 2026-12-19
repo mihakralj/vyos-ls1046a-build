@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # BUG 3b Flood-Crash Characterization Plan — ingress-policer under sustained load
 **Version 1.0.0** · 2026-06-09
 
@@ -18,10 +20,10 @@
 ## 2. KNOWN FACTS & RISK MODEL
 
 - A stuck-PLCR KeyGen scheme **survives a warm/watchdog reset**; only a clean **cold power-cycle** clears it. Worst case after a crash: eth3 stays dead across warm reboots until an operator power-cycles the board.
-- DUT is the dev board (`192.168.1.190`, branch `dpaa1` stream) — an eth3 outage is tolerable; prod (`192.168.1.2`) is untouched.
+- DUT is the dev board (`198.18.41.188`, branch `dpaa1` stream) — an eth3 outage is tolerable; prod (`198.18.41.90`) is untouched.
 - `panic=60` is in U-Boot bootargs → a kernel panic auto-reboots in 60 s; installed-system boot ≈ 82 s → self-recovery to SSH in ≈ 2.5 min for panic-class crashes.
 - **pstore/ramoops is built in** (`kernel/common/kernel-config/10-pstore-ramoops.config`: `CONFIG_PSTORE_RAM=y`, `CONFIG_PSTORE_CONSOLE=y`; DTS `ramoops@b0000000`, 1 MB) — panic backtraces + console output survive the reboot in `/sys/fs/pstore`. Must be live-verified in Phase 0 (never yet exercised by a real crash).
-- Serial relay `telnet 192.168.1.16:5555` is **single-client**; a background TCP reader gives a live console record independent of pstore.
+- Serial relay `telnet 198.18.41.100:5555` is **single-client**; a background TCP reader gives a live console record independent of pstore.
 - Repro/characterize the policer with a few ping packets by default; floods ONLY inside this plan's escalation protocol.
 
 **Note:**
@@ -32,7 +34,7 @@ Crash self-recovery matrix: panic → `panic=60` reboot (pstore captures). Hard 
 ## 3. SAFETY RAILS (mandatory, all phases)
 
 1. **Ephemeral policer config — NEVER `save`.** Apply via vbash commit only (`/tmp/kilo/set_policer.sh` on DUT). A crash-reboot then returns with **no policer** in `config.boot` → clean FMan/KeyGen state programmed from scratch at boot.
-2. **Serial logger running before any policed flood:** background `socat - TCP:192.168.1.16:5555 > /tmp/kilo/serial-bug3b.log` (or python TCP reader) from this VM. Verify nothing else holds the single-client relay.
+2. **Serial logger running before any policed flood:** background `socat - TCP:198.18.41.100:5555 > /tmp/kilo/serial-bug3b.log` (or python TCP reader) from this VM. Verify nothing else holds the single-client relay.
 3. **Pre-staged teardown:** `/tmp/kilo/del_policer.sh` already on DUT; run it after every ladder step.
 4. **Operator power-cycle standby:** schedule the flood session while someone can physically power-cycle the board, OR explicitly accept a possible multi-day eth3 outage before starting.
 5. **Thermal guard:** `fan-check` before the session and between L4/L5; abort if any zone reports `[HOT]`/`[CRIT]`.
@@ -130,7 +132,7 @@ After the ladder (pass or crash recovery): run `del_policer.sh`, re-verify ping 
 
 ## EXECUTED 2026-06-09 — RESULT: PASSED (flood-crash half CLOSED, cap MEASURED)
 
-Run on image `2026.06.09-2032-rolling`, kernel `6.18.34-vyos`, DUT `192.168.1.190`, serial logger attached (zero console output during all floods), per-step health checks all clean (FMPL EEVR/SERC/UPCR = 0 throughout, thermal COOL, ping 0% loss between every step).
+Run on image `2026.06.09-2032-rolling`, kernel `6.18.34-vyos`, DUT `198.18.41.188`, serial logger attached (zero console output during all floods), per-step health checks all clean (FMPL EEVR/SERC/UPCR = 0 throughout, thermal COOL, ping 0% loss between every step).
 
 | Step | Profile | Result |
 |---|---|---|

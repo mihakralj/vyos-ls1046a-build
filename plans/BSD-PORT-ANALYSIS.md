@@ -169,7 +169,7 @@ The vendor ported its ASK 1.x stack to FreeBSD 15.1 for OPNsense 26.7. The publi
 
 This is the ASK 1.x architecture FDO deliberately left behind: a userspace daemon, an IPC ring, XML-compiled PCD (`dpa_app`, `fmc`, `cdx_pcd.xml`), and NCSW as a second owner of FMan state. It runs on a branch upstream has abandoned: NCSW was removed from the `main` DPAA driver in April 2026.
 
-The vendor port was measured on `.106` against FDO (`plans/FDO-VENDOR-PARITY.md`, three-way summary 2026-10-18; board measurements 2026-10-16/17/18):
+The vendor port was measured on `device-b` against FDO (`plans/FDO-VENDOR-PARITY.md`, three-way summary 2026-10-18; board measurements 2026-10-16/17/18):
 
 | Cell | OPNsense 26.7.7_8 | OpenWrt NXP ASK | FDO (VyOS) |
 |---|---:|---:|---:|
@@ -269,7 +269,7 @@ This is the same shape as OpenBSD, with `npf` instead of `pf` and modules availa
 | `pf` semantics are not `nf_flow_table` semantics | Wrong offload eligibility, stale states, the FIN/RST linger (F-266 class), interactions with if-bound versus floating states and with `route-to`/`reply-to` | Start with an in-kernel consumer and a minimal hook (insert, established, remove). Admit only plain forward states first. Port F-266 and `offload_delay_ms` behaviour deliberately |
 | Upstream driver churn (it is about six months old, with refactors in Aug–Sep 2026) | Rebase cost | Engage the maintainer early. Upstream the base-driver items (A2) and a PCD extension API instead of carrying them |
 | LS1046A is unverified on the new upstream driver | A1 grows | Phase 0 boots the DK on `main` and measures software forwarding before committing |
-| No FreeBSD DUT: `.106` became `.145` (VyOS) on 2026-10-19 | Blocks everything | Dedicate a board, preferably on a smart plug for cold boots |
+| No FreeBSD DUT: `device-b` became `.145` (VyOS) on 2026-10-19 | Blocks everything | Dedicate a board, preferably on a smart plug for cold boots |
 | Software-path performance (CPS, first packets, control traffic) depends on the base driver and the FreeBSD stack | CPS/churn gates may lag Linux | Measure early (Phase 0). Treat CPS as a separate gate from offloaded throughput |
 | OpenBSD/NetBSD: no SoC support, no modules (OpenBSD), resistance to offload hooks | A permanent fork and high cost per release | Do not pursue unless there is a product reason |
 
@@ -296,7 +296,7 @@ Phase 0 is cheap and answers the biggest unknown, which is LS1046A on the new up
 ## 9. Sources
 
 - Repository: `plans/FDO-MASTER-PLAN.md` v2.34.0, `plans/FDO-VENDOR-PARITY.md` (OPNsense sections, 2026-10-16/18), `arch/dpaa-driver-vendor-vs-mainline.md`, `arch/nxp-ask-vs-fdo-module-comparison.md`, `arch/fman-pcd-api-reference.md`, `kernel/fdo/oot-modules/fdo/`, `kernel/fdo/uapi/fdo.yaml`.
-- Prior board notes, by date: the opnsense-src repo summary (2026-08-13); the `.106` OPNsense rig (2026-10-16); the OPNsense supplemental measurements (2026-10-16); FDO 2149 rerun "11.6–36.4% above OPNsense" (2026-10-17); vendor parity audit (2026-10-14); WQ6 starvation root cause (2026-10-14); A6-LOSS RX alignment (2026-10-06); flowtable front end (2026-08-14); `offload_delay_ms` (2026-10-10).
+- Prior board notes, by date: the opnsense-src repo summary (2026-08-13); the `device-b` OPNsense rig (2026-10-16); the OPNsense supplemental measurements (2026-10-16); FDO 2149 rerun "11.6–36.4% above OPNsense" (2026-10-17); vendor parity audit (2026-10-14); WQ6 starvation root cause (2026-10-14); A6-LOSS RX alignment (2026-10-06); flowtable front end (2026-08-14); `offload_delay_ms` (2026-10-10).
 - Vendor: [we-are-mono/opnsense-src](https://github.com/we-are-mono/opnsense-src) (`stable/26.7`), [we-are-mono/opnsense-deps](https://github.com/we-are-mono/opnsense-deps) (`ARCHITECTURE.md`, `LICENSING.md`).
 - FreeBSD: [sys/dev/dpaa history](https://github.com/freebsd/freebsd-src/commits/main/sys/dev/dpaa), [`fd8d34ce272`](https://github.com/freebsd/freebsd-src/commit/fd8d34ce272), [`4dccd3ac868`](https://github.com/freebsd/freebsd-src/commit/4dccd3ac868), [`d7397e95685`](https://github.com/freebsd/freebsd-src/commit/d7397e95685), [`73bb2479274`](https://github.com/freebsd/freebsd-src/commit/73bb2479274), [DPAA status report 2021Q2](https://freebsd.org/status/report-2021-04-2021-06/dpaa).
 - OpenBSD: [sys/dev/fdt](https://github.com/openbsd/src/tree/master/sys/dev/fdt), [arm64 GENERIC](https://github.com/openbsd/src/blob/master/sys/arch/arm64/conf/GENERIC).
