@@ -1,33 +1,42 @@
 name: Pre-compile assembled source verification
 
-# Assembles the complete post-patch, pre-compile source trees (linux + fdo.ko,
-# vyos-1x, vyos-build + includes.chroot) on the self-hosted ARM64 Cobalt-100
-# runner (`ARM64-runner2`, reusing its warm kernel/upstream git caches), then
-# runs:
-#   - ShellCheck (repo scripts + assembled chroot/hooks)
-#   - Ruff (repo Python + assembled vyos-1x & chroot Python)
-#   - Semgrep CE (--baseline-commit verify-base + .semgrep/ls1046a.yaml + registry packs)
-#   - VyOS config.boot & stacked XML schema sanity checks
-#   - CodeRabbit CLI delta review (no-PR workflow: compares rolling vs origin/main,
-#     or main vs HEAD^1 right after a `git merge --no-ff origin/rolling`)
-#   - SonarQube Cloud (US region: https://sonarqube.us) secretless OIDC analysis
-#     over first-party sources + deduplicated post-patch assembled trees +
-#     synthesized Kbuild compile_commands.json + external SARIF import
+# Multi-sensor code security and quality verification pipeline:
+#   1. repo-security (ubuntu-24.04, fast parallel feedback):
+#        - bin/test-fixups.sh (kernel fixup syntax, py_compile, manifest/zombie gate)
+#        - Gitleaks secret scan (.gitleaks.toml -> SARIF)
+#        - actionlint (GitHub Actions workflow linting)
+#        - zizmor (GitHub Actions security audit -> SARIF)
+#        - Semgrep Cloud CI / GitHub Actions + OWASP Top 10 scan (-> SARIF)
+#   2. codeql (ubuntu-24.04, parallel):
+#        - GitHub CodeQL analysis for Python and GitHub Actions
+#   3. start-vm + verify (self-hosted ARM64-runner2):
+#        - Assembles complete post-patch source trees (linux + fdo.ko, vyos-1x, vyos-build)
+#        - ShellCheck, Ruff, Semgrep CE (--baseline-commit + .semgrep/ls1046a.yaml),
+#          VyOS config.boot & stacked XML schema checks, CodeRabbit CLI delta review
+#        - SonarQube Cloud US secretless OIDC analysis (CFamily compile_commands.json +
+#          Python/Shell + external SARIF import)
+#   4. notify (ubuntu-24.04, always):
+#        - Aggregates all job outcomes, SARIF counts, live SonarQube US metrics, and
+#          GitHub Code Scanning alerts into a Discord CI verdict card.
 #
 # Results appear in:
 #   1. Actions Run "Summary" tab ($GITHUB_STEP_SUMMARY)
-#   2. GitHub Security -> Code scanning tab (SARIF upload)
+#   2. GitHub Security -> Code scanning tab (per-sensor SARIF uploads)
 #   3. SonarQube Cloud dashboard (https://sonarqube.us/dashboard?id=mihakralj_vyos-ls1046a-build)
-#   4. Downloadable `verify-report-*` workflow artifact
+#   4. Downloadable `verify-report-*` workflow artifact & Discord CI channel
 
 on:
   push:
     branches:
+      - main
       - rolling
       - trixie
     paths-ignore:
       - 'version*.json'
       - '**.md'
+  schedule:
+    # Weekly Monday 06:00 UTC to catch newly disclosed CVEs, rule updates, and upstream drift.
+    - cron: '0 6 * * 1'
   workflow_dispatch:
     inputs:
       coderabbit:
@@ -51,11 +60,177 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
 concurrency:
   group: verify-assembled-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # Fast cloud-runner checks that run in parallel with ARM64 VM startup and
+  # kernel assembly, giving sub-2-minute feedback on fixups, secrets, and workflows.
+  repo-security:
+    name: Fixups, Secrets & Workflow SAST
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Kernel fixup & manifest gate
+        id: fixups
+        continue-on-error: true
+        run: python3 bin/test-fixups.sh
+
+      - name: Gitleaks (secret scan)
+        id: gitleaks
+        continue-on-error: true
+        run: |
+          mkdir -p work/scan
+          gitleaks_ver="8.24.2"
+          curl --proto '=https' --tlsv1.2 -fsSL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${gitleaks_ver}/gitleaks_${gitleaks_ver}_linux_x64.tar.gz" \
+            | tar -xz -C /usr/local/bin gitleaks
+          gitleaks detect --no-git --redact --config .gitleaks.toml \
+            --report-format sarif --report-path work/scan/gitleaks.sarif
+          rc=$?
+          if [[ -f work/scan/gitleaks.sarif ]]; then
+            # Gitleaks can emit endColumn=0 on multiline matches, which GitHub Code Scanning rejects.
+            jq '(.runs[]?.results[]?.locations[]?.physicalLocation?.region? // empty) |= (if (.endColumn? != null and .endColumn < 1) then .endColumn = 1 else . end)' \
+              work/scan/gitleaks.sarif > work/scan/gitleaks.sarif.tmp
+            mv work/scan/gitleaks.sarif.tmp work/scan/gitleaks.sarif
+          fi
+          exit "$rc"
+
+      - name: Upload Gitleaks SARIF
+        if: always() && hashFiles('work/scan/gitleaks.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: work/scan/gitleaks.sarif
+          category: gitleaks-${{ github.ref_name }}
+
+      - name: actionlint (GitHub Actions syntax & shellcheck)
+        id: actionlint
+        continue-on-error: true
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2
+
+      - name: zizmor (GitHub Actions security audit)
+        id: zizmor
+        continue-on-error: true
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          inputs: .github/workflows
+          advanced-security: true
+
+      - name: Semgrep (AppSec Cloud CI / Actions & OWASP)
+        id: semgrep_repo
+        continue-on-error: true
+        env:
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+        run: |
+          mkdir -p work/scan
+          python3 -m venv /tmp/semgrep-venv
+          /tmp/semgrep-venv/bin/pip install --quiet semgrep
+          if [[ -n "${SEMGREP_APP_TOKEN}" ]]; then
+            /tmp/semgrep-venv/bin/semgrep ci --sarif --output work/scan/semgrep-ci.sarif
+          else
+            /tmp/semgrep-venv/bin/semgrep scan \
+              --config p/github-actions \
+              --config p/owasp-top-ten \
+              --sarif --output work/scan/semgrep-ci.sarif \
+              --error
+          fi
+          if [[ -f work/scan/semgrep-ci.sarif ]]; then
+            jq '.runs[].results |= map(select((.suppressions // []) | length == 0))' \
+              work/scan/semgrep-ci.sarif > work/scan/semgrep-ci.sarif.tmp
+            mv work/scan/semgrep-ci.sarif.tmp work/scan/semgrep-ci.sarif
+          fi
+
+      - name: Upload Semgrep Cloud/Security SARIF
+        if: always() && hashFiles('work/scan/semgrep-ci.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: work/scan/semgrep-ci.sarif
+          category: semgrep-cloud-${{ github.ref_name }}
+
+      - name: Record repo-security sensor outcomes
+        if: always()
+        env:
+          OUT_FIXUPS: ${{ steps.fixups.outcome }}
+          OUT_GITLEAKS: ${{ steps.gitleaks.outcome }}
+          OUT_ACTIONLINT: ${{ steps.actionlint.outcome }}
+          OUT_ZIZMOR: ${{ steps.zizmor.outcome }}
+          OUT_SEMGREP: ${{ steps.semgrep_repo.outcome }}
+        run: |
+          mkdir -p work/scan
+          failed=()
+          advisory=()
+          [[ "${OUT_FIXUPS}" == "failure" ]] && failed+=("test-fixups")
+          [[ "${OUT_GITLEAKS}" == "failure" ]] && failed+=("gitleaks")
+          [[ "${OUT_ACTIONLINT}" == "failure" ]] && advisory+=("actionlint")
+          [[ "${OUT_ZIZMOR}" == "failure" ]] && advisory+=("zizmor")
+          [[ "${OUT_SEMGREP}" == "failure" ]] && advisory+=("semgrep-cloud")
+          if (( ${#failed[@]} > 0 )); then
+            (IFS=", "; printf '%s\n' "${failed[*]}") > work/scan/repo-security-failures.txt
+          fi
+          if (( ${#advisory[@]} > 0 )); then
+            (IFS=", "; printf '%s\n' "${advisory[*]}") > work/scan/repo-security-advisory.txt
+          fi
+
+      - name: Upload repo-security scan artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: scan-repo-security
+          path: work/scan/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Gate blocking repo-security sensors
+        if: steps.fixups.outcome == 'failure' || steps.gitleaks.outcome == 'failure'
+        env:
+          OUT_FIXUPS: ${{ steps.fixups.outcome }}
+          OUT_GITLEAKS: ${{ steps.gitleaks.outcome }}
+          OUT_ACTIONLINT: ${{ steps.actionlint.outcome }}
+          OUT_ZIZMOR: ${{ steps.zizmor.outcome }}
+          OUT_SEMGREP: ${{ steps.semgrep_repo.outcome }}
+        run: |
+          echo "::error::Blocking repo-security sensor failed (fixups=${OUT_FIXUPS}, gitleaks=${OUT_GITLEAKS}; advisory: actionlint=${OUT_ACTIONLINT}, zizmor=${OUT_ZIZMOR}, semgrep=${OUT_SEMGREP})."
+          exit 1
+
+  # CodeQL over Python tooling and GitHub Actions workflows (C/C++ is analyzed
+  # on the post-patch assembled kernel tree by SonarQube CFamily in `verify`).
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: ${{ matrix.language }}
+
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          category: "/language:${{ matrix.language }}"
+
   # Ensure the self-hosted Cobalt-100 runner (`ARM64-runner2`) is online; skips
   # Azure Login in ~2s whenever the VM is already running. Never deallocates VM.
   start-vm:
@@ -118,6 +293,7 @@ jobs:
           exit 1
 
   verify:
+    name: Assembled Source & SonarQube
     needs: start-vm
     runs-on: ARM64-runner2
     permissions:
@@ -129,11 +305,12 @@ jobs:
         with:
           fetch-depth: 0
           lfs: true
+          persist-credentials: false
 
       - name: Assemble final post-patch sources and run verification suite
+        id: assembled_verify
         env:
           CODERABBIT_KEY: ${{ secrets.CODERABBIT_KEY }}
-          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
           WANT_CR: ${{ github.event_name != 'workflow_dispatch' || inputs.coderabbit }}
           WANT_SONAR: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
           INPUT_BASELINE: ${{ inputs.baseline_ref }}
@@ -161,7 +338,6 @@ jobs:
       - name: Authenticate with SonarQube Cloud via OIDC (secretless)
         id: sonar_auth
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
-        continue-on-error: true
         uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1
         with:
           sonar-region: ${{ inputs.sonar_region || 'us' }}
@@ -169,7 +345,6 @@ jobs:
       - name: Run SonarQube Cloud Analysis on assembled C/Python/Shell sources
         id: sonar_scan
         if: ${{ (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) && steps.sonar_auth.outcome == 'success' }}
-        continue-on-error: true
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9
         with:
           args: >
@@ -179,13 +354,16 @@ jobs:
             -Dsonar.cfamily.compile-commands=work/sonar-staged/compile_commands.json
             -Dsonar.sarifReportPaths=work/verify-report/sonar.sarif
 
-      - name: Report SonarQube Cloud OIDC status
-        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) && (steps.sonar_auth.outcome != 'success' || steps.sonar_scan.outcome != 'success') }}
+      - name: Report SonarQube Cloud OIDC failure
+        if: ${{ failure() && (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) && (steps.sonar_auth.outcome == 'failure' || steps.sonar_scan.outcome == 'failure') }}
+        env:
+          AUTH_OUTCOME: ${{ steps.sonar_auth.outcome }}
+          SCAN_OUTCOME: ${{ steps.sonar_scan.outcome }}
         run: |
           {
             echo ""
             echo "> [!WARNING]"
-            echo "> **SonarQube Cloud CI scan skipped or failed** (auth=\`${{ steps.sonar_auth.outcome }}\`, scan=\`${{ steps.sonar_scan.outcome }}\`). Verify Secretless Analysis is enabled in Organization Settings and **Automatic Analysis is turned OFF** under \`Project -> Administration -> Analysis Method\` on https://sonarqube.us/project/analysis_method?id=mihakralj_vyos-ls1046a-build."
+            echo "> **SonarQube Cloud CI scan failed** (auth=\`${AUTH_OUTCOME}\`, scan=\`${SCAN_OUTCOME}\`). Verify Secretless Analysis is enabled in Organization Settings and **Automatic Analysis is turned OFF** under \`Project -> Administration -> Analysis Method\` on https://sonarqube.us/project/analysis_method?id=mihakralj_vyos-ls1046a-build."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload SARIF to GitHub Security -> Code Scanning
@@ -203,3 +381,394 @@ jobs:
           path: work/verify-report/
           retention-days: 15
           if-no-files-found: ignore
+
+  notify:
+    name: Discord CI Verdict
+    needs: [repo-security, codeql, verify]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      models: read
+      security-events: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: scan-repo-security
+          path: work/scan
+        continue-on-error: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: verify-report-${{ github.ref_name }}-${{ github.run_number }}
+          path: work/verify-report
+        continue-on-error: true
+
+      - name: Notify Discord CI channel
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
+          REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RES_SECURITY: ${{ needs.repo-security.result }}
+          RES_CODEQL: ${{ needs.codeql.result }}
+          RES_VERIFY: ${{ needs.verify.result }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DISCORD_BOT_KEY}" ]]; then
+            echo "::warning::DISCORD_BOT_KEY is not set; skipping Discord alert."
+            exit 0
+          fi
+
+          PAYLOAD=$(python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import re
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          token = os.environ["GITHUB_TOKEN"]
+          repo = os.environ["REPO"]
+          ref_name = os.environ["REF_NAME"]
+          sha = os.environ["SHA"]
+          short_sha = sha[:7]
+          run_id = os.environ["RUN_ID"]
+          run_number = os.environ["RUN_NUMBER"]
+          run_url = f"https://github.com/{repo}/actions/runs/{run_id}"
+          commit_url = f"https://github.com/{repo}/commit/{sha}"
+          security_url = f"https://github.com/{repo}/security/code-scanning"
+          sonar_url = "https://sonarqube.us/dashboard?id=mihakralj_vyos-ls1046a-build"
+          dashboards_value = f"[Code Scanning]({security_url}) · [SonarQube US]({sonar_url}) · [Run #{run_number}]({run_url})"
+
+          def read_text_file(path_str: str) -> str:
+              p = Path(path_str)
+              return p.read_text(encoding="utf-8").strip() if p.is_file() else ""
+
+          sensor_reasons = {
+              "Fixups, Secrets & Workflow SAST": read_text_file("work/scan/repo-security-failures.txt"),
+          }
+          advisory_notes = read_text_file("work/scan/repo-security-advisory.txt")
+
+          def trunc(text: str, limit: int = 1024) -> str:
+              return text[: limit - 1] + "…" if len(text) > limit else text
+
+          class NoAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+                  if new_req is not None and new_req.host != req.host:
+                      new_req.remove_header("Authorization")
+                      new_req.unredirected_hdrs.pop("Authorization", None)
+                  return new_req
+
+          opener = urllib.request.build_opener(NoAuthRedirectHandler())
+
+          def gh_get(url: str, accept: str = "application/vnd.github+json") -> bytes:
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": accept,
+                      "User-Agent": "vyos-ls1046a-ci-notify",
+                  },
+              )
+              with opener.open(req, timeout=20) as resp:
+                  return resp.read()
+
+          def count_sarif(path_str: str) -> tuple[int, int, int]:
+              """Return (total, errors, warnings) from a SARIF file."""
+              p = Path(path_str)
+              if not p.is_file():
+                  return (0, 0, 0)
+              try:
+                  data = json.loads(p.read_text(encoding="utf-8"))
+              except Exception:
+                  return (0, 0, 0)
+              total = errs = warns = 0
+              for run in data.get("runs") or []:
+                  rule_levels = {}
+                  for rule in ((run.get("tool") or {}).get("driver") or {}).get("rules") or []:
+                      lvl = (rule.get("defaultConfiguration") or {}).get("level")
+                      if rule.get("id") and lvl:
+                          rule_levels[rule["id"]] = lvl
+                  for res in run.get("results") or []:
+                      total += 1
+                      lvl = (res.get("level") or rule_levels.get(res.get("ruleId"), "warning")).lower()
+                      if lvl == "error":
+                          errs += 1
+                      elif lvl == "warning":
+                          warns += 1
+              return (total, errs, warns)
+
+          def fetch_sonar() -> dict:
+              url = (
+                  "https://sonarqube.us/api/measures/component"
+                  "?component=mihakralj_vyos-ls1046a-build"
+                  "&metricKeys=alert_status,bugs,vulnerabilities,code_smells,security_hotspots"
+              )
+              try:
+                  req = urllib.request.Request(url, headers={"User-Agent": "vyos-ls1046a-ci-notify"})
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                  return {
+                      m["metric"]: m.get("value", "")
+                      for m in (data.get("component") or {}).get("measures") or []
+                  }
+              except Exception:
+                  return {}
+
+          def fetch_code_scanning() -> tuple[int | None, bool, int | None]:
+              """Return (count, truncated_at_100, high_or_error_count); None on API error."""
+              try:
+                  alerts = json.loads(
+                      gh_get(f"https://api.github.com/repos/{repo}/code-scanning/alerts?state=open&per_page=100").decode("utf-8")
+                  )
+                  if not isinstance(alerts, list):
+                      return (None, False, None)
+                  high = sum(
+                      1
+                      for a in alerts
+                      if ((a.get("rule") or {}).get("security_severity_level") or (a.get("rule") or {}).get("severity") or "").lower()
+                      in ("critical", "high", "error")
+                  )
+                  return (len(alerts), len(alerts) >= 100, high)
+              except Exception:
+                  return (None, False, None)
+
+          def extract_error_excerpt(raw_log: str, limit: int = 3000) -> str:
+              lines = [re.sub(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z\s?", "", ln) for ln in raw_log.splitlines()]
+              hit_re = re.compile(r"(##\[error\]|::error::|\bFAIL\b|\bFAILED\b|\berror\b|exit code [1-9]|SC\d{4}:)", re.I)
+              picked = []
+              seen = set()
+              for idx, ln in enumerate(lines):
+                  if hit_re.search(ln):
+                      for j in range(max(0, idx - 1), min(len(lines), idx + 3)):
+                          if j not in seen and lines[j].strip():
+                              seen.add(j)
+                              picked.append(lines[j])
+              if not picked:
+                  picked = [ln for ln in lines[-40:] if ln.strip()]
+              return "\n".join(picked[-80:])[-limit:]
+
+          def ai_call(system_prompt: str, user_prompt: str, max_tokens: int = 240) -> str:
+              if not user_prompt.strip():
+                  return ""
+              body = json.dumps({
+                  "model": "openai/gpt-4o-mini",
+                  "temperature": 0.2,
+                  "max_tokens": max_tokens,
+                  "messages": [
+                      {"role": "system", "content": system_prompt},
+                      {"role": "user", "content": user_prompt[:12000]},
+                  ],
+              }).encode("utf-8")
+              req = urllib.request.Request(
+                  "https://models.github.ai/inference/chat/completions",
+                  data=body,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Content-Type": "application/json",
+                      "Accept": "application/vnd.github+json",
+                  },
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=25) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                  return (data.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
+              except Exception:
+                  return ""
+
+          try:
+              jobs = json.loads(
+                  gh_get(f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100").decode("utf-8")
+              ).get("jobs", [])
+          except Exception:
+              jobs = []
+
+          failed_lines = []
+          passed_names = []
+          log_sections = []
+          for job in jobs:
+              name = job.get("name", "")
+              conclusion = job.get("conclusion")
+              if name == "Discord CI Verdict" or (name == "start-vm" and conclusion == "success"):
+                  continue
+              url = job.get("html_url") or run_url
+              if conclusion == "success":
+                  passed_names.append(name)
+              elif conclusion in ("failure", "timed_out", "cancelled"):
+                  failed_steps = [
+                      s.get("name", "")
+                      for s in job.get("steps", [])
+                      if s.get("conclusion") in ("failure", "timed_out")
+                  ]
+                  reason = sensor_reasons.get(name) or ", ".join(s for s in failed_steps if s) or conclusion
+                  failed_lines.append(f"• [{name}]({url}): {reason}")
+                  job_id = job.get("id")
+                  if job_id and len(log_sections) < 4:
+                      try:
+                          raw_log = gh_get(
+                              f"https://api.github.com/repos/{repo}/actions/jobs/{job_id}/logs",
+                              accept="*/*",
+                          ).decode("utf-8", errors="replace")
+                          excerpt = extract_error_excerpt(raw_log)
+                          if excerpt:
+                              log_sections.append(f"=== Job: {name} (reason: {reason}) ===\n{excerpt}")
+                      except Exception:
+                          pass
+
+          if not failed_lines and not passed_names:
+              fallback = [
+                  ("Fixups, Secrets & Workflow SAST", os.environ.get("RES_SECURITY", "")),
+                  ("CodeQL", os.environ.get("RES_CODEQL", "")),
+                  ("Assembled Source & SonarQube", os.environ.get("RES_VERIFY", "")),
+              ]
+              for name, res in fallback:
+                  if res in ("failure", "cancelled"):
+                      reason = sensor_reasons.get(name) or res
+                      failed_lines.append(f"• {name}: {reason}")
+                  elif res == "success":
+                      passed_names.append(name)
+
+          verify_json_path = Path("work/verify-report/verify-results.json")
+          v_counts = {}
+          v_errs = v_warns = 0
+          cr_status = "n/a"
+          if verify_json_path.is_file():
+              try:
+                  vdata = json.loads(verify_json_path.read_text(encoding="utf-8"))
+                  v_counts = vdata.get("counts") or {}
+                  v_errs = int(vdata.get("total_errors") or 0)
+                  v_warns = int(vdata.get("total_warnings") or 0)
+                  cr_status = (vdata.get("coderabbit") or {}).get("status", "n/a")
+              except Exception:
+                  pass
+
+          def fmt_tool(name: str) -> str:
+              c = v_counts.get(name) or {}
+              return f"{c.get('error', 0)}e/{c.get('warning', 0)}w"
+
+          gl_total, _, _ = count_sarif("work/scan/gitleaks.sarif")
+          sg_ci_total, sg_ci_err, sg_ci_warn = count_sarif("work/scan/semgrep-ci.sarif")
+
+          sonar = fetch_sonar()
+          sonar_gate = sonar.get("alert_status", "N/A")
+          sonar_vulns = int(sonar.get("vulnerabilities") or 0)
+          sonar_bugs = int(sonar.get("bugs") or 0)
+          sonar_smells = int(sonar.get("code_smells") or 0)
+          sonar_hotspots = int(sonar.get("security_hotspots") or 0)
+
+          cs_count, cs_plus, cs_high = fetch_code_scanning()
+          if cs_count is None:
+              cs_line = "• **Code Scanning:** unavailable"
+              cs_label = "N/A"
+              cs_high_eff = 0
+          else:
+              cs_label = f"{cs_count}+" if cs_plus else str(cs_count)
+              cs_high_eff = cs_high or 0
+              cs_line = f"• **Code Scanning:** `{cs_label}` open (`{cs_high_eff}` high/error in top 100)"
+
+          metrics_lines = [
+              f"• **Assembled Gate:** `{v_errs}` err / `{v_warns}` warn — ShellCheck `{fmt_tool('ShellCheck')}` · Ruff `{fmt_tool('Ruff')}` · Semgrep `{fmt_tool('Semgrep')}` · VyOS `{fmt_tool('VyOS-Sanity')}` · CodeRabbit `{fmt_tool('CodeRabbit')}` (`{cr_status}`)",
+              f"• **Repo Security:** Gitleaks `{gl_total}` · Semgrep Cloud `{sg_ci_total}` (`{sg_ci_err}`e/`{sg_ci_warn}`w)"
+              + (f" · Advisory alerts: `{advisory_notes}`" if advisory_notes else ""),
+              f"• **SonarQube US:** Gate `{sonar_gate}` · `{sonar_vulns}` vulns · `{sonar_bugs}` bugs · `{sonar_smells}` smells · `{sonar_hotspots}` hotspots",
+              cs_line,
+          ]
+          metrics_block = "\n".join(metrics_lines)
+
+          has_open_risks = (
+              sonar_gate == "ERROR"
+              or v_errs > 0
+              or gl_total > 0
+              or sg_ci_err > 0
+              or sonar_vulns > 0
+              or sonar_bugs > 0
+              or cs_high_eff > 0
+              or cs_plus
+          )
+
+          footer_time = datetime.datetime.now(datetime.timezone.utc).strftime("%B %-d, %Y %-I:%M %p UTC")
+          if failed_lines:
+              title = f"❌ vyos-ls1046a Scan Failed on {ref_name}"
+              color = 15548997
+              ai_summary = ai_call(
+                  "You summarize CI verification/scan failures for a Discord alert. "
+                  "Reply with 2 to 4 concise bullet points explaining the concrete root causes "
+                  "(file, rule, tool, or error message) and cite the key numbers. Plain Discord markdown only, no preamble, max 850 characters.",
+                  metrics_block + "\n\n" + "\n\n".join(log_sections),
+              )
+              fields = [
+                  {"name": "Commit", "value": f"[`{short_sha}`]({commit_url})", "inline": True},
+                  {"name": "Run", "value": f"[#{run_number}]({run_url})", "inline": True},
+                  {"name": "Sonar Gate", "value": f"`{sonar_gate}`", "inline": True},
+                  {"name": "Failed jobs & sensors", "value": trunc("\n".join(failed_lines)), "inline": False},
+                  {"name": "Findings & metrics", "value": trunc(metrics_block), "inline": False},
+              ]
+              if ai_summary:
+                  fields.append({"name": "AI failure summary", "value": trunc(ai_summary), "inline": False})
+              if passed_names:
+                  fields.append({"name": "Passed", "value": trunc(", ".join(passed_names)), "inline": False})
+              fields.append({"name": "Dashboards", "value": dashboards_value, "inline": False})
+          else:
+              if has_open_risks:
+                  title = f"⚠️ vyos-ls1046a Scan Passed — Open Findings on {ref_name}"
+                  color = 16753920
+                  default_verdict = (
+                      f"CI gates passed ({len(passed_names)} jobs green, `{gl_total}` secrets, `{v_errs}` assembled errors), "
+                      f"but open debt remains: Sonar Gate `{sonar_gate}` (`{sonar_vulns}` vulns, `{sonar_bugs}` bugs, `{sonar_smells}` smells) "
+                      f"and `{cs_label}` open Code Scanning alerts (`{cs_high_eff}` high/error)."
+                  )
+              else:
+                  title = f"✅ vyos-ls1046a Scan Clean on {ref_name}"
+                  color = 5763719
+                  default_verdict = (
+                      f"All {len(passed_names)} CI jobs passed with Sonar Gate `{sonar_gate}`, "
+                      f"`0` secrets, `0` assembled errors, and `0` high-severity Code Scanning alerts."
+                  )
+
+              ai_verdict = ai_call(
+                  "You write a blunt, numbers-backed code quality verdict for a Discord CI card. "
+                  "Give a 2-3 sentence judgement citing the exact counts (do not sugarcoat open vulnerabilities/bugs/errors even if CI passed), "
+                  "and state the single highest-priority next fix. Plain Discord markdown, no preamble, max 600 characters.",
+                  f"CI jobs passed: {len(passed_names)} ({', '.join(passed_names)})\n{metrics_block}",
+                  max_tokens=180,
+              )
+              fields = [
+                  {"name": "Commit", "value": f"[`{short_sha}`]({commit_url})", "inline": True},
+                  {"name": "Run", "value": f"[#{run_number}]({run_url})", "inline": True},
+                  {"name": "Sonar Gate", "value": f"`{sonar_gate}`", "inline": True},
+                  {"name": "Findings & metrics", "value": trunc(metrics_block), "inline": False},
+                  {"name": "Quality verdict", "value": trunc(ai_verdict or default_verdict), "inline": False},
+                  {"name": "Dashboards", "value": dashboards_value, "inline": False},
+              ]
+
+          payload = {
+              "embeds": [{
+                  "title": title,
+                  "color": color,
+                  "fields": fields,
+                  "footer": {"text": footer_time},
+              }]
+          }
+          print(json.dumps(payload))
+          PY
+          )
+
+          HTTP_CODE=$(curl --proto '=https' --tlsv1.2 -sS -o /tmp/discord-resp.txt -w '%{http_code}' -X POST \
+            -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
+            -H "User-Agent: DiscordBot (https://github.com/mihakralj/vyos-ls1046a-build, 1.0)" \
+            -H "Content-Type: application/json" \
+            -d "${PAYLOAD}" \
+            "https://discord.com/api/v10/channels/1519025519327318239/messages")
+          if [[ "${HTTP_CODE}" -lt 200 || "${HTTP_CODE}" -ge 300 ]]; then
+            echo "Discord API returned HTTP ${HTTP_CODE}:" >&2
+            cat /tmp/discord-resp.txt >&2
+            echo >&2
+            exit 1
+          fi
