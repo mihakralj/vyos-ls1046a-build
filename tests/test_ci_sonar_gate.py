@@ -1,4 +1,5 @@
 import importlib.util
+import io
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,25 @@ def test_cloud_api_uses_bearer_auth_and_reports_failing_endpoint():
         GATE.fetch_json(RejectRequest(), GATE.HOSTS["us"], "test-token", "ce/task", id="test-task")
     assert "test-token" not in str(error.value)
     assert "test-task" not in str(error.value)
+
+
+@pytest.mark.parametrize(("body", "reason"), [
+    (b'{"errors":[{"msg":"Organization is not allowed to access data from non main branches."}]}',
+     ": organization does not allow access to non-main branch data"),
+    (b'{"errors":[{"msg":"private diagnostic"}]}', ""),
+    (b"private diagnostic", ""),
+])
+def test_gate_forbidden_explains_known_policy_without_logging_response(body, reason):
+    class RejectRequest:
+        def open(self, request, timeout):
+            raise GATE.urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, io.BytesIO(body))
+
+    with pytest.raises(OSError) as error:
+        GATE.fetch_json(
+            RejectRequest(), GATE.HOSTS["us"], "test-token", "qualitygates/project_status",
+            analysisId="test-analysis",
+        )
+    assert str(error.value) == "qualitygates/project_status returned HTTP 403" + reason
 
 
 def test_gate_is_bound_to_scanner_task_and_analysis(monkeypatch):
