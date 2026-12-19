@@ -112,7 +112,7 @@ else
   if [ -n "$tarball" ]; then
     url="https://codeberg.org/mergiraf/mergiraf/releases/download/${MERGIRAF_VERSION}/${tarball}"
     tmp=$(mktemp -d)
-    curl -fsSL "$url" -o "$tmp/mergiraf.tar.gz"
+    curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$tmp/mergiraf.tar.gz"
     tar -xzf "$tmp/mergiraf.tar.gz" -C "$tmp"
     install -m 0755 "$tmp"/mergiraf*/mergiraf "$MERGIRAF_BIN" 2>/dev/null \
       || install -m 0755 "$tmp/mergiraf" "$MERGIRAF_BIN"
@@ -158,7 +158,7 @@ else
     tarball="syft_${SYFT_VERSION#v}_linux_${syft_arch}.tar.gz"
     url="https://github.com/anchore/syft/releases/download/${SYFT_VERSION}/${tarball}"
     tmp=$(mktemp -d)
-    curl -fsSL "$url" -o "$tmp/syft.tar.gz"
+    curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$tmp/syft.tar.gz"
     tar -xzf "$tmp/syft.tar.gz" -C "$tmp"
     install -m 0755 "$tmp/syft" "$SYFT_BIN"
     rm -rf "$tmp"

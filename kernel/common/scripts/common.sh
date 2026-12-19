@@ -58,7 +58,7 @@ end_group() {
 latest_stable_y() {
     local series="${1:-${KERNEL_SERIES:-7.4}}"
     local json
-    json=$(curl -fsSL https://www.kernel.org/releases.json) || return 1
+    json=$(curl --proto '=https' --tlsv1.2 -fsSL https://www.kernel.org/releases.json) || return 1
     # Try stable moniker first, then longterm.
     local v
     v=$(printf '%s' "$json" | jq -r --arg s "${series}." \

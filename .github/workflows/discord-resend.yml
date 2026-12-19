@@ -66,4 +66,6 @@ jobs:
       image_iso: ${{ inputs.image_iso }}
       release_highlights_b64: ${{ inputs.release_highlights_b64 }}
       release_tag: ${{ inputs.release_tag }}
-    secrets: inherit
+    secrets:
+      DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
+      OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}

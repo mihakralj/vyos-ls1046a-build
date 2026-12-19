@@ -363,8 +363,9 @@ jobs:
           echo "### Caches cleared"
 
       - name: Clone Linux Kernel (git repo, not tarball)
+        env:
+          KVER: ${{ steps.resolve_kernel_version.outputs.kernel_version }}
         run: |
-          KVER="${{ steps.resolve_kernel_version.outputs.kernel_version }}"
           echo "### Cloning resolved kernel v${KVER}"
           bin/clone-kernel.sh "${KVER}"
           # The clone goes to vyos-build/scripts/package-build/linux-kernel/linux/
@@ -384,10 +385,12 @@ jobs:
           fi
           if [ "$RUN_CR_INPUT" = "true" ] || { [ "$IS_PUBLISH_REF" = "true" ] && [ -n "${CODERABBIT_KEY:-}" ]; }; then
             if [ "$RUN_AS_VYOS" -eq 1 ]; then
-              su -m vyos -c 'if ! command -v coderabbit >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/coderabbit" ]; then curl -fsSL https://cli.coderabbit.ai/install.sh | sh; fi'
+              su -m vyos -c 'if ! command -v coderabbit >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/coderabbit" ]; then cr_inst=$(mktemp); curl --proto "=https" --tlsv1.2 -fsSL https://cli.coderabbit.ai/install.sh -o "$cr_inst" && sh "$cr_inst"; rm -f "$cr_inst"; fi'
             else
               if ! command -v coderabbit >/dev/null 2>&1 && [ ! -x "${HOME}/.local/bin/coderabbit" ]; then
-                curl -fsSL https://cli.coderabbit.ai/install.sh | sh
+                cr_inst=$(mktemp)
+                curl --proto '=https' --tlsv1.2 -fsSL https://cli.coderabbit.ai/install.sh -o "$cr_inst" && sh "$cr_inst"
+                rm -f "$cr_inst"
               fi
             fi
             VERIFY_ARGS+=(--coderabbit)
@@ -647,6 +650,7 @@ jobs:
           AI_MODEL: google/gemini-3.7-flash
           VYOS1X_CHANGELOG: ${{ steps.generate_changelog_for_vyos-1x.outputs.changelog }}
           VYOSBUILD_CHANGELOG: ${{ steps.generate_changelog_for_vyos-build.outputs.changelog }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -e
           [ -n "$VYOS1X_CHANGELOG" ]   || VYOS1X_CHANGELOG="_No upstream vyos-1x changes in the last week._"
@@ -655,7 +659,7 @@ jobs:
           # Build a single self-contained prompt file (instructions + all raw
           # material). Copilot CLI reads it via -p and writes Markdown to stdout.
           FLAVOR_PROMPT=""
-          if [[ "${{ github.ref_name }}" == nxp-sdk* ]]; then
+          if [[ "${REF_NAME}" == nxp-sdk* ]]; then
             FLAVOR_PROMPT=" (NXP ASK / LSDK 5.4 flavor with native hardware acceleration)"
           fi
           {
@@ -801,9 +805,10 @@ jobs:
           KERNEL_VERSION: ${{ needs.build_iso.outputs.kernel_version }}
           KERNEL_REVISION: ${{ needs.build_iso.outputs.kernel_revision }}
           REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -e
-          if [ "${{ github.ref_name }}" = "main" ]; then
+          if [ "${REF_NAME}" = "main" ]; then
             URL="https://github.com/${REPO}/releases/download/${BUILD_VERSION}/${IMAGE_ISO}"
             cat > version.json <<EOF
           [
@@ -816,7 +821,7 @@ jobs:
           EOF
             echo "### Wrote canonical version.json"
             cat version.json
-          elif [ "${{ github.ref_name }}" = "trixie" ]; then
+          elif [ "${REF_NAME}" = "trixie" ]; then
             URL="https://github.com/${REPO}/releases/download/${BUILD_VERSION}/${IMAGE_ISO}"
             cat > version-trixie.json <<EOF
           [
@@ -829,7 +834,7 @@ jobs:
           EOF
             echo "### Wrote version-trixie.json"
             cat version-trixie.json
-          elif [[ "${{ github.ref_name }}" == nxp-sdk* ]]; then
+          elif [[ "${REF_NAME}" == nxp-sdk* ]]; then
             URL="https://github.com/${REPO}/releases/download/nxp-ask/${IMAGE_ISO}"
             cat > version-nxp.json <<EOF
           [
@@ -846,12 +851,14 @@ jobs:
 
       - name: "Release publishing: check if the repository was modified during runtime to prevent autocommit failure"
         id: check_if_the_repository_was_modified_during_runtime
+        env:
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -e
           sudo chown -R $(whoami):$(whoami) ./*
-          if [ "${{ github.ref_name }}" = "main" ]; then
+          if [ "${REF_NAME}" = "main" ]; then
             FEEDS="version.json"
-          elif [ "${{ github.ref_name }}" = "trixie" ]; then
+          elif [ "${REF_NAME}" = "trixie" ]; then
             FEEDS="version-trixie.json"
           else
             FEEDS="version-nxp.json"
