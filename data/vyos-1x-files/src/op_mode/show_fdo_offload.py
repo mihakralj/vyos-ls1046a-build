@@ -50,8 +50,7 @@ _L4 = {socket.IPPROTO_TCP: 'tcp', socket.IPPROTO_UDP: 'udp',
 def _ifindex(intf: str):
     """Resolve an interface name to its kernel ifindex, or None."""
     try:
-        with open(f'/sys/class/net/{intf}/ifindex') as f:
-            return int(f.read().strip())
+        return socket.if_nametoindex(intf)
     except (OSError, ValueError):
         return None
 

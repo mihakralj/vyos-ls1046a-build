@@ -44,6 +44,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 import re
 import signal
@@ -267,7 +268,7 @@ def _parse_positive_float(tok: str, label: str) -> float:
     # Reject inf/nan/negative/zero — every code path that uses the
     # result then passes it to time.sleep(), which would silently
     # hang on inf and raise on negative.
-    if v != v or v == float("inf") or v <= 0:
+    if not math.isfinite(v) or v <= 0:
         die(f"simulate: {label} must be a positive finite number (got {tok})", 2)
     return v
 
