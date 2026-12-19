@@ -89,6 +89,7 @@ jobs:
 
       - name: Check vyos-build patches against pinned commit (hard gate, mirrors auto-build.yml)
         run: |
+          # shellcheck disable=SC2016
           pin=$(sed -n 's/^: "\${VYOS_BUILD_COMMIT:=\([0-9a-f]\{40\}\)}".*/\1/p' target/versions.lock)
           if [ -z "$pin" ]; then
             echo "::warning::VYOS_BUILD_COMMIT not yet pinned on ${{ matrix.branch }} — falling back to rolling"

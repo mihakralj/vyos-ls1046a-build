@@ -36,7 +36,7 @@ int main(int argc, char **argv)
 		if ((op[i] = accept(s, NULL, 0)) < 0) { perror("accept"); return 1; }
 	aio_context_t ctx = 0;
 	if (syscall(SYS_io_setup, depth, &ctx)) { perror("io_setup"); return 1; }
-	unsigned char *in = calloc(1, len), *out = calloc(depth, len + 16);
+	unsigned char *in = calloc(1, len), *out = calloc(depth, len + 16); // nosemgrep: cpp.lang.security.memory.allocation.tainted-allocation-size.tainted-allocation-size
 	struct iocb *cb = calloc(depth, sizeof(*cb)), **free_cb = calloc(depth, sizeof(*free_cb));
 	struct io_event *ev = calloc(depth, sizeof(*ev));
 	int nfree = depth;

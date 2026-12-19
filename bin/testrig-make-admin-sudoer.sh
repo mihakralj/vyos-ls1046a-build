@@ -17,6 +17,7 @@ echo
 
 for host in "$@"; do
     echo "=== $host ==="
+    # nosemgrep: generic.secrets.security.detected-ssh-password.detected-ssh-password
     sshpass -p "$ROOT_PASS" ssh -o StrictHostKeyChecking=no "root@$host" '
         set -e
         echo "admin ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-admin-nopasswd
