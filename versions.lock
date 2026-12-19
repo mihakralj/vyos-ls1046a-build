@@ -16,7 +16,7 @@ unset _vl_kbase
 : "${VYOS_BUILD_REF:=rolling}"
 : "${VYOS_BUILD_COMMIT:=bb7236d4f2e047a1992fe7a007bed2dcbe134a3d}"
 : "${VYOS1X_REF:=rolling}"
-: "${VYOS1X_COMMIT:=6f7a6f93cb539a4cf4545eddade47cbfee0d92ce}"
+: "${VYOS1X_COMMIT:=0fedcde29efb92e6acebcc49f7b7983aa9e781d8}"
 export VYOS_BUILD_REF VYOS_BUILD_COMMIT VYOS1X_REF VYOS1X_COMMIT
 
 : "${STRONGSWAN_TAG:=debian/6.2.0-2}"
