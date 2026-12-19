@@ -9,7 +9,7 @@ All silicon claims below were cross-checked against qdrant (`2026-10-31` FMan mi
 - **No microcode edits:** Every Wave 3 class uses existing microcode 210.10.1 opcodes and/or the 1984 B soft-parser code RAM.
 - **Soft-parser load rule (`FMPR_RPIMAC` @ `0x01AC7844`):** Never write parser code RAM while `PEN=1`. Always execute `PEN 1→0` → wait `PSTAT=0` → load code/data → `PEN 0→1` (`F-266`). Soft-parser punt/redirect programs MUST write `$nia` (RA bytes 93–95, `095F`), not `$hpnia` alone.
 - **50-byte routed key (`F-259`):** Current production key is `[46 B dual-lane | VLAN1 TCI (gec[6]=0x81FF0500) | PPPoE SID (gec[7]=0x81FF0802)]`. Single-tag records MUST remain byte-identical when new classes are added.
-- **Cold-boot verification:** Every Wave 3 bring-up runs one variable at a time on a cold-booted DUT1 (`eth3`/`eth4`, never `eth0`).
+- **Cold-boot verification:** Every Wave 3 bring-up runs one variable at a time on a cold-booted device A (`eth3`/`eth4`, never `eth0`).
 
 ---
 

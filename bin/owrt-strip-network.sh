@@ -1,8 +1,8 @@
 #!/bin/sh
 # Strip a pre-configured OpenWrt (e.g. OpenWrt+ASK reference image) down to a
 # network-neutral state: no DHCP server, DNS, firewall/NAT or bridge; eth0 is a
-# DHCP client so the agent can reach the board; dropbear SSH is enabled with
-# the agent's public key installed. Run ON the OpenWrt DUT from the
+# DHCP client; dropbear SSH is enabled without changing its authorized keys.
+# Enroll and verify your own key before relying on remote access. Run from the
 # serial console (the network restart drops SSH). Originals saved as *.bak.
 # Usage: sh owrt-strip-network.sh [iface]   (default eth0 = left RJ45)
 set -eu
@@ -34,13 +34,6 @@ config interface 'mgmt'
 	option proto 'dhcp'
 EOF
 
-# SSH: dropbear enabled + agent public key (matches ~/.ssh/vyos_key)
-SSH_PUBKEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBTFXhL3cM7V4TqClTrl2AEI80Jcv6Fuyimm++VyOS++ vanityssh'
-mkdir -p /etc/dropbear
-touch /etc/dropbear/authorized_keys
-grep -qxF "$SSH_PUBKEY" /etc/dropbear/authorized_keys || echo "$SSH_PUBKEY" >> /etc/dropbear/authorized_keys
-chmod 700 /etc/dropbear
-chmod 600 /etc/dropbear/authorized_keys
 /etc/init.d/dropbear enable
 /etc/init.d/dropbear restart || /etc/init.d/dropbear start
 

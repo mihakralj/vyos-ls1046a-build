@@ -15,6 +15,7 @@ it is shared by PPPoE, multicast and DHCP, not a permanent bridge device.
 from __future__ import annotations
 import asyncio
 import errno
+import ipaddress
 import json
 import os
 import aiohttp
@@ -59,6 +60,16 @@ VLAN_ID_PPPOE_WAN: int                = 3900
 # re-cable is a one-line change here (or an env override at run time).
 TARGET_LAN_IF = os.environ.get("ASK_TARGET_LAN_IF", "eth3")
 LAN_NIC       = os.environ.get("ASK_LAN_NIC",       "")
+
+
+def wan_bind_address(address: str) -> str:
+    try:
+        ip = ipaddress.IPv4Address(address)
+    except ipaddress.AddressValueError as exc:
+        raise ValueError("ASK_WAN_IPERF_IP must be a specific IPv4 address") from exc
+    if ip.is_unspecified:
+        raise ValueError("ASK_WAN_IPERF_IP must not be a wildcard address")
+    return str(ip)
 
 # The largest IPv4 packet an Ethernet port at or below a standard MTU delivers:
 # each port's MAC receive limit follows its MTU but never drops below a full

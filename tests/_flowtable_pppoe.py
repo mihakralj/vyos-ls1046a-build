@@ -9,6 +9,7 @@ import pathlib
 import re
 import socket
 import subprocess
+import tempfile
 import time
 
 import _flowtable_rig as ft
@@ -164,6 +165,19 @@ def _direction(flows, source, destination):
 
 # ---- the session ---------------------------------------------------------
 
+def _write_server_config(path, contents):
+    dest = pathlib.Path(path)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=dest.parent,
+                                     prefix=f".{dest.name}-", delete=False) as output:
+        staged = pathlib.Path(output.name)
+        try:
+            output.write(contents)
+            output.close()
+            staged.replace(dest)
+        finally:
+            staged.unlink(missing_ok=True)
+
+
 def _server_start(ipv6=False, auth="pap"):
     """The access concentrator, on the orchestrator's standing tagged device.
 
@@ -188,10 +202,9 @@ def _server_start(ipv6=False, auth="pap"):
     assert server_mtu >= SESSION_MTU + 8, \
         f"{SERVER_IF} MTU {server_mtu} cannot carry a {SESSION_MTU}-byte session"
     _server_clear(server)
-    pathlib.Path(SERVER_SECRETS).write_text(
+    _write_server_config(SERVER_SECRETS,
         f'"{PPPOE_USER}"   *   "{PPPOE_SECRET}"   *\n')
-    os.chmod(SERVER_SECRETS, 0o600)
-    pathlib.Path(SERVER_OPTS).write_text(
+    _write_server_config(SERVER_OPTS,
         # require-pap/chap: the DUT authenticates to us, so a session that comes
         # up has completed discovery and authentication rather than merely LCP.
         f"require-{auth}\n"

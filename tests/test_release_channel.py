@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
 
@@ -78,6 +80,27 @@ def test_rolling_builds_vyos1x_rolling_head(monkeypatch):
     monkeypatch.setenv("VYOS1X_COMMIT", "a" * 40)
     info = m._resolve_vyos1x_pin(ROOT)
     assert info["pinned_commit"] == "a" * 40 and "commit_date" not in info
+
+
+@pytest.mark.host
+def test_manifest_rejects_non_commit_vyos1x_pin(monkeypatch):
+    import importlib
+    m = importlib.import_module("ci-verify-iso-manifest")
+    monkeypatch.setenv("VYOS1X_COMMIT", "rolling")
+    with pytest.raises(SystemExit, match="VYOS1X_COMMIT"):
+        m._resolve_vyos1x_pin(ROOT)
+
+
+@pytest.mark.host
+def test_manifest_rejects_prefix_outside_output_dir(tmp_path, capsys):
+    import importlib
+    m = importlib.import_module("ci-verify-iso-manifest")
+    out = tmp_path / "out"
+    with pytest.raises(SystemExit) as exc:
+        m.main(["--rootfs-dir", str(tmp_path), "--out-dir", str(out), "--prefix", "../report"])
+    assert exc.value.code == 2
+    assert "--prefix" in capsys.readouterr().err
+    assert not out.exists()
 
 
 def test_module_signing_key_survives_the_workspace_wipe():

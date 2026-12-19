@@ -85,8 +85,8 @@ only (except `deploy-dut`).
 
 ```mermaid
 flowchart LR
-    W0["Wave 0 tails: P0-4 FIFO A/B, P0-5 eth0, P0-6 fault board"] --> W2["Wave 2: existing-path tails (DUT1)"]
-    W2 --> W3["Wave 3: W3-1..W3-5 new classes (DUT1)"]
+    W0["Wave 0 tails: P0-4 FIFO A/B, P0-5 eth0, P0-6 fault board"] --> W2["Wave 2: existing-path tails (device A)"]
+    W2 --> W3["Wave 3: W3-1..W3-5 new classes (device A)"]
     W3 --> W4["Wave 4: W4-1 24h soak, W4-2 M3-3f port recovery"]
 ```
 
@@ -99,15 +99,15 @@ flowchart LR
 | `W2-2` | Bridge B2/capacity & B7b paired parity (`FDO-BRIDGE-OFFLOAD-PLAN.md`) | B7a/B7b & IRB closed | B2/capacity on debugfs image; B7b paired parity/capacity |
 | `W2-3` | Short non-IP bridge frames de-risk | Bridge restricted to v4/v6 | Cold-boot sacrificial-port gate (1 EtherType at a time, pings first); unblocks `W3-4` |
 | `W2-4` | 10G remote-carrier bridge invalidation | Rig lacks automated carrier drop | Drive switch port shutdown or SFP pull; verify record retirement or document rig limit |
-| `W2-5` (`T-M6-FR`) | Fragment handling software policy | Spec (`specs/w2-5-fragment-policy.md`) & A11 host suite landed | Run A11 software fragment battery live on engaged DUT1 ports |
-| `W3-1` (`G12`) | DSCP→PCP offload (`specs/w3-1-dscp-pcp-spec.md`) | Spec, host tests, `F_350.py` (`0x42` bit 30, fail-closed until MURAM map wired), and `fdo.ko` opt-in homogeneity check landed | Cold-DUT1 wire-PCP capture + 64-entry per-port MURAM map allocator |
-| `W3-2` (`G12`) | QinQ / 802.1ad stacked VLAN (`specs/w3-2-qinq-8021ad-spec.md`) | Spec, host tests, `F_350.py` (`0x42` `num_hdrs=2`, 16 B param), and `fdo.ko` opt-in `qinq_offload=0` landed | Cold-DUT1 `FMPR_PxCTPID` (`0x88A8`) + G4 `VLAN1`/`VLAN2` key extraction; routed 802.1Q-in-802.1Q → 802.1ad → bridge |
-| `W3-3` (`G11`) | 6in4 & 4in6 tunnels (`specs/w3-3-tunnels-6in4-4in6-spec.md`) | Spec, 1,984 B soft-parser arena validator & `0x44` host tests landed | Wire `T-M6-SP1`/`SP2` soft-parser arena + `0x44`/`0x19` on `flow_offload_tunnel` (`7.4`), cold DUT1 (`sit` then `ip6tnl`) |
-| `W3-4` | PPPoE-session bridging (`specs/w3-4-pppoe-bridge-and-relay.md`) | PPPoE relay (`0x45`) closed as no-go; `0x8864` bridging landed behind `fdo.bridge_pppoe_session=0` | Pass `W2-3`, then cold-DUT1 `bridge_pppoe_session=1` lifecycle gate |
-| `W3-5` (`G6`) | L3/MDB Multicast (`specs/w3-5-multicast-replicate-spec.md`) | Spec, bounded replication model (`FDO_MC_MAX_LISTENERS=16`) & host tests landed | Implement 3-tuple table + `REPLICATE_PKT` (`0x02`) chains + INV0 SYNC; cold DUT1 IPv4 MFC → IPv6 MFC → bridge MDB |
+| `W2-5` (`T-M6-FR`) | Fragment handling software policy | Spec (`specs/w2-5-fragment-policy.md`) & A11 host suite landed | Run A11 software fragment battery live on engaged device A ports |
+| `W3-1` (`G12`) | DSCP→PCP offload (`specs/w3-1-dscp-pcp-spec.md`) | Spec, host tests, `F_350.py` (`0x42` bit 30, fail-closed until MURAM map wired), and `fdo.ko` opt-in homogeneity check landed | Cold-device A wire-PCP capture + 64-entry per-port MURAM map allocator |
+| `W3-2` (`G12`) | QinQ / 802.1ad stacked VLAN (`specs/w3-2-qinq-8021ad-spec.md`) | Spec, host tests, `F_350.py` (`0x42` `num_hdrs=2`, 16 B param), and `fdo.ko` opt-in `qinq_offload=0` landed | Cold-device A `FMPR_PxCTPID` (`0x88A8`) + G4 `VLAN1`/`VLAN2` key extraction; routed 802.1Q-in-802.1Q → 802.1ad → bridge |
+| `W3-3` (`G11`) | 6in4 & 4in6 tunnels (`specs/w3-3-tunnels-6in4-4in6-spec.md`) | Spec, 1,984 B soft-parser arena validator & `0x44` host tests landed | Wire `T-M6-SP1`/`SP2` soft-parser arena + `0x44`/`0x19` on `flow_offload_tunnel` (`7.4`), cold device A (`sit` then `ip6tnl`) |
+| `W3-4` | PPPoE-session bridging (`specs/w3-4-pppoe-bridge-and-relay.md`) | PPPoE relay (`0x45`) closed as no-go; `0x8864` bridging landed behind `fdo.bridge_pppoe_session=0` | Pass `W2-3`, then cold-device A `bridge_pppoe_session=1` lifecycle gate |
+| `W3-5` (`G6`) | L3/MDB Multicast (`specs/w3-5-multicast-replicate-spec.md`) | Spec, bounded replication model (`FDO_MC_MAX_LISTENERS=16`) & host tests landed | Implement 3-tuple table + `REPLICATE_PKT` (`0x02`) chains + INV0 SYNC; cold device A IPv4 MFC → IPv6 MFC → bridge MDB |
 | `W4-1` | `T-M6-DISPATCH` 24 h combined soak | Individual classes verified | 24 h routed + VLAN + PPPoE + bridge + ESP soak; flat MURAM/FQ/BMan; S1→S0 `pcd-snapshot diff` byte-exact |
-| `W4-2` | `M3-3f` FMan port recovery (`fman_pcd_port_recover`) | Host repro (`tests/fman_port_recover_offset.py`) & `F-291` fence landed | Fix pool base from owned allocation, fail-safe on `F-274` `-EBUSY`, Tier 0/1 cold-DUT1 `eth3` (Ask first: MURAM writes) |
-| IPsec `§2g` | VTI steering & RFC 9611 per-CPU SAs (`FDO-IPSEC-OFFLOAD-PLAN.md` §2g) | `caam-check` §5c SEC QoS decode + `fdo_xfrm.c` `if_id`/`pcpu_num` fail-closed inbound matcher landed | Bidirectional VTI `xfrmi` flowtable steering (`nf_flow_route` + `4035`/`4036`) + cold-DUT2 verification |
+| `W4-2` | `M3-3f` FMan port recovery (`fman_pcd_port_recover`) | Host repro (`tests/fman_port_recover_offset.py`) & `F-291` fence landed | Fix pool base from owned allocation, fail-safe on `F-274` `-EBUSY`, Tier 0/1 cold-device A `eth3` (Ask first: MURAM writes) |
+| IPsec `§2g` | VTI steering & RFC 9611 per-CPU SAs (`FDO-IPSEC-OFFLOAD-PLAN.md` §2g) | `caam-check` §5c SEC QoS decode + `fdo_xfrm.c` `if_id`/`pcpu_num` fail-closed inbound matcher landed | Bidirectional VTI `xfrmi` flowtable steering (`nf_flow_route` + `4035`/`4036`) + cold-device B verification |
 | `T-M7-P5` / `S2` | 5-port hardening & plain-routed `0x05` | `eth3`/`eth4` done; `eth1`/`eth2` engage done | `eth1` routed HIT/load, 5-port simultaneous churn, cross-ingress isolation; evaluate `0x05` on plain routed records |
 | Phase 2 cleanup | Code consolidation & boot key selftest | Residual shims remain | Delete dead `fdo_vlan_cc.c` shims; fold `F_199`/`F_201`/`F_222`/`F_224`/`F_227`/`F_242`; audit `F_236`–`F_251`; boot `fman_pcd_key_selftest()` `-EPROTO` gate; keep `fdo.ko <= 9.5k` / PCD `<= 15k` LOC |
 
@@ -117,7 +117,7 @@ flowchart LR
 |---|---|---|
 | **`rolling` → `main` qualification** (`T-OA-A5`, `B5`, `B6`, `D1`, `D2`, `D5`, `F3`, `G1`) | Complete 112-file CLI smoketests (`A5`), 48 h mixed soak (`D1`/`D5`), external `ASF-10G-T` copper SFP+ link check (`#54`), operator fresh USB-to-eMMC install (`D2`), and `fdo-check`/`offload-quick` 20/20 (`G1`) | Exact-ISO `bin/qualify-iso.py` record + `T-OA-F3` bundle merged to `main` |
 | **`trixie` channel & Linux 7.4 final** (`TX-1`–`TX-10`, `T-FR-B1`, `C5`, `K6`, `Q3`) | Two-build reproducible manifest check (`TX-1`); scratch chroot rebuild (`TX-2`); `trixie` smoketest parity (`TX-3`); Debian 13 sysctl/cap/unit diff (`TX-4`); same-board WGFP 4–7% delta A/B (`TX-5`); `7.4` final transition + debug-flavor `C5` + `Q3` defect re-tests (`TX-6`); silicon qualification (`TX-7`); bidirectional `-rolling`↔`-trixie` switch (`TX-8`); feed verification (`TX-10`); stale `bookworm`/`6.18` cleanup (`TX-9`) | `TX-3`, `TX-7`, `TX-8` pass for `-trixie` publish; `TX-6` clean on Linux 7.4 final |
-| **VPP 26.10 AF_XDP ZC** (`T-FR-V1`–`V4`, `T-OA-E1`–`E3`, `vyos-1x-069`) | Build `BUILD_VPP_2610=1` + DPDK 26.07 (`V1`/`V2`); board-verify `vyos-1x-069` `>1766` MTU guard; repeat P2–P4 on VPP 26.10 cold DUT2 (`V3`); complete P5 batched flush `>=3.0 Gbit/s` + TRex S2 NDR (`E1`), P6 multi-worker / `soft-rss` decision (`E2`/`V4`), and P7 cold-boot ISO gate + `T-OA-D3` S2 repeat (`E3`) | `VPP-AFXDP-ZC-FULLSPEED.md` P5–P7 pass; promote `specs/vpp-dpaa1-ls1046a-spec.md` |
+| **VPP 26.10 AF_XDP ZC** (`T-FR-V1`–`V4`, `T-OA-E1`–`E3`, `vyos-1x-069`) | Build `BUILD_VPP_2610=1` + DPDK 26.07 (`V1`/`V2`); board-verify `vyos-1x-069` `>1766` MTU guard; repeat P2–P4 on VPP 26.10 cold device B (`V3`); complete P5 batched flush `>=3.0 Gbit/s` + TRex S2 NDR (`E1`), P6 multi-worker / `soft-rss` decision (`E2`/`V4`), and P7 cold-boot ISO gate + `T-OA-D3` S2 repeat (`E3`) | `VPP-AFXDP-ZC-FULLSPEED.md` P5–P7 pass; promote `specs/vpp-dpaa1-ls1046a-spec.md` |
 | **Userland & OOT kmods on 7.4** (`T-FR-C1`, `N1`–`N5`) | Populate runner `FEED_ARCHIVE_DIR` (`C1`); bump `libbpf`/`libxdp`/`bpftool`/`iproute2` (`N1`); strongSwan 6.1.0 DMVPN rebase & interop (`N2`); FRR `stable/10.8` + G3 churn (`N3`); build/verify `jool`, `nat-rtsp`, `ipt_NETFLOW`, `accel-ppp-ng` on `7.4` (`N4`); weekly `vyos-1x` cadence (`N5`) | All packages and OOT kmods build and pass smoke gates on `7.4` |
 | **Post-quantum crypto board tails** (`T-FR-PQ1`–`PQ4`) | Verify configured hybrid SSH KEX against external OpenSSH 10.x (`PQ1`); SFTP/cert smoke on OpenSSH 10.6p2 (`PQ4`); reduced-MTU `IKE_INTERMEDIATE` frag, non-strongSwan peer, handshake cost & DMVPN (`PQ2`); WGFP drift/soak with PSK peer (`PQ3`) | All four board checks pass (`PQ5`–`PQ8` closed) |
 | **DNS RPZ filtering** (`DNS-FORWARDING-FILTERING-PLAN.md`) | Complete T9806 dual-channel image qualification: D0–D1+ board tests, installed CLI/API authorization, fault recovery, capacity/scale | Dual-channel qualification record complete |
@@ -130,9 +130,9 @@ flowchart LR
 | **SGMII `#53` & copper `ASF-10G-T` `#54`** | Fixes landed on `rolling` (20 warm + 20 cold boots passed); 48 h soak (`T-OA-D1`) and external `ASF-10G-T` copper link check open before merging to `main` |
 | **`F-308` `vlan-port-9k` bidir `-2.4%..-3.5%` residual** | 9k collapse fixed by `F-316`; remaining mEMAC `rdrp` loss awaiting `P0-4` 80 vs 112 KiB RX FIFO A/B (`FDO-JUMBO-MTU-PLAN.md`) |
 | **`M3-3f` port recovery (`fman_pcd_port_recover`)** | Refused by `F-291` (`-EOPNOTSUPP`) due to pool-offset bug; deaf port still requires cold boot until `W4-2` |
-| **VPP ZC refill under flood & MTU `>1766`** | Refill freeze tracked in `VPP-AFXDP-ZC-FULLSPEED.md` (`T-OA-E1`–`E3`); `vyos-1x-069` MTU guard awaiting DUT2 check |
+| **VPP ZC refill under flood & MTU `>1766`** | Refill freeze tracked in `VPP-AFXDP-ZC-FULLSPEED.md` (`T-OA-E1`–`E3`); `vyos-1x-069` MTU guard awaiting device B check |
 | **Short non-IP bridge frames & 10G remote-carrier drop** | Bridge restricted to v4/v6 until `W2-3`; carrier invalidation awaiting `W2-4` |
-| **`W3-1` DSCP→PCP MURAM table unallocated** | `F_350.py` fails closed (`-EOPNOTSUPP`) on `dscp_pcp_map=true` until per-port 64-entry MURAM table allocator is wired on cold DUT1 |
+| **`W3-1` DSCP→PCP MURAM table unallocated** | `F_350.py` fails closed (`-EOPNOTSUPP`) on `dscp_pcp_map=true` until per-port 64-entry MURAM table allocator is wired on cold device A |
 
 ---
 
@@ -168,9 +168,9 @@ flowchart TD
 
 **Tier 1 — Quick wins, zero-microcode probes, and board headroom**
 - **`T-FR-X1` Pre-silicon FMan CI harness (`fman-emulator`):** After OSS licence check, add host CI suite replaying 50 B GEC/EKFC schemes, soft-parser bytecode, and FMPL profiles with `scramble=True`/`slice`.
-- **`T-FR-X2` Hardware NAT64 / 464XLAT (`0x51`/`0x52` + Jool):** 1-flow cold-DUT1 probe of `NATPT_4to6`/`NATPT_6to4`; if silicon works, wire Jool HW session hook (else close as evidenced no-go).
-- **`T-FR-X3` `nft ingress flags offload` static DDoS blackhole:** **`F_351.py` landed** (fixes IPv6 exact-mask check, fails closed on unsupported `used_keys`/control flags/portless L4, widens cookie to 64-bit, handles `FLOW_CLS_STATS`). Remaining: cold-DUT1 `nft` netdev-hook `ingress` `flags offload` drop & shared-table verification (`plans/CC-ACL-OFFLOAD-PLAN.md` items 4–5).
-- **`T-FR-X4` Vendor-neutral `system acceleration` CLI & schema:** **`show system acceleration` (`summary`/`capabilities`/`json`) landed** on top of `frontier_capability.py` + `fdo-check --capability-json`. Remaining: VPP/CAAM live adapters and DUT1/DUT2 verification.
+- **`T-FR-X2` Hardware NAT64 / 464XLAT (`0x51`/`0x52` + Jool):** 1-flow cold-device A probe of `NATPT_4to6`/`NATPT_6to4`; if silicon works, wire Jool HW session hook (else close as evidenced no-go).
+- **`T-FR-X3` `nft ingress flags offload` static DDoS blackhole:** **`F_351.py` landed** (fixes IPv6 exact-mask check, fails closed on unsupported `used_keys`/control flags/portless L4, widens cookie to 64-bit, handles `FLOW_CLS_STATS`). Remaining: cold-device A `nft` netdev-hook `ingress` `flags offload` drop & shared-table verification (`plans/CC-ACL-OFFLOAD-PLAN.md` items 4–5).
+- **`T-FR-X4` Vendor-neutral `system acceleration` CLI & schema:** **`show system acceleration` (`summary`/`capabilities`/`json`) landed** on top of `frontier_capability.py` + `fdo-check --capability-json`. Remaining: VPP/CAAM live adapters and device A/device B verification.
 - **`T-FR-X5` Unified HW drop-monitor & silicon observability:** `monoledd` shipped; remaining: `devlink-trap`, `dropmon { hw=on }` in `hsflowd.conf.j2`, and unified Prometheus/VyView telemetry (FDO fallbacks, IPFIX, CEETM WRED, CAAM errors, SFP DOM).
 - **`T-FR-X6` LS1046A board & FMan RX hardening:** Cold-boot A/B cross-checks from `SinceVIC20/opnsense-src` (10G RX FIFO/tasks/DMAs within 384 KiB MURAM, GPY115C EEE, `sdhci-esdhc` HS200, `phylink` 1G SFP).
 
@@ -194,7 +194,7 @@ flowchart TD
 
 1. **Immediate board & release gates:** Finish `rolling` → `main` qualification (`T-OA-A5`/`B6`/`D1`/`D2`/`D5`/`G1`), `P0-4` 9k RX FIFO A/B, and already-coded board checks (`vyos-1x-069` VPP MTU, `T-FR-PQ1`–`PQ4`, `T-FR-X3` `nft ingress flags offload`, `T-FR-X4` `show system acceleration`, `W2-5` A11 fragment battery).
 2. **`trixie` & VPP 26.10 qualification:** `TX-1`–`TX-4` → `T-FR-V1`–`V3` & `T-OA-E1`–`E3` (VPP 26.10 P2–P7) → `TX-5`/`TX-7`/`TX-8`/`TX-10` initial `-trixie` publish → Linux `7.4` final (`TX-6`, `T-FR-C5`, `Q3`, `N1`–`N4`).
-3. **Reliability & Wave 2/3 silicon closure:** `T-OA-D4` 60-cycle WGFP post-`F-338` soak; `W2-1`–`W2-4` (PPPoE 10k soak, bridge B2/B7b, `W2-3` non-IP de-risk); `W3-1`–`W3-5` cold-DUT1 gates (DSCP→PCP MURAM allocator, QinQ `FMPR_PxCTPID`, 6in4/4in6 soft-parser, PPPoE-session bridging, `REPLICATE_PKT` multicast); IPsec `§2g` VTI outbound steering; `W4-1` 24 h soak & `W4-2` `M3-3f` port recovery.
+3. **Reliability & Wave 2/3 silicon closure:** `T-OA-D4` 60-cycle WGFP post-`F-338` soak; `W2-1`–`W2-4` (PPPoE 10k soak, bridge B2/B7b, `W2-3` non-IP de-risk); `W3-1`–`W3-5` cold-device A gates (DSCP→PCP MURAM allocator, QinQ `FMPR_PxCTPID`, 6in4/4in6 soft-parser, PPPoE-session bridging, `REPLICATE_PKT` multicast); IPsec `§2g` VTI outbound steering; `W4-1` 24 h soak & `W4-2` `M3-3f` port recovery.
 4. **New feature programs:** Tailscale + Headscale (`TAILSCALE-HEADSCALE-WGFP-PLAN.md`), VyView panels (`T-FR-U2`/`U3`), DNS RPZ qualification (`DNS-FORWARDING-FILTERING-PLAN.md`), `T-FR-X1`/`X2`/`X5`–`X16` differentiators, and first non-LS1046A board port (`T-FR-P3`).
 
 ---

@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # Console-Only VyOS Install (Without USB)
 
 > [!WARNING]
@@ -236,14 +238,13 @@ bootcmd=run vyos || run recovery
 
 ---
 
-## Step 6: Replace the Public Factory SSH Key Before Connecting WAN
+## Step 6: Enroll Your SSH Key Before Connecting WAN
 
-Because factory configs carry the public convenience key documented in [`vyos_sshkey.md`](vyos_sshkey.md) and [`INSTALL.md`](INSTALL.md#ssh-access-default-factory-vanity-key), replace it immediately:
+From serial, add your own SSH public key. The factory vanity key is public, so
+keep management access on a trusted network. See [SSH setup](INSTALL.md#ssh-access).
 
 ```text
-show system login user vyos authentication public-keys
 configure
-delete system login user vyos authentication public-keys <existing-key-id>
 set system login user vyos authentication public-keys admin key <your-ed25519-public-key-base64>
 set system login user vyos authentication public-keys admin type ssh-ed25519
 commit
@@ -262,7 +263,7 @@ Check `date -u`. Without `ntpd`, an unset RTC clock invalidates server certifica
 Recovery Linux lacks `fw_setenv`, and its MTD numbering differs from VyOS (`uboot-env` sits on `/dev/mtd2` in VyOS's [`board/dtb/mono-gateway-dk.dts`](board/dtb/mono-gateway-dk.dts) vs `/dev/mtd3` in older Recovery DTBs, where `/dev/mtd2` is the U-Boot binary itself!). Raw `dd` writes to `/dev/mtd*` lack U-Boot CRC headers and risk overwriting NOR U-Boot. Session-only U-Boot commands in Step 3 carry zero flash risk.
 
 ### Recovery Linux: `udhcpc` gets no lease on `eth0`
-Raw kernel MAC probe order in Recovery Linux maps physical RJ45 ports as `eth1` (left), `eth2` (center), `eth0` (right); see [`HARDWARE.md`](HARDWARE.md#32-the-hardware-order-as-enumerated-1-2-0-3-4). Check `ip -br link` for `LOWER_UP` across `eth0..eth2`, or assign a static address (`ip addr add 192.168.1.50/24 dev eth0 && ip route add default via 192.168.1.1`).
+Raw kernel MAC probe order in Recovery Linux maps physical RJ45 ports as `eth1` (left), `eth2` (center), `eth0` (right); see [`HARDWARE.md`](HARDWARE.md#32-the-hardware-order-as-enumerated-1-2-0-3-4). Check `ip -br link` for `LOWER_UP` across `eth0..eth2`, or assign a static address (`ip addr add 198.18.41.88/24 dev eth0 && ip route add default via 198.18.41.53`).
 
 ### U-Boot: `booti` complains `kernel_comp_addr_r or kernel_comp_size is not provided`
 Define the decompression scratch arena clear of `fdt_addr_r` (`0x88000000`) and retry `booti`:
@@ -315,7 +316,7 @@ Open a GitHub issue or post in Discord with this checklist filled out (failed ch
 | 4a toram active (findmnt)  | | `findmnt` output: |
 | 4b install image completes | | |
 | 5 Boots from eMMC          | | Needed 2nd power-cycle? y/n |
-| 6 Factory SSH key replaced | | |
+| 6 Operator SSH key enrolled and tested | | |
 
 - Any step where you deviated:
 - Full serial log attached: y/n

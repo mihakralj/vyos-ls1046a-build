@@ -205,7 +205,7 @@ The §3 FE pool holds 28-byte slots because the largest FE record is the **exter
 
 ### 5.2 The HIT record encoding — `en_ehash_entry` + `t_ExtHashResult` (decoded 2026-08-11)
 
-**Decoded from the genuine NXP ASK lf-5.4 LSDK `999-layerscape-ask-kernel` patch (authoritative source), cross-checked against the `.106` vendor stack:** The DDR flow record written by `ExternalHashTableAddKey()` is **not** "key + next-FE u32" (our `0128` form) — it is the vendor's `en_ehash_entry` with a **16-byte HIT result payload** after the key:
+**Decoded from the genuine NXP ASK lf-5.4 LSDK `999-layerscape-ask-kernel` patch (authoritative source), cross-checked against the `device-b` vendor stack:** The DDR flow record written by `ExternalHashTableAddKey()` is **not** "key + next-FE u32" (our `0128` form) — it is the vendor's `en_ehash_entry` with a **16-byte HIT result payload** after the key:
 
 | Offset | Field | Encoding |
 |---|---|---|

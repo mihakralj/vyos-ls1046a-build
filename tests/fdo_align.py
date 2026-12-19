@@ -6,10 +6,11 @@ length-neutral ones class A; a port switches only on a strict 2x majority in two
 load floor (idle windows in between neither count nor reset), and switches back the same way.
 """
 import re
-import subprocess
 from pathlib import Path
 
 import pytest
+
+from _c_coverage import run_harness, source_fragment
 
 pytestmark = pytest.mark.host
 FDO = Path(__file__).resolve().parents[1] / "kernel/fdo/oot-modules/fdo"
@@ -32,6 +33,8 @@ int main(void)
 	CHECK(fdo_align_class(0) == 0);
 	CHECK(fdo_align_class(FDO_VLANF_POP) == 1);
 	CHECK(fdo_align_class(FDO_VLANF_PUSH) == 1);
+	CHECK(fdo_align_class(FDO_VLANF_PUSH | FDO_VLANF_PUSH2) == 0);
+	CHECK(fdo_align_class(FDO_VLANF_POP | FDO_VLANF_PUSH | FDO_VLANF_PUSH2) == 1);
 	CHECK(fdo_align_class(FDO_VLANF_POP | FDO_VLANF_PUSH) == 0);
 	CHECK(fdo_align_class(FDO_VLANF_PPPOE_STRIP) == 0);
 	CHECK(fdo_align_class(FDO_VLANF_PPPOE_INSERT) == 0);
@@ -83,28 +86,27 @@ int main(void)
 """
 
 
-def extract(src, head):
+def extract(path, src, head):
     i = src.find(head)
     assert i >= 0, head
-    return src[i:src.index("\n}\n", i) + 3]
+    return source_fragment(path, src, i, src.index("\n}\n", i) + 3)
 
 
 def test_align_policy(tmp_path):
     hdr = (FDO / "include/fdo_internal.h").read_text()
-    src = (FDO / "fdo_align.c").read_text()
+    path = FDO / "fdo_align.c"
+    src = path.read_text()
     defs = []
-    for name in ("FDO_VLANF_POP", "FDO_VLANF_PUSH", "FDO_VLANF_PPPOE_STRIP", "FDO_VLANF_PPPOE_INSERT",
+    for name in ("FDO_VLANF_POP", "FDO_VLANF_PUSH", "FDO_VLANF_PUSH2",
+                 "FDO_VLANF_PPPOE_STRIP", "FDO_VLANF_PPPOE_INSERT",
                  "FDO_ALIGN_MARGIN_A", "FDO_ALIGN_MARGIN_B"):
         defs.append(re.search(rf"^#define\s+{name}\s+\S+", hdr, re.M).group(0))
     for name in ("FDO_ALIGN_MIN_BYTES", "FDO_ALIGN_RATIO", "FDO_ALIGN_STREAK", "FDO_ALIGN_B_MAX_MTU"):
         defs.append(re.search(rf"^#define\s+{name}\s+[^\n/]+", src, re.M).group(0))
-    funcs = extract(src, "static unsigned int fdo_align_class(u8 vlan_edit_flags)\n{\n") + \
-        extract(src, "static u16 fdo_align_decide(u64 a, u64 b, u16 cur, u8 *streak)\n{\n") + \
-        extract(src, "static u16 fdo_align_gate(u16 want, unsigned int mtu)\n{\n")
+    funcs = extract(path, src, "static unsigned int fdo_align_class(u8 vlan_edit_flags)\n{\n") + \
+        extract(path, src, "static u16 fdo_align_decide(u64 a, u64 b, u16 cur, u8 *streak)\n{\n") + \
+        extract(path, src, "static u16 fdo_align_gate(u16 want, unsigned int mtu)\n{\n")
     c = tmp_path / "align.c"
-    c.write_text(HARNESS.replace("@DEFS@", "\n".join(defs)).replace("@FUNCS@", funcs))
-    exe = tmp_path / "align"
-    subprocess.run(["gcc", "-std=gnu11", "-Wall", "-Wextra", "-fsanitize=address,undefined",
-                    "-fno-sanitize-recover=all", str(c), "-o", str(exe)], check=True)
-    r = subprocess.run([str(exe)], capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout
+    c.write_text(HARNESS.replace("@DEFS@", "\n".join(defs)).replace(
+        "@FUNCS@", funcs + '#line 1 "align_harness.c"\n'))
+    run_harness(c, tmp_path / "align", path)

@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 
 # ASK2 Path A — Architecture Decision Record
 
@@ -762,7 +764,7 @@ Goal: implement the **architectural win** of the review — replace the OH-port 
 - [x] **4.6** Delete `ask_neigh.c`'s deferred-resolve logic and queue — once Path A pre-builds the CC tree, neigh resolution happens **before** flow add (kernel's `nf_flow_offload_route` has already populated the next-hop MAC into the `flow_offload_tuple`). Net ~200 LOC saved.
 - [x] **4.7** Build, `patch-health.sh` green, CI ISO green.
 - [x] **4.8** **Hardware bring-up**:
-  1. Flash ISO to mono board (192.168.1.190).
+  1. Flash ISO to mono board (198.18.41.188).
   2. `dmesg | grep -E 'ask:|fman_pcd:'` — verify `ask: pcd install: schemes 3+4 claimed, cc_v4_tcp_in/udp_in trees ready (0 keys), miss=FORWARD_FQ(kernel)` appears **before** any `dpaa_eth ... eth3` register banner.
   3. Idle measurement: `bin/ask-pcd-regdump.py --history 10` confirms KGSE_SPC counts on schemes 3/4 (silicon walking empty trees), no MURAM allocation churn.
   4. `bash bin/m2-dut-prep.sh && bash bin/verify-ask-flow-offload.sh`.
@@ -835,7 +837,7 @@ For every phase:
 
 For Phase 4 specifically:
 
-- [x] ISO flashed to mono board, boots to login banner < 90 s. (verified 2026-05-24, the board (192.168.1.190))
+- [x] ISO flashed to mono board, boots to login banner < 90 s. (verified 2026-05-24, the board (198.18.41.188))
 - [x] ✅ `dmesg | grep ask:` shows boot-time PCD install banners BEFORE first `dpaa_eth … eth3` register banner. **PASSED 2026-05-25 after patches 0060+0061+0062 landed**: dmesg shows `ask: hw: pcd_install hook: port 0x09 INSTALLED — empty cc_v4_tcp + cc_v4_udp trees, miss→FQ 0x80, ready for per-flow CC keys` for ports 0x09, 0x0c, 0x0d, 0x10, 0x11 (5 of 5), followed by `fsl-fman 1a00000.fman: fman_pcd: install_now: claimed=5 declined=0 failed=0`. The exact banner wording differs from the spec's literal "schemes 3+4 claimed" string because Path A claims all 5 FMan MAC ports (not just schemes 3+4); the structural criterion (CC pipelines installed before netdev register) is met.
 - [x] `dmesg | grep -i graft` returns empty (PR14z13/z15/z18 lines are gone). (verified 2026-05-24)
 - [x] `ask-pcd-regdump.py` shows KGSE_SPC counting on schemes 3 + 4 at idle. (verified 2026-05-24: scheme 3 fqb=0x200, scheme 4 fqb=0x300, both active, +5.97M / +334K pkts per 10s iperf3. Re-verified 2026-05-25 fresh-boot run: schemes 3+4 = kernel-allocated; schemes 5–9 = ASK-allocated. ASK schemes have `kgse_ccbs` properly programmed (0x4ac00..0x4e000) but `kgse_spc=0` because the kernel's lower-ID schemes win the FMan KG per-port priority race — see `plans/archive/ASK2-NEXT-STEPS-2026-05-25.md` §0.1 H6 verdict)

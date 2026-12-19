@@ -140,5 +140,6 @@ interfaces {
 
 service {
     ssh {
+        disable-password-authentication
     }
 }

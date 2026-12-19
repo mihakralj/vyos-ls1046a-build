@@ -33,7 +33,7 @@ from _flowtable_tcp import software_tx
 from _flowtable_tunnel import Capture
 from _ipsec_inbound_flow_offload import AUTH, CIPHER, sec_counter
 from _topology import (DUT_IPV6_WAN, LAN_NIC, TARGET_LAN_IF, TARGET_WAN_IF, WAN_IPV6, has_address,
-                       lan_run_python)
+                       lan_run_python, wan_bind_address)
 from ask_orch.client import Agent
 from ask_orch.uart import Console
 
@@ -234,7 +234,7 @@ subprocess.run(['ip','addr','add',{LAN_INNER + '/32'!r},'dev','lo'],check=True)
             # The peer's end of ESP-in-UDP: without an encapsulating socket on
             # its port, this host treats the DUT's frames as plain UDP.
             encap = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            encap.bind((WAN_IP, transform.encap[1]))
+            encap.bind((wan_bind_address(WAN_IP), transform.encap[1]))
             encap.setsockopt(socket.IPPROTO_UDP, UDP_ENCAP, UDP_ENCAP_ESPINUDP)
         for direction in ("out", "in"):
             spi = await sa.prepare_peer(direction)

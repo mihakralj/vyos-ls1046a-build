@@ -7,7 +7,7 @@
 
 Dual-board 10G SFP+ cross-connect (2026-07-07) established:
 
-| Metric | NXP ASK (.112, cdx.ko) | ASK2 (.185, ask.ko) | Gap |
+| Metric | NXP ASK (.112, cdx.ko) | ASK2 (device-a, ask.ko) | Gap |
 |--------|------------------------|---------------------|-----|
 | TX single-stream | 8.58 Gbps (peak 9.58) | 3.20 Gbps | 2.68× |
 | RX single-stream | 3.20 Gbps | 8.19 Gbps | 2.56× (ASK2 wins) |

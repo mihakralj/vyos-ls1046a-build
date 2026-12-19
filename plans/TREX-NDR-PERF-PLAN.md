@@ -55,7 +55,7 @@ One run is one cell. Change one axis at a time. Cold-boot the DUT when the datap
 - **S1:** `set interfaces ethernet eth3 offload ipv4` and the same for eth4. A hit needs an established flow, so prime each tuple with a short low-rate burst in both directions first. Gate: `fdo-check` passes, FE hit counters grow during the run, and the hit ratio is recorded per cell. A run with a low hit ratio is reported as such, not as an FDO result.
 - **S2 VPP:** `set vpp settings interface eth3` and `eth4`, commit. A port cannot be FDO and VPP at once, so remove the `offload` leaves first and commit. Check that VPP actually binds both AF_XDP sockets before measuring. If VPP cannot be enabled on the build under test, skip S2 and say so in the report.
 
-Routing: DUT eth3 `10.99.1.185/24`, eth4 `10.99.2.185/24`. TRex port 0 uses a 10.99.1.x source and port 1 a 10.99.2.x source, with the DUT MACs (`e8:f6:d7:00:16:02` and `...:03` on dut1) as `dest_mac`. Verify the live addresses on the board; do not assume.
+Routing: DUT eth3 `10.99.1.185/24`, eth4 `10.99.2.185/24`. TRex port 0 uses a 10.99.1.x source and port 1 a 10.99.2.x source, with the DUT MACs (`e8:f6:d7:00:16:02` and `...:03` on device_a) as `dest_mac`. Verify the live addresses on the board; do not assume.
 
 ## 4. TRex configuration
 

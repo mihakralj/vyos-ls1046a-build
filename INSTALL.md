@@ -13,7 +13,7 @@ Two jobs, one file. The same `.iso` image installs VyOS onto a bare LS1046A boar
 A hybrid image layout makes that dual role work. The file is a valid ISO9660 filesystem (which VyOS `add system image` mounts directly) paired with an MBR and an appended FAT32 boot partition (which U-Boot reads from USB via `fatload usb 0:2`). One artifact feeds both boot paths cleanly.
 
 > [!IMPORTANT]
-> **First-boot SSH key and boot triage:** Factory configuration templates pre-authorize the public Ed25519 key in [`vyos_sshkey.md`](vyos_sshkey.md) for initial setup. Replace that key with your own before connecting the router to an untrusted network. If a boot stalls or prints unfamiliar kernel messages, check [`board/BOOT-DIAGNOSTICS.md`](board/BOOT-DIAGNOSTICS.md).
+> **First-boot SSH and boot triage:** Use a trusted management network and see [SSH access](#ssh-access). If a boot stalls or prints unfamiliar kernel messages, check [`board/BOOT-DIAGNOSTICS.md`](board/BOOT-DIAGNOSTICS.md).
 
 ---
 
@@ -267,35 +267,30 @@ reset
 
 ---
 
-## SSH Access: Default Factory Vanity Key
+## SSH Access
 
-Factory configuration templates (`board/vyos-config/config.boot.{default,dhcp,vpp,full}`) pre-authorize a convenience Ed25519 keypair (also recorded in [`vyos_sshkey.md`](vyos_sshkey.md)) for headless first-boot access:
+Fresh factory profiles include the intentionally public `vanityssh@vyos` key
+and do not accept SSH passwords. The matching private key is published in
+[`vyos_sshkey.md`](https://github.com/mihakralj/vyos-ls1046a-build/blob/fc67dc9d2d6299c3dc4dd079149cf9aa3bc4b9b3/vyos_sshkey.md).
+Use an isolated management network: anyone with that published private key can
+authenticate to a factory profile.
+
+To add your own SSH key, generate one on your workstation
+(`ssh-keygen -t ed25519`) or use a key you already manage. From the serial
+console, copy only the base64 field from its `.pub` file:
 
 ```text
-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBTFXhL3cM7V4TqClTrl2AEI80Jcv6Fuyimm++VyOS++
+configure
+set system login user vyos authentication public-keys admin type ssh-ed25519
+set system login user vyos authentication public-keys admin key <your-ed25519-public-key-base64>
+commit
+save
+exit
 ```
 
-Fingerprint: `SHA256:+8PobIf9Dm2l6mlBOy9LViwmwXa2ir/XWU7sng3CHEM`
-
-Install the matching private key locally on Linux or macOS as `~/.ssh/id_vyos` and connect with `ssh -i ~/.ssh/id_vyos vyos@<device-ip>`:
-
-```bash
-umask 077
-cat > ~/.ssh/id_vyos <<'EOF'
------BEGIN OPENSSH PRIVATE KEY-----
-b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
-QyNTUxOQAAACAUxV4S93DO1eE6gpU65dgBCPNCXL+hbsoppvvlcjkvvgAAAJC7gMgMu4DI
-DAAAAAtzc2gtZWQyNTUxOQAAACAUxV4S93DO1eE6gpU65dgBCPNCXL+hbsoppvvlcjkvvg
-AAAEBMf+734op8SvJgkY7PInZe8G0I86j1g6qVwN1q5W/rUhTFXhL3cM7V4TqClTrl2AEI
-80Jcv6Fuyimm++VyOS++AAAACXZhbml0eXNzaAECAwQ=
------END OPENSSH PRIVATE KEY-----
-EOF
-chmod 600 ~/.ssh/id_vyos
-ssh-keygen -y -f ~/.ssh/id_vyos > ~/.ssh/id_vyos.pub
-```
-
-> [!WARNING]
-> Because this private key is public in git, treat any fresh installation as open on your local network until you add your own SSH public key and delete the factory key under `system login user vyos authentication public-keys`.
+Keep the serial session open and verify SSH with the new key. Restrict management
+access to trusted networks and change the initial console password as part of
+setup. Upgrades preserve existing credentials.
 
 ---
 

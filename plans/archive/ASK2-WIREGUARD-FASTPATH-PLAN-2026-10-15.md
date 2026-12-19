@@ -4,7 +4,7 @@
 
 ## 0. Why this, and what changed from the earlier sketch
 
-The software work is finished (patches 4011, 056, 057, GRO retired): `.185` does 1.1 to 1.6 Gbit/s on one tunnel and 1.8 to 1.9 on four, about 36k cycles per inner packet, of which ChaCha20-Poly1305 is about 9k. The earlier ceiling for an FMan fast path (about 30%) counted only the forwarding-equivalent work (about 12k cycles). That was too pessimistic, for two reasons found while preparing this plan:
+The software work is finished (patches 4011, 056, 057, GRO retired): `device-a` does 1.1 to 1.6 Gbit/s on one tunnel and 1.8 to 1.9 on four, about 36k cycles per inner packet, of which ChaCha20-Poly1305 is about 9k. The earlier ceiling for an FMan fast path (about 30%) counted only the forwarding-equivalent work (about 12k cycles). That was too pessimistic, for two reasons found while preparing this plan:
 
 1. A fast path that never builds an `sk_buff` also removes the **outer-packet transmit path** (`udp_tunnel_xmit_skb`, netfilter output hooks, `dev_queue_xmit`, qdisc, `dpaa_start_xmit`), which is about 37% of cycles on the serial worker, plus the queueing/wakeup cost between the two worker stages. Only the crypto itself (about 26% leaf, about 36% including the scatter/gather and interrupt-attributed extras) cannot be removed.
 2. **Ordering is mostly free.** The serial `wg_packet_tx_worker` exists so that outer packets leave in nonce order. A receiver's replay window (8128 packets) tolerates reordering far beyond what a few CPUs produce, and TCP only cares about order *within* an inner flow. If each inner flow is pinned to one frame queue (QMan keeps an FQ in order and dequeues it on one portal at a time), per-flow order is automatic and **stage 6 (order restoration) is needed only to parallelise a single flow**, not to scale in general.
@@ -97,7 +97,7 @@ Not measured by P1 and still open: behaviour when a sink queue is full (no tail-
 
 Effort: 3 to 5 days including CI cycles. Risk: low (default-off lab code, existing record format).
 
-**P1 result (image 1943, `.185`, 2026-10-12): gate G1 PASSED with a large margin.** 16 UDP flows (dell1 pktgen, 1434-byte wire frames) matched by one flow record each, in the three 50-byte-key tables, enqueued to four sink queues (one per CPU); the sinks read the whole frame (touch 2) or read and write it (touch 3), then return the buffer to BMan. Board state: production kernel, flow engine engaged, lockup-to-panic armed, no kernel errors.
+**P1 result (image 1943, `device-a`, 2026-10-12): gate G1 PASSED with a large margin.** 16 UDP flows (dell1 pktgen, 1434-byte wire frames) matched by one flow record each, in the three 50-byte-key tables, enqueued to four sink queues (one per CPU); the sinks read the whole frame (touch 2) or read and write it (touch 3), then return the buffer to BMan. Board state: production kernel, flow engine engaged, lockup-to-panic armed, no kernel errors.
 
 | Run | Offered | Delivered | Per-core load |
 |---|---|---|---|
@@ -126,7 +126,7 @@ Built before P2 proper because it answers the question P2 depends on, using only
 - **Harness `bin/testrig-wgfp-p2a.sh`.** Same flows and records as P1; reports sealed packets per second, what dell2 receives (X710 MAC counter), transmit failures and per-core load, and decrypts one captured packet on dell2 with `cryptography` to prove the sealed bytes are valid. Frame size 1438 on the wire gives a 1420-byte inner IP packet (sealed IP length 1484, inside the 1500 MTU).
 - **Expectation to test:** about 13k cycles per packet, about 440k packets/s on four cores. A result under 250k packets/s means the model is wrong and P2 needs re-planning before any WireGuard integration.
 
-**P2a result (image 2243, `.185`, 2026-10-12): the lab transmit path works and runs at about 465k packets/s.** 16 flows, four sinks, 1438-byte wire frames (1420-byte inner IP), real ChaCha20-Poly1305 in place, headers written into the buffer headroom, same buffer enqueued to eth4's no-confirm queue. dell2 counts what arrives at its NIC. (`/mnt/builds/ask2-review/oracle/wgfp-p2a-20261012-2301.csv`)
+**P2a result (image 2243, `device-a`, 2026-10-12): the lab transmit path works and runs at about 465k packets/s.** 16 flows, four sinks, 1438-byte wire frames (1420-byte inner IP), real ChaCha20-Poly1305 in place, headers written into the buffer headroom, same buffer enqueued to eth4's no-confirm queue. dell2 counts what arrives at its NIC. (`/mnt/builds/ask2-review/oracle/wgfp-p2a-20261012-2301.csv`)
 
 | Offered (frames/s) | Sealed | dell2 received | Transmit failures | Core load |
 |---|---|---|---|---|
@@ -215,7 +215,7 @@ Effort: 2 to 3 weeks. The fallback the original sketch mentions (KeyGen hashing 
 
 ## 8. Open items to close before or during P1
 
-- [x] RX buffer headroom and tailroom (source, mainline 6.18.55 `dpaa_eth.c`): `DPAA_RX_PRIV_DATA_DEFAULT_SIZE = DPAA_TX_PRIV_DATA_SIZE (16) + XDP_PACKET_HEADROOM (256) - DPAA_HWA_SIZE`, buffers are `DPAA_BP_RAW_SIZE` 4096 bytes, so there are at least 256 bytes of headroom before the frame data (Ethernet plus outer IP, UDP and WireGuard headers need 58) and more than 2.5 KB behind a 1420-byte inner packet for the 16-byte tag. Still to confirm on a live FD dump on `.185` in P1, because this tree's order-0 buffer patches (F-203/F-222) change buffer sizing.
+- [x] RX buffer headroom and tailroom (source, mainline 6.18.55 `dpaa_eth.c`): `DPAA_RX_PRIV_DATA_DEFAULT_SIZE = DPAA_TX_PRIV_DATA_SIZE (16) + XDP_PACKET_HEADROOM (256) - DPAA_HWA_SIZE`, buffers are `DPAA_BP_RAW_SIZE` 4096 bytes, so there are at least 256 bytes of headroom before the frame data (Ethernet plus outer IP, UDP and WireGuard headers need 58) and more than 2.5 KB behind a 1420-byte inner packet for the 16-byte tag. Still to confirm on a live FD dump on `device-a` in P1, because this tree's order-0 buffer patches (F-203/F-222) change buffer sizing.
 - [ ] Exact ENQ record semantics for a non-transmit FQID (does the FE need the FQID's channel/WQ or only the id?). Expected same as a TX FQ; P1 proves it.
 - [ ] How pool-channel FQs are created and serviced today in `dpaa_eth` (`dpaa_fq_setup`, channel allocation) so the sink FQs reuse the same helpers; whether a portal limit (10 portals, 4 CPUs used) restricts K.
 - [ ] Current state of the O(1) stats fix and of the FE wedge history for the shapes used here.

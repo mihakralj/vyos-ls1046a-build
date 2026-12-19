@@ -90,7 +90,7 @@ Therefore the address lanes MUST use the validated `0x0b`/`0x1b` codes (table ab
 
 The one residual silicon check (§6) is now narrow: confirm the LS1046A parser microcode actually engages the default-register substitution for a validated `0x0b`/`0x1b` extract on the wrong-family frame (documented behavior, unverified on this exact 210.10.1 image), and confirm the parse-result L3R byte-4 values (0x80 v4 / 0x40 v6). Read-only, zero wedge risk.
 
-Stage-1 partial proof already CONFIRMED (2026-08-21, board .185, F-223): a single `GEC0=0x80FF2004` parse-result extract produced a hardware hash exactly equal to `crc64_raw([0x40])` for an IPv6 frame — proving GEC parse-result extraction works and the KG hash is `crc64_raw` over the GEC key.
+Stage-1 partial proof already CONFIRMED (2026-08-21, board device-a, F-223): a single `GEC0=0x80FF2004` parse-result extract produced a hardware hash exactly equal to `crc64_raw([0x40])` for an IPv6 frame — proving GEC parse-result extraction works and the KG hash is `crc64_raw` over the GEC key.
 
 ### 3.5 Silicon Proof Confirmed (2026-09-03, LS1046A, 6.18.48-vyos)
 
@@ -230,7 +230,7 @@ Live capture (full detail: `decomp/fe-action-interpreter.md`, "2026-09-03 (same 
      - `kgse_gec[0] = 0x80F07B00` (was `0x80FF2004`)
    - This bypasses the metadata defect entirely and uses the silicon's proven frame-header reading engine (which already extracts 5 of 6 fields bit-perfect).
 
-### 9.4 2026-09-03 Live Silicon Findings on DUT (.185): Absent-Lane Zero Enforcement
+### 9.4 2026-09-03 Live Silicon Findings on DUT (device-a): Absent-Lane Zero Enforcement
 
 1. **Live Hardware Captures:**
    - On image `2026.09.03-1835-rolling` (`6.18.48-vyos`), live packet captures on both IPv4 (DHCP broadcast) and IPv6 (mDNS multicast) confirmed:

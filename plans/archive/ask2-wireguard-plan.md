@@ -1,8 +1,8 @@
 # ASK2 WireGuard Throughput Plan
 
-**Status: open, 2026-10-12.** Stage 0 is measured and the stage -1 cause is found: the `.185` shortfall was a lockdep/KUnit debug kernel, not WireGuard or DPAA. On the production image `.185` is level with `.106`.
+**Status: open, 2026-10-12.** Stage 0 is measured and the stage -1 cause is found: the `device-a` shortfall was a lockdep/KUnit debug kernel, not WireGuard or DPAA. On the production image `device-a` is level with `device-b`.
 
-WireGuard cannot be hardware-offloaded on the LS1046A: FMan cannot see inside the tunnel and the SEC (CAAM Era 8) has no ChaCha20-Poly1305. WireGuard therefore always runs in software on the four A72 cores. This plan covers how to raise that software throughput on the ASK2 image (`.185`), what the vendor ASK image (`.106`) achieves for comparison, and which of the proposed optimisation stages are worth doing.
+WireGuard cannot be hardware-offloaded on the LS1046A: FMan cannot see inside the tunnel and the SEC (CAAM Era 8) has no ChaCha20-Poly1305. WireGuard therefore always runs in software on the four A72 cores. This plan covers how to raise that software throughput on the ASK2 image (`device-a`), what the vendor ASK image (`device-b`) achieves for comparison, and which of the proposed optimisation stages are worth doing.
 
 It replaces an earlier modelled plan (stages 0 to 6, 1.4 to 4.0 to 5.5 Gbit/s) whose figures were derived from published cycle counts and comparable hardware, not measured on this board. The measurements below change the order of work and remove one stage.
 
@@ -18,10 +18,10 @@ flowchart LR
     E4 -->|"10G"| D2["dell2<br/>wg0 10.99.200.113<br/>iperf3 server"]
 ```
 
-- **Harness:** `bin/testrig-wireguard.sh`. Cells `plain-v4`, `wg-v4`, `wg-v6`, `ceiling-v4`; directions `up` (DUT encrypts), `down` (DUT decrypts), `bidir`; `MODE=udp` for packet-rate runs; `DUT_KIND=ask2` for `.185`, `DUT_KIND=vendor` for `.106`. Everything is runtime-only and removed by an EXIT trap.
+- **Harness:** `bin/testrig-wireguard.sh`. Cells `plain-v4`, `wg-v4`, `wg-v6`, `ceiling-v4`; directions `up` (DUT encrypts), `down` (DUT decrypts), `bidir`; `MODE=udp` for packet-rate runs; `DUT_KIND=ask2` for `device-a`, `DUT_KIND=vendor` for `device-b`. Everything is runtime-only and removed by an EXIT trap.
 - **`ceiling-v4`:** dell1 to dell2 over the ConnectX-3 link with no DUT. It measures the generator pair's own WireGuard limit so a DUT result is never generator-limited.
 - **Inner/outer addressing:** inner `10.99.200.0/24` and `fd99:200::/64`, outer `10.99.2.185` to `10.99.2.113` (IPv6 outer with `OUTER=6`). Tunnel MTU 1420, pinned on the dell1 route so no path-MTU discovery is involved.
-- **`.106` prerequisite:** the stock image has no `wireguard.ko`. Installed 2026-10-12 with OpenWrt attended sysupgrade: `owut download --force -a "kmod-wireguard wireguard-tools" -k` then `owut install` (one `-a` only, quote the list). The ASK modules and `cmm` survived. OpenWrt's fw4 has no zone for `wg0`, so the harness inserts runtime accept rules (comment `wgrig`) in `inet fw4 forward` and removes them in teardown.
+- **`device-b` prerequisite:** the stock image has no `wireguard.ko`. Installed 2026-10-12 with OpenWrt attended sysupgrade: `owut download --force -a "kmod-wireguard wireguard-tools" -k` then `owut install` (one `-a` only, quote the list). The ASK modules and `cmm` survived. OpenWrt's fw4 has no zone for `wg0`, so the harness inserts runtime accept rules (comment `wgrig`) in `inet fw4 forward` and removes them in teardown.
 
 ## 2. Measured baseline (stage 0)
 
@@ -29,12 +29,12 @@ flowchart LR
 
 | DUT | Direction | Throughput | DUT CPU | Notes |
 |---|---|---|---|---|
-| `.106` vendor ASK, kernel 6.12.103 | up | 1.54 Gbit/s | about 90% | 383k retransmits |
-| `.106` | down | 1.34 Gbit/s | about 72% | 287k retransmits |
-| `.185` ASK2, kernel 6.18.55 | up | about 0.13 to 0.16 Gbit/s | 67 to 69%, one core pegged | 0 retransmits, RTT 7.7 ms under load |
+| `device-b` vendor ASK, kernel 6.12.103 | up | 1.54 Gbit/s | about 90% | 383k retransmits |
+| `device-b` | down | 1.34 Gbit/s | about 72% | 287k retransmits |
+| `device-a` ASK2, kernel 6.18.55 | up | about 0.13 to 0.16 Gbit/s | 67 to 69%, one core pegged | 0 retransmits, RTT 7.7 ms under load |
 | dell1 to dell2, no DUT | up | 5.0 Gbit/s | n/a | about 1M retransmits |
 
-Crypto cost, measured with `openssl speed` (the same CRYPTOGAMS assembly the model assumed), pinned to one core on `.185`:
+Crypto cost, measured with `openssl speed` (the same CRYPTOGAMS assembly the model assumed), pinned to one core on `device-a`:
 
 | Item | Model | Measured |
 |---|---|---|
@@ -46,7 +46,7 @@ Crypto cost, measured with `openssl speed` (the same CRYPTOGAMS assembly the mod
 
 ### 2.1 Stage -1 result: the board was running a debug kernel
 
-Profiling `.185` with `perf record -a -g` (static `perf` built natively from the 6.18.55 tree, copied to `/tmp/perf`) showed the time in lockdep, not crypto. The top symbols were `__local_bh_enable_ip` (15%), `finish_task_switch` (8.6%), `lock_acquire` (8.3%), `lock_is_held_type` (6.6%), `lock_release` (3.8%), `rcu_is_watching`, `rcu_lockdep_current_cpu_online` and `debug_lockdep_rcu_enabled`; `chacha_4block_xor_neon` was 2.3%. The running kernel config had `CONFIG_PROVE_LOCKING=y`, `PROVE_RCU`, `DEBUG_SPINLOCK`, `DEBUG_MUTEXES`, `DEBUG_LOCK_ALLOC`, `TRACE_IRQFLAGS` and `DEBUG_LIST`.
+Profiling `device-a` with `perf record -a -g` (static `perf` built natively from the 6.18.55 tree, copied to `/tmp/perf`) showed the time in lockdep, not crypto. The top symbols were `__local_bh_enable_ip` (15%), `finish_task_switch` (8.6%), `lock_acquire` (8.3%), `lock_is_held_type` (6.6%), `lock_release` (3.8%), `rcu_is_watching`, `rcu_lockdep_current_cpu_online` and `debug_lockdep_rcu_enabled`; `chacha_4block_xor_neon` was 2.3%. The running kernel config had `CONFIG_PROVE_LOCKING=y`, `PROVE_RCU`, `DEBUG_SPINLOCK`, `DEBUG_MUTEXES`, `DEBUG_LOCK_ALLOC`, `TRACE_IRQFLAGS` and `DEBUG_LIST`.
 
 Cause: image `2026.10.11-0348-rolling` (and `0257`) were built with the opt-in KUnit debug input (`bin/ci-setup-kernel.sh`, lines near 959 to 979, `kernel/ask/kernel-config/90-kunit.config`). The earlier "no debug options" check was wrong because the config grep was truncated with `head -30`. Both debug images have a vmlinuz about 0.8 MB larger than the production ones (14.6 MB against 13.8 MB), and `zcat vmlinuz | grep -ac "Lock dependency validator"` is 1 for them and 0 for `2340`. **The `latest.iso` on lxc200 pointed at the 0348 debug build.**
 
@@ -56,11 +56,11 @@ A/B on the same board, rig and harness settings (16 s, 4 streams, MTU 1420, TCP)
 |---|---|---|---|
 | `0348` debug (PROVE_LOCKING) | 0.13 to 0.16 Gbit/s | not measured | 68% CPU, lockdep symbols about half of all samples |
 | `2340` production | **0.90 Gbit/s** | **1.34 Gbit/s** | up: one core at 99%, 0 retransmits; down: 85% CPU, 9k retransmits |
-| `.106` vendor (for reference) | 1.54 Gbit/s | 1.34 Gbit/s | |
+| `device-b` vendor (for reference) | 1.54 Gbit/s | 1.34 Gbit/s | |
 
-So the debug kernel cost about 6 times on `up`. The measured `.185` numbers in the table above are debug-kernel numbers; use the `2340` rows from now on.
+So the debug kernel cost about 6 times on `up`. The measured `device-a` numbers in the table above are debug-kernel numbers; use the `2340` rows from now on.
 
-Profile of the production kernel, `up` direction (`/tmp/prod.data` on `.185`):
+Profile of the production kernel, `up` direction (`/tmp/prod.data` on `device-a`):
 
 - `kworker/*+wg-crypt-wg0` on CPU 3 is the single serial `wg_packet_tx_worker` (about 26% of all samples, one CPU saturated). The parallel `wg_packet_encrypt_worker` stage is about 29% spread over the cores; `chacha_4block_xor_neon` plus `poly1305_blocks_neon` plus `chacha_permute` are about 20%. Crypto is now the largest single cost but the cap is the serial stage.
 - Inside the serial tx worker, `wg_socket_send_skb_to_peer` is 24% inclusive, `udp_tunnel_xmit_skb` 20%, and **`nf_hook_slow` 19%** (nftables chains `nft_do_chain` 6.5%, plus VyOS firewall/conntrack hooks), `dev_hard_start_xmit` 11%. About three quarters of the serial stage is netfilter and output path, not WireGuard.
@@ -70,10 +70,10 @@ Consequences for the stages: stage 1 changes from "already satisfied" to "was vi
 
 Findings that shaped the plan before the stage -1 result (items 2 to 5 are superseded by 2.1; the numbers in them are debug-kernel numbers):
 
-1. **`.106` is within the model's stage-0 range** (about 44k cycles per packet against 17 to 22k modelled, with heavy reordering retransmits).
-2. **`.185` is about 10 times worse than `.106` and about 18 times worse than the model.** 128 Mbit/s is about 11k packets per second; with about 2.7 cores busy at 1.6 GHz that is roughly 390k cycles per packet. At 248 MB/s per core, crypto for that traffic needs about 6% of one core. **Crypto is not the bottleneck on `.185`; something in the packet path is.**
-3. During load on `.185` the top consumers were `kworker/*+wg-crypt-wg0` (69% on one CPU) and `napi/wg0` (42%), with high system time rather than softirq time.
-4. **Ruled out on `.185`:** debug/tracer options (`PREEMPT_NONE`, no tracers, no lock debugging) and generic-C crypto (the NEON `chacha_4block_xor_neon` and `poly1305_blocks_neon` symbols are present in `libchacha` / `libpoly1305`; that they are used at runtime is not yet confirmed).
+1. **`device-b` is within the model's stage-0 range** (about 44k cycles per packet against 17 to 22k modelled, with heavy reordering retransmits).
+2. **`device-a` is about 10 times worse than `device-b` and about 18 times worse than the model.** 128 Mbit/s is about 11k packets per second; with about 2.7 cores busy at 1.6 GHz that is roughly 390k cycles per packet. At 248 MB/s per core, crypto for that traffic needs about 6% of one core. **Crypto is not the bottleneck on `device-a`; something in the packet path is.**
+3. During load on `device-a` the top consumers were `kworker/*+wg-crypt-wg0` (69% on one CPU) and `napi/wg0` (42%), with high system time rather than softirq time.
+4. **Ruled out on `device-a`:** debug/tracer options (`PREEMPT_NONE`, no tracers, no lock debugging) and generic-C crypto (the NEON `chacha_4block_xor_neon` and `poly1305_blocks_neon` symbols are present in `libchacha` / `libpoly1305`; that they are used at runtime is not yet confirmed).
 5. **Not yet ruled out:** cache maintenance on the DPAA RX buffers (the live device tree has no `dma-coherent` node), per-packet buffer copies or `skb_cow_data`, and placement of the wg crypt workers relative to the `dpaa-rps` mask (`0xe`, CPUs 1 to 3).
 6. The dell-to-dell ceiling of 5.0 Gbit/s with about 1M retransmits is not a clean ceiling: one tunnel is one UDP 5-tuple, so the X710 hashes it to one RX queue, and WireGuard's parallel crypto reorders packets. Treat it as a lower bound until multi-tunnel and UDP runs exist.
 
@@ -83,18 +83,18 @@ Method: `REPS=3 DUR=30 STEADY_FROM=10 STREAMS=4`, TCP, MTU 1420, steady-window m
 
 | DUT | Cell | up | down | bidir |
 |---|---|---|---|---|
-| `.185` image 0117, session 1 | wg-v4 | 0.88 | 1.36 | 1.14 |
-| `.185` session 2 | wg-v4 | 1.02 | 1.41 | 1.49 |
-| `.185` session 1 / 2 | wg-v6 | 0.88 / 1.02 | 1.37 / 1.43 | 1.17 / 1.43 |
-| `.106` vendor, session 2 | wg-v4 | 1.46 | 1.55 | 1.55 |
-| `.106` session 2 | wg-v6 | 1.36 | 1.53 | 1.50 |
+| `device-a` image 0117, session 1 | wg-v4 | 0.88 | 1.36 | 1.14 |
+| `device-a` session 2 | wg-v4 | 1.02 | 1.41 | 1.49 |
+| `device-a` session 1 / 2 | wg-v6 | 0.88 / 1.02 | 1.37 / 1.43 | 1.17 / 1.43 |
+| `device-b` vendor, session 2 | wg-v4 | 1.46 | 1.55 | 1.55 |
+| `device-b` session 2 | wg-v6 | 1.36 | 1.53 | 1.50 |
 | dell1 to dell2, no DUT | ceiling-v4 | 5.14 | 5.48 | 9.28 |
 
-The ceiling is far above both DUTs, so the DUT is the limit in every cell. `.106` also gives 1.42 with the performance governor and 1.53 with its default `schedutil` on `wg-v4 up`; one earlier `.106` session read 0.96 on the same cell (see 2.3).
+The ceiling is far above both DUTs, so the DUT is the limit in every cell. `device-b` also gives 1.42 with the performance governor and 1.53 with its default `schedutil` on `wg-v4 up`; one earlier `device-b` session read 0.96 on the same cell (see 2.3).
 
 ### 2.3 Run-to-run variance is serial-worker placement
 
-`.185` `wg-v4 up` moved between 0.82 and 1.03 Gbit/s with no change in the kernel or the rig. Cause: WireGuard queues a peer's serial `wg_packet_tx_worker` on a CPU picked once per peer as `peer->internal_id % online_cpus` (`wg_cpumask_choose_online`), and `internal_id` is a global counter that grows with every peer created since boot. Each harness run creates a new `wg0`, so the serial stage rotates over the CPUs between runs. Recreating `wg0` eight times and recording the pegged CPU (`REPS=8 RECREATE=1`, `wg-placement-185.csv`):
+`device-a` `wg-v4 up` moved between 0.82 and 1.03 Gbit/s with no change in the kernel or the rig. Cause: WireGuard queues a peer's serial `wg_packet_tx_worker` on a CPU picked once per peer as `peer->internal_id % online_cpus` (`wg_cpumask_choose_online`), and `internal_id` is a global counter that grows with every peer created since boot. Each harness run creates a new `wg0`, so the serial stage rotates over the CPUs between runs. Recreating `wg0` eight times and recording the pegged CPU (`REPS=8 RECREATE=1`, `wg-placement-185.csv`):
 
 | Serial tx worker CPU | `wg-v4 up` (Gbit/s, 2 runs each) |
 |---|---|
@@ -125,7 +125,7 @@ Rule for all comparisons: report `up`/`bidir` per serial-CPU placement, or use `
 
 The whole table-level gain sits in the `vyos_conntrack` tables (helper assignment and the per-packet counters and jumps in their prerouting and output chains), not in the firewall, rpfilter, VRF or NAT tables. Skipping connection tracking for the outer UDP adds another 15% on top. Both are fixable at the VyOS level without touching the datapath: stop generating the helper rules when no helper module is configured, and add a `notrack` rule for local WireGuard endpoint traffic (for example from the `interfaces wireguard` code, in the `vyos_conntrack` raw-priority chains).
 
-Implications: a stock `.185` WireGuard `up` rate of about 1.0 Gbit/s becomes about 1.3 to 1.4 Gbit/s with those two changes and CPU 3 placement, which puts `.185` ahead of the `.106` `up` result on the same crypto. Down and bidir were not part of this experiment.
+Implications: a stock `device-a` WireGuard `up` rate of about 1.0 Gbit/s becomes about 1.3 to 1.4 Gbit/s with those two changes and CPU 3 placement, which puts `device-a` ahead of the `device-b` `up` result on the same crypto. Down and bidir were not part of this experiment.
 
 ### 2.5 VyOS-native conntrack fix (stage 2a, implemented as patch 056)
 
@@ -138,7 +138,7 @@ Same method as 2.4 (serial stage on CPU 3, same tunnel instance, `wg-v4 up`, 2 r
 | Same, plus `ct state untracked accept` after `jump VYOS_CT_IGNORE` (PREROUTING and OUTPUT) and in the `*_HELPER` chains | 1.22 | +22% |
 | Same, plus all helper modules removed | 1.21 | no further gain |
 
-`data/vyos-1x-056-conntrack-untracked-shortcut.patch` adds the short-circuit to `nftables-ct.j2` (IPv4 and IPv6, eight lines). It is generic: any flow matched by a `system conntrack ignore` rule no longer walks `FW_CONNTRACK`, `NAT_CONNTRACK`, `WLB_CONNTRACK` or `VYOS_CT_HELPER`. Behaviour is otherwise unchanged (the trailing `notrack` only covered packets none of the earlier jumps accepted). It was validated live on `.185`: the patched template renders, `nft -c` accepts it, and the board was restored afterwards (template, ignore rules and configd restart; `vyos-configd` caches templates, so restart it after changing one).
+`data/vyos-1x-056-conntrack-untracked-shortcut.patch` adds the short-circuit to `nftables-ct.j2` (IPv4 and IPv6, eight lines). It is generic: any flow matched by a `system conntrack ignore` rule no longer walks `FW_CONNTRACK`, `NAT_CONNTRACK`, `WLB_CONNTRACK` or `VYOS_CT_HELPER`. Behaviour is otherwise unchanged (the trailing `notrack` only covered packets none of the earlier jumps accepted). It was validated live on `device-a`: the patched template renders, `nft -c` accepts it, and the board was restored afterwards (template, ignore rules and configd restart; `vyos-configd` caches templates, so restart it after changing one).
 
 WireGuard recipe, one endpoint on port 51820 (config only, no kernel change):
 
@@ -153,7 +153,7 @@ Caveat: untracked packets have `ct state untracked`, so a firewall that only acc
 
 ### 2.6 Multi-tunnel scaling (stage 2b)
 
-`bin/testrig-wireguard-multi.sh` runs N tunnels with distinct listen ports (`wgm0..`, outer UDP 51830+K, inner `10.99.(210+K).0/24`), one iperf3 pair per tunnel, all started together. Four tunnels are configured and 1, 2 or 4 of them carry traffic; 2 reps of 20 s, 2 streams per tunnel, `.185` image 0117, aggregate Gbit/s:
+`bin/testrig-wireguard-multi.sh` runs N tunnels with distinct listen ports (`wgm0..`, outer UDP 51830+K, inner `10.99.(210+K).0/24`), one iperf3 pair per tunnel, all started together. Four tunnels are configured and 1, 2 or 4 of them carry traffic; 2 reps of 20 s, 2 streams per tunnel, `device-a` image 0117, aggregate Gbit/s:
 
 | Active tunnels | up | down | Busy CPUs (up) |
 |---|---|---|---|
@@ -176,7 +176,7 @@ Image `2026.10.12-0350-rolling` (production, no lock debugging). `wireguard.seri
 | wg-v4 | 1.21 | 1.46 | 1.48 |
 | wg-v6 | 1.22 | 1.40 | 1.45 |
 
-Against the earlier `.185` sessions (2.2): `up` went from 0.88 / 1.02 to 1.21 to 1.22 and is now repeatable (sd below 0.04); `down` from 1.36 / 1.41 to 1.40 to 1.46; `bidir` is unchanged within noise (1.45 to 1.48 against 1.14 to 1.49). `.106` session 2 stays ahead on `up` (1.46 v4, 1.36 v6) and `down` (1.55 v4, 1.53 v6), and equal on `bidir`; `.185` is within 6% of `.106` on `down` and 17% behind on `up`. The ignore rules and the mask are runtime/config only here (not saved in the board config; the mask resets at reboot).
+Against the earlier `device-a` sessions (2.2): `up` went from 0.88 / 1.02 to 1.21 to 1.22 and is now repeatable (sd below 0.04); `down` from 1.36 / 1.41 to 1.40 to 1.46; `bidir` is unchanged within noise (1.45 to 1.48 against 1.14 to 1.49). `device-b` session 2 stays ahead on `up` (1.46 v4, 1.36 v6) and `down` (1.55 v4, 1.53 v6), and equal on `bidir`; `device-a` is within 6% of `device-b` on `down` and 17% behind on `up`. The ignore rules and the mask are runtime/config only here (not saved in the board config; the mask resets at reboot).
 
 ### 2.8 Stage 3 profile on image 0350 (4 tunnels, `up`, 2026-10-12)
 
@@ -273,17 +273,17 @@ Best shipped-image numbers (1740, single tunnel, recipe on): wg-v4 1.13 up, 1.60
 
 Scope is deliberately narrow: only packets addressed to this router, and only packets it sends from the listen port. Forwarded traffic that happens to use the same port numbers (for example a WireGuard client behind the router) stays tracked. `interfaces_wireguard` now triggers `system_conntrack` when a port is added, changed, disabled or deleted (`config-mode-dependencies`: `interfaces_wireguard -> conntrack`). New leaf `system conntrack disable-wireguard-bypass` turns the behaviour off. Default is on, which is a behaviour change: a firewall rule that accepts the WireGuard port only with `state new` or `established` no longer sees these packets (state `untracked`) and must allow the port statelessly; a plain `destination port 51820` accept rule is unaffected.
 
-Live test on `.185` (image 1740 with the changed scripts and template installed temporarily; the new XML leaf needs a full image, so `disable-wireguard-bypass` was not exercised): adding `wg100` port 51899 produced the rules in both families; adding `wg101` merged to `{ 51898, 51899 }`; changing `wg100` to 51897, disabling `wg101` and deleting both each updated the set, ending with no rule. Traffic: 3 UDP packets to 10.99.1.185:51899 hit the rule (counter 3, no conntrack entry) while 3 packets to the same port forwarded to 10.99.2.113 were still tracked (3 entries). Originals restored afterwards. The throughput effect is the one measured in 2.5 and 2.11 (+15 to 26% on `up`); it still has to be confirmed on the next image with a VyOS-managed tunnel.
+Live test on `device-a` (image 1740 with the changed scripts and template installed temporarily; the new XML leaf needs a full image, so `disable-wireguard-bypass` was not exercised): adding `wg100` port 51899 produced the rules in both families; adding `wg101` merged to `{ 51898, 51899 }`; changing `wg100` to 51897, disabling `wg101` and deleting both each updated the set, ending with no rule. Traffic: 3 UDP packets to 10.99.1.185:51899 hit the rule (counter 3, no conntrack entry) while 3 packets to the same port forwarded to 10.99.2.113 were still tracked (3 entries). Originals restored afterwards. The throughput effect is the one measured in 2.5 and 2.11 (+15 to 26% on `up`); it still has to be confirmed on the next image with a VyOS-managed tunnel.
 
 ### 2.13 Reassessment against the original model (2026-10-12)
 
 The original staged model (1.4 to 4.0-5.5 Gbit/s aggregate, "every figure modelled, not measured") was checked against the measurements in 2.1 to 2.12.
 
-| Item | Model | Measured on `.185` |
+| Item | Model | Measured on `device-a` |
 |---|---|---|
 | Clock | 1.8 GHz | 1.6 GHz |
 | ChaCha20-Poly1305 | 5.3 cycles/byte, 10.9 Gbit/s on 4 cores | 6.45 cycles/byte, about 7.9 Gbit/s |
-| Stage 0, single tunnel | 1.2 to 1.6 | up 0.88 to 1.02, down 1.36 to 1.41 (`.106`: 1.4 to 1.5) |
+| Stage 0, single tunnel | 1.2 to 1.6 | up 0.88 to 1.02, down 1.36 to 1.41 (`device-b`: 1.4 to 1.5) |
 | Stage 1, config | 1.1 to 1.2x | about 0; the real risk was a lockdep image costing 6x |
 | Stage 2, spread, 4 tunnels | 1.5 to 1.6x | 1.84x up, 1.32x down; single peer unchanged |
 | Stage 3, datapath | about 1.3x | conntrack/netfilter bypass +15 to 26%; nothing else validated |
@@ -356,11 +356,11 @@ What is left to win: a plain-read `work_pending()` check before `queue_work_on()
 
 Stage 4 (crypto assembly, about 5%) is in the same position. Software WireGuard on this board is at its practical limit: about 1.1 to 1.6 Gbit/s single tunnel and 1.8 to 1.9 Gbit/s with four tunnels. The only remaining items above measurement noise are stage 5/6 (FMan/QMan, months, out of tree) or the IPsec/CAAM offload plan for VPN throughput.
 
-### 2.17 Full matrix, .106 reference against .185 (2026-10-13)
+### 2.17 Full matrix, device-b reference against device-a (2026-10-13)
 
-Same method for both boards: IPv4 inner, MTU 1420, iperf3 TCP, 30 s runs with the first 10 s discarded, medians. One tunnel: 4 streams and a new tunnel for every run (5 runs), which samples serial-worker placement. Two and four tunnels: 2 streams per tunnel, one tunnel set per row (3 runs). `.106` is OpenWrt with the vendor ASK stack on its default config (`schedutil` governor); `.185` is image 2243 (`serial_cpus=14` from modprobe.d, `performance` governor as shipped) with the conntrack ignore rules for the tunnel ports applied through VyOS config. Harness: `bin/wg-matrix.sh` and `bin/wg-matrix-table.py`; data `oracle/wgfull-{106,185}-t{1,2,4}.csv`. Gbit/s, median (min - max):
+Same method for both boards: IPv4 inner, MTU 1420, iperf3 TCP, 30 s runs with the first 10 s discarded, medians. One tunnel: 4 streams and a new tunnel for every run (5 runs), which samples serial-worker placement. Two and four tunnels: 2 streams per tunnel, one tunnel set per row (3 runs). `device-b` is OpenWrt with the vendor ASK stack on its default config (`schedutil` governor); `device-a` is image 2243 (`serial_cpus=14` from modprobe.d, `performance` governor as shipped) with the conntrack ignore rules for the tunnel ports applied through VyOS config. Harness: `bin/wg-matrix.sh` and `bin/wg-matrix-table.py`; data `oracle/wgfull-{106,185}-t{1,2,4}.csv`. Gbit/s, median (min - max):
 
-| Tunnels | Dir | .106 | .185 | Gain |
+| Tunnels | Dir | device-b | device-a | Gain |
 |---|---|---|---|---|
 | 1 | up | 1.38 (0.91 - 1.44) | 1.17 (1.10 - 1.21) | -15% |
 | 1 | down | 1.30 (1.29 - 1.55) | 1.56 (1.49 - 1.60) | +20% |
@@ -372,11 +372,11 @@ Same method for both boards: IPv4 inner, MTU 1420, iperf3 TCP, 30 s runs with th
 | 4 | down | 1.66 | 1.87 (1.86 - 1.88) | +13% |
 | 4 | bidir | 1.69 | 1.86 (1.84 - 1.91) | +10% |
 
-`.185` leads in eight of nine cells; the exception is single-tunnel `up` (-15%), the cell bounded by the serial transmit stage. `.106` scales from about 1.4 to 1.7 Gbit/s with four tunnels; `.185` from 1.2 to 1.9. `.106` single-tunnel `up` shows a large placement spread (one run at 0.91 among four at 1.36 to 1.44), `.185`'s is narrow (1.10 to 1.21). Multi-tunnel ranges are tight because each row uses one tunnel set.
+`device-a` leads in eight of nine cells; the exception is single-tunnel `up` (-15%), the cell bounded by the serial transmit stage. `device-b` scales from about 1.4 to 1.7 Gbit/s with four tunnels; `device-a` from 1.2 to 1.9. `device-b` single-tunnel `up` shows a large placement spread (one run at 0.91 among four at 1.36 to 1.44), `device-a`'s is narrow (1.10 to 1.21). Multi-tunnel ranges are tight because each row uses one tunnel set.
 
 ### 2.18 Why one tunnel is low, and the fix plan (2026-10-13)
 
-**Analysis (from 2.3, 2.6, 2.8 to 2.17; no new measurement).** One tunnel is one peer, one UDP 5-tuple and one serial stage. The 1T `up` cell (1.17 Gbit/s median, about 103k pkt/s) is bounded by `wg_packet_tx_worker` running at 99 to 100% of one core while whole-box load is only 67 to 76%. That worker does the entire outer transmit for the peer (`udp_tunnel_xmit_skb` 19%, `__dev_queue_xmit` 14.5%, netfilter output hooks, `dpaa_start_xmit`), about 15k cycles per packet at 1.6 GHz. The encrypt stage, RX and everything else are spread over the other cores and have headroom. Evidence it is structural and not tuning: 2 tunnels give 1.60, 4 tunnels 1.77 (the same code, serial stages on different cores), and balanced work would be about 4 x 1.6 GHz x 0.9 / 36k = 160k pkt/s = 1.8 Gbit/s. A single tunnel therefore reaches about 65% of the box's software ceiling. `.106` runs the same stock WireGuard design (1.38 up) and has the same cap; it is not a regression of `.185`.
+**Analysis (from 2.3, 2.6, 2.8 to 2.17; no new measurement).** One tunnel is one peer, one UDP 5-tuple and one serial stage. The 1T `up` cell (1.17 Gbit/s median, about 103k pkt/s) is bounded by `wg_packet_tx_worker` running at 99 to 100% of one core while whole-box load is only 67 to 76%. That worker does the entire outer transmit for the peer (`udp_tunnel_xmit_skb` 19%, `__dev_queue_xmit` 14.5%, netfilter output hooks, `dpaa_start_xmit`), about 15k cycles per packet at 1.6 GHz. The encrypt stage, RX and everything else are spread over the other cores and have headroom. Evidence it is structural and not tuning: 2 tunnels give 1.60, 4 tunnels 1.77 (the same code, serial stages on different cores), and balanced work would be about 4 x 1.6 GHz x 0.9 / 36k = 160k pkt/s = 1.8 Gbit/s. A single tunnel therefore reaches about 65% of the box's software ceiling. `device-b` runs the same stock WireGuard design (1.38 up) and has the same cap; it is not a regression of `device-a`.
 
 `down` (1.56) is limited differently: all outer packets of the tunnel hash to one FMan RX queue (one core for `dpaa_eth_poll` plus UDP receive), parallel decrypt reorders packets, and the 70k to 140k retransmits are TCP reacting to that. No cheap lever remains there (2.16).
 
@@ -387,17 +387,17 @@ Same method for both boards: IPv4 inner, MTU 1420, iperf3 TCP, 30 s runs with th
 3. **E3, fast path P2b (already planned, 3 to 4 weeks).** Do not start before E2 is measured: E2 raises the software baseline cheaply, and P2b's value is judged against it (gate G2 2.6 Gbit/s stays valid). P2a's open question (plateau at 465k pkt/s with cores at 43%) should be closed with `perf stat -a -e cycles` first, since it sets the P2b ceiling.
 4. **Down direction:** only P3 (FQ-pinned RX, no serial napi per peer) changes it; stage 6 is needed only for a single inner flow.
 
-**E1 result (2026-10-13, image 2243, `.185`, wg-v4 `up`, 5 x 20 s, `RECREATE=1`, 4 streams, no ignore rules, mask 14; files `oracle/wg-e1-{base,noqueue}.csv`):** default `mq` + per-queue `fq_codel` on eth4 gave 0.928 Gbit/s (0.852 to 0.978); `tc qdisc replace dev eth4 root noqueue` gave 1.001 (0.942 to 1.056), **+7.9%**, and the gain shows at every serial-CPU placement (CPU1 0.958 to 1.056, CPU2 0.880 to 0.942, CPU3 0.978 to 1.020). Serial worker stays at 99% of one core, so this shaves cycles from the serial stage rather than removing the cap. Runtime only; qdisc restored afterwards. Cost: no AQM or fairness on the outer port, so apply it only to a WAN port that is not shaped (a VyOS `traffic-policy` on eth4 replaces it anyway). A persistent form is not yet implemented (candidates: a udev rule or boot hook on the tunnel egress port, or `IFF_NO_QUEUE`-style handling in `fsl_dpa`; decide with the product). Next: E2 (patch 4016) needs a CI image to run.
+**E1 result (2026-10-13, image 2243, `device-a`, wg-v4 `up`, 5 x 20 s, `RECREATE=1`, 4 streams, no ignore rules, mask 14; files `oracle/wg-e1-{base,noqueue}.csv`):** default `mq` + per-queue `fq_codel` on eth4 gave 0.928 Gbit/s (0.852 to 0.978); `tc qdisc replace dev eth4 root noqueue` gave 1.001 (0.942 to 1.056), **+7.9%**, and the gain shows at every serial-CPU placement (CPU1 0.958 to 1.056, CPU2 0.880 to 0.942, CPU3 0.978 to 1.020). Serial worker stays at 99% of one core, so this shaves cycles from the serial stage rather than removing the cap. Runtime only; qdisc restored afterwards. Cost: no AQM or fairness on the outer port, so apply it only to a WAN port that is not shaped (a VyOS `traffic-policy` on eth4 replaces it anyway). A persistent form is not yet implemented (candidates: a udev rule or boot hook on the tunnel egress port, or `IFF_NO_QUEUE`-style handling in `fsl_dpa`; decide with the product). Next: E2 (patch 4016) needs a CI image to run.
 
 **E2 status (2026-10-13):** `kernel/common/patches/board/4016-wireguard-tx-lanes.patch` written and in `series` (Risk-Tier C). Module parameter `wireguard.tx_lanes` (1 to 4, default 1 = stock, read at peer creation); per-peer `tx_lane[]` each with its own `prev_queue`, work item and CPU (`peer->internal_id + lane` over `serial_cpus`); `wg_packet_send_staged_packets` assigns nonces in order, then splits the batch by `skb_get_hash` so a flow keeps its lane, and each sub-list takes its own peer and keypair reference. `git apply --check` passes on the pristine 4011/4014/4015 files and the module builds against the 6.18.55 tree without warnings. **Not yet run on a board** (needs a CI image because of module signing). Validation recipe: `echo 3 > /sys/module/wireguard/parameters/tx_lanes` before creating the tunnel, then `REPS=5 RECREATE=1 DIRS=up bin/testrig-wireguard.sh run wg-v4` and a 1-stream cell (must be unchanged), the 4-stream cell must reach at least 1.5 Gbit/s; arm `softlockup_panic` and `panic_on_rcu_stall`; check dell2 `wg show` for no invalid MACs and run the netns selftest. Ship with `tx_lanes=3` in `/etc/modprobe.d/ls1046a-wireguard.conf` only after the gate passes.
 
-**E2 board result (2026-10-13, image 2026.10.13-0051, `.185`, wg-v4 `up`, 4 streams, 5 x 30 s, `RECREATE=1`, mask 14, `softlockup_panic`/`panic_on_rcu_stall` armed; files `oracle/wg-e2-lanes{1,3}.csv`):** `tx_lanes=1` 0.959 Gbit/s (0.874 to 0.999, sd 0.05, box 67% busy); `tx_lanes=3` **1.332** (0.991 to 1.571, sd 0.19, box 86% busy), **+39% like for like**, but below the 1.5 pass bar and above the 1.3 kill line, so inconclusive. Busiest core stays at 99% in both, so the cap moved rather than vanished: lane CPUs (1 to 3) share cores with RPS receive work, and the hot core is probably CPU 0 (NIC interrupt) or a lane colliding with RX. Next: per-core `mpstat` during a lanes=3 run, try `serial_cpus` placements, a 1-stream cell, dell2 invalid-MAC check, netns selftest and rekey before any decision on shipping `tx_lanes=3`.
+**E2 board result (2026-10-13, image 2026.10.13-0051, `device-a`, wg-v4 `up`, 4 streams, 5 x 30 s, `RECREATE=1`, mask 14, `softlockup_panic`/`panic_on_rcu_stall` armed; files `oracle/wg-e2-lanes{1,3}.csv`):** `tx_lanes=1` 0.959 Gbit/s (0.874 to 0.999, sd 0.05, box 67% busy); `tx_lanes=3` **1.332** (0.991 to 1.571, sd 0.19, box 86% busy), **+39% like for like**, but below the 1.5 pass bar and above the 1.3 kill line, so inconclusive. Busiest core stays at 99% in both, so the cap moved rather than vanished: lane CPUs (1 to 3) share cores with RPS receive work, and the hot core is probably CPU 0 (NIC interrupt) or a lane colliding with RX. Next: per-core `mpstat` during a lanes=3 run, try `serial_cpus` placements, a 1-stream cell, dell2 invalid-MAC check, netns selftest and rekey before any decision on shipping `tx_lanes=3`.
 
-**E2 follow-up (2026-10-13, same image and method):** per-core `top` with `tx_lanes=3` shows all four cores at about 99% busy, so the cap is now total CPU (about 150k to 165k pkt/s, the balanced ceiling in 2.18), not one serial stage. 1 stream is unchanged (1.03 vs 0.96 stock, noise). No lockup/RCU messages on the DUT and no `Invalid MAC` on dell2. **`tx_lanes=3` plus `tc qdisc replace dev eth4 root noqueue` (E1): 1.491 Gbit/s mean (1.370 to 1.610, sd 0.10), `oracle/wg-e2-lanes3-noq.csv`**, which is above the `.106` single-tunnel `up` median (1.38) and within noise of the 1.5 gate; runs landing the serial CPU on CPU0 reach 1.6 but show retransmits (1278 and 1771). Every other matrix cell was already ahead of `.106`, so single-tunnel `up` was the only gap. Done afterwards: a two-namespace veth smoke test with `tx_lanes=3` (ping 0% loss, 4-stream iperf3 1.41 Gbit/s, forced re-handshake recovers, a 135 s run crosses the 120 s rekey with a fresh handshake and steady 1.31 Gbit/s, no kernel warnings or lockups), and `tx_lanes=3` added to `/etc/modprobe.d/ls1046a-wireguard.conf` in `data/hooks/96-enable-services.chroot` (uncommitted; ships with the next CI image). Still open: the upstream `netns.sh` selftest (not run here), a persistent form of `noqueue`, and a full 9-cell matrix re-run on the shipping image.
+**E2 follow-up (2026-10-13, same image and method):** per-core `top` with `tx_lanes=3` shows all four cores at about 99% busy, so the cap is now total CPU (about 150k to 165k pkt/s, the balanced ceiling in 2.18), not one serial stage. 1 stream is unchanged (1.03 vs 0.96 stock, noise). No lockup/RCU messages on the DUT and no `Invalid MAC` on dell2. **`tx_lanes=3` plus `tc qdisc replace dev eth4 root noqueue` (E1): 1.491 Gbit/s mean (1.370 to 1.610, sd 0.10), `oracle/wg-e2-lanes3-noq.csv`**, which is above the `device-b` single-tunnel `up` median (1.38) and within noise of the 1.5 gate; runs landing the serial CPU on CPU0 reach 1.6 but show retransmits (1278 and 1771). Every other matrix cell was already ahead of `device-b`, so single-tunnel `up` was the only gap. Done afterwards: a two-namespace veth smoke test with `tx_lanes=3` (ping 0% loss, 4-stream iperf3 1.41 Gbit/s, forced re-handshake recovers, a 135 s run crosses the 120 s rekey with a fresh handshake and steady 1.31 Gbit/s, no kernel warnings or lockups), and `tx_lanes=3` added to `/etc/modprobe.d/ls1046a-wireguard.conf` in `data/hooks/96-enable-services.chroot` (uncommitted; ships with the next CI image). Still open: the upstream `netns.sh` selftest (not run here), a persistent form of `noqueue`, and a full 9-cell matrix re-run on the shipping image.
 
 **Full matrix with `tx_lanes=3` (2026-10-13, image 0051, default `mq` qdisc, no `noqueue`, same method as 2.17; `oracle/wgfull-lanes3-185-t{1,2,4}.csv`), Gbit/s median:**
 
-| Tunnels | Dir | `.106` | `.185` before | `.185` lanes=3 |
+| Tunnels | Dir | `device-b` | `device-a` before | `device-a` lanes=3 |
 |---|---|---|---|---|
 | 1 | up | 1.38 | 1.17 | **1.65** |
 | 1 | down | 1.30 | 1.56 | 1.58 |
@@ -409,9 +409,9 @@ Same method for both boards: IPv4 inner, MTU 1420, iperf3 TCP, 30 s runs with th
 | 4 | down | 1.66 | 1.87 | 1.82 |
 | 4 | bidir | 1.69 | 1.86 | 1.89 |
 
-`.185` leads `.106` in eight of nine cells; the exception is 1-tunnel `bidir` (1.44 vs 1.51), which also regressed from 1.54 and is the next target (hypothesis: three TX lanes compete with RX/decrypt work when both directions run; not yet measured). 4-tunnel `down` is 0.05 lower than before (within the 1.72 to 1.85 spread).
+`device-a` leads `device-b` in eight of nine cells; the exception is 1-tunnel `bidir` (1.44 vs 1.51), which also regressed from 1.54 and is the next target (hypothesis: three TX lanes compete with RX/decrypt work when both directions run; not yet measured). 4-tunnel `down` is 0.05 lower than before (within the 1.72 to 1.85 spread).
 
-**1T `bidir` investigation (2026-10-13, `oracle/wg-bidir-*.csv`):** (a) three repeat sessions of 5 fresh tunnels on `.185` with `tx_lanes=3`: 1.402, 1.445, 1.400, so the matrix cell is real and not a dip. (b) `tx_lanes=1` on the same image: 1.410 (1.17 to 1.50), so the lanes are not the cause. (c) `noqueue` on eth3 and eth4 with lanes=3: 1.479 (+4%). (d) `.106` with 12 fresh tunnels: mean **1.551** (1.356 to 1.675) and the result is set by where the serial worker lands: CPU2 or CPU3 gives 1.66 to 1.67 at 176k pkt/s (92% busy, sirq 43%, 530k retransmits), CPU0 1.49 to 1.51, CPU1 1.36 to 1.39. `.185` never reaches the 176k pkt/s state in bidir (best 1.62, typical 150k pkt/s at 89% busy, sirq 27 to 35%), so it spends about 15% more CPU per packet in bidir: roughly 38k cycles per packet against `.106` at about 33k. The 5-rep `.106` median in the 9-cell table (1.515) understated its best mode. Mitigations do not explain it (`.185` reports spectre_v2 "Vulnerable", `.106` has BHB hardening). Cause of the extra per-packet cost is NOT identified: needs a CPU profile during `bidir` (no `perf` on the board image), then compare `.185` against the `.106` sirq/softirq split. Candidates to profile: netfilter/nft hooks (442 nft lines), conntrack on the inner path, `fsl_dpa` RX/TX cost with both directions active, 6.18 vs 6.12 differences in the UDP/GRO path.
+**1T `bidir` investigation (2026-10-13, `oracle/wg-bidir-*.csv`):** (a) three repeat sessions of 5 fresh tunnels on `device-a` with `tx_lanes=3`: 1.402, 1.445, 1.400, so the matrix cell is real and not a dip. (b) `tx_lanes=1` on the same image: 1.410 (1.17 to 1.50), so the lanes are not the cause. (c) `noqueue` on eth3 and eth4 with lanes=3: 1.479 (+4%). (d) `device-b` with 12 fresh tunnels: mean **1.551** (1.356 to 1.675) and the result is set by where the serial worker lands: CPU2 or CPU3 gives 1.66 to 1.67 at 176k pkt/s (92% busy, sirq 43%, 530k retransmits), CPU0 1.49 to 1.51, CPU1 1.36 to 1.39. `device-a` never reaches the 176k pkt/s state in bidir (best 1.62, typical 150k pkt/s at 89% busy, sirq 27 to 35%), so it spends about 15% more CPU per packet in bidir: roughly 38k cycles per packet against `device-b` at about 33k. The 5-rep `device-b` median in the 9-cell table (1.515) understated its best mode. Mitigations do not explain it (`device-a` reports spectre_v2 "Vulnerable", `device-b` has BHB hardening). Cause of the extra per-packet cost is NOT identified: needs a CPU profile during `bidir` (no `perf` on the board image), then compare `device-a` against the `device-b` sirq/softirq split. Candidates to profile: netfilter/nft hooks (442 nft lines), conntrack on the inner path, `fsl_dpa` RX/TX cost with both directions active, 6.18 vs 6.12 differences in the UDP/GRO path.
 
 Not planned: more netfilter trimming, GRO, handoff batching, crypto assembly (2.9, 2.15, 2.16 closed them at under 5% each). Measurement rules stay as in 2.3: `RECREATE=1`, at least 5 reps, quote median and range, record serial CPU and kernel config.
 
@@ -421,7 +421,7 @@ Evaluated and dropped; no time should go into these.
 
 | Idea | Why it gives nothing here |
 |---|---|
-| SEC / CAAM crypto | CAAM Era 8 registers no ChaCha20 or Poly1305 (`/proc/crypto` on `.185` shows CAAM algorithms but no ChaCha/Poly1305 from CAAM), and WireGuard calls the synchronous crypto library, never the crypto API. |
+| SEC / CAAM crypto | CAAM Era 8 registers no ChaCha20 or Poly1305 (`/proc/crypto` on `device-a` shows CAAM algorithms but no ChaCha/Poly1305 from CAAM), and WireGuard calls the synchronous crypto library, never the crypto API. |
 | FMan header manipulation | It could add outer IP and UDP headers, but the nonce and authentication tag come from software. |
 | ARMv8 AES / PMULL / SHA extensions | ChaCha20-Poly1305 uses none of them. |
 | SVE, SVE2, SME | The A72 has none. |
@@ -436,7 +436,7 @@ Evaluated and dropped; no time should go into these.
 ```mermaid
 flowchart TD
     S0["Stage 0: measure<br/>harness + perf + openssl<br/>(done except perf)"]
-    SM1["Stage -1: find the .185 pathology<br/>perf, wg-local A/B, RX buffer path"]
+    SM1["Stage -1: find the device-a pathology<br/>perf, wg-local A/B, RX buffer path"]
     S1["Stage 1: config and tuning<br/>mostly already satisfied"]
     S2["Stage 2: flow spread<br/>multi-tunnel, RPS, worker placement"]
     S3["Stage 3: datapath patches"]
@@ -450,16 +450,16 @@ flowchart TD
 
 Stages are ordered by return on effort, so stopping after any stage keeps everything gained so far. Every step is re-measured with the harness; the model's gains are replaced by measured ones as they arrive.
 
-### Stage -1: find the `.185` shortfall (new, first) - DONE 2026-10-12, see 2.1
+### Stage -1: find the `device-a` shortfall (new, first) - DONE 2026-10-12, see 2.1
 
 Nothing in stages 1 to 4 can recover a 10-times gap that is not crypto and not flow spread.
 
-1. Build `perf` natively on the Cobalt build host for the running kernel (`6.18.55-vyos`) and copy it to `.185` (it is not installed there).
+1. Build `perf` natively on the Cobalt build host for the running kernel (`6.18.55-vyos`) and copy it to `device-a` (it is not installed there).
 2. `perf record -a -g` during a `wg-v4 up` run and a `wg-v4 down` run. Record the share in crypto symbols, `skb_cow_data`, `skb_*`, DMA sync / cache-maintenance functions, `clear_page`, page allocation, `memcpy`, `napi_gro_receive` and the workqueue.
 3. Add a `wg-local` harness cell: iperf3 on the DUT itself, terminated or originated through the tunnel. It removes the DPAA forwarding path. A fast result there points at the RX buffer handling; a slow result points at WireGuard or the workers.
 4. Confirm the NEON path is live at runtime (`perf top` shows `chacha_4block_xor_neon` and `poly1305_blocks_neon`).
 5. Check where the wg crypt workers run against the RPS mask, and whether RPS on `eth3`/`eth4` hurts or helps this workload.
-6. Exit criterion: `.185` reaches the `.106` level (1.3 to 1.5 Gbit/s) or the cause is identified and fixed. If the cause is the DPAA RX buffer layout, it feeds stage 3.
+6. Exit criterion: `device-a` reaches the `device-b` level (1.3 to 1.5 Gbit/s) or the cause is identified and fixed. If the cause is the DPAA RX buffer layout, it feeds stage 3.
 
 ### Stage 1: kernel configuration and tuning
 
@@ -508,7 +508,7 @@ Decide only after stage 3 numbers exist. Both are out of tree, cost months, and 
 The model's end state (4.0 to 5.5 Gbit/s aggregate) is not trustworthy until stage -1 is done. Revised bounds from the measured crypto cost:
 
 - **Crypto-only ceiling:** about 7.9 Gbit/s for four cores at 1.6 GHz (not 10.9). Per-packet overhead never reaches zero, so a realistic software end state is well below that.
-- **Near-term:** `.185` on the production kernel already reaches 0.90 (up) and 1.34 (down) Gbit/s, near the `.106` level. Assign numbers to the remaining stages only from re-measurements on this baseline.
+- **Near-term:** `device-a` on the production kernel already reaches 0.90 (up) and 1.34 (down) Gbit/s, near the `device-b` level. Assign numbers to the remaining stages only from re-measurements on this baseline.
 - **10G WireGuard is not reachable on this SoC by any software path.**
 - **For VPN throughput, IPsec is the stronger target.** `plans/ASK2-IPSEC-OFFLOAD-PLAN.md` covers IPsec Tier 1 with CAAM (the README cites about 2 to 3 Gbit/s). WireGuard stages 5 and 6 must justify their carrying cost against that.
 - **Small packets** (64 to 256 B) are packet-rate bound; expect crypto assembly to be irrelevant there. Measure with `MODE=udp LEN=...`.
@@ -523,13 +523,13 @@ The model's end state (4.0 to 5.5 Gbit/s aggregate) is not trustworthy until sta
 6. **Crypto cost:** `openssl speed -evp chacha20-poly1305` for a userspace figure (done: 6.45 cycles/byte); the `lib/crypto` KUnit benchmarks (`kernel/ask/kernel-config/90-kunit.config`, not applied to production builds) for the in-kernel figure.
 7. **Gates between stages:** if a stage delivers less than half of its estimated low value, stop and re-profile before the next one. Keep every range at plus or minus 30% until measured.
 
-Rig rules from `plans/ASK2-PERFORMANCE-TEST-HARNESS.md` apply: do not run two harnesses at once, never `pkill -f` with a pattern present in the same SSH command line, and cold-boot `.185` before silicon experiments (WireGuard itself touches no FMan state).
+Rig rules from `plans/ASK2-PERFORMANCE-TEST-HARNESS.md` apply: do not run two harnesses at once, never `pkill -f` with a pattern present in the same SSH command line, and cold-boot `device-a` before silicon experiments (WireGuard itself touches no FMan state).
 
 ## 7. Open items
 
-- [x] (done, see 2.7) Validate CI image `2026.10.12-0350-rolling` (contains 4011 and vyos-1x 056; also carries the bridge F-255 commit) on `.185` after the operator installs it: (1) `cat /sys/module/wireguard/parameters/serial_cpus` exists and is 0; (2) `echo 10 > /sys/module/wireguard/parameters/serial_cpus` then recreate the tunnel, run `REPS=8 RECREATE=1 DIRS=up` and expect the busy CPU only on CPU 1 and 3 and about 1.03 Gbit/s, never 0.82; (3) apply the config recipe in 2.5 and expect the 056 chains (`nft list chain ip vyos_conntrack PREROUTING` shows `ct state untracked accept`) and about +22% on `wg-v4 up`; (4) re-run section 2.2 and 2.6 matrices.
+- [x] (done, see 2.7) Validate CI image `2026.10.12-0350-rolling` (contains 4011 and vyos-1x 056; also carries the bridge F-255 commit) on `device-a` after the operator installs it: (1) `cat /sys/module/wireguard/parameters/serial_cpus` exists and is 0; (2) `echo 10 > /sys/module/wireguard/parameters/serial_cpus` then recreate the tunnel, run `REPS=8 RECREATE=1 DIRS=up` and expect the busy CPU only on CPU 1 and 3 and about 1.03 Gbit/s, never 0.82; (3) apply the config recipe in 2.5 and expect the 056 chains (`nft list chain ip vyos_conntrack PREROUTING` shows `ct state untracked accept`) and about +22% on `wg-v4 up`; (4) re-run section 2.2 and 2.6 matrices.
 
-- [x] Profile `.185` with `perf` and identify the cause of about 390k cycles per packet (stage -1): lockdep debug kernel, 2.1.
+- [x] Profile `device-a` with `perf` and identify the cause of about 390k cycles per packet (stage -1): lockdep debug kernel, 2.1.
 - [ ] Make `bin/testrig-wireguard.sh` (and the other `testrig-*` scripts) refuse to run, or loudly flag the CSV, when the DUT kernel has `PROVE_LOCKING`.
 - [ ] Repoint `latest.iso` on lxc200 at a production image; decide how KUnit builds are named so they cannot be taken for releases.
 - [ ] Re-check earlier ASK2 numbers measured on 0257/0348 for lockdep influence (most offload results bypass the CPU, so little should change).
@@ -537,12 +537,12 @@ Rig rules from `plans/ASK2-PERFORMANCE-TEST-HARNESS.md` apply: do not run two ha
 - [ ] `wg-local` cell: iperf3 terminated on the DUT.
 - [ ] Multi-peer and multi-port support in `bin/testrig-wireguard.sh`; dell-side RPS and per-tunnel ports.
 - [ ] Re-measure `ceiling-v4` with UDP mode and multiple tunnels to get a clean generator ceiling.
-- [ ] Confirm the NEON ChaCha20 and Poly1305 paths run at runtime on `.185`.
+- [ ] Confirm the NEON ChaCha20 and Poly1305 paths run at runtime on `device-a`.
 - [ ] `fsl_dpa` RX skb layout: linear, unshared, tailroom of at least 16 bytes.
-- [ ] Whether `/sys` / `dmesg` report CAAM Era 8 (`dmesg` needs root on `.185`; `/proc/crypto` already shows no CAAM ChaCha/Poly1305).
+- [ ] Whether `/sys` / `dmesg` report CAAM Era 8 (`dmesg` needs root on `device-a`; `/proc/crypto` already shows no CAAM ChaCha/Poly1305).
 - [ ] Whether mainline `qbman` in the target tree exposes order-restoration enqueue.
 - [ ] Whether KeyGen can extract and mask bytes at the WireGuard counter offset after the UDP header (check `arch/fman-microcode-210-programming-reference.md` before any PCD work, per AGENTS S0).
-- [ ] `.106` numbers have 287k to 383k retransmits per 16 s run; find out whether that is WireGuard reordering or dell-side loss before using `.106` as the reference.
+- [ ] `device-b` numbers have 287k to 383k retransmits per 16 s run; find out whether that is WireGuard reordering or dell-side loss before using `device-b` as the reference.
 
 ## 8. References
 
@@ -556,18 +556,18 @@ Rig rules from `plans/ASK2-PERFORMANCE-TEST-HARNESS.md` apply: do not run two ha
 
 ### 2.19 P2b-1: real-peer fast path (patch 4017, 2026-10-13)
 
-perf of 1T bidir on .185 (tx_lanes=3): crypto about 22% of samples (chacha 15.2, poly1305 4.9, permute 1.4), netfilter about 7% (nft_do_chain 4.0, nft_counter_eval 1.1, conntrack about 1.5), worker handoff about 6% (finish_task_switch 4.2, queue_work_on 2.2), DPAA RX/TX under 4%. No FMan/BMan hotspot, so any further gain comes from skipping the software path (P2b) or trimming the nft ruleset.
+perf of 1T bidir on device-a (tx_lanes=3): crypto about 22% of samples (chacha 15.2, poly1305 4.9, permute 1.4), netfilter about 7% (nft_do_chain 4.0, nft_counter_eval 1.1, conntrack about 1.5), worker handoff about 6% (finish_task_switch 4.2, queue_work_on 2.2), DPAA RX/TX under 4%. No FMan/BMan hotspot, so any further gain comes from skipping the software path (P2b) or trimming the nft ruleset.
 
 Patch 4017 adds `wgfp_peer` ("<wg dev> <egress dev>") to `drivers/net/wireguard/fastpath.c`: frames from the dpaa_wgfp sink FQs are sealed in place with the first peer's current keypair (atomic counter, remote_index, REJECT/REKEY limits), padded within the device MTU, with peer timers fed at most every 10 ms, and the outer header taken from a route+neighbour template refreshed every 1 s. Not yet done: AllowedIPs check, slow-path punt for declined frames (P2b-3), automatic flow install (P2b-2). Compiles clean at W=1 on 6.18.55. Not board-tested: needs a CI image (module signing). Test plan: cold boot, arm softlockup_panic/panic_on_rcu_stall, create 1 tunnel with stock dell2, `echo "wg0 eth4" > wgfp_peer`, steer 4 flows via debugfs fe_flow, require 4-stream up >= 2.6 Gbit/s, no Invalid MAC, rekey at 120 s survives.
 
-First P2b-1 board result (image 2026.10.13-0303, cold boot, 4 TCP flows steered to 4 sinks, `bin/testrig-wgfp-p2b.sh`): 2.58 Gbit/s received (2.60 sent) vs 1.65 software lanes=3 and 1.38 .106; sealed 4.73M frames, declined 0, xmit_fail 0, dell2 `Invalid MAC` 0, 7.4 GB decrypted by stock dell2. Gate G2 (>= 2.6) is just short. Bug found by review: the rekey trigger `ctr == 0` could never fire after 120 s; moved into the 10 ms timer block (same test as keep_key_fresh). Rekey-at-120 s run pending the fixed image.
+First P2b-1 board result (image 2026.10.13-0303, cold boot, 4 TCP flows steered to 4 sinks, `bin/testrig-wgfp-p2b.sh`): 2.58 Gbit/s received (2.60 sent) vs 1.65 software lanes=3 and 1.38 device-b; sealed 4.73M frames, declined 0, xmit_fail 0, dell2 `Invalid MAC` 0, 7.4 GB decrypted by stock dell2. Gate G2 (>= 2.6) is just short. Bug found by review: the rekey trigger `ctr == 0` could never fire after 120 s; moved into the 10 ms timer block (same test as keep_key_fresh). Rekey-at-120 s run pending the fixed image.
 
-P2b-1 G2 PASS (image 2026.10.13-0347, cold boot, 140 s, 4 flows): 2.621 Gbit/s sent; 33.5M frames sealed, declined 0, xmit_fail 0, rekeys=1 (120 s rekey fired and tunnel kept running), no Invalid MAC on dell2, no kernel splats. Gate: >= 2.6 met (vs 1.65 software, 1.38 .106).
+P2b-1 G2 PASS (image 2026.10.13-0347, cold boot, 140 s, 4 flows): 2.621 Gbit/s sent; 33.5M frames sealed, declined 0, xmit_fail 0, rekeys=1 (120 s rekey fired and tunnel kept running), no Invalid MAC on dell2, no kernel splats. Gate: >= 2.6 met (vs 1.65 software, 1.38 device-b).
 
-#### 2.19.1 1T bidir on .185 vs .106: netfilter/conntrack root cause (2026-10-13)
+#### 2.19.1 1T bidir on device-a vs device-b: netfilter/conntrack root cause (2026-10-13)
 
 Fast path 1T (wgfp_peer, REV=4): up 2.62, bidir 1.96 (0.89 up + 1.08 down), down 1.41 (software; fast path is TX-only). Multi-peer (2T/4T) fast-path cells are untestable until multi-peer binding exists.
 
-Software 1T bidir, 4 reps each, tx_lanes=3 (Gbit/s mean): normal ruleset 1.49; `nft flush ruleset` 1.61; ruleset restored 1.47; `.106` 12-run mean 1.551. The VyOS nft ruleset costs about 0.12-0.14 Gbit/s (8-9%).
+Software 1T bidir, 4 reps each, tx_lanes=3 (Gbit/s mean): normal ruleset 1.49; `nft flush ruleset` 1.61; ruleset restored 1.47; `device-b` 12-run mean 1.551. The VyOS nft ruleset costs about 0.12-0.14 Gbit/s (8-9%).
 
 Bisect by deleting table groups does not recover it (raw/mangle/vrf 1.39, conntrack tables 1.48, nat 1.42, filter 1.42): the cost is not one table. Clean-ruleset probes: empty base chains on prerouting/forward/postrouting 1.60; one `counter` rule 1.60 (counters are free); one `ct state new` rule 1.43 (loading nf_conntrack hooks costs about 0.17); notrack-all at raw priority on top of the full ruleset 1.43 (no gain, hooks still present). Conclusion: the cost is the presence of the conntrack hooks (nf_conntrack_in/defrag) on every packet, which any stateful firewall/NAT config needs. No safe VyOS-semantics-preserving elimination found; it is a config trade (no conntrack users = 1.6). Test aid: `WG_NOTRACK=1|2` in `bin/testrig-wireguard.sh`.

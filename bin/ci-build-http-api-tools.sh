@@ -87,7 +87,7 @@ echo "### requirements.in after MCP injection:"; cat requirements.in
 
 ### Regenerate the lock the same way upstream does (pip-compile requirements.in)
 if ! command -v pip-compile >/dev/null 2>&1; then
-  pip install --break-system-packages -q pip-tools \
+  pip install --break-system-packages --only-binary=:all: -q pip-tools \
     || { echo "ERROR: pip-tools (pip-compile) unavailable" >&2; exit 1; }
 fi
 if ! pip-compile --quiet --output-file requirements.txt requirements.in; then

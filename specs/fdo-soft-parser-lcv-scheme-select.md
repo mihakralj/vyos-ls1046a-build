@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # FDO (formerly ASK2) soft-parser LCV injection — scoping a genuine per-protocol scheme select
 
 **Status:** Scoping only. No code written, no board time spent. This document exists to capture research done 2026-09-04 before committing to implementation. **Depends on:** the CC-tree dual-lane key work (`specs/fdo-ipv6-dual-lane-key-design.md`) remaining unresolved after exhaustive byte-level verification (§9.6) — this is the alternative architectural path, not a continuation of that one.
@@ -61,7 +63,7 @@ The per-header entry-point table (`swPrsDataParams[FM_PCD_PRS_NUM_OF_HDRS]`) is 
 
 Does `OR_IV_LCV`'s injected bit actually reach the KeyGen match-vector comparison unmodified, or does something in the AC_CC/direct-scheme dispatch path (independent of the walk itself) also interfere here the way `kgse_bmch`/`kgse_bmcl` turned out to for GEC-extracted key bytes (`specs/fdo-ipv6-dual-lane-key-design.md` §9.6)? Given how many independent, individually-plausible-looking mechanisms turned out to have silicon-specific quirks this session (FAMILY byte, key size, BMCL masking), budget for at least one more surprise here. Recommended first validation step once the register addresses are pinned down: load a **trivial** soft-parser sequence (unconditional `OR_IV_LCV` on any header, no conditional logic) on the sacrificial test port, with **no scheme/CC-tree changes at all**, and confirm via the existing `probe2`/`probe3` capture tooling (which already reads the parse-result's LCV field, part of the already-decoded `struct fman_prs_result` window) that the injected bit is visible — before touching scheme selection or CC-tree dispatch at all. This isolates "does the injection mechanism work" from "does the walk consume it correctly," matching this project's established one-variable-at-a-time discipline.
 
-## 6a. 2026-09-04 follow-up: addresses pinned down, confirmed live on `.185`
+## 6a. 2026-09-04 follow-up: addresses pinned down, confirmed live on `device-a`
 
 Per §5 step 1. From vendor `fm_prs.c`/`fm_pcd_ext.h`/`fm_common.h`:
 
@@ -78,7 +80,7 @@ FM_PCD_PRS_NUM_OF_HDRS = 16    -> table is exactly [0x800,0x840), 16 words
 
 The 16-entry size exactly matches this project's own already-established 16-slot HXS numbering (`HWP_HXS_COUNT` in `fman_port.c`, IPv4=slot5, IPv6=slot6 per F-205's vendor-confirmed `GetPrsHdrNum` mapping) — strong circumstantial evidence `swPrsDataParams[6]` is the IPv6 entry point, though not yet proven.
 
-**Confirmed live via read-only `/dev/mem` check on `.185`**: the code region `[0x01ac7000, 0x01ac7800)` and the per-header table `[0x01ac7800, 0x01ac7840)` are both all-zero — exactly matching "mainline never loads soft-parser code," and the register block at `0x01ac7840` begins with plausible-looking nonzero content, confirming the address computation is correct on real silicon, not just on paper. No writes attempted; this was a pure read.
+**Confirmed live via read-only `/dev/mem` check on `device-a`**: the code region `[0x01ac7000, 0x01ac7800)` and the per-header table `[0x01ac7800, 0x01ac7840)` are both all-zero — exactly matching "mainline never loads soft-parser code," and the register block at `0x01ac7840` begins with plausible-looking nonzero content, confirming the address computation is correct on real silicon, not just on paper. No writes attempted; this was a pure read.
 
 **Still open**: `pmda[slot].ssa` (`fman_port.c`, "Soft Sequence Attachment") is a *port-level* register (`struct fman_port_hwp_regs`, already used by this driver via F-205), separate from the *PCD-level* `swPrsDataParams[]` table above — the term "ssa"/"Soft Sequence Attachment" does not appear anywhere in the vendor NCSW source at all, so its field encoding (code offset? a flag bit distinguishing "offset" from the existing `HWP_HXS_SH_PAD_REM=0x80000000` checksum-padding flag already stored there for TCP/UDP slots? does it need to agree with `swPrsDataParams[]`, override it, or is it independent?) is not resolved by anything found so far. This is the next concrete unknown before any code can be written or loaded.
 
@@ -148,7 +150,7 @@ Two candidate "prepare an address context" instructions were found (`addrctx`, `
 
 Tried two more safe, independent angles before concluding:
 
-1. **Read-only silicon check**: the full 2048-byte soft-parser instruction RAM (`0x01ac7000`-`0x017ff`), including the first 64 bytes documented as "reserved for hardware HXS entry points," is genuinely all-zero on live `.185` — no fixed/silicon-resident microcode there to learn an addressing model from empirically. Either those entry points are implemented as fixed-function logic with no readable instruction bytes at all, or they're simply unpopulated until first use; either way, nothing to decode.
+1. **Read-only silicon check**: the full 2048-byte soft-parser instruction RAM (`0x01ac7000`-`0x017ff`), including the first 64 bytes documented as "reserved for hardware HXS entry points," is genuinely all-zero on live `device-a` — no fixed/silicon-resident microcode there to learn an addressing model from empirically. Either those entry points are implemented as fixed-function logic with no readable instruction bytes at all, or they're simply unpopulated until first use; either way, nothing to decode.
 2. **Searched for the soft-sequence exit/return mechanism** (how execution resumes normal hard-parse flow after a triggered soft sequence completes) — found no matching instruction. The closest candidate, `task.complete` (`0x9c09f401`, confirmed encoding), is a Controller-side "terminate current invocation, return task to FPM" operation — an entire *frame's* processing being ended, not a benign "resume parsing" return. Using it (or guessing at some other mechanism) risks dropping or mishandling every frame that traverses the hook, not just failing to inject the LCV bit.
 
 **Conclusion: this is not a remaining lookup gap, it's a genuine, unstarted reverse-engineering project**, on the same scale as the FE-VM Controller ISA capture this project already has (`large-files.moshe.nl`) — which itself represents real, dedicated, standalone effort (201 instruction forms, hardware-confirmed one at a time). Nothing available today (RM chapters, vendor NCSW source, the FMC compiler's opcode-name enum, or live read-only silicon inspection) supplies the soft-parser VM's actual bit-level encoding or control-flow semantics. Continuing to search this same set of sources is unlikely to produce a different result.
@@ -224,7 +226,7 @@ Same code offset (`0x040`), same `sp_load`/`sp_arm`/`sp_disarm` verbs, same `pmd
 
 ## 6j. F-244 board-tested: clean negative — hook did not fire on a real IPv6 frame
 
-Board access restored (TCP-serial console at 192.168.1.16:5555, reachable directly — see the memory note this discovery produced). Built via CI (`.github/workflows/self-hosted-build.yml`, run `33887320076`, commit `a592eb10`) per this session's new standing rule — no more local/dev-loop kernel builds — deployed as image `2026.09.04-1504-rolling` via `add system image` + reboot. Confirmed byte-exact in code RAM before arming (`0x01ac7000+0x040`: `08 0e 00 c3 1f fe 00 00`, matching F-244's encoding exactly).
+Board access restored (TCP-serial console at 198.18.41.100:5555, reachable directly — see the memory note this discovery produced). Built via CI (`.github/workflows/self-hosted-build.yml`, run `33887320076`, commit `a592eb10`) per this session's new standing rule — no more local/dev-loop kernel builds — deployed as image `2026.09.04-1504-rolling` via `add system image` + reboot. Confirmed byte-exact in code RAM before arming (`0x01ac7000+0x040`: `08 0e 00 c3 1f fe 00 00`, matching F-244's encoding exactly).
 
 Armed on port `0x0d` (eth1). `probe2` caught a real IPv6 frame within the first capture window: an MLD report (`l3r=0x41b0`, dest MAC `33:33:...`, `ethertype=0x86dd`, IPv6 hop-by-hop-options extension header, final `nxthdr=0x3a`/ICMPv6) — genuinely IPv6, genuinely transiting the armed port. **Parse Result byte 14 (`route_type`) stayed `0xff`** — the `0xC3` magic byte was never observed. A second poll cycle only caught ARP/IPv4 broadcast frames (no second IPv6 sample), so this is one clean data point, not an exhaustive sweep — but it's unambiguous on its own terms: no saturation confound like F-243's LCV test, and STORE_IV_TO_RA's correctness was independently verified byte-exact via `objdump`/`readelf` before this session's build even ran (§6i). Disarmed cleanly afterward (`pmda[6].ssa` restored to `0`, dmesg confirms), board healthy throughout (`eth1` 0 `rx_errors` before, during, and after).
 
@@ -255,7 +257,7 @@ Two fresh `probe2` captures while armed (confirmed fresh by differing checksum/l
 
 **Not yet tested**: whether wrapping `cc_test_sp_load()` in the same `stop_port_hwp`/`start_port_hwp` bracket already used for `pmda[]` writes changes anything (cheap, in-place fixup, no new bytecode) -- note this bracket is per-port, so it would need to run once per RX port to have any chance of affecting the shared code RAM's commit state, or the real trigger may be a global/parser-block-level enable this project hasn't identified yet. This is a bigger, more open-ended engineering question than the slot-0 test was -- worth a scoping check-in before continuing.
 
-## 6m. Deep vendor comparison (dpa_app init sequence + live .185 register read) -- found it
+## 6m. Deep vendor comparison (dpa_app init sequence + live device-a register read) -- found it
 
 User asked for a fine-combed comparison against the .116 reference board and NXP sources to find exactly what differs. Traced the real vendor init sequence rather than just the register-write call sites:
 
@@ -281,7 +283,7 @@ void fman_prs_enable(struct fman_prs_regs *regs)
 
 `FM_PCD_PRS_RPIMAC_EN = 0x00000001` (`fsl_fman_prs.h`). `struct fman_prs_regs` starts `{ u32 fmpr_rpclim; u32 fmpr_rpimac; ... }` at the FMan Parser block base -- **the exact same `FM_MM_PRS` (`FMAN_BASE+0xc7000` = `0x01ac7000`) block this project's own `SP_CODE_PHYS_BASE` already targets**, just at byte offset `+0x04` instead of `+0x040`. This is a GLOBAL, whole-parser-block register -- not per-port shadow RAM, a completely different register class from everything F-205/F-243/F-244/F-245 have touched so far.
 
-**Live read-only confirmation on .185** (board running the F-245 image, read via the same `/dev/mem` technique used throughout this investigation):
+**Live read-only confirmation on device-a** (board running the F-245 image, read via the same `/dev/mem` technique used throughout this investigation):
 
 ```
 fmpr_rpclim=0x00000000 fmpr_rpimac=0x00000000
@@ -305,7 +307,7 @@ Sequence: `sp_load` -> `sp_arm 0x0d 0` (slot 0) -> `sp_global_enable` (confirmed
 
 Checked and ruled out as the remaining gap:
 - `FM_PCD_SetAdvancedOffloadSupport()` (dpa_app's step 2, before `fmc_execute()`): pure software bookkeeping in the vendor stack (sets a driver-internal flag, zero register writes), and it hard-requires the cap-gated Host-Command dispatch interface to be initialized -- unavailable here (`caps=0x17`, `FMAN_CAP_HC_DISPATCH` clear). This is separate from the F-284 HC SYNC-frame transport through the O/H port. Not applicable to mainline.
-- Other `fman_prs_regs` fields read live on `.185` (`fmpr_pmeec/pevr/pever/perr/perer/ppsc` all `0x00000000`): `ppsc`/`fman_prs_set_stst()` is confirmed (via its own vendor call site, `FM_PCD_SetPrsStatistics()`) to be a pure per-port statistics- counter toggle, unrelated to soft-parser execution. The exception/error registers (`pevr/pever/perr/perer`) gate interrupt *reporting*, not execution, per their naming and vendor `fman_prs_init()` usage.
+- Other `fman_prs_regs` fields read live on `device-a` (`fmpr_pmeec/pevr/pever/perr/perer/ppsc` all `0x00000000`): `ppsc`/`fman_prs_set_stst()` is confirmed (via its own vendor call site, `FM_PCD_SetPrsStatistics()`) to be a pure per-port statistics- counter toggle, unrelated to soft-parser execution. The exception/error registers (`pevr/pever/perr/perer`) gate interrupt *reporting*, not execution, per their naming and vendor `fman_prs_init()` usage.
 - The microcode's own static capability field is documented (prior static analysis of the 210.10.1 firmware blob) as including `PARSER_SOFTSEQ` (bit 4) in cap mask `0x17` -- but this wasn't independently re-verified as a *live* register this session (mainline's driver doesn't parse or expose it; it's a static field in the firmware blob's own QEF header, not a runtime-readable status bit this project has located yet).
 
 **Where this leaves the investigation**: every register-level and sequencing-level discrepancy locatable via static source comparison against the real vendor SDK has now been checked, board-tested, and either fixed (FMPR_RPIMAC, still needed regardless) or ruled out. The remaining gap is either (a) something in `fmc_execute()`'s *combined* transaction that a piecemeal, separately-timed reproduction (multiple debugfs writes seconds apart, vs. the vendor's single call) doesn't capture -- possibly a hardware state machine that only latches correctly within one atomic setup window; (b) an undocumented model/errata-specific requirement not present in the vendor SDK snippets available locally; or (c) something about the specific test frames or HXS state numbering not actually matching what the 2026-08-19 LCV sweep's "slot 0 activates on every frame" finding established (worth a skeptical re-check, though that finding used an independent signal from a different investigation).
@@ -353,7 +355,7 @@ prs_regs @0x01ac7840: rpclim=0x00000000 rpimac=0x00000001 (SW_PRS_EN=1)
   pmeec=0x00000000 pevr=0xd84c0000 pever=0x00004000 perr=0x00000000
   perer=0x00004000 ppsc=0x00000000
 ```
-`FMPR_RPIMAC=1` on the real board -- confirms this project's F-246 (corrected) understanding that this bit must be set, and that it genuinely is set in production. `pever`/`perer` bit14 (`FM_PCD_PRS_SINGLE_ECC`/`DOUBLE_ECC`, `fsl_fman_prs.h:44-45`) differs from `.185`'s all-zero baseline -- checked and it's a RAS/ECC error-reporting enable for the parser's internal memory, unrelated to soft-parser dispatch; not a lead.
+`FMPR_RPIMAC=1` on the real board -- confirms this project's F-246 (corrected) understanding that this bit must be set, and that it genuinely is set in production. `pever`/`perer` bit14 (`FM_PCD_PRS_SINGLE_ECC`/`DOUBLE_ECC`, `fsl_fman_prs.h:44-45`) differs from `device-a`'s all-zero baseline -- checked and it's a RAS/ECC error-reporting enable for the parser's internal memory, unrelated to soft-parser dispatch; not a lead.
 
 Per-port `pmda[]` on all 5 active ports (`0x09,0x0c,0x0d,0x10,0x11`): identical `slot0(ETH) ssa=0x00000437`, `slot6(IPv6) ssa=0x00000488` across every port. Decoding: `PRS_HDR_SW_PRS_EN=0x400` bit set in both (matches this project's own encoding exactly), remaining field `0x037`/`0x088` is the code-RAM word-index -> byte offset `0x06e` (ETH) / `0x110` (IPv6) using this project's own `byte = index*2` formula from `SP_CODE_PHYS_BASE`. **Also checked and ruled out** a third, previously-unexamined mechanism found while tracing `fm_port.c`'s `SetPcd()`: `fmbm_rfne` ("Rx Frame Next Engine", a BMI-block register distinct from the Parser-block registers) can in one specific vendor code path (`HEADER_TYPE_NONE`/no-per-header-attach) carry a direct soft-parser entry offset instead of a normal hard-parser header-type constant. Captured on `.116`: `rfne=0x10440000 (HXS=0x00)` on every port -- a plain header-type constant, confirming `.116` uses the per-header `pmda[].ssa` path (the one this project has tested exhaustively), not this alternate one.
 
@@ -362,7 +364,7 @@ Per-port `pmda[]` on all 5 active ports (`0x09,0x0c,0x0d,0x10,0x11`): identical 
 - A few words later (`0x078`/`0x080`): two parallel `COMPARE_WR0_TO_IV` (`0x4000` family) sequences against immediates `0x0800` and `0x86dd` -- IPv4 and IPv6 EtherType constants, respectively. This is a real, sensible ETH-stage protocol dispatcher, independently recognizable without any project documentation to lean on.
 - Byte `0x110` (the real IPv6-slot-6 entry point): `0x0000` = `NOP` (also a valid opcode -- alignment/entry-table artifact, not a concern).
 
-**Conclusion**: this capture independently validates, against genuine production code rather than vendor header/source reading, every piece of this project's soft-parser model: the `PRS_HDR_SW_PRS_EN` bit position, the code-RAM word-index arithmetic, the HXS slot numbering (0=ETH, 6=IPv6 -- matching exactly, not just plausibly), and the opcode table itself (this project's own F-244 `STORE_IV_TO_RA` encoding, `08 0e 00 c3 1f fe 00 00`, decodes cleanly under the same table: `0x080e`=`STORE_IV_TO_RA` operand `0x00e`/dest-byte-14, `0x00c3`=immediate, `0x1ffe`=`JMP HXS RETURN_HXS`, matching §6i/6j exactly). **It does not reveal a new gate.** Every mechanism this project can locate via either static vendor-source comparison or live production-board comparison now matches between `.116` (working) and `.185` (silent). `.116` cleanly unloaded/verified healthy after (0 `rx_errors` all 5 interfaces throughout, both capture sessions).
+**Conclusion**: this capture independently validates, against genuine production code rather than vendor header/source reading, every piece of this project's soft-parser model: the `PRS_HDR_SW_PRS_EN` bit position, the code-RAM word-index arithmetic, the HXS slot numbering (0=ETH, 6=IPv6 -- matching exactly, not just plausibly), and the opcode table itself (this project's own F-244 `STORE_IV_TO_RA` encoding, `08 0e 00 c3 1f fe 00 00`, decodes cleanly under the same table: `0x080e`=`STORE_IV_TO_RA` operand `0x00e`/dest-byte-14, `0x00c3`=immediate, `0x1ffe`=`JMP HXS RETURN_HXS`, matching §6i/6j exactly). **It does not reveal a new gate.** Every mechanism this project can locate via either static vendor-source comparison or live production-board comparison now matches between `.116` (working) and `device-a` (silent). `.116` cleanly unloaded/verified healthy after (0 `rx_errors` all 5 interfaces throughout, both capture sessions).
 
 **This is a genuine dead end for the register/mechanism-comparison approach specifically** -- not proof the soft-parser is unusable, but strong evidence the remaining gap (if any) is not something visible to comparative register/bytecode inspection at all. Remaining paths, now that this one is exhausted: (a) instrument `.116` itself to prove *when* during real traffic its own soft-parser genuinely executes (e.g. a counter/side-channel independent of both register state and Parse Result content) and compare execution *timing/frequency*, not just static configuration -- a materially different, more invasive experiment than this session's static captures; (b) step back from soft-parser as the vehicle for the original IPv6 dual-lane KeyGen scheme-selection problem entirely, given VLAN offload (the actual shipping feature) already works via the separate CC-tree/HMTD path. Recommend a fresh scoping conversation before further soft-parser work -- this thread has now had multiple genuinely thorough, honest negative results in a row.
 
@@ -390,13 +392,13 @@ This exact 7-entry sequence repeated 7 times (~20ms apart, ~120ms total, then st
 
 **But `FM_PCD_PrsLoadSw`, `fman_prs_enable`, `fman_prs_disable`, and `fman_prs_is_enabled` never fired at all** -- on either attempt, including the second one with kmodloader ordering provably fixed. dmesg confirmed `dpa_app` genuinely ran and exited cleanly this boot (`cdx: FMAN firmware 210.10.1 - NXP ASK supported` / `ASK supported`, `start_dpa_app::calling dpa_app`, `cdx_module_init::start_dpa_app successful`) -- so this isn't a timing miss. Cross-checked live register state *during this same boot* via `fmprs_dump.ko` (rebuilt fresh against the current kernel): `fmpr_rpimac=0x00000001` and the real bytecode were already resident, despite no reload/enable call happening this boot at all.
 
-**Conclusion: FMan hardware state survives a warm (software-triggered) `reboot`.** Every reboot this session (including all three in this `.116` sub-thread) was a `reboot` command from a running Linux, never a genuine power cycle -- and `.116`, unlike `.185`, has no confirmed remote power control (no smart-plug equivalent). The parser execution-unit enable bit and its loaded code plainly are not reset by a warm restart, so by the time `dpa_app` ran on any of these boots, the FMan block was already in its previously-configured state from whenever `.116` was last truly power-cycled. The most likely explanation for the missing `FM_PCD_PrsLoadSw` call is that `fmc_execute()` (or dpa_app itself) diffs the desired configuration against live hardware state and skips the disable/load/enable cycle when nothing has changed -- consistent with "successful" completion in dmesg with none of the expected calls firing.
+**Conclusion: FMan hardware state survives a warm (software-triggered) `reboot`.** Every reboot this session (including all three in this `.116` sub-thread) was a `reboot` command from a running Linux, never a genuine power cycle -- and `.116`, unlike `device-a`, has no confirmed remote power control (no smart-plug equivalent). The parser execution-unit enable bit and its loaded code plainly are not reset by a warm restart, so by the time `dpa_app` ran on any of these boots, the FMan block was already in its previously-configured state from whenever `.116` was last truly power-cycled. The most likely explanation for the missing `FM_PCD_PrsLoadSw` call is that `fmc_execute()` (or dpa_app itself) diffs the desired configuration against live hardware state and skips the disable/load/enable cycle when nothing has changed -- consistent with "successful" completion in dmesg with none of the expected calls firing.
 
 **This means the real `FM_PCD_PrsLoadSw` call sequence -- the thing this whole `.116` sub-investigation set out to observe -- cannot be captured without a genuine cold boot, which requires physically power- cycling `.116`.** That's the same physical-access wall 6p's reflash path hit, for a different reason. Not a dead end on the underlying question, but a hard stop for what's achievable remotely right now.
 
 **Cleanup**: all original files restored and checksum-verified identical to the pre-experiment backups (`cdx.ko`/`fci.ko`/ `auto_bridge.ko`/`cmm`/`dpa_app`), the temporary `/etc/modules.d/00- fmtrace` and `/etc/init.d/05fmtrace` removed, board rebooted normally (no netboot override) back onto the stock kernel from eMMC. Verified healthy afterward: stock `cdx.ko` size restored, `cmm` running as a normal persistent daemon, 0 `rx_errors` on all five interfaces, no panic/Oops/BUG in dmesg.
 
-**If this thread continues**: get physical access to `.116` for one genuine power cycle (unplug/replug, or add a remote-controllable smart plug matching `.185`'s Hubitat setup) with `fmtrace.ko` pre-staged via the same `00-fmtrace` mechanism (already proven to work and correctly ordered), then capture cold-boot dmesg + `/proc/fmtrace` immediately. That single capture would settle 6n's "necessary but not sufficient" question directly, on real vendor hardware and code, at the exact mechanism this project's own soft-parser work has been trying to exercise. Absent that, this is a reasonable point to step back and weigh continued soft-parser investment against the fact that VLAN offload already ships via the separate CC-tree/HMTD path.
+**If this thread continues**: get physical access to `.116` for one genuine power cycle (unplug/replug, or add a remote-controllable smart plug matching `device-a`'s Hubitat setup) with `fmtrace.ko` pre-staged via the same `00-fmtrace` mechanism (already proven to work and correctly ordered), then capture cold-boot dmesg + `/proc/fmtrace` immediately. That single capture would settle 6n's "necessary but not sufficient" question directly, on real vendor hardware and code, at the exact mechanism this project's own soft-parser work has been trying to exercise. Absent that, this is a reasonable point to step back and weigh continued soft-parser investment against the fact that VLAN offload already ships via the separate CC-tree/HMTD path.
 
 ## 6r. 2026-10-15: the RM's parser-memory rule, and what it means for 6n/6o; F-266 loads the TCP control punt by that rule
 
@@ -413,13 +415,13 @@ that none of the earlier loads followed:
   then sets PEN.
 
 Mainline already sets PEN at boot: `hwp_init()` (`drivers/net/ethernet/freescale/fman/fman.c`, called from
-`fman_init()`) writes `HWP_RPIMAC_PEN` to `fmprrpimac` at `HWP_OFFSET 0xC7000 + 0x844`. So on `.185`:
+`fman_init()`) writes `HWP_RPIMAC_PEN` to `fmprrpimac` at `HWP_OFFSET 0xC7000 + 0x844`. So on `device-a`:
 
 - 6o's corrected `sp_global_enable` was a 1 -> 1 write. It could not have been the missing step, and "FMPR_RPIMAC was
   0 under mainline" (6n) only ever described the wrong address.
 - Every `sp_load` in 6i-6o wrote code RAM while PEN was 1, against the RM rule. The order was load (PEN 1) -> arm ->
   enable (no-op) -> disable. A PEN 1 -> 0 -> 1 cycle around a load was never tried.
-- `sp_global_disable` left PEN at 0 after the 6o test. Whether `.185` RX kept flowing in that state was not recorded.
+- `sp_global_disable` left PEN at 0 after the 6o test. Whether `device-a` RX kept flowing in that state was not recorded.
 
 This is a concrete, untested difference from the vendor, where `FM_PCD_PrsLoadSw()` refuses to run unless the parser
 is disabled (`fm_prs.c` `PrsLoadSw`: `!p_FmPcd->p_FmPcdPrs->enabled`) and `fman_prs_enable()` sets PEN afterwards. The
@@ -428,7 +430,7 @@ live offset table (6q) has `hdr 13 -> 0x20`, the TCP header.
 
 **F-266 (`bin/kernel-fixups/F_266.py`, default off) applies the rule to the TCP control punt** from
 `specs/reference/fdo-sp/tcp_ctl_punt.xml` (the vendor `cdx_sp.xml` TCP block, compiled by vendor `fmc --sp_only` on
-`.106`; replaced on 2026-10-20 by `ctl_punt.xml`, see §6s):
+`device-b`; replaced on 2026-10-20 by `ctl_punt.xml`, see §6s):
 
 - `fman_pcd_prs_write()`: with IRQs off, clear PEN, poll PSTAT idle (up to 1000 x 1 us), save the previous words, write
   the 8 code words at byte `0x40`, read them back (restore the previous words on mismatch), write the saved
@@ -456,7 +458,7 @@ The board test therefore settles two things at once:
 2. If it executes, whether conntrack then sees offloaded TCP flows close (`plans/FDO-VENDOR-PARITY.md`, "Short TCP
    flows linger in conntrack").
 
-Cold boot `.185` before the test (6q: FMan state survives a warm reboot). The test plan is in the parity plan.
+Cold boot `device-a` before the test (6q: FMan state survives a warm reboot). The test plan is in the parity plan.
 
 ## 6s. 2026-10-20: the parser hands off by NIA, not HPNIA; F-266 and the A14 TTL punt proven on silicon
 
@@ -489,7 +491,7 @@ The attach value is `ssa = (old & ~0x7FF) | 0x400 | label`. On a cold-booted boa
 `0x80000000 -> 0x80000420`, IPv4 slot 5 `0 -> 0x433` and IPv6 slot 6 `0 -> 0x447`. PCAC PSTAT never asserts on this
 silicon, so the PCAC stop/start bracket returns at once. That is harmless.
 
-**Silicon proof (DUT2 `.156`, image `0326`, `6.18.57-vyos`, cold boot, words loaded live through `/dev/mem` under the
+**Silicon proof (device B `.156`, image `0326`, `6.18.57-vyos`, cold boot, words loaded live through `/dev/mem` under the
 6r PEN rule, attached on eth3 and eth4):**
 
 - F-266 with the `$nia` program: 50/50 sequential transit TCP flows closed. No conntrack entries and no ehash records

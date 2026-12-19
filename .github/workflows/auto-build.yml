@@ -392,13 +392,10 @@ jobs:
           fi
           if [ "$RUN_CR_INPUT" = "true" ] || { [ "$IS_PUBLISH_REF" = "true" ] && [ -n "${CODERABBIT_KEY:-}" ]; }; then
             if [ "$RUN_AS_VYOS" -eq 1 ]; then
-              su -m vyos -c 'if ! command -v coderabbit >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/coderabbit" ]; then cr_inst=$(mktemp); curl --proto "=https" --tlsv1.2 -fsSL https://cli.coderabbit.ai/install.sh -o "$cr_inst" && sh "$cr_inst"; rm -f "$cr_inst"; fi'
+              env -u CODERABBIT_KEY -u SEMGREP_APP_TOKEN \
+                su -m vyos -c 'HOME=/home/vyos sh bin/ci-install-coderabbit.sh'
             else
-              if ! command -v coderabbit >/dev/null 2>&1 && [ ! -x "${HOME}/.local/bin/coderabbit" ]; then
-                cr_inst=$(mktemp)
-                curl --proto '=https' --tlsv1.2 -fsSL https://cli.coderabbit.ai/install.sh -o "$cr_inst" && sh "$cr_inst"
-                rm -f "$cr_inst"
-              fi
+              env -u CODERABBIT_KEY -u SEMGREP_APP_TOKEN sh bin/ci-install-coderabbit.sh
             fi
             VERIFY_ARGS+=(--coderabbit)
           fi
@@ -547,6 +544,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Clone vyos-build repo
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -885,6 +883,11 @@ jobs:
 
       - name: "Release publishing: create autocommit and tag"
         uses: stefanzweifel/git-auto-commit-action@ba8f12b1ba51822476f48735ae8e6308bd9f8be6 # v7
+        env: &release_git_auth
+          GH_TOKEN: ${{ github.token }}
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_0: '!gh auth git-credential'
         with:
           tagging_message: ${{ (github.ref_name == 'main' || github.ref_name == 'trixie') && needs.build_iso.outputs.build_version || '' }}
           commit_message: ${{ needs.build_iso.outputs.build_version }}
@@ -893,6 +896,7 @@ jobs:
 
       - name: "Release publishing: update git tag for nxp-ask"
         if: startsWith(github.ref_name, 'nxp-sdk')
+        env: *release_git_auth
         run: |
           git tag -f nxp-ask
           git push origin -f nxp-ask || true
@@ -902,24 +906,36 @@ jobs:
           name: ${{ needs.build_iso.outputs.image_name }}
 
       - name: "Release publishing: publish release"
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          body_path: /tmp/release_notes.md
-          tag_name: ${{ startsWith(github.ref_name, 'nxp-sdk') && 'nxp-ask' || needs.build_iso.outputs.build_version }}
-          name: ${{ startsWith(github.ref_name, 'nxp-sdk') && format('{0}-LS1046A-nxpask', needs.build_iso.outputs.build_version) || needs.build_iso.outputs.build_version }}
-          prerelease: ${{ startsWith(github.ref_name, 'nxp-sdk') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_ISO: ${{ needs.build_iso.outputs.image_iso }}
+          IMAGE_NAME: ${{ needs.build_iso.outputs.image_name }}
+          RELEASE_NOTES: /tmp/release_notes.md
+          RELEASE_TAG: ${{ startsWith(github.ref_name, 'nxp-sdk') && 'nxp-ask' || needs.build_iso.outputs.build_version }}
+          RELEASE_TITLE: ${{ startsWith(github.ref_name, 'nxp-sdk') && format('{0}-LS1046A-nxpask', needs.build_iso.outputs.build_version) || needs.build_iso.outputs.build_version }}
+          RELEASE_PRERELEASE: ${{ startsWith(github.ref_name, 'nxp-sdk') }}
           # -rolling stays GitHub's "Latest" release; -trixie is published beside it.
-          make_latest: ${{ github.ref_name == 'main' && 'true' || 'false' }}
-          fail_on_unmatched_files: true
-          files: |
-            ${{ needs.build_iso.outputs.image_iso }}
-            ${{ needs.build_iso.outputs.image_iso }}.minisig
-            ${{ needs.build_iso.outputs.image_iso }}.sha256
-            ${{ needs.build_iso.outputs.image_name }}.release-manifest.json
-            ${{ needs.build_iso.outputs.image_name }}.release-manifest.json.minisig
-            ${{ needs.build_iso.outputs.image_name }}.packages.txt
-            ${{ needs.build_iso.outputs.image_name }}.modules.txt
-            ${{ needs.build_iso.outputs.image_name }}.dpkg-status
+          RELEASE_LATEST: ${{ github.ref_name == 'main' && 'true' || 'false' }}
+        run: |
+          assets=("$IMAGE_ISO" "$IMAGE_ISO.minisig" "$IMAGE_ISO.sha256"
+            "$IMAGE_NAME.release-manifest.json" "$IMAGE_NAME.release-manifest.json.minisig"
+            "$IMAGE_NAME.packages.txt" "$IMAGE_NAME.modules.txt" "$IMAGE_NAME.dpkg-status")
+          for file in "$RELEASE_NOTES" "${assets[@]}"; do
+            if [[ ! -f "$file" || ! -r "$file" ]]; then
+              printf '::error::Missing or unreadable release file: %s\n' "$file"
+              exit 1
+            fi
+          done
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          options=(--repo "$GITHUB_REPOSITORY" --title "$RELEASE_TITLE" --notes-file "$RELEASE_NOTES"
+            "--prerelease=$RELEASE_PRERELEASE" "--latest=$RELEASE_LATEST")
+          if grep -Fxq -- "$RELEASE_TAG" <<< "$tags"; then
+            gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- "$RELEASE_TAG" "${assets[@]}"
+            gh release edit "${options[@]}" --draft=false -- "$RELEASE_TAG"
+          else
+            gh release create "${options[@]}" --verify-tag -- "$RELEASE_TAG" "${assets[@]}"
+          fi
 
       - uses: dev-drprasad/delete-older-releases@dfbe6be2a006e9475dfcbe5b8d201f1824c2a9fe # v0.3.4
         if: github.ref_name == 'main'

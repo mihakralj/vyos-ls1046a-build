@@ -256,6 +256,7 @@ service {
         }
     }
     ssh {
+        disable-password-authentication
         cipher chacha20-poly1305@openssh.com
         cipher aes256-gcm@openssh.com
         cipher aes128-gcm@openssh.com

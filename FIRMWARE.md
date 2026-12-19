@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # How-To: Update Boot Firmware on the LS1046A Router
 
 Official Mono firmware releases and baseline flashing notes live in the [Mono Gateway Development Kit firmware guide](https://docs.mono.si/gateway-development-kit/flashing-firmware). This guide explains how firmware partitions map onto the board, why VyOS cares about what sits in `mtd2` and `mtd3`, and how to update both flash chips without locking yourself out.
@@ -111,11 +113,11 @@ To enter the RAM-resident Recovery Linux shell from either boot flash:
 
 ### 2.3.3 Custom DNS 101
 
-If configuring a static IP in Recovery Linux or running behind a local resolver (such as Pi-hole at `192.168.1.254`), append a nameserver line to `/etc/resolv.conf` and test resolution before calling `firmware update`:
+If configuring a static IP in Recovery Linux or running behind a local resolver (such as Pi-hole at `198.18.41.16`), append a nameserver line to `/etc/resolv.conf` and test resolution before calling `firmware update`:
 
 ```bash
 cat /etc/resolv.conf
-echo 'nameserver 192.168.1.254' >> /etc/resolv.conf
+echo 'nameserver 198.18.41.16' >> /etc/resolv.conf
 nslookup firmware.mono.si
 ```
 
@@ -234,7 +236,7 @@ Follow the exact ping-pong sequence in [`§3.3`](#33-normal-method-using-firmwar
 firmware update --usb --preserve-env
 
 # From a local HTTP/TFTP server on your bench LAN:
-firmware update --url http://192.168.1.10:8000/ --preserve-env
+firmware update --url http://198.18.41.132:8000/ --preserve-env
 
 # From files already copied into /tmp in Recovery RAM:
 firmware update --from /tmp --preserve-env

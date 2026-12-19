@@ -1,4 +1,4 @@
-# WireGuard matrix `.106` vs `.185` (archived)
+# WireGuard matrix `device-b` vs `device-a` (archived)
 
 Moved unchanged from `plans/ask2-wireguard-matrix-106-vs-185.md` on
 2026-10-15. Completed 2026-10-12/13 measurement record (pre-`tx_lanes=3`

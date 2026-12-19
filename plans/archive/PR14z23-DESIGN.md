@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # PR14z23 — TX-confirmation softirq reduction on silicon HIT path
 
 ## Predecessor
@@ -337,7 +339,7 @@ With HIT-path frames routed through FQ_TYPE_TX_NO_CONFIRM:
    --ref ask20`.
 2. After successful build, download ISO from
    `lxc200:/srv/tftp/iso/latest-ask.iso` and deploy via
-   `add system image http://192.168.1.137:8080/iso/latest-ask.iso`.
+   `add system image http://198.18.41.5:8080/iso/latest-ask.iso`.
 3. Boot installed image as Default.
 4. Capture baseline `cat /proc/interrupts | grep portal` snapshot.
 5. Run `bin/verify-ask-flow-offload.sh DURATION=20 PARALLEL=8`.
@@ -557,11 +559,11 @@ exact upstream trigger is still TBD.  More importantly, knowing the
 trigger no longer matters for the **immediate** unblock — see
 Finding 2.
 
-### Finding 2 — every destroy cascade disrupts 192.168.0.0/16
+### Finding 2 — every destroy cascade disrupts 198.18.0.0/16
 
 Operator-reported (2026-05-24 00:01): every PR14z18 auto-unbind
 event correlates with packet loss / device-level disruption on the
-**management LAN (192.168.0.0/16)** which is on `eth0`/`eth1`/`eth2`
+**management LAN (198.18.0.0/16)** which is on `eth0`/`eth1`/`eth2`
 (RJ45 — FMan MAC5/MAC6/MAC2) — physically separate ports from the
 M2 test plane (`eth3`/`eth4` SFP+ — FMan MAC9/MAC10 on /30 link
 subnets 10.99.1.0/30 and 10.11.1.0/30 with no routing overlap).
@@ -582,7 +584,7 @@ subnets 10.99.1.0/30 and 10.11.1.0/30 with no routing overlap).
 
 Two `ask_hw_port_unbind()` calls per gate run (port 0x10 and 0x11),
 each stalling the FMan classifier long enough for upstream switches
-/ devices on 192.168.x.x to observe ARP/keepalive loss.
+/ devices on the management LAN to observe ARP/keepalive loss.
 
 **This is no longer just an M2 gate noise problem.  It is a
 production safety problem.**  Even if M2 passes one day, an

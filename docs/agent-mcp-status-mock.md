@@ -1,7 +1,9 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # Agent × VyOS MCP — Network Status (mock chat)
 
 > Mock transcript. The agent answers a status request by calling the `vyos` MCP
-> server (`ssh -i ~/.ssh/vyos_key vyos@192.168.1.185 vyos-mcp`), tool
+> server (`ssh -i ~/.ssh/vyos_key vyos@198.18.41.3 vyos-mcp`), tool
 > `vyos_execute_operational_command`, then renders the same data shape as the
 > Mono dashboard.
 
@@ -29,8 +31,8 @@ Collecting live state from the board. Batching independent operational commands 
 Interface    IP Address           S/L   Description
 ---------    ----------           ---   -----------
 eth0         -                    u/D
-eth1         192.168.1.1/24       u/u   lan
-eth2         192.168.30.1/24      u/u   iot
+eth1         198.18.41.53/24       u/u   lan
+eth2         198.18.98.53/24      u/u   iot
 eth3         -                    u/u
 eth4         198.51.100.155/32    u/u   WAN
 pppoe0       198.51.100.155/32    u/u
@@ -55,20 +57,20 @@ eth4   rx/s 142.6 Mbps   tx/s 11.3 Mbps
 
 ```
 IP             MAC                Hostname        Expires
-192.168.1.104  a4:83:e7:2b:19:0c  Gaming-PC       11h 12m
-192.168.1.140  dc:a6:32:44:8f:2e  Living-Room-TV   9h 03m
-192.168.1.156  f0:18:98:1d:77:a1  family-laptop    6h 44m
-192.168.1.181  b8:e6:0c:5a:3f:d2  Alices-iPhone    2h 20m
-192.168.20.44  9e:2f:11:c4:08:5b  (unknown)          30m
+198.18.41.54  a4:83:e7:2b:19:0c  Gaming-PC       11h 12m
+198.18.41.116  dc:a6:32:44:8f:2e  Living-Room-TV   9h 03m
+198.18.41.200  f0:18:98:1d:77:a1  family-laptop    6h 44m
+198.18.41.109  b8:e6:0c:5a:3f:d2  Alices-iPhone    2h 20m
+198.18.236.120  9e:2f:11:c4:08:5b  (unknown)          30m
 ```
 
 🔧 **`vyos_execute_operational_command`** · `{ "path": ["show","firewall"] }` _(+ show system memory/storage, show ipv6 dhcpv6-client, fan-check)_
 
 ```
 Zone    Subnet           Default-Action   Members
-lan     192.168.1.0/24   accept           7 hosts
-guest   192.168.20.0/24  drop (isolated)  2 hosts
-iot     192.168.30.0/24  drop (isolated)  3 hosts
+lan     198.18.41.0/24   accept           7 hosts
+guest   198.18.236.0/24  drop (isolated)  2 hosts
+iot     198.18.98.0/24  drop (isolated)  3 hosts
 mem: 41% of 8GB ECC   storage: 22% of 32GB   temp: 52C   fan: 1980 rpm
 ```
 
@@ -78,7 +80,7 @@ All sections collected. Here is the status report.
 
 ## Your network is **healthy** ✅
 
-_source: vyos-mcp @ 192.168.1.185 · live_
+_source: vyos-mcp @ 198.18.41.3 · live_
 
 | Internet | Security | Load (1m) | Uptime |
 |---|---|---|---|
@@ -129,19 +131,19 @@ _source: vyos-mcp @ 192.168.1.185 · live_
 
 | Zone | Subnet | DHCP range | Policy | Hosts |
 |---|---|---|---|---|
-| lan | 192.168.1.0/24 | .100–.200 | accept | 7 |
-| guest | 192.168.20.0/24 | .100–.150 | isolated | 2 |
-| iot | 192.168.30.0/24 | .100–.180 | isolated | 3 |
+| lan | 198.18.41.0/24 | .100–.200 | accept | 7 |
+| guest | 198.18.236.0/24 | .100–.150 | isolated | 2 |
+| iot | 198.18.98.0/24 | .100–.180 | isolated | 3 |
 
 ### 📶 DHCP leases — 5 active
 
 | Device | MAC | IP | Expires |
 |---|---|---|---|
-| Gaming PC | a4:83:e7:2b:19:0c | 192.168.1.104 | 11h 12m |
-| Living Room TV | dc:a6:32:44:8f:2e | 192.168.1.140 | 9h 03m |
-| family-laptop | f0:18:98:1d:77:a1 | 192.168.1.156 | 6h 44m |
-| Alice's iPhone | b8:e6:0c:5a:3f:d2 | 192.168.1.181 | 2h 20m |
-| _Unknown device_ | 9e:2f:11:c4:08:5b | 192.168.20.44 | 30m |
+| Gaming PC | a4:83:e7:2b:19:0c | 198.18.41.54 | 11h 12m |
+| Living Room TV | dc:a6:32:44:8f:2e | 198.18.41.116 | 9h 03m |
+| family-laptop | f0:18:98:1d:77:a1 | 198.18.41.200 | 6h 44m |
+| Alice's iPhone | b8:e6:0c:5a:3f:d2 | 198.18.41.109 | 2h 20m |
+| _Unknown device_ | 9e:2f:11:c4:08:5b | 198.18.236.120 | 30m |
 
 ### ⚪ Not available on VyOS
 

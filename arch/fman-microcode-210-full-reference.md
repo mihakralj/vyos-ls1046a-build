@@ -688,9 +688,9 @@ flowchart TD
 - **Root Cause**: Hardware offload allocation ($S0 \to S1$) claims MURAM nodes, scheme slots, and hash tables. The FMan controller has no autonomous garbage collector.
 - **Driver Rule**: The teardown path ($S1 \to S0$) must execute the exact reverse sequence: unbind schemes, zero Action Descriptors, free MURAM pools, and restore default RSS distribution.
 
-### 6.5 The .185 Destination-Port-Only Anomaly & Effective Compare Window Resolution
+### 6.5 The device-a Destination-Port-Only Anomaly & Effective Compare Window Resolution
 
-During silicon verification on board `.185` (image `2026.09.05-1642-rolling`, commit `df271fb0`), ethtool ntuple rules installed on the CC tree (`patch 0109`/`0193`) exhibited an apparent trailing-window anomaly where only destination port (row bytes 12–13) filtered frames, while SIP, DIP, and PROTO appeared ignored.
+During silicon verification on board `device-a` (image `2026.09.05-1642-rolling`, commit `df271fb0`), ethtool ntuple rules installed on the CC tree (`patch 0109`/`0193`) exhibited an apparent trailing-window anomaly where only destination port (row bytes 12–13) filtered frames, while SIP, DIP, and PROTO appeared ignored.
 
 Execution of the offline Island 1 trace emulator ([`decomp/tools/trace-island1-walker.py`](file:///mnt/builds/vyos-ls1046a-build/decomp/tools/trace-island1-walker.py)) across microcode instructions `w1609`–`w1650` definitively resolves the root cause:
 
@@ -702,7 +702,7 @@ flowchart TD
         W1641 --> W1646["unit.config & keycmp.run<br/><b>Hardware compares all 14 bytes [0..13]</b>"]
     end
 
-    subgraph RootCauseMatrix ["Root Cause Isolation on .185"]
+    subgraph RootCauseMatrix ["Root Cause Isolation on device-a"]
         W1646 --> TEST_KS{"Was IC_KS Undersized (e.g. 2)?"}
         TEST_KS -- "Tested" --> RES_KS["<b>Disproven:</b> IC_KS=2 compares bytes [0..1]<br/>(PORT_ID + SIP[0]), NOT DPORT!"]
         

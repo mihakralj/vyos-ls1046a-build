@@ -36,7 +36,7 @@ import pytest_asyncio
 
 from ask_orch.client import Agent
 from ask_orch.uart import Console
-from _topology import TARGET_LAN_IF, TARGET_WAN_IF, lan_run, lan_run_python
+from _topology import TARGET_LAN_IF, TARGET_WAN_IF, lan_run, lan_run_python, wan_bind_address
 from _flowtable_rig import (artifact_dir, WAN_IP, command, console_command, console_json)
 from _flowtable_qos import (PORT, admit, lan_start, lan_stop, offload)
 
@@ -266,7 +266,7 @@ def paced(destination, port, rate, seconds, *, tag=b"ASK-sec", payload_size=512)
     the echoes as they come back and for half a second after."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind((WAN_IP, port))
+    sock.bind((wan_bind_address(WAN_IP), port))
     sock.setblocking(False)
     filler = b"." * (payload_size - len(tag) - 8)
     sent = echoed = 0

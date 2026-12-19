@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # FDO (formerly ASK2) vs NXP ASK: current parity evidence
 
 **Full feature parity is not reached.** The authoritative gap
@@ -10,9 +12,9 @@ backlog. Completed and provisional single-run tables were moved verbatim to
 
 These are source observations from the CDX reference tree at `26cbe25e`,
 not live dumps from `mono-1.7.2`. The historical OpenWrt and OPNsense runs
-below cannot prove these paths: DUT2 now runs FDO. The release capability
+below cannot prove these paths: device B now runs FDO. The release capability
 map follows in the next section. P0-7 stays open only for live capture
-evidence: no board runs a vendor stack, because DUT2 ran NXP ASK 1.7.1
+evidence: no board runs a vendor stack, because device B ran NXP ASK 1.7.1
 until it was reinstalled with FDO, so every capture proof below is still
 source-only.
 C paths below are relative to `kernel/flavors/ask/sources/cdx/cdx-5.03.1/`;
@@ -82,19 +84,19 @@ documents transport mode and `nat64.md` an encoder proved by a test client;
 §1.2 excludes Wi-Fi, which the vendor delivers for egress. Transit ESP, GRE,
 IPIP and 6in4 have no §1.2 row.
 
-## Historical `.106` rig: OPNsense
+## Historical `device-b` rig: OPNsense
 
-On 2026-10-16, `.106` ran OPNsense 26.7.7 on the custom
+On 2026-10-16, `device-b` ran OPNsense 26.7.7 on the custom
 FreeBSD 15.1-RELEASE-p4 `MONO-GATEWAY` kernel, not the OpenWrt image used
 in the completed campaign below. CDX/FCI/auto_bridge and CMM were present.
 Keep future OPNsense measurements separate from the historical OpenWrt
 baseline; loaded modules alone do not prove hardware forwarding.
-On 2026-10-18 the vendor updated `.106` to `mono-gateway` 26.7.7_8; the
+On 2026-10-18 the vendor updated `device-b` to `mono-gateway` 26.7.7_8; the
 OPNsense results are the [26.7.7_8 battery](#opnsense-106-full-battery-on-2677_8-2026-10-18).
 
 The test interfaces are saved in OPNsense `/conf/config.xml`, including
-IP Alias virtual addresses for the harness's pinned `.185` gateways.
-Native `.106` addresses remain available on each subnet.
+IP Alias virtual addresses for the harness's pinned `device-a` gateways.
+Native `device-b` addresses remain available on each subnet.
 
 | Rig connection | OPNsense interface | IPv4 addresses (/24) | IPv6 addresses (/64) |
 |---|---|---|---|
@@ -104,12 +106,12 @@ Native `.106` addresses remain available on each subnet.
 | Same link, VLAN 20 | `vlan02` (`opt4`), parent `dtsec4` | `10.99.20.106`, `10.99.20.185` | `fd99:20::106`, `fd99:20::185` |
 
 Both physical links are active at 10G, MTU 1500. Management remains
-`192.168.1.106/16` on `dtsec0`, default gateway `192.168.1.1`; management
+`198.18.41.128/16` on `dtsec0`, default gateway `198.18.41.53`; management
 and WAN configuration were unchanged. IPv4 and IPv6 forwarding are enabled.
 The Dell addresses, routes and source-policy tables were already correct
-and were not changed; `.185` remains on the Dells' other X710 ports in the
+and were not changed; `device-a` remains on the Dells' other X710 ports in the
 root namespace. Do not merge the namespaces: the pinned gateways overlap.
-The pre-change backup is `/conf/backup/pre-testrig-20261016.xml` on `.106`.
+The pre-change backup is `/conf/backup/pre-testrig-20261016.xml` on `device-b`.
 
 Connectivity acceptance: all six paths (plain, VLAN-to-VLAN, VLAN-to-plain,
 each IPv4/IPv6) passed three-packet pings in both directions with zero loss.
@@ -123,14 +125,14 @@ anchor, which the harness clears and rewrites on every run. The harness copy
 for interface mapping, pf/NAT, CPU sampling and CDX hardware-bypass
 counters. The supplemental campaign below adds runtime-only PPPoE and
 WireGuard test configurations. Bridge tests remain outside its scope.
-Do not run the OpenWrt backend against `.106`.
+Do not run the OpenWrt backend against `device-b`.
 
 ## Completed 10×10 campaign
 
 | Property | Contract |
 |---|---|
-| FDO | `.185`, `2026.10.15-0551-rolling`, `6.18.55-vyos` |
-| NXP ASK | `.106`, `6.12.103` |
+| FDO | `device-a`, `2026.10.15-0551-rolling`, `6.18.55-vyos` |
+| NXP ASK | `device-b`, `6.12.103` |
 | Traffic | dell1 `.112` → DUT eth3/eth4 → dell2 `.113`, and reverse |
 | Controller | dell2-local systemd unit `testrig-parity-10x10-20261015T2130Z.service`; independent of Azure disconnect |
 | Scope | 16 one-way and 8 bidirectional routed/NAT/VLAN cells |
@@ -220,7 +222,7 @@ one-way deficits are extremely small (0.002–0.007%); they remain FAIL by
 contract and need follow-up rather than being reclassified as ties.
 
 One excluded non-HW pair accounts for the campaign's `COMPLETE_WITH_ISSUES`
-status. In round 5, FDO `.185` bidirectional NAT44 was `PARTIAL` at
+status. In round 5, FDO `device-a` bidirectional NAT44 was `PARTIAL` at
 13.898 Gbit/s, with `hw_ratio=0.79`, DUT busy 29.7%, softirq 28.9%, and
 118,142 retransmits. The run returned successfully but was not a complete
 hardware-forwarded pair, so NAT44 bidirectional has 9 valid pairs. No cause
@@ -236,21 +238,21 @@ campaign did not exercise policy routing.
 The `2026.10.16-2149-rolling` release changed the FDO forwarding path after
 `0551` (`dfe66471`, `2946a038`, `e9bed698`, `ae98749c`), so the FDO side of
 the 10×10 campaign was repeated. The OpenWrt side cannot be repeated because
-`.106` now runs OPNsense.
+`device-b` now runs OPNsense.
 
 | Property | Contract |
 |---|---|
-| FDO | `.185`, `2026.10.16-2012-rolling` (same code as the `2149` release), `6.18.55-vyos`, up 2 h 51 m at start; no cold boot before the run |
+| FDO | `device-a`, `2026.10.16-2012-rolling` (same code as the `2149` release), `6.18.55-vyos`, up 2 h 51 m at start; no cold boot before the run |
 | Protocol | Same 24 cells, 30 s, iperf3 `-Z -P8`, steady from 10 s, `SAMPLE=0`, 10 rounds, same cell order; single board (no pairing) |
 | Harness | `testrig-offload-quick.sh` sha256 `c863d424…e1795d588`, byte-identical to the `0551` campaign copy |
-| Controller | dell2-local systemd unit `testrig-ask2-10x10-2149`, `ask2-campaign.py` (the `0551` controller with `.106` removed; ASK2 in this historical record = FDO) |
+| Controller | dell2-local systemd unit `testrig-ask2-10x10-2149`, `ask2-campaign.py` (the `0551` controller with `device-b` removed; ASK2 in this historical record = FDO) |
 | Output | dell2 `~/testrig/campaigns/ask2-10x10-2149-20261017T0000Z/`; `compare.py` → `compare.csv`/`compare.json` (ASK2 in this historical record = FDO) |
 | Final state | 240/240 attempts, all HW, 0 issues; 2026-10-16 23:58:46 → 2026-10-17 02:51:20 UTC; `COMPLETE` |
-| Post-run | `fdo-check` 36/36, no kernel errors; `.185` controls (addresses, MTU, link state) identical before and after |
+| Post-run | `fdo-check` 36/36, no kernel errors; `device-a` controls (addresses, MTU, link state) identical before and after |
 
-`Δ0551` is the new mean minus the `0551` `.185` mean. Its 95% interval is an
+`Δ0551` is the new mean minus the `0551` `device-a` mean. Its 95% interval is an
 unpaired bootstrap, because the runs are on different days. `ΔOWRT` uses the
-historical OpenWrt `.106` mean (all 10 HW runs). That makes the strict-mean
+historical OpenWrt `device-b` mean (all 10 HW runs). That makes the strict-mean
 verdict a cross-day, unpaired comparison: valid for spotting regressions, but
 weaker than the paired `0551` verdicts above.
 
@@ -344,7 +346,7 @@ VLAN↔port IPv6 as independent vendor-gap investigations.
 
 **2026-10-18 raw-data follow-up (analysis only; no new campaign):**
 
-- For VLAN-translate IPv4 3→4, the historical NXP `.106` series has one
+- For VLAN-translate IPv4 3→4, the historical NXP `device-b` series has one
   9.376 Gbit/s run and nine runs from 9.256–9.262. FDO was tightly clustered
   at 9.256–9.260 on `0551` and 9.253–9.262 on `2149`; every run was hardware
   verified. The strict-mean deficit is therefore dominated by one NXP upper
@@ -362,11 +364,11 @@ VLAN↔port IPv6 as independent vendor-gap investigations.
   installed DUT is the `2012` image carrying the `2149` code; no image was
   installed or switched during this follow-up.
 
-## OPNsense `.106` 10-run campaign (2026-10-16)
+## OPNsense `device-b` 10-run campaign (2026-10-16)
 
 | Property | Contract |
 |---|---|
-| Board | `.106`, OPNsense 26.7.7, FreeBSD 15.1-RELEASE-p4 `MONO-GATEWAY`, CDX `5.03.1-fbsd`, pf + CMM |
+| Board | `device-b`, OPNsense 26.7.7, FreeBSD 15.1-RELEASE-p4 `MONO-GATEWAY`, CDX `5.03.1-fbsd`, pf + CMM |
 | Protocol | Same 24 cells, 30 s, iperf3 `-Z -P8`, steady from 10 s, 10 rounds; single board (no pairing) |
 | Controller | dell2-local systemd unit `opns-parity.service`, `opns-campaign.py`; harness `testrig-offload-quick-opns.sh` sha256 `feb7b48d…24824ce` |
 | Output | dell2 `~/testrig/campaigns/opns-10x10-20261016T0643Z/` |
@@ -545,7 +547,7 @@ all hosts, and post-test IPv4/IPv6 forwarding pings both had zero loss.
 Superseded for OPNS by the [26.7.7_8 summary](#three-way-summary-2026-10-18-2677_8);
 kept as the first OPNS session.
 
-OWRT = OpenWrt NXP ASK `.106` and VyOS = FDO `.185`, both from the 10×10
+OWRT = OpenWrt NXP ASK `device-b` and VyOS = FDO `device-a`, both from the 10×10
 campaign above. OPNS = this campaign and its supplements. Verdicts in the
 detailed tables compare VyOS against OWRT under the strict mean rule;
 OPNS is unpaired context, not a verdict input. Rows
@@ -598,7 +600,7 @@ runs landed on the upper MSS step
 routed and NAT reach ~16 Gbit/s, VLAN translate 13.3/14.1, and VLAN↔port
 11.4. In those cells DUT busy is 13–23%, against ≤2.4% one-way.
 
-## OPNsense `.106` full battery on 26.7.7_8 (2026-10-18)
+## OPNsense `device-b` full battery on 26.7.7_8 (2026-10-18)
 
 The vendor shipped `mono-gateway` 26.7.7_8, so the whole OPNS protocol was
 repeated on it. Per-run dtsec RX error capture was added, and the
@@ -606,7 +608,7 @@ supplements got more repetitions.
 
 | Property | Contract |
 |---|---|
-| Board | `.106`, OPNsense 26.7.7, `mono-gateway` 26.7.7_8 (installed 2026-10-18 16:46 UTC), kernel `mono-gateway-dev-n283733-28b84252869b`, pf + CMM (`cmm -d 1`). The 2026-10-16 campaign ran 26.7.7_4, kernel `n283731-4bfb3641e7b5` |
+| Board | `device-b`, OPNsense 26.7.7, `mono-gateway` 26.7.7_8 (installed 2026-10-18 16:46 UTC), kernel `mono-gateway-dev-n283733-28b84252869b`, pf + CMM (`cmm -d 1`). The 2026-10-16 campaign ran 26.7.7_4, kernel `n283731-4bfb3641e7b5` |
 | Boot state | Soft reboot about 4 min before the start; no cold power cycle was available. Up 3 min at the start with 0 CDX connections. The 2026-10-16 run started at 47 min uptime with 34 active connections |
 | 10×10 | Same 24 cells, order, 30 s, iperf3 `-Z -P8`, steady from 10 s, `SAMPLE=0`, 10 rounds. Adds per-run `netstat -I dtsec3/dtsec4 -bdn` deltas of `Ipkts`/`Ierrs` (`rx_pkts3`, `rx_errs3`, `rx_pkts4`, `rx_errs4` in `measurements.csv`) |
 | Supplements | NAT across VLANs, v4/v6 × 10. Native OPNsense PPPoE (`pppoe0`/`opt5`, mpd5 generated by `interface_ppps_configure`) decap/encap v4/v6 × 10, with the `pppoe0` pass rules re-checked before each rep. WireGuard: 12 cells × 3 fresh tunnels. 64 B: 3 independent runs, each with a 10-step search, 3 confirmations, 3 fixed-rate trials near 3.14 Mpps and 3 floods |
@@ -620,7 +622,7 @@ supplements got more repetitions.
 Δ is the 26.7.7_8 mean minus the 26.7.7_4 mean, with an unpaired bootstrap
 95% interval. For bidir VLAN translate IPv4 and VLAN↔port IPv4, the
 26.7.7_4 mean uses rounds 1–9 (the HW runs). ΔOWRT and ΔVyOS are against
-the 10×10 campaign's `.106` OpenWrt and `.185` `0551` means. "Upper" counts
+the 10×10 campaign's `device-b` OpenWrt and `device-a` `0551` means. "Upper" counts
 one-way runs on the upper TCP rate step (more than 0.06 above the cell
 minimum). RX errors is the mean of
 (`Ierrs3`+`Ierrs4`)/(`Ipkts3`+`Ipkts4`) per run.
@@ -809,13 +811,13 @@ two builds and two boots, with 10 runs per cell except WireGuard (3).
 - **The bidirectional gap and the 64 B capacity** reproduced within 1%
   across sessions. They are the defensible OPNS results.
 - **What is missing:** a cold boot, and a same-session paired run against
-  `.185`. OWRT can no longer be re-run.
+  `device-a`. OWRT can no longer be re-run.
 
 ## vlan-port bidirectional ceiling: root cause and adaptive alignment (2026-11-08)
 
 The vlan-port bidirectional cell was the one flow type below the ~18 Gbit/s two-way level on both FDO and the vendor stack (FDO 13.1 / 13.0 Gbit/s on image `2026.11.07-2039`, every one-way cell at line rate). It is an FMan alignment limit, not a VLAN opcode cost.
 
-**Measurement (`.185`, image `2026.11.07-2039-rolling`, cold boot).** Two concurrent one-way `iperf3 -P8` flows with mEMAC counter deltas (MAC9 `0x1af0000`, MAC10 `0x1af2000`; `rdrp` at +0x158, `rerr` +0x138, pause `rxpf`/`txpf` +0x118/+0x218):
+**Measurement (`device-a`, image `2026.11.07-2039-rolling`, cold boot).** Two concurrent one-way `iperf3 -P8` flows with mEMAC counter deltas (MAC9 `0x1af0000`, MAC10 `0x1af2000`; `rdrp` at +0x158, `rerr` +0x138, pause `rxpf`/`txpf` +0x118/+0x218):
 
 | Flows | Gbit/s | `rdrp` eth3 / eth4 |
 |---|---|---|

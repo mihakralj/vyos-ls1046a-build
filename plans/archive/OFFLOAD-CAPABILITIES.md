@@ -1,5 +1,7 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK2 Offloading Capabilities — Silicon-Verified
-**2026-08-05 · dpaa1 branch · Board B (.185) kernel 6.18.38-vyos · Version 2.1**
+**2026-08-05 · dpaa1 branch · Board B (device-a) kernel 6.18.38-vyos · Version 2.1**
 
 This document is the living inventory of silicon-verified offload capabilities for
 the Mono Gateway DK LS1046A board (NXP 210.10.1 microcode). Every entry was
@@ -12,7 +14,7 @@ exercised on real hardware and the test traffic walked the FMan datapath.
 > builder was fixed to the vendor's 14-byte PORT_ID-prefixed `union dpa_key` (`EKFC 0x801C0006`).
 > (2) "CC-tree shipping" was never implemented in `ask.ko` (CR-007, `dd364494`) and its `cc_test`
 > harness is architecturally broken (F-159–F-162: five vendor-verified register fixes, RX-silent
-> within 17–30 frames vs `.106` vendor stack's 400+; `cc_test` to be retired).
+> within 17–30 frames vs `device-b` vendor stack's 400+; `cc_test` to be retired).
 > (3) The F-163 live test was byte-correct but MISSed because the engage path never pointed the
 > port at the built chain (F-165, commit `e4f23948`) — the corrected chain has never been genuinely
 > exercised; retest = `plans/ASK2-MASTER-PLAN.md` T-M3-R. (4) M5's 10.259 Gbps is under
@@ -72,7 +74,7 @@ M3/M5 HIT "PASSED" were false positives (FQID 0x200 ambiguity). M2
 classification (top-N flows) + kernel nf_flowtable (tail) + manip-chain forwarding is the
 *intended* architecture — it is **not implemented in `ask.ko`** (CR-007 deleted the insert path)
 and its `cc_test` hardware harness is **architecturally broken** (F-159–F-162: five vendor-verified
-register fixes, every install RX-silent within 17–30 frames, reboot-required; `.106` vendor stack
+register fixes, every install RX-silent within 17–30 frames, reboot-required; `device-b` vendor stack
 classified 400+ frames in the same session). `cc_test` is to be retired; replacement informed by
 `plans/NXP-106-DEEP-DIVE-PLAN.md` Phase A/C.
 
@@ -169,7 +171,7 @@ M3/M5 HIT "PASSED" were false positives (FQID 0x200 ambiguity). Retest: T-M3-R.
 | `add system image <url>` → eMMC install | `vyos-postinstall` + `grub.py` | `/boot/vyos.env` written; U-Boot `vyos` variable boots eMMC kernel |
 | Post-patch Python fixers (base64-encoded, zero escape collision) | ci-setup-kernel.sh | 5 CI iterations converged; AGENTS.md rule documented |
 | GitHub Actions CI (self-hosted Azure Cobalt 100 ARM64 VM) | `self-hosted-build.yml` | ~7 min warm-cache build; ISO artifact deployed via rsync to lxc200 |
-| ISO published to lxc200 HTTP relay | `rsync` → `/srv/tftp/iso/latest.iso` | Board `add system image http://192.168.1.137:8080/iso/latest.iso` |
+| ISO published to lxc200 HTTP relay | `rsync` → `/srv/tftp/iso/latest.iso` | Board `add system image http://198.18.41.5:8080/iso/latest.iso` |
 
 ---
 

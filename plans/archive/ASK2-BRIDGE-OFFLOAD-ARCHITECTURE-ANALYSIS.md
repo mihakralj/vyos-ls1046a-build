@@ -82,7 +82,7 @@ reading; §2.4 explains why `cmmBrToFF()` belongs to the routed-flow path.
 
 4. **Userspace-driven**: CMM (userspace daemon) reads the bridge FDB and pushes entries to CDX via netlink. CDX installs them into hardware. This is a **control-plane/userspace** model, not a kernel-native model.
 
-5. **Silicon-proven**: Live .106 board scheme 11 (`0xe4000000` = `PORT_ID|MACDST|MACSRC|ETYPE`) carried **1,225,734 packets** — the busiest scheme on the board.
+5. **Silicon-proven**: Live device-b board scheme 11 (`0xe4000000` = `PORT_ID|MACDST|MACSRC|ETYPE`) carried **1,225,734 packets** — the busiest scheme on the board.
 
 **Corrections 2026-10-09 to items 3 and 4.** Item 3 is right that the vendor
 has no switchdev, but the hooks are narrower than "custom chains": the patch

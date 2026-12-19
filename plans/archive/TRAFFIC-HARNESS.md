@@ -1,9 +1,11 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # Traffic Harness — board SFP+ acceptance-gate generator
 **Version 1.0.0** · 2026-06-09
 
 > **SUPERSEDED / historical topology.** This document describes the old
 > LXC CT201/CT202 board-as-gateway harness using `iperf3`; that topology is
-> retired and the project standard is now **iperf2** on the heidi → DUT `.185`
+> retired and the project standard is now **iperf2** on the heidi → DUT `device-a`
 > → HELGA harness. Use **`plans/ASK2-PERFORMANCE-TEST-HARNESS.md`** for all
 > current performance/MTU testing. Kept for historical reference only.
 
@@ -25,7 +27,7 @@ This is the controllable traffic generator that unblocks every remaining functio
 
 ```mermaid
 flowchart LR
-    subgraph HEIDI["heidi (Proxmox, 192.168.1.15) — root via ssh heidi"]
+    subgraph HEIDI["heidi (Proxmox, 198.18.41.63) — root via ssh heidi"]
         CT201["CT201 lxc201<br/>10.99.1.2/30<br/>gw 10.99.1.1<br/>iperf3"]
         CT202["CT202 lxc202<br/>10.11.1.2/29<br/>gw 10.11.1.1<br/>iperf3"]
         VMBR0["vmbr0 (flat L2, untagged)"]
@@ -37,7 +39,7 @@ flowchart LR
     NIC ===|10G| SW["10G switch fabric"]
     SW ===|SFP+| ETH3["board eth3<br/>10.99.1.1/30"]
     SW ===|SFP+| ETH4["board eth4<br/>10.11.1.1/29"]
-    subgraph board["board mono (LS1046A, ssh mono / 192.168.1.190)"]
+    subgraph board["board mono (LS1046A, ssh mono / 198.18.41.188)"]
         ETH3 --> ROUTE["kernel ip_forward=1"] --> ETH4
     end
 ```
@@ -110,5 +112,5 @@ That 4.14 Gbit/s is the software-routing floor; the offload targets (ASK2 M2, DP
 
 ## 7. DO-NOT-DISTURB
 
-- `main` (192.168.1.2) is the production LAN/WAN gateway — never use it as a generator; its 10G ports carry live `192.168.1.0/16` + WAN.
-- `backup` (192.168.1.3) has a 10G leg (`eth1`, 10.11.1.3) on the eth4 subnet and a free SFP+ cage (`eth3`, down) — usable as an optional second endpoint, but single-CPU iperf3 won't reach line rate alone.
+- `main` (198.18.41.90) is the production LAN/WAN gateway — never use it as a generator; its 10G ports carry live `198.18.41.0/16` + WAN.
+- `backup` (198.18.41.127) has a 10G leg (`eth1`, 10.11.1.3) on the eth4 subnet and a free SFP+ cage (`eth3`, down) — usable as an optional second endpoint, but single-CPU iperf3 won't reach line rate alone.

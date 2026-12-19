@@ -1,6 +1,6 @@
 # W3-5 (`G6` / `#25`): Multicast Offload (`REPLICATE_PKT` `0x02`) Specification
 
-**Status: Bounded replication-group model, IPv4/IPv6 multicast MAC derivation, port-down pruning, and `table_full` exhaustion host tests landed; silicon bring-up gated on cold DUT1 (IPv4 routed MFC -> IPv6 routed MFC -> bridge MDB).**
+**Status: Bounded replication-group model, IPv4/IPv6 multicast MAC derivation, port-down pruning, and `table_full` exhaustion host tests landed; silicon bring-up gated on cold device A (IPv4 routed MFC -> IPv6 routed MFC -> bridge MDB).**
 
 ## 1. Architecture & Hard Bounds
 

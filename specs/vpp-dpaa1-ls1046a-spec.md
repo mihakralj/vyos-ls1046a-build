@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # VPP DPAA1 Acceleration Specification for NXP LS1046A (FDO, formerly ASK2, Architecture)
 
 > **Status: draft, partly a design that was never built (updated 2026-12-10).** Shipped: VPP on `eth3`/`eth4` through the `af_xdp` plugin in zero-copy mode (sections 1 to 3 and steps 1, 2 and 4 of 6.2). Not built: the `fdo_cp.so` plugin of sections 4, 6.1 and 7. How to use VPP: [`VPP.md`](../plans/VPP.md). State machine and CLI: [`DUAL-DATAPLANE.md`](../plans/DUAL-DATAPLANE.md); where this document differs, that one is right. FDO offload uses the external hash, not a CC tree.
@@ -211,8 +213,8 @@ vppctl show fdo-cp flows
 *Expected Output:*
 ```
 Active Silicon Offloaded Flows (FMan CC Table):
-[0] 10.100.0.10:443 -> 192.168.1.50:52104 (TCP) | Egress: eth4 | HW Pkts: 8,402,110 | HW Rate: 42,100 pps
-[1] 10.100.0.12:5001 -> 192.168.1.51:5001 (UDP)  | Egress: eth4 | HW Pkts: 1,102,400 | HW Rate: 18,400 pps
+[0] 10.100.0.10:443 -> 198.18.41.88:52104 (TCP) | Egress: eth4 | HW Pkts: 8,402,110 | HW Rate: 42,100 pps
+[1] 10.100.0.12:5001 -> 198.18.41.125:5001 (UDP)  | Egress: eth4 | HW Pkts: 1,102,400 | HW Rate: 18,400 pps
 Total Offloaded Flows: 2 | Total Silicon Switching Rate: 60,500 pps
 ```
 

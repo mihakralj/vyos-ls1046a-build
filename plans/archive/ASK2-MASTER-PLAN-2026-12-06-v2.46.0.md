@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK2 Master Plan
 
 **Version 2.46.0 · 2026-12-06**
@@ -35,12 +37,12 @@ Branch state and boards (updated 2026-12-06):
 | Board / Ref | Image / Revision | Role |
 |---|---|---|
 | `dpaa1` / `main` | `dpaa1` at `7c9f8d71`, `main` at `ef6ef094`; published ISO `2026.12.04-0524-rolling`, Linux `6.18.65-1-vyos`, VPP `25.10.0-65` | Release line. SGMII `#53` lane-reset fix (`08eda472`), non-TCP IPv6 per-address-pair frag guard (`8fd38128`) and standalone rig harnesses (`4936f307`) landed after `2026.12.04-0524-rolling` and await the next release candidate |
-| `.185` (DUT1) | ASK2 VyOS rolling (`6.18.65-1-vyos`) | Primary ASK2 rig DUT on the generators' root-namespace ports (`eth3`/`eth4`); `eth0` management |
-| `.106` (DUT2) | Mono OpenWrt `25.12.6` + vendor NXP ASK (`6.12.118`) | Live vendor ASK reference DUT on the generators' `n106` ports |
+| `device-a` (device A) | ASK2 VyOS rolling (`6.18.65-1-vyos`) | Primary ASK2 rig DUT on the generators' root-namespace ports (`eth3`/`eth4`); `eth0` management |
+| `device-b` (device B) | Mono OpenWrt `25.12.6` + vendor NXP ASK (`6.12.118`) | Live vendor ASK reference DUT on the generators' `n106` ports |
 
 Dell1 `.112` and dell2 `.113` drive `eth3`/`eth4`. Both DUTs carry the same rig
 addresses, so run a test against one DUT at a time; `pppoe10` works only on
-`.185` (the PPPoE server listens on the root-namespace port).
+`device-a` (the PPPoE server listens on the root-namespace port).
 
 **Shipped since the 2026-11-27 baseline:**
 - `F-332` 4-core KeyGen RSS on ehash MISS + per-port TCP RSS punt, `F-333`
@@ -85,11 +87,11 @@ forward in software. Vendor source support is not a live benchmark.
 | IPsec ESP | **OPEN:** Full FMan→CAAM→FMan (Tier 2) or `dpaa_steer`→CAAM QI (Tier 1.5) path absent; SA lifecycle, v4/v6 tunnel mode, supported suites, NAT-T, ESN/anti-replay, rekey/expiry, encrypted fragmentation, SEC rate control, and VyOS strongSwan `hw_offload` integration | T-M6-4 / G9 / T-OA-C2; IPsec plan |
 | Multicast | **OPEN:** IPv4/IPv6 routed multicast and MDB-owned replication absent | T-M6-MC / G6 |
 | Bridge | **OPEN TAIL:** B7b access↔trunk (`1e845e2d`), G5b mixed-profile IRB (`F-324`) and `F-325` closed on silicon. Remaining: PPPoE-session bridging, B7b paired parity/capacity, and QinQ | T-M6-2; bridge plan |
-| Multi-table dispatch | **OPEN CONSUMER:** Kernel G4 (`F-323`) and G5b ETH-HXS coexistence (`F-324`) closed on `.185` (byte-exact `pcd-snapshot` S1→S0, 0 extra MURAM). Remaining: G9 ESP class consumer and full routed+VLAN+PPPoE+bridge soak | T-M6-DISPATCH / G4 |
+| Multi-table dispatch | **OPEN CONSUMER:** Kernel G4 (`F-323`) and G5b ETH-HXS coexistence (`F-324`) closed on `device-a` (byte-exact `pcd-snapshot` S1→S0, 0 extra MURAM). Remaining: G9 ESP class consumer and full routed+VLAN+PPPoE+bridge soak | T-M6-DISPATCH / G4 |
 | VLAN | **OPEN:** QinQ/802.1ad/stacked tags and DSCP→PCP absent; routed PCP≠0 fallback needs board proof | T-M6-VLAN2 / G12 |
 | PPPoE | **OPEN TAIL:** Encap/decap, MTU-shrink fragmentation and over-VLAN quick gate (G2) closed. Remaining: relay, 10,000-cycle soak, pool exhaustion and paired parity | T-M6-SP4 / G2; PPPoE plan |
 | Tunnels | **OPEN:** 6in4 and 4in6 absent; other modes require vendor datapath proof before scope expansion | T-M6-SP5 / G11 |
-| QoS | **CLOSED** (Phases 0–3, 4a+A460, A458, 5a WRED, 5b WBFS, 11-bit rate bounds `63f84dd2`, and VyOS CLI `vyos-1x-061` + `25351a66` all PASS on `.185`). Optional deferred follow-up: Phase 4b (`QM_EXPT_RATE` / `PREEMPT_POLICE_PKT`) | `ASK2-QOS-CEETM-PLAN.md` |
+| QoS | **CLOSED** (Phases 0–3, 4a+A460, A458, 5a WRED, 5b WBFS, 11-bit rate bounds `63f84dd2`, and VyOS CLI `vyos-1x-061` + `25351a66` all PASS on `device-a`). Optional deferred follow-up: Phase 4b (`QM_EXPT_RATE` / `PREEMPT_POLICE_PKT`) | `ASK2-QOS-CEETM-PLAN.md` |
 | Parser safety | **MOSTLY CLOSED:** F-266 TCP FIN/RST + NAT44 FIN, A14 TTL/hlim 0/1, and `F-334` IPv4 options / IPv6 Hop-by-Hop punts closed. Remaining: IKE/NAT-T control separation for G9 | T-M6-SP3 |
 | Fragments | **OPEN POLICY GATE:** Generic fragment-flow acceleration absent; MTU-shrink fragmentation does not implement reassembly | T-M6-FR (software policy gate, not an assumed vendor gap) |
 
@@ -190,7 +192,7 @@ under §6.
 | 2 | **Open safety tails** (G3/G7 tails, IPv6 frag-ID check, wedges D4) | **Core G3, T1–T6, G7 Track 0, WGFP 600 s soak CLOSED.** Remaining: G3 request-to-containment leakage measurement, failed-delete fault test and restart persistence (§3.1.1); 2-flow silicon check for `8fd38128` IPv6 frag-ID guard; root-cause IPsec NAT-T/IPv6/frag-ESP DPAA wedge and 1-in-57 WGFP spread+P6 FMan wedge (T-OA-D4, §5). |
 | 3 | **Existing-path acceptance tails** | **16×6 matrix, Dual-TRex NDR/PDR, flow scaling, NAT44 FIN, R4, G8, G10 QoS, telemetry Phase 1-A/IPFIX, and T3871 upgrade CLOSED.** Remaining: PPPoE A8 (10k-cycle soak, pool exhaustion, paired parity), T-M6-A4 fault injection, bridge B2/capacity/B7b parity, 5-port eth0/eth1/eth2 hardening (§4.2), T3871 fresh-USB-install check, and full jumbo acceptance (`ASK2-JUMBO-MTU-PLAN.md`). |
 | 4 | **Dataplane parity & head-to-head evidence** (§4.10 Milestone 2: C, F1, G2) | Complete vendor-scope matrix (`T-OA-C1`); implement inline IPsec (`T-OA-C2` / G9: Tier 1.5 `dpaa_steer`+CAAM QI or Tier 2 FMan→CAAM→FMan + strongSwan `hw_offload`) after D4; close remaining §1.2 gaps (`T-OA-C3`: G6 multicast, G11 tunnels, G12 QinQ/DSCP→PCP, PPPoE relay, T-M6-FR) per C1 scope; run same-rig head-to-head campaign against `we-are-mono/vyos` ISO (`T-OA-F1`). |
-| 5 | **VPP zero-copy lead** (§4.5; §4.10 Milestone 3: E1–E3) | Independent track. P2 (`4023`) and P4 (`4024`) verified on DUT2. Complete P5 per-NAPI batched flush (`>=3.0 Gbit/s` + TRex S2 NDR), P6 multi-worker decision, and P7 `vyos-1x-010` fold + cold-boot CI ISO gate. |
+| 5 | **VPP zero-copy lead** (§4.5; §4.10 Milestone 3: E1–E3) | Independent track. P2 (`4023`) and P4 (`4024`) verified on device B. Complete P5 per-NAPI batched flush (`>=3.0 Gbit/s` + TRex S2 NDR), P6 multi-worker decision, and P7 `vyos-1x-010` fold + cold-boot CI ISO gate. |
 | 6 | **Consolidation, scaling & optional breadth** (§4.3, §4.7, §4.8) | Phase 2 source cleanup (`ask_vlan_cc.c` residual shims, fixup folding, boot key selftest `-EPROTO`), remaining `ASK2-FLOW-SCALING-PLAN.md` fast-admission work, optional G7 Track 1/2 Suricata shunting (after §3.1.1 contract), optional G10 Phase 4b (`QM_EXPT_RATE`), and deferred R&D edge channel (`ASK2-EDGE-CHANNEL-PROPOSAL.md`). |
 
 ### 3.1 Vendor-gap status and dependency map
@@ -216,12 +218,12 @@ flowchart TD
 | G2 | PPPoE over VLAN (`F-272`) | **Quick HW gate CLOSED** (`9.20–9.34 Gbit/s`) | Paired parity, 10k-cycle soak, pool exhaustion, relay (`ASK2-PPPOE-OFFLOAD-PLAN.md`) |
 | G3 | R11 dependency retirement + `ASK_CMD_FLUSH_FLOWS` NAT-preserving SW+HW revocation (`943610c1`, patch `155`) | **Core wire-level CLOSED** (`0/0` stale wire pkts on blackhole, `a14-neigh` PASS, MTU/MAC/rule PASS) | Leakage measurement, failed-delete fault test, restart persistence (§3.1.1) |
 | G4 | Multi-table per-port dispatch (`F-323`: top-down secondary schemes `31` down, CCOBASE rows `1..3`, 0 extra MURAM) | **Kernel + G5b CLOSED** (`ff05607c`, byte-exact S1→S0) | G9 ESP class consumer and full routed+VLAN+PPPoE+bridge soak |
-| G5 | Bridge IRB (G5a routed→`br0`, G5b full mixed-profile IRB `F-324` + `irb_mixed_profile=1`, `F-325` `fman_memac` allmulti fix) | **G5a + G5b + F-325 CLOSED** on `.185` | PPPoE-session bridging, B7b paired parity/capacity (`ASK2-BRIDGE-OFFLOAD-PLAN.md`) |
+| G5 | Bridge IRB (G5a routed→`br0`, G5b full mixed-profile IRB `F-324` + `irb_mixed_profile=1`, `F-325` `fman_memac` allmulti fix) | **G5a + G5b + F-325 CLOSED** on `device-a` | PPPoE-session bridging, B7b paired parity/capacity (`ASK2-BRIDGE-OFFLOAD-PLAN.md`) |
 | G6 | Multicast (IPv4/IPv6 routed MFC + MDB-owned replication) | **OPEN** | Per-stream learning, separate table/ageing, MAC `01:00:5e`/`33:33`, join/leave/retire + replication count (`T-M6-MC`) |
 | G7 | Suricata inspection guard (Track 0) & optional flow shunting (Track 1/2) | **Track 0 CLOSED** (`vyos-1x-062`, live `A1–A3`/`B1–B3` PASS) | Track 1/2 disabled until E1 + explicit approval/revocation contract (`ASK2-SURICATA-OFFLOAD-PLAN.md`) |
 | G8 | R9 admission budget (`ask.max_flows` default `262144`) | **CLOSED** (`2026-11-25`, 0 evictions on overflow) | Kept under `T-OA-G2` scaling gate |
 | G9 | Inline IPsec ESP (AES-CBC-SHA256 first; GCM refused for CAAM A24a) | **OPEN** (blocked on `T-OA-D4` wedge) | Tier 1.5 (`dpaa_steer`+CAAM QI) vs Tier 2 (`FMan→CAAM→FMan`) + strongSwan `hw_offload` (`T-OA-C2`, `ASK2-IPSEC-OFFLOAD-PLAN.md`) |
-| G10 | CEETM QoS Phases 0–3, 4a+A460, A458, 5a WRED, 5b WBFS, 11-bit rate bounds (`63f84dd2`) + VyOS CLI (`vyos-1x-061` + `25351a66`) | **CLOSED** on `.185` | Optional deferred: Phase 4b (`QM_EXPT_RATE` / `PREEMPT_POLICE_PKT`); kept under `T-OA-G1`/`G2` |
+| G10 | CEETM QoS Phases 0–3, 4a+A460, A458, 5a WRED, 5b WBFS, 11-bit rate bounds (`63f84dd2`) + VyOS CLI (`vyos-1x-061` + `25351a66`) | **CLOSED** on `device-a` | Optional deferred: Phase 4b (`QM_EXPT_RATE` / `PREEMPT_POLICE_PKT`); kept under `T-OA-G1`/`G2` |
 | G11 | Tunnels 6in4 and 4in6 | **OPEN** (conditional on `T-OA-C1`) | Encap/decap wire bytes, TTL/hlim, route/neigh, fallback (`T-M6-SP5`) |
 | G12 | QinQ / 802.1ad and DSCP→PCP | **OPEN** (conditional on `T-OA-C1`) | Stacked-tag wire capture + HW hit; routed PCP≠0 fallback proof (`T-M6-VLAN2`) |
 | G13 | R7 step 2 degraded mode (auto disengage/re-engage on sync timeout) | **DEFERRED** | Only if F-271 counters show a recoverable sync-timeout class |
@@ -291,7 +293,7 @@ flowchart TD
 
 ### 4.1 Measurement and correctness
 
-- **Vendor comparison (`T-OA-F1`):** `.106` OpenWrt reference comparison is
+- **Vendor comparison (`T-OA-F1`):** `device-b` OpenWrt reference comparison is
   complete in `benchmarks.md` and `benchmarks/mono-gateway-performance.csv`.
   The remaining head-to-head comparison is same-rig against the published
   `we-are-mono/vyos` ISO (`T-OA-F1`). Preserve raw data; no jitter or outlier
@@ -310,7 +312,7 @@ flowchart TD
   record, not only MTU-shrink records, only with owned frag-info and a measured
   regression gate.
 - **T-M7-P5 (remaining):** `eth1` routed TCP/UDP HIT/load (needs a peer on
-  `eth1`; `eth1`/`eth2` are unwired on `.185`), then `eth0` with serial
+  `eth1`; `eth1`/`eth2` are unwired on `device-a`), then `eth0` with serial
   recovery; all-five simultaneous trafficked churn; identical-tuple
   cross-ingress isolation. `eth0` is LAST and remains opt-in/high-risk.
 - Per-port acceptance for `eth3` and `eth4` is DONE. Left for `eth0`/`eth1`/`eth2`:
@@ -359,7 +361,7 @@ ingest path behind it. Do not displace ehash.
 
 Separate from ASK2 vendor parity; owner `VPP-AFXDP-ZC-FULLSPEED.md`. P2 RX
 correctness (patch `4023`) and P4 TX ZC confirmation + wakeup IPI (patch
-`4024`) passed on DUT2 (ping 10/10 and 5× attach/detach). Remaining open
+`4024`) passed on device B (ping 10/10 and 5× attach/detach). Remaining open
 items: P3/P4 residuals (cold-start RX wakeup, pool-drift/ERN audit, lockdep,
 `ask_align.c` coordination); **P5 / T-M4-4e** per-NAPI batched flush (D8) and
 throughput `>= 3.0 Gbit/s` + TRex S2 NDR; **P6** multi-worker decision (D9);
@@ -419,7 +421,7 @@ Detailed bridge, PPPoE and IPsec runbooks are subordinate to this plan.
 - **T-M6-2 / A7:** current-image bridge B2/capacity (needs debugfs image),
   B7b paired parity and PPPoE-session bridging (`ASK2-BRIDGE-OFFLOAD-PLAN.md`).
 - **T-M6-DISPATCH:** G4 kernel (`F-323`) and G5b ETH-HXS (`F-324`) closed on
-  `.185` via direct KG scheme selection (`$nia = 0x480300 | id`, CCOBASE rows
+  `device-a` via direct KG scheme selection (`$nia = 0x480300 | id`, CCOBASE rows
   `1..3`, no LCV change). Remaining: G9 ESP class consumer and full
   routed+VLAN+PPPoE+bridge coexistence soak.
 - **T-M6-MC / A10:** MDB/mroute-owned v4/v6 group objects with bounded
@@ -619,7 +621,7 @@ flowchart TD
 | ID | Work | Gate / exit | Depends on |
 |---|---|---|---|
 | T-OA-C1 | **Vendor-scope matrix.** Map every capability in vendor ASK `mono-1.7.2` (`docs/flowtable/README.md` and per-feature docs) to a §1.2 row and task ID, or an evidenced non-goal (transit ESP, GRE, IPIP, 6in4, stacked VLAN, multicast limits, PPPoE session bridging/relay, fragment flows) | No unmapped vendor capability; evidence in `ASK2-VENDOR-PARITY.md` | none |
-| T-OA-C2 | **Inline IPsec in VyOS (G9 / Tier 1.5 + strongSwan integration).** Replace the `-EOPNOTSUPP` stub in `ask_xfrm_state_add()` (`kernel/ask/oot-modules/ask/ask_xfrm.c`) using either Tier 1.5 (`dpaa_steer` → CAAM QI `caam_qi_ext_consumer_register()`, §4.8 item 2) or Tier 2 (`FMan→CAAM→FMan`, G9) — record the architectural choice before coding. Add VyOS `hw_offload` swanctl template generation for eligible CHILD_SAs only. **Explicitly account for CAAM A24a:** AES-GCM remains refused in hardware (software fallback) until A24a is independently resolved, so initial HW offload covers tunnel-mode AES-CBC-SHA256 only | T-M6-4 gates pass; strongSwan negotiates `hw_offload`; ineligible/GCM SAs fall back cleanly to SW; peer interop; paired throughput vs `.106` and `F1`; `test_ipsec_offload_available` in `tests/ask2_offload.py` passes with xfail removed | D4 |
+| T-OA-C2 | **Inline IPsec in VyOS (G9 / Tier 1.5 + strongSwan integration).** Replace the `-EOPNOTSUPP` stub in `ask_xfrm_state_add()` (`kernel/ask/oot-modules/ask/ask_xfrm.c`) using either Tier 1.5 (`dpaa_steer` → CAAM QI `caam_qi_ext_consumer_register()`, §4.8 item 2) or Tier 2 (`FMan→CAAM→FMan`, G9) — record the architectural choice before coding. Add VyOS `hw_offload` swanctl template generation for eligible CHILD_SAs only. **Explicitly account for CAAM A24a:** AES-GCM remains refused in hardware (software fallback) until A24a is independently resolved, so initial HW offload covers tunnel-mode AES-CBC-SHA256 only | T-M6-4 gates pass; strongSwan negotiates `hw_offload`; ineligible/GCM SAs fall back cleanly to SW; peer interop; paired throughput vs `device-b` and `F1`; `test_ipsec_offload_available` in `tests/ask2_offload.py` passes with xfail removed | D4 |
 | T-OA-C3 | **Close remaining §1.2 rows to C1 scope.** Execute T-M6-MC, T-M6-VLAN2, T-M6-SP4, T-M6-SP5, T-M6-2 and T-M6-FR in §3.1 order until each ends in a §4.6.5 pass or evidenced non-goal | Every §1.2 row closed or excluded per C1 | C1 |
 
 #### Workstream D: reliability and lifecycle (Milestone 1: D1–D3, D5; Milestone 2: D4)
@@ -678,9 +680,9 @@ items and edge-only 7.x / VPP 26.10 items live in
 | SGMII 1G link loss after warm reboot (GitHub `#53`, `eth0`–`eth2`, SerDes 1 / GPY115C) | Link drops after warm reboot and ~16–24 h uptime. Fix `08eda472` landed after `2026.12.04-0524-rolling` and lacks RC qualification. Next gate: T-OA-D1 |
 | `strongSwan 6.0.7` vs `6.1.0` CVE exposure | **Audited (`plans/STRONGSWAN-6.0.7-CVE-AUDIT.md`):** `CVE-2026-78133` (libcharon IKEv2 rekey collision UAF/RCE), `CVE-2026-78135` (pre-auth `CREATE_CHILD_SA`), and `CVE-2026-78127` are directly reachable in VyOS `vpn ipsec`. Next gate: bump strongSwan to `6.1.0` (with IKEv1/IKEv2/DMVPN testing) |
 | IPsec NAT-T / IPv6 / fragmented ESP DPAA network wedge (`2026.11.29-2050-rolling`, `6.18.65-1-vyos`) | With ASK2 disengaged and Linux `xfrm` + CAAM-JR (`rfc4106-gcm-aes-caam`), plain unfragmented IPv4 ESP (`mtu 1400 advmss 1360`, JR IRQs on CPUs 1–3) passes 24/24, whereas `encap espinudp 4500` (NAT-T, 2/2 even at `mtu 1380`), IPv6 ESP (1/1 at `mtu 1380`), and un-clamped fragmented IPv4 ESP wedge all DPAA networking including `eth0` (`No route to host`) while `ttyS0` stays alive. Next gate: serial capture (`dmesg`, `ethtool -S`, BMan/QMan counters) under T-OA-D4 |
-| WGFP spread + P6 FMan wedge (`.106`) | Under saturated WireGuard spread + P6 (`wgfp_rx_fast=2`), ~1 in 57 runs wedges FMan globally (`fmfp_extc=0x80000000`, `ehash_sync_wedged`, cold power-cycle required) and ~1 in 56 black-holes one stream. Blocks default-on spread + P6. Next gate: `sercap.py` serial FPM capture under T-OA-D4 |
+| WGFP spread + P6 FMan wedge (`device-b`) | Under saturated WireGuard spread + P6 (`wgfp_rx_fast=2`), ~1 in 57 runs wedges FMan globally (`fmfp_extc=0x80000000`, `ehash_sync_wedged`, cold power-cycle required) and ~1 in 56 black-holes one stream. Blocks default-on spread + P6. Next gate: `sercap.py` serial FPM capture under T-OA-D4 |
 | IPv6 fragment-ID reuse (`8fd38128`) | Non-TCP oversize IPv6 flows are limited to one HW-fragmenting flow per egress address pair (`ask_v6frag_*` in `ask_flow.c`; TCP exempt via MSS clamping); `ipv6_hw_frag=0` opt-out stays. Next gate: 2-flow silicon verification check |
-| F-308 `vlan-port-9k` bidir residual | `ask_align_gate()` holds margin `256` above MTU 3000 to avoid SG drops (MTU 1500 `vlan-port` wins `+23.7%`/`+20.9%` at margin `260`); at MTU 9000, `vlan-port-9k` bidir trails DUT2 by `-3.5%`/`-2.9%` (`14.5/14.5` vs `15.1/14.9`). Tracked in `ASK2-JUMBO-MTU-PLAN.md` |
+| F-308 `vlan-port-9k` bidir residual | `ask_align_gate()` holds margin `256` above MTU 3000 to avoid SG drops (MTU 1500 `vlan-port` wins `+23.7%`/`+20.9%` at margin `260`); at MTU 9000, `vlan-port-9k` bidir trails device B by `-3.5%`/`-2.9%` (`14.5/14.5` vs `15.1/14.9`). Tracked in `ASK2-JUMBO-MTU-PLAN.md` |
 | PPPoE 10k churn completion | `CYCLES=30 MODE=mix` and `CYCLES=20 MODE=mix|kill` pass after `be246329`/`55f26a73`; full 10,000-cycle soak still to complete (T-M6-SP4) |
 | Short non-IP bridge frames | Historical FE hit-path freeze; restrict bridge offload to v4/v6 until a new cold-boot de-risk gate passes |
 | 10G link-down invalidation | Bridge remote-carrier test is limited by the known carrier gap; do not claim it passed |
@@ -711,7 +713,7 @@ items and edge-only 7.x / VPP 26.10 items live in
   DUT ULAs, not temporary raw addresses lost on commit.
 - Operator installs images. Agents publish URL only, never run `add system
   image`/`install image`. Refresh both `latest.iso` and `latest.iso.minisig`;
-  operator URL `http://192.168.1.137:8080/iso/latest.iso`.
+  operator URL `http://198.18.41.5:8080/iso/latest.iso`.
 
 ## 7. Environment and evidence
 
@@ -740,7 +742,7 @@ campaign. Old HELGA/heidi/LXC topology is historical only.
 | `ASK2-PERF-MATRIX-PLAN.md` | ASK2 capability matrix and system-metric battery |
 | `TREX-NDR-PERF-PLAN.md` | TRex NDR runner (`bin/testrig-trex-ndr.sh`) and S0/S1/S2 NDR matrix |
 | `ASK2-JUMBO-MTU-PLAN.md` | MTU 1280–9000 enablement, F-308 guard, F-316 CGR and jumbo acceptance gates |
-| `VPP-AFXDP-ZC-FULLSPEED.md` | VPP AF_XDP zero-copy follow-up (P2/P4 verified on DUT2; P5–P7 open) |
+| `VPP-AFXDP-ZC-FULLSPEED.md` | VPP AF_XDP zero-copy follow-up (P2/P4 verified on device B; P5–P7 open) |
 | `OFFLOAD-CAPABILITY-PLAN.md` | Vendor vs ASK2 mechanism for each remaining capability |
 | `CC-ACL-OFFLOAD-PLAN.md` | Static ACL backend (open Phase 2 drop ACL; not a parity blocker) |
 | `DUAL-DATAPLANE.md`, `specs/ask2-vlan-cli-grammar.md` §9 | Runtime/CLI contract |

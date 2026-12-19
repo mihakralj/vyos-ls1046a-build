@@ -126,13 +126,12 @@ def get_nft_flowtable_offloads() -> dict:
             cur_devs = []
             has_offload = False
             for line in res.stdout.splitlines():
-                if 'devices = {' in line:
-                    m = re.search(r'devices[ \t]*=[ \t]*\{([^}]+)\}', line)
-                    if m:
-                        cur_devs = [d.strip() for d in m.group(1).split(',')]
-                if 'flags offload' in line:
+                m = re.match(r'[ \t]*devices[ \t]*=[ \t]*\{([^}]+)\}', line)
+                if m:
+                    cur_devs = [d.strip() for d in m.group(1).split(',')]
+                if re.match(r'[ \t]*flags[ \t]+offload(?:[ \t;]|$)', line):
                     has_offload = True
-                if '}' in line and cur_devs:
+                if line.strip() == '}':
                     for d in cur_devs:
                         devs[d] = 'FDO' if has_offload else 'SW-Flowtable'
                     cur_devs = []

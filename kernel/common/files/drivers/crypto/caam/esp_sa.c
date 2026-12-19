@@ -807,6 +807,7 @@ int caam_esp_output(struct caam_esp_sa *sa, struct sk_buff *skb)
 	unsigned int head = hlen + (sa->eth ? ETH_HLEN : 0);
 	u8 pdb_inner = (sa->inner_family == AF_INET6) ? IPPROTO_IPV6 : IPPROTO_IPIP;
 	struct esp_job *job;
+	unsigned int inner_len;
 	u32 cmd = 0;
 	u8 inner;
 
@@ -816,7 +817,8 @@ int caam_esp_output(struct caam_esp_sa *sa, struct sk_buff *skb)
 	    ((skb_headroom(skb) < head || skb_tailroom(skb) < tail) &&
 	     pskb_expand_head(skb, SKB_DATA_ALIGN(ETH_HLEN), tail, GFP_ATOMIC)))
 		return -ENOMEM;
-	if (esp_inner_len(skb->data, skb->len, &inner) != skb->len)
+	inner_len = esp_inner_len(skb->data, skb->len, &inner);
+	if (!inner_len || inner_len != skb->len)
 		return -EINVAL;
 	/* Override PDB inner next-header when runtime family differs (AF_UNSPEC).
 	 * With OIHI_FROM_PDB, DPOVRD OIM_LEN (bits 27:16) must stay 0; nonzero

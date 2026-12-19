@@ -7,10 +7,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
+FIXUPS = ROOT / "bin/kernel-fixups"
 
 
-def test_f350_applies_cleanly_after_f344_and_is_idempotent(tmp_path):
+@pytest.fixture
+def f350_files(tmp_path):
     pcd_h = tmp_path / "include/linux/fsl/fman_pcd.h"
     pcd_c = tmp_path / "drivers/net/ethernet/freescale/fman/fman_pcd.c"
     pcd_h.parent.mkdir(parents=True)
@@ -48,11 +53,20 @@ def test_f350_applies_cleanly_after_f344_and_is_idempotent(tmp_path):
         encoding="utf-8",
     )
 
-    f350 = ROOT / "bin/kernel-fixups/F_350.py"
-    subprocess.run([sys.executable, str(f350)], cwd=tmp_path, check=True)
-    # Second invocation must be idempotent
-    subprocess.run([sys.executable, str(f350)], cwd=tmp_path, check=True)
+    return pcd_h, pcd_c
 
+
+def _apply_twice(tmp_path, script, paths):
+    command = [sys.executable, str(FIXUPS / script)]
+    subprocess.run(command, cwd=tmp_path, check=True)
+    before = [path.read_bytes() for path in paths]
+    subprocess.run(command, cwd=tmp_path, check=True)
+    assert [path.read_bytes() for path in paths] == before
+
+
+def test_f350_applies_cleanly_after_f344_and_is_idempotent(tmp_path, f350_files):
+    pcd_h, pcd_c = f350_files
+    _apply_twice(tmp_path, "F_350.py", f350_files)
     h_text = pcd_h.read_text(encoding="utf-8")
     c_text = pcd_c.read_text(encoding="utf-8")
     assert "vlan_push_tci2" in h_text and "vlan_push_tpid2" in h_text
@@ -65,7 +79,8 @@ def test_f350_applies_cleanly_after_f344_and_is_idempotent(tmp_path):
     assert "FMAN_PCD_VLANF_PPPOE_INSERT" in c_text
 
 
-def test_f351_fixes_ipv6_mask_cookie_and_nft_stats(tmp_path):
+@pytest.fixture
+def f351_files(tmp_path):
     dpaa_c = tmp_path / "drivers/net/ethernet/freescale/dpaa/dpaa_eth.c"
     dpaa_c.parent.mkdir(parents=True)
     dpaa_c.write_text(
@@ -123,10 +138,12 @@ def test_f351_fixes_ipv6_mask_cookie_and_nft_stats(tmp_path):
         encoding="utf-8",
     )
 
-    f351 = ROOT / "bin/kernel-fixups/F_351.py"
-    subprocess.run([sys.executable, str(f351)], cwd=tmp_path, check=True)
-    subprocess.run([sys.executable, str(f351)], cwd=tmp_path, check=True)
+    return (dpaa_c,)
 
+
+def test_f351_fixes_ipv6_mask_cookie_and_nft_stats(tmp_path, f351_files):
+    _apply_twice(tmp_path, "F_351.py", f351_files)
+    dpaa_c, = f351_files
     text = dpaa_c.read_text(encoding="utf-8")
     assert "cookie_lo" not in text
     assert "dpaa_ipv6_mask_is_exact" in text
@@ -134,6 +151,33 @@ def test_f351_fixes_ipv6_mask_cookie_and_nft_stats(tmp_path):
     assert "case FLOW_CLS_STATS:" in text
     assert "rule->match.dissector->used_keys" in text
     assert "IPPROTO_SCTP" in text
+
+
+@pytest.mark.parametrize(("script", "fixture"), [
+    ("F_350.py", "f350_files"),
+    ("F_351.py", "f351_files"),
+])
+@pytest.mark.parametrize("drift", ["missing-file", "missing-anchor", "duplicate-anchors"])
+def test_fixup_refuses_drift_without_rewriting(tmp_path, request, script, fixture, drift):
+    paths = request.getfixturevalue(fixture)
+    path = paths[0]
+    if drift == "missing-file":
+        path.unlink()
+        diagnostic = "not found"
+    elif drift == "missing-anchor":
+        path.write_text("/* upstream anchor removed */\n", encoding="utf-8")
+        diagnostic = "found 0 times (expected 1)"
+    else:
+        path.write_bytes(path.read_bytes() * 2)
+        diagnostic = "found 2 times (expected 1)"
+
+    before = [p.read_bytes() if p.exists() else None for p in paths]
+    result = subprocess.run(
+        [sys.executable, str(FIXUPS / script)], cwd=tmp_path, capture_output=True, text=True,
+    )
+    assert result.returncode == 1
+    assert diagnostic in result.stdout
+    assert [p.read_bytes() if p.exists() else None for p in paths] == before
 
 
 def test_fdo_oot_safety_invariants():

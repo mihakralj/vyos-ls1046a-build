@@ -2,11 +2,11 @@
 
 Status: **Option B adopted; jumbo acceptance remains open.** Repaired patch 0177 removes the MAC buffer-size clamp; CI run `41887348300` built image `2026.11.04-1827` (kernel `6.18.60-vyos`). The guards allow 1280–9000; this is a configuration range, not a validation claim for every MTU, feature, workload or current image. RX pools remain 4 KiB order-0; contiguous jumbo buffers/page_pool are deferred.
 
-On 2026-11-09, the F-308 gate on DUT1, image `2026.11.08-2332-rolling`, observed the margin return to 256 at MTU 9000, successful full-size DF pings, and approximately 9.8 Gbit/s one-way TCP traffic. Cold versus warm boot was not recorded. CSV writes failed, and the hardware classifier reported PARTIAL using an estimated 1448-byte packet size, so its hardware-share verdict is unreliable for jumbo. The retained iperf JSON reports MSS 8948 and PMTU 9000, but actual packet sizes and full-hardware forwarding were not independently established. See the master plan F-308 row.
+On 2026-11-09, the F-308 gate on device A, image `2026.11.08-2332-rolling`, observed the margin return to 256 at MTU 9000, successful full-size DF pings, and approximately 9.8 Gbit/s one-way TCP traffic. Cold versus warm boot was not recorded. CSV writes failed, and the hardware classifier reported PARTIAL using an estimated 1448-byte packet size, so its hardware-share verdict is unreliable for jumbo. The retained iperf JSON reports MSS 8948 and PMTU 9000, but actual packet sizes and full-hardware forwarding were not independently established. See the master plan F-308 row.
 
 On image `2026.11.11-2140`, some unicast, NAT and VLAN-to-VLAN bidirectional 9k cells collapsed in over 50% of runs; a same-rig software control remained steady at about 13.0–13.2 Gbit/s. The cause and current-image status are unresolved, not proof of a new current-image bug. Revalidate with packet sizes, per-direction delivery and hardware share measured.
 
-On cold-booted DUT1 with image `2026.11.16-0638-rolling`, bounded 9k unicast bidirectional tests reproduced a reverse-direction collapse while the forward direction stayed near 9.9 Gbit/s. In one run the directions later reversed: reverse recovered to about 9.9 Gbit/s as forward fell to zero, which argues against a continuous global dataplane wedge in that run. Socket samples showed loss of ACK progress without a closed receive window. In an earlier run with BMI statistics enabled, increases in the generic eth3 RX frame-discard counter closely tracked the aggregate gap between small-frame eth3 ingress and eth4 egress; neither counter identifies individual packets or proves the discard stage. The reverse transition showed a similar eth4-side gap and discard increase, but the counters were read at different times and their alignment with iperf intervals is approximate. In a later run the BMI statistics were disabled, so its zero discard counts are not evidence of no discards. A single-flow capture showed sender-side ACKs without corresponding receiver-side ACKs during the collapse, but the outgoing capture precedes physical NIC delivery. The cause remains open; do not equate this with the WireGuard reset.
+On cold-booted device A with image `2026.11.16-0638-rolling`, bounded 9k unicast bidirectional tests reproduced a reverse-direction collapse while the forward direction stayed near 9.9 Gbit/s. In one run the directions later reversed: reverse recovered to about 9.9 Gbit/s as forward fell to zero, which argues against a continuous global dataplane wedge in that run. Socket samples showed loss of ACK progress without a closed receive window. In an earlier run with BMI statistics enabled, increases in the generic eth3 RX frame-discard counter closely tracked the aggregate gap between small-frame eth3 ingress and eth4 egress; neither counter identifies individual packets or proves the discard stage. The reverse transition showed a similar eth4-side gap and discard increase, but the counters were read at different times and their alignment with iperf intervals is approximate. In a later run the BMI statistics were disabled, so its zero discard counts are not evidence of no discards. A single-flow capture showed sender-side ACKs without corresponding receiver-side ACKs during the collapse, but the outgoing capture precedes physical NIC delivery. The cause remains open; do not equate this with the WireGuard reset.
 
 **Congestion-control controls, 2026-11-17.** On separate cold boots of the same image, one IPv4 unicast `iperf3 -P 8 -Z --bidir` run of 25 seconds was made with per-socket CUBIC, followed by one with per-socket BBR. Both used MTU 9000 and MSS 8948; socket samples confirmed the requested algorithms. FE records were active in both, but their activity does not establish a 100% hardware share. Receiver goodput and sender retransmits were:
 
@@ -71,7 +71,7 @@ preflight passed on the same cold boots as the 1500-byte reference without
 changing MTUs. Normal paired runs are disabled until ownership-safe offload
 disengagement and restoration are proven; `bridge-9k` is not supported.
 
-**Jumbo loss stage unresolved.** Matched cold-boot runs (`RIG_PARITY=1`, BBR, P8, 32 s, unicast-v4 bidirectional) gave 10.65, 11.62 and 10.57 Gbit/s; a direction stalled for about 12 s. A 1 Hz read-only mEMAC/BMI sampler, with `FMBM_RSTC` set to 0x80000000 on 0x10/0x11/0x30/0x31 (it is 0 after a cold boot), found correlated MAC RX-minus-TX gaps and BMI `rfdc` (+0x214) increments on the affected receive path. `rfdc` is a generic frame-discard counter, so this correlation does not identify a status bit or prove that the counted frames are the missing ACKs. `rodc`/`rldec`, MAC `tfcs`/`terr`, generator `rx_crc_errors`, and sampled QMan congestion/error counters stayed at zero; these observations weaken, but do not exclude, silent failures at those stages. Earlier `fdc` zero readings were taken with BMI statistics disabled and are inconclusive. DUT2 did not stall under the same harness.
+**Jumbo loss stage unresolved.** Matched cold-boot runs (`RIG_PARITY=1`, BBR, P8, 32 s, unicast-v4 bidirectional) gave 10.65, 11.62 and 10.57 Gbit/s; a direction stalled for about 12 s. A 1 Hz read-only mEMAC/BMI sampler, with `FMBM_RSTC` set to 0x80000000 on 0x10/0x11/0x30/0x31 (it is 0 after a cold boot), found correlated MAC RX-minus-TX gaps and BMI `rfdc` (+0x214) increments on the affected receive path. `rfdc` is a generic frame-discard counter, so this correlation does not identify a status bit or prove that the counted frames are the missing ACKs. `rodc`/`rldec`, MAC `tfcs`/`terr`, generator `rx_crc_errors`, and sampled QMan congestion/error counters stayed at zero; these observations weaken, but do not exclude, silent failures at those stages. Earlier `fdc` zero readings were taken with BMI statistics disabled and are inconclusive. device B did not stall under the same harness.
 
 The default `FMBM_RFSDM` value 0x000a0000 includes the PHYSICAL and CLS_DISCARD bits, but this alone does not prove that either status caused the loss. Two reversible eth3 mask tests changed `RFSDM`/`RFSEM` first to 0x80000/0x126e0e8 and then to 0/0x12ee0e8. Both reproduced the reverse-direction stall; neither produced visible `Err FD status` or `rx_errors`. Original masks were restored after each test. These tests do not support the earlier claim that a simple RFSDM-filtered classifier-discard path is established.
 
@@ -95,7 +95,7 @@ The live debugfs tree exposes FE record statistics and keys, but no per-scheme K
 
 This localization needed no extra counter image, because QMan has no cumulative per-FQ counters.
 
-**Cause proven: tail-drop lock-out of cross-direction ACKs, 2026-11-19.** The test used the same cold boot, harness `bin/testrig-fdo-9k.sh`, and one bidirectional 9k P8 run per arm. A signed, out-of-tree lab module changed only TDE/`TD_THRESH` on the idle FQs 0x2b9/0x2ba. It did this with RETIRE → OOS → `INITFQ_SCHED`, and every other FQD field read back unchanged. Afterwards the module restored 4 MiB, the readback matched the original, and the module was unloaded. Artifacts are in `oracle/dut1-9k-tdab-20261119T1605Z/a1…a10`.
+**Cause proven: tail-drop lock-out of cross-direction ACKs, 2026-11-19.** The test used the same cold boot, harness `bin/testrig-fdo-9k.sh`, and one bidirectional 9k P8 run per arm. A signed, out-of-tree lab module changed only TDE/`TD_THRESH` on the idle FQs 0x2b9/0x2ba. It did this with RETIRE → OOS → `INITFQ_SCHED`, and every other FQD field read back unchanged. Afterwards the module restored 4 MiB, the readback matched the original, and the module was unloaded. Artifacts are in `oracle/device_a-9k-tdab-20261119T1605Z/a1…a10`.
 
 | Arm | Threshold | CC | Total Gbit/s | Reverse zero-s | Max FQ bytes | `rfdc` | `rodc` |
 |---|---|---|---|---|---|---|---|
@@ -132,7 +132,7 @@ Each needs its own A/B, including the 9k BBR bidir lock-out, hash collisions and
 - **Unlike the vendor.** Assignment is least-loaded, not hashed, and each FQ keeps an FQD byte tail-drop; there is no shared CGR, because FE-enqueue CGR membership is unproven.
 - **A/B.** `/sys/module/fdo/parameters/egress_fqs` (16 or 0) applies to new flows only; each arm needs fresh connections after the previous arm's flows have aged out. `echo 1 > /sys/module/fdo/parameters/fq_probe` prints the set with per-FQ `users`.
 - **Intra-WQ credit.** All set FQs of a port sit on the same port-channel WQ (6). With `ICS_CRED = 0`, QMan's intra-WQ DRR is plain per-frame round robin, so FMan TX dequeue switches FQ every frame. The TX port then stalls near 770 kfps while its queues stay backlogged, and receiver GRO aggregation falls from about 9 to about 3 segments. F-316 therefore also programs `ICS_CRED = 0x4000` (16 KiB per visit) on set FQs (`td_bytes != 0`); the legacy FQ and WGFP keep 0. `0x7FFF` disables DRR (each visit drains the FQ), which costs about 3 ms of kernel-path RTT under load. `PREFERINCACHE` had no effect.
-- **Results (.185, cold boot, bidirectional BBR P8, ICS applied live with a lab module before the 0x4000 build).**
+- **Results (device-a, cold boot, bidirectional BBR P8, ICS applied live with a lab module before the 0x4000 build).**
 
   | MTU | Arm | Gbit/s | Kernel-path ping avg under load |
   |---|---|---|---|
@@ -146,7 +146,7 @@ Each needs its own A/B, including the 9k BBR bidir lock-out, hash collisions and
   | 1500 | set, ICS 0x7FFF | 17.4–17.6 | 3.2 ms |
 
   9000 CUBIC does not collapse on the legacy FQ (18.0); the lock-out is BBR-specific.
-- **Validated build (.185, cold boot, image with ICS 0x4000 in F-316, no lab override).** Readback: all 64 set FQs (16 on each of 4 ports) `fq_ctrl=0x0200 ics=0x4000 td=262144`; legacy FQ `ics=0`.
+- **Validated build (device-a, cold boot, image with ICS 0x4000 in F-316, no lab override).** Readback: all 64 set FQs (16 on each of 4 ports) `fq_ctrl=0x0200 ics=0x4000 td=262144`; legacy FQ `ics=0`.
 
   | MTU | Cell | Set FQs (`egress_fqs=16`) | Legacy (`egress_fqs=0`) |
   |---|---|---|---|
@@ -167,13 +167,13 @@ For already prepared MTU-1500 paths, a core comparison is:
 REPS=3 bin/testrig-parity-bidir.sh nat-v4 nat-v6 vlan-v4 vlan-v6
 ```
 
-`BIDIR=0` selects one-way quick cells. `RIG_PARITY=1` opts the existing matrix/WAN/WireGuard adapters into the common timing and sampling profile, but does not make their setup topologies equivalent. The legacy FDO bridge adapter rejects parity mode. Jumbo preparation is per board: `testrig-fdo-9k.sh` for DUT1 and `testrig-vendor-jumbo.sh` for DUT2, both honouring `RIG_PARITY=1`.
+`BIDIR=0` selects one-way quick cells. `RIG_PARITY=1` opts the existing matrix/WAN/WireGuard adapters into the common timing and sampling profile, but does not make their setup topologies equivalent. The legacy FDO bridge adapter rejects parity mode. Jumbo preparation is per board: `testrig-fdo-9k.sh` for device A and `testrig-vendor-jumbo.sh` for device B, both honouring `RIG_PARITY=1`.
 
 The paired runner never changes MTUs. `PARITY_MTU=9000` additionally requires both paths already at the requested MTU, a jumbo MSS in the result and `PARITY_FDO_COLD_BOOT_ID` / `PARITY_VENDOR_COLD_BOOT_ID` matching independently confirmed cold boots. These variables are declarations to validate against live boot IDs, not permission to power-cycle or bypass the ownership gate.
 
-Offline review proves a scoring defect, not its sufficiency as the jumbo root cause. Excluding the ambiguous tail with the common 10–29-second window still leaves large NAT6/VLAN bidirectional gaps and whole-second directional stalls in DUT1 traces. Those archived runs are unpaired, with different repetition counts and rig conditions; corrected old scores are not new matched benchmark results. The loss stage remains unresolved (see above); no silicon fix has been established.
+Offline review proves a scoring defect, not its sufficiency as the jumbo root cause. Excluding the ambiguous tail with the common 10–29-second window still leaves large NAT6/VLAN bidirectional gaps and whole-second directional stalls in device A traces. Those archived runs are unpaired, with different repetition counts and rig conditions; corrected old scores are not new matched benchmark results. The loss stage remains unresolved (see above); no silicon fix has been established.
 
-### Step 0 result (HW, `.185`, image 2026.10.31-0245, offload engaged, cold-ish boot)
+### Step 0 result (HW, `device-a`, image 2026.10.31-0245, offload engaged, cold-ish boot)
 
 With the 0177 buffer clamp neutralised (mEMAC MAXFRM written live to 9026 after `ip link set mtu 9000`), DF pings at 3000, 3600, 4500, 6000 and 8972 passed through the DUT, and `iperf3 -P4` at MTU 9000 with hardware offload engaged ran 9.86 Gbit/s (127 retransmits), `fe_ehash_stats` hits growing (about 650k per 3 s), `rx dma error` and `rx frame physical error` 0, no kernel warnings, no wedge. The CPU RX path can reassemble scatter-gather frames with `sg_fd_to_skb()`; that does not describe the FE-hit path, which bypasses CPU reassembly. This experiment observed selected jumbo forwarding with FE hits, not universal SG safety or current-image acceptance.
 
@@ -186,7 +186,7 @@ The repaired `0177` no longer caps the MAC max frame by `dpaa_bp->size`; the `da
 | DUT | Largest working MTU (DF ping, 2026-10-30 battery) | Basis |
 |---|---|---|
 | OpenWrt + NXP ASK (.70, SDK `fsl_dpa` driver) | at least 9578 | DF pings pass at 3562, 3600, 4000, 6000, 9000, 9578; A3 at 9000: 84.9 % line rate, 0 % loss, 100 % hardware |
-| vyos/FDO (DUT1, mainline `dpaa_eth` + our patches) | 3562 (3568 fails) in that historical battery, before clamp removal | A3 at 3562: 88.8 % line rate, 100 % hardware; later selected 9000 tests are described above |
+| vyos/FDO (device A, mainline `dpaa_eth` + our patches) | 3562 (3568 fails) in that historical battery, before clamp removal | A3 at 3562: 88.8 % line rate, 100 % hardware; later selected 9000 tests are described above |
 
 Target: FDO passes A3 at MTU 9000 with offload engaged (100 % hardware share, 0 % loss, no port wedge), with the 1500 MTU baseline unchanged (A1 3.70 Mpps, B1, C1, C2) and the default memory footprint unchanged.
 
@@ -230,7 +230,7 @@ Option B was adopted, but its selected observations do not close the outstanding
 
 | Step | Work | Exit criterion |
 |---|---|---|
-| 0 | Historical Option B experiment on DUT1: live MAXFRM override and selected DF pings and engaged traffic on 0245, cold-ish boot. The proposed full sweep used `bin/testrig-mtu-steps.sh` and `bin/testrig-udp-sweep.sh` | Selected observations above; not the complete per-mode matrix |
+| 0 | Historical Option B experiment on device A: live MAXFRM override and selected DF pings and engaged traffic on 0245, cold-ish boot. The proposed full sweep used `bin/testrig-mtu-steps.sh` and `bin/testrig-udp-sweep.sh` | Selected observations above; not the complete per-mode matrix |
 | 1 | Before further silicon-facing changes, cross-check BMI buffer size and `FMBM_*` fields, SG FD layout, F-203/F-222 history, `arch/fman-microcode-210-programming-reference.md` and `specs/fman-keygen-flow-key-spec.md` | Cross-check recorded and contradictions resolved |
 | 2 | If reconsidering Option A, check how buffer size reaches FMan (`fman_port` ext buffer size, `FMBM_EBMPI`) and per-interface bpool count (`config_count`): roughly count × raw size per port | Memory budget on the 4 GB board written down |
 | 3 | Option B implemented by repaired 0177; Option A Layer-1 patch and parameter are deferred, not a current requirement | Any future alternative builds and passes `bin/test-fixups.sh`, preserving default behaviour |

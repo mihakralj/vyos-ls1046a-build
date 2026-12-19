@@ -1,3 +1,5 @@
+> Network addresses in this document are anonymized examples; replace them with local values before running commands.
+
 # ASK2 — Next Steps to Operational + Optimized (v1.0 GA)
 
 **Date:** 2026-05-25
@@ -99,7 +101,7 @@ the kernel scheme to our CC tree, instead of allocating a new scheme).
 1. ✅ **DONE 2026-05-25** — `kernel/ask/patches/0065-fman-pcd-graft-kernel-scheme.patch` authored. Exports `fman_pcd_kg_lookup_port_scheme` / `fman_pcd_kg_graft_cc` / `fman_pcd_kg_ungraft_cc` (KGSE_CCBS-only RMW; `KGSE_MODE` intentionally untouched per USDPAA reference and the 0043 disproof / 0051 revert). Stats +344 / -1, 4 files. `patch-health.sh --flavor ask` → Pass=63 Fail=0. `bin/ci-setup-kernel.sh` glob+rename+`ASK_PATCH_COUNT=51` updated. `kernel/ask/patches/README.md` documents the patch.
 2. ✅ **DONE (prior session)** — `ask_pcd_install_hook()` rewritten in `kernel/ask/oot-modules/ask/ask_hw.c` to call `lookup_port_scheme` + `graft_cc` instead of `scheme_create` + `bind_port`. Dead `ask_hw_kg_params_fill()` static removed.
 3. ✅ **DONE** — `fman_pcd_kg_lookup_port_scheme(pcd, hwport_id, &sid, &base_fqid)` is wired into 0065 (added by the patch alongside `graft_cc` / `ungraft_cc` — the archived 0042 helper that `ask_hw_port_bind` previously used was archived along with the rest of 0042; 0065 supplies the fresh ABI surface).
-4. **PENDING HARDWARE** — Re-run harness: expect `kgse_ccbs` non-zero on schemes 3 + 4 (the kernel's schemes), `kgse_spc` on schemes 3 + 4 still climbing (KG still dispatches), schemes 5–9 ABSENT from regdump (ASK no longer creates schemes), kernel-net CPU collapses, CC tree consults happen. User-driven: `bin/local-build.sh ask` → deploy to DUT 192.168.1.190 → `bash bin/m2-dut-prep.sh && bash bin/verify-ask-flow-offload.sh`.
+4. **PENDING HARDWARE** — Re-run harness: expect `kgse_ccbs` non-zero on schemes 3 + 4 (the kernel's schemes), `kgse_spc` on schemes 3 + 4 still climbing (KG still dispatches), schemes 5–9 ABSENT from regdump (ASK no longer creates schemes), kernel-net CPU collapses, CC tree consults happen. User-driven: `bin/local-build.sh ask` → deploy to DUT 198.18.41.188 → `bash bin/m2-dut-prep.sh && bash bin/verify-ask-flow-offload.sh`.
 
 ### Items that survive verification this session
 

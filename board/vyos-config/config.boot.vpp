@@ -24,6 +24,7 @@ interfaces {
 }
 service {
     ssh {
+        disable-password-authentication
     }
 }
 system {
