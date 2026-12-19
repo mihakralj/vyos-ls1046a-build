@@ -48,6 +48,7 @@ PORT="${PORT:-5201}"
 
 SSH_DUT() { ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 -i "$DUT_KEY" "$DUT_HOST" "$@"; }
 SSH_GEN() {
+  # nosemgrep: generic.secrets.security.detected-ssh-password.detected-ssh-password
   sshpass -p "$GEN_PASS" ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
     -o PreferredAuthentications=password -o PubkeyAuthentication=no \
     -o ProxyCommand="ssh -i $DUT_KEY -W %h:%p -o StrictHostKeyChecking=no $DUT_HOST" \

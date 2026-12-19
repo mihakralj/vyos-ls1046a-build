@@ -143,7 +143,7 @@ def _dns_module(name):
     loaded_package = sys.modules.get('dns')
     if loaded_package is not None and not hasattr(loaded_package, '__path__'):
         del sys.modules['dns']
-    return importlib.import_module(f'dns.{name}')
+    return importlib.import_module(f'dns.{name}')  # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import
 
 
 def normalize_filtering(config, enforce_aggregate_limit=True):

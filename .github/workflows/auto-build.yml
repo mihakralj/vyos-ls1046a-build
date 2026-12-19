@@ -855,7 +855,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -e
-          sudo chown -R $(whoami):$(whoami) ./*
+          sudo chown -R "$(whoami):$(whoami)" ./*
           if [ "${REF_NAME}" = "main" ]; then
             FEEDS="version.json"
           elif [ "${REF_NAME}" = "trixie" ]; then

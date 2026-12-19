@@ -255,7 +255,7 @@ def extract_set_ingress_policer(tree: Path):
             else obj.get(path)
         ),
     }
-    exec(dedented, ns)
+    exec(dedented, ns)  # nosemgrep: python.lang.security.audit.exec-detected.exec-detected
     return ns["set_ingress_policer"]
 
 

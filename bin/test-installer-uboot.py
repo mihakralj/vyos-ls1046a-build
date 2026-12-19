@@ -77,7 +77,7 @@ def load_add_image(source, namespace):
         raise ValueError('expected exactly one add_image function')
     functions[0].decorator_list = []
     module = ast.fix_missing_locations(ast.Module(body=functions, type_ignores=[]))
-    exec(compile(module, INSTALLER, 'exec'), namespace)
+    exec(compile(module, INSTALLER, 'exec'), namespace)  # nosemgrep: python.lang.security.audit.exec-detected.exec-detected
     return namespace['add_image']
 
 
@@ -354,9 +354,9 @@ class GrubEnvironmentTests(unittest.TestCase):
             'KDUMP_DEFAULT_MEMORY_AUTO': auto,
         }
         kernel_module = ast.fix_missing_locations(ast.Module(body=kernel_funcs, type_ignores=[]))
-        exec(compile(kernel_module, KERNEL_UTILS, 'exec'), config_namespace)
+        exec(compile(kernel_module, KERNEL_UTILS, 'exec'), config_namespace)  # nosemgrep: python.lang.security.audit.exec-detected.exec-detected
         config_module = ast.fix_missing_locations(ast.Module(body=functions, type_ignores=[]))
-        exec(compile(config_module, INSTALLER, 'exec'), config_namespace)
+        exec(compile(config_module, INSTALLER, 'exec'), config_namespace)  # nosemgrep: python.lang.security.audit.exec-detected.exec-detected
         options = ' '.join(config_namespace['get_cli_kernel_options']('config.boot'))
         self.assertEqual(options, f'quiet crashkernel={auto}')
 
@@ -381,7 +381,7 @@ class GrubEnvironmentTests(unittest.TestCase):
             'gen_version_uuid': lambda name: f'uuid-{name}',
         }
         module = ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[]))
-        exec(compile(module, GRUB, 'exec'), namespace)
+        exec(compile(module, GRUB, 'exec'), namespace)  # nosemgrep: python.lang.security.audit.exec-detected.exec-detected
         with tempfile.TemporaryDirectory(prefix='installer-grub-') as directory:
             root = Path(directory)
             version_dir = root / namespace['GRUB_DIR_VYOS_VERS'].lstrip('/')
