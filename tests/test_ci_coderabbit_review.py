@@ -25,10 +25,29 @@ def test_required_review_requires_all_targets_completed(tmp_path, status, target
     report = tmp_path / "verify-results.json"
     report.write_text(json.dumps({"coderabbit": {"status": status, "targets": targets}}))
     result = subprocess.run(
-        [sys.executable, str(SCRIPT), str(report)],
-        capture_output=True, text=True, timeout=5,
+        [sys.executable, str(SCRIPT), report.name],
+        cwd=tmp_path, capture_output=True, text=True, timeout=5,
     )
     assert result.returncode == expected, result.stderr
+
+
+def test_rejects_report_outside_workspace(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    report = tmp_path / "verify-results.json"
+    report.write_text(json.dumps({
+        "coderabbit": {
+            "status": "ran",
+            "targets": [{"target": "repo", "status": "review_completed"}],
+        },
+    }))
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), str(report)],
+        cwd=workspace, capture_output=True, text=True, timeout=5,
+    )
+
+    assert result.returncode != 0
 
 
 @pytest.mark.parametrize("error_first", [True, False])
