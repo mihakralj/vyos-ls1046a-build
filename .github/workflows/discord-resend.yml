@@ -55,9 +55,15 @@ on:
         default: ''
         required: false
 
+permissions:
+  contents: read
+
 jobs:
   resend:
     uses: ./.github/workflows/discord.yml
+    permissions:
+      contents: read
+      actions: read
     with:
       status: ${{ inputs.status }}
       build_version: ${{ inputs.build_version }}

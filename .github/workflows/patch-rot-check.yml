@@ -49,10 +49,13 @@ jobs:
       # the script). The second is the branch under test and supplies the
       # patches — everything the probe reads lives under target/.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ matrix.branch }}
           path: target
+          persist-credentials: false
 
       # Without Mergiraf, `git apply --3way` degrades to leaving conflict
       # markers in the file AND returning exit 0 (see bin/ci-install-deps.sh).

@@ -66,6 +66,9 @@ on:
 jobs:
   notify:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     steps:
       # One-line LLM summary for the compact embed's Status field: the cause
       # of a failure (from the failed jobs' logs), or the 1-2 most important
