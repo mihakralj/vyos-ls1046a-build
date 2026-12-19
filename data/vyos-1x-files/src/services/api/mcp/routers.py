@@ -77,6 +77,7 @@ async def _run_session_manager():
             await asyncio.Event().wait()
     except asyncio.CancelledError:
         LOG.debug('MCP session manager cancelled')
+        raise
     except Exception:
         LOG.exception('MCP session manager error')
 
