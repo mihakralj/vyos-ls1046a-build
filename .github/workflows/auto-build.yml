@@ -181,8 +181,11 @@ jobs:
             [ -n "$p" ] || continue
             target="/mnt/builds/trixie-work/builder$p"
             if mountpoint -q "$target"; then
-              sudo mount --make-rprivate "$target"
-              sudo umount --recursive "$target"
+              sudo mount --make-rprivate "$target" 2>/dev/null || true
+              sudo umount --recursive "$target" 2>/dev/null || {
+                sudo fuser -km "$target" 2>/dev/null || true
+                sudo umount --recursive "$target" 2>/dev/null || sudo umount -l "$target" 2>/dev/null || true
+              }
             fi
           done
           # live-build mount --bind's proc/sys/dev into the chroot.
