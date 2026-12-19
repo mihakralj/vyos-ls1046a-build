@@ -14,6 +14,10 @@ bwrap --unshare-all --unshare-user --disable-userns --share-net \
   --die-with-parent --new-session --cap-drop ALL \
   --clearenv --setenv PATH /work/tools:/usr/local/bin:/usr/bin:/bin \
   --setenv HOME /tmp --setenv GITHUB_STEP_SUMMARY /step-summary \
+  --setenv GIT_CONFIG_COUNT 2 \
+  --setenv GIT_CONFIG_KEY_0 merge.mergiraf.driver \
+  --setenv GIT_CONFIG_VALUE_0 'mergiraf merge --git %O %A %B -l %L' \
+  --setenv GIT_CONFIG_KEY_1 merge.mergiraf.recursive --setenv GIT_CONFIG_VALUE_1 binary \
   --setenv CHECK_REPO "$GITHUB_REPOSITORY" --setenv CHECK_BRANCH "$CHECK_BRANCH" \
   --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib \
   --ro-bind /etc/ssl/certs /etc/ssl/certs \
