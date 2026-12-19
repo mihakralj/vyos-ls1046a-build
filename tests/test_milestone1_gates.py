@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -546,6 +548,60 @@ def test_trixie_resolver_selects_numeric_kernel_and_peeled_debian_tags(tmp_path,
     assert out.read_text().splitlines() == [
         "vyos_build_commit=" + "1" * 40, "vyos_1x_commit=" + "2" * 40,
     ]
+
+
+@pytest.mark.host
+@pytest.mark.parametrize(
+    ("mode", "calls"),
+    [
+        ("create", ["api", "release create"]),
+        ("rerun", ["api", "release upload", "release edit"]),
+        ("missing", []),
+        ("api_error", ["api"]),
+        ("upload_error", ["api", "release upload"]),
+    ],
+)
+def test_release_publish_validates_assets_and_stops_on_errors(tmp_path, mode, calls):
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/auto-build.yml").read_text())
+    step = next(s for s in workflow["jobs"]["publish"]["steps"]
+                if s.get("name") == "Release publishing: publish release")
+    image = "candidate.iso"
+    assets = [image, f"{image}.minisig", f"{image}.sha256", *(
+        f"candidate.{s}" for s in ("release-manifest.json", "release-manifest.json.minisig",
+                                 "packages.txt", "modules.txt", "dpkg-status")
+    )]
+    for path in [*assets, "notes.md"]:
+        if mode != "missing" or path != assets[-1]:
+            (tmp_path / path).touch()
+    stub = """
+gh() {
+  printf '%s\\0' "$@" >> gh-args
+  printf '\\n' >> gh-args
+  if [[ $1 == api ]]; then
+    [[ $MODE != api_error ]] || return 42
+    [[ $MODE == create ]] || printf '%s\\n' "$RELEASE_TAG"
+  elif [[ $2 == upload && $MODE == upload_error ]]; then
+    return 43
+  fi
+}
+"""
+    latest = "true" if mode == "create" else "false"
+    env = {**os.environ, "MODE": mode, "IMAGE_ISO": image, "IMAGE_NAME": "candidate",
+           "RELEASE_NOTES": "notes.md", "RELEASE_TITLE": "Release title", "RELEASE_TAG": "tag",
+           "RELEASE_LATEST": latest, "RELEASE_PRERELEASE": "false", "GITHUB_REPOSITORY": "owner/repo"}
+    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", stub + step["run"]],
+                            cwd=tmp_path, env=env, text=True, capture_output=True, timeout=5)
+    assert (result.returncode == 0) == (mode in {"create", "rerun"}), result.stderr
+    log = tmp_path / "gh-args"
+    args = [line.rstrip("\0").split("\0") for line in log.read_text().splitlines()] if log.exists() else []
+    assert [" ".join(a[:1 if a[0] == "api" else 2]) for a in args] == calls
+    if mode in {"create", "rerun"}:
+        assert args[1][-len(assets):] == assets
+        assert f"--latest={latest}" in args[-1]
+    if mode == "create":
+        assert "--verify-tag" in args[1]
+    elif mode == "rerun":
+        assert "--clobber" in args[1] and "--draft=false" in args[-1]
 
 
 # ── T-OA-B6 / T-OA-A5: Exact-ISO qualification validator ───────────────────────

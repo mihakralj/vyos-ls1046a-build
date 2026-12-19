@@ -903,24 +903,36 @@ jobs:
           name: ${{ needs.build_iso.outputs.image_name }}
 
       - name: "Release publishing: publish release"
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          body_path: /tmp/release_notes.md
-          tag_name: ${{ startsWith(github.ref_name, 'nxp-sdk') && 'nxp-ask' || needs.build_iso.outputs.build_version }}
-          name: ${{ startsWith(github.ref_name, 'nxp-sdk') && format('{0}-LS1046A-nxpask', needs.build_iso.outputs.build_version) || needs.build_iso.outputs.build_version }}
-          prerelease: ${{ startsWith(github.ref_name, 'nxp-sdk') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_ISO: ${{ needs.build_iso.outputs.image_iso }}
+          IMAGE_NAME: ${{ needs.build_iso.outputs.image_name }}
+          RELEASE_NOTES: /tmp/release_notes.md
+          RELEASE_TAG: ${{ startsWith(github.ref_name, 'nxp-sdk') && 'nxp-ask' || needs.build_iso.outputs.build_version }}
+          RELEASE_TITLE: ${{ startsWith(github.ref_name, 'nxp-sdk') && format('{0}-LS1046A-nxpask', needs.build_iso.outputs.build_version) || needs.build_iso.outputs.build_version }}
+          RELEASE_PRERELEASE: ${{ startsWith(github.ref_name, 'nxp-sdk') }}
           # -rolling stays GitHub's "Latest" release; -trixie is published beside it.
-          make_latest: ${{ github.ref_name == 'main' && 'true' || 'false' }}
-          fail_on_unmatched_files: true
-          files: |
-            ${{ needs.build_iso.outputs.image_iso }}
-            ${{ needs.build_iso.outputs.image_iso }}.minisig
-            ${{ needs.build_iso.outputs.image_iso }}.sha256
-            ${{ needs.build_iso.outputs.image_name }}.release-manifest.json
-            ${{ needs.build_iso.outputs.image_name }}.release-manifest.json.minisig
-            ${{ needs.build_iso.outputs.image_name }}.packages.txt
-            ${{ needs.build_iso.outputs.image_name }}.modules.txt
-            ${{ needs.build_iso.outputs.image_name }}.dpkg-status
+          RELEASE_LATEST: ${{ github.ref_name == 'main' && 'true' || 'false' }}
+        run: |
+          assets=("$IMAGE_ISO" "$IMAGE_ISO.minisig" "$IMAGE_ISO.sha256"
+            "$IMAGE_NAME.release-manifest.json" "$IMAGE_NAME.release-manifest.json.minisig"
+            "$IMAGE_NAME.packages.txt" "$IMAGE_NAME.modules.txt" "$IMAGE_NAME.dpkg-status")
+          for file in "$RELEASE_NOTES" "${assets[@]}"; do
+            if [[ ! -f "$file" || ! -r "$file" ]]; then
+              printf '::error::Missing or unreadable release file: %s\n' "$file"
+              exit 1
+            fi
+          done
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          options=(--repo "$GITHUB_REPOSITORY" --title "$RELEASE_TITLE" --notes-file "$RELEASE_NOTES"
+            "--prerelease=$RELEASE_PRERELEASE" "--latest=$RELEASE_LATEST")
+          if grep -Fxq -- "$RELEASE_TAG" <<< "$tags"; then
+            gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- "$RELEASE_TAG" "${assets[@]}"
+            gh release edit "${options[@]}" --draft=false -- "$RELEASE_TAG"
+          else
+            gh release create "${options[@]}" --verify-tag -- "$RELEASE_TAG" "${assets[@]}"
+          fi
 
       - uses: dev-drprasad/delete-older-releases@dfbe6be2a006e9475dfcbe5b8d201f1824c2a9fe # v0.3.4
         if: github.ref_name == 'main'
