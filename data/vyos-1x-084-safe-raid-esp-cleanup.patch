@@ -1,0 +1,127 @@
+diff --git a/python/vyos/raid.py b/python/vyos/raid.py
+index 73536f8c1dd609345901a95c15bab73444ce9045..a60ecb3f76f5ce15179e8b504bc9a295d51efa2a 100644
+--- a/python/vyos/raid.py
++++ b/python/vyos/raid.py
+@@ -13,6 +13,9 @@
+ # You should have received a copy of the GNU Lesser General Public License
+ # along with this library.  If not, see <http://www.gnu.org/licenses/>.
+ 
++from logging import getLogger
++from os import rmdir
++
+ from vyos.utils.boot import is_uefi_system
+ from vyos.utils.disk import device_from_id
+ from vyos.utils.disk import udev_settle
+@@ -71,7 +74,7 @@ def _install_esp(drive: str):
+     Install the boot loader onto the EFI System Partition of a new member
+     drive - "format disk like" copies the partition table only
+     """
+-    from tempfile import TemporaryDirectory
++    from tempfile import mkdtemp
+     from vyos.system import grub
+     from vyos.system.disk import esp_partitions
+     from vyos.system.disk import filesystem_create
+@@ -82,12 +85,25 @@ def _install_esp(drive: str):
+     esp = esps[0]
+     if not cmdl(['lsblk', '-ndo', 'FSTYPE', esp]):
+         filesystem_create(esp, 'efi')
+-    with TemporaryDirectory() as efi_dir:
++    efi_dir = mkdtemp(prefix='vyos-raid-esp-')
++    mounted = installed = False
++    try:
+         cmdl(['mount', esp, efi_dir])
++        mounted = True
++        grub.install(drive, '/boot/', efi_dir)
++        installed = True
++    finally:
+         try:
+-            grub.install(drive, '/boot/', efi_dir)
+-        finally:
+-            cmdl(['umount', efi_dir])
++            if mounted:
++                cmdl(['umount', efi_dir],
++                     message=f'Failed to unmount {esp}; retaining {efi_dir}')
++            # Never recursively clean a directory that may still be mounted.
++            rmdir(efi_dir)
++        except OSError as cleanup_error:
++            if installed:
++                raise
++            getLogger(__name__).error('EFI mount cleanup failed at %s: %s',
++                                      efi_dir, cleanup_error)
+ 
+ def delete_raid_member(raid_set_name: str, member: str, by_id: bool = False):
+     """
+diff --git a/src/tests/test_raid_esp_cleanup.py b/src/tests/test_raid_esp_cleanup.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..14cb0df07e1a666a485c80f338b46047512063c0
+--- /dev/null
++++ b/src/tests/test_raid_esp_cleanup.py
+@@ -0,0 +1,68 @@
++# SPDX-License-Identifier: GPL-2.0-or-later
++
++from pathlib import Path
++from tempfile import TemporaryDirectory
++from unittest import TestCase
++from unittest.mock import patch
++
++from vyos import raid
++
++
++class TestRaidEspCleanup(TestCase):
++    def setUp(self):
++        root = self.enterContext(TemporaryDirectory())
++        self.enterContext(patch('tempfile.tempdir', root))
++        self.enterContext(
++            patch('vyos.system.disk.esp_partitions', return_value=['/dev/test-esp'])
++        )
++        self.install = self.enterContext(patch('vyos.system.grub.install'))
++        self.command = self.enterContext(patch.object(raid, 'cmdl'))
++        self.command.side_effect = self.run_command
++        self.mount_error = None
++        self.unmount_error = None
++
++    def run_command(self, command, **kwargs):
++        if command[0] == 'lsblk':
++            return 'vfat'
++        if command[0] == 'mount':
++            self.mountpoint = Path(command[-1])
++            if self.mount_error:
++                raise self.mount_error
++        elif command[0] == 'umount' and self.unmount_error:
++            raise self.unmount_error
++        return ''
++
++    def test_removes_directory_after_unmount(self):
++        raid._install_esp('/dev/test-disk')
++        self.assertFalse(self.mountpoint.exists())
++        self.assertEqual(self.command.call_args.args[0], ['umount', str(self.mountpoint)])
++
++    def test_removes_empty_directory_when_mount_fails(self):
++        self.mount_error = OSError('cannot mount')
++        with self.assertRaisesRegex(OSError, 'cannot mount'):
++            raid._install_esp('/dev/test-disk')
++        self.assertFalse(self.mountpoint.exists())
++        self.assertEqual(self.command.call_args.args[0][0], 'mount')
++        self.install.assert_not_called()
++
++    def test_retains_esp_files_on_unmount_failure(self):
++        self.unmount_error = OSError('cannot unmount')
++
++        def install(*args):
++            (self.mountpoint / 'boot-marker').touch()
++
++        self.install.side_effect = install
++        with self.assertRaisesRegex(OSError, 'cannot unmount'):
++            raid._install_esp('/dev/test-disk')
++        self.assertTrue((self.mountpoint / 'boot-marker').is_file())
++        self.assertIn(str(self.mountpoint), self.command.call_args.kwargs['message'])
++
++    def test_reports_cleanup_error_without_masking_install_failure(self):
++        self.install.side_effect = ValueError('cannot install')
++        self.unmount_error = OSError('cannot unmount')
++        with self.assertLogs('vyos.raid', 'ERROR') as logs:
++            with self.assertRaisesRegex(ValueError, 'cannot install'):
++                raid._install_esp('/dev/test-disk')
++        self.assertTrue(self.mountpoint.is_dir())
++        self.assertIn(str(self.mountpoint), logs.output[0])
++        self.assertIn('cannot unmount', logs.output[0])
