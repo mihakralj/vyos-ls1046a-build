@@ -387,13 +387,10 @@ jobs:
           fi
           if [ "$RUN_CR_INPUT" = "true" ] || { [ "$IS_PUBLISH_REF" = "true" ] && [ -n "${CODERABBIT_KEY:-}" ]; }; then
             if [ "$RUN_AS_VYOS" -eq 1 ]; then
-              su -m vyos -c 'if ! command -v coderabbit >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/coderabbit" ]; then cr_inst=$(mktemp); curl --proto "=https" --tlsv1.2 -fsSL https://cli.coderabbit.ai/install.sh -o "$cr_inst" && sh "$cr_inst"; rm -f "$cr_inst"; fi'
+              env -u CODERABBIT_KEY -u SEMGREP_APP_TOKEN \
+                su -m vyos -c 'HOME=/home/vyos sh bin/ci-install-coderabbit.sh'
             else
-              if ! command -v coderabbit >/dev/null 2>&1 && [ ! -x "${HOME}/.local/bin/coderabbit" ]; then
-                cr_inst=$(mktemp)
-                curl --proto '=https' --tlsv1.2 -fsSL https://cli.coderabbit.ai/install.sh -o "$cr_inst" && sh "$cr_inst"
-                rm -f "$cr_inst"
-              fi
+              env -u CODERABBIT_KEY -u SEMGREP_APP_TOKEN sh bin/ci-install-coderabbit.sh
             fi
             VERIFY_ARGS+=(--coderabbit)
           fi
