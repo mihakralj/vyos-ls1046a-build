@@ -32,7 +32,8 @@
 #
 # Env overrides (defaults match tonight's .135 -> .185 -> HELGA wiring):
 #   DUT_HOST, DUT_KEY          SSH target/key for the DUT (CPU sampling)
-#   GEN_USER, GEN_PASS         generator login (password auth via sshpass)
+#   GEN_USER, GEN_PASS         generator login (supply a password; no default)
+# Both the DUT and generator must already be in the SSH known_hosts file.
 #   UNICAST_V4/V6 GEN, DST     generator bind addr + dest addr (untagged)
 #   NAT_V4/V6 GEN, DST         generator bind addr + dest addr (NAT lane)
 #   VLAN_V4/V6 GEN, DST        generator bind addr + dest addr (VID10<->VID20)
@@ -42,17 +43,21 @@ set -u
 DUT_HOST="${DUT_HOST:-vyos@192.168.1.185}"
 DUT_KEY="${DUT_KEY:-$HOME/.ssh/vyos_key}"
 GEN_USER="${GEN_USER:-user}"
-GEN_PASS="${GEN_PASS:-password}"
+GEN_PASS="${GEN_PASS:-}"
+export -n GEN_PASS
 GEN_ADDR="${GEN_ADDR:-10.99.1.135}"   # reached via ProxyJump through DUT_HOST
 PORT="${PORT:-5201}"
 
-SSH_DUT() { ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 -i "$DUT_KEY" "$DUT_HOST" "$@"; }
+SSH_DUT() { ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -i "$DUT_KEY" "$DUT_HOST" "$@"; }
 SSH_GEN() {
-  # nosemgrep: generic.secrets.security.detected-ssh-password.detected-ssh-password
-  sshpass -p "$GEN_PASS" ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
+  if [[ -z "$GEN_PASS" ]]; then
+    echo "GEN_PASS is required for generator SSH access" >&2
+    return 1
+  fi
+  sshpass -d 3 ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
     -o PreferredAuthentications=password -o PubkeyAuthentication=no \
-    -o ProxyCommand="ssh -i $DUT_KEY -W %h:%p -o StrictHostKeyChecking=no $DUT_HOST" \
-    "$GEN_USER@$GEN_ADDR" "$@"
+    -o ProxyCommand="ssh -i $DUT_KEY -W %h:%p -o StrictHostKeyChecking=yes $DUT_HOST" \
+    "$GEN_USER@$GEN_ADDR" "$@" 3<<<"$GEN_PASS"
 }
 
 # lane: name | gen_bind_addr | dst_addr
