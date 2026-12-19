@@ -320,7 +320,7 @@ run_semgrep_tree "vyos-build" "$ASSEMBLED_DIR/vyos-build" "p/bash"   "1"
 # Also scan first-party bin/ and board/ directly in REPO_ROOT.
 echo "  scanning repo first-party scripts (bin/, board/, data/hooks/)..."
 (
-    cd "$REPO_ROOT"
+    cd "$REPO_ROOT" &&
     sg_args=(scan --json --quiet --config "$REPO_ROOT/.semgrep/ls1046a.yaml")
     if [[ "$SEMGREP_REGISTRY" == "1" ]]; then
         sg_args+=(--config "p/bash" --config "p/python")
@@ -473,6 +473,10 @@ if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
                 cr_auth_args+=(--api-key "$CR_INLINE_KEY")
             fi
             RESOLVED_BASE_REF="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("baseline_ref",""))' "$ASSEMBLED_DIR/assembly-manifest.json")"
+            if [[ "$REQUIRE_CODERABBIT" -eq 1 ]] && ! git -C "$REPO_ROOT" rev-parse --verify -q "${RESOLVED_BASE_REF}^{commit}" >/dev/null 2>&1; then
+                echo "ERROR: required CodeRabbit baseline is unavailable" >&2
+                exit 1
+            fi
 
             # 8a. Review repo-level delta (rolling vs origin/main, or HEAD^1 when already merged)
             if [[ -n "$RESOLVED_BASE_REF" ]] && git -C "$REPO_ROOT" rev-parse --verify -q "${RESOLVED_BASE_REF}^{commit}" >/dev/null 2>&1; then
@@ -482,11 +486,13 @@ if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
                 fi
                 if [[ "$mbase" != "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]]; then
                     echo "  reviewing repo delta against ${mbase:0:12} ($RESOLVED_BASE_REF)..."
-                    (
+                    if ! (
                         cd "$REPO_ROOT"
                         "$CR_BIN" review --agent --committed "${cr_auth_args[@]}" --base-commit "$mbase" \
                             > "$REPORT_DIR/raw/coderabbit/repo.ndjson" 2>"$REPORT_DIR/raw/coderabbit/repo.err"
-                    ) || true
+                    ); then
+                        printf '%s\n' '{"type":"error","status":"error","message":"CodeRabbit CLI exited non-zero"}' >> "$REPORT_DIR/raw/coderabbit/repo.ndjson"
+                    fi
                 fi
             fi
 
@@ -495,24 +501,35 @@ if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
             # `--base-commit` always sees an ancestor commit on the current branch.
             for tree_name in linux vyos-1x vyos-build; do
                 tdir="$ASSEMBLED_DIR/$tree_name"
-                [[ -d "$tdir/.git" ]] || continue
+                if [[ ! -d "$tdir/.git" ]]; then
+                    [[ "$REQUIRE_CODERABBIT" -eq 0 ]] || { echo "ERROR: missing CodeRabbit tree: $tree_name" >&2; exit 1; }
+                    continue
+                fi
                 if git -C "$tdir" rev-parse --verify -q 'verify-baseline^{commit}' >/dev/null 2>&1; then
                     if ! git -C "$tdir" diff --quiet verify-baseline..verify-assembled; then
                         base_sha="$(git -C "$tdir" rev-parse 'verify-baseline^{commit}')"
                         echo "  reviewing assembled $tree_name delta (${base_sha:0:12}..verify-assembled)..."
-                        (
-                            cd "$tdir"
-                            git checkout -q -B assembled-cr-delta "$base_sha"
-                            git read-tree --reset -u verify-assembled
-                            git -c user.email=verify@local -c user.name=verify commit -q --allow-empty -m "assembled delta vs baseline"
+                        : > "$REPORT_DIR/raw/coderabbit/${tree_name}.ndjson"
+                        if ! (
+                            cd "$tdir" &&
+                            git checkout -q -B assembled-cr-delta "$base_sha" &&
+                            git read-tree --reset -u verify-assembled &&
+                            git -c user.email=verify@local -c user.name=verify commit -q --allow-empty -m "assembled delta vs baseline" &&
                             "$CR_BIN" review --agent --committed "${cr_auth_args[@]}" --base-commit "$base_sha" \
                                 > "$REPORT_DIR/raw/coderabbit/${tree_name}.ndjson" \
-                                2>"$REPORT_DIR/raw/coderabbit/${tree_name}.err" || true
-                            git checkout -q -f verify-assembled
-                        ) || true
+                                2>"$REPORT_DIR/raw/coderabbit/${tree_name}.err"
+                        ); then
+                            printf '%s\n' '{"type":"error","status":"error","message":"CodeRabbit review or setup exited non-zero"}' >> "$REPORT_DIR/raw/coderabbit/${tree_name}.ndjson"
+                        fi
+                        if ! git -C "$tdir" checkout -q -f verify-assembled; then
+                            printf '%s\n' '{"type":"error","status":"error","message":"Failed to restore assembled tree"}' >> "$REPORT_DIR/raw/coderabbit/${tree_name}.ndjson"
+                        fi
                     else
                         echo "  assembled $tree_name unchanged vs baseline — skipping review"
                     fi
+                elif [[ "$REQUIRE_CODERABBIT" -eq 1 ]]; then
+                    echo "ERROR: missing CodeRabbit baseline for $tree_name" >&2
+                    exit 1
                 fi
             done
         fi
@@ -759,12 +776,14 @@ for ndjson_file in sorted(cr_dir.glob("*.ndjson")):
     status = "incomplete"
     err_note = ""
     target_findings = 0
+    saw_error = False
     for ev in events:
         etype = ev.get("type", "")
-        if etype == "complete":
+        if etype == "complete" and not saw_error:
             status = ev.get("status", "completed")
         elif etype in ("error", "action_required"):
-            status = ev.get("status") or etype
+            saw_error = True
+            status = etype
             err_note = str(ev.get("message") or ev.get("error") or ev.get("reason") or "")[:200]
         elif etype in ("finding", "comment", "issue", "review_comment") or ("severity" in ev and ("fileName" in ev or "file" in ev)):
             raw_sev = str(ev.get("severity", "info")).lower()
@@ -783,6 +802,10 @@ for ndjson_file in sorted(cr_dir.glob("*.ndjson")):
     if not err_note and status == "incomplete" and err_file.exists():
         err_note = err_file.read_text(errors="replace").strip().splitlines()[-1][:200] if err_file.read_text(errors="replace").strip() else ""
     cr_reviews.append({"target": target, "status": status, "findings": target_findings, "events": len(events), "note": err_note})
+
+if cr_status == "ran" and (not cr_reviews or any(r["status"] != "review_completed" for r in cr_reviews)):
+    cr_status = "incomplete"
+    cr_reason = "one or more CodeRabbit reviews did not complete"
 
 # Strip internal _dedup key
 for f in findings:
@@ -896,7 +919,7 @@ sonar_sarif_doc = {
 
 # Emit structured JSON summary
 summary_json = {
-    "passed": total_errors == 0,
+    "passed": total_errors == 0 and cr_status != "incomplete",
     "total_errors": total_errors,
     "total_warnings": total_warnings,
     "assembly": manifest,
@@ -907,7 +930,7 @@ summary_json = {
 (report / "verify-results.json").write_text(json.dumps(summary_json, indent=2) + "\n")
 
 # Emit Markdown report (summary.md + optional coderabbit.md + $GITHUB_STEP_SUMMARY)
-verdict = "PASSED" if total_errors == 0 else "FAILED"
+verdict = "FAILED" if total_errors else ("INCOMPLETE" if cr_status == "incomplete" else "PASSED")
 md = [
     f"## Pre-Compile Assembled Source Verification: **{verdict}**",
     "",
@@ -931,13 +954,12 @@ for t in tools:
     c = counts[t]
     if c["error"] > 0:
         st = "FAIL"
+    elif t == "CodeRabbit" and cr_status == "incomplete":
+        st = f"INCOMPLETE ({cr_reason})"
     elif c["warning"] > 0:
         st = "WARN"
     elif t == "CodeRabbit" and cr_status != "ran":
         st = f"SKIPPED ({cr_reason})"
-    elif t == "CodeRabbit" and cr_reviews and all(r["status"] in ("error", "incomplete") for r in cr_reviews):
-        first_note = next((r["note"].splitlines()[0] for r in cr_reviews if r.get("note")), "review did not complete")
-        st = f"SKIPPED ({first_note})"
     else:
         st = "PASS"
     md.append(f"| **{t}** | {st} | {c['error']} | {c['warning']} | {c['info']} |")
@@ -991,6 +1013,9 @@ PY
 if [[ "$EXIT_RC" -ne 0 ]]; then
     echo "ERROR: Pre-compile verification gate FAILED (see $REPORT_DIR/summary.md)" >&2
     exit "$EXIT_RC"
+fi
+if [[ "$REQUIRE_CODERABBIT" -eq 1 ]]; then
+    python3 "$REPO_ROOT/bin/ci-check-coderabbit.py" "$REPORT_DIR/verify-results.json"
 fi
 
 # ── 10. Optional local/CLI SonarQube Cloud execution (--sonar) ─────────

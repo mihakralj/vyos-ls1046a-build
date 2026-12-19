@@ -75,12 +75,16 @@ def gate_result(report, region, token, timeout=120):
 
 
 def main():
+    token = os.environ.get("SONAR_TOKEN")
+    if not token:
+        print("::warning::Sonar gate unavailable (gate reader token is not configured)")
+        return 1
     try:
         path = Path(os.environ["RUNNER_TEMP"]) / (
             f"sonar-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}.txt"
         )
         status, coverage = gate_result(
-            path.read_text(encoding="utf-8"), os.environ["CI_SONAR_REGION"], os.environ["SONAR_TOKEN"],
+            path.read_text(encoding="utf-8"), os.environ["CI_SONAR_REGION"], token,
         )
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
             print(f"status={status}\ncoverage={coverage}", file=out)
@@ -91,7 +95,7 @@ def main():
         print(f"::warning::Sonar gate unavailable ({type(error).__name__})")
         return 1
     print(f"Sonar gate: {status}; new-code coverage: {coverage + '%' if coverage else 'not reported'}")
-    return 0
+    return 0 if status == "OK" else 1
 
 
 if __name__ == "__main__":
