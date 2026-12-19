@@ -22,6 +22,21 @@ class SonarAPIError(OSError):
     pass
 
 
+def forbidden_reason(error):
+    try:
+        body = json.loads(error.read(4096))
+    except (OSError, ValueError):
+        return ""
+    errors = body.get("errors") if isinstance(body, dict) else None
+    if isinstance(errors, list) and any(
+        isinstance(entry, dict)
+        and entry.get("msg") == "Organization is not allowed to access data from non main branches."
+        for entry in errors
+    ):
+        return ": organization does not allow access to non-main branch data"
+    return ""
+
+
 def fetch_json(opener, base, token, endpoint, **query):
     request = urllib.request.Request(
         f"{base}/api/{endpoint}?{urllib.parse.urlencode(query)}",
@@ -31,7 +46,9 @@ def fetch_json(opener, base, token, endpoint, **query):
         with opener.open(request, timeout=15) as result:
             return json.load(result)
     except urllib.error.HTTPError as error:
-        raise SonarAPIError(f"{endpoint} returned HTTP {error.code}") from None
+        with error:
+            reason = forbidden_reason(error) if error.code == 403 else ""
+        raise SonarAPIError(f"{endpoint} returned HTTP {error.code}{reason}") from None
 
 
 def gate_result(report, region, token, timeout=120):
