@@ -9,6 +9,7 @@ aiohttp==3.14.4
 aiosignal==1.4.0
 attrs==26.1.0
 cffi==2.0.0
+defusedxml==0.7.1
 execnet==2.1.2
 frozenlist==1.8.0
 idna==3.15
