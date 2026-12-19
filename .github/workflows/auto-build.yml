@@ -232,6 +232,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           lfs: true
+          persist-credentials: false
 
       - name: Create the Trixie chroot if it is missing
         shell: 'sudo -E bash -e {0}'
@@ -272,6 +273,7 @@ jobs:
           repository: vyos/vyos-build
           path: vyos-build
           ref: ${{ steps.resolve_inputs.outputs.vyos_build_commit }}
+          persist-credentials: false
           # vyos-build/build/ (chroot, live-build's own package cache,
           # .build/ stage markers) is gitignored — actions/checkout's
           # default clean:true runs `git clean -ffdx` on EVERY run, which
@@ -552,6 +554,7 @@ jobs:
           path: vyos-build
           ref: ${{ needs.build_iso.outputs.vyos_build_commit }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Clone vyos-1x source code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -559,6 +562,7 @@ jobs:
           path: vyos-1x
           ref: ${{ needs.build_iso.outputs.vyos_1x_commit }}
           fetch-depth: 0
+          persist-credentials: false
 
       - id: commit_ids
         name: Get commit IDs for changelog

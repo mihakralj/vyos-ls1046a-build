@@ -234,7 +234,7 @@ def tfa_version_search(data: bytes):
     if not m:
         return None
     ver = m.group().decode(errors='replace').strip('\x00 ')
-    built_m = re.search(rb'Built\s*:\s*[0-9:APMapm,\sA-Za-z0-9]+',
+    built_m = re.search(rb'Built\s*:\s*[A-Za-z0-9:,\s]+',
                         data[m.end():m.end() + 100])
     if built_m:
         built = built_m.group().decode(errors='replace').strip('\x00 ')
