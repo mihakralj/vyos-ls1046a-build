@@ -339,7 +339,7 @@ jobs:
             ARGS+=(--baseline-ref "$INPUT_BASELINE")
           fi
           if [[ "$WANT_CR" == "true" ]]; then
-            ARGS+=(--coderabbit)
+            ARGS+=(--require-coderabbit)
           fi
           bash bin/verify-assembled.sh "${ARGS[@]}"
 
@@ -365,13 +365,20 @@ jobs:
             tests/test_iso_manifest_inputs.py tests/xdp_rxcap_cli.py \
             tests/test_f350_f351_w3_x3.py tests/fdo_align.py tests/fdo_vlan_egress.py \
             tests/fdo_telemetry.py tests/test_hardware_diagnostics.py \
-            tests/test_mcp_error_handling.py tests/test_ci_sonar_gate.py
+            tests/test_mcp_error_handling.py tests/test_ci_sonar_gate.py \
+            tests/test_ci_coderabbit_install.py tests/test_ci_coderabbit_review.py \
+            tests/test_ci_coverage_report.py tests/test_ci_scanner_notification.py \
+            tests/test_factory_ssh.py
           "$python" -m coverage run -m pytest -c /dev/null --rootdir="$PWD" \
             --noconftest -p no:cacheprovider -o "pythonpath=$PWD/data/vyos-1x-files/python" \
             -k 'test_parse or test_offline_withdrawal or test_offline_rollback' \
             data/vyos-1x-files/src/tests/test_dns_filtering.py
           "$python" -m coverage combine
           "$python" -m coverage xml -o work/verify-report/python-coverage.xml
+          "$python" bin/ci-check-coverage.py "$PWD" \
+            work/verify-report/python-coverage.xml \
+            work/verify-report/fdo_align-coverage.xml \
+            work/verify-report/fdo_flow_offload-coverage.xml
 
       - name: Authenticate with SonarQube Cloud via OIDC (secretless)
         id: sonar_auth
@@ -401,6 +408,8 @@ jobs:
         continue-on-error: true
         env:
           CI_SONAR_REGION: ${{ inputs.sonar_region || 'us' }}
+          # The OIDC token can submit an analysis; gate lookup needs a reader token.
+          SONAR_TOKEN: ${{ secrets.SONAR_GATE_TOKEN }}
         run: python3 bin/ci-sonar-gate.py
 
       - name: Report SonarQube Cloud OIDC failure
@@ -430,6 +439,17 @@ jobs:
           path: work/verify-report/
           retention-days: 15
           if-no-files-found: ignore
+
+      - name: Enforce requested Sonar quality gate
+        if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) }}
+        env:
+          GATE_OUTCOME: ${{ steps.sonar_gate.outcome }}
+          GATE_STATUS: ${{ steps.sonar_gate.outputs.status }}
+        run: |
+          if [[ "$GATE_OUTCOME" != "success" || "$GATE_STATUS" != "OK" ]]; then
+            echo "::error::Requested Sonar quality gate did not pass (outcome=${GATE_OUTCOME:-unavailable}, status=${GATE_STATUS:-unavailable})."
+            exit 1
+          fi
 
   notify:
     name: Discord CI Verdict
@@ -580,8 +600,11 @@ jobs:
           def fetch_code_scanning() -> tuple[int | None, bool, int | None]:
               """Return (count, truncated_at_100, high_or_error_count); None on API error."""
               try:
+                  query = urllib.parse.urlencode({
+                      "state": "open", "per_page": 100, "ref": f"refs/heads/{ref_name}",
+                  })
                   alerts = json.loads(
-                      gh_get(f"https://api.github.com/repos/{repo}/code-scanning/alerts?state=open&per_page=100").decode("utf-8")
+                      gh_get(f"https://api.github.com/repos/{repo}/code-scanning/alerts?{query}").decode("utf-8")
                   )
                   if not isinstance(alerts, list):
                       return (None, False, None)
@@ -732,13 +755,13 @@ jobs:
 
           cs_count, cs_plus, cs_high = fetch_code_scanning()
           if cs_count is None:
-              cs_line = "• **Code Scanning:** unavailable"
+              cs_line = f"• **Code Scanning ({ref_name}):** unavailable"
               cs_label = "N/A"
               cs_high_eff = 0
           else:
               cs_label = f"{cs_count}+" if cs_plus else str(cs_count)
               cs_high_eff = cs_high or 0
-              cs_line = f"• **Code Scanning:** `{cs_label}` open (`{cs_high_eff}` high/error in top 100)"
+              cs_line = f"• **Code Scanning ({ref_name}):** `{cs_label}` open (`{cs_high_eff}` high/error in top 100)"
 
           metrics_lines = [
               f"• **Assembled Gate:** `{v_errs}` err / `{v_warns}` warn — ShellCheck `{fmt_tool('ShellCheck')}` · Ruff `{fmt_tool('Ruff')}` · Semgrep `{fmt_tool('Semgrep')}` · VyOS `{fmt_tool('VyOS-Sanity')}` · CodeRabbit `{fmt_tool('CodeRabbit')}` (`{cr_status}`)",
@@ -752,14 +775,18 @@ jobs:
 
           has_open_risks = (
               v_errs > 0
+              or v_warns > 0
               or gl_total > 0
               or sg_ci_err > 0
+              or sg_ci_warn > 0
+              or bool(advisory_notes)
               or any(value.isdigit() and int(value) > 0 for value in (sonar_vulns, sonar_bugs))
               or cs_high_eff > 0
               or cs_plus
           )
           incomplete = (
               sonar_gate in ("unavailable", "skipped", "NONE")
+              or cr_status != "ran"
               or not sonar or cs_count is None
           )
 

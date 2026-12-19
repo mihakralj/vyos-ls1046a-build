@@ -73,3 +73,38 @@ def test_missing_metadata_does_not_publish_success(tmp_path, monkeypatch):
     (tmp_path / "sonar-25-1.txt").write_text("ceTaskId=old-attempt", encoding="utf-8")
     assert GATE.main() == 1
     assert not output.exists()
+
+
+@pytest.mark.parametrize(("status", "expected"), [
+    ("OK", 0),
+    ("ERROR", 1),
+    ("WARN", 1),
+    ("NONE", 1),
+])
+def test_main_only_passes_an_ok_gate(tmp_path, monkeypatch, status, expected):
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GITHUB_RUN_ID", "25")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setenv("CI_SONAR_REGION", "us")
+    monkeypatch.setenv("SONAR_TOKEN", "test-token")
+    (tmp_path / "sonar-25-1.txt").write_text("ceTaskId=this-task", encoding="utf-8")
+    monkeypatch.setattr(GATE, "gate_result", lambda *args: (status, "79.5"))
+
+    assert GATE.main() == expected
+    assert f"status={status}" in output.read_text(encoding="utf-8")
+
+
+def test_missing_gate_reader_token_fails_explicitly(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GITHUB_RUN_ID", "25")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setenv("CI_SONAR_REGION", "us")
+    monkeypatch.setenv("SONAR_TOKEN", "")
+    (tmp_path / "sonar-25-1.txt").write_text("ceTaskId=this-task", encoding="utf-8")
+
+    assert GATE.main() == 1
+    assert "gate reader token" in capsys.readouterr().out
+    assert not (tmp_path / "output").exists()

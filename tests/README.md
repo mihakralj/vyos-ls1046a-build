@@ -42,6 +42,13 @@ The original directory contains 549 collected cases. Nine portable checks were
 added without deleting those scenarios. Host adapter checks are separate from
 hardware coverage and are not counted as DUT proofs.
 
+The assembled-source CI workflow runs a selected host-only test set under
+coverage.py and imports its Python report and two C harness reports into
+SonarQube. These reports do not measure DUT or full-suite coverage. When Sonar
+is requested, CI also requires a `SONAR_GATE_TOKEN` repository secret whose
+principal can read the project's exact-analysis quality gate; the ephemeral
+analysis token is separate. A missing or non-passing gate fails that check.
+
 The G3 host cases in `fdo_fe_orphan.py` exercise the `FLUSH_FLOWS` handler,
 policy sweep and FE owner-retention code with a mocked FMan delete. The
 timeout case must report `UNRESOLVED`, preserve the owner and refuse
