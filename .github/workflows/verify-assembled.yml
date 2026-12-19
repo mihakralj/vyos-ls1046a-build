@@ -97,11 +97,20 @@ jobs:
           curl --proto '=https' --tlsv1.2 -fsSL \
             "https://github.com/gitleaks/gitleaks/releases/download/v${gitleaks_ver}/gitleaks_${gitleaks_ver}_linux_x64.tar.gz" \
             | tar -xz -C /usr/local/bin gitleaks
-          gitleaks detect --no-git --config .gitleaks.toml \
+          gitleaks detect --no-git --redact --config .gitleaks.toml \
             --report-format sarif --report-path work/scan/gitleaks.sarif
+          rc=$?
+          if [[ -f work/scan/gitleaks.sarif ]]; then
+            # Gitleaks can emit endColumn=0 on multiline matches, which GitHub Code Scanning rejects.
+            jq '(.runs[]?.results[]?.locations[]?.physicalLocation?.region? // empty) |= (if (.endColumn? != null and .endColumn < 1) then .endColumn = 1 else . end)' \
+              work/scan/gitleaks.sarif > work/scan/gitleaks.sarif.tmp
+            mv work/scan/gitleaks.sarif.tmp work/scan/gitleaks.sarif
+          fi
+          exit "$rc"
 
       - name: Upload Gitleaks SARIF
         if: always() && hashFiles('work/scan/gitleaks.sarif') != ''
+        continue-on-error: true
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: work/scan/gitleaks.sarif
@@ -512,14 +521,14 @@ jobs:
               except Exception:
                   return {}
 
-          def fetch_code_scanning() -> tuple[int, bool, int]:
-              """Return (count, truncated_at_100, high_or_error_count)."""
+          def fetch_code_scanning() -> tuple[int | None, bool, int | None]:
+              """Return (count, truncated_at_100, high_or_error_count); None on API error."""
               try:
                   alerts = json.loads(
                       gh_get(f"https://api.github.com/repos/{repo}/code-scanning/alerts?state=open&per_page=100").decode("utf-8")
                   )
                   if not isinstance(alerts, list):
-                      return (0, False, 0)
+                      return (None, False, None)
                   high = sum(
                       1
                       for a in alerts
@@ -528,7 +537,7 @@ jobs:
                   )
                   return (len(alerts), len(alerts) >= 100, high)
               except Exception:
-                  return (0, False, 0)
+                  return (None, False, None)
 
           def extract_error_excerpt(raw_log: str, limit: int = 3000) -> str:
               lines = [re.sub(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z\s?", "", ln) for ln in raw_log.splitlines()]
@@ -586,9 +595,9 @@ jobs:
           log_sections = []
           for job in jobs:
               name = job.get("name", "")
-              if name in ("Discord CI Verdict", "start-vm"):
-                  continue
               conclusion = job.get("conclusion")
+              if name == "Discord CI Verdict" or (name == "start-vm" and conclusion == "success"):
+                  continue
               url = job.get("html_url") or run_url
               if conclusion == "success":
                   passed_names.append(name)
@@ -655,14 +664,21 @@ jobs:
           sonar_hotspots = int(sonar.get("security_hotspots") or 0)
 
           cs_count, cs_plus, cs_high = fetch_code_scanning()
-          cs_label = f"{cs_count}+" if cs_plus else str(cs_count)
+          if cs_count is None:
+              cs_line = "• **Code Scanning:** unavailable"
+              cs_label = "N/A"
+              cs_high_eff = 0
+          else:
+              cs_label = f"{cs_count}+" if cs_plus else str(cs_count)
+              cs_high_eff = cs_high or 0
+              cs_line = f"• **Code Scanning:** `{cs_label}` open (`{cs_high_eff}` high/error in top 100)"
 
           metrics_lines = [
               f"• **Assembled Gate:** `{v_errs}` err / `{v_warns}` warn — ShellCheck `{fmt_tool('ShellCheck')}` · Ruff `{fmt_tool('Ruff')}` · Semgrep `{fmt_tool('Semgrep')}` · VyOS `{fmt_tool('VyOS-Sanity')}` · CodeRabbit `{fmt_tool('CodeRabbit')}` (`{cr_status}`)",
               f"• **Repo Security:** Gitleaks `{gl_total}` · Semgrep Cloud `{sg_ci_total}` (`{sg_ci_err}`e/`{sg_ci_warn}`w)"
               + (f" · Advisory alerts: `{advisory_notes}`" if advisory_notes else ""),
               f"• **SonarQube US:** Gate `{sonar_gate}` · `{sonar_vulns}` vulns · `{sonar_bugs}` bugs · `{sonar_smells}` smells · `{sonar_hotspots}` hotspots",
-              f"• **Code Scanning:** `{cs_label}` open (`{cs_high}` high/error in top 100)",
+              cs_line,
           ]
           metrics_block = "\n".join(metrics_lines)
 
@@ -673,7 +689,8 @@ jobs:
               or sg_ci_err > 0
               or sonar_vulns > 0
               or sonar_bugs > 0
-              or cs_high > 0
+              or cs_high_eff > 0
+              or cs_plus
           )
 
           footer_time = datetime.datetime.now(datetime.timezone.utc).strftime("%B %-d, %Y %-I:%M %p UTC")
@@ -705,7 +722,7 @@ jobs:
                   default_verdict = (
                       f"CI gates passed ({len(passed_names)} jobs green, `{gl_total}` secrets, `{v_errs}` assembled errors), "
                       f"but open debt remains: Sonar Gate `{sonar_gate}` (`{sonar_vulns}` vulns, `{sonar_bugs}` bugs, `{sonar_smells}` smells) "
-                      f"and `{cs_label}` open Code Scanning alerts (`{cs_high}` high/error)."
+                      f"and `{cs_label}` open Code Scanning alerts (`{cs_high_eff}` high/error)."
                   )
               else:
                   title = f"✅ vyos-ls1046a Scan Clean on {ref_name}"

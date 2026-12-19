@@ -378,14 +378,28 @@ jobs:
           IS_PUBLISH_REF: ${{ github.ref_name == 'main' || (github.ref_name == 'trixie' && inputs.publish) }}
         run: |
           VERIFY_ARGS=(--report-dir "${GITHUB_WORKSPACE}/work/verify-report")
+          RUN_AS_VYOS=0
+          if id -u vyos >/dev/null 2>&1; then
+            RUN_AS_VYOS=1
+          fi
           if [ "$RUN_CR_INPUT" = "true" ] || { [ "$IS_PUBLISH_REF" = "true" ] && [ -n "${CODERABBIT_KEY:-}" ]; }; then
-            su -m vyos -c 'if ! command -v coderabbit >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/coderabbit" ]; then curl -fsSL https://cli.coderabbit.ai/install.sh | sh; fi'
+            if [ "$RUN_AS_VYOS" -eq 1 ]; then
+              su -m vyos -c 'if ! command -v coderabbit >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/coderabbit" ]; then curl -fsSL https://cli.coderabbit.ai/install.sh | sh; fi'
+            else
+              if ! command -v coderabbit >/dev/null 2>&1 && [ ! -x "${HOME}/.local/bin/coderabbit" ]; then
+                curl -fsSL https://cli.coderabbit.ai/install.sh | sh
+              fi
+            fi
             VERIFY_ARGS+=(--coderabbit)
           fi
           mkdir -p "${GITHUB_WORKSPACE}/work"
-          chown -R vyos:vyos "${GITHUB_WORKSPACE}/work" 2>/dev/null || true
           rc=0
-          su -m vyos -c "PATH=\"/home/vyos/.local/bin:\$PATH\" bash \"${GITHUB_WORKSPACE}/bin/verify-assembled.sh\" ${VERIFY_ARGS[*]}" || rc=$?
+          if [ "$RUN_AS_VYOS" -eq 1 ]; then
+            chown -R vyos:vyos "${GITHUB_WORKSPACE}/work" 2>/dev/null || true
+            su -m vyos -c "PATH=\"/home/vyos/.local/bin:\$PATH\" bash \"${GITHUB_WORKSPACE}/bin/verify-assembled.sh\" ${VERIFY_ARGS[*]}" || rc=$?
+          else
+            PATH="${HOME}/.local/bin:${PATH}" bash "${GITHUB_WORKSPACE}/bin/verify-assembled.sh" "${VERIFY_ARGS[@]}" || rc=$?
+          fi
           # Reclaim assembled working trees before the ~14GB kernel build while
           # preserving work/verify-report/ for SARIF + artifact upload.
           rm -rf "${GITHUB_WORKSPACE}/work/assembled"
