@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Read the gate for this run's Sonar scanner task without following redirects."""
 
-import base64
 import json
 import os
 from pathlib import Path
@@ -19,13 +18,20 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch_json(opener, base, credentials, endpoint, **query):
+class SonarAPIError(OSError):
+    pass
+
+
+def fetch_json(opener, base, token, endpoint, **query):
     request = urllib.request.Request(
         f"{base}/api/{endpoint}?{urllib.parse.urlencode(query)}",
-        headers={"Authorization": f"Basic {credentials}"},
+        headers={"Authorization": f"Bearer {token}"},
     )
-    with opener.open(request, timeout=15) as result:
-        return json.load(result)
+    try:
+        with opener.open(request, timeout=15) as result:
+            return json.load(result)
+    except urllib.error.HTTPError as error:
+        raise SonarAPIError(f"{endpoint} returned HTTP {error.code}") from None
 
 
 def gate_result(report, region, token, timeout=120):
@@ -38,10 +44,9 @@ def gate_result(report, region, token, timeout=120):
 
     base = HOSTS[region]
     opener = urllib.request.build_opener(NoRedirect())
-    credentials = base64.b64encode(f"{token}:".encode()).decode("ascii")
     deadline = time.monotonic() + timeout
     while True:
-        task = fetch_json(opener, base, credentials, "ce/task", id=task_id)["task"]
+        task = fetch_json(opener, base, token, "ce/task", id=task_id)["task"]
         if task["status"] == "SUCCESS":
             break
         if task["status"] not in {"PENDING", "IN_PROGRESS"}:
@@ -55,7 +60,7 @@ def gate_result(report, region, token, timeout=120):
     if not re.fullmatch(r"[A-Za-z0-9_-]+", analysis_id):
         raise ValueError("invalid Sonar analysis ID")
     gate = fetch_json(
-        opener, base, credentials, "qualitygates/project_status", analysisId=analysis_id,
+        opener, base, token, "qualitygates/project_status", analysisId=analysis_id,
     )["projectStatus"]
     status = gate["status"]
     if status not in {"OK", "ERROR", "WARN", "NONE"}:
@@ -79,6 +84,9 @@ def main():
         )
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
             print(f"status={status}\ncoverage={coverage}", file=out)
+    except SonarAPIError as error:
+        print(f"::warning::Sonar gate unavailable ({error})")
+        return 1
     except (OSError, KeyError, TypeError, ValueError) as error:
         print(f"::warning::Sonar gate unavailable ({type(error).__name__})")
         return 1

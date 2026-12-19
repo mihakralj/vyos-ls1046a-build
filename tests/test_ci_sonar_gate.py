@@ -10,6 +10,18 @@ GATE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(GATE)
 
 
+def test_cloud_api_uses_bearer_auth_and_reports_failing_endpoint():
+    class RejectRequest:
+        def open(self, request, timeout):
+            assert request.get_header("Authorization") == "Bearer test-token"
+            raise GATE.urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, None)
+
+    with pytest.raises(OSError, match=r"ce/task returned HTTP 403") as error:
+        GATE.fetch_json(RejectRequest(), GATE.HOSTS["us"], "test-token", "ce/task", id="test-task")
+    assert "test-token" not in str(error.value)
+    assert "test-task" not in str(error.value)
+
+
 def test_gate_is_bound_to_scanner_task_and_analysis(monkeypatch):
     results = iter([
         {"task": {"status": "PENDING"}},
