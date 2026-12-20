@@ -9,8 +9,8 @@ name: Discord notification (reusable)
 # only ever run via workflow_call leaves dispatched runs stuck un-queued.
 #
 # Posts a build-result embed to Discord. The channel is chosen by outcome:
-#   success  -> 1494357051378503862
-#   failure  -> 1519025519327318239
+#   release  -> 1578237364189270127
+#   build    -> 1519025519327318239 (failures and non-release builds)
 # (cancelled/skipped are treated as failure).
 
 on:
@@ -155,6 +155,24 @@ jobs:
           printf 'Summary: %s\n' "${SUMMARY}"
           echo "summary_b64=$(printf '%s' "${SUMMARY}" | base64 -w0)" >> "$GITHUB_OUTPUT"
 
+      # Sonar analyses only main, so only a main release card shows its badges.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: ${{ inputs.status == 'success' && inputs.build_branch == 'main' }}
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          sparse-checkout: bin/ci-sonar-badges.py
+          sparse-checkout-cone-mode: false
+
+      # Sonar serves SVG badges; Discord embeds show only raster images.
+      - name: Render Sonar badge grid
+        if: ${{ inputs.status == 'success' && inputs.build_branch == 'main' }}
+        continue-on-error: true
+        run: |
+          python3 -m venv /tmp/badge-venv
+          /tmp/badge-venv/bin/pip install --quiet --only-binary=:all: cairosvg==2.9.1 pillow==13.0.0
+          /tmp/badge-venv/bin/python bin/ci-sonar-badges.py grid release /tmp/sonar-badges.png
+
       - name: Notify Discord
         env:
           DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
@@ -177,7 +195,7 @@ jobs:
           set -euo pipefail
 
           # Channel policy:
-          #   main, published trixie or nxp-sdk + success -> release channel 1494357051378503862
+          #   main, published trixie or nxp-sdk + success -> release channel 1578237364189270127
           #   everything else           -> dev/failure channel 1519025519327318239
           #     (failures, and non-release builds)
           if [ "${JOB_STATUS}" = "success" ] && { [ "${BUILD_BRANCH}" = "main" ] || { [ "${BUILD_BRANCH}" = "trixie" ] && [ "${RELEASED}" = "true" ]; } || [[ "${BUILD_BRANCH}" == nxp-sdk* ]]; }; then
@@ -242,6 +260,17 @@ jobs:
           ')
           [ -n "${RELEASE_HIGHLIGHTS}" ] || RELEASE_HIGHLIGHTS="_See the full release notes for build highlights._"
 
+          SONAR_BADGES=""
+          SONAR_IMAGE=""
+          if [ "${IS_RELEASE}" = "1" ] && [ "${BUILD_BRANCH}" = "main" ]; then
+            if [ -s /tmp/sonar-badges.png ]; then
+              SONAR_IMAGE=/tmp/sonar-badges.png
+            elif [ -f bin/ci-sonar-badges.py ]; then
+              SONAR_BADGES=$(python3 bin/ci-sonar-badges.py release || true)
+            fi
+          fi
+          [ -z "${SONAR_BADGES}" ] || SONAR_BADGES="${SONAR_BADGES} · [Dashboard](https://sonarqube.us/dashboard?id=mihakralj_vyos-ls1046a-build)"
+
           if [ "${IS_RELEASE}" = "1" ]; then
             if [[ "${BUILD_BRANCH}" == nxp-sdk* ]]; then
               TITLE="📦 New VyOS LS1046A Build (NXP ASK)"
@@ -272,24 +301,27 @@ jobs:
               --arg repo       "${REPO_LINK}" \
               --arg summary    "${RELEASE_HIGHLIGHTS}" \
               --arg upgrade    "${UPGRADE_CMD}" \
+              --arg sonar      "${SONAR_BADGES}" \
+              --arg sonar_img  "${SONAR_IMAGE}" \
               --arg footer     "${BUILD_HUMAN}" \
               '{
-                embeds: [{
+                embeds: [({
                   title: $title,
                   color: $color,
-                  fields: [
+                  fields: ([
                     { name: "Version:", value: $version, inline: true },
                     { name: "Branch:",  value: $branch,  inline: true },
                     { name: "Release:", value: $release, inline: true },
-                    { name: "Highlights:", value: $summary, inline: false },
+                    { name: "Highlights:", value: $summary, inline: false }
+                  ] + (if $sonar == "" then [] else [{ name: "Code quality (SonarQube):", value: $sonar, inline: false }] end) + [
                     { name: "Direct upgrade command:", value: $upgrade, inline: false },
                     { name: "📝 Release notes:", value: $notes,   inline: true },
                     { name: "🛠️ Install guide:", value: $install, inline: true },
                     { name: "🐙 Source code:",  value: $repo,    inline: true }
-                  ],
+                  ]),
                   footer: { text: $footer }
-                }]
-              }')
+                } + (if $sonar_img == "" then {} else { image: { url: "attachment://sonar-badges.png" } } end))]
+              } + (if $sonar_img == "" then {} else { attachments: [{ id: 0, filename: "sonar-badges.png" }] } end)')
           else
             # Compact embed for main failures and all non-main builds
             # (success or failure). No release/upgrade URL exists for these.
@@ -326,8 +358,12 @@ jobs:
               }')
           fi
 
+          printf '%s' "${PAYLOAD}" > /tmp/discord-payload.json
+          BODY=(-F "payload_json=</tmp/discord-payload.json;type=application/json")
+          if [ "${IS_RELEASE}" = "1" ] && [ -n "${SONAR_IMAGE}" ]; then
+            BODY+=(-F "files[0]=@${SONAR_IMAGE};type=image/png")
+          fi
           curl -fsS -X POST \
             -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
-            -H "Content-Type: application/json" \
-            -d "${PAYLOAD}" \
+            "${BODY[@]}" \
             "https://discord.com/api/v10/channels/${CHANNEL_ID}/messages"
