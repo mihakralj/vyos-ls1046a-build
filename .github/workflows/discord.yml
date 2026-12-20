@@ -164,15 +164,6 @@ jobs:
           sparse-checkout: bin/ci-sonar-badges.py
           sparse-checkout-cone-mode: false
 
-      # Sonar serves SVG badges; Discord embeds show only raster images.
-      - name: Render Sonar badge grid
-        if: ${{ inputs.status == 'success' && inputs.build_branch == 'main' }}
-        continue-on-error: true
-        run: |
-          python3 -m venv /tmp/badge-venv
-          /tmp/badge-venv/bin/pip install --quiet --only-binary=:all: cairosvg==2.9.1 pillow==13.0.0
-          /tmp/badge-venv/bin/python bin/ci-sonar-badges.py grid release /tmp/sonar-badges.png
-
       - name: Notify Discord
         env:
           DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
@@ -261,12 +252,9 @@ jobs:
           [ -n "${RELEASE_HIGHLIGHTS}" ] || RELEASE_HIGHLIGHTS="_See the full release notes for build highlights._"
 
           SONAR_BADGES=""
-          SONAR_IMAGE=""
           if [ "${IS_RELEASE}" = "1" ] && [ "${BUILD_BRANCH}" = "main" ]; then
-            if [ -s /tmp/sonar-badges.png ]; then
-              SONAR_IMAGE=/tmp/sonar-badges.png
-            elif [ -f bin/ci-sonar-badges.py ]; then
-              SONAR_BADGES=$(python3 bin/ci-sonar-badges.py release || true)
+            if [ -f bin/ci-sonar-badges.py ]; then
+              SONAR_BADGES=$(python3 bin/ci-sonar-badges.py release) || echo "::warning::Could not render Sonar badges."
             fi
           fi
           [ -z "${SONAR_BADGES}" ] || SONAR_BADGES="${SONAR_BADGES} · [Dashboard](https://sonarqube.us/dashboard?id=mihakralj_vyos-ls1046a-build)"
@@ -302,10 +290,9 @@ jobs:
               --arg summary    "${RELEASE_HIGHLIGHTS}" \
               --arg upgrade    "${UPGRADE_CMD}" \
               --arg sonar      "${SONAR_BADGES}" \
-              --arg sonar_img  "${SONAR_IMAGE}" \
               --arg footer     "${BUILD_HUMAN}" \
               '{
-                embeds: [({
+                embeds: [{
                   title: $title,
                   color: $color,
                   fields: ([
@@ -320,8 +307,8 @@ jobs:
                     { name: "🐙 Source code:",  value: $repo,    inline: true }
                   ]),
                   footer: { text: $footer }
-                } + (if $sonar_img == "" then {} else { image: { url: "attachment://sonar-badges.png" } } end))]
-              } + (if $sonar_img == "" then {} else { attachments: [{ id: 0, filename: "sonar-badges.png" }] } end)')
+                }]
+              }')
           else
             # Compact embed for main failures and all non-main builds
             # (success or failure). No release/upgrade URL exists for these.
@@ -358,12 +345,8 @@ jobs:
               }')
           fi
 
-          printf '%s' "${PAYLOAD}" > /tmp/discord-payload.json
-          BODY=(-F "payload_json=</tmp/discord-payload.json;type=application/json")
-          if [ "${IS_RELEASE}" = "1" ] && [ -n "${SONAR_IMAGE}" ]; then
-            BODY+=(-F "files[0]=@${SONAR_IMAGE};type=image/png")
-          fi
           curl -fsS -X POST \
             -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
-            "${BODY[@]}" \
+            -H "Content-Type: application/json" \
+            --data-binary "${PAYLOAD}" \
             "https://discord.com/api/v10/channels/${CHANNEL_ID}/messages"

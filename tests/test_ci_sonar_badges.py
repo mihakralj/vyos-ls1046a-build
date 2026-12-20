@@ -42,12 +42,12 @@ def test_badges_render_every_sonar_metric():
     measures = BADGES.fetch_measures(Opener(API_BODY))
     assert "new_coverage" not in measures
     assert BADGES.release_badges(measures) == (
-        "Gate 🔴 Failed · Reliability 🟢 A · Security 🟠 C · Maintainability 🟡 B"
+        "**Gate** ❌ `Failed` · **Reliability** ✅ `A` · **Security** ❓ `C` · **Maintainability** ❓ `B`"
     )
     assert BADGES.scan_badges(measures) == (
-        "Gate 🔴 Failed · Reliability 🟢 A (`0` issues) · Security 🟠 C (`4` issues)"
-        " · Maintainability 🟡 B (`1d` debt)\n"
-        "Coverage `7.9%` · Duplication `0.6%` · `85.2k` LOC · `2` hotspots"
+        BADGES.release_badges(measures) + "\n"
+        "**Coverage** `7.9%` · **Duplication** `0.6%` · **LOC** `85.2k`\n"
+        "**Reliability issues** `0` · **Security issues** `4` · **Tech debt** `1d` · **Hotspots** `2`"
     )
 
 
@@ -68,34 +68,11 @@ def test_unavailable_sonar_prints_nothing(monkeypatch, capsys):
     assert BADGES.release_badges({}) == ""
 
 
-def test_grid_aligns_two_rows_of_three_columns():
-    sizes = [(100, 20), (150, 20), (120, 20), (130, 20), (90, 20), (110, 20)]
-    size, offsets = BADGES.grid_layout(sizes, 3)
-    assert size == (130 + 150 + 120 + 2 * 8, 2 * 20 + 6)
-    assert offsets == [(0, 0), (138, 0), (296, 0), (0, 26), (138, 26), (296, 26)]
-
-
-def test_grid_failure_writes_nothing(monkeypatch, tmp_path, capsys):
-    out = tmp_path / "badges.png"
-    monkeypatch.setattr(BADGES, "write_grid", lambda card, path: (_ for _ in ()).throw(OSError("down")))
-    assert BADGES.main(["ci-sonar-badges.py", "grid", "release", str(out)]) == 0
-    assert not out.exists()
-    assert "Sonar badge grid unavailable" in capsys.readouterr().err
-
-
-def test_scan_grid_and_lines_share_one_snapshot(monkeypatch, tmp_path):
+def test_scan_snapshot_writes_only_measures(monkeypatch, tmp_path):
     snapshot = tmp_path / "measures.json"
-    image = tmp_path / "badges.png"
     measures = BADGES.fetch_measures(Opener(API_BODY))
-    fetched = iter([measures])
-    monkeypatch.setattr(BADGES, "fetch_measures", lambda: next(fetched))
-    rendered = []
-    monkeypatch.setattr(BADGES, "write_scan_grid",
-                        lambda metrics, path: rendered.append((BADGES.scan_grid_labels(metrics), path)))
+    monkeypatch.setattr(BADGES, "fetch_measures", lambda: measures)
 
-    assert BADGES.main(["ci-sonar-badges.py", "scan-snapshot", str(snapshot), str(image)]) == 0
-    observed = json.loads(snapshot.read_text())
-    assert "Security 🟠 C (`4` issues)" in BADGES.scan_badges(observed)
-    labels, path = rendered[0]
-    assert ("Security issues", "4") in labels
-    assert path == image
+    assert BADGES.main(["ci-sonar-badges.py", "scan-snapshot", str(snapshot)]) == 0
+    assert json.loads(snapshot.read_text(encoding="utf-8")) == measures
+    assert list(tmp_path.iterdir()) == [snapshot]
