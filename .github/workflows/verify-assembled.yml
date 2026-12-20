@@ -365,7 +365,7 @@ jobs:
             tests/test_release_channel.py tests/xdp_rxcap_cli.py \
             tests/test_f350_f351_w3_x3.py tests/fdo_align.py tests/fdo_vlan_egress.py \
             tests/fdo_telemetry.py tests/test_hardware_diagnostics.py \
-            tests/test_mcp_error_handling.py tests/test_ci_sonar_gate.py \
+            tests/test_mcp_error_handling.py tests/test_ci_sonar_gate.py tests/test_ci_sonar_badges.py \
             tests/test_ci_coderabbit_install.py tests/test_ci_coderabbit_review.py \
             tests/test_ci_coverage_report.py tests/test_ci_scanner_notification.py \
             tests/test_factory_ssh.py
@@ -458,9 +458,16 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       actions: read
+      contents: read
       models: read
       security-events: read
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: bin/ci-sonar-badges.py
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: scan-repo-security
@@ -472,6 +479,15 @@ jobs:
           name: verify-report-${{ github.ref_name }}-${{ github.run_number }}
           path: work/verify-report
         continue-on-error: true
+
+      # Sonar serves SVG badges; Discord embeds show only raster images.
+      - name: Render Sonar badge grid
+        continue-on-error: true
+        run: |
+          mkdir -p work
+          python3 -m venv /tmp/badge-venv
+          /tmp/badge-venv/bin/pip install --quiet --only-binary=:all: cairosvg==2.9.1 pillow==13.0.0
+          /tmp/badge-venv/bin/python bin/ci-sonar-badges.py grid scan work/sonar-badges.png
 
       - name: Notify Discord CI channel
         env:
@@ -497,6 +513,7 @@ jobs:
 
           PAYLOAD=$(python3 - <<'PY'
           import datetime
+          import importlib.util
           import json
           import os
           import re
@@ -579,21 +596,13 @@ jobs:
                           warns += 1
               return (total, errs, warns)
 
-          def fetch_sonar_project_debt() -> dict:
-              url = (
-                  "https://sonarqube.us/api/measures/component"
-                  "?component=mihakralj_vyos-ls1046a-build"
-                  "&metricKeys=bugs,vulnerabilities,code_smells,security_hotspots"
-              )
+          badges_spec = importlib.util.spec_from_file_location("ci_sonar_badges", "bin/ci-sonar-badges.py")
+          badges = importlib.util.module_from_spec(badges_spec)
+          badges_spec.loader.exec_module(badges)
+
+          def fetch_sonar_project() -> dict:
               try:
-                  req = urllib.request.Request(url, headers={"User-Agent": "vyos-ls1046a-ci-notify"})
-                  with urllib.request.urlopen(req, timeout=15) as resp:
-                      data = json.loads(resp.read().decode("utf-8"))
-                  return {
-                      m["metric"]: str(m["value"])
-                      for m in (data.get("component") or {}).get("measures") or []
-                      if m.get("value") is not None
-                  }
+                  return badges.fetch_measures()
               except Exception:
                   return {}
 
@@ -743,15 +752,12 @@ jobs:
           sonar_run_line = f"• **Sonar gate (this run):** `{sonar_gate}`"
           if sonar_coverage:
               sonar_run_line += f" · New-code coverage `{sonar_coverage}%`"
-          sonar = fetch_sonar_project_debt()
-          sonar_vulns = sonar.get("vulnerabilities", "N/A")
-          sonar_bugs = sonar.get("bugs", "N/A")
-          sonar_smells = sonar.get("code_smells", "N/A")
-          sonar_hotspots = sonar.get("security_hotspots", "N/A")
-          sonar_debt_line = (
-              f"• **Latest SonarQube US project debt:** `{sonar_vulns}` vulns · "
-              f"`{sonar_bugs}` bugs · `{sonar_smells}` smells · `{sonar_hotspots}` hotspots"
-          )
+          sonar = fetch_sonar_project()
+          sonar_vulns = badges.issues(sonar, "security_issues", "vulnerabilities")
+          sonar_bugs = badges.issues(sonar, "reliability_issues", "bugs")
+          # Sonar analyses only main, so the project snapshot describes main.
+          sonar_badges = badges.scan_badges(sonar) or "unavailable"
+          sonar_context = "• SonarQube main (latest): " + sonar_badges.replace("\n", " · ")
 
           cs_count, cs_plus, cs_high = fetch_code_scanning()
           if cs_count is None:
@@ -768,10 +774,10 @@ jobs:
               f"• **Repo Security:** Gitleaks `{gl_total}` · Semgrep Cloud `{sg_ci_total}` (`{sg_ci_err}`e/`{sg_ci_warn}`w)"
               + (f" · Advisory alerts: `{advisory_notes}`" if advisory_notes else ""),
               sonar_run_line,
-              sonar_debt_line,
               cs_line,
           ]
           metrics_block = "\n".join(metrics_lines)
+          ai_metrics = metrics_block + "\n" + sonar_context
 
           has_open_risks = (
               v_errs > 0
@@ -798,7 +804,7 @@ jobs:
                   "You summarize CI verification/scan failures for a Discord alert. "
                   "Reply with 2 to 4 concise bullet points explaining the concrete root causes "
                   "(file, rule, tool, or error message) and cite the key numbers. Plain Discord markdown only, no preamble, max 850 characters.",
-                  metrics_block + "\n\n" + "\n\n".join(log_sections),
+                  ai_metrics + "\n\n" + "\n\n".join(log_sections),
               )
               fields = [
                   {"name": "Commit", "value": f"[`{short_sha}`]({commit_url})", "inline": True},
@@ -806,6 +812,7 @@ jobs:
                   {"name": "Sonar Gate", "value": f"`{sonar_gate}`", "inline": True},
                   {"name": "Failed jobs & sensors", "value": trunc("\n".join(failed_lines)), "inline": False},
                   {"name": "Findings & metrics", "value": trunc(metrics_block), "inline": False},
+                  {"name": "SonarQube main", "value": trunc(sonar_badges), "inline": False},
               ]
               if ai_summary:
                   fields.append({"name": "AI failure summary", "value": trunc(ai_summary), "inline": False})
@@ -819,7 +826,7 @@ jobs:
                   color = 16753920
                   default_verdict = (
                       f"{len(passed_names)} CI jobs passed; this run's Sonar gate is `{sonar_gate}`. "
-                      f"The latest US project snapshot has `{sonar_vulns}` vulns and `{sonar_bugs}` bugs; "
+                      f"The latest SonarQube main snapshot has `{sonar_vulns}` security and `{sonar_bugs}` reliability issues; "
                       f"Code Scanning has `{cs_label}` open alerts."
                   )
               else:
@@ -834,7 +841,7 @@ jobs:
                   "You write a blunt, numbers-backed code quality verdict for a Discord CI card. "
                   "Give a 2-3 sentence judgement citing the exact counts (do not sugarcoat open vulnerabilities/bugs/errors even if CI passed), "
                   "and state the single highest-priority next fix. Plain Discord markdown, no preamble, max 600 characters.",
-                  f"CI jobs passed: {len(passed_names)} ({', '.join(passed_names)})\n{metrics_block}",
+                  f"CI jobs passed: {len(passed_names)} ({', '.join(passed_names)})\n{ai_metrics}",
                   max_tokens=180,
               )
               fields = [
@@ -842,27 +849,34 @@ jobs:
                   {"name": "Run", "value": f"[#{run_number}]({run_url})", "inline": True},
                   {"name": "Sonar Gate", "value": f"`{sonar_gate}`", "inline": True},
                   {"name": "Findings & metrics", "value": trunc(metrics_block), "inline": False},
+                  {"name": "SonarQube main", "value": trunc(sonar_badges), "inline": False},
                   {"name": "Quality verdict", "value": trunc(ai_verdict or default_verdict), "inline": False},
                   {"name": "Dashboards", "value": dashboards_value, "inline": False},
               ]
 
-          payload = {
-              "embeds": [{
-                  "title": title,
-                  "color": color,
-                  "fields": fields,
-                  "footer": {"text": footer_time},
-              }]
+          embed = {
+              "title": title,
+              "color": color,
+              "fields": fields,
+              "footer": {"text": footer_time},
           }
+          payload = {"embeds": [embed]}
+          if Path("work/sonar-badges.png").is_file():
+              embed["image"] = {"url": "attachment://sonar-badges.png"}
+              payload["attachments"] = [{"id": 0, "filename": "sonar-badges.png"}]
           print(json.dumps(payload))
           PY
           )
 
+          printf '%s' "${PAYLOAD}" > /tmp/discord-payload.json
+          BODY=(-F "payload_json=</tmp/discord-payload.json;type=application/json")
+          if [[ -f work/sonar-badges.png ]]; then
+            BODY+=(-F "files[0]=@work/sonar-badges.png;type=image/png")
+          fi
           HTTP_CODE=$(curl --proto '=https' --tlsv1.2 -sS -o /tmp/discord-resp.txt -w '%{http_code}' -X POST \
             -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
             -H "User-Agent: DiscordBot (https://github.com/mihakralj/vyos-ls1046a-build, 1.0)" \
-            -H "Content-Type: application/json" \
-            -d "${PAYLOAD}" \
+            "${BODY[@]}" \
             "https://discord.com/api/v10/channels/1519025519327318239/messages")
           if [[ "${HTTP_CODE}" -lt 200 || "${HTTP_CODE}" -ge 300 ]]; then
             echo "Discord API returned HTTP ${HTTP_CODE}:" >&2
