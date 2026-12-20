@@ -77,10 +77,10 @@ def main():
         replace = section(fdo, "static int fdo_flow_offload_replace(",
                           "\nstatic int fdo_flow_offload_destroy(")
         retained = section(fdo, "static int fdo_flow_retained_owner(",
-                           "\nstatic int fdo_flow_offload_replace(")
+                           "\nstatic bool fdo_flow_ingress_eligible(")
         (work / "fdo_retained_body.h").write_text(retained)
         early_delay = section(replace, "\n\trc = fdo_flow_retained_owner(t, f);",
-                              "\n\trc = fdo_hw_flow_policy_snapshot(")
+                              "\n\t/* tc-flower cookies are opaque;")
         if not (early_delay.index("fdo_flow_retained_owner(") <
                 early_delay.index("fdo_offload_too_young(")):
             raise RuntimeError("FDO retained-owner check must precede the delay")
