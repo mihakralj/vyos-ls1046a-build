@@ -149,9 +149,13 @@ Live-boot `fetch=` supports `http://`, `ftp://`, and `file:`, but NOT TFTP. HTTP
 
 ## 5. Build Modes & Script Reference
 
-The local `iso` mode uses the lab's HTTP relay, not a public release endpoint.
-It verifies the ISO before publishing it with its `.minisig`. When installing
-from the relay, cancel if VyOS cannot download or validate the signature.
+The local `iso` mode publishes to the lab relay, not a public release endpoint.
+It verifies the ISO before publishing it with its `.minisig`, then prints the
+`add system image` line using `ISO_RELAY_URL` (default
+`https://<relay>/iso`). The current relay only serves plain HTTP, so set
+`ISO_RELAY_URL` from `.agents/local.md`; the script warns about any non-HTTPS
+URL. When installing over HTTP, cancel if VyOS cannot download or validate the
+signature.
 
 | Command | Action | Execution Time |
 |---------|--------|----------------|

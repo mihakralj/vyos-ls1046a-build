@@ -33,6 +33,11 @@
 #   USE_CCACHE          1 to wire ccache (default: 1 if /usr/bin/ccache exists)
 #   JOBS                make -j N                   (default: nproc)
 #   SSH_KEY             SSH identity                (default: ~/.ssh/admin_key)
+#   ISO_RELAY_URL       Board-facing base URL of the relay's iso/ directory,
+#                       used to print the `add system image` line after `iso`
+#                       (default: https://<LXC200_HOST address>/iso). A
+#                       plain-HTTP relay is an explicit local opt-in; set its
+#                       URL from .agents/local.md.
 #
 # Local staging area: $REPO_ROOT/work/dev-tftp/  (rsync source).
 
@@ -45,6 +50,7 @@ cd "$REPO_ROOT"
 LXC200_HOST="${LXC200_HOST:-admin@192.168.1.137}"
 TFTP_DIR_REMOTE="${TFTP_DIR_REMOTE:-/srv/tftp}"
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/admin_key}"
+ISO_RELAY_URL="${ISO_RELAY_URL:-https://${LXC200_HOST#*@}/iso}"
 JOBS="${JOBS:-$(nproc)}"
 USE_CCACHE="${USE_CCACHE:-1}"
 
@@ -274,7 +280,7 @@ cmd_iso_live() {
 # Builds the ISO locally using the same CI script chain that
 # self-hosted CI uses, then rsyncs the verified .iso and .minisig to
 # admin@LXC200:/srv/tftp/iso/ so the running board can pull it with
-#   add system image http://192.168.1.137:8080/iso/<file>.iso
+#   add system image $ISO_RELAY_URL/<file>.iso
 # Both latest.iso and latest.iso.minisig point to the just-built pair.
 #
 # Requires sudo on this VM (local-build.sh installs host build-deps).
@@ -322,12 +328,14 @@ cmd_iso() {
     ssh_lxc "$remote_cmd" || die "Could not refresh the latest ISO and signature aliases"
     ok "Published"
 
-    local lxc_ip="${LXC200_HOST#*@}"
+    local relay_url="${ISO_RELAY_URL%/}"
+    [[ "$relay_url" == https://* ]] \
+        || warn "ISO_RELAY_URL is not HTTPS; cancel the install unless VyOS validates the .minisig"
     echo
-    info "On the running board (vyos@192.168.1.190):"
-    echo "    add system image http://${lxc_ip}:8080/iso/$iso_name"
+    info "On the running board:"
+    echo "    add system image $relay_url/$iso_name"
     info "Or via the stable 'latest' alias:"
-    echo "    add system image http://${lxc_ip}:8080/iso/latest.iso"
+    echo "    add system image $relay_url/latest.iso"
 }
 
 # ── Dispatch ──────────────────────────────────────────────────────────
