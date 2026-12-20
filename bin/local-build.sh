@@ -141,12 +141,7 @@ apt-get install -y --no-install-recommends \
   python3-nose2 python3-jmespath python3-pyhumps
 '
 
-step "Install j2lint" bash -c '
-if ! command -v j2lint >/dev/null 2>&1; then
-  pip install --break-system-packages "git+https://github.com/aristanetworks/j2lint.git@341b5d5db86"
-fi
-j2lint --version
-'
+step "Install j2lint" bash bin/ci-install-j2lint.sh
 
 step "Bootstrap OCaml/opam" bash -c '
 if [ ! -x /usr/bin/opam ]; then

@@ -120,7 +120,7 @@ jobs:
   # ── Step 2: Build VyOS on the self-hosted ARM64 runner ───────────
   call-auto-build:
     needs: start-vm
-    uses: ./.github/workflows/auto-build.yml
+    uses: $/.github/workflows/auto-build.yml
     permissions:
       contents: write
       actions: read          # notify reads failed-job logs for the Discord summary

@@ -92,6 +92,23 @@ def test_manifest_rejects_non_commit_vyos1x_pin(monkeypatch):
 
 
 @pytest.mark.host
+def test_manifest_git_workspace_is_not_a_command_argument(tmp_path, monkeypatch):
+    import importlib
+    m = importlib.import_module("ci-verify-iso-manifest")
+    workspace = tmp_path / "build workspace"
+    workspace.mkdir()
+    subprocess.run(["git", "init", "--quiet"], cwd=workspace, check=True)
+    run = subprocess.run
+
+    def run_git(argv, *, cwd, **kwargs):
+        assert argv == ["git", "rev-parse", "--show-toplevel"]
+        return run(argv, cwd=cwd, **kwargs)
+
+    monkeypatch.setattr(m.subprocess, "run", run_git)
+    assert m._git_cmd(workspace, "rev-parse", "--show-toplevel") == str(workspace)
+
+
+@pytest.mark.host
 def test_manifest_rejects_prefix_outside_output_dir(tmp_path, capsys):
     import importlib
     m = importlib.import_module("ci-verify-iso-manifest")
