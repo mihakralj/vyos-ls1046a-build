@@ -55,6 +55,9 @@ def test_wgfp_rx_punts_to_stack_when_outer_path_safety_changes():
     assert "rx_handler" in guard
     policy_check = _function(source, "static bool wgfp_rx_xfrm_policy_allows(")
     assert "XFRM_POLICY_IN" in policy_check
+    assert "policy_count[XFRM_POLICY_IN]" in policy_check
+    assert "XFRM_USERPOLICY_BLOCK" in policy_check
+    assert "xfrm4_policy_check(" not in policy_check
     assert "wgfp_rx_path_blocked(" in resolve
     assert receive.index("wgfp_rx_path_blocked(") < receive.index("wg_packet_receive(")
     assert receive.index("wgfp_rx_xfrm_policy_allows(") < receive.index("wg_packet_receive(")

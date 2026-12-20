@@ -1419,21 +1419,14 @@ static bool wgfp_rx_path_blocked(struct net *net, const struct net_device *port)
 	       rcu_access_pointer(port->rx_handler);
 }
 
-static bool wgfp_rx_xfrm_policy_allows(struct net *net, struct sk_buff *skb,
-				       u8 family)
+/* INPUT hooks may set skb->mark before XFRM policy lookup; punt so the
+ * normal stack evaluates policies with the complete packet context. */
+static bool wgfp_rx_xfrm_policy_allows(struct net *net)
 {
 #if IS_ENABLED(CONFIG_XFRM)
-	if (!READ_ONCE(net->xfrm.policy_count[XFRM_POLICY_IN]) &&
-	    READ_ONCE(net->xfrm.policy_default[XFRM_POLICY_IN]) !=
-		    XFRM_USERPOLICY_BLOCK)
-		return true;
-	if (family == AF_INET)
-		return xfrm4_policy_check(NULL, XFRM_POLICY_IN, skb);
-#if IS_ENABLED(CONFIG_IPV6)
-	if (family == AF_INET6)
-		return xfrm6_policy_check(NULL, XFRM_POLICY_IN, skb);
-#endif
-	return false;
+	return !READ_ONCE(net->xfrm.policy_count[XFRM_POLICY_IN]) &&
+	       READ_ONCE(net->xfrm.policy_default[XFRM_POLICY_IN]) !=
+		       XFRM_USERPOLICY_BLOCK;
 #else
 	return true;
 #endif
@@ -2856,7 +2849,7 @@ static int wgfp_rx_frame(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl)
 	skb_set_transport_header(skb, hl);
 	skb->skb_iif = dev->ifindex;
 	if (wgfp_rx_path_blocked(dev_net(dev), dev) ||
-	    !wgfp_rx_xfrm_policy_allows(dev_net(dev), skb, fl->t.family)) {
+	    !wgfp_rx_xfrm_policy_allows(dev_net(dev))) {
 		dpaa_wgfp_stat_inc(&wgfp_rx_stack);
 		netif_receive_skb(skb);
 		return 1;
