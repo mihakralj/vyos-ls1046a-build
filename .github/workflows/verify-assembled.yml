@@ -239,7 +239,7 @@ jobs:
       GH_TOKEN: ${{ secrets.RUNNER_PAT || secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
       RUNNER_LABEL: ARM64-runner2  # job-routing label
-      RUNNER_NAME: arm64-runner-v7  # registered runner to probe
+      TARGET_RUNNER_NAME: arm64-runner-v7  # registered runner to probe
       AZURE_VM_NAME: arm64-runner-v7
     steps:
       - name: Check runner status (fast path)
@@ -249,10 +249,10 @@ jobs:
           probe=$(gh api "repos/${GH_REPO}/actions/runners" 2>&1 || true)
           status=""
           if echo "$probe" | grep -q '"runners"'; then
-            status=$(echo "$probe" | jq -r --arg runner_name "$RUNNER_NAME" \
+            status=$(echo "$probe" | jq -r --arg runner_name "$TARGET_RUNNER_NAME" \
               '.runners[]? | select(.name==$runner_name) | .status' | head -1)
           fi
-          echo "Runner '${RUNNER_NAME}' status: '${status:-<unknown>}'"
+          echo "Runner '${TARGET_RUNNER_NAME}' status: '${status:-<unknown>}'"
           if [ "$status" = "online" ]; then
             echo "online=true" >> "$GITHUB_OUTPUT"
           else
@@ -288,7 +288,7 @@ jobs:
           deadline=$(( $(date +%s) + 300 ))
           while [[ "$(date +%s)" -lt "$deadline" ]]; do
             status=$(gh api "repos/${GH_REPO}/actions/runners" \
-              | jq -r --arg runner_name "$RUNNER_NAME" \
+              | jq -r --arg runner_name "$TARGET_RUNNER_NAME" \
                 '.runners[]? | select(.name==$runner_name) | .status' \
               | head -1 || true)
             if [[ "$status" == "online" ]]; then
@@ -296,7 +296,7 @@ jobs:
             fi
             sleep 5
           done
-          echo "::error::Timed out waiting for runner '${RUNNER_NAME}' to come online"
+          echo "::error::Timed out waiting for runner '${TARGET_RUNNER_NAME}' to come online"
           exit 1
 
   verify:
