@@ -348,6 +348,7 @@ jobs:
             ARGS+=(--baseline-ref "$INPUT_BASELINE")
           fi
           if [[ "$WANT_CR" == "true" ]]; then
+            env -u CODERABBIT_KEY sh bin/ci-install-coderabbit.sh
             ARGS+=(--require-coderabbit)
           fi
           bash bin/verify-assembled.sh "${ARGS[@]}"
