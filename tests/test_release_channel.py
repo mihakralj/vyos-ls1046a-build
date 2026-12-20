@@ -39,6 +39,50 @@ def test_build_version_carries_the_channel(tmp_path):
     assert f"RELEASE_CHANNEL={channel()}\n" in env.read_text()
 
 
+@pytest.mark.parametrize("release_channel", ["rolling", "trixie"])
+def test_shared_release_id_carries_the_channel_and_fixed_timestamp(tmp_path, release_channel):
+    out, env = tmp_path / "out", tmp_path / "env"
+    (tmp_path / "versions.lock").write_text(
+        f"RELEASE_CHANNEL={release_channel}\nexport RELEASE_CHANNEL\n"
+    )
+    subprocess.run(
+        ["bash", str(ROOT / "bin/ci-set-version.sh")], cwd=tmp_path, check=True, capture_output=True,
+        env={**os.environ, "GITHUB_OUTPUT": str(out), "GITHUB_ENV": str(env),
+             "GITHUB_REF_NAME": release_channel, "INPUT_BUILD_BY": "", "INPUT_BUILD_VERSION": "",
+             "INPUT_RELEASE_ID": "2026.12.20-1957", "INPUT_PUBLISH": "false",
+             "REPO_OWNER_ID": "1", "REPO_OWNER": "x"})
+    assert f"build_version=2026.12.20-1957-{release_channel}" in out.read_text()
+    assert "TIMESTAMP=2026-12-20T19:57:00Z" in out.read_text()
+
+
+@pytest.mark.parametrize(
+    ("release_id", "build_version", "publish"),
+    [
+        ("2026.02.30-1957", "", "false"),
+        ("2026.12.20-1957", "2026.12.20-1957-rolling", "false"),
+        ("2026.12.20-1957", "", "true"),
+    ],
+)
+def test_shared_release_id_rejects_invalid_or_publishing_inputs(tmp_path, release_id, build_version, publish):
+    env = {
+        **os.environ,
+        "GITHUB_OUTPUT": str(tmp_path / "out"),
+        "GITHUB_ENV": str(tmp_path / "env"),
+        "GITHUB_REF_NAME": channel(),
+        "INPUT_BUILD_BY": "",
+        "INPUT_BUILD_VERSION": build_version,
+        "INPUT_RELEASE_ID": release_id,
+        "INPUT_PUBLISH": publish,
+        "REPO_OWNER_ID": "1",
+        "REPO_OWNER": "x",
+    }
+    result = subprocess.run(
+        ["bash", "bin/ci-set-version.sh"], cwd=ROOT, env=env, capture_output=True, text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+
+
 def test_rolling_checks_no_feed_pins():
     import importlib
     m = importlib.import_module("ci-verify-iso-manifest")

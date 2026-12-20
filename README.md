@@ -98,6 +98,48 @@ minisign -Vm vyos-<version>-arm64.release-manifest.json \
   -P RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL
 ```
 
+### Paired rolling/trixie candidates
+
+For a paired release candidate, dispatch the build workflow once on `rolling`
+and once on `trixie`, passing the same unused `release_id` (`YYYY.MM.DD-HHMM`)
+to both and leaving `publish` disabled. Each artifact keeps its channel suffix
+and is retained for up to 90 days. Complete an exact-ISO qualification record
+for each ISO, then run the read-only pair validator against the extracted
+artifacts and those records. Take run ID, attempt, artifact ID, and source
+commit from the exact successful workflow runs; download each named artifact
+from its recorded run. The validator requires Python 3 and Minisign.
+
+Use a fresh ID for every candidate attempt; do not rebuild or retry under an
+ID that has already produced an ISO. The update checker compares these version
+stamps, so a replacement ISO with the same ID would not appear newer.
+
+```bash
+bin/ci-validate-release-candidates.py \
+  --release-id 2026.12.20-1957 \
+  --rolling-dir work/candidates/rolling \
+  --rolling-qualification work/qual/rolling.qual.json \
+  --rolling-run-id <run-id> --rolling-run-attempt <attempt> \
+  --rolling-artifact-id <artifact-id> --rolling-commit <full-sha> \
+  --trixie-dir work/candidates/trixie \
+  --trixie-qualification work/qual/trixie.qual.json \
+  --trixie-run-id <run-id> --trixie-run-attempt <attempt> \
+  --trixie-artifact-id <artifact-id> --trixie-commit <full-sha>
+```
+
+The validator verifies both ISO and manifest signatures, checks their
+checksums and build provenance, checks each expected source SHA, and requires
+passing exact-ISO qualifications. Its JSON summary records the run, attempt,
+artifact, source SHA, ISO digest, and qualification-record digest for each
+channel. It only prints that summary; it does not publish releases or modify
+the candidate artifacts.
+
+After validation, save the JSON report as
+`release-candidates/<release_id>.json` and merge that immutable report to
+`main` with the corresponding rolling source. The read-only shadow workflow
+checks the report against both channel source commits and rejects changes to
+build inputs made after either ISO was built. It does not publish a release or
+update the feeds.
+
 ## What This Build Actually Delivers
 
 This is, as far as anyone can tell, the only VyOS build targeting bare-metal ARM64 networking hardware with HW offload and VPP. Some highlights from the wreckage:

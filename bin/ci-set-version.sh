@@ -17,34 +17,43 @@ fi
 RELEASE_CHANNEL=$(. ./versions.lock >/dev/null; echo "${RELEASE_CHANNEL:-trixie}")
 echo "RELEASE_CHANNEL=$RELEASE_CHANNEL" >> "$GITHUB_ENV"
 
-if [ -z "$INPUT_BUILD_VERSION" ]; then
-  echo "build_version=$(date -u +%Y.%m.%d-%H%M)-$RELEASE_CHANNEL" >> "$GITHUB_OUTPUT"
+if [ -n "${INPUT_RELEASE_ID:-}" ]; then
+  if [[ ! "$INPUT_RELEASE_ID" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{4}$ ]]; then
+    echo "::error::release_id must be YYYY.MM.DD-HHMM"
+    exit 1
+  fi
+  if [[ "$RELEASE_CHANNEL" != rolling && "$RELEASE_CHANNEL" != trixie ]]; then
+    echo "::error::release_id is only valid for rolling and trixie builds"
+    exit 1
+  fi
+  if [[ -n "${GITHUB_REF_NAME:-}" && "$GITHUB_REF_NAME" != "$RELEASE_CHANNEL" ]]; then
+    echo "::error::release_id must be built from the matching $RELEASE_CHANNEL branch"
+    exit 1
+  fi
+  if [[ -n "${INPUT_BUILD_VERSION:-}" ]]; then
+    echo "::error::Do not set both release_id and build_version"
+    exit 1
+  fi
+  if [[ "${INPUT_PUBLISH:-false}" == true ]]; then
+    echo "::error::Shared release_id candidate builds must not publish individually"
+    exit 1
+  fi
+
+  release_datetime="${INPUT_RELEASE_ID:0:4}-${INPUT_RELEASE_ID:5:2}-${INPUT_RELEASE_ID:8:2} ${INPUT_RELEASE_ID:11:2}:${INPUT_RELEASE_ID:13:2}:00"
+  parsed_release_id=$(date -u -d "$release_datetime" '+%Y.%m.%d-%H%M' 2>/dev/null || true)
+  if [[ "$parsed_release_id" != "$INPUT_RELEASE_ID" ]]; then
+    echo "::error::release_id is not a valid UTC date and time: $INPUT_RELEASE_ID"
+    exit 1
+  fi
+  build_version="${INPUT_RELEASE_ID}-${RELEASE_CHANNEL}"
+  TIMESTAMP=$(date -u -d "$release_datetime" '+%Y-%m-%dT%H:%M:00Z')
+elif [ -z "$INPUT_BUILD_VERSION" ]; then
+  build_version="$(date -u +%Y.%m.%d-%H%M)-$RELEASE_CHANNEL"
+  TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 else
-  echo "build_version=$INPUT_BUILD_VERSION" >> "$GITHUB_OUTPUT"
+  build_version="$INPUT_BUILD_VERSION"
+  TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 fi
 
-echo "TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
-
-# PREVIOUS_SUCCESS_BUILD_TIMESTAMP feeds the publish job's `git log --since`
-# call to compose the release notes.
-# On nxp-sdk: read version-nxp.json.
-# On trixie: read version-trixie.json. On main/other branches: version.json.
-# Fall back to the epoch on the very first build when no feed exists yet.
-FEED_FILE="version.json"
-if [[ "${GITHUB_REF_NAME:-}" == nxp-sdk* ]] && [ -s version-nxp.json ]; then
-    FEED_FILE="version-nxp.json"
-elif [ "${GITHUB_REF_NAME:-}" = trixie ] && [ -s version-trixie.json ]; then
-    FEED_FILE="version-trixie.json"
-fi
-
-if [ -s "$FEED_FILE" ]; then
-    if command -v jq >/dev/null 2>&1; then
-        PREV_TS=$(jq -r '.[0].timestamp // empty' "$FEED_FILE")
-    else
-        PREV_TS=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d[0].get("timestamp","") if isinstance(d,list) and d else "")' "$FEED_FILE")
-    fi
-else
-    PREV_TS=""
-fi
-[ -z "$PREV_TS" ] && PREV_TS="1970-01-01T00:00:00Z"
-echo "PREVIOUS_SUCCESS_BUILD_TIMESTAMP=$PREV_TS" >> "$GITHUB_OUTPUT"
+echo "build_version=$build_version" >> "$GITHUB_OUTPUT"
+echo "TIMESTAMP=$TIMESTAMP" >> "$GITHUB_OUTPUT"

@@ -35,6 +35,11 @@ on:
         type: string
         required: false
         default: ''
+      release_id:
+        description: 'Shared YYYY.MM.DD-HHMM candidate ID for paired rolling/trixie builds (unpublished)'
+        type: string
+        required: false
+        default: ''
       force_clean_caches:
         description: 'Wipe kernel/vyos-1x build caches before building (debug only — normal runs rely on content-hash keys + dpkg-deb integrity checks to detect staleness)'
         type: boolean
@@ -137,7 +142,6 @@ jobs:
       BUILD_BY: ${{ steps.set_env_variables.outputs.BUILD_BY }}
       build_version: ${{ steps.set_env_variables.outputs.build_version }}
       TIMESTAMP: ${{ steps.set_env_variables.outputs.TIMESTAMP }}
-      PREVIOUS_SUCCESS_BUILD_TIMESTAMP: ${{ steps.set_env_variables.outputs.PREVIOUS_SUCCESS_BUILD_TIMESTAMP }}
       image_iso: ${{ steps.build_iso.outputs.image_iso }}
       image_name: ${{ steps.build_iso.outputs.image_name }}
       kernel_version: ${{ steps.resolve_kernel_version.outputs.kernel_version }}
@@ -240,6 +244,8 @@ jobs:
         env:
           INPUT_BUILD_BY: ${{ inputs.BUILD_BY || github.event.inputs.BUILD_BY }}
           INPUT_BUILD_VERSION: ${{ inputs.build_version || github.event.inputs.build_version }}
+          INPUT_RELEASE_ID: ${{ inputs.release_id || github.event.inputs.release_id }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
           REPO_OWNER_ID: ${{ github.repository_owner_id }}
           REPO_OWNER: ${{ github.repository_owner }}
         run: bin/ci-set-version.sh
@@ -501,6 +507,8 @@ jobs:
         id: build_iso
         env:
           BUILD_VERSION: ${{ steps.set_env_variables.outputs.build_version }}
+          KUNIT: ${{ inputs.kunit }}
+          KASAN: ${{ inputs.kasan }}
         run: bin/ci-build-iso.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -516,7 +524,7 @@ jobs:
             ${{ steps.build_iso.outputs.image_name }}.packages.txt
             ${{ steps.build_iso.outputs.image_name }}.modules.txt
             ${{ steps.build_iso.outputs.image_name }}.dpkg-status
-          retention-days: 15
+          retention-days: ${{ inputs.release_id != '' && 90 || 15 }}
           if-no-files-found: error
           compression-level: 0
 

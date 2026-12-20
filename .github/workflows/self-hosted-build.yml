@@ -15,6 +15,10 @@ on:
       build_version:
         description: 'Version number (auto: YYYY.MM.DD-HHMM-<channel>)'
         default: ''
+      release_id:
+        description: 'Shared YYYY.MM.DD-HHMM candidate ID for paired rolling/trixie builds (unpublished)'
+        type: string
+        default: ''
       force_clean_caches:
         description: 'Wipe kernel/vyos-1x build caches before building (debug only, default false)'
         type: boolean
@@ -53,21 +57,26 @@ jobs:
       # default GITHUB_TOKEN (which lacks admin:actions and returns 403).
       GH_TOKEN: ${{ secrets.RUNNER_PAT || secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
-      RUNNER_LABEL: ARM64-runner2  # label for job routing; probe uses runner name
+      RUNNER_LABEL: ARM64-runner2  # job-routing label
+      RUNNER_NAME: arm64-runner-v7  # registered runner to probe
+      AZURE_VM_NAME: arm64-runner-v7
     steps:
       - name: Check runner status (fast path)
         id: probe
         run: |
           set -u
-          status=$(gh api "repos/${GH_REPO}/actions/runners" \
-            --jq ".runners[]? | select(.name==\"ARM64-runner2\") | .status" \
-            2>/dev/null | head -1 || true)
-          echo "Runner '${RUNNER_LABEL}' status: '${status:-<unknown>}'"
+          probe=$(gh api "repos/${GH_REPO}/actions/runners" 2>&1 || true)
+          status=""
+          if echo "$probe" | grep -q '"runners"'; then
+            status=$(echo "$probe" | jq -r --arg runner_name "$RUNNER_NAME" \
+              '.runners[]? | select(.name==$runner_name) | .status' | head -1)
+          fi
+          echo "Runner '${RUNNER_NAME}' status: '${status:-<unknown>}'"
           if [ "$status" = "online" ]; then
             echo "online=true" >> "$GITHUB_OUTPUT"
           else
             echo "online=false" >> "$GITHUB_OUTPUT"
-            if [ -z "$status" ]; then
+            if ! echo "$probe" | grep -q '"runners"'; then
               echo "::warning::Runner status unavailable (RUNNER_PAT missing or lacks repo-admin scope). Will start VM unconditionally."
             fi
           fi
@@ -83,14 +92,14 @@ jobs:
         run: |
           az vm start \
             --resource-group arm64-runner-group \
-            --name ARM64-runner2 \
+            --name "${AZURE_VM_NAME}" \
             --no-wait
 
       - name: Wait for self-hosted runner to come online
         if: steps.probe.outputs.online != 'true'
         run: |
           set -u
-          # Poll the GitHub REST API until a runner with label $RUNNER_LABEL
+          # Poll the GitHub REST API until runner $RUNNER_NAME
           # reports status=online. Listing runners requires repo-admin rights;
           # if the API is not accessible we log once and fall back to a fixed
           # sleep so the workflow is never worse than before.
@@ -105,16 +114,17 @@ jobs:
           deadline=$(( $(date +%s) + 300 ))
           while [ "$(date +%s)" -lt "$deadline" ]; do
             status=$(gh api "repos/${GH_REPO}/actions/runners" \
-              --jq ".runners[]? | select(.name==\"ARM64-runner2\") | .status" \
+              | jq -r --arg runner_name "$RUNNER_NAME" \
+                '.runners[]? | select(.name==$runner_name) | .status' \
               | head -1 || true)
-            echo "runner '${RUNNER_LABEL}' status: ${status:-<not-registered>}"
+            echo "runner '${RUNNER_NAME}' status: ${status:-<not-registered>}"
             if [ "$status" = "online" ]; then
               echo "Runner is online."
               exit 0
             fi
             sleep 5
           done
-          echo "::error::Timed out waiting for runner '${RUNNER_LABEL}' to come online"
+          echo "::error::Timed out waiting for runner '${RUNNER_NAME}' to come online"
           exit 1
 
   # ── Step 2: Build VyOS on the self-hosted ARM64 runner ───────────
@@ -129,6 +139,7 @@ jobs:
       runs_on: ARM64-runner2
       BUILD_BY: ${{ github.event.inputs.BUILD_BY }}
       build_version: ${{ github.event.inputs.build_version }}
+      release_id: ${{ github.event.inputs.release_id }}
       force_clean_caches: ${{ github.event.inputs.force_clean_caches == 'true' }}
       kunit: ${{ github.event.inputs.kunit == 'true' }}
       kasan: ${{ github.event.inputs.kasan == 'true' }}
