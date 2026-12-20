@@ -1,0 +1,58 @@
+diff --git a/scripts/check-qemu-install b/scripts/check-qemu-install
+index ec823c617b33ed748305ffc96c53eb2771ed2f71..8eef360b065cb89056447525d3f8fdaf1e07530a 100755
+--- a/scripts/check-qemu-install
++++ b/scripts/check-qemu-install
+@@ -747,4 +747,30 @@ def verifySecureBootActive(c, log):
+     c.expect(op_mode_prompt)
+
++def verify_secure_boot_signers(c, log, custom_ca):
++    c.sendline('/usr/libexec/vyos/op_mode/secure_boot.py show_detail --raw')
++    c.expect(r'(?ms)^\[(?:\]|.*?^\])(?=\r?$)')
++    detail = json.loads(c.after)
++    c.expect(op_mode_prompt)
++
++    expected = (
++        ('shim', '/EFI/VyOS/shimx64.efi', 'Microsoft', None),
++        ('GRUB', '/EFI/VyOS/grubx64.efi', SB_DEBIAN_CA, None),
++        ('Linux Kernel', '/boot/vmlinuz', None if custom_ca else SB_VYOS_CA,
++         None if custom_ca else SB_VYOS_SUBJECT),
++    )
++    for name, path, issuer, subject in expected:
++        log.info(f'Verify the signing certificate for {name}')
++        signers = (
++            signature[0] for component in detail
++            if component['name'] == name and component['path'].endswith(path)
++            for signature in component['signatures'] if signature
++        )
++        if not any(
++            (issuer is None or signer['issuer'].split('/CN=')[-1].startswith(issuer))
++            and (subject is None or signer['subject'] == subject)
++            for signer in signers
++        ):
++            raise RuntimeError(f'{name} does not have the expected signing certificate')
++
+ def get_cmd_output(c, cmd, prompt=op_mode_prompt):
+     """ Run cmd on the console and return its last line of output, stripped of
+@@ -2499,21 +2525,5 @@ try:
+     elif args.secure_boot_test:
+         verifySecureBootActive(c, log)
+-
+-        c.sendline('show secure-boot detail')
+-        log.info('Verify shim is signed by the Microsoft UEFI CA')
+-        c.expect(r'shim\s+\S+:/EFI/VyOS/shimx64\.efi\s+Microsoft')
+-        log.info('Verify GRUB is signed by the Debian Secure Boot CA')
+-        c.expect(r'GRUB\s+\S+:/EFI/VyOS/grubx64\.efi\s+' + re.escape(SB_DEBIAN_CA))
+-        if sb_custom_ca:
+-            c.expect(r'Linux Kernel\s+/boot/vmlinuz\s+\S')
+-            c.expect(op_mode_prompt)
+-        else:
+-            log.info('Verify Linux Kernel is signed by the VyOS Secure Boot CA')
+-            c.expect(r'Linux Kernel\s+/boot/vmlinuz\s+' + re.escape(SB_VYOS_CA))
+-            c.expect(op_mode_prompt)
+-            # The signer certificate is only part of the raw output
+-            c.sendline('/usr/libexec/vyos/op_mode/secure_boot.py show_detail --raw')
+-            c.expect(re.escape(SB_VYOS_SUBJECT))
+-            c.expect(op_mode_prompt)
++        verify_secure_boot_signers(c, log, sb_custom_ca)
+     else:
+         log.info('No testcase selected!')

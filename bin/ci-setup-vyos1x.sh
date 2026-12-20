@@ -146,6 +146,11 @@ GITATTR
     cp -a ../ls1046a-patches/vyos-1x-files/. .
   fi
   for p in ../ls1046a-patches/vyos-1x-*.patch; do
+    if [[ ${p##*/} == vyos-1x-085-* ]] &&
+       grep -Fq "rows.append([name, path, _common_name(signature[0]['issuer'])])" src/op_mode/secure_boot.py; then
+      echo "SKIP: ${p##*/} — legacy Secure Boot display has no issuer chain"
+      continue
+    fi
     # Skip if already applied (idempotent across pre_build_hook re-invocations
     # and forward-compatible if upstream lands an equivalent change).
     if git apply --reverse --check --whitespace=nowarn "$p" >/dev/null 2>&1; then

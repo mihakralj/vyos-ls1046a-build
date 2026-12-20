@@ -489,14 +489,15 @@ jobs:
           path: work/verify-report
         continue-on-error: true
 
-      # Sonar serves SVG badges; Discord embeds show only raster images.
-      - name: Render Sonar badge grid
+      - name: Capture Sonar snapshot and render badge grid
         continue-on-error: true
         run: |
           mkdir -p work
           python3 -m venv /tmp/badge-venv
-          /tmp/badge-venv/bin/pip install --quiet --only-binary=:all: cairosvg==2.9.1 pillow==13.0.0
-          /tmp/badge-venv/bin/python bin/ci-sonar-badges.py grid scan work/sonar-badges.png
+          if ! /tmp/badge-venv/bin/pip install --quiet --only-binary=:all: pillow==13.0.0; then
+            echo "::warning::Pillow unavailable; capturing Sonar metrics without a badge grid."
+          fi
+          /tmp/badge-venv/bin/python bin/ci-sonar-badges.py scan-snapshot work/sonar-measures.json work/sonar-badges.png
 
       - name: Notify Discord CI channel
         env:
@@ -526,6 +527,7 @@ jobs:
           import json
           import os
           import re
+          import sys
           import urllib.error
           import urllib.parse
           import urllib.request
@@ -609,10 +611,14 @@ jobs:
           badges = importlib.util.module_from_spec(badges_spec)
           badges_spec.loader.exec_module(badges)
 
-          def fetch_sonar_project() -> dict:
+          def read_sonar_snapshot() -> dict:
+              snapshot = Path("work/sonar-measures.json")
+              if not snapshot.is_file():
+                  return {}
               try:
-                  return badges.fetch_measures()
-              except Exception:
+                  return json.loads(snapshot.read_text(encoding="utf-8"))
+              except (OSError, ValueError) as error:
+                  print(f"::warning::Sonar snapshot unavailable: {error}", file=sys.stderr)
                   return {}
 
           def fetch_code_scanning() -> tuple[int | None, bool, int | None]:
@@ -761,9 +767,10 @@ jobs:
           sonar_run_line = f"• **Sonar gate (this run):** `{sonar_gate}`"
           if sonar_coverage:
               sonar_run_line += f" · New-code coverage `{sonar_coverage}%`"
-          sonar = fetch_sonar_project()
+          sonar = read_sonar_snapshot()
           sonar_vulns = badges.issues(sonar, "security_issues", "vulnerabilities")
           sonar_bugs = badges.issues(sonar, "reliability_issues", "bugs")
+          sonar_total = sonar.get("violations", "")
           # Sonar analyses only main, so the project snapshot describes main.
           sonar_badges = badges.scan_badges(sonar) or "unavailable"
           sonar_context = "• SonarQube main (latest): " + sonar_badges.replace("\n", " · ")
@@ -795,14 +802,14 @@ jobs:
               or sg_ci_err > 0
               or sg_ci_warn > 0
               or bool(advisory_notes)
-              or any(value.isdigit() and int(value) > 0 for value in (sonar_vulns, sonar_bugs))
-              or cs_high_eff > 0
+              or (sonar_total.isdigit() and int(sonar_total) > 0)
+              or bool(cs_count)
               or cs_plus
           )
           incomplete = (
               sonar_gate in ("unavailable", "skipped", "NONE")
               or cr_status != "ran"
-              or not sonar or cs_count is None
+              or not sonar_total.isdigit() or cs_count is None
           )
 
           footer_time = datetime.datetime.now(datetime.timezone.utc).strftime("%B %-d, %Y %-I:%M %p UTC")
@@ -843,7 +850,7 @@ jobs:
                   color = 5763719
                   default_verdict = (
                       f"All {len(passed_names)} CI jobs passed with Sonar Gate `{sonar_gate}`, "
-                      f"`0` secrets, `0` assembled errors, and `0` high-severity Code Scanning alerts."
+                      f"`0` secrets, `0` assembled errors, and `0` open Code Scanning alerts."
                   )
 
               ai_verdict = "" if incomplete else ai_call(

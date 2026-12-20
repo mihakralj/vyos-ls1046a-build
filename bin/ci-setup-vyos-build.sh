@@ -91,7 +91,14 @@ GITATTR
 for p in data/vyos-build-005-add_vim_link.patch data/vyos-build-007-no_sbsign.patch data/vyos-build-009-eatmydata-bootstrap.patch data/vyos-build-010-persist-chroot.patch \
          data/vyos-build-011-kernel-major-agnostic-url.patch data/vyos-build-012-kernel-patches-linux-7x-context.patch \
          data/vyos-build-013-drop-obsolete-ipt-netflow-sockaddr.patch data/vyos-build-014-trixie-build-inputs.patch \
-         data/vyos-build-015-trixie-distribution.patch data/vyos-build-016-module-xz-kernel-compatible.patch; do
+         data/vyos-build-015-trixie-distribution.patch data/vyos-build-016-module-xz-kernel-compatible.patch \
+         data/vyos-build-017-qemu-secure-boot-issuer-rows.patch; do
+  if [[ ${p##*/} == vyos-build-017-* ]] &&
+     grep -Fq "c.expect('Issuer: ')" vyos-build/scripts/check-qemu-install &&
+     ! grep -Fq 'grubx64\.efi' vyos-build/scripts/check-qemu-install; then
+    echo "### $p: skipped (legacy QEMU test does not check the component table)"
+    continue
+  fi
   if git -C vyos-build apply --reverse --check --whitespace=nowarn "../$p" >/dev/null 2>&1; then
     echo "### $p: skipped (already applied upstream)"
     continue

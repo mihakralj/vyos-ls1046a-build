@@ -81,3 +81,21 @@ def test_grid_failure_writes_nothing(monkeypatch, tmp_path, capsys):
     assert BADGES.main(["ci-sonar-badges.py", "grid", "release", str(out)]) == 0
     assert not out.exists()
     assert "Sonar badge grid unavailable" in capsys.readouterr().err
+
+
+def test_scan_grid_and_lines_share_one_snapshot(monkeypatch, tmp_path):
+    snapshot = tmp_path / "measures.json"
+    image = tmp_path / "badges.png"
+    measures = BADGES.fetch_measures(Opener(API_BODY))
+    fetched = iter([measures])
+    monkeypatch.setattr(BADGES, "fetch_measures", lambda: next(fetched))
+    rendered = []
+    monkeypatch.setattr(BADGES, "write_scan_grid",
+                        lambda metrics, path: rendered.append((BADGES.scan_grid_labels(metrics), path)))
+
+    assert BADGES.main(["ci-sonar-badges.py", "scan-snapshot", str(snapshot), str(image)]) == 0
+    observed = json.loads(snapshot.read_text())
+    assert "Security 🟠 C (`4` issues)" in BADGES.scan_badges(observed)
+    labels, path = rendered[0]
+    assert ("Security issues", "4") in labels
+    assert path == image
