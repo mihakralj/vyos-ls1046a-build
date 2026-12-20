@@ -5,7 +5,10 @@ import re
 import subprocess
 import tempfile
 
+import pytest
 
+
+pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
 FASTPATH_C = ROOT / "kernel/common/files/drivers/net/wireguard/fastpath.c"
 HARNESS = ROOT / "tests/dut/wgfp_rx_observed.c"
@@ -59,9 +62,11 @@ def test_wgfp_fastpath_outer_and_down_guards():
     assert "netif_running(wg->dev)" in obs, "wg_fastpath_rx_observe must require wg dev running"
 
     l2 = _extract_fn(src, "wgfp_resolve_l2_path")
-    assert "netif_is_l3_slave(dev)" in l2 and "netif_is_l3_master(dev)" in l2, (
-        "wgfp_resolve_l2_path must refuse VRF devices (per-VRF CT zone hides NAT from the default-zone check)"
-    )
+    assert "wgfp_rx_path_blocked(dev_net(dev), dev)" in l2
+    blocked = _extract_fn(src, "wgfp_rx_path_blocked")
+    assert "netif_is_l3_slave(port)" in blocked and "netif_is_l3_master(port)" in blocked
+    assert "rx_handler" in blocked
+    assert "wgfp_vrf_count" in blocked
 
     rx_sync = _extract_fn(src, "wgfp_pst_rx_sync")
     assert "netif_running(pst->wgdev)" in rx_sync, "wgfp_pst_rx_sync must require wgdev running"
@@ -69,6 +74,8 @@ def test_wgfp_fastpath_outer_and_down_guards():
 
     rx_frame = _extract_fn(src, "wgfp_rx_frame")
     assert "netif_running(" in rx_frame, "wgfp_rx_frame must require wgdev running"
+    assert "wgfp_rx_xfrm_policy_allows(" in rx_frame
+    assert rx_frame.index("wgfp_rx_xfrm_policy_allows(") < rx_frame.index("wg_packet_receive(")
 
     peer_frame = _extract_fn(src, "wgfp_peer_frame")
     assert "netif_running(pst->wgdev)" in peer_frame, "wgfp_peer_frame must require wgdev running"

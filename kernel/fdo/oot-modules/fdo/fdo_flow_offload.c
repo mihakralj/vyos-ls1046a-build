@@ -70,11 +70,13 @@
 #include <net/route.h>		/* rt_nexthop(): routed-endpoint next hop */
 #include <net/ip6_route.h>	/* rt6_nexthop() */
 #include <net/addrconf.h>
+#include <net/l3mdev.h>
 #include <net/fib_notifier.h>	/* G3: route-change retirement */
 #include <net/ip_fib.h>
 #include <net/ip6_fib.h>
 #include <net/net_namespace.h>
 #include <net/netfilter/nf_flow_table.h>
+#include <net/netfilter/nf_conntrack_zones.h>
 #include <net/xfrm.h>
 #include <uapi/linux/fdo/fdo.h>
 #include "include/fdo_internal.h"
@@ -4229,6 +4231,28 @@ static u32 fdo_flow_cookie_mark(unsigned long cookie)
 #endif
 }
 
+static bool fdo_flow_cookie_default_zone(unsigned long cookie)
+{
+	const struct flow_offload_tuple *tuple;
+	const struct flow_offload_tuple_rhash *rh;
+	const struct flow_offload *flow;
+	const struct nf_conn *ct;
+
+	if (!cookie || !virt_addr_valid((void *)cookie))
+		return false;
+	tuple = (const struct flow_offload_tuple *)cookie;
+	if (tuple->dir >= FLOW_OFFLOAD_DIR_MAX)
+		return false;
+	rh = container_of(tuple, struct flow_offload_tuple_rhash, tuple);
+	flow = container_of(rh, struct flow_offload, tuplehash[tuple->dir]);
+	if (!virt_addr_valid(flow))
+		return false;
+	ct = READ_ONCE(flow->ct);
+	if (!ct || !virt_addr_valid(ct))
+		return false;
+	return nf_ct_zone_equal_any(ct, &nf_ct_zone_dflt);
+}
+
 /*
  * T-M6-SP4: on a PPPoE session going down, schedule withdrawal of all
  * PPPoE flow records. The kernel does not find them through the PPP netdev
@@ -5337,9 +5361,16 @@ static int fdo_pppoe_netdev_event(struct notifier_block *nb,
 	if (event == NETDEV_CHANGEUPPER && fdo_flow_default_table()) {
 		struct netdev_notifier_changeupper_info *cu = ptr;
 
+		fdo_devchg_queue(dev->ifindex);
 		if (cu->upper_dev && netif_is_bond_master(cu->upper_dev)) {
-			fdo_devchg_queue(dev->ifindex);
 			fdo_devchg_queue_bond_family(cu->upper_dev);
+		} else if (cu->upper_dev &&
+			   netif_is_bridge_master(cu->upper_dev)) {
+			fdo_devchg_queue_bridge_lowers(cu->upper_dev);
+		} else if (cu->upper_dev) {
+			fdo_devchg_queue(cu->upper_dev->ifindex);
+		} else if (netif_is_bridge_master(dev)) {
+			fdo_devchg_queue_bridge_lowers(dev);
 		}
 	}
 	if ((event == NETDEV_CHANGELOWERSTATE ||
@@ -5428,6 +5459,25 @@ static int fdo_flow_retained_owner(struct fdo_flow_table *t,
 	return -EINPROGRESS;
 }
 
+static bool fdo_flow_ingress_eligible(struct net_device *dev)
+{
+	struct net_device *phys;
+	bool eligible;
+
+	if (!dev || !net_eq(dev_net(dev), &init_net))
+		return false;
+	rcu_read_lock();
+	phys = dev;
+	while (is_vlan_dev(phys))
+		phys = vlan_dev_real_dev(phys);
+	eligible = !netif_is_l3_master(phys) &&
+		   !netif_is_l3_slave(phys) &&
+		   (!rcu_access_pointer(phys->rx_handler) ||
+		    netif_is_bridge_port(phys));
+	rcu_read_unlock();
+	return eligible;
+}
+
 static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 				    struct flow_cls_offload *f)
 {
@@ -5476,6 +5526,22 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	if (fdo_offload_too_young(f->cookie) || fdo_offload_too_small(f->cookie)) {
 		fdo_fallback_inc(FDO_FALLBACK_ADMISSION_GATE);
 		return -EAGAIN;
+	}
+
+	/* tc-flower cookies are opaque; flowtable tuple cookies carry conntrack. */
+	if (virt_addr_valid((void *)f->cookie) &&
+	    !fdo_flow_cookie_default_zone(f->cookie)) {
+		fdo_fallback_inc(FDO_FALLBACK_POLICY_FENCED);
+		pr_info_ratelimited("fdo: flow_offload: non-default or unreadable conntrack zone; SW fallback cookie=0x%lx\n",
+				    f->cookie);
+		return -EOPNOTSUPP;
+	}
+	if (!fdo_flow_ingress_eligible(ingress_dev)) {
+		fdo_fallback_inc(FDO_FALLBACK_POLICY_FENCED);
+		pr_info_ratelimited("fdo: flow_offload: ingress path has a VRF or receive handler; SW fallback dev=%s cookie=0x%lx\n",
+				    ingress_dev ? netdev_name(ingress_dev) : "?",
+				    f->cookie);
+		return -EOPNOTSUPP;
 	}
 
 	rc = fdo_hw_flow_policy_snapshot(&family_policy_seq);
