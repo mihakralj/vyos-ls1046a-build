@@ -36,7 +36,8 @@ def test_code_scanning_query_uses_scanned_branch():
     assert query["ref"] == ["refs/heads/rolling"]
 
 
-@pytest.mark.parametrize("warning", ["v_warns", "sg_ci_warn", "advisory_notes"])
+@pytest.mark.parametrize("warning", ["v_warns", "sg_ci_warn", "advisory_notes", "cs_count",
+                                     "sonar_total"])
 def test_warnings_do_not_produce_clean_verdict(warning):
     assignment = next(node for node in notifier_tree().body
                       if isinstance(node, ast.Assign)
@@ -45,9 +46,10 @@ def test_warnings_do_not_produce_clean_verdict(warning):
     scope = {
         "v_errs": 0, "v_warns": 0, "gl_total": 0, "sg_ci_err": 0,
         "sg_ci_warn": 0, "advisory_notes": "", "sonar_vulns": "0",
-        "sonar_bugs": "0", "cs_high_eff": 0, "cs_plus": False,
+        "sonar_bugs": "0", "sonar_total": "0", "cs_count": 0, "cs_high_eff": 0,
+        "cs_plus": False,
     }
-    scope[warning] = "actionlint" if warning == "advisory_notes" else 1
+    scope[warning] = {"advisory_notes": "actionlint", "sonar_total": "1"}.get(warning, 1)
     exec(compile(ast.Module(body=[assignment], type_ignores=[]), "<notifier>", "exec"), scope)
 
     assert scope["has_open_risks"]

@@ -1,0 +1,16 @@
+diff --git a/src/op_mode/secure_boot.py b/src/op_mode/secure_boot.py
+index 6283b53ac4c912b36271383ef9bf7f20d4bb8bb0..b4e155af083ddecac7bfb8751a84b9c6cfadb44b 100755
+--- a/src/op_mode/secure_boot.py
++++ b/src/op_mode/secure_boot.py
+@@ -149,6 +149,10 @@ def _get_formatted_detail(detail):
+             rows.append([name, path, _common_name(signature[0]['subject'])])
+             name = path = ''
++            issuer = signature[0]['subject']
+             for cert in signature:
+-                rows.append(['', '', f'-> {_common_name(cert["issuer"])}'])
++                if cert['subject'] != issuer or cert['issuer'] == issuer:
++                    break
++                issuer = cert['issuer']
++                rows.append(['', '', f'-> {_common_name(issuer)}'])
+     return tabulate(rows, headers=['Component', 'Path', 'Signed by'],
+                     tablefmt='simple', disable_numparse=True)

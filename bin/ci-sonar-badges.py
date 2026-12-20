@@ -6,15 +6,17 @@ embed carries a single image. The same values come from the public measures
 API and render as one text line per card. Any API failure prints nothing so a
 notification is never blocked by Sonar.
 
-Cards also carry Sonar's own badges, converted to PNG at native size and laid
-out as a grid in the embed's single image slot: numeric measures on the scan
-card (3x2), grades on the release card (2x2). Grid mode needs cairosvg and
-Pillow and writes nothing on failure.
+Release cards use Sonar's own grades converted to PNG. Scan cards render
+numeric badges from the same measures response as the text, so an analysis
+published while the notification is being prepared cannot split the results.
 
-Usage: ci-sonar-badges.py release|scan | ci-sonar-badges.py grid release|scan OUT.png
+Usage: ci-sonar-badges.py release|scan
+       ci-sonar-badges.py grid release|scan OUT.png
+       ci-sonar-badges.py scan-snapshot OUT.json OUT.png
 """
 
 import json
+from pathlib import Path
 import sys
 import urllib.parse
 import urllib.request
@@ -26,17 +28,10 @@ METRICS = (
     "alert_status", "coverage", "duplicated_lines_density", "ncloc",
     "reliability_rating", "security_rating", "sqale_rating",
     "reliability_issues", "security_issues", "sqale_index",
-    "bugs", "vulnerabilities", "security_hotspots",
+    "bugs", "vulnerabilities", "security_hotspots", "violations",
 )
 GATES = {"OK": "🟢 Passed", "WARN": "🟡 Warning", "ERROR": "🔴 Failed"}
-# Badge API metric names; the issue badges only accept software_quality_* keys.
-GRIDS = {
-    "scan": ((
-        "coverage", "duplicated_lines_density", "ncloc",
-        "software_quality_reliability_issues", "software_quality_security_issues", "sqale_index",
-    ), 3),
-    "release": (("alert_status", "reliability_rating", "security_rating", "sqale_rating"), 2),
-}
+RELEASE_METRICS = ("alert_status", "reliability_rating", "security_rating", "sqale_rating")
 GRID_GAP = (8, 6)
 RATINGS = {1: "🟢 A", 2: "🟡 B", 3: "🟠 C", 4: "🔴 D", 5: "🔴 E"}
 
@@ -139,16 +134,56 @@ def grid_layout(sizes, columns, gap=GRID_GAP):
     return (sum(widths) + gap[0] * (columns - 1), len(rows) * height + gap[1] * (len(rows) - 1)), offsets
 
 
+def save_grid(badges, columns, path):
+    from PIL import Image
+
+    size, offsets = grid_layout([badge.size for badge in badges], columns)
+    canvas = Image.new("RGBA", size, (0, 0, 0, 0))
+    for badge, offset in zip(badges, offsets):
+        canvas.paste(badge, offset, badge)
+    canvas.save(path, "PNG")
+
+
+def scan_grid_labels(measures):
+    return (
+        ("Coverage", percent(measures, "coverage")),
+        ("Duplication", percent(measures, "duplicated_lines_density")),
+        ("LOC", loc(measures)),
+        ("Reliability issues", issues(measures, "reliability_issues", "bugs")),
+        ("Security issues", issues(measures, "security_issues", "vulnerabilities")),
+        ("Tech debt", debt(measures)),
+    )
+
+
+def write_scan_grid(measures, path):
+    from PIL import Image, ImageDraw, ImageFont
+
+    font = ImageFont.load_default()
+    badges = []
+    for label, value in scan_grid_labels(measures):
+        label_width = round(font.getlength(label)) + 12
+        width = label_width + round(font.getlength(value)) + 12
+        badge = Image.new("RGBA", (width, 20), "#555555")
+        draw = ImageDraw.Draw(badge)
+        draw.rectangle((label_width, 0, width - 1, 19), fill="#085d95")
+        draw.text((6, 10), label, font=font, anchor="lm", fill="white")
+        draw.text((label_width + 6, 10), value, font=font, anchor="lm", fill="white")
+        badges.append(badge)
+    save_grid(badges, 3, path)
+
+
 def write_grid(card, path, opener=None, timeout=15):
+    if card == "scan":
+        write_scan_grid(fetch_measures(opener, timeout), path)
+        return
     import io
 
     import cairosvg
     from PIL import Image
 
-    metrics, columns = GRIDS[card]
     opener = opener or urllib.request.build_opener()
     badges = []
-    for metric in metrics:
+    for metric in RELEASE_METRICS:
         query = urllib.parse.urlencode({"project": PROJECT, "metric": metric})
         request = urllib.request.Request(
             f"{BASE}/api/project_badges/measure?{query}",
@@ -157,15 +192,25 @@ def write_grid(card, path, opener=None, timeout=15):
         with opener.open(request, timeout=timeout) as response:
             png = cairosvg.svg2png(bytestring=response.read())
         badges.append(Image.open(io.BytesIO(png)).convert("RGBA"))
-    size, offsets = grid_layout([badge.size for badge in badges], columns)
-    canvas = Image.new("RGBA", size, (0, 0, 0, 0))
-    for badge, offset in zip(badges, offsets):
-        canvas.paste(badge, offset, badge)
-    canvas.save(path, "PNG")
+    save_grid(badges, 2, path)
 
 
 def main(argv):
-    if len(argv) == 4 and argv[1] == "grid" and argv[2] in GRIDS:
+    if len(argv) == 4 and argv[1] == "scan-snapshot":
+        try:
+            measures = fetch_measures()
+            if not measures:
+                raise ValueError("the measures response was empty")
+            Path(argv[2]).write_text(json.dumps(measures), encoding="utf-8")
+        except (OSError, ValueError) as error:
+            print(f"::warning::Sonar snapshot unavailable: {error}", file=sys.stderr)
+            return 0
+        try:
+            write_scan_grid(measures, Path(argv[3]))
+        except (ImportError, OSError, ValueError) as error:
+            print(f"::warning::Sonar badge grid unavailable: {error}", file=sys.stderr)
+        return 0
+    if len(argv) == 4 and argv[1] == "grid" and argv[2] in ("release", "scan"):
         try:
             write_grid(argv[2], argv[3])
         except Exception as error:  # best effort: the card posts without the image
@@ -173,7 +218,7 @@ def main(argv):
         return 0
     render = {"release": release_badges, "scan": scan_badges}.get(argv[1] if len(argv) == 2 else "")
     if render is None:
-        print(__doc__.strip().splitlines()[-1], file=sys.stderr)
+        print(__doc__.split("Usage: ", 1)[1].strip(), file=sys.stderr)
         return 2
     try:
         measures = fetch_measures()
