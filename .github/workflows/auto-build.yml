@@ -234,6 +234,15 @@ jobs:
           lfs: true
           persist-credentials: false
 
+      - name: Build pinned j2lint wheel for Trixie chroot
+        shell: 'sudo -E bash -e {0}'
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends bubblewrap python3-build python3-wheel
+          wheel_dir="$GITHUB_WORKSPACE/work/j2lint-wheel"
+          bash bin/ci-install-j2lint.sh --build-wheel-only "$wheel_dir"
+          echo "J2LINT_WHEEL=$wheel_dir/j2lint-0.1-py3-none-any.whl" >> "$GITHUB_ENV"
+
       - name: Create the Trixie chroot if it is missing
         shell: 'sudo -E bash -e {0}'
         run: bash bin/ci-bootstrap-trixie-chroot.sh

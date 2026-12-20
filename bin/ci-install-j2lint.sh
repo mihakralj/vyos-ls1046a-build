@@ -1,7 +1,36 @@
 #!/bin/bash
 set -euo pipefail
 
-if ! command -v j2lint >/dev/null 2>&1; then
+mode=install
+wheel_dir=
+case "${1:-}" in
+    "")
+        ;;
+    --build-wheel-only)
+        if [[ $# -ne 2 || "$2" != /* ]]; then
+            echo "Usage: $0 [--build-wheel-only ABSOLUTE_DIRECTORY]" >&2
+            exit 2
+        fi
+        mode=build-wheel-only
+        wheel_dir=$2
+        ;;
+    *)
+        echo "Usage: $0 [--build-wheel-only ABSOLUTE_DIRECTORY]" >&2
+        exit 2
+        ;;
+esac
+
+if [[ "$mode" == install ]] && command -v j2lint >/dev/null 2>&1; then
+    j2lint --version
+    exit 0
+fi
+
+# The Trixie chroot cannot create user namespaces.
+# Its workflow builds this wheel on the host and passes it in for installation.
+wheel=${J2LINT_WHEEL:-}
+if [[ "$mode" == install && -n "$wheel" ]]; then
+    [[ -f "$wheel" ]] || { echo "Pinned j2lint wheel is missing: $wheel" >&2; exit 1; }
+else
     # Newer wheels fail VyOS template lint. Build the exact upstream pin offline.
     source_url='https://codeload.github.com/aristanetworks/j2lint/tar.gz/341b5d5db86e095b622f09770cb6367a1583620e'
     source_sha256='1cca6bcdca4df7fed3c629d0028b50f210303c775bfd902d96d3b3de17a4cb50'
@@ -21,7 +50,19 @@ if ! command -v j2lint >/dev/null 2>&1; then
             tar -xzf /source.tar.gz --strip-components=1 -C source
             python3 -m build --no-isolation --wheel --outdir /wheels source
         '
-    python3 -m pip install --break-system-packages --no-index --no-deps --only-binary=:all: \
-        "$temp/wheels/j2lint-0.1-py3-none-any.whl"
+    wheel="$temp/wheels/j2lint-0.1-py3-none-any.whl"
+
+    if [[ "$mode" == build-wheel-only ]]; then
+        install -d -m 0755 -- "$wheel_dir"
+        install -m 0644 -- "$wheel" "$wheel_dir/j2lint-0.1-py3-none-any.whl"
+        echo "Built pinned j2lint wheel: $wheel_dir/j2lint-0.1-py3-none-any.whl"
+        exit 0
+    fi
 fi
+
+if [[ -z "$wheel" ]]; then
+    echo "Pinned j2lint wheel was not produced" >&2
+    exit 1
+fi
+python3 -m pip install --break-system-packages --no-index --no-deps --only-binary=:all: --force-reinstall "$wheel"
 j2lint --version
