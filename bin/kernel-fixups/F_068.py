@@ -10,9 +10,11 @@ if 'slot->next_engine    = 2;' in s:
     print('### F-068-REVERT: next_engine 2->3')
 
 # 2. Revert CC group table block to simple cc_base_offset = 0
-pat = re.compile(r'/\* F-068: CC group table .*?\n\s*\}\n', re.DOTALL)
-if pat.search(s):
-    s = pat.sub('slot->cc_base_offset = 0;', s, count=1)
+marker = '/* F-068: CC group table '
+start = s.find(marker)
+end = re.compile(r'^[^\S\n]*\}\n', re.MULTILINE).search(s, start + len(marker)) if start >= 0 else None
+if end:
+    s = s[:start] + 'slot->cc_base_offset = 0;' + s[end.end():]
     changed += 1
     print('### F-068-REVERT: CC group table -> cc_base_offset=0')
 
