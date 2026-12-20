@@ -1,6 +1,6 @@
 # VyOS Frontier Master Plan
 
-**Version 4.0.0 · 2026-12-18**
+**Version 4.1.0 · 2026-12-20**
 
 VyOS Frontier is this repository's build line: VyOS on the newest stable Linux
 kernel and networking stack, with hardware offload where the silicon has it.
@@ -83,12 +83,47 @@ only (except `deploy-dut`).
 
 ### 2.1 FDO Silicon and Feature-Parity Gaps
 
+**Vendor parity target:** NXP ASK `we-are-mono/ASK` `mono-1.7.4` + 67 commits
+(HEAD `87950f7e`). The evidence map is
+[`FDO-VENDOR-PARITY.md`](FDO-VENDOR-PARITY.md). Parity is reached when every
+row of the table below is closed; rows marked *beyond parity* in the second
+table do not count toward it.
+
 ```mermaid
 flowchart LR
-    W0["Wave 0 tails: P0-4 FIFO A/B, P0-5 eth0, P0-6 fault board"] --> W2["Wave 2: existing-path tails (device A)"]
-    W2 --> W3["Wave 3: W3-1..W3-5 new classes (device A)"]
-    W3 --> W4["Wave 4: W4-1 24h soak, W4-2 M3-3f port recovery"]
+    H["P1 W2-6 hold-offs"] --> PP["P2 W3-7 punt policer"]
+    PP --> Q["P3 W3-2a 802.1Q-in-802.1Q"]
+    Q --> T["P4 W1-8 ESP transport"]
+    T --> TN["P5 W3-3 6in4/4in6"]
+    TN --> MC["P6 W3-5 multicast"]
+    MC --> TR["P7 W3-6 transit tunnels"]
+    TR --> R["P8 W4-2/W4-3 recovery"]
+    EV["Evidence: W2-1, W2-2, scale/CPS, 64B/IMIX, W4-1"] -.-> R
 ```
+
+**Parity feature gaps, in priority order.** Order rationale: first make the
+shipped fast paths as safe as vendor's (P1, P2), then close the gaps whose
+code already exists (P3, P4), then add new classes from smallest to largest,
+with P7 after P6 because both use the 3-tuple tables.
+
+| Prio | ID | Gap (vendor ships, FDO does not) | Current State | Remaining Gate |
+|---|---|---|---|---|
+| P1 | `W2-6` | VRF / receive-handler / xfrm-policy / conntrack-zone hold-offs on shipped fast paths | Closed for shipped routed FDO/WGFP paths. FDO enforces default-zone admission and `l3mdev`/`rx_handler` holds while preserving B7 bridge-owned flows; WGFP applies VRF/receive-path and inbound XFRM checks before P6. Live tests on `eth3`/`eth4` confirmed non-default-zone and unsafe paths stay in software, B7 bridge traffic remains offloaded, and WGFP resumes P6 after XFRM policy removal. FDO has no 6o4/4o6 offload path yet (P5) | Closed: 21/21 focused host tests; DUT1 live hold-off and recovery cases on `eth3`/`eth4`; `fdo-check` READY (44/46 OK, 2 unrelated carrier warnings). Apply equivalent holds before any future 6o4/4o6 offload is enabled |
+| P2 | `W3-7` | CPU exception (punt) policer (`QM_EXPT_RATE`, devlink `punt` trap policer) | Open. Do not ship the F-352 prototype: its post-engage root/class MISS writes have no proven walker barrier, and stale MISS state can leave a node referencing a profile during cleanup | Install and verify PLCR and the root MISS NIA before `fman_port_set_cc_base()` makes the path reachable. Set class MISS NIAs before publishing their schemes. Retain the profile on ambiguous rollback. Prove RSS continuation, reserved-slot/no-PMR behavior, bounded rate/counters, per-port isolation, non-head misses, cleanup and re-engage on `eth3`/`eth4`; add devlink control. Never flood-test the ingress policer |
+| P3 | `W3-2a` (`G12`) | Two stacked 802.1Q tags, key is port + 5-tuple without the tag (`specs/w3-2-qinq-8021ad-spec.md`) | `F_350.py` (`0x42` `num_hdrs=2`, 16 B param) and `fdo.ko` opt-in `qinq_offload=0` landed; not silicon-verified | Cold-device A routed 802.1Q-in-802.1Q, then bridged; both egress tags on the wire. No `FMPR_PxCTPID` change needed for parity |
+| P4 | `W1-8` | ESP transport mode (vendor `cdx/ask_flowtable_ipsec.c`, `docs/flowtable/ipsec.md:265`) | `fdo_xfrm.c:66` refuses every mode but `XFRM_MODE_TUNNEL`; DMVPN (GRE over transport ESP) and L2TP/IPsec stay in software | Transport encap/decap PDBs with the frame's own IP header length (options included), inbound `xfrm*_transport_finish()` equivalence, cold-device B IPv4 then IPv6 |
+| P5 | `W3-3` (`G11`) | 6in4 (`sit`) and 4in6 (`ip6_tnl` ipip6) (`specs/w3-3-tunnels-6in4-4in6-spec.md`) | Spec, 1,984 B soft-parser arena validator and `0x44` host tests landed; no tunnel code in `fdo.ko` | Wire `T-M6-SP1`/`SP2` soft-parser arena + `0x44`/`0x19` on `flow_offload_tunnel` (`7.4`); inbound-policy check on the 6o4/4o6 strip and `W2-6` holds; cold device A (`sit` then `ip6tnl`) |
+| P6 | `W3-5` (`G6`) | Routed IPv4/IPv6 MFC and bridged MDB multicast, at most 8 listeners (`specs/w3-5-multicast-replicate-spec.md`) | Spec, bounded replication model (`FDO_MC_MAX_LISTENERS=16`) and host tests landed; no multicast code in `fdo.ko` | Implement 3-tuple table + `REPLICATE_PKT` (`0x02`) chains + INV0 SYNC; cold device A IPv4 MFC → IPv6 MFC → bridge MDB |
+| P7 | `W3-6` | Transit ESP v4/v6 and GRE, IPIP, 6in4 over IPv4, untranslated, keyed on address pair + protocol (vendor `docs/flowtable/transit.md`, cdx `transit`, patch 174) | **Deferred by [`specs/p0-7-transit-tunnels-decision.md`](../specs/p0-7-transit-tunnels-decision.md)** (upstream `nf_flowtable` offloads TCP/UDP only; vendor relies on an out-of-tree hook). `fdo_flow_offload.c` admits ports-bearing TCP/UDP only (`:2252`). Until re-opened this is a recorded parity exception | Re-open per memo trigger (b) once `W3-5` qualifies a 3-tuple table on silicon; then cold device A one protocol at a time (ESP, GRE, IPIP, 6in4) |
+| P8 | `W4-2` / `W4-3` | Datapath restart and same-boot recovery after an unproven delete | `M3-3f` port recovery refused by `F-291`; unproven-delete recovery open (G3 tail) | `W4-2` gate below; `W4-3`: retire and readmit after an unproven delete without a cold boot, flat MURAM/FQ/BMan |
+
+**Parity evidence gaps** (feature present, measured proof missing):
+`W2-1` PPPoE 10k churn and paired parity, `W2-2` B7b paired parity/capacity,
+connection/session scale and CPS, 64-byte and IMIX sweeps, `W4-1` 24 h soak.
+No board runs vendor ASK, so vendor comparisons are against source and
+archived runs (P0-7 live capture stays open).
+
+**Other silicon gaps, hardening, and beyond-parity work:**
 
 | ID | Area / Gap | Current State | Remaining Gate |
 |---|---|---|---|
@@ -97,16 +132,14 @@ flowchart LR
 | `P0-6` (tail) | Pre-allocation fault injection for DDR/MURAM/FQ/SA | Host rollback model & debug-only `fault_sa_alloc_nth`/`fault_fq_alloc_nth` landed | Board-verify on `kunit=true` image; zero partial record, flat MURAM |
 | `W2-1` | PPPoE A8 soak & parity (`FDO-PPPOE-OFFLOAD-PLAN.md`) | Short churn & over-VLAN quick gate closed | 10,000-cycle unattended churn (`testrig-pppoe-churn.sh`), pool exhaustion, paired parity |
 | `W2-2` | Bridge B2/capacity & B7b paired parity (`FDO-BRIDGE-OFFLOAD-PLAN.md`) | B7a/B7b & IRB closed | B2/capacity on debugfs image; B7b paired parity/capacity |
-| `W2-3` | Short non-IP bridge frames de-risk | Bridge restricted to v4/v6 | Cold-boot sacrificial-port gate (1 EtherType at a time, pings first); unblocks `W3-4` |
+| `W2-3` | Short non-IP bridge frames de-risk (*beyond parity*: vendor keeps non-IP EtherTypes in software) | Bridge restricted to v4/v6 | Cold-boot sacrificial-port gate (1 EtherType at a time, pings first); unblocks `W3-4` |
 | `W2-4` | 10G remote-carrier bridge invalidation | Rig lacks automated carrier drop | Drive switch port shutdown or SFP pull; verify record retirement or document rig limit |
 | `W2-5` (`T-M6-FR`) | Fragment handling software policy | Spec (`specs/w2-5-fragment-policy.md`) & A11 host suite landed | Run A11 software fragment battery live on engaged device A ports |
-| `W3-1` (`G12`) | DSCP→PCP offload (`specs/w3-1-dscp-pcp-spec.md`) | Spec, host tests, `F_350.py` (`0x42` bit 30, fail-closed until MURAM map wired), and `fdo.ko` opt-in homogeneity check landed | Cold-device A wire-PCP capture + 64-entry per-port MURAM map allocator |
-| `W3-2` (`G12`) | QinQ / 802.1ad stacked VLAN (`specs/w3-2-qinq-8021ad-spec.md`) | Spec, host tests, `F_350.py` (`0x42` `num_hdrs=2`, 16 B param), and `fdo.ko` opt-in `qinq_offload=0` landed | Cold-device A `FMPR_PxCTPID` (`0x88A8`) + G4 `VLAN1`/`VLAN2` key extraction; routed 802.1Q-in-802.1Q → 802.1ad → bridge |
-| `W3-3` (`G11`) | 6in4 & 4in6 tunnels (`specs/w3-3-tunnels-6in4-4in6-spec.md`) | Spec, 1,984 B soft-parser arena validator & `0x44` host tests landed | Wire `T-M6-SP1`/`SP2` soft-parser arena + `0x44`/`0x19` on `flow_offload_tunnel` (`7.4`), cold device A (`sit` then `ip6tnl`) |
-| `W3-4` | PPPoE-session bridging (`specs/w3-4-pppoe-bridge-and-relay.md`) | PPPoE relay (`0x45`) closed as no-go; `0x8864` bridging landed behind `fdo.bridge_pppoe_session=0` | Pass `W2-3`, then cold-device A `bridge_pppoe_session=1` lifecycle gate |
-| `W3-5` (`G6`) | L3/MDB Multicast (`specs/w3-5-multicast-replicate-spec.md`) | Spec, bounded replication model (`FDO_MC_MAX_LISTENERS=16`) & host tests landed | Implement 3-tuple table + `REPLICATE_PKT` (`0x02`) chains + INV0 SYNC; cold device A IPv4 MFC → IPv6 MFC → bridge MDB |
+| `W3-1` (`G12`) | DSCP→PCP offload (`specs/w3-1-dscp-pcp-spec.md`) (*beyond parity*: removed from vendor `mono-1.7.x`) | Spec, host tests, `F_350.py` (`0x42` bit 30, fail-closed until MURAM map wired), and `fdo.ko` opt-in homogeneity check landed | Cold-device A wire-PCP capture + 64-entry per-port MURAM map allocator |
+| `W3-2b` (`G12`) | 802.1ad S-tag (*beyond parity*: vendor declines 802.1ad) | Shares `W3-2a` code | After `W3-2a`: cold-device A `FMPR_PxCTPID` (`0x88A8`) + G4 `VLAN1`/`VLAN2` key extraction; routed then bridged 802.1ad |
+| `W3-4` | PPPoE-session bridging (`specs/w3-4-pppoe-bridge-and-relay.md`) (*beyond parity*: vendor keeps session frames in software) | PPPoE relay (`0x45`) closed as no-go; `0x8864` bridging landed behind `fdo.bridge_pppoe_session=0` | Pass `W2-3`, then cold-device A `bridge_pppoe_session=1` lifecycle gate |
 | `W4-1` | `T-M6-DISPATCH` 24 h combined soak | Individual classes verified | 24 h routed + VLAN + PPPoE + bridge + ESP soak; flat MURAM/FQ/BMan; S1→S0 `pcd-snapshot diff` byte-exact |
-| `W4-2` | `M3-3f` FMan port recovery (`fman_pcd_port_recover`) | Host repro (`tests/fman_port_recover_offset.py`) & `F-291` fence landed | Fix pool base from owned allocation, fail-safe on `F-274` `-EBUSY`, Tier 0/1 cold-device A `eth3` (Ask first: MURAM writes) |
+| `W4-2` | `M3-3f` FMan port recovery (`fman_pcd_port_recover`) (parity row P8) | Host repro (`tests/fman_port_recover_offset.py`) & `F-291` fence landed | Fix pool base from owned allocation, fail-safe on `F-274` `-EBUSY`, Tier 0/1 cold-device A `eth3` (Ask first: MURAM writes) |
 | IPsec `§2g` | VTI steering & RFC 9611 per-CPU SAs (`FDO-IPSEC-OFFLOAD-PLAN.md` §2g) | `caam-check` §5c SEC QoS decode + `fdo_xfrm.c` `if_id`/`pcpu_num` fail-closed inbound matcher landed | Bidirectional VTI `xfrmi` flowtable steering (`nf_flow_route` + `4035`/`4036`) + cold-device B verification |
 | `T-M7-P5` / `S2` | 5-port hardening & plain-routed `0x05` | `eth3`/`eth4` done; `eth1`/`eth2` engage done | `eth1` routed HIT/load, 5-port simultaneous churn, cross-ingress isolation; evaluate `0x05` on plain routed records |
 | Phase 2 cleanup | Code consolidation & boot key selftest | Residual shims remain | Delete dead `fdo_vlan_cc.c` shims; fold `F_199`/`F_201`/`F_222`/`F_224`/`F_227`/`F_242`; audit `F_236`–`F_251`; boot `fman_pcd_key_selftest()` `-EPROTO` gate; keep `fdo.ko <= 9.5k` / PCD `<= 15k` LOC |
@@ -130,6 +163,8 @@ flowchart LR
 | **SGMII `#53` & copper `ASF-10G-T` `#54`** | Fixes landed on `rolling` (20 warm + 20 cold boots passed); 48 h soak (`T-OA-D1`) and external `ASF-10G-T` copper link check open before merging to `main` |
 | **`F-308` `vlan-port-9k` bidir `-2.4%..-3.5%` residual** | 9k collapse fixed by `F-316`; remaining mEMAC `rdrp` loss awaiting `P0-4` 80 vs 112 KiB RX FIFO A/B (`FDO-JUMBO-MTU-PLAN.md`) |
 | **`M3-3f` port recovery (`fman_pcd_port_recover`)** | Refused by `F-291` (`-EOPNOTSUPP`) due to pool-offset bug; deaf port still requires cold boot until `W4-2` |
+| **VRF / receive-handler / zone hold-offs (`W2-6`)** | Closed for shipped routed FDO/WGFP paths: default-zone admission and `l3mdev`/`rx_handler` holds are live-verified, B7 bridge flows remain exempt, and WGFP blocks P6 for inbound XFRM policy. FDO has no 6o4/4o6 offload path; preserve the same holds if that path is added under P5 |
+| **No CPU punt policer (`W3-7`)** | Table misses and control punts reach the CPU unmetered; only the SEC path is policed (`F-344`) |
 | **VPP ZC refill under flood & MTU `>1766`** | Refill freeze tracked in `VPP-AFXDP-ZC-FULLSPEED.md` (`T-OA-E1`–`E3`); `vyos-1x-069` MTU guard awaiting device B check |
 | **Short non-IP bridge frames & 10G remote-carrier drop** | Bridge restricted to v4/v6 until `W2-3`; carrier invalidation awaiting `W2-4` |
 | **`W3-1` DSCP→PCP MURAM table unallocated** | `F_350.py` fails closed (`-EOPNOTSUPP`) on `dscp_pcp_map=true` until per-port 64-entry MURAM table allocator is wired on cold device A |
@@ -145,7 +180,7 @@ flowchart LR
 | **Tailscale (Kernel WG + WGFP) & Headscale** | [`TAILSCALE-HEADSCALE-WGFP-PLAN.md`](TAILSCALE-HEADSCALE-WGFP-PLAN.md) | First-class `vpn tailscale` (`vyos-1x-083`, `NewKernelEngine` + WGFP zero-skb fast path) and self-hosted `vpn headscale` v0.29.8+ (`vyos-1x-084`). Requires `wgfp_rx_frame()` punt fix for `sharedsock` DISCO/STUN/Geneve, shared `wgfp_peer` binding helper (`059`), and `notrack` coordination (`057`) |
 | **VyView Read-Only GUI (`T-FR-U2`, `U3`)** | [`specs/vyview-readonly-contract.md`](../specs/vyview-readonly-contract.md) | Integrated read-only overview & per-feature panels (`github.com/mihakralj/vyview`): per-port dataplane, HW-hit/fallback reasons, BGP/routes, IPsec SAs, QoS drops, versions. Every new Frontier feature ships with its panel or explicit unsupported state |
 | **Multi-Board Platforms (`T-FR-P2` tail, `T-FR-P3`)** | [`specs/frontier-board-layering-plan.md`](../specs/frontier-board-layering-plan.md), [`specs/frontier-backend-capability-schema.md`](../specs/frontier-backend-capability-schema.md) | Complete VPP/op-mode adapters for capability schema v1 (`T-FR-P2`); evaluate and qualify first non-LS1046A candidate board (`T-FR-P3`: Banana Pi BPI-R4 MT7988A PPE → SolidRun ClearFog CX LX2K DPAA2 → x86-64 Intel E810 AF_XDP/DPDK) |
-| **Line-Rate Generalizations & Flow Scaling** | [`FDO-FLOW-SCALING-PLAN.md`](FDO-FLOW-SCALING-PLAN.md), [`FDO-QOS-CEETM-PLAN.md`](FDO-QOS-CEETM-PLAN.md) | Shared `dpaa_steer` multi-consumer substrate, zero-copy sink-to-stack handoff, QMan ORP (`qman_enqueue_orp`) single-flow spreading, load-aware sink placement, flow scaling `S0`/`S1` (`PRIME=0` fast admission)/`S3`–`S8`, and optional CEETM Phase 4b (`QM_EXPT_RATE`) |
+| **Line-Rate Generalizations & Flow Scaling** | [`FDO-FLOW-SCALING-PLAN.md`](FDO-FLOW-SCALING-PLAN.md), [`FDO-QOS-CEETM-PLAN.md`](FDO-QOS-CEETM-PLAN.md) | Shared `dpaa_steer` multi-consumer substrate, zero-copy sink-to-stack handoff, QMan ORP (`qman_enqueue_orp`) single-flow spreading, load-aware sink placement, and flow scaling `S0`/`S1` (`PRIME=0` fast admission)/`S3`–`S8`. CEETM Phase 4b exception policer is parity row `W3-7` |
 
 ### 3.2 Beyond-Parity Differentiators (`T-FR-X1`–`T-FR-X16`)
 
@@ -194,8 +229,9 @@ flowchart TD
 
 1. **Immediate board & release gates:** Finish `rolling` → `main` qualification (`T-OA-A5`/`B6`/`D1`/`D2`/`D5`/`G1`), `P0-4` 9k RX FIFO A/B, and already-coded board checks (`vyos-1x-069` VPP MTU, `T-FR-PQ1`–`PQ4`, `T-FR-X3` `nft ingress flags offload`, `T-FR-X4` `show system acceleration`, `W2-5` A11 fragment battery).
 2. **`trixie` & VPP 26.10 qualification:** `TX-1`–`TX-4` → `T-FR-V1`–`V3` & `T-OA-E1`–`E3` (VPP 26.10 P2–P7) → `TX-5`/`TX-7`/`TX-8`/`TX-10` initial `-trixie` publish → Linux `7.4` final (`TX-6`, `T-FR-C5`, `Q3`, `N1`–`N4`).
-3. **Reliability & Wave 2/3 silicon closure:** `T-OA-D4` 60-cycle WGFP post-`F-338` soak; `W2-1`–`W2-4` (PPPoE 10k soak, bridge B2/B7b, `W2-3` non-IP de-risk); `W3-1`–`W3-5` cold-device A gates (DSCP→PCP MURAM allocator, QinQ `FMPR_PxCTPID`, 6in4/4in6 soft-parser, PPPoE-session bridging, `REPLICATE_PKT` multicast); IPsec `§2g` VTI outbound steering; `W4-1` 24 h soak & `W4-2` `M3-3f` port recovery.
-4. **New feature programs:** Tailscale + Headscale (`TAILSCALE-HEADSCALE-WGFP-PLAN.md`), VyView panels (`T-FR-U2`/`U3`), DNS RPZ qualification (`DNS-FORWARDING-FILTERING-PLAN.md`), `T-FR-X1`/`X2`/`X5`–`X16` differentiators, and first non-LS1046A board port (`T-FR-P3`).
+3. **Vendor parity and reliability:** Parity rows in §2.1 priority order: `W2-6` hold-offs → `W3-7` punt policer → `W3-2a` 802.1Q-in-802.1Q → `W1-8` ESP transport mode → `W3-3` 6in4/4in6 → `W3-5` multicast → `W3-6` transit tunnels → `W4-2`/`W4-3` recovery. Run alongside: `T-OA-D4` 60-cycle WGFP post-`F-338` soak, parity evidence (`W2-1` PPPoE 10k soak, `W2-2` B7b, scale/CPS, 64 B/IMIX), `W2-4`, IPsec `§2g` VTI outbound steering, and `W4-1` 24 h soak.
+4. **Beyond-parity silicon:** `W3-1` DSCP→PCP MURAM allocator, `W3-2b` 802.1ad, `W2-3` non-IP de-risk → `W3-4` PPPoE-session bridging.
+5. **New feature programs:** Tailscale + Headscale (`TAILSCALE-HEADSCALE-WGFP-PLAN.md`), VyView panels (`T-FR-U2`/`U3`), DNS RPZ qualification (`DNS-FORWARDING-FILTERING-PLAN.md`), `T-FR-X1`/`X2`/`X5`–`X16` differentiators, and first non-LS1046A board port (`T-FR-P3`).
 
 ---
 
@@ -205,7 +241,7 @@ Do not reopen on LS1046A without new silicon evidence:
 - Hardware CAKE, CoDel sojourn-time AQM, or CEETM ECN marking (FMan lacks QMan queue-depth visibility; use SW `cake` `<=1.5 Gbit/s` and CEETM WBFS + frame-mode WRED for `2.5G`–`10G`).
 - Masked, CIDR, prefix, or range hardware ACLs in microcode `210.10.1` (exact-match ehash only; `T-M6-5` CC-tree scale-out deferred).
 - FMan TSO/LRO and AF_XDP `SO_PREFER_BUSY_POLL` on DPAA1.
-- PPPoE relay (`0x45`, no Linux/VyOS owner), transit ESP/GRE/IPIP/6in4, generic HW IP reassembly, and 1-in-N silicon sFlow packet sampling (outside `T-FR-X16` Step 2).
+- PPPoE relay (`0x45`, no Linux/VyOS owner), generic HW IP reassembly, and 1-in-N silicon sFlow packet sampling (outside `T-FR-X16` Step 2). Transit ESP/GRE/IPIP/6in4 is a scope deferral, not a silicon non-goal: vendor ships it, so it stays visible as parity row `W3-6` under the re-open trigger in `specs/p0-7-transit-tunnels-decision.md`.
 
 ---
 
@@ -219,7 +255,7 @@ Do not reopen on LS1046A without new silicon evidence:
 | [`FDO-BRIDGE-OFFLOAD-PLAN.md`](FDO-BRIDGE-OFFLOAD-PLAN.md), [`FDO-PPPOE-OFFLOAD-PLAN.md`](FDO-PPPOE-OFFLOAD-PLAN.md) | Wave 2/3 bridge and PPPoE acceptance runbooks |
 | [`FDO-SURICATA-OFFLOAD-PLAN.md`](FDO-SURICATA-OFFLOAD-PLAN.md) | Suricata Tracks 1–2 inline prefix-IPS + HW shunt (`T-FR-X12`) |
 | [`FDO-SILICON-TELEMETRY-PLAN.md`](FDO-SILICON-TELEMETRY-PLAN.md) | YNL/IPFIX telemetry and Phase 2 mirroring/dropmon (`T-FR-X5`, `X9`) |
-| [`FDO-FLOW-SCALING-PLAN.md`](FDO-FLOW-SCALING-PLAN.md), [`FDO-JUMBO-MTU-PLAN.md`](FDO-JUMBO-MTU-PLAN.md), [`FDO-QOS-CEETM-PLAN.md`](FDO-QOS-CEETM-PLAN.md) | Scaling `S0`–`S8`, 9k jumbo residual, optional CEETM Phase 4b |
+| [`FDO-FLOW-SCALING-PLAN.md`](FDO-FLOW-SCALING-PLAN.md), [`FDO-JUMBO-MTU-PLAN.md`](FDO-JUMBO-MTU-PLAN.md), [`FDO-QOS-CEETM-PLAN.md`](FDO-QOS-CEETM-PLAN.md) | Scaling `S0`–`S8`, 9k jumbo residual, CEETM Phase 4b punt policer (`W3-7`) |
 | [`VPP-AFXDP-ZC-FULLSPEED.md`](VPP-AFXDP-ZC-FULLSPEED.md), [`VPP.md`](VPP.md) | VPP AF_XDP zero-copy P5–P7 and board limits |
 | [`CC-ACL-OFFLOAD-PLAN.md`](CC-ACL-OFFLOAD-PLAN.md) | Static `tc-flower` / `nft ingress flags offload` ACL (`T-FR-X3`) |
 | [`LED-DAEMON.md`](LED-DAEMON.md) | `led` CLI and `monoledd` status LED daemon |

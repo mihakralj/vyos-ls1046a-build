@@ -2,7 +2,7 @@
 
 ## Question
 
-`plans/FDO-VENDOR-PARITY.md` ("Vendor release capability map", P0-7) notes that `mono-1.7.2` offloads **untranslated transit ESP (IPv4/IPv6), GRE, IPIP, and 6in4 over IPv4** in 3-tuple ehash tables `(src_ip, dst_ip, ip_proto)` shared with multicast (`docs/flowtable/transit.md`), whereas `plans/FDO-MASTER-PLAN.md` §1.2 has no row for transit non-TCP/UDP forwarding and `fdo.ko` currently admits TCP and UDP only (`fdo_flow_offload.c:5890-5892`).
+`plans/FDO-VENDOR-PARITY.md` ("Vendor release capability map", P0-7) notes that `mono-1.7.2` offloads **untranslated transit ESP (IPv4/IPv6), GRE, IPIP, and 6in4 over IPv4** in 3-tuple ehash tables `(src_ip, dst_ip, ip_proto)` shared with multicast (`docs/flowtable/transit.md`), and `fdo.ko` admits TCP and UDP only (`fdo_flow_offload.c:2252`). `mono-1.7.4` still ships it, so `plans/FDO-MASTER-PLAN.md` §2.1 tracks it as parity row `W3-6` (P7), held by this decision.
 
 Should FDO (formerly ASK2) add hardware offload for transit ESP, GRE, IPIP, and 6in4 forwarding?
 
