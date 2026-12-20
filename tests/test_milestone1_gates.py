@@ -93,7 +93,7 @@ STAGED_VERSIONS = {
 }
 
 FEED_VERSIONS = {
-    "vpp": "25.10.0-72~vyos20261215122215.e86f43c4e",
+    "vpp": "25.10.0-73~vyos20261216180312.124ac04b2",
     "frr": "10.7.1-0",
     "iproute2": "6.18.0-1",
     "nftables": "1.0.9-1",
@@ -217,23 +217,29 @@ def test_iso_manifest_gate_rejects_unreviewed_feed_version(tmp_path, iso_manifes
     assert any("ethtool" in error for error in manifest["audit"]["errors"])
 
 
-def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, iso_manifest_module):
+@pytest.mark.host
+def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, iso_manifest_module, monkeypatch):
     mod = iso_manifest_module
     rootfs = tmp_path / "rootfs"
     out = tmp_path / "out"
     _make_complete_rootfs(rootfs)
+    monkeypatch.setenv("GITHUB_REF_NAME", "trixie")
 
     rc = mod.main([
         "--rootfs-dir", str(rootfs),
         "--out-dir", str(out),
         "--prefix", "vyos-test-arm64",
         "--workspace", str(REPO_ROOT),
-        "--build-version", "2026.12.06-0000-rolling",
+        "--build-version", "2026.12.20-2202-trixie",
+        "--kunit", "true",
+        "--kasan", "false",
     ])
     assert rc == 0
     manifest = json.loads((out / "vyos-test-arm64.release-manifest.json").read_text())
     assert manifest["kernel_release"] == "7.4.0-rc6-1-vyos"
     assert manifest["audit"]["error_count"] == 0
+    assert manifest["source_branch"] == "trixie"
+    assert manifest["build_profile"] == {"kunit": True, "kasan": False}
     # T-FR-C1/C6: every Frontier userland layer is recorded, even when absent
     for layer in ("openssh-server", "wireguard-tools", "nftables", "iproute2", "libbpf1", "libxdp1"):
         assert layer in manifest["key_packages"]

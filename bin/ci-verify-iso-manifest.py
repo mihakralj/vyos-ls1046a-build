@@ -610,6 +610,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--prefix", type=str, required=True, help="Output filename prefix (e.g. image_name)")
     parser.add_argument("--workspace", type=Path, default=Path("."), help="Repo root for provenance metadata")
     parser.add_argument("--build-version", type=str, default=os.environ.get("BUILD_VERSION", ""))
+    parser.add_argument(
+        "--kunit", choices=("true", "false"), default=os.environ.get("KUNIT", "false").lower()
+    )
+    parser.add_argument(
+        "--kasan", choices=("true", "false"), default=os.environ.get("KASAN", "false").lower()
+    )
     parser.add_argument("--board", type=str, default=os.environ.get("BOARD_ID", "ls1046a"),
                         help="Board layer identifier under boards/<id>/board.env (default: ls1046a)")
     args = parser.parse_args(argv)
@@ -703,6 +709,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "offload_backend": offload_backend,
             "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "build_version": args.build_version,
+            "source_branch": os.environ.get("GITHUB_REF_NAME", ""),
+            "build_profile": {
+                "kunit": args.kunit == "true",
+                "kasan": args.kasan == "true",
+            },
             "iso": {
                 "filename": args.iso.name if args.iso else None,
                 "size_bytes": args.iso.stat().st_size if args.iso and args.iso.is_file() else None,

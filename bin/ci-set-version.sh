@@ -13,13 +13,42 @@ else
   echo "BUILD_BY=${REPO_OWNER_ID}+${REPO_OWNER}@users.noreply.github.com" >> "$GITHUB_OUTPUT"
 fi
 
-if [ -z "$INPUT_BUILD_VERSION" ]; then
-  echo "build_version=$(date -u +%Y.%m.%d-%H%M)-trixie" >> "$GITHUB_OUTPUT"
+if [ -n "${INPUT_RELEASE_ID:-}" ]; then
+  if [[ ! "$INPUT_RELEASE_ID" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{4}$ ]]; then
+    echo "::error::release_id must be YYYY.MM.DD-HHMM"
+    exit 1
+  fi
+  if [[ -n "${GITHUB_REF_NAME:-}" && "$GITHUB_REF_NAME" != trixie ]]; then
+    echo "::error::release_id must be built from the matching trixie branch"
+    exit 1
+  fi
+  if [[ -n "${INPUT_BUILD_VERSION:-}" ]]; then
+    echo "::error::Do not set both release_id and build_version"
+    exit 1
+  fi
+  if [[ "${INPUT_PUBLISH:-false}" == true ]]; then
+    echo "::error::Shared release_id candidate builds must not publish individually"
+    exit 1
+  fi
+
+  release_datetime="${INPUT_RELEASE_ID:0:4}-${INPUT_RELEASE_ID:5:2}-${INPUT_RELEASE_ID:8:2} ${INPUT_RELEASE_ID:11:2}:${INPUT_RELEASE_ID:13:2}:00"
+  parsed_release_id=$(date -u -d "$release_datetime" '+%Y.%m.%d-%H%M' 2>/dev/null || true)
+  if [[ "$parsed_release_id" != "$INPUT_RELEASE_ID" ]]; then
+    echo "::error::release_id is not a valid UTC date and time: $INPUT_RELEASE_ID"
+    exit 1
+  fi
+  build_version="${INPUT_RELEASE_ID}-trixie"
+  TIMESTAMP=$(date -u -d "$release_datetime" '+%Y-%m-%dT%H:%M:00Z')
+elif [ -z "$INPUT_BUILD_VERSION" ]; then
+  build_version="$(date -u +%Y.%m.%d-%H%M)-trixie"
+  TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 else
-  echo "build_version=$INPUT_BUILD_VERSION" >> "$GITHUB_OUTPUT"
+  build_version="$INPUT_BUILD_VERSION"
+  TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 fi
 
-echo "TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+echo "build_version=$build_version" >> "$GITHUB_OUTPUT"
+echo "TIMESTAMP=$TIMESTAMP" >> "$GITHUB_OUTPUT"
 
 # PREVIOUS_SUCCESS_BUILD_TIMESTAMP feeds the publish job's `git log --since`
 # call to compose the release notes.
