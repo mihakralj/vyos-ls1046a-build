@@ -61,6 +61,8 @@ def test_wgfp_rx_punts_to_stack_when_outer_path_safety_changes():
     assert "wgfp_rx_path_blocked(" in resolve
     assert receive.index("wgfp_rx_path_blocked(") < receive.index("wg_packet_receive(")
     assert receive.index("wgfp_rx_xfrm_policy_allows(") < receive.index("wg_packet_receive(")
+    assert receive.index("wgfp_rx_path_blocked(") < receive.index("wgfp_rx_fast_frame(")
+    assert receive.index("wgfp_rx_xfrm_policy_allows(") < receive.index("wgfp_rx_fast_frame(")
     assert "netif_receive_skb(skb)" in receive
 
 

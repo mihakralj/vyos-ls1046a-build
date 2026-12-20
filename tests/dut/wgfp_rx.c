@@ -193,12 +193,14 @@ static void wg_packet_receive(void *device, struct sk_buff *skb)
 #define atomic64_inc(p) (++*(p))
 static unsigned int wgfp_rx_fast = 1;
 static int wgfp_p6_punt;
+static int p6_attempts;
 static int wgfp_rx_fast_frame(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl,
 			      struct net_device *d)
 {
 	(void)f;
 	(void)fl;
 	(void)d;
+	p6_attempts++;
 	return 0;
 }
 
@@ -264,10 +266,11 @@ static int test_packet(int family, enum packet_kind kind, bool expect_fast,
 		udp->len = htons(udp_len + 1);
 
 	fast = stack = delivered_len = wgfp_rx_frames = wgfp_rx_stack = 0;
-	wgfp_p6_punt = 0;
+	wgfp_p6_punt = p6_attempts = 0;
 	rx_path_blocked = blocked;
 	xfrm_policy_allowed = policy_allowed;
 	if (wgfp_rx_frame(&f, &flow) != 1 || wgfp_p6_punt != 1 ||
+	    p6_attempts != (!blocked && policy_allowed) ||
 	    fast != expect_fast || stack != !expect_fast ||
 	    wgfp_rx_frames != expect_fast || wgfp_rx_stack != !expect_fast ||
 	    (expect_fast && delivered_len != (int)ip_len)) {

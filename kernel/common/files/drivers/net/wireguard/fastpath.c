@@ -2790,9 +2790,14 @@ static int wgfp_rx_frame(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl)
 	    !fl->pst || !netif_running(fl->pst->wgdev))
 		return 0;
 	if (READ_ONCE(wgfp_rx_fast)) {
-		if (wgfp_rx_fast_frame(f, fl, dev))
-			return 1;
-		atomic64_inc(&wgfp_p6_punt);
+		if (wgfp_rx_path_blocked(dev_net(dev), dev) ||
+		    !wgfp_rx_xfrm_policy_allows(dev_net(dev))) {
+			atomic64_inc(&wgfp_p6_punt);
+		} else {
+			if (wgfp_rx_fast_frame(f, fl, dev))
+				return 1;
+			atomic64_inc(&wgfp_p6_punt);
+		}
 	}
 	skb = netdev_alloc_skb_ip_align(dev, f->len);
 	if (!skb)
