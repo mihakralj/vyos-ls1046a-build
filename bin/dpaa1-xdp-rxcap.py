@@ -259,9 +259,10 @@ RX_KEYS = [
 ]
 
 
-def read_ethtool_stats(iface):
+def read_ethtool_stats(ifindex: int) -> dict[str, int]:
     """Return {key: int} for the RX_KEYS we can find in `ethtool -S <iface>`.
     Also pull /sys rx_packets/rx_bytes as an authoritative cross-check."""
+    iface = interface_name(socket.if_indextoname(ifindex))
     out = {}
     try:
         txt = subprocess.check_output(["ethtool", "-S", iface],
@@ -359,7 +360,7 @@ def main():
 
     detached = False
     try:
-        base = read_ethtool_stats(iface)
+        base = read_ethtool_stats(ifindex)
         t0 = time.monotonic()
         last = dict(base)
         tlast = t0
@@ -373,7 +374,7 @@ def main():
                 break
             time.sleep(min(args.interval, max(0.0, deadline - now)))
             now = time.monotonic()
-            cur = read_ethtool_stats(iface)
+            cur = read_ethtool_stats(ifindex)
             dp = cur.get("sys_rx_packets", 0) - last.get("sys_rx_packets", 0)
             db = cur.get("sys_rx_bytes", 0) - last.get("sys_rx_bytes", 0)
             print(f"[rxcap] +{now - t0:5.1f}s  {fmt_rate(dp, db, now - tlast)}",
@@ -381,7 +382,7 @@ def main():
             last = cur
             tlast = now
 
-        final = read_ethtool_stats(iface)
+        final = read_ethtool_stats(ifindex)
         elapsed = time.monotonic() - t0
 
         d_pkts = final.get("sys_rx_packets", 0) - base.get("sys_rx_packets", 0)

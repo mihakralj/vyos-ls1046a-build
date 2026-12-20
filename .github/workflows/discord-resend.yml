@@ -60,7 +60,7 @@ permissions:
 
 jobs:
   resend:
-    uses: ./.github/workflows/discord.yml
+    uses: $/.github/workflows/discord.yml
     permissions:
       contents: read
       actions: read

@@ -3,7 +3,10 @@
 import asyncio
 from contextlib import asynccontextmanager
 import importlib
+import os
 from pathlib import Path
+import runpy
+import stat
 import sys
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, call
@@ -12,6 +15,22 @@ import pytest
 
 pytestmark = pytest.mark.host
 API = Path(__file__).resolve().parents[1] / "data/vyos-1x-files/src/services/api"
+
+
+def test_stdio_config_files_are_group_writable_but_not_public(tmp_path, monkeypatch):
+    script = Path(__file__).resolve().parents[1] / "board/scripts/mcp-stdio-endpoint.py"
+    prepare = runpy.run_path(str(script))["_prepare_config_access"]
+    monkeypatch.setattr("grp.getgrnam", lambda name: SimpleNamespace(gr_gid=123))
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(os, "getgid", lambda: 123)
+    previous = os.umask(0o022)
+    try:
+        prepare()
+        config = tmp_path / "candidate"
+        config.write_text("test\n")
+    finally:
+        os.umask(previous)
+    assert stat.S_IMODE(config.stat().st_mode) == 0o660
 
 
 class ConfigSessionError(Exception):

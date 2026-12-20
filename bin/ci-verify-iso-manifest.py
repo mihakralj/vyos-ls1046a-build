@@ -455,7 +455,8 @@ def _sha256_file(path: Path) -> str:
 def _git_cmd(repo: Path, *args: str) -> str:
     try:
         res = subprocess.run(
-            ["git", "-C", str(repo), *args],
+            ["git", *args],
+            cwd=repo,
             capture_output=True,
             text=True,
             timeout=10,
@@ -477,7 +478,7 @@ def _vyos1x_revision(workspace: Path) -> Dict[str, object]:
     info: Dict[str, object] = {"resolved_commit": pin}
     iso_date = ""
     if pin and (v1x_repo / ".git").exists():
-        iso_date = _git_cmd(v1x_repo, "show", "-s", "--format=%cI", pin)
+        iso_date = _git_cmd(v1x_repo, "show", "-s", "--format=%cI", "--end-of-options", pin, "--")
     if iso_date:
         info["commit_date"] = iso_date
         try:
