@@ -324,7 +324,6 @@ cmd_iso() {
 
     local lxc_ip="${LXC200_HOST#*@}"
     echo
-    info "Use the HTTP relay only on the trusted lab network. Cancel if the ISO signature is missing or invalid."
     info "On the running board (vyos@192.168.1.190):"
     echo "    add system image http://${lxc_ip}:8080/iso/$iso_name"
     info "Or via the stable 'latest' alias:"
