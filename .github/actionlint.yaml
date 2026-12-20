@@ -1,3 +1,9 @@
 self-hosted-runner:
   labels:
     - ARM64-runner2
+
+paths:
+  '.github/workflows/{auto-build,discord-resend,self-hosted-build}.yml':
+    ignore:
+      # Remove once actionlint supports GitHub's $/ syntax (rhysd/actionlint#711).
+      - '^reusable workflow call "\$/\.github/workflows/(auto-build|discord)\.yml" at "uses" is not following the format'

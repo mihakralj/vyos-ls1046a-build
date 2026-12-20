@@ -28,7 +28,8 @@ def _prepare_config_access():
         os.setgid(cfg_gid)
     elif cfg_gid != os.getgid() and cfg_gid not in os.getgroups():
         raise PermissionError(f'user must belong to {CFG_GROUP}')
-    os.umask(0o002)
+    # Config-session files must stay writable by vyattacfg, not readable by others.
+    os.umask(0o007)
 
 
 def _load_server_config():
