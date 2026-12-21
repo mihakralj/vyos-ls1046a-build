@@ -40,7 +40,7 @@ on:
       coderabbit:
         description: 'Run CodeRabbit CLI delta review against baseline (uses secrets.CODERABBIT_KEY)'
         type: boolean
-        default: true
+        default: false
       sonarcloud:
         description: 'Run SonarQube Cloud and enforce its quality gate on main only. Ignored on other branches.'
         type: boolean
@@ -307,6 +307,7 @@ jobs:
     needs: start-vm
     runs-on: ARM64-runner2
     permissions:
+      actions: read
       contents: read
       security-events: write
       id-token: write  # required for SonarQube Cloud OIDC secretless authentication
@@ -327,13 +328,34 @@ jobs:
           lfs: true
           persist-credentials: false
 
+      - name: Resolve approved rolling candidate inputs
+        id: pair_pins
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          record=$(git diff --diff-filter=A --name-only "$PUSH_BASE" "$GITHUB_SHA" -- 'release-candidates/*.json')
+          if [[ -z "$record" ]]; then
+            exit 0
+          fi
+          if [[ ! "$record" =~ ^release-candidates/[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{4}\.json$ ]]; then
+            echo "::error::Exact-main verification needs one new candidate record with a valid release ID."
+            exit 1
+          fi
+          python3 bin/ci-check-release-candidate-main-scan.py --record "$record" --emit-pins >> "$GITHUB_OUTPUT"
+
       - name: Assemble final post-patch sources and run verification suite
         id: assembled_verify
         env:
           CODERABBIT_KEY: ${{ secrets.CODERABBIT_KEY }}
-          WANT_CR: ${{ github.event_name != 'workflow_dispatch' || inputs.coderabbit }}
+          WANT_CR: ${{ github.event_name == 'workflow_dispatch' && inputs.coderabbit }}
           INPUT_BASELINE: ${{ inputs.baseline_ref }}
           INPUT_PINNED: ${{ inputs.pinned }}
+          PAIR_VYOS_BUILD_COMMIT: ${{ steps.pair_pins.outputs.vyos_build_commit }}
+          PAIR_VYOS1X_COMMIT: ${{ steps.pair_pins.outputs.vyos_1x_commit }}
+          PAIR_KERNEL_VERSION: ${{ steps.pair_pins.outputs.kernel_version }}
+          PAIR_KERNEL_REVISION: ${{ steps.pair_pins.outputs.kernel_revision }}
         run: |
           export PATH="${HOME}/.local/bin:${PATH}"
           ARGS=(
@@ -343,7 +365,11 @@ jobs:
           if [[ "$SONAR_REQUESTED" == "true" ]]; then
             ARGS+=(--prepare-sonar)
           fi
-          if [[ "$INPUT_PINNED" == "true" ]]; then
+          if [[ -n "$PAIR_VYOS_BUILD_COMMIT" ]]; then
+            export VYOS_BUILD_COMMIT="$PAIR_VYOS_BUILD_COMMIT" VYOS1X_COMMIT="$PAIR_VYOS1X_COMMIT"
+            export KERNEL_VERSION="$PAIR_KERNEL_VERSION" KERNEL_REVISION="$PAIR_KERNEL_REVISION"
+            ARGS+=(--pinned)
+          elif [[ "$INPUT_PINNED" == "true" ]]; then
             ARGS+=(--pinned)
           fi
           if [[ -n "$INPUT_BASELINE" ]]; then

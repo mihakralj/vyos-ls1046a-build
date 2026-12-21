@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bin"))
 RELEASE_ID = "2026.12.20-1957"
 VALIDATOR_SPEC = importlib.util.spec_from_file_location(
     "ci_validate_release_candidates", ROOT / "bin/ci-validate-release-candidates.py"
@@ -149,6 +151,7 @@ def _candidate_pair(tmp_path, signing_key):
         (directory / "verify-results.json").write_text(json.dumps({
             "passed": True,
             "total_errors": 0,
+            "counts": {tool: {"error": 0} for tool in ("ShellCheck", "Ruff", "Semgrep", "VyOS-Sanity")},
             "assembly": {
                 "release_channel": channel,
                 "vyos_build_commit": "c" * 40,
@@ -302,4 +305,24 @@ def test_paired_candidates_reject_incomplete_scan(tmp_path, signing_key, monkeyp
     result = _validate(*pair, monkeypatch, capsys)
 
     assert result.returncode != 0
-    assert "CodeRabbit review did not complete" in result.stderr
+    assert "CodeRabbit review was incomplete" in result.stderr
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_paired_candidates_accept_only_complete_static_evidence_without_coderabbit(
+    tmp_path, signing_key, monkeypatch, capsys, missing
+):
+    pair = _candidate_pair(tmp_path, signing_key)
+    path = pair[2] / "verify-results.json"
+    report = json.loads(path.read_text())
+    report["coderabbit"] = {
+        "status": "skipped",
+        "reason": "not requested (pass --coderabbit to run)",
+        "targets": [],
+    }
+    if missing:
+        del report["counts"]["Semgrep"]
+    path.write_text(json.dumps(report))
+
+    result = _validate(*pair, monkeypatch, capsys)
+    assert (result.returncode != 0) == missing

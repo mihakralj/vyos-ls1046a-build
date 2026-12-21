@@ -105,7 +105,8 @@ and once on `trixie`, passing the same unused `build_version` stamp
 (`YYYY.MM.DD-HHMM`) to both and leaving `publish` disabled. Each build derives
 its channel-suffixed image version and is retained for up to 90 days. The
 workflow rejects a reused stamp and gates candidate builds on the assembled
-source scan, including completed CodeRabbit reviews. Complete an exact-ISO
+static scans. CodeRabbit is opt-in; a review that ran but did not complete
+cannot satisfy the promotion gate. Complete an exact-ISO
 qualification record for each ISO, then run the read-only pair validator
 against the exact ISO and scan artifact IDs, their source commits, and those
 qualification records.
@@ -132,7 +133,7 @@ bin/ci-validate-release-candidates.py \
 ```
 
 The validator verifies both ISO and manifest signatures, their checksums and
-build provenance, the exact source scan and its CodeRabbit completion, and
+build provenance, the exact source scan, and
 passing exact-ISO qualifications. Its JSON summary records each channel's run,
 attempt, ISO and scan artifact IDs, source SHA, ISO digest, and qualification
 digest. It only prints that summary; it does not publish releases or modify
@@ -164,10 +165,32 @@ python3 bin/ci-prepare-release.py \
 
 After validation, save the JSON report as
 `release-candidates/<release_id>.json` and merge that immutable report to
-`main` with the corresponding rolling source. The read-only shadow workflow
+`main` with the corresponding rolling source. The shadow job
 checks the report against both channel source commits and rejects changes to
-build inputs made after either ISO was built. It does not publish a release or
-update the feeds.
+build inputs made after either ISO was built. It also waits for the exact
+`main` push's assembled verification and Sonar quality gate. The main scan
+reuses the upstream source and kernel revisions from the digest-checked
+rolling build scan, not the current lockfile or upstream HEADs. Keep both
+verification workflows enabled for the promotion push. The shadow job does
+not publish or update feeds.
+
+The separate publish job stays off unless the repository variable
+`FRONTIER_PAIRED_PUBLISH` is `true`. Before enabling it, configure the
+`frontier-release` environment with a required reviewer and restrict it to
+`main`. Keep the legacy ISO dispatcher manually disabled and drain existing
+builds before approving the job. For the first cutover, enable the variable
+only after a successful shadow run, then re-run that reviewed merge's
+workflow; do not make another build to publish.
+
+Promotion uses one new pairing record and publishes one Latest release tagged
+to the reviewed merge. It checks uploaded asset digests before taking the
+draft public. Both JSON feeds are release assets and point to tag-pinned ISOs.
+Only after verifying the public feeds does it mirror them to `main` and
+`trixie` for older clients. A retry never overwrites a release asset; if an
+upload left a corrupt draft asset, inspect and resolve it before retrying.
+The first successful publish sends one Discord message for both channels.
+If the notification or a post-publish feed check fails, verify the release
+and send any missing announcement manually after the mirrors are current.
 
 ## What This Build Actually Delivers
 

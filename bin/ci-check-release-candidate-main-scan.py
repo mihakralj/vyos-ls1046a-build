@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wait for the exact main merge's assembled verification and compare its pins."""
+"""Resolve the reviewed rolling pins and check the exact main merge's scan."""
 
 from __future__ import annotations
 
@@ -16,10 +16,17 @@ from pathlib import Path
 from typing import Any
 
 from ci_download_artifact import download_artifact
+from ci_release_scan import release_scan_passed
 
 
-ID_RE = re.compile(r"^[1-9]\d*$")
+ID_RE = re.compile(r"[1-9][0-9]*")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+PIN_PATTERNS = {
+    "vyos_build_commit": SHA_RE,
+    "vyos_1x_commit": SHA_RE,
+    "kernel_version": re.compile(r"[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-rc[0-9]+)?"),
+    "kernel_revision": re.compile(r"[0-9]+"),
+}
 
 
 def command(arguments: list[str]) -> subprocess.CompletedProcess[str]:
@@ -28,14 +35,6 @@ def command(arguments: list[str]) -> subprocess.CompletedProcess[str]:
         detail = (result.stderr or result.stdout).strip()
         raise RuntimeError(f"{' '.join(arguments)} failed: {detail or result.returncode}")
     return result
-
-
-def api_json(repo: str, endpoint: str) -> Any:
-    result = command(["gh", "api", f"repos/{repo}/{endpoint}"])
-    try:
-        return json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"GitHub API returned invalid JSON for {endpoint}: {exc}") from exc
 
 
 def api_lines(repo: str, endpoint: str, jq: str) -> list[dict[str, Any]]:
@@ -84,83 +83,90 @@ def wait_for_exact_run(repo: str, head_sha: str, timeout_seconds: int) -> dict[s
         time.sleep(min(15, remaining))
 
 
-def validate_main_scan_report(
-    report: Any,
-    rolling_manifest: Any,
-    expected_head_sha: str,
-) -> dict[str, str]:
-    if not isinstance(report, dict) or report.get("passed") is not True:
-        raise RuntimeError("exact-main assembled verification report did not pass")
-    if type(report.get("total_errors")) is not int or report["total_errors"] != 0:
-        raise RuntimeError("exact-main assembled verification report must contain zero errors")
+def scan_pins(report: dict[str, Any], label: str) -> dict[str, str]:
+    if not release_scan_passed(report):
+        raise RuntimeError(f"{label} static scan evidence failed or an optional CodeRabbit review was incomplete")
     assembly = report.get("assembly")
     if not isinstance(assembly, dict) or assembly.get("release_channel") != "rolling":
-        raise RuntimeError("exact-main assembled report does not identify the rolling channel")
+        raise RuntimeError(f"{label} assembled report does not identify the rolling channel")
+    pins: dict[str, str] = {}
+    for field, pattern in PIN_PATTERNS.items():
+        value = assembly.get(field)
+        if not isinstance(value, str) or not pattern.fullmatch(value):
+            raise RuntimeError(f"{label} assembled report has an invalid {field}")
+        pins[field] = value
+    return pins
+
+
+def rolling_scan_pins(repo: str, record: dict[str, Any], destination: Path) -> dict[str, str]:
+    release_id = record.get("release_id")
+    channels = record.get("channels")
+    rolling = channels.get("rolling") if isinstance(channels, dict) else None
+    scan = rolling.get("scan") if isinstance(rolling, dict) else None
+    if not isinstance(scan, dict) or scan.get("status") != "PASS":
+        raise RuntimeError("pairing record rolling scan is not recorded as PASS")
+    artifact = scan.get("artifact")
     if (
-        not isinstance(rolling_manifest, dict)
-        or not isinstance(rolling_manifest.get("revisions"), dict)
+        not isinstance(release_id, str)
+        or not re.fullmatch(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{4}", release_id)
+        or not isinstance(artifact, dict)
+        or artifact.get("name") != f"verify-report-{release_id}-rolling"
+        or not ID_RE.fullmatch(str(artifact.get("id") or ""))
     ):
-        raise RuntimeError("rolling candidate manifest revisions are malformed")
-    revisions = rolling_manifest["revisions"]
-    vyos_1x = revisions.get("vyos_1x")
-    expected_vyos_1x = vyos_1x.get("pinned_commit") if isinstance(vyos_1x, dict) else None
-    if (
-        assembly.get("vyos_build_commit") != revisions.get("vyos_build_commit")
-        or assembly.get("vyos_1x_commit") != expected_vyos_1x
-    ):
-        raise RuntimeError(
-            "exact-main assembled verification used source revisions different from the rolling ISO"
-        )
-    review = report.get("coderabbit")
-    targets = review.get("targets") if isinstance(review, dict) else None
-    if (
-        not isinstance(review, dict)
-        or review.get("status") != "ran"
-        or not isinstance(targets, list)
-        or not targets
-        or any(not isinstance(item, dict) or item.get("status") != "review_completed" for item in targets)
-    ):
-        raise RuntimeError("exact-main CodeRabbit review did not complete for every scan target")
+        raise RuntimeError("pairing record rolling scan artifact ID/name is invalid")
+    download_artifact(repo, str(artifact["id"]), destination)
+    data = (destination / "verify-results.json").read_bytes()
+    if hashlib.sha256(data).hexdigest() != scan.get("results_sha256"):
+        raise RuntimeError("rolling scan report digest differs from the reviewed record")
+    report = json.loads(data)
+    if not isinstance(report, dict):
+        raise RuntimeError("rolling build scan report is not a JSON object")
+    return scan_pins(report, "rolling build")
+
+
+def validate_main_scan_report(
+    report: Any,
+    rolling_pins: dict[str, str],
+    expected_head_sha: str,
+) -> dict[str, str]:
+    if not isinstance(report, dict):
+        raise RuntimeError("exact-main scan report is not a JSON object")
+    pins = scan_pins(report, "exact-main")
+    if pins != rolling_pins:
+        raise RuntimeError("exact-main assembled verification used source revisions different from the rolling ISO")
     if not SHA_RE.fullmatch(expected_head_sha):
         raise RuntimeError("main merge SHA is invalid")
-    return {
-        "main_commit": expected_head_sha,
-        "vyos_build_commit": str(assembly["vyos_build_commit"]),
-        "vyos_1x_commit": str(assembly["vyos_1x_commit"]),
-    }
+    return {"main_commit": expected_head_sha, **pins}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
     parser.add_argument("--record", type=Path, required=True)
-    parser.add_argument("--head-sha", required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--emit-pins", action="store_true", help="Print validated build pins as workflow outputs")
+    parser.add_argument("--head-sha")
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--timeout-seconds", type=int, default=5400)
     args = parser.parse_args(argv)
     if not args.repo or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo):
         parser.error("--repo must be owner/name or GITHUB_REPOSITORY must be set")
-    if not SHA_RE.fullmatch(args.head_sha):
-        parser.error("--head-sha must be a full lowercase Git SHA")
+    if not args.emit_pins and (not args.output or not SHA_RE.fullmatch(args.head_sha or "")):
+        parser.error("verification requires --output and a full lowercase Git SHA for --head-sha")
     if args.timeout_seconds < 1:
         parser.error("--timeout-seconds must be positive")
 
     try:
+        if args.record.is_symlink() or not args.record.is_file():
+            raise RuntimeError(f"pairing record is not a regular file: {args.record}")
         record = json.loads(args.record.read_text(encoding="utf-8"))
         if not isinstance(record, dict):
             raise RuntimeError("pairing record must be a JSON object")
-        channels = record.get("channels")
-        rolling = channels.get("rolling") if isinstance(channels, dict) else None
-        if not isinstance(rolling, dict) or not isinstance(rolling.get("artifact"), dict):
-            raise RuntimeError("pairing record does not contain rolling artifact metadata")
-        artifact = rolling["artifact"]
-        artifact_id = str(artifact.get("id") or "")
-        release_id = str(record.get("release_id") or "")
-        if (
-            not ID_RE.fullmatch(artifact_id)
-            or artifact.get("name") != f"vyos-{release_id}-rolling-arm64"
-        ):
-            raise RuntimeError("pairing record rolling artifact ID/name is invalid")
+        with tempfile.TemporaryDirectory(prefix="release-rolling-scan-") as raw_temp:
+            rolling_pins = rolling_scan_pins(args.repo, record, Path(raw_temp) / "rolling")
+        if args.emit_pins:
+            for name, value in rolling_pins.items():
+                print(f"{name}={value}")
+            return 0
 
         run = wait_for_exact_run(args.repo, args.head_sha, args.timeout_seconds)
         run_id = str(run.get("id") or "")
@@ -184,21 +190,15 @@ def main(argv: list[str] | None = None) -> int:
 
         with tempfile.TemporaryDirectory(prefix="release-main-scan-") as raw_temp:
             temp = Path(raw_temp)
-            rolling_dir = temp / "rolling"
             scan_dir = temp / "main-scan"
-            download_artifact(args.repo, artifact_id, rolling_dir)
             download_artifact(args.repo, str(verification_artifact["id"]), scan_dir)
-            stem = artifact["name"]
-            manifest_path = rolling_dir / f"{stem}.release-manifest.json"
-            scan_path = scan_dir / "verify-results.json"
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            scan = json.loads(scan_path.read_text(encoding="utf-8"))
-            input_pins = validate_main_scan_report(scan, manifest, args.head_sha)
-            digest = hashlib.sha256(scan_path.read_bytes()).hexdigest()
+            scan_data = (scan_dir / "verify-results.json").read_bytes()
+            input_pins = validate_main_scan_report(json.loads(scan_data), rolling_pins, args.head_sha)
+            digest = hashlib.sha256(scan_data).hexdigest()
 
         output = {
             "schema_version": 1,
-            "release_id": release_id,
+            "release_id": record["release_id"],
             "main_verification": {
                 "run_id": run_id,
                 "run_attempt": run_attempt,
@@ -214,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(output, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    except (OSError, RuntimeError, json.JSONDecodeError) as exc:
+    except (OSError, RuntimeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

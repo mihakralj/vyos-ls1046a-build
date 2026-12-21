@@ -20,6 +20,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from ci_release_scan import release_scan_passed
+
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_KEY = ROOT / "data/vyos-ls1046a.minisign.pub"
 MINISIGN = Path(shutil.which("minisign") or ROOT / "bin/minisign")
@@ -221,16 +223,8 @@ def validate_channel(
                 errors.append(f"{channel} scan vyos-build pin does not match the ISO manifest")
             if assembly.get("vyos_1x_commit") != vyos_1x_commit:
                 errors.append(f"{channel} scan vyos-1x pin does not match the ISO manifest")
-        review = scan.get("coderabbit")
-        targets = review.get("targets") if isinstance(review, dict) else None
-        if (
-            not isinstance(review, dict)
-            or review.get("status") != "ran"
-            or not isinstance(targets, list)
-            or not targets
-            or any(not isinstance(item, dict) or item.get("status") != "review_completed" for item in targets)
-        ):
-            errors.append(f"{channel} CodeRabbit review did not complete for every scan target")
+        if not release_scan_passed(scan):
+            errors.append(f"{channel} static scan evidence failed or an optional CodeRabbit review was incomplete")
 
     if qualification is not None:
         qual_iso = qualification.get("iso")

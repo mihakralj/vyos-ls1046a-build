@@ -1,4 +1,4 @@
-name: Release candidate shadow check
+name: Frontier paired promotion
 
 on:
   push:
@@ -83,3 +83,64 @@ jobs:
           path: work/release-shadow/*.json
           retention-days: 90
           if-no-files-found: error
+
+  publish-pair:
+    needs: shadow-check
+    if: github.ref == 'refs/heads/main' && vars.FRONTIER_PAIRED_PUBLISH == 'true'
+    runs-on: ubuntu-24.04
+    environment: frontier-release
+    concurrency:
+      group: frontier-paired-publish
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install native Minisign
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign
+      - name: Prepare the verified release bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.before }}
+        run: |
+          python3 bin/ci-check-release-candidate-merge.py --base-sha "$BASE_SHA" --head-sha "$GITHUB_SHA"
+          mapfile -d '' reports < <(
+            git diff --diff-filter=A --name-only -z "$BASE_SHA" "$GITHUB_SHA" -- 'release-candidates/*.json'
+          )
+          if [[ "${#reports[@]}" != 1 ]]; then
+            echo "::error::Publishing requires exactly one new reviewed pair record"
+            exit 1
+          fi
+          python3 bin/ci-check-release-candidate-artifacts.py \
+            --record "${reports[0]}" --output work/pair-assets.json --bundle work/paired-release
+      - name: Publish verified draft and mirror both legacy feeds
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 bin/ci-publish-release-pair.py work/paired-release
+      - name: Announce both images in one Discord message
+        if: steps.publish.outputs.published == 'true'
+        env:
+          DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
+          DISCORD_RELEASE_CHANNEL: '1578237364189270127'
+        run: |
+          : "${DISCORD_BOT_KEY:?Discord release bot key is missing}"
+          payload=$(jq -e '{
+            allowed_mentions: {parse: []},
+            nonce: .release_id,
+            enforce_nonce: true,
+            content: ("**VyOS Frontier " + .release_id + "**\n" +
+              "Rolling: `add system image " + .feeds["version.json"][0].url + "`\n" +
+              "Trixie: `add system image " + .feeds["version-trixie.json"][0].url + "`\n" +
+              "https://github.com/" + .repository + "/releases/tag/" + .release_tag)
+          }' work/paired-release/promotion-plan.json)
+          curl --fail-with-body --silent --show-error --max-time 30 \
+            -H "Authorization: Bot ${DISCORD_BOT_KEY}" -H 'Content-Type: application/json' \
+            --data "$payload" "https://discord.com/api/v10/channels/${DISCORD_RELEASE_CHANNEL}/messages"

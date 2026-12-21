@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ci_download_artifact import download_artifact
+from ci_release_scan import release_scan_passed
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -207,19 +209,10 @@ def download_exact(
     if not isinstance(results, dict):
         raise RuntimeError(f"{channel}: scan report must be a JSON object")
     assembly = results.get("assembly")
-    review = results.get("coderabbit")
-    targets = review.get("targets") if isinstance(review, dict) else None
     if (
-        results.get("passed") is not True
-        or type(results.get("total_errors")) is not int
-        or results.get("total_errors") != 0
+        not release_scan_passed(results)
         or not isinstance(assembly, dict)
         or assembly.get("release_channel") != channel
-        or not isinstance(review, dict)
-        or review.get("status") != "ran"
-        or not isinstance(targets, list)
-        or not targets
-        or any(not isinstance(item, dict) or item.get("status") != "review_completed" for item in targets)
     ):
         raise RuntimeError(f"{channel}: exact pre-build scan is incomplete or failed")
 
@@ -244,6 +237,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--record", type=Path, required=True, help="Reviewed pairing record merged to main")
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
     parser.add_argument("--output", type=Path, required=True, help="Local shadow report output path")
+    parser.add_argument("--bundle", type=Path, help="Generate the verified release bundle in a new directory")
     args = parser.parse_args(argv)
     if not args.repo or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo):
         parser.error("--repo must be owner/name or GITHUB_REPOSITORY must be set")
@@ -296,6 +290,14 @@ def main(argv: list[str] | None = None) -> int:
                         ),
                         "scan_status": "PASS",
                     }
+                )
+            if args.bundle:
+                prepare = runpy.run_path(str(ROOT / "bin/ci-prepare-release.py"))
+                prepare["write_promotion_outputs"](
+                    report=record,
+                    repo=args.repo,
+                    output_dir=args.bundle,
+                    artifact_dirs={channel: temp / channel for channel in CHANNELS},
                 )
     except (OSError, RuntimeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
