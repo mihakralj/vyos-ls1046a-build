@@ -42,7 +42,7 @@ export VPP_REF VPP_COMMIT
 # bin/ci-verify-iso-manifest.py fails the build when the image holds another
 # version. Review the change, then update FEED_PACKAGE_PINS.
 : "${FEED_PACKAGE_PINS:=
-vpp=25.10.0-73~vyos20261216180312.124ac04b2
+vpp=25.10.0-81~vyos20261212015742.5d0538fb9
 frr=10.7.1-0
 iproute2=6.18.0-1
 nftables=1.0.9-1

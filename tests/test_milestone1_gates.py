@@ -93,7 +93,7 @@ STAGED_VERSIONS = {
 }
 
 FEED_VERSIONS = {
-    "vpp": "25.10.0-73~vyos20261216180312.124ac04b2",
+    "vpp": "25.10.0-81~vyos20261212015742.5d0538fb9",
     "frr": "10.7.1-0",
     "iproute2": "6.18.0-1",
     "nftables": "1.0.9-1",
