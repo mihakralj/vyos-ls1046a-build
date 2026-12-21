@@ -99,6 +99,8 @@ def validate_channel(
     run_id: str,
     run_attempt: str,
     artifact_id: str,
+    scan_report_path: Path,
+    scan_artifact_id: str,
     expected_commit: str,
     minisign: Path,
     public_key: Path,
@@ -117,6 +119,7 @@ def validate_channel(
         (manifest_path, f"{channel} release manifest"),
         (manifest_sig, f"{channel} manifest signature"),
         (qualification_path, f"{channel} qualification record"),
+        (scan_report_path, f"{channel} assembled-source scan report"),
     ):
         require_regular_file(path, label, errors)
 
@@ -151,8 +154,16 @@ def validate_channel(
         if qualification_is_regular
         else None
     )
+    scan_is_regular = scan_report_path.is_file() and not scan_report_path.is_symlink()
+    scan = (
+        read_json(scan_report_path, f"{channel} assembled-source scan report", errors)
+        if scan_is_regular
+        else None
+    )
 
     source_commit = ""
+    vyos_build_commit = ""
+    vyos_1x_commit = ""
     if manifest is not None:
         expected_version = f"{release_id}-{channel}"
         if type(manifest.get("schema_version")) is not int or manifest.get("schema_version") != 1:
@@ -190,6 +201,36 @@ def validate_channel(
                 errors.append(f"{channel} manifest must record a full repository commit SHA")
             elif source_commit != expected_commit:
                 errors.append(f"{channel} manifest commit does not match the expected source commit")
+            vyos_build_commit = str(revisions.get("vyos_build_commit") or "")
+            vyos_1x = revisions.get("vyos_1x")
+            vyos_1x_commit = str(vyos_1x.get("pinned_commit") or "") if isinstance(vyos_1x, dict) else ""
+
+    if scan is not None:
+        if scan.get("passed") is not True:
+            errors.append(f"{channel} assembled-source scan did not pass")
+        if type(scan.get("total_errors")) is not int or scan.get("total_errors") != 0:
+            errors.append(f"{channel} assembled-source scan must report zero errors")
+        assembly = scan.get("assembly")
+        if not isinstance(assembly, dict) or assembly.get("release_channel") != channel:
+            errors.append(f"{channel} scan assembly must identify the {channel} channel")
+        else:
+            trees = assembly.get("trees")
+            if not isinstance(trees, dict) or not {"linux", "vyos-build", "vyos-1x"} <= set(trees):
+                errors.append(f"{channel} scan must contain all assembled source trees")
+            if assembly.get("vyos_build_commit") != vyos_build_commit:
+                errors.append(f"{channel} scan vyos-build pin does not match the ISO manifest")
+            if assembly.get("vyos_1x_commit") != vyos_1x_commit:
+                errors.append(f"{channel} scan vyos-1x pin does not match the ISO manifest")
+        review = scan.get("coderabbit")
+        targets = review.get("targets") if isinstance(review, dict) else None
+        if (
+            not isinstance(review, dict)
+            or review.get("status") != "ran"
+            or not isinstance(targets, list)
+            or not targets
+            or any(not isinstance(item, dict) or item.get("status") != "review_completed" for item in targets)
+        ):
+            errors.append(f"{channel} CodeRabbit review did not complete for every scan target")
 
     if qualification is not None:
         qual_iso = qualification.get("iso")
@@ -256,6 +297,15 @@ def validate_channel(
             if qualification_is_regular
             else None,
         },
+        "scan": {
+            "status": "PASS",
+            "run": {"id": run_id, "attempt": run_attempt},
+            "artifact": {
+                "id": scan_artifact_id,
+                "name": f"verify-report-{release_id}-{channel}",
+            },
+            "results_sha256": sha256_file(scan_report_path) if scan_is_regular else None,
+        },
         "build_profile": {"kunit": False, "kasan": False},
     }
 
@@ -268,12 +318,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--rolling-run-id", required=True, help="GitHub Actions run ID for the rolling build")
     parser.add_argument("--rolling-run-attempt", required=True, help="Run attempt for the rolling build")
     parser.add_argument("--rolling-artifact-id", required=True, help="GitHub artifact ID for the rolling ISO")
+    parser.add_argument("--rolling-scan-report", type=Path, required=True, help="Extracted rolling verify-results.json")
+    parser.add_argument("--rolling-scan-artifact-id", required=True, help="GitHub artifact ID for the rolling scan report")
     parser.add_argument("--rolling-commit", required=True, help="Expected full source commit SHA for rolling")
     parser.add_argument("--trixie-dir", type=Path, required=True, help="Extracted trixie artifact directory")
     parser.add_argument("--trixie-qualification", type=Path, required=True, help="Exact-ISO trixie qualification JSON")
     parser.add_argument("--trixie-run-id", required=True, help="GitHub Actions run ID for the trixie build")
     parser.add_argument("--trixie-run-attempt", required=True, help="Run attempt for the trixie build")
     parser.add_argument("--trixie-artifact-id", required=True, help="GitHub artifact ID for the trixie ISO")
+    parser.add_argument("--trixie-scan-report", type=Path, required=True, help="Extracted trixie verify-results.json")
+    parser.add_argument("--trixie-scan-artifact-id", required=True, help="GitHub artifact ID for the trixie scan report")
     parser.add_argument("--trixie-commit", required=True, help="Expected full source commit SHA for trixie")
     args = parser.parse_args(argv)
 
@@ -284,7 +338,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ValueError:
         parser.error("--release-id must be a valid UTC date and time")
     for channel in ("rolling", "trixie"):
-        for field in ("run_id", "run_attempt", "artifact_id"):
+        for field in ("run_id", "run_attempt", "artifact_id", "scan_artifact_id"):
             value = getattr(args, f"{channel}_{field}")
             if not re.fullmatch(r"[1-9]\d*", value):
                 parser.error(f"--{channel}-{field.replace('_', '-')} must be a positive integer")
@@ -304,6 +358,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_id,
         run_attempt,
         artifact_id,
+        scan_report_path,
+        scan_artifact_id,
         expected_commit,
     ) in (
         (
@@ -313,6 +369,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.rolling_run_id,
             args.rolling_run_attempt,
             args.rolling_artifact_id,
+            args.rolling_scan_report,
+            args.rolling_scan_artifact_id,
             args.rolling_commit,
         ),
         (
@@ -322,6 +380,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.trixie_run_id,
             args.trixie_run_attempt,
             args.trixie_artifact_id,
+            args.trixie_scan_report,
+            args.trixie_scan_artifact_id,
             args.trixie_commit,
         ),
     ):
@@ -333,6 +393,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             run_id,
             run_attempt,
             artifact_id,
+            scan_report_path,
+            scan_artifact_id,
             expected_commit,
             MINISIGN,
             PUBLIC_KEY,
@@ -350,9 +412,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(
         json.dumps(
             {
-                "schema_version": 1,
+                "schema_version": 2,
                 "validated_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "release_id": args.release_id,
+                "release_tag": f"{args.release_id}-frontier",
                 "validation_status": "PASS",
                 "channels": candidates,
             },

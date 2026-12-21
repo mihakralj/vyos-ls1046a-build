@@ -79,10 +79,12 @@ def validate_report(path: Path, report: dict[str, Any], errors: list[str]) -> di
         errors.append(f"{path}: release_id is not a valid date and time")
     if (
         type(report.get("schema_version")) is not int
-        or report.get("schema_version") != 1
+        or report.get("schema_version") != 2
         or report.get("validation_status") != "PASS"
     ):
-        errors.append(f"{path}: expected a successful phase-2 validation report")
+        errors.append(f"{path}: expected a successful schema-2 phase-2 validation report")
+    if report.get("release_tag") != f"{release_id}-frontier":
+        errors.append(f"{path}: public release_tag must be {release_id}-frontier")
 
     validated_text = report.get("validated_utc")
     try:
@@ -125,6 +127,7 @@ def validate_report(path: Path, report: dict[str, Any], errors: list[str]) -> di
         run = candidate.get("run")
         artifact = candidate.get("artifact")
         qualification = candidate.get("qualification")
+        scan = candidate.get("scan")
         if not isinstance(run, dict) or any(
             not re.fullmatch(r"[1-9]\d*", str(run.get(field) or ""))
             for field in ("id", "attempt")
@@ -142,6 +145,29 @@ def validate_report(path: Path, report: dict[str, Any], errors: list[str]) -> di
             or not SHA256_RE.fullmatch(str(qualification.get("sha256") or ""))
         ):
             errors.append(f"{path}: {channel} exact-ISO qualification is not recorded as PASS")
+        if (
+            not isinstance(scan, dict)
+            or scan.get("status") != "PASS"
+            or not SHA256_RE.fullmatch(str(scan.get("results_sha256") or ""))
+        ):
+            errors.append(f"{path}: {channel} assembled-source scan is not recorded as PASS")
+        elif isinstance(run, dict):
+            scan_run = scan.get("run")
+            scan_artifact = scan.get("artifact")
+            if not isinstance(scan_run, dict) or {
+                "id": str(scan_run.get("id") or ""),
+                "attempt": str(scan_run.get("attempt") or ""),
+            } != {
+                "id": str(run.get("id") or ""),
+                "attempt": str(run.get("attempt") or ""),
+            }:
+                errors.append(f"{path}: {channel} scan must come from the ISO build run attempt")
+            if (
+                not isinstance(scan_artifact, dict)
+                or not re.fullmatch(r"[1-9]\d*", str(scan_artifact.get("id") or ""))
+                or scan_artifact.get("name") != f"verify-report-{release_id}-{channel}"
+            ):
+                errors.append(f"{path}: {channel} scan artifact ID/name is invalid")
         if candidate.get("build_profile") != {"kunit": False, "kasan": False}:
             errors.append(f"{path}: {channel} candidate is not recorded as a production build")
 

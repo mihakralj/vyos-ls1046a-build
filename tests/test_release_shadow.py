@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "bin/ci-check-release-candidate-merge.py"
 RELEASE_ID = "2026.12.20-1957"
@@ -24,9 +25,10 @@ def _git(repo, *args):
 
 def _report():
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "validated_utc": "2026-12-20T19:57:00Z",
         "release_id": RELEASE_ID,
+        "release_tag": f"{RELEASE_ID}-frontier",
         "validation_status": "PASS",
         "channels": {
             channel: {
@@ -44,6 +46,15 @@ def _report():
                     "status": "PASS",
                     "filename": f"{channel}.qual.json",
                     "sha256": "b" * 64,
+                },
+                "scan": {
+                    "status": "PASS",
+                    "run": {"id": "1001", "attempt": "1"},
+                    "artifact": {
+                        "id": "3001",
+                        "name": f"verify-report-{RELEASE_ID}-{channel}",
+                    },
+                    "results_sha256": "c" * 64,
                 },
                 "build_profile": {"kunit": False, "kasan": False},
             }

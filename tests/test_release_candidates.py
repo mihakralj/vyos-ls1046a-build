@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_ID = "2026.12.20-1957"
 VALIDATOR_SPEC = importlib.util.spec_from_file_location(
@@ -46,7 +47,11 @@ def _write_candidate(directory, channel, secret, *, kunit=False):
         "source_branch": channel,
         "build_profile": {"kunit": kunit, "kasan": False},
         "iso": {"filename": iso.name, "sha256": iso_sha, "size_bytes": iso.stat().st_size},
-        "revisions": {"repo_commit": ("a" if channel == "rolling" else "b") * 40},
+        "revisions": {
+            "repo_commit": ("a" if channel == "rolling" else "b") * 40,
+            "vyos_build_commit": "c" * 40,
+            "vyos_1x": {"pinned_commit": "d" * 40},
+        },
         "audit": {"error_count": 0},
     }
     manifest_path = directory / f"{stem}.release-manifest.json"
@@ -103,6 +108,10 @@ def _validate(rolling_dir, rolling_qual, trixie_dir, trixie_qual, public_key, mo
             "1",
             "--rolling-artifact-id",
             "2001",
+            "--rolling-scan-report",
+            str(rolling_dir / "verify-results.json"),
+            "--rolling-scan-artifact-id",
+            "3001",
             "--rolling-commit",
             "a" * 40,
             "--trixie-dir",
@@ -115,6 +124,10 @@ def _validate(rolling_dir, rolling_qual, trixie_dir, trixie_qual, public_key, mo
             "2",
             "--trixie-artifact-id",
             "2002",
+            "--trixie-scan-report",
+            str(trixie_dir / "verify-results.json"),
+            "--trixie-scan-artifact-id",
+            "3002",
             "--trixie-commit",
             "b" * 40,
         ],
@@ -132,6 +145,21 @@ def _candidate_pair(tmp_path, signing_key):
     rolling_dir, trixie_dir = tmp_path / "rolling", tmp_path / "trixie"
     rolling_qual = _write_candidate(rolling_dir, "rolling", secret)
     trixie_qual = _write_candidate(trixie_dir, "trixie", secret)
+    for channel, directory in (("rolling", rolling_dir), ("trixie", trixie_dir)):
+        (directory / "verify-results.json").write_text(json.dumps({
+            "passed": True,
+            "total_errors": 0,
+            "assembly": {
+                "release_channel": channel,
+                "vyos_build_commit": "c" * 40,
+                "vyos_1x_commit": "d" * 40,
+                "trees": {"linux": {}, "vyos-build": {}, "vyos-1x": {}},
+            },
+            "coderabbit": {
+                "status": "ran",
+                "targets": [{"target": "repo", "status": "review_completed"}],
+            },
+        }))
     return rolling_dir, rolling_qual, trixie_dir, trixie_qual, public
 
 
@@ -148,9 +176,12 @@ def test_paired_candidates_validate_without_modifying_inputs(tmp_path, signing_k
     assert result.returncode == 0, result.stderr
     summary = json.loads(result.stdout)
     assert summary["release_id"] == RELEASE_ID
+    assert summary["release_tag"] == f"{RELEASE_ID}-frontier"
+    assert summary["schema_version"] == 2
     assert set(summary["channels"]) == {"rolling", "trixie"}
     assert summary["channels"]["rolling"]["run"] == {"id": "1001", "attempt": "1"}
     assert summary["channels"]["trixie"]["artifact"]["id"] == "2002"
+    assert summary["channels"]["rolling"]["scan"]["artifact"]["id"] == "3001"
     after = {
         path: hashlib.sha256(path.read_bytes()).hexdigest()
         for directory in pair[:1] + pair[2:3]
@@ -231,6 +262,10 @@ def test_paired_candidates_reject_unexpected_source_commit(tmp_path, signing_key
             "1",
             "--rolling-artifact-id",
             "2001",
+            "--rolling-scan-report",
+            str(pair[0] / "verify-results.json"),
+            "--rolling-scan-artifact-id",
+            "3001",
             "--rolling-commit",
             "c" * 40,
             "--trixie-dir",
@@ -243,6 +278,10 @@ def test_paired_candidates_reject_unexpected_source_commit(tmp_path, signing_key
             "1",
             "--trixie-artifact-id",
             "2002",
+            "--trixie-scan-report",
+            str(pair[2] / "verify-results.json"),
+            "--trixie-scan-artifact-id",
+            "3002",
             "--trixie-commit",
             "b" * 40,
         ]
@@ -251,3 +290,16 @@ def test_paired_candidates_reject_unexpected_source_commit(tmp_path, signing_key
 
     assert returncode != 0
     assert "manifest commit does not match" in stderr
+
+
+def test_paired_candidates_reject_incomplete_scan(tmp_path, signing_key, monkeypatch, capsys):
+    pair = _candidate_pair(tmp_path, signing_key)
+    report_path = pair[2] / "verify-results.json"
+    report = json.loads(report_path.read_text())
+    report["coderabbit"]["targets"][0]["status"] = "error"
+    report_path.write_text(json.dumps(report))
+
+    result = _validate(*pair, monkeypatch, capsys)
+
+    assert result.returncode != 0
+    assert "CodeRabbit review did not complete" in result.stderr

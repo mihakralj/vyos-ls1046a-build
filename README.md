@@ -101,17 +101,18 @@ minisign -Vm vyos-<version>-arm64.release-manifest.json \
 ### Paired rolling/trixie candidates
 
 For a paired release candidate, dispatch the build workflow once on `rolling`
-and once on `trixie`, passing the same unused `release_id` (`YYYY.MM.DD-HHMM`)
-to both and leaving `publish` disabled. Each artifact keeps its channel suffix
-and is retained for up to 90 days. Complete an exact-ISO qualification record
-for each ISO, then run the read-only pair validator against the extracted
-artifacts and those records. Take run ID, attempt, artifact ID, and source
-commit from the exact successful workflow runs; download each named artifact
-from its recorded run. The validator requires Python 3 and Minisign.
+and once on `trixie`, passing the same unused `build_version` stamp
+(`YYYY.MM.DD-HHMM`) to both and leaving `publish` disabled. Each build derives
+its channel-suffixed image version and is retained for up to 90 days. The
+workflow rejects a reused stamp and gates candidate builds on the assembled
+source scan, including completed CodeRabbit reviews. Complete an exact-ISO
+qualification record for each ISO, then run the read-only pair validator
+against the exact ISO and scan artifact IDs, their source commits, and those
+qualification records.
 
-Use a fresh ID for every candidate attempt; do not rebuild or retry under an
-ID that has already produced an ISO. The update checker compares these version
-stamps, so a replacement ISO with the same ID would not appear newer.
+Use a fresh stamp for every candidate attempt; do not rebuild or retry under a
+stamp that has already produced an ISO. The update checker compares these
+version stamps, so a replacement ISO with the same ID would not appear newer.
 
 ```bash
 bin/ci-validate-release-candidates.py \
@@ -119,19 +120,47 @@ bin/ci-validate-release-candidates.py \
   --rolling-dir work/candidates/rolling \
   --rolling-qualification work/qual/rolling.qual.json \
   --rolling-run-id <run-id> --rolling-run-attempt <attempt> \
-  --rolling-artifact-id <artifact-id> --rolling-commit <full-sha> \
+  --rolling-artifact-id <iso-artifact-id> \
+  --rolling-scan-report work/candidates/rolling-scan/verify-results.json \
+  --rolling-scan-artifact-id <scan-artifact-id> --rolling-commit <full-sha> \
   --trixie-dir work/candidates/trixie \
   --trixie-qualification work/qual/trixie.qual.json \
   --trixie-run-id <run-id> --trixie-run-attempt <attempt> \
-  --trixie-artifact-id <artifact-id> --trixie-commit <full-sha>
+  --trixie-artifact-id <iso-artifact-id> \
+  --trixie-scan-report work/candidates/trixie-scan/verify-results.json \
+  --trixie-scan-artifact-id <scan-artifact-id> --trixie-commit <full-sha>
 ```
 
-The validator verifies both ISO and manifest signatures, checks their
-checksums and build provenance, checks each expected source SHA, and requires
-passing exact-ISO qualifications. Its JSON summary records the run, attempt,
-artifact, source SHA, ISO digest, and qualification-record digest for each
-channel. It only prints that summary; it does not publish releases or modify
+The validator verifies both ISO and manifest signatures, their checksums and
+build provenance, the exact source scan and its CodeRabbit completion, and
+passing exact-ISO qualifications. Its JSON summary records each channel's run,
+attempt, ISO and scan artifact IDs, source SHA, ISO digest, and qualification
+digest. It only prints that summary; it does not publish releases or modify
 the candidate artifacts.
+
+For a complete dry-run, `bin/ci-prepare-release.py` re-fetches those artifacts
+by their recorded immutable IDs on a hosted non-ARM runner, revalidates the
+pair, and writes a local promotion plan, tag-pinned ISO assets, both feed JSONs,
+and release notes. No ISO build runs. The plan always has `publish: false`; it
+never creates a tag, release, or Git change. Bench logs and qualification
+evidence files are not included in the generated public asset list.
+
+```bash
+python3 bin/ci-prepare-release.py \
+  --repo mihakralj/vyos-ls1046a-build \
+  --release-id 2026.12.20-1957 \
+  --rolling-run-id <run-id> --rolling-run-attempt <attempt> \
+  --rolling-artifact-id <iso-artifact-id> \
+  --rolling-scan-artifact-id <scan-artifact-id> \
+  --rolling-commit <full-sha> \
+  --rolling-qualification work/qual/rolling.qual.json \
+  --trixie-run-id <run-id> --trixie-run-attempt <attempt> \
+  --trixie-artifact-id <iso-artifact-id> \
+  --trixie-scan-artifact-id <scan-artifact-id> \
+  --trixie-commit <full-sha> \
+  --trixie-qualification work/qual/trixie.qual.json \
+  --output-dir work/promotion-plan
+```
 
 After validation, save the JSON report as
 `release-candidates/<release_id>.json` and merge that immutable report to
