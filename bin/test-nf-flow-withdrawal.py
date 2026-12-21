@@ -77,14 +77,15 @@ def main():
         replace = section(fdo, "static int fdo_flow_offload_replace(",
                           "\nstatic int fdo_flow_offload_destroy(")
         retained = section(fdo, "static int fdo_flow_retained_owner(",
-                           "\nstatic int fdo_flow_offload_replace(")
+                           "\n}") + "\n}\n"
         (work / "fdo_retained_body.h").write_text(retained)
-        early_delay = section(replace, "\n\trc = fdo_flow_retained_owner(t, f);",
-                              "\n\trc = fdo_hw_flow_policy_snapshot(")
-        if not (early_delay.index("fdo_flow_retained_owner(") <
-                early_delay.index("fdo_offload_too_young(")):
+        retained_start = replace.index("\n\trc = fdo_flow_retained_owner(t, f);")
+        delay_start = replace.index("\n\tif (fdo_offload_too_young(")
+        if retained_start >= delay_start:
             raise RuntimeError("FDO retained-owner check must precede the delay")
-        if not replace.index(early_delay) < replace.index(echo) < replace.index(dedup):
+        delay_end = replace.index("\n\t}", delay_start) + len("\n\t}")
+        early_delay = replace[retained_start:delay_end]
+        if not delay_end <= replace.index(echo) < replace.index(dedup):
             raise RuntimeError("FDO REPLACE ordering changed; update the harness")
         destroy = section(fdo, "static int fdo_flow_offload_destroy(",
                           "\n/*\n * T-M8-3:")
