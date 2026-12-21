@@ -283,7 +283,7 @@ def test_local_documentation_links_and_rig_names():
             if target.startswith(("https://", "http://", "#")):
                 continue
             assert (document.parent / unquote(target.split("#")[0])).exists(), (name, target)
-        assert all(role in text for role in ("dell1", "dell2", "dut1", "dut2"))
+        assert all(role in text for role in ("dell1", "dell2", "device_a", "device_b"))
 
 
 def test_source_archive_excludes_environments_and_caches(tmp_path):
