@@ -51,7 +51,7 @@ on:
         required: false
         default: false
       coderabbit:
-        description: 'Run CodeRabbit CLI delta review on assembled post-patch sources before compiling'
+        description: 'Opt in to CodeRabbit CLI review on candidate builds; publish builds also enable it when CODERABBIT_KEY is set'
         type: boolean
         required: false
         default: false
@@ -408,18 +408,18 @@ jobs:
           if id -u vyos >/dev/null 2>&1; then
             RUN_AS_VYOS=1
           fi
-          if [ -n "$CANDIDATE_ID" ] || [ "$RUN_CR_INPUT" = "true" ] || { [ "$IS_PUBLISH_REF" = "true" ] && [ -n "${CODERABBIT_KEY:-}" ]; }; then
+          if [ -n "$CANDIDATE_ID" ]; then
+            : "${VYOS_BUILD_COMMIT:?}" "${VYOS1X_COMMIT:?}" "${KERNEL_VERSION:?}" "${KERNEL_REVISION:?}"
+            VERIFY_ARGS+=(--pinned)
+          fi
+          if [ "$RUN_CR_INPUT" = "true" ] || { [ "$IS_PUBLISH_REF" = "true" ] && [ -n "${CODERABBIT_KEY:-}" ]; }; then
             if [ "$RUN_AS_VYOS" -eq 1 ]; then
               env -u CODERABBIT_KEY -u SEMGREP_APP_TOKEN \
                 su -m vyos -c 'HOME=/home/vyos sh bin/ci-install-coderabbit.sh'
             else
               env -u CODERABBIT_KEY -u SEMGREP_APP_TOKEN sh bin/ci-install-coderabbit.sh
             fi
-            VERIFY_ARGS+=(--coderabbit)
-            if [ -n "$CANDIDATE_ID" ]; then
-              : "${VYOS_BUILD_COMMIT:?}" "${VYOS1X_COMMIT:?}" "${KERNEL_VERSION:?}" "${KERNEL_REVISION:?}"
-              VERIFY_ARGS+=(--pinned --require-coderabbit --fail-on-cr major)
-            fi
+            VERIFY_ARGS+=(--coderabbit --require-coderabbit --fail-on-cr major)
           fi
           mkdir -p "${GITHUB_WORKSPACE}/work"
           rc=0

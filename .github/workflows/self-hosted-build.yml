@@ -33,7 +33,7 @@ on:
         type: boolean
         default: false
       coderabbit:
-        description: 'Run CodeRabbit CLI delta review on assembled post-patch sources before compiling (auto-enabled on main/publish builds when CODERABBIT_KEY is configured)'
+        description: 'Opt in to CodeRabbit CLI review on candidate builds; publish builds also enable it when CODERABBIT_KEY is configured'
         type: boolean
         default: false
 
