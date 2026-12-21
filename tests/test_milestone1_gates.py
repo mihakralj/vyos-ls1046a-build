@@ -571,6 +571,34 @@ def test_trixie_resolver_selects_numeric_kernel_and_peeled_debian_tags(tmp_path,
     ]
 
 
+def test_trixie_resolver_retries_transient_fetch_failures(monkeypatch):
+    mod = _load_module("ci_resolve_trixie_inputs", REPO_ROOT / "bin/ci-resolve-trixie-inputs.py")
+    calls, sleeps = [], []
+    outcomes = {
+        "busy": [subprocess.CalledProcessError(128, "git"), subprocess.TimeoutExpired("git", 60), "ok\n"],
+        "no-refs": [subprocess.CalledProcessError(2, "git")],
+        "down": [subprocess.CalledProcessError(128, "git")] * 10,
+    }
+
+    def check_output(args, **_kwargs):
+        calls.append(args[-1])
+        result = outcomes[args[-1]].pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(mod.subprocess, "check_output", check_output)
+    monkeypatch.setattr(mod.time, "sleep", sleeps.append)
+    assert mod.fetch("git", "ls-remote", "--exit-code", "repo", "busy") == "ok\n"
+    assert sleeps == list(mod.RETRY_DELAYS[:2])
+    with pytest.raises(subprocess.CalledProcessError):
+        mod.fetch("git", "ls-remote", "--exit-code", "repo", "no-refs")
+    assert calls.count("no-refs") == 1
+    with pytest.raises(subprocess.CalledProcessError):
+        mod.fetch("git", "ls-remote", "--exit-code", "repo", "down")
+    assert calls.count("down") == len(mod.RETRY_DELAYS) + 1
+
+
 @pytest.mark.host
 @pytest.mark.parametrize(
     ("mode", "calls"),

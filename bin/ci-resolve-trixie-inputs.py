@@ -5,9 +5,24 @@ import json
 import os
 import re
 import subprocess
+import sys
+import time
+
+# Salsa answers "busy, try again in a minute" with HTTP 503 under load.
+RETRY_DELAYS = (15, 30, 60, 120)
 
 
 def fetch(*args):
+    for delay in RETRY_DELAYS:
+        try:
+            return subprocess.check_output(args, text=True, timeout=60)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            # git ls-remote --exit-code returns 2 when no ref matches: not transient.
+            if args[0] == "git" and getattr(error, "returncode", None) == 2:
+                raise
+            print(f"::warning::{args[0]} {args[-1]} failed ({error}); retrying in {delay}s",
+                  file=sys.stderr, flush=True)
+            time.sleep(delay)
     return subprocess.check_output(args, text=True, timeout=60)
 
 
