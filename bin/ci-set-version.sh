@@ -13,32 +13,31 @@ else
   echo "BUILD_BY=${REPO_OWNER_ID}+${REPO_OWNER}@users.noreply.github.com" >> "$GITHUB_OUTPUT"
 fi
 
-if [ -n "${INPUT_RELEASE_ID:-}" ]; then
-  if [[ ! "$INPUT_RELEASE_ID" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{4}$ ]]; then
-    echo "::error::release_id must be YYYY.MM.DD-HHMM"
-    exit 1
-  fi
+candidate_id=""
+if [[ "${INPUT_BUILD_VERSION:-}" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{4}$ ]]; then
+  candidate_id="$INPUT_BUILD_VERSION"
   if [[ -n "${GITHUB_REF_NAME:-}" && "$GITHUB_REF_NAME" != trixie ]]; then
-    echo "::error::release_id must be built from the matching trixie branch"
-    exit 1
-  fi
-  if [[ -n "${INPUT_BUILD_VERSION:-}" ]]; then
-    echo "::error::Do not set both release_id and build_version"
+    echo "::error::Candidate stamp must be built from the matching trixie branch"
     exit 1
   fi
   if [[ "${INPUT_PUBLISH:-false}" == true ]]; then
-    echo "::error::Shared release_id candidate builds must not publish individually"
+    echo "::error::Paired candidate builds must not publish individually"
     exit 1
   fi
 
-  release_datetime="${INPUT_RELEASE_ID:0:4}-${INPUT_RELEASE_ID:5:2}-${INPUT_RELEASE_ID:8:2} ${INPUT_RELEASE_ID:11:2}:${INPUT_RELEASE_ID:13:2}:00"
-  parsed_release_id=$(date -u -d "$release_datetime" '+%Y.%m.%d-%H%M' 2>/dev/null || true)
-  if [[ "$parsed_release_id" != "$INPUT_RELEASE_ID" ]]; then
-    echo "::error::release_id is not a valid UTC date and time: $INPUT_RELEASE_ID"
+  release_datetime="${candidate_id:0:4}-${candidate_id:5:2}-${candidate_id:8:2} ${candidate_id:11:2}:${candidate_id:13:2}:00"
+  parsed_candidate_id=$(date -u -d "$release_datetime" '+%Y.%m.%d-%H%M' 2>/dev/null || true)
+  if [[ "$parsed_candidate_id" != "$candidate_id" ]]; then
+    echo "::error::Candidate stamp is not a valid UTC date and time: $candidate_id"
     exit 1
   fi
-  build_version="${INPUT_RELEASE_ID}-trixie"
+  build_version="${candidate_id}-trixie"
   TIMESTAMP=$(date -u -d "$release_datetime" '+%Y-%m-%dT%H:%M:00Z')
+elif [[ "${INPUT_BUILD_VERSION:-}" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{4}-(rolling|trixie)$ ]] \
+  && [[ "${GITHUB_REF_NAME:-}" != main ]] \
+  && [[ "${INPUT_PUBLISH:-false}" != true ]]; then
+  echo "::error::Use the shared YYYY.MM.DD-HHMM stamp as build_version for paired candidates"
+  exit 1
 elif [ -z "$INPUT_BUILD_VERSION" ]; then
   build_version="$(date -u +%Y.%m.%d-%H%M)-trixie"
   TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -49,30 +48,8 @@ fi
 
 echo "build_version=$build_version" >> "$GITHUB_OUTPUT"
 echo "TIMESTAMP=$TIMESTAMP" >> "$GITHUB_OUTPUT"
-
-# PREVIOUS_SUCCESS_BUILD_TIMESTAMP feeds the publish job's `git log --since`
-# call to compose the release notes.
-# On nxp-sdk: read version-nxp.json.
-# On trixie: read version-trixie.json. On main/other branches: version.json.
-# Fall back to the epoch on the very first build when no feed exists yet.
-FEED_FILE="version.json"
-if [[ "${GITHUB_REF_NAME:-}" == nxp-sdk* ]] && [ -s version-nxp.json ]; then
-    FEED_FILE="version-nxp.json"
-elif [ "${GITHUB_REF_NAME:-}" = trixie ] && [ -s version-trixie.json ]; then
-    FEED_FILE="version-trixie.json"
-fi
-
-if [ -s "$FEED_FILE" ]; then
-    if command -v jq >/dev/null 2>&1; then
-        PREV_TS=$(jq -r '.[0].timestamp // empty' "$FEED_FILE")
-    else
-        PREV_TS=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d[0].get("timestamp","") if isinstance(d,list) and d else "")' "$FEED_FILE")
-    fi
-else
-    PREV_TS=""
-fi
-[ -z "$PREV_TS" ] && PREV_TS="1970-01-01T00:00:00Z"
-echo "PREVIOUS_SUCCESS_BUILD_TIMESTAMP=$PREV_TS" >> "$GITHUB_OUTPUT"
+echo "candidate_id=$candidate_id" >> "$GITHUB_OUTPUT"
+echo "RELEASE_CHANNEL=trixie" >> "$GITHUB_ENV"
 
 # TX-1: propagate DEBIAN_SNAPSHOT mirror pins from versions.lock when set.
 if [ -f versions.lock ]; then

@@ -13,10 +13,7 @@ on:
         description: 'Builder identifier (auto: mihakralj@users.noreply.github.com)'
         default: ''
       build_version:
-        description: 'Version number (auto: YYYY.MM.DD-HHMM-<channel>)'
-        default: ''
-      release_id:
-        description: 'Shared YYYY.MM.DD-HHMM candidate ID for paired rolling/trixie builds (unpublished)'
+        description: 'Build version, or a reserved shared UTC stamp YYYY.MM.DD-HHMM for an unpublished rolling/trixie pair'
         type: string
         default: ''
       force_clean_caches:
@@ -139,7 +136,6 @@ jobs:
       runs_on: ARM64-runner2
       BUILD_BY: ${{ github.event.inputs.BUILD_BY }}
       build_version: ${{ github.event.inputs.build_version }}
-      release_id: ${{ github.event.inputs.release_id }}
       force_clean_caches: ${{ github.event.inputs.force_clean_caches == 'true' }}
       kunit: ${{ github.event.inputs.kunit == 'true' }}
       kasan: ${{ github.event.inputs.kasan == 'true' }}
