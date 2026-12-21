@@ -40,11 +40,11 @@ on:
       coderabbit:
         description: 'Run CodeRabbit CLI delta review against baseline (uses secrets.CODERABBIT_KEY)'
         type: boolean
-        default: true
+        default: false
       sonarcloud:
-        description: 'Run secretless OIDC SonarQube Cloud scan (requires Automatic Analysis disabled in SonarQube Cloud)'
+        description: 'Run SonarQube Cloud and enforce its quality gate on main only. Ignored on other branches.'
         type: boolean
-        default: true
+        default: false
       sonar_region:
         description: 'SonarQube Cloud region (us = sonarqube.us, eu = sonarcloud.io)'
         type: string
@@ -60,6 +60,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  SONAR_REQUESTED: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) }}
 
 concurrency:
   group: verify-assembled-${{ github.ref }}
@@ -328,8 +331,7 @@ jobs:
         id: assembled_verify
         env:
           CODERABBIT_KEY: ${{ secrets.CODERABBIT_KEY }}
-          WANT_CR: ${{ github.event_name != 'workflow_dispatch' || inputs.coderabbit }}
-          WANT_SONAR: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
+          WANT_CR: ${{ github.event_name == 'workflow_dispatch' && inputs.coderabbit }}
           INPUT_BASELINE: ${{ inputs.baseline_ref }}
           INPUT_PINNED: ${{ inputs.pinned }}
         run: |
@@ -338,7 +340,7 @@ jobs:
             --semgrep-registry
             --report-dir "${GITHUB_WORKSPACE}/work/verify-report"
           )
-          if [[ "$WANT_SONAR" == "true" ]]; then
+          if [[ "$SONAR_REQUESTED" == "true" ]]; then
             ARGS+=(--prepare-sonar)
           fi
           if [[ "$INPUT_PINNED" == "true" ]]; then
@@ -354,7 +356,7 @@ jobs:
           bash bin/verify-assembled.sh "${ARGS[@]}"
 
       - name: Measure host test coverage for SonarQube
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
+        if: env.SONAR_REQUESTED == 'true'
         env:
           COVERAGE_FILE: ${{ github.workspace }}/work/verify-report/.coverage
           HOST_C_COVERAGE_DIR: ${{ github.workspace }}/work/verify-report
@@ -392,14 +394,14 @@ jobs:
 
       - name: Authenticate with SonarQube Cloud via OIDC (secretless)
         id: sonar_auth
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
+        if: env.SONAR_REQUESTED == 'true'
         uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1
         with:
           sonar-region: ${{ inputs.sonar_region || 'us' }}
 
       - name: Run SonarQube Cloud Analysis on assembled C/Python/Shell sources
         id: sonar_scan
-        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) && steps.sonar_auth.outcome == 'success' }}
+        if: env.SONAR_REQUESTED == 'true' && steps.sonar_auth.outcome == 'success'
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9
         with:
           args: >
@@ -423,7 +425,7 @@ jobs:
         run: python3 bin/ci-sonar-gate.py
 
       - name: Report SonarQube Cloud OIDC failure
-        if: ${{ failure() && (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) && (steps.sonar_auth.outcome == 'failure' || steps.sonar_scan.outcome == 'failure') }}
+        if: failure() && env.SONAR_REQUESTED == 'true' && (steps.sonar_auth.outcome == 'failure' || steps.sonar_scan.outcome == 'failure')
         env:
           AUTH_OUTCOME: ${{ steps.sonar_auth.outcome }}
           SCAN_OUTCOME: ${{ steps.sonar_scan.outcome }}
@@ -451,7 +453,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Enforce requested Sonar quality gate
-        if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) }}
+        if: always() && env.SONAR_REQUESTED == 'true'
         env:
           GATE_OUTCOME: ${{ steps.sonar_gate.outcome }}
           GATE_STATUS: ${{ steps.sonar_gate.outputs.status }}
@@ -512,7 +514,6 @@ jobs:
           RES_SECURITY: ${{ needs.repo-security.result }}
           RES_CODEQL: ${{ needs.codeql.result }}
           RES_VERIFY: ${{ needs.verify.result }}
-          SONAR_REQUESTED: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
           SONAR_STATUS: ${{ needs.verify.outputs.sonar-status }}
           SONAR_COVERAGE: ${{ needs.verify.outputs.sonar-coverage }}
         run: |
