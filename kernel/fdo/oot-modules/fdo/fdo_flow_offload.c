@@ -5360,8 +5360,16 @@ static int fdo_pppoe_netdev_event(struct notifier_block *nb,
 		fdo_flow_pppoe_flush();
 	if (event == NETDEV_CHANGEUPPER && fdo_flow_default_table()) {
 		struct netdev_notifier_changeupper_info *cu = ptr;
+		struct net_device *lower = is_vlan_dev(dev) ?
+					   vlan_dev_real_dev(dev) : dev;
 
 		fdo_devchg_queue(dev->ifindex);
+		if (lower != dev)
+			fdo_devchg_queue(lower->ifindex);
+		if (netif_is_bond_master(lower))
+			fdo_devchg_queue_bond_family(lower);
+		else if (netif_is_bridge_master(lower))
+			fdo_devchg_queue_bridge_lowers(lower);
 		if (cu->upper_dev && netif_is_bond_master(cu->upper_dev)) {
 			fdo_devchg_queue_bond_family(cu->upper_dev);
 		} else if (cu->upper_dev &&
@@ -5369,8 +5377,6 @@ static int fdo_pppoe_netdev_event(struct notifier_block *nb,
 			fdo_devchg_queue_bridge_lowers(cu->upper_dev);
 		} else if (cu->upper_dev) {
 			fdo_devchg_queue(cu->upper_dev->ifindex);
-		} else if (netif_is_bridge_master(dev)) {
-			fdo_devchg_queue_bridge_lowers(dev);
 		}
 	}
 	if ((event == NETDEV_CHANGELOWERSTATE ||
@@ -5459,21 +5465,71 @@ static int fdo_flow_retained_owner(struct fdo_flow_table *t,
 	return -EINPROGRESS;
 }
 
+static bool fdo_flow_ingress_eligible_rcu(struct net_device *dev)
+{
+	while (dev) {
+		struct net_device *upper;
+
+		if (!net_eq(dev_net(dev), &init_net) ||
+		    netif_is_l3_master(dev) || netif_is_l3_slave(dev))
+			return false;
+
+		upper = netdev_master_upper_dev_get_rcu(dev);
+		if (upper &&
+		    ((netif_is_bridge_port(dev) && netif_is_bridge_master(upper)) ||
+		     (netif_is_bond_slave(dev) && netif_is_bond_master(upper)))) {
+			dev = upper;
+			continue;
+		}
+		if (upper || rcu_access_pointer(dev->rx_handler))
+			return false;
+		if (!is_vlan_dev(dev))
+			return true;
+		/* vlan_dev_real_dev() would skip any intermediate VLAN. */
+		dev = vlan_dev_priv(dev)->real_dev;
+	}
+	return false;
+}
+
 static bool fdo_flow_ingress_eligible(struct net_device *dev)
 {
-	struct net_device *phys;
 	bool eligible;
 
-	if (!dev || !net_eq(dev_net(dev), &init_net))
-		return false;
 	rcu_read_lock();
-	phys = dev;
-	while (is_vlan_dev(phys))
-		phys = vlan_dev_real_dev(phys);
-	eligible = !netif_is_l3_master(phys) &&
-		   !netif_is_l3_slave(phys) &&
-		   (!rcu_access_pointer(phys->rx_handler) ||
-		    netif_is_bridge_port(phys));
+	eligible = fdo_flow_ingress_eligible_rcu(dev);
+	rcu_read_unlock();
+	return eligible;
+}
+
+static bool fdo_flow_resolved_ingress_eligible(const struct fdo_flow_key *key,
+					     u32 meta_iif, u16 vid)
+{
+	struct net_device *dev, *vlan;
+	bool eligible = false;
+
+	rcu_read_lock();
+	if (meta_iif && meta_iif != key->iif &&
+	    !fdo_flow_ingress_eligible_rcu(dev_get_by_index_rcu(&init_net, meta_iif)))
+		goto out;
+	if (key->logical_iif &&
+	    !fdo_flow_ingress_eligible_rcu(dev_get_by_index_rcu(&init_net, key->logical_iif)))
+		goto out;
+	dev = dev_get_by_index_rcu(&init_net, key->iif);
+	if (!fdo_flow_ingress_eligible_rcu(dev))
+		goto out;
+
+	/* The tuple can name a physical port even for a routed VLAN. */
+	if (vid) {
+		if (is_vlan_dev(dev))
+			dev = vlan_dev_real_dev(dev);
+		for (; dev; dev = netdev_master_upper_dev_get_rcu(dev)) {
+			vlan = __vlan_find_dev_deep_rcu(dev, htons(ETH_P_8021Q), vid);
+			if (vlan && !fdo_flow_ingress_eligible_rcu(vlan))
+				goto out;
+		}
+	}
+	eligible = true;
+out:
 	rcu_read_unlock();
 	return eligible;
 }
@@ -5503,6 +5559,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	u32 oif = 0;
 	u64 generation;
 	u32 true_iif = 0;
+	u32 meta_iif = 0;
 	bool have_meta_iif = false;
 	struct fdo_pppoe_info pppoe_info;
 	int pppoe;
@@ -5659,10 +5716,11 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 							    mm.key->ingress_ifindex,
 							    ingress_dev ? netdev_name(ingress_dev) : "?",
 							    f->cookie);
-				key.iif = mm.key->ingress_ifindex;
+				meta_iif = mm.key->ingress_ifindex;
+				key.iif = meta_iif;
 				/* T-M6-8: the authoritative true ingress for
 				 * the egress-echo filter below. */
-				true_iif = mm.key->ingress_ifindex;
+				true_iif = meta_iif;
 				have_meta_iif = true;
 
 				/*
@@ -5900,6 +5958,14 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 					    f->cookie, key.iif, &peer_v4);
 			return -EOPNOTSUPP;
 		}
+	}
+	if (!fdo_flow_resolved_ingress_eligible(&key, meta_iif,
+					      fdo_cookie_ingress_vid(f->cookie) ?:
+					      key.vlan_ingress_vid)) {
+		fdo_fallback_inc(FDO_FALLBACK_POLICY_FENCED);
+		pr_info_ratelimited("fdo: flow_offload: resolved ingress path is unavailable or has a VRF or receive handler; SW fallback iif=%u cookie=0x%lx\n",
+				    key.iif, f->cookie);
+		return -EOPNOTSUPP;
 	}
 	/* W1-5: SEC tags inbound decrypted frames with sa->vlan_tag (1..4094).
 	 * Key the O/H 0x05 record on that tag (A280) and strip it inline. */
