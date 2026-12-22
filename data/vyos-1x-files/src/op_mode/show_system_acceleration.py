@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """T-FR-X4: Vendor-neutral `show system acceleration` op-mode handler.
 
-Reads backend state via `fdo-check --capability-json` (or an explicit
-`--input-json` file for host tests), validates it against the T-FR-P2
-capability schema (`vyos.frontier_capability`), and renders summary,
-capabilities, or raw JSON output. Falls back to a valid `kernel-sw`
-document when no hardware backend probe is present. Input and probe
-overrides are available only when running without root privileges.
+Reads backend state using the fixed `fdo-check --capability-json` probe,
+validates it against the T-FR-P2 capability schema
+(`vyos.frontier_capability`), and renders summary, capabilities, or raw JSON
+output. Python helpers accept injected test inputs; the installed CLI exposes
+only output-format selection and falls back to a valid `kernel-sw` document
+when no hardware backend probe is present.
 """
 
 from __future__ import annotations
@@ -256,46 +256,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         choices=("summary", "capabilities", "json"),
         default="summary",
     )
-    parser.add_argument(
-        "--input-json",
-        default=None,
-        help="Read capability JSON from file instead of invoking backend probe.",
-    )
-    parser.add_argument(
-        "--probe-bin",
-        default=DEFAULT_PROBE_BIN,
-        help="Backend probe binary path (default: /usr/local/bin/fdo-check).",
-    )
-    parser.add_argument(
-        "--caam-probe-bin",
-        default=None,
-        help="Optional CAAM capability probe binary.",
-    )
-    parser.add_argument(
-        "--vpp-probe-bin",
-        default=None,
-        help="Optional VPP capability document probe binary.",
-    )
     args = parser.parse_args(argv)
-
-    if os.geteuid() == 0 and (
-        args.input_json is not None
-        or args.probe_bin != DEFAULT_PROBE_BIN
-        or args.caam_probe_bin is not None
-        or args.vpp_probe_bin is not None
-    ):
-        print("error: input and probe overrides are unavailable when running as root", file=sys.stderr)
-        return 1
 
     cap_mod = _load_capability_module()
     try:
-        doc = load_capability_document(
-            cap_mod,
-            input_json=args.input_json,
-            probe_cmd=(args.probe_bin, "--capability-json"),
-            caam_probe_bin=args.caam_probe_bin,
-            vpp_probe_bin=args.vpp_probe_bin,
-        )
+        doc = load_capability_document(cap_mod)
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
