@@ -518,8 +518,8 @@ jobs:
           path: work/verify-report
         continue-on-error: true
 
+      # This public main snapshot is independent of the current run's Sonar gate.
       - name: Capture Sonar snapshot
-        if: env.SONAR_REQUESTED == 'true'
         continue-on-error: true
         run: |
           mkdir -p work
