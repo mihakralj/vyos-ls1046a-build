@@ -164,10 +164,29 @@ def test_fdo_check_capability_json_executes_and_validates():
     assert doc["backend"]["id"] == "fdo-dpaa1"
 
 
+@pytest.mark.parametrize("origin", ["cwd", "pythonpath"])
+def test_fdo_check_ignores_untrusted_python_import_paths(tmp_path, origin):
+    untrusted = tmp_path / "untrusted"
+    untrusted.mkdir()
+    (untrusted / "json.py").write_text('raise RuntimeError("untrusted module loaded")\n')
+    script = REPO_ROOT / "board" / "scripts" / "fdo-check"
+    result = subprocess.run(
+        ["bash", str(script), "--capability-json"],
+        cwd=untrusted if origin == "cwd" else tmp_path,
+        env={**os.environ, "PYTHONPATH": str(untrusted) if origin == "pythonpath" else ""},
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert fc.validate_capability_document(json.loads(result.stdout)) == []
+
+
 @pytest.mark.parametrize(("returncode", "state"), [(0, "active"), (3, "degraded")])
 def test_fdo_check_uses_vpp_service_liveness(monkeypatch, capsys, returncode, state):
     script = REPO_ROOT / "board" / "scripts" / "fdo-check"
-    source = script.read_text().split("exec python3 -c '\n", 1)[1].split("\n' \"$0\"", 1)[0]
+    source = script.read_text().split("exec python3 -I -c '\n", 1)[1].split("\n' \"$0\"", 1)[0]
     monkeypatch.setitem(sys.modules, "frontier_capability", fc)
     monkeypatch.setattr(sys, "argv", ["python3", str(script)])
     monkeypatch.setattr(os, "access", lambda *_: True)
@@ -182,7 +201,7 @@ def test_fdo_check_uses_vpp_service_liveness(monkeypatch, capsys, returncode, st
         return subprocess.CompletedProcess(args, returncode, "", "")
 
     monkeypatch.setattr(subprocess, "run", run)
-    exec(compile(source, str(script), "exec"), {})
+    exec(compile(source, "<fdo-check capability-json>", "exec"), {})
     assert json.loads(capsys.readouterr().out)["ports"][0]["state"] == state
 
 
@@ -202,7 +221,7 @@ def test_caam_check_counts_driver_fields(monkeypatch, capsys):
             "name         : caam-alias\ndriver       : generic\n"
         ),
     )
-    exec(compile(source, str(script), "exec"), {})
+    exec(compile(source, "<caam-check capability-json>", "exec"), {})
     result = json.loads(capsys.readouterr().out)
     assert result["available"] is True
     assert result["caam_algorithms"] == 2
