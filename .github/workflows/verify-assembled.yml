@@ -386,6 +386,7 @@ jobs:
         env:
           COVERAGE_FILE: ${{ github.workspace }}/work/verify-report/.coverage
           HOST_C_COVERAGE_DIR: ${{ github.workspace }}/work/verify-report
+          KERNEL_TREE: ${{ github.workspace }}/work/assembled/linux
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
         run: |
           venv=$(mktemp -d)
@@ -403,6 +404,7 @@ jobs:
             tests/test_release_channel.py tests/xdp_rxcap_cli.py \
             tests/test_f350_f351_w3_x3.py tests/fdo_align.py tests/fdo_vlan_egress.py \
             tests/test_f344_sec_policer.py::test_plcr_destroy_all_retains_uncertain_profiles \
+            tests/test_f352_punt_plcr.py::test_fman_release_lifecycle_invariant_is_applied \
             tests/fdo_hw_disengage.py tests/fdo_telemetry.py tests/test_hardware_diagnostics.py \
             tests/test_mcp_error_handling.py tests/test_ci_sonar_gate.py tests/test_ci_sonar_badges.py \
             tests/test_ci_coderabbit_install.py tests/test_ci_coderabbit_review.py \
