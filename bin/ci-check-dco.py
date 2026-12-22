@@ -13,7 +13,6 @@ from pathlib import Path
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-SIGNOFF = re.compile(r"^Signed-off-by:\s*(.*?)\s*<([^<>]+)>\s*$", re.IGNORECASE)
 
 
 def identity(value):
@@ -49,9 +48,13 @@ def check_commits(commits, expected_count, expected_head):
         )
         signed = set()
         for line in result.stdout.splitlines():
-            match = SIGNOFF.fullmatch(line)
-            if match:
-                signed.add((match.group(1).strip().casefold(), match.group(2).strip().casefold()))
+            field, separator, value = line.partition(":")
+            if not separator or field.strip().casefold() != "signed-off-by":
+                continue
+            name, opener, remainder = value.rpartition("<")
+            email, closer, suffix = remainder.partition(">")
+            if opener and closer and name.strip() and email.strip() and not suffix.strip():
+                signed.add((name.strip().casefold(), email.strip().casefold()))
         if not identities.intersection(signed):
             errors.append(f"{item['sha']}: no Signed-off-by trailer matching the author or committer")
     return errors

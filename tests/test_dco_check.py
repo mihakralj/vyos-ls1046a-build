@@ -41,6 +41,14 @@ class DcoCheckTest(unittest.TestCase):
                 item = commit(f"Change\n\nSigned-off-by: {signer}\n")
                 self.assertEqual(CHECKER.check_commits([item], 1, item["sha"]), [])
 
+    def test_signoff_name_may_contain_angle_characters(self):
+        signer = "Author > alias"
+        item = commit(
+            f"Change\n\nSigned-off-by: {signer} <author@example.org>\n",
+            author=(signer, "author@example.org"),
+        )
+        self.assertEqual(CHECKER.check_commits([item], 1, item["sha"]), [])
+
     def test_missing_wrong_and_non_trailer_signoffs_fail(self):
         for message in (
             "Change\n",
