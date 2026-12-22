@@ -49,11 +49,13 @@ from pathlib import Path
 job_rings = glob.glob("/sys/bus/platform/drivers/caam_jr/*.jr")
 crypto = Path("/proc/crypto")
 crypto_text = crypto.read_text(encoding="utf-8", errors="replace") if crypto.is_file() else ""
-available = bool(job_rings) and "caam" in crypto_text
+drivers = (line.partition(":") for line in crypto_text.splitlines())
+caam_algorithms = sum(1 for field, sep, value in drivers if sep and field.strip() == "driver" and "caam" in value)
+available = bool(job_rings) and caam_algorithms > 0
 print(json.dumps({
     "available": available,
     "job_rings": len(job_rings),
-    "caam_algorithms": crypto_text.count("driver  : caam"),
+    "caam_algorithms": caam_algorithms,
 }, sort_keys=True))
 PY
 fi

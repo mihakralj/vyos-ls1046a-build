@@ -62,10 +62,10 @@ if proc_crypto.is_file():
         encoding="utf-8", errors="replace"
     )
 
-vpp_running = (
-    os.path.isdir("/run/vpp")
-    or os.path.exists("/run/vpp/cli.sock")
-)
+vpp_running = subprocess.run(
+    ["systemctl", "is-active", "--quiet", "vpp.service"],
+    capture_output=True, check=False, timeout=5,
+).returncode == 0
 
 ver = "?"
 vp = Path("/sys/module/fdo/version")
