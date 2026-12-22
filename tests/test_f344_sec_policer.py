@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FMAN_FILES = (
     "include/linux/fsl/fman_pcd.h",
     "include/soc/fsl/qman.h",
+    "drivers/net/ethernet/freescale/fman/fman.c",
     "drivers/net/ethernet/freescale/fman/fman_pcd.c",
     "drivers/net/ethernet/freescale/fman/fman_pcd_plcr.c",
     "drivers/net/ethernet/freescale/fman/fman_port.c",
@@ -119,6 +120,20 @@ def _run_c(tmp_path: Path, name: str, code: str) -> None:
         check=True,
     )
     subprocess.run([str(exe)], check=True)
+
+
+def test_staged_tree_includes_fman_release_caller(tmp_path, monkeypatch):
+    base = tmp_path / "base"
+    fman_dir = base / "drivers/net/ethernet/freescale/fman"
+    fman_dir.mkdir(parents=True)
+    (fman_dir / "fman.c").write_text("fman_pcd_release();\n")
+    (fman_dir / "fman_pcd.c").write_text("F-339 F-342 F-343\n")
+    (fman_dir / "fman_pcd_plcr.c").write_text("")
+    monkeypatch.setitem(globals(), "_base_tree", lambda: base)
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: None)
+
+    tree = _stage_patched_tree(tmp_path / "staged")
+    assert (tree / "drivers/net/ethernet/freescale/fman/fman.c").is_file()
 
 
 def _extract_c_function(source: str, signature: str) -> str:

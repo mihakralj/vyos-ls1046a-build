@@ -1266,7 +1266,7 @@ Register, offset `0x08C`; LS1046A DPAA Reference Manual §5.11.4.14).
 | | | `[23:0]` DEFNIA | Default NIA for unmetered frames (standard NIA encoding, §5.1) |
 | **FMPL_PAR** | `0x08C` | | Indirect access to 256 × 64 B PRAM entries |
 | **FMPL_PMR1–63** | `0x204+4*(N-1)` | | Per-Port Metering Register: maps port N to profile ID |
-| **FMPL_DPMR** | `0x200+` | | Dual-Port Metering Register |
+| **FMPL_DPMR** | `0x200` | | Default Profile Mapping Register |
 
 `FMPL_GCR[EN]` and `FMPL_GCR[STEN]` are both clear at boot
 (`FMPL_GCR = 0x00500002`, decoding as `NIA_ENG_BMI | AC_ENQ_FRAME` in the
