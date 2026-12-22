@@ -101,11 +101,27 @@ def resolve():
             inputs["OPENSSH_DEB_VER"] = version
         else:
             inputs[f"{name}_TAG"] = tag
+    if os.environ.get("BUILD_VPP_2610") == "1":
+        branch = os.environ.get("VPP_REF", "stable/2610")
+        ref = f"refs/heads/{branch}"
+        subprocess.run(["git", "check-ref-format", ref], check=True, capture_output=True, timeout=5)
+        commit = os.environ.get("VPP_COMMIT") or git_refs(
+            "https://github.com/FDio/vpp.git", ref
+        )[ref]
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ValueError("VPP_COMMIT must be a full commit SHA")
+        inputs["VPP_REF"] = branch
+        inputs["VPP_COMMIT"] = commit
     return inputs
 
 
-def main():
+def main(argv=()):
     try:
+        if list(argv) == ["--kernel-version"]:
+            print(kernel_version())
+            return
+        if argv:
+            raise ValueError(f"unknown arguments: {' '.join(argv)}")
         inputs = resolve()
         with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
             for name, value in inputs.items():
@@ -119,4 +135,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

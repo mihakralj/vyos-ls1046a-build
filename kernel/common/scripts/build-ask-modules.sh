@@ -47,10 +47,6 @@ done
 
 need make git dpkg-deb gcc strip objdump objcopy
 
-[[ -f "$REPO_ROOT/versions.lock" ]] || err "versions.lock not found"
-# shellcheck disable=SC1091
-source "$REPO_ROOT/versions.lock"
-
 host_arch=$(dpkg --print-architecture 2>/dev/null || uname -m)
 [[ "$host_arch" == "arm64" || "$host_arch" == "aarch64" ]] \
     || err "this build must run on an arm64 host; got $host_arch"

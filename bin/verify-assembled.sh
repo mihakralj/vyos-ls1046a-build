@@ -31,7 +31,7 @@
 #   --assembled-dir DIR     Assembled workspace (default: $REPO_ROOT/work/assembled)
 #   --report-dir DIR        Report output dir (default: $ASSEMBLED_DIR/verify-report)
 #   --skip-assemble         Reuse existing $ASSEMBLED_DIR without re-running assembler
-#   --pinned                Assemble using pinned versions.lock commits (offline-friendly)
+#   --pinned                Assemble using resolved per-build inputs
 #   --skip-kconfig          Pass --skip-kconfig to assemble-sources.sh
 #   --source-ref REF        Assemble from committed git REF instead of working tree
 #   --semgrep-registry      Also run Semgrep registry packs (p/c, p/python, p/bash)
@@ -654,7 +654,7 @@ def attribute_assembled_path(tree_name: str, rel_path: str, line: int):
         "linux": "bin/ci-setup-kernel.sh",
         "vyos-1x": "bin/ci-setup-vyos1x.sh",
         "vyos-build": "bin/ci-setup-vyos-build.sh",
-    }.get(tree_name, "versions.lock")
+    }.get(tree_name, "bin/ci-resolve-trixie-inputs.py")
 
     if subj.startswith("applied: "):
         pname = subj[len("applied: "):].strip()
@@ -699,7 +699,7 @@ def add_finding(tool, severity, raw_path, line, rule, message):
     elif tree in ("linux", "vyos-1x", "vyos-build"):
         origin_path, origin_line, attr = attribute_assembled_path(tree, rel, line)
     else:
-        origin_path, origin_line, attr = "versions.lock", 1, tree
+        origin_path, origin_line, attr = "bin/ci-resolve-trixie-inputs.py", 1, tree
 
     # Deduplicate overlapping scan passes (e.g. board/scripts scanned in repo and includes.chroot)
     dedup_key = (tool, rule, origin_path, origin_line, rel if origin_path.startswith("bin/ci-setup-") else "")

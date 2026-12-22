@@ -4,4 +4,4 @@ Pin-Priority: -1
 
 Package: *
 Pin: release n=rolling
-Pin-Priority: 600
+Pin-Priority: 500

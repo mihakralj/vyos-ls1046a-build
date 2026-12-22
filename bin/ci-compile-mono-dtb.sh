@@ -46,8 +46,8 @@ if [ -z "$KVER" ] && [ -f vyos-build/data/defaults.toml ]; then
     KVER=$(awk -F'"' '/^kernel_version/ {print $2; exit}' vyos-build/data/defaults.toml)
 fi
 if [ -z "$KVER" ]; then
-    # shellcheck source=../versions.lock
-    KVER="$(. ./versions.lock && echo "$KERNEL_VERSION")"
+    # shellcheck source=../kernel/common/scripts/sync-kernel-version.sh
+    KVER="$(. ./kernel/common/scripts/sync-kernel-version.sh && echo "$KERNEL_VERSION")"
 fi
 if [[ "$KVER" =~ ^([0-9]+\.[0-9]+)\.0(-rc[0-9]+)$ ]]; then
     KVER="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"

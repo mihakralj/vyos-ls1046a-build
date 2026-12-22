@@ -12,7 +12,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WORKSPACE="$(cd "$SCRIPT_DIR/.." && pwd)"
 LIST="$SCRIPT_DIR/trixie-builder-packages.txt"
 
 REBUILD=0
@@ -26,9 +25,6 @@ while [[ $# -gt 0 ]]; do
     *) break ;;
   esac
 done
-
-# shellcheck source=../versions.lock
-[ -f "$WORKSPACE/versions.lock" ] && . "$WORKSPACE/versions.lock"
 
 ROOT=${1:-${TRIXIE_ROOT:-/mnt/builds/trixie-work/builder}}
 MIRROR=${DEBIAN_MIRROR:-http://deb.debian.org/debian}

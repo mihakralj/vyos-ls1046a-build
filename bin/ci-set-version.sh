@@ -51,13 +51,15 @@ echo "TIMESTAMP=$TIMESTAMP" >> "$GITHUB_OUTPUT"
 echo "candidate_id=$candidate_id" >> "$GITHUB_OUTPUT"
 echo "RELEASE_CHANNEL=trixie" >> "$GITHUB_ENV"
 
-# TX-1: propagate DEBIAN_SNAPSHOT mirror pins from versions.lock when set.
-if [ -f versions.lock ]; then
-  # shellcheck source=../versions.lock
-  . ./versions.lock
-  if [ -n "${DEBIAN_SNAPSHOT:-}" ]; then
-    echo "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT" >> "$GITHUB_ENV"
-    echo "DEBIAN_MIRROR=$DEBIAN_MIRROR" >> "$GITHUB_ENV"
-    echo "DEBIAN_SECURITY_MIRROR=$DEBIAN_SECURITY_MIRROR" >> "$GITHUB_ENV"
+# TX-1: a snapshot must override the workflow's live mirror defaults.
+if [ -n "${DEBIAN_SNAPSHOT:-}" ]; then
+  if [[ ! "$DEBIAN_SNAPSHOT" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
+    echo "::error::Invalid DEBIAN_SNAPSHOT: expected YYYYMMDDTHHMMSSZ" >&2
+    exit 1
   fi
+  DEBIAN_MIRROR="https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}/"
+  DEBIAN_SECURITY_MIRROR="https://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}/"
+  echo "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT" >> "$GITHUB_ENV"
+  echo "DEBIAN_MIRROR=$DEBIAN_MIRROR" >> "$GITHUB_ENV"
+  echo "DEBIAN_SECURITY_MIRROR=$DEBIAN_SECURITY_MIRROR" >> "$GITHUB_ENV"
 fi

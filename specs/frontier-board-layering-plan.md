@@ -11,7 +11,7 @@ All platforms other than LS1046A remain **candidates, not supported platforms** 
 ```mermaid
 flowchart TD
     Core["Frontier Core (arch-neutral / shared)"]
-    Core --> KPipe["Kernel pipeline (versions.lock, common patches, roundtrip/fixup gates)"]
+    Core --> KPipe["Kernel pipeline (resolved inputs, common patches, roundtrip/fixup gates)"]
     Core --> User["Userland & vyos-1x (PQ SSH/IPsec/WG, VPP, FRR, Suricata, VyView)"]
     Core --> CI["CI & Evidence (release-manifest, PQ8 crypto inventory, minisign)"]
 
@@ -26,7 +26,7 @@ flowchart TD
 
 | Subsystem | Current path (LS1046A) | Target layer | Notes |
 |---|---|---|---|
-| `versions.lock` (kernel, vyos-build, vyos-1x, PQ packages, feed pins) | `versions.lock` | **Core** | Shared across boards on the same channel (`rolling` / `trixie`) |
+| Trixie build inputs (kernel, vyos-build, vyos-1x, packages) | `bin/ci-resolve-trixie-inputs.py` | **Core** | Resolved per build and shared across boards on the channel |
 | Generic `vyos-1x` patches (PQ1–PQ3, VPP 26.10 plugins, DNS, HAProxy, update-check) | `data/vyos-1x-*.patch` | **Core** | Must not hardcode `fsl_dpa`, `/dev/mmcblk0`, or LS1046A port names |
 | Board-specific `vyos-1x` patches (port order `027`, MOTD `012`, U-Boot `vyos.env` `011`/`021`/`028`, eMMC default `007`, DPAA1 MTU `069`) | `data/vyos-1x-*.patch` | **Board layer** (`boards/<id>/vyos-1x/`) | Applied only when `BOARD=<id>` is selected; `069` already guards on driver `fsl_dpa` |
 | Kernel base fragments (`00-filesystems`, `02-module-signing`, netfilter/nft/WireGuard) | `kernel/common/vyos-base/` | **Core** | Arch-neutral VyOS runtime invariants |

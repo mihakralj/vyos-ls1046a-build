@@ -1092,7 +1092,7 @@ bash "$GITHUB_WORKSPACE/bin/ci-build-vyatta-cfg.sh" \
 "$GITHUB_WORKSPACE/bin/ci-build-http-api-tools.sh"
 
 ### strongSwan (latest Debian tag) + python3-vici (T-OA-B9 security update)
-# Builds the Debian tag resolved by versions.lock + VyOS DMVPN/VICI/ML-KEM patches (IKEv1 disabled by
+# Builds the resolved Debian tag + VyOS DMVPN/VICI/ML-KEM patches (IKEv1 disabled by
 # default) into scripts/package-build/strongswan/ so ci-pick-packages.sh sweeps
 # them into vyos-build/packages/ ahead of the upstream 6.0.7-1+vyos0 apt repo.
 "$GITHUB_WORKSPACE/bin/ci-build-strongswan.sh" \

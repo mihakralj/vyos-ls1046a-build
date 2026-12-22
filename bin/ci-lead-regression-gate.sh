@@ -13,8 +13,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
-# Test the pinned vyos-1x commit, not upstream HEAD.
-. ./versions.lock
+# CI may supply an exact vyos-1x commit for this gate.
 
 echo "=== [1/6] Kernel fixup gate ==="
 python3 bin/test-fixups.sh

@@ -17,12 +17,10 @@ set -euo pipefail
 DEST_DIR="$(mkdir -p "${1:?Usage: ci-build-wireguard-tools.sh <DEST_DIR>}" && cd "$1" && pwd)"
 WORKSPACE="$(cd "${GITHUB_WORKSPACE:-.}" && pwd)"
 
-# shellcheck source=../versions.lock
-. "$WORKSPACE/versions.lock"
 WGT_REPO="https://salsa.debian.org/debian/wireguard.git"
-WGT_TAG="${WIREGUARD_TOOLS_TAG:?WIREGUARD_TOOLS_TAG missing from versions.lock}"
-WGT_COMMIT="${WIREGUARD_TOOLS_COMMIT:?WIREGUARD_TOOLS_COMMIT missing from versions.lock}"
-WGT_PKG_VER="${WIREGUARD_TOOLS_PKG_VER:?WIREGUARD_TOOLS_PKG_VER missing from versions.lock}"
+WGT_TAG="${WIREGUARD_TOOLS_TAG:?WIREGUARD_TOOLS_TAG must be resolved before building}"
+WGT_COMMIT="${WIREGUARD_TOOLS_COMMIT:?WIREGUARD_TOOLS_COMMIT must be resolved before building}"
+WGT_PKG_VER="${WIREGUARD_TOOLS_PKG_VER:?WIREGUARD_TOOLS_PKG_VER must be resolved before building}"
 
 verify_bundle() {
   local dir="$1" f ver

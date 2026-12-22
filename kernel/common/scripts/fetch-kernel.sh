@@ -2,8 +2,7 @@
 # fetch-kernel.sh — download a linux-X.Y.Z mainline/stable tarball and extract it
 #
 # Usage:
-#   ./scripts/fetch-kernel.sh              # auto-picks latest of $KERNEL_SERIES
-#                                          # (default: 7.4)
+#   ./scripts/fetch-kernel.sh              # resolves current upstream kernel
 #   ./scripts/fetch-kernel.sh 7.4.1        # pins a specific version
 #
 # Side effects:
@@ -14,36 +13,30 @@
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
-need curl tar jq
-
-# Priority order for the target kernel version:
-#   1. positional arg ($1)                  — explicit CLI override
-#   2. KERNEL_VERSION env / versions.lock    — persistent pin
-#   3. kernel.org latest of $KERNEL_SERIES   — floating (default series 7.4)
-if [[ -f "$REPO_ROOT/versions.lock" ]]; then
-    # shellcheck disable=SC1091
-    source "$REPO_ROOT/versions.lock"
-fi
-
-KERNEL_SERIES="${KERNEL_SERIES:-7.4}"
+need curl tar
 
 VERSION="${1:-${KERNEL_VERSION:-}}"
 if [[ -z "$VERSION" ]]; then
-    info "Resolving latest linux-${KERNEL_SERIES}.y from kernel.org…"
-    VERSION="$(latest_stable_y "$KERNEL_SERIES")"
-    [[ -n "$VERSION" ]] || err "Could not resolve latest ${KERNEL_SERIES}.y version"
+    info "Resolving current kernel from kernel.org…"
+    # shellcheck source=sync-kernel-version.sh
+    source "$(dirname "$0")/sync-kernel-version.sh"
+    VERSION="$KERNEL_VERSION"
 else
-    dim "Using pinned kernel version: $VERSION"
+    dim "Using selected kernel version: $VERSION"
 fi
 
-# Validate shape
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || err "invalid version: '$VERSION' (expected X.Y.Z)"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-rc[0-9]+)?$ ]] \
+    || err "invalid kernel version: '$VERSION'"
+if [[ "$VERSION" =~ ^([0-9]+\.[0-9]+)\.0(-rc[0-9]+)$ ]]; then
+    VERSION="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+fi
 
 ok "Target kernel: linux-${VERSION}"
 
 TARBALL="${WORK_DIR}/linux-${VERSION}.tar.xz"
 SRCDIR="${WORK_DIR}/linux-${VERSION}"
-URL_BASE="https://cdn.kernel.org/pub/linux/kernel/v6.x"
+URL_BASE="https://cdn.kernel.org/pub/linux/kernel/v${VERSION%%.*}.x"
+[[ "$VERSION" != *-rc* ]] || URL_BASE="$URL_BASE/testing"
 
 # ── Download ────────────────────────────────────────────────────────────
 if [[ -f "$TARBALL" ]]; then
@@ -78,9 +71,11 @@ STATE_RC=$?
 set -e
 
 # ── Summary ─────────────────────────────────────────────────────────────
-KVER=$(awk '/^VERSION/{v=$3} /^PATCHLEVEL/{p=$3} /^SUBLEVEL/{s=$3} END{print v"."p"."s}' \
+KVER=$(awk '/^VERSION[[:space:]]*=/{v=$3} /^PATCHLEVEL[[:space:]]*=/{p=$3} /^SUBLEVEL[[:space:]]*=/{s=$3} /^EXTRAVERSION[[:space:]]*=/{e=$3} END{print v"."p"."s e}' \
     "$SRCDIR/Makefile")
-[[ "$KVER" == "$VERSION" ]] || warn "Makefile reports $KVER, expected $VERSION"
+KVER_NORMALIZED="${KVER/.0-rc/-rc}"
+[[ "$KVER_NORMALIZED" == "$VERSION" || "$KVER_NORMALIZED" == "$VERSION.0" ]] \
+    || warn "Makefile reports $KVER, expected $VERSION"
 
 ok "kernel ready: ${SRCDIR} (${KVER})"
 exit "$STATE_RC"

@@ -24,11 +24,8 @@ def test_vyos1x_083_enables_vpp_2610_split_plugins():
         assert f"+    plugin {plugin} {{ enable }}" in text
 
 
-def test_ci_build_vpp_script_syntax_and_pin():
+def test_ci_build_vpp_script_syntax():
     script = REPO_ROOT / "bin/ci-build-vpp.sh"
     assert script.is_file()
     res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
-    lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
-    assert "VPP_REF:=stable/2610" in lock
-    assert "VPP_COMMIT:=69027bb0929940ae153b3267b9c5c195c0c5a543" in lock

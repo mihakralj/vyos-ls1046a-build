@@ -141,23 +141,6 @@ KERNEL_BUILD=vyos-build/scripts/package-build/linux-kernel
 KERNEL_PATCHES="$KERNEL_BUILD/patches/kernel"
 mkdir -p "$KERNEL_PATCHES"
 
-# 4002-hwmon-ina2xx-add-INA234-support.patch was authored against the
-# kernel 6.6 ina2xx driver structure ("for the kernel 6.6 ina2xx driver
-# structure (older driver lacks ina260/sy24655)" — patch header). On
-# kernel 6.7+ the upstream `ina2xx` driver was refactored to add
-# ina260/sy24655 entries (and INA234 itself landed upstream around
-# 6.10), and the patch's hunks no longer match. Resolve which kernel
-# series we are targeting via the same logic bin/common.sh uses, and
-# only stage this patch for the 6.6 series.
-KSERIES_FOR_PATCH=""
-if [ -f vyos-build/data/defaults.toml ]; then
-    KSERIES_FOR_PATCH=$(awk -F'"' '/^[[:space:]]*kernel_version[[:space:]]*=/{print $2}' \
-        vyos-build/data/defaults.toml | awk -F. '{print $1"."$2}')
-fi
-if [ -z "$KSERIES_FOR_PATCH" ] && [ -f versions.lock ]; then
-    KSERIES_FOR_PATCH=$(. versions.lock >/dev/null 2>&1; printf '%s' "$KERNEL_SERIES")
-fi
-
 # INA234 hwmon patch (formerly kernel/ask/patches/fixes/4002-*) was
 # only meaningful on the kernel 6.6 line, since INA234 is upstream from
 # kernel 6.10 onwards. The build tracks 6.18+, so the patch

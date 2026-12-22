@@ -34,13 +34,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PATCH_DIR="$REPO_ROOT/kernel/common/patches/board"
 SERIES="$PATCH_DIR/series"
-# The kernel version is resolved at run time by versions.lock (latest upstream,
-# no pins; nothing is written back), unless KERNEL_VERSION is
-# set. Not sync-kernel-version.sh: locally it prefers the gitignored vyos-build/
-# checkout, which goes stale between CI runs and then names an old kernel.
+# Resolve the current kernel unless KERNEL_VERSION was supplied explicitly.
 if [ -z "${KERNEL_VERSION:-}" ]; then
-    KERNEL_VERSION="$(. "$REPO_ROOT/versions.lock" && echo "$KERNEL_VERSION")"
-    [ -n "$KERNEL_VERSION" ] || { echo "ERROR: no KERNEL_VERSION in versions.lock" >&2; exit 1; }
+    # shellcheck disable=SC1091
+    KERNEL_VERSION="$(. "$REPO_ROOT/kernel/common/scripts/sync-kernel-version.sh" && echo "$KERNEL_VERSION")"
 fi
 KSRC_DEFAULT="${KERNEL_SRC:-$REPO_ROOT/work/linux-roundtrip}"
 KERNEL_GIT_CACHE="${KERNEL_GIT_CACHE:-$HOME/kernel-git-cache/linux}"

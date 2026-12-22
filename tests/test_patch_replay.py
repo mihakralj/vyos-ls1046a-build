@@ -73,10 +73,6 @@ def test_vpp_replay_is_advisory_and_covers_all_branches():
     assert not any("Frontier stable kernel" in name for name in steps)
 
 
-def test_versions_lock_has_no_series_pin():
-    assert "FRONTIER_KERNEL_SERIES" not in (ROOT / "versions.lock").read_text()
-
-
 def test_replacement_block_extracts_to_valid_shell(tmp_path):
     # Same extraction as bin/kernel-replay.sh: the REPLACEMENT literal is the shell the build runs.
     s = (ROOT / "bin/ci-setup-kernel.sh").read_text()

@@ -2,7 +2,7 @@
 # ci-build-vpp.sh — Build VPP 26.10 Debian packages for Trixie (T-FR-V1).
 #
 # Applies the 41 rebased VyOS VPP patches under data/vpp-2610-patches/ onto
-# FDio VPP stable/2610 (pinned in versions.lock via VPP_REF / VPP_COMMIT) and
+# FDio VPP stable/2610 (selected via VPP_REF / VPP_COMMIT) and
 # produces vpp, vpp-plugin-core, vpp-plugin-dpdk, and libvppinfra .debs.
 #
 # Usage:
@@ -11,6 +11,8 @@
 # Env:
 #   GITHUB_WORKSPACE — repo root (default: ".")
 #   RUNNER_TOOL_CACHE — persistent cache root (default: "/tmp")
+#   VPP_COMMIT — exact VPP source commit (required)
+#   VPP_REF — source branch (default: stable/2610)
 #   VPP_SKIP_CACHE=1 — force clean rebuild ignoring cache
 #   VPP_INSTALL_DEP=1 — run `make UNATTENDED=yes install-dep` before pkg-deb
 set -euo pipefail
@@ -18,11 +20,9 @@ set -euo pipefail
 DEST_DIR="$(mkdir -p "${1:?Usage: ci-build-vpp.sh <DEST_DIR>}" && cd "$1" && pwd)"
 WORKSPACE="$(cd "${GITHUB_WORKSPACE:-.}" && pwd)"
 
-# shellcheck source=../versions.lock
-. "$WORKSPACE/versions.lock"
 VPP_REPO="https://github.com/FDio/vpp.git"
 VPP_REF="${VPP_REF:-stable/2610}"
-VPP_COMMIT="${VPP_COMMIT:?VPP_COMMIT missing from versions.lock}"
+VPP_COMMIT="${VPP_COMMIT:?VPP_COMMIT must be resolved before building}"
 PATCH_DIR="$WORKSPACE/data/vpp-2610-patches"
 
 [ -d "$PATCH_DIR" ] || { echo "::error::FATAL: $PATCH_DIR missing" >&2; exit 1; }

@@ -229,7 +229,8 @@ def test_staged_change_without_source_fails_closed(build):
 def test_actual_setup_stages_overlay_for_cache(build):
     shutil.copyfile(SETUP, build.bin / "ci-setup-vyos1x.sh")
     (build.workspace / "data/reftree.cache").write_bytes(b"reference tree\n")
-    env = {**build.env(), "MOK_KEY": "", "MINISIGN_PRIVATE_KEY": ""}
+    env = {**build.env(), "MOK_KEY": "", "MINISIGN_PRIVATE_KEY": "",
+           "VYOS1X_COMMIT": "a" * 40}
 
     def setup():
         return subprocess.run(

@@ -55,15 +55,10 @@ source "$SCRIPT_DIR/common.sh"
 export SCRIPTS_DIR="$SCRIPT_DIR"
 export WORK_DIR="$REPO_ROOT/work"
 
-# ── Pin resolution ────────────────────────────────────────────────────
-# 1. Auto-track upstream vyos-build first (falls back to versions.lock when
-#    vyos-build/ is missing). Must run BEFORE sourcing versions.lock so its
-#    export does not poison KERNEL_VERSION as an explicit caller env override.
+# ── Kernel resolution ─────────────────────────────────────────────────
 # shellcheck source=sync-kernel-version.sh
 . "$SCRIPT_DIR/sync-kernel-version.sh"
-# 2. Load remaining fallback defaults (e.g. ARCH) from versions.lock.
-[[ -f "$REPO_ROOT/versions.lock" ]] && . "$REPO_ROOT/versions.lock"
-echo "  kernel pin: ${KERNEL_VERSION}-${KERNEL_REVISION} (series $KERNEL_SERIES, source: $_SOURCE)"
+echo "  kernel: ${KERNEL_VERSION}-${KERNEL_REVISION} (series $KERNEL_SERIES, source: $_SOURCE)"
 
 need git find python3 make
 

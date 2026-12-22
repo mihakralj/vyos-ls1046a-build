@@ -54,7 +54,7 @@ on:
         type: string
         default: ''
       pinned:
-        description: 'Use exact versions.lock pins instead of live upstream rolling HEADs'
+        description: 'Use resolved build inputs instead of live upstream rolling HEADs'
         type: boolean
         default: false
 
@@ -326,6 +326,10 @@ jobs:
           fetch-depth: 0
           lfs: true
           persist-credentials: false
+
+      - name: Resolve pinned trixie source inputs
+        if: inputs.pinned == true
+        run: python3 bin/ci-resolve-trixie-inputs.py
 
       - name: Assemble final post-patch sources and run verification suite
         id: assembled_verify

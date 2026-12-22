@@ -109,6 +109,7 @@ apt-get install -y --no-install-recommends \
 '
 
 step "Set version" env INPUT_BUILD_BY="" INPUT_BUILD_VERSION="" bash bin/ci-set-version.sh
+step "Resolve current trixie source inputs" python3 bin/ci-resolve-trixie-inputs.py
 
 # 2026-08-05: always fresh-clone, never reuse an existing checkout. This
 # used to be `if [ ! -d vyos-build/.git ]` (clone once, reuse forever on
@@ -125,7 +126,9 @@ step "Set version" env INPUT_BUILD_BY="" INPUT_BUILD_VERSION="" bash bin/ci-set-
 # CCACHE_DIR wiring in dev-build.sh).
 step "Clone vyos-build (fresh, always)" bash -c '
 rm -rf vyos-build
-git clone --depth=1 https://github.com/vyos/vyos-build.git vyos-build
+git clone --depth=1 --branch rolling https://github.com/vyos/vyos-build.git vyos-build
+git -C vyos-build fetch --depth=1 origin "$VYOS_BUILD_COMMIT"
+git -C vyos-build checkout --detach "$VYOS_BUILD_COMMIT"
 '
 
 step "Install vyos-1x build deps (VyOS apt repo)" bash -c '
@@ -182,8 +185,8 @@ step "Setup vyos-build" bash bin/ci-setup-vyos-build.sh
 # blob to perform 3-way merge". local-build.sh had never called this
 # (CI-only step); missing here, not a regression from this session.
 KVER_FOR_CLONE="${KERNEL_VERSION:-$(awk -F'"' '/^[[:space:]]*kernel_version[[:space:]]*=/{print $2; exit}' vyos-build/data/defaults.toml 2>/dev/null)}"
-# shellcheck source=../versions.lock
-[ -n "$KVER_FOR_CLONE" ] || KVER_FOR_CLONE="$(. ./versions.lock && echo "$KERNEL_VERSION")"
+# shellcheck source=../kernel/common/scripts/sync-kernel-version.sh
+[ -n "$KVER_FOR_CLONE" ] || KVER_FOR_CLONE="$(. ./kernel/common/scripts/sync-kernel-version.sh && echo "$KERNEL_VERSION")"
 step "Clone Linux Kernel (git repo, not tarball)" bash bin/clone-kernel.sh "$KVER_FOR_CLONE"
 
 if [[ "${SKIP_VERIFY:-0}" != "1" ]]; then

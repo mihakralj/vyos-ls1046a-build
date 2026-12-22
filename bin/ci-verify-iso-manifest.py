@@ -11,6 +11,8 @@ Implements Milestone 1 tasks T-OA-A4, T-OA-B1, T-OA-B2, T-OA-B4, and T-OA-B5:
      hardware/architecture exclusions).
   3. Asserts every required LS1046A package and kernel module is installed in
      the ISO before publication.
+     Feed packages are compared with candidates from the live-build APT
+     indexes and preferences, or an explicit FEED_PACKAGE_PINS input.
   4. Writes deterministic release-evidence files alongside the ISO:
        <prefix>.packages.txt
        <prefix>.dpkg-status
@@ -124,6 +126,7 @@ REQUIRED_STAGED_PACKAGES: Tuple[str, ...] = (
     "squid-common",
     "haproxy",
 )
+VPP_SOURCE_PACKAGES: Tuple[str, ...] = ("vpp", "libvppinfra", "vpp-plugin-core")
 
 # The local HTTP API rebuild includes the MCP SDK; stock packages do not.
 REQUIRED_PACKAGE_VERSION_MARKERS: Dict[str, str] = {"vyos-http-api-tools": "+mcp"}
@@ -131,7 +134,10 @@ REQUIRED_PACKAGE_VERSION_MARKERS: Dict[str, str] = {"vyos-http-api-tools": "+mcp
 
 def staged_package_versions(packages_dir: Path) -> Dict[str, str]:
     versions = {}
-    for package in REQUIRED_STAGED_PACKAGES:
+    packages = REQUIRED_STAGED_PACKAGES
+    if os.environ.get("BUILD_VPP_2610") == "1":
+        packages += VPP_SOURCE_PACKAGES
+    for package in packages:
         candidates = sorted(packages_dir.glob(f"{package}_*.deb"))
         if len(candidates) != 1:
             raise ValueError(f"{packages_dir}: expected one .deb for {package}, found {len(candidates)}")
@@ -412,36 +418,86 @@ def verify_rootfs_state(
     return errors, report
 
 
-def read_feed_pins(workspace: Path) -> Dict[str, str]:
-    """Return FEED_PACKAGE_PINS of versions.lock as {package: version}."""
-    lock = workspace / "versions.lock"
-    if not lock.is_file():
-        return {}
-    text = lock.read_text(encoding="utf-8")
-    m = re.search(r'^: "\$\{FEED_PACKAGE_PINS:=([^}]*)\}"', text, re.M)
-    pins = dict(line.split("=", 1) for line in m.group(1).split()) if m else {}
+REQUIRED_FEED_PACKAGES = frozenset({
+    "vpp", "frr", "iproute2", "nftables", "libnftnl11",
+    "conntrack", "ethtool", "libbpf1", "libxdp1",
+})
+
+
+def required_feed_packages() -> Set[str]:
+    packages = set(REQUIRED_FEED_PACKAGES)
+    if os.environ.get("BUILD_VPP_2610") == "1":
+        packages.remove("vpp")
+    return packages
+
+
+def resolve_feed_candidates(workspace: Path) -> Dict[str, str]:
+    """Resolve feed candidates from the live-build APT indexes and preferences."""
+    root = workspace / "vyos-build" / "build" / "chroot"
+    if not root.is_dir():
+        raise ValueError(f"{root} is missing; cannot resolve feed candidates")
+    required = required_feed_packages()
+    result = subprocess.run(
+        ["apt-cache", "-o", f"Dir={root}", "-o", "Dir::State::status=/dev/null",
+         "-o", "APT::Architecture=arm64", "policy", *sorted(required)],
+        check=True, capture_output=True, text=True, timeout=30,
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    pins: Dict[str, str] = {}
+    seen: Set[str] = set()
+    package = None
+    for line in result.stdout.splitlines():
+        heading = re.fullmatch(r"([a-z0-9][a-z0-9+.-]*):", line)
+        if heading:
+            package = heading.group(1)
+            if package in seen:
+                raise ValueError(f"duplicate APT package entry: {package}")
+            seen.add(package)
+            continue
+        candidate = re.fullmatch(r"\s+Candidate:\s+(\S+)", line)
+        if candidate and package in required:
+            version = candidate.group(1)
+            if package in pins or not re.fullmatch(r"[A-Za-z0-9.+:~_-]+", version):
+                raise ValueError(f"invalid or duplicate APT candidate for {package}: {version}")
+            pins[package] = version
+    missing = required - pins.keys()
+    if missing:
+        raise ValueError(f"missing APT feed candidates: {', '.join(sorted(missing))}")
     return pins
 
 
-def check_feed_pins(installed_pkgs: Dict[str, str], pins: Dict[str, str]) -> List[str]:
-    """TX-1 / T-FR-C1: feed packages must match FEED_PACKAGE_PINS in versions.lock."""
+def read_feed_pins(workspace: Path) -> Dict[str, str]:
+    """Read explicit feed versions or resolve them from the build's APT indexes."""
+    value = os.environ.get("FEED_PACKAGE_PINS")
+    if value is None:
+        return resolve_feed_candidates(workspace)
+
+    pins: Dict[str, str] = {}
+    for item in value.split():
+        name, sep, version = item.partition("=")
+        if (not sep or not re.fullmatch(r"[a-z0-9][a-z0-9+.-]*", name)
+                or not re.fullmatch(r"[A-Za-z0-9.+:~_-]+", version) or name in pins):
+            raise ValueError(f"invalid or duplicate feed package version: {item!r}")
+        pins[name] = version
+    missing = required_feed_packages() - pins.keys()
+    if missing:
+        raise ValueError(f"missing feed package versions: {', '.join(sorted(missing))}")
+    return pins
+
+
+def check_feed_pins(
+    installed_pkgs: Dict[str, str], pins: Dict[str, str], staged_versions: Dict[str, str]
+) -> List[str]:
+    """TX-1 / T-FR-C1: feed packages must match the resolved build inputs."""
     return [
-        f"FEED package '{pkg}' is '{installed_pkgs.get(pkg)}', versions.lock has "
-        f"'{want}'. Review the change, then update FEED_PACKAGE_PINS"
+        f"FEED package '{pkg}' is '{installed_pkgs.get(pkg)}', expected '{want}'"
         for pkg, want in pins.items()
-        if installed_pkgs.get(pkg) != want
+        if pkg not in staged_versions and installed_pkgs.get(pkg) != want
     ]
 
 
 def _read_debian_snapshot(workspace: Path) -> str:
-    env_val = os.environ.get("DEBIAN_SNAPSHOT", "")
-    if env_val:
-        return env_val
-    lock = workspace / "versions.lock"
-    if not lock.is_file():
-        return ""
-    m = re.search(r'^: "\$\{DEBIAN_SNAPSHOT:=([^}]*)\}"', lock.read_text(encoding="utf-8"), re.M)
-    return m.group(1).strip() if m else ""
+    return os.environ.get("DEBIAN_SNAPSHOT", "")
 
 
 def _sha256_file(path: Path) -> str:
@@ -627,11 +683,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     req_kmods = _board_list(board_env, "REQUIRED_KMODS", REQUIRED_KMODS)
     req_files = _board_list(board_env, "REQUIRED_ROOTFS_FILES", REQUIRED_ROOTFS_FILES)
     offload_backend = board_env.get("OFFLOAD_BACKEND", "fdo-dpaa1")
+    req_pkgs = REQUIRED_INSTALLED_PACKAGES
+    if os.environ.get("BUILD_VPP_2610") == "1":
+        req_pkgs += tuple(pkg for pkg in VPP_SOURCE_PACKAGES if pkg not in req_pkgs)
 
     try:
         staged_versions = staged_package_versions(args.workspace / "vyos-build" / "packages")
     except (ValueError, OSError, subprocess.CalledProcessError) as err:
         parser.exit(1, f"::error::Cannot read locally staged package versions: {err}\n")
+    try:
+        feed_pins = read_feed_pins(args.workspace)
+    except (ValueError, OSError, subprocess.SubprocessError) as err:
+        parser.exit(1, f"::error::Cannot read feed package versions: {err}\n")
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     work_dir = Path(tempfile.mkdtemp(prefix="iso-verify."))
@@ -652,16 +715,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             rootfs_files,
             handler_kmods,
             staged_versions,
+            required_pkgs=req_pkgs,
             required_prefixes=req_prefixes,
             required_kmods=req_kmods,
             required_files=req_files,
         )
-        errors += check_feed_pins(installed_pkgs, read_feed_pins(args.workspace))
+        errors += check_feed_pins(installed_pkgs, feed_pins, staged_versions)
         crypto_inventory, crypto_errors = ci_crypto_inventory.build_crypto_inventory(
             installed_pkgs, rootfs_files, inspect_root, is_rolling=False
         )
         errors += crypto_errors
         audit_report["error_count"] = len(errors)
+        audit_report["feed_package_candidates"] = feed_pins
         # Write artifacts alongside the ISO (even on failure, for forensics)
         (args.out_dir / f"{args.prefix}.dpkg-status").write_text(dpkg_text, encoding="utf-8")
         (args.out_dir / f"{args.prefix}.packages.txt").write_text(
@@ -703,6 +768,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     key_pkgs[p] = v
 
         vyos_build_repo = args.workspace / "vyos-build"
+        package_source_commits = {
+            package: os.environ[var]
+            for package, var in (
+                ("strongswan", "STRONGSWAN_COMMIT"),
+                ("openssh", "OPENSSH_COMMIT"),
+                ("wireguard-tools", "WIREGUARD_TOOLS_COMMIT"),
+            )
+            if var in os.environ
+        }
+        if os.environ.get("BUILD_VPP_2610") == "1":
+            vpp_commit = os.environ.get("VPP_COMMIT", "")
+            if not re.fullmatch(r"[0-9a-f]{40}", vpp_commit):
+                parser.exit(1, "::error::VPP_COMMIT must be a full commit SHA\n")
+            package_source_commits["vpp"] = vpp_commit
         manifest: Dict[str, object] = {
             "schema_version": 1,
             "board_id": args.board,
@@ -726,15 +805,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "vyos_build_commit": _git_cmd(vyos_build_repo, "rev-parse", "HEAD"),
                 "vyos_1x": _vyos1x_revision(args.workspace),
                 "debian_snapshot": _read_debian_snapshot(args.workspace) or None,
-                "package_source_commits": {
-                    package: os.environ[var]
-                    for package, var in (
-                        ("strongswan", "STRONGSWAN_COMMIT"),
-                        ("openssh", "OPENSSH_COMMIT"),
-                        ("wireguard-tools", "WIREGUARD_TOOLS_COMMIT"),
-                    )
-                    if var in os.environ
-                },
+                "package_source_commits": package_source_commits,
             },
             "key_packages": key_pkgs,
             "installed_packages": installed_pkgs,

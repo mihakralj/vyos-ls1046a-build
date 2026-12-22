@@ -15,16 +15,16 @@
 #   bin/clone-kernel.sh --force [ver]   # fresh clone
 
 set -e
-VERSION="${1:-}"
+VERSION="${1:-${KERNEL_VERSION:-}}"
 FORCE=0
-if [ "$1" = "--force" ]; then
-    VERSION="${2:-}"
+if [ "${1:-}" = "--force" ]; then
+    VERSION="${2:-${KERNEL_VERSION:-}}"
     FORCE=1
 fi
 
 if [ -z "$VERSION" ]; then
-    # shellcheck source=../versions.lock
-    VERSION="$(. "$(dirname "$0")/../versions.lock" && echo "$KERNEL_VERSION")"
+    # shellcheck disable=SC1091
+    VERSION="$(. "$(dirname "$0")/../kernel/common/scripts/sync-kernel-version.sh" && echo "$KERNEL_VERSION")"
 fi
 TAG="v${VERSION}"
 URL="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"

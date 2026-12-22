@@ -6,7 +6,7 @@
 #   - Upstream strongSwan 6.1.0 fixes 11 CVEs (CVE-2026-78123..78135, including
 #     reachable CVE-2026-78133 libcharon IKEv2 rekey UAF/RCE and CVE-2026-78135).
 #   - Upstream vyos/vyos-build may lag Debian strongSwan; building the latest
-#     Debian tag resolved by versions.lock gives an unambiguous,
+#     Debian tag resolved for the build gives an unambiguous,
 #     version-verifiable <ver>+vyos0 package set (IKEv1 disabled by default).
 #
 # Usage:
@@ -21,13 +21,11 @@ set -euo pipefail
 DEST_DIR="$(mkdir -p "${1:?Usage: ci-build-strongswan.sh <DEST_DIR>}" && cd "$1" && pwd)"
 WORKSPACE="$(cd "${GITHUB_WORKSPACE:-.}" && pwd)"
 
-# Resolve latest strongSwan Debian tag from versions.lock (no pins)
-# shellcheck source=../versions.lock
-. "$WORKSPACE/versions.lock"
+# CI supplies the resolved source identity.
 STRONGSWAN_REPO="https://salsa.debian.org/debian/strongswan.git"
-STRONGSWAN_TAG="${STRONGSWAN_TAG:?versions.lock did not resolve STRONGSWAN_TAG}"
-STRONGSWAN_COMMIT="${STRONGSWAN_COMMIT:-}"
-STRONGSWAN_PKG_VER="${STRONGSWAN_PKG_VER:?versions.lock did not resolve STRONGSWAN_PKG_VER}"
+STRONGSWAN_TAG="${STRONGSWAN_TAG:?STRONGSWAN_TAG must be resolved before building}"
+STRONGSWAN_COMMIT="${STRONGSWAN_COMMIT:?STRONGSWAN_COMMIT must be resolved before building}"
+STRONGSWAN_PKG_VER="${STRONGSWAN_PKG_VER:?STRONGSWAN_PKG_VER must be resolved before building}"
 PATCH_DIR="$WORKSPACE/data/strongswan-patches"
 NPROC="$(nproc)"
 

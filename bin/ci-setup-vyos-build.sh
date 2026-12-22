@@ -109,7 +109,7 @@ for p in data/vyos-build-005-add_vim_link.patch data/vyos-build-007-no_sbsign.pa
   fi
 done
 
-### Keep rolling's apt packages below Debian Trixie's native versions.
+### Prefer the newest available version, subject to the excluded packages.
 for include_dir in includes.chroot_before_packages includes.chroot; do
   target="vyos-build/data/live-build-config/${include_dir}/etc/apt/preferences.d/upstream-vyos"
   install -D -m 0644 data/apt-preferences/upstream-vyos "$target"
@@ -221,7 +221,7 @@ fi
 # and the first boot on LS1046A hardware is blind — ttyAMA0 is a PL011
 # which does not exist on this SoC (the UART is a Synopsys 8250 at
 # 0x21c0500, exposed as ttyS0).
-### T-FR-C1/C2: versions.lock is the only kernel pin. Write it into the
+### T-FR-C1/C2: write the resolved build kernel into the
 # pinned vyos-build defaults.toml so build-vyos-image and
 # bin/ci-build-packages.sh build the kernel sync-kernel-version.sh resolved;
 # a missing file or field fails the build instead of using upstream's value.

@@ -1,7 +1,8 @@
-"""Host tests for the no-pin versions.lock resolver and sync-kernel-version.sh."""
+"""Host tests for Trixie's dynamic build input resolvers."""
 
 import os
 import re
+import importlib.util
 from pathlib import Path
 import subprocess
 
@@ -11,7 +12,6 @@ import yaml
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
 SYNC_SCRIPT = ROOT / "kernel/common/scripts/sync-kernel-version.sh"
-VERSIONS_LOCK = ROOT / "versions.lock"
 AUTO_BUILD_YML = ROOT / ".github/workflows/auto-build.yml"
 PATCH_ROT_YML = ROOT / ".github/workflows/patch-rot-check.yml"
 
@@ -65,28 +65,39 @@ def test_invalid_kernel_version_fails():
     assert "invalid KERNEL_VERSION" in res.stderr
 
 
+def test_resolved_kernel_version_does_not_require_lock(tmp_path):
+    res = _run_sync(KERNEL_VERSION="7.4-rc6", VERSIONS_LOCK=str(tmp_path / "missing"))
+    assert res.returncode == 0, res.stderr
+    assert "KERNEL_VERSION=7.4-rc6\n" in res.stdout
+    assert "KERNEL_SERIES=7.4\n" in res.stdout
+    assert "KERNEL_REVISION=1\n" in res.stdout
+
+
+def test_missing_kernel_input_resolves_latest_without_lock(tmp_path):
+    python = tmp_path / "python3"
+    python.write_text('#!/bin/sh\nprintf "7.5-rc2\\n"\n')
+    python.chmod(0o755)
+    res = _run_sync(VERSIONS_LOCK=str(tmp_path / "missing"),
+                    PATH=f"{tmp_path}:{os.environ['PATH']}")
+    assert res.returncode == 0, res.stderr
+    assert "KERNEL_VERSION=7.5-rc2\n" in res.stdout
+    assert "KERNEL_SERIES=7.5\n" in res.stdout
+    assert "SOURCE=kernel.org\n" in res.stdout
+
+
+def test_missing_kernel_input_fails_when_resolution_fails(tmp_path):
+    python = tmp_path / "python3"
+    python.write_text("#!/bin/sh\nexit 1\n")
+    python.chmod(0o755)
+    res = _run_sync(VERSIONS_LOCK=str(tmp_path / "missing"),
+                    PATH=f"{tmp_path}:{os.environ['PATH']}")
+    assert res.returncode != 0
+    assert "cannot resolve latest kernel version" in res.stderr
+
+
 @pytest.mark.parametrize("flag", ["--check", "--update"])
 def test_pin_maintenance_flags_are_gone(flag):
     assert _run_sync(flag, KERNEL_VERSION="7.4").returncode == 2
-
-
-def test_resolver_derives_package_versions_and_defaults():
-    res = subprocess.run(
-        ["bash", "-c", f'. "{VERSIONS_LOCK}" && printf "%s|%s|%s|%s|%s|%s|%s\\n" '
-         '"$STRONGSWAN_PKG_VER" "$OPENSSH_PKG_VER" "$WIREGUARD_TOOLS_PKG_VER" '
-         '"$VYOS_BUILD_REF" "$VYOS1X_REF" "$DEBIAN_DIST" "$KERNEL_SERIES"'],
-        capture_output=True, text=True, env=_env({"KERNEL_VERSION": "7.4-rc6"}), timeout=30,
-    )
-    assert res.returncode == 0, res.stderr
-    assert res.stdout.strip() == (
-        "6.2.0-2+vyos0|1:10.6p2-1+vyos0|1.0.20260223-2+vyos0|rolling|rolling|trixie|7.4"
-    )
-
-
-def test_versions_lock_resolves_nothing_upstream():
-    text = VERSIONS_LOCK.read_text()
-    for remote in ("kernel.org", "ls-remote", "curl ", "salsa.debian.org"):
-        assert remote not in text, remote
 
 
 def test_common_sh_exports_kernel_triplet():
@@ -117,7 +128,54 @@ def test_patch_rot_gates_rolling_without_pins():
     assert "vyos-1x.git rolling" in text and "vyos-build.git rolling" in text
 
 
-def test_vyos1x_resolved_from_rolling():
-    text = (ROOT / "bin/ci-setup-vyos1x.sh").read_text()
-    assert "VYOS1X_COMMIT=$(git ls-remote" in text
-    assert "VYOS1X_COMMIT_DATE=" not in text
+def test_vyos1x_resolved_from_rolling(monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "trixie_inputs", ROOT / "bin/ci-resolve-trixie-inputs.py"
+    )
+    resolver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(resolver)
+    calls = []
+
+    def fake_refs(repo, ref):
+        calls.append((repo, ref))
+        return {ref: "a" * 40}
+
+    monkeypatch.setattr(resolver, "git_refs", fake_refs)
+    assert resolver.rolling_commit("vyos-1x") == "a" * 40
+    assert calls == [("https://github.com/vyos/vyos-1x.git", "refs/heads/rolling")]
+
+
+@pytest.mark.parametrize("requested", [None, "d" * 40, "rolling"])
+def test_optional_vpp_source_is_resolved_once(monkeypatch, requested):
+    spec = importlib.util.spec_from_file_location(
+        "trixie_vpp_inputs", ROOT / "bin/ci-resolve-trixie-inputs.py"
+    )
+    resolver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(resolver)
+    monkeypatch.setenv("BUILD_VPP_2610", "1")
+    if requested is None:
+        monkeypatch.delenv("VPP_COMMIT", raising=False)
+    else:
+        monkeypatch.setenv("VPP_COMMIT", requested)
+    monkeypatch.delenv("VPP_REF", raising=False)
+    monkeypatch.setattr(resolver, "kernel_version", lambda: "7.4")
+    monkeypatch.setattr(resolver, "rolling_commit", lambda _: "a" * 40)
+    monkeypatch.setattr(resolver, "debian_source", lambda _: ("debian/1-1", "b" * 40, "1-1"))
+    calls = []
+
+    def fake_refs(repo, ref):
+        calls.append((repo, ref))
+        return {ref: "c" * 40}
+
+    monkeypatch.setattr(resolver, "git_refs", fake_refs)
+    if requested == "rolling":
+        with pytest.raises(ValueError, match="VPP_COMMIT"):
+            resolver.resolve()
+        assert calls == []
+        return
+    inputs = resolver.resolve()
+    assert inputs["VPP_REF"] == "stable/2610"
+    assert inputs["VPP_COMMIT"] == (requested or "c" * 40)
+    assert calls == ([] if requested else [
+        ("https://github.com/FDio/vpp.git", "refs/heads/stable/2610")
+    ])

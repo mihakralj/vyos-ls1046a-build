@@ -18,8 +18,8 @@
 #
 # Options:
 #   --out DIR             Output workspace (default: $REPO_ROOT/work/assembled)
-#   --pinned              Use exact pins in versions.lock / ci-setup-vyos1x.sh
-#                         instead of querying live rolling HEADs
+#   --pinned              Use resolved build inputs instead of querying live
+#                         rolling HEADs
 #   --skip-kconfig        Skip kernel merge_config.sh / olddefconfig check
 #   --with-baseline [REF] Also assemble baseline REF into tag `verify-baseline`
 #                         (auto-detects origin/main, main, or HEAD^1 if omitted)
@@ -111,10 +111,10 @@ git_commit_all() {
     git -C "$repo" -c user.email=verify@local -c user.name=verify commit -q --allow-empty -m "$msg"
 }
 
-# ── Load channel defaults from versions.lock ──────────────────────────
+# ── Load resolved kernel inputs ──────────────────────────────────────
 # shellcheck disable=SC1091
-. "$REPO_ROOT/versions.lock"
-: "${RELEASE_CHANNEL:=${DEBIAN_DIST:-rolling}}"
+. "$REPO_ROOT/kernel/common/scripts/sync-kernel-version.sh"
+: "${RELEASE_CHANNEL:=${DEBIAN_DIST:-trixie}}"
 
 resolve_default_baseline_ref() {
     local branch head_sha main_sha
@@ -172,16 +172,20 @@ if [[ "$WITH_BASELINE" -eq 1 ]]; then
 fi
 
 # ── Resolve upstream pins matching auto-build.yml ─────────────────────
-RESOLVED_VB_COMMIT="$VYOS_BUILD_COMMIT"
+RESOLVED_VB_COMMIT="${VYOS_BUILD_COMMIT:-}"
 if [[ "$PINNED" -eq 0 ]] && [[ "$RELEASE_CHANNEL" == "rolling" || "$RELEASE_CHANNEL" == "trixie" ]]; then
     live_vb="$(git ls-remote https://github.com/vyos/vyos-build.git refs/heads/rolling 2>/dev/null | awk '{print $1}' | head -1 || true)"
     if [[ "$live_vb" =~ ^[0-9a-f]{40}$ ]]; then
         RESOLVED_VB_COMMIT="$live_vb"
     fi
 fi
+if [[ ! "$RESOLVED_VB_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "ERROR: VYOS_BUILD_COMMIT must resolve to a full commit SHA" >&2
+    exit 1
+fi
 
 PINNED_VYOS1X_COMMIT="${VYOS1X_COMMIT:-}"
-if [[ -z "$PINNED_VYOS1X_COMMIT" ]]; then
+if [[ -z "$PINNED_VYOS1X_COMMIT" && -f "$REPO_ROOT/bin/ci-setup-vyos1x.sh" ]]; then
     PINNED_VYOS1X_COMMIT="$(sed -n 's/^VYOS1X_COMMIT=\([0-9a-f]\{40\}\)$/\1/p' "$REPO_ROOT/bin/ci-setup-vyos1x.sh" | head -1)"
 fi
 RESOLVED_VYOS1X_COMMIT="$PINNED_VYOS1X_COMMIT"
@@ -190,6 +194,10 @@ if [[ "$PINNED" -eq 0 ]]; then
     if [[ "$live_v1x" =~ ^[0-9a-f]{40}$ ]]; then
         RESOLVED_VYOS1X_COMMIT="$live_v1x"
     fi
+fi
+if [[ ! "$RESOLVED_VYOS1X_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "ERROR: VYOS1X_COMMIT must resolve to a full commit SHA" >&2
+    exit 1
 fi
 
 # ── Step 1: Prepare cached upstream bare mirrors & base checkouts ──────

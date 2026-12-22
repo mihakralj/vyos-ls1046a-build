@@ -22,12 +22,10 @@ set -euo pipefail
 DEST_DIR="$(mkdir -p "${1:?Usage: ci-build-openssh.sh <DEST_DIR>}" && cd "$1" && pwd)"
 WORKSPACE="$(cd "${GITHUB_WORKSPACE:-.}" && pwd)"
 
-# shellcheck source=../versions.lock
-. "$WORKSPACE/versions.lock"
 OPENSSH_REPO="https://salsa.debian.org/ssh-team/openssh.git"
-OPENSSH_COMMIT="${OPENSSH_COMMIT:?OPENSSH_COMMIT missing from versions.lock}"
-OPENSSH_DEB_VER="${OPENSSH_DEB_VER:?OPENSSH_DEB_VER missing from versions.lock}"
-OPENSSH_PKG_VER="${OPENSSH_PKG_VER:?OPENSSH_PKG_VER missing from versions.lock}"
+OPENSSH_COMMIT="${OPENSSH_COMMIT:?OPENSSH_COMMIT must be resolved before building}"
+OPENSSH_DEB_VER="${OPENSSH_DEB_VER:?OPENSSH_DEB_VER must be resolved before building}"
+OPENSSH_PKG_VER="${OPENSSH_PKG_VER:?OPENSSH_PKG_VER must be resolved before building}"
 NPROC="$(nproc)"
 
 REQUIRED_PKGS=(

@@ -58,10 +58,6 @@ done
 
 need apt-get dpkg-source dpkg-buildpackage git patch gcc
 
-[[ -f "$REPO_ROOT/versions.lock" ]] || err "versions.lock not found"
-# shellcheck disable=SC1091
-source "$REPO_ROOT/versions.lock"
-
 host_arch=$(dpkg --print-architecture)
 [[ "$host_arch" == "$TARGET_ARCH" ]] \
     || err "this script is arm64-native; host=$host_arch, target=$TARGET_ARCH"

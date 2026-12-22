@@ -109,6 +109,9 @@ FEED_VERSIONS = {
 def iso_manifest_module(monkeypatch):
     mod = _load_module("ci_verify_iso_manifest", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
     monkeypatch.setattr(mod, "staged_package_versions", lambda _: STAGED_VERSIONS)
+    monkeypatch.setenv("FEED_PACKAGE_PINS", " ".join(
+        f"{package}={version}" for package, version in FEED_VERSIONS.items()
+    ))
     return mod
 
 
@@ -238,6 +241,7 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, iso_manifest_module,
     manifest = json.loads((out / "vyos-test-arm64.release-manifest.json").read_text())
     assert manifest["kernel_release"] == "7.4.0-rc6-1-vyos"
     assert manifest["audit"]["error_count"] == 0
+    assert manifest["audit"]["feed_package_candidates"] == FEED_VERSIONS
     assert manifest["source_branch"] == "trixie"
     assert manifest["build_profile"] == {"kunit": True, "kasan": False}
     # T-FR-C1/C6: every Frontier userland layer is recorded, even when absent
@@ -248,6 +252,43 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, iso_manifest_module,
     assert (out / "vyos-test-arm64.packages.txt").is_file()
     assert (out / "vyos-test-arm64.modules.txt").is_file()
     assert (out / "vyos-test-arm64.dpkg-status").is_file()
+
+
+def test_iso_manifest_records_and_verifies_locally_built_vpp(
+    tmp_path, iso_manifest_module, monkeypatch
+):
+    mod = iso_manifest_module
+    rootfs = tmp_path / "rootfs"
+    out = tmp_path / "out"
+    _make_complete_rootfs(rootfs)
+    status = rootfs / "var/lib/dpkg/status"
+    status.write_text(status.read_text().replace(FEED_VERSIONS["vpp"], "26.10") +
+                      "\nPackage: libvppinfra\nStatus: install ok installed\nVersion: 26.10\n"
+                      "\nPackage: vpp-plugin-core\nStatus: install ok installed\nVersion: 26.10\n")
+    monkeypatch.setenv("BUILD_VPP_2610", "1")
+    monkeypatch.setenv("VPP_COMMIT", "a" * 40)
+    monkeypatch.setattr(mod, "staged_package_versions", lambda _: {
+        **STAGED_VERSIONS, "vpp": "26.10", "libvppinfra": "26.10", "vpp-plugin-core": "26.10",
+    })
+    args = ["--rootfs-dir", str(rootfs), "--out-dir", str(out),
+            "--prefix", "vpp-local", "--workspace", str(REPO_ROOT)]
+    assert mod.main(args) == 0
+    manifest = json.loads((out / "vpp-local.release-manifest.json").read_text())
+    assert manifest["revisions"]["package_source_commits"]["vpp"] == "a" * 40
+    assert manifest["installed_packages"]["vpp"] == "26.10"
+
+    content = status.read_text()
+    plugin = "\nPackage: vpp-plugin-core\nStatus: install ok installed\nVersion: 26.10\n"
+    status.write_text(content.replace(plugin, ""))
+    assert mod.main(args) == 1
+    manifest = json.loads((out / "vpp-local.release-manifest.json").read_text())
+    assert any("vpp-plugin-core" in error for error in manifest["audit"]["errors"])
+
+    status.write_text(content)
+    status.write_text(status.read_text().replace("Version: 26.10\n", "Version: 25.10\n"))
+    assert mod.main(args) == 1
+    manifest = json.loads((out / "vpp-local.release-manifest.json").read_text())
+    assert any("staged package 'vpp'" in error for error in manifest["audit"]["errors"])
 
 
 def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path, iso_manifest_module):
