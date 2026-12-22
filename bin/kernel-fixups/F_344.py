@@ -13,9 +13,9 @@
    - Update plcr_get_inforate(), plcr_calc_rates(), and plcr_build_profile() so
      pkt_mode uses FMAN_PLCR_PKT_DIV, unscaled cbs/pbs bursts, sets
      FMAN_PLCR_PEMODE_PKT, and clears FMAN_PLCR_PEMODE_FLS_L2.
-   - Honor hw->no_pmr in fman_pcd_plcr_install(), fman_pcd_plcr_destroy(), and
-     fman_pcd_plcr_destroy_all() so absolute SEC profiles never touch
-     FMPL_PMR[port_id - 1] and coexist safely with F-329 tc matchall policers.
+   - Skip mapping FMPL_PMR[port_id - 1] when installing absolute SEC profiles.
+     The base driver clears only PMR windows it mapped, so SEC profiles
+     coexist with F-329 tc matchall policers.
 
 3. drivers/net/ethernet/freescale/fman/fman_pcd.c:
    - Thread sec_police / sec_plcr_pp_no through fman_pcd_fe_flow_add() ->
@@ -96,6 +96,8 @@ PLCR_STRUCT_OLD = """struct fman_pcd_plcr_profile {
 \tu8\t\tport_id;
 \tu8\t\tprofile_id;
 \tbool\t\tdrop_yellow;
+\tbool\t\tpmr_mapped;
+\tbool\t\tuncertain;
 };"""
 
 PLCR_STRUCT_NEW = """struct fman_pcd_plcr_profile {
@@ -104,6 +106,8 @@ PLCR_STRUCT_NEW = """struct fman_pcd_plcr_profile {
 \tu8\t\tport_id;
 \tu8\t\tprofile_id;
 \tbool\t\tdrop_yellow;
+\tbool\t\tpmr_mapped;
+\tbool\t\tuncertain;
 \tbool\t\tno_pmr;
 };"""
 
@@ -238,9 +242,7 @@ PLCR_INSTALL_OLD = """\tif (!pcd || !hw)
 \t\treturn -EBUSY;
 \t}
 
-\tplcr_commit_profile(pcd, profile_id, &regs);
-\tplcr_enable_block(pcd);
-\tplcr_set_port_window(pcd, port_id, profile_id, 1);"""
+"""
 
 PLCR_INSTALL_NEW = """\tif (!pcd || !hw)
 \t\treturn -EINVAL;
@@ -288,41 +290,16 @@ PLCR_INSTALL_NEW = """\tif (!pcd || !hw)
 \t\treturn -EBUSY;
 \t}
 
-\tplcr_commit_profile(pcd, profile_id, &regs);
-\tplcr_enable_block(pcd);
-\tif (!hw->no_pmr)
-\t\tplcr_set_port_window(pcd, port_id, profile_id, 1);"""
+"""
 
-PLCR_DESTROY_OLD = """\tif (p) {
-\t\tlist_del(&p->node);
-\t\t/* Close the per-port profile window (VALID -> 0) and disarm
-\t\t * the silicon profile while still holding pcd->lock. */
-\t\tplcr_clear_port_window(pcd, port_id);
-\t\tplcr_invalidate_profile(pcd, profile_id);
-\t}"""
+PLCR_MAP_OLD = """\t\tplcr_enable_block(pcd);
+\t\tplcr_set_port_window(pcd, port_id, profile_id, 1);
+\t\tp->pmr_mapped = true;"""
 
-PLCR_DESTROY_NEW = """\tif (p) {
-\t\tlist_del(&p->node);
-\t\t/* Close the per-port profile window (VALID -> 0) and disarm
-\t\t * the silicon profile while still holding pcd->lock. */
-\t\tif (!p->no_pmr)
-\t\t\tplcr_clear_port_window(pcd, port_id);
-\t\tplcr_invalidate_profile(pcd, profile_id);
-\t}"""
-
-PLCR_DESTROY_ALL_OLD = """\t\tlist_for_each_entry_safe(p, tmp, head, node) {
-\t\t\tlist_del(&p->node);
-\t\t\tplcr_clear_port_window(pcd, p->port_id);
-\t\t\tplcr_invalidate_profile(pcd, p->profile_id);
-\t\t\tkfree(p);
-\t\t}"""
-
-PLCR_DESTROY_ALL_NEW = """\t\tlist_for_each_entry_safe(p, tmp, head, node) {
-\t\t\tlist_del(&p->node);
-\t\t\tif (!p->no_pmr)
-\t\t\t\tplcr_clear_port_window(pcd, p->port_id);
-\t\t\tplcr_invalidate_profile(pcd, p->profile_id);
-\t\t\tkfree(p);
+PLCR_MAP_NEW = """\t\tplcr_enable_block(pcd);
+\t\tif (!hw->no_pmr) {
+\t\t\tplcr_set_port_window(pcd, port_id, profile_id, 1);
+\t\t\tp->pmr_mapped = true;
 \t\t}"""
 
 PCD_VALIDATE_OLD = """\t/* F-343 (W1-6c): validate NAT-T inbound 0x06+0x17+0x03 record bounds. */
@@ -426,8 +403,7 @@ EDITS = {
         (PLCR_RATE_ENCODE_OLD, PLCR_RATE_ENCODE_NEW, 1),
         (PLCR_BUILD_OLD, PLCR_BUILD_NEW, 1),
         (PLCR_INSTALL_OLD, PLCR_INSTALL_NEW, 1),
-        (PLCR_DESTROY_OLD, PLCR_DESTROY_NEW, 1),
-        (PLCR_DESTROY_ALL_OLD, PLCR_DESTROY_ALL_NEW, 1),
+        (PLCR_MAP_OLD, PLCR_MAP_NEW, 1),
     ],
     FMAN + "fman_pcd.c": [
         (PCD_VALIDATE_OLD, PCD_VALIDATE_NEW, 1),

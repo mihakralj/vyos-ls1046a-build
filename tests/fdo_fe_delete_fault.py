@@ -35,7 +35,12 @@ def test_add_fault_refuses_before_publication(tmp_path, debug):
 typedef uint8_t u8;
 typedef uint32_t u32;
 typedef uint64_t u64;
-struct fdo_flow_key { u8 port_id, l4_proto; uint16_t dport; };
+struct fdo_flow_key {
+    u8 port_id, table_idx, l4_proto, n_bond_peers;
+    u8 bond_peer_pids[4], bond_peer_tidx[4];
+    uint16_t dport;
+};
+#define FDO_MAX_BOND_PEERS 4
 struct net_device { int unused; };
 static unsigned int inserts;
 static int sink_rc;
@@ -54,6 +59,16 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key, unsigned long enq,
 {
     assert(key && enq == 42 && fqid == 23 && !dev && token == 13);
     inserts++;
+    return 0;
+}
+static int fdo_fe_flow_remove_one_retain(const struct fdo_flow_key *key,
+                                         u64 cookie, u64 fe_token,
+                                         const char *what)
+{
+    (void)key;
+    (void)cookie;
+    (void)fe_token;
+    (void)what;
     return 0;
 }
 

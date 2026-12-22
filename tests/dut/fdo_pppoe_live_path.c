@@ -35,6 +35,13 @@ typedef uint64_t u64;
 #define FDO_VLANF_PUSH 2
 #define FDO_VLANF_PPPOE_STRIP 4
 #define FDO_VLANF_PPPOE_INSERT 8
+#define FDO_VLANF_PUSH2 16
+#define FDO_VLANF_HW_MASK 15
+#define FDO_IPSEC_OH_PORT 0x05
+#define FDO_IPSEC_MIN_MTU 576
+#define FMAN_PCD_VLANF_FRAG_DISABLE 0x10
+#define FDO_FALLBACK_UNSUPPORTED_ACTION 0
+#define FDO_MAX_BOND_PEERS 4
 #define ARPHRD_PPP 512
 #define NETREG_REGISTERED 1
 #define NETREG_UNREGISTERING 2
@@ -82,13 +89,18 @@ struct fdo_flow_key {
 	u8 nat_src_ip[16], nat_dst_ip[16];
 	u32 nh_ifindex;
 	u8 nh_ip[16];
+	u8 nh_family;
 	u16 nat_sport, nat_dport, egress_mtu, vlan_ingress_vid;
-	u16 vlan_push_tci, vlan_push_tpid, pppoe_push_sid;
+	u16 vlan_push_tci, vlan_push_tpid, vlan_push_tci2, vlan_push_tpid2;
+	u16 pppoe_push_sid, in_xfrm_tag;
 	struct fdo_pppoe_info pppoe_session;
 	u64 pppoe_session_epoch;
 	u32 ceetm_classid;
-	u64 xfrm_id;
+	u64 xfrm_id, in_xfrm_id, xfrm_policy_epoch;
 	int oif_phys_ifindex;
+	u8 n_bond_peers;
+	u8 bond_peer_pids[FDO_MAX_BOND_PEERS];
+	u8 bond_peer_tidx[FDO_MAX_BOND_PEERS];
 } __attribute__((packed));
 
 struct flow_offload_tuple {
@@ -113,10 +125,11 @@ struct fman_pcd_fe_flow_action {
 	u8 next_hop_mac[ETH_ALEN], egress_mac[ETH_ALEN];
 	u8 nat_flags, nat_sip[16], nat_dip[16], vlan_flags;
 	u16 eth_type, egress_mtu, nat_sport, nat_dport;
-	u16 vlan_ingress_vid, vlan_push_tci, vlan_push_tpid, pppoe_sid;
+	u16 vlan_ingress_vid, vlan_push_tci, vlan_push_tpid, vlan_push_tci2;
+	u16 vlan_push_tpid2, pppoe_sid, sec_plcr_pp_no;
 	u32 enq_off, tx_fqid;
 	u64 owner_token;
-	bool dscp_fq_map;
+	bool dscp_fq_map, dscp_pcp_map, sec_police;
 };
 
 enum fdo_hw_dir { FDO_HW_DIR_FWD };
@@ -145,6 +158,7 @@ static struct net_device_path_stack live_path;
 static bool path_live = true, pppoe_enabled = true, sessions_usable = true;
 static bool session_port_enabled = true, fdo_ipv6_hw_frag = true;
 static bool fdo_vlan_push_only = true, sw_live, model_error;
+static bool fdo_qinq_offload, fdo_dscp_pcp_offload;
 static u8 session_family = FDO_FAM_V4;
 static u64 session_epoch = 4;
 static unsigned int publications, withdrawals, dev_refs, rcu_depth;
@@ -208,6 +222,14 @@ static bool fdo_pppoe_session_is_current(u64 epoch)
 	return sessions_usable && epoch == session_epoch;
 }
 
+static int fdo_fe_flow_remove_one_retain(const struct fdo_flow_key *key,
+					u64 cookie, u64 fe_token,
+					const char *reason)
+{
+	(void)key; (void)cookie; (void)fe_token; (void)reason;
+	return 0;
+}
+
 static bool fdo_pppoe_sessions_usable(void) { return sessions_usable; }
 static bool fdo_hw_pppoe_offload_armed(void) { return pppoe_enabled; }
 static bool fdo_hw_pppoe_offload_armed_port(u8 port)
@@ -223,6 +245,34 @@ static int fdo_dpaa_get_fman_port_id(struct net_device *dev, u8 *port)
 static bool fdo_hw_vlan_offload_armed_port(u8 port) { return true; }
 static bool fdo_hw_nat44_offload_armed(void) { return true; }
 static bool fdo_hw_nat66_offload_armed(void) { return true; }
+static u8 fdo_flow_hw_port(const struct fdo_flow_key *key)
+{
+	return key->in_xfrm_id ? FDO_IPSEC_OH_PORT : key->port_id;
+}
+static struct net_device *
+fdo_find_push_vlan_dev_rcu(struct net_device *base, const struct fdo_flow_key *key)
+{
+	(void)base; (void)key;
+	return NULL;
+}
+static bool fdo_vlan_port_dscp_pcp_homogeneous(const struct net_device *phys,
+					       const struct net_device *egress,
+					       bool *has_map)
+{
+	(void)phys; (void)egress;
+	*has_map = false;
+	return true;
+}
+static void fdo_fallback_inc(int reason) { (void)reason; }
+static bool fdo_hw_sec_plcr_get(u8 *pp_no) { (void)pp_no; return false; }
+static u64 xfrm_fwd_policy_epoch(void) { return 1; }
+static bool fdo_xfrm_id_live(u64 id) { return true; }
+static bool fdo_xfrm_in_id_live(u64 id) { return true; }
+static int fdo_xfrm_in_flow_check(u64 id, u16 tag, u64 policy_epoch) { return 0; }
+static u8 fdo_flow_key_nh_family(const struct fdo_flow_key *key)
+{
+	return key->nh_family ? (u8)(key->nh_family - 1) : key->l3_proto;
+}
 static int fdo_hw_flow_family_ok(u8 port, const struct fdo_flow_key *key) { return 0; }
 static int fdo_hw_flow_publish_begin(const struct fdo_flow_key *key, unsigned long enq_off,
 				     struct fdo_hw_pcd **guard, struct fman **owner)

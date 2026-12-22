@@ -164,22 +164,59 @@ static struct fman *fdo_hw_get_fman(void) { return fman_ptr; }
 #define FDO_VLANF_PUSH 2
 #define FDO_VLANF_PPPOE_STRIP 4
 #define FDO_VLANF_PPPOE_INSERT 8
+#define FDO_IPSEC_OH_PORT 0x05
+#define FDO_MAX_BOND_PEERS 4
+struct fdo_pppoe_info {
+	u16 sid, vid;
+	int ifindex, session_ifindex;
+	u8 peer_mac[6], src_mac[6];
+};
 struct fdo_flow_key {
 	u8 port_id;
 	u8 id;
 	u8 l3_proto;
 	u8 nat_flags;
 	u8 vlan_edit_flags;
+	u8 table_idx, n_bond_peers;
+	u8 bond_peer_pids[FDO_MAX_BOND_PEERS];
+	u8 bond_peer_tidx[FDO_MAX_BOND_PEERS];
+	u32 bond_peer_iifs[FDO_MAX_BOND_PEERS];
+	u32 iif, nh_ifindex, oif_phys_ifindex, phys_iif, logical_iif;
+	u32 br_iif, br_oif;
 	u16 egress_mtu;
-	u64 xfrm_id;
+	u64 xfrm_id, in_xfrm_id, xfrm_policy_epoch;
+	u16 in_xfrm_tag;
+	struct fdo_pppoe_info pppoe_session;
 };
 static bool fdo_xfrm_id_live(u64 id) { return true; }
+static bool fdo_xfrm_in_id_live(u64 id) { return true; }
+static u64 xfrm_fwd_policy_epoch(void) { return 1; }
+static int fdo_xfrm_in_flow_check(u64 id, u16 tag, u64 policy_epoch) { return 0; }
 static void fdo_fe_build_key_dual(const struct fdo_flow_key *key,
 				  u8 k[FDO_FE_KEY_SIZE_DUAL])
 {
 	memset(k, 0, FDO_FE_KEY_SIZE_DUAL);
 	k[0] = key->id;
 }
+
+struct fdo_flow_pending {
+	struct list_head node;
+	u64 cookie;
+	struct fdo_flow_key key;
+	u32 oif, action_flags;
+	int egress_ifindex, ingress_ifindex, pppoe_session_ifindex;
+	u32 dst_ip;
+	u64 generation, vlan_epoch, pppoe_epoch, nat44_epoch;
+	u64 pppoe_session_epoch, policy_epoch, neigh_epoch;
+};
+static LIST_HEAD(fdo_flow_pending_list);
+static struct mutex fdo_flow_pending_lock = {
+	.native = PTHREAD_MUTEX_INITIALIZER,
+};
+static unsigned int fdo_flow_pending_count;
+#define spin_lock_bh(m) mutex_lock(m)
+#define spin_unlock_bh(m) mutex_unlock(m)
+#define DEFINE_SPINLOCK(n) DEFINE_MUTEX(n)
 
 /* Per-key (k[0]) delete outcome and call count. */
 static int del_rc[256], del_calls[256], add_calls;
@@ -419,9 +456,6 @@ static u64 fdo_flow_gen_current(struct fdo_flow_table *t, u64 cookie)
 #define U32_MAX UINT32_MAX
 #define U64_MAX UINT64_MAX
 #define EXPORT_SYMBOL_GPL(sym)
-#define DEFINE_SPINLOCK(n) DEFINE_MUTEX(n)
-#define spin_lock_bh(m) mutex_lock(m)
-#define spin_unlock_bh(m) mutex_unlock(m)
 enum fdo_g3_subsys { FDO_G3_FIB, FDO_G3_DEV, FDO_G3_FDB };
 struct sk_buff;
 struct genl_info;

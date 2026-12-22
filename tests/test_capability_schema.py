@@ -126,6 +126,18 @@ def test_blocked_port_by_suricata_stays_kernel_sw():
     assert p["features"]["multicast"] == "unsupported"
 
 
+def test_caam_unavailable_marks_ipsec_unsupported():
+    p = fc.build_fdo_port("eth3", families=["ipv4"], caam_live=False)
+    assert p["features"]["ipsec_esp"] == "unsupported"
+
+
+def test_configured_vpp_not_running_is_degraded():
+    p = fc.build_fdo_port("eth3", families=["ipv4"], vpp_owned=True, vpp_running=False)
+    assert p["owner"] == "vpp-afxdp"
+    assert p["state"] == "degraded"
+    assert p["degraded_reason"] == "vpp-not-running"
+
+
 def test_fdo_check_capability_json_executes_and_validates():
     import json
     import subprocess

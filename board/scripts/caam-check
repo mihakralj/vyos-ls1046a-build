@@ -8,8 +8,7 @@
 # LS1046A SoC. It accelerates AES/SHA/3DES/HMAC/RSA/RNG via Job Ring (JR)
 # descriptors submitted from the kernel crypto API. Kernel IPsec (xfrm)
 # uses it through that API when a CAAM driver wins algorithm selection;
-# FDO ESP offload (xfrmdev_ops) is not wired yet
-# (plans/FDO-IPSEC-OFFLOAD-PLAN.md).
+# FDO ESP packet offload is reported separately by the live X4 adapter.
 #
 # Reports:
 #   - SoC presence (DT compatible, CAAM controller MMIO node)
@@ -41,6 +40,23 @@
 #   2 — board is not LS1046A (sysfs paths absent)
 
 set -u
+
+if [ "${1:-}" = "--capability-json" ]; then
+    exec python3 - <<'PY'
+import glob, json
+from pathlib import Path
+
+job_rings = glob.glob("/sys/bus/platform/drivers/caam_jr/*.jr")
+crypto = Path("/proc/crypto")
+crypto_text = crypto.read_text(encoding="utf-8", errors="replace") if crypto.is_file() else ""
+available = bool(job_rings) and "caam" in crypto_text
+print(json.dumps({
+    "available": available,
+    "job_rings": len(job_rings),
+    "caam_algorithms": crypto_text.count("driver  : caam"),
+}, sort_keys=True))
+PY
+fi
 
 # ---------------------------------------------------------------------------
 # Colour escapes (TTY only). Same convention as fan-check / fdo-check.

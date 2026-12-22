@@ -1255,7 +1255,7 @@ Pre-allocate manip chains at install time; do not churn them at runtime
 
 FMPL CCSR base: `0x01AC0000`. 256 profiles, each a 64-byte entry in 16 KB
 PRAM (ECC-protected). Accessed indirectly via `FMPL_PAR` (Profile Access
-Register, offset `0x004`).
+Register, offset `0x08C`; LS1046A DPAA Reference Manual §5.11.4.14).
 
 ### 9.1 Policer registers
 
@@ -1264,8 +1264,8 @@ Register, offset `0x004`).
 | **FMPL_GCR** | `0x000` | `[31]` **EN** | Master enable. MUST be set (`plcr_enable_block()`) or ALL policer profiles are inert |
 | | | `[30]` **STEN** | Statistics enable. MUST be set for per-profile counters |
 | | | `[23:0]` DEFNIA | Default NIA for unmetered frames (standard NIA encoding, §5.1) |
-| **FMPL_PAR** | `0x004` | | Indirect access to 256 × 64 B PRAM entries |
-| **FMPL_PMR1–63** | `0x100+` | | Per-Port Metering Register: maps port N to profile ID |
+| **FMPL_PAR** | `0x08C` | | Indirect access to 256 × 64 B PRAM entries |
+| **FMPL_PMR1–63** | `0x204+4*(N-1)` | | Per-Port Metering Register: maps port N to profile ID |
 | **FMPL_DPMR** | `0x200+` | | Dual-Port Metering Register |
 
 `FMPL_GCR[EN]` and `FMPL_GCR[STEN]` are both clear at boot

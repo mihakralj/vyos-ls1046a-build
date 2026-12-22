@@ -48,6 +48,7 @@ def main():
     engage = function(pcd, "fman_pcd_fe_engage_profile")
     engage_locked = function(pcd, "__fman_pcd_fe_engage_profile_locked")
     arm = function(pcd, "__fman_pcd_fe_arm_engage")
+    workspace_del = function(pcd, "fman_pcd_fe_port_del")
     workspace_pre_kg = "err = fman_pcd_fe_port_set" in arm
     chain_start = pcd.index("static __maybe_unused int __fman_pcd_fe_build_vm_chain(")
     chain_end = pcd.index("static int fman_pcd_fe_retained_check(", chain_start)
@@ -103,6 +104,8 @@ def main():
     f310 = "F-310" in kg and "F-310" in pcd
     if f310:
         compile_flags.append("-DFMAN_F310=1")
+    if "spin_lock(&pcd->fe_stats_lock)" in workspace_del:
+        compile_flags.append("-DFMAN_F312=1")
     # F-311 (engage order): RCCB + first-port SYNC + CC_EN before the AC_CC
     # scheme; a failed scheme write keeps RCCB.
     f311 = "F-311" in kg
@@ -118,6 +121,8 @@ def main():
     # active TCP RSS punt and tears down miss_rss after verify_fe_detached.
     if "F-332" in kg and "F-332" in pcd:
         compile_flags.append("-DFMAN_F332=1")
+    if "F-352" in kg:
+        compile_flags.append("-DFMAN_F352=1")
     with tempfile.TemporaryDirectory(prefix="fman-disarm-") as tmp:
         tmp = Path(tmp)
         (tmp / "disarm_body.h").write_text(disarm)
@@ -126,9 +131,7 @@ def main():
             function(pcd, "fman_pcd_fe_disengage_prepared")
         )
         (tmp / "parser_body.h").write_text(parser)
-        (tmp / "workspace_disarm_body.h").write_text(
-            function(pcd, "fman_pcd_fe_port_del")
-        )
+        (tmp / "workspace_disarm_body.h").write_text(workspace_del)
         if f310:
             (tmp / "port_drain_body.h").write_text(
                 function(pcd, "fman_pcd_fe_port_drain")

@@ -874,7 +874,9 @@ int main(void)
 #define REFUSE(base, change) do { struct xfrm_state x = base; x.change; assert(fdo_xfrm_params(&x, &p) == -EOPNOTSUPP); } while (0)
 	REFUSE(out, xso.type = XFRM_DEV_OFFLOAD_CRYPTO); REFUSE(out, xso.dir = XFRM_DEV_OFFLOAD_FWD);
 	REFUSE(out, xso.flags = XFRM_DEV_OFFLOAD_FLAG_ACQ); REFUSE(out, id.proto = IPPROTO_AH);
-	REFUSE(out, props.mode = XFRM_MODE_TRANSPORT); REFUSE(out, props.family = AF_UNIX);
+	REFUSE(out, props.mode = XFRM_MODE_TRANSPORT);
+	REFUSE(in, props.mode = XFRM_MODE_TRANSPORT);
+	REFUSE(out, props.mode = XFRM_MODE_BEET); REFUSE(out, props.family = AF_UNIX);
 	REFUSE(out, inner_mode.family = AF_UNSPEC); REFUSE(out, ealg = NULL);
 	{
 		static const __be32 v6_src[4] = { 0x00100120, 0, 0, 0x01000000 };
@@ -919,7 +921,11 @@ int main(void)
 		bad_natt.encap_type = UDP_ENCAP_ESPINUDP_NON_IKE; REFUSE(out, encap = &bad_natt);
 		bad_natt = good_natt; bad_natt.encap_sport = 0; REFUSE(out, encap = &bad_natt);
 		bad_natt = good_natt; bad_natt.encap_dport = 0; REFUSE(out, encap = &bad_natt);
-		REFUSE(out, props.mode = XFRM_MODE_TRANSPORT);
+		{
+			struct xfrm_state transport = out;
+			transport.props.mode = XFRM_MODE_TRANSPORT;
+			assert(fdo_xfrm_params(&transport, &p) == -EOPNOTSUPP);
+		}
 		out.encap = NULL;
 	}
 	REFUSE(out, calg = &p);
@@ -1084,6 +1090,7 @@ enum { XFRM_STATE_VALID = 1 };
 #define CAAM_ESP_HEADROOM 128
 #define STEER_BUF_SIZE 2048
 #define FDO_FE_KEY_SIZE_G4_ESP 49
+#define U32_MAX UINT32_MAX
 #define READ_ONCE(x) (x)
 #define rcu_read_lock() ((void)0)
 #define rcu_read_unlock() ((void)0)
@@ -1162,6 +1169,7 @@ struct fdo_xfrm_sa {
 	struct fdo_xfrm_sa *next;
 	struct caam_esp_sa *sec;
 	u64 id;
+	u32 pcpu_num;
 	bool outer_v6;
 	bool natt;
 	__be16 sport, dport;
@@ -1470,7 +1478,9 @@ def test_every_ipsec_record_names_the_sa_queue_or_fails():
     insert = re.search(r"^static int fdo_fe_flow_insert\([^;{]*\)\n\{.*?^}\n", text, re.M | re.S).group()
     check = insert.index("if (key->xfrm_id)")
     assert insert.rindex("fdo_hw_tx_fqid_live_locked") < check < insert.index("fdo_fe_flow_publish(")
-    assert insert.index("action.vlan_flags = key->vlan_edit_flags;") < insert.index("action.vlan_flags |= FMAN_PCD_VLANF_FRAG_DISABLE;")
+    assert insert.index(
+        "action.vlan_flags = key->vlan_edit_flags & FDO_VLANF_HW_MASK;"
+    ) < insert.index("action.vlan_flags |= FMAN_PCD_VLANF_FRAG_DISABLE;")
     assert "action.tx_fqid =" not in insert[check:]
     assert re.search(r"fdo_xfrm_flow_fqid\(key->xfrm_id, key->port_id, &action\.tx_fqid\);\s*"
                      r"if \(rc\) \{\s*fdo_hw_flow_publish_end\(guard\);\s*return rc;", insert[check:])
@@ -1772,6 +1782,7 @@ struct netlink_ext_ack {{ int dummy; }};
 struct xfrm_state {{
     struct {{ __be32 spi; union {{ __be32 a4; __be32 a6[4]; }} daddr; }} id;
     struct {{ u16 family; }} props;
+    u32 if_id, pcpu_num;
     struct {{ u8 flags; unsigned long offload_handle; }} xso;
 }};
 struct caam_esp_params {{ bool encap, outer_v6, natt; const char *cipher; unsigned int icv_len; u8 inner_family; __be16 sport, dport; __be32 saddr, daddr, saddr6[4], daddr6[4], spi; }};
@@ -1823,6 +1834,7 @@ struct fdo_xfrm_sa {{
     struct xfrm_state *x;
     struct net_device *dev;
     u64 id;
+    u32 if_id, pcpu_num;
     bool encap, outer_v6, natt;
     bool out_steered;
     bool out_esp_record_live;
@@ -2844,7 +2856,7 @@ struct xfrm_state {{
     struct {{ __be32 spi; union {{ __be32 a4; __be32 a6[4]; }} daddr; }} id;
     struct {{ u16 family; u8 flags; union {{ __be32 a4; __be32 a6[4]; }} saddr; }} props;
     struct {{ u64 soft_byte_limit, hard_byte_limit, soft_packet_limit, hard_packet_limit; }} lft;
-    u32 if_id;
+    u32 if_id, pcpu_num;
     struct {{ u8 flags; unsigned long offload_handle; }} xso;
     __be16 test_sport, test_dport;
 }};
@@ -2903,6 +2915,7 @@ struct fdo_xfrm_sa {{
     struct xfrm_state *x;
     struct net_device *dev;
     u64 id;
+    u32 if_id, pcpu_num;
     bool encap, outer_v6, natt, out_steered, out_esp_record_live, in_steered, esp_record_live, to_cp_retained;
     u8 family, inner_family, wan_port, esp_class_idx, oh_esp_class_idx, natt_in_table_idx, natt_in_slot;
     u16 vlan_tag, esp_oh, oh_esp_mtu;

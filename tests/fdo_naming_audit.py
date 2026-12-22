@@ -339,6 +339,8 @@ def classify_hit(rel: str, line: str, token: str, full_text: str, phase: int) ->
         return "preserved_historical"
     if rel == "data/vyos-build-010-persist-chroot.patch" and "ask-modules" in line:
         return "preserved_historical"
+    if rel == "LICENSING.md" and "imported ASK test snapshot" in line:
+        return "preserved_historical"
     if "ask20@vyos-ls1046a-build" in line or low == "ask20":
         return "preserved_historical"
     if "formerly ASK2" in line or "ASK2 in this historical record" in line or "plans/archive/" in line:
@@ -397,6 +399,11 @@ def classify_hit(rel: str, line: str, token: str, full_text: str, phase: int) ->
 
     # 3. NXP / Mono ASK & legacy chroot guards
     if low in NXP_MONO_TOKENS or low.startswith(NXP_MONO_PREFIXES):
+        return "nxp_mono_ask"
+    if (
+        rel == "specs/w3-2-qinq-8021ad-spec.md"
+        and "we-are-mono/ASK:" in line
+    ):
         return "nxp_mono_ask"
     if (
         "/proc/ASK" in line

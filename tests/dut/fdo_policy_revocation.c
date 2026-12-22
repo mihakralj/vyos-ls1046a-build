@@ -140,6 +140,10 @@ static bool nf_flow_dst_check(struct flow_offload_tuple *t)
 }
 
 struct fdo_flow_key { u8 l3_proto; u32 nh_ifindex; u8 nh_ip[16]; };
+static u8 fdo_flow_key_nh_family(const struct fdo_flow_key *key)
+{
+	return key->l3_proto;
+}
 struct fdo_flow {
 	u64 cookie;
 	u64 fe_token;

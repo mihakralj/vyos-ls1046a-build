@@ -29,6 +29,7 @@ typedef uint64_t u64;
 #define FDO_BRIDGE_ACT_SAME 0
 #define FDO_BRIDGE_ACT_POP 1
 #define FDO_BRIDGE_ACT_PUSH 2
+#define VLAN_HLEN 4
 #define SWITCHDEV_FDB_OFFLOADED 1
 #define SWITCHDEV_FDB_ADD_TO_BRIDGE 2
 #define pr_warn_ratelimited(...) ((void)0)
@@ -180,7 +181,7 @@ static u8 flow_action = FDO_BRIDGE_ACT_POP;
 static int add_result, adds, delete_result, deletes;
 static bool live_present;
 static u8 live_key[FMAN_PCD_FE_L2_DA_KEY_SIZE];
-static u64 live_token, live_pkts, next_token = 1;
+static u64 live_token, live_pkts, live_bytes, next_token = 1;
 
 static void set_live_record(const u8 *key, u64 token)
 {
@@ -301,7 +302,7 @@ static int fman_pcd_fe_flow_get_stats_identified(struct fman *fm, u8 port,
 	if (live_token != token)
 		return -ESTALE;
 	*pkts = live_pkts;
-	*bytes = 0;
+	*bytes = live_bytes;
 	*ts = 0;
 	return 0;
 }
@@ -369,6 +370,11 @@ static bool fdo_bridge_flow_ok(int bridge, int in, int out, const u8 *key,
 	*fqid = 9;
 	*act = flow_action;
 	return flow_valid && fdo_bridge_offload;
+}
+
+static void fdo_port_stats_add(int ifindex, u64 rx_packets, u64 rx_bytes,
+			      u64 tx_packets, u64 tx_bytes)
+{
 }
 
 #include "bridge_delete.h"
@@ -689,16 +695,17 @@ int main(void)
 	assert(fdo_hw_l2_record(0x10, key, 9, 1, 4, 77, 5, true) == -EOPNOTSUPP);
 	assert(fdo_hw_l2_record(0x10, key, 9, 1, 4, 77, 6, true) == -EOPNOTSUPP);
 	assert(adds == before_adds && !l2_fq_users);
-	u64 packets = 999;
-	assert(fdo_hw_l2_record_hits(0x10, key, 0, &packets) == -EINVAL);
+	u64 packets = 999, bytes = 999;
+	assert(fdo_hw_l2_record_hits(0x10, key, 0, &packets, &bytes) == -EINVAL);
 	jiffies = 10;
 	fdo_bridge_admit_key(&bridge_dev, &in, 3, key);
 	r = fdo_bridge_rec_find(0x10, key);
 	assert(r && r->fe_token == 2001 && live_token == r->fe_token);
 	live_pkts = 7;
+	live_bytes = 700;
 	jiffies = 20;
 	fdo_bridge_age_fn(NULL);
-	assert(r->pkts == 7 && r->last_hit == 20);
+	assert(r->pkts == 7 && r->bytes == 700 && r->last_hit == 20);
 
 	/* Legacy key-only publishers cannot replace a tokenized bridge record. */
 	struct fman_pcd_fe_flow_action action = { .owner_token = 0 };
@@ -710,13 +717,14 @@ int main(void)
 	assert(!fman_pcd_fe_flow_add(&fman, 0x10, &action));
 	mutex_unlock(&hardware.lock);
 	live_pkts = 99;
+	live_bytes = 9900;
 	jiffies = 30;
 	before = deletes;
 	fdo_bridge_age_fn(NULL);
-	assert(r->pkts == 7 && r->last_hit == 20 && r->unsettled);
+	assert(r->pkts == 7 && r->bytes == 700 && r->last_hit == 20 && r->unsettled);
 	assert(deletes == before && live_present && releases == 2);
-	assert(fdo_hw_l2_record_hits(0x10, key, r->fe_token, &packets) == -ESTALE);
-	assert(packets == 999);
+	assert(fdo_hw_l2_record_hits(0x10, key, r->fe_token, &packets, &bytes) == -ESTALE);
+	assert(packets == 999 && bytes == 999);
 	assert(live_token == action.owner_token);
 	fdo_bridge_forget_port(0x10);
 	fdo_bridge_rec_del(r);

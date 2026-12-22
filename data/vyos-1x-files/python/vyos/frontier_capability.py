@@ -128,6 +128,8 @@ def build_fdo_port(
     counters: Optional[Mapping[str, int]] = None,
     raw_fallbacks: Optional[Mapping[str, int]] = None,
     vpp_owned: bool = False,
+    vpp_running: bool = True,
+    caam_live: bool = True,
     blocked_reason: Optional[str] = None,
     degraded_reason: Optional[str] = None,
     active_features: Optional[Iterable[str]] = None,
@@ -145,6 +147,7 @@ def build_fdo_port(
             max_offload_mtu=1766,
             counters=counters,
             raw_fallbacks=raw_fallbacks,
+            degraded_reason=None if vpp_running else "vpp-not-running",
         )
 
     engaged = bool(fams)
@@ -178,7 +181,11 @@ def build_fdo_port(
         "vlan_qinq": "unsupported",
         "pppoe": _feat("pppoe", True, "pppoe_offload"),
         "bridge_l2": _feat("bridge_l2", True, "bridge_offload"),
-        "ipsec_esp": _feat("ipsec_esp", True, "ipsec"),
+        "ipsec_esp": (
+            _feat("ipsec_esp", caam_live, "ipsec")
+            if caam_live
+            else "unsupported"
+        ),
         "wireguard_fp": "active" if "wireguard_fp" in act else ("blocked" if blocked_reason else "idle"),
         "qos_ceetm": "active" if "qos_ceetm" in act else ("blocked" if blocked_reason else "idle"),
         "multicast": "unsupported",

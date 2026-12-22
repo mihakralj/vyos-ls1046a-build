@@ -47,11 +47,24 @@ def _base_tree() -> Path:
     env = os.environ.get("KERNEL_TREE")
     if env:
         return Path(env)
-    for rel in ("work/linux-6.18.67", "work/replay-7.4-rc6/linux-7.4-rc6",
+    for rel in ("work/assembled/linux", "work/linux-6.18.67",
+                "work/replay-7.4-rc6/linux-7.4-rc6",
                 "work/linux-roundtrip", "work/linux-roundtrip-7.4"):
         cand = ROOT / rel
-        if (cand / "drivers/net/ethernet/freescale/fman/fman_pcd.c").is_file():
-            return cand
+        pcd = cand / "drivers/net/ethernet/freescale/fman/fman_pcd.c"
+        hdr = cand / "include/linux/fsl/fman_pcd.h"
+        kg = cand / "drivers/net/ethernet/freescale/fman/fman_pcd_kg.c"
+        if not (pcd.is_file() and hdr.is_file() and kg.is_file()):
+            continue
+        pcd_text, hdr_text, kg_text = pcd.read_text(), hdr.read_text(), kg.read_text()
+        if "F-342" in pcd_text and "F-342 (W1-6a)" not in hdr_text:
+            continue
+        if ("F-343" in pcd_text and
+                "FMAN_PCD_VLANF_NATT_INBOUND" not in hdr_text):
+            continue
+        if "F-323-KG-END" not in kg_text and "F-343" not in pcd_text:
+            continue
+        return cand
     if pytest is not None:
         pytest.skip("no kernel source tree available; set KERNEL_TREE")
     raise RuntimeError("no kernel source tree available; set KERNEL_TREE")
@@ -59,25 +72,28 @@ def _base_tree() -> Path:
 
 def _stage_patched_tree(tmp_path: Path) -> Path:
     base = _base_tree()
-    plcr_path = base / "drivers/net/ethernet/freescale/fman/fman_pcd_plcr.c"
-    if (plcr_path.is_file() and
-            "F-344" in _read(base, "drivers/net/ethernet/freescale/fman/fman_pcd.c") and
-            "FMAN_PLCR_PKT_DIV" in plcr_path.read_text()):
-        return base
+    pcd = _read(base, "drivers/net/ethernet/freescale/fman/fman_pcd.c")
+    plcr_source = (base / "drivers/net/ethernet/freescale/fman/"
+                   "fman_pcd_plcr.c").read_text()
+    if "F-344" in pcd and "uncertain;" not in plcr_source:
+        reason = "staged kernel predates the current F-344 PLCR fixup; set KERNEL_TREE to a current CI-staged tree"
+        if pytest is not None:
+            pytest.skip(reason)
+        raise RuntimeError(reason)
     for rel in FMAN_FILES:
         src = base / rel
         if src.is_file():
             dst = tmp_path / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
-    # Seed F_329/F_344 fman_pcd_plcr.c if the base tree predates it.
+    # Reapply the canonical PLCR source so this harness covers its current
+    # teardown logic even when the staged tree predates the latest fixup edits.
     staged_plcr = tmp_path / "drivers/net/ethernet/freescale/fman/fman_pcd_plcr.c"
-    if not staged_plcr.is_file() or "fman_pcd_plcr_read_counters" not in staged_plcr.read_text():
-        staged_plcr.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(
-            ROOT / "kernel/common/files/drivers/net/ethernet/freescale/fman/fman_pcd_plcr.c",
-            staged_plcr,
-        )
+    staged_plcr.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(
+        ROOT / "kernel/common/files/drivers/net/ethernet/freescale/fman/fman_pcd_plcr.c",
+        staged_plcr,
+    )
     for marker, script in (
         ("F-339", "F_339.py"),
         ("F-342", "F_342.py"),
@@ -105,6 +121,114 @@ def _run_c(tmp_path: Path, name: str, code: str) -> None:
     subprocess.run([str(exe)], check=True)
 
 
+def _extract_c_function(source: str, signature: str) -> str:
+    start = source.index(signature)
+    brace = source.index("{", start)
+    depth = 0
+    for pos in range(brace, len(source)):
+        if source[pos] == "{":
+            depth += 1
+        elif source[pos] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start:pos + 1]
+    raise AssertionError(f"unterminated function: {signature}")
+
+
+def test_plcr_destroy_all_retains_uncertain_profiles(tmp_path):
+    plcr = (ROOT / "kernel/common/files/drivers/net/ethernet/freescale/fman/"
+            "fman_pcd_plcr.c").read_text()
+    remove = _extract_c_function(plcr, "static int plcr_remove_profile_locked(")
+    destroy_all = _extract_c_function(plcr, "void fman_pcd_plcr_destroy_all(")
+    code = f"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdlib.h>
+struct list_head {{ struct list_head *next, *prev; }};
+struct mutex {{ int unused; }};
+struct fman_pcd;
+struct fman_pcd_plcr_profile {{
+    struct list_head node;
+    struct fman_pcd *pcd;
+    unsigned char port_id, profile_id;
+    bool pmr_mapped, uncertain;
+}};
+struct fman_pcd {{ struct mutex lock; struct list_head profiles; }};
+static bool fail_invalidation;
+static unsigned int cleared_windows;
+static void INIT_LIST_HEAD(struct list_head *head)
+{{ head->next = head; head->prev = head; }}
+static void list_add_tail(struct list_head *node, struct list_head *head)
+{{
+    node->prev = head->prev;
+    node->next = head;
+    head->prev->next = node;
+    head->prev = node;
+}}
+static void list_del(struct list_head *node)
+{{
+    node->next->prev = node->prev;
+    node->prev->next = node->next;
+}}
+#define container_of(ptr, type, member) \\
+    ((type *)((char *)(ptr) - offsetof(type, member)))
+#define list_entry(ptr, type, member) container_of(ptr, type, member)
+#define list_for_each_entry_safe(pos, next_pos, head, member) \\
+    for (pos = list_entry((head)->next, __typeof__(*pos), member), \\
+         next_pos = list_entry(pos->member.next, __typeof__(*pos), member); \\
+         &pos->member != (head); \\
+         pos = next_pos, \\
+         next_pos = list_entry(next_pos->member.next, __typeof__(*next_pos), member))
+#define mutex_lock(lock) ((void)(lock))
+#define mutex_unlock(lock) ((void)(lock))
+#define pr_err_ratelimited(...) ((void)0)
+static struct mutex *fman_pcd_get_lock(struct fman_pcd *pcd)
+{{ return &pcd->lock; }}
+static struct list_head *fman_pcd_get_plcr_list(struct fman_pcd *pcd)
+{{ return &pcd->profiles; }}
+static void plcr_clear_port_window(struct fman_pcd *pcd, unsigned char port_id)
+{{ (void)pcd; (void)port_id; cleared_windows++; }}
+static int plcr_invalidate_profile(struct fman_pcd *pcd, unsigned char profile_id)
+{{ (void)pcd; (void)profile_id; return fail_invalidation ? -5 : 0; }}
+#define kfree(ptr) free(ptr)
+{remove}
+{destroy_all}
+static unsigned int profile_count(struct list_head *head)
+{{
+    unsigned int count = 0;
+    struct list_head *node;
+    for (node = head->next; node != head; node = node->next)
+        count++;
+    return count;
+}}
+int main(void)
+{{
+    struct fman_pcd pcd = {{0}};
+    struct fman_pcd_plcr_profile *first = calloc(1, sizeof(*first));
+    struct fman_pcd_plcr_profile *second = calloc(1, sizeof(*second));
+    assert(first && second);
+    INIT_LIST_HEAD(&pcd.profiles);
+    first->profile_id = 240; first->port_id = 16; first->pmr_mapped = true;
+    second->profile_id = 241; second->port_id = 17; second->pmr_mapped = true;
+    list_add_tail(&first->node, &pcd.profiles);
+    list_add_tail(&second->node, &pcd.profiles);
+    fail_invalidation = true;
+    fman_pcd_plcr_destroy_all(&pcd);
+    assert(profile_count(&pcd.profiles) == 2);
+    assert(first->uncertain && second->uncertain);
+    assert(!first->pmr_mapped && !second->pmr_mapped);
+    assert(cleared_windows == 2);
+    fail_invalidation = false;
+    fman_pcd_plcr_destroy_all(&pcd);
+    assert(profile_count(&pcd.profiles) == 0);
+    assert(cleared_windows == 2);
+    return 0;
+}}
+"""
+    _run_c(tmp_path, "test_plcr_destroy_all", code)
+
+
 def check_headers_and_sources(root: Path) -> None:
     hdr = _read(root, "include/linux/fsl/fman_pcd.h")
     assert "#define FMAN_PCD_PLCR_SEC_PROFILE_ID\t254" in hdr
@@ -120,7 +244,6 @@ def check_headers_and_sources(root: Path) -> None:
     assert "#define FMAN_PLCR_MAX_PKT_BURST\t\t2048U" in plcr
     assert "if (hw->pkt_mode)" in plcr
     assert "if (!hw->no_pmr)" in plcr
-    assert "if (!p->no_pmr)" in plcr
 
     pcd = _read(root, "drivers/net/ethernet/freescale/fman/fman_pcd.c")
     assert ".sec_plcr_pp_no = action->sec_plcr_pp_no," in pcd
@@ -165,6 +288,8 @@ typedef uint64_t u64;
 #define GFP_KERNEL 0
 #define container_of(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type, member)))
 #define cpu_relax() ((void)0)
+#define udelay(us) ((void)(us))
+#define pr_err_ratelimited(...) ((void)0)
 #define spin_lock_irqsave(l, f) ((void)(l), (f) = 0)
 #define spin_unlock_irqrestore(l, f) ((void)(l), (void)(f))
 #define DEFINE_SPINLOCK(name) int name = 0
@@ -213,6 +338,8 @@ static u8 sim_ccsr[0x000C1000u];
 static u32 sim_profiles[256][16];
 static u32 sim_pmr_writes[64];
 static u32 sim_g_cnt[256], sim_y_cnt[256], sim_r_cnt[256];
+static unsigned int sim_par_reads, sim_window_writes;
+static bool sim_stall, sim_drop_commit;
 
 static struct fman *fman_pcd_get_fman(struct fman_pcd *p) {{ return p->fman; }}
 static struct mutex *fman_pcd_get_lock(struct fman_pcd *p) {{ return &p->lock; }}
@@ -223,6 +350,8 @@ static u32 ioread32be(const void *addr) {{
     assert(off + 4 <= sizeof(sim_ccsr));
     u32 val;
     memcpy(&val, addr, 4);
+    if (off == 0x000C008Cu && (val & 0x80000000u))
+        assert(++sim_par_reads <= 1000);
     return val;
 }}
 
@@ -234,14 +363,22 @@ static void iowrite32be(u32 val, void *addr) {{
         size_t idx = (off - 0x000C0204u) / 4;
         sim_pmr_writes[idx]++;
     }}
+    if (off >= 0x000C0090u && off <= 0x000C00CCu)
+        sim_window_writes++;
     if (off == 0x000C008Cu && (val & 0x80000000u)) {{
+        sim_par_reads = 0;
         u8 pid = (u8)((val >> 16) & 0xff);
         u16 sel = (u16)(val & 0xffff);
+        if (sim_stall)
+            return;
         if (val & 0x40000000u) {{
+            for (int w = 0; w < 16; w++)
+                if (sel & (1u << (15 - w)))
+                    memcpy(sim_ccsr + 0x000C0090u + w * 4, &sim_profiles[pid][w], 4);
             if (sel & 0x0010u) memcpy(sim_ccsr + 0x000C00BCu, &sim_g_cnt[pid], 4);
             if (sel & 0x0008u) memcpy(sim_ccsr + 0x000C00C0u, &sim_y_cnt[pid], 4);
             if (sel & 0x0004u) memcpy(sim_ccsr + 0x000C00C4u, &sim_r_cnt[pid], 4);
-        }} else {{
+        }} else if (!sim_drop_commit) {{
             for (int w = 0; w < 16; w++) {{
                 if (sel & (1u << (15 - w)))
                     memcpy(&sim_profiles[pid][w], sim_ccsr + 0x000C0090u + w * 4, 4);
@@ -337,9 +474,67 @@ int main(void) {{
     assert(g == 1000 && y == 50 && r == 7);
     assert(fman_pcd_plcr_read_counters(&pcd, 0x10, 254, &g, &y, &r) == -ENOENT);
 
-    /* 5. Destroy SEC no_pmr profile: leaves F-329 PMR untouched; destroy_all clears F-329 PMR. */
+    /* A stuck command must not clobber a later caller's shared window. */
+    sim_stall = true;
+    unsigned int pmr_writes = sim_pmr_writes[0x11 - 1];
+    assert(fman_pcd_plcr_install(&pcd, 0x11, 0x11, &f329) == -EUCLEAN);
+    assert(sim_pmr_writes[0x11 - 1] == pmr_writes);
+    unsigned int window_writes = sim_window_writes;
+    sim_par_reads = 0;
+    assert(fman_pcd_plcr_install(&pcd, 0x12, 0x12, &f329) == -EBUSY);
+    assert(sim_window_writes == window_writes);
+    g = 123;
+    sim_par_reads = 0;
+    assert(fman_pcd_plcr_read_counters(&pcd, 0, 254, &g, NULL, NULL) == -EBUSY);
+    assert(g == 123);
+    sim_stall = false;
+    iowrite32be(0, sim_ccsr + 0x000C008Cu);
+    assert(fman_pcd_plcr_install(&pcd, 0x12, 0x11, &f329) == -EBUSY);
+    fman_pcd_plcr_destroy(&pcd, 0x11, 0x11);
+    assert(fman_pcd_plcr_install(&pcd, 0x12, 0x11, &sec) == 0);
+
+    /* GO completion alone is not proof of commit or invalidation. */
+    sim_drop_commit = true;
+    assert(fman_pcd_plcr_install(&pcd, 0x13, 0x13, &f329) == -EUCLEAN);
+    assert(sim_pmr_writes[0x13 - 1] == 0);
+    fman_pcd_plcr_destroy(&pcd, 0x12, 0x11);
+    assert(sim_profiles[0x11][0] & FMAN_PLCR_PEMODE_PI);
+    assert(fman_pcd_plcr_install(&pcd, 0x13, 0x11, &sec) == -EBUSY);
+    sim_drop_commit = false;
+    fman_pcd_plcr_destroy(&pcd, 0x12, 0x11);
+    assert(!(sim_profiles[0x11][0] & FMAN_PLCR_PEMODE_PI));
+    fman_pcd_plcr_destroy(&pcd, 0x13, 0x13);
+
+#ifdef FMAN_PCD_PLCR_PUNT_PROFILE_BASE
+    u8 slots[FMAN_PCD_PLCR_PUNT_PROFILE_COUNT], slot;
+    struct fman_pcd_plcr_hw_profile punt = sec;
+    punt.next_nia = 0x0048011FU;
+    for (unsigned int i = 0; i < sizeof(slots); i++)
+        assert(fman_pcd_plcr_alloc_punt(&pcd, 0x10 + i, &punt, &slots[i]) == 0);
+    assert(fman_pcd_plcr_alloc_punt(&pcd, 0x20, &punt, &slot) == -ENOSPC && !slot);
+    slot = slots[0];
+    assert(fman_pcd_plcr_install(&pcd, 0x10, slot, &punt) == -EPERM);
+    assert(fman_pcd_plcr_update_next_nia(&pcd, 0x10, slot, 0x0048011EU) == -EPERM);
+    fman_pcd_plcr_destroy(&pcd, 0x10, slot);
+    assert(sim_profiles[slot][0] & FMAN_PLCR_PEMODE_PI);
+    assert(sim_profiles[slot][1] == (FMAN_PLCR_NIA_VALID | punt.next_nia));
+    assert(fman_pcd_plcr_destroy_punt(&pcd, 0x10, slot) == 0);
+    assert(fman_pcd_plcr_alloc_punt(&pcd, 0x20, &punt, &slots[0]) == 0);
+    assert(slots[0] == slot && sim_pmr_writes[0x10 - 1] == 1);
+#endif
+
+    /* Failed invalidation keeps uncertain profiles owned and unavailable cross-port. */
+    assert(fman_pcd_plcr_install(&pcd, 0x14, 0x14, &f329) == 0);
+    sim_drop_commit = true;
+    fman_pcd_plcr_destroy_all(&pcd);
+    struct fman_pcd_plcr_profile *uncertain = plcr_find_slot_locked(&pcd, 0x14);
+    assert(uncertain && uncertain->uncertain);
+    assert(fman_pcd_plcr_install(&pcd, 0x15, 0x14, &f329) == -EBUSY);
+    sim_drop_commit = false;
+
+    /* 6. Destroy SEC no_pmr profile: leaves F-329 PMR untouched; destroy_all clears F-329 PMR. */
     fman_pcd_plcr_destroy(&pcd, 0, 254);
-    assert(sim_pmr_writes[0x10 - 1] == 1);
+    assert(sim_pmr_writes[0x10 - 1] == 2);
     assert(!(sim_profiles[254][0] & FMAN_PLCR_PEMODE_PI));
     assert(fman_pcd_plcr_install(&pcd, 0, 254, &sec) == 0);
     fman_pcd_plcr_destroy_all(&pcd);
@@ -347,6 +542,42 @@ int main(void) {{
     assert(ioread32be(sim_ccsr + 0x000C0204u + (0x10 - 1) * 4) == 0);
     assert(list_empty(&pcd.plcr_list));
     assert(!pcd.lock.held);
+
+#ifdef FMAN_PCD_PLCR_PUNT_PROFILE_BASE
+    /* A failed same-slot replacement must not leave the old PMR active. */
+    struct fman_pcd_plcr_hw_profile replacement = f329;
+    u32 *pmr16 = (u32 *)(sim_ccsr + 0x000C0204u + (0x16 - 1) * 4);
+    assert(fman_pcd_plcr_install(&pcd, 0x16, 0x16, &f329) == 0);
+    replacement.next_nia = 0x00480201u;
+    sim_drop_commit = true;
+    unsigned int pmr16_writes = sim_pmr_writes[0x16 - 1];
+    assert(fman_pcd_plcr_install(&pcd, 0x16, 0x16, &replacement) == -EUCLEAN);
+    sim_drop_commit = false;
+    assert(*pmr16 == 0);
+    assert(sim_pmr_writes[0x16 - 1] == pmr16_writes + 1);
+    unsigned int profile_window_writes_before = sim_window_writes;
+    unsigned int pmr_writes_before_retry = sim_pmr_writes[0x16 - 1];
+    assert(fman_pcd_plcr_install(&pcd, 0x16, 0x16, &f329) == -EUCLEAN);
+    assert(sim_window_writes == profile_window_writes_before);
+    assert(sim_pmr_writes[0x16 - 1] == pmr_writes_before_retry);
+    fman_pcd_plcr_destroy(&pcd, 0x16, 0x16);
+    assert(*pmr16 == 0);
+
+    /* Retiring an uncertain slot must preserve a different current PMR owner. */
+    u32 *pmr17 = (u32 *)(sim_ccsr + 0x000C0204u + (0x17 - 1) * 4);
+    assert(fman_pcd_plcr_install(&pcd, 0x17, 0x17, &f329) == 0);
+    iowrite32be(FMAN_PLCR_PMR_V | 0x18u, pmr17);
+    replacement = f329;
+    replacement.next_nia = 0x00480201u;
+    sim_drop_commit = true;
+    assert(fman_pcd_plcr_install(&pcd, 0x17, 0x17, &replacement) == -EUCLEAN);
+    sim_drop_commit = false;
+    assert(*pmr17 == (FMAN_PLCR_PMR_V | 0x18u));
+    fman_pcd_plcr_destroy(&pcd, 0x17, 0x17);
+    assert(*pmr17 == (FMAN_PLCR_PMR_V | 0x18u));
+    iowrite32be(0, pmr17);
+    assert(list_empty(&pcd.plcr_list));
+#endif
     return 0;
 }}
 """

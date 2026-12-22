@@ -115,9 +115,16 @@ static int __fman_pcd_fe_build_vm_chain(struct fman_pcd *pcd)
 static int fman_pcd_fe_port_set(struct fman_pcd *pcd, u8 id);
 static void fman_pcd_fe_fault_arm(struct fman_pcd *pcd, u8 id,
 				  bool kg_programming_started);
+#ifdef FMAN_F352
+struct fman_pcd_plcr_hw_profile;
+#endif
 static int __fman_pcd_fe_arm_engage(struct fman_pcd *pcd, unsigned int id,
 				    unsigned long enter, unsigned int miss,
-				    u32 ekfc)
+				    u32 ekfc
+#ifdef FMAN_F352
+				    , const struct fman_pcd_plcr_hw_profile *punt
+#endif
+)
 {
 	assert_locked(pcd);
 	if (pause_arm) {

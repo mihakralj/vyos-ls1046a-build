@@ -158,6 +158,21 @@ static int fman_pcd_fe_node_set_miss_kg(struct fman_pcd *pcd, u32 node, u8 rss_s
 }
 #endif
 
+#ifdef FMAN_F352
+struct fman_pcd_plcr_hw_profile;
+static int fman_pcd_fe_prepare_punt(struct fman_pcd *pcd, u8 port, u32 node, u8 sid,
+				    const struct fman_pcd_plcr_hw_profile *punt, bool *unowned)
+{
+	assert(!"unexpected punt profile in unpoliced arm");
+	return -EINVAL;
+}
+static int fman_port_wait_rx_idle(struct fman_port *port)
+{
+	assert(!"unexpected punt rollback in unpoliced arm");
+	return -EINVAL;
+}
+#endif
+
 #include "kg_arm_full.h"
 
 static struct fman_keygen kg;
@@ -191,7 +206,11 @@ static int arm(bool *started, u8 *saved)
 {
 	*started = false;
 	*saved = 0xff;
-	return fman_pcd_kg_port_arm_fe(&pcd, PORT, NODE, saved, 0x801C0006, started);
+	return fman_pcd_kg_port_arm_fe(&pcd, PORT, NODE, saved, 0x801C0006, started
+#ifdef FMAN_F352
+				       , NULL
+#endif
+	);
 }
 
 int main(void)
