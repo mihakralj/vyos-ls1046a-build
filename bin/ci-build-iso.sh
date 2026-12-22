@@ -337,6 +337,8 @@ python3 "$GITHUB_WORKSPACE/bin/ci-verify-iso-manifest.py" \
   --prefix "${IMAGE_NAME}" \
   --workspace "$GITHUB_WORKSPACE" \
   --build-version "${BUILD_VERSION:-}" \
+  --kunit "${KUNIT:-false}" \
+  --kasan "${KASAN:-false}" \
   --board "${BOARD_ID}"
 
 # T-OA-B7: Sign the release manifest alongside the ISO

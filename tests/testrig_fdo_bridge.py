@@ -23,7 +23,7 @@ def _load_matrix_table():
 
 
 FAKE_SSH_PY = r'''
-import json, os, re, sys
+import json, os, re, shlex, sys
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -156,7 +156,10 @@ if host == "test@dut":
 
 if host in ("test@gen1", "test@gen2"):
     g = "g1" if host == "test@gen1" else "g2"
-    if f"cat /sys/class/net/{os.environ['GEN_IF']}/mtu" in cmd:
+    gen_if = os.environ.get("GEN_IF_NS") if os.environ.get("RIG_NS") else os.environ["GEN_IF"]
+    if " bash -c " in cmd:
+        cmd = shlex.split(cmd)[-1]
+    if f"cat /sys/class/net/{gen_if}/mtu" in cmd:
         print(state["gen_mtu"][g])
         sys.exit(0)
     if "ip -o addr show dev" in cmd:
@@ -179,11 +182,14 @@ if host in ("test@gen1", "test@gen2"):
         if state.get("port_busy"):
             print("LISTEN 0 128 0.0.0.0:5277 0.0.0.0:*")
         sys.exit(0)
-    if "pkill -f" in cmd:
+    if "python3 - remove /tmp/wgrig-srv-" in cmd:
         state["iperf_srv"] = False
         save()
         sys.exit(0)
-    if "iperf3 -s -p 5277" in cmd:
+    if "python3 - identity /tmp/wgrig-srv-" in cmd:
+        print("1234:5678:5277")
+        sys.exit(0)
+    if "python3 - start /tmp/wgrig-srv-" in cmd:
         state["iperf_srv"] = True
         save()
         sys.exit(0)
@@ -235,6 +241,8 @@ def rig(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     shutil.copy(ROOT / "bin/testrig-env.sh", bindir / "testrig-env.sh")
+    for helper in ("testrig-wg-resource.sh", "testrig-wg-server.py", "testrig-wgfp-stop.py"):
+        shutil.copy(ROOT / "bin" / helper, bindir / helper)
     source = (ROOT / "bin/testrig-fdo-bridge.sh").read_text().replace(
         "/tmp/testrig-dut2-battery.lock", str(tmp_path / "dut2-battery.lock"),
     )
@@ -382,9 +390,10 @@ def test_preflight_refuses_premastered_port(rig):
     assert "master" in res.stderr.lower()
 
 
-def test_run_1500_only_emits_matrix_csv_and_restores_without_destructive_dut_ops(rig):
+@pytest.mark.parametrize("namespace", ["", "n106"])
+def test_run_1500_only_emits_matrix_csv_and_restores_without_destructive_dut_ops(rig, namespace):
     run, log, current, _, lease, outdir = rig
-    res = run("run", MTUS="1500")
+    res = run("run", MTUS="" if namespace else "1500", RIG_NS=namespace, GEN_IF_NS="enp1s0f1np1")
     assert res.returncode == 0, res.stdout + res.stderr
     assert not lease().exists()
     st = current()
@@ -395,6 +404,10 @@ def test_run_1500_only_emits_matrix_csv_and_restores_without_destructive_dut_ops
     assert st["pcd_captured"] is True
     assert any("pcd-snapshot diff" in line for line in log())
     assert not any("9k:" in line for line in log())
+    if namespace:
+        calls = [line for line in log() if line.startswith(("test@gen1:", "test@gen2:"))]
+        assert calls and all("sudo ip netns exec n106 " in line for line in calls)
+        assert any("enp1s0f1np1" in line for line in calls)
 
     csv_file = outdir / "bridge-1500.csv"
     assert csv_file.exists()
@@ -404,6 +417,15 @@ def test_run_1500_only_emits_matrix_csv_and_restores_without_destructive_dut_ops
             val, count, verdict, _ = table[("bridge", fam, d)]
             assert count == 1 and val is not None and val > 9.0
             assert verdict == "HW"
+
+
+def test_namespaced_jumbo_refuses_before_ssh(rig):
+    run, log, _, _, lease, _ = rig
+    res = run("run", RIG_NS="n106", GEN_IF_NS="enp1s0f1np1", MTUS="1500 9000")
+    assert res.returncode == 2
+    assert "9000 is not supported with RIG_NS" in res.stderr
+    assert not log()
+    assert not lease().exists()
 
 
 def test_run_1500_and_9000_fences_jumbo_via_fdo_9k_and_emits_both_rows(rig):

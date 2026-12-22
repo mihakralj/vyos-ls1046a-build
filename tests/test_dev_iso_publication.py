@@ -43,6 +43,7 @@ def test_publish_dev_iso_requires_verified_pair_before_updating_aliases(tmp_path
 id() { printf '0\\n'; }
 hdr() { :; }
 info() { :; }
+warn() { printf '%s\\n' "$*" >&2; }
 ok() { :; }
 check_lxc_reachable() { :; }
 die() { printf '%s\\n' "$*" >&2; exit 1; }
@@ -58,6 +59,7 @@ rsync_lxc() { printf 'rsync %s\\n' "$*" >> calls; [[ $MODE != failed-upload ]]; 
             "REPO_ROOT": str(tmp_path),
             "LXC200_HOST": "relay.invalid",
             "TFTP_DIR_REMOTE": "/srv/tftp",
+            "ISO_RELAY_URL": "http://relay.invalid:8080/iso/",
         },
         capture_output=True,
         text=True,
@@ -77,3 +79,29 @@ rsync_lxc() { printf 'rsync %s\\n' "$*" >> calls; [[ $MODE != failed-upload ]]; 
             [iso.name + ".minisig", "/srv/tftp/iso/latest.iso.minisig"],
             [iso.name, "/srv/tftp/iso/latest.iso"],
         ]
+        assert f"add system image http://relay.invalid:8080/iso/{iso.name}" in result.stdout
+        assert "not HTTPS" in result.stderr
+
+
+def test_publish_dev_iso_sudo_reexec_preserves_relay_url(tmp_path):
+    source = SCRIPT.read_text()
+    section = re.search(r"^cmd_iso\(\) \{\n.*?^\}", source, re.MULTILINE | re.DOTALL)
+    assert section is not None
+    sudo = tmp_path / "sudo"
+    sudo.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$CALLS"\n')
+    sudo.chmod(0o755)
+    calls = tmp_path / "calls"
+    result = subprocess.run(
+        ["bash", "-eu", "-c", "id() { printf '1000\\n'; }\nhdr() { :; }\ninfo() { :; }\n"
+         + section.group() + "\ncmd_iso"],
+        check=False,
+        cwd=tmp_path,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "CALLS": str(calls),
+             "REPO_ROOT": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    preserve = next(a for a in calls.read_text().splitlines() if a.startswith("--preserve-env="))
+    assert "ISO_RELAY_URL" in preserve.removeprefix("--preserve-env=").split(",")

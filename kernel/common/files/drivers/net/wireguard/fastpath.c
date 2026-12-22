@@ -61,6 +61,8 @@
 #include <net/neighbour.h>
 #include <net/route.h>
 #include <net/tcp.h>
+#include <net/l3mdev.h>
+#include <net/xfrm.h>
 /* Built-in WireGuard cannot reach a conntrack module: the admission below
  * would compile to "refuse everything" and the fast path would never engage. */
 #if IS_BUILTIN(CONFIG_WIREGUARD) && IS_MODULE(CONFIG_NF_CONNTRACK)
@@ -1351,6 +1353,7 @@ struct wgfp_obs_ring {
 static DEFINE_PER_CPU(struct wgfp_obs_ring, wgfp_obs);
 static atomic64_t wgfp_obs_epoch = ATOMIC64_INIT(1);
 static atomic_t wgfp_quiesce_active = ATOMIC_INIT(0);
+static atomic_t wgfp_vrf_count = ATOMIC_INIT(0);
 /* Dedicated high-priority unbound workqueue for WGFP control/teardown work so
  * nice-0 NAPI/softirq saturation cannot starve refreshes or flow withdrawals.
  * Intentionally omits WQ_MEM_RECLAIM because workers sleep/acquire locks. */
@@ -1396,6 +1399,39 @@ static bool wgfp_outer_ct_natted(struct net *net, u8 family,
 #endif
 }
 
+static void wgfp_vrf_count_rebuild(const struct net_device *exclude)
+{
+	struct net_device *dev;
+	int count = 0;
+
+	ASSERT_RTNL();
+	for_each_netdev(&init_net, dev)
+		if (dev != exclude && netif_is_l3_master(dev))
+			count++;
+	atomic_set(&wgfp_vrf_count, count);
+}
+
+static bool wgfp_rx_path_blocked(struct net *net, const struct net_device *port)
+{
+	return !net || !net_eq(net, &init_net) ||
+	       atomic_read(&wgfp_vrf_count) || !port ||
+	       netif_is_l3_master(port) || netif_is_l3_slave(port) ||
+	       rcu_access_pointer(port->rx_handler);
+}
+
+/* INPUT hooks may set skb->mark before XFRM policy lookup; punt so the
+ * normal stack evaluates policies with the complete packet context. */
+static bool wgfp_rx_xfrm_policy_allows(struct net *net)
+{
+#if IS_ENABLED(CONFIG_XFRM)
+	return !READ_ONCE(net->xfrm.policy_count[XFRM_POLICY_IN]) &&
+	       READ_ONCE(net->xfrm.policy_default[XFRM_POLICY_IN]) !=
+		       XFRM_USERPOLICY_BLOCK;
+#else
+	return true;
+#endif
+}
+
 /* On by default: WireGuard offload follows the port offload, and a bound
  * peer's receive side is accelerated like its transmit side (the P6, P2b-3
  * and upstream netns.sh gates pass with it on; 0 is the A/B kill switch). */
@@ -1436,13 +1472,7 @@ static bool wgfp_resolve_l2_path(struct net_device *dev,
 	memset(out, 0, sizeof(*out));
 	if (!dev || !netif_running(dev))
 		return false;
-	/* VRF members get a per-VRF conntrack zone (VyOS vrf_zones) that the
-	 * default-zone wgfp_outer_ct_natted() cannot see, so a NATted outer
-	 * flow would look clean: keep VRF outer paths in software.
-	 * ponytail: VRF WireGuard is never offloaded; look up the VRF's zone
-	 * if that is needed.
-	 */
-	if (netif_is_l3_slave(dev) || netif_is_l3_master(dev))
+	if (wgfp_rx_path_blocked(dev_net(dev), dev))
 		return false;
 	if (dev->type == ARPHRD_PPP) {
 		struct net_device_path_stack stack;
@@ -1487,7 +1517,8 @@ static bool wgfp_resolve_l2_path(struct net_device *dev,
 				if (seen_eth || i != stack.num_paths - 1 ||
 				    path->dev->type != ARPHRD_ETHER ||
 				    !netif_running(path->dev) ||
-				    !net_eq(dev_net(path->dev), dev_net(dev)))
+				    !net_eq(dev_net(path->dev), dev_net(dev)) ||
+				    wgfp_rx_path_blocked(dev_net(dev), path->dev))
 					return false;
 				out->phys_ifindex = path->dev->ifindex;
 				seen_eth = true;
@@ -1511,7 +1542,8 @@ static bool wgfp_resolve_l2_path(struct net_device *dev,
 		real = vlan_dev_real_dev(dev);
 		if (!real || is_vlan_dev(real) || real->type != ARPHRD_ETHER ||
 		    !netif_running(real) ||
-		    !net_eq(dev_net(real), dev_net(dev)))
+		    !net_eq(dev_net(real), dev_net(dev)) ||
+		    wgfp_rx_path_blocked(dev_net(dev), real))
 			return false;
 		out->phys_ifindex = real->ifindex;
 		ether_addr_copy(out->src_mac, dev->dev_addr);
@@ -1520,6 +1552,8 @@ static bool wgfp_resolve_l2_path(struct net_device *dev,
 		return true;
 	}
 	if (dev->type != ARPHRD_ETHER)
+		return false;
+	if (wgfp_rx_path_blocked(dev_net(dev), dev))
 		return false;
 	out->phys_ifindex = dev->ifindex;
 	ether_addr_copy(out->src_mac, dev->dev_addr);
@@ -2756,9 +2790,14 @@ static int wgfp_rx_frame(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl)
 	    !fl->pst || !netif_running(fl->pst->wgdev))
 		return 0;
 	if (READ_ONCE(wgfp_rx_fast)) {
-		if (wgfp_rx_fast_frame(f, fl, dev))
-			return 1;
-		atomic64_inc(&wgfp_p6_punt);
+		if (wgfp_rx_path_blocked(dev_net(dev), dev) ||
+		    !wgfp_rx_xfrm_policy_allows(dev_net(dev))) {
+			atomic64_inc(&wgfp_p6_punt);
+		} else {
+			if (wgfp_rx_fast_frame(f, fl, dev))
+				return 1;
+			atomic64_inc(&wgfp_p6_punt);
+		}
 	}
 	skb = netdev_alloc_skb_ip_align(dev, f->len);
 	if (!skb)
@@ -2814,6 +2853,12 @@ static int wgfp_rx_frame(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl)
 	skb_reset_network_header(skb);
 	skb_set_transport_header(skb, hl);
 	skb->skb_iif = dev->ifindex;
+	if (wgfp_rx_path_blocked(dev_net(dev), dev) ||
+	    !wgfp_rx_xfrm_policy_allows(dev_net(dev))) {
+		dpaa_wgfp_stat_inc(&wgfp_rx_stack);
+		netif_receive_skb(skb);
+		return 1;
+	}
 	dpaa_wgfp_stat_inc(&wgfp_rx_frames);
 	wg_packet_receive(fl->pst->peer->device, skb);
 	return 1;
@@ -2858,6 +2903,8 @@ static int wgfp_peer_frame(void *priv, struct dpaa_wgfp_frame *f)
 	pst = fl->pst;
 	peer = pst->peer;
 	if (unlikely(!netif_running(pst->wgdev)))
+		goto decline;
+	if (unlikely(atomic_read(&wgfp_vrf_count)))
 		goto decline;
 	mtu = READ_ONCE(pst->wgdev->mtu);
 
@@ -4272,6 +4319,11 @@ static int wgfp_netdev_event(struct notifier_block *nb, unsigned long event,
 	struct wgfp_binds *bs;
 	unsigned int i;
 
+	if (event == NETDEV_REGISTER || event == NETDEV_UNREGISTER ||
+	    event == NETDEV_CHANGEUPPER) {
+		wgfp_vrf_count_rebuild(event == NETDEV_UNREGISTER ? dev : NULL);
+		wgfp_refresh_psts();
+	}
 	if (event == NETDEV_CHANGEMTU) {
 		if (dev && !wgfp_ingress_mtu_ok(dev))
 			(void)wgfp_port_quiesce(NULL, dev);
@@ -4402,6 +4454,7 @@ static int wgfp_peer_start(char *names, bool distinct)
 	if (err)
 		goto err_consumer;
 	rtnl_lock();
+	wgfp_vrf_count_rebuild(NULL);
 	for (i = 0; i < bs->n; i++) {
 		if (READ_ONCE(bs->wgdev[i]->reg_state) != NETREG_REGISTERED ||
 		    dev_net(bs->wgdev[i]) != &init_net ||

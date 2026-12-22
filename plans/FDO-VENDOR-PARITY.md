@@ -2,9 +2,9 @@
 
 # FDO (formerly ASK2) vs NXP ASK: current parity evidence
 
-**Full feature parity is not reached.** The authoritative gap
-inventory and task order are in [`FDO-MASTER-PLAN.md`](FDO-MASTER-PLAN.md)
-§1.2/§3/§4. This file owns comparison evidence, not another implementation
+**Full feature parity is not reached.** The ranked gap list (parity rows
+P1–P8) and task order are in [`FDO-MASTER-PLAN.md`](FDO-MASTER-PLAN.md) §2.1
+and §4. This file owns comparison evidence, not another implementation
 backlog. Completed and provisional single-run tables were moved verbatim to
 [`archive/ASK2-VENDOR-PARITY-2026-10-15.md`](archive/ASK2-VENDOR-PARITY-2026-10-15.md) (ASK2 in this historical record = FDO).
 
@@ -30,59 +30,70 @@ C paths below are relative to `kernel/flavors/ask/sources/cdx/cdx-5.03.1/`;
 
 ## Vendor release capability map (P0-7)
 
-The vendor release is the NXP ASK (`we-are-mono/ASK`) tag `mono-1.7.2` (commit
-`ff512e35`, NXP ASK `"ASK 1.7.2 (lines: 6.12, 6.18)"`). Paths in this section are
-relative to that tag (`https://github.com/we-are-mono/ASK/blob/mono-1.7.2/` — NXP ASK).
+The vendor target is NXP ASK (`we-are-mono/ASK`) at `mono-1.7.4` + 67
+commits (HEAD `87950f7e`, 2026-12-13; lines 6.12.121 and 6.18.67). Paths
+are relative to the repository root. Line numbers were taken at
+`mono-1.7.2` (`ff512e35`); `qos.md`, `ipsec.md`, `multicast.md`, `ipv6.md`
+and `policy.md` citations still match HEAD, while `architecture.md`,
+`tunnels.md` and `nat64.md` have shifted. `mono-1.7.3`, `mono-1.7.4` and the
+commits since add no feature class. They add hardening that parity must
+match: VRF, receive-handler and inbound xfrm-policy holds on WireGuard
+steers and 6o4/4o6 tunnels (`docs/flowtable/architecture.md`, "any l3mdev
+(VRF) master ... holds every steer"), and an inbound-policy check on 6o4
+strips.
+
 The release replaces CMM, FCI, `auto_bridge`, `fmc`, `fmlib` and `dpa_app`
 with an `nf_flowtable` adapter (`ask_flowtable.ko`) over `cdx.ko` and
 microcode 210.10.1 (`README.md:22-36`). The classifier is built in `cdx`
 module init (`docs/in-kernel-pcd.md:1-30`), and the declared supported scope
-is the table in `docs/flowtable/README.md:50-65`. Every row there, and every
-retired CMM subsystem in `docs/flowtable/cmm-porting-roadmap.md`, maps below
-to an FDO §1.2 row or an evidenced no-goal. A feature the vendor documents
+is the table in `docs/flowtable/README.md:50-65`. Every row there maps below
+to a master-plan row or an evidenced no-goal. A feature the vendor documents
 as unbuilt or unintegrated is a no-goal for parity, not a gap.
 
-| Vendor feature | Vendor evidence | FDO §1.2 row or no-goal | FDO status |
+| Vendor feature | Vendor evidence | Master-plan row or no-goal | FDO status |
 |---|---|---|---|
-| Routed IPv4/IPv6 unicast, SNAT/MASQUERADE/DNAT, hairpin and double NAT v4, IPv6 SNAT/DNAT | `docs/flowtable/README.md:54`, `:61`; `cdx/cdx_ehash.c` NAT rewrite builders | Baseline (no §1.2 row) | Closed |
-| Automatic flowtable membership and offload policy (`ask-flowtable`, `/etc/ask/offload.conf`, FTP/SIP/PPTP control excluded) | `README.md:27`; `docs/flowtable/policy.md:13`, `:41-42` | Baseline; §3.1 G1 | Closed (G1) |
-| Flow capacity: 32,768 directions, at most 40 ports | `docs/flowtable/README.md:53`; `docs/flowtable/capacity.md` | Baseline; §3.1 G8 | Closed (G8; FDO budget is larger) |
-| Lifetime, firewall-ordering revocation, automatic recovery, datapath restart and unproven-delete recovery | `docs/flowtable/README.md:63-64`; `docs/flowtable/policy.md:79`, `:206`; `docs/flowtable/architecture.md:1118-1135`; `docs/flowtable/resilience.md` | Baseline; §3.1 G3 | G3 closed (P0-8); same-boot recovery after an unproven delete open |
-| Interface counter fold and `/proc/ask_flowtable` | `docs/flowtable/README.md:57`; `docs/flowtable/statistics.md`; `docs/flowtable/procfs.md`; `cmm-porting-roadmap.md:44` | Baseline (no §1.2 row) | Closed (`fdo_stats.c`, see [`FDO-VENDOR-ASK-REVIEW.md`](FDO-VENDOR-ASK-REVIEW.md) §3) |
-| IPsec ESP packet offload through `xfrmdev_ops`: tunnel and transport mode, IPv4/IPv6 outer, IPv4-only NAT-T, CBC/CTR plus HMAC, GCM (ICV 8/12/16) admitted, GMAC refused, ESN; `PREEMPTIVE_CHECKS_ON_IPSEC_PKT` | `docs/flowtable/ipsec.md:259-300`; `cdx/cdx_ehash.c:2997`; `cmm-porting-roadmap.md:41` | IPsec ESP (G9) | Open (G9, W1) |
-| Bridged multicast: MDB snooping, `(S,G)` learned from traffic, MAC-qualified key | `docs/flowtable/multicast.md`; `docs/flowtable/multicast-hardware.md`; `cdx/cdx_ehash.c:3286` `REPLICATE_PKT` | Multicast (G6) | Open (G6, W3-5) |
-| Routed IPv4/IPv6 multicast from ipmr/ip6mr MFC (default table), per-member `UPDATE_TTL`/`UPDATE_HOPLIMIT`; limits: at most eight listeners, link-local groups refused | `docs/flowtable/README.md:59`; `docs/flowtable/multicast-routed.md`; `docs/flowtable/multicast.md:437`; `cdx/cdx_ehash.c:982-996`; `cdx/dpa_control_mc.c:1117-1118`; `cmm-porting-roadmap.md:42` | Multicast (G6) | Open (G6, W3-5); eight-listener cap is the vendor ceiling |
-| Bridge L2 learner: IPv4/IPv6 unicast between two ports in the Ethernet table; ARP, other EtherTypes and 802.1ad stay in software | `docs/flowtable/README.md:58`; `docs/flowtable/bridge.md:568-573` | Bridge (G5) | G5a/G5b closed; B7b paired parity/capacity open (W2-2) |
-| PPPoE-session frame bridging | Not carried: `docs/flowtable/bridge.md:570-573` (non-IP EtherTypes stay in software) | No-goal for parity: the vendor release does not bridge PPPoE session frames in hardware | Bridge-row tail is beyond parity |
-| Bridge MACVLAN | Declined: `docs/flowtable/bridge.md:577`; `docs/flowtable/README.md:88`; `cmm-porting-roadmap.md:51-61` | No-goal (§1.2 exclusion paragraph) | Excluded |
-| Classifier built in module init: 7 ports, 25 KeyGen schemes, 91 hash tables, one CC tree per port | `docs/in-kernel-pcd.md:1-30` | Multi-table dispatch (G4) | Kernel closed; consumer tail open |
-| 802.1Q encap/decap, up to two stacked tags (`NF_FLOW_TABLE_ENCAP_MAX`); key is port plus 5-tuple, no tag; `INSERT_VLAN_HDR`, `STRIP_ALL_VLAN_HDRS` | `docs/flowtable/README.md:55`; `docs/flowtable/vlan.md:139-165`; `docs/flowtable/architecture.md:195`; `cdx/cdx_ehash.c:2354`, `:2541` | VLAN (G12) | Open (W3-1/W3-2); P0-3 PCP≠0 fallback is separate |
-| 802.1ad S-tag and bond encapsulation | Declined: `docs/flowtable/README.md:55`; `docs/flowtable/vlan.md:139-165` | No-goal for parity (VLAN row 802.1ad clause is beyond the vendor release) | Beyond parity |
-| VLAN PCP/DEI reproduction and DSCP→PCP map | PCP/DEI not reproduced (`docs/flowtable/vlan.md:154-156`); FCI plane, `control_tx.c` and the DSCP-to-PCP map removed (`docs/flowtable/qos.md:6-7`); present only in legacy CDX 5.03.1 (table above) | VLAN (G12) DSCP→PCP clause: beyond `mono-1.7.2` parity, legacy-CDX capability | Open as beyond-parity work (W3-1) |
-| PPPoE session encap/decap, one outermost session; `INSERT_PPPoE_HDR`, `STRIP_PPPoE_HDR`; four-deep counter pool; PPPoE over QinQ declined | `docs/flowtable/README.md:56`; `docs/flowtable/pppoe.md:267`; `cdx/cdx_ehash.c:2257`, `:2438` | PPPoE (G2) | G2 quick gate closed; soak and paired parity open (W2-1) |
-| PPPoE relay (session-to-session) | Deleted as dead code and not reintroduced: `docs/flowtable/pppoe.md:450-452`, `:440-441`; no relay opcode or table in `cdx/cdx_ehash.c` | No-goal for `mono-1.7.2` parity; legacy CDX 5.03.1 relay is the only evidence (table above) | W3-4 is beyond parity |
-| 6in4 (`sit`, protocol 41) and 4in6 (`ip6_tnl` ipip6, next header 4) through `ndo_fill_forward_path`; `INSERT_L3_HDR`, `REMOVE_FIRST_IP_HDR`; outer DF not reproduced | `docs/flowtable/tunnels.md:1-16`, `:201`, `:350-376`, `:435`; `cdx/cdx_ehash.c:2866-2925`; `cmm-porting-roadmap.md:43` | Tunnels (G11) | Open (W3-3) |
-| EtherIP, GRE/IPv6 and routed multicast through a tunnel | Out of scope: `docs/flowtable/tunnels.md:1-16`, `:439` | No-goal (§1.2 exclusion paragraph covers GRE-over-IPv6) | Excluded |
-| Transit ESP v4/v6 and GRE, IPIP, 6in4 over IPv4, untranslated, keyed on address pair plus protocol in the 3-tuple tables shared with multicast | `docs/flowtable/README.md:54`; `docs/flowtable/transit.md:1-44` | Tunnels (G11) "other modes require vendor datapath proof" clause; no §1.2 row names transit | Open: scope decision needed (FDO admits TCP/UDP only, `fdo_flow_offload.c:5890-5892`) |
-| QoS: class mark to hardware, CEETM/HTB through `ndo_setup_tc`, WRED, DSCP→FQ map (`skbedit priority`), DSCP remarking, ingress-policer selection, exception and SEC rates through devlink trap policers | `docs/flowtable/qos.md` §6 (`:988`), §8 (`:1515`), §9 (`:1994`), §10 (`:2195`), §11 (`:2457`); `cmm-porting-roadmap.md:40` | QoS (G10) | Closed; Phase 4b (`QM_EXPT_RATE`) optional. DSCP remarking and trap policers not separately evidenced in FDO |
-| Parser safety: soft-parser SYN/FIN/RST punt, hop-limit check, IPv4 options and hop-by-hop punt | `docs/flowtable/architecture.md:366-388`; `docs/flowtable/ipv6.md:16` | Parser safety | Mostly closed; W1-4 (IKE/NAT-T control separation) open |
-| Oversize IPv4 UDP through the offline-port fragmenter (`dpa-fman0-oh@4`); other oversize directions and outer fragments to software; no IP reassembly | `docs/flowtable/architecture.md:244-267`; `docs/flowtable/transit.md:41`; `cdx/cdx_detour.c`; no reassembly source in the tag | Fragments | Open policy gate (T-M6-FR); FDO uses receive-port fragmentation (`F-262`) |
-| NAT64/SIIT encoder (`NATPT_4to6`, `NATPT_6to4`) | `docs/flowtable/nat64.md:1-20`, `:37-75`; `cdx/cdx_ehash.c:2712`, `:2724`; no translator integrated (`docs/flowtable/nat64.md:486`) | No-goal for parity (§1.2 NAT46/64 clause); software translation is T-OA-A1 | Excluded from hardware parity |
-| Wi-Fi egress through the Wi-Fi offline port and per-VAP FQs; ingress not built | `docs/flowtable/wifi.md:1-16`, `:391`; `cdx/ask_flowtable_wifi.c`; `cmm-porting-roadmap.md:46` | No-goal (§1.2 exclusion paragraph) | Excluded |
-| RTP relay and socket 3-tuple acceleration | Retired, not ported: `cmm-porting-roadmap.md:45`, `:47` | No-goal (§1.2 exclusion paragraph) | Excluded |
-| WireGuard fastpath (seal/open queues, `IF_TYPE_WG`) | `cdx/cdx_wg.c:2-35`; `patches/kernel/6.18/180-wireguard-fastpath.patch` | Not a §1.2 row; FDO WGFP is §4.8 / T-OA-D4 | Tracked outside §1.2 |
+| Routed IPv4/IPv6 unicast, SNAT/MASQUERADE/DNAT, hairpin and double NAT v4, IPv6 SNAT/DNAT | `docs/flowtable/README.md:54`, `:61`; `cdx/cdx_ehash.c` NAT rewrite builders | Baseline | Closed |
+| Default conntrack zones only; marks only within the QoS or route-only mask (mwan3, pbr) | `docs/flowtable/README.md` "Routed traffic" row | Parity P1 `W2-6` | Verified on both channels: FDO admits only the default zone; a non-default-zone flow stayed in software on `eth3`/`eth4` and returned to hardware once the zone was removed |
+| VRF, receive-handler (macvlan, ipvlan, bond) and inbound xfrm-policy holds on WireGuard steers and 6o4/4o6 tunnels | `docs/flowtable/architecture.md` (`cdx_wg_vrf()`, `cdx_wg_rx_handled()`, `cdx_wg_foreign()`); commits `7dad8c02`, `d254c475`, `a0a72bf2`, `b55e2591` | Parity P1 `W2-6` | Verified for shipped WGFP on both channels: VRF/receive-path and inbound-policy checks precede the P6 receive path; DUT1 (Rolling) and DUT2 (Trixie) fell back under inbound XFRM, VRF and macvlan and recovered after removal. Carry equivalent holds into future 6o4/4o6 offload (parity P5) |
+| Automatic flowtable membership and offload policy (`ask-flowtable`, `/etc/ask/offload.conf`, FTP/SIP/PPTP control excluded) | `README.md:27`; `docs/flowtable/policy.md:13`, `:41-42` | Baseline | Closed |
+| Flow capacity: 32,768 directions, at most 40 ports | `docs/flowtable/README.md:53`; `docs/flowtable/capacity.md` | Baseline | Closed (FDO budget is larger); scale/CPS evidence open |
+| Lifetime, firewall-ordering revocation, automatic recovery, datapath restart and unproven-delete recovery | `docs/flowtable/README.md:63-64`; `docs/flowtable/policy.md:79`, `:206`; `docs/flowtable/architecture.md:1118-1135`; `docs/flowtable/resilience.md` | Parity P8 `W4-2`/`W4-3` | Revocation and retirement closed (P0-8); port recovery refused (`F-291`); same-boot recovery after an unproven delete open |
+| Interface counter fold and `/proc/ask_flowtable` | `docs/flowtable/README.md:57`; `docs/flowtable/statistics.md`; `docs/flowtable/procfs.md` | Baseline | Closed (`fdo_stats.c`, see [`FDO-VENDOR-ASK-REVIEW.md`](FDO-VENDOR-ASK-REVIEW.md) §3) |
+| IPsec ESP packet offload, tunnel mode: IPv4/IPv6 outer, IPv4-only NAT-T, CBC/CTR plus HMAC, GCM (ICV 8/12/16), GMAC refused, ESN; `PREEMPTIVE_CHECKS_ON_IPSEC_PKT` | `docs/flowtable/ipsec.md:259-300`; `cdx/cdx_ehash.c:2997` | Baseline (`W1-1`–`W1-7`) | Closed: inline FMan→SEC→FMan, AES-GCM/CTR/CBC/3DES, ESN, IPv4 NAT-T, `esp6`, default on; FDO adds 3DES |
+| IPsec ESP transport mode | `docs/flowtable/ipsec.md:265`; `cdx/ask_flowtable_ipsec.c:37` | Parity P4 `W1-8` | Open: `fdo_xfrm.c:66` admits `XFRM_MODE_TUNNEL` only |
+| Bridged multicast: MDB snooping, `(S,G)` learned from traffic, MAC-qualified key | `docs/flowtable/multicast.md`; `docs/flowtable/multicast-hardware.md`; `cdx/cdx_ehash.c:3286` `REPLICATE_PKT` | Parity P6 `W3-5` | Open: spec and host model only, no `fdo.ko` code |
+| Routed IPv4/IPv6 multicast from ipmr/ip6mr MFC (default table), per-member `UPDATE_TTL`/`UPDATE_HOPLIMIT`; limits: at most eight listeners, link-local groups refused | `docs/flowtable/README.md:59`; `docs/flowtable/multicast-routed.md`; `docs/flowtable/multicast.md:437`; `cdx/cdx_ehash.c:982-996`; `cdx/dpa_control_mc.c:1117-1118` | Parity P6 `W3-5` | Open; eight-listener cap is the vendor ceiling |
+| Bridge L2 learner: IPv4/IPv6 unicast between two ports in the Ethernet table; ARP, other EtherTypes and 802.1ad stay in software | `docs/flowtable/README.md:58`; `docs/flowtable/bridge.md:568-573` | Baseline (B7a/B7b, IRB) | Closed; B7b paired parity/capacity evidence open (`W2-2`) |
+| PPPoE-session frame bridging | Not carried: `docs/flowtable/bridge.md:570-573` (non-IP EtherTypes stay in software) | No-goal for parity | Beyond parity (`W2-3`, `W3-4`) |
+| Bridge MACVLAN | Declined: `docs/flowtable/bridge.md:577`; `docs/flowtable/README.md:88` | No-goal | Excluded |
+| Classifier built in module init: 7 ports, 25 KeyGen schemes, 91 hash tables, one CC tree per port | `docs/in-kernel-pcd.md:1-30` | Baseline (multi-table dispatch) | Closed |
+| 802.1Q encap/decap, up to two stacked tags (`NF_FLOW_TABLE_ENCAP_MAX`); key is port plus 5-tuple, no tag; `INSERT_VLAN_HDR`, `STRIP_ALL_VLAN_HDRS` | `docs/flowtable/README.md:55`; `docs/flowtable/vlan.md:139-165`; `docs/flowtable/architecture.md:195`; `cdx/cdx_ehash.c:2354`, `:2541` | Single tag baseline; two tags parity P3 `W3-2a` | Single tag closed; two tags behind `qinq_offload=0`, not silicon-verified |
+| 802.1ad S-tag and bond encapsulation | Declined: `docs/flowtable/README.md:55`; `docs/flowtable/vlan.md:139-165` | No-goal for parity | Beyond parity (`W3-2b`) |
+| VLAN PCP/DEI reproduction and DSCP→PCP map | PCP/DEI not reproduced (`docs/flowtable/vlan.md:154-156`); FCI plane, `control_tx.c` and the DSCP-to-PCP map removed (`docs/flowtable/qos.md:6-7`); present only in legacy CDX 5.03.1 (table above) | No-goal for parity | Beyond parity (`W3-1`) |
+| PPPoE session encap/decap, one outermost session; `INSERT_PPPoE_HDR`, `STRIP_PPPoE_HDR`; four-deep counter pool; PPPoE over QinQ declined | `docs/flowtable/README.md:56`; `docs/flowtable/pppoe.md:267`; `cdx/cdx_ehash.c:2257`, `:2438` | Baseline | Closed; 10k-cycle soak and paired parity evidence open (`W2-1`) |
+| PPPoE relay (session-to-session) | Deleted as dead code and not reintroduced: `docs/flowtable/pppoe.md:450-452`, `:440-441` | No-goal for parity | Excluded (relay `0x45` closed as no-go) |
+| 6in4 (`sit`, protocol 41) and 4in6 (`ip6_tnl` ipip6, next header 4) through `ndo_fill_forward_path`; `INSERT_L3_HDR`, `REMOVE_FIRST_IP_HDR`; outer DF not reproduced; inbound-policy check on 6o4 strips | `docs/flowtable/tunnels.md:1-16`, `:201`, `:350-376`, `:435`; `cdx/cdx_ehash.c:2866-2925`; commits `26848604`, `2b68cc5f` | Parity P5 `W3-3` | Open: soft-parser validator and `0x44` host tests only, no `fdo.ko` code |
+| EtherIP, GRE/IPv6 and routed multicast through a tunnel | Out of scope: `docs/flowtable/tunnels.md:1-16`, `:439` | No-goal | Excluded |
+| Transit ESP v4/v6 and GRE, IPIP, 6in4 over IPv4, untranslated, keyed on address pair plus protocol in the 3-tuple tables shared with multicast | `docs/flowtable/README.md:54`; `docs/flowtable/transit.md:1-44` | Parity P7 `W3-6` | Open as a recorded parity exception: deferred by [`specs/p0-7-transit-tunnels-decision.md`](../specs/p0-7-transit-tunnels-decision.md); FDO admits ports-bearing TCP/UDP only (`fdo_flow_offload.c:2252`) |
+| QoS: class mark to hardware, CEETM/HTB through `ndo_setup_tc`, WRED, DSCP→FQ map (`skbedit priority`), DSCP remarking, ingress-policer selection | `docs/flowtable/qos.md` §6 (`:988`), §8 (`:1515`), §9 (`:1994`), §10 (`:2195`) | Baseline (CEETM Phases 0–5b) | Closed; DSCP remarking not separately evidenced in FDO |
+| Exception (punt) and SEC rates through devlink trap policers; one shared `CDX_EXPT_ETH_RATELIMIT` profile per FMan (195,312 pps) | `docs/flowtable/qos.md` §11 (`:2457`); `cdx/dpa_cfg.c`; vendor issue `issues/A548.md` (open: shared profile lets one port's miss flood starve every port) | SEC: baseline (`F-344`). Punt: parity P2 `W3-7` | SEC closed; punt policer open (CEETM Phase 4b). The gated F-352 candidate programs the per-port profile and ehash MISS rows before publication. Parser-direct TCP punts bypass it. Verify the RSS continuation, drain/re-arm, per-port isolation and bounded drop/counter behavior on cold silicon before enabling. Devlink trap control remains open. Never flood-test |
+| Parser safety: soft-parser SYN/FIN/RST punt, hop-limit check, IPv4 options and hop-by-hop punt | `docs/flowtable/architecture.md:366-388`; `docs/flowtable/ipv6.md:16` | Baseline (`F-266`, `F-334`) | Mostly closed; W1-4 (IKE/NAT-T control separation) open |
+| Oversize IPv4 UDP through the offline-port fragmenter (`dpa-fman0-oh@4`); other oversize directions and outer fragments to software; no IP reassembly | `docs/flowtable/architecture.md:244-267`; `docs/flowtable/transit.md:41`; `cdx/cdx_detour.c` | Baseline (`F-262` receive-port fragmentation) | Closed by a different mechanism; `W2-5` software policy battery open |
+| NAT64/SIIT encoder (`NATPT_4to6`, `NATPT_6to4`) | `docs/flowtable/nat64.md:1-20`, `:37-75`; `cdx/cdx_ehash.c:2712`, `:2724`; no translator integrated | No-goal for parity (no integrated translator) | Beyond parity (`T-FR-X2` probe) |
+| Wi-Fi egress through the Wi-Fi offline port and per-VAP FQs; ingress not built | `docs/flowtable/wifi.md:1-16`, `:391`; `cdx/ask_flowtable_wifi.c` | No-goal in the master plan; vendor ships egress only, so the exclusion still needs an owner decision | Excluded |
+| RTP relay and socket 3-tuple acceleration | Retired, not ported: `cmm-porting-roadmap.md:45`, `:47` | No-goal | Excluded |
+| WireGuard fastpath (seal/open queues, `IF_TYPE_WG`) | `cdx/cdx_wg.c:2-35`; `patches/kernel/6.18/180-wireguard-fastpath.patch` | Baseline (WGFP) | Closed (`wg+nat+pp+vl` and `W2-6` holds); spread default blocked by `T-OA-D4` |
 | EMC2305 fan control and SFP port LEDs | `docs/fan-control.md:1-6`; `docs/sfp-leds.md:1-6` | No-goal for FDO (board support, `board/`) | Not an offload feature |
 
-G12 is unblocked: the vendor parity target is at most two stacked 802.1Q
-tags with an untagged key, and 802.1ad and DSCP→PCP are beyond the vendor
-release. G11 is unblocked: the 6in4/4in6 datapath, opcodes and kernel owners
-(`sit`, `ip6_tnl`) are recorded. PPPoE relay and PPPoE-session bridging are
-no-goals for parity. Three §1.2 statements disagree with the release and
-need an owner decision before they are edited: §1.2 calls IPsec transport
-mode and NAT46/64 not established vendor capabilities, but `ipsec.md`
-documents transport mode and `nat64.md` an encoder proved by a test client;
-§1.2 excludes Wi-Fi, which the vendor delivers for egress. Transit ESP, GRE,
-IPIP and 6in4 have no §1.2 row.
+FDO goes beyond the vendor release with silicon telemetry/IPFIX, the
+`tc-flower` exact-match drop ACL, 3DES ESP, `W3-1` DSCP→PCP, `W3-2b`
+802.1ad and `W3-4` PPPoE-session bridging; none of these counts toward
+parity. Parity needs eight rows closed (master plan §2.1 P1–P8): five
+feature classes (two-tag 802.1Q, ESP transport mode, 6in4/4in6, multicast,
+transit tunnels), the hold-offs and punt policer that protect shipped paths,
+and recovery. Transit tunnels (P7) stay deferred by their decision memo, so
+parity is claimed with that exception named until the memo's re-open
+trigger fires. The evidence rows below must also pass before a parity claim.
 
 ## Historical `device-b` rig: OPNsense
 
@@ -854,7 +865,10 @@ The loss is mEMAC RX FIFO overflow on both ports at once, with no pause frames a
 | Connection/session/install scale | Not accepted; F-266 close fix proven live on silicon 2026-10-20, CI image retest pending | Retest close on the CI image, then held-session CPS (SYN now punted to one CPU, as on the vendor), 8k PDR and insert latency/rate |
 | Latency and mixed-feature soak | Pending | Latency beside offloaded traffic; 30-minute error/resource gate |
 | WireGuard | Software on both stacks; steering decision pending | Fresh tunnel per rep, eth4 bidir RPS A/B and eth3 10 reps |
-| IPsec, multicast, tunnels, QoS, remaining bridge/VLAN/PPPoE gaps | Not implemented in full | Implementation plus all per-feature gates before performance verdicts |
+| IPsec tunnel mode | Shipped (`W1-1`–`W1-7`), default on | Same-rig ESP throughput and SA-churn comparison; no vendor board, so source and archived runs only |
+| Two-tag 802.1Q and CPU punt policer | Routed QinQ code is opt-in; the F-352 punt-policer candidate is not production-enabled | Cold-board checks for P2 and P3 in the master plan |
+| ESP transport, multicast, 6in4/4in6, port and unproven-delete recovery | Implementation or recovery proof still open | Per-feature gates for P4–P6 and P8 in the master plan |
+| Transit tunnels | Deferred parity exception (P7) | Reopen only under the decision memo's trigger |
 
 Vendor external 20k CPS / 8k-session PDR claims are other-rig targets.
 Vendor insert rate ≥2,370/s is a measured lower bound, not a new same-session

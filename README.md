@@ -1,4 +1,13 @@
 [![VyOS LS1046A build](https://github.com/mihakralj/vyos-ls1046a-build/actions/workflows/self-hosted-build.yml/badge.svg)](https://github.com/mihakralj/vyos-ls1046a-build/actions/workflows/self-hosted-build.yml)
+[![Lines of code](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=ncloc)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
+  
+[![Reliability Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=reliability_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
+[![Security Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=security_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
+[![Maintainability Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=sqale_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
+  
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mihakralj/vyos-ls1046a-build/badge)](https://scorecard.dev/viewer/?uri=github.com/mihakralj/vyos-ls1046a-build)
+[![Codacy Badge](https://app.codacy.com/project/badge/Grade/5ac03c2f661140cb82b1b4975437bcd9)](https://app.codacy.com/gh/mihakralj/vyos-ls1046a-build/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade)
+[![Technical Debt](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=sqale_index)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
 
 # VyOS for LS1046A board (NXP LS1046A)
 
@@ -100,6 +109,100 @@ minisign -Vm vyos-<version>-arm64.release-manifest.json \
   -P RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL
 ```
 
+### Paired rolling/trixie candidates
+
+For a paired release candidate, dispatch the build workflow once on `rolling`
+and once on `trixie`, passing the same unused `build_version` stamp
+(`YYYY.MM.DD-HHMM`) to both and leaving `publish` disabled. Each build derives
+its channel-suffixed image version and is retained for up to 90 days. The
+workflow rejects a reused stamp and gates candidate builds on the assembled
+static scans. CodeRabbit is opt-in; a review that ran but did not complete
+cannot satisfy the promotion gate. Complete an exact-ISO
+qualification record for each ISO, then run the read-only pair validator
+against the exact ISO and scan artifact IDs, their source commits, and those
+qualification records.
+
+Use a fresh stamp for every candidate attempt; do not rebuild or retry under a
+stamp that has already produced an ISO. The update checker compares these
+version stamps, so a replacement ISO with the same ID would not appear newer.
+
+```bash
+bin/ci-validate-release-candidates.py \
+  --release-id 2026.12.20-1957 \
+  --rolling-dir work/candidates/rolling \
+  --rolling-qualification work/qual/rolling.qual.json \
+  --rolling-run-id <run-id> --rolling-run-attempt <attempt> \
+  --rolling-artifact-id <iso-artifact-id> \
+  --rolling-scan-report work/candidates/rolling-scan/verify-results.json \
+  --rolling-scan-artifact-id <scan-artifact-id> --rolling-commit <full-sha> \
+  --trixie-dir work/candidates/trixie \
+  --trixie-qualification work/qual/trixie.qual.json \
+  --trixie-run-id <run-id> --trixie-run-attempt <attempt> \
+  --trixie-artifact-id <iso-artifact-id> \
+  --trixie-scan-report work/candidates/trixie-scan/verify-results.json \
+  --trixie-scan-artifact-id <scan-artifact-id> --trixie-commit <full-sha>
+```
+
+The validator verifies both ISO and manifest signatures, their checksums and
+build provenance, the exact source scan, and
+passing exact-ISO qualifications. Its JSON summary records each channel's run,
+attempt, ISO and scan artifact IDs, source SHA, ISO digest, and qualification
+digest. It only prints that summary; it does not publish releases or modify
+the candidate artifacts.
+
+For a complete dry-run, `bin/ci-prepare-release.py` re-fetches those artifacts
+by their recorded immutable IDs on a hosted non-ARM runner, revalidates the
+pair, and writes a local promotion plan, tag-pinned ISO assets, both feed JSONs,
+and release notes. No ISO build runs. The plan always has `publish: false`; it
+never creates a tag, release, or Git change. Bench logs and qualification
+evidence files are not included in the generated public asset list.
+
+```bash
+python3 bin/ci-prepare-release.py \
+  --repo mihakralj/vyos-ls1046a-build \
+  --release-id 2026.12.20-1957 \
+  --rolling-run-id <run-id> --rolling-run-attempt <attempt> \
+  --rolling-artifact-id <iso-artifact-id> \
+  --rolling-scan-artifact-id <scan-artifact-id> \
+  --rolling-commit <full-sha> \
+  --rolling-qualification work/qual/rolling.qual.json \
+  --trixie-run-id <run-id> --trixie-run-attempt <attempt> \
+  --trixie-artifact-id <iso-artifact-id> \
+  --trixie-scan-artifact-id <scan-artifact-id> \
+  --trixie-commit <full-sha> \
+  --trixie-qualification work/qual/trixie.qual.json \
+  --output-dir work/promotion-plan
+```
+
+After validation, save the JSON report as
+`release-candidates/<release_id>.json` and merge that immutable report to
+`main` with the corresponding rolling source. The shadow job
+checks the report against both channel source commits and rejects changes to
+build inputs made after either ISO was built. It also waits for the exact
+`main` push's assembled verification and Sonar quality gate. The main scan
+reuses the upstream source and kernel revisions from the digest-checked
+rolling build scan, not the current lockfile or upstream HEADs. Keep both
+verification workflows enabled for the promotion push. The shadow job does
+not publish or update feeds.
+
+The separate publish job stays off unless the repository variable
+`FRONTIER_PAIRED_PUBLISH` is `true`. Before enabling it, configure the
+`frontier-release` environment with a required reviewer and restrict it to
+`main`. Keep the legacy ISO dispatcher manually disabled and drain existing
+builds before approving the job. For the first cutover, enable the variable
+only after a successful shadow run, then re-run that reviewed merge's
+workflow; do not make another build to publish.
+
+Promotion uses one new pairing record and publishes one Latest release tagged
+to the reviewed merge. It checks uploaded asset digests before taking the
+draft public. Both JSON feeds are release assets and point to tag-pinned ISOs.
+Only after verifying the public feeds does it mirror them to `main` and
+`trixie` for older clients. A retry never overwrites a release asset; if an
+upload left a corrupt draft asset, inspect and resolve it before retrying.
+The first successful publish sends one Discord message for both channels.
+If the notification or a post-publish feed check fails, verify the release
+and send any missing announcement manually after the mirrors are current.
+
 ## What This Build Actually Delivers
 
 This is, as far as anyone can tell, the only VyOS build targeting bare-metal ARM64 networking hardware with HW offload and VPP. Some highlights from the wreckage:
@@ -129,6 +232,13 @@ This is, as far as anyone can tell, the only VyOS build targeting bare-metal ARM
 
 ## License
 
-The build scripts, patches, and documentation in this repository are licensed under the [Apache License 2.0](LICENSE). Vendored and upstream sources keep their own licenses: VyOS and the Linux kernel are GPLv2, and `accel-ppp-ng/` ships its own `COPYING`. ARM64 builder image from [huihuimoe/vyos-arm64-build](https://github.com/huihuimoe/vyos-arm64-build). Hardware documentation from [mono-gateway-docs](https://github.com/we-are-mono/docs/tree/master).
+This repository contains material under multiple licenses. The existing
+[Apache License 2.0](LICENSE) grant remains in place; individual files and
+imported material may have different or additional terms. See
+[LICENSING.md](LICENSING.md) for the component map, provenance and unresolved
+release-compliance questions. The full texts of identified SPDX licenses are
+in [LICENSES/](LICENSES/).
 
-**Disclaimer:** This is an independent open-source project provided *"as is"*, without warranty of any kind, and is not affiliated with, endorsed by, or supported by Mono.
+**Disclaimer:** This project is provided *"as is"*, without warranty of any
+kind, to the extent permitted by law. No affiliation with or endorsement by
+Mono, NXP or VyOS is claimed.

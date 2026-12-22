@@ -1,0 +1,83 @@
+From 874437310f73d46e8406be06a3aa31164cbf8fb4 Mon Sep 17 00:00:00 2001
+From: Miha Kralj <miha.kralj@outlook.com>
+Date: Mon, 21 Dec 2026 03:52:30 +0000
+Subject: [PATCH] vyos-1x: retain failed interface returns
+
+Keep return-name records when boot-time restoration is refused or fails so the mapping and link files can recover on the next boot. Clear completed and already-restored entries.
+---
+ src/system/vyos-net-name-resolve.py | 12 ++++++++--
+ src/tests/test_net_name_resolve.py  | 35 +++++++++++++++++++++++++++++
+ 2 files changed, 45 insertions(+), 2 deletions(-)
+
+diff --git a/src/system/vyos-net-name-resolve.py b/src/system/vyos-net-name-resolve.py
+index 1c05806..04f9096 100755
+--- a/src/system/vyos-net-name-resolve.py
++++ b/src/system/vyos-net-name-resolve.py
+@@ -387,8 +387,16 @@ def naming_pass(hotplug: bool, devices: list):
+     if not hotplug:
+         undo_partial_renames(plan, store, applied, stranded)
+         mark_renamed(store, report, targets, applied)
+-        # renamed back before this boot: it has its name now
+-        store.pop('returning', None)
++        returning = {
++            running: target
++            for running, target in store.get('returning', {}).items()
++            if (running in plan or running in refused)
++            and applied.get(running) != target
++        }
++        if returning:
++            store['returning'] = returning
++        else:
++            store.pop('returning', None)
+ 
+     persisted = save_store(store)
+     if persisted:
+diff --git a/src/tests/test_net_name_resolve.py b/src/tests/test_net_name_resolve.py
+index 23d671a..81e7f63 100644
+--- a/src/tests/test_net_name_resolve.py
++++ b/src/tests/test_net_name_resolve.py
+@@ -435,6 +435,41 @@ def test_a_rename_back_is_held_until_the_boot(self):
+         allowed, held = resolver.hold_pending_renames({'eth23': 'eth1'}, store)
+         self.assertEqual((allowed, held), ({}, {'eth23': 'eth1'}))
+ 
++    def _returning_after_pass(self, plan, applied, refused=None):
++        returning = {'eth23': 'eth1'}
++        store = {'interfaces': {}, 'hardware': {}, 'returning': returning}
++        saved = {}
++        with mock.patch.object(resolver, 'load_store', return_value=store), \
++             mock.patch.object(resolver, 'resolve',
++                               return_value=(plan, store, {})), \
++             mock.patch.object(resolver, 'refuse_renames_in_use',
++                               side_effect=lambda renames: (
++                                   renames, refused or {})), \
++             mock.patch.object(resolver, 'safe_bulk_rename',
++                               return_value=applied), \
++             mock.patch.object(resolver, 'save_store',
++                               side_effect=lambda value: saved.update(value) or True), \
++             mock.patch.object(resolver, 'sync_link_files'), \
++             mock.patch.object(resolver, 'write_status'):
++            resolver.naming_pass(hotplug=False, devices=[])
++        return saved
++
++    def test_a_failed_returning_rename_is_kept_for_recovery(self):
++        saved = self._returning_after_pass({'eth23': 'eth1'}, {})
++        self.assertEqual(saved.get('returning'), {'eth23': 'eth1'})
++
++    def test_a_refused_returning_rename_is_kept_for_recovery(self):
++        saved = self._returning_after_pass(
++            {}, {}, refused={'eth23': 'eth1'})
++        self.assertEqual(saved.get('returning'), {'eth23': 'eth1'})
++
++    def test_a_completed_or_already_restored_returning_name_is_cleared(self):
++        completed = self._returning_after_pass(
++            {'eth23': 'eth1'}, {'eth23': 'eth1'})
++        already_restored = self._returning_after_pass({}, {})
++        self.assertNotIn('returning', completed)
++        self.assertNotIn('returning', already_restored)
++
+     def _bulk(self, plan, store, fail):
+         """Renames the plan with the final renames in fail failing, then
+         whatever the boot rolls back. Returns (applied, interface names)."""
+-- 
+2.39.5
+

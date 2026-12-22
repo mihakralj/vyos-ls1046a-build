@@ -31,6 +31,7 @@ static void atomic_set(atomic_t *a, int v) { a->counter = v; }
 #define FDO_FLOW_L3_IPV4 0
 #define FDO_FLOW_L3_IPV6 1
 #define FDO_NATF_DNAT 2
+#define FDO_MAX_BOND_PEERS 4
 #define GFP_ATOMIC 0
 #define pr_info(...) do { } while (0)
 #define pr_warn_ratelimited(...) do { warn_count++; } while (0)
@@ -139,11 +140,13 @@ struct fdo_flow_key {
 	u8 l3_proto;
 	u8 l4_proto;
 	u8 nat_flags;
-	u32 iif;
+	u32 iif, oif_phys_ifindex, phys_iif, logical_iif, br_iif, br_oif;
 	u32 nh_ifindex;
 	u8 dst_ip[16];
 	u8 nat_dst_ip[16];
 	u8 next_hop_mac[ETH_ALEN];
+	u8 n_bond_peers;
+	u32 bond_peer_iifs[FDO_MAX_BOND_PEERS];
 };
 
 struct fdo_flow {

@@ -40,11 +40,11 @@ on:
       coderabbit:
         description: 'Run CodeRabbit CLI delta review against baseline (uses secrets.CODERABBIT_KEY)'
         type: boolean
-        default: true
+        default: false
       sonarcloud:
-        description: 'Run secretless OIDC SonarQube Cloud scan (requires Automatic Analysis disabled in SonarQube Cloud)'
+        description: 'Run SonarQube Cloud and enforce its quality gate on main only. Ignored on other branches.'
         type: boolean
-        default: true
+        default: false
       sonar_region:
         description: 'SonarQube Cloud region (us = sonarqube.us, eu = sonarcloud.io)'
         type: string
@@ -60,6 +60,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  SONAR_REQUESTED: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) }}
 
 concurrency:
   group: verify-assembled-${{ github.ref }}
@@ -229,7 +232,7 @@ jobs:
         with:
           category: "/language:${{ matrix.language }}"
 
-  # Ensure the self-hosted Cobalt-100 runner (`ARM64-runner2`) is online; skips
+  # Ensure the self-hosted Cobalt-100 runner (`arm64-runner-v7`, label `ARM64-runner2`) is online; skips
   # Azure Login in ~2s whenever the VM is already running. Never deallocates VM.
   start-vm:
     runs-on: ubuntu-latest
@@ -238,25 +241,33 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.RUNNER_PAT || secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
-      RUNNER_LABEL: ARM64-runner2
+      RUNNER_LABEL: ARM64-runner2  # job-routing label
+      TARGET_RUNNER_NAME: arm64-runner-v7  # registered runner to probe
+      AZURE_VM_NAME: arm64-runner-v7
     steps:
       - name: Check runner status (fast path)
         id: probe
         run: |
           set -u
-          status=$(gh api "repos/${GH_REPO}/actions/runners" \
-            --jq ".runners[]? | select(.name==\"ARM64-runner2\") | .status" \
-            2>/dev/null | head -1 || true)
-          echo "Runner '${RUNNER_LABEL}' status: '${status:-<unknown>}'"
-          if [[ "$status" == "online" ]]; then
+          probe=$(gh api "repos/${GH_REPO}/actions/runners" 2>&1 || true)
+          status=""
+          if echo "$probe" | grep -q '"runners"'; then
+            status=$(echo "$probe" | jq -r --arg runner_name "$TARGET_RUNNER_NAME" \
+              '.runners[]? | select(.name==$runner_name) | .status' | head -1)
+          fi
+          echo "Runner '${TARGET_RUNNER_NAME}' status: '${status:-<unknown>}'"
+          if [ "$status" = "online" ]; then
             echo "online=true" >> "$GITHUB_OUTPUT"
           else
             echo "online=false" >> "$GITHUB_OUTPUT"
+            if ! echo "$probe" | grep -q '"runners"'; then
+              echo "::warning::Runner status unavailable (RUNNER_PAT missing or lacks repo-admin scope). Will start VM unconditionally."
+            fi
           fi
 
       - name: Azure Login
         if: steps.probe.outputs.online != 'true'
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
@@ -265,7 +276,7 @@ jobs:
         run: |
           az vm start \
             --resource-group arm64-runner-group \
-            --name ARM64-runner2 \
+            --name "${AZURE_VM_NAME}" \
             --no-wait
 
       - name: Wait for self-hosted runner to come online
@@ -280,14 +291,15 @@ jobs:
           deadline=$(( $(date +%s) + 300 ))
           while [[ "$(date +%s)" -lt "$deadline" ]]; do
             status=$(gh api "repos/${GH_REPO}/actions/runners" \
-              --jq ".runners[]? | select(.name==\"ARM64-runner2\") | .status" \
+              | jq -r --arg runner_name "$TARGET_RUNNER_NAME" \
+                '.runners[]? | select(.name==$runner_name) | .status' \
               | head -1 || true)
             if [[ "$status" == "online" ]]; then
               exit 0
             fi
             sleep 5
           done
-          echo "::error::Timed out waiting for runner '${RUNNER_LABEL}' to come online"
+          echo "::error::Timed out waiting for runner '${TARGET_RUNNER_NAME}' to come online"
           exit 1
 
   verify:
@@ -295,6 +307,7 @@ jobs:
     needs: start-vm
     runs-on: ARM64-runner2
     permissions:
+      actions: read
       contents: read
       security-events: write
       id-token: write  # required for SonarQube Cloud OIDC secretless authentication
@@ -315,36 +328,61 @@ jobs:
           lfs: true
           persist-credentials: false
 
+      - name: Resolve approved rolling candidate inputs
+        id: pair_pins
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          record=$(git diff --diff-filter=A --name-only "$PUSH_BASE" "$GITHUB_SHA" -- 'release-candidates/*.json')
+          if [[ -z "$record" ]]; then
+            exit 0
+          fi
+          if [[ ! "$record" =~ ^release-candidates/[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{4}\.json$ ]]; then
+            echo "::error::Exact-main verification needs one new candidate record with a valid release ID."
+            exit 1
+          fi
+          python3 bin/ci-check-release-candidate-main-scan.py --record "$record" --emit-pins >> "$GITHUB_OUTPUT"
+
       - name: Assemble final post-patch sources and run verification suite
         id: assembled_verify
         env:
           CODERABBIT_KEY: ${{ secrets.CODERABBIT_KEY }}
-          WANT_CR: ${{ github.event_name != 'workflow_dispatch' || inputs.coderabbit }}
-          WANT_SONAR: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
+          WANT_CR: ${{ github.event_name == 'workflow_dispatch' && inputs.coderabbit }}
           INPUT_BASELINE: ${{ inputs.baseline_ref }}
           INPUT_PINNED: ${{ inputs.pinned }}
+          PAIR_VYOS_BUILD_COMMIT: ${{ steps.pair_pins.outputs.vyos_build_commit }}
+          PAIR_VYOS1X_COMMIT: ${{ steps.pair_pins.outputs.vyos_1x_commit }}
+          PAIR_KERNEL_VERSION: ${{ steps.pair_pins.outputs.kernel_version }}
+          PAIR_KERNEL_REVISION: ${{ steps.pair_pins.outputs.kernel_revision }}
         run: |
           export PATH="${HOME}/.local/bin:${PATH}"
           ARGS=(
             --semgrep-registry
             --report-dir "${GITHUB_WORKSPACE}/work/verify-report"
           )
-          if [[ "$WANT_SONAR" == "true" ]]; then
+          if [[ "$SONAR_REQUESTED" == "true" ]]; then
             ARGS+=(--prepare-sonar)
           fi
-          if [[ "$INPUT_PINNED" == "true" ]]; then
+          if [[ -n "$PAIR_VYOS_BUILD_COMMIT" ]]; then
+            export VYOS_BUILD_COMMIT="$PAIR_VYOS_BUILD_COMMIT" VYOS1X_COMMIT="$PAIR_VYOS1X_COMMIT"
+            export KERNEL_VERSION="$PAIR_KERNEL_VERSION" KERNEL_REVISION="$PAIR_KERNEL_REVISION"
+            ARGS+=(--pinned)
+          elif [[ "$INPUT_PINNED" == "true" ]]; then
             ARGS+=(--pinned)
           fi
           if [[ -n "$INPUT_BASELINE" ]]; then
             ARGS+=(--baseline-ref "$INPUT_BASELINE")
           fi
           if [[ "$WANT_CR" == "true" ]]; then
+            env -u CODERABBIT_KEY sh bin/ci-install-coderabbit.sh
             ARGS+=(--require-coderabbit)
           fi
           bash bin/verify-assembled.sh "${ARGS[@]}"
 
       - name: Measure host test coverage for SonarQube
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
+        if: env.SONAR_REQUESTED == 'true'
         env:
           COVERAGE_FILE: ${{ github.workspace }}/work/verify-report/.coverage
           HOST_C_COVERAGE_DIR: ${{ github.workspace }}/work/verify-report
@@ -382,14 +420,14 @@ jobs:
 
       - name: Authenticate with SonarQube Cloud via OIDC (secretless)
         id: sonar_auth
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
+        if: env.SONAR_REQUESTED == 'true'
         uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1
         with:
           sonar-region: ${{ inputs.sonar_region || 'us' }}
 
       - name: Run SonarQube Cloud Analysis on assembled C/Python/Shell sources
         id: sonar_scan
-        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) && steps.sonar_auth.outcome == 'success' }}
+        if: env.SONAR_REQUESTED == 'true' && steps.sonar_auth.outcome == 'success'
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9
         with:
           args: >
@@ -413,7 +451,7 @@ jobs:
         run: python3 bin/ci-sonar-gate.py
 
       - name: Report SonarQube Cloud OIDC failure
-        if: ${{ failure() && (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) && (steps.sonar_auth.outcome == 'failure' || steps.sonar_scan.outcome == 'failure') }}
+        if: failure() && env.SONAR_REQUESTED == 'true' && (steps.sonar_auth.outcome == 'failure' || steps.sonar_scan.outcome == 'failure')
         env:
           AUTH_OUTCOME: ${{ steps.sonar_auth.outcome }}
           SCAN_OUTCOME: ${{ steps.sonar_scan.outcome }}
@@ -441,7 +479,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Enforce requested Sonar quality gate
-        if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) }}
+        if: always() && env.SONAR_REQUESTED == 'true'
         env:
           GATE_OUTCOME: ${{ steps.sonar_gate.outcome }}
           GATE_STATUS: ${{ steps.sonar_gate.outputs.status }}
@@ -480,14 +518,12 @@ jobs:
           path: work/verify-report
         continue-on-error: true
 
-      # Sonar serves SVG badges; Discord embeds show only raster images.
-      - name: Render Sonar badge grid
+      # This public main snapshot is independent of the current run's Sonar gate.
+      - name: Capture Sonar snapshot
         continue-on-error: true
         run: |
           mkdir -p work
-          python3 -m venv /tmp/badge-venv
-          /tmp/badge-venv/bin/pip install --quiet --only-binary=:all: cairosvg==2.9.1 pillow==13.0.0
-          /tmp/badge-venv/bin/python bin/ci-sonar-badges.py grid scan work/sonar-badges.png
+          python3 bin/ci-sonar-badges.py scan-snapshot work/sonar-measures.json
 
       - name: Notify Discord CI channel
         env:
@@ -501,7 +537,6 @@ jobs:
           RES_SECURITY: ${{ needs.repo-security.result }}
           RES_CODEQL: ${{ needs.codeql.result }}
           RES_VERIFY: ${{ needs.verify.result }}
-          SONAR_REQUESTED: ${{ github.event_name != 'workflow_dispatch' || inputs.sonarcloud }}
           SONAR_STATUS: ${{ needs.verify.outputs.sonar-status }}
           SONAR_COVERAGE: ${{ needs.verify.outputs.sonar-coverage }}
         run: |
@@ -517,6 +552,7 @@ jobs:
           import json
           import os
           import re
+          import sys
           import urllib.error
           import urllib.parse
           import urllib.request
@@ -600,10 +636,14 @@ jobs:
           badges = importlib.util.module_from_spec(badges_spec)
           badges_spec.loader.exec_module(badges)
 
-          def fetch_sonar_project() -> dict:
+          def read_sonar_snapshot() -> dict:
+              snapshot = Path("work/sonar-measures.json")
+              if not snapshot.is_file():
+                  return {}
               try:
-                  return badges.fetch_measures()
-              except Exception:
+                  return json.loads(snapshot.read_text(encoding="utf-8"))
+              except (OSError, ValueError) as error:
+                  print(f"::warning::Sonar snapshot unavailable: {error}", file=sys.stderr)
                   return {}
 
           def fetch_code_scanning() -> tuple[int | None, bool, int | None]:
@@ -752,9 +792,10 @@ jobs:
           sonar_run_line = f"• **Sonar gate (this run):** `{sonar_gate}`"
           if sonar_coverage:
               sonar_run_line += f" · New-code coverage `{sonar_coverage}%`"
-          sonar = fetch_sonar_project()
+          sonar = read_sonar_snapshot()
           sonar_vulns = badges.issues(sonar, "security_issues", "vulnerabilities")
           sonar_bugs = badges.issues(sonar, "reliability_issues", "bugs")
+          sonar_total = sonar.get("violations", "")
           # Sonar analyses only main, so the project snapshot describes main.
           sonar_badges = badges.scan_badges(sonar) or "unavailable"
           sonar_context = "• SonarQube main (latest): " + sonar_badges.replace("\n", " · ")
@@ -786,14 +827,14 @@ jobs:
               or sg_ci_err > 0
               or sg_ci_warn > 0
               or bool(advisory_notes)
-              or any(value.isdigit() and int(value) > 0 for value in (sonar_vulns, sonar_bugs))
-              or cs_high_eff > 0
+              or (sonar_total.isdigit() and int(sonar_total) > 0)
+              or bool(cs_count)
               or cs_plus
           )
           incomplete = (
               sonar_gate in ("unavailable", "skipped", "NONE")
               or cr_status != "ran"
-              or not sonar or cs_count is None
+              or not sonar_total.isdigit() or cs_count is None
           )
 
           footer_time = datetime.datetime.now(datetime.timezone.utc).strftime("%B %-d, %Y %-I:%M %p UTC")
@@ -834,7 +875,7 @@ jobs:
                   color = 5763719
                   default_verdict = (
                       f"All {len(passed_names)} CI jobs passed with Sonar Gate `{sonar_gate}`, "
-                      f"`0` secrets, `0` assembled errors, and `0` high-severity Code Scanning alerts."
+                      f"`0` secrets, `0` assembled errors, and `0` open Code Scanning alerts."
                   )
 
               ai_verdict = "" if incomplete else ai_call(
@@ -860,23 +901,15 @@ jobs:
               "fields": fields,
               "footer": {"text": footer_time},
           }
-          payload = {"embeds": [embed]}
-          if Path("work/sonar-badges.png").is_file():
-              embed["image"] = {"url": "attachment://sonar-badges.png"}
-              payload["attachments"] = [{"id": 0, "filename": "sonar-badges.png"}]
-          print(json.dumps(payload))
+          print(json.dumps({"embeds": [embed]}))
           PY
           )
 
-          printf '%s' "${PAYLOAD}" > /tmp/discord-payload.json
-          BODY=(-F "payload_json=</tmp/discord-payload.json;type=application/json")
-          if [[ -f work/sonar-badges.png ]]; then
-            BODY+=(-F "files[0]=@work/sonar-badges.png;type=image/png")
-          fi
           HTTP_CODE=$(curl --proto '=https' --tlsv1.2 -sS -o /tmp/discord-resp.txt -w '%{http_code}' -X POST \
             -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
             -H "User-Agent: DiscordBot (https://github.com/mihakralj/vyos-ls1046a-build, 1.0)" \
-            "${BODY[@]}" \
+            -H "Content-Type: application/json" \
+            --data-binary "${PAYLOAD}" \
             "https://discord.com/api/v10/channels/1519025519327318239/messages")
           if [[ "${HTTP_CODE}" -lt 200 || "${HTTP_CODE}" -ge 300 ]]; then
             echo "Discord API returned HTTP ${HTTP_CODE}:" >&2

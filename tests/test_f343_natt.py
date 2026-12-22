@@ -45,7 +45,8 @@ def _base_tree() -> Path:
     env = os.environ.get("KERNEL_TREE")
     if env:
         return Path(env)
-    for rel in ("work/linux-6.18.67", "work/replay-7.4-rc6/linux-7.4-rc6",
+    for rel in ("work/assembled/linux", "work/linux-6.18.67",
+                "work/replay-7.4-rc6/linux-7.4-rc6",
                 "work/linux-roundtrip", "work/linux-roundtrip-7.4"):
         cand = ROOT / rel
         if (cand / "drivers/net/ethernet/freescale/fman/fman_pcd.c").is_file():
@@ -375,6 +376,8 @@ typedef u16 __be16;
 typedef u32 __be32;
 #define EXPORT_SYMBOL_GPL(x)
 #define FMAN_PCD_VLANF_NATT_INBOUND (1u << 7)
+#define FMAN_PCD_VLANF_PUSH (1u << 1)
+#define FMAN_PCD_VLANF_PPPOE_INSERT (1u << 3)
 #define FMAN_PCD_FE_OWNER_MASK 0xfU
 #define FMAN_PCD_FE_OWNER_DEBUGFS 0xfU
 #define FMAN_PCD_FE_MAX_CLASSES 8
@@ -389,13 +392,13 @@ struct fman_pcd_ehash_table {{ int dummy; }};
 struct fman_pcd_fe_obj {{ int node; unsigned long muram_off; }};
 struct fman_pcd {{ struct fman *fman; int fe_lock; unsigned long fe_exit_off; int fe_enq; }};
 struct fman_pcd_nat_params {{ u8 flags; bool is_v6; __be16 sport, dport; u8 sip[16], dip[16]; }};
-struct fman_pcd_vlan_params {{ u8 flags; u16 ingress_vid, push_tci, push_tpid, pppoe_sid, egress_mtu; bool dscp_fq_map; u8 sec_plcr_pp_no; bool sec_police; }};
+struct fman_pcd_vlan_params {{ u8 flags; u16 ingress_vid, push_tci, push_tpid, pppoe_sid, egress_mtu, push_tci2, push_tpid2; bool dscp_fq_map, dscp_pcp_map; u8 sec_plcr_pp_no; bool sec_police; }};
 struct fman_pcd_fe_flow_action {{
     u8 table_idx, key[64], key_size, vlan_flags, nat_flags, nat_sip[16], nat_dip[16];
     u8 next_hop_mac[6], egress_mac[6];
-    u16 eth_type, vlan_ingress_vid, vlan_push_tci, vlan_push_tpid, pppoe_sid, egress_mtu;
+    u16 eth_type, vlan_ingress_vid, vlan_push_tci, vlan_push_tpid, pppoe_sid, egress_mtu, vlan_push_tci2, vlan_push_tpid2;
     __be16 nat_sport, nat_dport;
-    bool dscp_fq_map, drop_action;
+    bool dscp_fq_map, dscp_pcp_map, drop_action;
     u8 sec_plcr_pp_no;
     bool sec_police;
     u32 rx_fqid, tx_fqid, flags;

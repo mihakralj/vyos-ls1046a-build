@@ -202,6 +202,13 @@ static int fman_pcd_fe_begin_disarm_punt_fence(struct fman_pcd *pcd,
 }
 #endif
 
+#ifdef FMAN_F352
+static int fman_pcd_fe_retire_punt(struct fman_pcd *pcd, u8 port, struct fman_port *rxport)
+{
+	return 0;
+}
+#endif
+
 #include "disarm_body.h"
 
 static void reset(struct fman_keygen *kg, struct fman_port *port,

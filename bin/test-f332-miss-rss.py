@@ -65,15 +65,26 @@ def check_tree(ktree: Path) -> None:
             "fman_pcd_kg_port_disarm_fe",
         )
     )
+    punt = "F-352" in pcd_kg
+    punt_fns = (
+        "fman_pcd_fe_node_set_miss_action",
+        "fman_pcd_fe_prepare_punt",
+        "fman_pcd_fe_retire_punt",
+    ) if punt else ()
     pcd_fns = "\n".join(
         extract_fn(pcd_c, fn)
         for fn in (
+            *punt_fns,
             "fman_pcd_fe_node_set_miss_kg",
             "fman_pcd_punt_build_tcp_rss",
             "fman_pcd_fe_begin_disarm_punt_fence",
             "fman_pcd_ctl_punt_set",
         )
     )
+    if punt:
+        define = re.search(r"^#define FE_MISS_PLCR_NIA\s+\S+", pcd_c, re.M)
+        assert define, "missing FE MISS PLCR NIA"
+        pcd_fns = define[0] + "\n" + pcd_fns
     # Strip EXPORT_SYMBOL_GPL lines
     kg_fns = re.sub(r"^EXPORT_SYMBOL_GPL\([^)]+\);\s*$", "", kg_fns, flags=re.MULTILINE)
     pcd_fns = re.sub(r"^EXPORT_SYMBOL_GPL\([^)]+\);\s*$", "", pcd_fns, flags=re.MULTILINE)
@@ -88,6 +99,7 @@ def check_tree(ktree: Path) -> None:
                 "cc", "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
                 "-Wno-unused-parameter", "-Wno-unused-function",
                 "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                *(["-DFMAN_F352=1"] if punt else []),
                 "-I", str(td_p), str(HARNESS), "-o", str(binary),
             ],
             check=True,

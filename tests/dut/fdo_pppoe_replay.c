@@ -30,6 +30,12 @@ typedef uint64_t u64;
 #define FDO_VLANF_PUSH 2
 #define FDO_VLANF_PPPOE_STRIP 4
 #define FDO_VLANF_PPPOE_INSERT 8
+#define FDO_VLANF_PUSH2 16
+#define FDO_VLANF_HW_MASK 15
+#define FDO_IPSEC_OH_PORT 0x05
+#define FDO_IPSEC_MIN_MTU 576
+#define FMAN_PCD_VLANF_FRAG_DISABLE 0x10
+#define FDO_FALLBACK_UNSUPPORTED_ACTION 0
 #define FDO_HW_MAX_PORTS 2
 #define FMAN_PCD_FE_PROFILE_ROUTED 0
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
@@ -59,10 +65,13 @@ struct fdo_flow_key {
 	u8 next_hop_mac[ETH_ALEN], egress_mac[ETH_ALEN];
 	u8 nat_src_ip[16], nat_dst_ip[16];
 	u16 nat_sport, nat_dport, egress_mtu, vlan_ingress_vid;
-	u16 vlan_push_tci, vlan_push_tpid, pppoe_push_sid;
+	u16 vlan_push_tci, vlan_push_tpid, vlan_push_tci2, vlan_push_tpid2;
+	u16 pppoe_push_sid, in_xfrm_tag;
 	u64 family_policy_seq;
 	u32 ceetm_classid;
-	u64 xfrm_id;
+	u32 nh_ifindex;
+	u8 nh_ip[16];
+	u64 xfrm_id, in_xfrm_id, xfrm_policy_epoch;
 	int oif_phys_ifindex;
 };
 struct fman_pcd_fe_flow_action {
@@ -70,13 +79,15 @@ struct fman_pcd_fe_flow_action {
 	u8 next_hop_mac[ETH_ALEN], egress_mac[ETH_ALEN];
 	u8 nat_flags, nat_sip[16], nat_dip[16], vlan_flags;
 	u16 eth_type, egress_mtu, nat_sport, nat_dport;
-	u16 vlan_ingress_vid, vlan_push_tci, vlan_push_tpid, pppoe_sid;
+	u16 vlan_ingress_vid, vlan_push_tci, vlan_push_tpid, vlan_push_tci2;
+	u16 vlan_push_tpid2, pppoe_sid, sec_plcr_pp_no;
 	u32 enq_off, tx_fqid;
 	u64 owner_token;
-	bool dscp_fq_map;
+	bool dscp_fq_map, dscp_pcp_map, sec_police;
 };
 
 static bool pppoe_enabled, fdo_ipv6_hw_frag = true, fdo_vlan_push_only = true;
+static bool fdo_qinq_offload, fdo_dscp_pcp_offload;
 static bool sessions_usable = true, session_port_enabled = true;
 static bool session_path_live = true;
 static bool ingress_is_l2;
@@ -198,6 +209,34 @@ static int fdo_dpaa_get_fman_port_id(struct net_device *dev, u8 *port)
 static bool fdo_hw_vlan_offload_armed_port(u8 port) { return true; }
 static bool fdo_hw_nat44_offload_armed(void) { return true; }
 static bool fdo_hw_nat66_offload_armed(void) { return true; }
+static u8 fdo_flow_hw_port(const struct fdo_flow_key *key)
+{
+	return key->in_xfrm_id ? FDO_IPSEC_OH_PORT : key->port_id;
+}
+static struct net_device *
+fdo_find_push_vlan_dev_rcu(struct net_device *base, const struct fdo_flow_key *key)
+{
+	(void)base; (void)key;
+	return NULL;
+}
+static bool fdo_vlan_port_dscp_pcp_homogeneous(const struct net_device *phys,
+					       const struct net_device *egress,
+					       bool *has_map)
+{
+	(void)phys; (void)egress;
+	*has_map = false;
+	return true;
+}
+static void fdo_fallback_inc(int reason) { (void)reason; }
+static bool fdo_hw_sec_plcr_get(u8 *pp_no) { (void)pp_no; return false; }
+static u64 xfrm_fwd_policy_epoch(void) { return 1; }
+static bool fdo_xfrm_id_live(u64 id) { return true; }
+static bool fdo_xfrm_in_id_live(u64 id) { return true; }
+static int fdo_xfrm_in_flow_check(u64 id, u16 tag, u64 policy_epoch) { return 0; }
+static u8 fdo_flow_key_nh_family(const struct fdo_flow_key *key)
+{
+	return key->l3_proto;
+}
 static void ether_addr_copy(u8 *dst, const u8 *src) { memcpy(dst, src, ETH_ALEN); }
 static void fdo_fe_build_key_dual(const struct fdo_flow_key *key, u8 *buf)
 {

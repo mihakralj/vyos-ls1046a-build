@@ -94,9 +94,9 @@ cp -a data/vyos-1x-files "$PATCH_STAGING/"
 # unmolested and converts it to " correctly.
 # Reference for host replay and patch-rot checks, not a build pin or a board
 # qualification. Rolling builds the upstream rolling HEAD resolved below.
-VYOS1X_COMMIT=0fedcde29efb92e6acebcc49f7b7983aa9e781d8
+VYOS1X_COMMIT=94ab1a2c97f72e1d68067bf0b78e924ebb627ba0
 # shellcheck disable=SC2034 # parsed by bin/ci-verify-iso-manifest.py
-VYOS1X_COMMIT_DATE=2026-12-19T17:27:04Z
+VYOS1X_COMMIT_DATE=2026-12-22T14:34:00Z
 VYOS1X_COMMIT=$(git ls-remote https://github.com/vyos/vyos-1x.git refs/heads/rolling | cut -f1)
 [[ "$VYOS1X_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot resolve vyos-1x rolling HEAD"; exit 1; }
 echo "### ${RELEASE_CHANNEL:-trixie}: vyos-1x rolling HEAD $VYOS1X_COMMIT"
@@ -158,6 +158,11 @@ GITATTR
     cp -a ../ls1046a-patches/vyos-1x-files/. .
   fi
   for p in ../ls1046a-patches/vyos-1x-*.patch; do
+    if [[ ${p##*/} == vyos-1x-085-* ]] &&
+       grep -Fq "rows.append([name, path, _common_name(signature[0]['issuer'])])" src/op_mode/secure_boot.py; then
+      echo "SKIP: ${p##*/} — legacy Secure Boot display has no issuer chain"
+      continue
+    fi
     # Skip if already applied (idempotent across pre_build_hook re-invocations
     # and forward-compatible if upstream lands an equivalent change).
     if git apply --reverse --check --whitespace=nowarn "$p" >/dev/null 2>&1; then

@@ -26,7 +26,27 @@ struct net_device {
 	int ifindex;
 	bool running;
 };
+struct net { int unused; };
+static struct net init_net;
+static bool rx_path_blocked;
+static bool xfrm_policy_allowed = true;
 static bool netif_running(const struct net_device *d) { return d->running; }
+static struct net *dev_net(const struct net_device *d)
+{
+	(void)d;
+	return &init_net;
+}
+static bool wgfp_rx_path_blocked(struct net *net, const struct net_device *dev)
+{
+	(void)net;
+	(void)dev;
+	return rx_path_blocked;
+}
+static bool wgfp_rx_xfrm_policy_allows(struct net *net)
+{
+	(void)net;
+	return xfrm_policy_allowed;
+}
 
 struct sk_buff {
 	u8 storage[512];
@@ -46,10 +66,10 @@ struct pst { struct peer *peer; struct net_device *wgdev; };
 static struct net_device wgdev = { .running = true };
 struct wgfp_flow { int ifindex; struct { int family; uint16_t vlan_vid, pppoe_sid; } t; struct pst *pst; };
 
-static int init_net, wgfp_rx_frames, wgfp_rx_stack, fast, stack, delivered_len;
+static int wgfp_rx_frames, wgfp_rx_stack, fast, stack, delivered_len;
 static struct net_device dev = { .flags = IFF_UP, .ifindex = 3 };
 
-static struct net_device *dev_get_by_index_rcu(int *net, int index)
+static struct net_device *dev_get_by_index_rcu(struct net *net, int index)
 {
 	(void)net;
 	return index == dev.ifindex ? &dev : NULL;
@@ -173,12 +193,14 @@ static void wg_packet_receive(void *device, struct sk_buff *skb)
 #define atomic64_inc(p) (++*(p))
 static unsigned int wgfp_rx_fast = 1;
 static int wgfp_p6_punt;
+static int p6_attempts;
 static int wgfp_rx_fast_frame(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl,
 			      struct net_device *d)
 {
 	(void)f;
 	(void)fl;
 	(void)d;
+	p6_attempts++;
 	return 0;
 }
 
@@ -193,7 +215,8 @@ enum packet_kind {
 	TRUNCATED_UDP,
 };
 
-static int test_packet(int family, enum packet_kind kind, bool expect_fast)
+static int test_packet(int family, enum packet_kind kind, bool expect_fast,
+		       bool blocked, bool policy_allowed)
 {
 	u8 frame[128] = { 0 };
 	u32 hl = family == AF_INET ? sizeof(struct iphdr) : sizeof(struct ipv6hdr);
@@ -243,8 +266,11 @@ static int test_packet(int family, enum packet_kind kind, bool expect_fast)
 		udp->len = htons(udp_len + 1);
 
 	fast = stack = delivered_len = wgfp_rx_frames = wgfp_rx_stack = 0;
-	wgfp_p6_punt = 0;
+	wgfp_p6_punt = p6_attempts = 0;
+	rx_path_blocked = blocked;
+	xfrm_policy_allowed = policy_allowed;
 	if (wgfp_rx_frame(&f, &flow) != 1 || wgfp_p6_punt != 1 ||
+	    p6_attempts != (!blocked && policy_allowed) ||
 	    fast != expect_fast || stack != !expect_fast ||
 	    wgfp_rx_frames != expect_fast || wgfp_rx_stack != !expect_fast ||
 	    (expect_fast && delivered_len != (int)ip_len)) {
@@ -259,15 +285,17 @@ int main(void)
 {
 	int failures = 0;
 
-	failures += test_packet(AF_INET, VALID, true);
-	failures += test_packet(AF_INET, ZERO_CHECKSUM, true);
-	failures += test_packet(AF_INET, BAD_CHECKSUM, false);
-	failures += test_packet(AF_INET6, VALID, true);
-	failures += test_packet(AF_INET6, ZERO_CHECKSUM, false);
-	failures += test_packet(AF_INET6, BAD_CHECKSUM, false);
-	failures += test_packet(AF_INET, UDP_TOO_SHORT, false);
-	failures += test_packet(AF_INET6, UDP_TOO_LONG, false);
-	failures += test_packet(AF_INET, TRUNCATED_UDP, false);
+	failures += test_packet(AF_INET, VALID, true, false, true);
+	failures += test_packet(AF_INET, ZERO_CHECKSUM, true, false, true);
+	failures += test_packet(AF_INET, BAD_CHECKSUM, false, false, true);
+	failures += test_packet(AF_INET6, VALID, true, false, true);
+	failures += test_packet(AF_INET6, ZERO_CHECKSUM, false, false, true);
+	failures += test_packet(AF_INET6, BAD_CHECKSUM, false, false, true);
+	failures += test_packet(AF_INET, UDP_TOO_SHORT, false, false, true);
+	failures += test_packet(AF_INET6, UDP_TOO_LONG, false, false, true);
+	failures += test_packet(AF_INET, TRUNCATED_UDP, false, false, true);
+	failures += test_packet(AF_INET, VALID, false, true, true);
+	failures += test_packet(AF_INET, VALID, false, false, false);
 
 	/* 63f84dd2: a frame for a downed WireGuard device, or a flow without its peer state, is
 	 * declined before anything is consumed (the caller keeps the frame) */

@@ -154,7 +154,7 @@ void fdo_hw_g4_pause_port(u8 hw_port_id);
 void fdo_hw_g4_resume_port(u8 hw_port_id);
 int  fdo_hw_g4_detach_port(u8 hw_port_id);
 bool fdo_hw_port_has_g4(u8 hw_port_id);
-bool fdo_hw_port_wants_g4_restore(u8 hw_port_id);
+bool fdo_hw_port_wants_g4_udp_restore(u8 hw_port_id);
 int  fdo_hw_l2_class_attach(u8 hw_port_id, const u8 macs[][6], u8 mac_cnt);
 int  fdo_hw_l2_class_detach(u8 hw_port_id);
 u8   fdo_hw_port_family_mask(u8 hw_port_id);

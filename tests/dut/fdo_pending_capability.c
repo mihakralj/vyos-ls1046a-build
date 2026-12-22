@@ -123,7 +123,12 @@ struct fdo_flow_key {
 	u32 nh_ifindex;
 	u8 nh_ip[16];
 	u64 family_policy_seq;
+	u64 xfrm_id, in_xfrm_id, xfrm_policy_epoch;
+	u16 in_xfrm_tag;
 };
+static bool fdo_xfrm_id_live(u64 id);
+static u64 xfrm_fwd_policy_epoch(void);
+static int fdo_xfrm_in_flow_check(u64 id, u16 tag, u64 policy_epoch);
 enum fdo_hw_dir { FDO_DIR_FWD };
 struct fdo_flow_table { int unused; };
 struct fdo_flow { int unused; };
@@ -257,6 +262,10 @@ static int fdo_neigh_republish_fenced(struct fdo_flow_table *t, u64 cookie,
 }
 
 struct net_device { int ifindex, type; };
+struct netdev_notifier_changeupper_info {
+	struct net_device *upper_dev;
+	bool linking;
+};
 struct neighbour { int lock; unsigned int nud_state; u8 ha[ETH_ALEN]; };
 struct work_struct { int unused; };
 struct delayed_work { int unused; };
@@ -268,6 +277,10 @@ static int init_net, arp_tbl;
 #define NETDEV_UNREGISTER 2
 #define NETDEV_CHANGEMTU 3
 #define NETDEV_CHANGEADDR 4
+#define NETDEV_REGISTER 5
+#define NETDEV_CHANGEUPPER 6
+#define NETDEV_CHANGELOWERSTATE 7
+#define NETDEV_BONDING_FAILOVER 8
 #define NOTIFY_DONE 0
 #define DECLARE_WORK(name, fn) struct work_struct name
 #define EXPORT_SYMBOL_GPL(symbol)
@@ -291,6 +304,29 @@ static void fdo_devchg_queue(int ifindex)
 	if (devchg_n < 4)
 		devchg_queued[devchg_n++] = ifindex;
 	scheduled_work++;
+}
+static int *dev_net(struct net_device *dev) { (void)dev; return &init_net; }
+static bool net_eq(const int *a, const int *b) { return a == b; }
+static bool netif_is_bond_master(const struct net_device *dev) { (void)dev; return false; }
+static bool netif_is_bond_slave(const struct net_device *dev) { (void)dev; return false; }
+static void fdo_port_stats_zero(int ifindex) { (void)ifindex; }
+static void fdo_devchg_queue_bond_family(struct net_device *dev) { (void)dev; }
+static struct net_device *
+fdo_find_push_vlan_dev_rcu(struct net_device *base, const struct fdo_flow_key *key)
+{
+	(void)base; (void)key;
+	return NULL;
+}
+static u8 fdo_flow_key_nh_family(const struct fdo_flow_key *key)
+{
+	return key->l3_proto;
+}
+static bool fdo_xfrm_id_live(u64 id) { (void)id; return true; }
+static u64 xfrm_fwd_policy_epoch(void) { return 1; }
+static int fdo_xfrm_in_flow_check(u64 id, u16 tag, u64 policy_epoch)
+{
+	(void)id; (void)tag; (void)policy_epoch;
+	return 0;
 }
 #define NUD_VALID 1
 #define rcu_read_lock() ((void)0)

@@ -110,11 +110,16 @@ source = replace_once(
     "\tINIT_DELAYED_WORK(&pool->retry, xp_retry_deferred);\n",
     SOURCE,
 )
+disable_prefix = "static void xp_disable_drv_zc(struct xsk_buff_pool *pool)\n{\n"
+bpf_declarations = ("\tstruct netdev_bpf bpf;\n", "\tstruct netdev_bpf bpf = {};\n")
+declaration_counts = [source.count(disable_prefix + decl) for decl in bpf_declarations]
+if sum(declaration_counts) != 1:
+    fail(f"expected exactly one xp_disable_drv_zc declaration, found {sum(declaration_counts)}")
+bpf_decl = bpf_declarations[declaration_counts.index(1)]
+
 source = replace_once(
     source,
-    "static void xp_disable_drv_zc(struct xsk_buff_pool *pool)\n"
-    "{\n"
-    "\tstruct netdev_bpf bpf;\n"
+    f"{disable_prefix}{bpf_decl}"
     "\tint err;\n\n"
     "\tASSERT_RTNL();\n\n"
     "\tif (pool->umem->zc) {\n"
@@ -130,7 +135,7 @@ source = replace_once(
     "the legacy cleanup behavior. */\n"
     "static int xp_disable_drv_zc(struct xsk_buff_pool *pool)\n"
     "{\n"
-    "\tstruct netdev_bpf bpf;\n"
+    f"{bpf_decl}"
     "\tint err;\n\n"
     "\tASSERT_RTNL();\n\n"
     "\tif (!pool->umem->zc)\n"

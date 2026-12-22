@@ -43,6 +43,7 @@ def test_genl_family_uses_per_op_policies():
         "FDO_CMD_SET_POLICER": "fdo_set_policer_op_policy",
         "FDO_CMD_ENGAGE": "fdo_engage_op_policy",
         "FDO_CMD_DISENGAGE": "fdo_disengage_op_policy",
+        "FDO_CMD_GET_PORT_STATS": "fdo_get_port_stats_op_policy",
     }
     blocks = re.findall(r"\{[^{}]+\}", ops)
     assert len(blocks) == len(expected_policies)

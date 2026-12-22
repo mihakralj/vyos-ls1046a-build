@@ -18,15 +18,21 @@ typedef uint64_t u64;
 #define THIS_MODULE NULL
 #define READ_ONCE(x) (x)
 #define WRITE_ONCE(x, v) ((x) = (v))
+#define lockdep_assert_held(m) assert((m)->held)
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define fdo_pr_info(...) ((void)0)
 #define fdo_pr_warn(...) ((void)0)
 #define fdo_pr_err(...) ((void)0)
 #define fdo_pr_dbg(...) ((void)0)
+#define pr_warn_ratelimited(...) ((void)0)
 #define FDO_HW_MAX_PORTS 8
 #define FDO_HW_NOCONF_SLOTS 8
 #define FDO_FAM_V4 1
 #define FDO_FAM_V6 2
+#define FDO_FE_KEY_SIZE_G4_ESP 49
+#define FMAN_PCD_FE_CLASS_MAC_MAX 2
+#define FMAN_PCD_FE_L2_DA_KEY_SIZE 16
+#define FMAN_PCD_FE_L2_DA_EKFC 0x74000000U
 
 typedef int netdevice_tracker;
 
@@ -58,10 +64,13 @@ struct fdo_hw_port {
 	u8 g4_esp_class;
 	u8 l2_class;
 	bool g4_suspended_for_l2;
+	bool g4_esp_suspended_for_l2;
 	bool fe_retained;
 	bool teardown_in_progress;
 	bool l2_tearing_down;
 	bool module_pinned;
+	u32 punt_plcr_last_red;
+	u64 punt_plcr_drops;
 };
 
 struct fdo_hw_pcd {
@@ -81,6 +90,21 @@ struct fdo_hw_pcd {
 	} noconf_tx[FDO_HW_NOCONF_SLOTS];
 };
 
+struct fman_pcd_fe_class_cfg {
+	u8 hxs_slot, key_size, hash_shift, code_words, mac_exclude_cnt;
+	bool custom_gec;
+	u32 hash_mask, ekfc, gec[8];
+	u8 mac_exclude[FMAN_PCD_FE_CLASS_MAC_MAX][6];
+};
+
+struct fman_pcd_plcr_hw_profile {
+	bool trtcm, pkt_mode, no_pmr;
+	u32 cir_bps, pir_bps, cbs_bytes, pbs_bytes;
+};
+
+static bool fdo_punt_rate_enable;
+static const u32 fdo_punt_rate_cir = 1000, fdo_punt_rate_pir = 2000;
+static const u32 fdo_punt_rate_cbs = 8, fdo_punt_rate_pbs = 16;
 static struct fdo_hw_pcd *fdo_hw_pcd_inst;
 static struct kmem_cache *fdo_hw_cookie_cache;
 static unsigned long fdo_hw_port_l2[1];
@@ -100,7 +124,7 @@ static struct fman fm;
 static struct device fman_dev = { .refs = 1 };
 
 static int disengage_rc, reserve_rc, engage_rc, punt_rc, vlan_rc;
-static int disengages, engages, forgets, flushes;
+static int disengages, engages, punt_engages, forgets, flushes;
 static int punt_calls, vlan_teardowns, prepare_calls;
 static int module_refs;
 static int prewarms, bridge_kicks;
@@ -109,17 +133,47 @@ static bool allow_module_get, check_forget_race, expect_unpublished;
 static bool expect_disengage_unpublished;
 static bool check_flush_family;
 static u8 expected_flush_family;
+static u8 class_hxs[3];
+static int esp_attach_rc;
 
 static int fdo_hw_offload_engage_profile(u8 port,
 					 enum fman_pcd_fe_profile profile,
 					 bool from_flow, u8 family,
 					 u64 expected_role_policy_seq,
 					 bool skip_g4);
-static void fdo_hw_g4_attach_port(struct fdo_hw_pcd *h, struct fdo_hw_port *p)
+static int fman_pcd_fe_class_attach(struct fman *fman, u8 port,
+				   const struct fman_pcd_fe_class_cfg *cfg,
+				   u8 *row)
 {
-	(void)h;
-	(void)p;
+	unsigned int i;
+
+	assert(fman == &fm && port == 0x10 && fdo_hw_pcd_inst->lock.held);
+	if (cfg->hxs_slot == 12 && esp_attach_rc)
+		return esp_attach_rc;
+	for (i = 0; i < ARRAY_SIZE(class_hxs); i++) {
+		if (!class_hxs[i]) {
+			class_hxs[i] = cfg->hxs_slot + 1;
+			*row = i + 1;
+			return 0;
+		}
+	}
+	return -ENOSPC;
 }
+
+static int fman_pcd_fe_class_detach(struct fman *fman, u8 port, u8 row)
+{
+	assert(fman == &fm && port == 0x10 && fdo_hw_pcd_inst->lock.held);
+	assert(row && row <= ARRAY_SIZE(class_hxs) && class_hxs[row - 1]);
+	class_hxs[row - 1] = 0;
+	return 0;
+}
+
+static int fman_pcd_fe_class_update_macs(struct fman *fman, u8 port, u8 row,
+					const u8 macs[][6], u8 cnt)
+{
+	abort();
+}
+
 static bool fdo_bridge_port_wants_l2_class(struct net_device *dev)
 {
 	(void)dev;
@@ -251,6 +305,16 @@ static int fman_pcd_fe_engage_profile(struct fman *f, u8 port, u32 fqid,
 	return fman_pcd_fe_engage(f, port, fqid);
 }
 
+static int fman_pcd_fe_engage_routed_punt(struct fman *f, u8 port,
+					 const struct fman_pcd_plcr_hw_profile *hw)
+{
+	assert(hw->trtcm && hw->pkt_mode && hw->no_pmr);
+	assert(hw->cir_bps == fdo_punt_rate_cir && hw->pir_bps == fdo_punt_rate_pir);
+	assert(hw->cbs_bytes == fdo_punt_rate_cbs && hw->pbs_bytes == fdo_punt_rate_pbs);
+	punt_engages++;
+	return fman_pcd_fe_engage(f, port, 0);
+}
+
 static unsigned long fman_pcd_fe_enq_get_offset(struct fman *f) { (void)f; return 0x40; }
 static struct device *fman_get_dev(struct fman *f) { (void)f; return &fman_dev; }
 static void put_device(struct device *d) { d->refs--; }
@@ -325,7 +389,8 @@ static struct fdo_hw_pcd *new_pcd(void)
 static void reset(void)
 {
 	disengage_rc = reserve_rc = engage_rc = punt_rc = vlan_rc = 0;
-	disengages = engages = forgets = flushes = 0;
+	disengages = engages = punt_engages = forgets = flushes = 0;
+	fdo_punt_rate_enable = false;
 	punt_calls = vlan_teardowns = prepare_calls = 0;
 	module_refs = 0;
 	prewarms = bridge_kicks = 0;
@@ -342,6 +407,8 @@ static void reset(void)
 	memset(fdo_hw_role_policy_seq, 0, sizeof(fdo_hw_role_policy_seq));
 	memset(fdo_hw_role_admin_disabled, 0, sizeof(fdo_hw_role_admin_disabled));
 	fdo_hw_port_l2[0] = 0;
+	memset(class_hxs, 0, sizeof(class_hxs));
+	esp_attach_rc = 0;
 	fman_dev.refs = 1;
 }
 
@@ -352,12 +419,60 @@ static void discard_retained_fixture(struct fdo_hw_pcd *h)
 	free(h);
 }
 
+static void check_bridge_esp_restore(bool bridge_attached, bool retry_on_demand)
+{
+	const u8 router_mac[1][6] = { { 2, 0, 0, 0, 0, 1 } };
+	struct fdo_hw_pcd *h;
+	u8 esp_row;
+
+	reset();
+	h = new_pcd();
+	h->port[0].offload_engaged = true;
+	families[0x10] = FDO_FAM_V4;
+	assert(!fdo_g4_udp_class);
+	assert(fdo_hw_g4_esp_ensure(0x10, &esp_row) == 0);
+	assert(fdo_hw_g4_detach_port(0x10) == 0);
+	if (bridge_attached)
+		assert(fdo_hw_l2_class_attach(0x10, router_mac, 1) == 0);
+	assert(!h->port[0].g4_esp_class);
+	assert(!fdo_hw_port_wants_g4_udp_restore(0x10));
+
+	if (bridge_attached) {
+		esp_attach_rc = -ENOSPC;
+		assert(fdo_hw_l2_class_detach(0x10) == 0);
+		assert(!h->port[0].l2_class && !h->port[0].g4_esp_class);
+		esp_attach_rc = 0;
+	} else {
+		fdo_hw_role_admin_disabled[0x10] = true;
+		assert(fdo_hw_l2_class_detach(0x10) == 0);
+		assert(!h->port[0].g4_esp_class);
+		fdo_hw_role_admin_disabled[0x10] = false;
+	}
+
+	if (retry_on_demand) {
+		u8 row;
+
+		assert(fdo_hw_g4_esp_ensure(0x10, &row) == 0 && row == esp_row);
+		assert(!h->port[0].g4_esp_suspended_for_l2);
+	}
+	assert(fdo_hw_l2_class_detach(0x10) == 0);
+	assert(h->port[0].g4_esp_class == esp_row && class_hxs[esp_row - 1] == 13);
+	assert(!h->port[0].g4_udp_class && !h->port[0].l2_class);
+	assert(!h->port[0].g4_esp_suspended_for_l2);
+	free(h);
+	fdo_hw_pcd_inst = NULL;
+}
+
 int main(void)
 {
 	struct fdo_hw_pcd *h;
 	struct nlattr port = { .value = 0x10 };
 	struct nlattr family = { .value = FDO_FAM_V4 };
 	struct genl_info info = { .attrs = { &port, &family } };
+
+	check_bridge_esp_restore(true, false);
+	check_bridge_esp_restore(true, true);
+	check_bridge_esp_restore(false, false);
 
 	/* Init and module-unload windows never enter the FMan API. */
 	reset();
@@ -552,6 +667,7 @@ int main(void)
 	/* Re-engage closes admission throughout the disarm/re-arm window. */
 	reset();
 	h = new_pcd();
+	fdo_punt_rate_enable = true;
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
 					     false, FDO_FAM_V4, 0, false) == 0);
 	reserve_rc = -EBUSY;
@@ -564,6 +680,7 @@ int main(void)
 	expect_disengage_unpublished = expect_unpublished = false;
 	assert(families[0x10] == FDO_FAM_V4 && h->port[0].offload_engaged &&
 	       flushes == 1);
+	assert(punt_engages == 2 && engages == punt_engages);
 	assert(fdo_hw_offload_disengage(0x10) == 0);
 	fdo_hw_pcd_teardown();
 

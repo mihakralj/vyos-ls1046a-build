@@ -2834,12 +2834,10 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd_kg.c ]; then
     echo "### fman_pcd_kg.c: F-277 abort v6 arm on port-disable error"
 fi
 
-# F-278: fman_pcd_release() is a void devm action that cannot veto teardown
-# after a failed ehash drain; forbid sysfs unbind of the built-in FMan parent.
-if [ -f drivers/net/ethernet/freescale/fman/fman.c ]; then
-    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_278.py" 2>&1
-    echo "### fman.c: F-278 suppress FMan sysfs unbind"
-fi
+# F-278: PCD release is a void devm action and cannot veto live teardown.
+# PCD init is the last probe step; forbid sysfs unbind of the built-in parent.
+python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_278.py" 2>&1
+echo "### fman.c: F-278 suppress FMan sysfs unbind"
 
 # F-279: tc-flower (0198) and ntuple (0194) keep ehash owners whose delete
 # failed instead of freeing them; dpaa/mac sysfs unbind suppressed so the
@@ -3311,8 +3309,11 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_350.py" 2>&1
     # F-351: T-FR-X3 nft ingress flags offload + IPv6 mask/cookie/used_keys hardening.
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_351.py" 2>&1
+    # F-352: arm-time per-port PLCR ehash-MISS policing with RSS continuation.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_352.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_f352_punt_plcr.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-f332-miss-rss.py" "$(pwd)" 2>&1
-    python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_arm_table,fman_kg_arm_order 2>&1
+    python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_workspace_disarm,fman_arm_table,fman_kg_arm_order 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fe-stats-lock.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-keygen-window.py" "$(pwd)" 2>&1
     echo "### fman_pcd/fman_keygen: F-323/F-324 G4+G5b multi-table dispatch verified"

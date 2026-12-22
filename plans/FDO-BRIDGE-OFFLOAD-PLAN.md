@@ -71,6 +71,8 @@ The live contract is:
 - `NF_BR_FORWARD` remains the validity gate after bridge filtering
 - installed records must stay consistent with FDB, STP, isolation, VLAN and port
   state
+- mixed-profile bridge teardown restores a suspended ESP classifier even when
+  the G4 UDP class is disabled. It restores the table, not individual SAs.
 
 BUM, local/control frames, unsupported tags/protocols and unsupported mixed
 roles remain in software. This is the safe contract for the current silicon path.

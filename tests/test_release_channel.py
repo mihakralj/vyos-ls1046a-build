@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
 
@@ -37,6 +38,83 @@ def test_build_version_carries_the_channel(tmp_path):
     assert re.search(rf"^build_version=\d{{4}}\.\d\d\.\d\d-\d{{4}}-{channel()}$",
                      out.read_text(), re.M)
     assert f"RELEASE_CHANNEL={channel()}\n" in env.read_text()
+
+
+@pytest.mark.parametrize("release_channel", ["rolling", "trixie"])
+def test_shared_release_stamp_carries_the_channel_and_fixed_timestamp(tmp_path, release_channel):
+    out, env = tmp_path / "out", tmp_path / "env"
+    (tmp_path / "versions.lock").write_text(
+        f"RELEASE_CHANNEL={release_channel}\nexport RELEASE_CHANNEL\n"
+    )
+    subprocess.run(
+        ["bash", str(ROOT / "bin/ci-set-version.sh")], cwd=tmp_path, check=True, capture_output=True,
+        env={**os.environ, "GITHUB_OUTPUT": str(out), "GITHUB_ENV": str(env),
+             "GITHUB_REF_NAME": release_channel, "INPUT_BUILD_BY": "",
+             "INPUT_BUILD_VERSION": "2026.12.20-1957", "INPUT_PUBLISH": "false",
+             "REPO_OWNER_ID": "1", "REPO_OWNER": "x"})
+    assert f"build_version=2026.12.20-1957-{release_channel}" in out.read_text()
+    assert "TIMESTAMP=2026-12-20T19:57:00Z" in out.read_text()
+    assert "candidate_id=2026.12.20-1957" in out.read_text()
+
+
+@pytest.mark.parametrize(
+    ("build_version", "publish"),
+    [
+        ("2026.02.30-1957", "false"),
+        ("2026.12.20-1957-rolling", "false"),
+        ("2026.12.20-1957", "true"),
+    ],
+)
+def test_shared_release_stamp_rejects_invalid_or_publishing_inputs(tmp_path, build_version, publish):
+    env = {
+        **os.environ,
+        "GITHUB_OUTPUT": str(tmp_path / "out"),
+        "GITHUB_ENV": str(tmp_path / "env"),
+        "GITHUB_REF_NAME": channel(),
+        "INPUT_BUILD_BY": "",
+        "INPUT_BUILD_VERSION": build_version,
+        "INPUT_PUBLISH": publish,
+        "REPO_OWNER_ID": "1",
+        "REPO_OWNER": "x",
+    }
+    result = subprocess.run(
+        ["bash", "bin/ci-set-version.sh"], cwd=ROOT, env=env, capture_output=True, text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+
+
+def test_shared_candidate_stamp_rejects_wrong_channel_branch(tmp_path):
+    env = {
+        **os.environ,
+        "GITHUB_OUTPUT": str(tmp_path / "out"),
+        "GITHUB_ENV": str(tmp_path / "env"),
+        "GITHUB_REF_NAME": "trixie" if channel() == "rolling" else "rolling",
+        "INPUT_BUILD_BY": "",
+        "INPUT_BUILD_VERSION": "2026.12.20-1957",
+        "INPUT_PUBLISH": "false",
+        "REPO_OWNER_ID": "1",
+        "REPO_OWNER": "x",
+    }
+    result = subprocess.run(
+        ["bash", "bin/ci-set-version.sh"], cwd=ROOT, env=env, capture_output=True, text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+
+
+def test_legacy_main_publish_can_still_take_an_explicit_image_version(tmp_path):
+    out = tmp_path / "out"
+    subprocess.run(
+        ["bash", "bin/ci-set-version.sh"], cwd=ROOT, check=True, capture_output=True,
+        env={**os.environ, "GITHUB_OUTPUT": str(out), "GITHUB_ENV": str(tmp_path / "env"),
+             "GITHUB_REF_NAME": "main", "INPUT_BUILD_BY": "", "INPUT_PUBLISH": "false",
+             "INPUT_BUILD_VERSION": "2026.12.20-1957-rolling", "REPO_OWNER_ID": "1",
+             "REPO_OWNER": "x"},
+    )
+    result = dict(line.split("=", 1) for line in out.read_text().splitlines())
+    assert result["build_version"] == "2026.12.20-1957-rolling"
+    assert result["candidate_id"] == ""
 
 
 def test_rolling_checks_no_feed_pins():

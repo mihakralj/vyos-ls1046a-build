@@ -393,10 +393,8 @@ int fdo_bridge_sync_port_class(struct net_device *dev)
 					    netdev_name(dev), port, rc);
 		return rc == -ENODEV ? 0 : rc;
 	}
-	/* If detaching L2_DA (or recovering an aborted join) will re-attach G4
-	 * UDP/ESP classes, withdraw live row-0 routed flows first so HXS 11/12
-	 * cannot divert packets away from active row-0 records. */
-	if (fdo_hw_port_wants_g4_restore(port)) {
+	/* HXS 11 would divert live row-0 UDP flows. HXS 12 only sees ESP/AH. */
+	if (fdo_hw_port_wants_g4_udp_restore(port)) {
 		rc = fdo_flow_port_withdraw(port, dev->ifindex);
 		if (rc) {
 			pr_warn_ratelimited("fdo: bridge: G5b routed withdraw before G4 restore on %s (port 0x%02x) failed: %d\n",

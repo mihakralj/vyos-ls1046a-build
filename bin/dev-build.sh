@@ -290,7 +290,7 @@ cmd_iso() {
     if [ "$(id -u)" -ne 0 ]; then
         info "local-build.sh installs apt packages — re-invoking under sudo"
         # Preserve auth env across the sudo boundary.
-        exec sudo --preserve-env=LXC200_HOST,TFTP_DIR_REMOTE,SSH_KEY,JOBS,USE_CCACHE,CCACHE_DIR \
+        exec sudo --preserve-env=LXC200_HOST,TFTP_DIR_REMOTE,SSH_KEY,ISO_RELAY_URL,JOBS,USE_CCACHE,CCACHE_DIR \
             HOME="$HOME" bash "$0" iso "$@"
     fi
 

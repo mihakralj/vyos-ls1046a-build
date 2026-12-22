@@ -36,8 +36,11 @@ def test_rx_admission_requires_stack_observation_and_port(tmp_path):
     mid = source.index("\nstatic bool wgfp_ct_admitted", resume)
     fstart = source.index("static bool wgfp_endpoint_is(")
     fend = source.index("\n/* ---- learning ---- */", fstart)
+    admission = source[start:wq].replace(
+        "static atomic_t wgfp_vrf_count = ATOMIC_INIT(0);", ""
+    )
     (tmp_path / "wgfp_rx_admission_body.h").write_text(
-        source[start:wq] + source[resume:mid] + "\n" + source[fstart:fend]
+        admission + source[resume:mid] + "\n" + source[fstart:fend]
     )
     binary = tmp_path / "wgfp_rx_admission"
     subprocess.run(

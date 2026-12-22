@@ -45,6 +45,7 @@
  * copy completes.  All FMPL registers are CCSR big-endian.
  */
 
+#include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/errno.h>
 #include <linux/export.h>
@@ -103,11 +104,13 @@
 #define FMAN_PLCR_PAR_R			0x40000000u	/* read (clear = write) */
 #define FMAN_PLCR_PAR_PNUM_SHIFT	16
 #define FMAN_PLCR_PAR_PWSEL_MASK	0x0000FFFFu	/* select all 16 words  */
+#define FMAN_PLCR_PAR_PWSEL_PEMODE	0x00008000u	/* word 0: mode        */
 #define FMAN_PLCR_PAR_PWSEL_PEGNIA	0x00004000u	/* word 1: green  NIA   */
 #define FMAN_PLCR_PAR_PWSEL_PEYNIA	0x00002000u	/* word 2: yellow NIA   */
 #define FMAN_PLCR_PAR_PWSEL_PEGPC	0x00000010u	/* word 11: green  cnt  */
 #define FMAN_PLCR_PAR_PWSEL_PEYPC	0x00000008u	/* word 12: yellow cnt  */
 #define FMAN_PLCR_PAR_PWSEL_PERPC	0x00000004u	/* word 13: red    cnt  */
+#define FMAN_PLCR_PAR_POLL_COUNT	1000
 
 /* Upper bound for safe 64-bit rate arithmetic (100 Gbps; prevents bps*39 and
  * 16.16 fixed-point overflow in plcr_get_inforate() / plcr_calc_rates()). */
@@ -216,6 +219,8 @@ struct fman_pcd_plcr_profile {
 	u8		port_id;
 	u8		profile_id;
 	bool		drop_yellow;
+	bool		pmr_mapped;
+	bool		uncertain;
 };
 
 /* The 16-word staged profile image, in window order. */
@@ -413,14 +418,53 @@ static void plcr_enable_block(struct fman_pcd *pcd)
 	spin_unlock_irqrestore(&plcr_hw_lock, flags);
 }
 
-/* Write @par to FMPL_PAR and spin until the engine clears GO. */
-static void plcr_write_par(void __iomem *fmpl, u32 par)
+static int plcr_wait_par(void __iomem *fmpl)
 {
 	void __iomem *par_reg = fmpl + FMAN_PLCR_PAR_OFFSET;
+	int i;
 
-	iowrite32be(par, par_reg);
-	while (ioread32be(par_reg) & FMAN_PLCR_PAR_GO)
-		cpu_relax();
+	for (i = 0; i < FMAN_PLCR_PAR_POLL_COUNT; i++) {
+		if (!(ioread32be(par_reg) & FMAN_PLCR_PAR_GO))
+			return 0;
+		udelay(1);
+	}
+	return -ETIMEDOUT;
+}
+
+/* The window must be idle before staging words or issuing a PAR action. */
+static int plcr_write_par(void __iomem *fmpl, u32 par)
+{
+	iowrite32be(par, fmpl + FMAN_PLCR_PAR_OFFSET);
+	return plcr_wait_par(fmpl);
+}
+
+static int plcr_read_par(void __iomem *fmpl, u8 profile_id, u32 word_mask)
+{
+	if (plcr_wait_par(fmpl))
+		return -EBUSY;
+	return plcr_write_par(fmpl, FMAN_PLCR_PAR_GO | FMAN_PLCR_PAR_R |
+			      ((u32)profile_id << FMAN_PLCR_PAR_PNUM_SHIFT) |
+			      word_mask);
+}
+
+static int plcr_verify_profile(void __iomem *fmpl, u8 profile_id,
+			       const struct plcr_profile_regs *r)
+{
+	u32 mode;
+	int err;
+
+	err = plcr_read_par(fmpl, profile_id, FMAN_PLCR_PAR_PWSEL_MASK);
+	if (err)
+		return err;
+	mode = ioread32be(fmpl + FMAN_PLCR_PE_PEMODE);
+	if (!r)
+		return mode & FMAN_PLCR_PEMODE_PI ? -EIO : 0;
+	if (mode != r->pemode ||
+	    ioread32be(fmpl + FMAN_PLCR_PE_PEGNIA) != r->pegnia ||
+	    ioread32be(fmpl + FMAN_PLCR_PE_PEYNIA) != r->peynia ||
+	    ioread32be(fmpl + FMAN_PLCR_PE_PERNIA) != r->pernia)
+		return -EIO;
+	return 0;
 }
 
 /*
@@ -429,13 +473,18 @@ static void plcr_write_par(void __iomem *fmpl, u32 par)
  * plcr_hw_lock across the whole window-write + commit so concurrent
  * profiles cannot corrupt the shared staging window.
  */
-static void plcr_commit_profile(struct fman_pcd *pcd, u8 profile_id,
+static int plcr_commit_profile(struct fman_pcd *pcd, u8 profile_id,
 				const struct plcr_profile_regs *r)
 {
 	void __iomem *fmpl = plcr_fmpl_base(pcd);
 	unsigned long flags;
+	int err;
 
 	spin_lock_irqsave(&plcr_hw_lock, flags);
+	if (plcr_wait_par(fmpl)) {
+		err = -EBUSY;
+		goto unlock;
+	}
 
 	iowrite32be(r->pemode,		fmpl + FMAN_PLCR_PE_PEMODE);
 	iowrite32be(r->pegnia,		fmpl + FMAN_PLCR_PE_PEGNIA);
@@ -454,35 +503,40 @@ static void plcr_commit_profile(struct fman_pcd *pcd, u8 profile_id,
 	iowrite32be(r->perypc,		fmpl + FMAN_PLCR_PE_PERYPC);
 	iowrite32be(r->perrpc,		fmpl + FMAN_PLCR_PE_PERRPC);
 
-	plcr_write_par(fmpl,
-		       FMAN_PLCR_PAR_GO |
-		       ((u32)profile_id << FMAN_PLCR_PAR_PNUM_SHIFT) |
-		       FMAN_PLCR_PAR_PWSEL_MASK);
-
+	err = plcr_write_par(fmpl, FMAN_PLCR_PAR_GO |
+			     ((u32)profile_id << FMAN_PLCR_PAR_PNUM_SHIFT) |
+			     FMAN_PLCR_PAR_PWSEL_MASK);
+	if (!err)
+		err = plcr_verify_profile(fmpl, profile_id, r);
+	if (err) {
+		pr_err_ratelimited("fman_pcd: PLCR profile %u commit unverified (%d)\n",
+				   profile_id, err);
+		err = -EUCLEAN;
+	}
+unlock:
 	spin_unlock_irqrestore(&plcr_hw_lock, flags);
+	return err;
 }
 
-/*
- * Invalidate physical profile @profile_id: stage PEMODE with the PI
- * (profile-initialised) bit cleared and commit.  Port of SDK
- * FM_PCD_PlcrProfileDelete(): it writes ~PI into the window PEMODE word
- * and commits all words - the other 15 stale window words are irrelevant
- * once PI is clear.
- */
-static void plcr_invalidate_profile(struct fman_pcd *pcd, u8 profile_id)
+static int plcr_invalidate_profile(struct fman_pcd *pcd, u8 profile_id)
 {
 	void __iomem *fmpl = plcr_fmpl_base(pcd);
 	unsigned long flags;
+	int err;
 
 	spin_lock_irqsave(&plcr_hw_lock, flags);
-
-	iowrite32be(~FMAN_PLCR_PEMODE_PI, fmpl + FMAN_PLCR_PE_PEMODE);
-	plcr_write_par(fmpl,
-		       FMAN_PLCR_PAR_GO |
-		       ((u32)profile_id << FMAN_PLCR_PAR_PNUM_SHIFT) |
-		       FMAN_PLCR_PAR_PWSEL_MASK);
-
+	err = plcr_wait_par(fmpl);
+	if (err)
+		goto unlock;
+	iowrite32be(0, fmpl + FMAN_PLCR_PE_PEMODE);
+	err = plcr_write_par(fmpl, FMAN_PLCR_PAR_GO |
+			     ((u32)profile_id << FMAN_PLCR_PAR_PNUM_SHIFT) |
+			     FMAN_PLCR_PAR_PWSEL_PEMODE);
+	if (!err)
+		err = plcr_verify_profile(fmpl, profile_id, NULL);
+unlock:
 	spin_unlock_irqrestore(&plcr_hw_lock, flags);
+	return err;
 }
 
 /*
@@ -580,9 +634,10 @@ plcr_find_slot_locked(struct fman_pcd *pcd, u8 profile_id)
 int fman_pcd_plcr_install(struct fman_pcd *pcd, u8 port_id, u8 profile_id,
 			  const struct fman_pcd_plcr_hw_profile *hw)
 {
-	struct fman_pcd_plcr_profile *p, *old, *clash;
+	struct fman_pcd_plcr_profile *p, *clash;
 	struct plcr_profile_regs regs;
 	struct mutex *pcd_lock;
+	int err;
 
 	if (!pcd || !hw)
 		return -EINVAL;
@@ -621,21 +676,51 @@ int fman_pcd_plcr_install(struct fman_pcd *pcd, u8 port_id, u8 profile_id,
 		return -EBUSY;
 	}
 
-	plcr_commit_profile(pcd, profile_id, &regs);
-	plcr_enable_block(pcd);
-	plcr_set_port_window(pcd, port_id, profile_id, 1);
-
-	old = plcr_find_locked(pcd, port_id, profile_id);
-	if (old) {
-		list_del(&old->node);
-		kfree(old);
+	err = plcr_commit_profile(pcd, profile_id, &regs);
+	if (err == -EBUSY) {
+		mutex_unlock(pcd_lock);
+		kfree(p);
+		return err;
 	}
+	if (clash) {
+		p->pmr_mapped = clash->pmr_mapped;
+		list_del(&clash->node);
+		kfree(clash);
+	}
+	if (!err) {
+		plcr_enable_block(pcd);
+		plcr_set_port_window(pcd, port_id, profile_id, 1);
+		p->pmr_mapped = true;
+	}
+	p->uncertain = err != 0;
 	list_add_tail(&p->node, fman_pcd_get_plcr_list(pcd));
 	mutex_unlock(pcd_lock);
 
-	return 0;
+	return err;
 }
 EXPORT_SYMBOL_GPL(fman_pcd_plcr_install);
+
+/* Caller holds pcd->lock. A slot with unverified invalidation stays owned. */
+static int plcr_remove_profile_locked(struct fman_pcd *pcd,
+				      struct fman_pcd_plcr_profile *p)
+{
+	int err;
+
+	if (p->pmr_mapped) {
+		plcr_clear_port_window(pcd, p->port_id);
+		p->pmr_mapped = false;
+	}
+	err = plcr_invalidate_profile(pcd, p->profile_id);
+	if (err) {
+		p->uncertain = true;
+		pr_err_ratelimited("fman_pcd: PLCR profile %u invalidation unverified (%d)\n",
+				   p->profile_id, err);
+		return err;
+	}
+	list_del(&p->node);
+	kfree(p);
+	return 0;
+}
 
 /**
  * fman_pcd_plcr_destroy() - tear down one policer profile by slot.
@@ -644,8 +729,8 @@ EXPORT_SYMBOL_GPL(fman_pcd_plcr_install);
  * @profile_id: the physical FMPL profile slot id to release
  *
  * Idempotent: a (port, slot) matching no live profile is a no-op.
- * Invalidates the silicon profile (clears PEMODE[PI] and commits) so the
- * engine stops metering, then drops the bookkeeping node.
+ * Clears PEMODE[PI] so the engine stops metering, then drops the bookkeeping
+ * node only after verified invalidation. An uncertain slot stays owned.
  *
  * Port of SDK fm_plcr.c FM_PCD_PlcrProfileDelete().
  */
@@ -660,16 +745,9 @@ void fman_pcd_plcr_destroy(struct fman_pcd *pcd, u8 port_id, u8 profile_id)
 	pcd_lock = fman_pcd_get_lock(pcd);
 	mutex_lock(pcd_lock);
 	p = plcr_find_locked(pcd, port_id, profile_id);
-	if (p) {
-		list_del(&p->node);
-		/* Close the per-port profile window (VALID -> 0) and disarm
-		 * the silicon profile while still holding pcd->lock. */
-		plcr_clear_port_window(pcd, port_id);
-		plcr_invalidate_profile(pcd, profile_id);
-	}
+	if (p)
+		plcr_remove_profile_locked(pcd, p);
 	mutex_unlock(pcd_lock);
-
-	kfree(p);
 }
 EXPORT_SYMBOL_GPL(fman_pcd_plcr_destroy);
 
@@ -691,10 +769,8 @@ void fman_pcd_plcr_destroy_all(struct fman_pcd *pcd)
 	head = fman_pcd_get_plcr_list(pcd);
 	if (head) {
 		list_for_each_entry_safe(p, tmp, head, node) {
-			list_del(&p->node);
-			plcr_clear_port_window(pcd, p->port_id);
-			plcr_invalidate_profile(pcd, p->profile_id);
-			kfree(p);
+			if (plcr_remove_profile_locked(pcd, p))
+				continue;
 		}
 	}
 	mutex_unlock(pcd_lock);
@@ -721,6 +797,7 @@ int fman_pcd_plcr_update_next_nia(struct fman_pcd *pcd, u8 port_id,
 	unsigned long flags;
 	u32 pass_nia, pwsel;
 	bool drop_yellow;
+	int err;
 
 	if (!pcd || !next_nia)
 		return -EINVAL;
@@ -732,6 +809,10 @@ int fman_pcd_plcr_update_next_nia(struct fman_pcd *pcd, u8 port_id,
 		mutex_unlock(pcd_lock);
 		return -ENOENT;
 	}
+	if (p->uncertain) {
+		mutex_unlock(pcd_lock);
+		return -EUCLEAN;
+	}
 	drop_yellow = p->drop_yellow;
 
 	pass_nia = FMAN_PLCR_NIA_VALID | (next_nia & 0x00FFFFFFu);
@@ -741,17 +822,27 @@ int fman_pcd_plcr_update_next_nia(struct fman_pcd *pcd, u8 port_id,
 	fmpl = plcr_fmpl_base(pcd);
 
 	spin_lock_irqsave(&plcr_hw_lock, flags);
+	if (plcr_wait_par(fmpl)) {
+		err = -EBUSY;
+		goto unlock;
+	}
 	iowrite32be(pass_nia, fmpl + FMAN_PLCR_PE_PEGNIA);
 	if (!drop_yellow)
 		iowrite32be(pass_nia, fmpl + FMAN_PLCR_PE_PEYNIA);
-	plcr_write_par(fmpl,
-		       FMAN_PLCR_PAR_GO |
-		       ((u32)profile_id << FMAN_PLCR_PAR_PNUM_SHIFT) |
-		       pwsel);
+	err = plcr_write_par(fmpl, FMAN_PLCR_PAR_GO |
+			     ((u32)profile_id << FMAN_PLCR_PAR_PNUM_SHIFT) |
+			     pwsel);
+	if (err) {
+		p->uncertain = true;
+		pr_err_ratelimited("fman_pcd: PLCR profile %u NIA update timed out\n",
+				   profile_id);
+		err = -EUCLEAN;
+	}
+unlock:
 	spin_unlock_irqrestore(&plcr_hw_lock, flags);
 
 	mutex_unlock(pcd_lock);
-	return 0;
+	return err;
 }
 EXPORT_SYMBOL_GPL(fman_pcd_plcr_update_next_nia);
 
@@ -771,6 +862,7 @@ int fman_pcd_plcr_read_nias(struct fman_pcd *pcd, u8 port_id, u8 profile_id,
 	void __iomem *fmpl;
 	unsigned long flags;
 	u32 gn, yn;
+	int err;
 
 	if (!pcd)
 		return -EINVAL;
@@ -782,19 +874,24 @@ int fman_pcd_plcr_read_nias(struct fman_pcd *pcd, u8 port_id, u8 profile_id,
 		mutex_unlock(pcd_lock);
 		return -ENOENT;
 	}
+	if (p->uncertain) {
+		mutex_unlock(pcd_lock);
+		return -EUCLEAN;
+	}
 
 	fmpl = plcr_fmpl_base(pcd);
 	spin_lock_irqsave(&plcr_hw_lock, flags);
-	plcr_write_par(fmpl,
-		       FMAN_PLCR_PAR_GO | FMAN_PLCR_PAR_R |
-		       ((u32)profile_id << FMAN_PLCR_PAR_PNUM_SHIFT) |
-		       FMAN_PLCR_PAR_PWSEL_PEGNIA |
-		       FMAN_PLCR_PAR_PWSEL_PEYNIA);
-	gn = ioread32be(fmpl + FMAN_PLCR_PE_PEGNIA);
-	yn = ioread32be(fmpl + FMAN_PLCR_PE_PEYNIA);
+	err = plcr_read_par(fmpl, profile_id, FMAN_PLCR_PAR_PWSEL_PEGNIA |
+			    FMAN_PLCR_PAR_PWSEL_PEYNIA);
+	if (!err) {
+		gn = ioread32be(fmpl + FMAN_PLCR_PE_PEGNIA);
+		yn = ioread32be(fmpl + FMAN_PLCR_PE_PEYNIA);
+	}
 	spin_unlock_irqrestore(&plcr_hw_lock, flags);
 
 	mutex_unlock(pcd_lock);
+	if (err)
+		return err;
 
 	if (pegnia)
 		*pegnia = gn;
@@ -822,6 +919,7 @@ int fman_pcd_plcr_read_counters(struct fman_pcd *pcd, u8 port_id,
 	void __iomem *fmpl;
 	unsigned long flags;
 	u32 g, y, r;
+	int err;
 
 	if (!pcd)
 		return -EINVAL;
@@ -833,21 +931,25 @@ int fman_pcd_plcr_read_counters(struct fman_pcd *pcd, u8 port_id,
 		mutex_unlock(pcd_lock);
 		return -ENOENT;
 	}
+	if (p->uncertain) {
+		mutex_unlock(pcd_lock);
+		return -EUCLEAN;
+	}
 
 	fmpl = plcr_fmpl_base(pcd);
 	spin_lock_irqsave(&plcr_hw_lock, flags);
-	plcr_write_par(fmpl,
-		       FMAN_PLCR_PAR_GO | FMAN_PLCR_PAR_R |
-		       ((u32)profile_id << FMAN_PLCR_PAR_PNUM_SHIFT) |
-		       FMAN_PLCR_PAR_PWSEL_PEGPC |
-		       FMAN_PLCR_PAR_PWSEL_PEYPC |
-		       FMAN_PLCR_PAR_PWSEL_PERPC);
-	g = ioread32be(fmpl + FMAN_PLCR_PE_PEGPC);
-	y = ioread32be(fmpl + FMAN_PLCR_PE_PEYPC);
-	r = ioread32be(fmpl + FMAN_PLCR_PE_PERPC);
+	err = plcr_read_par(fmpl, profile_id, FMAN_PLCR_PAR_PWSEL_PEGPC |
+			    FMAN_PLCR_PAR_PWSEL_PEYPC | FMAN_PLCR_PAR_PWSEL_PERPC);
+	if (!err) {
+		g = ioread32be(fmpl + FMAN_PLCR_PE_PEGPC);
+		y = ioread32be(fmpl + FMAN_PLCR_PE_PEYPC);
+		r = ioread32be(fmpl + FMAN_PLCR_PE_PERPC);
+	}
 	spin_unlock_irqrestore(&plcr_hw_lock, flags);
 
 	mutex_unlock(pcd_lock);
+	if (err)
+		return err;
 
 	if (green)
 		*green = g;

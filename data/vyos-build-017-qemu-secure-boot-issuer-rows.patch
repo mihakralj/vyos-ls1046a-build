@@ -1,0 +1,62 @@
+diff --git a/scripts/check-qemu-install b/scripts/check-qemu-install
+index 0ed23d87667fece441f0f7e888888f6e03c1889d..48493b629d2abad31919ba825277e81a5486f05c 100755
+--- a/scripts/check-qemu-install
++++ b/scripts/check-qemu-install
+@@ -747,4 +747,30 @@ def verifySecureBootActive(c, log):
+     c.expect(op_mode_prompt)
+ 
++def verify_secure_boot_signers(c, log, custom_ca):
++    c.sendline('/usr/libexec/vyos/op_mode/secure_boot.py show_detail --raw')
++    c.expect(r'(?ms)^\[(?:\]|.*?^\])(?=\r?$)')
++    detail = json.loads(c.after)
++    c.expect(op_mode_prompt)
++
++    expected = (
++        ('shim', '/EFI/VyOS/shimx64.efi', 'Microsoft', None),
++        ('GRUB', '/EFI/VyOS/grubx64.efi', SB_DEBIAN_CA, None),
++        ('Linux Kernel', '/boot/vmlinuz', None if custom_ca else SB_VYOS_CA,
++         None if custom_ca else f'/CN={SB_VYOS_SIGNER}'),
++    )
++    for name, path, issuer, subject in expected:
++        log.info(f'Verify the signing certificate for {name}')
++        signers = (
++            signature[0] for component in detail
++            if component['name'] == name and component['path'].endswith(path)
++            for signature in component['signatures'] if signature
++        )
++        if not any(
++            (issuer is None or signer['issuer'].split('/CN=')[-1].startswith(issuer))
++            and (subject is None or signer['subject'] == subject)
++            for signer in signers
++        ):
++            raise RuntimeError(f'{name} does not have the expected signing certificate')
++
+ def get_cmd_output(c, cmd, prompt=op_mode_prompt):
+     """ Run cmd on the console and return its last line of output, stripped of
+@@ -2499,25 +2525,5 @@ try:
+     elif args.secure_boot_test:
+         verifySecureBootActive(c, log)
+-
+-        # "Signed by" lists the signing certificate, then its issuers on the
+-        # following lines, each prefixed with "->". Match on the output with
+-        # terminal control sequences removed.
+-        c.sendline('show secure-boot detail | no-more')
+-        c.expect(op_mode_prompt)
+-        detail = ansi_escape.sub('', c.before.decode(errors='replace'))
+-        checks = [('shim is signed by the Microsoft UEFI CA',
+-                   r'shim\s+\S+:/EFI/VyOS/shimx64\.efi\s+.+\s+->\s+Microsoft'),
+-                  ('GRUB is signed by the Debian Secure Boot CA',
+-                   r'GRUB\s+\S+:/EFI/VyOS/grubx64\.efi\s+.+\s+->\s+' + re.escape(SB_DEBIAN_CA))]
+-        if sb_custom_ca:
+-            checks.append(('Linux Kernel is signed', r'Linux Kernel\s+/boot/vmlinuz\s+\S'))
+-        else:
+-            checks.append(('Linux Kernel is signed by the VyOS Secure Boot CA',
+-                           r'Linux Kernel\s+/boot/vmlinuz\s+' + re.escape(SB_VYOS_SIGNER) +
+-                           r'\s+->\s+' + re.escape(SB_VYOS_CA)))
+-        for description, pattern in checks:
+-            log.info(f'Verify {description}')
+-            if not re.search(pattern, detail):
+-                raise Exception(f'"show secure-boot detail" does not show {description}')
++        verify_secure_boot_signers(c, log, sb_custom_ca)
+     else:
+         log.info('No testcase selected!')
