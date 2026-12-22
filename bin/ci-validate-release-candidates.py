@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ci_release_scan import release_scan_passed
+from ci_release_scan import manifest_vyos_1x_commit, release_scan_passed
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_KEY = ROOT / "data/vyos-ls1046a.minisign.pub"
@@ -204,8 +204,11 @@ def validate_channel(
             elif source_commit != expected_commit:
                 errors.append(f"{channel} manifest commit does not match the expected source commit")
             vyos_build_commit = str(revisions.get("vyos_build_commit") or "")
-            vyos_1x = revisions.get("vyos_1x")
-            vyos_1x_commit = str(vyos_1x.get("pinned_commit") or "") if isinstance(vyos_1x, dict) else ""
+            vyos_1x_commit = manifest_vyos_1x_commit(revisions, channel)
+            if not COMMIT_RE.fullmatch(vyos_build_commit):
+                errors.append(f"{channel} manifest must record a full vyos-build commit SHA")
+            if not vyos_1x_commit:
+                errors.append(f"{channel} manifest must record a full vyos-1x commit SHA")
 
     if scan is not None:
         if scan.get("passed") is not True:

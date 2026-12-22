@@ -5,7 +5,8 @@ Reads backend state via `fdo-check --capability-json` (or an explicit
 `--input-json` file for host tests), validates it against the T-FR-P2
 capability schema (`vyos.frontier_capability`), and renders summary,
 capabilities, or raw JSON output. Falls back to a valid `kernel-sw`
-document when no hardware backend probe is present.
+document when no hardware backend probe is present. Input and probe
+overrides are available only when running without root privileges.
 """
 
 from __future__ import annotations
@@ -19,6 +20,9 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Sequence
+
+
+DEFAULT_PROBE_BIN = "/usr/local/bin/fdo-check"
 
 
 def _load_capability_module():
@@ -126,7 +130,7 @@ def load_capability_document(
     cap_mod,
     *,
     input_json: Optional[str] = None,
-    probe_cmd: Sequence[str] = ("/usr/local/bin/fdo-check", "--capability-json"),
+    probe_cmd: Sequence[str] = (DEFAULT_PROBE_BIN, "--capability-json"),
     caam_probe_bin: Optional[str] = None,
     vpp_probe_bin: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -259,7 +263,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     parser.add_argument(
         "--probe-bin",
-        default="/usr/local/bin/fdo-check",
+        default=DEFAULT_PROBE_BIN,
         help="Backend probe binary path (default: /usr/local/bin/fdo-check).",
     )
     parser.add_argument(
@@ -273,6 +277,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Optional VPP capability document probe binary.",
     )
     args = parser.parse_args(argv)
+
+    if os.geteuid() == 0 and (
+        args.input_json is not None
+        or args.probe_bin != DEFAULT_PROBE_BIN
+        or args.caam_probe_bin is not None
+        or args.vpp_probe_bin is not None
+    ):
+        print("error: input and probe overrides are unavailable when running as root", file=sys.stderr)
+        return 1
 
     cap_mod = _load_capability_module()
     try:

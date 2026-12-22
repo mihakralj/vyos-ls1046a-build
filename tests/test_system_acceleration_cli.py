@@ -266,3 +266,29 @@ def test_input_rejects_parent_segments_even_when_file_exists(tmp_path):
     )
     assert result.returncode == 1
     assert "must not contain parent traversal segments" in result.stderr
+
+
+@pytest.mark.parametrize("option", [
+    "--input-json=/tmp/input.json",
+    "--probe-bin=/tmp/probe",
+    "--caam-probe-bin=/tmp/probe",
+    "--vpp-probe-bin=/tmp/probe",
+])
+def test_privileged_cli_rejects_test_overrides(monkeypatch, capsys, option):
+    script = _load("show_system_acceleration_privileged", SCRIPT_PATH)
+    monkeypatch.setattr(script.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(
+        script, "_load_capability_module",
+        lambda: pytest.fail("privileged override reached capability loading"),
+    )
+    assert script.main([option]) == 1
+    assert "overrides are unavailable when running as root" in capsys.readouterr().err
+
+
+def test_privileged_cli_allows_default_probe(monkeypatch, capsys):
+    script = _load("show_system_acceleration_privileged_default", SCRIPT_PATH)
+    monkeypatch.setattr(script.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(script, "_load_capability_module", lambda: object())
+    monkeypatch.setattr(script, "load_capability_document", lambda *args, **kwargs: {})
+    assert script.main(["--action=json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {}

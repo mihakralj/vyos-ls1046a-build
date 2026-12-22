@@ -2,9 +2,9 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -14,16 +14,16 @@ def source_fragment(path, text, start, end):
     return f'#line {line} "{path.relative_to(ROOT).as_posix()}"\n{text[start:end]}\n'
 
 
-def run_harness(source, exe, production_path):
+def run_harness(source, exe, production_path, extra_flags=()):
     report_dir = os.environ.get("HOST_C_COVERAGE_DIR")
     flags = ["--coverage"] if report_dir else []
     subprocess.run(
         ["gcc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
          "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-         *flags, str(source), "-o", str(exe)],
+         *flags, *extra_flags, str(source), "-o", str(exe)],
         cwd=ROOT, check=True,
     )
-    subprocess.run([str(exe)], check=True)
+    subprocess.run([str(exe)], check=True, timeout=30)
     if report_dir:
         notes, = exe.parent.glob("*.gcno")
         data = subprocess.run(
