@@ -961,34 +961,6 @@ jobs:
             gh release create "${options[@]}" --verify-tag -- "$RELEASE_TAG" "${assets[@]}"
           fi
 
-      - uses: dev-drprasad/delete-older-releases@dfbe6be2a006e9475dfcbe5b8d201f1824c2a9fe # v0.3.4
-        if: github.ref_name == 'main'
-        with:
-          keep_latest: 10
-          delete_tags: true
-          delete_tag_pattern: "-frontier"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # Tags from before the channels were named rolling and trixie.
-      - uses: dev-drprasad/delete-older-releases@dfbe6be2a006e9475dfcbe5b8d201f1824c2a9fe # v0.3.4
-        if: github.ref_name == 'main'
-        with:
-          keep_latest: 10
-          delete_tags: true
-          delete_tag_pattern: "-rolling"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: dev-drprasad/delete-older-releases@dfbe6be2a006e9475dfcbe5b8d201f1824c2a9fe # v0.3.4
-        if: github.ref_name == 'trixie'
-        with:
-          keep_latest: 10
-          delete_tags: true
-          delete_tag_pattern: "-trixie"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
   notify:
     needs:
       - build_iso

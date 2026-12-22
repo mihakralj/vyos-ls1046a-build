@@ -221,6 +221,13 @@ This is, as far as anyone can tell, the only VyOS build targeting bare-metal ARM
 
 ## License
 
-The build scripts, patches, and documentation in this repository are licensed under the [Apache License 2.0](LICENSE). Vendored and upstream sources keep their own licenses: VyOS and the Linux kernel are GPLv2, and `accel-ppp-ng/` ships its own `COPYING`. ARM64 builder image from [huihuimoe/vyos-arm64-build](https://github.com/huihuimoe/vyos-arm64-build). Hardware documentation from [mono-gateway-docs](https://github.com/we-are-mono/docs/tree/master).
+This repository contains material under multiple licenses. The existing
+[Apache License 2.0](LICENSE) grant remains in place; individual files and
+imported material may have different or additional terms. See
+[LICENSING.md](LICENSING.md) for the component map, provenance and unresolved
+release-compliance questions. The full texts of identified SPDX licenses are
+in [LICENSES/](LICENSES/).
 
-**Disclaimer:** This is an independent open-source project provided *"as is"*, without warranty of any kind, and is not affiliated with, endorsed by, or supported by Mono.
+**Disclaimer:** This project is provided *"as is"*, without warranty of any
+kind, to the extent permitted by law. No affiliation with or endorsement by
+Mono, NXP or VyOS is claimed.

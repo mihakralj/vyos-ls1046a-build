@@ -138,3 +138,8 @@ def test_publisher_blocks_unsafe_cutover_before_writes(release_service, blocker)
     with pytest.raises(RuntimeError, match="disable the legacy|stamp is stale"):
         publisher.publish(REPO, COMMIT, bundle)
     assert not changes
+
+
+def test_legacy_publisher_does_not_delete_releases_and_their_source_assets():
+    workflow = (ROOT / ".github/workflows/auto-build.yml").read_text(encoding="utf-8")
+    assert "delete-older-releases@" not in workflow
