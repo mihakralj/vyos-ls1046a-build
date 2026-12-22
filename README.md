@@ -71,6 +71,8 @@ The design specs and deep-dives behind the build. Start here to understand *how*
 
 Built on demand via GitHub Actions (`workflow_dispatch` — trigger "VyOS LS1046A build (self-hosted)"; no schedule).
 
+[OpenSSF Scorecard](.github/workflows/scorecard.yml) checks repository and CI/CD hygiene on pushes to `main`, weekly, and when branch protection rules change. It publishes results to the Scorecard API and uploads SARIF to GitHub code scanning.
+
 | File                                      | Description                                                                                                                                    |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `*-arm64.iso`                     | **Hybrid ISO** — boot from USB (`dd if=...iso of=/dev/sdX bs=4M`) for live install, or `add system image <url>` to upgrade an installed system |
