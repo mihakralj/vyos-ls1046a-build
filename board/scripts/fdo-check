@@ -52,6 +52,21 @@ for name in ("vlan_offload", "pppoe_offload", "nat44_offload", "nat66_offload",
     if p.is_file():
         ks[name] = p.read_text(encoding="utf-8").strip().lower() in ("y", "1", "true")
 
+caam_live = (
+    os.path.isdir("/sys/bus/platform/drivers/caam_jr")
+    and bool(__import__("glob").glob("/sys/bus/platform/drivers/caam_jr/*.jr"))
+)
+proc_crypto = Path("/proc/crypto")
+if proc_crypto.is_file():
+    caam_live = caam_live and "caam" in proc_crypto.read_text(
+        encoding="utf-8", errors="replace"
+    )
+
+vpp_running = subprocess.run(
+    ["systemctl", "is-active", "--quiet", "vpp.service"],
+    capture_output=True, check=False, timeout=5,
+).returncode == 0
+
 ver = "?"
 vp = Path("/sys/module/fdo/version")
 if vp.is_file():
@@ -66,7 +81,14 @@ for dev in ("eth0", "eth1", "eth2", "eth3", "eth4"):
         if re.search(rf"^set interfaces ethernet {dev} offload {fam}$", cfg, re.M):
             fams.append(fam)
     vpp_owned = bool(re.search(rf"^set vpp settings interface {dev}\b", cfg, re.M))
-    ports.append(fc.build_fdo_port(dev, families=fams, killswitches=ks, vpp_owned=vpp_owned))
+    ports.append(fc.build_fdo_port(
+        dev,
+        families=fams,
+        killswitches=ks,
+        vpp_owned=vpp_owned,
+        vpp_running=vpp_running,
+        caam_live=caam_live,
+    ))
 
 doc = fc.build_capability_document(
     board_id="ls1046a",

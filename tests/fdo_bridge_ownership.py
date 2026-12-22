@@ -37,7 +37,7 @@ def test_bridge_record_identity_and_unsettled_ownership(tmp_path):
         section(bridge, "static bool fdo_bridge_sa_in_use(",
                 "\n/* Send one FDB notification")
         + "\n"
-        + section(bridge, "static int fdo_bridge_rec_del(",
+        + section(bridge, "static void fdo_bridge_account_rec_delta(",
                   "\n/* Install a record with ingress-form")
     )
     (tmp_path / "bridge_admit.h").write_text(

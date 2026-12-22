@@ -58,11 +58,77 @@ def _validate_or_raise(cap_mod, raw: Mapping[str, Any]) -> None:
         raise ValueError("capability schema validation failed: " + "; ".join(errors))
 
 
+def _run_json_probe(probe_bin: str, args: Sequence[str]) -> Dict[str, Any]:
+    exe = Path(probe_bin)
+    if not exe.exists():
+        raise RuntimeError(f"backend probe not found: {probe_bin}")
+    proc = subprocess.run(
+        [str(exe), *args],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise RuntimeError(
+            f"backend probe failed (rc={proc.returncode}): {proc.stderr.strip()}"
+        )
+    return json.loads(proc.stdout)
+
+
+def apply_caam_adapter(doc: Dict[str, Any], caam_status: Mapping[str, Any]) -> Dict[str, Any]:
+    """Apply live CAAM availability to IPsec ESP feature states."""
+    available = caam_status.get("available")
+    if not isinstance(available, bool):
+        raise ValueError("CAAM adapter must report a boolean 'available' field")
+    for port in doc.get("ports", []):
+        if port.get("owner") not in ("fdo-dpaa1", "kernel-sw"):
+            continue
+        features = port.get("features")
+        if not available and isinstance(features, dict) and "ipsec_esp" in features:
+            features["ipsec_esp"] = "unsupported"
+    return doc
+
+
+def apply_vpp_adapter(doc: Dict[str, Any], vpp_doc: Mapping[str, Any]) -> Dict[str, Any]:
+    """Merge VPP-owned ports into the capability document."""
+    vpp_ports = vpp_doc.get("ports")
+    if not isinstance(vpp_ports, list):
+        raise ValueError("VPP adapter must report a 'ports' list")
+    base_ports = list(doc.get("ports", []))
+    owners = {p.get("ifname") for p in vpp_ports if isinstance(p, Mapping)}
+    base_ports = [p for p in base_ports if p.get("ifname") not in owners]
+    base_ports.extend(dict(p) for p in vpp_ports)
+    doc["ports"] = base_ports
+    return doc
+
+
+def _apply_adapter_probes(
+    cap_mod,
+    doc: Dict[str, Any],
+    *,
+    caam_probe_bin: Optional[str],
+    vpp_probe_bin: Optional[str],
+) -> Dict[str, Any]:
+    if caam_probe_bin:
+        caam_status = _run_json_probe(caam_probe_bin, ("--capability-json",))
+        apply_caam_adapter(doc, caam_status)
+    if vpp_probe_bin:
+        vpp_doc = _run_json_probe(vpp_probe_bin, ("--capability-json",))
+        errors = cap_mod.validate_capability_document(vpp_doc)
+        if errors:
+            raise ValueError("VPP adapter schema validation failed: " + "; ".join(errors))
+        apply_vpp_adapter(doc, vpp_doc)
+    return doc
+
+
 def load_capability_document(
     cap_mod,
     *,
     input_json: Optional[str] = None,
     probe_cmd: Sequence[str] = ("/usr/local/bin/fdo-check", "--capability-json"),
+    caam_probe_bin: Optional[str] = None,
+    vpp_probe_bin: Optional[str] = None,
 ) -> Dict[str, Any]:
     if input_json:
         in_path = Path(input_json)
@@ -72,13 +138,23 @@ def load_capability_document(
         with resolved_in.open("r", encoding="utf-8") as fh:
             raw = json.load(fh)
         _validate_or_raise(cap_mod, raw)
-        return raw
+        return _apply_adapter_probes(
+            cap_mod,
+            raw,
+            caam_probe_bin=caam_probe_bin,
+            vpp_probe_bin=vpp_probe_bin,
+        )
 
     exe = Path(probe_cmd[0])
     if not exe.exists():
         doc = _fallback_kernel_sw_doc(cap_mod)
         _validate_or_raise(cap_mod, doc)
-        return doc
+        return _apply_adapter_probes(
+            cap_mod,
+            doc,
+            caam_probe_bin=caam_probe_bin,
+            vpp_probe_bin=vpp_probe_bin,
+        )
 
     proc = subprocess.run(
         list(probe_cmd),
@@ -93,7 +169,12 @@ def load_capability_document(
         )
     raw = json.loads(proc.stdout)
     _validate_or_raise(cap_mod, raw)
-    return raw
+    return _apply_adapter_probes(
+        cap_mod,
+        raw,
+        caam_probe_bin=caam_probe_bin,
+        vpp_probe_bin=vpp_probe_bin,
+    )
 
 
 def format_summary(doc: Mapping[str, Any]) -> str:
@@ -181,6 +262,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default="/usr/local/bin/fdo-check",
         help="Backend probe binary path (default: /usr/local/bin/fdo-check).",
     )
+    parser.add_argument(
+        "--caam-probe-bin",
+        default=None,
+        help="Optional CAAM capability probe binary.",
+    )
+    parser.add_argument(
+        "--vpp-probe-bin",
+        default=None,
+        help="Optional VPP capability document probe binary.",
+    )
     args = parser.parse_args(argv)
 
     cap_mod = _load_capability_module()
@@ -189,6 +280,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             cap_mod,
             input_json=args.input_json,
             probe_cmd=(args.probe_bin, "--capability-json"),
+            caam_probe_bin=args.caam_probe_bin,
+            vpp_probe_bin=args.vpp_probe_bin,
         )
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)

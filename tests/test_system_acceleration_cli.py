@@ -182,6 +182,53 @@ def test_probe_supplies_degraded_backend_status(tmp_path):
     assert "Ports: none" in result.stdout
 
 
+def test_live_caam_adapter_updates_ipsec_feature(tmp_path):
+    script = _load("show_system_acceleration_caam", SCRIPT_PATH)
+    cap = _load_cap()
+    port = cap.build_fdo_port("eth3", families=("ipv4", "ipv6"), caam_live=True)
+    doc = cap.build_capability_document(
+        board_id="ls1046a", backend_id="fdo-dpaa1", driver="fdo",
+        version="2.1.0", firmware="210.10.1", backend_state="active", ports=[port],
+    )
+    input_json = tmp_path / "cap.json"
+    input_json.write_text(json.dumps(doc))
+    caam = tmp_path / "caam-check"
+    caam.write_text("#!/bin/sh\ncat <<'JSON'\n{\"available\": false, \"job_rings\": 0}\nJSON\n")
+    caam.chmod(0o700)
+    result = script.load_capability_document(
+        cap,
+        input_json=str(input_json),
+        caam_probe_bin=str(caam),
+    )
+    assert result["ports"][0]["features"]["ipsec_esp"] == "unsupported"
+
+
+@pytest.mark.parametrize("state", ["idle", "blocked", "unsupported"])
+def test_caam_presence_does_not_activate_ipsec(state):
+    script = _load("show_system_acceleration_caam_presence", SCRIPT_PATH)
+    doc = {"ports": [{"owner": "kernel-sw", "features": {"ipsec_esp": state}}]}
+    script.apply_caam_adapter(doc, {"available": True})
+    assert doc["ports"][0]["features"]["ipsec_esp"] == state
+
+
+def test_vpp_adapter_replaces_duplicate_port_owner(tmp_path):
+    script = _load("show_system_acceleration_vpp", SCRIPT_PATH)
+    cap = _load_cap()
+    fdo_port = cap.build_fdo_port("eth3", families=("ipv4", "ipv6"))
+    base = cap.build_capability_document(
+        board_id="ls1046a", backend_id="fdo-dpaa1", driver="fdo",
+        version="2.1.0", firmware="210.10.1", backend_state="active", ports=[fdo_port],
+    )
+    vpp_port = cap.build_vpp_port("eth3")
+    vpp_doc = cap.build_capability_document(
+        board_id="ls1046a", backend_id="vpp-afxdp", driver="vpp",
+        version="26.10", firmware="none", backend_state="active", ports=[vpp_port],
+    )
+    merged = script.apply_vpp_adapter(base, vpp_doc)
+    assert len(merged["ports"]) == 1
+    assert merged["ports"][0]["owner"] == "vpp-afxdp"
+
+
 @pytest.mark.parametrize(("action", "expected"), [
     ("summary", "Ports: none"),
     ("capabilities", "No accelerated ports reported."),

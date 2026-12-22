@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -126,6 +132,18 @@ def test_blocked_port_by_suricata_stays_kernel_sw():
     assert p["features"]["multicast"] == "unsupported"
 
 
+def test_caam_unavailable_marks_ipsec_unsupported():
+    p = fc.build_fdo_port("eth3", families=["ipv4"], caam_live=False)
+    assert p["features"]["ipsec_esp"] == "unsupported"
+
+
+def test_configured_vpp_not_running_is_degraded():
+    p = fc.build_fdo_port("eth3", families=["ipv4"], vpp_owned=True, vpp_running=False)
+    assert p["owner"] == "vpp-afxdp"
+    assert p["state"] == "degraded"
+    assert p["degraded_reason"] == "vpp-not-running"
+
+
 def test_fdo_check_capability_json_executes_and_validates():
     import json
     import subprocess
@@ -144,3 +162,47 @@ def test_fdo_check_capability_json_executes_and_validates():
     assert fc.validate_capability_document(doc) == []
     assert doc["board_id"] == "ls1046a"
     assert doc["backend"]["id"] == "fdo-dpaa1"
+
+
+@pytest.mark.parametrize(("returncode", "state"), [(0, "active"), (3, "degraded")])
+def test_fdo_check_uses_vpp_service_liveness(monkeypatch, capsys, returncode, state):
+    script = REPO_ROOT / "board" / "scripts" / "fdo-check"
+    source = script.read_text().split("exec python3 -c '\n", 1)[1].split("\n' \"$0\"", 1)[0]
+    monkeypatch.setitem(sys.modules, "frontier_capability", fc)
+    monkeypatch.setattr(sys, "argv", ["python3", str(script)])
+    monkeypatch.setattr(os, "access", lambda *_: True)
+    monkeypatch.setattr(os.path, "isdir", lambda path: path == "/run/vpp")
+    monkeypatch.setattr(Path, "is_dir", lambda path: str(path) == "/sys/class/net/eth3")
+    monkeypatch.setattr(Path, "is_file", lambda _: False)
+
+    def run(args, **_kwargs):
+        if args[0].endswith("vyatta-op-cmd-wrapper"):
+            return subprocess.CompletedProcess(args, 0, "set vpp settings interface eth3\n", "")
+        assert args == ["systemctl", "is-active", "--quiet", "vpp.service"]
+        return subprocess.CompletedProcess(args, returncode, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    exec(compile(source, str(script), "exec"), {})
+    assert json.loads(capsys.readouterr().out)["ports"][0]["state"] == state
+
+
+def test_caam_check_counts_driver_fields(monkeypatch, capsys):
+    import glob
+
+    script = REPO_ROOT / "board" / "scripts" / "caam-check"
+    source = script.read_text().split("exec python3 - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    monkeypatch.setattr(glob, "glob", lambda _: ["job-ring"])
+    monkeypatch.setattr(Path, "is_file", lambda _: True)
+    monkeypatch.setattr(
+        Path,
+        "read_text",
+        lambda *_args, **_kwargs: (
+            "name         : gcm(aes)\ndriver       : gcm-aes-caam\n\n"
+            "name         : sha256\ndriver       : sha256-caam\n\n"
+            "name         : caam-alias\ndriver       : generic\n"
+        ),
+    )
+    exec(compile(source, str(script), "exec"), {})
+    result = json.loads(capsys.readouterr().out)
+    assert result["available"] is True
+    assert result["caam_algorithms"] == 2
