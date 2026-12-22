@@ -1,5 +1,6 @@
 """Tests for the read-only main-branch candidate shadow check."""
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -11,6 +12,10 @@ pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "bin/ci-check-release-candidate-merge.py"
 RELEASE_ID = "2026.12.20-1957"
+SPEC = importlib.util.spec_from_file_location("ci_check_release_candidate_merge", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
+shadow = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(shadow)
 
 
 def _git(repo, *args):
@@ -61,6 +66,67 @@ def _report():
             for channel in ("rolling", "trixie")
         },
     }
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("invalid-date", "not a valid date and time"),
+        ("wrong-schema", "schema-2"),
+        ("wrong-tag", "release_tag"),
+        ("naive-time", "ISO-8601 timestamp"),
+        ("wrong-channels", "exactly rolling and trixie"),
+        ("bad-channel", "candidate channel does not match"),
+        ("bad-build", "build_version does not match"),
+        ("bad-iso", "ISO filename does not match"),
+        ("bad-iso-digest", "ISO SHA-256 is invalid"),
+        ("bad-commit", "source commit is invalid"),
+        ("bad-run", "run ID/attempt is invalid"),
+        ("bad-artifact", "artifact ID/name is invalid"),
+        ("bad-qualification", "qualification is not recorded as PASS"),
+        ("bad-scan", "assembled-source scan is not recorded as PASS"),
+        ("debug-build", "not recorded as a production build"),
+    ],
+)
+def test_candidate_report_validation_rejects_bad_release_evidence(case, message):
+    report = _report()
+    path = Path(f"{RELEASE_ID}.json")
+    channel = report["channels"]["rolling"]
+    if case == "invalid-date":
+        report["release_id"] = "2026.13.20-1957"
+        path = Path("2026.13.20-1957.json")
+    elif case == "wrong-schema":
+        report["schema_version"] = 1
+    elif case == "wrong-tag":
+        report["release_tag"] = "other-frontier"
+    elif case == "naive-time":
+        report["validated_utc"] = "2026-12-20T19:57:00"
+    elif case == "wrong-channels":
+        del report["channels"]["trixie"]
+    elif case == "bad-channel":
+        channel["channel"] = "trixie"
+    elif case == "bad-build":
+        channel["build_version"] = "2026.12.19-0100-rolling"
+    elif case == "bad-iso":
+        channel["iso"] = "unexpected.iso"
+    elif case == "bad-iso-digest":
+        channel["iso_sha256"] = "not-a-digest"
+    elif case == "bad-commit":
+        channel["source_commit"] = "not-a-commit"
+    elif case == "bad-run":
+        channel["run"]["attempt"] = "0"
+    elif case == "bad-artifact":
+        channel["artifact"]["id"] = "0"
+    elif case == "bad-qualification":
+        channel["qualification"]["status"] = "PENDING"
+    elif case == "bad-scan":
+        channel["scan"]["status"] = "PENDING"
+    elif case == "debug-build":
+        channel["build_profile"]["kunit"] = True
+
+    errors = []
+    shadow.validate_report(path, report, errors)
+    assert any(message in error for error in errors)
 
 
 @pytest.fixture
