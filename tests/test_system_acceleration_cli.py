@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import subprocess
 import sys
 from types import ModuleType
 import xml.etree.ElementTree as ET
@@ -66,7 +65,7 @@ def test_xml_definition_well_formed_and_complete():
     assert "--action=json" in leaves["json"]
 
 
-def test_summary_capabilities_and_json_render(tmp_path):
+def test_summary_capabilities_and_json_render(monkeypatch, capsys):
     cap = _load_cap()
     port = cap.build_fdo_port(
         "eth3",
@@ -91,39 +90,24 @@ def test_summary_capabilities_and_json_render(tmp_path):
         backend_state="active",
         ports=[port],
     )
-    in_file = tmp_path / "cap.json"
-    in_file.write_text(json.dumps(doc), encoding="utf-8")
+    script = _load("show_system_acceleration_render", SCRIPT_PATH)
+    monkeypatch.setattr(script, "_load_capability_module", lambda: cap)
+    monkeypatch.setattr(script, "load_capability_document", lambda _cap_mod: doc)
 
-    # Summary mode
-    r_sum = subprocess.run(
-        [sys.executable, str(SCRIPT_PATH), "--action=summary", f"--input-json={in_file}"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert "Backend:        fdo-dpaa1" in r_sum.stdout
-    assert "eth3" in r_sum.stdout
-    assert "42/65536" in r_sum.stdout
-    assert "mtu_or_frag=12" in r_sum.stdout
+    assert script.main(["--action=summary"]) == 0
+    summary = capsys.readouterr().out
+    assert "Backend:        fdo-dpaa1" in summary
+    assert "eth3" in summary
+    assert "42/65536" in summary
+    assert "mtu_or_frag=12" in summary
 
-    # Capabilities mode
-    r_cap = subprocess.run(
-        [sys.executable, str(SCRIPT_PATH), "--action=capabilities", f"--input-json={in_file}"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert "Port eth3" in r_cap.stdout
-    assert "routed_unicast" in r_cap.stdout
+    assert script.main(["--action=capabilities"]) == 0
+    capabilities = capsys.readouterr().out
+    assert "Port eth3" in capabilities
+    assert "routed_unicast" in capabilities
 
-    # JSON mode
-    r_json = subprocess.run(
-        [sys.executable, str(SCRIPT_PATH), "--action=json", f"--input-json={in_file}"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    parsed = json.loads(r_json.stdout)
+    assert script.main(["--action=json"]) == 0
+    parsed = json.loads(capsys.readouterr().out)
     assert cap.validate_capability_document(parsed) == []
     assert parsed["backend"]["id"] == "fdo-dpaa1"
 
@@ -131,39 +115,28 @@ def test_summary_capabilities_and_json_render(tmp_path):
 def test_missing_probe_falls_back_to_kernel_sw(tmp_path):
     cap = _load_cap()
     missing = tmp_path / "nonexistent-probe"
-    r = subprocess.run(
-        [sys.executable, str(SCRIPT_PATH), "--action=json", f"--probe-bin={missing}"],
-        capture_output=True,
-        text=True,
-        check=True,
+    script = _load("show_system_acceleration_missing_probe", SCRIPT_PATH)
+    doc = script.load_capability_document(
+        cap, probe_cmd=(str(missing), "--capability-json")
     )
-    parsed = json.loads(r.stdout)
-    assert cap.validate_capability_document(parsed) == []
-    assert parsed["backend"]["id"] == "kernel-sw"
-    assert parsed["backend"]["state"] == "idle"
+    assert cap.validate_capability_document(doc) == []
+    assert doc["backend"]["id"] == "kernel-sw"
+    assert doc["backend"]["state"] == "idle"
 
 
 def test_invalid_capability_json_fails_closed(tmp_path):
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps({"schema_version": 999, "backend": {"id": "bogus"}}), encoding="utf-8")
-    r = subprocess.run(
-        [sys.executable, str(SCRIPT_PATH), "--action=summary", f"--input-json={bad}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert r.returncode == 1
-    assert "validation failed" in r.stderr
+    script = _load("show_system_acceleration_invalid_json", SCRIPT_PATH)
+    with pytest.raises(ValueError, match="capability schema validation failed"):
+        script.load_capability_document(_load_cap(), input_json=str(bad))
 
 
-def _run_probe(tmp_path, body, action):
+def _write_probe(tmp_path, body):
     probe = tmp_path / "probe"
     probe.write_text("#!/bin/sh\n" + body, encoding="utf-8")
     probe.chmod(0o700)
-    return subprocess.run(
-        [sys.executable, str(SCRIPT_PATH), f"--action={action}", f"--probe-bin={probe}"],
-        capture_output=True, text=True, timeout=15,
-    )
+    return str(probe)
 
 
 def test_probe_supplies_degraded_backend_status(tmp_path):
@@ -173,13 +146,18 @@ def test_probe_supplies_degraded_backend_status(tmp_path):
         version="6.18.60-vyos", firmware="210.10.1", backend_state="degraded",
         degraded_reason="hardware unavailable", ports=[],
     )
-    result = _run_probe(
-        tmp_path, '[ "$1" = "--capability-json" ] || exit 2\n'
-        f"cat <<'DOC'\n{json.dumps(doc)}\nDOC\n", "summary",
+    script = _load("show_system_acceleration_degraded_probe", SCRIPT_PATH)
+    probe = _write_probe(
+        tmp_path,
+        '[ "$1" = "--capability-json" ] || exit 2\n'
+        f"cat <<'DOC'\n{json.dumps(doc)}\nDOC\n",
     )
-    assert result.returncode == 0, result.stderr
-    assert "Degraded:       hardware unavailable" in result.stdout
-    assert "Ports: none" in result.stdout
+    result = script.load_capability_document(
+        _load_cap(), probe_cmd=(probe, "--capability-json")
+    )
+    summary = script.format_summary(result)
+    assert "Degraded:       hardware unavailable" in summary
+    assert "Ports: none" in summary
 
 
 def test_live_caam_adapter_updates_ipsec_feature(tmp_path):
@@ -234,38 +212,49 @@ def test_vpp_adapter_replaces_duplicate_port_owner(tmp_path):
     ("capabilities", "No accelerated ports reported."),
 ])
 def test_missing_probe_renders_no_ports(tmp_path, action, expected):
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT_PATH), f"--action={action}",
-         f"--probe-bin={tmp_path / 'missing'}"],
-        capture_output=True, text=True, timeout=5,
+    script = _load("show_system_acceleration_missing_probe_render", SCRIPT_PATH)
+    result = script.load_capability_document(
+        _load_cap(), probe_cmd=(str(tmp_path / "missing"), "--capability-json")
     )
-    assert result.returncode == 0, result.stderr
-    assert expected in result.stdout
+    rendered = (
+        script.format_capabilities(result)
+        if action == "capabilities"
+        else script.format_summary(result)
+    )
+    assert expected in rendered
 
 
-@pytest.mark.parametrize(("body", "error"), [
-    ("echo 'not ready' >&2; exit 7\n", "backend probe failed (rc=7): not ready"),
-    ("exit 0\n", "backend probe failed (rc=0)"),
-    ("echo '{not-json'\n", "Expecting property name"),
-    ("echo '{}'\n", "capability schema validation failed"),
+@pytest.mark.parametrize(("body", "error", "exception_type"), [
+    pytest.param(
+        "echo 'not ready' >&2; exit 7\n",
+        "backend probe failed (rc=7): not ready",
+        RuntimeError,
+    ),
+    pytest.param("exit 0\n", "backend probe failed (rc=0)", RuntimeError),
+    pytest.param("echo '{not-json'\n", "Expecting property name", json.JSONDecodeError),
+    pytest.param("echo '{}'\n", "capability schema validation failed", ValueError),
 ])
-def test_probe_failure_is_not_reported_as_software_fallback(tmp_path, body, error):
-    result = _run_probe(tmp_path, body, "json")
-    assert result.returncode == 1
-    assert error in result.stderr
-    assert result.stdout == ""
+def test_probe_failure_is_not_reported_as_software_fallback(
+    tmp_path, body, error, exception_type
+):
+    script = _load("show_system_acceleration_probe_failure", SCRIPT_PATH)
+    probe = _write_probe(tmp_path, body)
+    with pytest.raises(exception_type) as exc_info:
+        script.load_capability_document(
+            _load_cap(), probe_cmd=(probe, "--capability-json")
+        )
+    assert error in str(exc_info.value)
 
 
 def test_input_rejects_parent_segments_even_when_file_exists(tmp_path):
     (tmp_path / "child").mkdir()
     data = tmp_path / "doc.json"
     data.write_text("{}", encoding="utf-8")
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT_PATH), f"--input-json={tmp_path / 'child' / '..' / data.name}"],
-        capture_output=True, text=True, timeout=5,
-    )
-    assert result.returncode == 1
-    assert "must not contain parent traversal segments" in result.stderr
+    script = _load("show_system_acceleration_parent_path", SCRIPT_PATH)
+    with pytest.raises(ValueError, match="input_json path must not contain parent traversal segments"):
+        script.load_capability_document(
+            _load_cap(), input_json=str(tmp_path / "child" / ".." / data.name)
+        )
 
 
 @pytest.mark.parametrize("option", [
@@ -274,15 +263,12 @@ def test_input_rejects_parent_segments_even_when_file_exists(tmp_path):
     "--caam-probe-bin=/tmp/probe",
     "--vpp-probe-bin=/tmp/probe",
 ])
-def test_privileged_cli_rejects_test_overrides(monkeypatch, capsys, option):
-    script = _load("show_system_acceleration_privileged", SCRIPT_PATH)
-    monkeypatch.setattr(script.os, "geteuid", lambda: 0)
-    monkeypatch.setattr(
-        script, "_load_capability_module",
-        lambda: pytest.fail("privileged override reached capability loading"),
-    )
-    assert script.main([option]) == 1
-    assert "overrides are unavailable when running as root" in capsys.readouterr().err
+def test_cli_rejects_runtime_path_overrides(capsys, option):
+    script = _load("show_system_acceleration_path_override", SCRIPT_PATH)
+    with pytest.raises(SystemExit) as exc_info:
+        script.main([option])
+    assert exc_info.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err
 
 
 def test_privileged_cli_allows_default_probe(monkeypatch, capsys):
