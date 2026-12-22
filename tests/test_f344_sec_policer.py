@@ -9,13 +9,15 @@ Supports both:
     and ``fman_pcd.c``.
 """
 
-from pathlib import Path
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
+
+from _c_coverage import run_harness, source_fragment
 
 try:
     import pytest
@@ -136,7 +138,7 @@ def test_staged_tree_includes_fman_release_caller(tmp_path, monkeypatch):
     assert (tree / "drivers/net/ethernet/freescale/fman/fman.c").is_file()
 
 
-def _extract_c_function(source: str, signature: str) -> str:
+def _extract_c_function(source: str, signature: str, path: Path) -> str:
     start = source.index(signature)
     brace = source.index("{", start)
     depth = 0
@@ -146,15 +148,15 @@ def _extract_c_function(source: str, signature: str) -> str:
         elif source[pos] == "}":
             depth -= 1
             if depth == 0:
-                return source[start:pos + 1]
+                return source_fragment(path, source, start, pos + 1)
     raise AssertionError(f"unterminated function: {signature}")
 
 
 def test_plcr_destroy_all_retains_uncertain_profiles(tmp_path):
-    plcr = (ROOT / "kernel/common/files/drivers/net/ethernet/freescale/fman/"
-            "fman_pcd_plcr.c").read_text()
-    remove = _extract_c_function(plcr, "static int plcr_remove_profile_locked(")
-    destroy_all = _extract_c_function(plcr, "void fman_pcd_plcr_destroy_all(")
+    path = ROOT / "kernel/common/files/drivers/net/ethernet/freescale/fman/fman_pcd_plcr.c"
+    plcr = path.read_text()
+    remove = _extract_c_function(plcr, "static int plcr_remove_profile_locked(", path)
+    destroy_all = _extract_c_function(plcr, "void fman_pcd_plcr_destroy_all(", path)
     code = f"""
 #include <assert.h>
 #include <stdbool.h>
@@ -209,6 +211,7 @@ static int plcr_invalidate_profile(struct fman_pcd *pcd, unsigned char profile_i
 #define kfree(ptr) free(ptr)
 {remove}
 {destroy_all}
+#line 1 "test_plcr_harness.c"
 static unsigned int profile_count(struct list_head *head)
 {{
     unsigned int count = 0;
@@ -241,7 +244,10 @@ int main(void)
     return 0;
 }}
 """
-    _run_c(tmp_path, "test_plcr_destroy_all", code)
+    source = tmp_path / "test_plcr_destroy_all.c"
+    source.write_text(code)
+    run_harness(source, tmp_path / "test_plcr_destroy_all", path,
+                extra_flags=("-Wno-unused-function", "-Wno-unused-variable"))
 
 
 def check_headers_and_sources(root: Path) -> None:

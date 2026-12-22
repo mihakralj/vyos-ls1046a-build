@@ -29,7 +29,7 @@
 set -u
 
 if [ "${1:-}" = "--capability-json" ]; then
-    exec python3 -c '
+    exec python3 -I -c '
 import json, os, re, subprocess, sys
 from pathlib import Path
 for p in ("/usr/lib/python3/dist-packages/vyos",

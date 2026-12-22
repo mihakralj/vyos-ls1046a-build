@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +21,11 @@ VALIDATOR_SPEC = importlib.util.spec_from_file_location(
 VALIDATOR_MODULE = importlib.util.module_from_spec(VALIDATOR_SPEC)
 VALIDATOR_SPEC.loader.exec_module(VALIDATOR_MODULE)
 MINISIGN = VALIDATOR_MODULE.MINISIGN
+ARTIFACT_SPEC = importlib.util.spec_from_file_location(
+    "ci_check_release_candidate_artifacts", ROOT / "bin/ci-check-release-candidate-artifacts.py"
+)
+ARTIFACT_MODULE = importlib.util.module_from_spec(ARTIFACT_SPEC)
+ARTIFACT_SPEC.loader.exec_module(ARTIFACT_MODULE)
 
 
 @pytest.fixture(scope="module")
@@ -52,7 +58,7 @@ def _write_candidate(directory, channel, secret, *, kunit=False):
         "revisions": {
             "repo_commit": ("a" if channel == "rolling" else "b") * 40,
             "vyos_build_commit": "c" * 40,
-            "vyos_1x": {"pinned_commit": "d" * 40},
+            "vyos_1x": {("pinned_commit" if channel == "rolling" else "resolved_commit"): "d" * 40},
         },
         "audit": {"error_count": 0},
     }
@@ -193,6 +199,361 @@ def test_paired_candidates_validate_without_modifying_inputs(tmp_path, signing_k
     assert before == after
 
 
+@pytest.mark.parametrize("channel", ["rolling", "trixie"])
+@pytest.mark.parametrize("case", ["match", "mismatch", "missing", "missing-build"])
+def test_shadow_artifacts_check_channel_manifest_revision(
+    tmp_path, signing_key, monkeypatch, channel, case
+):
+    pair = _candidate_pair(tmp_path, signing_key)
+    directory = pair[0] if channel == "rolling" else pair[2]
+    report_path = directory / "verify-results.json"
+    if case != "match":
+        report = json.loads(report_path.read_text())
+        if case == "missing-build":
+            report["assembly"]["vyos_build_commit"] = None
+        else:
+            report["assembly"]["vyos_1x_commit"] = "e" * 40 if case == "mismatch" else None
+        report_path.write_text(json.dumps(report))
+    stem = f"vyos-{RELEASE_ID}-{channel}-arm64"
+    if case in ("missing", "missing-build"):
+        manifest_path = directory / f"{stem}.release-manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        if case == "missing-build":
+            manifest["revisions"]["vyos_build_commit"] = None
+        else:
+            manifest["revisions"]["vyos_1x"] = {}
+        manifest_path.write_text(json.dumps(manifest))
+        subprocess.run(
+            [str(MINISIGN), "-S", "-s", str(signing_key[0]), "-m", str(manifest_path)],
+            check=True, capture_output=True, text=True,
+        )
+    source_commit = ("a" if channel == "rolling" else "b") * 40
+    candidate = {
+        "source_commit": source_commit,
+        "iso_sha256": hashlib.sha256((directory / f"{stem}.iso").read_bytes()).hexdigest(),
+        "run": {"id": "1001", "attempt": "1"},
+        "artifact": {"id": "2001", "name": stem},
+        "scan": {
+            "artifact": {"id": "3001", "name": f"verify-report-{RELEASE_ID}-{channel}"},
+            "results_sha256": hashlib.sha256(report_path.read_bytes()).hexdigest(),
+        },
+        "qualification": {"status": "PASS", "sha256": "f" * 64},
+    }
+    monkeypatch.setattr(ARTIFACT_MODULE, "PUBLIC_KEY", pair[4])
+    monkeypatch.setattr(ARTIFACT_MODULE, "json_command", lambda _: {
+        "status": "completed", "conclusion": "success", "head_branch": channel,
+        "head_sha": source_commit, "run_attempt": 1,
+    })
+    monkeypatch.setattr(ARTIFACT_MODULE, "read_artifacts", lambda *_: [
+        {"id": 2001, "name": stem, "expired": False},
+        {"id": 3001, "name": f"verify-report-{RELEASE_ID}-{channel}", "expired": False},
+    ])
+    monkeypatch.setattr(
+        ARTIFACT_MODULE, "download_artifact",
+        lambda _repo, _id, destination: shutil.copytree(directory, destination),
+    )
+    kwargs = {"repo": "example/repo", "channel": channel, "release_id": RELEASE_ID,
+              "candidate": candidate, "temp": tmp_path / "download"}
+    if case != "match":
+        with pytest.raises(RuntimeError, match="scan input revisions do not match"):
+            ARTIFACT_MODULE.download_exact(**kwargs)
+    else:
+        ARTIFACT_MODULE.download_exact(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "channel",
+    ["rolling", "trixie"],
+)
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("status", "in_progress", "no longer matches"),
+        ("conclusion", "failure", "no longer matches"),
+        ("head_branch", "trixie", "no longer matches"),
+        ("head_sha", "e" * 40, "no longer matches"),
+        ("run_attempt", 2, "no longer matches"),
+        ("path", ".github/workflows/other.yml@refs/heads/rolling", "not from"),
+    ],
+)
+def test_shadow_artifacts_reject_run_metadata_drift(
+    tmp_path, signing_key, monkeypatch, channel, field, value, message
+):
+    pair = _candidate_pair(tmp_path, signing_key)
+    directory = pair[0] if channel == "rolling" else pair[2]
+    stem = f"vyos-{RELEASE_ID}-{channel}-arm64"
+    source_commit = ("a" if channel == "rolling" else "b") * 40
+    candidate = {
+        "source_commit": source_commit,
+        "iso_sha256": hashlib.sha256((directory / f"{stem}.iso").read_bytes()).hexdigest(),
+        "run": {"id": "1001", "attempt": "1"},
+        "artifact": {"id": "2001", "name": stem},
+        "scan": {
+            "artifact": {"id": "3001", "name": f"verify-report-{RELEASE_ID}-{channel}"},
+            "results_sha256": hashlib.sha256((directory / "verify-results.json").read_bytes()).hexdigest(),
+        },
+        "qualification": {"status": "PASS", "sha256": "f" * 64},
+    }
+    run = {
+        "status": "completed",
+        "conclusion": "success",
+        "head_branch": channel,
+        "head_sha": source_commit,
+        "run_attempt": 1,
+        "path": ".github/workflows/self-hosted-build.yml@refs/heads/" + channel,
+    }
+    run[field] = (
+        "trixie" if field == "head_branch" and channel == "rolling"
+        else "rolling" if field == "head_branch"
+        else value
+    )
+    monkeypatch.setattr(ARTIFACT_MODULE, "PUBLIC_KEY", pair[4])
+    monkeypatch.setattr(ARTIFACT_MODULE, "json_command", lambda _: run)
+
+    with pytest.raises(RuntimeError, match=message):
+        ARTIFACT_MODULE.download_exact(
+            repo="example/repo",
+            channel=channel,
+            release_id=RELEASE_ID,
+            candidate=candidate,
+            temp=tmp_path / "download",
+        )
+
+
+def test_artifact_api_helpers_fail_closed(monkeypatch):
+    command = ARTIFACT_MODULE.command
+    monkeypatch.setattr(
+        ARTIFACT_MODULE,
+        "command",
+        lambda _: subprocess.CompletedProcess(
+            args=["gh"], returncode=0, stdout='{"id": 2001}\nnot-json\n', stderr="",
+        ),
+    )
+    with pytest.raises(RuntimeError, match="artifact listing is invalid JSON"):
+        ARTIFACT_MODULE.read_artifacts("example/repo", "1001")
+
+    monkeypatch.setattr(ARTIFACT_MODULE, "command", command)
+    monkeypatch.setattr(
+        ARTIFACT_MODULE.subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=["gh"], returncode=1, stdout="", stderr="API unavailable",
+        ),
+    )
+    with pytest.raises(RuntimeError, match="API unavailable"):
+        ARTIFACT_MODULE.command(["gh", "api"])
+
+
+def test_artifact_json_and_signature_helpers_fail_closed(tmp_path, monkeypatch):
+    command = ARTIFACT_MODULE.command
+    monkeypatch.setattr(
+        ARTIFACT_MODULE,
+        "command",
+        lambda _: subprocess.CompletedProcess(
+            args=["gh"], returncode=0, stdout="not-json", stderr="",
+        ),
+    )
+    with pytest.raises(RuntimeError, match="returned invalid JSON"):
+        ARTIFACT_MODULE.json_command(["gh", "api"])
+
+    message = tmp_path / "manifest.json"
+    signature = tmp_path / "manifest.json.minisig"
+    message.write_text("{}", encoding="utf-8")
+    signature.write_text("signature", encoding="utf-8")
+    monkeypatch.setattr(ARTIFACT_MODULE, "command", command)
+    monkeypatch.setattr(
+        ARTIFACT_MODULE.subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=["minisign"], returncode=1, stdout="", stderr="signature invalid",
+        ),
+    )
+    with pytest.raises(RuntimeError, match="signature invalid"):
+        ARTIFACT_MODULE.verify_signature(message)
+
+
+@pytest.mark.parametrize(
+    ("candidate", "message"),
+    [
+        (None, "candidate is malformed"),
+        ({}, "metadata is malformed"),
+        ({"run": {}, "artifact": {}, "scan": {"artifact": {}}}, "run ID/attempt is invalid"),
+        (
+            {"run": {"id": "1", "attempt": "1"}, "artifact": {}, "scan": []},
+            "metadata is malformed",
+        ),
+        (
+            {"run": {"id": "1", "attempt": "1"}, "artifact": {}, "scan": {}},
+            "scan artifact is malformed",
+        ),
+    ],
+)
+def test_download_exact_rejects_malformed_pair_metadata(candidate, message):
+    with pytest.raises(RuntimeError, match=message):
+        ARTIFACT_MODULE.download_exact(
+            repo="example/repo",
+            channel="rolling",
+            release_id=RELEASE_ID,
+            candidate=candidate,
+            temp=Path("/tmp/not-created"),
+        )
+
+
+@pytest.mark.parametrize("expired", [True, None])
+def test_download_exact_rejects_expired_or_unknown_artifact_state(
+    tmp_path, signing_key, monkeypatch, expired
+):
+    pair = _candidate_pair(tmp_path, signing_key)
+    directory = pair[0]
+    stem = f"vyos-{RELEASE_ID}-rolling-arm64"
+    source_commit = "a" * 40
+    candidate = {
+        "source_commit": source_commit,
+        "iso_sha256": hashlib.sha256((directory / f"{stem}.iso").read_bytes()).hexdigest(),
+        "run": {"id": "1001", "attempt": "1"},
+        "artifact": {"id": "2001", "name": stem},
+        "scan": {
+            "artifact": {"id": "3001", "name": f"verify-report-{RELEASE_ID}-rolling"},
+            "results_sha256": hashlib.sha256((directory / "verify-results.json").read_bytes()).hexdigest(),
+        },
+        "qualification": {"status": "PASS", "sha256": "f" * 64},
+    }
+    monkeypatch.setattr(ARTIFACT_MODULE, "PUBLIC_KEY", pair[4])
+    monkeypatch.setattr(
+        ARTIFACT_MODULE,
+        "json_command",
+        lambda _: {
+            "status": "completed",
+            "conclusion": "success",
+            "head_branch": "rolling",
+            "head_sha": source_commit,
+            "run_attempt": 1,
+        },
+    )
+    monkeypatch.setattr(
+        ARTIFACT_MODULE,
+        "read_artifacts",
+        lambda *_: [
+            {"id": "2001", "name": stem, "expired": expired},
+            {
+                "id": "3001",
+                "name": f"verify-report-{RELEASE_ID}-rolling",
+                "expired": False,
+            },
+        ],
+    )
+
+    with pytest.raises(RuntimeError, match="missing, expired, or mismatched"):
+        ARTIFACT_MODULE.download_exact(
+            repo="example/repo",
+            channel="rolling",
+            release_id=RELEASE_ID,
+            candidate=candidate,
+            temp=tmp_path / "download",
+        )
+
+
+def test_shadow_artifact_cli_writes_read_only_report(tmp_path, monkeypatch, capsys):
+    record = {
+        "schema_version": 2,
+        "release_id": RELEASE_ID,
+        "release_tag": f"{RELEASE_ID}-frontier",
+        "validation_status": "PASS",
+        "channels": {channel: {} for channel in ("rolling", "trixie")},
+    }
+    record_path = tmp_path / "pair.json"
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+    key = tmp_path / "public.key"
+    key.write_text("test key", encoding="utf-8")
+    minisign = tmp_path / "minisign"
+    minisign.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    minisign.chmod(0o755)
+    monkeypatch.setattr(ARTIFACT_MODULE, "PUBLIC_KEY", key)
+    monkeypatch.setattr(ARTIFACT_MODULE, "MINISIGN", minisign)
+
+    def download_exact(*, channel, temp, **_kwargs):
+        asset_dir = temp / channel
+        scan_dir = temp / f"{channel}-scan"
+        asset_dir.mkdir()
+        scan_dir.mkdir()
+        iso = asset_dir / f"{channel}.iso"
+        manifest = asset_dir / f"{channel}.manifest.json"
+        scan_report = scan_dir / "verify-results.json"
+        iso.write_bytes(channel.encode())
+        manifest.write_text("{}", encoding="utf-8")
+        scan_report.write_text("{}", encoding="utf-8")
+        return iso, manifest, {}
+
+    monkeypatch.setattr(ARTIFACT_MODULE, "download_exact", download_exact)
+    output = tmp_path / "shadow" / "report.json"
+
+    result = ARTIFACT_MODULE.main(
+        [
+            "--record",
+            str(record_path),
+            "--repo",
+            "example/repo",
+            "--output",
+            str(output),
+        ]
+    )
+
+    assert result == 0
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["shadow_status"] == "PASS"
+    assert report["published"] is False
+    assert [item["channel"] for item in report["channels"]] == ["rolling", "trixie"]
+    assert '"published": false' in capsys.readouterr().out
+
+
+def test_shadow_artifact_cli_rejects_malformed_pair_record(tmp_path, monkeypatch, capsys):
+    key = tmp_path / "public.key"
+    key.write_text("test key", encoding="utf-8")
+    minisign = tmp_path / "minisign"
+    minisign.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    minisign.chmod(0o755)
+    monkeypatch.setattr(ARTIFACT_MODULE, "PUBLIC_KEY", key)
+    monkeypatch.setattr(ARTIFACT_MODULE, "MINISIGN", minisign)
+    record_path = tmp_path / "pair.json"
+    record_path.write_text('{"release_id":"invalid"}', encoding="utf-8")
+
+    result = ARTIFACT_MODULE.main(
+        [
+            "--record",
+            str(record_path),
+            "--repo",
+            "example/repo",
+            "--output",
+            str(tmp_path / "report.json"),
+        ]
+    )
+
+    assert result == 1
+    assert "schema, tag, or channels are invalid" in capsys.readouterr().err
+
+
+def test_paired_candidates_reject_missing_matching_input_revisions(tmp_path, signing_key, monkeypatch, capsys):
+    pair = _candidate_pair(tmp_path, signing_key)
+    directory = pair[2]
+    manifest_path = directory / f"vyos-{RELEASE_ID}-trixie-arm64.release-manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["revisions"]["vyos_1x"] = {}
+    manifest_path.write_text(json.dumps(manifest))
+    subprocess.run(
+        [str(MINISIGN), "-S", "-s", str(signing_key[0]), "-m", str(manifest_path)],
+        check=True, capture_output=True, text=True,
+    )
+    report_path = directory / "verify-results.json"
+    report = json.loads(report_path.read_text())
+    report["assembly"]["vyos_1x_commit"] = ""
+    report_path.write_text(json.dumps(report))
+
+    result = _validate(*pair, monkeypatch, capsys)
+
+    assert result.returncode != 0
+    assert "vyos-1x" in result.stderr
+
+
 def test_paired_candidates_reject_debug_build(tmp_path, signing_key, monkeypatch, capsys):
     pair = list(_candidate_pair(tmp_path, signing_key))
     manifest_path = pair[2] / f"vyos-{RELEASE_ID}-trixie-arm64.release-manifest.json"
@@ -293,6 +654,148 @@ def test_paired_candidates_reject_unexpected_source_commit(tmp_path, signing_key
 
     assert returncode != 0
     assert "manifest commit does not match" in stderr
+
+
+def test_validator_json_and_regular_file_checks_report_invalid_inputs(tmp_path):
+    errors = []
+    assert VALIDATOR_MODULE.read_json(tmp_path / "missing.json", "record", errors) is None
+    invalid_json = tmp_path / "invalid.json"
+    invalid_json.write_text("{", encoding="utf-8")
+    assert VALIDATOR_MODULE.read_json(invalid_json, "record", errors) is None
+    invalid_encoding = tmp_path / "invalid-encoding.json"
+    invalid_encoding.write_bytes(b"\xff")
+    assert VALIDATOR_MODULE.read_json(invalid_encoding, "record", errors) is None
+    array = tmp_path / "array.json"
+    array.write_text("[]", encoding="utf-8")
+    assert VALIDATOR_MODULE.read_json(array, "record", errors) is None
+    assert not VALIDATOR_MODULE.require_regular_file(tmp_path / "missing", "missing", errors)
+    symlink = tmp_path / "symlink"
+    symlink.symlink_to(array)
+    assert not VALIDATOR_MODULE.require_regular_file(symlink, "symlink", errors)
+    assert len(errors) == 6
+
+
+def test_validator_signature_errors_are_reported(tmp_path, monkeypatch):
+    message = tmp_path / "message"
+    signature = tmp_path / "message.minisig"
+    message.write_text("candidate", encoding="utf-8")
+    signature.write_text("signature", encoding="utf-8")
+    errors = []
+    monkeypatch.setattr(
+        VALIDATOR_MODULE.subprocess,
+        "run",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("minisign unavailable")),
+    )
+    VALIDATOR_MODULE.verify_signature(
+        message, signature, "ISO", Path("minisign"), Path("key"), errors
+    )
+    assert "could not run Minisign" in errors[0]
+
+    monkeypatch.setattr(
+        VALIDATOR_MODULE.subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=["minisign"], returncode=1, stdout="", stderr="invalid signature",
+        ),
+    )
+    VALIDATOR_MODULE.verify_signature(
+        message, signature, "ISO", Path("minisign"), Path("key"), errors
+    )
+    assert "Minisign verification failed: invalid signature" in errors[1]
+
+
+def test_paired_candidates_reject_unreadable_checksum(
+    tmp_path, signing_key, monkeypatch, capsys
+):
+    pair = _candidate_pair(tmp_path, signing_key)
+    checksum = pair[2] / f"vyos-{RELEASE_ID}-trixie-arm64.iso.sha256"
+    checksum.write_bytes(b"\xff")
+
+    result = _validate(*pair, monkeypatch, capsys)
+
+    assert result.returncode != 0
+    assert "ISO checksum: cannot read" in result.stderr
+
+
+def test_paired_candidates_reject_missing_iso_before_hashing(
+    tmp_path, signing_key, monkeypatch, capsys
+):
+    pair = _candidate_pair(tmp_path, signing_key)
+    (pair[0] / f"vyos-{RELEASE_ID}-rolling-arm64.iso").unlink()
+
+    result = _validate(*pair, monkeypatch, capsys)
+
+    assert result.returncode != 0
+    assert "rolling ISO: required regular file is missing" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("schema_version", "1", "schema_version must be 1"),
+        ("source_branch", "trixie", "source_branch must be rolling"),
+        ("audit", {"error_count": 1}, "audit must report zero errors"),
+        ("revisions", [], "revisions field must be an object"),
+    ],
+)
+def test_paired_candidates_reject_malformed_manifest_provenance(
+    tmp_path, signing_key, monkeypatch, capsys, field, value, message
+):
+    pair = _candidate_pair(tmp_path, signing_key)
+    manifest_path = pair[0] / f"vyos-{RELEASE_ID}-rolling-arm64.release-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest[field] = value
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    subprocess.run(
+        [str(MINISIGN), "-S", "-s", str(signing_key[0]), "-m", str(manifest_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    result = _validate(*pair, monkeypatch, capsys)
+
+    assert result.returncode != 0
+    assert message in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("target", "value", "message"),
+    [
+        ("scan", False, "assembled-source scan did not pass"),
+        ("trees", {"linux": {}, "vyos-build": {}}, "must contain all assembled source trees"),
+        ("coderabbit", "incomplete", "static scan evidence failed"),
+        ("gates", [], "qualification gates field must be an object"),
+        ("smoke", [], "qualification A5 fields have an invalid shape"),
+    ],
+)
+def test_paired_candidates_reject_invalid_scan_or_qualification_evidence(
+    tmp_path, signing_key, monkeypatch, capsys, target, value, message
+):
+    pair = _candidate_pair(tmp_path, signing_key)
+    if target in {"scan", "trees", "coderabbit"}:
+        report_path = pair[2] / "verify-results.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        if target == "scan":
+            report["passed"] = value
+        elif target == "trees":
+            report["assembly"]["trees"] = value
+        else:
+            report["coderabbit"]["status"] = value
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+    else:
+        qualification_path = pair[3]
+        qualification = json.loads(qualification_path.read_text(encoding="utf-8"))
+        if target == "gates":
+            qualification["gates"] = value
+        else:
+            qualification["a5_smoketests"] = value
+        qualification_path.write_text(json.dumps(qualification), encoding="utf-8")
+
+    result = _validate(*pair, monkeypatch, capsys)
+
+    assert result.returncode != 0
+    assert message in result.stderr
 
 
 def test_paired_candidates_reject_incomplete_scan(tmp_path, signing_key, monkeypatch, capsys):

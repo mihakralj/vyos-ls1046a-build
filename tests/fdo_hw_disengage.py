@@ -1,11 +1,11 @@
 """Host checks for FDO hardware bring-up, cookie faults and FE disengage."""
 
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import pytest
-
+from _c_coverage import run_harness, source_fragment
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,10 +15,10 @@ HARNESS = ROOT / "tests/dut/fdo_hw_disengage.c"
 BRINGUP_HARNESS = ROOT / "tests/dut/fdo_hw_bringup.c"
 
 
-def _slice(source, start, end):
+def _slice(source, start, end, path=SOURCE):
     i = source.index(start)
     j = source.index(end, i) + len(end)
-    return source[i:j]
+    return source_fragment(path, source, i, j)[:-1]
 
 
 def test_bringup_does_not_create_unused_global_tx_fq(tmp_path):
@@ -185,17 +185,10 @@ def test_failed_disengage_is_reported_and_retained(tmp_path):
     genl = GENL.read_text()
     (tmp_path / "fdo_genl_engage_body.h").write_text(
         _slice(genl, "static int fdo_genl_engage_doit(struct sk_buff *skb, struct genl_info *info)\n{",
-               "\n}\n\nstatic int fdo_genl_disengage_doit(").removesuffix(
+               "\n}\n\nstatic int fdo_genl_disengage_doit(", path=GENL).removesuffix(
                    "\n\nstatic int fdo_genl_disengage_doit(")
     )
-    binary = tmp_path / "fdo_hw_disengage"
-    subprocess.run(
-        [
-            "cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
-            "-Wno-unused-function", "-Wno-unused-parameter",
-            "-fsanitize=address,undefined",
-            "-I", str(tmp_path), str(HARNESS), "-o", str(binary),
-        ],
-        check=True,
+    run_harness(
+        HARNESS, tmp_path / "fdo_hw_disengage", SOURCE,
+        extra_flags=("-Wno-unused-function", "-Wno-unused-parameter", "-I", str(tmp_path)),
     )
-    subprocess.run([str(binary)], check=True, timeout=30)

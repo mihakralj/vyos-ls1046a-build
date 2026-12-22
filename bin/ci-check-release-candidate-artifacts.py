@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ci_download_artifact import download_artifact
-from ci_release_scan import release_scan_passed
+from ci_release_scan import manifest_vyos_1x_commit, release_scan_passed
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -217,11 +217,14 @@ def download_exact(
         raise RuntimeError(f"{channel}: exact pre-build scan is incomplete or failed")
 
     revisions = manifest["revisions"]
-    vyos_1x = revisions.get("vyos_1x")
+    vyos_build_commit = revisions.get("vyos_build_commit")
+    vyos_1x_commit = manifest_vyos_1x_commit(revisions, channel)
     if (
-        assembly.get("vyos_build_commit") != revisions.get("vyos_build_commit")
-        or assembly.get("vyos_1x_commit")
-        != (vyos_1x.get("pinned_commit") if isinstance(vyos_1x, dict) else None)
+        not isinstance(vyos_build_commit, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", vyos_build_commit)
+        or not vyos_1x_commit
+        or assembly.get("vyos_build_commit") != vyos_build_commit
+        or assembly.get("vyos_1x_commit") != vyos_1x_commit
     ):
         raise RuntimeError(f"{channel}: scan input revisions do not match the signed ISO manifest")
     qualification = candidate.get("qualification")

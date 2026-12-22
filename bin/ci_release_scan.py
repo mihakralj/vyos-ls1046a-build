@@ -1,6 +1,14 @@
 """Shared scan evidence policy for Frontier promotion."""
 
+import re
 from typing import Any
+
+
+def manifest_vyos_1x_commit(revisions: dict[str, Any], channel: str) -> str:
+    field = {"rolling": "pinned_commit", "trixie": "resolved_commit"}.get(channel)
+    vyos_1x = revisions.get("vyos_1x")
+    commit = vyos_1x.get(field) if isinstance(vyos_1x, dict) and field else None
+    return commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit) else ""
 
 
 def release_scan_passed(report: dict[str, Any]) -> bool:
