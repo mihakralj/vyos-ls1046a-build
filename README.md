@@ -9,7 +9,7 @@
 > * It is **not** endorsed, warranted, or commercially supported by Mono (`we-are-mono`).
 > * It implements **FDO** (FMan DPAA1 Offload, formerly ASK2; `fdo.ko`, an out-of-tree kernel module paired with the in-kernel FMan PCD subsystem) for FMan/QMan hardware offload via nftables flowtables alongside VPP/AF_XDP, rather than NXP's legacy ASK1/CDX stack.
 > * If you are looking for Mono's official, vendor-maintained VyOS build using their standard `we-are-mono/ASK` (NXP ASK) board support package, see **[we-are-mono/vyos](https://github.com/we-are-mono/vyos)** instead.
-> * Please report issues with this build **only** in [this repository's issue tracker](https://github.com/mihakralj/vyos-ls1046a-build/issues) — do not file support requests with Mono or upstream VyOS (`vyos.dev`).
+> * Please report non-security issues with this build **only** in [this repository's issue tracker](https://github.com/mihakralj/vyos-ls1046a-build/issues) — do not file support requests with Mono or upstream VyOS (`vyos.dev`). Report vulnerabilities privately using the [security policy](SECURITY.md).
 >
 > **Community & Discussion:** Join the **[VyOS Frontier Discord server](https://discord.gg/QvbbwX3a6Y)** for build discussions, benchmarks, and development updates.
 
