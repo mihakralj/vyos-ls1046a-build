@@ -6,6 +6,8 @@
 #   up/down/run transition eth3/eth4 + generator links cleanly under boot-bound lease.
 # Env: OUTDIR REPS DUR STEADY_FROM MEASURE_TO STREAMS (RIG_PARITY=1 applies the matched profile),
 #      CELLS_UNI / CELLS_BI override the cell lists.
+#      FDO_MODE=s0 measures with 0x10/0x11 disarmed (testrig-fdo-mode.sh s0 after up, s1 before down);
+#      FB_FEARM_TAG samples fe_arm over the measured reps and appends the verdict to $OUTDIR/fearm.txt.
 set -Eeuo pipefail
 
 MODE=${1:-}
@@ -396,26 +398,53 @@ esac
 RUN=${OUTDIR:?set OUTDIR to the matrix run directory}
 REPS=${REPS:-3}; DUR=${DUR:-32}; STEADY_FROM=${STEADY_FROM:-10}; STREAMS=${STREAMS:-8}
 export DUR STEADY_FROM STREAMS MEASURE_TO=${MEASURE_TO:-$((DUR-2))}
+FDO_MODE=${FDO_MODE:-s1}
+case "$FDO_MODE" in s1) WANT=on ;; s0) WANT=off ;; *) die "FDO_MODE must be s0 or s1" ;; esac
 mkdir -p "$RUN"
-up_done=0
-finish(){ local rc=$?; trap - EXIT; [ "$up_done" = 1 ] && { down || rc=1; }; exit "$rc"; }
+up_done=0; s0_set=0; sampling=0
+fearm_stop(){ # append the sampler verdict for the measured window; never aborts the restore path
+  [ "$sampling" = 1 ] || return 0
+  sampling=0
+  "$HERE/testrig-fdo-mode.sh" sample-stop "$FB_FEARM_TAG" "$FDO_MODE" >> "$RUN/fearm.txt" || true
+}
+mode_restore(){ # back to S1 before down(): down() re-arms only per-port offload, not the flowtable
+  [ "$s0_set" = 1 ] || return 0
+  "$HERE/testrig-fdo-mode.sh" s1 && s0_set=0
+}
+finish(){
+  local rc=$?; trap - EXIT
+  fearm_stop
+  mode_restore || rc=1
+  [ "$up_done" = 1 ] && { down || rc=1; }
+  exit "$rc"
+}
 trap finish EXIT
 trap 'exit 130' INT TERM
 up_done=1
 up
+if [ "$FDO_MODE" = s0 ]; then
+  s0_set=1
+  "$HERE/testrig-fdo-mode.sh" s0
+fi
+if [ -n "${FB_FEARM_TAG:-}" ]; then
+  "$HERE/testrig-fdo-mode.sh" sample-start "$FB_FEARM_TAG"
+  sampling=1
+fi
 read -r -a UNI <<<"${CELLS_UNI-unicast-v4 unicast-v6 unicast-v4-rev unicast-v6-rev nat-v4 nat-v6 nat-v4-rev nat-v6-rev vlan-v4 vlan-v6 vlan-v4-rev vlan-v6-rev vlanport-v4 vlanport-v6 portvlan-v4 portvlan-v6}"
 read -r -a BI <<<"${CELLS_BI-unicast-v4 unicast-v6 nat-v4 nat-v6 vlan-v4 vlan-v6 vlanport-v4 vlanport-v6}"
 for r in $(seq 1 "$REPS"); do
   if [ "${#UNI[@]}" -gt 0 ]; then
-    say "9k unidir rep $r"
+    say "9k unidir rep $r ($FDO_MODE)"
     DUT_KIND=fdo RIG_PRESERVE_RPS=1 BIDIR=0 OUT="$RUN/quick9k-uni-r$r.csv" J="$RUN/json9k-r$r" \
       "$HERE/testrig-offload-quick.sh" "${UNI[@]}"
   fi
   if [ "${#BI[@]}" -gt 0 ]; then
-    say "9k bidir rep $r"
+    say "9k bidir rep $r ($FDO_MODE)"
     DUT_KIND=fdo RIG_PRESERVE_RPS=1 BIDIR=1 OUT="$RUN/quick9k-bidir-r$r.csv" J="$RUN/json9k-r$r" \
       "$HERE/testrig-offload-quick.sh" "${BI[@]}"
   fi
-  armed_check on || die "FDO lost 0x10/0x11 arming during rep $r"
+  armed_check "$WANT" || die "FDO 0x10/0x11 left the $FDO_MODE arming state during rep $r"
 done
-say "9k done"
+fearm_stop
+mode_restore || die "cannot restore S1 after the S0 run"
+say "9k done ($FDO_MODE)"

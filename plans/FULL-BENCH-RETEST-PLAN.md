@@ -49,9 +49,11 @@ about 1.3 %) is the same size, so both channels are measured on the **same board
   dut1's generator ports.
 - Both images of the pair are installed side by side on dut1 with the `deploy-dut` skill. A channel switch is
   `set system image default-boot` plus a cold boot through the smart plug.
-- **dut2 stays idle and powered**, with no reboot, smoketest or reconfiguration, while dut1 runs. dut1 eth1/eth2
-  (SGMII) are cabled to dut2 eth1/eth2, and a link flap there demotes offloaded flows on dut1 eth3/eth4 to
-  PARTIAL/SW. If dut2 is needed for something else, unplug that cross-cable first.
+- **dut2 stays idle and powered**, with no reboot or smoketest, while dut1 runs. dut1 eth1/eth2 are cabled to
+  dut2 eth1/eth2 at 1G, and a link flap there demotes offloaded flows on dut1 eth3/eth4 to PARTIAL/SW. The only
+  dut2 reconfiguration would be the W8 bond job, which borrows it as a transit peer (§7) and undoes every change.
+  It runs only with `FB_DUT2_OK=1`, which needs a separate maintainer approval; without it the bond rows stay
+  `blocked:`.
 - TRex claims both X710 ports on a Dell (`bin/trex/trex_cfg-dell1.yaml` binds `01:00.0` and `01:00.1`), which takes
   dut2's `n106` path offline. That is acceptable while dut2 is idle. `bin/testrig-trex-rebind.sh` restores i40e,
   `n106` and the iperf services after each TRex block.
@@ -147,9 +149,9 @@ recorded in Phase 0. The test needs no boot argument and no `fw_setenv`. It runs
   reports `trial_loss_pct`, `hold_loss_pct`, `cpu_busy_max` and `trial_kpath_pps_avg`. The script's PASS/FAIL
   verdict is a HW criterion and does not apply to S0.
 
-**LACP (W8)** is part of the full list. A second 1G cable pair from dut1 to a generator must be in place before the
-go-ahead, and the bond driver (§7) must be ready. If either is missing at go-ahead, the five W8 rows are a recorded
-blocker, not a skipped scope.
+**LACP (W8)** is part of the full list. It runs over the dut1<->dut2 eth1/eth2 1G pair with dut2 as transit
+peer (§7). If either DUT's eth1/eth2 is down at go-ahead, the five W8 rows are a recorded `cabling:` blocker, not
+a skipped scope.
 
 ## 5. Health, stop rules, artifacts
 
@@ -168,8 +170,12 @@ blocker, not a skipped scope.
   Each cell is the median of its PASS repetitions plus a raw-file reference. An S1 cell also needs the proof named
   by the row's `hw_proof`, and every cell needs a VALID `fe_arm` verdict.
 - The public CSV has one VyOS CPU column and one VyOS HW column, and `bin/mono-csv-update.py` writes only those
-  (`v1`/`v2`). **Rolling feeds the public columns**, because `main` publishes it. Trixie numbers go into a trixie
-  column pair in `benchmarks.md`, or into a separate table there.
+  (`v1`/`v2`). **Rolling feeds the public columns**, because `main` publishes it and the file keeps the upstream
+  website schema.
+- **Both channels are recorded in CSV**: `full-bench.py ledger --write` writes
+  `benchmarks/vyos-channel-comparison.csv` with one line per row and mode: `rolling`, `trixie` (median or failure
+  reason), `delta_pct` (trixie vs rolling) and `better` (`=` inside ±2 %, lower-is-better metrics such as latency,
+  loss and failover inverted), plus both image names. `perf/runs.csv` carries every repetition with its `channel`.
 - A trixie value that differs from rolling by more than the anchor spread gets a one-line note. Name a known cause
   where one exists: PREEMPT_LAZY on Linux 7.4, or fastnetmon being enabled only on rolling.
 - A row is complete only when all four channel cells hold a value or a recorded failure reason (coverage rule).
@@ -178,7 +184,7 @@ blocker, not a skipped scope.
 
 ## 7. Tooling
 
-Ready (offline-tested, no rig run yet):
+Ready (offline-tested with mocks and dry runs, no rig run yet):
 
 1. **S0/S1 toggle and `fe_arm` sampler**: `bin/testrig-fdo-mode.sh s0|s1|status|sample-start TAG|sample-stop TAG
    s0|s1`. It sets the mode, waits for the armed or empty `fe_arm` state, and samples it once per second on the DUT.
@@ -187,21 +193,46 @@ Ready (offline-tested, no rig run yet):
 2. **Ledger columns**: `perf/runs.csv` gains `channel`, `mode`, `manifest_row` and `proof_kind`; `perf/campaigns.csv`
    gains `channel`, `build_version` and `pair_id`. `bin/perf-ingest.py --long` ingests one line per cell and
    repetition, and refuses an S1 PASS with `proof_kind=none` (see `OFFLOAD-TEST-CATALOGUE.md` §7).
-3. **Campaign runner**: the local `full-bench` agent skill (`.agents/skills/full-bench/`, gitignored). It is a
-   resumable state machine over the manifest: approval record, rig gate, per-channel image check, job ordering,
-   detached `systemd-run` launch on dell2, artifact fetch, cell validation (value, fe_arm verdict, row `hw_proof`),
-   reason records (`gated:`, `needs-driver:`, `unsupported:`, `blocked:`, `cabling:`), coverage, and the ledger
-   writer that fills the manifest columns and calls `mono-csv-update.py` for rolling.
+3. **Universal row adapter**: `bin/testrig-bench-cell.py run` reads a job's manifest rows from
+   `$OUTDIR/rows.json`. For each row it:
+   - sets up the topology at runtime and runs `REPS` reps;
+   - proves the S1 path (ehash hit deltas, xfrm offload state, CEETM offload, tc `in_hw`, WGFP counters);
+   - writes one `cells.csv` line per rep, or a reason line (`gated:`, `needs-driver:`, `unsupported:`, `blocked:`,
+     `cabling:`);
+   - restores everything it changed, including on SIGTERM.
 
-Still missing, so the affected rows need an ad hoc command per `MONO-MATRIX-BENCHMARK-PLAN.md` or a
-`needs-driver:` reason:
+   The port-to-port rows (routed, NAT44/66, port forward, VLAN, PPPoE) run one `testrig-offload-quick.sh` cell
+   per rep, using the `bin/fdo-matrix-table.py` direction mapping. The adapter never changes the S0/S1 mode, and
+   `self-test` covers its parsers and verdict rules.
+4. **S0 in the jumbo drivers**: `testrig-fdo-9k.sh` and `testrig-fdo-bridge.sh` take `FDO_MODE=s0|s1` and
+   `FB_FEARM_TAG`, and sample fe_arm per measured phase into `$OUTDIR/fearm.txt`.
+5. **Campaign runner**: the local `full-bench` agent skill (`.agents/skills/full-bench/`, gitignored). It is a
+   resumable state machine over the manifest with these parts:
+   - approval record, rig gate and per-channel image check;
+   - job ordering and job routing: `self` for the two jumbo drivers, `adapter` when the adapter handles every row
+     of a job, otherwise a `legacy` driver template;
+   - detached `systemd-run` launch on dell2, one attempt directory per launch. The wrapper switches the mode,
+     samples fe_arm, and always restores S1, including on stop;
+   - automatic recording on the first finished poll: `cells.csv`, or the mapped `quick9k-*`, `quick-wan-*` and
+     `bridge-9000.csv` files, with the job's fe_arm verdict. Cell validation checks the value, the fe_arm verdict
+     and the row's `hw_proof`;
+   - reason records, coverage, and the ledger writer, which fills the manifest columns and calls
+     `mono-csv-update.py` for rolling.
 
-- IPsec knobs in `testrig-ipsec-wedge.sh`: cipher (AES-CTR, 3DES), ESN, SA lifetime for rekey under load, and an
-  offered-rate SEC policer step (F01–F09, F12, F13).
-- Drivers for OpenVPN, GRE/VXLAN/L2TP/SIT, NAT64, NPTv6, multicast, DNS, shaper/CEETM, IRB, tc-flower ACL, IPFIX,
-  UDP per path, MTU shrink and the CPS composite rows.
-- **LACP driver.** A W8 script that builds a 2×1G bond on dut1 and on the generator, runs iperf3 up, down, both and
-  per link, and times failover on a link down. Its MTU and bond changes need an exit trap like the one in harness §7.
+   Its first run is a supervised shakedown of one job of each kind (see the skill).
+
+Results of the remaining legacy jobs (WireGuard parity/multi, the TRex NDR and flow ladders, `testrig-fdo-matrix.sh`
+WGFP combos, PPPoE fragmentation, engage delay, and the S0 crypto providers) are recorded by hand from their outputs
+with `full-bench.py record`. These rows have no driver yet and need a `needs-driver:` reason until one exists:
+
+- Port forward over PPPoE (M036–M042). NAT+PPPoE+VLAN (M049–M054) is measured only by `testrig-fdo-wan.sh`
+  (`wanfull-*`), and the runner maps those results.
+- Multi-WAN (M089–M094): `testrig-fdo-wan.sh` runs the combined-WAN cells, not a multi-WAN policy.
+- LACP (M253–M257) is in the adapter's `bond` handler: 802.3ad `bond91` (layer3+4) on dut1 and dut2 over their
+  eth1/eth2 1G pair, routed dell1 `10.99.61.112` -> dut1 eth3 -> bond -> dut2 eth4 -> dell2 `n106`
+  `10.99.62.113` on fresh prefixes (dut2 mirrors dut1's `10.99.x.185` plan). dut1 is the device under test (mode,
+  ehash proof); failover is timed by a dut1 member link down under load. It needs `FDO_DUT2` in `testrig.env`,
+  refuses while dut2 runs iperf3 or either DUT's eth1/eth2 is configured or down, and undoes all config.
 - **Namespace guard** for drivers without `RIG_NS` support (refuse when `FDO_DUT` is not dut1).
 
 The public CSV keys its Suricata rows as `Up · IDS on/off`, while the manifest uses the website's `1 stream` and
@@ -210,8 +241,14 @@ The public CSV keys its Suricata rows as `Up · IDS on/off`, while the manifest 
 ## 8. Decisions and prerequisites at go-ahead
 
 Scope is fixed: every applicable row on both channels, in both modes (coverage rule). This includes the flow-table
-ceiling, the CPU-path rows (OpenVPN, Suricata, other tunnels, NPTv6, QinQ, multicast, DNS) and LACP. What remains:
+ceiling, the CPU-path rows (OpenVPN, Suricata, other tunnels, NPTv6, QinQ, multicast, DNS) and LACP. Only the
+maintainer go-ahead and the dut2 decision below remain open:
 
-- Which channel feeds the public CSV columns. This plan assumes rolling, with trixie in its own columns in
-  `benchmarks.md`.
-- Confirm that the 2×1G cable pair for W8 is in place.
+- Decided: rolling feeds the public CSV; both channels and their deltas go to
+  `benchmarks/vyos-channel-comparison.csv`.
+- Decided: W8 uses the dut1<->dut2 eth1/eth2 1G cabling (link verified at 1000 Mb/s on both DUTs).
+- Approved: F12 (2x SEC policer CIR in pps steps) and the dell2 `pfifo_fast` root qdisc for the IPsec rows.
+- Open: borrowing idle dut2 as the W8 bond transit peer (additive config on dut2 eth1/eth2/eth4, undone on exit).
+  Until approved, the W8 bond rows are recorded `blocked:`.
+- Generators: dnsperf, jq, openvpn and pppoe are installed on both Dells. The PPPoE client secret is read from
+  dell1 `/etc/ppp/chap-secrets` (`PPPOE_USER`).
