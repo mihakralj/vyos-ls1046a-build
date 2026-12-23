@@ -92,7 +92,7 @@ def test_summary_capabilities_and_json_render(monkeypatch, capsys):
     )
     script = _load("show_system_acceleration_render", SCRIPT_PATH)
     monkeypatch.setattr(script, "_load_capability_module", lambda: cap)
-    monkeypatch.setattr(script, "load_capability_document", lambda _cap_mod: doc)
+    monkeypatch.setattr(script, "load_capability_document", lambda _cap_mod, **_kwargs: doc)
 
     assert script.main(["--action=summary"]) == 0
     summary = capsys.readouterr().out
@@ -278,3 +278,264 @@ def test_privileged_cli_allows_default_probe(monkeypatch, capsys):
     monkeypatch.setattr(script, "load_capability_document", lambda *args, **kwargs: {})
     assert script.main(["--action=json"]) == 0
     assert json.loads(capsys.readouterr().out) == {}
+
+
+VPP_CHECK = ROOT / "board/scripts/vpp-check"
+CAAM_CHECK = ROOT / "board/scripts/caam-check"
+SMOKETEST_PATH = (
+    ROOT / "data/vyos-1x-files/smoketest/scripts/cli/test_op-mode_show_system_acceleration.py"
+)
+
+
+def _fdo_doc(cap, *, caam_live=True):
+    return cap.build_capability_document(
+        board_id="ls1046a", backend_id="fdo-dpaa1", driver="fdo",
+        version="2.1.0", firmware="210.10.1", backend_state="active",
+        ports=[
+            cap.build_fdo_port("eth3", families=("ipv4", "ipv6"), caam_live=caam_live),
+            cap.build_fdo_port("eth4", families=("ipv4",), caam_live=caam_live),
+        ],
+    )
+
+
+def _vpp_doc(cap, *ifnames):
+    return cap.build_capability_document(
+        board_id="ls1046a", backend_id="vpp-afxdp", driver="vpp",
+        version="26.10", firmware="none", backend_state="active",
+        ports=[cap.build_vpp_port(name) for name in ifnames],
+    )
+
+
+def _json_probe(tmp_path, name, payload, *, rc=0):
+    probe = tmp_path / name
+    body = payload if isinstance(payload, str) else json.dumps(payload)
+    probe.write_text(
+        "#!/bin/sh\n"
+        '[ "$1" = "--capability-json" ] || exit 2\n'
+        f"cat <<'DOC'\n{body}\nDOC\nexit {rc}\n",
+        encoding="utf-8",
+    )
+    probe.chmod(0o700)
+    return str(probe)
+
+
+def _default_cli(monkeypatch, tmp_path, *, fdo, caam, vpp):
+    script = _load("show_system_acceleration_default_cli", SCRIPT_PATH)
+    cap = _load_cap()
+    monkeypatch.setattr(script, "_load_capability_module", lambda: cap)
+    monkeypatch.setattr(script, "DEFAULT_PROBE_BIN", fdo)
+    monkeypatch.setattr(script, "DEFAULT_CAAM_PROBE_BIN", caam, raising=False)
+    monkeypatch.setattr(script, "DEFAULT_VPP_PROBE_BIN", vpp, raising=False)
+    return script, cap
+
+
+def test_default_cli_merges_caam_and_vpp_probes(monkeypatch, tmp_path, capsys):
+    cap = _load_cap()
+    script, cap = _default_cli(
+        monkeypatch, tmp_path,
+        fdo=_json_probe(tmp_path, "fdo-check", _fdo_doc(cap)),
+        caam=_json_probe(tmp_path, "caam-check", {"available": False, "job_rings": 0}),
+        vpp=_json_probe(tmp_path, "vpp-check", _vpp_doc(cap, "eth4")),
+    )
+    assert script.main(["--action=json"]) == 0
+    out = capsys.readouterr()
+    doc = json.loads(out.out)
+    assert cap.validate_capability_document(doc) == []
+    ports = {p["ifname"]: p for p in doc["ports"]}
+    assert ports["eth3"]["owner"] == "fdo-dpaa1"
+    assert ports["eth3"]["features"]["ipsec_esp"] == "unsupported"
+    assert ports["eth4"]["owner"] == "vpp-afxdp"
+    assert out.err == ""
+
+
+def test_default_cli_skips_absent_caam_and_vpp_probes(monkeypatch, tmp_path, capsys):
+    cap = _load_cap()
+    fdo_doc = _fdo_doc(cap)
+    script, cap = _default_cli(
+        monkeypatch, tmp_path,
+        fdo=_json_probe(tmp_path, "fdo-check", fdo_doc),
+        caam=str(tmp_path / "missing-caam-check"),
+        vpp=str(tmp_path / "missing-vpp-check"),
+    )
+    assert script.main(["--action=json"]) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out) == fdo_doc
+    assert out.err == ""
+
+
+@pytest.mark.parametrize("broken", ["caam-rc", "caam-shape", "vpp-json", "vpp-schema"])
+def test_default_cli_fails_soft_on_broken_adapter_probe(monkeypatch, tmp_path, capsys, broken):
+    cap = _load_cap()
+    fdo_doc = _fdo_doc(cap)
+    caam = {"available": False}
+    vpp = _vpp_doc(cap, "eth4")
+    caam_rc = 0
+    if broken == "caam-rc":
+        caam_rc = 1
+    elif broken == "caam-shape":
+        caam = {"available": "no"}
+    elif broken == "vpp-json":
+        vpp = "{not-json"
+    else:
+        vpp = {"schema_version": 999}
+    script, cap = _default_cli(
+        monkeypatch, tmp_path,
+        fdo=_json_probe(tmp_path, "fdo-check", fdo_doc),
+        caam=_json_probe(tmp_path, "caam-check", caam, rc=caam_rc),
+        vpp=_json_probe(tmp_path, "vpp-check", vpp),
+    )
+    assert script.main(["--action=json"]) == 0
+    out = capsys.readouterr()
+    doc = json.loads(out.out)
+    assert cap.validate_capability_document(doc) == []
+    adapter = broken.split("-", 1)[0]
+    assert f"warning: {adapter.upper()} adapter skipped" in out.err
+    ports = {p["ifname"]: p for p in doc["ports"]}
+    if adapter == "caam":
+        assert ports["eth4"]["owner"] == "vpp-afxdp"
+        assert ports["eth3"]["features"]["ipsec_esp"] == "active"
+    else:
+        assert ports["eth4"]["owner"] == "fdo-dpaa1"
+        assert ports["eth3"]["features"]["ipsec_esp"] == "unsupported"
+
+
+def test_default_cli_main_probe_failure_still_fails_closed(monkeypatch, tmp_path, capsys):
+    cap = _load_cap()
+    script, _ = _default_cli(
+        monkeypatch, tmp_path,
+        fdo=_json_probe(tmp_path, "fdo-check", "{}"),
+        caam=_json_probe(tmp_path, "caam-check", {"available": True}),
+        vpp=_json_probe(tmp_path, "vpp-check", _vpp_doc(cap)),
+    )
+    assert script.main(["--action=json"]) == 1
+    assert "capability schema validation failed" in capsys.readouterr().err
+
+
+def _vpp_check_source():
+    text = VPP_CHECK.read_text(encoding="utf-8")
+    assert "exec python3 -I -c '\n" in text
+    return text.split("exec python3 -I -c '\n", 1)[1].split("\n' \"$0\"", 1)[0]
+
+
+def test_vpp_check_capability_json_executes_and_validates(tmp_path):
+    import subprocess
+
+    result = subprocess.run(
+        ["bash", str(VPP_CHECK), "--capability-json"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=15, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    doc = json.loads(result.stdout)
+    assert _load_cap().validate_capability_document(doc) == []
+    assert doc["backend"]["id"] == "vpp-afxdp"
+
+
+@pytest.mark.parametrize(("returncode", "state"), [(0, "active"), (3, "degraded")])
+def test_vpp_check_maps_configured_vpp_interfaces(monkeypatch, capsys, returncode, state):
+    import os
+    import subprocess
+
+    cap = _load_cap()
+    monkeypatch.setitem(sys.modules, "frontier_capability", cap)
+    monkeypatch.setattr(sys, "argv", ["python3", str(VPP_CHECK)])
+    monkeypatch.setattr(os, "access", lambda *_: True)
+
+    def run(args, **_kwargs):
+        if args[0].endswith("vyatta-op-cmd-wrapper"):
+            return subprocess.CompletedProcess(
+                args, 0,
+                "set interfaces ethernet eth0 address 'dhcp'\n"
+                "set vpp settings interface eth3\n"
+                "set vpp settings interface eth3 driver 'xdp'\n"
+                "set vpp settings interface 'eth4'\n",
+                "",
+            )
+        if args[0] == "systemctl":
+            assert args == ["systemctl", "is-active", "--quiet", "vpp.service"]
+            return subprocess.CompletedProcess(args, returncode, "", "")
+        return subprocess.CompletedProcess(args, 1, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    exec(compile(_vpp_check_source(), "<vpp-check capability-json>", "exec"), {})
+    doc = json.loads(capsys.readouterr().out)
+    assert cap.validate_capability_document(doc) == []
+    assert [p["ifname"] for p in doc["ports"]] == ["eth3", "eth4"]
+    assert {p["owner"] for p in doc["ports"]} == {"vpp-afxdp"}
+    assert {p["state"] for p in doc["ports"]} == {state}
+    assert doc["backend"]["state"] == state
+
+
+def test_caam_check_capability_json_ignores_working_directory_modules(tmp_path):
+    import subprocess
+
+    (tmp_path / "json.py").write_text('raise RuntimeError("untrusted module loaded")\n')
+    result = subprocess.run(
+        ["bash", str(CAAM_CHECK), "--capability-json"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=15, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert isinstance(json.loads(result.stdout)["available"], bool)
+
+
+def _run_smoketest(monkeypatch, tmp_path, *, caam_available, vpp_ifaces):
+    import contextlib
+    import io
+    import unittest
+
+    cap = _load_cap()
+    script, cap = _default_cli(
+        monkeypatch, tmp_path,
+        fdo=_json_probe(tmp_path, "fdo-check", _fdo_doc(cap)),
+        caam=_json_probe(tmp_path, "caam-check", {"available": caam_available}),
+        vpp=_json_probe(tmp_path, "vpp-check", _vpp_doc(cap, *vpp_ifaces)),
+    )
+
+    class _TestCase(unittest.TestCase):
+        def op_mode(self, path):
+            assert path[:3] == ["show", "system", "acceleration"]
+            action = path[3] if len(path) > 3 else "summary"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert script.main([f"--action={action}"]) == 0
+            return buf.getvalue().rstrip("\n")
+
+    class _Query:
+        def list_nodes(self, path):
+            assert path == ["vpp", "settings", "interface"]
+            return list(vpp_ifaces)
+
+    shim = ModuleType("base_vyostest_shim")
+    shim.VyOSUnitTestSHIM = type("VyOSUnitTestSHIM", (), {"TestCase": _TestCase})
+    vyos = ModuleType("vyos")
+    vyos.frontier_capability = cap
+    configquery = ModuleType("vyos.configquery")
+    configquery.ConfigTreeQuery = _Query
+    monkeypatch.setitem(sys.modules, "base_vyostest_shim", shim)
+    monkeypatch.setitem(sys.modules, "vyos", vyos)
+    monkeypatch.setitem(sys.modules, "vyos.frontier_capability", cap)
+    monkeypatch.setitem(sys.modules, "vyos.configquery", configquery)
+    smoke = _load("smoketest_show_system_acceleration", SMOKETEST_PATH)
+    monkeypatch.setattr(smoke, "CAAM_PROBE", script.DEFAULT_CAAM_PROBE_BIN)
+    suite = unittest.defaultTestLoader.loadTestsFromModule(smoke)
+    result = unittest.TestResult()
+    suite.run(result)
+    return suite, result
+
+
+@pytest.mark.parametrize(("caam_available", "vpp_ifaces"), [(False, ("eth4",)), (True, ())])
+def test_smoketest_expectations_pass_on_default_wiring(
+    monkeypatch, tmp_path, caam_available, vpp_ifaces
+):
+    import os
+
+    assert os.access(SMOKETEST_PATH, os.X_OK)
+    suite, result = _run_smoketest(
+        monkeypatch, tmp_path, caam_available=caam_available, vpp_ifaces=vpp_ifaces
+    )
+    assert suite.countTestCases() >= 4
+    assert result.errors == [] and result.failures == []
+    skipped = {test.id().rsplit(".", 1)[1] for test, _ in result.skipped}
+    if caam_available:
+        assert skipped == {"test_caam_unavailable_disables_ipsec", "test_vpp_interfaces_owned_by_vpp"}
+    else:
+        assert skipped == set()

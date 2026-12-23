@@ -229,7 +229,7 @@ All eight `*-check` probes return **`0` healthy**, **`1` fault**, **`2` wrong bo
 | `caam-check` | Audits CAAM SEC 5.4 Job Rings, `/proc/crypto` ciphers, `caam-rng`, and FDO-to-SEC queues. |
 | `xsk-zc-check` | Audits `AF_XDP` zero-copy RX ring state (**dormant**, **ZC-armed**, or **fault**) on `eth3`/`eth4`. |
 | `fdo-check` | Layer-by-layer read-only health audit of `fdo.ko`, `fdo` netlink, VyOS config, and `nftables` flowtables. |
-| `vpp-check` | Audits VPP `AF_XDP` zero-copy posture (`isolcpus=3`, hugepages, `libxdp.so`, `xsks_map`, `ZCBIND`). |
+| `vpp-check` | Audits VPP `AF_XDP` zero-copy posture (`isolcpus=3`, hugepages, `libxdp.so`, `xsks_map`, `ZCBIND`); `--capability-json` emits the VPP-owned ports for `show system acceleration`. |
 | `firmware-check` | Audits U-Boot, QSPI `/proc/mtd` fingerprints, FMan `210.10.1` QEF header, and `/boot/vyos.env` (run with `sudo`). |
 | `support-bundle` | Aggregates version, config, `fdo-check`, `firmware-check`, and `dmesg` into one paste-ready report (`sudo support-bundle`). |
 | `pcd-snapshot` | Captures/diffs FMan PCD registers (`capture\|diff\|show`) for `S0`/`S1` reversibility proofs (test on `eth3` only, never `eth0`). |

@@ -209,7 +209,7 @@ def test_caam_check_counts_driver_fields(monkeypatch, capsys):
     import glob
 
     script = REPO_ROOT / "board" / "scripts" / "caam-check"
-    source = script.read_text().split("exec python3 - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    source = script.read_text().split("exec python3 -I - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
     monkeypatch.setattr(glob, "glob", lambda _: ["job-ring"])
     monkeypatch.setattr(Path, "is_file", lambda _: True)
     monkeypatch.setattr(
