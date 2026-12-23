@@ -63,6 +63,9 @@ on:
         description: 'OpenRouter key for the one-line AI build summary (optional; omitted = no summary)'
         required: false
 
+permissions:
+  contents: read
+
 jobs:
   notify:
     runs-on: ubuntu-24.04
