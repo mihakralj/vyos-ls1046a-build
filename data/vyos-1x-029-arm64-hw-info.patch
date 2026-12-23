@@ -2,24 +2,27 @@ From e98a9b4914e75eed091994853a11a78ddd6e0b03 Mon Sep 17 00:00:00 2001
 From: "miha.kralj" <miha.kralj@outlook.com>
 Date: Mon, 20 Jul 2026 03:56:43 +0000
 Subject: [PATCH] version.py: ARM64 hardware info fallback (no DMI/SMBIOS)
- (v2, refreshed 2026-09-10)
+ (v3, stable UUID across virtual interface changes)
 
 v2: upstream added an is_running_as_container() wrapper around the whole
 DMI block since this patch was first written (a container reports its
 host's DMI data, so the keys are left unset there). Re-based the same
 os.path.exists(dmi) branch + ARM64 fallback (devicetree model, board-ID
-EEPROM serial, lowest-MAC pseudo-UUID) inside that wrapper; no logic
-changed, only re-anchored to the new surrounding indentation/structure.
+EEPROM serial, lowest-MAC pseudo-UUID) inside that wrapper.
+
+v3: use only physical Ethernet devices for the pseudo-UUID. Test-created
+virtual interfaces can have random MAC addresses lower than the board's
+NICs and otherwise change `show version` output during login tests.
 
 ---
- python/vyos/version.py | 85 ++++++++++++++++++++++++++++++++++++++----
- 1 file changed, 78 insertions(+), 7 deletions(-)
+ python/vyos/version.py | 88 ++++++++++++++++++++++++++++++++---
+ 1 file changed, 83 insertions(+), 8 deletions(-)
 
 diff --git a/python/vyos/version.py b/python/vyos/version.py
-index 50359ddf6..35bb03624 100644
+index 50359ddf66302ee4099b1efff13c9bfd918ee580..1cfd06f80f71c019c1b4e572ce88fa8d34875894 100644
 --- a/python/vyos/version.py
 +++ b/python/vyos/version.py
-@@ -109,16 +109,87 @@ def get_full_version_data(fname=version_file):
+@@ -109,16 +109,90 @@ def get_full_version_data(fname=version_file):
      # and consumers are expected to omit them
      if not is_running_as_container():
          dmi = '/sys/class/dmi/id'
@@ -82,12 +85,10 @@ index 50359ddf6..35bb03624 100644
 +        return 'Unknown'
 +
 +def _arm64_lowest_mac_uuid():
-+    """Stable pseudo-UUID: the lowest real Ethernet MAC address on the
-+    board, no colons. Virtual/tunnel interfaces (sit0, ip6tnl0, ...) report
-+    non-standard pseudo-addresses (e.g. "00:00:00:00", a 4-byte all-zero
-+    value that is NOT the literal 6-byte "00:00:00:00:00:00" string) that
-+    would otherwise be mistaken for the numerically-lowest "MAC" — filter
-+    to the standard 17-character xx:xx:xx:xx:xx:xx form first.
++    """Stable pseudo-UUID from the lowest physical Ethernet MAC, without colons.
++
++    Virtual interfaces can receive random MACs that sort ahead of the board's
++    NICs, changing this value while tests create or remove dummy devices.
 +    """
 +    net_dir = '/sys/class/net'
 +    lowest_int = None
@@ -98,6 +99,11 @@ index 50359ddf6..35bb03624 100644
 +        return 'Unknown'
 +    for iface in interfaces:
 +        if iface == 'lo':
++            continue
++        device_path = f'{net_dir}/{iface}/device'
++        if not os.path.exists(device_path):
++            continue
++        if os.path.realpath(device_path).startswith('/sys/devices/virtual/net/'):
 +            continue
 +        mac = read_file(f'{net_dir}/{iface}/address', '')
 +        if len(mac) != 17 or mac == '00:00:00:00:00:00':
