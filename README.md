@@ -1,4 +1,12 @@
-[![VyOS LS1046A build](https://github.com/mihakralj/vyos-ls1046a-build/actions/workflows/self-hosted-build.yml/badge.svg)](https://github.com/mihakralj/vyos-ls1046a-build/actions/workflows/self-hosted-build.yml)
+[![Release](https://img.shields.io/github/v/release/mihakralj/vyos-ls1046a-build?label=release&display_name=tag)](https://github.com/mihakralj/vyos-ls1046a-build/releases/latest)
+[![Published](https://img.shields.io/github/release-date/mihakralj/vyos-ls1046a-build?display_date=published_at&label=published)](https://github.com/mihakralj/vyos-ls1046a-build/releases/latest)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mihakralj/vyos-ls1046a-build/badge)](https://scorecard.dev/viewer/?uri=github.com/mihakralj/vyos-ls1046a-build)
+[![Discord](https://img.shields.io/badge/Discord-join%20chat-5865F2?logo=discord&logoColor=white)](https://discord.gg/QvbbwX3a6Y)
+
+[![Code Quality](https://app.codacy.com/project/badge/Grade/5ac03c2f661140cb82b1b4975437bcd9)](https://app.codacy.com/gh/mihakralj/vyos-ls1046a-build/dashboard)
+[![Security Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=security_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
+[![Reliability Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=reliability_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
+[![Maintainability Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=sqale_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
 
 # VyOS for LS1046A board (NXP LS1046A)
 
