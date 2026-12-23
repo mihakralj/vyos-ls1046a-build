@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS maintainers <maintainers@vyos.io>
+Subject: [PATCH] vpp: create VLANs again on the LCP tap of an XDP interface
+
+A VLAN stays on the link it was created on. When VPP takes an XDP NIC,
+vpp.py renames the NIC to defunct_<ifname> and an LCP tap takes its
+name. The ethernet update found eth3.10 present, kept it on
+defunct_eth3, and linux-cp never created the VPP sub-interface, so the
+VPP commit failed its state check ("eth3.10: not found in VPP") for any
+port with a VLAN. The update now creates a VLAN again when its kernel
+link is not its parent.
+---
+ python/vyos/ifconfig/interface.py | 21 +++++++++++++++++++--
+ 1 file changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/python/vyos/ifconfig/interface.py b/python/vyos/ifconfig/interface.py
+index f49b21cc3..1d2d13eb3 100644
+--- a/python/vyos/ifconfig/interface.py
++++ b/python/vyos/ifconfig/interface.py
+@@ -117,6 +117,18 @@ def vlan_qos_changed(vif_ifname: str, vif_config: dict) -> bool:
+     return False
+ 
+ 
++def vlan_parent_changed(vif_ifname: str, parent: str) -> bool:
++    """The VLAN interface in the kernel sits on another link than its parent
++
++    A VLAN stays on the link it was created on. When VPP takes an XDP NIC, the
++    NIC is renamed to defunct_<ifname> and an LCP tap takes its name, so the
++    update must create the VLAN again on the tap for VPP to see it.
++    """
++    cur_cfg = get_interface_config(vif_ifname)
++    link = (cur_cfg or {}).get('link')
++    return link is not None and link != parent
++
++
+ class Interface(Control):
+     # This is the class which will be used to create
+     # self.operational, it allows subclasses, such as
+@@ -2267,7 +2279,9 @@ def update(self, config):
+             if self.exists(vif_s_ifname):
+                 cur_cfg = get_interface_config(vif_s_ifname)
+                 protocol = dict_search('linkinfo.info_data.protocol', cur_cfg).lower()
+-                if protocol != vif_s_config['protocol']:
++                if protocol != vif_s_config['protocol'] or vlan_parent_changed(
++                    vif_s_ifname, ifname
++                ):
+                     VLANIf(vif_s_ifname).remove()
+ 
+             s_vlan = VLANIf(vif_s_ifname, **tmp)
+@@ -2318,7 +2332,10 @@ def update(self, config):
+             # not completely delete the old settings,
+             # we still need to delete the VLAN encapsulation interface in order to
+             # ensure that the changed settings are effective.
+-            if self.exists(vif_ifname) and vlan_qos_changed(vif_ifname, tmp):
++            if self.exists(vif_ifname) and (
++                vlan_qos_changed(vif_ifname, tmp)
++                or vlan_parent_changed(vif_ifname, ifname)
++            ):
+                 VLANIf(vif_ifname).remove()
+ 
+             vlan = VLANIf(vif_ifname, **tmp)
