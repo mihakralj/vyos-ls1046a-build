@@ -347,6 +347,10 @@ if (( KERNEL_MAJOR > 6 || (KERNEL_MAJOR == 6 && KERNEL_MINOR >= 19) )); then
   echo "### Applied ipt-netflow Linux 6.19+ sockaddr compatibility patch"
 fi
 
+echo "###   applying sampling-log-level.patch"
+git -C "$NF_SRC" apply --whitespace=nowarn - \
+  < "$WORKSPACE/kernel/oot-modules/ipt-netflow/sampling-log-level.patch"
+
 (
   cd "$NF_SRC"
   ./configure --enable-direction --enable-macaddress --enable-vlan \

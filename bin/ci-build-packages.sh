@@ -239,6 +239,7 @@ for package in $packages; do
       cat "$GITHUB_WORKSPACE/bin/ci-setup-vyos-build.sh" 2>/dev/null
       cat "$GITHUB_WORKSPACE/bin/ci-build-accel-ppp.sh" 2>/dev/null
       cat "$GITHUB_WORKSPACE/bin/ci-build-oot-kmods.sh" 2>/dev/null
+      git -C "$GITHUB_WORKSPACE" ls-files -z -- kernel/oot-modules/ipt-netflow | (cd "$GITHUB_WORKSPACE" && xargs -0 -r cat)
       cat "$GITHUB_WORKSPACE/bin/ci-compile-mono-dtb.sh" 2>/dev/null
       find "$GITHUB_WORKSPACE/board/dtb" -type f -print0 2>/dev/null | sort -z | xargs -0 cat 2>/dev/null
       # FDO OOT module sources (fdo.ko) are built unconditionally in every

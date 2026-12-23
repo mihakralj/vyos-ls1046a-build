@@ -7,6 +7,7 @@
 # the end. Tests drop eth0 for minutes at a time, so run it detached, with a serial console at hand:
 #   scp bin/testrig-smoketest.sh vyos@<dut>:/home/vyos/
 #   sudo systemd-run --unit=a5 --uid=vyos -E HOME=/home/vyos bash /home/vyos/testrig-smoketest.sh [test_x.py ...]
+# Run one DUT at a time when test links are coupled: changing bond membership can drop carrier on the peer.
 # Results: $OUT/summary.txt and one log per file. /var/tmp does not survive a reboot; /home/vyos does.
 set -uo pipefail
 OUT=${OUT:-/home/vyos/smoke}; DIR=/usr/libexec/vyos/tests/smoke/cli; LIMIT=${LIMIT:-1800}

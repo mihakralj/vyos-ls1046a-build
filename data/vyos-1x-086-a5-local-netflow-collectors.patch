@@ -1,0 +1,98 @@
+Subject: smoketest: make NetFlow collectors local to the test
+
+A5 runs without a route to external collectors. Use loopback or local
+dummy addresses while retaining IPv4, IPv6, source binding, and VRF
+coverage so collector connection errors still indicate real failures.
+
+diff --git a/smoketest/scripts/cli/test_system_flow-accounting.py b/smoketest/scripts/cli/test_system_flow-accounting.py
+index a98fe917ff957ba99127acc94066e55079ad06a1..a8734dacba1318b8e0327a05e05b4bd50d50fa26 100644
+--- a/smoketest/scripts/cli/test_system_flow-accounting.py
++++ b/smoketest/scripts/cli/test_system_flow-accounting.py
+@@ -103,7 +103,7 @@ class TestSystemFlowAccounting(VyOSUnitTestSHIM.TestCase):
+         with self.assertRaises(ConfigSessionError):
+             self.cli_commit()
+
+-        netflow_server = '11.22.33.44'
++        netflow_server = '127.0.0.1'
+         self.cli_set(base_path + ['netflow', 'server', netflow_server])
+
+         # commit changes, this time should work
+@@ -129,14 +129,17 @@ class TestSystemFlowAccounting(VyOSUnitTestSHIM.TestCase):
+         source_ipv4_address = '192.0.2.1'
+         source_ipv6_address = '2001:db8::ab'
+         netflow_server = {
+-            '11.22.33.44': {},
+-            '55.66.77.88': {'port': '6000'},
+-            '100.12.14.1': {'source-interface': dummy_if},
++            '192.0.2.11': {},
++            '192.0.2.12': {'port': '6000'},
++            '192.0.2.13': {'source-interface': dummy_if},
+             '203.0.113.21': {'port': '3000', 'source-address': source_ipv4_address},
+             '2001:db8::1': {'source-address': source_ipv6_address},
+         }
+         # ipt_NETFLOW sorts destinations by IP
+-        expected_destination = '11.22.33.44:2055,55.66.77.88:6000,100.12.14.1:2055%dum3842,203.0.113.21:3000@192.0.2.1,[2001:db8::1]:2055@2001:db8::ab'
++        expected_destination = (
++            '192.0.2.11:2055,192.0.2.12:6000,192.0.2.13:2055%dum3842,'
++            '203.0.113.21:3000@192.0.2.1,[2001:db8::1]:2055@2001:db8::ab'
++        )
+
+         self.cli_set(
+             ['interfaces', 'dummy', dummy_if, 'address', agent_address + '/32']
+@@ -148,6 +151,11 @@ class TestSystemFlowAccounting(VyOSUnitTestSHIM.TestCase):
+             ['interfaces', 'dummy', dummy_if, 'address', source_ipv6_address + '/128']
+         )
+
++        # Keep collectors reachable without sending test flows off the router.
++        for server in netflow_server:
++            prefix = '/128' if ':' in server else '/32'
++            self.cli_set(['interfaces', 'dummy', dummy_if, 'address', server + prefix])
++
+         for interface in Section.interfaces('ethernet'):
+             self.cli_set(base_path + ['netflow', 'interface', interface])
+
+@@ -227,12 +235,13 @@ class TestSystemFlowAccounting(VyOSUnitTestSHIM.TestCase):
+         server_vrf_address = '198.51.100.2'
+         server_vrf_interface = '198.51.100.3'
+
+-        # Create a VRF and a member interface that holds the source address
++        # Keep the source and collectors reachable inside the test VRF only.
+         self.cli_set(['vrf', 'name', vrf_name, 'table', table])
+         self.cli_set(['interfaces', 'dummy', dummy_if, 'vrf', vrf_name])
+-        self.cli_set(
+-            ['interfaces', 'dummy', dummy_if, 'address', source_address + '/32']
+-        )
++        for address in (
++            source_address, server_vrf, server_vrf_address, server_vrf_interface
++        ):
++            self.cli_set(['interfaces', 'dummy', dummy_if, 'address', address + '/32'])
+
+         for interface in Section.interfaces('ethernet'):
+             self.cli_set(base_path + ['netflow', 'interface', interface])
+@@ -287,7 +296,7 @@ class TestSystemFlowAccounting(VyOSUnitTestSHIM.TestCase):
+         self.cli_delete(['vrf', 'name', vrf_name])
+
+     def test_iptables(self):
+-        netflow_server = '11.22.33.44'
++        netflow_server = '127.0.0.1'
+         self.cli_set(base_path + ['netflow', 'server', netflow_server])
+
+         dummy_ifs = [
+@@ -336,7 +345,7 @@ class TestSystemFlowAccounting(VyOSUnitTestSHIM.TestCase):
+         for interface in Section.interfaces('ethernet'):
+             self.cli_set(base_path + ['netflow', 'interface', interface])
+
+-        netflow_server = '11.22.33.44'
++        netflow_server = '127.0.0.1'
+         self.cli_set(base_path + ['netflow', 'server', netflow_server])
+
+         # commit changes, this time should work
+@@ -354,7 +363,7 @@ class TestSystemFlowAccounting(VyOSUnitTestSHIM.TestCase):
+
+     def test_netflow_v5(self):
+         version = '5'
+-        netflow_server = '203.0.113.27'
++        netflow_server = '127.0.0.1'
+
+         for interface in Section.interfaces('ethernet'):
+             self.cli_set(base_path + ['netflow', 'interface', interface])

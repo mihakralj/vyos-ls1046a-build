@@ -909,6 +909,17 @@ else
     echo "ERROR: $NF_FLOW_XFRM_INGRESS_PATCH missing"; exit 1
 fi
 
+# A5: 802.3ad logged "speed changed to 0" at KERN_ERR on every ordinary
+# carrier loss of a slave whose driver reports an unknown speed (phylink).
+# Keep the error for an up slave; log the carrier-loss path at debug.
+BOND_3AD_SPEED_ZERO_PATCH="$COMMON_FIXES_DIR/185-bonding-3ad-speed-zero-link-down.patch"
+if [ -f "$BOND_3AD_SPEED_ZERO_PATCH" ]; then
+    echo "### Staging $(basename "$BOND_3AD_SPEED_ZERO_PATCH") (802.3ad speed-zero log on carrier loss)"
+    cp "$BOND_3AD_SPEED_ZERO_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $BOND_3AD_SPEED_ZERO_PATCH missing"; exit 1
+fi
+
 # Issue #53: LS1046A Lynx 10G SerDes SGMII CDR-lock recovery watchdog.
 # Wires kernel/common/files/drivers/phy/freescale/phy-fsl-lynx-10g-cdr.c into
 # drivers/phy/freescale/{Kconfig,Makefile}.
