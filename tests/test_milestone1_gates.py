@@ -664,7 +664,7 @@ def test_strongswan_starter_not_shipped():
     assert re.search(r"^\s+strongswan-starter\s*$", pick, re.M)
 
 
-def test_ci_review_invariants_strongswan_nose2_and_manifest_age():
+def test_ci_review_invariants_strongswan_nose2_and_manifest_age(monkeypatch):
     # Fix #1: strongswan-charon conflicts with charon-systemd in packages.chroot
     ss = (REPO_ROOT / "bin/ci-build-strongswan.sh").read_text(encoding="utf-8")
     assert re.search(r"^\s+strongswan-charon\s*$", ss, re.M) is None
@@ -682,6 +682,8 @@ def test_ci_review_invariants_strongswan_nose2_and_manifest_age():
     assert "python3-nose2" in main_block and "python3-nose2" not in vyos_block
 
     # Fix #4: _resolve_vyos1x_pin populates commit_date & base_age_days even without vyos-1x/.git
+    # A caller's VYOS1X_COMMIT (e.g. the G1 patch-stack pin) would replace the file pin and its date.
+    monkeypatch.delenv("VYOS1X_COMMIT", raising=False)
     mod = _load_module("ci_verify_iso_manifest_age", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
     info = mod._resolve_vyos1x_pin(REPO_ROOT)
     assert re.fullmatch(r"[0-9a-f]{40}", str(info.get("pinned_commit", "")))
