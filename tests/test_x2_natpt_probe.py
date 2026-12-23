@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import ipaddress
 import json
+import struct
 import sys
 from pathlib import Path
 
@@ -31,7 +33,7 @@ def probe():
 def no_commands(probe, monkeypatch):
     calls = []
 
-    def refuse(argv, timeout=30):
+    def refuse(argv, timeout=30, **kw):
         calls.append(argv)
         raise AssertionError(f"unexpected command {argv}")
 
@@ -45,7 +47,8 @@ def _peer_args(direction="4to6"):
             "--peer-mac", "02:00:00:00:00:15"]
 
 
-def _sysroot(tmp_path, *, natpt=False, boot_id=BOOT_ID):
+def _sysroot(tmp_path, *, natpt=False, boot_id=BOOT_ID, modules=None):
+    modules = MODULES if modules is None else modules
     (tmp_path / "proc/sys/kernel/random").mkdir(parents=True)
     (tmp_path / "proc/sys/kernel/random/boot_id").write_text(boot_id + "\n")
     (tmp_path / "sys/class/net/eth3/statistics").mkdir(parents=True)
@@ -58,10 +61,19 @@ def _sysroot(tmp_path, *, natpt=False, boot_id=BOOT_ID):
     (pcd / "fe_ehash_stats").write_text(EHASH_BASE)
     (tmp_path / "sys/kernel/debug/fdo").mkdir(parents=True)
     (tmp_path / "run").mkdir()
+    (tmp_path / "proc/modules").write_text(modules)
     if natpt:
-        (tmp_path / "sys/kernel/debug/fdo/natpt").write_text("natpt none\n")
+        (tmp_path / "sys/kernel/debug/fdo/natpt").write_text(natpt if isinstance(natpt, str)
+                                                             else NODE_NONE)
         (tmp_path / "sys/module/fdo/parameters/natpt_probe").write_text("N\n")
     return tmp_path
+
+
+NODE_HEAD = "natpt abi=1 enabled={e} ucode=210.10.1 opcodes=0x51,0x52 max=1\n"
+NODE_NONE = NODE_HEAD.format(e=0) + "record none\n"
+NODE_LIVE = NODE_HEAD.format(e=1) + (
+    "record live iif=eth3 port=0x10 dir=4to6 token=0x2a key=0a63010f\n")
+MODULES = "fdo 520192 0 - Live 0x0000000000000000\nfman_pcd 98304 1 fdo, Live 0x0\n"
 
 
 EHASH_BASE = (
@@ -100,6 +112,58 @@ def _natpt_flow_line(probe, direction, record_dma="0x8a002000", opcodes=None, pa
     return (f"tbl[0] flow[1] bucket=0x0022 rec={record_dma} 0a63010f0a6301b911"
             f"9c40b7d8 flags=0x1052 opc_off=4 param_off=72 opcodes="
             f"{(bytes(opc) + bytes(16 - len(opc))).hex()} record160={record.hex()}\n")
+
+
+def _sum16(data: bytes) -> int:
+    data += b"\0" * (len(data) % 2)
+    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return total
+
+
+def _udp(src: bytes, dst: bytes, sport=40000, dport=47064, payload=b"x" * 32, v6=True):
+    udp = struct.pack("!HHHH", sport, dport, 8 + len(payload), 0) + payload
+    pseudo = src + dst + (struct.pack("!IxxxB", len(udp), 17) if v6
+                          else struct.pack("!xBH", 17, len(udp)))
+    return udp[:6] + struct.pack("!H", 0xFFFF - _sum16(pseudo + udp)) + udp[8:]
+
+
+def _frame_6(hlim=63, src="fd00:99:1::b9", dst="fd00:99:1::15", corrupt=False):
+    s, d = ipaddress.IPv6Address(src).packed, ipaddress.IPv6Address(dst).packed
+    udp = _udp(s, d)
+    if corrupt:
+        udp = udp[:-1] + bytes([udp[-1] ^ 1])
+    return b"\x02" * 12 + b"\x86\xdd" + struct.pack("!IHBB", 0x60000000, len(udp), 17,
+                                                     hlim) + s + d + udp
+
+
+def _frame_4(ipid=1, ttl=63, df=True, src="10.99.1.185", dst="10.99.1.15"):
+    s, d = ipaddress.IPv4Address(src).packed, ipaddress.IPv4Address(dst).packed
+    udp = _udp(s, d, v6=False)
+    hdr = struct.pack("!BBHHHBBH", 0x45, 0, 20 + len(udp), ipid, 0x4000 if df else 0,
+                      ttl, 17, 0) + s + d
+    hdr = hdr[:10] + struct.pack("!H", 0xFFFF - _sum16(hdr)) + hdr[12:]
+    return b"\x02" * 12 + b"\x08\x00" + hdr + udp
+
+
+def _icmp6_unreach():
+    s = ipaddress.IPv6Address("fd00:99:1::b9").packed
+    d = ipaddress.IPv6Address("fd00:99:1::15").packed
+    return (b"\x02" * 12 + b"\x86\xdd" + struct.pack("!IHBB", 0x60000000, 8, 58, 64)
+            + s + d + bytes([1, 4, 0, 0, 0, 0, 0, 0]))
+
+
+def _pcap(frames, extra=2, little=True):
+    e = "<" if little else ">"
+    out = struct.pack(e + "IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+    for i, fr in enumerate(frames):
+        out += struct.pack(e + "IIII", i, 0, len(fr), len(fr) + extra) + fr
+    return out
+
+
+FLOW_46 = {"cap": "ip6", "tsrc": "fd00:99:1::b9", "tdst": "fd00:99:1::15"}
+FLOW_64 = {"cap": "ip", "tsrc": "10.99.1.185", "tdst": "10.99.1.15"}
 
 
 # --- argument validation -------------------------------------------------------------
@@ -256,8 +320,8 @@ def test_readback_rejects_a_wrong_opcode_list(probe):
 
 def _obs(probe, **kw):
     base = {"missing_interface": None, "programmed": True, "readback_reason": "",
-            "record_dma": "0x8a002000", "sent": 3, "hits": 3, "captured": 3, "captured_bad": 0,
-            "error_deltas": {}, "new_klog": []}
+            "record_dma": "0x8a002000", "sent": 3, "hits": 3, "captured": 3,
+            "error_deltas": {}, "new_klog": [], "fingerprint": 3, "negative": 0}
     base.update(kw)
     return probe.Observation(**base)
 
@@ -272,11 +336,16 @@ def test_verdict_pass_needs_hits_and_wire_proof(probe):
     ({"programmed": False, "readback_reason": "opcode mismatch"}, "INCONCLUSIVE", "opcode"),
     ({"hits": 0, "captured": 0}, "INCONCLUSIVE", "no HIT"),
     ({"hits": 5}, "INCONCLUSIVE", "foreign"),
-    ({"hits": 3, "captured": 0}, "FAIL", "no translated frame"),
-    ({"captured_bad": 1}, "FAIL", "checksum"),
+    ({"hits": 3, "captured": 0, "fingerprint": 0}, "FAIL", "no translated frame"),
+    ({"frame_faults": ["frame 1: bad UDP checksum"]}, "FAIL", "checksum"),
+    ({"negative": 2}, "FAIL", "after del"),
+    ({"negative": None}, "INCONCLUSIVE", "negative control"),
+    ({"icmp_errors": 1}, "INCONCLUSIVE", "ICMP"),
+    ({"fingerprint": 1}, "INCONCLUSIVE", "fingerprint"),
+    ({"capture_error": "ssh exit 255"}, "INCONCLUSIVE", "peer capture"),
     ({"error_deltas": {"rx frame physical error": 2}}, "FAIL", "rx frame physical error"),
     ({"new_klog": ["fman: FE wedge detected"]}, "FAIL", "kernel log"),
-    ({"hits": 3, "captured": 2}, "INCONCLUSIVE", "partial"),
+    ({"hits": 3, "captured": 2, "fingerprint": 2}, "INCONCLUSIVE", "partial"),
 ])
 def test_verdict_rules(probe, kw, verdict, needle):
     got, reasons = probe.evaluate(_obs(probe, **kw))
@@ -291,37 +360,80 @@ def test_error_deltas_from_fixture_counter_dumps(probe):
     assert probe.error_deltas(before, after) == {"rx dma error": 4}
 
 
-def test_capture_counts_good_and_bad_frames(probe):
-    text = (
-        "12:00:00.1 IP6 (flowlabel 0x0, hlim 63, next-header UDP (17) payload length: 25) "
-        "fd00:99:1::b9.40000 > fd00:99:1::15.47064: [udp sum ok] UDP, length 17\n"
-        "12:00:00.3 IP6 (flowlabel 0x0, hlim 63, next-header UDP (17) payload length: 25) "
-        "fd00:99:1::b9.40000 > fd00:99:1::15.47064: [bad udp cksum 0x1 -> 0x2!] UDP, length 17\n"
-    )
-    assert probe.parse_capture(text) == (1, 1)
+def test_capture_4to6_checks_each_translated_frame(probe):
+    good = probe.analyze_capture(_pcap([_frame_6(), _frame_6(), _icmp6_unreach()]),
+                                 FLOW_46, 40000, 47064)
+    assert (good.translated, good.fingerprint, good.icmp_errors, good.faults) == (2, 2, 1, [])
+    bad = probe.analyze_capture(_pcap([_frame_6(hlim=64), _frame_6(corrupt=True)], extra=0,
+                                      little=False), FLOW_46, 40000, 47064)
+    assert bad.translated == 2 and bad.fingerprint == 0
+    assert any("hop limit 64" in f for f in bad.faults), bad.faults
+    assert any("frame 2: bad UDP checksum" in f for f in bad.faults), bad.faults
+
+
+def test_capture_6to4_checks_df_and_ipid_sequence(probe):
+    good = probe.analyze_capture(_pcap([_frame_4(ipid=1), _frame_4(ipid=2)]),
+                                 FLOW_64, 40000, 47064)
+    assert (good.translated, good.fingerprint, good.faults) == (2, 2, [])
+    bad = probe.analyze_capture(_pcap([_frame_4(ipid=7, df=False)]), FLOW_64, 40000, 47064)
+    assert any("DF clear" in f for f in bad.faults) and any("ID 7" in f for f in bad.faults)
+
+
+def test_capture_ignores_garbage_and_foreign_ports(probe):
+    assert probe.analyze_capture(b"not a pcap", FLOW_46, 40000, 47064).translated == 0
+    other = probe.analyze_capture(_pcap([_frame_6()]), FLOW_46, 40001, 47064)
+    assert other.translated == 0
+
+
+def test_natpt_node_parser(probe):
+    node = probe.parse_natpt_node(NODE_LIVE)
+    assert node["abi"] == 1 and node["opcodes"] == ["0x51", "0x52"]
+    assert node["record"] == "live" and node["fields"]["dir"] == "4to6"
+    assert probe.parse_natpt_node("natpt none\n") is None
 
 
 # --- live path against fixture state -------------------------------------------------
 
 
-def test_missing_interface_reports_inconclusive_read_only(probe, tmp_path, monkeypatch, capsys):
-    root = _sysroot(tmp_path, natpt=False)
-    calls = []
+IP_ADDR = json.dumps([{"addr_info": [
+    {"family": "inet", "local": "10.99.1.185", "scope": "global"},
+    {"family": "inet6", "local": "fd00:99:1::b9", "scope": "global"}]}])
 
-    def fake(argv, timeout=30):
+
+def _fake_board_cmds(calls, ssh=None, ruleset=""):
+    def fake(argv, timeout=30, **kw):
         calls.append(argv)
         if argv[:2] == ["ethtool", "-S"]:
             return 0, ETHTOOL
         if argv[0] == "dmesg":
             return 0, "boot line\n"
         if argv[:2] == ["ip", "-j"]:
-            return 0, json.dumps([{"addr_info": [
-                {"family": "inet", "local": "10.99.1.185", "scope": "global"},
-                {"family": "inet6", "local": "fd00:99:1::b9", "scope": "global"}]}])
+            return 0, IP_ADDR
+        if argv[0] == "nft":
+            return 0, ruleset
+        if argv[0] in ("iptables-save", "ip6tables-save"):
+            return 127, ""
+        if argv[0] == "ssh" and ssh is not None:
+            assert kw.get("binary") is True
+            return ssh()
         raise AssertionError(argv)
+    return fake
 
-    monkeypatch.setattr(probe, "run_cmd", fake)
-    before = {p: p.read_text() for p in root.rglob("*") if p.is_file()}
+
+def _snapshot_files(root):
+    return {p: p.read_text() for p in root.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("node", [False, "natpt none\n",
+                                  NODE_HEAD.format(e=0).replace("0x51,0x52", "0x51")
+                                  + "record none\n",
+                                  NODE_HEAD.format(e=0) + "record orphaned port=0x10 rc=-5\n"])
+def test_missing_or_unusable_interface_is_inconclusive_read_only(probe, tmp_path, monkeypatch,
+                                                                  capsys, node):
+    root = _sysroot(tmp_path, natpt=node)
+    calls = []
+    monkeypatch.setattr(probe, "run_cmd", _fake_board_cmds(calls))
+    before = _snapshot_files(root)
     rc = probe.main(["--iface", "eth3", *_peer_args(), "--cold-boot-id", BOOT_ID,
                      "--sysroot", str(root)])
     out = capsys.readouterr().out
@@ -329,55 +441,81 @@ def test_missing_interface_reports_inconclusive_read_only(probe, tmp_path, monke
     assert "VERDICT: INCONCLUSIVE" in out
     assert "/sys/kernel/debug/fdo/natpt" in out
     assert not any(c[0] == "ssh" for c in calls)
-    assert {p: p.read_text() for p in root.rglob("*") if p.is_file()} == before
+    assert _snapshot_files(root) == before
 
 
-def test_present_interface_programs_one_flow_and_cleans_up(probe, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("modules,ruleset", [
+    (MODULES + "jool 172032 0 - Live 0x0\n", ""),
+    (MODULES, "table inet t { chain c { ip6 daddr 64:ff9b::/96 jool instance default } }"),
+])
+def test_software_translator_is_refused(probe, tmp_path, monkeypatch, capsys, modules, ruleset):
+    root = _sysroot(tmp_path, natpt=True, modules=modules)
+    calls = []
+    monkeypatch.setattr(probe, "run_cmd", _fake_board_cmds(calls, ruleset=ruleset))
+    before = _snapshot_files(root)
+    rc = probe.main(["--iface", "eth3", *_peer_args(), "--cold-boot-id", BOOT_ID,
+                     "--sysroot", str(root)])
+    assert rc == 2
+    assert "software translator" in capsys.readouterr().err
+    assert not any(c[0] == "ssh" for c in calls)
+    assert _snapshot_files(root) == before
+
+
+def _live(probe, tmp_path, monkeypatch, negative_frames):
     root = _sysroot(tmp_path, natpt=True)
-    natpt = root / "sys/kernel/debug/fdo/natpt"
-    param = root / "sys/module/fdo/parameters/natpt_probe"
     fe_flow = root / "sys/kernel/debug/fman_pcd/0/fe_flow"
     stats = root / "sys/kernel/debug/fman_pcd/0/fe_ehash_stats"
-    writes = []
+    writes, state = [], {"live": False, "rounds": 0}
     real_write = probe.Board.write
 
     def board_write(self, rel, text):
         writes.append((rel, text.strip()))
-        real_write(self, rel, text)
-        if rel.endswith("fdo/natpt") and text.startswith("add"):
+        if not rel.endswith("fdo/natpt"):
+            return real_write(self, rel, text)
+        if text.startswith("add"):
+            state["live"] = True
+            real_write(self, rel, NODE_LIVE)
             fe_flow.write_text(FE_FLOW_BASE.replace("total flows: 1\n", "")
                                + _natpt_flow_line(probe, "4to6") + "total flows: 2\n")
             stats.write_text(EHASH_HIT.format(n=0, b=0))
-        if rel.endswith("fdo/natpt") and text.startswith("del"):
+        elif text.startswith("del"):
+            state["live"] = False
+            real_write(self, rel, NODE_HEAD.format(e=1) + "record none\n")
             fe_flow.write_text(FE_FLOW_BASE)
             stats.write_text(EHASH_BASE)
 
-    def fake(argv, timeout=30):
-        if argv[:2] == ["ethtool", "-S"]:
-            return 0, ETHTOOL
-        if argv[0] == "dmesg":
-            return 0, "boot line\n"
-        if argv[:2] == ["ip", "-j"]:
-            return 0, json.dumps([{"addr_info": [
-                {"family": "inet", "local": "10.99.1.185", "scope": "global"},
-                {"family": "inet6", "local": "fd00:99:1::b9", "scope": "global"}]}])
-        if argv[0] == "ssh":
-            stats.write_text(EHASH_HIT.format(n=3, b=180))
-            return 0, "".join(
-                "t IP6 (hlim 63) fd00:99:1::b9.40000 > fd00:99:1::15.47064: "
-                "[udp sum ok] UDP, length 17\n" for _ in range(3))
-        raise AssertionError(argv)
+    def ssh():
+        state["rounds"] += 1
+        if state["live"]:
+            stats.write_text(EHASH_HIT.format(n=3, b=270))
+            return 0, _pcap([_frame_6()] * 3)
+        return 0, _pcap([_frame_6()] * negative_frames + [_icmp6_unreach()])
 
+    calls = []
     monkeypatch.setattr(probe.Board, "write", board_write)
-    monkeypatch.setattr(probe, "run_cmd", fake)
+    monkeypatch.setattr(probe, "run_cmd", _fake_board_cmds(calls, ssh=ssh))
     rc = probe.main(["--iface", "eth3", *_peer_args(), "--cold-boot-id", BOOT_ID,
                      "--sysroot", str(root)])
+    return rc, root, writes, state
+
+
+def test_present_interface_programs_one_flow_and_cleans_up(probe, tmp_path, monkeypatch, capsys):
+    rc, root, writes, state = _live(probe, tmp_path, monkeypatch, negative_frames=0)
     out = capsys.readouterr().out
     assert rc == 0, out
     assert "VERDICT: PASS" in out
+    assert state["rounds"] == 2 and "negative control" in out
     adds = [w for w in writes if w[1].startswith("add")]
     assert len(adds) == 1 and " 4to6 " in adds[0][1] and "eth3" in adds[0][1]
     assert any(w[1] == "del" for w in writes)
-    assert param.read_text().strip() in ("N", "0")
-    assert natpt.exists()
+    assert (root / "sys/module/fdo/parameters/natpt_probe").read_text().strip() in ("N", "0")
+    assert "record none" in (root / "sys/kernel/debug/fdo/natpt").read_text()
     assert (root / f"run/fdo-natpt-probe.{BOOT_ID}").exists()
+
+
+def test_translated_frames_after_del_fail(probe, tmp_path, monkeypatch, capsys):
+    rc, _, _, state = _live(probe, tmp_path, monkeypatch, negative_frames=1)
+    out = capsys.readouterr().out
+    assert rc == 1, out
+    assert state["rounds"] == 2
+    assert "after del" in out
