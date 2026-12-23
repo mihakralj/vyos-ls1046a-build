@@ -85,6 +85,10 @@
 #include <linux/fsl/dpaa_flow_offload.h>
 #include <linux/fsl/fman_pcd.h>       /* F-109: fman_pcd_fe_flow_add/del, fman_pcd_fe_flow_action */
 #include <linux/unaligned.h>
+#include <linux/debugfs.h>	/* X2 natpt probe node */
+#include <linux/seq_file.h>
+#include <linux/inet.h>		/* in4_pton/in6_pton */
+#include <linux/uaccess.h>
 
 /*
  * Single-image OOT re-declares (board patches 0121 + 0104).
@@ -3488,6 +3492,483 @@ module_param_cb(fe_orphan_readmit, &fdo_fe_orphan_readmit_ops,
 		&fdo_fe_orphan_readmitted, 0600);
 MODULE_PARM_DESC(fe_orphan_readmit,
 		 "Lab only (W4-3): write 1 to retry quarantined FE deletes; reads the number readmitted. Natural SYNC timeouts still need a cold boot.");
+
+/* X2 NATPT probe: begin */
+/*
+ * Lab-only probe of the 210.10.1 NATPT_4to6 (0x51) and NATPT_6to4 (0x52)
+ * handlers (specs/x2-nat64-probe-abi.md). One UDP flow, one slot, no Jool.
+ * The parser and template builder are pure so the KUnit suite can pin them;
+ * the node itself exists only in CONFIG_NET_FDO_DEBUG_FS builds.
+ */
+#if defined(CONFIG_NET_FDO_DEBUG_FS) || defined(FDO_KUNIT_EXPORTS)
+#define FDO_NATPT_NTOK		12
+
+static bool fdo_natpt_ifname(const char *s, char out[IFNAMSIZ])
+{
+	size_t n = strlen(s);
+
+	/* eth0 is the management lifeline and never carries a probe. */
+	if (!n || n >= IFNAMSIZ || !strcmp(s, "eth0") || strchr(s, '/'))
+		return false;
+	memcpy(out, s, n + 1);
+	return true;
+}
+
+static bool fdo_natpt_addr(const char *s, bool v6, u8 out[16])
+{
+	const char *end;
+	size_t n = strlen(s);
+
+	memset(out, 0, 16);
+	if (v6) {
+		if (in6_pton(s, n, out, -1, &end) != 1 || end != s + n)
+			return false;
+		return !ipv6_addr_any((const struct in6_addr *)out) &&
+		       !ipv6_addr_is_multicast((const struct in6_addr *)out);
+	}
+	if (in4_pton(s, n, out, -1, &end) != 1 || end != s + n)
+		return false;
+	return out[0] && !ipv4_is_multicast(*(__be32 *)out) &&
+	       !ipv4_is_lbcast(*(__be32 *)out);
+}
+
+static bool fdo_natpt_port(const char *s, __be16 *out)
+{
+	u16 v;
+
+	if (kstrtou16(s, 10, &v) || !v)
+		return false;
+	*out = htons(v);
+	return true;
+}
+
+/*
+ * add <iif> <4to6|6to4> udp <src> <sport> <dst> <dport> <tsrc> <tdst>
+ *     <oif> <dmac>
+ * del
+ */
+int fdo_natpt_parse(const char *line, struct fdo_natpt_req *req)
+{
+	char buf[FDO_NATPT_LINE_MAX + 1];
+	char *tok[FDO_NATPT_NTOK + 1];
+	char *cur, *t;
+	unsigned int n = 0;
+	bool in6;
+
+	if (!line || !req || strscpy(buf, line, sizeof(buf)) < 0)
+		return -EINVAL;
+	memset(req, 0, sizeof(*req));
+	cur = strim(buf);
+	while ((t = strsep(&cur, " \t")) != NULL) {
+		if (!*t)
+			continue;
+		if (n == ARRAY_SIZE(tok))
+			return -EINVAL;
+		tok[n++] = t;
+	}
+	if (n == 1 && !strcmp(tok[0], "del")) {
+		req->del = true;
+		return 0;
+	}
+	if (n != FDO_NATPT_NTOK || strcmp(tok[0], "add") ||
+	    strcmp(tok[3], "udp"))
+		return -EINVAL;
+	if (!strcmp(tok[2], "4to6"))
+		req->dir = FDO_NATPT_4TO6;
+	else if (!strcmp(tok[2], "6to4"))
+		req->dir = FDO_NATPT_6TO4;
+	else
+		return -EINVAL;
+	in6 = req->dir == FDO_NATPT_6TO4;
+	if (!fdo_natpt_ifname(tok[1], req->iif) ||
+	    !fdo_natpt_addr(tok[4], in6, req->src) ||
+	    !fdo_natpt_port(tok[5], &req->sport) ||
+	    !fdo_natpt_addr(tok[6], in6, req->dst) ||
+	    !fdo_natpt_port(tok[7], &req->dport) ||
+	    !fdo_natpt_addr(tok[8], !in6, req->tsrc) ||
+	    !fdo_natpt_addr(tok[9], !in6, req->tdst) ||
+	    !fdo_natpt_ifname(tok[10], req->oif) ||
+	    strlen(tok[11]) != 3 * ETH_ALEN - 1 ||
+	    !mac_pton(tok[11], req->dmac) ||
+	    !is_valid_ether_addr(req->dmac))
+		return -EINVAL;
+	return 0;
+}
+#ifdef FDO_KUNIT_EXPORTS
+EXPORT_SYMBOL_GPL(fdo_natpt_parse);
+#endif
+
+/*
+ * Output L3 header template and parameter word, after we-are-mono/ASK
+ * cdx_ehash.c create_natpt_hm(). Bit 24 copies TTL/hop limit from the
+ * replaced header; [23:16] is the template length. The 6to4 word carries the
+ * first IPv4 ID (1). Protocol, length, ID, TTL and checksum stay zero: the
+ * microcode adds them to the template's sum.
+ */
+int fdo_natpt_build(const struct fdo_natpt_req *req, u32 *word,
+		    u8 tmpl[FDO_NATPT_TMPL_MAX], u8 *len)
+{
+	if (!req || req->del || !word || !tmpl || !len)
+		return -EINVAL;
+	memset(tmpl, 0, FDO_NATPT_TMPL_MAX);
+	switch (req->dir) {
+	case FDO_NATPT_4TO6:
+		tmpl[0] = 0x60;
+		tmpl[6] = IPPROTO_UDP;
+		memcpy(&tmpl[8], req->tsrc, 16);
+		memcpy(&tmpl[24], req->tdst, 16);
+		*len = 40;
+		*word = BIT(24) | (40U << 16);
+		return 0;
+	case FDO_NATPT_6TO4:
+		tmpl[0] = 0x45;
+		tmpl[6] = 0x40;			/* DF */
+		memcpy(&tmpl[12], req->tsrc, 4);
+		memcpy(&tmpl[16], req->tdst, 4);
+		*len = 20;
+		*word = BIT(24) | (20U << 16) | 1U;
+		return 0;
+	}
+	return -EINVAL;
+}
+#ifdef FDO_KUNIT_EXPORTS
+EXPORT_SYMBOL_GPL(fdo_natpt_build);
+#endif
+#endif /* CONFIG_NET_FDO_DEBUG_FS || FDO_KUNIT_EXPORTS */
+
+#ifdef CONFIG_NET_FDO_DEBUG_FS
+enum fdo_natpt_state {
+	NATPT_NONE,
+	NATPT_LIVE,
+	NATPT_ORPHANED,	/* FE delete failed: the key is quarantined until cold boot */
+};
+
+static struct {
+	enum fdo_natpt_state state;
+	struct fdo_flow_key key;
+	char iif[IFNAMSIZ];
+	int iif_ifindex;
+	int oif_ifindex;
+	u8 dir;
+	u32 hw_id;
+	u64 token;
+	int rc;
+} fdo_natpt_slot;
+static DEFINE_MUTEX(fdo_natpt_lock);
+static bool fdo_natpt_enabled;
+
+/*
+ * Delete the live record. A failed delete leaves the key on the F-269
+ * orphan list, which owns its own module pin and blocks port disengage.
+ */
+static int fdo_natpt_teardown_locked(void)
+{
+	int rc;
+
+	lockdep_assert_held(&fdo_natpt_lock);
+	if (fdo_natpt_slot.state != NATPT_LIVE)
+		return 0;
+	mutex_lock(&fdo_flow_lifecycle_lock);
+	rc = fdo_fe_flow_remove_one_retain(&fdo_natpt_slot.key, 0,
+					   fdo_natpt_slot.token, "natpt probe");
+	fdo_hw_flow_remove(fdo_natpt_slot.hw_id);
+	mutex_unlock(&fdo_flow_lifecycle_lock);
+	fdo_natpt_slot.hw_id = 0;
+	if (fdo_fe_del_settled(rc)) {
+		fdo_natpt_slot.state = NATPT_NONE;
+		rc = 0;
+	} else {
+		fdo_natpt_slot.state = NATPT_ORPHANED;
+		fdo_natpt_slot.rc = rc;
+		pr_err("fdo: natpt: delete failed rc=%d; record quarantined, cold boot required\n",
+		       rc);
+	}
+	module_put(THIS_MODULE);
+	return rc;
+}
+
+static int fdo_natpt_add(const struct fdo_natpt_req *req)
+{
+	struct fman_pcd_fe_flow_action action;
+	struct net_device *idev = NULL, *odev = NULL;
+	struct fdo_flow_key key;
+	struct fdo_hw_pcd *guard;
+	struct fman *fm;
+	unsigned long enq_off;
+	u32 hw_id = 0, tx_fqid = 0, word;
+	u8 k[FDO_FE_KEY_SIZE_DUAL];
+	u8 tmpl[FDO_NATPT_TMPL_MAX];
+	u8 iport, oport, tlen;
+	u64 seq, token;
+	bool in6 = req->dir == FDO_NATPT_6TO4;
+	int rc;
+
+#ifndef FMAN_PCD_NATPT_4TO6
+	return -EOPNOTSUPP;	/* kernel without the F-357 emitter */
+#endif
+	rc = fdo_natpt_build(req, &word, tmpl, &tlen);
+	if (rc)
+		return rc;
+	idev = dev_get_by_name(&init_net, req->iif);
+	odev = dev_get_by_name(&init_net, req->oif);
+	rc = -ENODEV;
+	if (!idev || !odev || is_vlan_dev(idev) || is_vlan_dev(odev) ||
+	    fdo_dpaa_get_fman_port_id(idev, &iport) ||
+	    fdo_dpaa_get_fman_port_id(odev, &oport))
+		goto put_dev;
+
+	memset(&key, 0, sizeof(key));
+	key.l3_proto = in6 ? FDO_FLOW_L3_IPV6 : FDO_FLOW_L3_IPV4;
+	key.l4_proto = IPPROTO_UDP;
+	key.sport = req->sport;
+	key.dport = req->dport;
+	key.iif = idev->ifindex;
+	key.port_id = iport;
+	memcpy(key.src_ip, req->src, 16);
+	memcpy(key.dst_ip, req->dst, 16);
+	ether_addr_copy(key.next_hop_mac, req->dmac);
+	ether_addr_copy(key.egress_mac, odev->dev_addr);
+	key.oif_phys_ifindex = odev->ifindex;
+
+	mutex_lock(&fdo_natpt_lock);
+	if (fdo_natpt_slot.state != NATPT_NONE) {
+		rc = -EBUSY;
+		goto unlock_natpt;
+	}
+	if (!try_module_get(THIS_MODULE)) {
+		rc = -ESHUTDOWN;
+		goto unlock_natpt;
+	}
+	rc = fdo_hw_flow_policy_snapshot(&seq);
+	if (rc)
+		goto put_module;
+	key.family_policy_seq = seq;
+	enq_off = fdo_hw_get_enq_fe_off();
+	if (!enq_off) {
+		rc = -ENODEV;
+		goto put_module;
+	}
+
+	mutex_lock(&fdo_flow_lifecycle_lock);
+	rc = fdo_hw_flow_insert(&key, odev->ifindex, 0, FDO_HW_DIR_FWD, &hw_id);
+	if (rc)
+		goto unlock_lifecycle;
+	rc = fdo_hw_flow_get_sink_fqid(hw_id, &tx_fqid);
+	if (!rc && (!tx_fqid || (tx_fqid & 0x00F00000U) == 0x00F00000U))
+		rc = -EOPNOTSUPP;	/* no-confirm TX FQ only, no CEETM */
+	if (rc)
+		goto remove_hw;
+
+	token = fman_pcd_fe_alloc_token();
+	fdo_fe_build_key_dual(&key, k);
+	memset(&action, 0, sizeof(action));
+	memcpy(action.key, k, FDO_FE_KEY_SIZE_DUAL);
+	action.key_size = FDO_FE_KEY_SIZE_DUAL;
+	action.owner_token = token;
+	action.enq_off = enq_off;
+	action.table_idx = 0;
+	action.tx_fqid = tx_fqid;
+	ether_addr_copy(action.next_hop_mac, key.next_hop_mac);
+	ether_addr_copy(action.egress_mac, key.egress_mac);
+	action.eth_type = in6 ? ETH_P_IP : ETH_P_IPV6;	/* output family */
+#ifdef FMAN_PCD_NATPT_4TO6
+	BUILD_BUG_ON(FDO_NATPT_4TO6 != FMAN_PCD_NATPT_4TO6 ||
+		     FDO_NATPT_6TO4 != FMAN_PCD_NATPT_6TO4 ||
+		     FDO_NATPT_TMPL_MAX != FMAN_PCD_NATPT_TMPL_MAX);
+	action.natpt_dir = req->dir;
+	action.natpt_tmpl_len = tlen;
+	action.natpt_word = word;
+	memcpy(action.natpt_tmpl, tmpl, sizeof(action.natpt_tmpl));
+#endif
+
+	rc = fdo_hw_flow_publish_begin(&key, enq_off, &guard, &fm);
+	if (rc)
+		goto remove_hw;
+	if (!fdo_hw_tx_fqid_live_locked(guard, tx_fqid))
+		rc = -ENODEV;
+	else if (fdo_hw_get_udp_class(iport))
+		rc = -EOPNOTSUPP;	/* G4 UDP class would steer the key away */
+	else
+		rc = fdo_fe_flow_publish(fm, iport, k, &action);
+	fdo_hw_flow_publish_end(guard);
+	if (rc)
+		goto remove_hw;
+	mutex_unlock(&fdo_flow_lifecycle_lock);
+
+	fdo_natpt_slot.state = NATPT_LIVE;
+	fdo_natpt_slot.key = key;
+	strscpy(fdo_natpt_slot.iif, req->iif, sizeof(fdo_natpt_slot.iif));
+	fdo_natpt_slot.iif_ifindex = idev->ifindex;
+	fdo_natpt_slot.oif_ifindex = odev->ifindex;
+	fdo_natpt_slot.dir = req->dir;
+	fdo_natpt_slot.hw_id = hw_id;
+	fdo_natpt_slot.token = token;
+	fdo_natpt_slot.rc = 0;
+	mutex_unlock(&fdo_natpt_lock);
+	pr_info("fdo: natpt: %s probe live on %s port=0x%02x token=0x%llx\n",
+		req->dir == FDO_NATPT_4TO6 ? "4to6" : "6to4", req->iif, iport,
+		token);
+	dev_put(odev);
+	dev_put(idev);
+	return 0;
+
+remove_hw:
+	fdo_hw_flow_remove(hw_id);
+unlock_lifecycle:
+	mutex_unlock(&fdo_flow_lifecycle_lock);
+put_module:
+	module_put(THIS_MODULE);
+unlock_natpt:
+	mutex_unlock(&fdo_natpt_lock);
+put_dev:
+	dev_put(odev);
+	dev_put(idev);
+	return rc;
+}
+
+static int fdo_natpt_del(void)
+{
+	int rc;
+
+	mutex_lock(&fdo_natpt_lock);
+	rc = fdo_natpt_teardown_locked();
+	mutex_unlock(&fdo_natpt_lock);
+	return rc;
+}
+
+/* Called from fdo_flow_port_withdraw() under rtnl, before the lifecycle lock. */
+void fdo_natpt_port_withdraw(u8 hw_port_id, int ifindex)
+{
+	mutex_lock(&fdo_natpt_lock);
+	if (fdo_natpt_slot.state == NATPT_LIVE &&
+	    ((hw_port_id != 0xff && hw_port_id == fdo_natpt_slot.key.port_id) ||
+	     (ifindex > 0 && (ifindex == fdo_natpt_slot.iif_ifindex ||
+			      ifindex == fdo_natpt_slot.oif_ifindex))))
+		fdo_natpt_teardown_locked();
+	mutex_unlock(&fdo_natpt_lock);
+}
+
+static int fdo_natpt_param_set(const char *val, const struct kernel_param *kp)
+{
+	bool on;
+	int rc;
+
+	rc = kstrtobool(val, &on);
+	if (rc)
+		return rc;
+	WRITE_ONCE(fdo_natpt_enabled, on);
+	if (!on)
+		fdo_natpt_del();
+	return 0;
+}
+
+static const struct kernel_param_ops fdo_natpt_param_ops = {
+	.set = fdo_natpt_param_set,
+	.get = param_get_bool,
+};
+module_param_cb(natpt_probe, &fdo_natpt_param_ops, &fdo_natpt_enabled, 0600);
+MODULE_PARM_DESC(natpt_probe,
+		 "Debug only: enable the X2 NATPT probe node /sys/kernel/debug/fdo/natpt (default N).");
+
+static ssize_t fdo_natpt_write(struct file *file, const char __user *ubuf,
+			       size_t len, loff_t *ppos)
+{
+	struct fdo_natpt_req req;
+	char buf[FDO_NATPT_LINE_MAX + 1];
+	int rc;
+
+	if (!READ_ONCE(fdo_natpt_enabled))
+		return -EPERM;
+	if (!len || len > FDO_NATPT_LINE_MAX)
+		return -EINVAL;
+	if (copy_from_user(buf, ubuf, len))
+		return -EFAULT;
+	buf[len] = '\0';
+	rc = fdo_natpt_parse(buf, &req);
+	if (rc)
+		return rc;
+	rc = req.del ? fdo_natpt_del() : fdo_natpt_add(&req);
+	return rc ? rc : len;
+}
+
+static int fdo_natpt_show(struct seq_file *m, void *v)
+{
+	struct fdo_hw_ucode_version uv = {};
+	char ucode[24] = "unknown";
+
+	if (!fdo_hw_ucode_get_version(&uv))
+		snprintf(ucode, sizeof(ucode), "%u.%u.%u", uv.family, uv.major,
+			 uv.minor);
+	seq_printf(m, "natpt abi=1 enabled=%d ucode=%s opcodes=0x51,0x52 max=1\n",
+		   READ_ONCE(fdo_natpt_enabled), ucode);
+	mutex_lock(&fdo_natpt_lock);
+	switch (fdo_natpt_slot.state) {
+	case NATPT_NONE:
+		seq_puts(m, "record none\n");
+		break;
+	case NATPT_LIVE: {
+		u8 k[FDO_FE_KEY_SIZE_DUAL];
+
+		fdo_fe_build_key_dual(&fdo_natpt_slot.key, k);
+		seq_printf(m, "record live iif=%s port=0x%02x dir=%s token=0x%llx key=%*phN\n",
+			   fdo_natpt_slot.iif, fdo_natpt_slot.key.port_id,
+			   fdo_natpt_slot.dir == FDO_NATPT_4TO6 ? "4to6" : "6to4",
+			   fdo_natpt_slot.token, FDO_FE_KEY_SIZE_DUAL, k);
+		break;
+	}
+	case NATPT_ORPHANED:
+		seq_printf(m, "record orphaned port=0x%02x rc=%d\n",
+			   fdo_natpt_slot.key.port_id, fdo_natpt_slot.rc);
+		break;
+	}
+	mutex_unlock(&fdo_natpt_lock);
+	return 0;
+}
+
+static int fdo_natpt_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, fdo_natpt_show, inode->i_private);
+}
+
+static const struct file_operations fdo_natpt_fops = {
+	.owner	 = THIS_MODULE,
+	.open	 = fdo_natpt_open,
+	.read	 = seq_read,
+	.write	 = fdo_natpt_write,
+	.llseek	 = seq_lseek,
+	.release = single_release,
+};
+
+void fdo_natpt_debugfs_init(struct dentry *root)
+{
+	if (root)
+		debugfs_create_file("natpt", 0600, root, NULL, &fdo_natpt_fops);
+}
+
+/*
+ * A live record pins the module, so only a forced unload gets here with one.
+ * try_module_get() fails while the module is going, so delete directly.
+ */
+void fdo_natpt_exit(void)
+{
+	int rc;
+
+	mutex_lock(&fdo_natpt_lock);
+	if (fdo_natpt_slot.state == NATPT_LIVE) {
+		mutex_lock(&fdo_flow_lifecycle_lock);
+		rc = fdo_fe_flow_remove(&fdo_natpt_slot.key,
+					fdo_natpt_slot.token);
+		fdo_hw_flow_remove(fdo_natpt_slot.hw_id);
+		mutex_unlock(&fdo_flow_lifecycle_lock);
+		if (!fdo_fe_del_settled(rc))
+			pr_err("fdo: natpt: exit delete failed rc=%d; teardown not verified, cold boot required\n",
+			       rc);
+		fdo_natpt_slot.state = NATPT_NONE;
+	}
+	mutex_unlock(&fdo_natpt_lock);
+}
+#endif /* CONFIG_NET_FDO_DEBUG_FS */
+/* X2 NATPT probe: end */
 
 /*
  * Compare the flowtable snapshot with the live PPP path. This is an
@@ -8572,6 +9053,7 @@ int fdo_flow_port_withdraw(u8 hw_port_id, int ifindex)
 	bool identity_lost = false;
 	int ft_rc = 0, rc;
 
+	fdo_natpt_port_withdraw(hw_port_id, ifindex);
 	/* Fence SW flowtable admission and drain in-flight adds across revoke
 	 * and HW flush so live traffic on this or a peer port cannot re-admit
 	 * matching flows inside patch 155's settle loop (-EBUSY). */

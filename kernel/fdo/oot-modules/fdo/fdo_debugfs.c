@@ -132,6 +132,7 @@ int fdo_debugfs_init(void)
 
 	debugfs_create_file("offload", 0200, fdo_debugfs_root, NULL,
 			    &fdo_offload_fops);
+	fdo_natpt_debugfs_init(fdo_debugfs_root);
 
 	fdo_pr_dbg("debugfs: /sys/kernel/debug/%s/offload ready\n",
 		   FDO_DRV_NAME);

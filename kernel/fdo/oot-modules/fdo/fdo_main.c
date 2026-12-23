@@ -133,6 +133,7 @@ err_wq:
 
 static void __exit fdo_exit(void)
 {
+	fdo_natpt_exit();
 	fdo_hw_set_ready(false);
 	fdo_align_stop();
 	fdo_genl_unregister();

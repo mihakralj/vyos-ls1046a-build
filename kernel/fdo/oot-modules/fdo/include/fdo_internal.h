@@ -20,6 +20,7 @@
 #include <linux/rcupdate.h>
 #include <linux/u64_stats_sync.h>
 #include <linux/if_ether.h>      /* ETH_ALEN — PR14j L2 header plumbing */
+#include <linux/if.h>             /* IFNAMSIZ: X2 natpt request */
 #include <linux/xarray.h>        /* PR14j cookie indirection table */
 #include <linux/fsl/fman_pcd.h>    /* enum fman_pcd_fe_profile (T-M6-2 B3a) */
 #include <net/netlink.h>
@@ -1383,6 +1384,42 @@ void fdo_fe_build_key_dual(const struct fdo_flow_key *key,
 			   u8 k[FDO_FE_KEY_SIZE_DUAL]);
 void fdo_fe_build_key_g4_udp(const struct fdo_flow_key *key,
 			     u8 k[FDO_FE_KEY_SIZE_G4_UDP]);
+
+/*
+ * X2 NATPT lab probe (specs/x2-nat64-probe-abi.md): one UDP flow through
+ * the 210.10.1 NATPT_4to6 (0x51) / NATPT_6to4 (0x52) handlers, driven by
+ * /sys/kernel/debug/fdo/natpt under CONFIG_NET_FDO_DEBUG_FS and the
+ * natpt_probe module parameter. The parser and template builder are pure.
+ */
+#define FDO_NATPT_4TO6		1
+#define FDO_NATPT_6TO4		2
+#define FDO_NATPT_TMPL_MAX	40
+#define FDO_NATPT_LINE_MAX	255
+struct fdo_natpt_req {
+	bool   del;
+	u8     dir;			/* FDO_NATPT_4TO6 / FDO_NATPT_6TO4 */
+	char   iif[IFNAMSIZ];
+	char   oif[IFNAMSIZ];
+	u8     src[16];			/* arriving family; v4 in [0..3] */
+	u8     dst[16];
+	u8     tsrc[16];		/* translated family; v4 in [0..3] */
+	u8     tdst[16];
+	__be16 sport;
+	__be16 dport;
+	u8     dmac[ETH_ALEN];
+};
+int fdo_natpt_parse(const char *line, struct fdo_natpt_req *req);
+int fdo_natpt_build(const struct fdo_natpt_req *req, u32 *word,
+		    u8 tmpl[FDO_NATPT_TMPL_MAX], u8 *len);
+struct dentry;
+#ifdef CONFIG_NET_FDO_DEBUG_FS
+void fdo_natpt_port_withdraw(u8 hw_port_id, int ifindex);
+void fdo_natpt_debugfs_init(struct dentry *root);
+void fdo_natpt_exit(void);
+#else
+static inline void fdo_natpt_port_withdraw(u8 hw_port_id, int ifindex) {}
+static inline void fdo_natpt_exit(void) {}
+#endif
 
 void fdo_flow_neigh_resolved(struct net_device *dev, __be32 dst_ip);
 bool fdo_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,

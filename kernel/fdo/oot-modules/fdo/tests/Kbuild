@@ -26,4 +26,5 @@ fdo_kunit-y := \
 	fdo_test_genl.o \
 	fdo_test_hw_pcd.o \
 	fdo_test_bridge.o \
-	fdo_test_xfrm.o
+	fdo_test_xfrm.o \
+	fdo_test_natpt.o
