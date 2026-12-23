@@ -40,6 +40,21 @@ Design rules, hardware contracts, and scope notes for VyOS Frontier on the LS104
 | [`t-fr-k7-kernel-feature-spikes.md`](t-fr-k7-kernel-feature-spikes.md) | `T-FR-K7`: Upstream Linux 7.x networking and DPAA1 feature spike evaluations on the `trixie` channel. |
 | [`t-fr-v4-vpp-2610-feature-spikes.md`](t-fr-v4-vpp-2610-feature-spikes.md) | `T-FR-V4`: FD.io VPP `26.10` feature spike evaluations for AF_XDP and ARM64 forwarding. |
 
+## Beyond-parity differentiators
+
+Design specs for the `T-FR-X*` items in [`../plans/FDO-MASTER-PLAN.md`](../plans/FDO-MASTER-PLAN.md) §3.2. None is implemented yet.
+
+| Specification | Scope |
+|---|---|
+| [`x7-slow-path-l4cv-hash-spec.md`](x7-slow-path-l4cv-hash-spec.md) | `T-FR-X7`: Hardware L4 checksum validation and symmetric KeyGen hash reuse on the Linux slow path. |
+| [`x8-soft-parser-copp-spec.md`](x8-soft-parser-copp-spec.md) | `T-FR-X8`: Soft-parser control-plane class detection feeding chained FMPL policers before the host. |
+| [`x10-multi-vrf-netns-offload-spec.md`](x10-multi-vrf-netns-offload-spec.md) | `T-FR-X10`: VRF and network-namespace scoping of ehash flow keys and offload admission. |
+| [`x11-per-flow-police-dscp-remark-spec.md`](x11-per-flow-police-dscp-remark-spec.md) | `T-FR-X11`: Per-flow `PREEMPTIVE_CHECKS` policing and DSCP remark on offloaded flows. |
+| [`x12-suricata-inline-prefix-ips-spec.md`](x12-suricata-inline-prefix-ips-spec.md) | `T-FR-X12`: FDO contract for Suricata inline prefix inspection with hardware shunt of verdicted flows. |
+| [`x13-mobike-xfrm-migrate-spec.md`](x13-mobike-xfrm-migrate-spec.md) | `T-FR-X13`: Make-before-break hardware SA migration for IKEv2 MOBIKE (`XFRM_MSG_MIGRATE_STATE`). |
+| [`x14-soft-parser-inner-header-steering-spec.md`](x14-soft-parser-inner-header-steering-spec.md) | `T-FR-X14`: Inner-header RSS for VXLAN, Geneve and WireGuard via soft parser and `OR_IV_LCV` scheme select. |
+| [`x16-hw-flow-aging-iram-spec.md`](x16-hw-flow-aging-iram-spec.md) | `T-FR-X16`: `TIMESTAMP_EN` hardware-stamped flow aging and the gated opt-in IRAM extension path. |
+
 ## Post-quantum and boot-chain security
 
 | Specification | Scope |
