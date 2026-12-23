@@ -539,7 +539,13 @@ jobs:
       - name: Prepare tracked-file reports
         id: prepare
         if: steps.credentials.outputs.auth != ''
-        run: python3 bin/ci-codacy-report.py "$RUNNER_TEMP/verify-report" "$RUNNER_TEMP/codacy-reports"
+        run: |
+          venv="$RUNNER_TEMP/codacy-venv"
+          python3 -m venv "$venv"
+          printf '%s\n' 'defusedxml==0.7.1 --hash=sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61' \
+            > "$RUNNER_TEMP/codacy-requirements.txt"
+          "$venv/bin/pip" install --quiet --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/codacy-requirements.txt"
+          "$venv/bin/python" bin/ci-codacy-report.py "$RUNNER_TEMP/verify-report" "$RUNNER_TEMP/codacy-reports"
 
       - name: Install pinned Codacy Coverage Reporter
         id: coverage_tool

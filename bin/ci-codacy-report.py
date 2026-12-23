@@ -7,9 +7,10 @@ import os
 import re
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import quote
+
+from defusedxml import ElementTree as ET
 
 
 def tracked_files():

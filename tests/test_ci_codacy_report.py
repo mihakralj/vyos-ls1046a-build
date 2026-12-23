@@ -102,6 +102,21 @@ def test_refuses_to_export_malformed_coverage(reports):
     assert not output.exists()
 
 
+def test_refuses_coverage_with_entity_declarations(reports):
+    root, report, output = reports
+    (report / "python-coverage.xml").write_text(
+        '<!DOCTYPE coverage [<!ENTITY n "1">]>'
+        '<coverage><packages><package><classes><class filename="module.py"><lines>'
+        '<line number="&n;" hits="1"/></lines></class></classes></package></packages></coverage>'
+    )
+    result = subprocess.run(
+        [sys.executable, SCRIPT, report, output], cwd=root,
+        capture_output=True, text=True, timeout=5, check=False,
+    )
+    assert result.returncode == 1
+    assert not output.exists()
+
+
 @pytest.mark.parametrize(("account", "exit_code", "message", "expected"), [
     ("", 0, "Uploaded 2 issues", 0),
     ("account-fixture", 0, "Uploaded 2 issues", 0),
