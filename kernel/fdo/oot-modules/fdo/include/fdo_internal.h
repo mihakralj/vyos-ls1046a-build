@@ -1508,6 +1508,12 @@ int  fdo_bridge_fe_action(const u8 *key, u32 egress_tx_fqid,
 			  struct fman_pcd_fe_flow_action *a);
 
 /* ------------------------------------------------------------------------- */
+/* fdo_mc.c — W3-5 multicast MFC/MDB intake (fdo.mc_offload, default off)    */
+/* ------------------------------------------------------------------------- */
+int  fdo_mc_init(void);
+void fdo_mc_exit(void);
+
+/* ------------------------------------------------------------------------- */
 /* fdo_neigh.c — netevent notifier for L2 nexthop updates                     */
 /* M2 onwards fills these in.                                                */
 /* ------------------------------------------------------------------------- */

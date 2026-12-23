@@ -42,6 +42,8 @@ fdo-y := \
 	fdo_op.o \
 	fdo_stats.o \
 	fdo_align.o \
+	fdo_mc_core.o \
+	fdo_mc.o \
 	fdo_debugfs.o
 
 # KUnit test harness. Built as a SEPARATE module (fdo_kunit.ko) only when
