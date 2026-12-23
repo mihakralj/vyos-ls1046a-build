@@ -240,9 +240,11 @@ This is, as far as anyone can tell, the only VyOS build targeting bare-metal ARM
 
 ## License
 
-This repository contains material under multiple licenses. The existing
-[Apache License 2.0](LICENSE) grant remains in place; individual files and
-imported material may have different or additional terms. See
+VyOS Frontier is licensed under the
+[GNU General Public License, version 2 or later](LICENSE)
+(`GPL-2.0-or-later`), the same license as upstream vyos-1x and vyos-build.
+Kernel sources and patches are `GPL-2.0-only` like the Linux kernel, and
+individual files and imported material keep their own terms. See
 [LICENSING.md](LICENSING.md) for the component map, provenance and unresolved
 release-compliance questions. The full texts of identified SPDX licenses are
 in [LICENSES/](LICENSES/).
