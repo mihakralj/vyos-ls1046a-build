@@ -35,6 +35,7 @@ Design rules, hardware contracts, and scope notes for VyOS Frontier on the LS104
 | [`dns-forwarding-filtering-spec.md`](dns-forwarding-filtering-spec.md) | `T9806`: Native PowerDNS Recursor blocklist CLI syntax, list refresh lifecycle, and runtime specification ([plan](../plans/DNS-FORWARDING-FILTERING-PLAN.md)). |
 | [`p0-7-transit-tunnels-decision.md`](p0-7-transit-tunnels-decision.md) | `P0-7`: Scope decision memo keeping transit ESP, GRE, IPIP, and 6in4 forwarding on the Linux software path. |
 | [`w2-5-fragment-policy.md`](w2-5-fragment-policy.md) | `W2-5` (`T-M6-FR`): Fragment handling disposition confirming IPv4/IPv6 fragments punt cleanly to Linux software reassembly/forwarding. |
+| [`w4-port-recovery-spec.md`](w4-port-recovery-spec.md) | `W4-2`/`W4-3`: FE port workspace recovery and same-boot orphan readmit: owned MURAM write set, `INV0` quiescence barrier, fail-closed contract and cold-board proof. |
 | [`wave3-new-classes-design.md`](wave3-new-classes-design.md) | `W3-1..W3-5`: Silicon cross-check and pre-implementation design for Wave 3 offload packet classes. |
 | [`t-oa-d4-wgfp-wedge-diagnosis.md`](t-oa-d4-wgfp-wedge-diagnosis.md) | `T-OA-D4` (`#19`): Forensic correlation of the WGFP 1-in-57 QMan/FMan wedge with `F-338` arm64 `PFDR` cache-maintenance fix and 60-cycle cold-boot re-test gate. |
 | [`t-fr-k7-kernel-feature-spikes.md`](t-fr-k7-kernel-feature-spikes.md) | `T-FR-K7`: Upstream Linux 7.x networking and DPAA1 feature spike evaluations on the `trixie` channel. |
