@@ -1,6 +1,7 @@
 [![Release](https://img.shields.io/github/v/release/mihakralj/vyos-ls1046a-build?label=release&display_name=tag)](https://github.com/mihakralj/vyos-ls1046a-build/releases/latest)
 [![Published](https://img.shields.io/github/release-date/mihakralj/vyos-ls1046a-build?display_date=published_at&label=published)](https://github.com/mihakralj/vyos-ls1046a-build/releases/latest)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mihakralj/vyos-ls1046a-build/badge)](https://scorecard.dev/viewer/?uri=github.com/mihakralj/vyos-ls1046a-build)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18501/badge)](https://www.bestpractices.dev/projects/18501)
 [![Discord](https://img.shields.io/badge/Discord-join%20chat-5865F2?logo=discord&logoColor=white)](https://discord.gg/QvbbwX3a6Y)
 
 [![Code Quality](https://app.codacy.com/project/badge/Grade/5ac03c2f661140cb82b1b4975437bcd9)](https://app.codacy.com/gh/mihakralj/vyos-ls1046a-build/dashboard)
@@ -57,6 +58,10 @@ The LS1046A SoC uses the Data Path Acceleration Architecture (DPAA1), which defi
 | **Manage VyOS via a web UI**                       | [VYMANAGER.md](VYMANAGER.md): Manage VyOS using the Vymanager SDN controller & web GUI                                                                            |
 | **See how this started**                           | [STARTING-GATE.md](STARTING-GATE.md): Getting mainline VyOS to work (at all)                                                                                      |
 | **See what's changed**                             | [plans/CHANGELOG.md](plans/CHANGELOG.md): Per-build changelog                                                                                                     |
+| **Download a signed image**                        | [GitHub Releases](https://github.com/mihakralj/vyos-ls1046a-build/releases): ISO, signature, checksum and release notes                                          |
+| **Report a bug or request a feature**              | [GitHub Issues](https://github.com/mihakralj/vyos-ls1046a-build/issues)                                                                                          |
+| **Report a vulnerability**                         | [SECURITY.md](SECURITY.md): Private reporting; never in a public issue                                                                                            |
+| **Contribute**                                     | [CONTRIBUTING.md](CONTRIBUTING.md): Pull requests, coding requirements, test policy and DCO sign-off                                                              |
 
 > Review the [open issues](https://github.com/mihakralj/vyos-ls1046a-build/issues) before installing. Some limitations are permanent hardware constraints. Better to know before you're three hours into a rack installation.
 ## Architecture & Design
