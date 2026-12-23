@@ -7,6 +7,11 @@ validates it against the T-FR-P2 capability schema
 output. Python helpers accept injected test inputs; the installed CLI exposes
 only output-format selection and falls back to a valid `kernel-sw` document
 when no hardware backend probe is present.
+
+The installed CLI also merges the fixed `caam-check --capability-json` and
+`vpp-check --capability-json` adapter probes. They fail soft: an absent probe
+is skipped silently, and a broken one is skipped with a warning on stderr so
+the backend document is still reported unchanged.
 """
 
 from __future__ import annotations
@@ -23,6 +28,8 @@ from typing import Any, Dict, Mapping, Optional, Sequence
 
 
 DEFAULT_PROBE_BIN = "/usr/local/bin/fdo-check"
+DEFAULT_CAAM_PROBE_BIN = "/usr/local/bin/caam-check"
+DEFAULT_VPP_PROBE_BIN = "/usr/local/bin/vpp-check"
 
 
 def _load_capability_module():
@@ -72,6 +79,7 @@ def _run_json_probe(probe_bin: str, args: Sequence[str]) -> Dict[str, Any]:
         text=True,
         timeout=10,
         check=False,
+        cwd="/",
     )
     if proc.returncode != 0 or not proc.stdout.strip():
         raise RuntimeError(
@@ -107,22 +115,47 @@ def apply_vpp_adapter(doc: Dict[str, Any], vpp_doc: Mapping[str, Any]) -> Dict[s
     return doc
 
 
+def _apply_caam_probe(cap_mod, doc: Dict[str, Any], probe_bin: str) -> None:
+    caam_status = _run_json_probe(probe_bin, ("--capability-json",))
+    if not isinstance(caam_status, Mapping):
+        raise ValueError("CAAM adapter must report a JSON object")
+    apply_caam_adapter(doc, caam_status)
+
+
+def _apply_vpp_probe(cap_mod, doc: Dict[str, Any], probe_bin: str) -> None:
+    vpp_doc = _run_json_probe(probe_bin, ("--capability-json",))
+    if not isinstance(vpp_doc, Mapping):
+        raise ValueError("VPP adapter must report a JSON object")
+    errors = cap_mod.validate_capability_document(vpp_doc)
+    if errors:
+        raise ValueError("VPP adapter schema validation failed: " + "; ".join(errors))
+    apply_vpp_adapter(doc, vpp_doc)
+
+
 def _apply_adapter_probes(
     cap_mod,
     doc: Dict[str, Any],
     *,
     caam_probe_bin: Optional[str],
     vpp_probe_bin: Optional[str],
+    soft_adapters: bool = False,
 ) -> Dict[str, Any]:
-    if caam_probe_bin:
-        caam_status = _run_json_probe(caam_probe_bin, ("--capability-json",))
-        apply_caam_adapter(doc, caam_status)
-    if vpp_probe_bin:
-        vpp_doc = _run_json_probe(vpp_probe_bin, ("--capability-json",))
-        errors = cap_mod.validate_capability_document(vpp_doc)
-        if errors:
-            raise ValueError("VPP adapter schema validation failed: " + "; ".join(errors))
-        apply_vpp_adapter(doc, vpp_doc)
+    adapters = (
+        ("CAAM", caam_probe_bin, _apply_caam_probe),
+        ("VPP", vpp_probe_bin, _apply_vpp_probe),
+    )
+    for label, probe_bin, apply in adapters:
+        if not probe_bin:
+            continue
+        if not soft_adapters:
+            apply(cap_mod, doc, probe_bin)
+            continue
+        if not Path(probe_bin).exists():
+            continue
+        try:
+            apply(cap_mod, doc, probe_bin)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"warning: {label} adapter skipped: {exc}", file=sys.stderr)
     return doc
 
 
@@ -133,6 +166,7 @@ def load_capability_document(
     probe_cmd: Sequence[str] = (DEFAULT_PROBE_BIN, "--capability-json"),
     caam_probe_bin: Optional[str] = None,
     vpp_probe_bin: Optional[str] = None,
+    soft_adapters: bool = False,
 ) -> Dict[str, Any]:
     if input_json:
         in_path = Path(input_json)
@@ -147,6 +181,7 @@ def load_capability_document(
             raw,
             caam_probe_bin=caam_probe_bin,
             vpp_probe_bin=vpp_probe_bin,
+            soft_adapters=soft_adapters,
         )
 
     exe = Path(probe_cmd[0])
@@ -158,6 +193,7 @@ def load_capability_document(
             doc,
             caam_probe_bin=caam_probe_bin,
             vpp_probe_bin=vpp_probe_bin,
+            soft_adapters=soft_adapters,
         )
 
     proc = subprocess.run(
@@ -166,6 +202,7 @@ def load_capability_document(
         text=True,
         timeout=10,
         check=False,
+        cwd="/",
     )
     if proc.returncode != 0 or not proc.stdout.strip():
         raise RuntimeError(
@@ -178,6 +215,7 @@ def load_capability_document(
         raw,
         caam_probe_bin=caam_probe_bin,
         vpp_probe_bin=vpp_probe_bin,
+        soft_adapters=soft_adapters,
     )
 
 
@@ -260,7 +298,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     cap_mod = _load_capability_module()
     try:
-        doc = load_capability_document(cap_mod)
+        doc = load_capability_document(
+            cap_mod,
+            probe_cmd=(DEFAULT_PROBE_BIN, "--capability-json"),
+            caam_probe_bin=DEFAULT_CAAM_PROBE_BIN,
+            vpp_probe_bin=DEFAULT_VPP_PROBE_BIN,
+            soft_adapters=True,
+        )
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
