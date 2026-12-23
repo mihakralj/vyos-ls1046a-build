@@ -1892,7 +1892,10 @@ def test_every_ipsec_record_names_the_sa_queue_or_fails():
     assert "action.tx_fqid =" not in insert[check:]
     assert re.search(r"fdo_xfrm_flow_fqid\(key->xfrm_id, key->port_id, &action\.tx_fqid\);\s*"
                      r"if \(rc\) \{\s*fdo_hw_flow_publish_end\(guard\);\s*return rc;", insert[check:])
-    assert len(re.findall(r"= fdo_fe_flow_publish\(", text)) == 1
+    # The X2 NATPT lab probe publishes its own non-IPsec record (no xfrm_id).
+    probe = re.search(r"/\* X2 NATPT probe: begin \*/.*?/\* X2 NATPT probe: end \*/", text, re.S)
+    rest = text.replace(probe.group(), "") if probe else text
+    assert len(re.findall(r"= fdo_fe_flow_publish\(", rest)) == 1
     assert len(re.findall(r"= fman_pcd_fe_flow_add\(", text)) == 1
     replace = re.search(r"^static int fdo_flow_offload_replace\([^;{]*\)\n\{.*?^}\n", text, re.M | re.S).group()
     assert replace.index("fdo_flow_cookie_xfrm(") < replace.index("fdo_flow_gen_next(")
