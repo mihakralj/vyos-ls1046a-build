@@ -3329,6 +3329,9 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # F-354: W3-1 FMan-global DSCP->PCP owner map for INSERT_VLAN_HDR bit 30.
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_354.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_f354_dscp_pcp_owner.py" "$(pwd)" 2>&1
+    # F-355: W3-5 routed multicast replication roots and member chains (FE-VM REPLICATE_PKT).
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_355.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_f355_mc_replicate.py" "$(pwd)" 2>&1
     # F-356: W4-2 opt-in FE workspace recovery from the owned allocation
     # (default off: F-291 cold-boot refusal).
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_356.py" 2>&1
