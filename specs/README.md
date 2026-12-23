@@ -47,6 +47,7 @@ Design specs for the `T-FR-X*` items in [`../plans/FDO-MASTER-PLAN.md`](../plans
 
 | Specification | Scope |
 |---|---|
+| [`x2-nat64-probe-abi.md`](x2-nat64-probe-abi.md) | `T-FR-X2`: Lab-only `fdo` debugfs ABI, `fman_pcd` emitter and proof criteria for the one-flow `NATPT_4to6`/`NATPT_6to4` (`0x51`/`0x52`) silicon probe. |
 | [`x7-slow-path-l4cv-hash-spec.md`](x7-slow-path-l4cv-hash-spec.md) | `T-FR-X7`: Hardware L4 checksum validation and symmetric KeyGen hash reuse on the Linux slow path. |
 | [`x8-soft-parser-copp-spec.md`](x8-soft-parser-copp-spec.md) | `T-FR-X8`: Soft-parser control-plane class detection feeding chained FMPL policers before the host. |
 | [`x10-multi-vrf-netns-offload-spec.md`](x10-multi-vrf-netns-offload-spec.md) | `T-FR-X10`: VRF and network-namespace scoping of ehash flow keys and offload admission. |
