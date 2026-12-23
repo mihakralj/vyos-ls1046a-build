@@ -118,6 +118,23 @@ def rig(tmp_path):
         'if [ "${CAPTURE_CELLS:-0}" = 1 ]; then printf "cells %s %s\\n" "$BIDIR" "$*" >> "$CALLS"; fi\n'
     )
     quick.chmod(0o755)
+    fakemode = bindir / "testrig-fdo-mode.sh"
+    fakemode.write_text(
+        f'#!{sys.executable}\n'
+        'import json, os, sys\n'
+        'from pathlib import Path\n'
+        'st_p = Path(os.environ["FAKE_STATE"])\n'
+        'st = json.loads(st_p.read_text())\n'
+        'with Path(os.environ["CALLS"]).open("a") as fh:\n'
+        '    fh.write("mode " + " ".join(sys.argv[1:]) + "\\n")\n'
+        'if sys.argv[1] in ("s0", "s1"):\n'
+        '    st["offload"] = {k: sys.argv[1] == "s1" for k in st["offload"]}\n'
+        '    st["offload_active"] = sys.argv[1] == "s1"\n'
+        '    st_p.write_text(json.dumps(st))\n'
+        'elif sys.argv[1] == "sample-stop":\n'
+        '    print(f"FEARM_VERDICT=VALID samples=9 bad=0 want={sys.argv[3]}")\n'
+    )
+    fakemode.chmod(0o755)
     fakebin = tmp_path / "fakebin"
     fakebin.mkdir()
     ssh = fakebin / "ssh"
@@ -281,6 +298,23 @@ def test_run_executes_cells_between_up_and_down(rig, tmp_path):
     assert [c for c in calls if c.startswith("quick")] == ["quick 0", "quick 1"]
     assert calls.index("quick 0") > calls.index("g1 ping")
     assert calls.index("quick 1") < calls.index("dut delete eth3 mtu")
+    assert_restored(current())
+    assert not lease().exists()
+
+
+def test_s0_run_disarms_only_around_the_measured_reps(rig, tmp_path):
+    run, log, current, _, lease = rig
+    out = tmp_path / "out"
+    result = run("run", OUTDIR=str(out), REPS="1", FDO_MODE="s0", FB_FEARM_TAG="t9")
+    assert result.returncode == 0, result.stderr
+    calls = log()
+    assert not any("VIOLATION" in c for c in calls)
+    seq = [c for c in calls if c.startswith(("mode", "quick"))]
+    assert seq == ["mode s0", "mode sample-start t9", "quick 0", "quick 1",
+                   "mode sample-stop t9 s0", "mode s1"], seq
+    assert calls.index("mode s0") > calls.index("g1 ping")
+    assert calls.index("mode s1") < calls.index("dut delete eth3 mtu")
+    assert (out / "fearm.txt").read_text() == "FEARM_VERDICT=VALID samples=9 bad=0 want=s0\n"
     assert_restored(current())
     assert not lease().exists()
 

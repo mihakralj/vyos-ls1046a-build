@@ -16,6 +16,9 @@
 #   OUTDIR=<matrix run dir>   required in run mode; writes bridge-<mtu>.csv + json-bridge/
 #   MTUS="1500 9000"          space-separated list of 1500 and/or 9000 (default "1500 9000")
 #   BRIDGE_OFFLOAD=1          1 (HW offload, default) or 0 (SW bridge baseline)
+#   FDO_MODE=s1               s1 (default) or s0: each MTU phase disarms 0x10/0x11 via
+#                             testrig-fdo-mode.sh s0 and restores s1 before any 9k transition
+#   FB_FEARM_TAG=<tag>        sample fe_arm per measured phase; verdicts append to $OUTDIR/fearm.txt
 #   REPS=3 DUR=10 STEADY_FROM=3 BIDIR_DUR=20 BIDIR_STEADY_FROM=12 STREAMS=8
 #   RIG_PARITY=1              applies matched profile from bin/testrig-parity-profile.sh
 set -Eeuo pipefail
@@ -34,6 +37,9 @@ rig_require FDO_DUT GEN1 GEN2 GEN_IF
 
 BRIDGE_OFFLOAD=${BRIDGE_OFFLOAD:-1}
 case "$BRIDGE_OFFLOAD" in 0|1) ;; *) echo "ERROR: BRIDGE_OFFLOAD must be 0 or 1" >&2; exit 2 ;; esac
+FDO_MODE=${FDO_MODE:-s1}
+case "$FDO_MODE" in s0|s1) ;; *) echo "ERROR: FDO_MODE must be s0 or s1" >&2; exit 2 ;; esac
+CUR_WANT=on   # fe_arm state the run currently expects on 0x10/0x11; off only inside an S0 phase
 
 MTUS_RAW=${MTUS:-"1500 9000"}
 MTU_LIST=()
@@ -116,13 +122,17 @@ if [ "$MODE" = run ]; then
 fi
 
 fe_state(){ d "sudo cat $PCD/fe_arm"; }
-armed_check(){
+armed_check(){ # expects CUR_WANT (on|off) on 0x10/0x11; a faulted FE always fails
   local state armed
   state=$(fe_state) || return 1
   armed=$(grep '^Armed ports:' <<<"$state" || true)
   grep -qx 'Faulted ports: (none)' <<<"$state" || return 1
   grep -qx 'FE fault/staging: no' <<<"$state" || return 1
-  [[ " $armed " == *" 0x10 "* && " $armed " == *" 0x11 "* ]]
+  if [ "$CUR_WANT" = on ]; then
+    [[ " $armed " == *" 0x10 "* && " $armed " == *" 0x11 "* ]]
+  else
+    [[ " $armed " != *" 0x10 "* && " $armed " != *" 0x11 "* ]]
+  fi
 }
 dut_mtus(){ d "cat /sys/class/net/eth3/mtu /sys/class/net/eth4/mtu" | paste -sd' '; }
 dut_masters(){
@@ -268,7 +278,27 @@ verify_bridge_quiesced(){
   [ "$(dut_masters)" = "- -" ] || { echo "ERROR: eth3/eth4 still mastered: $(dut_masters)" >&2; return 1; }
   recs=$(bridge_recs)
   [ "${recs:-1}" = "0" ] || { echo "ERROR: $recs leftover bridge FE records after teardown" >&2; return 1; }
-  armed_check || { echo "ERROR: fe_arm is not clean and armed on 0x10/0x11 after bridge teardown" >&2; return 1; }
+  armed_check || { echo "ERROR: fe_arm is not clean and in the expected ($CUR_WANT) state on 0x10/0x11 after bridge teardown" >&2; return 1; }
+}
+
+S0_SET=0
+SAMPLING=""
+fearm_stop(){ # append the sampler verdict for the measured phase to $RUN/fearm.txt
+  [ -n "$SAMPLING" ] || return 0
+  local tag=$SAMPLING
+  SAMPLING=""
+  "$HERE/testrig-fdo-mode.sh" sample-stop "$tag" "$FDO_MODE" >> "$RUN/fearm.txt" || true
+}
+mode_s0(){
+  S0_SET=1
+  CUR_WANT=off
+  "$HERE/testrig-fdo-mode.sh" s0
+}
+mode_restore(){ # S1 again before testrig-fdo-9k.sh down/up, which require configured, armed offload
+  [ "$S0_SET" = 1 ] || return 0
+  "$HERE/testrig-fdo-mode.sh" s1 || return 1
+  S0_SET=0
+  CUR_WANT=on
 }
 
 cleanup(){
@@ -303,6 +333,8 @@ cleanup(){
     fi
     HAVE_PCD_SNAP=0
   fi
+  fearm_stop
+  mode_restore || clean_rc=1
   if [ "$JUMBO_UP" = 1 ]; then
     if "$HERE/testrig-fdo-9k.sh" down; then
       JUMBO_UP=0
@@ -395,7 +427,15 @@ for m in "${MTU_LIST[@]}"; do
     armed_check || die "fe_arm not armed after testrig-fdo-9k.sh up"
   fi
 
-  # Capture per-phase PCD baseline after any MTU transition (before bridge join)
+  if [ "$FDO_MODE" = s0 ]; then
+    mode_s0
+  fi
+  if [ -n "${FB_FEARM_TAG:-}" ]; then
+    "$HERE/testrig-fdo-mode.sh" sample-start "$FB_FEARM_TAG-$m"
+    SAMPLING="$FB_FEARM_TAG-$m"
+  fi
+
+  # Capture per-phase PCD baseline after any MTU transition and mode switch (before bridge join)
   # so bridge join->leave is verified byte-exact without false diffs from
   # testrig-fdo-9k.sh's disengage/re-engage MURAM freelist swaps.
   HAVE_PCD_SNAP=0
@@ -404,7 +444,7 @@ for m in "${MTU_LIST[@]}"; do
     HAVE_PCD_SNAP=1
   fi
 
-  say "creating non-destructive bridge $BR (eth3+eth4, MTU $m, bridge_offload=$BRIDGE_OFFLOAD)"
+  say "creating non-destructive bridge $BR (eth3+eth4, MTU $m, bridge_offload=$BRIDGE_OFFLOAD, $FDO_MODE)"
   CREATED_BR=1
   d "set -e
      sudo ip link add $BR type bridge vlan_filtering 0
@@ -413,11 +453,11 @@ for m in "${MTU_LIST[@]}"; do
      sudo ip link set eth4 master $BR
      sudo ip link set $BR up"
   sleep 3
-  armed_check || die "fe_arm faulted or disarmed after joining $BR"
+  armed_check || die "fe_arm faulted or left the $FDO_MODE state after joining $BR"
   df_probe_bridge "$m"
 
   out="$RUN/bridge-$m.csv"
-  echo "ts,mtu,fam,dir,rep,gbps,dut_busy" > "$out"
+  echo "ts,mtu,fam,dir,rep,gbps,dut_busy,hw_hits" > "$out"
 
   for fam in 4 6; do
     if [ "$fam" = 4 ]; then src=$A1; dst=$A2; else src=$B1; dst=$B2; fi
@@ -454,7 +494,7 @@ PY
         b=$(busy_pct "$c0" "$c1")
         printf 'bridge mtu %-4s v%s %-5s r%s %7s Gbit/s  DUT busy %5s%%  hw_hits %d\n' \
           "$m" "$fam" "$dir" "$r" "$gb" "$b" "$dh"
-        echo "$(date +%H:%M:%S),$m,$fam,$dir,$r,$gb,$b" >> "$out"
+        echo "$(date +%H:%M:%S),$m,$fam,$dir,$r,$gb,$b,$dh" >> "$out"
       done
     done
   done
@@ -470,6 +510,8 @@ PY
     fi
     HAVE_PCD_SNAP=0
   fi
+  fearm_stop
+  mode_restore || die "cannot restore S1 after the S0 MTU $m phase"
 
   if [ "$m" = 9000 ]; then
     say "restoring MTU 1500 via testrig-fdo-9k.sh down"

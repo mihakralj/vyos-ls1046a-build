@@ -48,7 +48,7 @@ def collect(run):
             if g > 0.05:
                 vals[pre + r[1]].append(g)
                 verd[pre + r[1]].append(r[10])
-    # bridge-<mtu>.csv (bin/testrig-fdo-bridge.sh): ts,mtu,fam,dir,rep,gbps,dut_busy
+    # bridge-<mtu>.csv (bin/testrig-fdo-bridge.sh): ts,mtu,fam,dir,rep,gbps,dut_busy,hw_hits
     for p in sorted(Path(run).glob("bridge-*.csv")):
         for r in csv.DictReader(open(p)):
             try:

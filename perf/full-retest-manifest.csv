@@ -216,8 +216,8 @@ M214,mono-csv,Packet rate and connections,1518-byte packets,"Mpps · MRR, 1024 f
 M215,mono-csv,Packet rate and connections,IMIX,Mpps,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.61,5.06,,,,,pending
 M216,mono-csv,Packet rate and connections,IMIX,Mpps · 1 flow,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,4.29,,,,,pending
 M217,mono-csv,Packet rate and connections,UDP,"Up, no loss",udp,gbps,Gbit/s,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,7.22,9.85,,,,,pending
-M218,mono-csv,Packet rate and connections,New connections,"Per second, p99 0.73 ms",cps,cps,conn/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,Y,ehash,,"5,000","17,500",,,,,pending
-M219,mono-csv,Packet rate and connections,New connections,"Per second, max",cps,cps,conn/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,Y,ehash,,"24,991","29,989",,,,,pending
+M218,mono-csv,Packet rate and connections,New connections,"Per second, p99 0.73 ms",cps,cps,conn/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,P,none,,"5,000","17,500",,,,,pending
+M219,mono-csv,Packet rate and connections,New connections,"Per second, max",cps,cps,conn/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,P,none,,"24,991","29,989",,,,,pending
 M220,mono-csv,Packet rate and connections,"Flow scaling, seconds until all carried","2,048 flows",flow-scale,t_full_s,s,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ladder,,,1.2 s,,,,,pending
 M221,mono-csv,Packet rate and connections,"Flow scaling, seconds until all carried","16,384 flows",flow-scale,t_full_s,s,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ladder,,,2.1 s,,,,,pending
 M222,mono-csv,Packet rate and connections,"Flow scaling, seconds until all carried","65,536 flows",flow-scale,t_full_s,s,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ladder,,,8.4 s,,,,,pending
@@ -251,15 +251,15 @@ M249,mono-csv,Bridge and link layer,CARP through the VIP,Up · many streams,n/a,
 M250,mono-csv,Bridge and link layer,CARP through the VIP,Up · 1 stream,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
 M251,mono-csv,Bridge and link layer,CARP through the VIP,Down,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
 M252,mono-csv,Bridge and link layer,CARP through the VIP,Both,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
-M253,mono-csv,Bridge and link layer,"LAGG / LACP, 2 × 1G",Up,bond,gbps,Gbit/s,W8,"testrig-fdo-bond.sh (to be written, plan §7)",Y,Y,ehash,2x1G cable pair dut1 <-> generator,,,,,,,pending
-M254,mono-csv,Bridge and link layer,"LAGG / LACP, 2 × 1G",Up · per link,bond,gbps,Gbit/s,W8,"testrig-fdo-bond.sh (to be written, plan §7)",Y,Y,ehash,2x1G cable pair dut1 <-> generator,,,,,,,pending
-M255,mono-csv,Bridge and link layer,"LAGG / LACP, 2 × 1G",Down,bond,gbps,Gbit/s,W8,"testrig-fdo-bond.sh (to be written, plan §7)",Y,Y,ehash,2x1G cable pair dut1 <-> generator,,,,,,,pending
-M256,mono-csv,Bridge and link layer,"LAGG / LACP, 2 × 1G",Both,bond,gbps,Gbit/s,W8,"testrig-fdo-bond.sh (to be written, plan §7)",Y,Y,ehash,2x1G cable pair dut1 <-> generator,,,,,,,pending
-M257,mono-csv,Bridge and link layer,LAGG failover,Cable pull,bond-failover,failover_ms,ms,W8,"testrig-fdo-bond.sh (to be written, plan §7)",Y,Y,ehash,2x1G cable pair dut1 <-> generator,,,,,,,pending
-M258,mono-csv,Traffic to and from the router,"TCP to the router, 1 stream",Up,host-path,gbps,Gbit/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,Y,ehash,,1.95,n/a,,,,,pending
-M259,mono-csv,Traffic to and from the router,"TCP to the router, 8 streams",Up,host-path,gbps,Gbit/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,Y,ehash,,3.2,n/a,,,,,pending
-M260,mono-csv,Traffic to and from the router,TCP sent by the router,Down,host-path,gbps,Gbit/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,Y,ehash,,4.14,n/a,,,,,pending
-M261,mono-csv,Traffic to and from the router,"Fragmented UDP, routed",Up,udp,gbps,Gbit/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,Y,ehash,,0.5,0.95,,,,,pending
+M253,mono-csv,Bridge and link layer,"LAGG / LACP, 2 × 1G",Up,bond,gbps,Gbit/s,W8,testrig-bench-cell.py bond,Y,Y,ehash,dut1<->dut2 eth1/eth2 1G pair; dut2 borrowed as transit peer (FB_DUT2_OK=1),,,,,,,pending
+M254,mono-csv,Bridge and link layer,"LAGG / LACP, 2 × 1G",Up · per link,bond,gbps,Gbit/s,W8,testrig-bench-cell.py bond,Y,Y,ehash,dut1<->dut2 eth1/eth2 1G pair; dut2 borrowed as transit peer (FB_DUT2_OK=1),,,,,,,pending
+M255,mono-csv,Bridge and link layer,"LAGG / LACP, 2 × 1G",Down,bond,gbps,Gbit/s,W8,testrig-bench-cell.py bond,Y,Y,ehash,dut1<->dut2 eth1/eth2 1G pair; dut2 borrowed as transit peer (FB_DUT2_OK=1),,,,,,,pending
+M256,mono-csv,Bridge and link layer,"LAGG / LACP, 2 × 1G",Both,bond,gbps,Gbit/s,W8,testrig-bench-cell.py bond,Y,Y,ehash,dut1<->dut2 eth1/eth2 1G pair; dut2 borrowed as transit peer (FB_DUT2_OK=1),,,,,,,pending
+M257,mono-csv,Bridge and link layer,LAGG failover,Cable pull,bond-failover,failover_ms,ms,W8,testrig-bench-cell.py bond,Y,Y,ehash,dut1<->dut2 eth1/eth2 1G pair; dut2 borrowed as transit peer (FB_DUT2_OK=1),,,,,,,pending
+M258,mono-csv,Traffic to and from the router,"TCP to the router, 1 stream",Up,host-path,gbps,Gbit/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,P,none,,1.95,n/a,,,,,pending
+M259,mono-csv,Traffic to and from the router,"TCP to the router, 8 streams",Up,host-path,gbps,Gbit/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,P,none,,3.2,n/a,,,,,pending
+M260,mono-csv,Traffic to and from the router,TCP sent by the router,Down,host-path,gbps,Gbit/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,P,none,,4.14,n/a,,,,,pending
+M261,mono-csv,Traffic to and from the router,"Fragmented UDP, routed",Up,udp,gbps,Gbit/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,P,none,,0.5,0.95,,,,,pending
 M262,mono-csv,"Jumbo frames, 9k MTU","Routed, port to port",Up,jumbo-routed,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,9.9,9.9,,,,,pending
 M263,mono-csv,"Jumbo frames, 9k MTU","Routed, port to port",Down,jumbo-routed,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,9.89,9.9,,,,,pending
 M264,mono-csv,"Jumbo frames, 9k MTU","Routed, port to port",Both,jumbo-routed,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,13.2,18.7,,,,,pending
@@ -330,9 +330,9 @@ F13,frontier,VPN,"IPsec AES-GCM, SA rekey under load",Throughput dip during reke
 F14,frontier,VPN,"IPsec AES-GCM, S0 crypto provider caam-spread",Up,ipsec-sw-provider,gbps,Gbit/s,W7,testrig-ipsec-crypto.sh spread,Y,NA,none,"ce and pcrypt unbind CAAM: fresh boot before, reboot after",,,,,,,pending
 F15,frontier,VPN,"IPsec AES-GCM, S0 crypto provider ce",Up,ipsec-sw-provider,gbps,Gbit/s,W7,testrig-ipsec-crypto.sh ce,Y,NA,none,"ce and pcrypt unbind CAAM: fresh boot before, reboot after",,,,,,,pending
 F16,frontier,VPN,"IPsec AES-GCM, S0 crypto provider pcrypt",Up,ipsec-sw-provider,gbps,Gbit/s,W7,testrig-ipsec-crypto.sh pcrypt,Y,NA,none,"ce and pcrypt unbind CAAM: fresh boot before, reboot after",,,,,,,pending
-F17,frontier,VPN,"WireGuard IPv4, 1 tunnel, WGFP spread",Up,wgfp-spread,gbps,Gbit/s,W3,"testrig-wireguard.sh (WGFP=1, spread on)",Y,G,wgfp,WGFP spread is default-off (T-OA-D4); enable at runtime only if the image exposes it,,,,,,,pending
-F18,frontier,VPN,"WireGuard IPv4, 1 tunnel, WGFP spread",Down,wgfp-spread,gbps,Gbit/s,W3,"testrig-wireguard.sh (WGFP=1, spread on)",Y,G,wgfp,WGFP spread is default-off (T-OA-D4); enable at runtime only if the image exposes it,,,,,,,pending
-F19,frontier,VPN,"WireGuard IPv4, 1 tunnel, WGFP spread",Both,wgfp-spread,gbps,Gbit/s,W3,"testrig-wireguard.sh (WGFP=1, spread on)",Y,G,wgfp,WGFP spread is default-off (T-OA-D4); enable at runtime only if the image exposes it,,,,,,,pending
+F17,frontier,VPN,"WireGuard IPv4, 1 tunnel, WGFP spread",Up,wgfp-spread,gbps,Gbit/s,W3,"testrig-wireguard.sh (WGFP=1, spread on)",Y,G,wgfp,WGFP spread (QMan ORP) is on by default (dpaa_wgfp.c wgfp_spread=true); confirm it is still on before the run,,,,,,,pending
+F18,frontier,VPN,"WireGuard IPv4, 1 tunnel, WGFP spread",Down,wgfp-spread,gbps,Gbit/s,W3,"testrig-wireguard.sh (WGFP=1, spread on)",Y,G,wgfp,WGFP spread (QMan ORP) is on by default (dpaa_wgfp.c wgfp_spread=true); confirm it is still on before the run,,,,,,,pending
+F19,frontier,VPN,"WireGuard IPv4, 1 tunnel, WGFP spread",Both,wgfp-spread,gbps,Gbit/s,W3,"testrig-wireguard.sh (WGFP=1, spread on)",Y,G,wgfp,WGFP spread (QMan ORP) is on by default (dpaa_wgfp.c wgfp_spread=true); confirm it is still on before the run,,,,,,,pending
 F20,frontier,Bridge and link layer,"IRB, routed to and from a bridge member IPv4",Up,irb,gbps,Gbit/s,W2,cfg-cell irb (bridge eth3 + routed eth4),Y,Y,ehash,fdo.irb_mixed_profile=1 (default),,,,,,,pending
 F21,frontier,Bridge and link layer,"IRB, routed to and from a bridge member IPv4",Down,irb,gbps,Gbit/s,W2,cfg-cell irb (bridge eth3 + routed eth4),Y,Y,ehash,fdo.irb_mixed_profile=1 (default),,,,,,,pending
 F22,frontier,Bridge and link layer,"IRB, routed to and from a bridge member IPv4",Both,irb,gbps,Gbit/s,W2,cfg-cell irb (bridge eth3 + routed eth4),Y,Y,ehash,fdo.irb_mixed_profile=1 (default),,,,,,,pending
