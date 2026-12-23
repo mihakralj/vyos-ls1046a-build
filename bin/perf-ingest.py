@@ -93,10 +93,10 @@ def check():
     return ok
 
 
-def long_rows(a, cols, digest):
+def long_rows(a, src, cols, digest):
     mrows = manifest_rows()
     out, reps = [], {}
-    with open(a.long, newline="") as f:
+    with src.open(newline="") as f:
         for i, r in enumerate(csv.DictReader(f), 2):
             mr = r.get("manifest_row", "")
             if mr not in mrows:
@@ -129,7 +129,7 @@ def repo_input(raw_path):
     path.relative_to(root)
     if path.suffix != ".csv" or not path.is_file():
         raise ValueError(f"{raw_path} must be a regular .csv file inside {root}")
-    return str(path)
+    return path
 
 
 def main():
@@ -166,10 +166,7 @@ def main():
     if bool(a.csv) == bool(a.long):
         ap.error("exactly one of --csv or --long is required")
     try:
-        if a.csv:
-            a.csv = repo_input(a.csv)
-        else:
-            a.long = repo_input(a.long)
+        src = repo_input(a.csv or a.long)
     except (OSError, ValueError) as e:
         ap.error(f"result file: {e}")
     for need in ("dut_os", "dut_host", "image", "campaign"):
@@ -180,8 +177,7 @@ def main():
     if a.manifest_row and a.manifest_row not in manifest_rows():
         ap.error(f"--manifest-row {a.manifest_row} is not in the manifest")
 
-    src = a.csv or a.long
-    digest = hashlib.sha256(open(src, "rb").read()).hexdigest()[:12]
+    digest = hashlib.sha256(src.read_bytes()).hexdigest()[:12]
     with open(RUNS, newline="") as f:
         existing = list(csv.DictReader(f))
     if any(r["campaign_id"] == a.campaign and r["raw_ref"].endswith("#" + digest) for r in existing):
@@ -190,9 +186,9 @@ def main():
     cmap = cell_map()
     cols = header(RUNS)
     reps = {}
-    out = long_rows(a, cols, digest) if a.long else []
+    out = long_rows(a, src, cols, digest) if a.long else []
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    with open(a.csv or os.devnull, newline="") as f:
+    with (src if a.csv else Path(os.devnull)).open(newline="") as f:
         for r in csv.DictReader(f):
             cell = r["cell"]
             ids = cmap.get((a.driver, cell))
