@@ -1,0 +1,53 @@
+Subject: [PATCH] bonding: 3ad: do not log an error for zero speed on a non-up slave
+
+When an 802.3ad slave loses carrier and its driver then reports an
+unknown speed (phylib/phylink set SPEED_UNKNOWN on link loss), the
+NETDEV_CHANGE handler in bond_slave_netdev_event() marks the slave
+BOND_LINK_FAIL and calls bond_3ad_adapter_speed_duplex_changed().
+__get_link_speed() returns 0 for any slave that is not BOND_LINK_UP,
+so the actor key changes and ad_update_actor_keys() logs
+"speed changed to 0 on port N" at KERN_ERR, although this is the
+ordinary carrier-loss path that miimon completes a tick later with
+"link status definitely down".
+
+Keep the error for a zero speed on a slave that is still BOND_LINK_UP
+or still has carrier (a genuinely unsupported or unknown speed) and
+demote the message to debug only when the slave has lost carrier. Key, LACP_ENABLED and AD_PORT_BEGIN handling are
+unchanged.
+
+---
+ drivers/net/bonding/bond_3ad.c | 22 ++++++++++++++++++----
+ 1 file changed, 18 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/net/bonding/bond_3ad.c b/drivers/net/bonding/bond_3ad.c
+--- a/drivers/net/bonding/bond_3ad.c
++++ b/drivers/net/bonding/bond_3ad.c
+@@ -2711,10 +2711,24 @@
+ 
+ 		if (!reset) {
+ 			if (!speed) {
+-				slave_err(port->slave->bond->dev,
+-					  port->slave->dev,
+-					  "speed changed to 0 on port %d\n",
+-					  port->actor_port_number);
++				/* __get_link_speed() returns 0 for any slave
++				 * that is not BOND_LINK_UP, e.g. one marked
++				 * BOND_LINK_FAIL by NETDEV_CHANGE after losing
++				 * carrier and reporting an unknown speed. That
++				 * ordinary carrier loss is not an error.
++				 */
++				if (port->slave->link == BOND_LINK_UP ||
++				    netif_carrier_ok(port->slave->dev))
++					slave_err(port->slave->bond->dev,
++						  port->slave->dev,
++						  "speed changed to 0 on port %d\n",
++						  port->actor_port_number);
++				else
++					slave_dbg(port->slave->bond->dev,
++						  port->slave->dev,
++						  "speed changed to 0 on port %d, link %s\n",
++						  port->actor_port_number,
++						  bond_slave_link_status(port->slave->link));
+ 			} else if (duplex && ospeed != speed) {
+ 				/* Speed change restarts LACP state-machine */
+ 				port->sm_vars |= AD_PORT_BEGIN;
