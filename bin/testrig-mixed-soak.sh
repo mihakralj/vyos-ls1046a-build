@@ -8,6 +8,7 @@
 # off its first value, a carrier change on eth0/eth3/eth4, a SerDes lane reset or flap, an unexpected reboot.
 # A pass whose iperf3 result is rejected as a measurement is repeated once and logged as RETRY.
 # REBOOT=1 reboots the DUT once at half time and expects links, MURAM and fdo-check to come back.
+# PRE_REBOOT is a command run before that reboot; it may block, for example until a peer test ends.
 # Run detached; never edit this file while it runs.
 #   DURATION=172800 REBOOT=1 OUT=<dir> bin/testrig-mixed-soak.sh   (hosts and keys from bin/testrig-env.sh)
 # Second DUT: add FDO_DUT=<second DUT> RIG_NS=$VENDOR_NS BRIDGE=0 (testrig-fdo-bridge.sh has no netns support).
@@ -59,7 +60,7 @@ while [ "$(date +%s)" -lt "$end" ]; do
   if [ -z "$v" ]; then r=PASS; else r="FAIL$v"; fail=$((fail + 1)); fi
   say "pass $n $(date -u +%FT%TZ): $r bpool: $(bp)"
   if [ "$REBOOT" = 1 ] && [ "$(date +%s)" -ge "$half" ]; then
-    REBOOT=0; d "sudo systemctl reboot"; sleep 60
+    REBOOT=0; [ -z "${PRE_REBOOT:-}" ] || bash -c "$PRE_REBOOT"; d "sudo systemctl reboot"; sleep 60
     for _ in $(seq 60); do b=$(bootid 2>/dev/null); [ -n "$b" ] && [ "$b" != "$B0" ] && break; sleep 5; done
     sleep 120; v=""; u=$(up); [ "$u" = "$U0" ] || v+=" links=[$u]"
     [ -n "$b" ] && [ "$b" != "$B0" ] || v+=" no-reboot"

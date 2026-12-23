@@ -6,6 +6,8 @@
 # A cycle fails when any port in PORTS is not up. Stops at the first unreachable boot.
 #   DUT=vyos@<dut> MODE=warm CYCLES=20 bin/testrig-reboot-links.sh
 #   DUT=vyos@<dut> MODE=cold CYCLES=20 POWER_CYCLE='ssh <relay> curl ...off; sleep 10; ...on' bin/testrig-reboot-links.sh
+# RESUME=1 with an existing OUT continues after the last recorded cycle (an interrupted cycle reruns).
+# PRE_REBOOT is a command run before every reboot; it may block, for example until a peer test ends.
 # Bench values (DUT, plug commands) live in .agents/local.md; never edit this file while it runs.
 set -uo pipefail
 : "${DUT:?set DUT=user@host}"
@@ -22,9 +24,17 @@ PROBE="for p in $PORTS; do echo \"port \$p \$(cat /sys/class/net/\$p/operstate) 
 for s in /sys/bus/platform/devices/*.serdes/status; do sed \"s|^|\$s |\" \$s; done
 echo uptime \$(cut -d' ' -f1 /proc/uptime)
 sudo dmesg --level=err,crit,alert,emerg | sed 's/^/kerr /'"
-pass=0; fail=0
-for c in $(seq 1 "$CYCLES"); do
+pass=0; fail=0; first=1
+if [ "${RESUME:-0}" = 1 ] && [ -s "$OUT/summary.txt" ]; then
+  r=$(grep '^RESULT ' "$OUT/summary.txt" | tail -1)
+  if [ -n "$r" ]; then echo "$r"; [[ $r == *" pass=$CYCLES fail=0 "* ]]; exit; fi
+  pass=$(grep -c "^cycle [0-9]*/$CYCLES $MODE: PASS" "$OUT/summary.txt")
+  fail=$(grep -c "^cycle [0-9]*/$CYCLES $MODE: FAIL" "$OUT/summary.txt")
+  first=$((pass + fail + 1)); echo "resume at cycle $first/$CYCLES (pass=$pass fail=$fail)"
+fi
+for c in $(seq "$first" "$CYCLES"); do
   old=$("${S[@]}" cat /proc/sys/kernel/random/boot_id 2>/dev/null) || { echo "cycle $c: DUT unreachable before reboot"; break; }
+  [ -z "${PRE_REBOOT:-}" ] || bash -c "$PRE_REBOOT"
   if [ "$MODE" = cold ]; then bash -c "$POWER_CYCLE" >/dev/null 2>&1; else "${S[@]}" 'sudo reboot' >/dev/null 2>&1; fi
   new=""
   for _ in $(seq 1 60); do
