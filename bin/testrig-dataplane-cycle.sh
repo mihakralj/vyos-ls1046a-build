@@ -7,7 +7,8 @@
 # fdo-check, iperf3 summary. eth3 or eth4 only, never eth0.
 # VPP=1 adds S0 -> S2 -> S0 to each cycle: VPP takes PORT, must be active and pass pings, and the S0 checks
 # run again after it is removed. Needs isolate-cpus and hugepages configured. FLOWTABLE names the hardware
-# flowtable that holds PORT, which must leave it before VPP is allowed. RIG_NS is gen1's network namespace.
+# flowtable that holds PORT, which must leave it before VPP is allowed. RIG_NS is the generators' namespace.
+# GEN2=user@host starts the iperf3 sink on gen2 (in RIG_NS); without it one must already listen on GEN2_IP.
 #   DUT=vyos@<dut> GEN1=admin@<gen1> GEN2_IP=<gen2 dataplane ip> CYCLES=100 bin/testrig-dataplane-cycle.sh
 # Bench values live in .agents/local.md; never edit this file while it runs.
 set -uo pipefail
@@ -24,6 +25,8 @@ kerr(){ d "sudo dmesg --level=err,crit,alert,emerg | grep -vc 'qman-channel-id\|
 bpool(){ d "sudo ethtool -S $PORT" | awk -F: '/bpool \[TOTAL\]/{gsub(/ /,"",$2); print $2}'; }
 bootid(){ d "cat /proc/sys/kernel/random/boot_id"; }
 NS=${RIG_NS:+sudo ip netns exec $RIG_NS}; VPP=${VPP:-0}; FLOWTABLE=${FLOWTABLE:-}
+g2(){ ssh -n -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=10 -i "$GKEY" "$GEN2" "$@"; }
+sink(){ [ -z "${GEN2:-}" ] || g2 "sudo pkill -f '^iperf3 -s -p $IPERF_PORT -D'${1:+; $NS iperf3 -s -p $IPERF_PORT -D}"; }
 traffic(){ g "sudo pkill -f '^iperf3 -c $GEN2_IP -p $IPERF_PORT' ; nohup $NS iperf3 -c $GEN2_IP -p $IPERF_PORT -t 86400 -b $RATE -i 60 > /tmp/dp-iperf.txt 2>&1 &"; }
 # The exit status of a vbash script does not show a refused commit; its output does.
 leg(){ d "vbash /tmp/dp-$1.sh > /tmp/dp-$1.log 2>&1; grep -q 'Commit failed' /tmp/dp-$1.log && echo 1 || echo 0"; }
@@ -35,6 +38,7 @@ mkleg s0s2 "set vpp settings allow-unsupported-nics" "set vpp settings interface
 mkleg s2s0 "delete vpp"
 fail=0; K0=$(kerr); S1=$(muram); B0=$(bootid)
 [ -n "$B0" ] && [ -n "$S1" ] || { echo "FAIL cannot read the DUT"; exit 1; }
+sink start || { echo "FAIL cannot start the iperf3 sink on $GEN2"; exit 1; }
 traffic; sleep 5
 [ "$(leg s1s0)" = 0 ] || { echo "FAIL initial disengage"; exit 1; }
 sleep 3; S0=$(muram); d "sudo pcd-snapshot capture -o /var/tmp/dp-s0.json >/dev/null" || { echo "FAIL snapshot"; exit 1; }
@@ -69,6 +73,7 @@ for c in $(seq 1 "$CYCLES"); do
 done
 [ "$(leg s0s1)" = 0 ] || { echo "FAIL final re-engage"; fail=$((fail + 1)); }
 g "sudo pkill -f '^iperf3 -c $GEN2_IP -p $IPERF_PORT'; sleep 1; tail -4 /tmp/dp-iperf.txt" | tee -a "$OUT/summary.txt"
+sink
 k=$(kerr); [ "$k" = "$K0" ] || { echo "FAIL kernel error lines $K0 -> $k"; fail=$((fail + 1)); }
 d "sudo fdo-check 2>&1 | tail -2" | tee -a "$OUT/summary.txt"
 echo "RESULT dataplane-cycle $PORT cycles=$CYCLES failures=$fail log=$OUT" | tee -a "$OUT/summary.txt"
