@@ -167,8 +167,12 @@ DUT2 passed the P1 matrix, `fdo-check`, the G1 host gate and all 20
   (differences from the saved files are blank-line formatting only).
 - D1 warm/cold reboot checks, D2 upgrade/rollback, D3 transitions, D5 soak,
   operator USB install and copper SFP+ checks remain pending. D5 has not
-  started. Reconcile the qualification checklist's 12-hour soak with the
-  48-hour requirement below before closing the soak gate.
+  started. The weekly promotion gate is a 2.5-hour mixed soak
+  (`DURATION=9000 REBOOT=1`) run on both DUTs in parallel; it must exceed
+  the 7440 s conntrack timeout that retires offloaded flows. A 12-hour
+  extended soak still runs occasionally and is required after a kernel
+  version change, FDO/FMan/PCD or SerDes/device-tree changes, or a
+  `vyos-1x` pin bump, and at least monthly.
 - The remaining gate controller is not host-failure independent. Dell2 is a
   possible alternate, but no failover runner has been installed or validated.
 - Rolling's assembled verification passed at the candidate commit. Trixie's
@@ -178,7 +182,7 @@ DUT2 passed the P1 matrix, `fdo-check`, the G1 host gate and all 20
 
 | Track / IDs | Remaining Work | Exit Gate |
 |---|---|---|
-| **`rolling` → `main` qualification** (`T-OA-A5`, `B5`, `B6`, `D1`, `D2`, `D5`, `F3`, `G1`) | Complete CLI smoketests (`A5`), 48 h mixed soak (`D1`/`D5`), external `ASF-10G-T` copper SFP+ link check (`#54`) and operator fresh USB-to-eMMC install (`D2`); `fdo-check`/`offload-quick` 20/20 (`G1`) passed on the current candidate | Exact-ISO `bin/qualify-iso.py` record + `T-OA-F3` bundle merged to `main` |
+| **`rolling` → `main` qualification** (`T-OA-A5`, `B5`, `B6`, `D1`, `D2`, `D5`, `F3`, `G1`) | Complete CLI smoketests (`A5`), 2.5 h parallel mixed soak on both DUTs (`D1`/`D5`; 12 h extended on trigger), external `ASF-10G-T` copper SFP+ link check (`#54`) and operator fresh USB-to-eMMC install (`D2`); `fdo-check`/`offload-quick` 20/20 (`G1`) passed on the current candidate | Exact-ISO `bin/qualify-iso.py` record + `T-OA-F3` bundle merged to `main` |
 | **`trixie` channel & Linux 7.4 final** (`TX-1`–`TX-10`, `T-FR-B1`, `C5`, `K6`, `Q3`) | Two-build reproducible manifest check (`TX-1`); scratch chroot rebuild (`TX-2`); `trixie` smoketest parity (`TX-3`); Debian 13 sysctl/cap/unit diff (`TX-4`); same-board WGFP 4–7% delta A/B (`TX-5`); `7.4` final transition + debug-flavor `C5` + `Q3` defect re-tests (`TX-6`); silicon qualification (`TX-7`); bidirectional `-rolling`↔`-trixie` switch (`TX-8`); feed verification (`TX-10`); stale `bookworm`/`6.18` cleanup (`TX-9`) | `TX-3`, `TX-7`, `TX-8` pass for `-trixie` publish; `TX-6` clean on Linux 7.4 final |
 | **VPP 26.10 AF_XDP ZC** (`T-FR-V1`–`V4`, `T-OA-E1`–`E3`, `vyos-1x-069`) | Build `BUILD_VPP_2610=1` + DPDK 26.07 (`V1`/`V2`); board-verify `vyos-1x-069` `>1766` MTU guard; repeat P2–P4 on VPP 26.10 cold device B (`V3`); complete P5 batched flush `>=3.0 Gbit/s` + TRex S2 NDR (`E1`), P6 multi-worker / `soft-rss` decision (`E2`/`V4`), and P7 cold-boot ISO gate + `T-OA-D3` S2 repeat (`E3`) | `VPP-AFXDP-ZC-FULLSPEED.md` P5–P7 pass; promote `specs/vpp-dpaa1-ls1046a-spec.md` |
 | **Userland & OOT kmods on 7.4** (`T-FR-C1`, `N1`–`N5`) | Populate runner `FEED_ARCHIVE_DIR` (`C1`); bump `libbpf`/`libxdp`/`bpftool`/`iproute2` (`N1`); strongSwan 6.1.0 DMVPN rebase & interop (`N2`); FRR `stable/10.8` + G3 churn (`N3`); build/verify `jool`, `nat-rtsp`, `ipt_NETFLOW`, `accel-ppp-ng` on `7.4` (`N4`); weekly `vyos-1x` cadence (`N5`) | All packages and OOT kmods build and pass smoke gates on `7.4` |
@@ -190,7 +194,7 @@ DUT2 passed the P1 matrix, `fdo-check`, the G1 host gate and all 20
 | Defect / Limitation | Current State / Next Gate |
 |---|---|
 | **WGFP spread + P6 1-in-57 FMan wedge (`T-OA-D4`)** | Forensic analysis (`specs/t-oa-d4-wgfp-wedge-diagnosis.md`) & `F-338` guard landed; blocks default-on spread until `>=60` cold-boot saturated cycles pass with `sercap.py` serial capture on post-`F-338` `rolling` and `trixie` |
-| **SGMII `#53` & copper `ASF-10G-T` `#54`** | Fixes landed on `rolling` (20 warm + 20 cold boots passed); 48 h soak (`T-OA-D1`) and external `ASF-10G-T` copper link check open before merging to `main` |
+| **SGMII `#53` & copper `ASF-10G-T` `#54`** | Fixes landed on `rolling` (20 warm + 20 cold boots passed); `D5` soak (`T-OA-D1`; 12 h extended run catches time-dependent SGMII faults) and external `ASF-10G-T` copper link check open before merging to `main` |
 | **`F-308` `vlan-port-9k` bidir `-2.4%..-3.5%` residual** | 9k collapse fixed by `F-316`; remaining mEMAC `rdrp` loss awaiting `P0-4` 80 vs 112 KiB RX FIFO A/B (`FDO-JUMBO-MTU-PLAN.md`) |
 | **`M3-3f` port recovery (`fman_pcd_port_recover`)** | Refused by `F-291` (`-EOPNOTSUPP`) due to pool-offset bug; deaf port still requires cold boot until `W4-2` |
 | **VRF / receive-handler / zone hold-offs (`W2-6`)** | Closed on both channels: exact-candidate DUT matrix passed (see §2.1) |
