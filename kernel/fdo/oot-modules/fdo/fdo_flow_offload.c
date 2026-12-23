@@ -149,8 +149,9 @@ MODULE_PARM_DESC(vlan_push_only,
 static bool fdo_dscp_pcp_offload;
 module_param_named(dscp_pcp_offload, fdo_dscp_pcp_offload, bool, 0644);
 MODULE_PARM_DESC(dscp_pcp_offload,
-		 "W3-1: enable INSERT_VLAN_HDR bit 30 DSCP->PCP lookup on "
-		 "egress ports with homogeneous VLAN egress-qos-map (default off)");
+		 "W3-1: enable INSERT_VLAN_HDR bit 30 DSCP->PCP lookup on the "
+		 "FMan's registered DSCP->PCP owner port (fman_pcd fe_pcp_map) "
+		 "with homogeneous VLAN egress-qos-map (default off)");
 
 static bool fdo_qinq_offload;
 module_param_named(qinq_offload, fdo_qinq_offload, bool, 0644);
@@ -248,6 +249,19 @@ static bool fdo_vlan_port_dscp_pcp_homogeneous(const struct net_device *phys,
 	netdev_walk_all_upper_dev_rcu((struct net_device *)phys,
 				      fdo_vlan_homog_walk_cb, &priv);
 	return !ctx.conflict;
+}
+
+/* W3-1: bit 30 (1), no bit 30 (0) or software fallback (<0) from the
+ * fman_pcd_dscp_pcp_port_state() of the egress port. The hardware map is
+ * FMan-global, so only its owner port may set bit 30, and an owner whose
+ * map is not constant per DSCP group of 8 stays in software. */
+static int fdo_dscp_pcp_decide(bool homogeneous, int port_state)
+{
+	if (port_state < 0)
+		return -EOPNOTSUPP;
+	if (!port_state)
+		return 0;
+	return homogeneous ? 1 : -EOPNOTSUPP;
 }
 
 /* Shared with the bridge offload: a bridge access->trunk push is the same
@@ -3711,12 +3725,15 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key,
 			action.vlan_push_tpid2 = ntohs(key->vlan_push_tpid2);
 		}
 		action.pppoe_sid = key->pppoe_push_sid;	/* F-261 */
-		/* W3-1: opt-in DSCP->PCP lookup on tagged egress; fail closed
-		 * to software if sibling VLANs on the same physical port have
-		 * conflicting egress-qos-map tables. */
+		/* W3-1: opt-in DSCP->PCP lookup on tagged egress through the
+		 * egress port when it owns the FMan-global map; fail closed to
+		 * software if sibling VLANs on that port have conflicting
+		 * egress-qos-map tables or the owner map is not representable. */
 		if (READ_ONCE(fdo_dscp_pcp_offload) &&
 		    (key->vlan_edit_flags & FDO_VLANF_PUSH)) {
 			bool homogeneous = true, has_map = false;
+			u8 opid = 0;
+			int pcp;
 
 			rcu_read_lock();
 			{
@@ -3738,13 +3755,19 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key,
 					homogeneous =
 						fdo_vlan_port_dscp_pcp_homogeneous(
 							phys, vdev, &has_map);
+				if (phys && fdo_dpaa_get_fman_port_id(phys, &opid))
+					opid = 0;
 			}
 			rcu_read_unlock();
-			if (!homogeneous) {
+			pcp = fdo_dscp_pcp_decide(homogeneous, opid ?
+				fman_pcd_dscp_pcp_port_state(fdo_hw_get_fman(),
+							     opid) : 0);
+			if (pcp < 0) {
 				fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
 				return -EOPNOTSUPP;
 			}
-			action.dscp_pcp_map = has_map;
+			action.dscp_pcp_map = pcp > 0;
+			action.dscp_pcp_port = opid;
 		}
 	}
 

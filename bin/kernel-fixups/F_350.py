@@ -9,7 +9,10 @@ fman_pcd_vlan_params:
     (vlan->push_tpid2). Refuses PPPoE-over-QinQ and non-802.1Q/802.1ad TPIDs
     fail-closed (-EOPNOTSUPP).
   - dscp_pcp_map: when true, sets bit 30 (0x40000000) of the INSERT_VLAN_HDR
-    control word to enable per-packet DSCP->PCP MURAM table lookup.
+    control word to enable the per-packet lookup in the FMan-global 8-byte
+    dscp_vlanpcp map (en_exthash_global_mem +0, index DSCP >> 3).
+    fman_pcd_fe_flow_add() refuses it here; F-354 admits it for the
+    verified owner port of that map.
 
 When push_tpid2 == 0 and dscp_pcp_map == false, the emitted record is 100%
 byte-identical to existing single-tag flows.
@@ -111,8 +114,8 @@ C_EDITS = [
         "\t\t      _vlan.push_tpid != 0x8100 /* ETH_P_8021Q */)) ||\n"
         "\t\t    _vlan.dscp_pcp_map) {\n"
         "\t\t\t/* F-350: unlock fe_lock before returning; dscp_pcp_map\n"
-        "\t\t\t * fails closed until the 64-entry DSCP->PCP MURAM\n"
-        "\t\t\t * table allocator is wired on cold-boot DUT1. */\n"
+        "\t\t\t * fails closed unless the FMan-global 8-byte DSCP->PCP\n"
+        "\t\t\t * map has a verified owner port. */\n"
         "\t\t\tmutex_unlock(&pcd->fe_lock);\n"
         "\t\t\treturn -EOPNOTSUPP;\n"
         "\t\t}\n",
