@@ -10,6 +10,7 @@ Design rules, hardware contracts, and scope notes for VyOS Frontier on the LS104
 | [`dpaa1-afxdp-modernization-spec.md`](dpaa1-afxdp-modernization-spec.md) | Shared DPAA1 kernel driver substrate: flavor-ops hooks, XSK-backed BMan pools, per-CPU QMan NAPI, and FMan PCD/CEETM offloads. |
 | [`vpp-dpaa1-ls1046a-spec.md`](vpp-dpaa1-ls1046a-spec.md) | VPP AF_XDP integration on LS1046A DPAA1 ports, buffer and MTU limits, thermal constraints, and kernel coexistence. |
 | [`vyview-readonly-contract.md`](vyview-readonly-contract.md) | `T-FR-U1` / `U3`: VyView read-only telemetry UI boundary, threat model, and JSON data contract. |
+| [`frontier-drop-telemetry.md`](frontier-drop-telemetry.md) | `T-FR-X5`: unified read-only drop, offload-fallback, CAAM and SFP DOM counter model behind `frontier-telemetry`. |
 
 ## FMan KeyGen, external hash, and table design
 

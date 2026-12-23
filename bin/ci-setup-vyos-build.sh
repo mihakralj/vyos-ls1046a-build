@@ -718,7 +718,10 @@ cp board/scripts/vyos-offload-fdo "$CHROOT/usr/local/bin/vyos-offload-fdo"
 cp board/scripts/vyos-offload-ask "$CHROOT/usr/local/bin/vyos-offload-ask"
 cp board/scripts/fdo-ipfix-exporter.py "$CHROOT/usr/local/bin/fdo-ipfix-exporter"
 cp board/scripts/ask-ipfix-exporter "$CHROOT/usr/local/bin/ask-ipfix-exporter"
+# T-FR-X5 read-only unified drop telemetry (specs/frontier-drop-telemetry.md).
+cp board/scripts/frontier-telemetry.py "$CHROOT/usr/local/bin/frontier-telemetry"
 chmod +x \
+  "$CHROOT/usr/local/bin/frontier-telemetry" \
   "$CHROOT/usr/local/bin/vyos-offload-fdo" \
   "$CHROOT/usr/local/bin/vyos-offload-ask" \
   "$CHROOT/usr/local/bin/pcd-snapshot" \
