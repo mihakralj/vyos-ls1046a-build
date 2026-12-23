@@ -18,8 +18,8 @@ All silicon claims below were cross-checked against qdrant (`2026-10-31` FMan mi
 - **Parity scope:** Beyond `mono-1.7.2` (removed in `mono-1.7.2`); legacy CDX 5.03.1 evidence only (`control_tx.c` `DSCP_VLANPCP_MAP_CFG`, `cdx_ehash.c:279` `ExternalHashSetDscpVlanpcpMapCfg`, `create_vlan_ins_hm()` bit 30 on `INSERT_VLAN_HDR` `0x42`).
 - **Linux owner:** VLAN netdev `egress-qos-map` (`vlan_dev_priv(dev)->egress_priority_map`) + DSCP-to-`skb->priority` (`tc skbedit` / nft `meta priority`), **not** CDX port-global state.
 - **Silicon mechanism:**
-  - `INSERT_VLAN_HDR` (`0x42`) supports a DSCP-to-PCP lookup bit (bit 30) referencing a 64-entry DSCP-indexed MURAM map per physical egress port.
-  - Because the MURAM map is per physical egress port, `fdo.ko` may enable bit 30 only when all active VLANs on that physical egress port share an identical DSCP→PCP mapping; if two VLANs on the same physical port define conflicting `egress-qos-map` tables, flows on the conflicting VLAN must fall back to software (`fallback_reason: unsupported_feature`).
+  - `INSERT_VLAN_HDR` (`0x42`) supports a DSCP-to-PCP lookup bit (bit 30) referencing an 8-entry, FMan-global MURAM map indexed by `DSCP >> 3` (`specs/w3-1-dscp-pcp-spec.md` §3).
+  - `fdo.ko` may enable bit 30 only when all active VLANs on that physical egress port share an identical DSCP→PCP mapping; if two VLANs on the same physical port define conflicting `egress-qos-map` tables, flows on the conflicting VLAN must fall back to software (`fallback_reason: unsupported_feature`).
   - Untagged egress (802.1p priority-tagged VID=0) is explicitly out of scope unless a VLAN netdev requests VID 0.
 - **Pre-implementation gate:** Capture wire PCP bits per DSCP class (EF/AF/BE) on tagged egress and verify which tag bit 30 updates on a stacked frame before touching `fdo.ko`.
 
