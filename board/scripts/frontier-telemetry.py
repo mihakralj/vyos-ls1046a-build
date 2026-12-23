@@ -8,7 +8,8 @@ existing kernel surface and emits one document as JSON or Prometheus text
 exposition. The counter model (names, units, sources, reset semantics and
 drop-reason taxonomy) is specified in specs/frontier-drop-telemetry.md.
 
-Sources: netdev sysfs statistics, /proc/net/softnet_stat,
+Sources: netdev sysfs statistics, the dpaa passive per-cause counters
+(/sys/class/net/<if>/dpaa_counters, F-353), /proc/net/softnet_stat,
 `tc -s -j qdisc show`, `devlink -s -j trap show`, the fdo genl `get-info`
 operation, CAAM controller debugfs and SFP hwmon sysfs. A missing source is
 reported as unavailable; a failing source is reported as error. Neither stops
@@ -47,7 +48,7 @@ READ_ONLY_COMMANDS: tuple[tuple[str, ...], ...] = (
 )
 COMMAND_TIMEOUT_S = 5.0
 
-SOURCES = ("netdev", "ethtool", "softnet", "tc", "devlink", "fdo", "caam", "sfp")
+SOURCES = ("netdev", "dpaa", "ethtool", "softnet", "tc", "devlink", "fdo", "caam", "sfp")
 
 # netdev sysfs statistics file -> drop reason. All are kernel u64 counters.
 NETDEV_DROP_COUNTERS: dict[str, str] = {
@@ -64,10 +65,41 @@ NETDEV_DROP_COUNTERS: dict[str, str] = {
     "tx_carrier_errors": "tx_error",
 }
 
+# /sys/class/net/<if>/dpaa_counters key -> drop reason (F-353). fmbm_* are the
+# raw 32-bit FMan BMI port registers (free-running, wrap at 2^32, count only
+# while FMBM_RSTC/FMBM_TSTC[EN] is set); the rest are dpaa per-CPU u64 sums.
+DPAA_DROP_COUNTERS: dict[str, str] = {
+    "fmbm_rbfc": "rx_frame_error",
+    "fmbm_rffc": "rx_classifier_discard",
+    "fmbm_rfdc": "rx_enqueue_reject",
+    "fmbm_rfldec": "rx_dma_error",
+    "fmbm_rodc": "rx_no_buffer",
+    "fmbm_tfdc": "tx_discard",
+    "fmbm_tfledc": "tx_discard",
+    "fmbm_tfufdc": "tx_discard",
+    "rx_err_dme": "rx_dma_error",
+    "rx_err_fpe": "rx_frame_error",
+    "rx_err_fse": "rx_frame_error",
+    "rx_err_phe": "rx_frame_error",
+    "ern_cg_tdrop": "qman_congestion",
+    "ern_fq_tdrop": "qman_congestion",
+    "ern_wred": "qman_wred",
+    "ern_err_cond": "qman_enqueue_reject",
+    "ern_early_window": "qman_enqueue_reject",
+    "ern_late_window": "qman_enqueue_reject",
+    "ern_fq_retired": "qman_enqueue_reject",
+    "ern_orp_zero": "qman_enqueue_reject",
+}
+# BMI frame counters that are not drops (FMBM_RLFC frames are truncated and
+# still enqueued).
+DPAA_FRAME_COUNTERS = ("fmbm_rfrc", "fmbm_rlfc", "fmbm_tfrc")
+DPAA_STATS_ENABLE = {"rx": "fmbm_rstc_en", "tx": "fmbm_tstc_en"}
+
 # Counters exposed only by `ethtool -S`. The dpaa get_ethtool_stats()
 # resets cgr_data.congested_jiffies/cgr_congested_count on every read, so the
-# command is never run and these stay unavailable until a passive (sysfs or
-# genl) export exists.
+# command is never run. On F-353 kernels the per-cause BMI, RX-error and ERN
+# counters come from the passive `dpaa` source instead; the congestion state
+# stays ethtool-only.
 ETHTOOL_ONLY_COUNTERS: tuple[str, ...] = (
     "rx dma error", "rx frame physical error", "rx frame size error",
     "rx header error", "qman cg_tdrop", "qman wred", "qman error cond",
@@ -78,7 +110,7 @@ ETHTOOL_ONLY_COUNTERS: tuple[str, ...] = (
 )
 ETHTOOL_UNAVAILABLE_DETAIL = (
     "not collected: dpaa ethtool -S clears its congestion counters on read; "
-    "no passive source exists for these counters"
+    "per-cause counters come from the dpaa source (dpaa_counters) when the kernel has it"
 )
 
 # fdo genl get-info fallback cause -> canonical P2 fallback reason
@@ -112,7 +144,10 @@ _SFP_ALARM_RE = re.compile(r"^(temp1|in0|curr1|power1|power2)_(lcrit|min|max|cri
 HELP: dict[str, tuple[str, str]] = {
     "frontier_drop_packets_total": ("counter", "Packets dropped, by source counter and drop reason."),
     "frontier_softnet_time_squeeze_total": ("counter", "NAPI polls that ran out of budget or time, per CPU."),
+    "frontier_port_frames_total": ("counter", "FMan BMI port frame counters that are not drops."),
+    "frontier_bmi_counters_enabled": ("gauge", "FMan BMI port statistics enable bit (FMBM_RSTC/TSTC[EN])."),
     "frontier_devlink_trap_packets_total": ("counter", "Packets hit by a devlink drop or exception trap."),
+    "frontier_devlink_trap_dropped_total": ("counter", "Packets dropped in hardware as reported by a devlink drop trap."),
     "frontier_offload_fallback_total": ("counter", "Flows declined from hardware offload, by FDO cause."),
     "frontier_offload_flows": ("gauge", "FDO hardware flow table occupancy."),
     "frontier_crypto_requests_total": ("counter", "CAAM controller performance-monitor request counters."),
@@ -207,6 +242,53 @@ def collect_netdev(root: Path, ifaces: Iterable[str] | None) -> list[dict[str, A
     return out
 
 
+def _parse_kv(text: str) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            try:
+                out[parts[0]] = int(parts[1], 0)
+            except ValueError:
+                continue
+    return out
+
+
+def collect_dpaa(root: Path, ifaces: Iterable[str] | None) -> list[dict[str, Any]]:
+    out = []
+    for ifname in _interfaces(root, ifaces):
+        text = _read_text(root / "sys/class/net" / ifname / "dpaa_counters")
+        if text is None:
+            continue
+        vals = _parse_kv(text)
+        enabled = {}
+        for direction, key in DPAA_STATS_ENABLE.items():
+            if key in vals:
+                enabled[direction] = bool(vals[key])
+                out.append(_metric("frontier_bmi_counters_enabled", int(enabled[direction]), "dpaa",
+                                   {"interface": ifname, "direction": direction}, unit="boolean"))
+
+        def counting(key: str) -> bool:
+            # A disabled BMI counter is frozen, not zero drops: do not report it.
+            if not key.startswith("fmbm_"):
+                return True
+            return enabled.get("rx" if key.startswith("fmbm_r") else "tx", False)
+
+        for key, reason in DPAA_DROP_COUNTERS.items():
+            if key in vals and counting(key):
+                out.append(_metric("frontier_drop_packets_total", vals[key], "dpaa",
+                                   {"source": "dpaa", "interface": ifname, "counter": key},
+                                   unit="packets", reason=reason,
+                                   width=32 if key.startswith("fmbm_") else 64))
+        for key in DPAA_FRAME_COUNTERS:
+            if key in vals and counting(key):
+                out.append(_metric("frontier_port_frames_total", vals[key], "dpaa",
+                                   {"interface": ifname, "counter": key}, unit="frames", width=32))
+    if not out:
+        raise SourceUnavailable("no /sys/class/net/<if>/dpaa_counters (kernel without F-353)")
+    return out
+
+
 def collect_ethtool() -> list[dict[str, Any]]:
     raise SourceUnavailable(ETHTOOL_UNAVAILABLE_DETAIL)
 
@@ -255,15 +337,20 @@ def collect_devlink(runner: Runner) -> list[dict[str, Any]]:
             ttype = trap.get("type")
             if ttype not in ("drop", "exception"):
                 continue
-            pkts = ((trap.get("stats") or {}).get("rx") or {}).get("packets")
+            rx = (trap.get("stats") or {}).get("rx") or {}
+            pkts = rx.get("packets")
             if pkts is None:
                 continue
+            labels = {"device": dev, "trap": str(trap.get("name", "")),
+                      "group": str(trap.get("group", "")), "type": ttype,
+                      "action": str(trap.get("action", ""))}
             out.append(_metric("frontier_devlink_trap_packets_total", int(pkts), "devlink",
-                               {"device": dev, "trap": str(trap.get("name", "")),
-                                "group": str(trap.get("group", "")), "type": ttype,
-                                "action": str(trap.get("action", ""))},
-                               unit="packets",
+                               labels, unit="packets",
                                reason="devlink_trap" if ttype == "drop" else "devlink_exception"))
+            # rx.dropped exists only when the driver implements trap_drop_counter_get.
+            if ttype == "drop" and rx.get("dropped") is not None:
+                out.append(_metric("frontier_devlink_trap_dropped_total", int(rx["dropped"]),
+                                   "devlink", labels, unit="packets", reason="devlink_trap"))
     if not out:
         raise SourceUnavailable("no devlink drop or exception traps registered")
     return out
@@ -372,6 +459,7 @@ def collect(root: Path = Path("/"), runner: Runner | None = run_read_only,
     run = runner if runner is not None else no_runner
     collectors: dict[str, Callable[[], list[dict[str, Any]]]] = {
         "netdev": lambda: collect_netdev(root, ifaces),
+        "dpaa": lambda: collect_dpaa(root, ifaces),
         "ethtool": collect_ethtool,
         "softnet": lambda: collect_softnet(root),
         "tc": lambda: collect_tc(run),

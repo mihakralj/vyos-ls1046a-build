@@ -63,6 +63,9 @@ DEVLINK_JSON = json.dumps({"trap": {"platform/1ae0000.ethernet": [
     {"name": "source_mac_is_multicast", "type": "drop", "generic": True,
      "action": "drop", "group": "l2_drops",
      "stats": {"rx": {"bytes": 64, "packets": 1, "dropped": 0}}},
+    {"name": "rx_out_of_buffers", "type": "drop", "generic": False,
+     "action": "drop", "group": "buffer_drops",
+     "stats": {"rx": {"bytes": 0, "packets": 0, "dropped": 21}}},
 ]}})
 
 FDO_INFO = {
@@ -80,6 +83,34 @@ FDO_INFO = {
         "hw-error": 1,
     },
 }
+
+
+DPAA_COUNTERS_ETH3 = """fmbm_rstc_en 1
+fmbm_rfrc 100000
+fmbm_rbfc 5
+fmbm_rlfc 6
+fmbm_rffc 7
+fmbm_rfdc 8
+fmbm_rfldec 0
+fmbm_rodc 4294967295
+fmbm_tstc_en 1
+fmbm_tfrc 99999
+fmbm_tfdc 9
+fmbm_tfledc 0
+fmbm_tfufdc 1
+rx_err_dme 2
+rx_err_fpe 0
+rx_err_fse 1
+rx_err_phe 0
+ern_cg_tdrop 11
+ern_wred 13
+ern_err_cond 0
+ern_early_window 0
+ern_late_window 0
+ern_fq_tdrop 3
+ern_fq_retired 0
+ern_orp_zero 0
+"""
 
 
 def _load():
@@ -115,6 +146,7 @@ def board_root(tmp_path: Path) -> Path:
             _write(base / "statistics" / name, f"{val}\n")
         if phys:
             (base / "device").mkdir(parents=True)
+    _write(root / "sys/class/net/eth3/dpaa_counters", DPAA_COUNTERS_ETH3)
     ctl = root / "sys/kernel/debug/1700000.crypto/ctl"
     for name, val in (("rq_dequeued", 42), ("ob_rq_encrypted", 20), ("ib_rq_decrypted", 22),
                       ("ob_bytes_encrypted", 2000), ("ob_bytes_protected", 2000),
@@ -201,6 +233,72 @@ def test_full_fixture_collects_every_source(board_root):
     assert _metric(doc, "frontier_sfp_rx_power_watts", sfp="sfp_xfi0")["value"] == pytest.approx(498e-6)
     assert _metric(doc, "frontier_sfp_alarm", sfp="sfp_xfi0", alarm="power2_min_alarm")["value"] == 1
     assert not [m for m in doc["metrics"] if m["labels"].get("sfp") == "cpu_thermal"]
+
+
+def test_dpaa_passive_counters_are_collected(board_root):
+    mod = _load()
+    doc = mod.collect(root=board_root, runner=_full_runner(), fdo_info=lambda: FDO_INFO)
+    assert doc["sources"]["dpaa"]["status"] == "available"
+
+    def drop(counter):
+        return _metric(doc, "frontier_drop_packets_total", source="dpaa",
+                       interface="eth3", counter=counter)
+
+    rodc = drop("fmbm_rodc")
+    assert (rodc["value"], rodc["reason"], rodc["width"]) == (4294967295, "rx_no_buffer", 32)
+    assert (drop("fmbm_rfdc")["reason"], drop("fmbm_rfdc")["value"]) == ("rx_enqueue_reject", 8)
+    assert drop("fmbm_rbfc")["reason"] == "rx_frame_error"
+    assert drop("fmbm_rffc")["reason"] == "rx_classifier_discard"
+    assert drop("fmbm_rfldec")["reason"] == "rx_dma_error"
+    assert drop("fmbm_tfufdc")["reason"] == "tx_discard"
+    ern = drop("ern_wred")
+    assert (ern["value"], ern["reason"], ern["width"]) == (13, "qman_wred", 64)
+    assert drop("ern_cg_tdrop")["reason"] == "qman_congestion"
+    assert drop("ern_orp_zero")["reason"] == "qman_enqueue_reject"
+    assert drop("rx_err_fse")["reason"] == "rx_frame_error"
+    # FMBM_RLFC frames are truncated and still enqueued: not a drop.
+    assert not [m for m in doc["metrics"] if m["labels"].get("counter") == "fmbm_rlfc"
+                and m["name"] == "frontier_drop_packets_total"]
+    assert _metric(doc, "frontier_port_frames_total", interface="eth3",
+                   counter="fmbm_rlfc")["value"] == 6
+    assert _metric(doc, "frontier_port_frames_total", interface="eth3",
+                   counter="fmbm_rfrc")["width"] == 32
+    assert _metric(doc, "frontier_bmi_counters_enabled", interface="eth3",
+                   direction="rx")["value"] == 1
+    assert not [m for m in doc["metrics"]
+                if m["source"] == "dpaa" and m["labels"].get("interface") == "eth4"]
+    text = mod.render_prometheus(doc)
+    assert ('frontier_drop_packets_total{source="dpaa",interface="eth3",'
+            'counter="fmbm_rodc",reason="rx_no_buffer"} 4294967295') in text
+
+
+def test_dpaa_source_unavailable_without_kernel_export(board_root):
+    mod = _load()
+    (board_root / "sys/class/net/eth3/dpaa_counters").unlink()
+    doc = mod.collect(root=board_root, runner=_full_runner(), fdo_info=lambda: FDO_INFO)
+    assert doc["sources"]["dpaa"]["status"] == "unavailable"
+    assert "dpaa_counters" in doc["sources"]["dpaa"]["detail"]
+
+
+def test_dpaa_disabled_bmi_counters_are_not_reported_as_zero_drops(board_root):
+    mod = _load()
+    path = board_root / "sys/class/net/eth3/dpaa_counters"
+    path.write_text(path.read_text().replace("fmbm_rstc_en 1", "fmbm_rstc_en 0"))
+    doc = mod.collect(root=board_root, runner=_full_runner(), fdo_info=lambda: FDO_INFO)
+    assert _metric(doc, "frontier_bmi_counters_enabled", interface="eth3",
+                   direction="rx")["value"] == 0
+    assert not [m for m in doc["metrics"] if m["labels"].get("counter", "").startswith("fmbm_r")]
+    assert _metric(doc, "frontier_drop_packets_total", source="dpaa", interface="eth3",
+                   counter="fmbm_tfdc")["value"] == 9
+
+
+def test_devlink_drop_trap_hardware_counter(board_root):
+    mod = _load()
+    doc = mod.collect(root=board_root, runner=_full_runner(), fdo_info=lambda: FDO_INFO)
+    m = _metric(doc, "frontier_devlink_trap_dropped_total", trap="rx_out_of_buffers")
+    assert (m["value"], m["labels"]["group"], m["reason"]) == (21, "buffer_drops", "devlink_trap")
+    assert not [x for x in doc["metrics"] if x["name"] == "frontier_devlink_trap_dropped_total"
+                and x["labels"]["trap"] == "ttl_value_is_too_small"]
 
 
 def test_empty_root_reports_unavailable_without_crashing(tmp_path):
