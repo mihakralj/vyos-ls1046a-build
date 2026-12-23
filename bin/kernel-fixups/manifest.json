@@ -148,9 +148,10 @@
     "F_349.py": "drivers/net/bonding/bond_main.c: implement bond_fill_forward_path() (.ndo_fill_forward_path) resolving active TX slaves under RCU for active-backup, 802.3ad LACP, balance-xor, and balance-rr so nf_flow_table offloads flows over Linux bond interfaces.",
     "F_350.py": "fman_pcd.h, fman_pcd.c (W3-1/W3-2): add vlan_push_tci2/vlan_push_tpid2 (2-tag QinQ INSERT_VLAN_HDR 0x42 with inner C-tag first and outer S-tag carrying inner TPID, refusing PPPoE-over-QinQ) and dscp_pcp_map (bit 30 of INSERT_VLAN_HDR control word). Byte-identical when unused.",
     "F_351.py": "dpaa_eth.c (T-FR-X3): harden tc-flower / nft ingress flags offload static ACL drop — fix inverted IPv6 exact-mask check, reject unsupported dissector used_keys and control flags, require exact TCP/UDP ports, widen cookie_lo to 64-bit unsigned long cookie, and handle FLOW_CLS_STATS.",
-    "F_352.py": "FMan PCD: allocate reserved FMPL profiles 240-247 for per-port ehash-MISS policing. Install and verify the F-332 RSS continuation and profile before publishing root/class rows. Failed same-slot commits clear only the matching PMR window and leave the slot uncertain/unreinstallable; retirement preserves another profile's PMR mapping. After detach, wait for RX idle and retire the profile before releasing the RSS scheme. Production enable remains gated."
+    "F_352.py": "FMan PCD: allocate reserved FMPL profiles 240-247 for per-port ehash-MISS policing. Install and verify the F-332 RSS continuation and profile before publishing root/class rows. Failed same-slot commits clear only the matching PMR window and leave the slot uncertain/unreinstallable; retirement preserves another profile's PMR mapping. After detach, wait for RX idle and retire the profile before releasing the RSS scheme. Production enable remains gated.",
+    "F_353.py": "fman_port.h, fman_port.c, dpaa_eth_sysfs.c: add FMBM_RSTC/FMBM_TSTC[EN] to the F-345 BMI snapshot and a 0444 /sys/class/net/<if>/dpaa_counters attribute printing the free-running BMI port counters and dpaa per-CPU RX-error/ERN sums with no register write, QMan command or driver state reset. Host check: tests/test_f353_dpaa_counters.py."
   },
-  "count": 139,
+  "count": 140,
   "count_note": "Total *.py in bin/kernel-fixups/ (active + mutate.py helper). test-fixups.sh check[5] asserts this equals the file count on disk.",
   "dormant": {},
   "removed_dead": [

@@ -3323,6 +3323,9 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # F-352: arm-time per-port PLCR ehash-MISS policing with RSS continuation.
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_352.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_f352_punt_plcr.py" "$(pwd)" 2>&1
+    # F-353: passive dpaa per-cause drop counters (/sys/class/net/<if>/dpaa_counters).
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_353.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_f353_dpaa_counters.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-f332-miss-rss.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_workspace_disarm,fman_arm_table,fman_kg_arm_order 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fe-stats-lock.py" "$(pwd)" 2>&1
