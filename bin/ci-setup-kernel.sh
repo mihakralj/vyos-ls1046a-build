@@ -3326,6 +3326,10 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # F-353: passive dpaa per-cause drop counters (/sys/class/net/<if>/dpaa_counters).
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_353.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_f353_dpaa_counters.py" "$(pwd)" 2>&1
+    # F-356: W4-2 opt-in FE workspace recovery from the owned allocation
+    # (default off: F-291 cold-boot refusal).
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_356.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/bin/test-fman-port-recover.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-f332-miss-rss.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_workspace_disarm,fman_arm_table,fman_kg_arm_order 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fe-stats-lock.py" "$(pwd)" 2>&1
