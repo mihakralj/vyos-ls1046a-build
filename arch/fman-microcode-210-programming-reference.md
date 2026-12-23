@@ -1351,15 +1351,22 @@ this project's own code:
 - `struct en_exthash_bucket { uint64_t h; uint64_t pad; }` — **16 bytes**,
   bit-for-bit identical to this project's own `FMAN_EHASH_BUCKET_SIZE = 16`
   / `{u64 h; u64 pad}`.
-- `struct en_exthash_node` (the DDR descriptor at `table_base`, the
+- `struct en_exthash_node` (the root AD the eHash lookup reads, the
   `#ifdef EXCLUDE_FMAN_IPR_OFFLOAD` variant — matching this board's
-  configuration): word0 = `table_base_hi:16 | hash_bytes_offset:2 |
-  reserved:6 | key_size:6 | miss_action_type:2`; word1 = `table_base_lo`
-  (plain 32-bit); word2 = `global_mem_offset:12 | hash_mask_bits:4 |
-  int_buf_pool_addr:16`; word3 = `nia`/`fqid` union. This project's own
-  `fman_pcd_ehash_encode_node()` (patch 0125, extended by F-143) produces
-  **exactly this encoding, bit position for bit position**, across all four
-  words — already correct, already board-tested.
+  configuration). The board-proven layout is the one
+  `fman_pcd_fe_enter_write_vendor_node()` writes and MURAM reads back
+  (eth4 root AD `b2400000 f7080000 04c1080f 00000300`), as 32-bit words
+  stored big-endian: word0 = `miss_action_type:2 (2 = ENQUE) | key_size:6 |
+  4:4 | hash_shift:4 | reserved:8 | table_base_hi:8`; word1 =
+  `table_base_lo` (plain 32-bit); word2 = `int_buf_pool_addr:16 |
+  global_mem_offset:12 | hash_mask_bits:4` (`global_mem_offset = 0x80`,
+  so `en_exthash_global_mem` sits at `int_buf + 0x8000`); word3 =
+  `nia`/`fqid` union. The DDR template built by
+  `fman_pcd_ehash_encode_node()` (patch 0122) did **not** match: it put
+  `hash_mask_bits` in word2 `[15:12]` and `global_mem_offset` in `[11:0]`
+  and left word0 without the miss type. The template is only printed by
+  debugfs `fe_ehash` (copying it into DDR bucket 0 was the F-143 DMA bus
+  error that F-263 removed); F-354 makes it emit the live layout above.
 - `struct en_ehash_entry`: `flags:16 | next_entry_hi:16 | next_entry_lo:32`
   then `key[]` — matches this project's existing flow-record header exactly
   (already noted correct in the original §10.2a below, before this

@@ -1,6 +1,6 @@
 # W3-1 (`G12` / `#21`): DSCP→PCP Offload Contract & Pre-Silicon Gate
 
-**Status: Host compiler, conflict-resolution model, and wire-test vectors implemented; silicon MURAM map write gated on cold-boot wire-PCP capture.**
+**Status: Owner map, MURAM write/readback/replay, flow gating and `fdo.ko` owner-port check implemented (F-354), default off; cold-boot board proof (§3.5) pending.**
 
 ## 1. Silicon Mechanism & Linux Ownership
 
@@ -51,16 +51,26 @@ flowchart LR
 - **Lifetime is the FE internal-buffer block.** The block is freed by `fman_pcd_ehash_int_buf_put()` when the last eHash table is destroyed and re-zeroed on the next `fman_pcd_ehash_int_buf_get()`. The map must therefore be kept as a software shadow in `struct fman_pcd` and replayed on every `int_buf_get`, exactly as F-328 replays `fe_dscp_map[]` for the DSCP→FQID table.
 - **Write discipline:** write only bytes `+0x00..+0x07` with byte stores; never touch `+0x08` onward (SEC failure counters owned by the microcode); serialize under `pcd->fe_lock`, the lock that already guards `fe_int_buf_*`.
 
-### 3.4 Required change to F-350 and fdo.ko (not implemented)
+### 3.4 Change to F-350 and fdo.ko (implemented by F-354)
 
 - `fman_pcd_fe_flow_add` keeps returning `-EOPNOTSUPP` for `dscp_pcp_map` unless all of the following hold, and otherwise fails closed: the FE internal-buffer block is live; a DSCP→PCP owner port is registered on this FMan; the flow's physical egress port is that owner; and the shadow has been written and read back equal.
 - A new owner API in `fman_pcd.c` (`set`/`clear` of an 8-byte map for one port) replaces the "allocator": set refuses a second owner (`-EBUSY`), validates each entry `<= 7` (`-EINVAL`), writes the shadow, writes the 8 MURAM bytes, reads them back with `ioread8` and compares (`-EIO` and shadow cleared on mismatch). Clear and port teardown zero the bytes, clear the owner, and must first remove or downgrade every live flow with bit 30 (flows keep a stale enable otherwise).
 - `fdo.ko`'s current check (`fdo_vlan_port_dscp_pcp_homogeneous`) is necessary but not sufficient: it compares sibling VLAN `egress-qos-map` tables on one physical port, while the hardware table is FMan-wide and indexed by DSCP group. It must additionally require that the flow's egress port is the FMan owner and that the operator-supplied DSCP→PCP map is constant within each group of 8.
-- Defaults stay off: `fdo.dscp_pcp_offload=0`, and F-350 stays fail-closed until operator approval of §3.6 and the board proof below.
+- Defaults stay off: `fdo.dscp_pcp_offload=0`, and no owner is registered at boot, so every `dscp_pcp_map` flow keeps failing closed until an operator registers an owner and the board proof below passes.
+
+Implementation (`bin/kernel-fixups/F_354.py`, `fdo_flow_offload.c`):
+
+- `struct fman_pcd` holds `fe_pcp_map[8]`, `fe_pcp_owner` (hw port id, 0 = none), `fe_pcp_usable` and `fe_pcp_verified`. `fman_pcd_ehash_int_buf_get()` replays the shadow right after F-328's DSCP→FQID replay; `fman_pcd_ehash_int_buf_put()` clears `fe_pcp_verified` when the block is freed.
+- Writes are eight `iowrite8` stores to `fe_int_buf_off + 0x8000 + 0..7` followed by eight `ioread8` compares; `+0x08` onward is never written. Unowned or unusable maps publish zeros.
+- `fman_pcd_dscp_pcp_map_set(fm, port, map, n)` accepts `n = 8` (one PCP per DSCP group) or `n = 64` (per DSCP). A 64-entry map that is not constant within each group of 8 registers the owner as unusable: the bytes stay zero and `fman_pcd_dscp_pcp_port_state()` returns `-EOPNOTSUPP` so `fdo.ko` keeps that port's VLAN-push flows in software. A second owner gets `-EBUSY`; a same-owner update to an unusable map is refused with `-EBUSY` while any record with bit 30 is installed. On `-EIO` with no bit-30 records the shadow and owner are cleared.
+- `fman_pcd_dscp_pcp_map_clear(fm, port)` returns `-ENOENT` for a non-owner and `-EBUSY` while any live or quarantined record carries bit 30 (tracked per flow), then zeroes the shadow and MURAM bytes. The owner registration is operator configuration and survives port disarm and table destroy, like F-328's shadow; it is replayed on the next internal-buffer init.
+- `fman_pcd_fe_flow_add()` admits `dscp_pcp_map` only for a single-tag PUSH flow whose `action->dscp_pcp_port` equals the owner, with the internal buffer live, the map usable and the readback verified. 2-tag (QinQ) pushes with bit 30 stay refused until §3.5 step 5 settles which tag the microcode rewrites.
+- `fdo.ko`, with `dscp_pcp_offload=1` and a VLAN push: resolves the egress physical port's BMI id, queries `fman_pcd_dscp_pcp_port_state()`, and sets bit 30 plus `dscp_pcp_port` only for the owner (still requiring sibling `egress-qos-map` homogeneity). A non-owner port offloads without bit 30, exactly as with the gate off; an unusable owner map or a non-homogeneous owner port falls back with `unsupported_feature`.
+- Operator interface: debugfs `/sys/kernel/debug/fman_pcd/<fman-id>/fe_pcp_map`, write `set <port> <8 or 64 PCPs>` or `clear <port>`; reading it, or `fe_ehash`, prints the owner, flags, shadow and the live `dscp_vlanpcp` and following 8 SEC bytes.
 
 ### 3.5 Cold-board proof sequence (device A, cold boot, operator-run)
 
-1. Cold boot; record `int_buf ... off=` from `/sys/kernel/debug/fman_pcd/<fman-id>/fe_ehash` and the 8 map bytes at `off + 0x8000` (a read-only `fe_ehash` line printing them and the following 8 SEC-counter bytes is part of the implementation; no such dump exists today). Expect the map all zero and keep the SEC bytes as a baseline.
+1. Cold boot; record `int_buf ... off=` from `/sys/kernel/debug/fman_pcd/<fman-id>/fe_ehash` and the 8 map bytes at `off + 0x8000` (the `pcp_map` lines of `fe_ehash` or `fe_pcp_map` print them and the following 8 SEC-counter bytes). Expect the map all zero and keep the SEC bytes as a baseline.
 2. With `dscp_pcp_offload=0`, offload one tagged flow on `eth4.20` and confirm the record's `0x42` control word has bit 30 clear and is byte-identical to the pre-change record.
 3. Register the owner map for `eth4` with distinct groups (for example group 5 → 5, group 4 → 4, group 3 → 3, group 2 → 2, group 0 → 0, others → 1); read back the 8 bytes and confirm the SEC counter bytes are unchanged.
 4. Enable `dscp_pcp_offload=1`, offload one flow per class (EF `46`, AF41 `34`, AF31 `26`, AF21 `18`, BE `0`) a few packets each, and capture wire PCP on the generator. Also send CS4 `32` to prove the group-of-8 index (expected PCP equal to AF41's group).
@@ -77,10 +87,11 @@ flowchart LR
 - LS1046A DPAA RM §5.12.10.8 and §5.12.10.8.1 (pp. 1047-1048): HMCD `0x0B` and the 32-byte `IP_DSCP_to_VPri_Table`, outer-most tag only; a separate mechanism.
 - Vendor VLAN record oracle (qdrant, routed VLAN on the vendor board): `0x42` control word `0x01048670`, bit 30 clear; no live vendor capture of bit 30 exists.
 - Not verified: the microcode's actual index expression and which tag it rewrites in a 2-tag insert; both are source-comment or untested claims until step 4 and step 5 of §3.5 pass on silicon.
-- Inconsistency to resolve separately: `fman_pcd_ehash_encode_node()` places `global_mem_offset` in bits `[11:0]` and `hash_mask_bits` in `[15:12]` of the DDR template, while the live root AD and the vendor little-endian bitfield order place `hash_mask_bits` in `[3:0]` and `global_mem_offset` in `[15:4]`. Both encode offset `0x80`; only the live root AD layout is board-exercised.
+- Resolved inconsistency: `fman_pcd_ehash_encode_node()` placed `global_mem_offset` in bits `[11:0]` and `hash_mask_bits` in `[15:12]` of its template word 2 (and omitted the word 0 miss type), while the live root AD and the vendor little-endian bitfield order place `hash_mask_bits` in `[3:0]` and `global_mem_offset` in `[15:4]`. The template is only printed by debugfs `fe_ehash` and is never written to hardware, so no flow was affected; F-354 makes it emit the board-proven root AD layout (host check against the live eth4 dump `b2400000 f7080000 04c1080f`).
 
-### 3.7 Open decisions
+### 3.7 Decisions (approved)
 
-1. **Source of the 8-entry map.** Linux has no kernel object for DSCP→PCP: `egress-qos-map` maps `skb->priority`, and DSCP→priority lives in tc or nft rules that `fdo.ko` cannot read. Options: (a) an explicit operator map per FMan (module parameter or debugfs, owner port plus 8 PCPs), with VyOS CLI wiring later; (b) derive it from `egress-qos-map` assuming priority equals DSCP class selector. Recommendation: (a), because (b) silently disagrees with the software path whenever the operator's DSCP→priority rule is not the class selector.
-2. **Owner semantics.** Options: (a) vendor single owner port per FMan; (b) allow several ports when their maps are byte-identical. Recommendation: (a) first; (b) adds refcounting with no proven user.
-3. **Group-of-8 granularity.** Linux can express per-DSCP PCPs the hardware cannot. Recommendation: fail closed to software (`unsupported_feature`) for any flow on the owner port when the configured map is not constant within a group, rather than approximating.
+1. **Source of the 8-entry map:** an explicit operator map per FMan (owner port plus 8 PCPs, or 64 per-DSCP PCPs folded by group) through debugfs `fe_pcp_map` and the exported `fman_pcd_dscp_pcp_map_set()`; VyOS CLI wiring comes later. The map is not derived from `egress-qos-map`, because that silently disagrees with the software path whenever the operator's DSCP→priority rule is not the class selector.
+2. **Owner semantics:** the vendor model, a single owner port per FMan; other ports never set bit 30 and a second owner registration gets `-EBUSY`.
+3. **Group-of-8 granularity:** a map that is not constant within a DSCP group of 8 is not approximated; flows on the owner port fail closed to software (`unsupported_feature`).
+4. **Default:** off (`fdo.dscp_pcp_offload=0`, no owner registered).

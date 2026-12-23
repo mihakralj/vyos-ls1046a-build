@@ -142,7 +142,7 @@ archived runs (P0-7 live capture stays open).
 | `W2-3` | Short non-IP bridge frames de-risk (*beyond parity*: vendor keeps non-IP EtherTypes in software) | Bridge restricted to v4/v6 | Cold-boot sacrificial-port gate (1 EtherType at a time, pings first); unblocks `W3-4` |
 | `W2-4` | 10G remote-carrier bridge invalidation | Rig lacks automated carrier drop | Drive switch port shutdown or SFP pull; verify record retirement or document rig limit |
 | `W2-5` (`T-M6-FR`) | Fragment handling software policy | Spec (`specs/w2-5-fragment-policy.md`) & A11 host suite landed | Run A11 software fragment battery live on engaged device A ports |
-| `W3-1` (`G12`) | DSCP→PCP offload (`specs/w3-1-dscp-pcp-spec.md`) (*beyond parity*: removed from vendor `mono-1.7.x`) | Spec, host tests, `F_350.py` (`0x42` bit 30, fail-closed until MURAM map wired), and `fdo.ko` opt-in homogeneity check landed | Operator decisions in spec §3.7, FMan-global 8-byte map owner API (no allocator; spec §3), cold-device A wire-PCP capture |
+| `W3-1` (`G12`) | DSCP→PCP offload (`specs/w3-1-dscp-pcp-spec.md`) (*beyond parity*: removed from vendor `mono-1.7.x`) | Spec with approved decisions (§3.7), host tests, `F_350.py` (`0x42` bit 30), `F_354.py` FMan-global 8-byte map owner API (shadow + replay, byte readback, single owner port) and `fdo.ko` owner-port + homogeneity check landed; default off | Cold-device A board proof (spec §3.5): map readback, wire PCP per class, 2-tag behaviour, replay after table recreate |
 | `W3-2b` (`G12`) | 802.1ad S-tag (*beyond parity*: vendor declines 802.1ad) | Shares `W3-2a` code | After `W3-2a`: cold-device A `FMPR_PxCTPID` (`0x88A8`) + G4 `VLAN1`/`VLAN2` key extraction; routed then bridged 802.1ad |
 | `W3-4` | PPPoE-session bridging (`specs/w3-4-pppoe-bridge-and-relay.md`) (*beyond parity*: vendor keeps session frames in software) | PPPoE relay (`0x45`) closed as no-go; `0x8864` bridging landed behind `fdo.bridge_pppoe_session=0` | Pass `W2-3`, then cold-device A `bridge_pppoe_session=1` lifecycle gate |
 | `W4-1` | `T-M6-DISPATCH` 24 h combined soak | Individual classes verified | 24 h routed + VLAN + PPPoE + bridge + ESP soak; flat MURAM/FQ/BMan; S1→S0 `pcd-snapshot diff` byte-exact |
@@ -197,7 +197,7 @@ DUT2 passed the P1 matrix, `fdo-check`, the G1 host gate and all 20
 | **No production CPU punt policer (`W3-7`)** | Only the SEC path is policed (`F-344`). The gated F-352 candidate covers ehash misses, not parser-direct punts; cold verification and devlink control remain open |
 | **VPP ZC refill under flood & MTU `>1766`** | Refill freeze tracked in `VPP-AFXDP-ZC-FULLSPEED.md` (`T-OA-E1`–`E3`); `vyos-1x-069` MTU guard awaiting device B check |
 | **Short non-IP bridge frames & 10G remote-carrier drop** | Bridge restricted to v4/v6 until `W2-3`; carrier invalidation awaiting `W2-4` |
-| **`W3-1` DSCP→PCP map has no owner API** | `F_350.py` fails closed (`-EOPNOTSUPP`) on `dscp_pcp_map=true`; the map is 8 bytes at `fe_int_buf_off + 0x8000`, FMan-global, already reserved, and needs a single-owner write/readback/replay path (`specs/w3-1-dscp-pcp-spec.md` §3) before cold device A proof |
+| **`W3-1` DSCP→PCP map unproven on silicon** | `F_354.py` owns the 8-byte FMan-global map at `fe_int_buf_off + 0x8000` (single owner port, byte write/readback, replay on internal-buffer init); the `DSCP >> 3` index and the 2-tag rewrite target are vendor-source facts not yet captured on a cold device A (`specs/w3-1-dscp-pcp-spec.md` §3.5); QinQ with bit 30 stays refused |
 
 ---
 
@@ -285,7 +285,7 @@ and findings overlap. Do not treat either count as evidence for a newer SHA.
 1. **Immediate board & release gates:** Finish `rolling` → `main` qualification (`T-OA-A5`/`B6`/`D1`/`D2`/`D5`/`G1`), `P0-4` 9k RX FIFO A/B, and already-coded board checks (`vyos-1x-069` VPP MTU, `T-FR-PQ1`–`PQ4`, `T-FR-X3` `nft ingress flags offload`, `T-FR-X4` `show system acceleration`, `W2-5` A11 fragment battery).
 2. **`trixie` & VPP 26.10 qualification:** `TX-1`–`TX-4` → `T-FR-V1`–`V3` & `T-OA-E1`–`E3` (VPP 26.10 P2–P7) → `TX-5`/`TX-7`/`TX-8`/`TX-10` initial `-trixie` publish → Linux `7.4` final (`TX-6`, `T-FR-C5`, `Q3`, `N1`–`N4`).
 3. **Vendor parity and reliability:** With `W2-6` (P1) closed on both channels, qualify the gated `W3-7` punt policer (P2) and opt-in `W3-2a` 802.1Q-in-802.1Q (P3) on cold silicon. Then `W1-8` ESP transport mode → `W3-3` 6in4/4in6 → `W3-5` multicast → `W4-2`/`W4-3` recovery. `W3-6` transit tunnels (P7) stay deferred and do not hold up recovery. Run alongside: `T-OA-D4` 60-cycle WGFP post-`F-338` soak, parity evidence (`W2-1` PPPoE 10k soak, `W2-2` B7b, scale/CPS, 64 B/IMIX), `W2-4`, IPsec `§2g` VTI outbound steering, and `W4-1` 24 h soak.
-4. **Beyond-parity silicon:** `W3-1` DSCP→PCP map owner API, `W3-2b` 802.1ad, `W2-3` non-IP de-risk → `W3-4` PPPoE-session bridging.
+4. **Beyond-parity silicon:** `W3-1` DSCP→PCP cold-board proof, `W3-2b` 802.1ad, `W2-3` non-IP de-risk → `W3-4` PPPoE-session bridging.
 5. **New feature programs:** Tailscale + Headscale (`TAILSCALE-HEADSCALE-WGFP-PLAN.md`), VyView panels (`T-FR-U2`/`U3`), DNS RPZ qualification (`DNS-FORWARDING-FILTERING-PLAN.md`), `T-FR-X1`/`X2`/`X5`–`X16` differentiators, and first non-LS1046A board port (`T-FR-P3`).
 
 ---

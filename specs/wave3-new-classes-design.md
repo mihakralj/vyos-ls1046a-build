@@ -21,7 +21,8 @@ All silicon claims below were cross-checked against qdrant (`2026-10-31` FMan mi
   - `INSERT_VLAN_HDR` (`0x42`) supports a DSCP-to-PCP lookup bit (bit 30) referencing an 8-entry, FMan-global MURAM map indexed by `DSCP >> 3` (`specs/w3-1-dscp-pcp-spec.md` §3).
   - `fdo.ko` may enable bit 30 only when all active VLANs on that physical egress port share an identical DSCP→PCP mapping; if two VLANs on the same physical port define conflicting `egress-qos-map` tables, flows on the conflicting VLAN must fall back to software (`fallback_reason: unsupported_feature`).
   - Untagged egress (802.1p priority-tagged VID=0) is explicitly out of scope unless a VLAN netdev requests VID 0.
-- **Pre-implementation gate:** Capture wire PCP bits per DSCP class (EF/AF/BE) on tagged egress and verify which tag bit 30 updates on a stacked frame before touching `fdo.ko`.
+- **Status:** implemented default-off as an operator-owned map with a single owner port per FMan (`F-354`, spec §3.4, §3.7).
+- **Board gate:** capture wire PCP bits per DSCP class (EF/AF/BE) on tagged egress and verify which tag bit 30 updates on a stacked frame before enabling it on a production image; QinQ with bit 30 stays refused until then.
 
 ---
 
