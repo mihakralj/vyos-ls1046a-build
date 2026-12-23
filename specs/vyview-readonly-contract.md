@@ -30,6 +30,7 @@ Binding invariants (`plans/FDO-MASTER-PLAN.md` §2.1, §4.10 Workstream U):
 | IPsec SA, rekey & offload status | `swanctl --list-sas` + `ip -s xfrm state` (keys stripped) + `fdo` IPsec stats | Zero raw key material |
 | WireGuard & WGFP status | `wg show` (private keys omitted) + WGFP counters | Shows PSK configured boolean, never PSK value |
 | QoS CEETM drops & shaping | `tc -s qdisc` / `tc -s class` | Read-only stats |
+| Unified drops, offload fallbacks, CAAM faults, SFP DOM (`T-FR-X5`) | `frontier-telemetry --format json` (schema `frontier-telemetry/v1`, `specs/frontier-drop-telemetry.md`) | Per-source `available`/`unavailable`/`error`; offloaded CEETM drops appear only in netdev `tx_fifo_errors`, not qdisc software stats; `ethtool -S` is never run (dpaa stats read clears counters), so QMan/BMI per-cause drops are `unavailable` |
 | Platform health, versions & PQ status | `.release-manifest.json` (`crypto_inventory`, kernel/package versions), `fdo-check`, thermal/fan sysfs | Read-only |
 
 ## 4. T-FR-U3 Per-Feature Acceptance Checklist
