@@ -1,6 +1,6 @@
 # W1-8: ESP Transport-Mode Offload Specification
 
-W1-8 adds ESP transport mode to the CAAM packet offload. Tunnel mode (W1-1 to W1-7) is unchanged. `fdo_xfrm_params()` admits only `XFRM_MODE_TUNNEL` today (`kernel/fdo/oot-modules/fdo/fdo_xfrm.c:66`). The held prototype (commit `76ac54e3`) adds the policy gate and the per-frame override encoder. This document defines the three parts it left undefined: the PDB layout and flags, the per-frame override, and the inbound finish.
+W1-8 adds ESP transport mode to the CAAM packet offload. Tunnel mode (W1-1 to W1-7) is unchanged. The prototype (commit `76ac54e3`) added the policy gate behind the `ipsec_transport` module parameter and the per-frame override encoder. This document defines the three parts it left undefined: the PDB layout and flags, the per-frame override, and the inbound finish. They are implemented as decided in section 5 and stay off by default; section 6 lists the board proof still required.
 
 ## 1. Scope
 
@@ -13,6 +13,7 @@ W1-8 adds ESP transport mode to the CAAM packet offload. Tunnel mode (W1-1 to W1
   - GMAC and CCM, as in tunnel mode;
   - an IPv6 extension-header chain longer than `FDO_XFRM_TRS_HDR_MAX` (128 B);
   - IPv4 or IPv6 frames whose NH offset cannot be encoded (3.1).
+- Refused per frame on an offloaded SA, counted by XFRM (`XfrmOutStateProtoError`, `XfrmInStateProtoError`) and dropped until K2 passes: IPv4 headers with options and IPv6 headers with extension headers (T2).
 
 ## 2. Shared descriptor and PDB
 
@@ -47,7 +48,7 @@ Word 0 is `HMO(4) | IP Header Length(12) | NH Offset(8) | Options(8)`:
 
 - `Tun/Trsp` is 0. `AOFL` is valid only with `OUT_FMT=1` and needs SEC era 5.3 or later; LS1046A is era 8.
 - Words 1–2 are cipher-specific, word 3 is the ESN, word 4 the sequence number, and words 5–8 the scorecard.
-- The 128-entry window exists only in the ESP Tunnel protocol, so the transport gate keeps the prototype's limit of 64 (vendor `cdx_ipsec_backend.h:20-40`, `cdx_dpa_ipsec.c:1340-1365`). Known-answer test K3 checks this on silicon.
+- Table 9-9 lists ARS `10` (128 entries), but the vendor never uses it on the legacy protocol, so the transport gate keeps the prototype's limit of 64 (vendor `cdx_ipsec_backend.h:20-40`, `cdx_dpa_ipsec.c:1340-1365`). Known-answer test K3 settles this on silicon (T4).
 - `ESP_PDBOPTS_TECN` (the tunnel decap's bit 5) must not be set: in the legacy layout bit 5 is `CKSM`.
 - This is the vendor decap PDB (`cdx_dpa_ipsec.c:1470-1478`).
 
@@ -123,14 +124,27 @@ sequenceDiagram
 
 These are unchanged from tunnel mode: SEC owns the outbound sequence number in the PDB, and the existing `xdo_dev_state_advance_esn` and stats hooks apply. Rekey and delete use the existing SA retirement (`fdo_xfrm_state_delete`).
 
-## 5. Open decisions
+## 5. Decisions (approved)
 
-- **T1. Output format.** Recommendation: `OUT_FMT=1` with `AOFL`, `CKSM` for IPv4 (vendor-proven, and it gives the in-place finish of 4.2). `OUT_FMT=0` would keep ESP header, IV and trailer in place and need a software memmove plus trailer parsing.
-- **T2. IPv6 extension headers and IPv4 options.** Recommendation: support them with a per-frame `DPOVRD` from day one, gated on K2. Until K2 passes, `caam_esp_output()`/`caam_esp_input()` return `-EOPNOTSUPP` for a frame whose header is not the default length, and the frame is counted and dropped. It is never sent with a wrong offset. Per-frame fallback to software ESP is not possible once the SA is offloaded, so a deployment that needs these headers keeps the SA in software until K2 passes.
-- **T3. S/G versus memmove on outbound.** Recommendation: S/G input. Use memmove only if adding S/G to `esp_submit()` proves costlier than one header copy and K4 passes.
-- **T4. Replay window 128.** Recommendation: refuse in transport, as the prototype does, unless K3 shows the legacy protocol accepts ARS `10`.
+- **T1. Output format.** `OUT_FMT=1` with `AOFL`, and `CKSM` for IPv4 (vendor-proven, and it gives the in-place finish of 4.2). `OUT_FMT=0` would keep ESP header, IV and trailer in place and need a software memmove plus trailer parsing.
+- **T2. IPv6 extension headers and IPv4 options.** Supported later with a per-frame `DPOVRD`, gated on K2. Until K2 passes, `caam_esp_output()`/`caam_esp_input()` return `-EOPNOTSUPP` for a frame whose header is not the default length, and the frame is counted and dropped. It is never sent with a wrong offset. Per-frame fallback to software ESP is not possible once the SA is offloaded, so a deployment that needs these headers keeps the SA in software until K2 passes.
+- **T3. S/G versus memmove on outbound.** S/G input: a two-entry table in the job, header then payload. K4 is not needed.
+- **T4. Replay window 128.** Refused in transport, as in the prototype, unless K3 shows the legacy protocol accepts ARS `10`.
 
 None of these writes MURAM or touches FMan. All are CAAM descriptor and skb-layout choices.
+
+### 5.1 Implementation
+
+- `include/soc/fsl/caam_esp.h`: `caam_esp_params.transport` and `CAAM_ESP_TRANSPORT`, which switches the `fdo.ko` gate on at build time. Loading `fdo.ko` with `ipsec_transport=1` still opts in at run time.
+- `drivers/crypto/caam/esp_sa.c`:
+  - `esp_check()` refuses NAT-T, an FMan queue, a family mismatch and an inbound window of 128.
+  - `esp_build_encap()`/`esp_build_decap()` write the PDBs of 2.1 and 2.2.
+  - `esp_build_tail()` selects `OP_PCLID_IPSEC`.
+  - `esp_trs_output()`/`esp_trs_submit()` run the S/G job of 4.1, and `esp_trs_input()` runs the in-place job of 4.2.
+- `tests/ipsec_substrate.py`:
+  - Hashes every tunnel descriptor the builder makes against a golden value taken before transport existed.
+  - Checks the transport descriptors for every suite, IPv4 and IPv6, and with and without ESN.
+  - Runs transport packets through a model SEC, both ways, including the refusals and the error completions.
 
 ## 6. Board proof required
 
