@@ -47,11 +47,11 @@ module_param_named(ipsec_ccm_test, fdo_ipsec_ccm_test, bool, 0644);
 MODULE_PARM_DESC(ipsec_ccm_test, "Allow rfc4309(ccm(aes)) IPsec offload (test only)");
 
 /*
- * W1-8: ESP transport mode, off by default. esp_sa.c builds the ESP Tunnel
- * protocol's PDB only; a transport SA run on it would leave every frame
- * encrypted wrong. soc/fsl/caam_esp.h is to define CAAM_ESP_TRANSPORT once it
- * builds the ESP Transport (PROTID 01h) PDBs and takes the per-frame DPOVRD of
- * fdo_xfrm_trs_dpovrd(); until then transport SAs stay in software.
+ * W1-8: ESP transport mode, off by default. soc/fsl/caam_esp.h defines
+ * CAAM_ESP_TRANSPORT when esp_sa.c builds the legacy IPsec (PROTID 01h) PDBs.
+ * Those cover IP headers without IPv4 options or IPv6 extension headers; the
+ * CAAM driver refuses other frames, and XFRM counts and drops them, until the
+ * NH-offset unit of fdo_xfrm_trs_dpovrd() is proven on silicon.
  */
 static bool fdo_ipsec_transport;
 module_param_named(ipsec_transport, fdo_ipsec_transport, bool, 0444);
@@ -72,7 +72,7 @@ static bool fdo_xfrm_transport_on(void)
  * Which XFRM modes the SEC runs. Tunnel: as before. Transport (only when
  * @transport): the inner family is the outer one, no NAT-T (the SEC builds
  * the UDP header on its tunnel protocol only), no AF_UNSPEC selector, and an
- * inbound window the legacy protocol keeps: it has no 128-entry ARS.
+ * inbound window of at most 64: ARS 128 on the legacy protocol is unproven.
  */
 int fdo_xfrm_mode_check(const struct xfrm_state *x, bool transport)
 {
