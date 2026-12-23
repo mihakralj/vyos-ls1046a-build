@@ -1,7 +1,12 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 Miha Kralj -->
 
 # Contributing
+
+Contributions are accepted under the license of the file they change. New
+project-owned files and changes to files with no SPDX identifier are licensed
+under `GPL-2.0-or-later`, the project license (see [LICENSING.md](LICENSING.md)).
+New kernel files use `GPL-2.0-only`, following the Linux kernel rules.
 
 Before contributing, check the relevant file's license and preserve existing
 copyright and attribution notices. A file's directory does not necessarily

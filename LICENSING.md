@@ -1,14 +1,41 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 Miha Kralj -->
 
 # Licensing and provenance
 
-This repository contains independently licensed components, imports and patches.
-The [root Apache-2.0 license](LICENSE) remains in place: the previous README
-declared it for build scripts, patches and documentation while recognizing
-separate upstream licenses. This clarification does not revoke prior grants
-or replace any applicable third-party license. The applicable terms for a
-particular file depend on its origin, notices, contributions and history.
+## Project license
+
+VyOS Frontier is licensed under the GNU General Public License, version 2 or
+(at your option) any later version (`GPL-2.0-or-later`). The full text is in
+[LICENSE](LICENSE). This applies to project-owned material, including build and
+CI scripts, tooling, tests, configuration and documentation, unless a file or
+its origin states otherwise.
+
+The project license follows the projects that this repository builds and patches:
+
+| Upstream | License | Fit with `GPL-2.0-or-later` |
+| --- | --- | --- |
+| Linux kernel | `GPL-2.0-only` with `Linux-syscall-note` | Kernel-tree material is `GPL-2.0-only` (see below). `GPL-2.0-or-later` code can be combined with it and distributed under GPLv2. |
+| [vyos-1x](https://github.com/vyos/vyos-1x) | `GPL-2.0-or-later`; `python/vyos/{config,configsession,configtree,opmode}.py` are `LGPL-2.1-or-later` | Same license as most vyos-1x files |
+| [vyos-build](https://github.com/vyos/vyos-build) | `GPL-2.0-or-later` | Same license |
+
+Project-owned code uses `GPL-2.0-or-later` rather than `GPL-2.0-only`
+because it matches VyOS, can be distributed under GPLv2 with the kernel,
+and permits combination with GPLv3 material. The kernel
+community's `GPL-2.0-only` convention governs kernel code.
+
+Kernel-specific material is licensed as follows:
+
+- New files in the kernel tree, including [kernel/](kernel/), the FDO module
+  and files that become kernel sources, should use `GPL-2.0-only`, or
+  `GPL-2.0-or-later` where the target file already uses it, following the
+  [kernel licensing rules](https://www.kernel.org/doc/html/latest/process/license-rules.html).
+- A patch to an upstream file is licensed under that file's terms.
+  Do not change the target file's SPDX line.
+- Existing file-level identifiers, alternatives (`OR`) and exceptions are
+  preserved as they are.
+
+## SPDX license texts
 
 The [LICENSES/](LICENSES/) directory contains the full SPDX license texts
 identified in repository headers, including the deprecated `GPL-2.0` identifier
@@ -22,9 +49,9 @@ have been classified or that the repository is REUSE compliant.
 | Linux kernel and [kernel/common/](kernel/common/) | The kernel as a whole is GPL-2.0-only, with an exception for the syscall interface. Individual files can carry different, compatible terms. For example, `dpaa_ceetm.c` is `GPL-2.0-only OR BSD-3-Clause`, while `dpaa_flavor.c` is `BSD-3-Clause OR GPL-2.0-or-later`. Preserve existing alternatives, notices and exceptions. |
 | [FDO module](kernel/fdo/oot-modules/fdo/) | Files such as `fdo_main.c` identify `GPL-2.0`; its `MODULE_LICENSE("GPL")` is not a substitute for source licensing. Review each file and its history; do not convert the whole tree to a new expression. |
 | [FDO UAPI header](kernel/fdo/oot-modules/fdo/include/uapi/linux/fdo/fdo.h) and [YNL schema](kernel/fdo/uapi/fdo.yaml) | Both currently say `GPL-2.0`; neither declares `Linux-syscall-note`. Their authorship, userspace reuse and the authority for any additional exception require separate review. |
-| [VyOS integration](data/) | Patches and additions target different upstream files and are not uniformly licensed. Determine the actual pinned upstream file's terms and the contribution's provenance. For example, current upstream `vyos.config` and `vyos.configtree` identify LGPL-2.1-or-later; that does not classify every importing script or patch. |
+| [VyOS integration](data/) | New project-owned files, such as those in [data/vyos-1x-files/](data/vyos-1x-files/), use `GPL-2.0-or-later` with the VyOS-style notice. A patch is licensed under the target upstream file's terms. For example, current upstream `vyos.config` and `vyos.configtree` identify LGPL-2.1-or-later; that does not classify every importing script or patch. |
 | [Tests](tests/) | [tests/LICENSE](tests/LICENSE) contains GPLv2, and [tests/README.md](tests/README.md) records imported NXP ASK test scenarios from Mono's ASK repository. Other tests may have different origins or explicit notices. Check files individually rather than assigning one license to the whole directory. |
-| Build scripts, standalone userspace, documentation and configuration | The earlier Apache-2.0 declaration remains relevant. Imports, embedded code and existing file notices may impose different terms. Any GPL-3.0-only licensing decision requires a case-by-case rights and dependency review; it cannot erase earlier grants. |
+| Build scripts, standalone userspace, documentation and configuration | `GPL-2.0-or-later`. Imports, embedded code and existing file notices may impose different terms. |
 | [strongSwan patches](data/strongswan-patches/), [libcli patches](patches/libcli/) and other imports | Preserve upstream authorship and notices. Trace each patch, target file and dependency to its actual source and terms; a patch can touch files with different licenses. |
 | [decomp/](decomp/) and derived reference material | This area records firmware analysis and contains tracked derived listings. [Acquisition notes](decomp/00-acquisition.md) describe restrictions on the firmware blob, while [decomp/README.md](decomp/README.md) cautions against publishing derived disassembly listings. Distribution rights and the status of the tracked material need legal review. Do not assume that documentation or generated output is automatically independent or redistributable. |
 | Binary and generated files | Audit origin, license, redistribution permission and corresponding source where applicable, including [bin/minisign](bin/minisign), the tracked DTB, bytecode, generated patches and release contents. A binary's presence in Git does not establish redistribution permission. |
@@ -36,14 +63,10 @@ rights. New kernel contributions should use GPLv2-compatible terms appropriate
 to the actual target. The Linux syscall boundary does not by itself determine
 the license of userspace code that incorporates or combines other material.
 
-For new, independently owned kernel contributions, GPL-2.0-only is the
-recommended default where compatible with the target. For separable
-project-owned userspace, retain Apache-2.0 where permissive reuse is desired
-and consider GPL-3.0-only where distribution reciprocity is more important.
-Choose for each work after checking its dependencies, ownership and prior
-grants; GPL-3.0-only does not require publication of private modifications
-that are never conveyed. Commercial relicensing requires the necessary rights
-from all relevant copyright holders.
+New files use `SPDX-License-Identifier: GPL-2.0-or-later`, except new kernel
+files, which follow the kernel rules above. Project-owned code uses only
+GPLv2-compatible terms. Commercial
+relicensing requires the necessary rights from all relevant copyright holders.
 
 ## Metadata coverage
 
@@ -58,8 +81,8 @@ invent copyright holders or assign licenses merely to make the scan pass.
 
 - The repository's initial README identifies
   [huihuimoe/vyos-arm64-build](https://github.com/huihuimoe/vyos-arm64-build)
-  as its origin. File history and upstream notices are needed to determine which
-  portions remain and under what terms.
+  as its origin. Contributions from that origin are licensed under
+  `GPL-2.0-or-later`.
 - [tests/README.md](tests/README.md) identifies the imported ASK test snapshot
   and distinguishes adapted harness code. This evidence does not establish
   ownership or the exact license of every test.
@@ -138,6 +161,6 @@ retroactive certification of existing history.
 ## References
 
 - [Linux kernel licensing rules](https://www.kernel.org/doc/html/latest/process/license-rules.html)
-- [GNU GPL version 3](https://www.gnu.org/licenses/gpl-3.0.en.html)
-- [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
+- [GNU GPL version 2](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html)
+- [GNU license compatibility list](https://www.gnu.org/licenses/license-list.html)
 - [REUSE specification](https://reuse.software/spec-3.3/)
