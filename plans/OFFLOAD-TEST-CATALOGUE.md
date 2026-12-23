@@ -646,6 +646,19 @@ Identifiers:
 | `variant_id` | stable slug for the exact traffic configuration | `routed-v4-fwd-l1400-p4-load90-hw-on`; SW controls use a distinct slug |
 | `pair_id` | shared comparison/variant/round identifier, independent of OS | Same value on adjacent OS runs; empty for unpaired runs |
 | `direction` | `eth3-to-eth4` or `eth4-to-eth3` (logical port mapping on OPNS) | A bidirectional invocation has separate rows for each direction |
+| `channel` | `rolling` or `trixie`; empty for non-VyOS stacks | `runs.csv` and `campaigns.csv` |
+| `mode` | `S0` (CPU path), `S1` (FDO hardware offload) or `S2` (VPP) | Harness §4.1 states; one row never mixes modes |
+| `manifest_row` | row ID in `perf/full-retest-manifest.csv` (`M###`, `Z##`, `F##`) | Links a full-retest result to its benchmark row; empty for catalogue-only runs |
+| `proof_kind` | `ehash`, `wgfp`, `xfrm-offload`, `ceetm`, `ladder`, `tc-hw` or `none` | Which HW counter family `proof_ref` points at; an S1 `PASS` on a manifest row needs one other than `none` |
+| `build_version` | shared UTC stamp of a paired build (`campaigns.csv`) | Same value on the rolling and trixie campaign rows of one pair |
+
+`perf/full-retest-manifest.csv` defines the full-retest rows. Its `feature`,
+`metric`, `unit`, `hw_proof` and `prereq` columns say what each row measures
+and which proof an S1 cell needs. `hw` is `Y` (HW path claimed), `P` (CPU path
+in both modes), `G` (opt-in feature: enable the runtime prerequisite, or record
+a `gated:` reason) or `NA`. `bin/perf-ingest.py --long FILE --channel C --mode M`
+appends pre-normalized rows keyed by `manifest_row`; `--check` validates
+verdict, channel, mode, proof kind and manifest references.
 
 The metric-row key is `(run_id, direction, metric)`. Repetitions restart at 1
 for each variant. Each OS/build gets its own campaign row; `pair_id` connects

@@ -1,0 +1,386 @@
+row_id,source,group,category,flow,feature,metric,unit,wave,driver,sw,hw,hw_proof,prereq,prev_vyos_sw,prev_vyos_hw,rolling_sw,rolling_hw,trixie_sw,trixie_hw,status
+M001,mono-csv,NAT and port forwarding,NAT44 (IPv4 NAT),Up,nat44,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.78,9.42,,,,,pending
+M002,mono-csv,NAT and port forwarding,NAT44 (IPv4 NAT),Up · 1 stream,nat44,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,3.44,9.42,,,,,pending
+M003,mono-csv,NAT and port forwarding,NAT44 (IPv4 NAT),Up · 8 streams,nat44,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.32,9.42,,,,,pending
+M004,mono-csv,NAT and port forwarding,NAT44 (IPv4 NAT),Down,nat44,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.86,9.42,,,,,pending
+M005,mono-csv,NAT and port forwarding,NAT44 (IPv4 NAT),Down · 1 stream,nat44,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.0,9.42,,,,,pending
+M006,mono-csv,NAT and port forwarding,NAT44 (IPv4 NAT),Down · 8 streams,nat44,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.41,9.42,,,,,pending
+M007,mono-csv,NAT and port forwarding,NAT44 (IPv4 NAT),Both,nat44,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.84,18.3,,,,,pending
+M008,mono-csv,NAT and port forwarding,NAT66 (IPv6 NAT),Up,nat66,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.74,9.29,,,,,pending
+M009,mono-csv,NAT and port forwarding,NAT66 (IPv6 NAT),Up · 1 stream,nat66,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.94,9.29,,,,,pending
+M010,mono-csv,NAT and port forwarding,NAT66 (IPv6 NAT),Up · 8 streams,nat66,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,6.55,9.29,,,,,pending
+M011,mono-csv,NAT and port forwarding,NAT66 (IPv6 NAT),Down,nat66,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.77,9.29,,,,,pending
+M012,mono-csv,NAT and port forwarding,NAT66 (IPv6 NAT),Down · 1 stream,nat66,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.43,9.29,,,,,pending
+M013,mono-csv,NAT and port forwarding,NAT66 (IPv6 NAT),Down · 8 streams,nat66,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,7.09,9.29,,,,,pending
+M014,mono-csv,NAT and port forwarding,NAT66 (IPv6 NAT),Both,nat66,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.77,18.1,,,,,pending
+M015,mono-csv,NAT and port forwarding,Port forward,Up,dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.82,9.42,,,,,pending
+M016,mono-csv,NAT and port forwarding,Port forward,Up · 1 stream,dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,,9.42,,,,,pending
+M017,mono-csv,NAT and port forwarding,Port forward,Up · 8 streams,dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,,9.42,,,,,pending
+M018,mono-csv,NAT and port forwarding,Port forward,Down,dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.76,9.42,,,,,pending
+M019,mono-csv,NAT and port forwarding,Port forward,Both,dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.79,18.3,,,,,pending
+M020,mono-csv,NAT and port forwarding,Port forward IPv6,Up,dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,,9.29,,,,,pending
+M021,mono-csv,NAT and port forwarding,Port forward IPv6,Down,dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,,9.29,,,,,pending
+M022,mono-csv,NAT and port forwarding,Port forward IPv6,Both,dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,,18.1,,,,,pending
+M023,mono-csv,NAT and port forwarding,NAT64,Up,nat64,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,NAT64 translator in the image (else reason: unsupported),,,,,,,pending
+M024,mono-csv,NAT and port forwarding,NAT64,Down,nat64,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,NAT64 translator in the image (else reason: unsupported),,,,,,,pending
+M025,mono-csv,NAT and port forwarding,NAT64,Both,nat64,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,NAT64 translator in the image (else reason: unsupported),,,,,,,pending
+M026,mono-csv,NAT and port forwarding,NPTv6,Up,nptv6,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,2.65,,,,,,pending
+M027,mono-csv,NAT and port forwarding,NPTv6,Down,nptv6,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,2.48,,,,,,pending
+M028,mono-csv,NAT and port forwarding,NPTv6,Both,nptv6,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,2.52,,,,,,pending
+M029,mono-csv,PPPoE,PPPoE,Up,pppoe,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,4.82,9.36,,,,,pending
+M030,mono-csv,PPPoE,PPPoE,Up · 1 stream,pppoe,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,3.31,9.37,,,,,pending
+M031,mono-csv,PPPoE,PPPoE,Up · 4 streams,pppoe,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,,9.36,,,,,pending
+M032,mono-csv,PPPoE,PPPoE,Up · 8 streams,pppoe,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,,9.36,,,,,pending
+M033,mono-csv,PPPoE,PPPoE,Down,pppoe,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,4.6,9.37,,,,,pending
+M034,mono-csv,PPPoE,PPPoE,Down · 1 stream,pppoe,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,3.36,9.02,,,,,pending
+M035,mono-csv,PPPoE,PPPoE,Both,pppoe,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,4.69,18.2,,,,,pending
+M036,mono-csv,PPPoE,Port forward over PPPoE,Up,pppoe-dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,5.94,9.36,,,,,pending
+M037,mono-csv,PPPoE,Port forward over PPPoE,Up · 1 stream,pppoe-dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,3.55,9.36,,,,,pending
+M038,mono-csv,PPPoE,Port forward over PPPoE,Up · 8 streams,pppoe-dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,5.94,9.36,,,,,pending
+M039,mono-csv,PPPoE,Port forward over PPPoE,Down,pppoe-dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.13,9.36,,,,,pending
+M040,mono-csv,PPPoE,Port forward over PPPoE,Down · 1 stream,pppoe-dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,3.62,9.02,,,,,pending
+M041,mono-csv,PPPoE,Port forward over PPPoE,Down · 8 streams,pppoe-dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,4.13,9.36,,,,,pending
+M042,mono-csv,PPPoE,Port forward over PPPoE,Both,pppoe-dnat,gbps,Gbit/s,W1,testrig-offload-quick.sh / testrig-fdo-matrix.sh (+ temporary DNAT for port forward),Y,Y,ehash,,5.17,16.3,,,,,pending
+M043,mono-csv,PPPoE,WireGuard + NAT + PPPoE + VLAN,Up,wgfp-combo,gbps,Gbit/s,W3,testrig-fdo-matrix.sh wg+nat+pp+vl (WGFP=1 / WGFP=0),Y,Y,wgfp,,0.68,4.66,,,,,pending
+M044,mono-csv,PPPoE,WireGuard + NAT + PPPoE + VLAN,Down,wgfp-combo,gbps,Gbit/s,W3,testrig-fdo-matrix.sh wg+nat+pp+vl (WGFP=1 / WGFP=0),Y,Y,wgfp,,1.25,4.65,,,,,pending
+M045,mono-csv,PPPoE,WireGuard + NAT + PPPoE + VLAN,Both,wgfp-combo,gbps,Gbit/s,W3,testrig-fdo-matrix.sh wg+nat+pp+vl (WGFP=1 / WGFP=0),Y,Y,wgfp,,1.24,4.53,,,,,pending
+M046,mono-csv,PPPoE,WireGuard + NAT + PPPoE + VLAN IPv6,Up,wgfp-combo,gbps,Gbit/s,W3,testrig-fdo-matrix.sh wg+nat+pp+vl (WGFP=1 / WGFP=0),Y,Y,wgfp,,,4.51,,,,,pending
+M047,mono-csv,PPPoE,WireGuard + NAT + PPPoE + VLAN IPv6,Down,wgfp-combo,gbps,Gbit/s,W3,testrig-fdo-matrix.sh wg+nat+pp+vl (WGFP=1 / WGFP=0),Y,Y,wgfp,,,4.62,,,,,pending
+M048,mono-csv,PPPoE,WireGuard + NAT + PPPoE + VLAN IPv6,Both,wgfp-combo,gbps,Gbit/s,W3,testrig-fdo-matrix.sh wg+nat+pp+vl (WGFP=1 / WGFP=0),Y,Y,wgfp,,,4.52,,,,,pending
+M049,mono-csv,PPPoE,NAT + PPPoE + VLAN,Up,pppoe-combo,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,4.7,9.34,,,,,pending
+M050,mono-csv,PPPoE,NAT + PPPoE + VLAN,Down,pppoe-combo,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,4.76,9.34,,,,,pending
+M051,mono-csv,PPPoE,NAT + PPPoE + VLAN,Both,pppoe-combo,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,4.73,16.0,,,,,pending
+M052,mono-csv,PPPoE,NAT + PPPoE + VLAN IPv6,Up,pppoe-combo,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,,9.21,,,,,pending
+M053,mono-csv,PPPoE,NAT + PPPoE + VLAN IPv6,Down,pppoe-combo,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,,9.21,,,,,pending
+M054,mono-csv,PPPoE,NAT + PPPoE + VLAN IPv6,Both,pppoe-combo,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,,15.8,,,,,pending
+M055,mono-csv,PPPoE,PPPoE IPv6,Up,pppoe,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,5.99,9.23,,,,,pending
+M056,mono-csv,PPPoE,PPPoE IPv6,Down,pppoe,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,6.63,9.23,,,,,pending
+M057,mono-csv,PPPoE,PPPoE IPv6,Both,pppoe,gbps,Gbit/s,W1,testrig-offload-quick.sh pppoe-* / testrig-fdo-matrix.sh nat+ppp+vlan,Y,Y,ehash,,6.23,17.9,,,,,pending
+M058,mono-csv,VLAN,"Routed IPv4, VLAN to VLAN",Up,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,4.78,9.39,,,,,pending
+M059,mono-csv,VLAN,"Routed IPv4, VLAN to VLAN",Up · 1 stream,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,4.02,9.39,,,,,pending
+M060,mono-csv,VLAN,"Routed IPv4, VLAN to VLAN",Up · 4 streams,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,,9.39,,,,,pending
+M061,mono-csv,VLAN,"Routed IPv4, VLAN to VLAN",Up · 8 streams,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,7.1,9.39,,,,,pending
+M062,mono-csv,VLAN,"Routed IPv4, VLAN to VLAN",Down,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,4.82,9.39,,,,,pending
+M063,mono-csv,VLAN,"Routed IPv4, VLAN to VLAN",Down · 1 stream,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,4.01,9.39,,,,,pending
+M064,mono-csv,VLAN,"Routed IPv4, VLAN to VLAN",Down · 8 streams,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,6.58,9.39,,,,,pending
+M065,mono-csv,VLAN,"Routed IPv4, VLAN to VLAN",Both,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,4.82,18.3,,,,,pending
+M066,mono-csv,VLAN,"Routed IPv4, VLAN to VLAN",Both · VLAN translate,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,,18.3,,,,,pending
+M067,mono-csv,VLAN,"Routed IPv6, VLAN to VLAN",Up,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,4.76,9.26,,,,,pending
+M068,mono-csv,VLAN,"Routed IPv6, VLAN to VLAN",Up · 1 stream,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,4.07,9.26,,,,,pending
+M069,mono-csv,VLAN,"Routed IPv6, VLAN to VLAN",Up · 8 streams,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,6.75,9.26,,,,,pending
+M070,mono-csv,VLAN,"Routed IPv6, VLAN to VLAN",Down,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,4.74,9.26,,,,,pending
+M071,mono-csv,VLAN,"Routed IPv6, VLAN to VLAN",Down · 1 stream,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,4.05,9.26,,,,,pending
+M072,mono-csv,VLAN,"Routed IPv6, VLAN to VLAN",Down · 8 streams,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,6.96,9.26,,,,,pending
+M073,mono-csv,VLAN,"Routed IPv6, VLAN to VLAN",Both,vlan,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,4.75,18.0,,,,,pending
+M074,mono-csv,VLAN,VLAN to port,Up,vlan-port,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,4.77,9.39,,,,,pending
+M075,mono-csv,VLAN,VLAN to port,Down,vlan-port,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,4.79,9.39,,,,,pending
+M076,mono-csv,VLAN,VLAN to port,Both,vlan-port,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,4.78,16.2,,,,,pending
+M077,mono-csv,VLAN,VLAN to port IPv6,Up,vlan-port,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,,9.26,,,,,pending
+M078,mono-csv,VLAN,VLAN to port IPv6,Down,vlan-port,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,,9.26,,,,,pending
+M079,mono-csv,VLAN,VLAN to port IPv6,Both,vlan-port,gbps,Gbit/s,W1,testrig-offload-quick.sh vlan-*/vlanport-*/portvlan-*,Y,Y,ehash,,,15.8,,,,,pending
+M080,mono-csv,VLAN,VLAN 802.1ad (QinQ),Up,qinq-8021ad,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,6.56,,,,,,pending
+M081,mono-csv,VLAN,VLAN 802.1ad (QinQ),Down,qinq-8021ad,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,5.7,,,,,,pending
+M082,mono-csv,VLAN,VLAN 802.1ad (QinQ),Both,qinq-8021ad,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,6.24,,,,,,pending
+M083,mono-csv,Routing and multi-WAN,"Routed, port to port",Up,routed,gbps,Gbit/s,W1,testrig-offload-quick.sh unicast-* (9k group: testrig-fdo-9k.sh),Y,Y,ehash,,4.82,9.42,,,,,pending
+M084,mono-csv,Routing and multi-WAN,"Routed, port to port",Down,routed,gbps,Gbit/s,W1,testrig-offload-quick.sh unicast-* (9k group: testrig-fdo-9k.sh),Y,Y,ehash,,4.91,9.42,,,,,pending
+M085,mono-csv,Routing and multi-WAN,"Routed, port to port",Both,routed,gbps,Gbit/s,W1,testrig-offload-quick.sh unicast-* (9k group: testrig-fdo-9k.sh),Y,Y,ehash,,4.83,18.4,,,,,pending
+M086,mono-csv,Routing and multi-WAN,"Routed IPv6, port to port",Up,routed,gbps,Gbit/s,W1,testrig-offload-quick.sh unicast-* (9k group: testrig-fdo-9k.sh),Y,Y,ehash,,,9.29,,,,,pending
+M087,mono-csv,Routing and multi-WAN,"Routed IPv6, port to port",Down,routed,gbps,Gbit/s,W1,testrig-offload-quick.sh unicast-* (9k group: testrig-fdo-9k.sh),Y,Y,ehash,,,9.29,,,,,pending
+M088,mono-csv,Routing and multi-WAN,"Routed IPv6, port to port",Both,routed,gbps,Gbit/s,W1,testrig-offload-quick.sh unicast-* (9k group: testrig-fdo-9k.sh),Y,Y,ehash,,,18.1,,,,,pending
+M089,mono-csv,Routing and multi-WAN,Multi-WAN failover,Up,multiwan,gbps,Gbit/s,W1,testrig-fdo-wan.sh (RIG_WAN_LIVE_APPROVED=1),Y,Y,ehash,,7.14,9.39,,,,,pending
+M090,mono-csv,Routing and multi-WAN,Multi-WAN failover,Down,multiwan,gbps,Gbit/s,W1,testrig-fdo-wan.sh (RIG_WAN_LIVE_APPROVED=1),Y,Y,ehash,,7.03,9.39,,,,,pending
+M091,mono-csv,Routing and multi-WAN,Multi-WAN failover,Both,multiwan,gbps,Gbit/s,W1,testrig-fdo-wan.sh (RIG_WAN_LIVE_APPROVED=1),Y,Y,ehash,,6.83,16.2,,,,,pending
+M092,mono-csv,Routing and multi-WAN,Multi-WAN load balance,Up,multiwan,gbps,Gbit/s,W1,testrig-fdo-wan.sh (RIG_WAN_LIVE_APPROVED=1),Y,Y,ehash,,6.49,9.39,,,,,pending
+M093,mono-csv,Routing and multi-WAN,Multi-WAN load balance,Down,multiwan,gbps,Gbit/s,W1,testrig-fdo-wan.sh (RIG_WAN_LIVE_APPROVED=1),Y,Y,ehash,,4.59,9.39,,,,,pending
+M094,mono-csv,Routing and multi-WAN,Multi-WAN load balance,Both,multiwan,gbps,Gbit/s,W1,testrig-fdo-wan.sh (RIG_WAN_LIVE_APPROVED=1),Y,Y,ehash,,5.96,16.3,,,,,pending
+M095,mono-csv,VPN,"WireGuard IPv4, 1 tunnel",Up,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.77,4.7,,,,,pending
+M096,mono-csv,VPN,"WireGuard IPv4, 1 tunnel",Up · 1 stream,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,0.94,1.32,,,,,pending
+M097,mono-csv,VPN,"WireGuard IPv4, 1 tunnel",Up · 4 streams,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.11,4.7,,,,,pending
+M098,mono-csv,VPN,"WireGuard IPv4, 1 tunnel",Down,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.35,4.75,,,,,pending
+M099,mono-csv,VPN,"WireGuard IPv4, 1 tunnel",Down · 1 stream,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.11,3.24,,,,,pending
+M100,mono-csv,VPN,"WireGuard IPv4, 1 tunnel",Down · 4 streams,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.12,4.77,,,,,pending
+M101,mono-csv,VPN,"WireGuard IPv4, 1 tunnel",Both,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.45,4.6,,,,,pending
+M102,mono-csv,VPN,"WireGuard IPv4, 2 tunnels",Up,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.98,4.72,,,,,pending
+M103,mono-csv,VPN,"WireGuard IPv4, 2 tunnels",Down,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.64,4.7,,,,,pending
+M104,mono-csv,VPN,"WireGuard IPv4, 2 tunnels",Both,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.83,4.55,,,,,pending
+M105,mono-csv,VPN,"WireGuard IPv4, 4 tunnels",Up,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,2.0,4.71,,,,,pending
+M106,mono-csv,VPN,"WireGuard IPv4, 4 tunnels",Down,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.79,4.07,,,,,pending
+M107,mono-csv,VPN,"WireGuard IPv4, 4 tunnels",Both,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.9,3.97,,,,,pending
+M108,mono-csv,VPN,"WireGuard over IPv6, 1 tunnel",Up,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.78,4.61,,,,,pending
+M109,mono-csv,VPN,"WireGuard over IPv6, 1 tunnel",Down,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.38,4.74,,,,,pending
+M110,mono-csv,VPN,"WireGuard over IPv6, 1 tunnel",Both,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.46,4.57,,,,,pending
+M111,mono-csv,VPN,"WireGuard over IPv6, 2 tunnels",Up,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.94,4.63,,,,,pending
+M112,mono-csv,VPN,"WireGuard over IPv6, 2 tunnels",Down,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.71,4.68,,,,,pending
+M113,mono-csv,VPN,"WireGuard over IPv6, 2 tunnels",Both,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.81,4.55,,,,,pending
+M114,mono-csv,VPN,"WireGuard over IPv6, 4 tunnels",Up,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.96,4.65,,,,,pending
+M115,mono-csv,VPN,"WireGuard over IPv6, 4 tunnels",Down,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.75,4.67,,,,,pending
+M116,mono-csv,VPN,"WireGuard over IPv6, 4 tunnels",Both,wgfp,gbps,Gbit/s,W3,"wg-parity.sh / wg-matrix.sh / testrig-wireguard-multi.sh (OUTER=4|6, TUNNELS=1|2|4)",Y,Y,wgfp,,1.89,4.53,,,,,pending
+M117,mono-csv,VPN,"OpenVPN, UDP",Up,openvpn,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,0.18,,,,,,pending
+M118,mono-csv,VPN,"OpenVPN, UDP",Down,openvpn,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,0.2,,,,,,pending
+M119,mono-csv,VPN,"OpenVPN, UDP",Both,openvpn,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,0.2,,,,,,pending
+M120,mono-csv,VPN,"OpenVPN, DCO",Up,openvpn,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,ovpn-dco module in the image (else reason: unsupported),0.56,,,,,,pending
+M121,mono-csv,VPN,"OpenVPN, DCO",Down,openvpn,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,ovpn-dco module in the image (else reason: unsupported),0.67,,,,,,pending
+M122,mono-csv,VPN,"OpenVPN, DCO",Both,openvpn,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,ovpn-dco module in the image (else reason: unsupported),0.65,,,,,,pending
+M123,mono-csv,VPN,"IPsec AES-GCM, 1 tunnel",Up,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),1.61,,,,,,pending
+M124,mono-csv,VPN,"IPsec AES-GCM, 1 tunnel",Up · 1 stream,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),1.23,,,,,,pending
+M125,mono-csv,VPN,"IPsec AES-GCM, 1 tunnel",Up · 8 streams,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),1.61,,,,,,pending
+M126,mono-csv,VPN,"IPsec AES-GCM, 1 tunnel",Down,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),1.03,,,,,,pending
+M127,mono-csv,VPN,"IPsec AES-GCM, 1 tunnel",Down · 1 stream,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),1.03,,,,,,pending
+M128,mono-csv,VPN,"IPsec AES-GCM, 1 tunnel",Down · 8 streams,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),0.99,,,,,,pending
+M129,mono-csv,VPN,"IPsec AES-GCM, 1 tunnel",Both,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),1.64,,,,,,pending
+M130,mono-csv,VPN,"IPsec AES-GCM, 4 tunnels",Up,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),2.44,,,,,,pending
+M131,mono-csv,VPN,"IPsec AES-GCM, 4 tunnels",Down,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),1.23,,,,,,pending
+M132,mono-csv,VPN,"IPsec AES-GCM, 4 tunnels",Both,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),2.0,,,,,,pending
+M133,mono-csv,VPN,IPsec + NAT-T,Up,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+M134,mono-csv,VPN,IPsec + NAT-T,Up · 1 stream,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+M135,mono-csv,VPN,IPsec + NAT-T,Down,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+M136,mono-csv,VPN,IPsec + NAT-T,Down · 1 stream,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+M137,mono-csv,VPN,IPsec + NAT-T,Both,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+M138,mono-csv,VPN,IPsec IPv6,Up,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+M139,mono-csv,VPN,IPsec IPv6,Down,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+M140,mono-csv,VPN,IPsec IPv6,Both,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+M141,mono-csv,VPN,IPsec AES-CBC + SHA,Up,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),1.82,,,,,,pending
+M142,mono-csv,VPN,IPsec AES-CBC + SHA,Down,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),0.84,,,,,,pending
+M143,mono-csv,VPN,IPsec AES-CBC + SHA,Both,ipsec-esp,gbps,Gbit/s,W7,"testrig-ipsec-wedge.sh MODE=plain (+NAT-T, esp6, CBC); S1 = inline ESP (hw_offload=auto), S0 = ports disengaged (CAAM-JR xfrm)",Y,Y,xfrm-offload,fdo.ipsec=1 (default),1.66,,,,,,pending
+M144,mono-csv,Firewall services,Shaper,Up,ceetm,gbps,Gbit/s,W4,"VyOS qos shaper: S0 HTB+fq_codel / pfifo, S1 CEETM offload (WRED / tail-drop); latency via testrig-latprobe.py",Y,Y,ceetm,,3.63,9.42,,,,,pending
+M145,mono-csv,Firewall services,Shaper,Down,ceetm,gbps,Gbit/s,W4,"VyOS qos shaper: S0 HTB+fq_codel / pfifo, S1 CEETM offload (WRED / tail-drop); latency via testrig-latprobe.py",Y,Y,ceetm,,3.68,9.42,,,,,pending
+M146,mono-csv,Firewall services,Shaper,Both,ceetm,gbps,Gbit/s,W4,"VyOS qos shaper: S0 HTB+fq_codel / pfifo, S1 CEETM offload (WRED / tail-drop); latency via testrig-latprobe.py",Y,Y,ceetm,,3.89,17.9,,,,,pending
+M147,mono-csv,Firewall services,Shaper,Up · highest shaped rate,ceetm,gbps,Gbit/s,W4,"VyOS qos shaper: S0 HTB+fq_codel / pfifo, S1 CEETM offload (WRED / tail-drop); latency via testrig-latprobe.py",Y,Y,ceetm,,,9.42,,,,,pending
+M148,mono-csv,Firewall services,Shaper,"Latency, fq_codel (ms)",ceetm,latency_ms,ms,W4,"VyOS qos shaper: S0 HTB+fq_codel / pfifo, S1 CEETM offload (WRED / tail-drop); latency via testrig-latprobe.py",Y,Y,ceetm,,0.23,0.43,,,,,pending
+M149,mono-csv,Firewall services,Shaper,"Latency, fq_codel at 2 Gbit/s (ms)",ceetm,latency_ms,ms,W4,"VyOS qos shaper: S0 HTB+fq_codel / pfifo, S1 CEETM offload (WRED / tail-drop); latency via testrig-latprobe.py",Y,Y,ceetm,,,0.43,,,,,pending
+M150,mono-csv,Firewall services,Shaper,"Latency, FIFO (ms)",ceetm,latency_ms,ms,W4,"VyOS qos shaper: S0 HTB+fq_codel / pfifo, S1 CEETM offload (WRED / tail-drop); latency via testrig-latprobe.py",Y,Y,ceetm,,5.68,1.66,,,,,pending
+M151,mono-csv,Firewall services,Suricata IDS,Up,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,3.79,,,,,,pending
+M152,mono-csv,Firewall services,Suricata IDS,Up · IDS off,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,4.54,,,,,,pending
+M153,mono-csv,Firewall services,Suricata IDS,Up · 1 stream,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,,,,,,,pending
+M154,mono-csv,Firewall services,Suricata IDS,Up · 8 streams,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,,,,,,,pending
+M155,mono-csv,Firewall services,Suricata IDS,Down,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,3.32,,,,,,pending
+M156,mono-csv,Firewall services,Suricata IDS,Down · 1 stream,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,,,,,,,pending
+M157,mono-csv,Firewall services,Suricata IDS,Down · 8 streams,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,,,,,,,pending
+M158,mono-csv,Firewall services,Suricata IDS,Both,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,3.73,,,,,,pending
+M159,mono-csv,Firewall services,Suricata IDS,Both · 1 stream,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,,,,,,,pending
+M160,mono-csv,Firewall services,Suricata IDS,Both · 8 streams,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,,,,,,,pending
+M161,mono-csv,Firewall services,Suricata IPS (inline),Up,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,0.55,,,,,,pending
+M162,mono-csv,Firewall services,Suricata IPS (inline),Up · 1 stream,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,,,,,,,pending
+M163,mono-csv,Firewall services,Suricata IPS (inline),Up · 8 streams,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,,,,,,,pending
+M164,mono-csv,Firewall services,Suricata IPS (inline),Down,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,0.64,,,,,,pending
+M165,mono-csv,Firewall services,Suricata IPS (inline),Down · 1 stream,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,,,,,,,pending
+M166,mono-csv,Firewall services,Suricata IPS (inline),Down · 8 streams,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,,,,,,,pending
+M167,mono-csv,Firewall services,Suricata IPS (inline),Both,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,0.65,,,,,,pending
+M168,mono-csv,Firewall services,Suricata IPS (inline),Both · 1 stream,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,,,,,,,pending
+M169,mono-csv,Firewall services,Suricata IPS (inline),Both · 8 streams,suricata,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,,,,,,,pending
+M170,mono-csv,Firewall services,DNS resolver (Unbound),Queries/s,dns,qps,queries/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,32715.0,,,,,,pending
+M171,mono-csv,Firewall services,Captive portal,Up,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
+M172,mono-csv,Firewall services,Captive portal,Up · 1 stream,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
+M173,mono-csv,Firewall services,Captive portal,Up · 8 streams,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
+M174,mono-csv,Firewall services,Captive portal,Down,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
+M175,mono-csv,Firewall services,Captive portal,Both,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
+M176,mono-csv,Firewall services,Web proxy,Up,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
+M177,mono-csv,Firewall services,Web proxy,Down,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
+M178,mono-csv,Firewall services,Web proxy,Both,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
+M179,mono-csv,Packet rate and connections,64-byte packets,Mpps,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.63,6.08,,,,,pending
+M180,mono-csv,Packet rate and connections,64-byte packets,Mpps · 1 flow,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.39,5.02,,,,,pending
+M181,mono-csv,Packet rate and connections,64-byte packets,Mpps · 256 flows,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.63,6.08,,,,,pending
+M182,mono-csv,Packet rate and connections,64-byte packets,Mpps · 1024 flows,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.62,6.08,,,,,pending
+M183,mono-csv,Packet rate and connections,64-byte packets,"Mpps · paced, no loss",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.63,5.81,,,,,pending
+M184,mono-csv,Packet rate and connections,64-byte packets,Mpps · unpaced,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.63,6.08,,,,,pending
+M185,mono-csv,Packet rate and connections,64-byte packets,"Mpps · NDR, 1 flow",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,4.13,,,,,pending
+M186,mono-csv,Packet rate and connections,64-byte packets,"Mpps · PDR, 1 flow",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,5.0,,,,,pending
+M187,mono-csv,Packet rate and connections,64-byte packets,"Mpps · MRR, 1 flow",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,5.02,,,,,pending
+M188,mono-csv,Packet rate and connections,64-byte packets,"Mpps · NDR, 1024 flows",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,5.81,,,,,pending
+M189,mono-csv,Packet rate and connections,64-byte packets,"Mpps · PDR, 1024 flows",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,6.04,,,,,pending
+M190,mono-csv,Packet rate and connections,64-byte packets,"Mpps · MRR, 1024 flows",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,6.08,,,,,pending
+M191,mono-csv,Packet rate and connections,"64-byte packets, IPv6",Mpps,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.71,6.4,,,,,pending
+M192,mono-csv,Packet rate and connections,"64-byte packets, IPv6",Mpps · 1 flow,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,5.42,,,,,pending
+M193,mono-csv,Packet rate and connections,128-byte packets,Mpps,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.62,5.94,,,,,pending
+M194,mono-csv,Packet rate and connections,128-byte packets,Mpps · 1 flow,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,4.67,,,,,pending
+M195,mono-csv,Packet rate and connections,256-byte packets,Mpps,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.62,5.32,,,,,pending
+M196,mono-csv,Packet rate and connections,256-byte packets,Mpps · 1 flow,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,4.39,,,,,pending
+M197,mono-csv,Packet rate and connections,512-byte packets,Mpps,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.61,3.73,,,,,pending
+M198,mono-csv,Packet rate and connections,512-byte packets,Mpps · 1 flow,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.4,3.68,,,,,pending
+M199,mono-csv,Packet rate and connections,512-byte packets,"Mpps · NDR, 1 flow",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,2.88,,,,,pending
+M200,mono-csv,Packet rate and connections,512-byte packets,"Mpps · PDR, 1 flow",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,3.68,,,,,pending
+M201,mono-csv,Packet rate and connections,512-byte packets,"Mpps · MRR, 1 flow",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,3.64,,,,,pending
+M202,mono-csv,Packet rate and connections,512-byte packets,"Mpps · NDR, 1024 flows",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,2.99,,,,,pending
+M203,mono-csv,Packet rate and connections,512-byte packets,"Mpps · PDR, 1024 flows",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,3.73,,,,,pending
+M204,mono-csv,Packet rate and connections,512-byte packets,"Mpps · MRR, 1024 flows",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,3.58,,,,,pending
+M205,mono-csv,Packet rate and connections,1024-byte packets,Mpps,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.6,2.06,,,,,pending
+M206,mono-csv,Packet rate and connections,1024-byte packets,Mpps · 1 flow,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,2.09,,,,,pending
+M207,mono-csv,Packet rate and connections,1518-byte packets,Mpps,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.58,1.61,,,,,pending
+M208,mono-csv,Packet rate and connections,1518-byte packets,Mpps · 1 flow,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,1.61,,,,,pending
+M209,mono-csv,Packet rate and connections,1518-byte packets,"Mpps · NDR, 1 flow",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,1.43,,,,,pending
+M210,mono-csv,Packet rate and connections,1518-byte packets,"Mpps · PDR, 1 flow",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,1.61,,,,,pending
+M211,mono-csv,Packet rate and connections,1518-byte packets,"Mpps · MRR, 1 flow",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,1.61,,,,,pending
+M212,mono-csv,Packet rate and connections,1518-byte packets,"Mpps · NDR, 1024 flows",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,1.41,,,,,pending
+M213,mono-csv,Packet rate and connections,1518-byte packets,"Mpps · PDR, 1024 flows",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,1.6,,,,,pending
+M214,mono-csv,Packet rate and connections,1518-byte packets,"Mpps · MRR, 1024 flows",pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,1.61,,,,,pending
+M215,mono-csv,Packet rate and connections,IMIX,Mpps,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,0.61,5.06,,,,,pending
+M216,mono-csv,Packet rate and connections,IMIX,Mpps · 1 flow,pps,mpps,Mpps,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,,4.29,,,,,pending
+M217,mono-csv,Packet rate and connections,UDP,"Up, no loss",udp,gbps,Gbit/s,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,7.22,9.85,,,,,pending
+M218,mono-csv,Packet rate and connections,New connections,"Per second, p99 0.73 ms",cps,cps,conn/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,P,none,,"5,000","17,500",,,,,pending
+M219,mono-csv,Packet rate and connections,New connections,"Per second, max",cps,cps,conn/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,P,none,,"24,991","29,989",,,,,pending
+M220,mono-csv,Packet rate and connections,"Flow scaling, seconds until all carried","2,048 flows",flow-scale,t_full_s,s,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ladder,,,1.2 s,,,,,pending
+M221,mono-csv,Packet rate and connections,"Flow scaling, seconds until all carried","16,384 flows",flow-scale,t_full_s,s,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ladder,,,2.1 s,,,,,pending
+M222,mono-csv,Packet rate and connections,"Flow scaling, seconds until all carried","65,536 flows",flow-scale,t_full_s,s,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ladder,,,8.4 s,,,,,pending
+M223,mono-csv,Packet rate and connections,"Flow scaling, seconds until all carried","131,072 flows",flow-scale,t_full_s,s,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ladder,,,17.8 s,,,,,pending
+M224,mono-csv,Packet rate and connections,"Flow scaling, seconds until all carried","262,144 flows",flow-scale,t_full_s,s,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ladder,,,38.7 s,,,,,pending
+M225,mono-csv,Packet rate and connections,"Flow scaling, loss at 3 Mpps","2,048 flows",flow-scale,loss_pct,%,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ladder,,,0.00%,,,,,pending
+M226,mono-csv,Packet rate and connections,"Flow scaling, loss at 3 Mpps","16,384 flows",flow-scale,loss_pct,%,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ladder,,,0.00%,,,,,pending
+M227,mono-csv,Packet rate and connections,"Flow scaling, loss at 3 Mpps","65,536 flows",flow-scale,loss_pct,%,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ladder,,,0.00%,,,,,pending
+M228,mono-csv,Packet rate and connections,"Flow scaling, loss at 3 Mpps","131,072 flows",flow-scale,loss_pct,%,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ladder,,,0.00%,,,,,pending
+M229,mono-csv,Packet rate and connections,"Flow scaling, loss at 3 Mpps","262,144 flows",flow-scale,loss_pct,%,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ladder,,,0.27%,,,,,pending
+M230,mono-csv,Packet rate and connections,Concurrent states,Max,conntrack-scale,flows,flows,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ladder,,"262,144","303,104",,,,,pending
+M231,mono-csv,Packet rate and connections,Latency,Idle (µs),latency,latency_us,µs,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,103.0,3.61,,,,,pending
+M232,mono-csv,Packet rate and connections,Latency,Full load (µs),latency,latency_us,µs,W5,testrig-dual-trex-ladder.sh / testrig-trex-ndr.sh / testrig-flow-ladder.sh / testrig-latprobe.py,Y,Y,ehash,,103.0,7.19,,,,,pending
+M233,mono-csv,Bridge and link layer,Bridge IPv4,Up,bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,4.73,9.41,,,,,pending
+M234,mono-csv,Bridge and link layer,Bridge IPv4,Up · 1 stream,bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,2.84,9.41,,,,,pending
+M235,mono-csv,Bridge and link layer,Bridge IPv4,Up · 8 streams,bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,,9.41,,,,,pending
+M236,mono-csv,Bridge and link layer,Bridge IPv4,Down,bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,4.8,9.41,,,,,pending
+M237,mono-csv,Bridge and link layer,Bridge IPv4,Down · 1 stream,bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,2.84,9.41,,,,,pending
+M238,mono-csv,Bridge and link layer,Bridge IPv4,Both,bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,4.77,18.2,,,,,pending
+M239,mono-csv,Bridge and link layer,Bridge IPv6,Up,bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,4.26,9.28,,,,,pending
+M240,mono-csv,Bridge and link layer,Bridge IPv6,Up · 1 stream,bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,3.29,9.29,,,,,pending
+M241,mono-csv,Bridge and link layer,Bridge IPv6,Up · 8 streams,bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,,9.28,,,,,pending
+M242,mono-csv,Bridge and link layer,Bridge IPv6,Down,bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,4.31,9.28,,,,,pending
+M243,mono-csv,Bridge and link layer,Bridge IPv6,Down · 1 stream,bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,3.32,9.28,,,,,pending
+M244,mono-csv,Bridge and link layer,Bridge IPv6,Both,bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,4.45,18.2,,,,,pending
+M245,mono-csv,Bridge and link layer,Bridge with VLAN members,Up,bridge-b7b,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,5.59,9.39,,,,,pending
+M246,mono-csv,Bridge and link layer,Bridge with VLAN members,Down,bridge-b7b,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,3.77,9.39,,,,,pending
+M247,mono-csv,Bridge and link layer,Bridge with VLAN members,Both,bridge-b7b,gbps,Gbit/s,W2,testrig-fdo-bridge.sh (B7b for VLAN members; 9k group: testrig-fdo-9k.sh),Y,Y,ehash,,4.56,13.1,,,,,pending
+M248,mono-csv,Bridge and link layer,CARP through the VIP,Up,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
+M249,mono-csv,Bridge and link layer,CARP through the VIP,Up · many streams,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
+M250,mono-csv,Bridge and link layer,CARP through the VIP,Up · 1 stream,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
+M251,mono-csv,Bridge and link layer,CARP through the VIP,Down,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
+M252,mono-csv,Bridge and link layer,CARP through the VIP,Both,n/a,gbps,Gbit/s,NA,not a VyOS feature (optional VRRP custom row),NA,NA,none,,,,,,,,n/a
+M253,mono-csv,Bridge and link layer,"LAGG / LACP, 2 × 1G",Up,bond,gbps,Gbit/s,W8,testrig-bench-cell.py bond,Y,Y,ehash,dut1<->dut2 eth1/eth2 1G pair; dut2 borrowed as transit peer (FB_DUT2_OK=1),,,,,,,pending
+M254,mono-csv,Bridge and link layer,"LAGG / LACP, 2 × 1G",Up · per link,bond,gbps,Gbit/s,W8,testrig-bench-cell.py bond,Y,Y,ehash,dut1<->dut2 eth1/eth2 1G pair; dut2 borrowed as transit peer (FB_DUT2_OK=1),,,,,,,pending
+M255,mono-csv,Bridge and link layer,"LAGG / LACP, 2 × 1G",Down,bond,gbps,Gbit/s,W8,testrig-bench-cell.py bond,Y,Y,ehash,dut1<->dut2 eth1/eth2 1G pair; dut2 borrowed as transit peer (FB_DUT2_OK=1),,,,,,,pending
+M256,mono-csv,Bridge and link layer,"LAGG / LACP, 2 × 1G",Both,bond,gbps,Gbit/s,W8,testrig-bench-cell.py bond,Y,Y,ehash,dut1<->dut2 eth1/eth2 1G pair; dut2 borrowed as transit peer (FB_DUT2_OK=1),,,,,,,pending
+M257,mono-csv,Bridge and link layer,LAGG failover,Cable pull,bond-failover,failover_ms,ms,W8,testrig-bench-cell.py bond,Y,Y,ehash,dut1<->dut2 eth1/eth2 1G pair; dut2 borrowed as transit peer (FB_DUT2_OK=1),,,,,,,pending
+M258,mono-csv,Traffic to and from the router,"TCP to the router, 1 stream",Up,host-path,gbps,Gbit/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,P,none,,1.95,n/a,,,,,pending
+M259,mono-csv,Traffic to and from the router,"TCP to the router, 8 streams",Up,host-path,gbps,Gbit/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,P,none,,3.2,n/a,,,,,pending
+M260,mono-csv,Traffic to and from the router,TCP sent by the router,Down,host-path,gbps,Gbit/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,P,none,,4.14,n/a,,,,,pending
+M261,mono-csv,Traffic to and from the router,"Fragmented UDP, routed",Up,udp,gbps,Gbit/s,W6,testrig-cps.py / iperf3 to+from DUT eth3 / iperf3 -u -l 2000,Y,P,none,,0.5,0.95,,,,,pending
+M262,mono-csv,"Jumbo frames, 9k MTU","Routed, port to port",Up,jumbo-routed,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,9.9,9.9,,,,,pending
+M263,mono-csv,"Jumbo frames, 9k MTU","Routed, port to port",Down,jumbo-routed,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,9.89,9.9,,,,,pending
+M264,mono-csv,"Jumbo frames, 9k MTU","Routed, port to port",Both,jumbo-routed,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,13.2,18.7,,,,,pending
+M265,mono-csv,"Jumbo frames, 9k MTU","Routed IPv6, port to port",Up,jumbo-routed,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,,9.88,,,,,pending
+M266,mono-csv,"Jumbo frames, 9k MTU","Routed IPv6, port to port",Down,jumbo-routed,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,,9.88,,,,,pending
+M267,mono-csv,"Jumbo frames, 9k MTU","Routed IPv6, port to port",Both,jumbo-routed,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,,18.8,,,,,pending
+M268,mono-csv,"Jumbo frames, 9k MTU",NAT44,Up,jumbo-nat44,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,9.9,9.9,,,,,pending
+M269,mono-csv,"Jumbo frames, 9k MTU",NAT44,Down,jumbo-nat44,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,9.89,9.9,,,,,pending
+M270,mono-csv,"Jumbo frames, 9k MTU",NAT44,Both,jumbo-nat44,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,13.2,18.8,,,,,pending
+M271,mono-csv,"Jumbo frames, 9k MTU",NAT66,Up,jumbo-nat66,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,,9.88,,,,,pending
+M272,mono-csv,"Jumbo frames, 9k MTU",NAT66,Down,jumbo-nat66,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,,9.88,,,,,pending
+M273,mono-csv,"Jumbo frames, 9k MTU",NAT66,Both,jumbo-nat66,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,,18.8,,,,,pending
+M274,mono-csv,"Jumbo frames, 9k MTU",VLAN to VLAN,Up,jumbo-vlan,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,9.9,9.9,,,,,pending
+M275,mono-csv,"Jumbo frames, 9k MTU",VLAN to VLAN,Down,jumbo-vlan,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,9.89,9.9,,,,,pending
+M276,mono-csv,"Jumbo frames, 9k MTU",VLAN to VLAN,Both,jumbo-vlan,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,13.2,18.8,,,,,pending
+M277,mono-csv,"Jumbo frames, 9k MTU",VLAN to VLAN IPv6,Up,jumbo-vlan,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,,9.87,,,,,pending
+M278,mono-csv,"Jumbo frames, 9k MTU",VLAN to VLAN IPv6,Down,jumbo-vlan,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,,9.87,,,,,pending
+M279,mono-csv,"Jumbo frames, 9k MTU",VLAN to VLAN IPv6,Both,jumbo-vlan,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,,18.7,,,,,pending
+M280,mono-csv,"Jumbo frames, 9k MTU",VLAN to port,Up,jumbo-vlan-port,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,9.9,9.9,,,,,pending
+M281,mono-csv,"Jumbo frames, 9k MTU",VLAN to port,Down,jumbo-vlan-port,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,9.9,9.9,,,,,pending
+M282,mono-csv,"Jumbo frames, 9k MTU",VLAN to port,Both,jumbo-vlan-port,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,13.3,14.6,,,,,pending
+M283,mono-csv,"Jumbo frames, 9k MTU",VLAN to port IPv6,Up,jumbo-vlan-port,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,,9.88,,,,,pending
+M284,mono-csv,"Jumbo frames, 9k MTU",VLAN to port IPv6,Down,jumbo-vlan-port,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,,9.87,,,,,pending
+M285,mono-csv,"Jumbo frames, 9k MTU",VLAN to port IPv6,Both,jumbo-vlan-port,gbps,Gbit/s,W2,testrig-fdo-9k.sh,Y,Y,ehash,,,14.5,,,,,pending
+M286,mono-csv,"Jumbo frames, 9k MTU",Bridge,Up,jumbo-bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh + testrig-fdo-9k.sh,Y,Y,ehash,,9.9,9.9,,,,,pending
+M287,mono-csv,"Jumbo frames, 9k MTU",Bridge,Down,jumbo-bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh + testrig-fdo-9k.sh,Y,Y,ehash,,9.9,9.9,,,,,pending
+M288,mono-csv,"Jumbo frames, 9k MTU",Bridge,Both,jumbo-bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh + testrig-fdo-9k.sh,Y,Y,ehash,,13.3,18.9,,,,,pending
+M289,mono-csv,"Jumbo frames, 9k MTU",Bridge IPv6,Up,jumbo-bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh + testrig-fdo-9k.sh,Y,Y,ehash,,,9.88,,,,,pending
+M290,mono-csv,"Jumbo frames, 9k MTU",Bridge IPv6,Down,jumbo-bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh + testrig-fdo-9k.sh,Y,Y,ehash,,,9.88,,,,,pending
+M291,mono-csv,"Jumbo frames, 9k MTU",Bridge IPv6,Both,jumbo-bridge,gbps,Gbit/s,W2,testrig-fdo-bridge.sh + testrig-fdo-9k.sh,Y,Y,ehash,,,18.7,,,,,pending
+M292,mono-csv,Other tunnels,GRE,Up,gre,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,3.02,,,,,,pending
+M293,mono-csv,Other tunnels,GRE,Down,gre,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,2.82,,,,,,pending
+M294,mono-csv,Other tunnels,GRE,Both,gre,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,2.86,,,,,,pending
+M295,mono-csv,Other tunnels,GIF (IPv6 in IPv4),Up,sit,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,3.09,,,,,,pending
+M296,mono-csv,Other tunnels,GIF (IPv6 in IPv4),Down,sit,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,2.53,,,,,,pending
+M297,mono-csv,Other tunnels,GIF (IPv6 in IPv4),Both,sit,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,2.94,,,,,,pending
+M298,mono-csv,Other tunnels,VXLAN,Up,vxlan,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,1.62,,,,,,pending
+M299,mono-csv,Other tunnels,VXLAN,Down,vxlan,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,1.75,,,,,,pending
+M300,mono-csv,Other tunnels,VXLAN,Both,vxlan,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,1.77,,,,,,pending
+M301,mono-csv,Other tunnels,L2TP / PPTP,Up,l2tp,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,0.97,,,,,,pending
+M302,mono-csv,Other tunnels,L2TP / PPTP,Down,l2tp,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,0.73,,,,,,pending
+M303,mono-csv,Other tunnels,L2TP / PPTP,Both,l2tp,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,0.95,,,,,,pending
+M304,mono-csv,Multicast,Multicast routing,Up,mcast,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,0.93,,,,,,pending
+M305,mono-csv,Multicast,Multicast routing,Down,mcast,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,0.95,,,,,,pending
+M306,mono-csv,Multicast,Multicast routing,Both,mcast,gbps,Gbit/s,W7,ad hoc VyOS config per MONO-MATRIX-BENCHMARK-PLAN.md Wave 7,Y,P,none,,1.73,,,,,,pending
+Z01,benchmarks.md,Flow-table ceiling,ZONE_DMA limit test (fdo.max_flows raised at runtime),"262,144 flows",flow-ceiling,trial_loss_pct,%,W5,"testrig-flow-ladder.sh (max_flows + nf_conntrack_max = 1,048,576, restored after; S0 = offload disengaged)",Y,Y,ladder,"fdo.max_flows + nf_conntrack_max = 1048576 at runtime, restored after",,,,,,,pending
+Z02,benchmarks.md,Flow-table ceiling,ZONE_DMA limit test (fdo.max_flows raised at runtime),"294,912 flows",flow-ceiling,trial_loss_pct,%,W5,"testrig-flow-ladder.sh (max_flows + nf_conntrack_max = 1,048,576, restored after; S0 = offload disengaged)",Y,Y,ladder,"fdo.max_flows + nf_conntrack_max = 1048576 at runtime, restored after",,,,,,,pending
+Z03,benchmarks.md,Flow-table ceiling,ZONE_DMA limit test (fdo.max_flows raised at runtime),"303,104 flows",flow-ceiling,trial_loss_pct,%,W5,"testrig-flow-ladder.sh (max_flows + nf_conntrack_max = 1,048,576, restored after; S0 = offload disengaged)",Y,Y,ladder,"fdo.max_flows + nf_conntrack_max = 1048576 at runtime, restored after",,,,,,,pending
+Z04,benchmarks.md,Flow-table ceiling,ZONE_DMA limit test (fdo.max_flows raised at runtime),"311,296 flows",flow-ceiling,trial_loss_pct,%,W5,"testrig-flow-ladder.sh (max_flows + nf_conntrack_max = 1,048,576, restored after; S0 = offload disengaged)",Y,Y,ladder,"fdo.max_flows + nf_conntrack_max = 1048576 at runtime, restored after",,,,,,,pending
+Z05,benchmarks.md,Flow-table ceiling,ZONE_DMA limit test (fdo.max_flows raised at runtime),"327,680 flows",flow-ceiling,trial_loss_pct,%,W5,"testrig-flow-ladder.sh (max_flows + nf_conntrack_max = 1,048,576, restored after; S0 = offload disengaged)",Y,Y,ladder,"fdo.max_flows + nf_conntrack_max = 1048576 at runtime, restored after",,,,,,,pending
+Z06,benchmarks.md,Flow-table ceiling,ZONE_DMA limit test (fdo.max_flows raised at runtime),"393,216 flows",flow-ceiling,trial_loss_pct,%,W5,"testrig-flow-ladder.sh (max_flows + nf_conntrack_max = 1,048,576, restored after; S0 = offload disengaged)",Y,Y,ladder,"fdo.max_flows + nf_conntrack_max = 1048576 at runtime, restored after",,,,,,,pending
+Z07,benchmarks.md,Flow-table ceiling,ZONE_DMA limit test (fdo.max_flows raised at runtime),"524,288 flows",flow-ceiling,trial_loss_pct,%,W5,"testrig-flow-ladder.sh (max_flows + nf_conntrack_max = 1,048,576, restored after; S0 = offload disengaged)",Y,Y,ladder,"fdo.max_flows + nf_conntrack_max = 1048576 at runtime, restored after",,,,,,,pending
+Z08,benchmarks.md,Flow-table ceiling,ZONE_DMA limit test (fdo.max_flows raised at runtime),"786,432 flows",flow-ceiling,trial_loss_pct,%,W5,"testrig-flow-ladder.sh (max_flows + nf_conntrack_max = 1,048,576, restored after; S0 = offload disengaged)",Y,Y,ladder,"fdo.max_flows + nf_conntrack_max = 1048576 at runtime, restored after",,,,,,,pending
+Z09,benchmarks.md,Flow-table ceiling,ZONE_DMA limit test (fdo.max_flows raised at runtime),"1,048,576 flows",flow-ceiling,trial_loss_pct,%,W5,"testrig-flow-ladder.sh (max_flows + nf_conntrack_max = 1,048,576, restored after; S0 = offload disengaged)",Y,Y,ladder,"fdo.max_flows + nf_conntrack_max = 1048576 at runtime, restored after",,,,,,,pending
+F01,frontier,VPN,IPsec AES-CTR + SHA,Up,ipsec-esp,gbps,Gbit/s,W7,testrig-ipsec-wedge.sh (cipher aes128ctr-sha256),Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+F02,frontier,VPN,IPsec AES-CTR + SHA,Down,ipsec-esp,gbps,Gbit/s,W7,testrig-ipsec-wedge.sh (cipher aes128ctr-sha256),Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+F03,frontier,VPN,IPsec AES-CTR + SHA,Both,ipsec-esp,gbps,Gbit/s,W7,testrig-ipsec-wedge.sh (cipher aes128ctr-sha256),Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+F04,frontier,VPN,IPsec 3DES + SHA,Up,ipsec-esp,gbps,Gbit/s,W7,testrig-ipsec-wedge.sh (cipher 3des-sha1),Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+F05,frontier,VPN,IPsec 3DES + SHA,Down,ipsec-esp,gbps,Gbit/s,W7,testrig-ipsec-wedge.sh (cipher 3des-sha1),Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+F06,frontier,VPN,IPsec 3DES + SHA,Both,ipsec-esp,gbps,Gbit/s,W7,testrig-ipsec-wedge.sh (cipher 3des-sha1),Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+F07,frontier,VPN,"IPsec AES-GCM, ESN",Up,ipsec-esp,gbps,Gbit/s,W7,testrig-ipsec-wedge.sh (esn on),Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+F08,frontier,VPN,"IPsec AES-GCM, ESN",Down,ipsec-esp,gbps,Gbit/s,W7,testrig-ipsec-wedge.sh (esn on),Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+F09,frontier,VPN,"IPsec AES-GCM, ESN",Both,ipsec-esp,gbps,Gbit/s,W7,testrig-ipsec-wedge.sh (esn on),Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+F10,frontier,VPN,"IPsec AES-GCM, fragmented ESP (post-SEC, F-342)",Up,ipsec-esp,gbps,Gbit/s,W7,testrig-ipsec-wedge.sh MODE=frag,Y,Y,xfrm-offload,"fdo.ipsec=1 (default); run last, ping watchdog",,,,,,,pending
+F11,frontier,VPN,"IPsec AES-GCM, fragmented ESP (post-SEC, F-342)",Down,ipsec-esp,gbps,Gbit/s,W7,testrig-ipsec-wedge.sh MODE=frag,Y,Y,xfrm-offload,"fdo.ipsec=1 (default); run last, ping watchdog",,,,,,,pending
+F12,frontier,VPN,IPsec SEC policer (F-344),Delivered ESP pps at 2x CIR,ipsec-sec-policer,pps,pps,W7,testrig-ipsec-wedge.sh + TRex/iperf3 -u offered 2x sec_rate_cir,Y,Y,xfrm-offload,"sec_rate_cir at load-time default (740000 pps), recorded in Phase 0",,,,,,,pending
+F13,frontier,VPN,"IPsec AES-GCM, SA rekey under load",Throughput dip during rekey,ipsec-rekey,min_gbps,Gbit/s,W7,testrig-ipsec-wedge.sh with lifetime 60 s,Y,Y,xfrm-offload,fdo.ipsec=1 (default),,,,,,,pending
+F14,frontier,VPN,"IPsec AES-GCM, S0 crypto provider caam-spread",Up,ipsec-sw-provider,gbps,Gbit/s,W7,testrig-ipsec-crypto.sh spread,Y,NA,none,"ce and pcrypt unbind CAAM: fresh boot before, reboot after",,,,,,,pending
+F15,frontier,VPN,"IPsec AES-GCM, S0 crypto provider ce",Up,ipsec-sw-provider,gbps,Gbit/s,W7,testrig-ipsec-crypto.sh ce,Y,NA,none,"ce and pcrypt unbind CAAM: fresh boot before, reboot after",,,,,,,pending
+F16,frontier,VPN,"IPsec AES-GCM, S0 crypto provider pcrypt",Up,ipsec-sw-provider,gbps,Gbit/s,W7,testrig-ipsec-crypto.sh pcrypt,Y,NA,none,"ce and pcrypt unbind CAAM: fresh boot before, reboot after",,,,,,,pending
+F17,frontier,VPN,"WireGuard IPv4, 1 tunnel, WGFP spread",Up,wgfp-spread,gbps,Gbit/s,W3,"testrig-wireguard.sh (WGFP=1, spread on)",Y,G,wgfp,WGFP spread (QMan ORP) is on by default (dpaa_wgfp.c wgfp_spread=true); confirm it is still on before the run,,,,,,,pending
+F18,frontier,VPN,"WireGuard IPv4, 1 tunnel, WGFP spread",Down,wgfp-spread,gbps,Gbit/s,W3,"testrig-wireguard.sh (WGFP=1, spread on)",Y,G,wgfp,WGFP spread (QMan ORP) is on by default (dpaa_wgfp.c wgfp_spread=true); confirm it is still on before the run,,,,,,,pending
+F19,frontier,VPN,"WireGuard IPv4, 1 tunnel, WGFP spread",Both,wgfp-spread,gbps,Gbit/s,W3,"testrig-wireguard.sh (WGFP=1, spread on)",Y,G,wgfp,WGFP spread (QMan ORP) is on by default (dpaa_wgfp.c wgfp_spread=true); confirm it is still on before the run,,,,,,,pending
+F20,frontier,Bridge and link layer,"IRB, routed to and from a bridge member IPv4",Up,irb,gbps,Gbit/s,W2,cfg-cell irb (bridge eth3 + routed eth4),Y,Y,ehash,fdo.irb_mixed_profile=1 (default),,,,,,,pending
+F21,frontier,Bridge and link layer,"IRB, routed to and from a bridge member IPv4",Down,irb,gbps,Gbit/s,W2,cfg-cell irb (bridge eth3 + routed eth4),Y,Y,ehash,fdo.irb_mixed_profile=1 (default),,,,,,,pending
+F22,frontier,Bridge and link layer,"IRB, routed to and from a bridge member IPv4",Both,irb,gbps,Gbit/s,W2,cfg-cell irb (bridge eth3 + routed eth4),Y,Y,ehash,fdo.irb_mixed_profile=1 (default),,,,,,,pending
+F23,frontier,Bridge and link layer,"IRB, routed to and from a bridge member IPv6",Up,irb,gbps,Gbit/s,W2,cfg-cell irb (bridge eth3 + routed eth4),Y,Y,ehash,fdo.irb_mixed_profile=1 (default),,,,,,,pending
+F24,frontier,Bridge and link layer,"IRB, routed to and from a bridge member IPv6",Down,irb,gbps,Gbit/s,W2,cfg-cell irb (bridge eth3 + routed eth4),Y,Y,ehash,fdo.irb_mixed_profile=1 (default),,,,,,,pending
+F25,frontier,Bridge and link layer,"IRB, routed to and from a bridge member IPv6",Both,irb,gbps,Gbit/s,W2,cfg-cell irb (bridge eth3 + routed eth4),Y,Y,ehash,fdo.irb_mixed_profile=1 (default),,,,,,,pending
+F26,frontier,Bridge and link layer,"Bridge, PPPoE session frames",Up,bridge-pppoe,gbps,Gbit/s,W2,cfg-cell bridge-pppoe,Y,G,ehash,"fdo.bridge_pppoe_session=1 at runtime, restored after",,,,,,,pending
+F27,frontier,Bridge and link layer,"Bridge, PPPoE session frames",Down,bridge-pppoe,gbps,Gbit/s,W2,cfg-cell bridge-pppoe,Y,G,ehash,"fdo.bridge_pppoe_session=1 at runtime, restored after",,,,,,,pending
+F28,frontier,Bridge and link layer,"Bridge, PPPoE session frames",Both,bridge-pppoe,gbps,Gbit/s,W2,cfg-cell bridge-pppoe,Y,G,ehash,"fdo.bridge_pppoe_session=1 at runtime, restored after",,,,,,,pending
+F29,frontier,VLAN,"VLAN 802.1Q-in-802.1Q (QinQ, W3-2a)",Up,qinq-8021q,gbps,Gbit/s,W1,cfg-cell qinq-8021q,Y,G,ehash,"fdo.qinq_offload=1 at runtime, restored after",,,,,,,pending
+F30,frontier,VLAN,"VLAN 802.1Q-in-802.1Q (QinQ, W3-2a)",Down,qinq-8021q,gbps,Gbit/s,W1,cfg-cell qinq-8021q,Y,G,ehash,"fdo.qinq_offload=1 at runtime, restored after",,,,,,,pending
+F31,frontier,VLAN,"VLAN 802.1Q-in-802.1Q (QinQ, W3-2a)",Both,qinq-8021q,gbps,Gbit/s,W1,cfg-cell qinq-8021q,Y,G,ehash,"fdo.qinq_offload=1 at runtime, restored after",,,,,,,pending
+F32,frontier,UDP throughput,UDP routed IPv4,Up,udp,rx_gbps,Gbit/s,W6,cfg-cell udp-routed,Y,Y,ehash,,,,,,,,pending
+F33,frontier,UDP throughput,UDP routed IPv4,Down,udp,rx_gbps,Gbit/s,W6,cfg-cell udp-routed,Y,Y,ehash,,,,,,,,pending
+F34,frontier,UDP throughput,UDP routed IPv4,Both,udp,rx_gbps,Gbit/s,W6,cfg-cell udp-routed,Y,Y,ehash,,,,,,,,pending
+F35,frontier,UDP throughput,UDP NAT IPv4,Up,udp-nat,rx_gbps,Gbit/s,W6,cfg-cell udp-nat,Y,Y,ehash,,,,,,,,pending
+F36,frontier,UDP throughput,UDP NAT IPv4,Down,udp-nat,rx_gbps,Gbit/s,W6,cfg-cell udp-nat,Y,Y,ehash,,,,,,,,pending
+F37,frontier,UDP throughput,UDP NAT IPv4,Both,udp-nat,rx_gbps,Gbit/s,W6,cfg-cell udp-nat,Y,Y,ehash,,,,,,,,pending
+F38,frontier,UDP throughput,UDP VLAN to VLAN IPv4,Up,udp-vlan,rx_gbps,Gbit/s,W6,cfg-cell udp-vlan,Y,Y,ehash,,,,,,,,pending
+F39,frontier,UDP throughput,UDP VLAN to VLAN IPv4,Down,udp-vlan,rx_gbps,Gbit/s,W6,cfg-cell udp-vlan,Y,Y,ehash,,,,,,,,pending
+F40,frontier,UDP throughput,UDP VLAN to VLAN IPv4,Both,udp-vlan,rx_gbps,Gbit/s,W6,cfg-cell udp-vlan,Y,Y,ehash,,,,,,,,pending
+F41,frontier,UDP throughput,UDP PPPoE IPv4,Up,udp-pppoe,rx_gbps,Gbit/s,W6,cfg-cell udp-pppoe,Y,Y,ehash,,,,,,,,pending
+F42,frontier,UDP throughput,UDP PPPoE IPv4,Down,udp-pppoe,rx_gbps,Gbit/s,W6,cfg-cell udp-pppoe,Y,Y,ehash,,,,,,,,pending
+F43,frontier,UDP throughput,UDP PPPoE IPv4,Both,udp-pppoe,rx_gbps,Gbit/s,W6,cfg-cell udp-pppoe,Y,Y,ehash,,,,,,,,pending
+F44,frontier,UDP throughput,UDP bridge IPv4,Up,udp-bridge,rx_gbps,Gbit/s,W6,cfg-cell udp-bridge,Y,Y,ehash,,,,,,,,pending
+F45,frontier,UDP throughput,UDP bridge IPv4,Down,udp-bridge,rx_gbps,Gbit/s,W6,cfg-cell udp-bridge,Y,Y,ehash,,,,,,,,pending
+F46,frontier,UDP throughput,UDP bridge IPv4,Both,udp-bridge,rx_gbps,Gbit/s,W6,cfg-cell udp-bridge,Y,Y,ehash,,,,,,,,pending
+F47,frontier,UDP throughput,UDP routed IPv6,Up,udp,rx_gbps,Gbit/s,W6,cfg-cell udp-routed,Y,Y,ehash,,,,,,,,pending
+F48,frontier,UDP throughput,UDP routed IPv6,Down,udp,rx_gbps,Gbit/s,W6,cfg-cell udp-routed,Y,Y,ehash,,,,,,,,pending
+F49,frontier,UDP throughput,UDP routed IPv6,Both,udp,rx_gbps,Gbit/s,W6,cfg-cell udp-routed,Y,Y,ehash,,,,,,,,pending
+F50,frontier,UDP throughput,UDP NAT IPv6,Up,udp-nat,rx_gbps,Gbit/s,W6,cfg-cell udp-nat,Y,Y,ehash,,,,,,,,pending
+F51,frontier,UDP throughput,UDP NAT IPv6,Down,udp-nat,rx_gbps,Gbit/s,W6,cfg-cell udp-nat,Y,Y,ehash,,,,,,,,pending
+F52,frontier,UDP throughput,UDP NAT IPv6,Both,udp-nat,rx_gbps,Gbit/s,W6,cfg-cell udp-nat,Y,Y,ehash,,,,,,,,pending
+F53,frontier,UDP throughput,UDP VLAN to VLAN IPv6,Up,udp-vlan,rx_gbps,Gbit/s,W6,cfg-cell udp-vlan,Y,Y,ehash,,,,,,,,pending
+F54,frontier,UDP throughput,UDP VLAN to VLAN IPv6,Down,udp-vlan,rx_gbps,Gbit/s,W6,cfg-cell udp-vlan,Y,Y,ehash,,,,,,,,pending
+F55,frontier,UDP throughput,UDP VLAN to VLAN IPv6,Both,udp-vlan,rx_gbps,Gbit/s,W6,cfg-cell udp-vlan,Y,Y,ehash,,,,,,,,pending
+F56,frontier,UDP throughput,UDP PPPoE IPv6,Up,udp-pppoe,rx_gbps,Gbit/s,W6,cfg-cell udp-pppoe,Y,Y,ehash,,,,,,,,pending
+F57,frontier,UDP throughput,UDP PPPoE IPv6,Down,udp-pppoe,rx_gbps,Gbit/s,W6,cfg-cell udp-pppoe,Y,Y,ehash,,,,,,,,pending
+F58,frontier,UDP throughput,UDP PPPoE IPv6,Both,udp-pppoe,rx_gbps,Gbit/s,W6,cfg-cell udp-pppoe,Y,Y,ehash,,,,,,,,pending
+F59,frontier,UDP throughput,UDP bridge IPv6,Up,udp-bridge,rx_gbps,Gbit/s,W6,cfg-cell udp-bridge,Y,Y,ehash,,,,,,,,pending
+F60,frontier,UDP throughput,UDP bridge IPv6,Down,udp-bridge,rx_gbps,Gbit/s,W6,cfg-cell udp-bridge,Y,Y,ehash,,,,,,,,pending
+F61,frontier,UDP throughput,UDP bridge IPv6,Both,udp-bridge,rx_gbps,Gbit/s,W6,cfg-cell udp-bridge,Y,Y,ehash,,,,,,,,pending
+F62,frontier,Fragmentation,"MTU shrink, HW fragmentation IPv4 (DF clear)",Up,hw-frag,rx_gbps,Gbit/s,W6,cfg-cell mtu-shrink,Y,Y,ehash,,,,,,,,pending
+F63,frontier,Fragmentation,"MTU shrink, HW fragmentation IPv6 (DF clear)",Up,hw-frag,rx_gbps,Gbit/s,W6,cfg-cell mtu-shrink,Y,Y,ehash,,,,,,,,pending
+F64,frontier,Fragmentation,PPPoE MTU shrink fragmentation,Up,pppoe-frag,rx_gbps,Gbit/s,W6,testrig-pppoe-frag.py,Y,Y,ehash,,,,,,,,pending
+F65,frontier,Firewall services,"CEETM WBFS, 2 classes 3:1",Share accuracy,ceetm-wbfs,share_err_pct,%,W4,cfg-cell ceetm-wbfs,Y,Y,ceetm,,,,,,,,pending
+F66,frontier,Firewall services,CEETM strict priority,High class rate under contention,ceetm-prio,gbps,Gbit/s,W4,cfg-cell ceetm-prio,Y,Y,ceetm,,,,,,,,pending
+F67,frontier,Firewall services,CEETM WRED,Latency under load (ms),ceetm-wred,latency_ms,ms,W4,cfg-cell ceetm-wred,Y,Y,ceetm,,,,,,,,pending
+F68,frontier,Firewall services,Drop ACL (tc-flower exact match),"Dropped Mpps, 64 B",acl-drop,mpps,Mpps,W5,cfg-cell acl-drop (TRex),Y,Y,tc-hw,,,,,,,,pending
+F69,frontier,Firewall services,IPFIX flow export on,Both,ipfix,gbps,Gbit/s,W1,cfg-cell ipfix,Y,Y,ehash,,,,,,,,pending
+F70,frontier,Packet rate and connections,Offload engage delay,First packet to HW (ms),engage-delay,latency_ms,ms,W5,testrig-offload-delay.py,NA,Y,ehash,,,,,,,,pending

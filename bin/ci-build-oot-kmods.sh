@@ -297,6 +297,10 @@ else
   exit 1
 fi
 
+echo "###   applying sampling-log-level.patch"
+git -C "$NF_SRC" apply --whitespace=nowarn - \
+  < "$WORKSPACE/kernel/oot-modules/ipt-netflow/sampling-log-level.patch"
+
 (
   cd "$NF_SRC"
   ./configure --enable-direction --enable-macaddress --enable-vlan \

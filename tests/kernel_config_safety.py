@@ -213,6 +213,20 @@ def kernel_cache_hash(workspace, **env):
     return result.stdout
 
 
+def test_kernel_cache_key_changes_with_netflow_patch(tmp_path):
+    subprocess.run(
+        ["git", "init", "--quiet", "--initial-branch=rolling"], cwd=tmp_path, check=True
+    )
+    patch = tmp_path / "kernel/oot-modules/ipt-netflow/sampling-log-level.patch"
+    patch.parent.mkdir(parents=True)
+    patch.write_text("first revision\n")
+    subprocess.run(["git", "add", str(patch)], cwd=tmp_path, check=True)
+    before = kernel_cache_hash(tmp_path)
+
+    patch.write_text("revised patch content\n")
+    assert kernel_cache_hash(tmp_path) != before
+
+
 def test_kernel_cache_key_separates_debug_builds(tmp_path):
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin/ci-build-packages.sh").write_text(PACKAGES.read_text())

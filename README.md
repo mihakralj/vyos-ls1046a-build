@@ -81,6 +81,10 @@ Built on demand via GitHub Actions (`workflow_dispatch` — trigger "VyOS LS1046
 
 [OpenSSF Scorecard](.github/workflows/scorecard.yml) checks repository and CI/CD hygiene on pushes to `main`, weekly, and when branch protection rules change. It publishes results to the Scorecard API and uploads SARIF to GitHub code scanning.
 
+The [assembled verification workflow](.github/workflows/verify-assembled.yml) uploads Python and C line coverage and local ShellCheck/Ruff findings to Codacy on `main` runs that generate host coverage. The uploads and Codacy findings are advisory; they do not change any release gate.
+
+To enable uploads, create a [Codacy repository API token](https://docs.codacy.com/codacy-api/api-tokens/#repository-api-tokens) and save it as the GitHub Actions repository secret `CODACY_PROJECT_TOKEN` (run `gh secret set CODACY_PROJECT_TOKEN --repo mihakralj/vyos-ls1046a-build` and paste the token at the prompt). If that secret is absent, CI accepts an account API token in `CODACY_API_TOKEN` with permission to upload to this repository. For local findings, also enable **Run analysis on your build server** in the Codacy repository's general settings. Check the Actions run summary for upload status.
+
 | File                                      | Description                                                                                                                                    |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `*-arm64.iso`                     | **Hybrid ISO** — boot from USB (`dd if=...iso of=/dev/sdX bs=4M`) for live install, or `add system image <url>` to upgrade an installed system |

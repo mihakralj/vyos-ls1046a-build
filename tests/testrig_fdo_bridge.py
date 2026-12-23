@@ -270,6 +270,27 @@ def rig(tmp_path):
     )
     fake9k.chmod(0o755)
 
+    # Fake testrig-fdo-mode.sh: S0/S1 toggle the armed ports, the sampler reports the wanted mode
+    fakemode = bindir / "testrig-fdo-mode.sh"
+    fakemode.write_text(
+        f'#!{sys.executable}\n'
+        'import json, os, sys\n'
+        'from pathlib import Path\n'
+        'st_p = Path(os.environ["FAKE_STATE"])\n'
+        'st = json.loads(st_p.read_text())\n'
+        'with Path(os.environ["CALLS"]).open("a") as fh:\n'
+        '    fh.write("mode:" + " ".join(sys.argv[1:]) + ("" if sys.argv[1] == "sample-start" else f" mtu={st[\'mtu\'][\'eth3\']}") + "\\n")\n'
+        'cmd = sys.argv[1]\n'
+        'if cmd in ("s0", "s1"):\n'
+        '    if cmd == "s1" and st.get("fail_s1"):\n'
+        '        sys.exit(1)\n'
+        '    st["armed"] = "0x09 0x0d" if cmd == "s0" else "0x09 0x0d 0x10 0x11"\n'
+        '    st_p.write_text(json.dumps(st))\n'
+        'elif cmd == "sample-stop":\n'
+        '    print(f"FEARM_VERDICT=VALID samples=9 bad=0 want={sys.argv[3]}")\n'
+    )
+    fakemode.chmod(0o755)
+
     fakebin = tmp_path / "fakebin"
     fakebin.mkdir()
     fake_ssh_script = fakebin / "fake_ssh.py"
@@ -461,3 +482,43 @@ def test_cleanup_retains_lease_when_pcd_snapshot_diff_fails(rig):
     res = run("run", MTUS="1500")
     assert res.returncode != 0
     assert lease().exists(), "lease must be retained when teardown verification fails"
+
+
+def test_s0_disarms_inside_each_phase_and_rearms_before_jumbo_transitions(rig):
+    run, log, current, _, lease, outdir = rig
+    res = run("run", MTUS="1500 9000", FDO_MODE="s0", BRIDGE_OFFLOAD="0", FB_FEARM_TAG="t1")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert not lease().exists()
+    assert current()["armed"] == "0x09 0x0d 0x10 0x11"
+    seq = [l.split(" masters=")[0] for l in log() if l.startswith(("mode:", "9k:up", "9k:down"))]
+    assert seq == [
+        "mode:s0 mtu=1500", "mode:sample-start t1-1500", "mode:sample-stop t1-1500 s0 mtu=1500",
+        "mode:s1 mtu=1500", "9k:up",
+        "mode:s0 mtu=9000", "mode:sample-start t1-9000", "mode:sample-stop t1-9000 s0 mtu=9000",
+        "mode:s1 mtu=9000", "9k:down",
+    ], seq
+    verdicts = (outdir / "fearm.txt").read_text().splitlines()
+    assert verdicts == ["FEARM_VERDICT=VALID samples=9 bad=0 want=s0"] * 2
+    assert (outdir / "bridge-1500.csv").read_text().splitlines()[0].endswith(",hw_hits")
+
+
+def test_s0_failure_restores_s1_in_cleanup(rig):
+    run, log, current, state, lease, _ = rig
+    st = current()
+    st["fail_pcd_diff"] = True
+    state.write_text(json.dumps(st))
+    res = run("run", MTUS="1500", FDO_MODE="s0")
+    assert res.returncode != 0
+    assert current()["armed"] == "0x09 0x0d 0x10 0x11"
+    assert [l for l in log() if l.startswith("mode:")][-1].startswith("mode:s1")
+    assert lease().exists()
+
+
+def test_s0_retains_lease_when_s1_restore_fails(rig):
+    run, _, current, state, lease, _ = rig
+    st = current()
+    st["fail_s1"] = True
+    state.write_text(json.dumps(st))
+    res = run("run", MTUS="1500", FDO_MODE="s0")
+    assert res.returncode != 0
+    assert lease().exists(), "a disarmed DUT must never release the lease"

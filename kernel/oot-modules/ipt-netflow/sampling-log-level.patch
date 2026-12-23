@@ -1,0 +1,25 @@
+Subject: ipt_NETFLOW: report sampling state at info level
+
+Sampling updates report successful state changes, not errors.
+Keep collector socket failures at error level.
+
+diff --git a/ipt_NETFLOW.c b/ipt_NETFLOW.c
+index ecce66b5826a14aa64dc5f7e4394a730da455cf5..52a85a0bb7d718d1c9cd9ec85bc86789ce58dd0a 100644
+--- a/ipt_NETFLOW.c
++++ b/ipt_NETFLOW.c
+@@ -2129,13 +2129,13 @@ static void set_sampler(const unsigned char mode, const unsigned short interval)
+ 	if (!mode || interval > SAMPLER_INTERVAL_M) {
+ 		*sampler_buf = 0;
+ 		samp.v32 = s.v32;
+-		printk(KERN_ERR "ipt_NETFLOW: flow sampling is disabled.\n");
++		printk(KERN_INFO "ipt_NETFLOW: flow sampling is disabled.\n");
+ 	} else {
+ 		sampling_ts.first = ktime_get_real();
+ 		/* no race here, because exporting process is stopped */
+ 		samp.v32 = s.v32;
+ 		sprintf(sampler_buf, "%s:%u", sampler_mode_string(), interval);
+-		printk(KERN_ERR "ipt_NETFLOW: flow sampling is enabled, mode %s one-out-of %u.\n",
++		printk(KERN_INFO "ipt_NETFLOW: flow sampling is enabled, mode %s one-out-of %u.\n",
+ 		    sampler_mode_string(), interval);
+ 	}
+ }

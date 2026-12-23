@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS maintainers <maintainers@vyos.io>
+Subject: [PATCH] smoketest: configure IPv6 RADIUS clients explicitly
+
+FreeRADIUS did not match the IPv6 RADIUS test client configured with the
+generic ipaddr directive. Use ipv6addr for IPv6 and retain ipaddr for IPv4.
+
+---
+ smoketest/scripts/cli/test_system_login.py | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/smoketest/scripts/cli/test_system_login.py b/smoketest/scripts/cli/test_system_login.py
+index df7c712f82c6f336d497a8c4fb3fec7e99a4ebe3..387ce452f30224aedd07884fd1e3ef42c6d40992 100755
+--- a/smoketest/scripts/cli/test_system_login.py
++++ b/smoketest/scripts/cli/test_system_login.py
+@@ -116,2 +116,2 @@
+-    ipaddr = {{ source_address }}
++    {{ client_address_type }} = {{ source_address }}
+ }
+@@ -448,5 +448,6 @@ def _system_login_radius_test_helper(self, radius_servers: list, radius_source:
+             'username' : username,
+             'password' : password,
+             'radius_key' : radius_key,
++            'client_address_type' : 'ipv6addr' if is_ipv6(radius_source) else 'ipaddr',
+             'source_address' : f'{radius_source}/{radius_source_mask}'
+         }

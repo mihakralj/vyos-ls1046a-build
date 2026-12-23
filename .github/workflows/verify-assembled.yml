@@ -15,7 +15,8 @@ name: Pre-compile assembled source verification
 #          VyOS config.boot & stacked XML schema checks, CodeRabbit CLI delta review
 #        - SonarQube Cloud US secretless OIDC analysis (CFamily compile_commands.json +
 #          Python/Shell + external SARIF import)
-#   4. notify (ubuntu-24.04, always):
+#   4. codacy (ubuntu-24.04, advisory): uploads tracked-file coverage and local findings.
+#   5. notify (ubuntu-24.04, always):
 #        - Aggregates job outcomes, SARIF counts, the run's Sonar gate, live project metrics, and
 #          GitHub Code Scanning alerts into a Discord CI verdict card.
 #
@@ -314,6 +315,7 @@ jobs:
     outputs:
       sonar-status: ${{ steps.sonar_gate.outputs.status }}
       sonar-coverage: ${{ steps.sonar_gate.outputs.coverage }}
+      codacy-ready: ${{ steps.host_coverage.outcome == 'success' && steps.verify_report.outcome == 'success' }}
     steps:
       - name: Reset workspace ownership and stale git hooks (self-hosted)
         run: |
@@ -382,6 +384,7 @@ jobs:
           bash bin/verify-assembled.sh "${ARGS[@]}"
 
       - name: Measure host test coverage for SonarQube
+        id: host_coverage
         if: env.SONAR_REQUESTED == 'true'
         env:
           COVERAGE_FILE: ${{ github.workspace }}/work/verify-report/.coverage
@@ -408,7 +411,7 @@ jobs:
             tests/fdo_hw_disengage.py tests/fdo_telemetry.py tests/test_hardware_diagnostics.py \
             tests/test_mcp_error_handling.py tests/test_ci_sonar_gate.py tests/test_ci_sonar_badges.py \
             tests/test_ci_coderabbit_install.py tests/test_ci_coderabbit_review.py \
-            tests/test_ci_coverage_report.py tests/test_ci_scanner_notification.py \
+            tests/test_ci_coverage_report.py tests/test_ci_codacy_report.py tests/test_ci_scanner_notification.py \
             tests/test_factory_ssh.py tests/test_dco_check.py \
             tests/test_release_candidates.py tests/test_release_shadow.py \
             tests/test_release_main_scan.py tests/test_release_prepare.py \
@@ -478,6 +481,7 @@ jobs:
           category: precompile-assembled-${{ github.ref_name }}
 
       - name: Upload verification report artifact
+        id: verify_report
         if: always() && hashFiles('work/verify-report/summary.md') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -496,6 +500,124 @@ jobs:
             echo "::error::Requested Sonar quality gate did not pass (outcome=${GATE_OUTCOME:-unavailable}, status=${GATE_STATUS:-unavailable})."
             exit 1
           fi
+
+  codacy:
+    name: Codacy uploads (advisory)
+    needs: verify
+    if: >-
+      !cancelled() && github.repository == 'mihakralj/vyos-ls1046a-build' &&
+      github.ref == 'refs/heads/main' && needs.verify.outputs.codacy-ready == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    continue-on-error: true
+    timeout-minutes: 8
+    steps:
+      - name: Select Codacy credentials
+        id: credentials
+        env:
+          CODACY_PROJECT_TOKEN: ${{ secrets.CODACY_PROJECT_TOKEN }}
+          CODACY_API_TOKEN: ${{ secrets.CODACY_API_TOKEN }}
+        run: |
+          if [[ -n "$CODACY_PROJECT_TOKEN" ]]; then
+            echo 'auth=repository' >> "$GITHUB_OUTPUT"
+          elif [[ -n "$CODACY_API_TOKEN" ]]; then
+            echo 'auth=account' >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.credentials.outputs.auth != ''
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: steps.credentials.outputs.auth != ''
+        with:
+          name: verify-report-${{ github.ref_name }}-${{ github.run_number }}
+          path: ${{ runner.temp }}/verify-report
+
+      - name: Prepare tracked-file reports
+        id: prepare
+        if: steps.credentials.outputs.auth != ''
+        run: python3 bin/ci-codacy-report.py "$RUNNER_TEMP/verify-report" "$RUNNER_TEMP/codacy-reports"
+
+      - name: Install pinned Codacy Coverage Reporter
+        id: coverage_tool
+        if: steps.prepare.outcome == 'success'
+        continue-on-error: true
+        run: |
+          reporter="$RUNNER_TEMP/codacy-coverage-reporter"
+          curl --fail --silent --show-error --location --max-time 60 \
+            --output "$reporter" \
+            https://github.com/codacy/codacy-coverage-reporter/releases/download/14.1.4/codacy-coverage-reporter-linux
+          printf '%s  %s\n' b3f557fe5217308df9fc0829bbca4ce211d3f62daef0a5203a9768b63ca1b70f "$reporter" | sha256sum --check
+          chmod u+x "$reporter"
+
+      - name: Upload Python and C line coverage to Codacy
+        id: coverage
+        if: steps.coverage_tool.outcome == 'success'
+        continue-on-error: true
+        env:
+          CODACY_PROJECT_TOKEN: ${{ steps.credentials.outputs.auth == 'repository' && secrets.CODACY_PROJECT_TOKEN || '' }}
+          CODACY_API_TOKEN: ${{ steps.credentials.outputs.auth == 'account' && secrets.CODACY_API_TOKEN || '' }}
+          CODACY_ORGANIZATION_PROVIDER: gh
+          CODACY_USERNAME: ${{ github.repository_owner }}
+          CODACY_PROJECT_NAME: ${{ github.event.repository.name }}
+        run: |
+          timeout 90s "$RUNNER_TEMP/codacy-coverage-reporter" report --commit-uuid "$GITHUB_SHA" \
+            -r "$RUNNER_TEMP/codacy-reports/python.lcov" -r "$RUNNER_TEMP/codacy-reports/c.lcov"
+
+      - name: Install pinned Codacy Analysis CLI
+        id: analysis_tool
+        if: steps.prepare.outcome == 'success'
+        continue-on-error: true
+        run: |
+          timeout 120s npm install --prefix "$RUNNER_TEMP/codacy-cli" \
+            --ignore-scripts --no-audit --no-fund @codacy/analysis-cli@0.37.0
+
+      - name: Upload ShellCheck and Ruff findings to Codacy
+        id: analysis
+        if: steps.analysis_tool.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          CODACY_PROJECT_TOKEN: ${{ steps.credentials.outputs.auth == 'repository' && secrets.CODACY_PROJECT_TOKEN || '' }}
+          CODACY_API_TOKEN: ${{ steps.credentials.outputs.auth == 'account' && secrets.CODACY_API_TOKEN || '' }}
+        run: |
+          repo=()
+          if [[ -n "$CODACY_API_TOKEN" ]]; then
+            repo=(--repository gh "$GITHUB_REPOSITORY_OWNER" "${GITHUB_REPOSITORY#*/}")
+          fi
+          log="$RUNNER_TEMP/codacy-analysis-upload.log"
+          timeout 90s "$RUNNER_TEMP/codacy-cli/node_modules/.bin/codacy-analysis" \
+            upload "$RUNNER_TEMP/codacy-reports/analysis.sarif" --commit "$GITHUB_SHA" "${repo[@]}" | tee "$log"
+          # The pinned CLI exits zero even when Codacy does not confirm finalization.
+          if grep -Fq 'finalization did not confirm' "$log"; then
+            echo '::warning::Codacy did not confirm completion of the local analysis upload.'
+            exit 1
+          fi
+
+      - name: Summarize advisory Codacy uploads
+        if: always()
+        env:
+          CODACY_AUTH: ${{ steps.credentials.outputs.auth }}
+          PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
+          COVERAGE_TOOL_OUTCOME: ${{ steps.coverage_tool.outcome }}
+          COVERAGE_OUTCOME: ${{ steps.coverage.outcome }}
+          ANALYSIS_TOOL_OUTCOME: ${{ steps.analysis_tool.outcome }}
+          ANALYSIS_OUTCOME: ${{ steps.analysis.outcome }}
+        run: |
+          {
+            echo '### Codacy (advisory)'
+            if [[ -z "$CODACY_AUTH" ]]; then
+              echo 'Skipped: neither CODACY_PROJECT_TOKEN nor CODACY_API_TOKEN is configured.'
+            else
+              printf -- '- Authentication: %s token\n' "$CODACY_AUTH"
+              printf -- '- Report preparation: %s\n' "$PREPARE_OUTCOME"
+              printf -- '- Coverage upload: %s (reporter setup: %s)\n' "$COVERAGE_OUTCOME" "$COVERAGE_TOOL_OUTCOME"
+              printf -- '- Local findings upload: %s (CLI setup: %s)\n' "$ANALYSIS_OUTCOME" "$ANALYSIS_TOOL_OUTCOME"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   notify:
     name: Discord CI Verdict
