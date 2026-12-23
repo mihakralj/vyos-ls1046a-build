@@ -324,17 +324,9 @@ class Rig:
         (outdir / "raw").mkdir(parents=True, exist_ok=True)
         self.logf = (outdir / "adapter.log").open("a")
         self.rec: Optional[Recorder] = None
-        self.secrets: List[str] = []  # redacted from adapter.log
-
-    def secret(self, value: str) -> str:
-        if value and value not in self.secrets:
-            self.secrets.append(value)
-        return value
 
     # ---- shell
     def log(self, msg: str) -> None:
-        for v in self.secrets:
-            msg = msg.replace(v, "***")
         self.logf.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
         self.logf.flush()
 
@@ -346,9 +338,11 @@ class Rig:
 
     def run(self, where: str, cmd: str, *, inp: Optional[str] = None, timeout: int = 120,
             check: bool = True, quiet: bool = False) -> str:
-        self.log(f"[{where}] {cmd if inp is None else cmd + ' <<< ' + inp[:200]!r}")
+        # stdin can carry secrets (the PPPoE options file), so only its size is logged.
+        stdin = "" if inp is None else f"  <<< stdin ({len(inp)} bytes)"
+        self.log(f"[{where}] {cmd}{stdin}")
         if self.dry:
-            print(f"    [{where}] {cmd}" + (f"  <<< {inp.splitlines()[0] if inp else ''} ..." if inp else ""))
+            print(f"    [{where}] {cmd}{stdin}")
             return ""
         try:
             p = subprocess.run(self.argv(where, cmd), input=inp, capture_output=True, text=True, timeout=timeout,
@@ -772,7 +766,7 @@ def pppoe_secret(rig: Rig) -> str:
     if not pw:
         raise Abort(f"blocked: no PPPoE secret: set PPPOE_PASSWORD or add {rig.s.get('PPPOE_USER')} to dell1 "
                     "/etc/ppp/chap-secrets")
-    return rig.secret(pw)
+    return pw
 
 
 def h_bridge_pppoe(rig: Rig, rows: List[Row]) -> None:
@@ -1799,7 +1793,7 @@ def self_test() -> int:
     assert abs(udp_rate(old)[0] - 3.0) < 1e-9
     with tempfile.TemporaryDirectory() as td:
         rig = Rig("S0", "rolling", Path(td), True)
-        rig.log(f"pppd password {rig.secret('hunter2')}")
+        rig.run("g2", "sudo install -m 600 /dev/stdin /run/x", inp="password hunter2\n")
         rig.logf.close()
         assert "hunter2" not in (Path(td) / "adapter.log").read_text()
         rig.hosts["dut2"] = "x"
