@@ -3208,6 +3208,7 @@ struct fdo_fe_orphan {
 	u8 cap_mask;
 	u8 k[FDO_FE_KEY_SIZE_DUAL];
 	bool emergency;
+	struct fdo_flow_key *retry_key;	/* W4-3: NULL for emergency slots */
 };
 
 static LIST_HEAD(fdo_fe_orphans);
@@ -3215,6 +3216,7 @@ static DEFINE_MUTEX(fdo_fe_orphan_lock);
 static struct fdo_fe_orphan fdo_fe_emergency[256];
 static unsigned int fdo_fe_orphan_count;
 static atomic_t fdo_fe_orphan_retained = ATOMIC_INIT(0);
+static unsigned int fdo_fe_orphan_readmitted;
 
 static u8 fdo_fe_key_cap_mask(const struct fdo_flow_key *key)
 {
@@ -3315,7 +3317,11 @@ static int fdo_fe_flow_remove_one_retain(const struct fdo_flow_key *key,
 	}
 
 	/* The orphan owns the module pin until recovery or forced teardown. */
-	o = kzalloc(sizeof(*o), GFP_KERNEL);
+	o = kzalloc(sizeof(*o) + sizeof(*key), GFP_KERNEL);
+	if (o) {
+		o->retry_key = (struct fdo_flow_key *)(o + 1);
+		*o->retry_key = *key;
+	}
 	if (!o) {
 		o = &fdo_fe_emergency[hw_port];
 		o->emergency = true;
@@ -3383,6 +3389,45 @@ static int fdo_fe_flow_publish(struct fman *fm, u8 port_id,
 	return rc;
 }
 
+/*
+ * W4-3: same-boot readmission of quarantined FE keys, run only on an explicit
+ * fe_orphan_readmit write. The retried delete reclaims the table quarantine
+ * (fman_pcd_ehash_recover) behind a completed INV0+HC barrier before it can
+ * settle; after a natural SYNC timeout INV0 stays latched (F-293), every retry
+ * fails and the key stays quarantined until cold boot. Emergency slots never
+ * readmit: later deletes on that port were refused without being recorded.
+ */
+static unsigned int fdo_fe_orphan_readmit(void)
+{
+	struct fdo_fe_orphan *o, *tmp;
+	unsigned int readmitted = 0, held = 0;
+	int rc;
+
+	mutex_lock(&fdo_fe_orphan_lock);
+	list_for_each_entry_safe(o, tmp, &fdo_fe_orphans, node) {
+		if (o->emergency || !o->retry_key) {
+			held++;
+			continue;
+		}
+		rc = fdo_fe_flow_remove(o->retry_key, o->fe_token);
+		if (!fdo_fe_del_settled(rc)) {
+			held++;
+			continue;
+		}
+		list_del(&o->node);
+		fdo_fe_orphan_count--;
+		fdo_fe_orphan_readmitted++;
+		kfree(o);
+		module_put(THIS_MODULE);
+		readmitted++;
+	}
+	mutex_unlock(&fdo_fe_orphan_lock);
+	if (readmitted || held)
+		fdo_pr_info("flow_offload: FE orphan readmit settled=%u held=%u\n",
+			    readmitted, held);
+	return readmitted;
+}
+
 /* Module exit does not prove that retained hardware owners were settled. */
 static void fdo_fe_orphan_exit(void)
 {
@@ -3404,6 +3449,31 @@ static void fdo_fe_orphan_exit(void)
 	fdo_pr_info("flow_offload: quarantined FE keys=%d unsettled_at_exit=%u\n",
 		    atomic_read(&fdo_fe_orphan_retained), left);
 }
+
+static int fdo_fe_orphan_readmit_set(const char *val,
+				     const struct kernel_param *kp)
+{
+	bool run;
+	int rc;
+
+	rc = kstrtobool(val ? val : "1", &run);
+	if (rc || !run)
+		return rc;
+	if (!try_module_get(THIS_MODULE))
+		return -ENODEV;
+	fdo_fe_orphan_readmit();
+	module_put(THIS_MODULE);
+	return 0;
+}
+
+static const struct kernel_param_ops fdo_fe_orphan_readmit_ops = {
+	.set = fdo_fe_orphan_readmit_set,
+	.get = param_get_uint,
+};
+module_param_cb(fe_orphan_readmit, &fdo_fe_orphan_readmit_ops,
+		&fdo_fe_orphan_readmitted, 0600);
+MODULE_PARM_DESC(fe_orphan_readmit,
+		 "Lab only (W4-3): write 1 to retry quarantined FE deletes; reads the number readmitted. Natural SYNC timeouts still need a cold boot.");
 
 /*
  * Compare the flowtable snapshot with the live PPP path. This is an

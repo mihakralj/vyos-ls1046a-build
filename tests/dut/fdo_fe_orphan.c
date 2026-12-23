@@ -1017,6 +1017,92 @@ static void check_orphan_cap_scope(void)
 	assert(live_allocs == 0 && !module_refs);
 }
 
+/* W4-3: same-boot readmission only after a retried delete settles. */
+static void check_orphan_readmit(void)
+{
+	struct fdo_flow_key a = { .port_id = 0x10, .id = 40 };
+	struct fdo_flow_key b = { .port_id = 0x10, .id = 41 };
+	struct fdo_flow_key e = { .port_id = 0x30, .id = 42 };
+	struct fman_pcd_fe_flow_action action = { .owner_token = 9 };
+	u8 ka[FDO_FE_KEY_SIZE_DUAL];
+	int allocs = live_allocs;
+
+	key_bytes(40, ka);
+	memcpy(action.key, ka, sizeof(ka));
+	assert(fdo_fe_orphan_readmit() == 0);
+
+	/* Unproven deletes are quarantined and block republication. */
+	del_rc[40] = -ETIMEDOUT;
+	del_rc[41] = -ETIMEDOUT;
+	assert(fdo_fe_flow_remove_retain(&a, 40, 7, "t") == -EAGAIN);
+	assert(fdo_fe_flow_remove_retain(&b, 41, 8, "t") == -EAGAIN);
+	assert(fdo_fe_orphan_count == 2 && module_refs == 2);
+	assert(fdo_fe_flow_publish(&the_fman, 0x10, ka, &action) == -EBUSY);
+
+	/* INV0 latched (F-293): the retry cannot reclaim, keys stay held. */
+	del_rc[40] = -ESHUTDOWN;
+	del_rc[41] = -ESHUTDOWN;
+	assert(fdo_fe_orphan_readmit() == 0);
+	assert(fdo_fe_orphan_count == 2 && module_refs == 2);
+	assert(!fdo_fe_orphan_readmitted);
+	assert(fdo_fe_flow_publish(&the_fman, 0x10, ka, &action) == -EBUSY);
+
+	/* A retry that times out again proves nothing; keys stay held. */
+	del_rc[40] = -ETIMEDOUT;
+	del_rc[41] = -ETIMEDOUT;
+	assert(fdo_fe_orphan_readmit() == 0);
+	assert(fdo_fe_orphan_count == 2 && module_refs == 2);
+	assert(del_calls[40] == 3 && del_calls[41] == 3);
+
+	/* A settled retry (0 or -ENOENT) releases exactly that owner. */
+	del_rc[40] = 0;
+	assert(fdo_fe_orphan_readmit() == 1);
+	assert(fdo_fe_orphan_count == 1 && module_refs == 1);
+	assert(fdo_fe_orphan_readmitted == 1);
+	assert(fdo_fe_flow_publish(&the_fman, 0x10, ka, &action) == 0);
+	del_rc[41] = -ENOENT;
+	assert(fdo_fe_orphan_readmit() == 1);
+	assert(!fdo_fe_orphan_count && !module_refs && fdo_fe_orphan_readmitted == 2);
+	assert(live_allocs == allocs);
+
+	/* The retry deletes with the recorded owner token. */
+	replacement_present[40] = true;
+	replacement_token[40] = 9;
+	del_rc[40] = -ETIMEDOUT;
+	assert(fdo_fe_flow_remove_retain(&a, 40, 9, "t") == -EAGAIN);
+	del_rc[40] = 0;
+	assert(fdo_fe_orphan_readmit() == 1 && !replacement_present[40]);
+	assert(!fdo_fe_orphan_count && !module_refs);
+
+	/* -ESTALE: a different owner replaced this one, so the old one is gone. */
+	{
+		struct fdo_flow_key c = { .port_id = 0x10, .id = 43 };
+
+		del_rc[43] = -ETIMEDOUT;
+		assert(fdo_fe_flow_remove_retain(&c, 43, 11, "t") == -EAGAIN);
+		del_rc[43] = -ESTALE;
+		assert(fdo_fe_orphan_readmit() == 1);
+		assert(!fdo_fe_orphan_count && !module_refs);
+		assert(fdo_fe_orphan_readmitted == 4);
+	}
+
+	/* An emergency slot covers untracked deletes; it is never readmitted. */
+	alloc_fail = 1;
+	del_rc[42] = -ETIMEDOUT;
+	assert(fdo_fe_flow_remove_retain(&e, 42, 10, "t") == -EAGAIN);
+	alloc_fail = 0;
+	del_rc[42] = 0;
+	{
+		int calls = del_calls[42];
+
+		assert(fdo_fe_orphan_readmit() == 0);
+		assert(del_calls[42] == calls);
+	}
+	assert(fdo_fe_orphan_count == 1 && module_refs == 1);
+	assert(fdo_fe_emergency[0x30].emergency);
+	puts("readmit: OK");
+}
+
 int main(int argc, char **argv)
 {
 	struct fdo_flow_key a = { .port_id = 0x10, .id = 1 };
@@ -1046,6 +1132,10 @@ int main(int argc, char **argv)
 	}
 	if (argc > 1 && !strcmp(argv[1], "pppoe-sw-remove-failure")) {
 		check_pppoe_mismatch_with_sw_failure();
+		return 0;
+	}
+	if (argc > 1 && !strcmp(argv[1], "readmit")) {
+		check_orphan_readmit();
 		return 0;
 	}
 	if (argc > 1 && !strcmp(argv[1], "cap-scope")) {
