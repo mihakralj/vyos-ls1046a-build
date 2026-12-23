@@ -129,26 +129,25 @@ static void test_set_bound_dedup_and_order(void)
 	u32 gen;
 	int n;
 
+	CHECK(FDO_MC_CHAIN_MAX == FDO_MC_MAX_LISTENERS);	/* no CPU node */
 	for (i = 0; i < FDO_MC_MAX_LISTENERS; i++)
 		l[i] = L(20 - i, 0);	/* reverse order */
-	l[FDO_MC_MAX_LISTENERS] = L(20, 0);	/* duplicate */
-	CHECK(fdo_mc_set(t, &k, l, FDO_MC_MAX_LISTENERS + 1, FDO_MC_GF_HOST, &d) == FDO_MC_R_OK);
+	CHECK(fdo_mc_set(t, &k, l, FDO_MC_MAX_LISTENERS, 0, &d) == FDO_MC_R_OK);
 	CHECK(d.changed && !d.sync && d.n_before == 0);
-	CHECK(d.n_after == FDO_MC_MAX_LISTENERS + 1);
+	CHECK(d.n_after == FDO_MC_MAX_LISTENERS);
 	n = chain(t, &k, c);
-	CHECK(n == FDO_MC_MAX_LISTENERS + 1);
-	for (i = 0; i + 1 < (unsigned int)n; i++) {
-		CHECK(!c[i].last);
+	CHECK(n == FDO_MC_MAX_LISTENERS);
+	for (i = 0; i < (unsigned int)n; i++) {
+		CHECK(c[i].last == (i + 1 == (unsigned int)n));
 		CHECK(c[i].oif == (s32)(13 + i));	/* sorted */
 		CHECK(c[i].dmac[0] == 0x01 && c[i].dmac[3] == 0x01 && c[i].dmac[5] == 0x03);
 	}
-	CHECK(c[n - 1].oif == 0 && c[n - 1].last);	/* copy to CPU terminates */
 
 	/* Same members, another order: no chain change, no SYNC. */
 	gen = t->g[fdo_mc_find(t, &k)].gen;
 	for (i = 0; i < FDO_MC_MAX_LISTENERS; i++)
 		l[i] = L(13 + i, 0);
-	CHECK(fdo_mc_set(t, &k, l, FDO_MC_MAX_LISTENERS, FDO_MC_GF_HOST, &d) == FDO_MC_R_OK);
+	CHECK(fdo_mc_set(t, &k, l, FDO_MC_MAX_LISTENERS, 0, &d) == FDO_MC_R_OK);
 	CHECK(!d.changed && !d.sync && t->syncs == 0);
 	CHECK(t->g[fdo_mc_find(t, &k)].gen == gen);
 
@@ -166,24 +165,74 @@ static void test_set_bound_dedup_and_order(void)
 	free(t);
 }
 
-static void test_leave_sync_and_host_only(void)
+/*
+ * Phase 1 refusals (spec A3/A5): a host member, a member MTU below the
+ * ingress MTU, two members on one egress and a vif TTL threshold above 1
+ * keep the group in software.
+ */
+static void test_refusals(void)
 {
 	struct fdo_mc_table *t = tbl_new();
-	struct fdo_mc_key k = k4(0, IP(239, 2, 2, 2), 5);
+	struct fdo_mc_key k = k4(IP(10, 0, 0, 1), IP(239, 3, 3, 3), 5);
+	struct fdo_mc_listener l[3] = { L(6, 0), L(7, 0), L(6, 0) };
+	struct fdo_mc_node c[FDO_MC_CHAIN_MAX];
+	struct fdo_mc_delta d;
+
+	CHECK(!strcmp(fdo_mc_reason_name(FDO_MC_R_HOST), "host"));
+	CHECK(!strcmp(fdo_mc_reason_name(FDO_MC_R_MTU), "mtu"));
+	CHECK(!strcmp(fdo_mc_reason_name(FDO_MC_R_TTL), "ttl_threshold"));
+	CHECK(!strcmp(fdo_mc_reason_name(FDO_MC_R_DUP), "dup_egress"));
+
+	/* A duplicate egress is refused, not folded. */
+	CHECK(fdo_mc_set(t, &k, l, 3, 0, &d) == FDO_MC_R_DUP);
+	CHECK(fdo_mc_find(t, &k) < 0 && t->refused[FDO_MC_R_DUP] == 1);
+
+	/* Host membership retires an installed group. */
+	CHECK(fdo_mc_set(t, &k, l, 2, 0, &d) == FDO_MC_R_OK && d.n_after == 2);
+	CHECK(fdo_mc_set(t, &k, l, 2, FDO_MC_GF_HOST, &d) == FDO_MC_R_HOST);
+	CHECK(d.sync && d.n_after == 0 && fdo_mc_find(t, &k) < 0);
+	CHECK(t->refused[FDO_MC_R_HOST] == 1);
+
+	/* Member MTU below the ingress MTU. */
+	l[0].mtu = 1500;
+	l[1].mtu = 1400;
+	CHECK(fdo_mc_set_mtu(t, &k, l, 2, 0, 1500, &d) == FDO_MC_R_MTU);
+	CHECK(fdo_mc_find(t, &k) < 0 && t->refused[FDO_MC_R_MTU] == 1);
+	l[1].mtu = 9000;
+	CHECK(fdo_mc_set_mtu(t, &k, l, 2, 0, 1500, &d) == FDO_MC_R_OK);
+	CHECK(chain(t, &k, c) == 2);
+	/* A later MTU change parks the group and a restore republishes it. */
+	CHECK(fdo_mc_port_mtu(t, 7, 1280) == 1);
+	CHECK(chain(t, &k, c) == 0);
+	CHECK(fdo_mc_port_mtu(t, 7, 1500) == 1);
+	CHECK(chain(t, &k, c) == 2);
+	CHECK(fdo_mc_port_mtu(t, 5, 9000) == 1);	/* ingress grows */
+	CHECK(chain(t, &k, c) == 0);
+	free(t);
+}
+
+static void test_leave_sync_and_host_only(void)
+{
+	static const unsigned char mac[6] = { 0x01, 0x00, 0x5e, 0x02, 0x02, 0x02 };
+	struct fdo_mc_table *t = tbl_new();
+	struct fdo_mc_key k = kl2(mac, 9, 0);
 	struct fdo_mc_listener l[2] = { L(6, 0), L(7, 0) };
 	struct fdo_mc_node c[FDO_MC_CHAIN_MAX];
 	struct fdo_mc_delta d;
 
-	CHECK(fdo_mc_host(t, &k, true, &d) == FDO_MC_R_OK);
-	CHECK(fdo_mc_find(t, &k) >= 0 && chain(t, &k, c) == 0);	/* host only: software */
-	CHECK(fdo_mc_set(t, &k, l, 2, FDO_MC_GF_HOST, &d) == FDO_MC_R_OK);
-	CHECK(chain(t, &k, c) == 3 && c[2].oif == 0 && c[2].last);
+	CHECK(fdo_mc_join(t, &k, &l[0], true, &d) == FDO_MC_R_OK);
+	CHECK(fdo_mc_join(t, &k, &l[1], true, &d) == FDO_MC_R_OK);
+	CHECK(chain(t, &k, c) == 2 && c[1].oif == 7 && c[1].last);
+	/* A host member keeps the group in software: no CPU node. */
+	CHECK(fdo_mc_host(t, &k, true, &d) == FDO_MC_R_HOST);
+	CHECK(d.sync && d.n_after == 0 && chain(t, &k, c) == 0);
+	CHECK(t->refused[FDO_MC_R_HOST] == 1);
 	fdo_mc_leave(t, &k, 7, 0, &d);
-	CHECK(d.changed && d.sync && d.n_before == 3 && d.n_after == 2);
-	fdo_mc_leave(t, &k, 6, 0, &d);
-	CHECK(d.sync && d.n_after == 0 && fdo_mc_find(t, &k) >= 0);	/* host keeps the slot */
+	CHECK(!d.changed && chain(t, &k, c) == 0);
 	CHECK(fdo_mc_host(t, &k, false, &d) == FDO_MC_R_OK);
-	CHECK(!d.sync && fdo_mc_find(t, &k) < 0 && t->n_groups == 0);
+	CHECK(d.changed && !d.sync && chain(t, &k, c) == 1);
+	fdo_mc_leave(t, &k, 6, 0, &d);
+	CHECK(d.sync && d.n_after == 0 && fdo_mc_find(t, &k) < 0 && t->n_groups == 0);
 	free(t);
 }
 
@@ -308,8 +357,12 @@ static void test_mfc_lower(void)
 	ttls[0] = 1;	/* the parent itself never forwards */
 	ttls[1] = 1;
 	ttls[2] = 64;
+	/* The FE cannot enforce a vif TTL threshold above 1. */
+	CHECK(fdo_mc_mfc_lower(ifx, ok, 0, ttls, 0, 4, out, &n, &iif) == FDO_MC_R_TTL);
+	CHECK(iif == 5);
+	ttls[2] = 1;
 	CHECK(fdo_mc_mfc_lower(ifx, ok, 0, ttls, 0, 4, out, &n, &iif) == FDO_MC_R_OK);
-	CHECK(iif == 5 && n == 2 && out[0].oif == 6 && out[1].oif == 7 && out[1].ttl_min == 64);
+	CHECK(iif == 5 && n == 2 && out[0].oif == 6 && out[1].oif == 7 && out[1].ttl_min == 1);
 	/* maxvif is exclusive. */
 	CHECK(fdo_mc_mfc_lower(ifx, ok, 0, ttls, 0, 2, out, &n, &iif) == FDO_MC_R_OK && n == 1);
 	ttls[3] = 1;	/* non-FDO egress */
@@ -331,15 +384,63 @@ static void test_mfc_lower(void)
 	CHECK(fdo_mc_mfc_lower(ifx, ok, 0, ttls, 0, FDO_MC_MAX_VIFS, out, &n, &iif) == FDO_MC_R_LISTENERS);
 }
 
+static void test_root_key_and_stream(void)
+{
+	static const unsigned char s6[16] = { 0x20, 0x01, 0x0d, 0xb8, [15] = 0x07 };
+	static const unsigned char g6[16] = { 0xff, 0x05, [13] = 0x01, [15] = 0x03 };
+	static const unsigned char l4[4] = { 0x13, 0x88, 0x27, 0x10 };
+	struct fdo_mc_table *t = tbl_new();
+	struct fdo_mc_listener l = L(6, 0);
+	struct fdo_mc_key sg = k4(IP(10, 0, 0, 1), IP(239, 1, 1, 1), 5);
+	struct fdo_mc_key star = k4(0, IP(239, 1, 1, 1), 5);
+	struct fdo_mc_key x;
+	u8 key[FDO_MC_ROOT_KEY_SIZE];
+	unsigned int i;
+
+	CHECK(FDO_MC_ROOT_KEY_SIZE == 50);
+	memset(key, 0xaa, sizeof(key));
+	CHECK(fdo_mc_root_key(&sg, l4, key));
+	CHECK(key[0] == 0x40 && key[1] == 10 && key[4] == 1 && key[5] == 239 && key[8] == 1);
+	for (i = 9; i < 41; i++)
+		CHECK(key[i] == 0);
+	CHECK(key[41] == 17 && key[42] == 0x13 && key[43] == 0x88 &&
+	      key[44] == 0x27 && key[45] == 0x10);
+	CHECK(!key[46] && !key[47] && !key[48] && !key[49]);
+	x = k6(g6, 5);
+	memcpy(x.src, s6, 16);
+	x.any_src = 0;
+	CHECK(fdo_mc_root_key(&x, l4, key));
+	CHECK(key[0] == 0x60 && !key[1] && !key[8]);
+	CHECK(!memcmp(key + 9, s6, 16) && !memcmp(key + 25, g6, 16));
+	CHECK(key[41] == 17);
+	x = kl2(g6, 9, 0);
+	CHECK(!fdo_mc_root_key(&x, l4, key));	/* bridged stays software */
+	CHECK(!fdo_mc_root_key(&star, l4, key));	/* a template has no source */
+
+	/* A stream takes its (S,G) group, else the (*,G) template. */
+	x = k4(IP(10, 0, 0, 2), IP(239, 1, 1, 1), 5);
+	CHECK(fdo_mc_stream_group(t, &sg) < 0);
+	CHECK(fdo_mc_set(t, &star, &l, 1, 0, NULL) == FDO_MC_R_OK);
+	CHECK(fdo_mc_stream_group(t, &x) == fdo_mc_find(t, &star));
+	CHECK(fdo_mc_set(t, &sg, &l, 1, 0, NULL) == FDO_MC_R_OK);
+	CHECK(fdo_mc_stream_group(t, &sg) == fdo_mc_find(t, &sg));
+	CHECK(fdo_mc_stream_group(t, &x) == fdo_mc_find(t, &star));
+	x.iif = 6;
+	CHECK(fdo_mc_stream_group(t, &x) < 0);
+	free(t);
+}
+
 int main(void)
 {
 	test_admit_and_dmac();
 	test_set_bound_dedup_and_order();
+	test_refusals();
 	test_leave_sync_and_host_only();
 	test_port_flap_and_remove();
 	test_l2_overflow_and_unknown_member();
 	test_table_full_and_lossy_join();
 	test_mfc_lower();
+	test_root_key_and_stream();
 	printf("fdo_mc_core: all checks passed\n");
 	return 0;
 }

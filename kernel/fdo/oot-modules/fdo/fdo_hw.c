@@ -2255,7 +2255,7 @@ static int fdo_hw_offload_quiesce_port_owners(u8 hw_port_id)
 {
 	struct net_device *dev;
 	int ifindex = 0;
-	int brc, frc, wrc;
+	int brc, frc, wrc, mrc;
 
 	ASSERT_RTNL();
 	dev = fdo_hw_port_netdev(hw_port_id);
@@ -2263,13 +2263,16 @@ static int fdo_hw_offload_quiesce_port_owners(u8 hw_port_id)
 		ifindex = dev->ifindex;
 	brc = fdo_bridge_port_quiesce(hw_port_id);
 	frc = fdo_flow_port_withdraw(hw_port_id, ifindex);
+	mrc = fdo_mc_dev_quiesce(hw_port_id, ifindex);
 	wrc = dev ? dpaa_wgfp_port_quiesce(dev) : 0;
-	if (!brc && !frc && !wrc)
+	if (!brc && !frc && !wrc && !mrc)
 		wrc = fdo_xfrm_port_quiesce(hw_port_id);
 	if (brc)
 		return brc;
 	if (frc)
 		return frc;
+	if (mrc)
+		return mrc;
 	return wrc;
 }
 
@@ -3562,6 +3565,8 @@ int fdo_hw_egress_ceetm_event(struct net_device *dev, int ev, u32 fqid)
 	if (ev == DPAA_EGRESS_CEETM_PRE_CHANGE) {
 		brc = fdo_bridge_dev_quiesce(0xff, dev->ifindex);
 		frc = fdo_flow_port_withdraw(0xff, dev->ifindex);
+		if (!frc)
+			frc = fdo_mc_dev_quiesce(0xff, dev->ifindex);
 		if (brc || frc)
 			fdo_pr_warn("hw: G10 CEETM pre-change quiesce on %s incomplete (bridge=%d flow=%d)\n",
 				    netdev_name(dev), brc, frc);
@@ -4459,6 +4464,9 @@ static int fdo_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 	/* Synchronously withdraw every owner referencing dev (ingress or egress). */
 	brc = fdo_bridge_dev_quiesce(port_id, dev->ifindex);
 	frc = fdo_flow_port_withdraw(port_id, dev->ifindex);
+	if (!frc)
+		frc = fdo_mc_dev_quiesce(has_port ? port_id : 0xff,
+					 dev->ifindex);
 	wrc = dpaa_wgfp_port_quiesce(dev);
 	xrc = has_port ? fdo_xfrm_port_quiesce(port_id) : 0;
 	if (has_port && !brc && !frc && !wrc && !xrc)

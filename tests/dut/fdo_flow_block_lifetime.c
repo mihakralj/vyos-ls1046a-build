@@ -382,6 +382,9 @@ static void fdo_hw_set_ready(bool ready) { hw_ready = ready; }
 static bool align_running;
 static void fdo_align_start(void) { assert(!align_running); align_running = true; }
 static void fdo_align_stop(void) { align_running = false; }
+/* W3-5 multicast (default off): fdo_mc_init() never fails the load. */
+static int fdo_mc_init(void) { return 0; }
+static void fdo_mc_exit(void) {}
 /* fdo_ctrl_wq (63f84dd2) then fdo_walk_wq (A448): allocated first in fdo_init(),
  * destroyed on every unwind and in fdo_exit() */
 #define WQ_UNBOUND 0x2

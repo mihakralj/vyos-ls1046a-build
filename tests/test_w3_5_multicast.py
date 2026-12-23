@@ -24,6 +24,8 @@ MC_H = FDO / "include/fdo_mc.h"
 MC_CORE = FDO / "fdo_mc_core.c"
 MC_GLUE = FDO / "fdo_mc.c"
 HARNESS = ROOT / "tests/dut/fdo_mc_core.c"
+ENC_H = ROOT / "kernel/common/files/include/linux/fsl/fman_pcd_mc.h"
+ENC_HARNESS = ROOT / "tests/dut/fman_pcd_mc_enc.c"
 
 OPC_REPLICATE_PKT = 0x02
 # Vendor ceiling (cdx_ehash.c:982-996, docs/flowtable/multicast.md:437).
@@ -63,16 +65,15 @@ class McGroup:
     key: Tuple[str, str, int]  # (src_or_star, group, iif)
     listeners: List[Tuple[int, int]] = field(default_factory=list)  # (oif, vid)
     down: set = field(default_factory=set)  # listeners whose port is down
-    copy_to_cpu: bool = False
+    host: bool = False  # local member: phase 1 keeps the group in software
     iif_down: bool = False
     sync_count: int = 0
 
     def chain(self) -> List[Tuple[int, int]]:
         """Installed replication chain; empty means the group stays in software."""
-        if self.iif_down:
+        if self.iif_down or self.host:
             return []
-        active = [m for m in sorted(self.listeners) if m not in self.down]
-        return active + ([(0, 0)] if active and self.copy_to_cpu else [])
+        return [m for m in sorted(self.listeners) if m not in self.down]
 
 
 class McReplicationTable:
@@ -87,7 +88,7 @@ class McReplicationTable:
         if before and grp.chain() != before:
             grp.sync_count += 1
 
-    def join(self, key: Tuple[str, str, int], oif: int, vid: int = 0, *, copy_to_cpu: bool = False) -> Tuple[int, str]:
+    def join(self, key: Tuple[str, str, int], oif: int, vid: int = 0, *, host: bool = False) -> Tuple[int, str]:
         reason = group_admit(key[1])
         if reason:
             return -95, reason
@@ -97,9 +98,11 @@ class McReplicationTable:
                 return -28, "table_full"
             grp = McGroup(key=key)
             self.groups[key] = grp
-        if copy_to_cpu:
-            grp.copy_to_cpu = True
-            return 0, ""
+        if host:
+            before = grp.chain()
+            grp.host = True
+            self._retire(grp, before)
+            return -95, "host"
         member = (oif, vid)
         if member in grp.listeners:
             return 0, ""  # idempotent: zero duplicates
@@ -118,7 +121,7 @@ class McReplicationTable:
             grp.listeners.remove(member)
             grp.down.discard(member)
             self._retire(grp, before)
-        if not grp.listeners and not grp.copy_to_cpu:
+        if not grp.listeners and not grp.host:
             del self.groups[key]
 
     def port_state(self, ifindex: int, down: bool) -> None:
@@ -150,7 +153,7 @@ class McReplicationTable:
             grp.listeners = [m for m in grp.listeners if m[0] != ifindex]
             grp.down = {m for m in grp.down if m[0] != ifindex}
             self._retire(grp, before)
-            if not grp.listeners and not grp.copy_to_cpu:
+            if not grp.listeners and not grp.host:
                 del self.groups[key]
 
 
@@ -233,13 +236,15 @@ def test_port_flap_restores_listener_and_ingress():
     assert tbl.groups[k].sync_count == 3
 
 
-def test_copy_to_cpu_rides_an_installed_chain_only():
+def test_host_member_keeps_group_in_software():
+    """Spec A5 phase 1: no copy-to-CPU node; a local member retires the chain."""
     tbl = McReplicationTable()
     k = ("*", "239.2.2.2", 5)
-    tbl.join(k, oif=0, copy_to_cpu=True)
-    assert tbl.groups[k].chain() == []  # host only: software delivers
     tbl.join(k, oif=6)
-    assert tbl.groups[k].chain() == [(6, 0), (0, 0)]
+    assert tbl.groups[k].chain() == [(6, 0)]
+    assert tbl.join(k, oif=0, host=True) == (-95, "host")
+    assert tbl.groups[k].chain() == []
+    assert tbl.groups[k].sync_count == 1
 
 
 # --- C core (fdo.ko) -------------------------------------------------------
@@ -254,7 +259,18 @@ def _define(name: str) -> str:
 def test_c_bounds_match_model():
     assert int(_define("FDO_MC_MAX_LISTENERS"), 0) == FDO_MC_MAX_LISTENERS
     assert int(_define("FDO_MC_MAX_GROUPS"), 0) == FDO_MC_MAX_GROUPS
-    assert int(_define("FDO_MC_OPC_REPLICATE_PKT"), 0) == OPC_REPLICATE_PKT
+    enc = ENC_H.read_text()
+    m = re.search(r"(?m)^#define\s+FMAN_PCD_MC_OPC_REPLICATE_PKT\s+(\S+)", enc)
+    assert m and int(m.group(1), 0) == OPC_REPLICATE_PKT
+    m = re.search(r"(?m)^#define\s+FMAN_PCD_MC_MAX_MEMBERS\s+(\S+)", enc)
+    assert m and int(m.group(1), 0) == FDO_MC_MAX_LISTENERS
+    assert _define("FDO_MC_CHAIN_MAX") == "FDO_MC_MAX_LISTENERS", "no copy-to-CPU node"
+
+
+def test_c_reason_names():
+    core = MC_CORE.read_text()
+    for name in ("host", "mtu", "ttl_threshold", "dup_egress", "table_full"):
+        assert f'= "{name}",' in core, name
 
 
 def test_c_core_asan_ubsan(tmp_path):
@@ -288,3 +304,81 @@ def test_mc_offload_default_off_and_never_claims_offload():
     assert "fdo_mc_core.o" in kbuild and "fdo_mc.o" in kbuild
     main = (FDO / "fdo_main.c").read_text()
     assert "fdo_mc_init();" in main and "fdo_mc_exit();" in main
+
+
+# --- F-355 record encoders (fman_pcd_mc.h) ---------------------------------
+
+REC_USED = 112
+
+
+def _be(v: int, n: int) -> bytes:
+    return v.to_bytes(n, "big")
+
+
+def member_record(fqid: int, eth_type: int, dst: bytes, src: bytes, nxt: int, ctx: int) -> bytes:
+    """Spec A3 member: 41 INSERT_L2_HDR, 01 ENQUEUE_PKT, next link at +2."""
+    r = bytearray(REC_USED)
+    r[0:2] = _be((8 >> 2) << 6 | (24 >> 2), 2)
+    r[2:4] = _be((nxt >> 32) & 0xFFFF, 2)
+    r[4:8] = _be(nxt & 0xFFFFFFFF, 4)
+    r[8:10] = bytes((0x41, 0x01))
+    r[24:28] = _be(0x4000000E, 4)
+    r[28:34] = dst
+    r[34:40] = src
+    r[40:42] = _be(eth_type, 2)
+    r[44:46] = b"\xff\xff"
+    r[48:52] = _be(fqid & 0xFFFFFF, 4)
+    r[60:68] = _be(ctx, 8)
+    return bytes(r)
+
+
+def root_record(key: bytes, eth_type: int, stats_off: int, first: int, ctx: int) -> bytes:
+    """Spec A3 root: 04 11 12 21|29 02; REPLICATE param 8-aligned at +96."""
+    assert len(key) == 50
+    r = bytearray(REC_USED)
+    r[0:2] = _be((60 >> 2) << 6 | (76 >> 2), 2)
+    r[8:58] = key
+    r[60:65] = bytes((0x04, 0x11, 0x12, 0x21 if eth_type == 0x0800 else 0x29, OPC_REPLICATE_PKT))
+    r[76:80] = _be(stats_off & 0xFFFFFF, 4)
+    r[84:88] = _be(stats_off & 0xFFFFFF, 4)  # STRIP_ALL_VLAN: vid 0, stats, VALIDATE
+    r[96:104] = _be(first, 8)
+    r[104:112] = _be(ctx, 8)
+    return bytes(r)
+
+
+def test_f355_record_encoders_match_byte_model(tmp_path):
+    bin_path = tmp_path / "fman_pcd_mc_enc"
+    subprocess.run(
+        [
+            "cc", "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+            "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "-I", str(ROOT / "kernel/common/files/include"),
+            str(ENC_HARNESS), "-o", str(bin_path),
+        ],
+        check=True,
+    )
+    out = subprocess.run([str(bin_path)], check=True, timeout=30, capture_output=True, text=True)
+    assert "fman_pcd_mc_enc: all checks passed" in out.stdout
+    got = dict(line.split(" ", 1) for line in out.stdout.splitlines() if " " in line and ":" not in line)
+    v4 = bytes.fromhex("01005e010203")
+    v6 = bytes.fromhex("33335e010203")
+    mac = bytes.fromhex("021122334455")
+    key = bytes(range(0xA0, 0xA0 + 50))
+    assert bytes.fromhex(got["member_next"]) == member_record(
+        0x1000, 0x0800, v4, mac, 0x0000001234567800, 0x0000001234567540)
+    assert bytes.fromhex(got["member_last"]) == member_record(
+        0xABCDEF, 0x86DD, v6, mac, 0, 0x0000000087654340)
+    assert bytes.fromhex(got["root_v4"]) == root_record(
+        key, 0x0800, 0x00123456, 0x0000004000000200, 0x0000004000000140)
+    assert bytes.fromhex(got["root_v6"]) == root_record(
+        key, 0x86DD, 0x7F001000, 0x0000FFFFFFFFFF00, 0x40)
+    # The 0x11 strip is never opcode 0 (wedges the RX port on 210.10.1).
+    assert bytes.fromhex(got["root_v4"])[60] != 0x11
+
+
+def test_hw_stage_is_gated_and_owner_scoped():
+    glue = MC_GLUE.read_text()
+    assert "fman_pcd_fe_mc_root_add(" in glue and "fman_pcd_fe_mc_root_update(" in glue
+    assert "FMAN_PCD_FE_OWNER_MC" in glue
+    hw = (FDO / "fdo_hw.c").read_text()
+    assert hw.count("fdo_mc_dev_quiesce(") == 3, "quiesce on port owners, CEETM pre-change and unregister"

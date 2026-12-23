@@ -4,8 +4,9 @@
  *
  * Bounded replication groups keyed (S|*, G, ingress ifindex) for routed
  * IPv4/IPv6 MFC and (bridge ifindex, VID, group MAC) for bridged MDB, each
- * with at most FDO_MC_MAX_LISTENERS egress listeners plus an optional
- * copy-to-CPU listener. The functions are pure over a caller-locked table
+ * with at most FDO_MC_MAX_LISTENERS egress listeners. A group with a local
+ * (host) member stays in software: the chain never carries a copy to the
+ * CPU (spec A5). The functions are pure over a caller-locked table
  * and build unchanged in fdo.ko and in the host harness
  * (tests/dut/fdo_mc_core.c), which is why this header carries its own
  * fixed-width typedefs outside __KERNEL__.
@@ -34,14 +35,10 @@ typedef int32_t s32;
 #define FDO_MC_MAX_GROUPS	256
 /* MAXVIFS (ipmr) == MAXMIFS (ip6mr). */
 #define FDO_MC_MAX_VIFS		32
-/* Listener nodes plus the copy-to-CPU node. */
-#define FDO_MC_CHAIN_MAX	(FDO_MC_MAX_LISTENERS + 1)
-
-/*
- * Microcode opcode the chain is meant to lower to. Hypothesis only: no
- * silicon run has exercised it and nothing in fdo.ko programs it.
- */
-#define FDO_MC_OPC_REPLICATE_PKT	0x02
+/* Listener nodes only: no copy-to-CPU node (spec A5). */
+#define FDO_MC_CHAIN_MAX	FDO_MC_MAX_LISTENERS
+/* The routed ehash key a root record carries (FDO_FE_KEY_SIZE_DUAL). */
+#define FDO_MC_ROOT_KEY_SIZE	50
 
 enum fdo_mc_kind {
 	FDO_MC_IP4 = 1,
@@ -64,6 +61,10 @@ enum fdo_mc_reason {
 	FDO_MC_R_OIF,		/* an egress vif or port is not an FDO port */
 	FDO_MC_R_LISTENERS,	/* more than FDO_MC_MAX_LISTENERS */
 	FDO_MC_R_TABLE_FULL,	/* FDO_MC_MAX_GROUPS in use */
+	FDO_MC_R_HOST,		/* local (host) member: no copy to the CPU */
+	FDO_MC_R_MTU,		/* an egress MTU below the ingress MTU */
+	FDO_MC_R_TTL,		/* a vif TTL threshold above 1 */
+	FDO_MC_R_DUP,		/* two members on one egress */
 	FDO_MC_R_NR,
 };
 
@@ -79,7 +80,7 @@ struct fdo_mc_key {
 #define FDO_MC_LF_DOWN	0x01	/* egress port down: parked, not forgotten */
 
 /* fdo_mc_set() group flags. */
-#define FDO_MC_GF_HOST		0x01	/* add the copy-to-CPU listener */
+#define FDO_MC_GF_HOST		0x01	/* local member: refuse (FDO_MC_R_HOST) */
 #define FDO_MC_GF_IIF_DOWN	0x02	/* ingress port is down */
 
 struct fdo_mc_listener {
@@ -87,6 +88,7 @@ struct fdo_mc_listener {
 	u16 vid;
 	u8 ttl_min;		/* routed: forward when TTL > ttl_min (MFC ttls[]) */
 	u8 flags;
+	u16 mtu;		/* egress MTU, 0 unknown */
 };
 
 struct fdo_mc_group {
@@ -94,13 +96,14 @@ struct fdo_mc_group {
 	struct fdo_mc_listener l[FDO_MC_MAX_LISTENERS];	/* sorted (oif, vid) */
 	u8 n;
 	u8 in_use;
-	u8 host;		/* explicit copy-to-CPU listener */
+	u8 host;		/* local member: the group stays in software */
 	u8 iif_down;
 	u16 n_over;		/* L2 members not stored: group stays in software */
+	u16 iif_mtu;		/* ingress MTU, 0 unknown */
 	u32 gen;		/* bumped whenever the published chain changes */
 };
 
-/* One replication-chain node; oif 0 is the copy to the CPU. */
+/* One replication-chain node. */
 struct fdo_mc_node {
 	s32 oif;
 	u16 vid;
@@ -146,6 +149,11 @@ enum fdo_mc_reason fdo_mc_set(struct fdo_mc_table *t,
 			      const struct fdo_mc_key *k,
 			      const struct fdo_mc_listener *l, unsigned int n,
 			      unsigned int gflags, struct fdo_mc_delta *d);
+enum fdo_mc_reason fdo_mc_set_mtu(struct fdo_mc_table *t,
+				  const struct fdo_mc_key *k,
+				  const struct fdo_mc_listener *l,
+				  unsigned int n, unsigned int gflags,
+				  u16 iif_mtu, struct fdo_mc_delta *d);
 void fdo_mc_del(struct fdo_mc_table *t, const struct fdo_mc_key *k,
 		struct fdo_mc_delta *d);
 enum fdo_mc_reason fdo_mc_join(struct fdo_mc_table *t,
@@ -161,6 +169,11 @@ unsigned int fdo_mc_port_state(struct fdo_mc_table *t, s32 ifindex,
 			       bool down, unsigned int kinds);
 unsigned int fdo_mc_port_remove(struct fdo_mc_table *t, s32 ifindex,
 				unsigned int kinds);
+unsigned int fdo_mc_port_mtu(struct fdo_mc_table *t, s32 ifindex, u16 mtu);
 void fdo_mc_flush(struct fdo_mc_table *t, unsigned int kinds);
+int fdo_mc_stream_group(const struct fdo_mc_table *t,
+			const struct fdo_mc_key *stream);
+bool fdo_mc_root_key(const struct fdo_mc_key *stream, const u8 l4[4],
+		     u8 out[FDO_MC_ROOT_KEY_SIZE]);
 
 #endif /* _FDO_MC_H */

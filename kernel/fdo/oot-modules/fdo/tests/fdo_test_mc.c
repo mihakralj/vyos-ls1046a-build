@@ -7,11 +7,15 @@
  * FDO_MC_MAX_LISTENERS (8, the vendor ceiling) listeners and a ninth retires
  * it to software, reordering the same members publishes nothing (no INV0
  * SYNC), a port flap parks and restores listeners, and MFC lowering skips
- * the parent vif and refuses a non-FDO egress vif.
+ * the parent vif and refuses a non-FDO egress vif. Phase 1 refusals (host
+ * member, duplicate egress, TTL threshold, MTU) keep a group in software,
+ * and the F-355 encoders place REPLICATE_PKT's 8-aligned pointer at +96.
  */
 
 #include <kunit/test.h>
 #include <linux/string.h>
+
+#include <linux/fsl/fman_pcd_mc.h>
 
 #include "../include/fdo_mc.h"
 
@@ -133,11 +137,85 @@ static void fdo_mc_test_mfc_lower(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, iif, 3);	/* known, so a refused replace can delete */
 }
 
+static void fdo_mc_test_refusals(struct kunit *test)
+{
+	struct fdo_mc_table *t = kunit_kzalloc(test, sizeof(*t), GFP_KERNEL);
+	struct fdo_mc_listener l[3] = { { .oif = 6, .mtu = 1500 },
+					{ .oif = 7, .mtu = 1400 },
+					{ .oif = 6 } };
+	struct fdo_mc_node c[FDO_MC_CHAIN_MAX];
+	struct fdo_mc_key k = mc_k4(239, 3, 3, 3, 5);
+	static const s32 ifx[3] = { 3, 4, 5 };
+	u8 ok[3] = { 1, 1, 1 }, ttls[3] = { 1, 1, 2 };
+	struct fdo_mc_listener out[FDO_MC_MAX_LISTENERS];
+	unsigned int n;
+	s32 iif;
+
+	KUNIT_ASSERT_NOT_NULL(test, t);
+	KUNIT_EXPECT_EQ(test, FDO_MC_CHAIN_MAX, FDO_MC_MAX_LISTENERS);
+	KUNIT_EXPECT_EQ(test, fdo_mc_set(t, &k, l, 3, 0, NULL), FDO_MC_R_DUP);
+	KUNIT_EXPECT_EQ(test, fdo_mc_set_mtu(t, &k, l, 2, 0, 1500, NULL),
+			FDO_MC_R_MTU);
+	l[1].mtu = 1500;
+	KUNIT_EXPECT_EQ(test, fdo_mc_set_mtu(t, &k, l, 2, 0, 1500, NULL),
+			FDO_MC_R_OK);
+	KUNIT_EXPECT_EQ(test, mc_chain(t, &k, c), 2);
+	KUNIT_EXPECT_EQ(test, fdo_mc_set(t, &k, l, 2, FDO_MC_GF_HOST, NULL),
+			FDO_MC_R_HOST);
+	KUNIT_EXPECT_LT(test, fdo_mc_find(t, &k), 0);
+	KUNIT_EXPECT_EQ(test, fdo_mc_mfc_lower(ifx, ok, 0, ttls, 0, 3, out, &n,
+					       &iif), FDO_MC_R_TTL);
+	KUNIT_EXPECT_STREQ(test, fdo_mc_reason_name(FDO_MC_R_HOST), "host");
+}
+
+static void fdo_mc_test_encode(struct kunit *test)
+{
+	struct fman_pcd_mc_member m[2] = {
+		{ .tx_fqid = 0x1001, .eth_type = 0x0800 },
+		{ .tx_fqid = 0x1001, .eth_type = 0x0800 },
+	};
+	struct fdo_mc_key k = mc_k4(239, 1, 1, 1, 5);
+	static const u8 l4[4] = { 0x13, 0x88, 0x27, 0x10 };
+	u8 *r = kunit_kzalloc(test, FMAN_PCD_MC_REC_USED, GFP_KERNEL);
+	u8 key[FDO_MC_ROOT_KEY_SIZE];
+
+	KUNIT_ASSERT_NOT_NULL(test, r);
+	KUNIT_EXPECT_EQ(test, fman_pcd_mc_members_check(m, 2), -EEXIST);
+	m[1].tx_fqid = 0x1002;
+	KUNIT_EXPECT_EQ(test, fman_pcd_mc_members_check(m, 2), 0);
+
+	k.any_src = 0;
+	k.src[0] = 10;
+	KUNIT_ASSERT_TRUE(test, fdo_mc_root_key(&k, l4, key));
+	KUNIT_EXPECT_EQ(test, FDO_MC_ROOT_KEY_SIZE, FMAN_PCD_MC_ROOT_KEY_SIZE);
+	KUNIT_ASSERT_EQ(test, fman_pcd_mc_encode_root(r, key, 0x0800, 0x100,
+						      0x12345678200ULL, 0x140),
+			0);
+	KUNIT_EXPECT_EQ(test, r[FMAN_PCD_MC_ROOT_OPC_OFF], 0x04);
+	KUNIT_EXPECT_EQ(test, r[FMAN_PCD_MC_ROOT_OPC_OFF + 4],
+			FMAN_PCD_MC_OPC_REPLICATE_PKT);
+	KUNIT_EXPECT_EQ(test, get_unaligned_be64(r + FMAN_PCD_MC_ROOT_REPL_OFF),
+			0x12345678200ULL);
+	KUNIT_EXPECT_EQ(test, FMAN_PCD_MC_ROOT_REPL_OFF % 8, 0);
+
+	memset(r, 0, FMAN_PCD_MC_REC_USED);
+	KUNIT_ASSERT_EQ(test, fman_pcd_mc_encode_member(r, &m[0], 0xabcd00000200ULL,
+							0), 0);
+	KUNIT_EXPECT_EQ(test, get_unaligned_be16(r + 2), 0xabcd);
+	KUNIT_EXPECT_EQ(test, get_unaligned_be32(r + 4), 0x200u);
+	KUNIT_EXPECT_EQ(test, r[FMAN_PCD_MC_MEMBER_OPC_OFF],
+			FMAN_PCD_MC_OPC_INSERT_L2_HDR);
+	KUNIT_EXPECT_EQ(test, get_unaligned_be32(r + FMAN_PCD_MC_MEMBER_ENQ_OFF + 4),
+			0x1001u);
+}
+
 static struct kunit_case fdo_mc_cases[] = {
 	KUNIT_CASE(fdo_mc_test_admit),
 	KUNIT_CASE(fdo_mc_test_bound),
 	KUNIT_CASE(fdo_mc_test_flap),
 	KUNIT_CASE(fdo_mc_test_mfc_lower),
+	KUNIT_CASE(fdo_mc_test_refusals),
+	KUNIT_CASE(fdo_mc_test_encode),
 	{}
 };
 

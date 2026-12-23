@@ -308,10 +308,10 @@ vendor-style key. This is open item D2.
 - The fman-emulator docs do not model `REPLICATE_PKT`, so they provide no
   evidence either way.
 
-### A9. Open decisions
+### A9. Decisions (approved)
 
-Each decision gives the recommendation first. Any option that writes MURAM or
-programs a KeyGen scheme needs operator approval.
+The recommended option of each decision is approved and implemented. No
+option that writes MURAM or programs a KeyGen scheme was taken.
 
 - **D1. Root table.** Recommended: reuse the port's existing ROUTED or L2_DA
   table, which needs no MURAM. The alternative is the §1 distinct 3-tuple
@@ -331,6 +331,33 @@ programs a KeyGen scheme needs operator approval.
   groups.
 - **D5. Mechanism.** Recommended: ehash `REPLICATE_PKT`, not the Frame
   Replicator.
+
+Implementation (default off, `fdo.mc_offload=1` at load):
+
+- `F-355` (`fman_pcd.c`) adds `fman_pcd_fe_mc_root_add()` and
+  `fman_pcd_fe_mc_root_update()` for `FMAN_PCD_FE_OWNER_MC` (`0x05`) roots in
+  the ingress port's ROUTED table. The encoders live in
+  `include/linux/fsl/fman_pcd_mc.h`. The root carries no `0x3000` statistics
+  flag (F-189), so MFC counters are not fed from hardware.
+- A root is one UDP stream: the 50-byte routed key with `(S, G)` and the UDP
+  ports. A `(*,G)` group installs one root per observed `(S, ports)`.
+- `fdo_mc.c` learns a stream at `NF_INET_FORWARD` (last priority), once per
+  egress vif. It installs a root only when every chain member was seen
+  accepted by the forward chain, so a per-vif firewall verdict is never
+  bypassed.
+- Reconciliation:
+  - A shrinking member set swaps the chain under one SYNC.
+  - Growth, a lost admission or a vanished group deletes the root; the
+    stream relearns in software.
+  - Root deletes run through `fdo_mc_dev_quiesce()` on port disarm, CEETM
+    pre-change and unregister.
+- Phase 1 refusals:
+  - `refused_host`: the router itself is a member on the ingress. The
+    worker re-checks this once a second, so a host join can take up to 1 s
+    to withdraw a root.
+  - `refused_ttl_threshold`: an MFC vif threshold above 1.
+  - `refused_mtu`: a member MTU below the ingress MTU.
+  - `refused_dup_egress`: two members on one egress.
 
 ### A10. Board proof required
 
