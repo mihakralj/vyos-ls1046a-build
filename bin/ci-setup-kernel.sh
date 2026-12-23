@@ -3339,6 +3339,9 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # F-357: X2 NATPT 0x51/0x52 lab probe record (default off; fdo natpt_probe=1).
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_357.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_f357_natpt.py" "$(pwd)" 2>&1
+    # F-358: W3-3 INSERT_L3_HDR (0x44) 6in4/4in6 tunnel encap emitter (fdo.ko default-off).
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_358.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_f358_tunnel_insert.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-f332-miss-rss.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_workspace_disarm,fman_arm_table,fman_kg_arm_order 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fe-stats-lock.py" "$(pwd)" 2>&1
