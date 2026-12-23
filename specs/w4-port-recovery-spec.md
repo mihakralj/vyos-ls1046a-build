@@ -14,13 +14,13 @@ W4-3 (same-boot recovery after an unproven delete) in
 It also fixes the fail-closed behaviour, the fault-injection tests and the
 cold-board proof that must pass before `F-291` is lifted.
 
-Today `fman_pcd_port_recover()` returns `-EOPNOTSUPP` (`F-291`), and a deaf
-FE port needs a cold power cycle. The held prototype (`F-353`, commit
-`2fc9b03d` on the `fleet/w4-recovery` worktree) implements the ownership
-checks (3.2), the write set (3.1), the barriers and readback (4.2), and
-W4-3 readmit (5), all behind default-off module parameters. It does not yet
-implement the read-only applicability gate (4.1). That gate must be added
-before the prototype is proposed. The prototype has not run on silicon.
+By default `fman_pcd_port_recover()` still returns `-EOPNOTSUPP` (`F-291`),
+and a deaf FE port needs a cold power cycle. `F-356`
+(`bin/kernel-fixups/F_356.py`) implements the ownership checks (3.2), the
+write set (3.1), the applicability gate (4.1), the barriers and readback
+(4.2) and the D3 injection behind `fsl_dpaa_fman.fe_port_recover` (default
+0). `fdo.ko` implements W4-3 readmit (5) behind the `fe_orphan_readmit`
+trigger. Neither has run on silicon; section 8 is the outstanding proof.
 
 Out of scope: the FMan-wide wedge class (stuck `INV0`, stalled tasks), which
 no per-port recovery can clear (section 4.1); KeyGen scheme or CC tree
@@ -131,7 +131,25 @@ help. A5 limits recovery to the depletion signature it was designed for.
 How the index cursor byte moves as the ring empties has not been measured,
 so the cursor is not used as a trigger. It is logged with the snapshot.
 
-All five reads are register or MURAM reads. None writes `FMFP_DRA`.
+All five reads are register or MURAM reads. None writes `FMFP_DRA`. The
+`FMFP_PSn`/`FMFP_TSn` accessors (`fman_get_fpm_port_status()`,
+`fman_get_fpm_task_status()`) return all ones for an index out of range,
+which reads as stalled and refuses.
+
+Return codes, all before any write or port state change:
+
+| Result | Code |
+|---|---|
+| Parameter off | `-EOPNOTSUPP` (no hardware access) |
+| Record check 3.2(1)-(4) fails, port faulted or not armed | `-EINVAL` |
+| Live `+0x54` or index does not name the owned allocation, 3.2(5)-(6) | `-ESTALE` |
+| MURAM or RX port missing | `-ENODEV` |
+| A1-A4 (wedge class, cold boot) | `-EHOSTDOWN` |
+| A5 (nothing depleted) | `-ENODATA` |
+| RX port already disabled | `-ENETDOWN` |
+
+Recovery never enables a port it found disabled: an administratively down
+port stays down and untouched.
 
 ### 4.2 Quiescence sequence
 
@@ -142,6 +160,7 @@ sequenceDiagram
     participant F as FPM / ehash
     participant M as MURAM
     D->>D: fe_lock; ownership checks 3.2; applicability 4.1
+    D->>P: fman_port_rx_enabled, else -ENETDOWN
     D->>P: fman_port_disable: clear FMBM_RCFG.EN
     P-->>D: poll FMBM_RST.BSY 500 x 10 us
     alt BSY still set (F-274 -EBUSY)
@@ -151,7 +170,10 @@ sequenceDiagram
     alt -ETIMEDOUT / -EBUSY / -ESHUTDOWN
         D->>P: fman_port_enable; return rc, no write
     end
-    D->>D: repeat FMFP_PS / FMFP_TS read (4.1 A3, A4)
+    D->>D: repeat inv0_faulted, FMFP_PS, FMFP_TS (4.1 A2-A4)
+    alt stall or latch
+        D->>P: fman_port_enable; return -EHOSTDOWN, no write
+    end
     D->>M: W1..W5
     D->>M: full readback
     alt mismatch
@@ -205,7 +227,8 @@ poisons the table (`fman_pcd.c:3886-3975`). `fdo.ko` keeps the key as an
 orphan (`fdo_flow_offload.c:3193-3320`) and refuses re-publication of the
 same key (`fdo_fe_flow_publish`).
 
-Readmit, as prototyped in `2fc9b03d` (`fe_orphan_readmit`, default 0):
+Readmit runs only when `1` is written to the `fdo.fe_orphan_readmit`
+parameter (0600); reading it returns the number of orphans readmitted:
 
 1. Each orphan holds `retry_key`, a copy of its flow key. Emergency slots
    (`fdo_fe_emergency[256]`, used when `kzalloc` failed) carry no key and are
@@ -266,9 +289,12 @@ Host and KUnit cases. Each must fail on a tree without the check it covers.
 | R2 | readmit, retry returns `-ETIMEDOUT` or `inv0_faulted` | orphan held |
 | R3 | emergency slot | never released |
 
-T11 is `tests/fman_port_recover_offset.py` in the prototype. R1-R3 are
-`tests/fdo_fe_orphan.py`. The on-board harness is
-`tests/dut/fman_port_recover.c` plus `bin/test-fman-port-recover.py`.
+T1-T11 and the D3 injection cases run in `tests/dut/fman_port_recover.c`
+against the generated `fman_pcd.c` body (`bin/test-fman-port-recover.py`,
+also run by `ci-setup-kernel.sh` after `F-356`); T9 corrupts each of the 21
+writes in turn. `tests/fman_port_recover_offset.py` runs T11 and the
+harness on a synthetic `F-291` tree. R1-R3 are the `readmit` case of
+`tests/fdo_fe_orphan.py`.
 
 ## 8. Cold-board proof sequence
 
@@ -279,11 +305,11 @@ step is one command, and its output is read before the next.
    free counts, FQ counts, `fe_port` index bytes for `eth3`.
 2. Read-only applicability check on the healthy port: expect refusal by A5
    (not depleted) with no write.
-3. Induce depletion on `eth3` by the method chosen in decision D3, with a
-   few packets at most. Confirm deafness and capture A1-A5.
+3. Enable `fe_port_recover` and write `deplete <port>` to the `fe_recover`
+   debugfs node (decision D3); no traffic is needed. Capture A1-A5.
 4. If A1-A4 refuse, stop: this is the wedge class, and a cold boot is
    required. Record it and do not retry.
-5. Enable `fe_port_recover`, run recovery once, read dmesg and the index
+5. Run recovery once (`<port>` to `fe_recover`), read dmesg and the index
    bytes (cursor `0x04`, pool offset, `00..0f`, `ff`), `+0x54` and `+0x58`.
 6. Pings over `eth3` pass. Offloaded flow HITs resume in `fe_ehash_stats`.
 7. MURAM used, BMan and FQ counts equal step 1.
@@ -343,12 +369,12 @@ Code (assembled tree, `drivers/net/ethernet/freescale/fman/`):
 - Specs: `arch/fman-microcode-210-programming-reference.md` §10.5, §5.3.4;
   `specs/fman-keygen-flow-key-spec.md:772`.
 
-## 10. Open decisions
+## 10. Decisions (approved)
 
-| # | Decision | Recommendation |
+| # | Decision | Outcome |
 |---|---|---|
-| D1 | Approve the MURAM write set W1-W5 (AGENTS.md: Ask first) | Approve. Every byte is inside an allocation proven owned by checks 3.2(2)-(6), and the set matches the arm-time writes. |
-| D2 | Allow an `FMFP_DRA` write to attribute stalled tasks to a port | Decline. Refusing on any stalled task costs only a cold boot in a case that already needs one. |
-| D3 | Depletion-induction method for the board proof | First, a lab-only fault parameter that sets `+0x58` non-zero on an idle port. It is one owned MURAM word and needs no flood, but it proves only the recovery path, not recovery from real exhaustion. Then one natural depletion reproduction, if one is found that needs a few packets. Until then W4-2 claims only the injected case. |
-| D4 | Ship recovery enabled or lab-only | Keep `fe_port_recover=0` and `fe_orphan_readmit=0` by default until section 8 passes on two cold boots, then default on in a separate commit. |
-| D5 | Also park the port's KeyGen scheme during recovery | Not needed. With `FMBM_RCFG.EN` clear no frame reaches KeyGen for the port. Revisit only if step 6 shows misdirected frames. |
+| D1 | MURAM write set W1-W5 | Approved. Every byte is inside an allocation proven owned by checks 3.2(2)-(6), and the set matches the arm-time writes. |
+| D2 | `FMFP_DRA` write to attribute stalled tasks | Declined. Any stalled task refuses; that costs only a cold boot in a case that already needs one. |
+| D3 | Depletion induction for the board proof | `deplete <port>` on the `fe_recover` debugfs node: with `fe_port_recover=1`, on an owned port whose `+0x58` is zero, writes `+0x58 = 1` and reads it back (`-EEXIST` if already non-zero). It proves only the recovery path, not recovery from real exhaustion; W4-2 claims only the injected case until a natural few-packet reproduction exists. |
+| D4 | Default | `fe_port_recover=0`; readmit runs only on an explicit `fe_orphan_readmit` write. Default on only in a separate commit after section 8 passes on two cold boots. |
+| D5 | Park the port's KeyGen scheme | Not done. With `FMBM_RCFG.EN` clear no frame reaches KeyGen for the port. Revisit only if step 6 shows misdirected frames. |
