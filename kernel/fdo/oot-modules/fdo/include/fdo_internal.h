@@ -1397,8 +1397,26 @@ bool fdo_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 #define FDO_IPSEC_MAX_IN_MTU	1778U	/* 2048 - 128 headroom - 14 ETH - 128 ESP */
 #define FDO_IPSEC_MAX_WAN_MTU	1902U	/* 2048 - 128 headroom - 14 ETH - 4 VLAN */
 
+/*
+ * W1-8 transport mode: the frame's own IP header as the SEC's ESP Transport
+ * protocol (PROTID 01h) needs it per frame in DPOVRD (SEC RM tables 9-13/9-14).
+ * The bound is the vendor's measured FMan parser reach for SEC output on an
+ * O/H port; it also fits DPOVRD's 8-bit IP Header Length.
+ */
+#define FDO_XFRM_TRS_HDR_MAX	128U
+
+struct fdo_xfrm_trs_hdr {
+	u8 len;		/* bytes kept ahead of ESP, IPv4 options / IPv6 ext. headers included */
+	u8 nh_off;	/* NH OFFSET: 1 for the fixed header's byte, else its offset / 8 */
+	u8 nexthdr;	/* the byte at that offset */
+};
+
 struct xfrm_state;
 struct caam_esp_params;
+int  fdo_xfrm_mode_check(const struct xfrm_state *x, bool transport);
+int  fdo_xfrm_trs_hdr(const u8 *iph, unsigned int len, u8 family, bool encap,
+		      struct fdo_xfrm_trs_hdr *h);
+u32  fdo_xfrm_trs_dpovrd(const struct fdo_xfrm_trs_hdr *h, bool encap);
 int  fdo_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p);
 void fdo_xfrm_attach(void);
 struct flow_offload_tuple;

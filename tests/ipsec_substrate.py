@@ -1057,10 +1057,140 @@ int main(void)
 """
 
 
+def xfrm_admission(source):
+    """fdo_xfrm_params() and the mode gate it calls."""
+    return "".join(re.search(rf"^{head}\(.*?^}}\n", source, re.M | re.S).group() for head in (
+        r"static bool fdo_xfrm_transport_on", r"int fdo_xfrm_mode_check", r"int fdo_xfrm_params"))
+
+
 def test_xfrm_states_the_sec_cannot_run_are_refused(tmp_path):
-    function = re.search(r"^int fdo_xfrm_params\(.*?^}\n", XFRM.read_text(), re.M | re.S).group()
-    (tmp_path / "params.h").write_text(function)
-    build_and_run(tmp_path, XFRM_HARNESS)
+    (tmp_path / "params.h").write_text(xfrm_admission(XFRM.read_text()))
+    build_and_run(tmp_path, "#define FDO_CAAM_ESP_TRANSPORT false\n" +
+                  XFRM_HARNESS.replace("static bool fdo_ipsec_ccm_test;",
+                                       "static bool fdo_ipsec_ccm_test, fdo_ipsec_transport = true;"))
+
+
+TRANSPORT_HARNESS = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stddef.h>
+#include <string.h>
+#include <linux/ip.h>
+#include <linux/ipv6.h>
+#define NEXTHDR_HOP 0
+#define NEXTHDR_ROUTING 43
+#define NEXTHDR_DEST 60
+#define BIT(n) (1UL << (n))
+#define FDO_CAAM_ESP_TRANSPORT true
+""" + XFRM_HARNESS.split("#include <assert.h>", 1)[1].split("#include \"params.h\"")[0].replace(
+    "static bool fdo_ipsec_ccm_test;", "static bool fdo_ipsec_ccm_test, fdo_ipsec_transport;") + r"""
+#include "trs.h"
+static struct fdo_xfrm_trs_hdr h;
+static int hdr(const u8 *ip, unsigned int len, u8 family, bool encap)
+{
+	memset(&h, 0xa5, sizeof(h));
+	return fdo_xfrm_trs_hdr(ip, len, family, encap, &h);
+}
+int main(void)
+{
+	union { struct xfrm_algo_aead a; char room[sizeof(struct xfrm_algo_aead) + 20]; } gcm = {
+		.a = { "rfc4106(gcm(aes))", 160, 128 } };
+	struct xfrm_encap_tmpl natt = { UDP_ENCAP_ESPINUDP, htons(4500), htons(4500) };
+	struct xfrm_replay_state_esn esn = { .replay_window = 128 };
+	struct caam_esp_params p;
+	struct xfrm_state x = {
+		.id = { .proto = IPPROTO_ESP, .spi = htonl(0x1000), .daddr.a4 = inet_addr("192.0.2.2") },
+		.props = { .mode = XFRM_MODE_TRANSPORT, .family = AF_INET, .replay_window = 32,
+			   .saddr.a4 = inet_addr("192.0.2.1") },
+		.aead = &gcm.a, .inner_mode.family = AF_INET,
+		.xso = { XFRM_DEV_OFFLOAD_OUT, XFRM_DEV_OFFLOAD_PACKET } }, t;
+	static const u8 other[] = { XFRM_MODE_BEET, XFRM_MODE_ROUTEOPTIMIZATION, XFRM_MODE_IN_TRIGGER, 5 };
+	u8 ip[192] = { 0x45, [9] = IPPROTO_UDP };
+	unsigned int i;
+
+	/* admission: off by default, on only through the parameter */
+	assert(fdo_xfrm_params(&x, &p) == -EOPNOTSUPP);
+	fdo_ipsec_transport = true;
+	assert(!fdo_xfrm_params(&x, &p) && p.encap && p.saddr == inet_addr("192.0.2.1") && !p.natt);
+	x.xso.dir = XFRM_DEV_OFFLOAD_IN;
+	assert(!fdo_xfrm_params(&x, &p) && !p.encap && p.replay_window == 32);
+	x.replay_esn = &esn;			/* no ARS128 in the transport protocol */
+	assert(fdo_xfrm_params(&x, &p) == -EOPNOTSUPP);
+	esn.replay_window = 64;
+	assert(!fdo_xfrm_params(&x, &p) && p.replay_window == 64);
+	x.xso.dir = XFRM_DEV_OFFLOAD_OUT;
+	esn.replay_window = 128;
+	assert(!fdo_xfrm_params(&x, &p));
+	x.replay_esn = NULL;
+	t = x; t.encap = &natt; assert(fdo_xfrm_params(&t, &p) == -EOPNOTSUPP);
+	t = x; t.inner_mode.family = AF_INET6; assert(fdo_xfrm_params(&t, &p) == -EOPNOTSUPP);
+	t = x; t.props.flags = XFRM_STATE_AF_UNSPEC; assert(fdo_xfrm_params(&t, &p) == -EOPNOTSUPP);
+	t = x; t.props.family = t.inner_mode.family = AF_INET6; assert(!fdo_xfrm_params(&t, &p) && p.outer_v6);
+	t = x; t.props.mode = XFRM_MODE_TUNNEL; t.encap = &natt; t.inner_mode.family = AF_INET6;
+	assert(!fdo_xfrm_params(&t, &p) && p.natt);
+	for (i = 0; i < sizeof(other); i++) {
+		t = x; t.props.mode = other[i];
+		assert(fdo_xfrm_params(&t, &p) == -EOPNOTSUPP);
+	}
+	assert(fdo_xfrm_mode_check(&x, false) == -EOPNOTSUPP);
+	t = x; t.props.mode = XFRM_MODE_TUNNEL; t.inner_mode.family = AF_INET6;
+	assert(!fdo_xfrm_mode_check(&t, false));
+	t.inner_mode.family = 0; assert(fdo_xfrm_mode_check(&t, true) == -EOPNOTSUPP);
+
+	/* IPv4: the frame's own header, options included */
+	assert(!hdr(ip, 28, AF_INET, true) && h.len == 20 && h.nh_off == 1 && h.nexthdr == IPPROTO_UDP);
+	assert(fdo_xfrm_trs_dpovrd(&h, true) == 0x80140132);
+	ip[0] = 0x46;
+	assert(!hdr(ip, 32, AF_INET, true) && h.len == 24 && fdo_xfrm_trs_dpovrd(&h, true) == 0x80180132);
+	ip[0] = 0x4f;
+	assert(!hdr(ip, 60, AF_INET, true) && h.len == 60);
+	assert(hdr(ip, 59, AF_INET, true) == -EINVAL);
+	ip[0] = 0x44; assert(hdr(ip, 64, AF_INET, true) == -EINVAL);
+	ip[0] = 0x65; assert(hdr(ip, 64, AF_INET, true) == -EINVAL);
+	ip[0] = 0x46; ip[9] = IPPROTO_ESP;
+	assert(!hdr(ip, 64, AF_INET, false) && h.len == 24 && fdo_xfrm_trs_dpovrd(&h, false) == 0x80180100);
+	ip[9] = IPPROTO_UDP; assert(hdr(ip, 64, AF_INET, false) == -EPROTO);
+
+	/* IPv6: the extension headers Linux keeps ahead of ESP */
+	memset(ip, 0, sizeof(ip)); ip[0] = 0x60; ip[6] = IPPROTO_TCP;
+	assert(!hdr(ip, 60, AF_INET6, true) && h.len == 40 && h.nh_off == 1 &&
+	       fdo_xfrm_trs_dpovrd(&h, true) == 0x80280132);
+	ip[6] = NEXTHDR_HOP; ip[40] = NEXTHDR_ROUTING; ip[41] = 0; ip[48] = NEXTHDR_DEST; ip[49] = 1;
+	ip[64] = IPPROTO_UDP;
+	assert(!hdr(ip, 80, AF_INET6, true) && h.len == 64 && h.nh_off == 6 && h.nexthdr == NEXTHDR_DEST &&
+	       fdo_xfrm_trs_dpovrd(&h, true) == 0x80400632);
+	ip[40] = NEXTHDR_DEST; ip[48] = IPPROTO_UDP; ip[49] = 0;
+	assert(!hdr(ip, 64, AF_INET6, true) && h.len == 56 && h.nh_off == 6 && h.nexthdr == IPPROTO_UDP &&
+	       fdo_xfrm_trs_dpovrd(&h, true) == 0x80380632);
+	ip[6] = NEXTHDR_ROUTING;
+	assert(!hdr(ip, 64, AF_INET6, true) && h.len == 48 && h.nh_off == 5 && h.nexthdr == NEXTHDR_DEST);
+	ip[6] = NEXTHDR_HOP; ip[40] = IPPROTO_UDP; ip[41] = 3;
+	assert(hdr(ip, 64, AF_INET6, true) == -EINVAL);
+	ip[41] = 10; assert(!hdr(ip, 192, AF_INET6, true) && h.len == FDO_XFRM_TRS_HDR_MAX);
+	ip[41] = 11; assert(hdr(ip, 192, AF_INET6, true) == -E2BIG);
+	assert(hdr(ip, 39, AF_INET6, true) == -EINVAL);
+	ip[0] = 0x45; assert(hdr(ip, 192, AF_INET6, true) == -EINVAL); ip[0] = 0x60;
+	ip[6] = NEXTHDR_ROUTING; ip[40] = NEXTHDR_DEST; ip[41] = 0; ip[48] = IPPROTO_ESP;
+	assert(!hdr(ip, 72, AF_INET6, false) && h.len == 56 && h.nh_off == 6 &&
+	       fdo_xfrm_trs_dpovrd(&h, false) == 0x80380600);
+	ip[48] = IPPROTO_UDP; assert(hdr(ip, 72, AF_INET6, false) == -EPROTO);
+	ip[6] = IPPROTO_ESP; assert(!hdr(ip, 72, AF_INET6, false) && h.len == 40 && h.nh_off == 1);
+	assert(hdr(ip, 72, AF_INET6 + 1, false) == -EINVAL);
+	return 0;
+}
+"""
+
+
+def test_esp_transport_mode_is_gated_and_described(tmp_path):
+    """W1-8: transport SAs only behind ipsec_transport, and the DPOVRD each frame needs."""
+    source = XFRM.read_text()
+    header = (XFRM.parent / "include/fdo_internal.h").read_text()
+    trs = re.search(r"^#define FDO_XFRM_TRS_HDR_MAX.*?^struct fdo_xfrm_trs_hdr \{.*?^};\n", header, re.M | re.S)
+    assert trs, "fdo_internal.h has no struct fdo_xfrm_trs_hdr"
+    (tmp_path / "trs.h").write_text(trs.group() + xfrm_admission(source) + "".join(
+        re.search(rf"^{head}\(.*?^}}\n", source, re.M | re.S).group()
+        for head in (r"int fdo_xfrm_trs_hdr", r"u32 fdo_xfrm_trs_dpovrd")))
+    build_and_run(tmp_path, TRANSPORT_HARNESS)
 
 
 STEER_HARNESS = r"""
@@ -1779,9 +1909,10 @@ static inline struct net_device *netdev_notifier_info_to_dev(void *ptr) {{ retur
 
 struct notifier_block {{ int dummy; }};
 struct netlink_ext_ack {{ int dummy; }};
+enum {{ XFRM_MODE_TUNNEL }};	/* every SA here is a tunnel SA */
 struct xfrm_state {{
     struct {{ __be32 spi; union {{ __be32 a4; __be32 a6[4]; }} daddr; }} id;
-    struct {{ u16 family; }} props;
+    struct {{ u16 family; u8 mode; }} props;
     u32 if_id, pcpu_num;
     struct {{ u8 flags; unsigned long offload_handle; }} xso;
 }};
@@ -2852,9 +2983,10 @@ struct ip_esp_hdr {{ __be32 spi, seq_no; }};
 static inline void dev_hold(struct net_device *d) {{ d->refs++; }}
 static inline void dev_put(struct net_device *d) {{ d->refs--; }}
 struct netlink_ext_ack {{ int dummy; }};
+enum {{ XFRM_MODE_TUNNEL }};	/* every SA here is a tunnel SA */
 struct xfrm_state {{
     struct {{ __be32 spi; union {{ __be32 a4; __be32 a6[4]; }} daddr; }} id;
-    struct {{ u16 family; u8 flags; union {{ __be32 a4; __be32 a6[4]; }} saddr; }} props;
+    struct {{ u16 family; u8 flags, mode; union {{ __be32 a4; __be32 a6[4]; }} saddr; }} props;
     struct {{ u64 soft_byte_limit, hard_byte_limit, soft_packet_limit, hard_packet_limit; }} lft;
     u32 if_id, pcpu_num;
     struct {{ u8 flags; unsigned long offload_handle; }} xso;
