@@ -118,8 +118,12 @@ these hold:
 
 The emitter branch writes the five opcodes and parameters in section 3 and
 checks the parameter area against the record size, as the existing branches
-do. This is a kernel patch on the canonical tree, exported through
-`bin/kernel-roundtrip.sh`. It is not a fixup.
+do. It is delivered as fixup `F-357` (`bin/kernel-fixups/F_357.py`, host
+gate `tests/test_f357_natpt.py`), which adds `FMAN_PCD_NATPT_4TO6`/`_6TO4`
+and `FMAN_PCD_NATPT_TMPL_MAX` to the header so fdo.ko can detect the emitter
+at build time. The record keeps the stats counter enabled (`+256`) so the
+probe can count HITs, and the ENQUEUE parameter carries no header-expansion
+reserve and no MTU check: the probe keeps frames small instead.
 
 ### 4.2 fdo.ko: the `natpt` node
 
@@ -140,8 +144,12 @@ del
 - `src`/`dst` are the arriving packet's addresses (IPv4 for 4to6, IPv6 for
   6to4). `tsrc`/`tdst` are the translated addresses in the other family.
   Ports are unchanged: no port rewrite.
-- `iif` and `oif` must be FDO-engaged DPAA ports and must not be `eth0`.
-  `oif` may equal `iif` (hairpin).
+- `iif` and `oif` must be FDO-engaged physical DPAA ports (no VLAN or other
+  upper device) and must not be `eth0`. `oif` may equal `iif` (hairpin).
+  `oif` must already have a hardware TX flow slot (engaged and prewarmed);
+  the add does not program a CEETM or confirm-mode TX FQ.
+- The add returns `-EOPNOTSUPP` when fdo.ko was built against a kernel
+  without `F-357`, and when a G4/WGFP UDP class owns `iif`'s UDP steering.
 - Only `udp`. A TCP SYN never reaches a flow entry (we-are-mono/ASK measured table), so
   TCP needs session admission, which is X2b.
 - `add` builds the dual-lane key with `fdo_fe_build_key_dual()`, the TX FQ
@@ -171,11 +179,13 @@ nothing. The probe uses it as its capability check.
 The single slot is protected by a new `fdo_natpt_lock` mutex. Lock order:
 `fdo_natpt_lock` → `fdo_flow_lifecycle_lock` → `fdo_fe_orphan_lock` →
 `pcd->fe_lock`. The last two are the order `fdo_fe_flow_publish()` already
-uses. The writer resolves `iif`/`oif` with `dev_get_by_name()` and copies
-the hardware port id and MAC before it takes any lock, then drops the
-reference. Under `fdo_flow_lifecycle_lock` it checks again that both ports
-are still engaged. It does not take `rtnl_lock`, so it adds no new order
-against rtnl.
+uses. The writer resolves `iif`/`oif` with `dev_get_by_name()` and holds both
+references until it returns. It never takes `rtnl_lock`, so an unregister
+that waits for those references only waits for the add to finish. Port
+withdraw (`fdo_flow_port_withdraw()`, under rtnl) takes `fdo_natpt_lock`
+first, which adds the order rtnl → `fdo_natpt_lock`; no path takes rtnl
+while holding `fdo_natpt_lock`. The slot pins the module
+(`try_module_get()`) while a record is live or orphaned.
 
 ### 4.4 Teardown
 
@@ -189,8 +199,10 @@ against rtnl.
   record may still forward, and the probe reports that.
 
 Disengage of `iif` or `oif` runs the teardown before it touches the port's
-tables. `fdo_natpt_exit()` runs before `fdo_fe_orphan_exit()` and before
-`fdo_debugfs_exit()`.
+tables. `fdo_natpt_exit()` is the first step of `fdo_exit()`, before
+`fdo_fe_orphan_exit()` and `fdo_debugfs_exit()`; at that point the module
+reference cannot be retaken, so it removes a live record with
+`fdo_fe_flow_remove()` directly.
 
 ## 5. How the probe proves hardware translation without Jool
 
@@ -230,9 +242,11 @@ PASS needs all of these:
 6. **Negative control.** After `del`, the same packets produce no translated
    frame.
 
-FAIL: a HIT with no translated frame, a bad checksum, an error-counter rise
-or an FMan/FDO log error. A missing interface, or no HIT and no frame, is
-INCONCLUSIVE (the prototype's exit codes 0/1/3).
+FAIL: a HIT with no translated frame, a wrong translated header or checksum,
+a translated frame after `del`, an error-counter rise or an FMan/FDO log
+error. A missing or unusable interface, no HIT, an ICMP error, a missing
+fingerprint, a failed capture or a skipped negative control is INCONCLUSIVE.
+Exit codes: 0 PASS, 1 FAIL, 3 INCONCLUSIVE, 2 refusal or usage error.
 
 Probe hazards: payloads stay small, since the frame grows by 20 + 2 bytes in
 4to6. The 4to6 sender must use a non-zero UDP checksum, because a zero
@@ -268,13 +282,19 @@ Code and docs:
 - Prototype `9ad5ae1f`: `bin/fdo-natpt-probe.py` (proposed node and grammar,
   verdict rules), `tests/test_x2_natpt_probe.py`.
 
-## 7. Open decisions
+## 7. Decisions
 
-| # | Decision | Recommendation |
-|---|---|---|
-| N1 | Read-only capability node only, or also the `add`/`del` writer | Writer. A read-only node cannot answer X2. The writer is lab-only (`CONFIG_NET_FDO_DEBUG_FS`), parameter-gated and limited to one record. |
-| N2 | Where the probe runs: a KUnit/debug `fdo.ko` on the DUT, or a debugfs node in production | A debug `fdo.ko` loaded on a cold DUT for the run. Production images stay without fdo debugfs. |
-| N3 | Approve the `fman_pcd` action field and emitter (silicon-facing, an unvalidated opcode on 210.10.1) | Approve for the probe only. Production fdo admission keeps refusing cross-family NAT until X2 passes. |
-| N4 | Owner for the probe record: FDO plus token, or open `FMAN_PCD_FE_OWNER_DEBUGFS` in `fman_pcd_fe_flow_add` | FDO plus token. It keeps the existing refusal, and identified delete protects flowtable flows. |
-| N5 | Update the `fdo_hw.c:243` comment | Only after a PASS, together with X2b. |
-| N6 | Board run | One cold boot per direction, `eth3` hairpin, N ≤ 5. A wedge from an unvalidated opcode needs a cold power cycle, so the operator must have the smart plug ready. |
+| # | Decision |
+|---|---|
+| N1 | Writer: `add`/`del` plus the read-only capability line. Lab-only (`CONFIG_NET_FDO_DEBUG_FS`), parameter-gated, one record. |
+| N2 | The probe runs on a debug `fdo.ko` loaded on a cold DUT. Production images build without fdo debugfs and carry no natpt symbols. |
+| N3 | The `fman_pcd` action field and emitter (`F-357`) serve the probe only. Production fdo admission keeps refusing cross-family NAT until X2 passes. |
+| N4 | The probe record is owned by FDO with a fresh token; identified delete protects flowtable flows. |
+| N5 | The `fdo_hw.c:243` comment changes only after a PASS, together with X2b. |
+| N6 | Board run: one cold boot per direction, `eth3` hairpin, N ≤ 5, smart plug ready for a wedge. |
+
+The node's pure parser and template builder (`fdo_natpt_parse()`,
+`fdo_natpt_build()`) are covered by the KUnit suite `fdo_natpt_suite`
+(`tests/fdo_test_natpt.c`). The probe script implements section 5 in full:
+capability check, translator refusal, pcap analysis of every translated
+frame, and the negative control.
