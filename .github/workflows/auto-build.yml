@@ -106,6 +106,9 @@ env:
   CMAKE_C_COMPILER_LAUNCHER: "ccache"
   CMAKE_CXX_COMPILER_LAUNCHER: "ccache"
 
+permissions:
+  contents: read
+
 jobs:
   build_iso:
     runs-on: ${{ inputs.runs_on || 'ARM64-runner2' }}
@@ -113,9 +116,9 @@ jobs:
       group: candidate-${{ github.ref_name }}-${{ inputs.build_version || github.event.inputs.build_version || github.run_id }}
       cancel-in-progress: false
     permissions:
-      contents: write
+      contents: read
       actions: read
-      security-events: write
+      security-events: write # upload the pre-compile SARIF
     # Single-image build: there is one ISO. The fdo.ko / VPP dataplanes ship
     # dormant in it and are switched at runtime (set interfaces ethernet ethN
     # offload ipv4|ipv6 / set vpp settings), not selected at build time. The FLAVOR
@@ -549,8 +552,7 @@ jobs:
       - build_iso
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
-      security-events: write
+      contents: write # create/update the GitHub release and nxp-ask tag
     # main publishes -rolling (version.json), trixie publishes -trixie
     # (version-trixie.json on the trixie branch), nxp-sdk the nxp-ask track.
     # trixie publishes only when dispatched with publish=true.
