@@ -219,6 +219,11 @@ C_EDITS = [
 ]
 
 EDITS = {PCD_H: H_EDITS, PCD_C: C_EDITS}
+DSCP_MAP_LINE = "\tbool dscp_pcp_map;\n"
+F354_ACTION_TAIL = (
+    "\t/* F-354 (W3-1): egress hw port id; bit 30 needs the PCP map owner. */\n"
+    "\tu8   dscp_pcp_port;\n"
+)
 
 
 def replace_once(text: str, old: str, new: str, label: str) -> str:
@@ -239,6 +244,10 @@ def apply(root: Path) -> None:
         raise ValueError("fman_pcd_ehash_add_key definition anchor not unique")
     for rel, changes in EDITS.items():
         for old, new, label in changes:
+            if label == "action NATPT fields" and F354_ACTION_TAIL in sources[rel]:
+                # F-354 runs first in CI and appends dscp_pcp_port.
+                old = old.replace(DSCP_MAP_LINE, DSCP_MAP_LINE + F354_ACTION_TAIL, 1)
+                new = new.replace(DSCP_MAP_LINE, DSCP_MAP_LINE + F354_ACTION_TAIL, 1)
             sources[rel] = replace_once(sources[rel], old, new, f"{rel.name}: {label}")
     for rel, text in sources.items():
         (root / rel).write_text(text)

@@ -175,6 +175,11 @@ EDITS = {
 }
 
 
+F357_VLAN_ARG = (
+    "\t\t\t\t\t\t  action->sec_police ||\n"
+    "\t\t\t\t\t\t  action->natpt_dir) ? &_vlan : NULL,\n"
+)
+
 def replace_once(source: str, old: str, new: str, label: str) -> str:
     count = source.count(old)
     if count != 1:
@@ -191,6 +196,11 @@ def apply(root: Path) -> None:
         raise ValueError(f"partial {MARK} application detected")
     for rel, changes in EDITS.items():
         for old, new, label in changes:
+            if label == "pass vlan params for a tunnel" and F357_VLAN_ARG in sources[rel]:
+                # F-357 runs first in CI and ends this condition with natpt_dir.
+                old, new = F357_VLAN_ARG, F357_VLAN_ARG.replace(
+                    "action->natpt_dir)",
+                    "action->natpt_dir ||\n\t\t\t\t\t\t  action->tnl_type)", 1)
             sources[rel] = replace_once(sources[rel], old, new, f"{rel.name}: {label}")
     for rel, text in sources.items():
         (root / rel).write_text(text)

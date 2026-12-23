@@ -331,6 +331,8 @@ EXPORT_SYMBOL_GPL(fman_pcd_fe_mc_root_update);
 
 """
 
+OWNER_TOKEN = "\tu64 owner_token;\t\t/* F-286: software owner identity */\n"
+F354_FLOW_TAIL = "\tbool dscp_pcp;\t\t\t/* F-354: record has INSERT_VLAN bit 30 */\n"
 FREE_FLOW = "dma_pool_free(t->rec_pool, flow->record, flow->record_dma);"
 FREE_X = "dma_pool_free(t->rec_pool, x->record, x->record_dma);"
 
@@ -392,6 +394,10 @@ def apply(root: Path) -> None:
         print(f"### {MARK}: already applied")
         return
     for old, new, label, count in EDITS:
+        if F354_FLOW_TAIL in text and old.startswith(OWNER_TOKEN + "};"):
+            # F-354 runs first in CI and appends dscp_pcp after owner_token.
+            old = old.replace(OWNER_TOKEN, OWNER_TOKEN + F354_FLOW_TAIL, 1)
+            new = new.replace(OWNER_TOKEN, OWNER_TOKEN + F354_FLOW_TAIL, 1)
         text = replace_counted(text, old, new, f"{PCD.name}: {label}", count)
     path.write_text(text)
     print(f"### {MARK}: multicast replication roots and member chains applied")

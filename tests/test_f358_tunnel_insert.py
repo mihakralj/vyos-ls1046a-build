@@ -92,7 +92,9 @@ def check_generated_sources(root: Path) -> None:
     assert ".tnl_type    = action->tnl_type,\t/* F-358 */" in flow_add
     assert ".tnl_hdr_len = action->tnl_hdr_len,\t/* F-358 */" in flow_add
     assert "memcpy(_vlan.tnl_hdr, action->tnl_hdr, sizeof(_vlan.tnl_hdr));" in flow_add
-    assert "action->sec_police ||\n\t\t\t\t\t\t  action->tnl_type) ? &_vlan : NULL," in flow_add
+    vlan_arg = re.search(r"action->sec_police \|\|\n(?:\t+  action->\w+ \|\|\n)*"
+                         r"\t+  action->\w+\) \? &_vlan : NULL,", flow_add)
+    assert vlan_arg and "action->tnl_type" in vlan_arg.group(0)
 
 
 def check_registration() -> None:

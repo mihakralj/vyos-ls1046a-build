@@ -242,7 +242,9 @@ def check_generated_sources(root: Path) -> None:
         assert field in natpt_check, field
     assert "action->natpt_dir != 0 /* F-357: probe counts HITs */," in flow_add
     assert "false /* F-189(genl-stats-false) */" not in flow_add
-    assert "action->sec_police ||\n\t\t\t\t\t\t  action->natpt_dir) ? &_vlan : NULL," in flow_add
+    vlan_arg = re.search(r"action->sec_police \|\|\n(?:\t+  action->\w+ \|\|\n)*"
+                         r"\t+  action->\w+\) \? &_vlan : NULL,", flow_add)
+    assert vlan_arg and "action->natpt_dir" in vlan_arg.group(0)
 
 
 def check_legacy_branch_unchanged(base: Path, root: Path) -> None:
