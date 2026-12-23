@@ -2,22 +2,24 @@
 /*
  * FDO - W3-3 6in4 (sit) and 4in6 (ip6tnl ipip6) tunnel classification.
  *
- * specs/w3-3-tunnels-6in4-4in6-spec.md. The datapath would encap with
- * INSERT_L3_HDR (0x44) from a fixed outer header template and decap with
- * REMOVE_FIRST_IP_HDR (0x19) after an inner-header soft-parser hook. Neither
- * opcode nor the hook is proven on LS1046A silicon, and the FE record
- * emitter lives in the kernel fman_pcd driver, which does not build them.
+ * specs/w3-3-tunnels-6in4-4in6-spec.md. Encap uses INSERT_L3_HDR (0x44)
+ * with a fixed outer header template, built in the FE record by F-358.
+ * Decap (REMOVE_FIRST_IP_HDR 0x19) needs a soft-parser hook for the RFC
+ * 6040 ECN and inner TTL punt and stays in software.
  *
- * This file therefore only classifies. With tunnel_offload=1, the replace
- * path (fdo_flow_offload.c) recognises sit/ip6tnl flows, applies the W2-6
- * holds and the fail-closed template rules below, counts the verdict and
- * leaves the flow in software. With tunnel_offload=0 (default) the replace
- * path does not call into this file.
+ * With tunnel_offload=1, the replace path (fdo_flow_offload.c) recognises
+ * sit/ip6tnl flows, applies the W2-6 holds and the fail-closed rules below
+ * and counts the verdict. Only an encap flow whose rule carries
+ * FLOW_ACTION_TUNNEL_ENCAP plus the underlay REDIRECT and ETH mangles (D1)
+ * can pass; the rolling 6.18 flowtable delivers the tunnel netdev instead,
+ * so those flows count no_path. With tunnel_offload=0 (default) the replace
+ * path does not call into this file and refuses TUNNEL_ENCAP.
  */
 
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/atomic.h>
+#include <linux/etherdevice.h>
 #include <linux/if_arp.h>
 #include <linux/ipv6.h>
 #include <linux/netdevice.h>
@@ -34,9 +36,10 @@
 static bool fdo_tunnel_offload;
 module_param_named(tunnel_offload, fdo_tunnel_offload, bool, 0644);
 MODULE_PARM_DESC(tunnel_offload,
-		 "W3-3: classify 6in4 (sit) and 4in6 (ip6tnl ipip6) flows and "
-		 "count verdicts in tunnel_stats; flows stay in software until "
-		 "the 0x44/0x19 record emitter is proven (default off)");
+		 "W3-3: classify 6in4 (sit) and 4in6 (ip6tnl ipip6) flows, "
+		 "count verdicts in tunnel_stats and offload approved encap "
+		 "flows with INSERT_L3_HDR (0x44); decap stays in software "
+		 "(default off)");
 
 static atomic64_t fdo_tnl_cnt[FDO_TNL_VERDICT_NR];
 
@@ -55,6 +58,12 @@ static const char *const fdo_tnl_names[FDO_TNL_VERDICT_NR] = {
 	[FDO_TNL_HOLD_PATH]		= "hold_path",
 	[FDO_TNL_HOLD_XFRM]		= "hold_xfrm",
 	[FDO_TNL_NO_EMITTER]		= "no_emitter",
+	[FDO_TNL_NO_PATH]		= "no_path",
+	[FDO_TNL_DECAP_SOFTWARE]	= "decap_software",
+	[FDO_TNL_TRANSIT]		= "transit",
+	[FDO_TNL_COMBO]			= "combo",
+	[FDO_TNL_PATH_MISMATCH]		= "path_mismatch",
+	[FDO_TNL_MTU]			= "mtu",
 };
 
 bool fdo_tnl_enabled(void)
@@ -139,7 +148,9 @@ EXPORT_SYMBOL_GPL(fdo_tnl_check);
  * IPv4 total length, identification and checksum, and IPv6 payload length,
  * are zero for the microcode to fill per packet. ECN is left Not-ECT: Linux
  * mirrors inner ECT into the outer header per packet, which a fixed template
- * cannot do, and Not-ECT only costs ECN marking, never correctness.
+ * cannot do, and Not-ECT only costs ECN marking, never correctness. DF is
+ * never set (D5): 0x44 cannot honour it per packet, and the MTU rule keeps
+ * every encapsulated frame within the underlay MTU instead.
  */
 int fdo_tnl_build_outer(const struct fdo_tnl_params *p, u8 *buf, size_t len)
 {
@@ -157,7 +168,6 @@ int fdo_tnl_build_outer(const struct fdo_tnl_params *p, u8 *buf, size_t len)
 		iph->version = 4;
 		iph->ihl = FDO_TNL_V4_HDR_LEN / 4;
 		iph->tos = p->tos & ~INET_ECN_MASK;
-		iph->frag_off = p->df ? htons(IP_DF) : 0;
 		iph->ttl = p->ttl;
 		iph->protocol = IPPROTO_IPV6;
 		iph->saddr = p->src.v4;
@@ -278,3 +288,116 @@ bool fdo_tnl_dev_params(struct net_device *dev, struct fdo_tnl_params *p)
 
 	return false;
 }
+
+/*
+ * Apply one FLOW_ACT_MANGLE_HDR_TYPE_ETH entry to the underlay header. The
+ * kernel builds mask and val as raw 32-bit memory (flow_offload_mangle()
+ * memcpy), so byte n of the word maps to frame byte offset + n:
+ * new = (old & mask) | val. Only whole-byte masks are understood.
+ */
+void fdo_tnl_eth_mangle(struct fdo_tnl_eth *e, u32 offset, u32 mask, u32 val)
+{
+	u8 m[4], v[4];
+	unsigned int i;
+
+	memcpy(m, &mask, sizeof(m));
+	memcpy(v, &val, sizeof(v));
+	if (offset > sizeof(e->hdr) - sizeof(m) || offset % 4) {
+		e->bad = true;
+		return;
+	}
+	for (i = 0; i < sizeof(m); i++) {
+		if (m[i] == 0x00) {
+			e->hdr[offset + i] = v[i];
+			e->cov |= BIT(offset + i);
+		} else if (m[i] != 0xff || v[i]) {
+			e->bad = true;
+		}
+	}
+}
+#ifdef FDO_KUNIT_EXPORTS
+EXPORT_SYMBOL_GPL(fdo_tnl_eth_mangle);
+#endif
+
+/* Both MACs fully written, unicast non-zero destination, non-zero source. */
+bool fdo_tnl_eth_ok(const struct fdo_tnl_eth *e)
+{
+	return !e->bad && e->cov == 0xfff &&
+	       is_valid_ether_addr(e->hdr) && !is_zero_ether_addr(e->hdr + ETH_ALEN);
+}
+#ifdef FDO_KUNIT_EXPORTS
+EXPORT_SYMBOL_GPL(fdo_tnl_eth_ok);
+#endif
+
+/*
+ * Lower a FLOW_ACTION_TUNNEL_ENCAP ip_tunnel_info into template parameters.
+ * Only a plain IP-in-IP TX key qualifies: no tunnel id, ports, options,
+ * nexthop object or FOU/GUE encapsulation, and no flag beyond DF/NOCACHE.
+ * DF is irrelevant to the template (D5). Returns 0 or -EOPNOTSUPP.
+ */
+int fdo_tnl_info_params(const struct ip_tunnel_info *info,
+			struct fdo_tnl_params *p)
+{
+	IP_TUNNEL_DECLARE_FLAGS(flags);
+
+	memset(p, 0, sizeof(*p));
+	if (!info || !(info->mode & IP_TUNNEL_INFO_TX) || info->options_len)
+		return -EOPNOTSUPP;
+	ip_tunnel_flags_copy(flags, info->key.tun_flags);
+	__clear_bit(IP_TUNNEL_DONT_FRAGMENT_BIT, flags);
+	__clear_bit(IP_TUNNEL_NOCACHE_BIT, flags);
+	if (!ip_tunnel_flags_empty(flags) || info->key.tun_id ||
+	    info->key.tp_src || info->key.tp_dst || info->key.nhid ||
+	    info->encap.type != TUNNEL_ENCAP_NONE)
+		return -EOPNOTSUPP;
+
+	if (info->mode & IP_TUNNEL_INFO_IPV6) {
+		p->mode = FDO_TNL_4IN6;
+		p->src.v6 = info->key.u.ipv6.src;
+		p->dst.v6 = info->key.u.ipv6.dst;
+		p->flowlabel = be32_to_cpu(info->key.label);
+	} else {
+		p->mode = FDO_TNL_6IN4;
+		p->src.v4 = info->key.u.ipv4.src;
+		p->dst.v4 = info->key.u.ipv4.dst;
+	}
+	p->ttl = info->key.ttl;
+	p->tos = info->key.tos;
+	return 0;
+}
+#ifdef FDO_KUNIT_EXPORTS
+EXPORT_SYMBOL_GPL(fdo_tnl_info_params);
+#endif
+
+/* The rule's tunnel key must describe the tunnel netdev's fixed header. */
+bool fdo_tnl_params_match(const struct fdo_tnl_params *dev,
+			  const struct fdo_tnl_params *rule)
+{
+	if (dev->mode != rule->mode || dev->ttl != rule->ttl ||
+	    (dev->tos & ~INET_ECN_MASK) != (rule->tos & ~INET_ECN_MASK))
+		return false;
+	if (dev->mode == FDO_TNL_6IN4)
+		return dev->src.v4 == rule->src.v4 && dev->dst.v4 == rule->dst.v4;
+	return ipv6_addr_equal(&dev->src.v6, &rule->src.v6) &&
+	       ipv6_addr_equal(&dev->dst.v6, &rule->dst.v6) &&
+	       dev->flowlabel == rule->flowlabel;
+}
+#ifdef FDO_KUNIT_EXPORTS
+EXPORT_SYMBOL_GPL(fdo_tnl_params_match);
+#endif
+
+/*
+ * Conservative MTU rule for both families: no inner frame that can arrive
+ * on the ingress port exceeds the tunnel MTU (so Linux would never have
+ * fragmented or sent ICMP for it), and the encapsulated frame always fits
+ * the underlay. 0x44 neither fragments nor checks DF.
+ */
+bool fdo_tnl_mtu_ok(unsigned int ingress, unsigned int tunnel,
+		    unsigned int lower, unsigned int hdr_len)
+{
+	return ingress && tunnel && lower && ingress <= tunnel &&
+	       ingress + hdr_len <= lower;
+}
+#ifdef FDO_KUNIT_EXPORTS
+EXPORT_SYMBOL_GPL(fdo_tnl_mtu_ok);
+#endif

@@ -71,6 +71,7 @@ struct fdo_flow_key {
 	u32 ceetm_classid;
 	u32 nh_ifindex;
 	u8 nh_ip[16];
+	u8 tnl_type, tnl_hdr_len, tnl_hdr[40];
 	u64 xfrm_id, in_xfrm_id, xfrm_policy_epoch;
 	int oif_phys_ifindex;
 };

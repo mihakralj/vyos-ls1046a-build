@@ -766,6 +766,16 @@ u8     nat_flags; /* FDO_NATF_* bits from <uapi/linux/fdo/fdo.h> */
 	u64    in_xfrm_id;
 	u64    xfrm_policy_epoch;
 	u16    in_xfrm_tag;
+	/* W3-3: approved 6in4/4in6 encap (software state, not FE key bytes).
+	 * tnl_type is the F-358 INSERT_L3_HDR type: 1 = 4o6, 2 = 6o4, 0 = none.
+	 * tnl_ifindex is the sit/ip6tnl netdev, tnl_remote the outer
+	 * destination (FDO_FLOW_L3_* tnl_outer_l3), for revocation. */
+	u8     tnl_type;
+	u8     tnl_hdr_len;
+	u8     tnl_outer_l3;
+	u8     tnl_hdr[40];	/* FDO_TNL_V6_HDR_LEN */
+	u32    tnl_ifindex;
+	u8     tnl_remote[16];
 } __packed;
 
 /*
@@ -1609,9 +1619,10 @@ bool fdo_port_stats_present(int ifindex);
 /* fdo_tunnel.c - W3-3 6in4 (sit) / 4in6 (ip6tnl ipip6) classification       */
 /*                                                                            */
 /* Default off (tunnel_offload=0). When on, a flow whose ingress or egress   */
-/* is a sit or ip6tnl netdev is classified and counted, then still left in   */
-/* software: the INSERT_L3_HDR (0x44) / REMOVE_FIRST_IP_HDR (0x19) record    */
-/* emitter and the inner-header soft-parser hook are not wired yet.          */
+/* is a sit or ip6tnl netdev is classified and counted. Only an encap flow  */
+/* delivered with FLOW_ACTION_TUNNEL_ENCAP and the underlay REDIRECT/ETH    */
+/* mangles, that passes every rule, is offloaded with INSERT_L3_HDR (0x44,  */
+/* F-358). Decap (0x19 + soft-parser ECN/TTL punt) stays in software.       */
 /* ------------------------------------------------------------------------- */
 #define FDO_TNL_V4_HDR_LEN	20
 #define FDO_TNL_V6_HDR_LEN	40
@@ -1637,6 +1648,12 @@ enum fdo_tnl_verdict {
 	FDO_TNL_HOLD_PATH,
 	FDO_TNL_HOLD_XFRM,
 	FDO_TNL_NO_EMITTER,
+	FDO_TNL_NO_PATH,	/* no TUNNEL_ENCAP: the kernel kept the tunnel dev */
+	FDO_TNL_DECAP_SOFTWARE,	/* decap never offloads (RFC 6040 punt unbuilt) */
+	FDO_TNL_TRANSIT,	/* outer proto 41/4 flow through this router */
+	FDO_TNL_COMBO,		/* NAT, VLAN, PPPoE or IPsec on a tunnel flow */
+	FDO_TNL_PATH_MISMATCH,	/* rule path disagrees with tunnel or underlay */
+	FDO_TNL_MTU,		/* inner or outer frame could exceed an MTU */
 	FDO_TNL_VERDICT_NR,
 };
 
@@ -1662,6 +1679,22 @@ struct fdo_tnl_params {
 	} src, dst;
 };
 
+/* Underlay Ethernet header from the flow rule's ETH mangles. */
+struct fdo_tnl_eth {
+	u8 hdr[12];		/* dst MAC, src MAC */
+	u16 cov;		/* bit n: hdr[n] written by a mangle */
+	bool bad;		/* partial-byte mask or offset outside 0..11 */
+};
+
+/* Tunnel path carried by one flow rule (D1): the TUNNEL_ENCAP parameters,
+ * the underlay MACs, and the underlay next hop the gate resolved. */
+struct fdo_tnl_path {
+	struct fdo_tnl_params p;	/* mode NONE: no TUNNEL_ENCAP action */
+	struct fdo_tnl_eth eth;
+	bool nh_v6;
+	u8 nh[16];
+};
+
 bool fdo_tnl_enabled(void);
 enum fdo_tnl_verdict fdo_tnl_check(const struct fdo_tnl_params *p);
 int fdo_tnl_build_outer(const struct fdo_tnl_params *p, u8 *buf, size_t len);
@@ -1672,6 +1705,15 @@ struct net_device;
 bool fdo_tnl_dev_params(struct net_device *dev, struct fdo_tnl_params *p);
 void fdo_tnl_count(enum fdo_tnl_verdict v);
 const char *fdo_tnl_verdict_name(enum fdo_tnl_verdict v);
+void fdo_tnl_eth_mangle(struct fdo_tnl_eth *e, u32 offset, u32 mask, u32 val);
+bool fdo_tnl_eth_ok(const struct fdo_tnl_eth *e);
+struct ip_tunnel_info;
+int fdo_tnl_info_params(const struct ip_tunnel_info *info,
+			struct fdo_tnl_params *p);
+bool fdo_tnl_params_match(const struct fdo_tnl_params *dev,
+			  const struct fdo_tnl_params *rule);
+bool fdo_tnl_mtu_ok(unsigned int ingress, unsigned int tunnel,
+		    unsigned int lower, unsigned int hdr_len);
 
 /* ------------------------------------------------------------------------- */
 /* fdo_debugfs.c - /sys/kernel/debug/ask (gated on CONFIG_DEBUG_FS)           */

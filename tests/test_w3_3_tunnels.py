@@ -50,7 +50,6 @@ def build_6in4_outer_template(
     ttl: int = 64,
     *,
     tos: int = 0,
-    df: bool = False,
     dynamic_df: bool = False,
     nested: bool = False,
 ) -> bytes:
@@ -58,7 +57,9 @@ def build_6in4_outer_template(
 
     Total length, identification and checksum stay zero and the ECN bits are
     cleared, as in the vendor tnl_build_header(); the microcode is expected to
-    fill the per-packet fields (unproven on silicon).
+    fill the per-packet fields (unproven on silicon). DF is never set (D5):
+    210.10.1 ignores it and the MTU rule keeps every frame below the underlay
+    MTU instead.
     """
     if dynamic_df:
         raise ValueError("dynamic outer DF unsupported by microcode 0x44 (fallback to SW)")
@@ -70,8 +71,7 @@ def build_6in4_outer_template(
     dst = socket.inet_pton(socket.AF_INET, dst_v4)
     if src == bytes(4) or dst == bytes(4):
         raise ValueError("wildcard endpoint unsupported (fallback to SW)")
-    frag = 0x4000 if df else 0
-    return struct.pack("!BBHHHBBH4s4s", 0x45, tos & 0xFC, 0, 0, frag, ttl, 0x29, 0, src, dst)
+    return struct.pack("!BBHHHBBH4s4s", 0x45, tos & 0xFC, 0, 0, 0, ttl, 0x29, 0, src, dst)
 
 
 def build_4in6_outer_template(
@@ -143,7 +143,7 @@ def _kunit_golden(name: str) -> bytes:
 
 def test_kunit_golden_templates_match_host_model():
     assert _kunit_golden("fdo_tnl_golden_6in4") == build_6in4_outer_template(
-        "198.51.100.1", "198.51.100.2", ttl=64, tos=0xBB, df=True)
+        "198.51.100.1", "198.51.100.2", ttl=64, tos=0xBB)
     assert _kunit_golden("fdo_tnl_golden_4in6") == build_4in6_outer_template(
         "2001:db8::1", "2001:db8::2", hop_limit=64, tclass=0xB8, flowlabel=0x12345)
 
@@ -162,7 +162,10 @@ def test_model_refuses_per_packet_outer_fields():
 
 
 def _function(source: str, signature: str) -> str:
+    """Return the definition of a C function, skipping earlier prototypes."""
     start = source.index(signature)
+    while source.index(";", start) < source.index("{", start):
+        start = source.index(signature, start + 1)
     end = source.index("\n}", start) + 2
     return source[start:end]
 
@@ -181,14 +184,80 @@ def test_replace_runs_tunnel_gate_only_when_enabled_and_fails_closed():
     replace = _function(source, "static int fdo_flow_offload_replace(")
     gate = _function(source, "static int fdo_tnl_replace_gate(")
 
-    call = replace.index("fdo_tnl_replace_gate(&key, egress_dev, f->cookie)")
+    call = replace.index("fdo_tnl_replace_gate(&key, egress_dev, f->cookie, &tnl_path)")
     assert replace.rindex("if (fdo_tnl_enabled())", 0, call) > replace.index(
-        "rc = fdo_parse_action(f, &key, &action_flags, &oif, &egress_dev);")
-    assert "return 0;" in gate and "return -EOPNOTSUPP;" in gate
-    # Every classified tunnel flow stays in software until the 0x44/0x19
-    # record emitter and the soft-parser hook are proven on silicon.
-    assert "FDO_TNL_NO_EMITTER" in gate
-    assert gate.count("return 0;") == 1
+        "rc = fdo_parse_action(f, &key, &action_flags, &oif, &egress_dev,")
+    # Without tunnel_offload a TUNNEL_ENCAP action is refused in parse_action.
+    parse = _function(source, "static int fdo_parse_action(")
+    encap = parse[parse.index("case FLOW_ACTION_TUNNEL_ENCAP:"):]
+    encap = encap[:encap.index("break;")]
+    assert "if (!fdo_tnl_enabled() || tnl->mode)" in encap
+    assert "fdo_tnl_info_params(act->tunnel, tnl)" in encap
+    assert "case FLOW_ACTION_TUNNEL_DECAP:" not in parse
+    # Only an approved encap returns 1; decap and every refusal return
+    # -EOPNOTSUPP, a non-tunnel flow returns 0.
+    assert gate.count("return 1;") == 1 and gate.count("return 0;") == 1
+    for verdict in ("FDO_TNL_DECAP_SOFTWARE", "FDO_TNL_NO_PATH", "FDO_TNL_TRANSIT",
+                    "FDO_TNL_COMBO", "FDO_TNL_PATH_MISMATCH", "FDO_TNL_MTU",
+                    "FDO_TNL_NO_EMITTER"):
+        assert verdict in gate, verdict
+    assert "#ifndef FMAN_PCD_FE_TNL_INSERT" in gate
+    ok = gate.index("return 1;")
+    assert gate.rindex("if (v != FDO_TNL_OK", 0, ok) > gate.index("FDO_TNL_MTU")
+    # Approved tunnel flows skip the z11 inner next-hop lookup, resolve the
+    # underlay next hop through the neighbour path (so MAC changes republish)
+    # and must agree with the rule's REDIRECT and ETH mangles.
+    assert "if (!tnl_encap) {" in replace
+    assert "key.nh_family = nh_v6 ? FDO_FLOW_NH_IPV6 : FDO_FLOW_NH_IPV4;" in replace
+    assert "ether_addr_equal(key.next_hop_mac, tnl_path.eth.hdr)" in replace
+    assert "ether_addr_equal(key.egress_mac, tnl_path.eth.hdr + ETH_ALEN)" in replace
+    assert "if (tnl_path.p.mode && (!tnl_encap || pppoe))" in replace
+    # The F-262 MTU block refuses an oversize-capable tunnel flow.
+    assert "if (key.tnl_type && emtu && emtu < in_mtu)" in replace
+
+
+def test_hw_insert_hands_template_to_f358_only():
+    source = (FDO_DIR / "fdo_flow_offload.c").read_text()
+    ins = _function(source, "static int fdo_fe_flow_insert(")
+    blk = ins[ins.index("if (key->tnl_type) {"):]
+    blk = blk[:blk.index("#endif")]
+    assert "#ifdef FMAN_PCD_FE_TNL_INSERT" in blk
+    assert "action.tnl_type = key->tnl_type;" in blk
+    assert "memcpy(action.tnl_hdr, key->tnl_hdr, key->tnl_hdr_len);" in blk
+    assert "return -EOPNOTSUPP;" in blk
+
+
+def test_tunnel_flows_are_revoked():
+    source = (FDO_DIR / "fdo_flow_offload.c").read_text()
+    assert "!fdo_devchg_hit(f->key.tnl_ifindex) &&" in _function(
+        source, "static int fdo_devchg_collect(")
+    fib = _function(source, "static int fdo_fibchg_collect(")
+    assert "f->key.tnl_type &&" in fib and "f->key.tnl_remote" in fib
+    ev = _function(source, "static int fdo_pppoe_netdev_event(")
+    assert "dev->type == ARPHRD_SIT || dev->type == ARPHRD_TUNNEL6" in ev
+    assert "event == NETDEV_CHANGE" in ev
+
+
+def mtu_ok(ingress: int, tunnel: int, lower: int, hdr_len: int) -> bool:
+    """Conservative MTU rule for both families until B4 proves 6in4 host-pass:
+    no inner frame from the ingress port can exceed the tunnel MTU, and the
+    encapsulated frame always fits the underlay."""
+    return bool(ingress and tunnel and lower) and ingress <= tunnel and ingress + hdr_len <= lower
+
+
+def test_mtu_rule_model():
+    assert mtu_ok(1480, 1480, 1500, 20)
+    assert not mtu_ok(1500, 1480, 1500, 20)
+    assert mtu_ok(1460, 1460, 1500, 40)
+    assert not mtu_ok(1500, 1500, 1500, 40)
+    assert mtu_ok(1500, 1500, 1540, 40)
+    assert not mtu_ok(0, 1500, 1540, 40)
+    src = (FDO_DIR / "tests/fdo_test_tunnel.c").read_text()
+    rows = re.findall(r"\{\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(true|false)\s*\}", src)
+    assert len(rows) >= 5, "fdo_tnl_mtu_cases missing from fdo_test_tunnel.c"
+    for row in rows:
+        *nums, want = row
+        assert mtu_ok(*map(int, nums)) == (want == "true"), row
 
 
 def test_tunnel_gate_preserves_w2_6_holds():

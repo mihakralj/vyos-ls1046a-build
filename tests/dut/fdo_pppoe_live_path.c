@@ -90,6 +90,7 @@ struct fdo_flow_key {
 	u32 nh_ifindex;
 	u8 nh_ip[16];
 	u8 nh_family;
+	u8 tnl_type, tnl_hdr_len, tnl_hdr[40];
 	u16 nat_sport, nat_dport, egress_mtu, vlan_ingress_vid;
 	u16 vlan_push_tci, vlan_push_tpid, vlan_push_tci2, vlan_push_tpid2;
 	u16 pppoe_push_sid, in_xfrm_tag;

@@ -2466,9 +2466,11 @@ EXPORT_SYMBOL_GPL(fdo_intent_lower);
 static int fdo_parse_action(struct flow_cls_offload *f,
 			    struct fdo_flow_key *key,
 			    u32 *out_action_flags, u32 *out_oif,
-			    struct net_device **out_egress_dev)
+			    struct net_device **out_egress_dev,
+			    struct fdo_tnl_path *tnl_path)
 {
 	struct flow_rule *rule = flow_cls_offload_flow_rule(f);
+	struct fdo_tnl_params *tnl = &tnl_path->p;
 	struct flow_action_entry *act;
 	struct net_device *egress = NULL;
 	struct fdo_flow_intent intent = {
@@ -2546,6 +2548,12 @@ static int fdo_parse_action(struct flow_cls_offload *f,
 		 */
 		case FLOW_ACTION_MANGLE:
 			if (act->mangle.htype == FLOW_ACT_MANGLE_HDR_TYPE_ETH) {
+				/* W3-3: a tunnel flow takes its underlay MACs
+				 * from these; others ignore the record. */
+				fdo_tnl_eth_mangle(&tnl_path->eth,
+						   act->mangle.offset,
+						   act->mangle.mask,
+						   act->mangle.val);
 				rc = fdo_intent_add(&intent,
 						    FDO_ACTION_L2_REWRITE, 0);
 				if (rc)
@@ -2716,6 +2724,16 @@ static int fdo_parse_action(struct flow_cls_offload *f,
 			 * by the routed nft flowtable path. Fail closed rather than silently
 			 * applying incomplete semantics. */
 			return -EOPNOTSUPP;
+		case FLOW_ACTION_TUNNEL_ENCAP:
+			/* W3-3 D1: the outer header for a sit/ip6tnl egress.
+			 * One per rule; refused unless tunnel_offload=1. The
+			 * replace gate decides whether it is offloadable.
+			 * TUNNEL_DECAP stays in the default refusal. */
+			if (!fdo_tnl_enabled() || tnl->mode)
+				return -EOPNOTSUPP;
+			if (fdo_tnl_info_params(act->tunnel, tnl))
+				return -EOPNOTSUPP;
+			break;
 		default:
 			pr_info_ratelimited("fdo: flow_offload: parse_action: unhandled act->id=%u (treating as -EOPNOTSUPP)\n",
 					    act->id);
@@ -4129,6 +4147,22 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key,
 		action.egress_mtu = key->egress_mtu;
 	}
 
+	/* W3-3: approved 6in4/4in6 encap. F-358 emits INSERT_L3_HDR (0x44)
+	 * and switches the L2 EtherType to the outer family; eth_type above
+	 * stays the inner one. */
+	if (key->tnl_type) {
+#ifdef FMAN_PCD_FE_TNL_INSERT
+		if (!tx_fqid || key->egress_mtu ||
+		    key->tnl_hdr_len > sizeof(action.tnl_hdr))
+			return -EOPNOTSUPP;
+		action.tnl_type = key->tnl_type;
+		action.tnl_hdr_len = key->tnl_hdr_len;
+		memcpy(action.tnl_hdr, key->tnl_hdr, key->tnl_hdr_len);
+#else
+		return -EOPNOTSUPP;
+#endif
+	}
+
 	/*
 	 * T-M6-7.1 arming: copy the parsed/carry NAT tuple into the public
 	 * FMan action only when the family's NAT gate
@@ -5463,6 +5497,7 @@ static int fdo_devchg_collect(struct fdo_flow *f, void *arg)
 	    !fdo_devchg_hit(f->key.logical_iif) &&
 	    !fdo_devchg_hit(f->key.nh_ifindex) &&
 	    !fdo_devchg_hit(f->key.br_iif) &&
+	    !fdo_devchg_hit(f->key.tnl_ifindex) &&
 	    !fdo_devchg_hit(f->key.br_oif)) {
 		bool peer_hit = false;
 
@@ -5749,7 +5784,11 @@ static int fdo_fibchg_collect(struct fdo_flow *f, void *arg)
 		hit = fdo_fibchg_pfx_match(p, f->key.l3_proto, f->key.dst_ip) ||
 		      ((f->key.nat_flags & FDO_NATF_DNAT) &&
 		       fdo_fibchg_pfx_match(p, f->key.l3_proto,
-					    f->key.nat_dst_ip));
+					    f->key.nat_dst_ip)) ||
+		      /* W3-3: the route to the outer destination moved. */
+		      (f->key.tnl_type &&
+		       fdo_fibchg_pfx_match(p, f->key.tnl_outer_l3,
+					    f->key.tnl_remote));
 	}
 	if (!hit)
 		return 0;
@@ -5932,6 +5971,13 @@ static int fdo_pppoe_netdev_event(struct notifier_block *nb,
 	    (event == NETDEV_DOWN || event == NETDEV_UNREGISTER ||
 	     event == NETDEV_CHANGEMTU))
 		fdo_flow_pppoe_flush();
+	/* W3-3: ip tunnel change (NETDEV_CHANGE) rewrites the outer header a
+	 * 0x44 record carries; an MTU change can break the MTU rule. */
+	if ((dev->type == ARPHRD_SIT || dev->type == ARPHRD_TUNNEL6) &&
+	    (event == NETDEV_DOWN || event == NETDEV_UNREGISTER ||
+	     event == NETDEV_CHANGE || event == NETDEV_CHANGEMTU) &&
+	    fdo_flow_default_table())
+		fdo_devchg_queue(dev->ifindex);
 	if (event == NETDEV_CHANGEUPPER && fdo_flow_default_table()) {
 		struct netdev_notifier_changeupper_info *cu = ptr;
 		struct net_device *lower = is_vlan_dev(dev) ?
@@ -6108,32 +6154,134 @@ out:
 	return eligible;
 }
 
+/* W3-3: with D1 the rule's REDIRECT names the underlay port and the tuple's
+ * NEIGH output device is the sit/ip6tnl netdev. */
+static struct net_device *fdo_tnl_cookie_dev_rcu(unsigned long cookie)
+{
+	const struct flow_offload_tuple *t;
+
+	if (!cookie || !virt_addr_valid((void *)cookie))
+		return NULL;
+	t = (const struct flow_offload_tuple *)cookie;
+	if (t->xmit_type != FLOW_OFFLOAD_XMIT_NEIGH)
+		return NULL;
+	return dev_get_by_index_rcu(&init_net, t->ifidx);
+}
+
+/*
+ * Underlay next hop for the outer destination. The route must leave by the
+ * rule's REDIRECT port and its neighbour, when cached, must be the MAC the
+ * rule's ETH mangle wrote. The replace path then resolves and follows that
+ * neighbour like any routed next hop. Caller holds rcu_read_lock().
+ */
+static bool fdo_tnl_underlay_nh(const struct fdo_tnl_params *p,
+				struct net_device *egress_dev,
+				struct fdo_tnl_path *path)
+{
+	struct net *net = dev_net(egress_dev);
+	struct neighbour *n;
+	bool ok = false;
+
+	memset(path->nh, 0, sizeof(path->nh));
+	if (p->mode == FDO_TNL_6IN4) {
+		struct flowi4 fl4 = {
+			.daddr = p->dst.v4,
+			.saddr = p->src.v4,
+			.flowi4_proto = IPPROTO_IPV6,
+			.flowi4_oif = p->link,
+		};
+		struct rtable *rt = ip_route_output_key(net, &fl4);
+		__be32 nh;
+
+		if (IS_ERR(rt))
+			return false;
+		nh = rt_nexthop(rt, p->dst.v4);
+		if (rt->dst.dev == egress_dev && rt->rt_type == RTN_UNICAST) {
+			memcpy(path->nh, &nh, sizeof(nh));
+			path->nh_v6 = false;
+			n = neigh_lookup(&arp_tbl, &nh, egress_dev);
+			ok = true;
+		} else {
+			n = NULL;
+		}
+		ip_rt_put(rt);
+	} else {
+		struct flowi6 fl6 = {
+			.daddr = p->dst.v6,
+			.saddr = p->src.v6,
+			.flowi6_proto = IPPROTO_IPIP,
+			.flowi6_oif = p->link,
+		};
+		struct dst_entry *dst = ip6_route_output(net, NULL, &fl6);
+		const struct in6_addr *nh;
+
+		if (dst->error) {
+			dst_release(dst);
+			return false;
+		}
+		nh = rt6_nexthop(dst_rt6_info(dst), &fl6.daddr);
+		if (dst->dev == egress_dev) {
+			memcpy(path->nh, nh, sizeof(*nh));
+			path->nh_v6 = true;
+			n = neigh_lookup(&nd_tbl, nh, egress_dev);
+			ok = true;
+		} else {
+			n = NULL;
+		}
+		dst_release(dst);
+	}
+	if (n) {
+		if ((READ_ONCE(n->nud_state) & NUD_VALID) &&
+		    !ether_addr_equal(n->ha, path->eth.hdr))
+			ok = false;
+		neigh_release(n);
+	}
+	return ok;
+}
+
 /*
  * W3-3 (tunnel_offload=1 only): classify a flow that enters through or
- * leaves by a sit (6in4) or ip6tnl (4in6) netdev, then keep it in
- * software. The W2-6 holds run on the tunnel and its underlay so that
- * once a 0x44/0x19 emitter exists, VRF, macvlan and IPsec-protected
- * tunnels are already excluded.
+ * leaves by a sit (6in4) or ip6tnl (4in6) netdev. Returns 0 for a
+ * non-tunnel flow, 1 for an approved encap flow (key->tnl_* filled, the
+ * underlay next hop in @path), and -EOPNOTSUPP for every other tunnel
+ * flow, which stays in software. Decap always stays in software: the
+ * 0x19 record needs the RFC 6040 ECN/TTL punt (soft parser) first.
  */
-static int fdo_tnl_replace_gate(const struct fdo_flow_key *key,
+static int fdo_tnl_replace_gate(struct fdo_flow_key *key,
 				struct net_device *egress_dev,
-				unsigned long cookie)
+				unsigned long cookie,
+				struct fdo_tnl_path *path)
 {
 	struct fdo_tnl_params in_p, out_p, *p;
-	struct net_device *tdev, *link;
+	struct net_device *idev, *tdev = NULL, *link;
 	enum fdo_tnl_verdict v;
 	bool in_tnl, out_tnl, decap;
+	int hdr_len = 0;
 
 	rcu_read_lock();
-	in_tnl = fdo_tnl_dev_params(dev_get_by_index_rcu(&init_net, key->iif), &in_p);
-	out_tnl = fdo_tnl_dev_params(egress_dev, &out_p);
+	idev = dev_get_by_index_rcu(&init_net, key->iif);
+	in_tnl = fdo_tnl_dev_params(idev, &in_p);
+	if (path->p.mode)
+		tdev = fdo_tnl_cookie_dev_rcu(cookie);
+	if (!tdev)
+		tdev = egress_dev;
+	out_tnl = fdo_tnl_dev_params(tdev, &out_p);
 	if (!in_tnl && !out_tnl) {
-		rcu_read_unlock();
-		return 0;
+		if (!path->p.mode && key->l4_proto != IPPROTO_IPV6 &&
+		    key->l4_proto != IPPROTO_IPIP) {
+			rcu_read_unlock();
+			return 0;
+		}
+		/* A TUNNEL_ENCAP for some other device (lwtunnel), or the
+		 * outer packets of a tunnel this router only forwards. */
+		v = path->p.mode ? FDO_TNL_PATH_MISMATCH : FDO_TNL_TRANSIT;
+		decap = false;
+		goto out;
 	}
 	decap = in_tnl;
 	p = decap ? &in_p : &out_p;
-	tdev = decap ? dev_get_by_index_rcu(&init_net, key->iif) : egress_dev;
+	if (decap)
+		tdev = idev;
 	link = p->link ? dev_get_by_index_rcu(dev_net(tdev), p->link) : NULL;
 
 	if (in_tnl && out_tnl)
@@ -6154,15 +6302,64 @@ static int fdo_tnl_replace_gate(const struct fdo_flow_key *key,
 	    !fdo_tnl_net_xfrm_allows(dev_net(tdev),
 				     decap ? XFRM_POLICY_IN : XFRM_POLICY_OUT))
 		v = FDO_TNL_HOLD_XFRM;
+	if (v == FDO_TNL_OK && decap)
+		v = FDO_TNL_DECAP_SOFTWARE;
+	/* Without D1 the kernel hands over the tunnel netdev itself. */
+	if (v == FDO_TNL_OK && !path->p.mode)
+		v = FDO_TNL_NO_PATH;
+	if (v == FDO_TNL_OK &&
+	    (!fdo_tnl_eth_ok(&path->eth) ||
+	     !fdo_tnl_params_match(p, &path->p) ||
+	     !egress_dev || egress_dev == tdev ||
+	     egress_dev->type != ARPHRD_ETHER || is_vlan_dev(egress_dev) ||
+	     netif_is_bridge_port(egress_dev) || netif_is_bond_slave(egress_dev) ||
+	     (p->link && p->link != egress_dev->ifindex)))
+		v = FDO_TNL_PATH_MISMATCH;
+	if (v == FDO_TNL_OK &&
+	    (key->nat_flags || key->vlan_edit_flags || key->xfrm_id ||
+	     key->in_xfrm_id || key->pppoe_sid || key->pppoe_push_sid))
+		v = FDO_TNL_COMBO;
+	if (v == FDO_TNL_OK) {
+		hdr_len = p->mode == FDO_TNL_6IN4 ? FDO_TNL_V4_HDR_LEN :
+						    FDO_TNL_V6_HDR_LEN;
+		if (!fdo_tnl_mtu_ok(idev ? READ_ONCE(idev->mtu) : 0,
+				    READ_ONCE(tdev->mtu),
+				    READ_ONCE(egress_dev->mtu), hdr_len))
+			v = FDO_TNL_MTU;
+	}
+	if (v == FDO_TNL_OK && !fdo_tnl_underlay_nh(p, egress_dev, path))
+		v = FDO_TNL_PATH_MISMATCH;
+#ifndef FMAN_PCD_FE_TNL_INSERT
+	/* The kernel's fman_pcd lacks F-358: no 0x44 record can be built. */
 	if (v == FDO_TNL_OK)
 		v = FDO_TNL_NO_EMITTER;
+#endif
+	if (v == FDO_TNL_OK) {
+		if (fdo_tnl_build_outer(p, key->tnl_hdr,
+					sizeof(key->tnl_hdr)) != hdr_len)
+			v = FDO_TNL_BAD_MODE;
+		key->tnl_type = p->mode == FDO_TNL_4IN6 ? 1 : 2;
+		key->tnl_hdr_len = hdr_len;
+		key->tnl_ifindex = tdev->ifindex;
+		key->tnl_outer_l3 = p->mode == FDO_TNL_4IN6 ?
+				    FDO_FLOW_L3_IPV6 : FDO_FLOW_L3_IPV4;
+		if (p->mode == FDO_TNL_4IN6)
+			memcpy(key->tnl_remote, &p->dst.v6, 16);
+		else
+			memcpy(key->tnl_remote, &p->dst.v4, 4);
+	}
+out:
 	rcu_read_unlock();
 
 	fdo_tnl_count(v);
-	pr_info_ratelimited("fdo: flow_offload: REPLACE %s tunnel flow kept in software (%s) cookie=0x%lx\n",
-			    decap ? "decap" : "encap", fdo_tnl_verdict_name(v),
-			    cookie);
-	return -EOPNOTSUPP;
+	if (v != FDO_TNL_OK) {
+		key->tnl_type = 0;
+		pr_info_ratelimited("fdo: flow_offload: REPLACE %s tunnel flow kept in software (%s) cookie=0x%lx\n",
+				    decap ? "decap" : "encap",
+				    fdo_tnl_verdict_name(v), cookie);
+		return -EOPNOTSUPP;
+	}
+	return 1;
 }
 
 static int fdo_flow_offload_replace(struct net_device *ingress_dev,
@@ -6193,10 +6390,14 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	u32 meta_iif = 0;
 	bool have_meta_iif = false;
 	struct fdo_pppoe_info pppoe_info;
+	struct fdo_tnl_path tnl_path;
+	bool tnl_encap = false;
+	int tnl_lower = 0;
 	int pppoe;
 	int rc;
 
 	lockdep_assert_held(&fdo_flow_lifecycle_lock);
+	memset(&tnl_path, 0, sizeof(tnl_path));
 	if (!t) {
 		fdo_fallback_inc(FDO_FALLBACK_HW_ERROR);
 		pr_info_ratelimited("fdo: flow_offload: REPLACE early-return (no default table) cookie=0x%lx\n",
@@ -6465,7 +6666,8 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 		}
 	}
 
-	rc = fdo_parse_action(f, &key, &action_flags, &oif, &egress_dev);
+	rc = fdo_parse_action(f, &key, &action_flags, &oif, &egress_dev,
+			      &tnl_path);
 	if (rc) {
 		fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
 		pr_info_ratelimited("fdo: flow_offload: REPLACE early-return (parse_action=%d) cookie=0x%lx\n",
@@ -6474,12 +6676,21 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	}
 
 	if (fdo_tnl_enabled()) {
-		rc = fdo_tnl_replace_gate(&key, egress_dev, f->cookie);
-		if (rc) {
+		rc = fdo_tnl_replace_gate(&key, egress_dev, f->cookie, &tnl_path);
+		if (rc < 0) {
 			fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
 			return rc;
 		}
+		tnl_encap = rc == 1;
 	}
+	/* A TUNNEL_ENCAP rule must never install as a plain routed record,
+	 * even if tunnel_offload was cleared after fdo_parse_action(). */
+	if (tnl_path.p.mode && (!tnl_encap || pppoe)) {
+		fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
+		return -EOPNOTSUPP;
+	}
+	if (tnl_encap)
+		tnl_lower = egress_dev->ifindex;
 
 	/* NAT can change which policy applies, and the SEC copies 14 bytes of Ethernet. */
 	if (key.xfrm_id && (key.nat_flags || pppoe || key.vlan_edit_flags & ~FDO_VLANF_POP)) {
@@ -6643,7 +6854,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	 * L3 destination IP. We only mutate the local dst_ip variable
 	 * for routing/neighbour resolution purposes.
 	 */
-	{
+	if (!tnl_encap) {
 		struct net_device *z11_iif = NULL;
 
 		if (nh_v6) {
@@ -6689,6 +6900,16 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 					    f->cookie);
 			return -EAGAIN;
 		}
+	} else {
+		/* W3-3: resolve and follow the underlay next hop of the
+		 * outer header, as for an outbound IPsec flow. */
+		nh_v6 = tnl_path.nh_v6;
+		nh_family = nh_v6 ? FDO_FLOW_L3_IPV6 : FDO_FLOW_L3_IPV4;
+		key.nh_family = nh_v6 ? FDO_FLOW_NH_IPV6 : FDO_FLOW_NH_IPV4;
+		if (nh_v6)
+			memcpy(&dst_ip6, tnl_path.nh, sizeof(dst_ip6));
+		else
+			memcpy(&dst_ip, tnl_path.nh, sizeof(dst_ip));
 	}
 
 	/*
@@ -7066,6 +7287,17 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 			ether_addr_copy(key.egress_mac, direct_src_mac);
 	}
 
+	/* W3-3: the underlay port and MACs must still be the ones the rule's
+	 * REDIRECT and ETH mangles named (no VLAN owner, no new neighbour). */
+	if (tnl_encap &&
+	    (!egress_dev || egress_dev->ifindex != tnl_lower ||
+	     (!is_zero_ether_addr(key.next_hop_mac) &&
+	      !ether_addr_equal(key.next_hop_mac, tnl_path.eth.hdr)) ||
+	     !ether_addr_equal(key.egress_mac, tnl_path.eth.hdr + ETH_ALEN))) {
+		fdo_fallback_inc(FDO_FALLBACK_NEIGH_UNRESOLVED);
+		return -EAGAIN;
+	}
+
 	/*
 	 * F-111: Reject multicast/broadcast next-hop MACs before HW insert.
 	 * The FMan HM chain writes the next-hop MAC into the L2 header;
@@ -7222,6 +7454,14 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 						 * DF=1 oversize to fmbm_oefqid (drop);
 						 * keep MTU-constrained inbound flows in SW
 						 * so Linux generates ICMP Frag-Needed. */
+						if (true_iif_dev)
+							dev_put(true_iif_dev);
+						fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
+						return -EOPNOTSUPP;
+					}
+					if (key.tnl_type && emtu && emtu < in_mtu) {
+						/* W3-3: 0x44 neither fragments nor
+						 * checks DF; Linux must see oversize. */
 						if (true_iif_dev)
 							dev_put(true_iif_dev);
 						fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
