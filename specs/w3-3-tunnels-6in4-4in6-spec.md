@@ -110,7 +110,7 @@ The statistics pointer stays 0. That makes the emitter DDR-only: no MURAM is all
 
 No soft-parser code is needed to parse or key 6in4/4in6. The hard parser already walks into the inner header (A.1), and RM §5.9.4.7.7 supports exactly two IP layers, which matches this feature's no-nesting rule.
 
-The vendor soft parser (`/mnt/builds/ASK/config/pcd/cdx_sp.xml:79-150`) adds only policy checks on a tunnel frame. It punts TTL 0/1 and IPv4 options, and on `nextp == 0x29` it punts an outer-CE frame on receive ports before exiting to the IPv6 HXS. The IPv6 schema handles 4in6, with an encap-limit destination option, the same way. Those punts are what A.4 needs for RFC 6040 decap.
+The vendor soft parser (`we-are-mono/ASK:config/pcd/cdx_sp.xml:79-150`) adds only policy checks on a tunnel frame. It punts TTL 0/1 and IPv4 options, and on `nextp == 0x29` it punts an outer-CE frame on receive ports before exiting to the IPv6 HXS. The IPv6 schema handles 4in6, with an encap-limit destination option, the same way. Those punts are what A.4 needs for RFC 6040 decap.
 
 If tunnel SP code is added, `fman_pcd` owns it alongside the existing images. The rules are:
 

@@ -40,16 +40,16 @@ production, and any microcode change.
   have no fdo debugfs.
 - **fdo refuses cross-family NAT.** `fdo_hw.c:243`: "NAT46/NAT64
   (cross-family) are NOT offloadable — no FE family-conversion opcode". That
-  comment predates the ASK finding below. X2 does not change the production
+  comment predates the we-are-mono/ASK finding below. X2 does not change the production
   admission path.
-- **ASK has measured the opcodes.** `docs/flowtable/nat64.md` in the ASK
+- **we-are-mono/ASK has measured the opcodes.** `docs/flowtable/nat64.md` in we-are-mono/ASK
   reference records both opcodes working on 210.10.1, with the parameter word
   and template rules reused here. It was measured on the vendor stack, not
   on this kernel.
 
 ## 3. Record format
 
-The record is the vendor's measured shape (ASK `cdx/cdx_ehash.c:2695-2745`,
+The record is the vendor's measured shape (`we-are-mono/ASK:cdx/cdx_ehash.c:2695-2745`,
 `create_natpt_hm`). Opcodes, in order:
 
 | Opcode | Name | Parameter |
@@ -78,7 +78,7 @@ Template: a full IPv6 header (4to6) or IPv4 header (6to4) with the translated
 addresses. For 4to6 it carries `version 6` and `nexthdr`. For 6to4 it carries
 `0x45` and DF (`frag_off 0x4000`), and leaves protocol, total length, ID, TTL
 and checksum at zero, because the microcode writes them. A non-zero protocol
-or checksum in a 6to4 template corrupts the IPv4 checksum (ASK measured
+or checksum in a 6to4 template corrupts the IPv4 checksum (we-are-mono/ASK measured
 table).
 
 ## 4. Kernel changes
@@ -142,7 +142,7 @@ del
   Ports are unchanged: no port rewrite.
 - `iif` and `oif` must be FDO-engaged DPAA ports and must not be `eth0`.
   `oif` may equal `iif` (hairpin).
-- Only `udp`. A TCP SYN never reaches a flow entry (ASK measured table), so
+- Only `udp`. A TCP SYN never reaches a flow entry (we-are-mono/ASK measured table), so
   TCP needs session admission, which is X2b.
 - `add` builds the dual-lane key with `fdo_fe_build_key_dual()`, the TX FQ
   with `fdo_hw_flow_get_sink_fqid()`, the ENQ offset with
@@ -221,7 +221,7 @@ PASS needs all of these:
    family with valid IPv4 header and L4 checksums, TTL or hop limit 63, the
    template addresses, DF set and IPv4 IDs 1..N (6to4).
 4. **The microcode fingerprint.** Each translated frame is 2 bytes longer
-   than its IP packet plus Ethernet header (ASK "The trailing 2 bytes",
+   than its IP packet plus Ethernet header (we-are-mono/ASK "The trailing 2 bytes",
    stock 210.10.1). Linux never emits that, so it attributes the frame to
    the FE handler.
 5. **The CPU did not see them.** No new FMan, FDO, QMan or BMan errors in
@@ -257,7 +257,7 @@ Qdrant:
 
 Code and docs:
 
-- ASK `docs/flowtable/nat64.md:37-75` (opcodes, parameter word, measured
+- `we-are-mono/ASK:docs/flowtable/nat64.md:37-75` (opcodes, parameter word, measured
   behaviour), `:117-142` (trailing 2 bytes), `:401-449` (proof method and
   measured runs). `cdx/cdx_ehash.c:2677-2688` (constants), `:2695-2745`
   (`create_natpt_hm`).

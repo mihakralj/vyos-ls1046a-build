@@ -32,7 +32,7 @@ Word 0 is `HMO(4) | reserved(4) | Next Header(8) | NH Offset(8) | Options(8)`:
 - Options left clear: `IPHdrSrc 0x08` (the header comes from the input frame, not the PDB), `DSC 0x40` (not applicable without an outer header), and `Tun/Trsp 0x01` (0 = transport).
 - Words 1–2 hold the ESN and the sequence number, which SEC writes back. Words 3–6 hold the cipher-specific IV or salt, exactly as in tunnel mode. Word 7 holds the SPI.
 - Word 8 (`Opt IP Hdr Len`) is the default IP header length in the input frame: 20 or 40. Nothing follows it, because no header bytes are stored in the PDB.
-- This is the vendor encap PDB (`/mnt/builds/ASK/cdx/cdx_dpa_ipsec.c:1657-1672`).
+- This is the vendor encap PDB (`we-are-mono/ASK:cdx/cdx_dpa_ipsec.c:1657-1672`).
 
 ### 2.2 Decapsulation PDB (SEC RM Table 9-8, p.325)
 
@@ -155,5 +155,5 @@ The board runs the paired build. Only small known-answer flows are needed, with 
 - qdrant 2026-12-10 (T-OA-C2, `F-339`): no per-frame `DPOVRD` on the FMan O/H path. qdrant 2026-12-17: W1-5 inbound tunnel offload verified cold on DUT2 `trixie`.
 - Assembled kernel: `drivers/crypto/caam/pdb.h:16-65`, `:135-148`, `:203-214`; `desc.h:470`; `esp_sa.c:28-34`, `:167-226`, `:250-340`, `:715-760`, `:801-886`; `include/soc/fsl/caam_esp.h:17-42`; `net/xfrm/xfrm_input.c:390-426`, `:660-675`; `net/xfrm/xfrm_output.c:65-81`, `:555-570`; `net/xfrm/xfrm_device.c:422-446`.
 - `fdo.ko`: `fdo_xfrm.c:56-70` (mode gate), `:2252-2264` (packet hooks), `:2595-2601` (ops).
-- Vendor: `/mnt/builds/ASK/cdx/cdx_dpa_ipsec.c:1340-1365`, `:1470-1478`, `:1657-1672`; `cdx/cdx_ipsec_backend.h:20-40`; `cdx/ask_flowtable_ipsec.c:25-50` (transport MTU adjustment); `cdx/cdx_pcd_desc.c:385-395` (SEC transport output keeps HBH and destination options ahead of ESP).
+- Vendor: `we-are-mono/ASK:cdx/cdx_dpa_ipsec.c:1340-1365`, `:1470-1478`, `:1657-1672`; `cdx/cdx_ipsec_backend.h:20-40`; `cdx/ask_flowtable_ipsec.c:25-50` (transport MTU adjustment); `cdx/cdx_pcd_desc.c:385-395` (SEC transport output keeps HBH and destination options ahead of ESP).
 - Prototype `76ac54e3`: `fdo_xfrm_mode_check()`, `fdo_xfrm_trs_hdr()`, `fdo_xfrm_trs_dpovrd()` and their host tests in `tests/fdo_test_xfrm.c`.

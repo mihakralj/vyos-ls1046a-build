@@ -70,9 +70,9 @@ flowchart LR
 
 ### 3.6 Evidence
 
-- Vendor SDK `sdk/linux/drivers/net/ethernet/freescale/sdk_fman/inc/Peripherals/fm_ehash.h` (ASK checkout): `struct en_ehash_insert_vlan_hdr` bit 30 `dscp_vlanpcp_map_enable`; `en_dscp_vlanpcp_map_cfg` (8 bytes, DSCP groups of 8); `en_exthash_global_mem`; `en_exthash_node` word 2 `global_mem_offset`/`int_buf_pool_addr`; `EN_INTERNAL_BUFF_POOL_SIZE (256*128)`.
+- Vendor SDK `sdk/linux/drivers/net/ethernet/freescale/sdk_fman/inc/Peripherals/fm_ehash.h` (we-are-mono/ASK checkout): `struct en_ehash_insert_vlan_hdr` bit 30 `dscp_vlanpcp_map_enable`; `en_dscp_vlanpcp_map_cfg` (8 bytes, DSCP groups of 8); `en_exthash_global_mem`; `en_exthash_node` word 2 `global_mem_offset`/`int_buf_pool_addr`; `EN_INTERNAL_BUFF_POOL_SIZE (256*128)`.
 - Vendor SDK `fm_pcd.c` (allocates pool plus global data in one 256-aligned MURAM block) and `fm_ehash.c` (`global_mem_offset = EN_INTERNAL_BUFF_POOL_SIZE >> 8`; `en_global_muram_mem = pIntMuramPtr + EN_INTERNAL_BUFF_POOL_SIZE`).
-- ASK history before commit `86508a8e` (`cdx: remove the FCI control plane`): `cdx/cdx_ehash.c` `set_dscp_vlan_pcp_map_cfg`/`reset_dscp_vlan_pcp_map_cfg`; `cdx/control_tx.c` single-owner `gDscpVlanPcpMapCtx.portid`. Before `c7d077c4`: `patches/kernel/010-ask-fman-dpaa-ehash.patch` `ExternalHashSetDscpVlanpcpMapCfg` writes 8 bytes at `en_global_muram_mem->dscp_vlanpcp_map`.
+- we-are-mono/ASK history before commit `86508a8e` (`cdx: remove the FCI control plane`): `cdx/cdx_ehash.c` `set_dscp_vlan_pcp_map_cfg`/`reset_dscp_vlan_pcp_map_cfg`; `cdx/control_tx.c` single-owner `gDscpVlanPcpMapCtx.portid`. Before `c7d077c4`: `patches/kernel/010-ask-fman-dpaa-ehash.patch` `ExternalHashSetDscpVlanpcpMapCfg` writes 8 bytes at `en_global_muram_mem->dscp_vlanpcp_map`.
 - This kernel: `drivers/net/ethernet/freescale/fman/fman_pcd.c` `FMAN_EHASH_GLOBAL_MEM_SIZE`, `fman_pcd_ehash_int_buf_get/put`, `fman_pcd_fe_enter_write_vendor_node` (word 2 `0x80 << 4`), `fman_pcd_ehash_encode_node`.
 - LS1046A DPAA RM §5.12.10.8 and §5.12.10.8.1 (pp. 1047-1048): HMCD `0x0B` and the 32-byte `IP_DSCP_to_VPri_Table`, outer-most tag only; a separate mechanism.
 - Vendor VLAN record oracle (qdrant, routed VLAN on the vendor board): `0x42` control word `0x01048670`, bit 30 clear; no live vendor capture of bit 30 exists.

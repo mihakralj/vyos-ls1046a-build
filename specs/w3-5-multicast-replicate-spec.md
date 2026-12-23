@@ -286,7 +286,7 @@ vendor-style key. This is open item D2.
   a bucket record's next pointer is not followed on mismatch, the F-269/F-271
   SYNC timeout and quarantine semantics, the MURAM use of about 52.9 KB, and
   the missing IPv6 fragmenter punt (F-262).
-- Vendor ASK:
+- Vendor we-are-mono/ASK:
   - `sdk_fman/inc/Peripherals/fm_ehash.h`: opcodes, `en_ehash_replicate_param`
     and record header bits.
   - `cdx/cdx_ehash.c`: root insert with `wmb()` before add, member builder,
