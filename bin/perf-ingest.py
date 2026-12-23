@@ -25,6 +25,7 @@ import datetime
 import hashlib
 import os
 import sys
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CAT = os.path.join(ROOT, "perf", "catalogue.csv")
@@ -122,6 +123,15 @@ def long_rows(a, cols, digest):
     return out
 
 
+def repo_input(raw_path):
+    root = Path(ROOT).resolve()
+    path = (Path.cwd() / raw_path).resolve(strict=True)
+    path.relative_to(root)
+    if path.suffix != ".csv" or not path.is_file():
+        raise ValueError(f"{raw_path} must be a regular .csv file inside {root}")
+    return str(path)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
@@ -155,6 +165,13 @@ def main():
         return 0 if check() else 1
     if bool(a.csv) == bool(a.long):
         ap.error("exactly one of --csv or --long is required")
+    try:
+        if a.csv:
+            a.csv = repo_input(a.csv)
+        else:
+            a.long = repo_input(a.long)
+    except (OSError, ValueError) as e:
+        ap.error(f"result file: {e}")
     for need in ("dut_os", "dut_host", "image", "campaign"):
         if not getattr(a, need):
             ap.error(f"--{need.replace('_', '-')} is required")
