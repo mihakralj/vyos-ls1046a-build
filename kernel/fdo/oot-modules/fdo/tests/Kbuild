@@ -28,4 +28,5 @@ fdo_kunit-y := \
 	fdo_test_bridge.o \
 	fdo_test_xfrm.o \
 	fdo_test_natpt.o \
-	fdo_test_mc.o
+	fdo_test_mc.o \
+	fdo_test_tunnel.o

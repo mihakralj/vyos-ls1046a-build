@@ -6108,6 +6108,63 @@ out:
 	return eligible;
 }
 
+/*
+ * W3-3 (tunnel_offload=1 only): classify a flow that enters through or
+ * leaves by a sit (6in4) or ip6tnl (4in6) netdev, then keep it in
+ * software. The W2-6 holds run on the tunnel and its underlay so that
+ * once a 0x44/0x19 emitter exists, VRF, macvlan and IPsec-protected
+ * tunnels are already excluded.
+ */
+static int fdo_tnl_replace_gate(const struct fdo_flow_key *key,
+				struct net_device *egress_dev,
+				unsigned long cookie)
+{
+	struct fdo_tnl_params in_p, out_p, *p;
+	struct net_device *tdev, *link;
+	enum fdo_tnl_verdict v;
+	bool in_tnl, out_tnl, decap;
+
+	rcu_read_lock();
+	in_tnl = fdo_tnl_dev_params(dev_get_by_index_rcu(&init_net, key->iif), &in_p);
+	out_tnl = fdo_tnl_dev_params(egress_dev, &out_p);
+	if (!in_tnl && !out_tnl) {
+		rcu_read_unlock();
+		return 0;
+	}
+	decap = in_tnl;
+	p = decap ? &in_p : &out_p;
+	tdev = decap ? dev_get_by_index_rcu(&init_net, key->iif) : egress_dev;
+	link = p->link ? dev_get_by_index_rcu(dev_net(tdev), p->link) : NULL;
+
+	if (in_tnl && out_tnl)
+		v = FDO_TNL_NESTED;
+	else
+		v = fdo_tnl_check(p);
+	/* 6in4 carries IPv6 inside; 4in6 carries IPv4 inside. */
+	if (v == FDO_TNL_OK &&
+	    ((p->mode == FDO_TNL_6IN4 && key->l3_proto != FDO_FLOW_L3_IPV6) ||
+	     (p->mode == FDO_TNL_4IN6 && key->l3_proto != FDO_FLOW_L3_IPV4)))
+		v = FDO_TNL_BAD_MODE;
+	if (v == FDO_TNL_OK &&
+	    (!fdo_flow_ingress_eligible_rcu(tdev) ||
+	     (p->link && !fdo_flow_ingress_eligible_rcu(link))))
+		v = FDO_TNL_HOLD_PATH;
+	/* Decap must honour inbound policy; encap must not leak cleartext. */
+	if (v == FDO_TNL_OK &&
+	    !fdo_tnl_net_xfrm_allows(dev_net(tdev),
+				     decap ? XFRM_POLICY_IN : XFRM_POLICY_OUT))
+		v = FDO_TNL_HOLD_XFRM;
+	if (v == FDO_TNL_OK)
+		v = FDO_TNL_NO_EMITTER;
+	rcu_read_unlock();
+
+	fdo_tnl_count(v);
+	pr_info_ratelimited("fdo: flow_offload: REPLACE %s tunnel flow kept in software (%s) cookie=0x%lx\n",
+			    decap ? "decap" : "encap", fdo_tnl_verdict_name(v),
+			    cookie);
+	return -EOPNOTSUPP;
+}
+
 static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 				    struct flow_cls_offload *f)
 {
@@ -6414,6 +6471,14 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 		pr_info_ratelimited("fdo: flow_offload: REPLACE early-return (parse_action=%d) cookie=0x%lx\n",
 				    rc, f->cookie);
 		return rc;
+	}
+
+	if (fdo_tnl_enabled()) {
+		rc = fdo_tnl_replace_gate(&key, egress_dev, f->cookie);
+		if (rc) {
+			fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
+			return rc;
+		}
 	}
 
 	/* NAT can change which policy applies, and the SEC copies 14 bytes of Ethernet. */

@@ -37,6 +37,7 @@ extern struct kunit_suite fdo_bridge_suite;
 extern struct kunit_suite fdo_xfrm_suite;
 extern struct kunit_suite fdo_natpt_suite;
 extern struct kunit_suite fdo_mc_suite;
+extern struct kunit_suite fdo_tunnel_suite;
 
 /*
  * kunit_test_suites() is variadic: append further suites here as the
@@ -50,7 +51,7 @@ extern struct kunit_suite fdo_mc_suite;
 kunit_test_suites(&fdo_dummy_suite, &fdo_flow_suite,
   &fdo_flow_offload_suite, &fdo_genl_suite,
   &fdo_hw_pcd_suite, &fdo_bridge_suite, &fdo_xfrm_suite,
-  &fdo_natpt_suite, &fdo_mc_suite);
+  &fdo_natpt_suite, &fdo_mc_suite, &fdo_tunnel_suite);
 
 MODULE_AUTHOR("FDO contributors");
 MODULE_DESCRIPTION("FDO kunit test harness");

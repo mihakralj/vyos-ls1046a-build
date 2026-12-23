@@ -36,6 +36,7 @@ fdo-y := \
 	fdo_flow_offload.o \
 	fdo_vlan_cc.o \
 	fdo_xfrm.o \
+	fdo_tunnel.o \
 	fdo_caam.o \
 	fdo_bridge.o \
 	fdo_neigh.o \

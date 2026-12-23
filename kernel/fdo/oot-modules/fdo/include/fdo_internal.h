@@ -21,6 +21,7 @@
 #include <linux/u64_stats_sync.h>
 #include <linux/if_ether.h>      /* ETH_ALEN — PR14j L2 header plumbing */
 #include <linux/if.h>             /* IFNAMSIZ: X2 natpt request */
+#include <linux/in6.h>           /* struct in6_addr in struct fdo_tnl_params */
 #include <linux/xarray.h>        /* PR14j cookie indirection table */
 #include <linux/fsl/fman_pcd.h>    /* enum fman_pcd_fe_profile (T-M6-2 B3a) */
 #include <net/netlink.h>
@@ -1603,6 +1604,74 @@ void fdo_port_stats_add(int ifindex, u64 rx_packets, u64 rx_bytes,
 void fdo_port_stats_zero(int ifindex);
 void fdo_port_stats_get(int ifindex, struct rtnl_link_stats64 *hw);
 bool fdo_port_stats_present(int ifindex);
+
+/* ------------------------------------------------------------------------- */
+/* fdo_tunnel.c - W3-3 6in4 (sit) / 4in6 (ip6tnl ipip6) classification       */
+/*                                                                            */
+/* Default off (tunnel_offload=0). When on, a flow whose ingress or egress   */
+/* is a sit or ip6tnl netdev is classified and counted, then still left in   */
+/* software: the INSERT_L3_HDR (0x44) / REMOVE_FIRST_IP_HDR (0x19) record    */
+/* emitter and the inner-header soft-parser hook are not wired yet.          */
+/* ------------------------------------------------------------------------- */
+#define FDO_TNL_V4_HDR_LEN	20
+#define FDO_TNL_V6_HDR_LEN	40
+
+enum fdo_tnl_mode {
+	FDO_TNL_NONE = 0,
+	FDO_TNL_6IN4,		/* sit: IPv6 inside IPv4, protocol 41 */
+	FDO_TNL_4IN6,		/* ip6tnl: IPv4 inside IPv6, next header 4 */
+};
+
+enum fdo_tnl_verdict {
+	FDO_TNL_OK = 0,
+	FDO_TNL_BAD_MODE,
+	FDO_TNL_WILDCARD,
+	FDO_TNL_FOREIGN_ENCAP,
+	FDO_TNL_INHERIT_TTL,
+	FDO_TNL_INHERIT_TOS,
+	FDO_TNL_DYNAMIC_DF,
+	FDO_TNL_INHERIT_FLOWLABEL,
+	FDO_TNL_EXT_HDR,
+	FDO_TNL_DSCP_COPY,
+	FDO_TNL_NESTED,
+	FDO_TNL_HOLD_PATH,
+	FDO_TNL_HOLD_XFRM,
+	FDO_TNL_NO_EMITTER,
+	FDO_TNL_VERDICT_NR,
+};
+
+/* Static outer header of one tunnel netdev. Every flag names an outer field
+ * that Linux computes per packet and a fixed 0x44 template cannot carry. */
+struct fdo_tnl_params {
+	u8 mode;		/* enum fdo_tnl_mode */
+	u8 ttl;			/* outer TTL / hop limit; 0 inherits the inner one */
+	u8 tos;			/* outer TOS / traffic class; ECN bits ignored */
+	bool df;
+	bool inherit_tos;
+	bool dynamic_df;
+	bool inherit_flowlabel;
+	bool ext_hdr;		/* ip6tnl encapsulation-limit destination option */
+	bool dscp_copy;		/* decap copies outer DSCP into the inner header */
+	bool foreign_encap;	/* FOU/GUE or collect_md */
+	bool nested;
+	int link;		/* underlay ifindex, 0 when unbound */
+	u32 flowlabel;		/* 4in6 only, 20 bits */
+	union {
+		__be32 v4;
+		struct in6_addr v6;
+	} src, dst;
+};
+
+bool fdo_tnl_enabled(void);
+enum fdo_tnl_verdict fdo_tnl_check(const struct fdo_tnl_params *p);
+int fdo_tnl_build_outer(const struct fdo_tnl_params *p, u8 *buf, size_t len);
+bool fdo_tnl_xfrm_allows(u32 policy_count, u8 policy_default);
+struct net;
+bool fdo_tnl_net_xfrm_allows(const struct net *net, int dir);
+struct net_device;
+bool fdo_tnl_dev_params(struct net_device *dev, struct fdo_tnl_params *p);
+void fdo_tnl_count(enum fdo_tnl_verdict v);
+const char *fdo_tnl_verdict_name(enum fdo_tnl_verdict v);
 
 /* ------------------------------------------------------------------------- */
 /* fdo_debugfs.c - /sys/kernel/debug/ask (gated on CONFIG_DEBUG_FS)           */

@@ -1,6 +1,6 @@
 # W3-3 (`G11` / `#24`): 6in4 (`sit`) & 4in6 (`ip6_tnl`) Tunnel Offload Specification
 
-**Status: Soft-parser arena budget validator, `INSERT_L3_HDR` (`0x44`) / `REMOVE_FIRST_IP_HDR` (`0x19`) host encoders, and dynamic-DF/nesting refusal tests landed; silicon bring-up gated on cold device A (prefer `trixie` `7.4` `struct flow_offload_tunnel` first).**
+**Status: Soft-parser arena budget validator, `INSERT_L3_HDR` (`0x44`) / `REMOVE_FIRST_IP_HDR` (`0x19`) host encoders, and dynamic-DF/nesting refusal tests landed. `fdo.ko` carries a default-off classifier (`fdo_tunnel.c`, section 3) that keeps every tunnel flow in software. No `0x44`/`0x19` record is emitted and no soft-parser hook is loaded; silicon bring-up is gated on the open items in section 4 and on cold device A.**
 
 ## 1. Owned Soft-Parser Arena (`T-M6-SP1` / `T-M6-SP2`)
 
@@ -19,6 +19,16 @@
 - **Decap (`REMOVE_FIRST_IP_HDR` `0x19`):** strips outer IP header, followed by inner TTL/hop-limit decrement (`0x21`/`0x29`) and `INSERT_L2_HDR` (`0x41`).
 - **Revocation:** tunnel endpoint route/neighbour change or `sit`/`ip6tnl` netdev down flushes all records referencing that tunnel netdev.
 
+## 3. Default-Off Classifier in `fdo.ko`
+
+- **Switch:** module parameter `tunnel_offload` (bool, default `0`, `0644`). With it off, `fdo_flow_offload_replace()` never calls into `fdo_tunnel.c`, so behaviour is unchanged.
+- **Gate:** with the switch on, `fdo_tnl_replace_gate()` runs after `fdo_parse_action()` and after the conntrack-zone hold. A flow whose `META` ingress or redirect egress is a `sit` netdev (`ARPHRD_SIT`, kind `sit`) or an `ip6tnl` netdev (`ARPHRD_TUNNEL6`, kind `ip6tnl`, proto `0` or `IPPROTO_IPIP`) gets exactly one verdict. The verdict is counted in the read-only `tunnel_stats` parameter, and the gate returns `-EOPNOTSUPP` (`unsupported_action` fallback). The gate never returns success for a tunnel flow; `no_emitter` is the verdict for a flow that would otherwise qualify.
+- **Static-template rules (`fdo_tnl_check()`):** refuse a wildcard endpoint (including ISATAP), FOU/GUE or `collect_md` encapsulation, a non-Ethernet underlay or tunnel-to-tunnel flow, an inherited TTL/hop limit (`0`), an inherited TOS/traffic class, dynamic DF (`sit` with DF and MTU below `1280`), an inherited flow label, the `ip6tnl` encapsulation-limit option (any tunnel without `IP6_TNL_F_IGN_ENCAP_LIMIT`; VyOS defaults `encaplimit` to `4`, so `encaplimit none` is required), and decap DSCP copy (`RCV_DSCP_COPY`). The inner family must match the mode: IPv6 for 6in4, IPv4 for 4in6.
+- **W2-6 holds:** the tunnel netdev and its underlay must pass `fdo_flow_ingress_eligible_rcu()` (no VRF, macvlan, `rx_handler` or foreign namespace). Decap requires no `XFRM_POLICY_IN` policy and no default block in the inbound direction. Encap applies the same rule to `XFRM_POLICY_OUT`, so traffic that IPsec protects outside the tunnel cannot leave in cleartext. The non-default conntrack zone hold runs before the gate.
+- **Template (`fdo_tnl_build_outer()`):** a 20 B IPv4 or 40 B IPv6 outer header, matching the vendor `tnl_build_header()`. IPv4 total length, identification and checksum, and IPv6 payload length, are `0` so the microcode can fill them per packet. ECN is Not-ECT.
+- **ECN deviation:** Linux copies inner ECT into the outer header per packet and propagates CE on decap. A fixed template cannot do either, so an offloaded flow loses ECN marking. This is safe, but it is not parity, and it needs an explicit decision before the emitter lands.
+- **Checks:** KUnit `fdo_tunnel_suite` (`tests/fdo_test_tunnel.c`) and host `tests/test_w3_3_tunnels.py`, which also locks the C golden templates to the host model.
+
 ## Addendum: resolved design
 
 This addendum answers the four open items of the held prototype (commit `7809a0c0`, section 4 of its copy of this spec): flowtable delivery, the `0x44`/`0x19` record emitter, soft-parser ownership, and ECN/MTU/revocation. Nothing here is silicon-proven yet. The board proof each answer still needs is listed at the end, and every MURAM or parser-RAM write is an open decision.
@@ -34,7 +44,7 @@ What the kernels deliver today:
 The kernel must therefore describe the tunnel to the driver. Two shapes are possible:
 
 1. **Kernel path hop (recommended).** A local kernel patch gives `sit` and `ip6_tnl` (ipip6) an `ndo_fill_forward_path` that pushes a `DEV_PATH_TUNNEL` hop. The hop records the outer family, protocol (41 or 4), TTL, TOS, flags (inherit TOS, DF, encap limit, DSCP copy, flow-label hash), the source and destination addresses, the next hop, the lower ifindex and the next-hop MAC. The walk then continues on the underlay device, and an unresolved underlay neighbour returns `-EAGAIN` so the flow is retried rather than offloaded with a zero MAC.
-   - The vendor carries exactly this as `struct nf_flow_tunnel` (`/mnt/builds/ASK/patches/kernel/6.18/143-ask-flowtable-tunnel-path.patch`, lines 77-120 and 195-236).
+   - The vendor carries exactly this as `struct nf_flow_tunnel` (`we-are-mono/ASK:patches/kernel/6.18/143-ask-flowtable-tunnel-path.patch`, lines 77-120 and 195-236).
    - That patch rides on the vendor's `FLOW_CLS_HAS_NF_CONTEXT` ABI (`nf_dst`, `nf_session`), and our tree does not carry it: neither `include/net/flow_offload.h` in the assembled tree nor `fdo.ko` uses those fields. Port only the data model, `DEV_PATH_TUNNEL` and the tunnel record kept in `flow_offload_tuple` and `nf_flow_route`.
    - Hand the record to the driver through the hardware rule, not through the software tuple. `nf_flow_rule_route_ipv4/ipv6` appends a `FLOW_ACTION_TUNNEL_ENCAP` or `FLOW_ACTION_TUNNEL_DECAP` entry (already defined; `nf_flow_table_offload.c:664-731` uses them today for lwtunnel). The entry carries an `ip_tunnel_info` built from the record. In the encap direction the rule also points `REDIRECT` and the Ethernet mangles at the lower device and the underlay next hop. In the decap direction `META.ingress_ifindex` is the lower device.
    - The software tuple keeps the tunnel netdev as its NEIGH egress, so the software fast path still encapsulates through `sit` or `ip6_tnl`. On 7.4 the same patch also makes `ip6_tnl` accept an IPv4 inner, which removes the `-ENOENT` above.
@@ -147,7 +157,10 @@ The flowtable re-offers the flow on its next refresh, and the kernel path hop (A
 
 The prototype refusal list stays: wildcard/ISATAP/6rd, FOU/`collect_md`, nesting, inherited flow label, encap limit, dynamic DF, multicast, and TTL 0 (inherit). The vendor's `ft_tunnel_hop()` refuses the same set (`cdx/ask_flowtable_core.c:1583-1680`).
 
-### Open decisions
+### Decisions (approved)
+
+D1-D4 are approved with the recommended options below; D5 follows from the microcode.
+
 
 - **D1. Delivery shape.** Recommendation: shape 1, a local kernel patch for both channels that adds the `DEV_PATH_TUNNEL` hop and passes the tunnel to the driver as `FLOW_ACTION_TUNNEL_ENCAP`/`DECAP` plus the lower-device redirect. This is the vendor data model without the vendor `FLOW_CLS_HAS_NF_CONTEXT` ABI. On 7.4 the patch also lets `ip6_tnl` accept an IPv4 inner. It is a kernel patch, so it needs approval.
 - **D2. Tunnel soft-parser code and decap.** Recommendation: ship encap-only first, and decap no earlier than `F-266` silicon proof plus an approved SP slot at or above `0x280` for the outer-CE and TTL punts. Loading parser RAM toggles the global PEN and needs approval.
