@@ -81,6 +81,8 @@ apt-get install -y \
   `# bin/ci-build-http-api-tools.sh. dh-virtualenv drives the venv .deb;` \
   `# python3-venv provides the builtin venv module it wraps.` \
   dh-virtualenv python3-venv \
+  `# Release signing and verification (bin/ci-build-iso.sh)` \
+  minisign \
   `# Pre-compile source verification (bin/verify-assembled.sh)` \
   shellcheck
 

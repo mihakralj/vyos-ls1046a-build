@@ -57,6 +57,7 @@ rsync_lxc() { printf 'rsync %s\\n' "$*" >> calls; [[ $MODE != failed-upload ]]; 
         env={
             **os.environ,
             "MODE": mode,
+            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
             "REPO_ROOT": str(tmp_path),
             "LXC200_HOST": "relay.invalid",
             "TFTP_DIR_REMOTE": "/srv/tftp",

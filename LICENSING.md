@@ -54,7 +54,7 @@ have been classified or that the repository is REUSE compliant.
 | Build scripts, standalone userspace, documentation and configuration | `GPL-2.0-or-later`. Imports, embedded code and existing file notices may impose different terms. |
 | [strongSwan patches](data/strongswan-patches/), [libcli patches](patches/libcli/) and other imports | Preserve upstream authorship and notices. Trace each patch, target file and dependency to its actual source and terms; a patch can touch files with different licenses. |
 | [decomp/](decomp/) and derived reference material | This area records firmware analysis and contains tracked derived listings. [Acquisition notes](decomp/00-acquisition.md) describe restrictions on the firmware blob, while [decomp/README.md](decomp/README.md) cautions against publishing derived disassembly listings. Distribution rights and the status of the tracked material need legal review. Do not assume that documentation or generated output is automatically independent or redistributable. |
-| Binary and generated files | Audit origin, license, redistribution permission and corresponding source where applicable, including [bin/minisign](bin/minisign), the tracked DTB, bytecode, generated patches and release contents. A binary's presence in Git does not establish redistribution permission. |
+| Binary and generated files | Audit origin, license, redistribution permission and corresponding source where applicable, including the tracked DTB, bytecode, generated patches and release contents. A binary's presence in Git does not establish redistribution permission. |
 
 SPDX `OR` offers alternatives; `AND` requires compliance with all indicated
 terms. Do not replace an `-or-later` or dual-license grant with `-only`, remove

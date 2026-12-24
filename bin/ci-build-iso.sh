@@ -377,8 +377,8 @@ echo "###   add system image <url>                → install from ISO9660"
 MINISIGN_PUBKEY_FILE=$GITHUB_WORKSPACE/data/vyos-ls1046a.minisign.pub
 MINISIGN_SECKEY_FILE=$GITHUB_WORKSPACE/data/vyos-ls1046a.minisign.key
 if [ -f "$MINISIGN_SECKEY_FILE" ]; then
-  "$GITHUB_WORKSPACE/bin/minisign" -s "$MINISIGN_SECKEY_FILE" -Sm "${IMAGE_ISO}"
-  "$GITHUB_WORKSPACE/bin/minisign" -Vm "${IMAGE_ISO}" -x "${IMAGE_ISO}.minisig" -p "$MINISIGN_PUBKEY_FILE"
+  minisign -s "$MINISIGN_SECKEY_FILE" -Sm "${IMAGE_ISO}"
+  minisign -Vm "${IMAGE_ISO}" -x "${IMAGE_ISO}.minisig" -p "$MINISIGN_PUBKEY_FILE"
 else
   echo "fake sign" > "${IMAGE_ISO}.minisig"
 fi
@@ -401,8 +401,8 @@ python3 "$GITHUB_WORKSPACE/bin/ci-verify-iso-manifest.py" \
 
 # T-OA-B7: Sign the release manifest alongside the ISO
 if [ -f "$MINISIGN_SECKEY_FILE" ]; then
-  "$GITHUB_WORKSPACE/bin/minisign" -s "$MINISIGN_SECKEY_FILE" -Sm "${IMAGE_NAME}.release-manifest.json"
-  "$GITHUB_WORKSPACE/bin/minisign" -Vm "${IMAGE_NAME}.release-manifest.json" \
+  minisign -s "$MINISIGN_SECKEY_FILE" -Sm "${IMAGE_NAME}.release-manifest.json"
+  minisign -Vm "${IMAGE_NAME}.release-manifest.json" \
     -x "${IMAGE_NAME}.release-manifest.json.minisig" -p "$MINISIGN_PUBKEY_FILE"
 else
   echo "fake sign" > "${IMAGE_NAME}.release-manifest.json.minisig"
