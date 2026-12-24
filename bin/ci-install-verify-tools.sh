@@ -6,6 +6,7 @@ set -euo pipefail
 
 CACHE_BASE="${VERIFY_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}}"
 VERIFY_VENV="${VERIFY_VENV_DIR:-${CACHE_BASE}/vyos-verify-venv}"
+VERIFY_LOCK="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.github/requirements/verify-tools.txt"
 
 # Ensure shellcheck is installed when running on a fresh CI runner.
 if ! command -v shellcheck >/dev/null 2>&1; then
@@ -36,12 +37,11 @@ if [[ "$NEED_INSTALL" -eq 1 ]]; then
     if [[ -n "$UV_BIN" ]]; then
         echo "### Bootstrapping verification venv via uv at $VERIFY_VENV" >&2
         [[ -x "$VERIFY_VENV/bin/python" ]] || "$UV_BIN" venv -q "$VERIFY_VENV"
-        "$UV_BIN" pip install -q --python "$VERIFY_VENV/bin/python" "ruff>=0.8.0" "semgrep>=1.90.0"
+        "$UV_BIN" pip install -q --python "$VERIFY_VENV/bin/python" --require-hashes -r "$VERIFY_LOCK"
     else
         echo "### Bootstrapping verification venv via python3 -m venv at $VERIFY_VENV" >&2
         [[ -x "$VERIFY_VENV/bin/python3" ]] || python3 -m venv "$VERIFY_VENV"
-        "$VERIFY_VENV/bin/pip" install -q --upgrade pip
-        "$VERIFY_VENV/bin/pip" install -q "ruff>=0.8.0" "semgrep>=1.90.0"
+        "$VERIFY_VENV/bin/pip" install -q --require-hashes -r "$VERIFY_LOCK"
     fi
 fi
 

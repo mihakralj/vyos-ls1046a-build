@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Static-analysis tools for bin/ci-install-verify-tools.sh and verify-assembled.yml.
+# Regenerate: pip-compile --generate-hashes --allow-unsafe .github/requirements/verify-tools.in
+ruff>=0.8.0
+semgrep>=1.90.0
