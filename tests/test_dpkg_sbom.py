@@ -85,3 +85,14 @@ def test_rejects_paths_outside_the_working_directory(tmp_path, monkeypatch):
     assert sbom.main(["--dpkg-status", "../outside.dpkg-status", "--output", "o.json", *common]) == 2
     assert sbom.main(["--dpkg-status", "x.dpkg-status", "--output", "../o.json", *common]) == 2
     assert not (tmp_path / "o.json").exists()
+
+
+def test_supplier_parses_maintainer_without_backtracking():
+    assert sbom.supplier("VyOS Maintainers <maintainers@vyos.io>") == (
+        "Organization: VyOS Maintainers (maintainers@vyos.io)"
+    )
+    assert sbom.supplier("  <root@example.org>  ") == "Organization: root@example.org (root@example.org)"
+    assert sbom.supplier("Name <unterminated@example.org") == "Organization: Name <unterminated@example.org"
+    assert sbom.supplier("   ") == "NOASSERTION"
+    hostile = "<" * 50_000 + "x"
+    assert sbom.supplier(hostile) == f"Organization: {hostile}"
