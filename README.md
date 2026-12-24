@@ -93,6 +93,7 @@ Built on demand via GitHub Actions (`workflow_dispatch` — trigger "VyOS LS1046
 | `*-arm64.iso.sha256`              | ISO SHA256 checksum sidecar                                                                                                                    |
 | `*-arm64.release-manifest.json`   | Pinned input revisions, key package versions, and post-ISO handler/module audit (signed with `.minisig`)                                       |
 | `*-arm64.{packages,modules}.txt`  | Exact installed package list, kernel module list, and `.dpkg-status` snapshot extracted from the ISO                                           |
+| `*-arm64.spdx.json`               | SPDX 2.3 software bill of materials for every Debian package installed in the image                                                           |
 | `vyos-packages.tar`                       | Built kernel + vyos-1x `.deb` packages                                                                                                         |
 
 ### Verifying a Release
@@ -111,6 +112,14 @@ minisign -Vm vyos-<version>-arm64.iso \
   -P RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL
 minisign -Vm vyos-<version>-arm64.release-manifest.json \
   -P RWQoyCUx+dYqmHM24TcYg31sZvu0v6pYRkkq9cmPVrmurl/iV4ILyYOL
+```
+
+Releases published after build provenance was introduced also carry a GitHub
+build provenance attestation for the ISO, the release manifest, and the SBOM.
+Verify it with the GitHub CLI:
+
+```bash
+gh attestation verify vyos-<version>-arm64.iso --repo mihakralj/vyos-ls1046a-build
 ```
 
 ## What This Build Actually Delivers

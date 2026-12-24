@@ -132,6 +132,8 @@ jobs:
       contents: write
       actions: read          # notify reads failed-job logs for the Discord summary
       security-events: write # upload pre-compile SARIF to GitHub Code Scanning
+      id-token: write        # publish signs build-provenance attestations (Sigstore OIDC)
+      attestations: write    # publish stores the ISO/SBOM attestations
     with:
       runs_on: ARM64-runner2
       BUILD_BY: ${{ github.event.inputs.BUILD_BY }}
