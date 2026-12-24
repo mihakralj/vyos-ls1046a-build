@@ -476,14 +476,21 @@ jobs:
     permissions:
       actions: read
       contents: read
-      models: read
+      copilot-requests: write
       security-events: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          sparse-checkout: bin/ci-sonar-badges.py
+          sparse-checkout: |
+            bin/ci-ai-complete.sh
+            bin/ci-install-copilot.sh
+            bin/ci-sonar-badges.py
           sparse-checkout-cone-mode: false
+
+      - name: Install Copilot CLI
+        continue-on-error: true
+        run: bin/ci-install-copilot.sh
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -534,6 +541,7 @@ jobs:
           import json
           import os
           import re
+          import subprocess
           import sys
           import urllib.error
           import urllib.parse
@@ -666,33 +674,23 @@ jobs:
               return "\n".join(picked[-80:])[-limit:]
 
           def ai_call(system_prompt: str, user_prompt: str, max_tokens: int = 240) -> str:
+              # Copilot CLI via bin/ci-ai-complete.sh; any failure yields "".
               if not user_prompt.strip():
                   return ""
-              body = json.dumps({
-                  "model": "openai/gpt-4o-mini",
-                  "temperature": 0.2,
-                  "max_tokens": max_tokens,
-                  "messages": [
-                      {"role": "system", "content": system_prompt},
-                      {"role": "user", "content": user_prompt[:12000]},
-                  ],
-              }).encode("utf-8")
-              req = urllib.request.Request(
-                  "https://models.github.ai/inference/chat/completions",
-                  data=body,
-                  headers={
-                      "Authorization": f"Bearer {token}",
-                      "Content-Type": "application/json",
-                      "Accept": "application/vnd.github+json",
-                  },
-                  method="POST",
-              )
               try:
-                  with urllib.request.urlopen(req, timeout=25) as resp:
-                      data = json.loads(resp.read().decode("utf-8"))
-                  return (data.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
-              except Exception:
+                  result = subprocess.run(
+                      ["bin/ci-ai-complete.sh"],
+                      input=f"{system_prompt}\n\n{user_prompt[:12000]}",
+                      capture_output=True,
+                      text=True,
+                      timeout=300,
+                      env={**os.environ, "AI_MAX_TOKENS": str(max_tokens)},
+                      check=False,
+                  )
+              except (OSError, subprocess.SubprocessError):
                   return ""
+              sys.stderr.write(result.stderr)
+              return result.stdout.strip() if result.returncode == 0 else ""
 
           try:
               jobs = json.loads(

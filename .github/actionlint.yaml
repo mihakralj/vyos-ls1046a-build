@@ -7,3 +7,7 @@ paths:
     ignore:
       # Remove once actionlint supports GitHub's $/ syntax (rhysd/actionlint#711).
       - '^reusable workflow call "\$/\.github/workflows/(auto-build|discord)\.yml" at "uses" is not following the format'
+  '.github/workflows/**/*.yml':
+    ignore:
+      # GitHub's Copilot CLI permission; remove once actionlint knows it.
+      - '^unknown permission scope "copilot-requests"'

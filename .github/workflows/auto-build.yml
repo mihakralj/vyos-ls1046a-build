@@ -564,6 +564,7 @@ jobs:
       contents: write # create/update the GitHub release and nxp-ask tag
       id-token: write # Sigstore OIDC identity for build-provenance attestations
       attestations: write # store ISO/SBOM build-provenance attestations
+      copilot-requests: write # AI release notes via Copilot CLI
     # main publishes -rolling (version.json), trixie publishes -trixie
     # (version-trixie.json on the trixie branch), nxp-sdk the nxp-ask track.
     # trixie publishes only when dispatched with publish=true.
@@ -682,9 +683,14 @@ jobs:
           N_MERGE=$(grep -c '^- [0-9-]* — Merge ' /tmp/local_changes.md || true)
           echo "Local commits for release notes: ${N_ALL} (${N_MERGE} merges)"
 
+      - name: "Release publishing: install Copilot CLI"
+        continue-on-error: true
+        run: bin/ci-install-copilot.sh
+
       - name: "Release publishing: generate release notes (AI)"
         id: ai_notes
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}
           AI_MODEL: google/gemini-3.7-flash
           VYOS1X_CHANGELOG: ${{ steps.generate_changelog_for_vyos-1x.outputs.changelog }}
@@ -766,38 +772,21 @@ jobs:
             printf '%s\n' "$VYOSBUILD_CHANGELOG"
           } > /tmp/notes_prompt.md
 
-          # OpenRouter Chat Completions API. Build JSON with jq so the full
-          # multi-line prompt is escaped safely; never place the secret in argv
-          # or logs. The model returns Markdown in choices[0].message.content.
-          jq -n --arg model "$AI_MODEL" --rawfile prompt /tmp/notes_prompt.md \
-            '{model:$model, messages:[{role:"user",content:$prompt}], temperature:0.2, max_tokens:10000}' \
-            > /tmp/ai_request.json
-
+          # Copilot CLI first, OpenRouter as fallback (bin/ci-ai-complete.sh);
+          # neither secret appears in argv or logs.
           set +e
-          HTTP=$(curl -sS --max-time 120 -o /tmp/ai_response.json -w '%{http_code}' \
-            https://openrouter.ai/api/v1/chat/completions \
-            -H "Authorization: Bearer ${OPENROUTER_KEY}" \
-            -H "Content-Type: application/json" \
-            -H "HTTP-Referer: https://github.com/${GITHUB_REPOSITORY}" \
-            -H "X-Title: VyOS LS1046A release notes" \
-            -d @/tmp/ai_request.json)
+          NOTES=$(bin/ci-ai-complete.sh < /tmp/notes_prompt.md)
           RC=$?
           set -e
-
-          NOTES=""
-          if [ "$RC" -eq 0 ] && [ "$HTTP" = "200" ]; then
-            NOTES=$(jq -r '.choices[0].message.content // empty' /tmp/ai_response.json 2>/dev/null)
-          fi
           printf '%s\n' "$NOTES" > /tmp/ai_notes.md
 
           # Keep only from the first "## " heading onward in case the model
           # includes a short preamble despite the prompt.
           if [ -n "$NOTES" ] && grep -q '^## ' /tmp/ai_notes.md; then
             sed -n '/^## /,$p' /tmp/ai_notes.md > /tmp/release_notes.md
-            echo "AI release notes generated via OpenRouter (${AI_MODEL})."
+            echo "AI release notes generated."
           else
-            echo "::warning::AI release notes unavailable (curl_rc=${RC}, HTTP=${HTTP}); using raw fallback."
-            jq -r '.error.message // empty' /tmp/ai_response.json 2>/dev/null | head -5 || true
+            echo "::warning::AI release notes unavailable (rc=${RC}); using raw fallback."
             {
               echo "## LS1046A Build Changes"
               echo
@@ -1036,6 +1025,7 @@ jobs:
     permissions:
       contents: read
       actions: read     # failed-job logs and the previous run for the AI summary
+      copilot-requests: write # AI summary via Copilot CLI
     uses: $/.github/workflows/discord.yml
     with:
       status: ${{ (((github.ref_name == 'main' || (github.ref_name == 'trixie' && inputs.publish) || startsWith(github.ref_name, 'nxp-sdk')) && needs.build_iso.result == 'success' && needs.publish.result == 'success') || (!startsWith(github.ref_name, 'nxp-sdk') && github.ref_name != 'main' && !(github.ref_name == 'trixie' && inputs.publish) && needs.build_iso.result == 'success')) && 'success' || 'failure' }}
