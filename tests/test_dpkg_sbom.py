@@ -42,7 +42,8 @@ def test_only_installed_packages_are_listed_and_sorted():
     assert names == ["accel-ppp-ng", "zlib1g"]
 
 
-def test_document_links_every_package_with_purl(tmp_path):
+def test_document_links_every_package_with_purl(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     status = tmp_path / "x.dpkg-status"
     status.write_text(STATUS, encoding="utf-8")
     sidecar = tmp_path / "x.iso.sha256"
@@ -64,10 +65,23 @@ def test_document_links_every_package_with_purl(tmp_path):
     assert "pkg:deb/debian/zlib1g@1%3A1.2.13.dfsg-1?arch=arm64" in purls
 
 
-def test_rejects_status_without_installed_packages(tmp_path):
+def test_rejects_status_without_installed_packages(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     status = tmp_path / "empty.dpkg-status"
     status.write_text("Package: gone\nStatus: deinstall ok config-files\nVersion: 1\n", encoding="utf-8")
     assert sbom.main([
         "--dpkg-status", str(status), "--name", "n", "--version", "v",
         "--namespace", "https://example.invalid/n", "--output", str(tmp_path / "o.json"),
     ]) == 1
+
+
+def test_rejects_paths_outside_the_working_directory(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    (tmp_path / "outside.dpkg-status").write_text(STATUS, encoding="utf-8")
+    (work / "x.dpkg-status").write_text(STATUS, encoding="utf-8")
+    common = ["--name", "n", "--version", "v", "--namespace", "https://example.invalid/n"]
+    assert sbom.main(["--dpkg-status", "../outside.dpkg-status", "--output", "o.json", *common]) == 2
+    assert sbom.main(["--dpkg-status", "x.dpkg-status", "--output", "../o.json", *common]) == 2
+    assert not (tmp_path / "o.json").exists()
