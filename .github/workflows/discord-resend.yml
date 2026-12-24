@@ -64,6 +64,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      copilot-requests: write
     with:
       status: ${{ inputs.status }}
       build_version: ${{ inputs.build_version }}

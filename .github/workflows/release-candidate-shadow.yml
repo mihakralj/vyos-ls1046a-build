@@ -142,6 +142,7 @@ jobs:
     uses: ./.github/workflows/discord-pair.yml
     permissions:
       contents: read
+      copilot-requests: write
     with:
       release_id: ${{ needs.publish-pair.outputs.release_id }}
     secrets:
