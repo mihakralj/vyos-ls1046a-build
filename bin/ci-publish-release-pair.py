@@ -9,11 +9,14 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
 FEEDS = {"version.json": ("main", "rolling"), "version-trixie.json": ("trixie", "trixie")}
 STAMP = r"\d{4}\.\d{2}\.\d{2}-\d{4}"
+DRAFT_LOOKUP_ATTEMPTS = 10
+DRAFT_LOOKUP_DELAY = 3.0
 
 
 def command(*args, payload=None):
@@ -124,10 +127,17 @@ def publish(repo, merge_sha, bundle):
             "gh", "release", "create", tag, "--repo", repo, "--verify-tag", "--draft",
             "--title", f"VyOS Frontier {release_id}", "--notes-file", str(bundle / "release-notes.md"),
         )
-        drafts = [
-            item for page in api("releases?per_page=100", "--paginate", "--slurp")
-            for item in page if item["tag_name"] == tag
-        ]
+        drafts = []
+        for attempt in range(DRAFT_LOOKUP_ATTEMPTS):
+            # The releases list is eventually consistent right after creation.
+            if attempt:
+                time.sleep(DRAFT_LOOKUP_DELAY)
+            drafts = [
+                item for page in api("releases?per_page=100", "--paginate", "--slurp")
+                for item in page if item["tag_name"] == tag
+            ]
+            if drafts:
+                break
         if len(drafts) != 1 or not drafts[0]["draft"]:
             raise RuntimeError(f"could not confirm creation of a unique draft for {tag}")
         release = drafts[0]
