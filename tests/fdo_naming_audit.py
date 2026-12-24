@@ -339,6 +339,8 @@ def classify_hit(rel: str, line: str, token: str, full_text: str, phase: int) ->
         return "preserved_historical"
     if rel == "data/vyos-build-010-persist-chroot.patch" and "ask-modules" in line:
         return "preserved_historical"
+    if rel == "LICENSING.md" and "imported ASK test snapshot" in line:
+        return "preserved_historical"
     if "ask20@vyos-ls1046a-build" in line or low == "ask20":
         return "preserved_historical"
     if "formerly ASK2" in line or "ASK2 in this historical record" in line or "plans/archive/" in line:

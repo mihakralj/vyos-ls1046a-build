@@ -154,9 +154,8 @@ explicitly marked incomplete; it cannot establish compliance for the full ISO.
 
 ## Contributions
 
-Pull requests target the `rolling` branch. See its
-[CONTRIBUTING.md](https://github.com/mihakralj/vyos-ls1046a-build/blob/rolling/CONTRIBUTING.md)
-for the Developer Certificate of Origin check and its limitations. The check applies to future pull requests, not as a
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the Developer Certificate of Origin
+check and its limitations. The check applies to future pull requests, not as a
 retroactive certification of existing history.
 
 ## References
