@@ -134,6 +134,15 @@ def read_sha256(path: Path) -> str:
     return digest
 
 
+def workdir_path(raw: Path, *, existing: bool) -> Path:
+    """Resolve a CLI path and require it to stay inside the working directory."""
+    root = Path.cwd().resolve()
+    path = (root / raw).resolve(strict=existing)
+    if not path.is_relative_to(root) or (existing and not path.is_file()):
+        raise ValueError(f"{raw} must be a regular file inside {root}")
+    return path
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dpkg-status", type=Path, required=True)
@@ -144,14 +153,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
 
-    packages = parse_status(args.dpkg_status.read_text(encoding="utf-8"))
+    try:
+        status_path = workdir_path(args.dpkg_status, existing=True)
+        sha256_path = workdir_path(args.iso_sha256_file, existing=True) if args.iso_sha256_file else None
+        output_path = workdir_path(args.output, existing=False)
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    packages = parse_status(status_path.read_text(encoding="utf-8"))
     if not packages:
-        print(f"ERROR: no installed packages in {args.dpkg_status}", file=sys.stderr)
+        print(f"ERROR: no installed packages in {status_path}", file=sys.stderr)
         return 1
-    digest = read_sha256(args.iso_sha256_file) if args.iso_sha256_file else None
+    digest = read_sha256(sha256_path) if sha256_path else None
     document = build_document(packages, args.name, args.version, args.namespace, creation_time(), digest)
-    args.output.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(f"### SBOM: {len(packages)} packages -> {args.output}")
+    output_path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"### SBOM: {len(packages)} packages -> {output_path}")
     return 0
 
 
