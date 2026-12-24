@@ -967,9 +967,10 @@ jobs:
               or bool(cs_count)
               or cs_plus
           )
+          # CodeRabbit is paid and runs only on dispatch; an unrequested review is not missing evidence.
           incomplete = (
               sonar_gate in ("unavailable", "skipped", "NONE")
-              or cr_status != "ran"
+              or cr_status not in ("ran", "skipped")
               or not sonar_total.isdigit() or cs_count is None
           )
 

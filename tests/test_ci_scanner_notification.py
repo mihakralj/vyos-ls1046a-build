@@ -81,3 +81,18 @@ def test_warnings_do_not_produce_clean_verdict(warning):
     exec(compile(ast.Module(body=[assignment], type_ignores=[]), "<notifier>", "exec"), scope)
 
     assert scope["has_open_risks"]
+
+
+@pytest.mark.parametrize(("cr_status", "expected"), [
+    ("ran", False), ("skipped", False),
+    ("incomplete", True), ("unavailable", True), ("unauthenticated", True), ("n/a", True),
+])
+def test_unrequested_coderabbit_review_is_not_incomplete(cr_status, expected):
+    assignment = next(node for node in notifier_tree().body
+                      if isinstance(node, ast.Assign)
+                      and any(isinstance(target, ast.Name) and target.id == "incomplete"
+                              for target in node.targets))
+    scope = {"sonar_gate": "OK", "cr_status": cr_status, "sonar_total": "0", "cs_count": 0}
+    exec(compile(ast.Module(body=[assignment], type_ignores=[]), "<notifier>", "exec"), scope)
+
+    assert scope["incomplete"] is expected
