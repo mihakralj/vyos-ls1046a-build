@@ -7,11 +7,9 @@ entry for VyOS Frontier (project 18501). Every answer below has a justification
 URL you can paste into the form, and each URL points at evidence in this
 repository.
 
-The links use the `main` branch. Files added for the badge (`GOVERNANCE.md`,
-`CODE_OF_CONDUCT.md`, `specs/threat-model.md`, the SECURITY.md disclosure
-targets, the SBOM, and the provenance attestation) exist on `main` only after
-`rolling` is merged and a release has been published. Fill in those criteria
-after that.
+The links use the `main` branch. The SBOM and provenance attestation are
+attached to releases published after they were added; answer the criteria that
+cite them once such a release exists.
 
 `R` below stands for `https://github.com/mihakralj/vyos-ls1046a-build`.
 
@@ -189,7 +187,7 @@ control.
 | `crypto_published` | Met | The project uses only published algorithms: Ed25519 (minisign), SHA-256, and RSA module signing. VPN cryptography comes from upstream strongSwan, WireGuard, and OpenSSH. |
 | `crypto_call` | Met | The project calls existing implementations (minisign, OpenSSL, the kernel crypto API) and implements no cryptography itself. |
 | `crypto_floss` | Met | All of them are FLOSS. |
-| `crypto_keylength` | Met | Ed25519 for release signing (128-bit security); upstream VyOS defaults for VPN and SSH keys. Confirm the MOK module-signing key is RSA-2048 or larger before answering. |
+| `crypto_keylength` | Met | Ed25519 for release signing (128-bit security); RSA-4096 with SHA-256 for kernel module signing (`R/blob/main/board/mok/MOK.pem`); upstream VyOS defaults for VPN and SSH keys. |
 | `crypto_working` | Met | No broken algorithms are used for security. |
 | `crypto_weaknesses` | Met | No SHA-1 or MD5 is used for security purposes. |
 | `crypto_pfs` | Met | SSH, IKEv2, and WireGuard use ephemeral key exchange. |
