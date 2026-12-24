@@ -569,7 +569,7 @@ def test_release_publish_validates_assets_and_stops_on_errors(tmp_path, mode, ca
     image = "candidate.iso"
     assets = [image, f"{image}.minisig", f"{image}.sha256", *(
         f"candidate.{s}" for s in ("release-manifest.json", "release-manifest.json.minisig",
-                                 "packages.txt", "modules.txt", "dpkg-status")
+                                 "packages.txt", "modules.txt", "dpkg-status", "spdx.json")
     )]
     for path in [*assets, "notes.md"]:
         if mode != "missing" or path != assets[-1]:

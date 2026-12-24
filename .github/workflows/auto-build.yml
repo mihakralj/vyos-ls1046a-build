@@ -553,6 +553,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write # create/update the GitHub release and nxp-ask tag
+      id-token: write # Sigstore OIDC identity for build-provenance attestations
+      attestations: write # store ISO/SBOM build-provenance attestations
     # main publishes -rolling (version.json), trixie publishes -trixie
     # (version-trixie.json on the trixie branch), nxp-sdk the nxp-ask track.
     # trixie publishes only when dispatched with publish=true.
@@ -931,6 +933,28 @@ jobs:
         with:
           name: ${{ needs.build_iso.outputs.image_name }}
 
+      - name: "Release publishing: generate SPDX SBOM"
+        env:
+          IMAGE_ISO: ${{ needs.build_iso.outputs.image_iso }}
+          IMAGE_NAME: ${{ needs.build_iso.outputs.image_name }}
+          RELEASE_TAG: ${{ startsWith(github.ref_name, 'nxp-sdk') && 'nxp-ask' || needs.build_iso.outputs.build_version }}
+        run: |
+          python3 bin/ci-dpkg-sbom.py \
+            --dpkg-status "$IMAGE_NAME.dpkg-status" \
+            --name "$IMAGE_NAME" \
+            --version "$RELEASE_TAG" \
+            --namespace "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$IMAGE_NAME.spdx.json#run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --iso-sha256-file "$IMAGE_ISO.sha256" \
+            --output "$IMAGE_NAME.spdx.json"
+
+      - name: "Release publishing: attest build provenance"
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ needs.build_iso.outputs.image_iso }}
+            ${{ needs.build_iso.outputs.image_name }}.release-manifest.json
+            ${{ needs.build_iso.outputs.image_name }}.spdx.json
+
       - name: "Release publishing: publish release"
         shell: bash
         env:
@@ -946,7 +970,8 @@ jobs:
         run: |
           assets=("$IMAGE_ISO" "$IMAGE_ISO.minisig" "$IMAGE_ISO.sha256"
             "$IMAGE_NAME.release-manifest.json" "$IMAGE_NAME.release-manifest.json.minisig"
-            "$IMAGE_NAME.packages.txt" "$IMAGE_NAME.modules.txt" "$IMAGE_NAME.dpkg-status")
+            "$IMAGE_NAME.packages.txt" "$IMAGE_NAME.modules.txt" "$IMAGE_NAME.dpkg-status"
+            "$IMAGE_NAME.spdx.json")
           for file in "$RELEASE_NOTES" "${assets[@]}"; do
             if [[ ! -f "$file" || ! -r "$file" ]]; then
               printf '::error::Missing or unreadable release file: %s\n' "$file"
