@@ -70,6 +70,6 @@ if [[ "$(basename -- "$wheel")" != j2lint-0.1-py3-none-any.whl ]]; then
 fi
 (
     cd -- "$(dirname -- "$wheel")"
-    python3 -m pip install --break-system-packages --no-index --no-deps --only-binary=:all: --force-reinstall ./j2lint-0.1-py3-none-any.whl
+    python3 -m pip install --break-system-packages --no-index --no-deps --force-reinstall ./j2lint-0.1-py3-none-any.whl
 )
 j2lint --version
