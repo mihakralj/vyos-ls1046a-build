@@ -92,6 +92,9 @@ jobs:
     concurrency:
       group: frontier-paired-publish
       cancel-in-progress: false
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
+      release_id: ${{ steps.card.outputs.release_id }}
     permissions:
       actions: read
       contents: write
@@ -125,22 +128,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 bin/ci-publish-release-pair.py work/paired-release
-      - name: Announce both images in one Discord message
+      - name: Expose the release ID
+        id: card
         if: steps.publish.outputs.published == 'true'
-        env:
-          DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
-          DISCORD_RELEASE_CHANNEL: '1578237364189270127'
-        run: |
-          : "${DISCORD_BOT_KEY:?Discord release bot key is missing}"
-          payload=$(jq -e '{
-            allowed_mentions: {parse: []},
-            nonce: .release_id,
-            enforce_nonce: true,
-            content: ("**VyOS Frontier " + .release_id + "**\n" +
-              "Rolling: `add system image " + .feeds["version.json"][0].url + "`\n" +
-              "Trixie: `add system image " + .feeds["version-trixie.json"][0].url + "`\n" +
-              "https://github.com/" + .repository + "/releases/tag/" + .release_tag)
-          }' work/paired-release/promotion-plan.json)
-          curl --fail-with-body --silent --show-error --max-time 30 \
-            -H "Authorization: Bot ${DISCORD_BOT_KEY}" -H 'Content-Type: application/json' \
-            --data "$payload" "https://discord.com/api/v10/channels/${DISCORD_RELEASE_CHANNEL}/messages"
+        run: jq -er '"release_id=\(.release_id)"' work/paired-release/promotion-plan.json >> "$GITHUB_OUTPUT"
+
+  # The card lives in discord-pair.yml so a release can be re-announced by
+  # hand. It runs without write access, so the Discord and OpenRouter keys
+  # never share a job with the publisher's contents:write token.
+  announce-pair:
+    needs: publish-pair
+    if: needs.publish-pair.outputs.published == 'true'
+    uses: ./.github/workflows/discord-pair.yml
+    permissions:
+      contents: read
+    with:
+      release_id: ${{ needs.publish-pair.outputs.release_id }}
+    secrets:
+      DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
+      OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}
