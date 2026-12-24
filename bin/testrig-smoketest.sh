@@ -8,6 +8,9 @@
 #   scp bin/testrig-smoketest.sh vyos@<dut>:/home/vyos/
 #   sudo systemd-run --unit=a5 --uid=vyos -E HOME=/home/vyos bash /home/vyos/testrig-smoketest.sh [test_x.py ...]
 # Run one DUT at a time when test links are coupled: changing bond membership can drop carrier on the peer.
+# A peer that reboots while it is cabled to TEST_ETH takes the hold in /tmp/a5-link.* first (bin/qual-gate.sh
+# peer-guard): a file that uses TEST_ETH registers itself under the lock, waits while a hold is set, and after a
+# hold waits up to 5 min for carrier to return on the TEST_ETH ports that had it at start.
 # Results: $OUT/summary.txt and one log per file. /var/tmp does not survive a reboot; /home/vyos does.
 set -uo pipefail
 OUT=${OUT:-/home/vyos/smoke}; DIR=/usr/libexec/vyos/tests/smoke/cli; LIMIT=${LIMIT:-1800}
@@ -35,16 +38,35 @@ run(){ # file log -> rc
   sudo find /config/dhcp -name "*leases.csv*" -delete 2>/dev/null
   ( cd "$DIR" && timeout -k 30 "$LIMIT" "./$1" ) > "$2" 2>&1; }
 count(){ grep -cE '^(FAIL|ERROR): ' "$1"; }
+LINK=/tmp/a5-link; touch "$LINK.lock"
+carrier0=$(for i in $TEST_ETH; do [ "$(cat "/sys/class/net/$i/carrier" 2>/dev/null)" = 1 ] && echo "$i"; done)
+linked(){ [[ $1 == test_interfaces_* ]] || grep -qE 'TEST_ETH|eth[12]|interfaces\(.ethernet' "$DIR/$1"; }
+link_acquire(){ # file: wait out a peer hold, then record the file as running on the test links
+  local w=0 n=0 i
+  linked "$1" || return 0
+  until flock "$LINK.lock" bash -c '[ -s "$1.hold" ] && [ "$(cat "$1.hold")" -gt "$(date +%s)" ] && exit 1
+      echo "$2 $3" > "$1.current"' _ "$LINK" "$$" "$1"; do
+    [ $w = 1 ] || say "WAIT $1: peer holds the test links"; w=1; sleep 10
+  done
+  [ -e "$LINK.hold" ] || return 0
+  for i in $carrier0; do
+    while [ "$(cat "/sys/class/net/$i/carrier" 2>/dev/null)" != 1 ] && [ $n -lt 60 ]; do n=$((n + 1)); sleep 5; done
+  done
+  [ $n -lt 60 ] || say "WARN $1: no carrier on $(echo $carrier0) 300s after a peer hold"
+  rm -f "$LINK.hold"
+}
+link_release(){ flock "$LINK.lock" rm -f "$LINK.current"; }
 twice=0; retried=0
 for t in "${tests[@]}"; do
-  l=$OUT/${t%.py}.log; t0=$SECONDS; run "$t" "$l"; rc=$?; r=PASS
+  l=$OUT/${t%.py}.log; t0=$SECONDS; link_acquire "$t"; run "$t" "$l"; rc=$?; r=PASS
   if [ $rc -ne 0 ]; then
     cfg "load $OUT/plain.boot" commit || say "WARN cannot reload the plain config after $t"
-    run "$t" "${l%.log}.retry.log"; rc2=$?
+    link_acquire "$t"; run "$t" "${l%.log}.retry.log"; rc2=$?
     if [ $rc2 -eq 0 ]; then r="PASS-ON-RETRY first=$(count "$l")"; retried=$((retried + 1))
     else r="FAIL-TWICE first=$(count "$l") second=$(count "${l%.log}.retry.log") rc=$rc/$rc2"; twice=$((twice + 1)); fi
     cfg "load $OUT/plain.boot" commit || say "WARN cannot reload the plain config after $t"
   fi
+  link_release
   k=$(kerr); [ "$k" = "$k0" ] || { r+=" NEW-KERNEL-ERRORS=$((k - k0))"; k0=$k; }
   say "$t: $r $(grep -oE '^Ran [0-9]+ tests?' "$l" | tail -1) $((SECONDS - t0))s"
 done

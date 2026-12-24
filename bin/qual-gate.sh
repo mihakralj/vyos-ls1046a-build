@@ -13,22 +13,33 @@
 #   d3, d3-vpp                    bin/testrig-dataplane-cycle.sh (GEN1 GEN2_IP; d3-vpp sets VPP=1)
 #   d5                            bin/testrig-mixed-soak.sh (DURATION, REBOOT)
 #   power-cycle                   one atomic Hubitat OFF -> ON of HUBITAT_DEV
-# PEER=user@host makes every reboot wait while the peer DUT runs test_qos.py or test_vrf.py.
-#   qual-gate.sh peer-guard       that wait, on its own (used as PRE_REBOOT)
+# PEER=user@host makes every reboot wait while the peer DUT's A5 runs a file that uses the cabled test links,
+# then sets a hold on the peer (HOLD_SEC, default 900 s) so no such file starts until the hold ends.
+#   qual-gate.sh peer-guard       that wait and hold, on its own (used as PRE_REBOOT)
+#   qual-gate.sh peer-release     end the hold once the rebooted DUT is up (A5 still waits for carrier)
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-ARG=${1:?usage: qual-gate.sh RUN_DIR | peer-guard}
+ARG=${1:?usage: qual-gate.sh RUN_DIR | peer-guard | peer-release}
 # shellcheck source=/dev/null
 . "$HERE/testrig-env.sh"
 KEY=${RIG_KEY:-$HOME/.ssh/vyos_key}
 sshd(){ local t=$1; shift; ssh -n -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -i "$KEY" "$t" "$@"; }
+
+# Runs on the peer under the lock bin/testrig-smoketest.sh takes. Prints the running linked file, or sets the
+# hold and prints 0. "release" turns the hold into an expired one, so A5 still waits for carrier.
+# shellcheck disable=SC2016
+LINK_SH='f=/tmp/a5-link; touch $f.lock; exec 9<$f.lock; flock 9
+if [ "$1" = release ]; then [ ! -e $f.hold ] || date +%s > $f.hold; echo 0; exit 0; fi
+if read -r p t 2>/dev/null < $f.current && kill -0 "$p" 2>/dev/null; then echo "$t"; exit 0; fi
+echo $(( $(date +%s) + $1 )) > $f.hold; echo 0'
+link_hold(){ sshd "$PEER" "bash -c '$LINK_SH' _ $1"; }
 
 # An unreachable peer may be mid interface test with eth0 down, so wait for it too (up to 30 min).
 peer_guard(){
   [ -n "${PEER:-}" ] || return 0
   local n=0 c
   while :; do
-    c=$(sshd "$PEER" "pgrep -fc 'test_(qos|vrf)\.py'")
+    c=$(link_hold "${HOLD_SEC:-900}")
     [ "$c" = 0 ] && return 0
     [ -z "$c" ] && [ "$n" -ge 60 ] && { echo "peer-guard: $PEER unreachable for 30 min, continuing"; return 0; }
     [ "$n" = 0 ] && echo "peer-guard: waiting for $PEER (${c:-unreachable}) $(date -u +%FT%TZ)"
@@ -36,6 +47,7 @@ peer_guard(){
   done
 }
 [ "$ARG" = peer-guard ] && { peer_guard; exit 0; }
+[ "$ARG" = peer-release ] && { [ -z "${PEER:-}" ] || link_hold release >/dev/null; exit 0; }
 
 RUN=$(cd "$ARG" && pwd) || exit 2
 set -a
@@ -115,6 +127,7 @@ case $GATE in
       "$HERE/testrig-mixed-soak.sh" || rc=$? ;;
   power-cycle)
     : "${HUBITAT_DEV:?set HUBITAT_DEV}"
+    peer_guard
     "$HERE/hubitat-power-cycle.sh" "$HUBITAT_DEV" "${OFF_SECONDS:-8}" || rc=$?
     echo "RESULT power-cycle device=$HUBITAT_DEV rc=$rc" ;;
   *) echo "unknown gate: $GATE"; rc=2 ;;
