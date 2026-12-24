@@ -37,11 +37,11 @@ if [[ "$NEED_INSTALL" -eq 1 ]]; then
     if [[ -n "$UV_BIN" ]]; then
         echo "### Bootstrapping verification venv via uv at $VERIFY_VENV" >&2
         [[ -x "$VERIFY_VENV/bin/python" ]] || "$UV_BIN" venv -q "$VERIFY_VENV"
-        "$UV_BIN" pip install -q --python "$VERIFY_VENV/bin/python" --require-hashes -r "$VERIFY_LOCK"
+        "$UV_BIN" pip install -q --python "$VERIFY_VENV/bin/python" --no-deps --require-hashes -r "$VERIFY_LOCK"
     else
         echo "### Bootstrapping verification venv via python3 -m venv at $VERIFY_VENV" >&2
         [[ -x "$VERIFY_VENV/bin/python3" ]] || python3 -m venv "$VERIFY_VENV"
-        "$VERIFY_VENV/bin/pip" install -q --require-hashes -r "$VERIFY_LOCK"
+        "$VERIFY_VENV/bin/pip" install -q --no-deps --require-hashes -r "$VERIFY_LOCK"
     fi
 fi
 

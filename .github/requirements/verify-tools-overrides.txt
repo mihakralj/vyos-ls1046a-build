@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Replace semgrep's hard pins with patched releases (semgrep 1.190.0 pins
+# mcp==1.29.0 and wcmatch~=8.3). semgrep scans identically with these.
+# The lock therefore conflicts with semgrep's metadata: install it with
+# --no-deps --require-hashes.
+mcp>=1.30.0,<2      # GHSA-qx49-fqc8-xw99, GHSA-w4fh-qvv9-3v23, GHSA-5h93-6whr-6q8j, GHSA-rwrf-2pqf-9j8j, GHSA-84m7-p3x7-pcfv
+wcmatch>=13.0       # GHSA-5fhc-4v76-7q52, GHSA-53pm-wgxf-c6qf

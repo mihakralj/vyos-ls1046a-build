@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Static-analysis tools for bin/ci-install-verify-tools.sh and verify-assembled.yml.
-# Regenerate: pip-compile --generate-hashes --allow-unsafe .github/requirements/verify-tools.in
+# Regenerate (from .github/requirements/):
+#   uv pip compile --python-version 3.11 --generate-hashes --no-emit-index-url \
+#     --override verify-tools-overrides.txt verify-tools.in -o verify-tools.txt
+# The overrides conflict with semgrep's metadata, so install with --no-deps --require-hashes.
 ruff>=0.8.0
 semgrep>=1.90.0

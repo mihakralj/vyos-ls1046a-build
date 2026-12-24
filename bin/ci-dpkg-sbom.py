@@ -47,9 +47,11 @@ def spdx_id(prefix: str, *parts: str) -> str:
 
 
 def supplier(maintainer: str) -> str:
-    match = re.fullmatch(r"\s*(.*?)\s*<([^>]+)>\s*", maintainer)
-    if match:
-        return f"Organization: {match.group(1) or match.group(2)} ({match.group(2)})"
+    text = maintainer.strip()
+    if text.endswith(">"):
+        name, bracket, email = text[:-1].rpartition("<")
+        if bracket and email and ">" not in email:
+            return f"Organization: {name.strip() or email} ({email})"
     return f"Organization: {maintainer}" if maintainer.strip() else "NOASSERTION"
 
 
