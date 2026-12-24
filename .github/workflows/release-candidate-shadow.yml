@@ -139,7 +139,7 @@ jobs:
   announce-pair:
     needs: publish-pair
     if: needs.publish-pair.outputs.published == 'true'
-    uses: ./.github/workflows/discord-pair.yml
+    uses: $/.github/workflows/discord-pair.yml
     permissions:
       contents: read
       copilot-requests: write
