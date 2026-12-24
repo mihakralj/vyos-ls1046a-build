@@ -64,9 +64,12 @@ if [[ -z "$wheel" ]]; then
     echo "Pinned j2lint wheel was not produced" >&2
     exit 1
 fi
-if [[ "$wheel" != *.whl ]]; then
-    echo "Pinned j2lint wheel must be a .whl file: $wheel" >&2
+if [[ "$(basename -- "$wheel")" != j2lint-0.1-py3-none-any.whl ]]; then
+    echo "Pinned j2lint wheel must be named j2lint-0.1-py3-none-any.whl: $wheel" >&2
     exit 1
 fi
-python3 -m pip install --break-system-packages --no-index --no-deps --only-binary=:all: --force-reinstall "${wheel%.whl}.whl"
+(
+    cd -- "$(dirname -- "$wheel")"
+    python3 -m pip install --break-system-packages --no-index --no-deps --only-binary=:all: --force-reinstall ./j2lint-0.1-py3-none-any.whl
+)
 j2lint --version
