@@ -36,6 +36,7 @@ jobs:
         shell: bash
     permissions:
       contents: read
+      copilot-requests: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -71,18 +72,19 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       # Best effort, like the old release notes: any failure leaves the
       # generic Highlights text and the card still goes out.
+      - name: Install Copilot CLI
+        continue-on-error: true
+        run: bin/ci-install-copilot.sh
       - name: Summarize release highlights (AI)
         id: ai
         continue-on-error: true
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}
-          AI_MODEL: google/gemini-3.7-flash
-          REPO: ${{ github.repository }}
           ROLLING_SOURCE: ${{ steps.resolve.outputs.rolling_source }}
           TRIXIE_SOURCE: ${{ steps.resolve.outputs.trixie_source }}
         run: |
           set -uo pipefail
-          [ -n "${OPENROUTER_KEY}" ] || { echo "No OPENROUTER_KEY; no highlights."; exit 0; }
           W=$(mktemp -d)
           git fetch --quiet origin "${TRIXIE_SOURCE}" 2>/dev/null || true
           srcs=("${ROLLING_SOURCE}")
@@ -95,19 +97,11 @@ jobs:
           grep -v '^Co-authored-by:' "$W/log" > "$W/all" || true
           head -c 24000 "$W/all" > "$W/input"
           [ -s "$W/input" ] || exit 0
-          TASK="These are the commit messages behind a paired VyOS Frontier release for the NXP LS1046A router: one rolling (Debian 12) and one trixie (Debian 13) image. Write a short bulleted list (3-5 bullets, one line each, starting with '- ') of the most important user-visible changes, biggest first. Each bullet states what an operator can now do or what got fixed. Wrap commands, interface names and identifiers in backticks. Skip pure CI or documentation churn unless nothing else changed. Do not expose patch identifiers or commit hashes. Base every statement only on the input; no preamble."
-          jq -n --arg model "$AI_MODEL" --arg task "$TASK" --rawfile input "$W/input" \
-            '{model: $model, temperature: 0.2, max_tokens: 4000,
-              messages: [{role: "user", content: ($task + "\n\n" + $input)}]}' > "$W/req.json"
-          HTTP=$(curl -sS --max-time 60 -o "$W/resp.json" -w '%{http_code}' \
-            https://openrouter.ai/api/v1/chat/completions \
-            -H "Authorization: Bearer ${OPENROUTER_KEY}" \
-            -H "Content-Type: application/json" \
-            -H "HTTP-Referer: https://github.com/${REPO}" \
-            -H "X-Title: VyOS LS1046A release card" \
-            -d @"$W/req.json") || HTTP=000
-          [ "$HTTP" = "200" ] || { echo "::warning::AI highlights unavailable (HTTP ${HTTP})"; exit 0; }
-          jq -r '.choices[0].message.content // empty' "$W/resp.json" > "$W/summary"
+          {
+            echo "These are the commit messages behind a paired VyOS Frontier release for the NXP LS1046A router: one rolling (Debian 12) and one trixie (Debian 13) image. Write a short bulleted list (3-5 bullets, one line each, starting with '- ') of the most important user-visible changes, biggest first. Each bullet states what an operator can now do or what got fixed. Wrap commands, interface names and identifiers in backticks. Skip pure CI or documentation churn unless nothing else changed. Do not expose patch identifiers or commit hashes. Base every statement only on the input; no preamble."
+            echo
+            cat "$W/input"
+          } | bin/ci-ai-complete.sh > "$W/summary" || { echo "::warning::AI highlights unavailable"; exit 0; }
           echo "highlights_b64=$(base64 -w0 < "$W/summary")" >> "$GITHUB_OUTPUT"
       - name: Announce both images in one Discord message
         env:
