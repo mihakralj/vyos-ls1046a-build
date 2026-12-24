@@ -1,0 +1,164 @@
+name: Discord paired release card
+
+# Posts the release-channel card for a published paired Frontier release:
+# the single-channel card layout from discord.yml, with one upgrade command
+# per channel. release-candidate-shadow.yml calls it after publishing. To
+# re-announce a published release by hand:
+#   gh workflow run discord-pair.yml --ref main -f release_id=2026.12.23-2024
+
+on:
+  workflow_call:
+    inputs:
+      release_id:
+        description: 'Paired release ID (YYYY.MM.DD-HHMM)'
+        type: string
+        required: true
+    secrets:
+      DISCORD_BOT_KEY:
+        required: true
+      OPENROUTER_KEY:
+        required: false
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: 'Published paired release ID (YYYY.MM.DD-HHMM)'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Only a published release with both ISOs is announced.
+      - name: Resolve the published release
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          set -euo pipefail
+          [[ "${RELEASE_ID}" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{4}$ ]] || {
+            echo "::error::release_id must look like YYYY.MM.DD-HHMM"; exit 1; }
+          tag="${RELEASE_ID}-frontier"
+          record="release-candidates/${RELEASE_ID}.json"
+          [ -f "${record}" ] || { echo "::error::${record} is not on this ref"; exit 1; }
+          release=$(gh api "repos/${REPO}/releases/tags/${tag}")
+          [ "$(jq -r .draft <<<"${release}")" = false ] || { echo "::error::${tag} is not published"; exit 1; }
+          {
+            echo "release_id=${RELEASE_ID}"
+            echo "release_tag=${tag}"
+            for channel in rolling trixie; do
+              asset="vyos-${RELEASE_ID}-${channel}-arm64.iso"
+              url=$(jq -er --arg n "${asset}" '.assets[] | select(.name == $n) | .browser_download_url' <<<"${release}") || {
+                echo "::error::${tag} has no ${asset}" >&2; exit 1; }
+              echo "${channel}_url=${url}"
+              echo "${channel}_source=$(jq -er --arg c "${channel}" '.channels[$c].source_commit' "${record}")"
+            done
+          } >> "$GITHUB_OUTPUT"
+      # Best effort, like the old release notes: any failure leaves the
+      # generic Highlights text and the card still goes out.
+      - name: Summarize release highlights (AI)
+        id: ai
+        continue-on-error: true
+        env:
+          OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}
+          AI_MODEL: google/gemini-3.7-flash
+          REPO: ${{ github.repository }}
+          ROLLING_SOURCE: ${{ steps.resolve.outputs.rolling_source }}
+          TRIXIE_SOURCE: ${{ steps.resolve.outputs.trixie_source }}
+        run: |
+          set -uo pipefail
+          [ -n "${OPENROUTER_KEY}" ] || { echo "No OPENROUTER_KEY; no highlights."; exit 0; }
+          W=$(mktemp -d)
+          git fetch --quiet origin "${TRIXIE_SOURCE}" 2>/dev/null || true
+          srcs=("${ROLLING_SOURCE}")
+          git cat-file -e "${TRIXIE_SOURCE}^{commit}" 2>/dev/null && srcs+=("${TRIXIE_SOURCE}")
+          # Same seven-day window as the single-channel release notes.
+          git log --no-merges --since "7 days ago" --format='- %s%n%b' \
+            --invert-grep --grep='^[0-9]\{4\}\.[0-9]\{2\}\.[0-9]\{2\}-[0-9]\{4\}-\(frontier\|rolling\|trixie\)$' \
+            "${srcs[@]}" | grep -v '^Co-authored-by:' | head -c 24000 > "$W/input"
+          [ -s "$W/input" ] || exit 0
+          TASK="These are the commit messages behind a paired VyOS Frontier release for the NXP LS1046A router: one rolling (Debian 12) and one trixie (Debian 13) image. Write a short bulleted list (3-5 bullets, one line each, starting with '- ') of the most important user-visible changes, biggest first. Each bullet states what an operator can now do or what got fixed. Wrap commands, interface names and identifiers in backticks. Skip pure CI or documentation churn unless nothing else changed. Do not expose patch identifiers or commit hashes. Base every statement only on the input; no preamble."
+          jq -n --arg model "$AI_MODEL" --arg task "$TASK" --rawfile input "$W/input" \
+            '{model: $model, temperature: 0.2, max_tokens: 4000,
+              messages: [{role: "user", content: ($task + "\n\n" + $input)}]}' > "$W/req.json"
+          HTTP=$(curl -sS --max-time 60 -o "$W/resp.json" -w '%{http_code}' \
+            https://openrouter.ai/api/v1/chat/completions \
+            -H "Authorization: Bearer ${OPENROUTER_KEY}" \
+            -H "Content-Type: application/json" \
+            -H "HTTP-Referer: https://github.com/${REPO}" \
+            -H "X-Title: VyOS LS1046A release card" \
+            -d @"$W/req.json") || HTTP=000
+          [ "$HTTP" = "200" ] || { echo "::warning::AI highlights unavailable (HTTP ${HTTP})"; exit 0; }
+          jq -r '.choices[0].message.content // empty' "$W/resp.json" > "$W/summary"
+          echo "highlights_b64=$(base64 -w0 < "$W/summary")" >> "$GITHUB_OUTPUT"
+      - name: Announce both images in one Discord message
+        env:
+          DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
+          DISCORD_RELEASE_CHANNEL: '1578237364189270127'
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ steps.resolve.outputs.release_id }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
+          ROLLING_URL: ${{ steps.resolve.outputs.rolling_url }}
+          TRIXIE_URL: ${{ steps.resolve.outputs.trixie_url }}
+          HIGHLIGHTS_B64: ${{ steps.ai.outputs.highlights_b64 }}
+        run: |
+          set -euo pipefail
+          : "${DISCORD_BOT_KEY:?Discord release bot key is missing}"
+          HIGHLIGHTS=$(printf '%s' "${HIGHLIGHTS_B64}" | base64 -d 2>/dev/null | python3 -c '
+          import sys
+          t = sys.stdin.read().strip()
+          sys.stdout.write(t[:1023] + "…" if len(t) > 1024 else t)
+          ' || true)
+          [ -n "${HIGHLIGHTS}" ] || HIGHLIGHTS="_See the full release notes for build highlights._"
+          SONAR=$(python3 bin/ci-sonar-badges.py release 2>/dev/null) || SONAR=""
+          [ -z "${SONAR}" ] || SONAR="${SONAR} · [Dashboard](https://sonarqube.us/dashboard?id=mihakralj_vyos-ls1046a-build)"
+          payload=$(jq -n \
+            --arg id "${RELEASE_ID}" \
+            --arg highlights "${HIGHLIGHTS}" \
+            --arg sonar "${SONAR}" \
+            --arg rolling "${ROLLING_URL}" \
+            --arg trixie "${TRIXIE_URL}" \
+            --arg notes "https://github.com/${REPO}/releases/tag/${RELEASE_TAG}" \
+            --arg install "https://github.com/${REPO}/blob/main/INSTALL.md" \
+            --arg repo "https://github.com/${REPO}" \
+            --arg footer "$(date -u +'%B %-d, %Y %-I:%M %p UTC')" \
+            '{
+              allowed_mentions: {parse: []},
+              nonce: $id,
+              enforce_nonce: true,
+              embeds: [{
+                title: "📦 New VyOS LS1046A Build",
+                color: 5763719,
+                fields: ([
+                  { name: "Version:",  value: $id,                    inline: true },
+                  { name: "Channels:", value: "rolling · trixie",     inline: true },
+                  { name: "Release:",  value: "Frontier",             inline: true },
+                  { name: "Highlights:", value: $highlights,          inline: false }
+                ] + (if $sonar == "" then [] else [{ name: "Code quality (SonarQube):", value: $sonar, inline: false }] end) + [
+                  { name: "Rolling upgrade (Debian 12):", value: ("```\nadd system image " + $rolling + "\n```"), inline: false },
+                  { name: "Trixie upgrade (Debian 13):",  value: ("```\nadd system image " + $trixie + "\n```"),  inline: false },
+                  { name: "📝 Release notes:", value: ("[Read changelog](" + $notes + ")"),        inline: true },
+                  { name: "🛠️ Install guide:", value: ("[View instructions](" + $install + ")"),  inline: true },
+                  { name: "🐙 Source code:",   value: ("[Repository](" + $repo + ")"),            inline: true }
+                ]),
+                footer: { text: $footer }
+              }]
+            }')
+          curl --fail-with-body --silent --show-error --max-time 30 \
+            -H "Authorization: Bot ${DISCORD_BOT_KEY}" -H 'Content-Type: application/json' \
+            --data "$payload" "https://discord.com/api/v10/channels/${DISCORD_RELEASE_CHANNEL}/messages"
