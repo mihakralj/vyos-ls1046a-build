@@ -10,7 +10,8 @@
 # Run one DUT at a time when test links are coupled: changing bond membership can drop carrier on the peer.
 # A peer that reboots while it is cabled to TEST_ETH takes the hold in /tmp/a5-link.* first (bin/qual-gate.sh
 # peer-guard): a file that uses TEST_ETH registers itself under the lock, waits while a hold is set, and after a
-# hold waits up to 5 min for carrier to return on the TEST_ETH ports that had it at start.
+# hold waits up to 5 min for carrier to return on the TEST_ETH ports that had it at start. A linked file after which
+# such a port stays down for a minute is tagged CARRIER-LOST=<ports> (CARRIER-LOST=none once they are all back).
 # Results: $OUT/summary.txt and one log per file. /var/tmp does not survive a reboot; /home/vyos does.
 set -uo pipefail
 OUT=${OUT:-/home/vyos/smoke}; DIR=/usr/libexec/vyos/tests/smoke/cli; LIMIT=${LIMIT:-1800}
@@ -56,6 +57,17 @@ link_acquire(){ # file: wait out a peer hold, then record the file as running on
   rm -f "$LINK.hold"
 }
 link_release(){ flock "$LINK.lock" rm -f "$LINK.current"; }
+# A port left without carrier fails every later linked file, so name the file after which it went down.
+lost=
+link_check(){ # file -> appends CARRIER-LOST to $r when the set of dead TEST_ETH ports changes
+  local i n down=
+  linked "$1" || return 0
+  for i in $carrier0; do n=0
+    while [ "$(cat "/sys/class/net/$i/carrier" 2>/dev/null)" != 1 ] && [ $n -lt 12 ]; do n=$((n + 1)); sleep 5; done
+    [ $n -lt 12 ] || down+=" $i"
+  done
+  [ "$down" = "$lost" ] || { i=${down# }; r+=" CARRIER-LOST=${i:-none}"; }; lost=$down
+}
 twice=0; retried=0
 for t in "${tests[@]}"; do
   l=$OUT/${t%.py}.log; t0=$SECONDS; link_acquire "$t"; run "$t" "$l"; rc=$?; r=PASS
@@ -66,7 +78,7 @@ for t in "${tests[@]}"; do
     else r="FAIL-TWICE first=$(count "$l") second=$(count "${l%.log}.retry.log") rc=$rc/$rc2"; twice=$((twice + 1)); fi
     cfg "load $OUT/plain.boot" commit || say "WARN cannot reload the plain config after $t"
   fi
-  link_release
+  link_check "$t"; link_release
   k=$(kerr); [ "$k" = "$k0" ] || { r+=" NEW-KERNEL-ERRORS=$((k - k0))"; k0=$k; }
   say "$t: $r $(grep -oE '^Ran [0-9]+ tests?' "$l" | tail -1) $((SECONDS - t0))s"
 done
