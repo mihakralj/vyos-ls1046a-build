@@ -26,6 +26,8 @@ the question before submitting the change.
   never in a public issue.
 - General discussion happens in issues and on the
   [Discord server](https://discord.gg/QvbbwX3a6Y).
+- Participation follows the [Code of Conduct](CODE_OF_CONDUCT.md). Roles,
+  decision making, and access rules are in [GOVERNANCE.md](GOVERNANCE.md).
 
 ## Submitting changes
 
