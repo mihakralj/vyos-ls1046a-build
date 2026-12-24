@@ -18,6 +18,37 @@ COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 ROLLING_FEED_FILES = {"version.json"}
 TRIXIE_FEED_FILES = {"version-trixie.json"}
 CHANNELS = ("rolling", "trixie")
+# Paths that may change between a qualified ISO's source commit and the promotion
+# tip without altering ISO content: docs, tests, the bench harness, and CI/release
+# tooling. The exact ISO bytes are still re-verified by digest and signature; this
+# only lets the release tag sit on a newer tooling commit. Every such path is
+# reported in the shadow summary. Anything not matched here is a build input.
+TOOLING_PREFIXES = (
+    ".github/",
+    "arch/",
+    "docs/",
+    "LICENSES/",
+    "perf/",
+    "plans/",
+    "specs/",
+    "tests/",
+    "bin/qual-",
+    "bin/testrig-",
+)
+TOOLING_FILES = {
+    "bin/dev-build.sh",
+    "bin/local-build.sh",
+    "bin/minisign",
+    "sonar-project.properties",
+}
+# CI helpers that prepare kernel or vyos-1x sources feed ISO content directly.
+STRICT_CI_PREFIXES = ("bin/ci-setup-",)
+
+
+def is_tooling_path(path: str) -> bool:
+    if path.endswith(".md") or path in TOOLING_FILES or path.startswith(TOOLING_PREFIXES):
+        return True
+    return path.startswith("bin/ci-") and not path.startswith(STRICT_CI_PREFIXES)
 
 
 def git_output(arguments: list[str], errors: list[str]) -> str | None:
@@ -241,7 +272,9 @@ def main(argv: list[str] | None = None) -> int:
         unexpected = [
             item
             for item in drift
-            if item not in report_names and item not in ROLLING_FEED_FILES
+            if item not in report_names
+            and item not in ROLLING_FEED_FILES
+            and not is_tooling_path(item)
         ]
         if unexpected:
             errors.append(
@@ -256,7 +289,11 @@ def main(argv: list[str] | None = None) -> int:
         if trixie_drift_text is None:
             continue
         trixie_drift = [item for item in trixie_drift_text.split("\0") if item]
-        trixie_unexpected = [item for item in trixie_drift if item not in TRIXIE_FEED_FILES]
+        trixie_unexpected = [
+            item
+            for item in trixie_drift
+            if item not in TRIXIE_FEED_FILES and not is_tooling_path(item)
+        ]
         if trixie_unexpected:
             errors.append(
                 f"{path}: trixie differs from the ISO's source in build inputs: "
@@ -272,6 +309,10 @@ def main(argv: list[str] | None = None) -> int:
                 "main_commit": args.head_sha,
                 "allowed_differences": sorted(drift),
                 "trixie_allowed_differences": sorted(trixie_drift),
+                "tooling_differences": sorted(item for item in drift if is_tooling_path(item)),
+                "trixie_tooling_differences": sorted(
+                    item for item in trixie_drift if is_tooling_path(item)
+                ),
                 "shadow_status": "PASS",
                 "published": False,
             }

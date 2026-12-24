@@ -226,3 +226,40 @@ def test_candidate_merge_rejects_trixie_build_input_drift(candidate_merge):
 
     assert result.returncode != 0
     assert "trixie differs from the ISO's source in build inputs" in result.stderr
+
+
+def test_candidate_merge_allows_and_reports_release_tooling_drift(candidate_merge):
+    repo, source_sha, _ = candidate_merge
+    for name in (".github/workflows/build.yml", "bin/ci-build-iso.sh", "docs/notes.md"):
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("tooling change\n")
+        _git(repo, "add", name)
+    _git(repo, "commit", "--quiet", "-m", "change release tooling")
+    main_sha = _git(repo, "rev-parse", "HEAD")
+
+    result = _run(repo, source_sha, main_sha)
+
+    assert result.returncode == 0, result.stderr
+    check = json.loads(result.stdout)["shadow_checks"][0]
+    assert check["tooling_differences"] == [
+        ".github/workflows/build.yml",
+        "bin/ci-build-iso.sh",
+        "docs/notes.md",
+    ]
+
+
+@pytest.mark.parametrize("name", ["bin/ci-setup-kernel.sh", "data/vyos-1x-001.patch"])
+def test_candidate_merge_rejects_iso_content_drift(candidate_merge, name):
+    repo, source_sha, _ = candidate_merge
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("iso content change\n")
+    _git(repo, "add", name)
+    _git(repo, "commit", "--quiet", "-m", "change iso content input")
+    main_sha = _git(repo, "rev-parse", "HEAD")
+
+    result = _run(repo, source_sha, main_sha)
+
+    assert result.returncode != 0
+    assert name in result.stderr

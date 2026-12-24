@@ -1,0 +1,81 @@
+{
+  "channels": {
+    "rolling": {
+      "artifact": {
+        "id": "17703608750",
+        "name": "vyos-2026.12.23-2024-rolling-arm64"
+      },
+      "build_profile": {
+        "kasan": false,
+        "kunit": false
+      },
+      "build_version": "2026.12.23-2024-rolling",
+      "channel": "rolling",
+      "iso": "vyos-2026.12.23-2024-rolling-arm64.iso",
+      "iso_sha256": "55c9c740d666fedc848d55c5eb9077aad6ed45d0978c1f65c089d5f38b3f15f8",
+      "qualification": {
+        "filename": "vyos-2026.12.23-2024-rolling-arm64.qual.json",
+        "sha256": "799612ee2d7932fc4424998834d7ea4d76ab9d310071cbc06a64a61d63ab8814",
+        "status": "PASS"
+      },
+      "run": {
+        "attempt": "1",
+        "id": "51430120175"
+      },
+      "scan": {
+        "artifact": {
+          "id": "17703777273",
+          "name": "verify-report-2026.12.23-2024-rolling"
+        },
+        "results_sha256": "49cb6afdb6db0a10d09845bfb0f7dc0b7b9dd4db6da7bed49e7a35ab12c46a19",
+        "run": {
+          "attempt": "1",
+          "id": "51430120175"
+        },
+        "status": "PASS"
+      },
+      "source_commit": "475c43a7ba1defb1260cef696f3b01ffb8d2467b"
+    },
+    "trixie": {
+      "artifact": {
+        "id": "17704743533",
+        "name": "vyos-2026.12.23-2024-trixie-arm64"
+      },
+      "build_profile": {
+        "kasan": false,
+        "kunit": false
+      },
+      "build_version": "2026.12.23-2024-trixie",
+      "channel": "trixie",
+      "iso": "vyos-2026.12.23-2024-trixie-arm64.iso",
+      "iso_sha256": "e92de4d2fbd003c5327d3526fdb02f34a5ef6ab1c85ce283d9a65c16306640fc",
+      "qualification": {
+        "filename": "vyos-2026.12.23-2024-trixie-arm64.qual.json",
+        "sha256": "de73df04cd114d879d4ebff2db7757bc29b0136bb9578aaca2de7eafaf08f31a",
+        "status": "PASS"
+      },
+      "run": {
+        "attempt": "1",
+        "id": "51430125234"
+      },
+      "scan": {
+        "artifact": {
+          "id": "17705681087",
+          "name": "verify-report-2026.12.23-2024-trixie"
+        },
+        "results_sha256": "a52fa69cacdd5e3e1946ade065c73267abe8eadc20edc6d574ef2c01a4dd8de7",
+        "run": {
+          "attempt": "1",
+          "id": "51430125234"
+        },
+        "status": "PASS"
+      },
+      "source_commit": "4fc4494a4fb941b6a52ef25508c576d5dd96afd6"
+    }
+  },
+  "release_id": "2026.12.23-2024",
+  "release_tag": "2026.12.23-2024-frontier",
+  "schema_version": 2,
+  "validated_utc": "2026-12-24T20:32:31Z",
+  "validation_status": "PASS"
+}

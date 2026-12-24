@@ -196,7 +196,12 @@ After validation, save the JSON report as
 `release-candidates/<release_id>.json` and merge that immutable report to
 `main` with the corresponding rolling source. The shadow job
 checks the report against both channel source commits and rejects changes to
-build inputs made after either ISO was built. It also waits for the exact
+build inputs made after either ISO was built. Later changes to docs, tests,
+the bench harness (`bin/qual-*`, `bin/testrig-*`) and CI or release tooling
+(`.github/`, `bin/ci-*` except `bin/ci-setup-*`) are allowed and listed in
+the shadow summary; the ISO bytes are still re-verified by digest and
+signature. Everything else, including `kernel/`, `data/`, `board/` and the
+pin files, must match the ISO source exactly. It also waits for the exact
 `main` push's assembled verification and Sonar quality gate. The main scan
 reuses the upstream source and kernel revisions from the digest-checked
 rolling build scan, not the current lockfile or upstream HEADs. Keep both
