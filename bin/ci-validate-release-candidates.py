@@ -24,7 +24,7 @@ from ci_release_scan import manifest_vyos_1x_commit, release_scan_passed
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_KEY = ROOT / "data/vyos-ls1046a.minisign.pub"
-MINISIGN = Path(shutil.which("minisign") or ROOT / "bin/minisign")
+MINISIGN = Path(shutil.which("minisign") or "minisign")
 RELEASE_ID_RE = re.compile(r"^\d{4}\.\d{2}\.\d{2}-\d{4}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 

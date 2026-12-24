@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# pip-compile bootstrap for bin/ci-build-http-api-tools.sh.
+# Regenerate: pip-compile --generate-hashes --allow-unsafe .github/requirements/pip-tools.in
+pip-tools

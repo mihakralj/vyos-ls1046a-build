@@ -43,6 +43,7 @@ Design rules, hardware contracts, and scope notes for VyOS Frontier on the LS104
 
 | Specification | Scope |
 |---|---|
+| [`threat-model.md`](threat-model.md) | Project threat model: assets, trust boundaries, supply-chain and device threats, mitigations, and accepted residual risks. |
 | [`wireguard-pq-psk.md`](wireguard-pq-psk.md) | WireGuard pre-shared key (`preshared-key`) generation and CLI policy for post-quantum tunnel resistance. |
 | [`pq5-openssl-35-evaluation.md`](pq5-openssl-35-evaluation.md) | `T-FR-PQ5`: OpenSSL 3.5+ post-quantum evaluation comparing Debian 12 (`rolling`) and Debian 13 (`trixie`). |
 | [`pq6-kernel-signing-kconfig-audit.md`](pq6-kernel-signing-kconfig-audit.md) | `PQ6`: Linux 7.x module-signature and Kconfig cryptographic posture audit. |

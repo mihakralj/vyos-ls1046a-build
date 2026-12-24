@@ -314,7 +314,7 @@ cmd_iso() {
     info "Built: $iso_name ($(du -h "$iso" | cut -f1))"
 
     [[ -f "$iso.minisig" ]] || die "Missing ISO signature: $iso.minisig"
-    "$REPO_ROOT/bin/minisign" -Vm "$iso" -x "$iso.minisig" \
+    minisign -Vm "$iso" -x "$iso.minisig" \
         -p "$REPO_ROOT/data/vyos-ls1046a.minisign.pub" || die "ISO signature verification failed"
 
     local remote_dir="$TFTP_DIR_REMOTE/iso" remote_cmd

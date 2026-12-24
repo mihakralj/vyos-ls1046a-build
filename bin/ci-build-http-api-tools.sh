@@ -86,11 +86,18 @@ fi
 echo "### requirements.in after MCP injection:"; cat requirements.in
 
 ### Regenerate the lock the same way upstream does (pip-compile requirements.in)
-if ! command -v pip-compile >/dev/null 2>&1; then
-  pip install --break-system-packages --only-binary=:all: -q pip-tools \
-    || { echo "ERROR: pip-tools (pip-compile) unavailable" >&2; exit 1; }
+PIP_COMPILE="$(command -v pip-compile 2>/dev/null || true)"
+if [ -z "$PIP_COMPILE" ]; then
+  PIP_TOOLS_VENV="${RUNNER_TEMP:-/tmp}/pip-tools-venv"
+  if ! python3 -m venv "$PIP_TOOLS_VENV" \
+    || ! "$PIP_TOOLS_VENV/bin/pip" install --only-binary=:all: --require-hashes -q \
+      -r "$WORKSPACE/.github/requirements/pip-tools.txt"; then
+    echo "ERROR: pip-tools (pip-compile) unavailable" >&2
+    exit 1
+  fi
+  PIP_COMPILE="$PIP_TOOLS_VENV/bin/pip-compile"
 fi
-if ! pip-compile --quiet --output-file requirements.txt requirements.in; then
+if ! "$PIP_COMPILE" --quiet --output-file requirements.txt requirements.in; then
   echo "ERROR: pip-compile failed to resolve requirements with ${MCP_PIN}" >&2
   exit 1
 fi

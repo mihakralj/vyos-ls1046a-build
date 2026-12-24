@@ -97,7 +97,7 @@ apt-get install -y --no-install-recommends \
   protobuf-compiler python3-cracklib python3-protobuf \
   libreadline-dev liblua5.3-dev byacc flex \
   dosfstools mtools zstd u-boot-tools \
-  libpcre2-dev xorriso \
+  libpcre2-dev xorriso minisign \
   libxml2-dev libtclap-dev \
   python3-tomli python3-jinja2 python3-yaml python3-toml python3-git \
   python3-pystache pbuilder \

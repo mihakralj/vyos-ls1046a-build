@@ -139,7 +139,7 @@ jobs:
         run: |
           mkdir -p work/scan
           python3 -m venv /tmp/semgrep-venv
-          /tmp/semgrep-venv/bin/pip install --quiet semgrep
+          /tmp/semgrep-venv/bin/pip install --quiet --require-hashes -r .github/requirements/verify-tools.txt
           if [[ -n "${SEMGREP_APP_TOKEN}" ]]; then
             /tmp/semgrep-venv/bin/semgrep ci --sarif --output work/scan/semgrep-ci.sarif
           else
