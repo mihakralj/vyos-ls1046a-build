@@ -624,7 +624,7 @@ jobs:
 
       - name: "Release publishing: generate changelog for vyos-1x"
         id: generate_changelog_for_vyos-1x
-        uses: mikepenz/release-changelog-builder-action@a34a8009a9588bb86b02a873cf592440e96a5da8 # v6.1.1
+        uses: mikepenz/release-changelog-builder-action@fd5e5bd95bc816fdb5da704f80acfdb18895aca6 # v6.6.0
         with:
           owner: "vyos"
           repo: "vyos-1x"
@@ -640,7 +640,7 @@ jobs:
 
       - name: "Release publishing: generate changelog for vyos-build"
         id: generate_changelog_for_vyos-build
-        uses: mikepenz/release-changelog-builder-action@a34a8009a9588bb86b02a873cf592440e96a5da8 # v6.1.1
+        uses: mikepenz/release-changelog-builder-action@fd5e5bd95bc816fdb5da704f80acfdb18895aca6 # v6.6.0
         with:
           owner: "vyos"
           repo: "vyos-build"
