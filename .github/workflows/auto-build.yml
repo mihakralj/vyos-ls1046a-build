@@ -236,7 +236,7 @@ jobs:
             sudo rm -rf "$GITHUB_WORKSPACE/.git" 2>/dev/null || true
           fi
 
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
           persist-credentials: false
@@ -296,7 +296,7 @@ jobs:
         run: python3 bin/ci-resolve-trixie-inputs.py
 
       - name: Checkout vyos-build repo
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: vyos/vyos-build
           path: vyos-build
@@ -579,12 +579,12 @@ jobs:
       # The default depth of 1 exposes only the merge commit, so a rolling merge
       # reached the notes generator as a single "Merge rolling into main" subject
       # (2026.10.16-2149-rolling).
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Clone vyos-build repo
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: vyos/vyos-build
           path: vyos-build
@@ -592,7 +592,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Clone vyos-1x source code
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: vyos/vyos-1x
           path: vyos-1x
