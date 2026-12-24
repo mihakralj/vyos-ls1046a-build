@@ -40,12 +40,16 @@ def release_service(tmp_path, monkeypatch):
     }))
     changes = []
     release = {"id": 123, "tag_name": TAG, "draft": True, "assets": []}
-    state = {"legacy": "disabled_manually", "refs": [], "releases": [], "bad_asset": False, "fail_mirror": False}
+    state = {"legacy": "disabled_manually", "refs": [], "releases": [], "bad_asset": False, "fail_mirror": False,
+             "list_lag": 0}
 
     def command(*args, payload=None):
         if args[:2] == ("gh", "api"):
             endpoint = args[2].removeprefix(f"repos/{REPO}/")
             if endpoint == "releases?per_page=100":
+                if state["releases"] and state["list_lag"]:
+                    state["list_lag"] -= 1
+                    return json.dumps([[]])
                 return json.dumps([state["releases"]])
             if endpoint == "actions/workflows/self-hosted-build.yml":
                 return json.dumps({"state": state["legacy"]})
@@ -107,6 +111,14 @@ def test_publisher_verifies_draft_before_publishing_and_retries_without_writes(r
     changes.clear()
     assert publisher.publish(REPO, COMMIT, bundle) is False
     assert changes == []
+
+
+def test_publisher_waits_for_new_draft_to_appear_in_release_list(release_service, monkeypatch):
+    bundle, state, changes = release_service
+    monkeypatch.setattr(publisher, "DRAFT_LOOKUP_DELAY", 0)
+    state["list_lag"] = 2
+    assert publisher.publish(REPO, COMMIT, bundle) is True
+    assert changes == ["tag", "create", "upload", "edit", "version.json", "version-trixie.json"]
 
 
 def test_publisher_leaves_bad_upload_in_draft(release_service):
