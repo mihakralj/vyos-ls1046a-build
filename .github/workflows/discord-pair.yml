@@ -90,7 +90,10 @@ jobs:
           # Same seven-day window as the single-channel release notes.
           git log --no-merges --since "7 days ago" --format='- %s%n%b' \
             --invert-grep --grep='^[0-9]\{4\}\.[0-9]\{2\}\.[0-9]\{2\}-[0-9]\{4\}-\(frontier\|rolling\|trixie\)$' \
-            "${srcs[@]}" | grep -v '^Co-authored-by:' | head -c 24000 > "$W/input"
+            "${srcs[@]}" > "$W/log"
+          # Truncate from a file: head closing a pipe early fails under pipefail.
+          grep -v '^Co-authored-by:' "$W/log" > "$W/all" || true
+          head -c 24000 "$W/all" > "$W/input"
           [ -s "$W/input" ] || exit 0
           TASK="These are the commit messages behind a paired VyOS Frontier release for the NXP LS1046A router: one rolling (Debian 12) and one trixie (Debian 13) image. Write a short bulleted list (3-5 bullets, one line each, starting with '- ') of the most important user-visible changes, biggest first. Each bullet states what an operator can now do or what got fixed. Wrap commands, interface names and identifiers in backticks. Skip pure CI or documentation churn unless nothing else changed. Do not expose patch identifiers or commit hashes. Base every statement only on the input; no preamble."
           jq -n --arg model "$AI_MODEL" --arg task "$TASK" --rawfile input "$W/input" \
