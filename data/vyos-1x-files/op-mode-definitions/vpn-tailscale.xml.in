@@ -1,0 +1,63 @@
+<?xml version="1.0"?>
+<interfaceDefinition>
+  <node name="show">
+    <children>
+      <node name="vpn">
+        <children>
+          <node name="tailscale">
+            <properties>
+              <help>Show Tailscale client status</help>
+            </properties>
+            <command>${vyos_op_scripts_dir}/tailscale.py show_status</command>
+            <children>
+              <leafNode name="peers">
+                <properties>
+                  <help>Show Tailscale peers</help>
+                </properties>
+                <command>${vyos_op_scripts_dir}/tailscale.py show_peers</command>
+              </leafNode>
+            </children>
+          </node>
+        </children>
+      </node>
+    </children>
+  </node>
+  <node name="restart">
+    <children>
+      <leafNode name="tailscale">
+        <properties>
+          <help>Restart the Tailscale client daemon</help>
+        </properties>
+        <command>sudo ${vyos_op_scripts_dir}/tailscale.py restart</command>
+      </leafNode>
+    </children>
+  </node>
+  <node name="connect">
+    <children>
+      <node name="tailscale">
+        <properties>
+          <help>Log in to the configured Tailscale coordination server</help>
+        </properties>
+        <command>sudo ${vyos_op_scripts_dir}/tailscale.py execute_login</command>
+        <children>
+          <leafNode name="auth-key">
+            <properties>
+              <help>Log in with a pre-authorized key read from the terminal</help>
+            </properties>
+            <command>sudo ${vyos_op_scripts_dir}/tailscale.py execute_login --auth-key</command>
+          </leafNode>
+        </children>
+      </node>
+    </children>
+  </node>
+  <node name="disconnect">
+    <children>
+      <leafNode name="tailscale">
+        <properties>
+          <help>Log out of Tailscale and expire this node's key</help>
+        </properties>
+        <command>sudo ${vyos_op_scripts_dir}/tailscale.py execute_logout</command>
+      </leafNode>
+    </children>
+  </node>
+</interfaceDefinition>
