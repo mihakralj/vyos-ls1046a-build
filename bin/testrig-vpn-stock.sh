@@ -37,8 +37,14 @@ packages(){
     v=$(dpkg-query -W -f='${Version}' "$p" 2>/dev/null)
     if [ -n "$v" ]; then pass "package $p $v"; else fail "package $p not installed"; fi
   done
-  check "tailscaled drop-in loaded" bash -c "systemctl show -P DropInPaths $TS_UNIT | grep -q tailscaled.service.d"
-  check "headscale drop-in loaded" bash -c "systemctl show -P DropInPaths $HS_UNIT | grep -q headscale.service.d"
+  for p in $TS_UNIT $HS_UNIT; do
+    # systemd 257 (trixie) reports no DropInPaths for a masked unit; 252 (rolling) does
+    if masked "$p"; then
+      check "$p drop-in installed" test -f "/etc/systemd/system/$p.d/override.conf"
+    else
+      check "$p drop-in loaded" bash -c "systemctl show -P DropInPaths $p | grep -q $p.d/override.conf"
+    fi
+  done
 }
 
 phase_inert(){
@@ -48,9 +54,9 @@ phase_inert(){
     check "$unit masked" masked "$unit"
     check "$unit inactive" bash -c "! systemctl is-active --quiet $unit"
   done
-  check "no $TS_ENV" test ! -e "$TS_ENV"
-  check "no $HS_RUN/config.yaml" test ! -e "$HS_RUN/config.yaml"
-  check "no $HS_RUN/tls.key" test ! -e "$HS_RUN/tls.key"
+  check "no $TS_ENV" sudo test ! -e "$TS_ENV"
+  check "no $HS_RUN/config.yaml" sudo test ! -e "$HS_RUN/config.yaml"
+  check "no $HS_RUN/tls.key" sudo test ! -e "$HS_RUN/tls.key"
   absent "no tailscale links" bash -c "ip -o link show | grep -o 'tailscale[0-9]*' | sort -u"
   absent "no Tailscale ip rules 5210-5270" bash -c "{ ip -4 rule show; ip -6 rule show; } | grep -E '^52[1-7]0:'"
   absent "table 52 empty" bash -c "ip -4 route show table 52; ip -6 route show table 52"
@@ -65,9 +71,9 @@ phase_configured(){
   if enabled_conf tailscale; then
     check "$TS_UNIT active" active $TS_UNIT
     check "$TS_UNIT unmasked" bash -c "! [ \"\$(systemctl is-enabled $TS_UNIT 2>/dev/null)\" = masked ]"
-    check "$TS_ENV root 0644" bash -c "[ \"\$(stat -c '%U %a' $TS_ENV)\" = 'root 644' ]"
+    check "$TS_ENV root 0644" bash -c "[ \"\$(sudo stat -c '%U %a' $TS_ENV)\" = 'root 644' ]"
     check "/config/tailscale root 0700" bash -c "[ \"\$(sudo stat -c '%U %a' /config/tailscale)\" = 'root 700' ]"
-    tun=$(sed -n 's/^TUN=//p' "$TS_ENV" 2>/dev/null); port=$(sed -n 's/^PORT=//p' "$TS_ENV" 2>/dev/null)
+    tun=$(sudo sed -n 's/^TUN=//p' "$TS_ENV" 2>/dev/null); port=$(sudo sed -n 's/^PORT=//p' "$TS_ENV" 2>/dev/null)
     check "link $tun exists" ip link show "$tun"
     check "tailscaled on UDP $port" bash -c "sudo ss -Hulnp 'sport = :$port' | grep -q tailscaled"
     state=$(ts_state)

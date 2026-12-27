@@ -227,11 +227,20 @@ enough. VLAN/PPPoE non-P6 frames already return to the stack.
 - [089](../data/vyos-1x-089-tech-support-skip-vpn-keys.patch) keeps
   `/config/tailscale` and `/config/headscale` out of `generate tech-support
   archive`, which otherwise archives `/config` whole.
-- Still to verify on a DUT: non-root `show` over the daemon socket, the stock
-  netfilter mode next to the VyOS nftables ruleset, policy rules
-  `5210`–`5270` and table `52` against PBR, unmask state across reboot, and
-  enrollment against SaaS and external Headscale. WireGuard's own verify does
-  not yet reject the Tailscale port; that check belongs to 2D.
+- Verified on both channels' ISOs: the CLI smoketest (run as root), non-root
+  `show vpn tailscale [peers]`, `connect tailscale auth-key` against an
+  on-box Headscale, IPv4 and IPv6 between the nodes, and node identity across
+  a warm reboot. A committed but unsaved configuration leaves both units
+  unmasked after a reboot; `ConditionPathExists` on the `/run` file keeps them
+  inert.
+- The stock `ts-input` chain drops `100.64.0.0/10` sources that do not arrive
+  on the Tailscale interface. A router managed through another tailnet's
+  subnet router without SNAT loses that management path once `tailscaled`
+  runs; 2D must account for it.
+- Still to verify on a DUT: the stock netfilter mode next to the VyOS nftables
+  ruleset, policy rules `5210`–`5270` and table `52` against PBR, and
+  enrollment against SaaS. WireGuard's own verify does not yet reject the
+  Tailscale port; that check belongs to 2D.
 
 ### 2C: standalone Headscale and lifecycle (Mode B)
 
@@ -308,10 +317,14 @@ without remote map URLs. Document expected service degradation otherwise.
   user`, `add vpn headscale node <auth-id> user <user>`, `delete vpn headscale
   node <id>` and `generate vpn headscale preauth-key user <user> [reusable |
   expiration <dur>]` (single-use, 1 h by default, shown once).
-- Still to verify on a DUT: the smoketests, systemd sandboxing with
-  `ReadWritePaths`, numeric ownership after an image copy, `users destroy` on a
-  user that still owns nodes, two-node deny-all and allow policies, and DERP
-  behind a trusted proxy.
+- Verified on both channels' ISOs: the CLI smoketest, VyOS PKI TLS with
+  embedded DERP and STUN, sandboxed writes under `/config/headscale`, two
+  nodes under an allow-all file policy, and nodes kept across a warm reboot.
+  `tls trusted-proxy` takes an address or a prefix (`ip-address` or
+  `ip-prefix`; VyOS `ip-host` means an address with a prefix length).
+- Still to verify on a DUT: numeric ownership after an image copy, `users
+  destroy` on a user that still owns nodes, the two-node deny-all policy, and
+  DERP behind a trusted proxy.
 
 ### 2D: firewall, routing, DNS, subnets and exit nodes
 
