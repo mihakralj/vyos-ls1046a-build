@@ -1,9 +1,10 @@
 # Tailscale and Headscale on VyOS Frontier
 
-**Status: Phase 0 review and Phase 2A packaging implemented; exact ISOs not yet
-qualified.** Both pipelines are configured to ship the packages inert:
-`rolling` (Debian 12) and `trixie` (Debian 13). There is no VyOS VPN
-configuration or service activation in 2A.
+**Status: Phase 0 review and Phase 2A packaging implemented; Phase 2B client
+CLI implemented in the vyos-1x overlay, not yet validated on a DUT; exact ISOs
+not yet qualified.** Both pipelines ship the packages inert on `rolling`
+(Debian 12) and `trixie` (Debian 13). Nothing starts until `vpn tailscale` is
+committed.
 Keep one image per channel. The proposed default client is `vpn tailscale
 backend userspace`: stock `tailscaled` with `wireguard-go` and a Linux TUN named
 `tailscale0`, **not** `--tun=userspace-networking` (no TUN).
@@ -163,8 +164,8 @@ enough. VLAN/PPPoE non-P6 frames already return to the stack.
   templates and helpers under [data/vyos-1x-files/](../data/vyos-1x-files/)
   at their upstream paths. Use ordered patches only for edits to upstream
   files. `083` is taken by VPP on `trixie`; `084` is RAID cleanup on both
-  channels and `085`–`088` exist. Recheck **both** stacks immediately before
-  allocating numbers; `089`/`090` are candidates, not reservations.
+  channels and `085`–`088` exist. 2B uses `089`; recheck **both** stacks
+  before allocating the next number.
 - Replay [ci-setup-vyos1x.sh](../bin/ci-setup-vyos1x.sh) ordering (overlay
   before patches) at each channel's **resolved** `VYOS1X_COMMIT`. Check each
   patch in sequence with `git apply --3way --check`, review the applied diff,
@@ -173,11 +174,54 @@ enough. VLAN/PPPoE non-P6 frames already return to the stack.
   `Failed to build package vyos-1x`). Verify installed CLI and service behavior
   on both exact ISOs. A patch check or a package cache hit alone is not enough.
 
+#### 2B implementation
+
+- Files: [vpn_tailscale.xml.in](../data/vyos-1x-files/interface-definitions/vpn_tailscale.xml.in),
+  [vpn-tailscale.xml.in](../data/vyos-1x-files/op-mode-definitions/vpn-tailscale.xml.in),
+  [vpn_tailscale.py](../data/vyos-1x-files/src/conf_mode/vpn_tailscale.py),
+  [op_mode/tailscale.py](../data/vyos-1x-files/src/op_mode/tailscale.py), the
+  lifecycle helper [vyos/tailscale.py](../data/vyos-1x-files/python/vyos/tailscale.py)
+  and the unit drop-in
+  [override.conf](../data/vyos-1x-files/src/etc/systemd/system/tailscaled.service.d/override.conf).
+  Host tests: [tests/vpn_tailscale.py](../tests/vpn_tailscale.py), in the lead gate.
+- The drop-in starts `tailscaled --statedir=/config/tailscale` on the
+  configured `--port` and `--tun` and only when
+  `/run/vyos-tailscale/tailscaled.env` exists. The unit is never enabled.
+  conf_mode writes that file atomically, unmasks, restarts only when the env
+  file changed or the unit is inactive, waits for a backend state, then applies
+  preferences with `tailscale set`. Any failure stops and re-masks the unit and
+  fails the commit. Disable or delete stops the unit (`--cleanup` runs),
+  removes the env file and masks again; `/config/tailscale` (mode `0700`,
+  root-owned) keeps the node identity.
+- The pinned CLI defaults to accepting tailnet DNS and leaves auto-update to the
+  tailnet. VyOS always sets `--accept-dns=false`, `--accept-routes=false`,
+  `--auto-update=false`, `--ssh=false` and `--webclient=false`.
+- `tailscale set` cannot change `--login-server` or tags, and `tailscale login`
+  resets every preference it is not given. A changed server or tag set on a
+  running node produces a commit warning and needs `disconnect tailscale`
+  followed by `connect tailscale`. Login passes the full managed set and then
+  reapplies `set`. Login is refused while the node is already running, because
+  a second login can create another profile.
+- Op mode: `show vpn tailscale [peers]` (allow-listed fields only, no keys,
+  endpoints, users or auth URLs), and the privileged `restart tailscale`,
+  `connect tailscale [auth-key]` and `disconnect tailscale`. `auth-key` reads
+  the key from the terminal into a random `0600` file under `/run/tailscale`,
+  passes `--auth-key=file:`, and removes the file on every exit.
+- [089](../data/vyos-1x-089-tech-support-skip-vpn-keys.patch) keeps
+  `/config/tailscale` and `/config/headscale` out of `generate tech-support
+  archive`, which otherwise archives `/config` whole.
+- Still to verify on a DUT: non-root `show` over the daemon socket, the stock
+  netfilter mode next to the VyOS nftables ruleset, policy rules
+  `5210`–`5270` and table `52` against PBR, unmask state across reboot, and
+  enrollment against SaaS and external Headscale. WireGuard's own verify does
+  not yet reject the Tailscale port; that check belongs to 2D.
+
 ### 2C: standalone Headscale and lifecycle (Mode B)
 
-Expose only tested leaves that map to the pinned binaries. Commit priorities
-890 (Headscale) and 900 (Tailscale) are proposed ordering, not readiness
-signals. Validate them against upstream and register dependencies for changes
+Expose only tested leaves that map to the pinned binaries. Tailscale commits
+at priority 901 with the other VPN services; Headscale must commit at 900 or
+lower so a local server exists before the client. Priorities are ordering, not
+readiness signals. Validate them against upstream and register dependencies for changes
 on either side, including disable/delete in one commit.
 
 | Subtree | First delivery |
