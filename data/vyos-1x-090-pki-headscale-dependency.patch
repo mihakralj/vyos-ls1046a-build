@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS maintainers <maintainers@vyos.io>
+Subject: [PATCH] pki: re-apply vpn headscale when its certificate changes
+
+vpn headscale serves TLS from a VyOS PKI certificate and builds the full
+chain with find_chain() from the whole pki ca pool. Register it in
+sync_search under 'certificate' so a renewed certificate re-runs
+vpn_headscale.py and deleting a certificate it still uses is refused. CA
+edits that change the certificate's resolved chain reach it through the
+existing find_chain() pool comparison, which dispatches every
+'certificate' consumer. The pki -> headscale dependent is declared in
+data/config-mode-dependencies/vyos-frontier.json.
+---
+diff --git a/src/conf_mode/pki.py b/src/conf_mode/pki.py
+index bce5884ae..a0e84359d 100644
+--- a/src/conf_mode/pki.py
++++ b/src/conf_mode/pki.py
+@@ -98,6 +98,10 @@
+         'keys': ['certificate', 'ca_certificate'],
+         'path': ['vpn', 'openconnect'],
+     },
++    {
++        'keys': ['certificate'],
++        'path': ['vpn', 'headscale'],
++    },
+     {
+         'keys': ['certificate', 'ca_certificate'],
+         'path': ['vpn', 'sstp'],

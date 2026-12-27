@@ -69,7 +69,7 @@ if [ -n "${FEED_ARCHIVE_DIR:-}" ] && [ -d "${FEED_ARCHIVE_DIR}" ]; then
   done < <(find "${FEED_ARCHIVE_DIR}" -maxdepth 2 -name '*.deb' -type f -print0)
 fi
 
-# Stage pinned vendor packages outside the recursive package-build sweep.
+# Stage pinned VPN packages (vendor or source-built) outside the recursive package-build sweep.
 python3 "${GITHUB_WORKSPACE:-..}/bin/ci_vpn_packages.py" stage \
   packages data/live-build-config/includes.chroot "${RUNNER_TOOL_CACHE:-$HOME/.cache}/frontier-vpn"
 

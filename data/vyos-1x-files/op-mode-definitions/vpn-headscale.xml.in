@@ -1,0 +1,180 @@
+<?xml version="1.0"?>
+<interfaceDefinition>
+  <node name="show">
+    <children>
+      <node name="vpn">
+        <children>
+          <node name="headscale">
+            <properties>
+              <help>Show Headscale coordination server status</help>
+            </properties>
+            <command>sudo ${vyos_op_scripts_dir}/headscale.py show_status</command>
+            <children>
+              <leafNode name="users">
+                <properties>
+                  <help>Show Headscale users</help>
+                </properties>
+                <command>sudo ${vyos_op_scripts_dir}/headscale.py show_users</command>
+              </leafNode>
+              <leafNode name="nodes">
+                <properties>
+                  <help>Show Headscale nodes</help>
+                </properties>
+                <command>sudo ${vyos_op_scripts_dir}/headscale.py show_nodes</command>
+              </leafNode>
+            </children>
+          </node>
+        </children>
+      </node>
+    </children>
+  </node>
+  <node name="restart">
+    <children>
+      <leafNode name="headscale">
+        <properties>
+          <help>Re-publish the Headscale policy file and restart the server</help>
+        </properties>
+        <command>sudo ${vyos_op_scripts_dir}/headscale.py restart</command>
+      </leafNode>
+    </children>
+  </node>
+  <node name="add">
+    <properties>
+      <help>Add an object</help>
+    </properties>
+    <children>
+      <node name="vpn">
+        <properties>
+          <help>Add a VPN object</help>
+        </properties>
+        <children>
+          <node name="headscale">
+            <properties>
+              <help>Add a Headscale object</help>
+            </properties>
+            <children>
+              <tagNode name="user">
+                <properties>
+                  <help>Create a Headscale user</help>
+                  <completionHelp>
+                    <list>&lt;name&gt;</list>
+                  </completionHelp>
+                </properties>
+                <command>sudo ${vyos_op_scripts_dir}/headscale.py add_user --name "$5"</command>
+              </tagNode>
+              <tagNode name="node">
+                <properties>
+                  <help>Register a node by the auth ID from its login URL</help>
+                  <completionHelp>
+                    <list>&lt;hskey-authreq-...&gt;</list>
+                  </completionHelp>
+                </properties>
+                <children>
+                  <tagNode name="user">
+                    <properties>
+                      <help>Headscale user that will own the node</help>
+                      <completionHelp>
+                        <list>&lt;name&gt;</list>
+                      </completionHelp>
+                    </properties>
+                    <command>sudo ${vyos_op_scripts_dir}/headscale.py add_node --auth-id "$5" --user "$7"</command>
+                  </tagNode>
+                </children>
+              </tagNode>
+            </children>
+          </node>
+        </children>
+      </node>
+    </children>
+  </node>
+  <node name="delete">
+    <properties>
+      <help>Delete an object</help>
+    </properties>
+    <children>
+      <node name="vpn">
+        <properties>
+          <help>Delete a VPN object</help>
+        </properties>
+        <children>
+          <node name="headscale">
+            <properties>
+              <help>Delete a Headscale object</help>
+            </properties>
+            <children>
+              <tagNode name="user">
+                <properties>
+                  <help>Delete a Headscale user that owns no nodes</help>
+                  <completionHelp>
+                    <list>&lt;name&gt;</list>
+                  </completionHelp>
+                </properties>
+                <command>sudo ${vyos_op_scripts_dir}/headscale.py delete_user --name "$5"</command>
+              </tagNode>
+              <tagNode name="node">
+                <properties>
+                  <help>Delete a Headscale node by ID</help>
+                  <completionHelp>
+                    <list>&lt;id&gt;</list>
+                  </completionHelp>
+                </properties>
+                <command>sudo ${vyos_op_scripts_dir}/headscale.py delete_node --node-id "$5"</command>
+              </tagNode>
+            </children>
+          </node>
+        </children>
+      </node>
+    </children>
+  </node>
+  <node name="generate">
+    <children>
+      <node name="vpn">
+        <properties>
+          <help>Generate VPN credentials</help>
+        </properties>
+        <children>
+          <node name="headscale">
+            <properties>
+              <help>Generate Headscale credentials</help>
+            </properties>
+            <children>
+              <node name="preauth-key">
+                <properties>
+                  <help>Generate a single-use pre-authorized key valid for one hour</help>
+                </properties>
+                <children>
+                  <tagNode name="user">
+                    <properties>
+                      <help>Headscale user that will own nodes joining with the key</help>
+                      <completionHelp>
+                        <list>&lt;name&gt;</list>
+                      </completionHelp>
+                    </properties>
+                    <command>sudo ${vyos_op_scripts_dir}/headscale.py generate_preauth_key --user "$6"</command>
+                    <children>
+                      <leafNode name="reusable">
+                        <properties>
+                          <help>Allow the key to register more than one node</help>
+                        </properties>
+                        <command>sudo ${vyos_op_scripts_dir}/headscale.py generate_preauth_key --user "$6" --reusable</command>
+                      </leafNode>
+                      <tagNode name="expiration">
+                        <properties>
+                          <help>Key lifetime (e.g. 30m, 12h, 7d)</help>
+                          <completionHelp>
+                            <list>30m 1h 12h 1d 7d</list>
+                          </completionHelp>
+                        </properties>
+                        <command>sudo ${vyos_op_scripts_dir}/headscale.py generate_preauth_key --user "$6" --expiration "$8"</command>
+                      </tagNode>
+                    </children>
+                  </tagNode>
+                </children>
+              </node>
+            </children>
+          </node>
+        </children>
+      </node>
+    </children>
+  </node>
+</interfaceDefinition>

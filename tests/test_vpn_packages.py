@@ -2,6 +2,7 @@
 """Host regression checks for pinned stock VPN packages."""
 
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -28,11 +29,9 @@ def vpn_deb_inputs(tmp_path):
 def test_stage_uses_reviewed_urls_and_rejects_tampered_cache(tmp_path, monkeypatch, vpn_deb_inputs):
     debs, pins = vpn_deb_inputs
     downloads = {pin["url"]: next(debs.glob(f"{name}_*.deb")).read_bytes()
-                 for name, pin in pins["packages"].items()}
-    notice = pins["packages"]["tailscale"]["notice"]
-    notice_bytes = b"verified test notice"
-    notice.update(size=len(notice_bytes), sha256=hashlib.sha256(notice_bytes).hexdigest())
-    downloads[notice["url"]] = notice_bytes
+                 for name, pin in pins["packages"].items() if "source" not in pin}
+    built = {name: next(debs.glob(f"{name}_*.deb")) for name, pin in pins["packages"].items() if "source" in pin}
+    monkeypatch.setattr(vpn, "build_source", lambda cache, name, pin, arch: built[name])
     real_run = vpn.subprocess.run
     urls = []
 
@@ -51,17 +50,16 @@ def test_stage_uses_reviewed_urls_and_rejects_tampered_cache(tmp_path, monkeypat
         vpn.stage(packages, includes, cache, pins)
         vpn.verify_staged(packages, pins)
     assert sorted(urls) == sorted(downloads)
-    assert (includes / notice["path"]).read_bytes() == notice_bytes
     assert (includes / vpn.STRIP_KEEP_LIST).read_text().split() == list(pins["packages"])
 
-    cached = next((cache / pins["packages"]["tailscale"]["sha256"]).glob("*.deb"))
+    cached = next((cache / pins["packages"]["headscale"]["sha256"]).glob("*.deb"))
     body = cached.read_bytes()
     cached.write_bytes(body[:-1] + bytes([body[-1] ^ 1]))
     fresh = tmp_path / "fresh"
     fresh.mkdir()
     with pytest.raises(ValueError, match="does not match the reviewed pin"):
         vpn.stage(fresh, includes, cache, pins)
-    assert not list(fresh.glob("*.deb"))
+    assert not list(fresh.glob("headscale_*.deb"))
     assert sorted(urls) == sorted(downloads)
 
 
@@ -92,6 +90,97 @@ def test_gate_rejects_missing_staged_deb(vpn_deb_inputs):
     next(debs.glob("headscale_*.deb")).unlink()
     with pytest.raises(ValueError, match=r"headscale: expected one staged .deb, found 0"):
         vpn.verify_staged(debs, pins)
+
+
+FAKE_GO = r"""#!/bin/sh
+# Stand-in toolchain: "build" emits the package's main.go plus the ldflags.
+[ "$1 $2" = "env GOVERSION" ] && { echo go9.9.9; exit 0; }
+[ "$GOTOOLCHAIN $CGO_ENABLED $GOFLAGS" = "local 0 -mod=readonly -modcacherw" ] || exit 9
+while [ $# -gt 1 ]; do
+  case $1 in -o) out=$2; shift ;; -ldflags) ld=$2; shift ;; esac
+  shift
+done
+mkdir -p "$(dirname "$out")" && { cat "$1/main.go"; echo "$ld"; } > "$out"
+"""
+
+
+@pytest.fixture
+def source_pin(tmp_path, monkeypatch):
+    """A local upstream repo, a one-patch series and a fake Go tarball pinned like the real one."""
+    upstream = tmp_path / "upstream"
+    (upstream / "cmd/tool").mkdir(parents=True)
+    (upstream / "cmd/tool/main.go").write_text("upstream\n")
+    (upstream / "LICENSE").write_text("license\n")
+    git = ["git", "-C", str(upstream), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], check=True, env={**os.environ, "GIT_COMMITTER_DATE": "1700000000 +0000",
+                                                                    "GIT_AUTHOR_DATE": "1700000000 +0000"})
+    commit = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+
+    repo = tmp_path / "repo"
+    (repo / "data/pkg").mkdir(parents=True)
+    (repo / "data/pkg/0001-wgfp.patch").write_text(
+        "--- a/cmd/tool/main.go\n+++ b/cmd/tool/main.go\n@@ -1 +1 @@\n-upstream\n+patched\n")
+    (repo / "data/pkg/series").write_text("# comment\n0001-wgfp.patch\n")
+    monkeypatch.setattr(vpn, "REPO_ROOT", repo)
+
+    gotree = tmp_path / "gotree"
+    (gotree / "go/bin").mkdir(parents=True)
+    (gotree / "go/bin/go").write_text(FAKE_GO)
+    (gotree / "go/bin/go").chmod(0o755)
+    tarball = tmp_path / "go.tgz"
+    subprocess.run(["tar", "-czf", str(tarball), "-C", str(gotree), "go"], check=True)
+    go = {"version": "go9.9.9", "url": "https://example.invalid/go.tgz",
+          "sha256": vpn.sha256(tarball), "size": tarball.stat().st_size}
+    cache = tmp_path / "cache"
+    (cache / go["sha256"]).mkdir(parents=True)
+    shutil.copyfile(tarball, cache / go["sha256"] / "go.tgz")
+
+    payload = b"patched\n-s -w -X example/version.short=1.0\n"
+    pin = {
+        "version": "1.0+frontier1",
+        "source": {"repository": upstream.as_uri(), "commit": commit, "patches": "data/pkg", "go": go,
+                   "tags": ["netgo"], "stamps": {"example/version.short": "1.0"},
+                   "binaries": {"usr/bin/tool": "./cmd/tool"},
+                   "install": {"usr/share/doc/tool/copyright": "LICENSE"}, "conffiles": [],
+                   "control": {"Section": "net", "Description": "test tool"}},
+        "files": {"usr/bin/tool": hashlib.sha256(payload).hexdigest(),
+                  "usr/share/doc/tool/copyright": hashlib.sha256(b"license\n").hexdigest()},
+        "units": [],
+    }
+    return cache, pin, gotree / "go/bin/go"
+
+
+def test_source_build_applies_series_stamps_and_reuses_cache(source_pin, monkeypatch):
+    cache, pin, _ = source_pin
+    monkeypatch.chdir(cache.parent)
+    deb = vpn.build_source(Path(cache.name), "tool", pin, "arm64")
+    assert vpn.deb_fields(deb) == ["tool", "1.0+frontier1", "arm64"]
+    assert vpn.payload_digests(deb) == pin["files"]
+
+    shutil.rmtree(next(cache.glob("go-*")))  # a cache hit must not need the toolchain again
+    assert vpn.build_source(cache, "tool", pin, "arm64") == deb
+
+
+def test_source_build_rejects_output_that_differs_from_pin(source_pin):
+    cache, pin, _ = source_pin
+    pin["files"]["usr/bin/tool"] = "0" * 64
+    with pytest.raises(ValueError, match="differs from the reviewed pin"):
+        vpn.build_source(cache, "tool", pin, "arm64")
+    assert not list(cache.glob("source-*/*.deb"))
+
+
+def test_source_gate_rejects_unexpected_payload(source_pin, tmp_path):
+    cache, pin, _ = source_pin
+    deb = vpn.build_source(cache, "tool", pin, "arm64")
+    root = tmp_path / "extracted"
+    subprocess.run(["dpkg-deb", "-R", str(deb), str(root)], check=True)
+    (root / "usr/bin/extra").write_bytes(b"smuggled")
+    subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), str(deb)],
+                   check=True, capture_output=True)
+    with pytest.raises(ValueError, match="differs from the source layout"):
+        vpn.verify_source_deb(deb, pin)
 
 
 @pytest.mark.parametrize(("change", "error"), [

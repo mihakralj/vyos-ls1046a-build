@@ -43,10 +43,16 @@ def build_vpn_inputs(debs, pins):
         control.parent.mkdir(parents=True)
         control.write_text(f"Package: {name}\nVersion: {pin['version']}\nArchitecture: {arch}\n"
                            "Maintainer: test <test@local>\nDescription: test\n")
+        if layout := pin.get("source"):
+            for rel in (*layout["binaries"], *layout["install"]):
+                (source / rel).parent.mkdir(parents=True, exist_ok=True)
+                (source / rel).write_bytes(rel.encode())
+            pin["files"] = {rel: hashlib.sha256(rel.encode()).hexdigest() for rel in pin["files"]}
         dest = debs / f"{name}_{pin['version']}_{arch}.deb"
         subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(source), str(dest)],
                        check=True, capture_output=True)
-        pin.update(sha256=hashlib.sha256(dest.read_bytes()).hexdigest(), size=dest.stat().st_size)
+        if "source" not in pin:
+            pin.update(sha256=hashlib.sha256(dest.read_bytes()).hexdigest(), size=dest.stat().st_size)
 
 
 def required_gate_with_vpn_fixtures(tmp_path, debs):

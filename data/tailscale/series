@@ -1,0 +1,3 @@
+# Patches applied in order to the pinned Tailscale commit (data/vpn-packages.json).
+# Generate each with `git format-patch` against that commit; bump the pin's
+# "+frontierN" version and refresh its "files" hashes whenever this series changes.

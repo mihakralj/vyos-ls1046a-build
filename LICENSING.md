@@ -91,6 +91,13 @@ invent copyright holders or assign licenses merely to make the scan pass.
   imported tests and firmware analysis. Those facts alone neither prove nor
   disprove the Kconfig claim; review the actual development record before
   repeating it as a legal conclusion.
+- The kernel ML-KEM-768 library
+  ([mlkem.c](kernel/common/files/lib/crypto/mlkem.c)) is `GPL-2.0-only`. Its
+  lattice arithmetic is ported from the
+  [pq-crystals reference](https://github.com/pq-crystals/kyber) (commit
+  `3edd5af5`, dedicated to the public domain under CC0 or Apache-2.0), and its
+  Keccak-f[1600] round comes from the kernel's `GPL-2.0-or-later` SHA-3 code.
+  The file header records both sources.
 - Review contributor and employer rights, existing file-level grants, imported
   patches, the UAPI, firmware-derived material and the binary artifacts above.
   Git authorship, a sign-off, or a license identifier alone does not establish
@@ -155,10 +162,13 @@ explicitly marked incomplete; it cannot establish compliance for the full ISO.
 ### Stock VPN packages
 
 The [ARM64 package pins](data/vpn-packages.json) identify the exact vendor
-DEBs. Both upstream projects are BSD-3-Clause. The image retains Headscale's
-packaged copyright file and supplies Tailscale's license from the pinned
-source revision because its DEB omits a notice file. Both are verified in the
-image. The [Tailscale dependency inventory](https://github.com/tailscale/tailscale/blob/bd219a1824803eebe7d61aa7454d94c684f2d22d/licenses/tailscale.md)
+Headscale DEB and the Tailscale source commit, toolchain and
+[patch series](data/tailscale/series) the build uses. Both upstream projects
+are BSD-3-Clause; the Frontier Tailscale patches inherit that license. The
+image retains Headscale's packaged copyright file, and the source-built
+Tailscale package ships upstream's `LICENSE` (as `copyright`), `PATENTS` and
+dependency inventory. The license and patent grant are verified in the image.
+The [Tailscale dependency inventory](https://github.com/tailscale/tailscale/blob/bd219a1824803eebe7d61aa7454d94c684f2d22d/licenses/tailscale.md)
 and the [Headscale release](https://github.com/juanfont/headscale/releases/tag/v0.29.9)
 are starting points for reviewing the bundled dependency terms and notices,
 not proof that redistribution of the full image is cleared.
