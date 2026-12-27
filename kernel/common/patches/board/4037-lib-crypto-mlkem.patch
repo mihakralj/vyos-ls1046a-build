@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Miha Kralj <miha.kralj@outlook.com>
+Date: Sun, 27 Dec 2026 21:22:25 +0000
+Subject: [PATCH] lib/crypto: build ML-KEM-768 library and KUnit suite
+
+Wire the plain-tracked lib/crypto/mlkem.c (FIPS 203 ML-KEM-768 with a
+private Keccak/SHAKE sponge) into the build as the hidden tristate
+CRYPTO_LIB_MLKEM, and add CRYPTO_LIB_MLKEM_KUNIT_TEST, which selects it.
+Tailscale's hybrid Noise handshake (IKhfs+psk2, X25519 + ML-KEM-768)
+needs this in wireguard.ko; nothing selects the library yet outside the
+test. The private sponge keeps the library independent of the upstream
+CRYPTO_LIB_SHA3 so a built-in wireguard.ko works on both channels.
+
+Patch-Name: 4037-lib-crypto-mlkem.patch
+Upstream-Status: Inappropriate [Tailscale hybrid handshake in wireguard.ko]
+Risk-Tier: B
+---
+ lib/crypto/Kconfig        | 6 ++++++
+ lib/crypto/Makefile       | 5 +++++
+ lib/crypto/tests/Kconfig  | 9 +++++++++
+ lib/crypto/tests/Makefile | 1 +
+ 4 files changed, 21 insertions(+)
+
+diff --git a/lib/crypto/Kconfig b/lib/crypto/Kconfig
+index 4644dee78..8245effff 100644
+--- a/lib/crypto/Kconfig
++++ b/lib/crypto/Kconfig
+@@ -172,6 +172,12 @@ config CRYPTO_LIB_MLDSA
+ 	  The ML-DSA library functions.  Select this if your module uses any of
+ 	  the functions from <crypto/mldsa.h>.
+ 
++config CRYPTO_LIB_MLKEM
++	tristate
++	help
++	  The ML-KEM-768 library functions.  Select this if your module uses
++	  any of the functions from <crypto/mlkem.h>.
++
+ config CRYPTO_LIB_NH
+ 	tristate
+ 	help
+diff --git a/lib/crypto/Makefile b/lib/crypto/Makefile
+index 713622309..14b51a7b2 100644
+--- a/lib/crypto/Makefile
++++ b/lib/crypto/Makefile
+@@ -208,6 +208,11 @@ libmldsa-y := mldsa.o
+ 
+ ################################################################################
+ 
++obj-$(CONFIG_CRYPTO_LIB_MLKEM) += libmlkem.o
++libmlkem-y := mlkem.o
++
++################################################################################
++
+ obj-$(CONFIG_CRYPTO_LIB_NH) += libnh.o
+ libnh-y := nh.o
+ ifeq ($(CONFIG_CRYPTO_LIB_NH_ARCH),y)
+diff --git a/lib/crypto/tests/Kconfig b/lib/crypto/tests/Kconfig
+index 67026ef1e..c3ea07160 100644
+--- a/lib/crypto/tests/Kconfig
++++ b/lib/crypto/tests/Kconfig
+@@ -87,6 +87,15 @@ config CRYPTO_LIB_MLDSA_KUNIT_TEST
+ 	help
+ 	  KUnit tests for the ML-DSA digital signature algorithm.
+ 
++config CRYPTO_LIB_MLKEM_KUNIT_TEST
++	tristate "KUnit tests for ML-KEM-768" if !KUNIT_ALL_TESTS
++	depends on KUNIT
++	default KUNIT_ALL_TESTS
++	select CRYPTO_LIB_MLKEM
++	help
++	  KUnit tests for the ML-KEM-768 key encapsulation library and its
++	  SHA-3 and SHAKE sponge, including the C2SP CCTV accumulated vectors.
++
+ config CRYPTO_LIB_NH_KUNIT_TEST
+ 	tristate "KUnit tests for NH" if !KUNIT_ALL_TESTS
+ 	depends on KUNIT && CRYPTO_LIB_NH
+diff --git a/lib/crypto/tests/Makefile b/lib/crypto/tests/Makefile
+index f639d76a8..760b104c3 100644
+--- a/lib/crypto/tests/Makefile
++++ b/lib/crypto/tests/Makefile
+@@ -10,6 +10,7 @@ obj-$(CONFIG_CRYPTO_LIB_CURVE25519_KUNIT_TEST) += curve25519_kunit.o
+ obj-$(CONFIG_CRYPTO_LIB_GHASH_KUNIT_TEST) += ghash_kunit.o
+ obj-$(CONFIG_CRYPTO_LIB_MD5_KUNIT_TEST) += md5_kunit.o
+ obj-$(CONFIG_CRYPTO_LIB_MLDSA_KUNIT_TEST) += mldsa_kunit.o
++obj-$(CONFIG_CRYPTO_LIB_MLKEM_KUNIT_TEST) += mlkem_kunit.o
+ obj-$(CONFIG_CRYPTO_LIB_NH_KUNIT_TEST) += nh_kunit.o
+ obj-$(CONFIG_CRYPTO_LIB_POLY1305_KUNIT_TEST) += poly1305_kunit.o
+ obj-$(CONFIG_CRYPTO_LIB_POLYVAL_KUNIT_TEST) += polyval_kunit.o

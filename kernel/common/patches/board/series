@@ -171,3 +171,8 @@
 
 # Upstream-Status: Inappropriate | Risk-Tier: B
 4036-xfrm-flowtable-fwd-policy-check.patch
+
+# lib/crypto: ML-KEM-768 (FIPS 203) library for the Tailscale hybrid Noise
+# handshake in wireguard.ko. The source lives in kernel/common/files/.
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4037-lib-crypto-mlkem.patch
