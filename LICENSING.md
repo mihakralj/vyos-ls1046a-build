@@ -166,8 +166,10 @@ Headscale DEB and the Tailscale source commit, toolchain and
 [patch series](data/tailscale/series) the build uses. Both upstream projects
 are BSD-3-Clause; the Frontier Tailscale patches inherit that license. The
 image retains Headscale's packaged copyright file, and the source-built
-Tailscale package ships upstream's `LICENSE` (as `copyright`), `PATENTS` and
-dependency inventory. The license and patent grant are verified in the image.
+Tailscale package ships upstream's `LICENSE` (as `copyright`), `PATENTS` (as
+`copyright.PATENTS`) and dependency inventory (as `copyright.licenses.md`),
+named so VyOS's rootfs excludes, which keep only `copyright*` and `README*`
+under `/usr/share/doc`, retain them. All three are verified in the image.
 The [Tailscale dependency inventory](https://github.com/tailscale/tailscale/blob/bd219a1824803eebe7d61aa7454d94c684f2d22d/licenses/tailscale.md)
 and the [Headscale release](https://github.com/juanfont/headscale/releases/tag/v0.29.9)
 are starting points for reviewing the bundled dependency terms and notices,
