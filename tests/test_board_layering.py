@@ -7,6 +7,9 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+from _vpn_package_fixtures import write_vpn_rootfs
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -33,6 +36,7 @@ def test_ls1046a_board_env_matches_defaults():
     assert tuple(env["REQUIRED_ROOTFS_FILES"].split()) == mod.REQUIRED_ROOTFS_FILES
 
 
+@pytest.mark.host
 def test_synthetic_second_board_overrides_manifest_requirements(tmp_path: Path, monkeypatch):
     mod = _load_verifier()
     if hasattr(mod, "staged_package_versions"):
@@ -84,6 +88,9 @@ def test_synthetic_second_board_overrides_manifest_requirements(tmp_path: Path, 
         stanzas.append(f"Package: {pkg}\nStatus: install ok installed\nVersion: {ver}\n")
     stanzas.append("Package: linux-image-7.4.0-vyos\nStatus: install ok installed\nVersion: 7.4.0-1\n")
     (rootfs / "var/lib/dpkg/status").write_text("\n".join(stanzas), encoding="utf-8")
+    pins = mod.ci_vpn_packages.load_pins()
+    write_vpn_rootfs(rootfs, pins)
+    monkeypatch.setattr(mod.ci_vpn_packages, "load_pins", lambda: pins)
 
     out_dir = tmp_path / "out"
     rc = mod.main(

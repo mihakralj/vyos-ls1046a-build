@@ -152,6 +152,17 @@ release. The present build is not yet a complete source-bundle pipeline:
 The first planned bundle is limited to kernel and vyos-1x inputs and must be
 explicitly marked incomplete; it cannot establish compliance for the full ISO.
 
+### Stock VPN packages
+
+The [ARM64 package pins](data/vpn-packages.json) identify the exact vendor
+DEBs. Both upstream projects are BSD-3-Clause. The image retains Headscale's
+packaged copyright file and supplies Tailscale's license from the pinned
+source revision because its DEB omits a notice file. Both are verified in the
+image. The [Tailscale dependency inventory](https://github.com/tailscale/tailscale/blob/bd219a1824803eebe7d61aa7454d94c684f2d22d/licenses/tailscale.md)
+and the [Headscale release](https://github.com/juanfont/headscale/releases/tag/v0.29.9)
+are starting points for reviewing the bundled dependency terms and notices,
+not proof that redistribution of the full image is cleared.
+
 ## Contributions
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the Developer Certificate of Origin

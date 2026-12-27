@@ -38,6 +38,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_crypto_inventory  # noqa: E402
+import ci_vpn_packages  # noqa: E402
 
 
 # Modules referenced in upstream VyOS conf_mode handlers that belong solely to
@@ -548,7 +549,9 @@ def _vyos1x_revision(workspace: Path) -> Dict[str, object]:
     return info
 
 
-def extract_from_iso(iso_path: Path, work_dir: Path) -> Tuple[str, Set[str], str, Path]:
+def extract_from_iso(
+    iso_path: Path, work_dir: Path, vpn_pins: ci_vpn_packages.Pins
+) -> Tuple[str, Set[str], str, Path, Path]:
     """Extract squashfs dpkg/status, file listing, modules.builtin, and handlers."""
     sqfs = work_dir / "filesystem.squashfs"
     subprocess.run(
@@ -582,7 +585,7 @@ def extract_from_iso(iso_path: Path, work_dir: Path) -> Tuple[str, Set[str], str
         if line.strip() and line.strip() != "squashfs-root"
     }
 
-    # Extract only the small files we need (dpkg status, modules.builtin, conf_mode/*.py, crypto configs)
+    # Extract only the files needed for manifest checks.
     extract_dir = work_dir / "extracted"
     targets = ["var/lib/dpkg/status", "usr/libexec/vyos/conf_mode"]
     builtin_targets: List[str] = []
@@ -593,6 +596,7 @@ def extract_from_iso(iso_path: Path, work_dir: Path) -> Tuple[str, Set[str], str
     for extra_rel in ci_crypto_inventory.EXTRA_ISO_EXTRACT_PATHS:
         if extra_rel in rootfs_files:
             targets.append(extra_rel)
+    targets.extend(sorted(ci_vpn_packages.iso_targets(vpn_pins) & rootfs_files))
 
     subprocess.run(
         ["unsquashfs", "-f", "-d", str(extract_dir), str(sqfs), *targets],
@@ -699,8 +703,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     work_dir = Path(tempfile.mkdtemp(prefix="iso-verify."))
     try:
+        vpn_pins = ci_vpn_packages.load_pins()
         if args.iso:
-            dpkg_text, rootfs_files, builtin_text, handlers_dir, inspect_root = extract_from_iso(args.iso, work_dir)
+            dpkg_text, rootfs_files, builtin_text, handlers_dir, inspect_root = extract_from_iso(
+                args.iso, work_dir, vpn_pins
+            )
         else:
             dpkg_text, rootfs_files, builtin_text, handlers_dir, inspect_root = extract_from_rootfs_dir(args.rootfs_dir)
 
@@ -725,6 +732,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             installed_pkgs, rootfs_files, inspect_root, is_rolling=False
         )
         errors += crypto_errors
+        vpn_inventory, vpn_errors = ci_vpn_packages.verify_installed(
+            dpkg_text, rootfs_files, inspect_root, vpn_pins
+        )
+        errors += vpn_errors
         audit_report["error_count"] = len(errors)
         audit_report["feed_package_candidates"] = feed_pins
         # Write artifacts alongside the ISO (even on failure, for forensics)
@@ -742,6 +753,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             k: installed_pkgs.get(k)
             for k in (
                 "vyos-1x",
+                "tailscale",
+                "headscale",
                 "vpp",
                 "strongswan",
                 "frr",
@@ -810,6 +823,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "key_packages": key_pkgs,
             "installed_packages": installed_pkgs,
             "crypto_inventory": crypto_inventory,
+            "vpn_packages": vpn_inventory,
             "audit": audit_report,
         }
         manifest_path = args.out_dir / f"{args.prefix}.release-manifest.json"

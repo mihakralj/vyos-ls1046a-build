@@ -70,4 +70,5 @@ if [ "$missing" -ne 0 ]; then
   echo "::error::FATAL: T-OA-B1 required-package gate failed — refusing to build an incomplete ISO" >&2
   exit 1
 fi
-echo "### T-OA-B1 required-package gate PASSED (${#REQUIRED_SPECS[@]} packages verified)"
+python3 "$(dirname "${BASH_SOURCE[0]}")/ci_vpn_packages.py" check "$PKG_DIR"
+echo "### T-OA-B1 required-package gate PASSED (${#REQUIRED_SPECS[@]} local packages plus stock VPN packages)"

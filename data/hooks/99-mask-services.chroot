@@ -6,6 +6,12 @@
 #
 #   so this is the belt-and-braces removal of the SysV side.
 rm -f /etc/init.d/kexec-load /etc/init.d/kexec
+
+# Vendor postinst scripts enable these units; leave the stock packages dormant.
+vpn_units=(tailscaled.service tailscale-wait-online.service tailscale-online.target headscale.service)
+systemctl --root=/ disable "${vpn_units[@]}" || exit 1
+systemctl --root=/ mask "${vpn_units[@]}" || exit 1
+
 # ACPI daemon is useless on ARM64/DeviceTree platforms
 ln -sf /dev/null /etc/systemd/system/acpid.service
 ln -sf /dev/null /etc/systemd/system/acpid.socket

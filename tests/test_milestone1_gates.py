@@ -16,12 +16,14 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
+from _vpn_package_fixtures import required_gate_with_vpn_fixtures, write_vpn_rootfs
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -198,11 +200,21 @@ def _make_complete_rootfs(root: Path, kver: str = "7.4.0-rc6-1-vyos") -> None:
     )
 
 
-def test_iso_manifest_gate_rejects_unreviewed_feed_version(tmp_path, iso_manifest_module):
+@pytest.fixture
+def complete_rootfs(tmp_path, iso_manifest_module, monkeypatch):
+    root = tmp_path / "rootfs"
+    _make_complete_rootfs(root)
+    vpn = iso_manifest_module.ci_vpn_packages
+    pins = vpn.load_pins()
+    write_vpn_rootfs(root, pins)
+    monkeypatch.setattr(vpn, "load_pins", lambda: pins)
+    return root
+
+
+def test_iso_manifest_gate_rejects_unreviewed_feed_version(tmp_path, iso_manifest_module, complete_rootfs):
     mod = iso_manifest_module
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(status_p.read_text().replace(FEED_VERSIONS["vpp"], "25.10.0-99"))
     assert mod.main(["--rootfs-dir", str(rootfs), "--out-dir", str(out),
@@ -221,11 +233,10 @@ def test_iso_manifest_gate_rejects_unreviewed_feed_version(tmp_path, iso_manifes
 
 
 @pytest.mark.host
-def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, iso_manifest_module, monkeypatch):
+def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, iso_manifest_module, complete_rootfs, monkeypatch):
     mod = iso_manifest_module
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
     monkeypatch.setenv("GITHUB_REF_NAME", "trixie")
 
     rc = mod.main([
@@ -241,6 +252,8 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, iso_manifest_module,
     manifest = json.loads((out / "vyos-test-arm64.release-manifest.json").read_text())
     assert manifest["kernel_release"] == "7.4.0-rc6-1-vyos"
     assert manifest["audit"]["error_count"] == 0
+    assert manifest["key_packages"]["headscale"]
+    assert manifest["vpn_packages"]["tailscale"]["architecture"] == "arm64"
     assert manifest["audit"]["feed_package_candidates"] == FEED_VERSIONS
     assert manifest["source_branch"] == "trixie"
     assert manifest["build_profile"] == {"kunit": True, "kasan": False}
@@ -254,13 +267,44 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, iso_manifest_module,
     assert (out / "vyos-test-arm64.dpkg-status").is_file()
 
 
+@pytest.mark.host
+def test_iso_manifest_gate_rejects_missing_vpn_package(tmp_path, iso_manifest_module, complete_rootfs, capsys):
+    status = complete_rootfs / "var/lib/dpkg/status"
+    status.write_text("\n\n".join(
+        stanza for stanza in status.read_text().split("\n\n")
+        if not stanza.startswith("Package: headscale\n")
+    ))
+    assert iso_manifest_module.main([
+        "--rootfs-dir", str(complete_rootfs), "--out-dir", str(tmp_path / "out"),
+        "--prefix", "no-headscale", "--workspace", str(REPO_ROOT),
+    ]) == 1
+    assert "headscale: expected one dpkg stanza, found 0" in capsys.readouterr().err
+
+
+@pytest.mark.host
+@pytest.mark.skipif(not all(shutil.which(tool) for tool in ("mksquashfs", "xorriso", "unsquashfs")),
+                    reason="ISO and squashfs tools are required")
+def test_iso_manifest_extracts_vpn_payload_and_masks(tmp_path, iso_manifest_module, complete_rootfs):
+    live = tmp_path / "iso-root/live"
+    live.mkdir(parents=True)
+    subprocess.run(["mksquashfs", str(complete_rootfs), str(live / "filesystem.squashfs"),
+                    "-noappend", "-processors", "1"], check=True, capture_output=True)
+    iso = tmp_path / "test.iso"
+    subprocess.run(["xorriso", "-as", "mkisofs", "-o", str(iso), str(live.parent)],
+                   check=True, capture_output=True)
+    out = tmp_path / "out"
+    assert iso_manifest_module.main(["--iso", str(iso), "--out-dir", str(out), "--prefix", "vpn-iso",
+                                    "--workspace", str(REPO_ROOT)]) == 0
+    manifest = json.loads((out / "vpn-iso.release-manifest.json").read_text())
+    assert manifest["vpn_packages"]["headscale"]["masked_units"] == ["headscale.service"]
+
+
 def test_iso_manifest_records_and_verifies_locally_built_vpp(
-    tmp_path, iso_manifest_module, monkeypatch
+    tmp_path, iso_manifest_module, complete_rootfs, monkeypatch
 ):
     mod = iso_manifest_module
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
     status = rootfs / "var/lib/dpkg/status"
     status.write_text(status.read_text().replace(FEED_VERSIONS["vpp"], "26.10") +
                       "\nPackage: libvppinfra\nStatus: install ok installed\nVersion: 26.10\n"
@@ -291,11 +335,10 @@ def test_iso_manifest_records_and_verifies_locally_built_vpp(
     assert any("staged package 'vpp'" in error for error in manifest["audit"]["errors"])
 
 
-def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path, iso_manifest_module):
+def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path, iso_manifest_module, complete_rootfs):
     mod = iso_manifest_module
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     # Deliberately add a handler requiring an unshipped kmod and drop jool.ko
     (rootfs / "usr/libexec/vyos/conf_mode/custom_feat.py").write_text(
@@ -319,11 +362,10 @@ def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path, is
     assert "jool" in errs
 
 
-def test_iso_manifest_gate_rejects_legacy_ask_artifacts(tmp_path, iso_manifest_module):
+def test_iso_manifest_gate_rejects_legacy_ask_artifacts(tmp_path, iso_manifest_module, complete_rootfs):
     mod = iso_manifest_module
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(
@@ -353,11 +395,10 @@ def test_iso_manifest_gate_rejects_legacy_ask_artifacts(tmp_path, iso_manifest_m
     assert "etc/modules-load.d/ask.conf" in errs
 
 
-def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path, iso_manifest_module):
+def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path, iso_manifest_module, complete_rootfs):
     mod = iso_manifest_module
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(status_p.read_text().replace(STAGED_VERSIONS["strongswan"], "6.0.7-1+vyos0"))
@@ -375,11 +416,10 @@ def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path, iso_manif
     assert "6.0.7-1+vyos0" in errs
 
 
-def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path, iso_manifest_module):
+def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path, iso_manifest_module, complete_rootfs):
     mod = iso_manifest_module
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(status_p.read_text().replace("2.9+mcp1", "2.9"))
@@ -396,11 +436,10 @@ def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path, iso_mani
     assert "STOCK package 'vyos-http-api-tools'" in errs and "+mcp" in errs
 
 
-def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path, iso_manifest_module):
+def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path, iso_manifest_module, complete_rootfs):
     mod = iso_manifest_module
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(status_p.read_text().replace(STAGED_VERSIONS["openssh-server"], "1:9.2p1-2+deb12u10"))
@@ -447,10 +486,11 @@ def _build_dummy_deb(dest: Path, pkg: str, ver: str = "1.0-1") -> Path:
     return dest
 
 
+@pytest.mark.host
 def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path):
-    script = REPO_ROOT / "bin/ci-check-required-packages.sh"
     pkg_dir = tmp_path / "packages"
     pkg_dir.mkdir()
+    script = required_gate_with_vpn_fixtures(tmp_path, pkg_dir)
     required = {
         "linux-image": "linux-image-7.4.0-rc6-1-vyos_7.4.0-rc6-1_arm64.deb",
         "vyos-fdo-modules": "vyos-fdo-modules-7.4.0-rc6-1-vyos_2.1.0_arm64.deb",

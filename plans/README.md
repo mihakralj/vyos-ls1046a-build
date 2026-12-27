@@ -19,7 +19,7 @@ Live planning, operational, and reference documents for VyOS Frontier on the LS1
 | [`FDO-IPSEC-OFFLOAD-PLAN.md`](FDO-IPSEC-OFFLOAD-PLAN.md) | IPsec ESP acceleration via CAAM (`T-M6-4`): Tier 1 kernel crypto verification and Tier 2 FMan-to-CAAM fast-path staging. |
 | [`FDO-WIREGUARD-FASTPATH-PLAN.md`](FDO-WIREGUARD-FASTPATH-PLAN.md) | Active WireGuard fast-path plan (WGFP): remaining software-path checks, zero-skb stages P2b-2 through P5, and kill criteria. |
 | [`FDO-WIREGUARD-ACCELERATION-RESEARCH.md`](FDO-WIREGUARD-ACCELERATION-RESEARCH.md) | WireGuard acceleration research on Cortex-A72 and DPAA1: why ChaCha20-Poly1305 bypasses CAAM in favor of ARM64 NEON SIMD plus zero-skb forwarding. |
-| [`TAILSCALE-HEADSCALE-WGFP-PLAN.md`](TAILSCALE-HEADSCALE-WGFP-PLAN.md) | Tailscale (kernel WireGuard mode paired with WGFP) and Headscale control-server integration plan. |
+| [`TAILSCALE-HEADSCALE-WGFP-PLAN.md`](TAILSCALE-HEADSCALE-WGFP-PLAN.md) | Pinned, dormant stock packages first; independent client and server delivery on both channels. Co-location, kernel WireGuard and opt-in WGFP have separate gates. |
 | [`FDO-SILICON-TELEMETRY-PLAN.md`](FDO-SILICON-TELEMETRY-PLAN.md) | Silicon-native telemetry: IPFIX flow accounting from hardware ehash counters and sFlow sampling boundaries. |
 | [`FDO-SURICATA-OFFLOAD-PLAN.md`](FDO-SURICATA-OFFLOAD-PLAN.md) | Suricata IDS inspection paired with conditional FDO flow offload approval, revocation, and fail-safe bypass rules. |
 | [`CC-ACL-OFFLOAD-PLAN.md`](CC-ACL-OFFLOAD-PLAN.md) | Static ACL / ntuple / `tc-flower` hardware backend: settled ehash ntuple facts (`0194`) and open Phase 2 drop-ACL work. |
