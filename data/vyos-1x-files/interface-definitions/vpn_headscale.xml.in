@@ -1,0 +1,211 @@
+<?xml version="1.0"?>
+<interfaceDefinition>
+  <node name="vpn">
+    <children>
+      <node name="headscale" owner="${vyos_conf_scripts_dir}/vpn_headscale.py">
+        <properties>
+          <help>Headscale coordination server (stock headscale)</help>
+          <priority>900</priority>
+        </properties>
+        <children>
+          #include <include/generic-disable-node.xml.i>
+          <leafNode name="server-url">
+            <properties>
+              <help>Public URL clients use to reach this server</help>
+              <valueHelp>
+                <format>url</format>
+                <description>https:// URL without path (e.g. https://hs.example.net)</description>
+              </valueHelp>
+              <constraint>
+                <regex>https://[^\s@?#/]+/?</regex>
+              </constraint>
+              <constraintErrorMessage>Server URL must be an https:// URL without path</constraintErrorMessage>
+            </properties>
+          </leafNode>
+          #include <include/listen-address-single.xml.i>
+          <leafNode name="port">
+            <properties>
+              <help>TCP port for the control, DERP and HTTP API listener</help>
+              <valueHelp>
+                <format>u32:1-65535</format>
+                <description>Numeric IP port</description>
+              </valueHelp>
+              <constraint>
+                <validator name="numeric" argument="--range 1-65535"/>
+              </constraint>
+              <constraintErrorMessage>Port number must be in range 1 to 65535</constraintErrorMessage>
+            </properties>
+            <defaultValue>443</defaultValue>
+          </leafNode>
+          <node name="tls">
+            <properties>
+              <help>TLS termination (exactly one of certificate or trusted-proxy)</help>
+            </properties>
+            <children>
+              #include <include/pki/certificate.xml.i>
+              <leafNode name="trusted-proxy">
+                <properties>
+                  <help>Terminating reverse proxy that forwards plain HTTP to this server</help>
+                  <valueHelp>
+                    <format>ipv4net</format>
+                    <description>IPv4 prefix of the trusted proxy</description>
+                  </valueHelp>
+                  <valueHelp>
+                    <format>ipv6net</format>
+                    <description>IPv6 prefix of the trusted proxy</description>
+                  </valueHelp>
+                  <constraint>
+                    <validator name="ip-prefix"/>
+                    <validator name="ip-host"/>
+                  </constraint>
+                  <multi/>
+                </properties>
+              </leafNode>
+            </children>
+          </node>
+          <node name="prefix">
+            <properties>
+              <help>Tailnet address ranges</help>
+            </properties>
+            <children>
+              <leafNode name="ipv4">
+                <properties>
+                  <help>IPv4 range for tailnet nodes</help>
+                  <valueHelp>
+                    <format>ipv4net</format>
+                    <description>Prefix within 100.64.0.0/10</description>
+                  </valueHelp>
+                  <constraint>
+                    <validator name="ipv4-prefix"/>
+                  </constraint>
+                </properties>
+                <defaultValue>100.64.0.0/10</defaultValue>
+              </leafNode>
+              <leafNode name="ipv6">
+                <properties>
+                  <help>IPv6 range for tailnet nodes</help>
+                  <valueHelp>
+                    <format>ipv6net</format>
+                    <description>Prefix within fd7a:115c:a1e0::/48</description>
+                  </valueHelp>
+                  <constraint>
+                    <validator name="ipv6-prefix"/>
+                  </constraint>
+                </properties>
+                <defaultValue>fd7a:115c:a1e0::/48</defaultValue>
+              </leafNode>
+            </children>
+          </node>
+          <node name="policy">
+            <properties>
+              <help>Tailnet access policy (default: deny all)</help>
+            </properties>
+            <children>
+              <leafNode name="file">
+                <properties>
+                  <help>HuJSON policy file</help>
+                  <valueHelp>
+                    <format>filename</format>
+                    <description>Absolute path, e.g. /config/headscale-policy.hujson</description>
+                  </valueHelp>
+                  <constraint>
+                    <regex>/[^\s]+</regex>
+                  </constraint>
+                  <constraintErrorMessage>Policy file must be an absolute path</constraintErrorMessage>
+                </properties>
+              </leafNode>
+            </children>
+          </node>
+          <node name="dns">
+            <properties>
+              <help>DNS settings pushed to tailnet nodes</help>
+            </properties>
+            <children>
+              <leafNode name="base-domain">
+                <properties>
+                  <help>MagicDNS base domain (enables MagicDNS)</help>
+                  <valueHelp>
+                    <format>txt</format>
+                    <description>Domain that must not contain the server-url host</description>
+                  </valueHelp>
+                  <constraint>
+                    <validator name="fqdn"/>
+                  </constraint>
+                </properties>
+              </leafNode>
+              <leafNode name="nameserver">
+                <properties>
+                  <help>Global resolver pushed to nodes (overrides their local DNS)</help>
+                  <valueHelp>
+                    <format>ipv4</format>
+                    <description>IPv4 resolver address</description>
+                  </valueHelp>
+                  <valueHelp>
+                    <format>ipv6</format>
+                    <description>IPv6 resolver address</description>
+                  </valueHelp>
+                  <constraint>
+                    <validator name="ip-address"/>
+                  </constraint>
+                  <multi/>
+                </properties>
+              </leafNode>
+            </children>
+          </node>
+          <node name="derp">
+            <properties>
+              <help>DERP relay map (embedded server, remote maps, or both)</help>
+            </properties>
+            <children>
+              <node name="server">
+                <properties>
+                  <help>Run the embedded DERP relay with client verification and STUN</help>
+                </properties>
+                <children>
+                  <leafNode name="region-id">
+                    <properties>
+                      <help>DERP region ID of the embedded relay (default 999)</help>
+                      <valueHelp>
+                        <format>u32:900-999</format>
+                        <description>Custom DERP region ID</description>
+                      </valueHelp>
+                      <constraint>
+                        <validator name="numeric" argument="--range 900-999"/>
+                      </constraint>
+                    </properties>
+                  </leafNode>
+                  <leafNode name="stun-port">
+                    <properties>
+                      <help>UDP port for STUN (default 3478)</help>
+                      <valueHelp>
+                        <format>u32:1-65535</format>
+                        <description>Numeric IP port</description>
+                      </valueHelp>
+                      <constraint>
+                        <validator name="numeric" argument="--range 1-65535"/>
+                      </constraint>
+                    </properties>
+                  </leafNode>
+                </children>
+              </node>
+              <leafNode name="map-url">
+                <properties>
+                  <help>Remote DERP map to merge (fetched at start and every 3 hours)</help>
+                  <valueHelp>
+                    <format>url</format>
+                    <description>https:// URL of a DERP map JSON document</description>
+                  </valueHelp>
+                  <constraint>
+                    <regex>https://[^\s@?#]+</regex>
+                  </constraint>
+                  <constraintErrorMessage>DERP map URL must be an https:// URL</constraintErrorMessage>
+                  <multi/>
+                </properties>
+              </leafNode>
+            </children>
+          </node>
+        </children>
+      </node>
+    </children>
+  </node>
+</interfaceDefinition>

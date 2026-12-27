@@ -1,8 +1,12 @@
 # Tailscale and Headscale on VyOS Frontier
 
 **Status: Phase 0 review and Phase 2A packaging implemented; Phase 2B client
-CLI implemented in the vyos-1x overlay, not yet validated on a DUT; exact ISOs
-not yet qualified.** Both pipelines ship the packages inert on `rolling`
+CLI and Phase 2C standalone Headscale implemented in the vyos-1x overlay, not
+yet validated on a DUT; Tailscale is built reproducibly from source with an
+empty patch series; Phase 3 has the kernel ML-KEM-768 library with KUnit
+vectors, but no hybrid handshake in `wireguard.ko`, kernel engine or WGFP code
+yet;
+exact ISOs not yet qualified.** Both pipelines ship the packages inert on `rolling`
 (Debian 12) and `trixie` (Debian 13). Nothing starts until `vpn tailscale` is
 committed.
 Keep one image per channel. The proposed default client is `vpn tailscale
@@ -53,12 +57,21 @@ for every qualification result.
 
 ### Reviewed package provenance
 
-- **Tailscale 1.106.6 ARM64** ([release source](https://github.com/tailscale/tailscale/tree/bd219a1824803eebe7d61aa7454d94c684f2d22d)):
-  verify the Bookworm and Trixie `InRelease` signatures against Tailscale's
-  release key fingerprint `2596A99EAAB33821893C0A79458CA832957F5868`, then verify
-  each signed `main/binary-arm64/Packages.gz` digest and the selected stanza's
-  filename, size and SHA-256. Both verified indices listed the same DEB digest.
-  v1.106.7 is a source review reference, not the available signed DEB pin.
+- **Tailscale 1.106.6, built from source** ([pinned commit](https://github.com/tailscale/tailscale/tree/bd219a1824803eebe7d61aa7454d94c684f2d22d)):
+  the kernel backend and WGFP need patches, so the vendor DEB is not used.
+  The vendor binaries come from Tailscale's Go fork and an internal release
+  repository and cannot be reproduced. [ci_vpn_packages.py](../bin/ci_vpn_packages.py)
+  fetches the pinned commit, applies [the patch series](../data/tailscale/series),
+  and builds `cmd/tailscale` and `cmd/tailscaled` with the pinned stock Go
+  toolchain (version, URL, size and SHA-256 in the pin; `GOTOOLCHAIN=local`,
+  `-mod=readonly` against upstream's `go.sum`, `GOSUMDB` on). It uses the
+  vendor's flags (`CGO_ENABLED=0`, `GOARM64=v8.0`, `-trimpath`, tags
+  `osusergo,netgo`) plus `-s -w` and version stamps. It packages upstream's
+  units, defaults, `LICENSE` and `PATENTS` in the vendor layout without its
+  maintainer scripts. Independent cold-cache builds are bit-identical; the
+  pinned `files` hashes are the reviewed output, and any drift fails the build.
+  Bump the `+frontierN` version and refresh `files` whenever the commit, toolchain
+  or series changes.
 - **Headscale 0.29.9 ARM64** ([release source](https://github.com/juanfont/headscale/tree/22e4ee9a40b2d2a2ed2c189c10465fbf2b197323)):
   the GitHub release asset digest and the same release's `checksums.txt` match
   the pinned asset. These are publisher evidence from one release, **not** an
@@ -66,13 +79,14 @@ for every qualification result.
 - Review changes to the URL, size, hash, Debian control fields, unit/install
   scripts, installed files and redistribution notices together. Tailscale
   depends on `iptables`; live-build disables recommended packages. Headscale
-  declares no package dependencies. The stock maintainer scripts can enable
-  the daemons, so install-time suppression alone does not make them dormant.
+  declares no package dependencies. Headscale's stock maintainer scripts can
+  enable the daemon, so install-time suppression alone does not make it dormant.
 - Verify upstream provenance **when updating pins**. Each build checks the
-  reviewed SHA-256, length and embedded Debian metadata, including on cache
-  hits; it neither trusts a freshly downloaded key/checksum nor resolves
-  versions against a moving index. If the release asset disappears, an intact
-  digest-matched cache can still build; otherwise fail, never substitute.
+  reviewed SHA-256, length and embedded Debian metadata (for Tailscale, the
+  rebuilt payload), including on cache hits; it neither trusts a freshly
+  downloaded key/checksum nor resolves versions against a moving index. If an
+  upstream asset disappears, an intact digest-matched cache can still build;
+  otherwise fail, never substitute.
 
 Phase 2 can ship without Phase 1. Phase 3 requires a working stock reference;
 Phase 4 requires the RX fix, stock reference, kernel backend and
@@ -125,25 +139,28 @@ enough. VLAN/PPPoE non-P6 frames already return to the stack.
 
 ### 2A: pinned packages only, no activation
 
-- [The picker](../bin/ci-pick-packages.sh) stages the vendor DEBs **after** the
-  recursive build and feed-archive sweep. The digest-keyed cache stays outside
-  the sweep; neither source may compete with the reviewed packages, even under
-  an alternate basename. The [required-package gate](../bin/ci-check-required-packages.sh)
-  and [ISO build](../bin/ci-build-iso.sh) check the selected bytes and exact
-  metadata; the ISO requests exact APT versions. No extra-packages fallback,
-  Go build, vendor APT feed or router-time download is needed.
+- [The package build](../bin/ci-build-packages.sh) builds the source-pinned
+  Tailscale DEB into a cache keyed on the pin, patch series and builder.
+  [The picker](../bin/ci-pick-packages.sh) stages it and the vendor Headscale
+  DEB **after** the recursive build and feed-archive sweep. Both caches stay
+  outside the sweep; neither source may compete with the reviewed packages,
+  even under an alternate basename. The [required-package gate](../bin/ci-check-required-packages.sh)
+  and [ISO build](../bin/ci-build-iso.sh) check the selected bytes (Headscale)
+  or rebuilt payload (Tailscale) and exact metadata; the ISO requests exact APT
+  versions. No extra-packages fallback, vendor APT feed or router-time
+  download is needed.
 - Live-build denies package start requests via `policy-rc.d`. The
   [final-chroot hook](../data/hooks/99-mask-services.chroot) removes enablement
   links and masks both daemons, `tailscale-wait-online.service` and
   `tailscale-online.target`. None belongs in
   [96-enable-services.chroot](../data/hooks/96-enable-services.chroot).
 - Upstream's `92-strip-symbols.chroot` strips every unstripped ELF in
-  `/usr/bin` and `/usr/sbin`, and the vendor Tailscale binaries are unstripped.
+  `/usr/bin` and `/usr/sbin`.
   [vyos-build-018](../data/vyos-build-018-strip-keep-pinned-packages.patch)
   excludes every file owned by the packages the picker lists in
   `/usr/share/vyos-frontier/strip-keep-packages`, and fails the build if one is
   not installed. Pinned payloads ship byte-for-byte and still pass `dpkg --verify`.
-  A future source-built package strips at compile time and keeps the same rule.
+  The source-built Tailscale strips at compile time and keeps the same rule.
 - The [post-ISO gate](../bin/ci-verify-iso-manifest.py) checks one installed
   stanza per package, exact version/architecture, binary and notice hashes,
   vendor units, final masks and absence of boot dependency links. Matching
@@ -242,6 +259,59 @@ configured remote DERP-map fetches happen before the listener and embedded DERP
 region are ready, and a failed fetch can abort startup. An offline deployment
 needs a verified non-empty local map or a tested embedded-only configuration
 without remote map URLs. Document expected service degradation otherwise.
+
+#### 2C implementation
+
+- Files: [vpn_headscale.xml.in](../data/vyos-1x-files/interface-definitions/vpn_headscale.xml.in),
+  [vpn-headscale.xml.in](../data/vyos-1x-files/op-mode-definitions/vpn-headscale.xml.in),
+  [vpn_headscale.py](../data/vyos-1x-files/src/conf_mode/vpn_headscale.py),
+  [op_mode/headscale.py](../data/vyos-1x-files/src/op_mode/headscale.py), the
+  lifecycle helper [vyos/headscale.py](../data/vyos-1x-files/python/vyos/headscale.py),
+  the unit drop-in
+  [override.conf](../data/vyos-1x-files/src/etc/systemd/system/headscale.service.d/override.conf),
+  the PKI dependency
+  [vyos-frontier.json](../data/vyos-1x-files/data/config-mode-dependencies/vyos-frontier.json)
+  with [090](../data/vyos-1x-090-pki-headscale-dependency.patch) (PKI `sync_search`).
+  Host tests: [tests/vpn_headscale.py](../tests/vpn_headscale.py), in the lead
+  gate; with `HEADSCALE_BIN` set they also run the pinned binary. CLI
+  smoketests: [test_vpn_headscale.py](../data/vyos-1x-files/smoketest/scripts/cli/test_vpn_headscale.py)
+  and [test_vpn_tailscale.py](../data/vyos-1x-files/smoketest/scripts/cli/test_vpn_tailscale.py).
+  On-DUT read-only checker: [testrig-vpn-stock.sh](../bin/testrig-vpn-stock.sh)
+  (`inert`, `configured`, `enrolled`, `reboot`).
+- `vpn headscale` commits at priority 900. The drop-in runs
+  `headscale -c /run/vyos-headscale/config.yaml serve` only when that file
+  exists and adds `ReadWritePaths=/config/headscale`. conf_mode renders the
+  configuration as JSON (valid YAML), and publishes config, policy and TLS
+  files `0640 root:headscale` in a `0750` run directory. State under
+  `/config/headscale` (SQLite WAL, noise and DERP keys) is `0700` and is
+  re-owned recursively by the numeric `headscale` UID on every apply.
+- A config or TLS change restarts; a policy-only change is first checked with
+  `headscale policy check` through the running server and then reloaded.
+  SIGHUP with an invalid policy only logs an error and keeps the old one, so the
+  check runs before publication. Any failure stops and re-masks the unit and
+  fails the commit. Disable or delete keeps users, nodes and keys.
+- Without `policy file` the default is `{"acls": []}`, which is deny-all in
+  0.29.9 (an empty or missing policy is allow-all); the commit warns. An empty
+  policy file is rejected. Editing the file is not a config change:
+  `restart headscale` checks and re-publishes it.
+- Deviations from the first-delivery table: no ACME (rejected in verify,
+  certbot needs the same port); `derp server region-id` is limited to
+  900–999; `trusted-proxy` hosts become `/32` or `/128` because 0.29.9 accepts
+  only prefixes, and `/0` is rejected. Metrics and debug are disabled. With TLS,
+  0.29.9 always opens remote gRPC; it is pinned to `127.0.0.1:50443`. A `derp
+  server` or at least one `derp map-url` is required, because an empty DERP
+  map aborts `serve`. `dns base-domain` must not contain the `server-url` host
+  (`isSafeServerURL`). Removed keys such as `randomize_client_port` are fatal
+  in 0.29.9 and are never rendered.
+- Op mode: `show vpn headscale [users|nodes]` (allow-listed fields; no machine,
+  node, disco or OIDC data), `restart headscale`, `add|delete vpn headscale
+  user`, `add vpn headscale node <auth-id> user <user>`, `delete vpn headscale
+  node <id>` and `generate vpn headscale preauth-key user <user> [reusable |
+  expiration <dur>]` (single-use, 1 h by default, shown once).
+- Still to verify on a DUT: the smoketests, systemd sandboxing with
+  `ReadWritePaths`, numeric ownership after an image copy, `users destroy` on a
+  user that still owns nodes, two-node deny-all and allow policies, and DERP
+  behind a trusted proxy.
 
 ### 2D: firewall, routing, DNS, subnets and exit nodes
 
@@ -358,19 +428,88 @@ can use supported handshakes without weakening policy. If SaaS retires support
 or the kernel cannot meet a required mode, stop here. Do not advertise support
 that the backend does not provide.
 
-Proposed home: a separate project fork (`mihakralj/tailscale`, subject to
-maintainer approval). Record the approved URL, immutable upstream base, patch
-series and release owner before offering `vpn tailscale backend kernel`.
+**Stock `wireguard.ko` cannot interoperate with current peers.** At the pinned
+commit, `peerUsesHybridHandshakes()` in `ipn/ipnlocal/node_backend.go` selects
+the hybrid handshake for every peer with capability `>= 152`, unless control
+sets `nodecap.DisableHybridHandshakes`. Upstream documents that attribute as a
+temporary rollout kill switch that will be deleted. The pinned
+`tailscale/wireguard-go` (`5d2f71d3`) implements
+`Noise_IKhfs+psk2_25519+MLKEM768_ChaChaPoly_BLAKE2s`:
+
+- The initiator generates an ephemeral ML-KEM-768 key pair and appends the
+  AEAD-sealed encapsulation key to the initiation (148 bytes plus 1184 plus 16).
+- The responder encapsulates to it, appends the sealed ciphertext to the
+  response (92 bytes plus 1088 plus 16) and mixes the KEM shared secret into
+  the chain key after the ephemeral-ephemeral DH.
+- Retried handshakes set bit 31 of the type field.
+- Both sides require `HasKEM` to equal the per-peer hybrid flag; there is no
+  fallback in either direction.
+
+In-tree `wireguard.ko` rejects the larger messages and the retry bit, so it
+interoperates only after a downgrade, which this plan forbids (Phase 0).
+Transport messages are unchanged: type 4, the same header, ChaCha20-Poly1305
+keys from `KDF2` of the final chain key, and the same counter and replay
+window.
+
+**Preferred: hybrid handshake in `wireguard.ko`, no `wireguard-go`.**
+
+- Kernel crypto (done): `CRYPTO_LIB_MLKEM` (patch 4036, source in
+  `kernel/common/files/lib/crypto/mlkem.c` and `include/crypto/mlkem.h`) is
+  ML-KEM-768 per FIPS 203, ported from the pq-crystals reference, with the
+  section 7.2 encapsulation-key modulus check and the section 7.3
+  decapsulation-key hash check. Keccak-f[1600], SHAKE128/256 and
+  SHA3-256/512 are private to the file. 6.18's `crypto/sha3_generic.c` has no
+  SHAKE XOF, and `CONFIG_CRYPTO_SHA3=m` cannot serve a built-in WireGuard, so
+  the library does not depend on it. The polynomial workspace is one heap
+  allocation freed with `kfree_sensitive`; every API may sleep. The hidden
+  tristate is selected only by `CRYPTO_LIB_MLKEM_KUNIT_TEST` until WireGuard
+  selects it. KUnit suite `mlkem768`: FIPS 202 SHA-3/SHAKE vectors, split
+  absorb/squeeze, the C2SP CCTV accumulated test at 100 and 10,000 iterations
+  (the values Go's `crypto/mlkem` checks), ek modulus boundary, implicit
+  rejection and the dk hash check. It runs in KUnit debug ISOs.
+- `messages.h`, `noise.c`, `cookie.c` and `receive.c`: hybrid initiation and
+  response formats and sizes, the IKhfs chain-key schedule, MAC1/MAC2 over the
+  longer messages, masking the retry bit on receive, and setting it on
+  retransmitted initiations.
+- Netlink: a per-peer hybrid flag (new `WGPEER_A_FLAGS` bit or attribute) set
+  by `tailscaled` from the peer capability; classic peers keep the classic
+  handshake.
+- Interop vectors generated from the pinned `wireguard-go` in both directions
+  (hybrid and classic, initiator and responder, retry, cookie under load),
+  re-run on every Tailscale pin bump, because the construction is
+  Tailscale-specific and not standardized.
+- `tailscaled`: a kernel engine that replaces the `wireguard-go` device in
+  `wgengine`. It configures peers over netlink, reports handshake state from
+  netlink, relays DERP and peer-relay traffic through loopback endpoints, and
+  shares the UDP port with DISCO and STUN as described below. The
+  retry-over-DERP mirroring becomes a loopback copy of retried initiations.
+
+**Fallback: split handshake and data path.** `wireguard-go` keeps only the
+handshake; a new netlink operation installs, rotates and expires per-peer
+session keypairs, and the kernel carries transport data only. Use it if the
+kernel ML-KEM port fails review or performance.
+
+Both designs are new kernel work in `drivers/net/wireguard/` under the kernel
+patch rules, the Qdrant gate and independent review. Without one of them,
+Phase 3 stops at stock. Re-check this section whenever the pin moves.
+
+Home: the [in-repo patch series](../data/tailscale/series) applied to the
+pinned upstream commit, built by the existing package pipeline (a
+`mihakralj/tailscale` fork remains an option, subject to maintainer approval).
+Record the immutable upstream base, patch series and release owner before
+offering `vpn tailscale backend kernel`.
 Review upstream weekly, rebase onto each supported stable release, triage
 security fixes within 24 hours and qualify critical fixes within 72 hours or
-withdraw the experiment. Install the prototype separately from the stock
-client/daemon pair; run only one pair at a time. No owner, no kernel option.
+withdraw the experiment. The kernel backend ships in the same source-built
+client/daemon pair as a runtime option; the stock `wireguard-go` engine stays
+the default. No owner, no kernel option.
 
-The current package pipeline does not provision this Go build. Pin a compatible
-ARM64 toolchain by version and SHA-256, set `GOTOOLCHAIN=local`, verify `go.sum`
-and key a separate cache on channel, arch, toolchain, source, patches, modules
-and feature tags. Test the full build first. Only trim features after testing
-the exact shipped client/daemon pair; do not remove `netstack` on a size estimate.
+The package pipeline provisions this Go build (see
+[provenance](#reviewed-package-provenance)): a pinned ARM64 stock toolchain,
+`GOTOOLCHAIN=local`, verified `go.sum`, and a cache keyed on arch, toolchain,
+source, patches and feature tags. Test the full build first. Only trim features
+after testing the exact shipped client/daemon pair; do not remove `netstack` on
+a size estimate.
 
 | Boundary | Prototype obligation and stop condition |
 | --- | --- |
