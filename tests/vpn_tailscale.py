@@ -231,7 +231,8 @@ def test_schema_drop_in_and_support_bundle_contract(ts):
     for action in ('restart', 'execute_login', 'execute_logout'):
         assert f'sudo ${{vyos_op_scripts_dir}}/tailscale.py {action}' in op
     assert (FILES / 'src/op_mode/tailscale.py').stat().st_mode & 0o111
-    assert (FILES / 'src/conf_mode/vpn_tailscale.py').stat().st_mode & 0o111
+    # vyos-1x `make check_scripts_not_executable` rejects executable conf_mode scripts
+    assert not (FILES / 'src/conf_mode/vpn_tailscale.py').stat().st_mode & 0o111
 
     patch = (ROOT / 'data/vyos-1x-089-tech-support-skip-vpn-keys.patch').read_text()
     assert "'opt/vyatta/etc/config/tailscale', 'opt/vyatta/etc/config/headscale'" in patch
