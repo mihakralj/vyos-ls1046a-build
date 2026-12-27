@@ -136,6 +136,13 @@ enough. VLAN/PPPoE non-P6 frames already return to the stack.
   links and masks both daemons, `tailscale-wait-online.service` and
   `tailscale-online.target`. None belongs in
   [96-enable-services.chroot](../data/hooks/96-enable-services.chroot).
+- Upstream's `92-strip-symbols.chroot` strips every unstripped ELF in
+  `/usr/bin` and `/usr/sbin`, and the vendor Tailscale binaries are unstripped.
+  [vyos-build-018](../data/vyos-build-018-strip-keep-pinned-packages.patch)
+  excludes every file owned by the packages the picker lists in
+  `/usr/share/vyos-frontier/strip-keep-packages`, and fails the build if one is
+  not installed. Pinned payloads ship byte-for-byte and still pass `dpkg --verify`.
+  A future source-built package strips at compile time and keeps the same rule.
 - The [post-ISO gate](../bin/ci-verify-iso-manifest.py) checks one installed
   stanza per package, exact version/architecture, binary and notice hashes,
   vendor units, final masks and absence of boot dependency links. Matching

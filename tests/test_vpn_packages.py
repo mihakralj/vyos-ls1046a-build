@@ -3,6 +3,7 @@
 
 import hashlib
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -51,6 +52,7 @@ def test_stage_uses_reviewed_urls_and_rejects_tampered_cache(tmp_path, monkeypat
         vpn.verify_staged(packages, pins)
     assert sorted(urls) == sorted(downloads)
     assert (includes / notice["path"]).read_bytes() == notice_bytes
+    assert (includes / vpn.STRIP_KEEP_LIST).read_text().split() == list(pins["packages"])
 
     cached = next((cache / pins["packages"]["tailscale"]["sha256"]).glob("*.deb"))
     body = cached.read_bytes()
@@ -124,3 +126,61 @@ def test_installed_gate_rejects_drift(tmp_path, change, error):
     paths = {p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if not p.is_dir()}
     _, errors = vpn.verify_installed(text, paths, tmp_path, pins)
     assert any(error in entry for entry in errors), errors
+
+
+STRIP_HOOK = "data/live-build-config/hooks/live/92-strip-symbols.chroot"
+STRIP_PATCH = ROOT / "data/vyos-build-018-strip-keep-pinned-packages.patch"
+
+
+def _shim(bin_dir, name, body):
+    path = bin_dir / name
+    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    path.chmod(0o755)
+
+
+@pytest.fixture
+def strip_hook(tmp_path):
+    vyos_build = ROOT / "vyos-build"
+    if not (vyos_build / ".git").exists():
+        pytest.skip("vyos-build checkout not present")
+    tree = tmp_path / "vb"
+    (tree / STRIP_HOOK).parent.mkdir(parents=True)
+    (tree / STRIP_HOOK).write_bytes(subprocess.check_output(
+        ["git", "-C", str(vyos_build), "show", f"HEAD:{STRIP_HOOK}"]))
+    subprocess.run(["git", "apply", str(STRIP_PATCH)], cwd=tree, check=True)
+
+    bin_dir, log = tmp_path / "bin", tmp_path / "stripped"
+    bin_dir.mkdir()
+    _shim(bin_dir, "find", 'for f in tailscale headscale other; do echo "$1/$f: ELF, not stripped"; done\n')
+    _shim(bin_dir, "strip", f'eval "echo \\${{$#}}" >> {log}\n')
+    _shim(bin_dir, "apt-get", "exit 0\n")
+    _shim(bin_dir, "dpkg-query", '''shift
+for p; do case $p in
+  libbinutils) echo /usr/lib/libbfd.so ;;
+  tailscale|headscale) printf '/.\\n/usr/bin\\n/usr/bin/%s\\n/usr/sbin/%s\\n' "$p" "$p" ;;
+  *) echo "dpkg-query: package '$p' is not installed" >&2; exit 1 ;;
+esac; done
+''')
+
+    def run(keep_names):
+        keep = tmp_path / "keep"
+        keep.write_text("".join(f"{name}\n" for name in keep_names), encoding="utf-8")
+        log.unlink(missing_ok=True)
+        result = subprocess.run(["sh", str(tree / STRIP_HOOK)], capture_output=True, text=True, check=False,
+                                env={"PATH": f"{bin_dir}:/usr/bin:/bin", "STRIP_KEEP_PACKAGES": str(keep)})
+        return result, set(log.read_text().split()) if log.exists() else set()
+    return run
+
+
+def test_strip_hook_keeps_pinned_package_payload(strip_hook):
+    result, stripped = strip_hook(vpn.load_pins()["packages"])
+    assert result.returncode == 0, result.stderr
+    assert {"/usr/bin/other", "/usr/sbin/other", "/usr/lib/openvpn/tailscale"} <= stripped
+    assert not stripped & {f"/usr/{d}/{p}" for d in ("bin", "sbin") for p in ("tailscale", "headscale")}
+
+
+def test_strip_hook_fails_closed_on_unknown_pinned_package(strip_hook):
+    result, stripped = strip_hook(["tailscale", "missing-package"])
+    assert result.returncode != 0
+    assert "pinned packages" in result.stderr
+    assert not stripped

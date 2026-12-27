@@ -17,6 +17,8 @@ PIN_PATH = Path(__file__).resolve().parents[1] / "data/vpn-packages.json"
 UNIT_DIR = "etc/systemd/system"
 VENDOR_UNIT_DIRS = ("usr/lib/systemd/system", "lib/systemd/system")
 UNIT_DIRS = (UNIT_DIR, *VENDOR_UNIT_DIRS, "usr/local/lib/systemd/system", "run/systemd/system")
+# Read by the patched vyos-build strip hook (data/vyos-build-018-*.patch).
+STRIP_KEEP_LIST = "usr/share/vyos-frontier/strip-keep-packages"
 
 
 class Artifact(TypedDict):
@@ -135,6 +137,9 @@ def stage(pkg_dir: Path, includes: Path, cache: Path, pins: Pins) -> None:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(fetch(cache, f"{name}-copyright", notice), dest)
         print(f"### Staged verified stock VPN package: {filename}")
+    keep = includes / STRIP_KEEP_LIST
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    keep.write_text("".join(f"{name}\n" for name in pins["packages"]), encoding="utf-8")
 
 
 def payload_hashes(pin: Package) -> dict[str, str]:

@@ -89,7 +89,7 @@ GITATTR
 # on context drift). Idempotent: skip patches that reverse-apply cleanly,
 # treating that as "already merged upstream".
 for p in data/vyos-build-005-add_vim_link.patch data/vyos-build-007-no_sbsign.patch data/vyos-build-009-eatmydata-bootstrap.patch data/vyos-build-010-persist-chroot.patch \
-         data/vyos-build-017-qemu-secure-boot-issuer-rows.patch; do
+         data/vyos-build-017-qemu-secure-boot-issuer-rows.patch data/vyos-build-018-strip-keep-pinned-packages.patch; do
   if [[ ${p##*/} == vyos-build-017-* ]] &&
      grep -Fq "c.expect('Issuer: ')" vyos-build/scripts/check-qemu-install &&
      ! grep -Fq 'grubx64\.efi' vyos-build/scripts/check-qemu-install; then
