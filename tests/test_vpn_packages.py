@@ -268,6 +268,17 @@ def test_strip_hook_keeps_pinned_package_payload(strip_hook):
     assert not stripped & {f"/usr/{d}/{p}" for d in ("bin", "sbin") for p in ("tailscale", "headscale")}
 
 
+def test_pinned_docs_survive_rootfs_excludes():
+    # vyos-build data/live-build-config/rootfs/excludes drops
+    # usr/share/doc/*/!(copyright*|README*) from the squashfs.
+    for name, pin in vpn.load_pins()["packages"].items():
+        shipped = {*vpn.payload_hashes(pin), *pin.get("source", {}).get("install", {})}
+        for rel in shipped:
+            parts = rel.split("/")
+            if parts[:3] == ["usr", "share", "doc"]:
+                assert parts[-1].startswith(("copyright", "README")), f"{name}: {rel} is excluded from the image"
+
+
 def test_strip_hook_fails_closed_on_unknown_pinned_package(strip_hook):
     result, stripped = strip_hook(["tailscale", "missing-package"])
     assert result.returncode != 0

@@ -32,8 +32,8 @@
           "usr/lib/systemd/system/tailscale-wait-online.service": "cmd/tailscaled/tailscale-wait-online.service",
           "etc/default/tailscaled": "cmd/tailscaled/tailscaled.defaults",
           "usr/share/doc/tailscale/copyright": "LICENSE",
-          "usr/share/doc/tailscale/PATENTS": "PATENTS",
-          "usr/share/doc/tailscale/licenses.md": "licenses/tailscale.md"
+          "usr/share/doc/tailscale/copyright.PATENTS": "PATENTS",
+          "usr/share/doc/tailscale/copyright.licenses.md": "licenses/tailscale.md"
         },
         "conffiles": [
           "etc/default/tailscaled"
@@ -53,7 +53,8 @@
         "usr/bin/tailscale": "655466881e793a39b75d5e4bfa5d76807e778118078feaeef7339d9be5cc4343",
         "usr/sbin/tailscaled": "9a138fb02e0a05c0f01bf0d1f48b04fc1ca0b0ca6239c88b219a1286587bc79d",
         "usr/share/doc/tailscale/copyright": "a7ca6186a7963a0a60740f6047760eecd7a0234e8c38bd7e1e0bbcb324bda45b",
-        "usr/share/doc/tailscale/PATENTS": "debc5ca73d082a6c7de743fecdba6f75deafdf9200acfbddeb8ca32d66e6e128"
+        "usr/share/doc/tailscale/copyright.PATENTS": "debc5ca73d082a6c7de743fecdba6f75deafdf9200acfbddeb8ca32d66e6e128",
+        "usr/share/doc/tailscale/copyright.licenses.md": "73f5be3bc5db0ddc4141b9b702595a2c5908d6cb2913c0e3c5184b918bcafed1"
       },
       "units": [
         "tailscaled.service",
