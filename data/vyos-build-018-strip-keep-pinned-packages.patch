@@ -1,0 +1,22 @@
+diff --git a/data/live-build-config/hooks/live/92-strip-symbols.chroot b/data/live-build-config/hooks/live/92-strip-symbols.chroot
+index 8b816eb3ab02858dcd1ac873ab9734b6710e42a5..142583def7738c4e11da44ede2dd874ffc546e8b 100755
+--- a/data/live-build-config/hooks/live/92-strip-symbols.chroot
++++ b/data/live-build-config/hooks/live/92-strip-symbols.chroot
+@@ -29,6 +29,17 @@ STRIPDIR_UNNEEDED="
+ "
+ STRIP_EXCLUDE=`dpkg-query -L libbinutils | grep '.so'`
+ 
++# Pinned vendor packages ship byte-for-byte as reviewed; never strip them.
++STRIP_KEEP_PACKAGES="${STRIP_KEEP_PACKAGES:-/usr/share/vyos-frontier/strip-keep-packages}"
++if [ -f "${STRIP_KEEP_PACKAGES}" ]; then
++  KEEP_FILES=$(xargs -r dpkg-query -L < "${STRIP_KEEP_PACKAGES}") || {
++    echo "E: cannot list files of pinned packages in ${STRIP_KEEP_PACKAGES}" >&2
++    exit 1
++  }
++  STRIP_EXCLUDE="${STRIP_EXCLUDE}
++${KEEP_FILES}"
++fi
++
+ # Perform stuff.
+ echo "Stripping symbols..."
+ 
