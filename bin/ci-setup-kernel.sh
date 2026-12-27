@@ -1163,6 +1163,7 @@ if [ "${KUNIT:-false}" = "true" ]; then
     scripts/config --set-val CONFIG_KUNIT y
     scripts/config --set-val CONFIG_KUNIT_DEBUGFS y
     scripts/config --set-val CONFIG_FSL_FMAN_PCD_KUNIT_TEST y
+    scripts/config --set-val CONFIG_CRYPTO_LIB_MLKEM_KUNIT_TEST y
     scripts/config --enable CONFIG_PROVE_RCU
     scripts/config --enable CONFIG_PROVE_LOCKING
     # CR-004 gate: catches list add/del corruption (poisoned prev/next,
