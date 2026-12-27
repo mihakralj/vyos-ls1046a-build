@@ -211,7 +211,7 @@ DUT2 passed the P1 matrix, `fdo-check`, the G1 host gate and all 20
 
 | Feature / Track | Plan / Spec | Scope & Exit Gate |
 |---|---|---|
-| **Tailscale (Kernel WG + WGFP) & Headscale** | [`TAILSCALE-HEADSCALE-WGFP-PLAN.md`](TAILSCALE-HEADSCALE-WGFP-PLAN.md) | First-class `vpn tailscale` (`vyos-1x-083`, `NewKernelEngine` + WGFP zero-skb fast path) and self-hosted `vpn headscale` v0.29.8+ (`vyos-1x-084`). Requires `wgfp_rx_frame()` punt fix for `sharedsock` DISCO/STUN/Geneve, shared `wgfp_peer` binding helper (`059`), and `notrack` coordination (`057`) |
+| **Tailscale & Headscale** | [`TAILSCALE-HEADSCALE-WGFP-PLAN.md`](TAILSCALE-HEADSCALE-WGFP-PLAN.md) | Ship pinned, dormant stock packages first, then qualify the stock client and standalone server independently on both channels. Co-location and kernel WireGuard are separate experiments. Opt-in WGFP waits for the shared-port RX fix, binding lifecycle, scoped policy revocation and P6 / `T-OA-D4` acceptance. |
 | **VyView Read-Only GUI (`T-FR-U2`, `U3`)** | [`specs/vyview-readonly-contract.md`](../specs/vyview-readonly-contract.md) | Integrated read-only overview & per-feature panels (`github.com/mihakralj/vyview`): per-port dataplane, HW-hit/fallback reasons, BGP/routes, IPsec SAs, QoS drops, versions. Every new Frontier feature ships with its panel or explicit unsupported state |
 | **Multi-Board Platforms (`T-FR-P2` tail, `T-FR-P3`)** | [`specs/frontier-board-layering-plan.md`](../specs/frontier-board-layering-plan.md), [`specs/frontier-backend-capability-schema.md`](../specs/frontier-backend-capability-schema.md) | Complete VPP/op-mode adapters for capability schema v1 (`T-FR-P2`); evaluate and qualify first non-LS1046A candidate board (`T-FR-P3`: Banana Pi BPI-R4 MT7988A PPE → SolidRun ClearFog CX LX2K DPAA2 → x86-64 Intel E810 AF_XDP/DPDK) |
 | **Line-Rate Generalizations & Flow Scaling** | [`FDO-FLOW-SCALING-PLAN.md`](FDO-FLOW-SCALING-PLAN.md), [`FDO-QOS-CEETM-PLAN.md`](FDO-QOS-CEETM-PLAN.md) | Shared `dpaa_steer` multi-consumer substrate, zero-copy sink-to-stack handoff, QMan ORP (`qman_enqueue_orp`) single-flow spreading, load-aware sink placement, and flow scaling `S0`/`S1` (`PRIME=0` fast admission)/`S3`–`S8`. CEETM Phase 4b exception policer is parity row `W3-7` |
@@ -308,7 +308,7 @@ Do not reopen on LS1046A without new silicon evidence:
 
 | Document | Owns |
 |---|---|
-| [`TAILSCALE-HEADSCALE-WGFP-PLAN.md`](TAILSCALE-HEADSCALE-WGFP-PLAN.md) | Kernel WG + WGFP Tailscale and Headscale implementation plan |
+| [`TAILSCALE-HEADSCALE-WGFP-PLAN.md`](TAILSCALE-HEADSCALE-WGFP-PLAN.md) | Stock Tailscale and Headscale integration, experimental kernel backend and WGFP admission gates |
 | [`DNS-FORWARDING-FILTERING-PLAN.md`](DNS-FORWARDING-FILTERING-PLAN.md) | T9806 DNS RPZ filtering qualification |
 | [`FDO-IPSEC-OFFLOAD-PLAN.md`](FDO-IPSEC-OFFLOAD-PLAN.md) | IPsec ESP architecture and `§2g` VTI / per-CPU SA follow-ups |
 | [`FDO-BRIDGE-OFFLOAD-PLAN.md`](FDO-BRIDGE-OFFLOAD-PLAN.md), [`FDO-PPPOE-OFFLOAD-PLAN.md`](FDO-PPPOE-OFFLOAD-PLAN.md) | Wave 2/3 bridge and PPPoE acceptance runbooks |

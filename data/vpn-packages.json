@@ -1,0 +1,33 @@
+{
+  "architecture": "arm64",
+  "packages": {
+    "tailscale": {
+      "version": "1.106.6",
+      "url": "https://pkgs.tailscale.com/stable/debian/pool/tailscale_1.106.6_arm64.deb",
+      "sha256": "cbf3afe1b26f91d0330efd9df0078893b9914912f7ec93c62a68ad61237f06be",
+      "size": 37878594,
+      "files": {
+        "usr/bin/tailscale": "d260234fea46a964294aa893207d5b1ad8c38e04f5a025a70487ffc3ad53967b",
+        "usr/sbin/tailscaled": "f0e9465e0ecf2fdc7a2761de795f2038f71c713042f070fc2051dde86f562174"
+      },
+      "units": ["tailscaled.service", "tailscale-wait-online.service", "tailscale-online.target"],
+      "notice": {
+        "path": "usr/share/doc/tailscale/copyright",
+        "url": "https://raw.githubusercontent.com/tailscale/tailscale/bd219a1824803eebe7d61aa7454d94c684f2d22d/LICENSE",
+        "sha256": "a7ca6186a7963a0a60740f6047760eecd7a0234e8c38bd7e1e0bbcb324bda45b",
+        "size": 1515
+      }
+    },
+    "headscale": {
+      "version": "0.29.9",
+      "url": "https://github.com/juanfont/headscale/releases/download/v0.29.9/headscale_0.29.9_linux_arm64.deb",
+      "sha256": "f806a35c05a2e73c002844b0987b0c731d5c7201ce24fa68abdb3c3c6af671a7",
+      "size": 18190976,
+      "files": {
+        "usr/bin/headscale": "06a6bd3a64847786bac16c1ee27a9fbd77e9bdeae2341c53b076e32acf30cea9",
+        "usr/share/doc/headscale/copyright": "e77c52635a2043a215a2905d3cf5288562acdf119a32bc8fd794d45b542c9fd8"
+      },
+      "units": ["headscale.service"]
+    }
+  }
+}

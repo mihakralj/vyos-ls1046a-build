@@ -13,10 +13,12 @@ Covers:
 from __future__ import annotations
 
 import functools
+import importlib
 import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +26,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from _vpn_package_fixtures import required_gate_with_vpn_fixtures, write_vpn_rootfs
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -165,11 +168,22 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
     )
 
 
-def test_iso_manifest_gate_passes_complete_rootfs(tmp_path):
+@pytest.fixture
+def complete_rootfs(tmp_path, monkeypatch):
+    root = tmp_path / "rootfs"
+    _make_complete_rootfs(root)
+    vpn = importlib.import_module("ci_vpn_packages")
+    pins = vpn.load_pins()
+    write_vpn_rootfs(root, pins)
+    monkeypatch.setattr(vpn, "load_pins", lambda: pins)
+    return root
+
+
+@pytest.mark.host
+def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, complete_rootfs):
     mod = _load_module("ci_verify_iso_manifest", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     rc = mod.main([
         "--rootfs-dir", str(rootfs),
@@ -182,6 +196,8 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path):
     manifest = json.loads((out / "vyos-test-arm64.release-manifest.json").read_text())
     assert manifest["kernel_release"] == "6.18.65-1-vyos"
     assert manifest["audit"]["error_count"] == 0
+    assert manifest["key_packages"]["headscale"]
+    assert manifest["vpn_packages"]["tailscale"]["architecture"] == "arm64"
     # T-FR-C1/C6: every Frontier userland layer is recorded, even when absent
     for layer in ("openssh-server", "wireguard-tools", "nftables", "iproute2", "libbpf1", "libxdp1"):
         assert layer in manifest["key_packages"]
@@ -192,11 +208,45 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path):
     assert (out / "vyos-test-arm64.dpkg-status").is_file()
 
 
-def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path):
+@pytest.mark.host
+def test_iso_manifest_gate_rejects_missing_vpn_package(tmp_path, complete_rootfs, capsys):
     mod = _load_module("ci_verify_iso_manifest", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
+    status = rootfs / "var/lib/dpkg/status"
+    status.write_text("\n\n".join(
+        stanza for stanza in status.read_text().split("\n\n")
+        if not stanza.startswith("Package: headscale\n")
+    ))
+
+    rc = mod.main(["--rootfs-dir", str(rootfs), "--out-dir", str(tmp_path / "out"),
+                   "--prefix", "no-headscale", "--workspace", str(_trixie())])
+    assert rc == 1
+    assert "headscale: expected one dpkg stanza, found 0" in capsys.readouterr().err
+
+
+@pytest.mark.host
+@pytest.mark.skipif(not all(shutil.which(tool) for tool in ("mksquashfs", "xorriso", "unsquashfs")),
+                    reason="ISO and squashfs tools are required")
+def test_iso_manifest_extracts_vpn_payload_and_masks(tmp_path, complete_rootfs):
+    mod = _load_module("ci_verify_iso_manifest", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+    live = tmp_path / "iso-root/live"
+    live.mkdir(parents=True)
+    subprocess.run(["mksquashfs", str(complete_rootfs), str(live / "filesystem.squashfs"),
+                    "-noappend", "-processors", "1"], check=True, capture_output=True)
+    iso = tmp_path / "test.iso"
+    subprocess.run(["xorriso", "-as", "mkisofs", "-o", str(iso), str(live.parent)],
+                   check=True, capture_output=True)
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
+    assert mod.main(["--iso", str(iso), "--out-dir", str(out), "--prefix", "vpn-iso",
+                     "--workspace", str(_trixie())]) == 0
+    manifest = json.loads((out / "vpn-iso.release-manifest.json").read_text())
+    assert manifest["vpn_packages"]["headscale"]["masked_units"] == ["headscale.service"]
+
+
+def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path, complete_rootfs):
+    mod = _load_module("ci_verify_iso_manifest", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+    rootfs = complete_rootfs
+    out = tmp_path / "out"
 
     # Deliberately add a handler requiring an unshipped kmod and drop jool.ko
     (rootfs / "usr/libexec/vyos/conf_mode/custom_feat.py").write_text(
@@ -220,11 +270,10 @@ def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path):
     assert "jool" in errs
 
 
-def test_iso_manifest_gate_rejects_legacy_ask_artifacts(tmp_path):
+def test_iso_manifest_gate_rejects_legacy_ask_artifacts(tmp_path, complete_rootfs):
     mod = _load_module("ci_verify_iso_manifest_legacy", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(
@@ -254,11 +303,10 @@ def test_iso_manifest_gate_rejects_legacy_ask_artifacts(tmp_path):
     assert "etc/modules-load.d/ask.conf" in errs
 
 
-def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path):
+def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path, complete_rootfs):
     mod = _load_module("ci_verify_iso_manifest_ss", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(status_p.read_text().replace("6.1.0-2+vyos0", "6.0.7-1+vyos0"))
@@ -276,13 +324,12 @@ def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path):
     assert "6.0.7-1+vyos0" in errs
 
 
-def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path):
+def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path, complete_rootfs):
     # e951157b purged the staged +mcp .deb, so images shipped stock 2.9 and
     # `service https api mcp` crash-looped vyos-http-api (No module named 'mcp').
     mod = _load_module("ci_verify_iso_manifest_mcp", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(status_p.read_text().replace("2.9+mcp1", "2.9"))
@@ -299,7 +346,8 @@ def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path):
     assert "'vyos-http-api-tools'" in errs and "+mcp" in errs
 
 
-def test_iso_manifest_gate_on_rolling_takes_upstream_versions(tmp_path):
+@pytest.mark.host
+def test_iso_manifest_gate_on_rolling_takes_upstream_versions(tmp_path, complete_rootfs):
     # -rolling ships upstream's strongSwan 6.0.7 and the feed's current VPP.
     mod = _load_module("ci_verify_iso_manifest_rolling", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
     rolling = tmp_path / "ws"
@@ -307,8 +355,7 @@ def test_iso_manifest_gate_on_rolling_takes_upstream_versions(tmp_path):
     lock = (_trixie() / "versions.lock").read_text(encoding="utf-8")
     (rolling / "versions.lock").write_text(
         lock.replace('RELEASE_CHANNEL:=trixie', 'RELEASE_CHANNEL:=rolling'), encoding="utf-8")
-    rootfs = tmp_path / "rootfs"
-    _make_complete_rootfs(rootfs)
+    rootfs = complete_rootfs
     status_p = rootfs / "var/lib/dpkg/status"
     pins = mod.read_feed_pins(_trixie())
     status_p.write_text(status_p.read_text().replace("6.1.0-2+vyos0", "6.0.7-1+vyos0")
@@ -317,7 +364,7 @@ def test_iso_manifest_gate_on_rolling_takes_upstream_versions(tmp_path):
                      "--prefix", "vyos-rolling", "--workspace", str(rolling)]) == 0
 
 
-def test_iso_manifest_gate_rejects_feed_package_drift(tmp_path):
+def test_iso_manifest_gate_rejects_feed_package_drift(tmp_path, complete_rootfs):
     # T-FR-C1: the feed moved VPP from 25.10.0-65 to -68 without a commit here.
     mod = _load_module("ci_verify_iso_manifest_feed", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
     pins = mod.read_feed_pins(_trixie())
@@ -329,8 +376,7 @@ def test_iso_manifest_gate_rejects_feed_package_drift(tmp_path):
     assert len(mod.check_feed_pins({k: v for k, v in pins.items() if k != "frr"}, pins)) == 1
 
     # The gate itself fails, and a lock without pins is an error, not a pass.
-    rootfs = tmp_path / "rootfs"
-    _make_complete_rootfs(rootfs)
+    rootfs = complete_rootfs
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(status_p.read_text().replace(pins["vpp"], "25.10.0-99"))
     assert mod.main(["--rootfs-dir", str(rootfs), "--out-dir", str(tmp_path / "out"),
@@ -349,11 +395,10 @@ def test_strongswan_610_pin_and_patches_present():
     assert len(patches) == 5
 
 
-def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path):
+def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path, complete_rootfs):
     mod = _load_module("ci_verify_iso_manifest_ssh", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(status_p.read_text().replace("1:10.6p2-1+vyos0", "1:9.2p1-2+deb12u10"))
@@ -404,10 +449,11 @@ def _build_dummy_deb(dest: Path, pkg: str, ver: str = "1.0-1") -> Path:
     return dest
 
 
+@pytest.mark.host
 def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path):
-    script = REPO_ROOT / "bin/ci-check-required-packages.sh"
     pkg_dir = tmp_path / "packages"
     pkg_dir.mkdir()
+    script = required_gate_with_vpn_fixtures(tmp_path, pkg_dir)
     required = {
         "linux-image": "linux-image-6.18.65-1-vyos_6.18.65-1_arm64.deb",
         "vyos-fdo-modules": "vyos-fdo-modules-6.18.65-1-vyos_2.1.0_arm64.deb",
@@ -449,12 +495,13 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
             backup.rename(target)
 
 
+@pytest.mark.host
 def test_required_package_gate_on_rolling_refuses_trixie_builds(tmp_path):
     # -rolling takes strongSwan, OpenSSH, wireguard-tools and squid from the
     # VyOS repository: none of our own builds may reach its image.
-    script = REPO_ROOT / "bin/ci-check-required-packages.sh"
     pkg_dir = tmp_path / "packages"
     pkg_dir.mkdir()
+    script = required_gate_with_vpn_fixtures(tmp_path, pkg_dir)
     for fname in ("linux-image-6.18.67-1-vyos_6.18.67-1_arm64.deb",
                   "vyos-fdo-modules-6.18.67-1-vyos_2.1.0_arm64.deb", "accel-ppp-ng_1.12.0_arm64.deb",
                   "jool_4.1.15-1vyos_arm64.deb", "nat-rtsp_0.0+5aeee02-vyos_arm64.deb",
