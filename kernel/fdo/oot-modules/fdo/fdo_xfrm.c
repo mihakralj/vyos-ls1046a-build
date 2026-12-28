@@ -47,6 +47,134 @@ module_param_named(ipsec_ccm_test, fdo_ipsec_ccm_test, bool, 0644);
 MODULE_PARM_DESC(ipsec_ccm_test, "Allow rfc4309(ccm(aes)) IPsec offload (test only)");
 
 /*
+ * W1-8: ESP transport mode, off by default. soc/fsl/caam_esp.h defines
+ * CAAM_ESP_TRANSPORT when esp_sa.c builds the legacy IPsec (PROTID 01h) PDBs.
+ * Those cover IP headers without IPv4 options or IPv6 extension headers; the
+ * CAAM driver refuses other frames, and XFRM counts and drops them, until the
+ * NH-offset unit of fdo_xfrm_trs_dpovrd() is proven on silicon.
+ */
+static bool fdo_ipsec_transport;
+module_param_named(ipsec_transport, fdo_ipsec_transport, bool, 0444);
+MODULE_PARM_DESC(ipsec_transport, "Offer ESP transport-mode packet offload (default: false)");
+
+#ifdef CAAM_ESP_TRANSPORT
+#define FDO_CAAM_ESP_TRANSPORT	true
+#else
+#define FDO_CAAM_ESP_TRANSPORT	false
+#endif
+
+static bool fdo_xfrm_transport_on(void)
+{
+	return FDO_CAAM_ESP_TRANSPORT && READ_ONCE(fdo_ipsec_transport);
+}
+
+/*
+ * Which XFRM modes the SEC runs. Tunnel: as before. Transport (only when
+ * @transport): the inner family is the outer one, no NAT-T (the SEC builds
+ * the UDP header on its tunnel protocol only), no AF_UNSPEC selector, and an
+ * inbound window of at most 64: ARS 128 on the legacy protocol is unproven.
+ */
+int fdo_xfrm_mode_check(const struct xfrm_state *x, bool transport)
+{
+	unsigned int window;
+
+	if (x->id.proto != IPPROTO_ESP ||
+	    (x->props.family != AF_INET && x->props.family != AF_INET6))
+		return -EOPNOTSUPP;
+	switch (x->props.mode) {
+	case XFRM_MODE_TUNNEL:
+		if (x->inner_mode.family != AF_INET && x->inner_mode.family != AF_INET6)
+			return -EOPNOTSUPP;
+		return 0;
+	case XFRM_MODE_TRANSPORT:
+		if (!transport || x->inner_mode.family != x->props.family || x->encap ||
+		    (x->props.flags & XFRM_STATE_AF_UNSPEC))
+			return -EOPNOTSUPP;
+		window = x->replay_esn ? x->replay_esn->replay_window : x->props.replay_window;
+		if (x->xso.dir == XFRM_DEV_OFFLOAD_IN && window > 64)
+			return -EOPNOTSUPP;
+		return 0;
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+#ifdef FDO_KUNIT_EXPORTS
+EXPORT_SYMBOL_GPL(fdo_xfrm_mode_check);
+#endif
+
+/*
+ * Describe the IP header at @iph (@len linear bytes) of a transport frame.
+ * Encapsulating, the headers Linux keeps ahead of ESP (ip6_find_1stfragopt():
+ * hop-by-hop, routing, destination options before a routing header) stay in
+ * the clear and the last next-header byte names the payload. Decapsulating,
+ * every option header up to ESP stays, and the byte must name ESP. The SEC
+ * reads NH OFFSET 1 as the fixed header's byte (IPv4 9, IPv6 6) and larger
+ * values as that many 8-byte units into the IPv6 header (SEC RM 9.1.4.3).
+ */
+int fdo_xfrm_trs_hdr(const u8 *iph, unsigned int len, u8 family, bool encap,
+		     struct fdo_xfrm_trs_hdr *h)
+{
+	unsigned int off, nh_pos;
+	bool rhdr = false;
+	u8 nexthdr;
+
+	if (family == AF_INET) {
+		if (len < sizeof(struct iphdr) || (iph[0] >> 4) != 4)
+			return -EINVAL;
+		off = (iph[0] & 0x0f) * 4U;
+		if (off < sizeof(struct iphdr) || off > len)
+			return -EINVAL;
+		nh_pos = offsetof(struct iphdr, protocol);
+		nexthdr = iph[nh_pos];
+	} else if (family == AF_INET6) {
+		if (len < sizeof(struct ipv6hdr) || (iph[0] >> 4) != 6)
+			return -EINVAL;
+		off = sizeof(struct ipv6hdr);
+		nh_pos = offsetof(struct ipv6hdr, nexthdr);
+		nexthdr = iph[nh_pos];
+		for (;;) {
+			if (nexthdr == NEXTHDR_ROUTING)
+				rhdr = true;
+			else if (nexthdr != NEXTHDR_HOP &&
+				 !(nexthdr == NEXTHDR_DEST && (!encap || !rhdr)))
+				break;
+			if (off + 2 > len)
+				return -EINVAL;
+			nh_pos = off;
+			nexthdr = iph[off];
+			off += (iph[off + 1] + 1U) * 8U;
+			if (off > FDO_XFRM_TRS_HDR_MAX)
+				return -E2BIG;
+			if (off > len)
+				return -EINVAL;
+		}
+	} else {
+		return -EINVAL;
+	}
+	if (off > FDO_XFRM_TRS_HDR_MAX)
+		return -E2BIG;
+	if (!encap && nexthdr != IPPROTO_ESP)
+		return -EPROTO;
+	h->len = off;
+	h->nh_off = nh_pos < sizeof(struct ipv6hdr) ? 1 : nh_pos / 8;
+	h->nexthdr = nexthdr;
+	return 0;
+}
+#ifdef FDO_KUNIT_EXPORTS
+EXPORT_SYMBOL_GPL(fdo_xfrm_trs_hdr);
+#endif
+
+/* SEC RM table 9-13: OVRD | IP Header Length | NH OFFSET | Next Header (encap) */
+u32 fdo_xfrm_trs_dpovrd(const struct fdo_xfrm_trs_hdr *h, bool encap)
+{
+	return BIT(31) | (u32)h->len << 16 | (u32)h->nh_off << 8 |
+	       (encap ? IPPROTO_ESP : 0);
+}
+#ifdef FDO_KUNIT_EXPORTS
+EXPORT_SYMBOL_GPL(fdo_xfrm_trs_dpovrd);
+#endif
+
+/*
  * Fill in the SEC's parameters for @x, or refuse it. XFRM does not process the
  * packets of an offloaded SA, so anything the SEC would ignore is refused here.
  * The caller adds the output queue and buffer pool, and must only steer flows
@@ -63,9 +191,7 @@ int fdo_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 	    (!encap && x->xso.dir != XFRM_DEV_OFFLOAD_IN) ||
 	    x->xso.flags & XFRM_DEV_OFFLOAD_FLAG_ACQ)
 		return -EOPNOTSUPP;
-	if (x->id.proto != IPPROTO_ESP || x->props.mode != XFRM_MODE_TUNNEL ||
-	    (x->props.family != AF_INET && x->props.family != AF_INET6) ||
-	    (x->inner_mode.family != AF_INET && x->inner_mode.family != AF_INET6))
+	if (fdo_xfrm_mode_check(x, fdo_xfrm_transport_on()))
 		return -EOPNOTSUPP;
 	/* W1-6e suite allow-list matching esp_sa.c. AES-CCM stays refused by
 	 * default (tests/fdo_ipsec_gcm_fallback.py) unless ipsec_ccm_test=1. */
@@ -161,6 +287,9 @@ int fdo_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 		.inner_family = x->inner_mode.family,
 		.copy_df = !(x->props.flags & XFRM_STATE_NOPMTUDISC),
 	};
+#ifdef CAAM_ESP_TRANSPORT
+	p->transport = x->props.mode == XFRM_MODE_TRANSPORT;
+#endif
 	if (p->outer_v6) {
 		memcpy(p->saddr6, x->props.saddr.a6, sizeof(p->saddr6));
 		memcpy(p->daddr6, x->id.daddr.a6, sizeof(p->daddr6));
@@ -2038,6 +2167,7 @@ static int fdo_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 	struct fdo_xfrm_sa *sa;
 	int ret;
 	u8 port, fam_bit;
+	bool tunnel_steer;
 
 	/* A placeholder while the key manager negotiates: no keys yet. */
 	if (x->xso.flags & XFRM_DEV_OFFLOAD_FLAG_ACQ)
@@ -2092,12 +2222,16 @@ static int fdo_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 	sa->spi = p.spi;
 	sa->if_id = x->if_id;
 	sa->pcpu_num = x->pcpu_num;
-	if (p.encap && fdo_ipsec_steer) {
+	/* Steering builds tunnel frames, and FMan has no per-frame DPOVRD:
+	 * transport SAs run on the CPU path only.
+	 */
+	tunnel_steer = fdo_ipsec_steer && x->props.mode == XFRM_MODE_TUNNEL;
+	if (p.encap && tunnel_steer) {
 		ret = fdo_steer_params(x, dev, port, sa, &p);
 		if (ret)
 			fdo_pr_info("IPsec: SA 0x%08x is not steered (%d), CPUs handle its packets\n",
 				    be32_to_cpu(x->id.spi), ret);
-	} else if (!p.encap && fdo_ipsec_steer) {
+	} else if (!p.encap && tunnel_steer) {
 		ret = fdo_steer_in_prepare(x, dev, port, sa, &p);
 		if (ret) {
 			if (sa->to_cp_retained) {
@@ -2608,6 +2742,8 @@ void fdo_xfrm_attach(void)
 
 	if (!fdo_ipsec)
 		return;
+	if (fdo_ipsec_transport && !FDO_CAAM_ESP_TRANSPORT)
+		fdo_pr_warn("IPsec: ipsec_transport=1 ignored, this kernel's CAAM ESP runs tunnel mode only\n");
 	rtnl_lock();
 	for_each_netdev(&init_net, dev) {
 		if (dev->xfrmdev_ops || fdo_hw_dev_port(dev, &port) ||

@@ -103,7 +103,7 @@ enum {
 	FLOW_ACTION_REDIRECT, FLOW_ACTION_MIRRED, FLOW_ACTION_CSUM, FLOW_ACTION_PTYPE,
 	FLOW_ACTION_ACCEPT, FLOW_ACTION_MANGLE, FLOW_ACTION_ADD, FLOW_ACTION_VLAN_POP,
 	FLOW_ACTION_VLAN_PUSH, FLOW_ACTION_PPPOE_PUSH, FLOW_ACTION_VLAN_MANGLE,
-	FLOW_ACTION_VLAN_PUSH_ETH, FLOW_ACTION_VLAN_POP_ETH,
+	FLOW_ACTION_VLAN_PUSH_ETH, FLOW_ACTION_VLAN_POP_ETH, FLOW_ACTION_TUNNEL_ENCAP,
 };
 enum {
 	FLOW_ACT_MANGLE_HDR_TYPE_ETH, FLOW_ACT_MANGLE_HDR_TYPE_IP4,
@@ -117,6 +117,7 @@ struct flow_action_entry {
 		struct { u16 vid, proto; u8 prio; } vlan;
 		struct { u16 sid; } pppoe;
 		struct { int htype; u32 offset, val, mask; } mangle;
+		const struct ip_tunnel_info *tunnel;
 	};
 };
 struct flow_action {
@@ -134,6 +135,20 @@ static bool vlan_armed = true;
 static bool fdo_hw_vlan_offload_armed(void) { return vlan_armed; }
 static bool fdo_hw_nat44_offload_armed(void) { return false; }
 static bool fdo_hw_nat66_offload_armed(void) { return false; }
+struct fdo_tnl_params { u8 mode; };
+struct fdo_tnl_eth { u8 hdr[12]; u16 cov; bool bad; };
+struct fdo_tnl_path { struct fdo_tnl_params p; struct fdo_tnl_eth eth; };
+static bool fdo_tnl_enabled(void) { return false; }
+static void fdo_tnl_eth_mangle(struct fdo_tnl_eth *e, u32 offset, u32 mask, u32 val)
+{
+	(void)offset; (void)mask; (void)val;
+	e->bad = true;
+}
+static int fdo_tnl_info_params(const struct ip_tunnel_info *info, struct fdo_tnl_params *p)
+{
+	(void)info; (void)p;
+	return -EOPNOTSUPP;
+}
 
 @INTENT@
 @CODE@
@@ -151,24 +166,25 @@ static void check_vlan_actions(void)
 	struct fdo_flow_key key = {0};
 	u32 flags = 0, oif = 0;
 	struct net_device *out = NULL;
+	struct fdo_tnl_path tnl = {0};
 
-	assert(!fdo_parse_action(&flow, &key, &flags, &oif, &out));
+	assert(!fdo_parse_action(&flow, &key, &flags, &oif, &out, &tnl));
 	assert(flags == FDO_ACT_VLAN_PUSH && oif == 42 && out == &dev);
 	assert(key.vlan_edit_flags == FDO_VLANF_PUSH);
 	assert(ntohs(key.vlan_push_tci) == (5 << VLAN_PRIO_SHIFT | 100));
 
 	key = (struct fdo_flow_key){0};
 	action->num_entries = 3;
-	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL) == -EOPNOTSUPP);
+	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL, &tnl) == -EOPNOTSUPP);
 	action->num_entries = 2;
 	action->entries[1].vlan.proto = htons(ETH_P_8021AD);
-	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL) == -EOPNOTSUPP);
+	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL, &tnl) == -EOPNOTSUPP);
 	fdo_qinq_offload = true;
-	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL) == -EOPNOTSUPP);
+	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL, &tnl) == -EOPNOTSUPP);
 
 	key = (struct fdo_flow_key){0};
 	action->num_entries = 3;
-	assert(!fdo_parse_action(&flow, &key, &flags, &oif, NULL));
+	assert(!fdo_parse_action(&flow, &key, &flags, &oif, NULL, &tnl));
 	assert(key.vlan_edit_flags == (FDO_VLANF_PUSH | FDO_VLANF_PUSH2));
 	assert(key.vlan_push_tpid2 == htons(ETH_P_8021AD) && key.vlan_push_tpid == htons(ETH_P_8021Q));
 	assert(ntohs(key.vlan_push_tci2) == (5 << VLAN_PRIO_SHIFT | 100));
@@ -176,19 +192,19 @@ static void check_vlan_actions(void)
 
 	key = (struct fdo_flow_key){0};
 	action->num_entries = 4;
-	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL) == -EOPNOTSUPP);
+	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL, &tnl) == -EOPNOTSUPP);
 	action->num_entries = 3;
 	action->entries[2].vlan.proto = htons(ETH_P_8021AD);
-	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL) == -EOPNOTSUPP);
+	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL, &tnl) == -EOPNOTSUPP);
 	action->entries[2].vlan.proto = htons(ETH_P_8021Q);
 	action->entries[2].vlan.prio = 8;
-	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL) == -EOPNOTSUPP);
+	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL, &tnl) == -EOPNOTSUPP);
 	action->entries[2].vlan.prio = 3;
 	action->entries[1].vlan.vid = VLAN_VID_MASK + 1;
-	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL) == -EOPNOTSUPP);
+	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL, &tnl) == -EOPNOTSUPP);
 	action->entries[1].vlan.vid = 100;
 	vlan_armed = false;
-	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL) == -EOPNOTSUPP);
+	assert(fdo_parse_action(&flow, &key, &flags, &oif, NULL, &tnl) == -EOPNOTSUPP);
 }
 
 int main(void)

@@ -94,6 +94,7 @@ goto err_flow;
 	if (rc)
 		goto err_register;
 
+	fdo_mc_init();		/* W3-5, default off; never fails the load */
 	fdo_align_start();
 	fdo_hw_set_ready(true);
 	fdo_xfrm_attach();	/* last: the module then stays loaded */
@@ -133,7 +134,9 @@ err_wq:
 
 static void __exit fdo_exit(void)
 {
+	fdo_natpt_exit();
 	fdo_hw_set_ready(false);
+	fdo_mc_exit();
 	fdo_align_stop();
 	fdo_genl_unregister();
 	fdo_debugfs_exit();

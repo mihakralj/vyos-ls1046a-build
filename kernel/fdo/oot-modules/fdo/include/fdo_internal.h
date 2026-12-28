@@ -20,6 +20,8 @@
 #include <linux/rcupdate.h>
 #include <linux/u64_stats_sync.h>
 #include <linux/if_ether.h>      /* ETH_ALEN — PR14j L2 header plumbing */
+#include <linux/if.h>             /* IFNAMSIZ: X2 natpt request */
+#include <linux/in6.h>           /* struct in6_addr in struct fdo_tnl_params */
 #include <linux/xarray.h>        /* PR14j cookie indirection table */
 #include <linux/fsl/fman_pcd.h>    /* enum fman_pcd_fe_profile (T-M6-2 B3a) */
 #include <net/netlink.h>
@@ -764,6 +766,16 @@ u8     nat_flags; /* FDO_NATF_* bits from <uapi/linux/fdo/fdo.h> */
 	u64    in_xfrm_id;
 	u64    xfrm_policy_epoch;
 	u16    in_xfrm_tag;
+	/* W3-3: approved 6in4/4in6 encap (software state, not FE key bytes).
+	 * tnl_type is the F-358 INSERT_L3_HDR type: 1 = 4o6, 2 = 6o4, 0 = none.
+	 * tnl_ifindex is the sit/ip6tnl netdev, tnl_remote the outer
+	 * destination (FDO_FLOW_L3_* tnl_outer_l3), for revocation. */
+	u8     tnl_type;
+	u8     tnl_hdr_len;
+	u8     tnl_outer_l3;
+	u8     tnl_hdr[40];	/* FDO_TNL_V6_HDR_LEN */
+	u32    tnl_ifindex;
+	u8     tnl_remote[16];
 } __packed;
 
 /*
@@ -1384,6 +1396,42 @@ void fdo_fe_build_key_dual(const struct fdo_flow_key *key,
 void fdo_fe_build_key_g4_udp(const struct fdo_flow_key *key,
 			     u8 k[FDO_FE_KEY_SIZE_G4_UDP]);
 
+/*
+ * X2 NATPT lab probe (specs/x2-nat64-probe-abi.md): one UDP flow through
+ * the 210.10.1 NATPT_4to6 (0x51) / NATPT_6to4 (0x52) handlers, driven by
+ * /sys/kernel/debug/fdo/natpt under CONFIG_NET_FDO_DEBUG_FS and the
+ * natpt_probe module parameter. The parser and template builder are pure.
+ */
+#define FDO_NATPT_4TO6		1
+#define FDO_NATPT_6TO4		2
+#define FDO_NATPT_TMPL_MAX	40
+#define FDO_NATPT_LINE_MAX	255
+struct fdo_natpt_req {
+	bool   del;
+	u8     dir;			/* FDO_NATPT_4TO6 / FDO_NATPT_6TO4 */
+	char   iif[IFNAMSIZ];
+	char   oif[IFNAMSIZ];
+	u8     src[16];			/* arriving family; v4 in [0..3] */
+	u8     dst[16];
+	u8     tsrc[16];		/* translated family; v4 in [0..3] */
+	u8     tdst[16];
+	__be16 sport;
+	__be16 dport;
+	u8     dmac[ETH_ALEN];
+};
+int fdo_natpt_parse(const char *line, struct fdo_natpt_req *req);
+int fdo_natpt_build(const struct fdo_natpt_req *req, u32 *word,
+		    u8 tmpl[FDO_NATPT_TMPL_MAX], u8 *len);
+struct dentry;
+#ifdef CONFIG_NET_FDO_DEBUG_FS
+void fdo_natpt_port_withdraw(u8 hw_port_id, int ifindex);
+void fdo_natpt_debugfs_init(struct dentry *root);
+void fdo_natpt_exit(void);
+#else
+static inline void fdo_natpt_port_withdraw(u8 hw_port_id, int ifindex) {}
+static inline void fdo_natpt_exit(void) {}
+#endif
+
 void fdo_flow_neigh_resolved(struct net_device *dev, __be32 dst_ip);
 bool fdo_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
        u8 l3_proto, const u8 *new_mac);
@@ -1397,8 +1445,26 @@ bool fdo_flow_neigh_mac_changed(struct net_device *dev, const u8 *dst_ip,
 #define FDO_IPSEC_MAX_IN_MTU	1778U	/* 2048 - 128 headroom - 14 ETH - 128 ESP */
 #define FDO_IPSEC_MAX_WAN_MTU	1902U	/* 2048 - 128 headroom - 14 ETH - 4 VLAN */
 
+/*
+ * W1-8 transport mode: the frame's own IP header as the SEC's ESP Transport
+ * protocol (PROTID 01h) needs it per frame in DPOVRD (SEC RM tables 9-13/9-14).
+ * The bound is the vendor's measured FMan parser reach for SEC output on an
+ * O/H port; it also fits DPOVRD's 8-bit IP Header Length.
+ */
+#define FDO_XFRM_TRS_HDR_MAX	128U
+
+struct fdo_xfrm_trs_hdr {
+	u8 len;		/* bytes kept ahead of ESP, IPv4 options / IPv6 ext. headers included */
+	u8 nh_off;	/* NH OFFSET: 1 for the fixed header's byte, else its offset / 8 */
+	u8 nexthdr;	/* the byte at that offset */
+};
+
 struct xfrm_state;
 struct caam_esp_params;
+int  fdo_xfrm_mode_check(const struct xfrm_state *x, bool transport);
+int  fdo_xfrm_trs_hdr(const u8 *iph, unsigned int len, u8 family, bool encap,
+		      struct fdo_xfrm_trs_hdr *h);
+u32  fdo_xfrm_trs_dpovrd(const struct fdo_xfrm_trs_hdr *h, bool encap);
 int  fdo_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p);
 void fdo_xfrm_attach(void);
 struct flow_offload_tuple;
@@ -1451,6 +1517,13 @@ enum fdo_bridge_act {
 int  fdo_bridge_fe_action(const u8 *key, u32 egress_tx_fqid,
 			  unsigned long enq_off, u8 act, u16 vid,
 			  struct fman_pcd_fe_flow_action *a);
+
+/* ------------------------------------------------------------------------- */
+/* fdo_mc.c — W3-5 multicast MFC/MDB intake (fdo.mc_offload, default off)    */
+/* ------------------------------------------------------------------------- */
+int  fdo_mc_init(void);
+void fdo_mc_exit(void);
+int  fdo_mc_dev_quiesce(u8 hw_port_id, int ifindex);	/* rtnl held */
 
 /* ------------------------------------------------------------------------- */
 /* fdo_neigh.c — netevent notifier for L2 nexthop updates                     */
@@ -1541,6 +1614,106 @@ void fdo_port_stats_add(int ifindex, u64 rx_packets, u64 rx_bytes,
 void fdo_port_stats_zero(int ifindex);
 void fdo_port_stats_get(int ifindex, struct rtnl_link_stats64 *hw);
 bool fdo_port_stats_present(int ifindex);
+
+/* ------------------------------------------------------------------------- */
+/* fdo_tunnel.c - W3-3 6in4 (sit) / 4in6 (ip6tnl ipip6) classification       */
+/*                                                                            */
+/* Default off (tunnel_offload=0). When on, a flow whose ingress or egress   */
+/* is a sit or ip6tnl netdev is classified and counted. Only an encap flow  */
+/* delivered with FLOW_ACTION_TUNNEL_ENCAP and the underlay REDIRECT/ETH    */
+/* mangles, that passes every rule, is offloaded with INSERT_L3_HDR (0x44,  */
+/* F-358). Decap (0x19 + soft-parser ECN/TTL punt) stays in software.       */
+/* ------------------------------------------------------------------------- */
+#define FDO_TNL_V4_HDR_LEN	20
+#define FDO_TNL_V6_HDR_LEN	40
+
+enum fdo_tnl_mode {
+	FDO_TNL_NONE = 0,
+	FDO_TNL_6IN4,		/* sit: IPv6 inside IPv4, protocol 41 */
+	FDO_TNL_4IN6,		/* ip6tnl: IPv4 inside IPv6, next header 4 */
+};
+
+enum fdo_tnl_verdict {
+	FDO_TNL_OK = 0,
+	FDO_TNL_BAD_MODE,
+	FDO_TNL_WILDCARD,
+	FDO_TNL_FOREIGN_ENCAP,
+	FDO_TNL_INHERIT_TTL,
+	FDO_TNL_INHERIT_TOS,
+	FDO_TNL_DYNAMIC_DF,
+	FDO_TNL_INHERIT_FLOWLABEL,
+	FDO_TNL_EXT_HDR,
+	FDO_TNL_DSCP_COPY,
+	FDO_TNL_NESTED,
+	FDO_TNL_HOLD_PATH,
+	FDO_TNL_HOLD_XFRM,
+	FDO_TNL_NO_EMITTER,
+	FDO_TNL_NO_PATH,	/* no TUNNEL_ENCAP: the kernel kept the tunnel dev */
+	FDO_TNL_DECAP_SOFTWARE,	/* decap never offloads (RFC 6040 punt unbuilt) */
+	FDO_TNL_TRANSIT,	/* outer proto 41/4 flow through this router */
+	FDO_TNL_COMBO,		/* NAT, VLAN, PPPoE or IPsec on a tunnel flow */
+	FDO_TNL_PATH_MISMATCH,	/* rule path disagrees with tunnel or underlay */
+	FDO_TNL_MTU,		/* inner or outer frame could exceed an MTU */
+	FDO_TNL_VERDICT_NR,
+};
+
+/* Static outer header of one tunnel netdev. Every flag names an outer field
+ * that Linux computes per packet and a fixed 0x44 template cannot carry. */
+struct fdo_tnl_params {
+	u8 mode;		/* enum fdo_tnl_mode */
+	u8 ttl;			/* outer TTL / hop limit; 0 inherits the inner one */
+	u8 tos;			/* outer TOS / traffic class; ECN bits ignored */
+	bool df;
+	bool inherit_tos;
+	bool dynamic_df;
+	bool inherit_flowlabel;
+	bool ext_hdr;		/* ip6tnl encapsulation-limit destination option */
+	bool dscp_copy;		/* decap copies outer DSCP into the inner header */
+	bool foreign_encap;	/* FOU/GUE or collect_md */
+	bool nested;
+	int link;		/* underlay ifindex, 0 when unbound */
+	u32 flowlabel;		/* 4in6 only, 20 bits */
+	union {
+		__be32 v4;
+		struct in6_addr v6;
+	} src, dst;
+};
+
+/* Underlay Ethernet header from the flow rule's ETH mangles. */
+struct fdo_tnl_eth {
+	u8 hdr[12];		/* dst MAC, src MAC */
+	u16 cov;		/* bit n: hdr[n] written by a mangle */
+	bool bad;		/* partial-byte mask or offset outside 0..11 */
+};
+
+/* Tunnel path carried by one flow rule (D1): the TUNNEL_ENCAP parameters,
+ * the underlay MACs, and the underlay next hop the gate resolved. */
+struct fdo_tnl_path {
+	struct fdo_tnl_params p;	/* mode NONE: no TUNNEL_ENCAP action */
+	struct fdo_tnl_eth eth;
+	bool nh_v6;
+	u8 nh[16];
+};
+
+bool fdo_tnl_enabled(void);
+enum fdo_tnl_verdict fdo_tnl_check(const struct fdo_tnl_params *p);
+int fdo_tnl_build_outer(const struct fdo_tnl_params *p, u8 *buf, size_t len);
+bool fdo_tnl_xfrm_allows(u32 policy_count, u8 policy_default);
+struct net;
+bool fdo_tnl_net_xfrm_allows(const struct net *net, int dir);
+struct net_device;
+bool fdo_tnl_dev_params(struct net_device *dev, struct fdo_tnl_params *p);
+void fdo_tnl_count(enum fdo_tnl_verdict v);
+const char *fdo_tnl_verdict_name(enum fdo_tnl_verdict v);
+void fdo_tnl_eth_mangle(struct fdo_tnl_eth *e, u32 offset, u32 mask, u32 val);
+bool fdo_tnl_eth_ok(const struct fdo_tnl_eth *e);
+struct ip_tunnel_info;
+int fdo_tnl_info_params(const struct ip_tunnel_info *info,
+			struct fdo_tnl_params *p);
+bool fdo_tnl_params_match(const struct fdo_tnl_params *dev,
+			  const struct fdo_tnl_params *rule);
+bool fdo_tnl_mtu_ok(unsigned int ingress, unsigned int tunnel,
+		    unsigned int lower, unsigned int hdr_len);
 
 /* ------------------------------------------------------------------------- */
 /* fdo_debugfs.c - /sys/kernel/debug/ask (gated on CONFIG_DEBUG_FS)           */

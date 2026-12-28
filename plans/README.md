@@ -54,7 +54,9 @@ Live planning, operational, and reference documents for VyOS Frontier on the LS1
 | [`TA-2026-07-18-002-patch-architecture.md`](TA-2026-07-18-002-patch-architecture.md) | Kernel patch architecture: three-layer audit, persistent canonical branch, risk tiers, and §17 compile/KUnit tripwires. |
 | [`FDO-RENAMING-PLAN.md`](FDO-RENAMING-PLAN.md) | FDO (formerly ASK2) naming migration: collision inventory, compatibility rules, and namespace audit gates. |
 | [`DNS-FORWARDING-FILTERING-PLAN.md`](DNS-FORWARDING-FILTERING-PLAN.md) | `T9806`: Python implementation and dual-channel qualification for native PowerDNS Recursor blocklists ([spec](../specs/dns-forwarding-filtering-spec.md)). |
+| [`TRIXIE-TX4-TX1-REPORT.md`](TRIXIE-TX4-TX1-REPORT.md) | `TX-4` trixie vs rolling image diff (sysctl, capabilities, setuid, systemd units, packages, kernel config) and `TX-1` same-source reproducibility check. |
 | [`STRONGSWAN-6.0.7-CVE-AUDIT.md`](STRONGSWAN-6.0.7-CVE-AUDIT.md) | `T-OA-B9`: strongSwan 6.0.7 vs 6.1.0 CVE reachability audit for VyOS IPsec configurations. |
+| [`USERLAND-N1-N3-PREP.md`](USERLAND-N1-N3-PREP.md) | `N1`/`N3` preparation: `libbpf`/`libxdp`/`bpftool`/`iproute2` and FRR `stable/10.8` sources, patch apply matrix, consumer risks, and required CI/board proof. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Chronological build and release changelog (newest first). |
 
 ## Hardware, boot, and porting reference

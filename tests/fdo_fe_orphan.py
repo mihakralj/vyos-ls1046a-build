@@ -71,6 +71,13 @@ def test_failed_fe_delete_retains_owner_and_blocks_reinsert(fe_orphan_binary):
     subprocess.run([str(binary), "cap-scope"], check=True, timeout=30)
 
 
+def test_fe_orphan_readmits_only_settled_retries(fe_orphan_binary):
+    result = subprocess.run(
+        [str(fe_orphan_binary), "readmit"], capture_output=True, text=True, check=True, timeout=30,
+    )
+    assert "readmit: OK" in result.stdout
+
+
 @pytest.mark.parametrize("case", ["g3-clean-delete", "g3-failed-delete"])
 def test_g3_flush_flows_delete_evidence(fe_orphan_binary, case):
     result = subprocess.run(

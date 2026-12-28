@@ -401,8 +401,8 @@ def classify_hit(rel: str, line: str, token: str, full_text: str, phase: int) ->
     if low in NXP_MONO_TOKENS or low.startswith(NXP_MONO_PREFIXES):
         return "nxp_mono_ask"
     if (
-        rel == "specs/w3-2-qinq-8021ad-spec.md"
-        and "we-are-mono/ASK:" in line
+        rel.startswith("specs/")
+        and "we-are-mono/ASK" in line
     ):
         return "nxp_mono_ask"
     if (

@@ -3324,6 +3324,25 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # F-352: arm-time per-port PLCR ehash-MISS policing with RSS continuation.
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_352.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_f352_punt_plcr.py" "$(pwd)" 2>&1
+    # F-353: passive dpaa per-cause drop counters (/sys/class/net/<if>/dpaa_counters).
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_353.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_f353_dpaa_counters.py" "$(pwd)" 2>&1
+    # F-354: W3-1 FMan-global DSCP->PCP owner map for INSERT_VLAN_HDR bit 30.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_354.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_f354_dscp_pcp_owner.py" "$(pwd)" 2>&1
+    # F-355: W3-5 routed multicast replication roots and member chains (FE-VM REPLICATE_PKT).
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_355.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_f355_mc_replicate.py" "$(pwd)" 2>&1
+    # F-356: W4-2 opt-in FE workspace recovery from the owned allocation
+    # (default off: F-291 cold-boot refusal).
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_356.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/bin/test-fman-port-recover.py" "$(pwd)" 2>&1
+    # F-357: X2 NATPT 0x51/0x52 lab probe record (default off; fdo natpt_probe=1).
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_357.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_f357_natpt.py" "$(pwd)" 2>&1
+    # F-358: W3-3 INSERT_L3_HDR (0x44) 6in4/4in6 tunnel encap emitter (fdo.ko default-off).
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_358.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_f358_tunnel_insert.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-f332-miss-rss.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_workspace_disarm,fman_arm_table,fman_kg_arm_order 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fe-stats-lock.py" "$(pwd)" 2>&1

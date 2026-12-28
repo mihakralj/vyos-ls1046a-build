@@ -144,6 +144,9 @@ struct fdo_flow_key {
 	u32 nh_ifindex;
 	u8 dst_ip[16];
 	u8 nat_dst_ip[16];
+	u8 tnl_type, tnl_outer_l3;
+	u32 tnl_ifindex;
+	u8 tnl_remote[16];
 	u8 next_hop_mac[ETH_ALEN];
 	u8 n_bond_peers;
 	u32 bond_peer_iifs[FDO_MAX_BOND_PEERS];

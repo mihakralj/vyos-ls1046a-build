@@ -14,7 +14,7 @@ def compile_dscp_pcp_table(
     egress_qos_map: Mapping[int, int],
     default_pcp: int = 0,
 ) -> Tuple[int, ...]:
-    """Compile a 64-entry DSCP (0..63) -> PCP (0..7) hardware lookup table."""
+    """Compile a per-DSCP (0..63) -> PCP (0..7) operator view."""
     if not (0 <= default_pcp <= 7):
         raise ValueError(f"default_pcp out of range: {default_pcp}")
     table = []
@@ -27,10 +27,34 @@ def compile_dscp_pcp_table(
     return tuple(table)
 
 
+def compile_hw_group_map(per_dscp: Tuple[int, ...]) -> Tuple[bool, Tuple[int, ...]]:
+    """Fold a 64-entry view into the 8-byte dscp_vlanpcp map (index DSCP >> 3).
+
+    Mirrors F-354 fman_pcd_pcp_map_compile(): returns (usable, map); a view
+    that differs inside a group of 8 is unusable and maps to all zero.
+    """
+    if len(per_dscp) != 64:
+        raise ValueError("expected 64 DSCP entries")
+    groups = tuple(per_dscp[g * 8] for g in range(8))
+    usable = all(per_dscp[d] == groups[d >> 3] for d in range(64))
+    return (True, groups) if usable else (False, (0,) * 8)
+
+
+def resolve_fman_owner(
+    owner_port: Optional[int], egress_port: int, usable: bool,
+) -> Tuple[bool, str]:
+    """One owner port per FMan: (set_bit30, fallback_reason)."""
+    if owner_port is None or owner_port != egress_port:
+        return False, ""
+    if not usable:
+        return False, "unsupported_feature"
+    return True, ""
+
+
 def resolve_port_dscp_pcp_map(
     vlan_tables: Mapping[int, Tuple[int, ...]],
 ) -> Tuple[bool, Optional[Tuple[int, ...]], str]:
-    """Enforce per-physical-port homogeneity for the 64-entry MURAM map.
+    """Sibling VLAN egress-qos-map homogeneity on one physical port.
 
     Returns (ok, agreed_table, fallback_reason).
     """
@@ -66,6 +90,28 @@ def test_dscp_pcp_table_compilation_standard_classes():
     assert tbl[26] == 3  # AF31
     assert tbl[18] == 2  # AF21
     assert tbl[0] == 0   # BE
+
+
+def test_hw_map_is_eight_groups_indexed_by_dscp_shift_3():
+    per_dscp = tuple(7 - (d >> 3) for d in range(64))
+    usable, hw = compile_hw_group_map(per_dscp)
+    assert usable and hw == (7, 6, 5, 4, 3, 2, 1, 0)
+    # CS4 32 and AF41 34 share group 4, so they get the same PCP.
+    assert hw[32 >> 3] == hw[34 >> 3]
+
+
+def test_hw_map_rejects_split_group():
+    # EF 46 -> 5 but CS5 40 -> 0: group 5 is not constant.
+    per_dscp = compile_dscp_pcp_table({46: 5}, {5: 5, 0: 0})
+    usable, hw = compile_hw_group_map(per_dscp)
+    assert not usable and hw == (0,) * 8
+
+
+def test_single_owner_per_fman():
+    assert resolve_fman_owner(0x09, 0x09, True) == (True, "")
+    assert resolve_fman_owner(0x09, 0x08, True) == (False, "")
+    assert resolve_fman_owner(None, 0x09, True) == (False, "")
+    assert resolve_fman_owner(0x09, 0x09, False) == (False, "unsupported_feature")
 
 
 def test_per_port_homogeneity_accepts_identical_and_rejects_conflict():
