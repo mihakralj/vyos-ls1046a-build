@@ -31,7 +31,11 @@ def test_target_checkout_and_replays_use_isolated_shell():
     assert job["defaults"]["run"]["shell"] == "bash .github/scripts/patch-rot-sandbox.sh {0}"
     steps = _steps()
     assert "shell" not in steps["Check out branch under test"]
-    assert steps["Prepare isolated replay workspace"]["shell"] == "bash"
+    prep = steps["Prepare isolated replay workspace"]
+    assert prep["shell"] == "bash"
+    assert "/etc/apparmor.d/bwrap" in prep["run"]
+    assert "apparmor_parser -r /etc/apparmor.d/bwrap" in prep["run"]
+    assert "bwrap --unshare-all --unshare-user --disable-userns" in prep["run"]
     assert all("ref" not in step.get("with", {}) for step in job["steps"]
                if "actions/checkout@" in step.get("uses", ""))
 

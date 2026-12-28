@@ -1355,7 +1355,7 @@ git clean -fdxq || true
 # touches one of them fails even though the file is right there.
 if [ -d "${PATCH_DIR}/../files" ]; then
     cp -a "${PATCH_DIR}/../files/." .
-    (cd "${PATCH_DIR}/../files" && find . -type f -print0 | sed -z 's#^\./##') \
+    (cd "${PATCH_DIR}/../files" && find . -type f -print0 | sed -z 's#^\\./##') \
         | xargs -0 -r git -c user.email=ci@local -c user.name=ci add -A --
     git -c user.email=ci@local -c user.name=ci commit -q -m "kernel pristine + LS1046A new-file source tree" --allow-empty
 fi

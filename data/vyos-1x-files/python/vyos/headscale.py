@@ -98,7 +98,7 @@ def effective(conf):
 def _https_url(value, what, allow_path=False):
     url = urlsplit(value)
     try:
-        url.port
+        _ = url.port
     except ValueError as error:
         raise ConfigError(f'{what} has an invalid port') from error
     if (url.scheme != 'https' or not url.hostname or url.username or url.password
