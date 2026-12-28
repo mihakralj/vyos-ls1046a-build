@@ -4,6 +4,10 @@ These are the measured hardware results for **VyOS Frontier on the NXP LS1046A b
 
 Raw CSV figures live in [`benchmarks/mono-gateway-performance.csv`](benchmarks/mono-gateway-performance.csv) under the historical column header `VyOS HW offload (ASK2)`. Full rig wiring and test drivers live in [`plans/FDO-PERFORMANCE-TEST-HARNESS.md`](plans/FDO-PERFORMANCE-TEST-HARNESS.md).
 
+The [full retest manifest](perf/full-retest-manifest.csv) tracks coverage of the [public Mono Gateway matrix](https://mono-opnsense.sincevic20.com/performance/) plus VyOS-specific tests. The [retest protocol](plans/FULL-BENCH-RETEST-PLAN.md) compares rolling and trixie on dut1 in CPU and hardware modes, and on rows with a native VPP equivalent also in VPP mode (S2); dut2 repeats the namespace-compatible crossover tests to check for board-to-board differences. Manifest entries without validated measurements are not results and do not replace the historical figures below.
+
+**Single-stream method:** retest single-stream TCP cells use CUBIC on the generator. With the generators' default BBR, the PROBE_RTT phase cuts a lone flow by about 19% for about 200 ms every 10 s, which lowers a 30 s mean by about 2% on both the CPU and offload paths. That is a measurement artifact, not a router limit. Multi-stream cells keep BBR.
+
 ## How the Tests Were Run
 
 - **Rig:** two Intel X710 10 GbE generators cabled straight into SFP+ ports `eth3` and `eth4` with 10G DACs. No switch sits in the test path, and SSH stays isolated on `eth0`.

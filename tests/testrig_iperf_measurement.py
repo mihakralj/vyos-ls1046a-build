@@ -224,3 +224,34 @@ def test_far_end_may_stop_late_but_not_early(direction, remote, local):
     for field, extra in ((remote, 1.5), (remote, -0.22), (local, 0.22)):
         with pytest.raises(ValueError, match=f"inconsistent {field} duration"):
             measure(total(field, extra), direction=direction)
+
+
+@pytest.mark.parametrize("streams, args, udp, flag, expected", [
+    (1, "", False, "-C cubic", "cubic"),
+    (8, "", False, "", None),
+    (1, "", True, "", None),
+    (1, "-C bbr", False, "", "bbr"),
+    (8, "--congestion=reno", False, "", "reno"),
+])
+def test_single_stream_tcp_selects_cubic_unless_overridden(streams, args, udp, flag, expected):
+    iperf = importlib.import_module("testrig_iperf")
+    assert iperf.congestion_arg(streams, args, udp=udp) == flag
+    assert iperf.expected_congestion(streams, args, udp=udp) == expected
+
+
+@pytest.mark.parametrize("reported, valid", [("cubic", True), ("bbr", False), (None, False)])
+def test_expected_congestion_is_enforced(reported, valid):
+    data = tcp_result(streams=1)
+    if reported:
+        data["end"].update(sender_tcp_congestion=reported, receiver_tcp_congestion=reported)
+    if valid:
+        assert measure(data, streams=1, congestion="cubic")["congestion"] == "cubic"
+    else:
+        with pytest.raises(ValueError, match="congestion"):
+            measure(data, streams=1, congestion="cubic")
+
+
+def test_congestion_cli_prints_the_iperf_flag():
+    out = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "bin/testrig_iperf.py"),
+                          "cc-arg", "1", ""], check=True, capture_output=True, text=True).stdout
+    assert out.strip() == "-C cubic"

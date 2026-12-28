@@ -41,6 +41,7 @@
 #      DUT_KIND=fdo|vendor    (vendor = OpenWrt NXP ASK; RIG_NS=$VENDOR_NS is implied; legacy alias: ask2). Hosts and key: bin/testrig-env.sh
 #      WG_PORT=eth4|eth3 (the DUT port that carries the encrypted leg; default eth4)
 #      REPS (repeat each cell/direction, summary mean/min/max/sd), DUT, DIRS, DUR, STEADY_FROM, MEASURE_TO (default DUR-1), STREAMS, WGMTU, OUTER=4|6, MODE=tcp|udp, LEN, RATE, OUT, KEEP
+#      STREAMS=1 TCP adds -C cubic unless IPERF_ARGS sets -C (see bin/testrig_iperf.py SINGLE_STREAM_CC)
 #      WG_SKIP_SERVERS=1 leaves iperf servers untouched. For run, also set
 #      WG_EXTERNAL_IPERF=1 and provide the server on WG_IPERF_PORT (default 5231).
 #      FDO software and WGFP runs both require the exclusive wgfp_peer_lease reservation.
@@ -424,14 +425,15 @@ preflight(){
 }
 
 # ---------- measurement ----------
-parse(){ PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 - "$1" "$STEADY_FROM" "$MODE" "$2" "$DUR" "${MEASURE_TO:-$((DUR-1))}" "$STREAMS" <<'PY'
+parse(){ PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 - "$1" "$STEADY_FROM" "$MODE" "$2" "$DUR" "${MEASURE_TO:-$((DUR-1))}" "$STREAMS" "${IPERF_ARGS:-}" <<'PY'
 import json,math,sys
-from testrig_iperf import measure_tcp, report_json
+from testrig_iperf import expected_congestion, measure_tcp, report_json
 try:
     j=json.load(open(sys.argv[1]))
     if sys.argv[3]!="udp":
         report=measure_tcp(j, float(sys.argv[5]), float(sys.argv[2]), float(sys.argv[6]),
-                           direction=sys.argv[4], streams=int(sys.argv[7]))
+                           direction=sys.argv[4], streams=int(sys.argv[7]),
+                           congestion=expected_congestion(sys.argv[7], sys.argv[8]))
         report_json(sys.argv[1], report)
     elif j.get("error"):
         print("0 0 0"); sys.exit()
@@ -504,6 +506,7 @@ run_cell(){
     case $dir in up) flag="";; down) flag="-R";; bidir) flag="--bidir";; esac
     win=$((DUR-STEADY_FROM-2)); tag="$name-$dir-r$rep"
     local udp=""; [ "$MODE" = udp ] && udp="-u -b $RATE -l $LEN"
+    local cc; cc=$(python3 "$HERE/testrig_iperf.py" cc-arg "$STREAMS" "${IPERF_ARGS:-}" ${udp:+udp}) || return 1
     # The direct cell uses a root-namespace server; DUT cells use the rig namespace.
     if [ "$kind" = direct ]; then server_select direct || return 1; else server_select tunnel || return 1; fi
     for attempt in 1 2 3; do
@@ -528,7 +531,7 @@ EOS
     fi
     sp=$!
     pp=""; if [ "${PROF:-0}" = 1 ]; then dut_prof $STEADY_FROM $win > "$J/$tag.prof" & pp=$!; fi
-    $D1 "$NSC timeout --signal=TERM --kill-after=5s ${WG_CLIENT_TIMEOUT}s iperf3 -c $b -B $a -p $IPERF_P -P $STREAMS -t $DUR -i 1 -Z -J ${IPERF_ARGS:-} $flag $udp" > "$J/$tag.json" &
+    $D1 "$NSC timeout --signal=TERM --kill-after=5s ${WG_CLIENT_TIMEOUT}s iperf3 -c $b -B $a -p $IPERF_P -P $STREAMS -t $DUR -i 1 -Z -J ${IPERF_ARGS:-} $cc $flag $udp" > "$J/$tag.json" &
     client_status=0; wait $! || client_status=$?
     stat_status=0; wait $sp || stat_status=$?
     wgfp_counter_sample "$name" "$dir" "$rep" after "$attempt" || return 1

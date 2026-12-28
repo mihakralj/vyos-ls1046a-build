@@ -158,9 +158,25 @@ EOF2
 sed -e 's/in the root namespace/inside netns n106/' -e '/^After=/a BindsTo=lab-n106.service' \
     -e 's/^After=network-online.target/After=lab-n106.service/' -e '/^DynamicUser/a NetworkNamespacePath=/run/netns/n106' \
     /etc/systemd/system/lab-iperf2.service > /etc/systemd/system/lab-n106-iperf2.service
+# Root-namespace iperf3 server (5201): testrig-offload-quick.sh and the gen-tune RSS probe connect to it.
+cat > /etc/systemd/system/lab-iperf3.service <<'EOF3'
+[Unit]
+Description=FDO test rig: iperf3 server (5201) in the root namespace
+After=network-online.target
+
+[Service]
+User=iperf3
+ExecStart=/usr/bin/iperf3 --server --interval 0
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+EOF3
 pkill -f "^iperf -s -V -p 5001" 2>/dev/null || true     # ad-hoc server from older harness runs
+pkill -f "^iperf3 (-s|--server)( -D)?$" 2>/dev/null || true
 systemctl daemon-reload
-systemctl enable --now lab-n106.service lab-n106-iperf3.service lab-iperf2.service lab-n106-iperf2.service >/dev/null 2>&1
+systemctl enable --now lab-n106.service lab-n106-iperf3.service lab-iperf3.service lab-iperf2.service \
+  lab-n106-iperf2.service >/dev/null 2>&1
 systemctl restart lab-n106.service
 
 # --- dell1: PPPoE server follows the FDO DUT eth3 port -------------------------------------------
@@ -168,8 +184,11 @@ PPPOE_SVC=""
 for _cand in fdo-pppoe-server.service ask2-pppoe-server.service; do
   if [ -f "/etc/systemd/system/$_cand" ]; then PPPOE_SVC="$_cand"; break; fi
 done
+# Bare plugin name: pppd loads it from its own versioned plugin dir (rp-pppoe.so became pppoe.so in ppp 2.5.3+).
+PPPOE_PLUGIN=$(basename "$(ls /usr/lib/pppd/*/pppoe.so /usr/lib/pppd/*/rp-pppoe.so 2>/dev/null | sort -V | tail -n1)")
 if [ "$ROLE" = dell1 ] && [ -n "$PPPOE_SVC" ]; then
-  sed -i "s/ -I [^ ]* / -I $P1 /" "/etc/systemd/system/$PPPOE_SVC"
+  [ -n "$PPPOE_PLUGIN" ] || { echo "no pppd PPPoE plugin under /usr/lib/pppd" >&2; exit 1; }
+  sed -i -e "s/ -I [^ ]* / -I $P1 /" -e "s# -g [^ ]* # -g $PPPOE_PLUGIN #" "/etc/systemd/system/$PPPOE_SVC"
   systemctl daemon-reload
   systemctl restart "$PPPOE_SVC"
 fi
@@ -187,7 +206,7 @@ BindsTo=lab-n106.service
 Type=forking
 NetworkNamespacePath=/run/netns/n106
 PIDFile=/var/run/pppoe-server-n106.pid
-ExecStart=/usr/sbin/pppoe-server -k -g /usr/lib/pppd/2.5.2/rp-pppoe.so -I $P2 -L 10.99.50.1 -R 10.99.50.10 -N 10 -C FDO-TESTRIG -X /var/run/pppoe-server-n106.pid -O /etc/ppp/pppoe-server-options
+ExecStart=/usr/sbin/pppoe-server -k -g $PPPOE_PLUGIN -I $P2 -L 10.99.50.1 -R 10.99.50.10 -N 10 -C FDO-TESTRIG -X /var/run/pppoe-server-n106.pid -O /etc/ppp/pppoe-server-options
 Restart=on-failure
 RestartSec=3
 

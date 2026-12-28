@@ -21,6 +21,7 @@
 #   FB_FEARM_TAG=<tag>        sample fe_arm per measured phase; verdicts append to $OUTDIR/fearm.txt
 #   RIG_NS=<namespace>        use GEN_IF_NS on both generators; MTU 1500 only
 #   REPS=3 DUR=10 STEADY_FROM=3 BIDIR_DUR=20 BIDIR_STEADY_FROM=12 STREAMS=8
+#                             (STREAMS=1 adds -C cubic unless IPERF_ARGS sets -C; bin/testrig_iperf.py)
 #   RIG_PARITY=1              applies matched profile from bin/testrig-parity-profile.sh
 set -Eeuo pipefail
 
@@ -84,6 +85,8 @@ for _n in "$REPS" "$DUR" "$STEADY_FROM" "$BIDIR_DUR" "$BIDIR_STEADY_FROM" "$STRE
 done
 (( REPS > 0 && STREAMS > 0 && DUR > STEADY_FROM && BIDIR_DUR > BIDIR_STEADY_FROM )) ||
   { echo "ERROR: invalid duration, steady window, streams or repetitions" >&2; exit 2; }
+CC_ARG=$(python3 "$HERE/testrig_iperf.py" cc-arg "$STREAMS" "$IPERF_ARGS")
+CC_EXPECT=$(python3 "$HERE/testrig_iperf.py" cc-expect "$STREAMS" "$IPERF_ARGS")
 if [ -n "$MEASURE_TO" ]; then
   [[ $MEASURE_TO =~ ^[0-9]+$ ]] && (( MEASURE_TO > STEADY_FROM )) ||
     { echo "ERROR: invalid MEASURE_TO: $MEASURE_TO" >&2; exit 2; }
@@ -506,13 +509,16 @@ for m in "${MTU_LIST[@]}"; do
         j="$RUN/json-bridge/bridge-$m-v$fam-$dir-r$r.json"
         h0=$(bridge_hits)
         c0=$(dut_cpu)
-        g1 "timeout $((t + 30)) iperf3 -c $dst -B $src -p $IPERF_PORT -P $STREAMS -t $t -i 1 -Z -J $IPERF_ARGS $f" > "$j"
+        g1 "timeout $((t + 30)) iperf3 -c $dst -B $src -p $IPERF_PORT -P $STREAMS -t $t -i 1 -Z -J $IPERF_ARGS $CC_ARG $f" > "$j"
         c1=$(dut_cpu)
         h1=$(bridge_hits)
         dh=$(( ${h1:-0} - ${h0:-0} ))
-        gb=$(python3 - "$j" "$sf" "${MEASURE_TO:-}" <<'PY'
+        gb=$(python3 - "$j" "$sf" "${MEASURE_TO:-}" "$CC_EXPECT" <<'PY'
 import json, sys
 j = json.load(open(sys.argv[1]))
+cc = j.get("end", {}).get("sender_tcp_congestion")
+if sys.argv[4] and cc != sys.argv[4]:
+    sys.exit(f"ERROR: sender congestion control {cc!r}, expected {sys.argv[4]!r}")
 sf = float(sys.argv[2])
 mt = float(sys.argv[3]) if sys.argv[3] else None
 iv = [

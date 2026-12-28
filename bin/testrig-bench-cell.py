@@ -565,13 +565,8 @@ class Rig:
               streams: Optional[int] = None, direction: Optional[str] = None, rate_mbit: int = 0,
               interval: str = "1", dur: int = 0, tag: str = "") -> Tuple[Dict[str, Any], str]:
         dur = dur or DUR
-        n = streams or row.streams or STREAMS
-        d = direction or row.direction
-        flags = {"up": "", "down": " -R", "bidir": " --bidir"}[d]
-        flags += f" -u -l {udp_len} -b {max(1, (rate_mbit or UDP_RATE_MBIT) // n)}M" if udp_len else " -Z"
-        b = f" -B {bind}" if bind else ""
-        cmd = (f"timeout --signal=TERM --kill-after=5s {dur + 30}s iperf3 -c {dst_ip}{b} -p {port} -P {n} "
-               f"-t {dur} -i {interval}{flags} -J")
+        cmd = iperf_cmd(dst_ip, port, streams or row.streams or STREAMS, dur, direction or row.direction,
+                        bind=bind, udp_len=udp_len, rate_mbit=rate_mbit, interval=interval)
         raw = self.out / "raw" / f"{row.id}-{self.mode}-r{rep}{tag}.json"
         out = self.run(src, cmd, timeout=dur + 90, check=False)
         raw.write_text(out)
@@ -583,10 +578,11 @@ class Rig:
 
     def tcp_gbps(self, data: Dict[str, Any], raw: str, row: Row, streams: Optional[int] = None,
                  direction: Optional[str] = None, dur: int = 0) -> Tuple[float, int]:
+        n = streams or row.streams or STREAMS
         try:
             rep = testrig_iperf.measure_tcp(data, dur or DUR, STEADY_FROM, MEASURE_TO,
-                                            direction=direction or row.direction,
-                                            streams=streams or row.streams or STREAMS)
+                                            direction=direction or row.direction, streams=n,
+                                            congestion=testrig_iperf.expected_congestion(n))
         except ValueError as e:
             raise MeasureError(str(e)) from e
         testrig_iperf.report_json(self.out / raw, rep)
@@ -1762,6 +1758,20 @@ def cmd_run(rows_file: Path, dry: bool) -> int:
     return rc
 
 
+def iperf_cmd(dst_ip: str, port: int, n: int, dur: int, direction: str, *, bind: str = "", udp_len: int = 0,
+              rate_mbit: int = 0, interval: str = "1") -> str:
+    """iperf3 client command; single-stream TCP adds testrig_iperf's congestion control (CUBIC)."""
+    flags = {"up": "", "down": " -R", "bidir": " --bidir"}[direction]
+    if udp_len:
+        flags += f" -u -l {udp_len} -b {max(1, (rate_mbit or UDP_RATE_MBIT) // n)}M"
+    else:
+        cc = testrig_iperf.congestion_arg(n)
+        flags += " -Z" + (f" {cc}" if cc else "")
+    b = f" -B {bind}" if bind else ""
+    return (f"timeout --signal=TERM --kill-after=5s {dur + 30}s iperf3 -c {dst_ip}{b} -p {port} -P {n} "
+            f"-t {dur} -i {interval}{flags} -J")
+
+
 def self_test() -> int:
     mk = lambda **k: Row({"row_id": "X", "category": "", "flow": "Up", "feature": "udp", "metric": "gbps",
                           "unit": "Gbit/s", "hw": "Y", "hw_proof": "ehash", **k})
@@ -1826,6 +1836,9 @@ def self_test() -> int:
                  Proof(True, True, "ceetm", "raw/t"))[0] == "PASS"
     assert set(FEATURE_HANDLER.values()) <= set(HANDLERS)
     assert quick_cell(mk(feature="nat66", flow="Down · 1 stream")) == ("nat-v6-rev", False)
+    assert " -Z -C cubic -J" in iperf_cmd("10.0.0.1", 5201, 1, 30, "down")
+    assert " -C " not in iperf_cmd("10.0.0.1", 5201, 8, 30, "up")
+    assert " -C " not in iperf_cmd("10.0.0.1", 5201, 1, 30, "up", udp_len=64)
     assert quick_cell(mk(feature="dnat", flow="Both", category="Port forward IPv6")) == ("portfwd-down-v6", True)
     assert quick_cell(mk(feature="vlan-port", flow="Down")) == ("portvlan-v4", False)
     assert quick_cell(mk(feature="pppoe", flow="Up · 4 streams")) == ("pppoe-up-v4", False)
