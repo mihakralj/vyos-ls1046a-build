@@ -20,6 +20,9 @@ int mlkem768_keygen_derand(u8 ek[MLKEM768_EK_SIZE], u8 dk[MLKEM768_DK_SIZE],
 			   const u8 seed[MLKEM768_SEED_SIZE]);
 int mlkem768_keygen(u8 ek[MLKEM768_EK_SIZE], u8 dk[MLKEM768_DK_SIZE]);
 
+/* FIPS 203 section 7.2 encapsulation key (modulus) check; never sleeps. */
+bool mlkem768_ek_valid(const u8 ek[MLKEM768_EK_SIZE]);
+
 /* Return -EINVAL if @ek fails the FIPS 203 encapsulation key check. */
 int mlkem768_encaps_derand(u8 ct[MLKEM768_CT_SIZE], u8 ss[MLKEM768_SS_SIZE],
 			   const u8 ek[MLKEM768_EK_SIZE],

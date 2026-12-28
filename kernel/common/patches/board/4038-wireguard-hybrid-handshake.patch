@@ -1,0 +1,1161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Miha Kralj <miha.kralj@outlook.com>
+Date: Mon, 28 Dec 2026 05:00:29 +0000
+Subject: [PATCH] wireguard: Tailscale hybrid ML-KEM-768 handshake
+
+Implement Noise_IKhfs+psk2_25519+MLKEM768_ChaChaPoly_BLAKE2s as used by
+tailscale/wireguard-go, so wireguard.ko can peer with current Tailscale
+nodes without wireguard-go.
+
+- Initiation carries a sealed ML-KEM-768 encapsulation key (nonce 0)
+  before the static key (nonce 1); the response carries a sealed KEM
+  ciphertext whose shared secret is mixed into the chaining key.
+- Hybrid and classic messages are told apart by length; the retry flag
+  in the message type high bit is masked for handshake messages.
+- Per-peer WGPEER_A_HYBRID_HANDSHAKE (u8 0/1) selects the mode; a
+  mismatched initiation or response is rejected. The attribute is added
+  to the YNL spec and the policy and uapi enum are regenerated.
+- Received encapsulation keys are validated with mlkem768_ek_valid();
+  KEM secrets are kfree_sensitive()d on every drop path.
+
+Patch-Name: 4038-wireguard-hybrid-handshake.patch
+Upstream-Status: Inappropriate [Tailscale hybrid handshake in wireguard.ko]
+Risk-Tier: B
+---
+ Documentation/netlink/specs/wireguard.yaml |  10 +
+ drivers/net/Kconfig                        |   1 +
+ drivers/net/wireguard/generated/netlink.c  |   3 +-
+ drivers/net/wireguard/generated/netlink.h  |   2 +-
+ drivers/net/wireguard/messages.h           |  36 ++
+ drivers/net/wireguard/netlink.c            |   9 +
+ drivers/net/wireguard/noise.c              | 401 +++++++++++++++++----
+ drivers/net/wireguard/noise.h              |  28 ++
+ drivers/net/wireguard/peer.c               |   1 +
+ drivers/net/wireguard/receive.c            |  59 ++-
+ drivers/net/wireguard/send.c               |  53 ++-
+ include/uapi/linux/wireguard.h             |   1 +
+ 12 files changed, 516 insertions(+), 88 deletions(-)
+
+diff --git a/Documentation/netlink/specs/wireguard.yaml b/Documentation/netlink/specs/wireguard.yaml
+index 30479fc6b..d95e8b91c 100644
+--- a/Documentation/netlink/specs/wireguard.yaml
++++ b/Documentation/netlink/specs/wireguard.yaml
+@@ -185,6 +185,16 @@ attribute-sets:
+           Should not be set or used at all by most users of this API, as the
+           most recent protocol will be used when this is unset. Otherwise,
+           must be set to ``1``.
++      -
++        name: hybrid-handshake
++        type: u8
++        doc: |
++          ``1`` to use Tailscale's hybrid post-quantum handshake (Noise_IKhfs+
++          psk2 with ML-KEM-768) with this peer, ``0`` for the standard one.
++          Both ends must agree; there is no fallback. Reported only when
++          ``1``. This is a VyOS Frontier extension, not upstream ABI.
++        checks:
++          max: 1
+   -
+     name: wgallowedip
+     enum-name: wgallowedip-attribute
+diff --git a/drivers/net/Kconfig b/drivers/net/Kconfig
+index ff79c4667..18b4eb813 100644
+--- a/drivers/net/Kconfig
++++ b/drivers/net/Kconfig
+@@ -79,6 +79,7 @@ config WIREGUARD
+ 	select CRYPTO_LIB_CURVE25519
+ 	select CRYPTO_LIB_CHACHA20POLY1305
+ 	select CRYPTO_LIB_UTILS
++	select CRYPTO_LIB_MLKEM
+ 	help
+ 	  WireGuard is a secure, fast, and easy to use replacement for IPSec
+ 	  that uses modern cryptography and clever networking tricks. It's
+diff --git a/drivers/net/wireguard/generated/netlink.c b/drivers/net/wireguard/generated/netlink.c
+index 3ef8c2990..ff18d99e7 100644
+--- a/drivers/net/wireguard/generated/netlink.c
++++ b/drivers/net/wireguard/generated/netlink.c
+@@ -21,7 +21,7 @@ const struct nla_policy wireguard_wgallowedip_nl_policy[WGALLOWEDIP_A_FLAGS + 1]
+ 	[WGALLOWEDIP_A_FLAGS] = NLA_POLICY_MASK(NLA_U32, 0x1),
+ };
+ 
+-const struct nla_policy wireguard_wgpeer_nl_policy[WGPEER_A_PROTOCOL_VERSION + 1] = {
++const struct nla_policy wireguard_wgpeer_nl_policy[WGPEER_A_HYBRID_HANDSHAKE + 1] = {
+ 	[WGPEER_A_PUBLIC_KEY] = NLA_POLICY_EXACT_LEN(WG_KEY_LEN),
+ 	[WGPEER_A_PRESHARED_KEY] = NLA_POLICY_EXACT_LEN(WG_KEY_LEN),
+ 	[WGPEER_A_FLAGS] = NLA_POLICY_MASK(NLA_U32, 0x7),
+@@ -32,6 +32,7 @@ const struct nla_policy wireguard_wgpeer_nl_policy[WGPEER_A_PROTOCOL_VERSION + 1
+ 	[WGPEER_A_TX_BYTES] = { .type = NLA_U64, },
+ 	[WGPEER_A_ALLOWEDIPS] = NLA_POLICY_NESTED_ARRAY(wireguard_wgallowedip_nl_policy),
+ 	[WGPEER_A_PROTOCOL_VERSION] = { .type = NLA_U32, },
++	[WGPEER_A_HYBRID_HANDSHAKE] = NLA_POLICY_MAX(NLA_U8, 1),
+ };
+ 
+ /* WG_CMD_GET_DEVICE - dump */
+diff --git a/drivers/net/wireguard/generated/netlink.h b/drivers/net/wireguard/generated/netlink.h
+index 5dc977ee9..b7e5003f7 100644
+--- a/drivers/net/wireguard/generated/netlink.h
++++ b/drivers/net/wireguard/generated/netlink.h
+@@ -16,7 +16,7 @@
+ 
+ /* Common nested types */
+ extern const struct nla_policy wireguard_wgallowedip_nl_policy[WGALLOWEDIP_A_FLAGS + 1];
+-extern const struct nla_policy wireguard_wgpeer_nl_policy[WGPEER_A_PROTOCOL_VERSION + 1];
++extern const struct nla_policy wireguard_wgpeer_nl_policy[WGPEER_A_HYBRID_HANDSHAKE + 1];
+ 
+ /* Ops table for wireguard */
+ extern const struct genl_split_ops wireguard_nl_ops[2];
+diff --git a/drivers/net/wireguard/messages.h b/drivers/net/wireguard/messages.h
+index 208da7267..d9cba7c1e 100644
+--- a/drivers/net/wireguard/messages.h
++++ b/drivers/net/wireguard/messages.h
+@@ -9,6 +9,7 @@
+ #include <crypto/curve25519.h>
+ #include <crypto/chacha20poly1305.h>
+ #include <crypto/blake2s.h>
++#include <crypto/mlkem.h>
+ 
+ #include <linux/kernel.h>
+ #include <linux/param.h>
+@@ -61,6 +62,12 @@ enum message_type {
+ 	MESSAGE_DATA = 4
+ };
+ 
++/* Tailscale's hybrid handshake (wireguard-go device/noise-protocol.go) marks
++ * a retransmitted initiation, and the response to it, with bit 31 of the
++ * type.  The bit is covered by mac1/mac2 but not by the Noise transcript.
++ */
++#define MESSAGE_HANDSHAKE_RETRY_FLAG 0x80000000U
++
+ struct message_header {
+ 	/* The actual layout of this that we want is:
+ 	 * u8 type
+@@ -95,6 +102,35 @@ struct message_handshake_response {
+ 	struct message_macs macs;
+ };
+ 
++/* Noise_IKhfs+psk2_25519+MLKEM768_ChaChaPoly_BLAKE2s: the initiator adds a
++ * sealed ML-KEM-768 encapsulation key, the responder a sealed ciphertext.
++ * The message length, not the type, tells the two constructions apart.
++ */
++struct message_handshake_initiation_hybrid {
++	struct message_header header;
++	__le32 sender_index;
++	u8 unencrypted_ephemeral[NOISE_PUBLIC_KEY_LEN];
++	u8 encrypted_kem[noise_encrypted_len(MLKEM768_EK_SIZE)];
++	u8 encrypted_static[noise_encrypted_len(NOISE_PUBLIC_KEY_LEN)];
++	u8 encrypted_timestamp[noise_encrypted_len(NOISE_TIMESTAMP_LEN)];
++	struct message_macs macs;
++};
++
++struct message_handshake_response_hybrid {
++	struct message_header header;
++	__le32 sender_index;
++	__le32 receiver_index;
++	u8 unencrypted_ephemeral[NOISE_PUBLIC_KEY_LEN];
++	u8 encrypted_kem[noise_encrypted_len(MLKEM768_CT_SIZE)];
++	u8 encrypted_nothing[noise_encrypted_len(0)];
++	struct message_macs macs;
++};
++
++static_assert(sizeof(struct message_handshake_initiation) == 148);
++static_assert(sizeof(struct message_handshake_response) == 92);
++static_assert(sizeof(struct message_handshake_initiation_hybrid) == 1348);
++static_assert(sizeof(struct message_handshake_response_hybrid) == 1196);
++
+ struct message_handshake_cookie {
+ 	struct message_header header;
+ 	__le32 receiver_index;
+diff --git a/drivers/net/wireguard/netlink.c b/drivers/net/wireguard/netlink.c
+index 1da7e98d0..ac8770ee0 100644
+--- a/drivers/net/wireguard/netlink.c
++++ b/drivers/net/wireguard/netlink.c
+@@ -115,6 +115,10 @@ get_peer(struct wg_peer *peer, struct sk_buff *skb, struct dump_ctx *ctx)
+ 				      WGPEER_A_UNSPEC) ||
+ 		    nla_put_u32(skb, WGPEER_A_PROTOCOL_VERSION, 1))
+ 			goto err;
++		/* Absent for standard peers, so their dumps are unchanged. */
++		if (READ_ONCE(peer->handshake.hybrid) &&
++		    nla_put_u8(skb, WGPEER_A_HYBRID_HANDSHAKE, 1))
++			goto err;
+ 
+ 		read_lock_bh(&peer->endpoint_lock);
+ 		if (peer->endpoint.addr.sa_family == AF_INET)
+@@ -413,6 +417,11 @@ static int set_peer(struct wg_device *wg, struct nlattr **attrs)
+ 		up_write(&peer->handshake.lock);
+ 	}
+ 
++	/* Before the endpoint, so staged packets start in the right mode. */
++	if (attrs[WGPEER_A_HYBRID_HANDSHAKE])
++		wg_noise_handshake_set_hybrid(&peer->handshake,
++			nla_get_u8(attrs[WGPEER_A_HYBRID_HANDSHAKE]));
++
+ 	if (attrs[WGPEER_A_ENDPOINT]) {
+ 		struct sockaddr *addr = nla_data(attrs[WGPEER_A_ENDPOINT]);
+ 		size_t len = nla_len(attrs[WGPEER_A_ENDPOINT]);
+diff --git a/drivers/net/wireguard/noise.c b/drivers/net/wireguard/noise.c
+index 428d3afe3..ba8b75be5 100644
+--- a/drivers/net/wireguard/noise.c
++++ b/drivers/net/wireguard/noise.c
+@@ -23,24 +23,48 @@
+  * ******
+  * -> e, es, s, ss, {t}
+  * <- e, ee, se, psk, {}
++ *
++ * and, for peers configured as hybrid, Tailscale's
++ * Noise_IKhfs+psk2_25519+MLKEM768_ChaChaPoly_BLAKE2s (wireguard-go
++ * device/noise-protocol.go), which adds an ephemeral ML-KEM-768 key
++ * after es (sealed with nonce 0, so s is sealed with nonce 1) and its
++ * ciphertext after ee (ee then also yields the key that seals it):
++ *
++ * -> e, es, ekem, s, ss, {t}
++ * <- e, ee, kem, se, psk, {}
+  */
+ 
+ static const u8 handshake_name[37] __nonstring = "Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s";
++static const u8 hybrid_handshake_name[50] __nonstring =
++	"Noise_IKhfs+psk2_25519+MLKEM768_ChaChaPoly_BLAKE2s";
+ static const u8 identifier_name[34] __nonstring = "WireGuard v1 zx2c4 Jason@zx2c4.com";
+ static u8 handshake_init_hash[NOISE_HASH_LEN] __ro_after_init;
+ static u8 handshake_init_chaining_key[NOISE_HASH_LEN] __ro_after_init;
++static u8 hybrid_init_hash[NOISE_HASH_LEN] __ro_after_init;
++static u8 hybrid_init_chaining_key[NOISE_HASH_LEN] __ro_after_init;
+ static atomic64_t keypair_counter = ATOMIC64_INIT(0);
+ 
+-void __init wg_noise_init(void)
++static void __init noise_init_construction(u8 chaining_key[NOISE_HASH_LEN],
++					   u8 hash[NOISE_HASH_LEN],
++					   const u8 *name, size_t name_len)
+ {
+ 	struct blake2s_ctx blake;
+ 
+-	blake2s(NULL, 0, handshake_name, sizeof(handshake_name),
+-		handshake_init_chaining_key, NOISE_HASH_LEN);
++	blake2s(NULL, 0, name, name_len, chaining_key, NOISE_HASH_LEN);
+ 	blake2s_init(&blake, NOISE_HASH_LEN);
+-	blake2s_update(&blake, handshake_init_chaining_key, NOISE_HASH_LEN);
++	blake2s_update(&blake, chaining_key, NOISE_HASH_LEN);
+ 	blake2s_update(&blake, identifier_name, sizeof(identifier_name));
+-	blake2s_final(&blake, handshake_init_hash);
++	blake2s_final(&blake, hash);
++}
++
++void __init wg_noise_init(void)
++{
++	noise_init_construction(handshake_init_chaining_key,
++				handshake_init_hash, handshake_name,
++				sizeof(handshake_name));
++	noise_init_construction(hybrid_init_chaining_key, hybrid_init_hash,
++				hybrid_handshake_name,
++				sizeof(hybrid_handshake_name));
+ }
+ 
+ /* Must hold peer->handshake.static_identity->lock */
+@@ -75,12 +99,21 @@ void wg_noise_handshake_init(struct noise_handshake *handshake,
+ 	wg_noise_precompute_static_static(peer);
+ }
+ 
++static void handshake_free_kem(struct noise_handshake *handshake)
++{
++	kfree_sensitive(handshake->kem_secret);
++	handshake->kem_secret = NULL;
++	kfree_sensitive(handshake->remote_kem);
++	handshake->remote_kem = NULL;
++}
++
+ static void handshake_zero(struct noise_handshake *handshake)
+ {
+ 	memset(&handshake->ephemeral_private, 0, NOISE_PUBLIC_KEY_LEN);
+ 	memset(&handshake->remote_ephemeral, 0, NOISE_PUBLIC_KEY_LEN);
+ 	memset(&handshake->hash, 0, NOISE_HASH_LEN);
+ 	memset(&handshake->chaining_key, 0, NOISE_HASH_LEN);
++	handshake_free_kem(handshake);
+ 	handshake->remote_index = 0;
+ 	handshake->state = HANDSHAKE_ZEROED;
+ }
+@@ -95,6 +128,23 @@ void wg_noise_handshake_clear(struct noise_handshake *handshake)
+ 	up_write(&handshake->lock);
+ }
+ 
++/* A handshake in flight in the other mode is not reset here: its next
++ * message no longer matches @hybrid and is refused, as in wireguard-go.
++ */
++void wg_noise_handshake_set_hybrid(struct noise_handshake *handshake,
++				   bool hybrid)
++{
++	down_write(&handshake->lock);
++	WRITE_ONCE(handshake->hybrid, hybrid);
++	up_write(&handshake->lock);
++}
++
++/* Final teardown of a peer that never went through handshake_zero(). */
++void wg_noise_handshake_free(struct noise_handshake *handshake)
++{
++	handshake_free_kem(handshake);
++}
++
+ static struct noise_keypair *keypair_create(struct wg_peer *peer)
+ {
+ 	struct noise_keypair *keypair = kzalloc_obj(*keypair);
+@@ -453,35 +503,66 @@ static void mix_psk(u8 chaining_key[NOISE_HASH_LEN], u8 hash[NOISE_HASH_LEN],
+ 
+ static void handshake_init(u8 chaining_key[NOISE_HASH_LEN],
+ 			   u8 hash[NOISE_HASH_LEN],
+-			   const u8 remote_static[NOISE_PUBLIC_KEY_LEN])
++			   const u8 remote_static[NOISE_PUBLIC_KEY_LEN],
++			   bool hybrid)
+ {
+-	memcpy(hash, handshake_init_hash, NOISE_HASH_LEN);
+-	memcpy(chaining_key, handshake_init_chaining_key, NOISE_HASH_LEN);
++	memcpy(hash, hybrid ? hybrid_init_hash : handshake_init_hash,
++	       NOISE_HASH_LEN);
++	memcpy(chaining_key, hybrid ? hybrid_init_chaining_key :
++				      handshake_init_chaining_key,
++	       NOISE_HASH_LEN);
+ 	mix_hash(hash, remote_static, NOISE_PUBLIC_KEY_LEN);
+ }
+ 
+-static void message_encrypt(u8 *dst_ciphertext, const u8 *src_plaintext,
+-			    size_t src_len, u8 key[NOISE_SYMMETRIC_KEY_LEN],
+-			    u8 hash[NOISE_HASH_LEN])
++/* Noise_IK seals every payload with nonce 0, except that the hybrid
++ * initiation seals two (ekem, then s) under one key, s with nonce 1.
++ */
++static void message_encrypt_nonce(u8 *dst_ciphertext, const u8 *src_plaintext,
++				  size_t src_len,
++				  u8 key[NOISE_SYMMETRIC_KEY_LEN],
++				  u8 hash[NOISE_HASH_LEN], u64 nonce)
+ {
+ 	chacha20poly1305_encrypt(dst_ciphertext, src_plaintext, src_len, hash,
+-				 NOISE_HASH_LEN,
+-				 0 /* Always zero for Noise_IK */, key);
++				 NOISE_HASH_LEN, nonce, key);
+ 	mix_hash(hash, dst_ciphertext, noise_encrypted_len(src_len));
+ }
+ 
+-static bool message_decrypt(u8 *dst_plaintext, const u8 *src_ciphertext,
+-			    size_t src_len, u8 key[NOISE_SYMMETRIC_KEY_LEN],
+-			    u8 hash[NOISE_HASH_LEN])
++static bool message_decrypt_nonce(u8 *dst_plaintext, const u8 *src_ciphertext,
++				  size_t src_len,
++				  u8 key[NOISE_SYMMETRIC_KEY_LEN],
++				  u8 hash[NOISE_HASH_LEN], u64 nonce)
+ {
+ 	if (!chacha20poly1305_decrypt(dst_plaintext, src_ciphertext, src_len,
+-				      hash, NOISE_HASH_LEN,
+-				      0 /* Always zero for Noise_IK */, key))
++				      hash, NOISE_HASH_LEN, nonce, key))
+ 		return false;
+ 	mix_hash(hash, src_ciphertext, src_len);
+ 	return true;
+ }
+ 
++static void message_encrypt(u8 *dst_ciphertext, const u8 *src_plaintext,
++			    size_t src_len, u8 key[NOISE_SYMMETRIC_KEY_LEN],
++			    u8 hash[NOISE_HASH_LEN])
++{
++	message_encrypt_nonce(dst_ciphertext, src_plaintext, src_len, key,
++			      hash, 0);
++}
++
++static bool message_decrypt(u8 *dst_plaintext, const u8 *src_ciphertext,
++			    size_t src_len, u8 key[NOISE_SYMMETRIC_KEY_LEN],
++			    u8 hash[NOISE_HASH_LEN])
++{
++	return message_decrypt_nonce(dst_plaintext, src_ciphertext, src_len,
++				     key, hash, 0);
++}
++
++/* MixKey(input), without an output key: Noise's KDF1 */
++static void mix_key(u8 chaining_key[NOISE_HASH_LEN], const u8 *input,
++		    size_t input_len)
++{
++	kdf(chaining_key, NULL, NULL, input, NOISE_HASH_LEN, 0, 0, input_len,
++	    chaining_key);
++}
++
+ static void message_ephemeral(u8 ephemeral_dst[NOISE_PUBLIC_KEY_LEN],
+ 			      const u8 ephemeral_src[NOISE_PUBLIC_KEY_LEN],
+ 			      u8 chaining_key[NOISE_HASH_LEN],
+@@ -513,12 +594,21 @@ static void tai64n_now(u8 output[NOISE_TIMESTAMP_LEN])
+ 	*(__be32 *)(output + sizeof(__be64)) = cpu_to_be32(now.tv_nsec);
+ }
+ 
+-bool
+-wg_noise_handshake_create_initiation(struct message_handshake_initiation *dst,
+-				     struct noise_handshake *handshake)
++/* @kem is the initiation's ekem field holding the plain ML-KEM encapsulation
++ * key, sealed here in place, or NULL for a classic initiation.  On success a
++ * hybrid initiation takes ownership of *@kem_secret.
++ */
++static bool create_initiation(struct noise_handshake *handshake,
++			      struct message_header *header,
++			      __le32 *sender_index,
++			      u8 unencrypted_ephemeral[NOISE_PUBLIC_KEY_LEN],
++			      u8 *kem, u8 **kem_secret,
++			      u8 encrypted_static[noise_encrypted_len(NOISE_PUBLIC_KEY_LEN)],
++			      u8 encrypted_timestamp[noise_encrypted_len(NOISE_TIMESTAMP_LEN)])
+ {
+ 	u8 timestamp[NOISE_TIMESTAMP_LEN];
+ 	u8 key[NOISE_SYMMETRIC_KEY_LEN];
++	bool hybrid = kem != NULL;
+ 	bool ret = false;
+ 
+ 	/* We need to wait for crng _before_ taking any locks, since
+@@ -531,30 +621,37 @@ wg_noise_handshake_create_initiation(struct message_handshake_initiation *dst,
+ 
+ 	if (unlikely(!handshake->static_identity->has_identity))
+ 		goto out;
++	if (handshake->hybrid != hybrid)
++		goto out;
+ 
+-	dst->header.type = cpu_to_le32(MESSAGE_HANDSHAKE_INITIATION);
++	header->type = cpu_to_le32(MESSAGE_HANDSHAKE_INITIATION);
+ 
+ 	handshake_init(handshake->chaining_key, handshake->hash,
+-		       handshake->remote_static);
++		       handshake->remote_static, hybrid);
+ 
+ 	/* e */
+ 	curve25519_generate_secret(handshake->ephemeral_private);
+-	if (!curve25519_generate_public(dst->unencrypted_ephemeral,
++	if (!curve25519_generate_public(unencrypted_ephemeral,
+ 					handshake->ephemeral_private))
+ 		goto out;
+-	message_ephemeral(dst->unencrypted_ephemeral,
+-			  dst->unencrypted_ephemeral, handshake->chaining_key,
+-			  handshake->hash);
++	message_ephemeral(unencrypted_ephemeral, unencrypted_ephemeral,
++			  handshake->chaining_key, handshake->hash);
+ 
+ 	/* es */
+ 	if (!mix_dh(handshake->chaining_key, key, handshake->ephemeral_private,
+ 		    handshake->remote_static))
+ 		goto out;
+ 
++	/* ekem */
++	if (hybrid)
++		message_encrypt_nonce(kem, kem, MLKEM768_EK_SIZE, key,
++				      handshake->hash, 0);
++
+ 	/* s */
+-	message_encrypt(dst->encrypted_static,
+-			handshake->static_identity->static_public,
+-			NOISE_PUBLIC_KEY_LEN, key, handshake->hash);
++	message_encrypt_nonce(encrypted_static,
++			      handshake->static_identity->static_public,
++			      NOISE_PUBLIC_KEY_LEN, key, handshake->hash,
++			      hybrid ? 1 : 0);
+ 
+ 	/* ss */
+ 	if (!mix_precomputed_dh(handshake->chaining_key, key,
+@@ -563,13 +660,18 @@ wg_noise_handshake_create_initiation(struct message_handshake_initiation *dst,
+ 
+ 	/* {t} */
+ 	tai64n_now(timestamp);
+-	message_encrypt(dst->encrypted_timestamp, timestamp,
++	message_encrypt(encrypted_timestamp, timestamp,
+ 			NOISE_TIMESTAMP_LEN, key, handshake->hash);
+ 
+-	dst->sender_index = wg_index_hashtable_insert(
++	*sender_index = wg_index_hashtable_insert(
+ 		handshake->entry.peer->device->index_hashtable,
+ 		&handshake->entry);
+ 
++	handshake_free_kem(handshake);
++	if (hybrid) {
++		handshake->kem_secret = *kem_secret;
++		*kem_secret = NULL;
++	}
+ 	handshake->state = HANDSHAKE_CREATED_INITIATION;
+ 	ret = true;
+ 
+@@ -580,37 +682,93 @@ wg_noise_handshake_create_initiation(struct message_handshake_initiation *dst,
+ 	return ret;
+ }
+ 
+-struct wg_peer *
+-wg_noise_handshake_consume_initiation(struct message_handshake_initiation *src,
+-				      struct wg_device *wg)
++bool
++wg_noise_handshake_create_initiation(struct message_handshake_initiation *dst,
++				     struct noise_handshake *handshake)
++{
++	return create_initiation(handshake, &dst->header, &dst->sender_index,
++				 dst->unencrypted_ephemeral, NULL, NULL,
++				 dst->encrypted_static,
++				 dst->encrypted_timestamp);
++}
++
++bool wg_noise_handshake_create_initiation_hybrid(
++	struct message_handshake_initiation_hybrid *dst,
++	struct noise_handshake *handshake)
++{
++	u8 *kem_secret = kmalloc(MLKEM768_DK_SIZE, GFP_KERNEL);
++	bool ret = false;
++
++	if (unlikely(!kem_secret))
++		return false;
++	/* The key pair is made before any lock is taken, into the ekem field
++	 * that create_initiation() then seals in place.
++	 */
++	wait_for_random_bytes();
++	if (!mlkem768_keygen(dst->encrypted_kem, kem_secret))
++		ret = create_initiation(handshake, &dst->header,
++					&dst->sender_index,
++					dst->unencrypted_ephemeral,
++					dst->encrypted_kem, &kem_secret,
++					dst->encrypted_static,
++					dst->encrypted_timestamp);
++	kfree_sensitive(kem_secret);
++	return ret;
++}
++
++/* @kem is the initiation's sealed ekem field, or NULL for a classic one. */
++static struct wg_peer *
++consume_initiation(struct wg_device *wg, __le32 sender_index,
++		   const u8 unencrypted_ephemeral[NOISE_PUBLIC_KEY_LEN],
++		   const u8 *kem,
++		   const u8 encrypted_static[noise_encrypted_len(NOISE_PUBLIC_KEY_LEN)],
++		   const u8 encrypted_timestamp[noise_encrypted_len(NOISE_TIMESTAMP_LEN)])
+ {
+ 	struct wg_peer *peer = NULL, *ret_peer = NULL;
+ 	struct noise_handshake *handshake;
+ 	bool replay_attack, flood_attack;
++	bool hybrid = kem != NULL;
+ 	u8 key[NOISE_SYMMETRIC_KEY_LEN];
+ 	u8 chaining_key[NOISE_HASH_LEN];
+ 	u8 hash[NOISE_HASH_LEN];
+ 	u8 s[NOISE_PUBLIC_KEY_LEN];
+ 	u8 e[NOISE_PUBLIC_KEY_LEN];
+ 	u8 t[NOISE_TIMESTAMP_LEN];
++	u8 *remote_kem = NULL;
+ 	u64 initiation_consumption;
+ 
++	if (hybrid) {
++		remote_kem = kmalloc(MLKEM768_EK_SIZE, GFP_KERNEL);
++		if (unlikely(!remote_kem))
++			return NULL;
++	}
++
+ 	down_read(&wg->static_identity.lock);
+ 	if (unlikely(!wg->static_identity.has_identity))
+ 		goto out;
+ 
+-	handshake_init(chaining_key, hash, wg->static_identity.static_public);
++	handshake_init(chaining_key, hash, wg->static_identity.static_public,
++		       hybrid);
+ 
+ 	/* e */
+-	message_ephemeral(e, src->unencrypted_ephemeral, chaining_key, hash);
++	message_ephemeral(e, unencrypted_ephemeral, chaining_key, hash);
+ 
+ 	/* es */
+ 	if (!mix_dh(chaining_key, key, wg->static_identity.static_private, e))
+ 		goto out;
+ 
++	/* ekem */
++	if (hybrid &&
++	    (!message_decrypt_nonce(remote_kem, kem,
++				    noise_encrypted_len(MLKEM768_EK_SIZE), key,
++				    hash, 0) ||
++	     !mlkem768_ek_valid(remote_kem)))
++		goto out;
++
+ 	/* s */
+-	if (!message_decrypt(s, src->encrypted_static,
+-			     sizeof(src->encrypted_static), key, hash))
++	if (!message_decrypt_nonce(s, encrypted_static,
++				   noise_encrypted_len(NOISE_PUBLIC_KEY_LEN),
++				   key, hash, hybrid ? 1 : 0))
+ 		goto out;
+ 
+ 	/* Lookup which peer we're actually talking to */
+@@ -625,8 +783,9 @@ wg_noise_handshake_consume_initiation(struct message_handshake_initiation *src,
+ 	    goto out;
+ 
+ 	/* {t} */
+-	if (!message_decrypt(t, src->encrypted_timestamp,
+-			     sizeof(src->encrypted_timestamp), key, hash))
++	if (!message_decrypt(t, encrypted_timestamp,
++			     noise_encrypted_len(NOISE_TIMESTAMP_LEN), key,
++			     hash))
+ 		goto out;
+ 
+ 	down_read(&handshake->lock);
+@@ -641,12 +800,20 @@ wg_noise_handshake_consume_initiation(struct message_handshake_initiation *src,
+ 
+ 	/* Success! Copy everything to peer */
+ 	down_write(&handshake->lock);
++	/* Both ends must be configured for the same construction. */
++	if (handshake->hybrid != hybrid) {
++		up_write(&handshake->lock);
++		goto out;
++	}
+ 	memcpy(handshake->remote_ephemeral, e, NOISE_PUBLIC_KEY_LEN);
+ 	if (memcmp(t, handshake->latest_timestamp, NOISE_TIMESTAMP_LEN) > 0)
+ 		memcpy(handshake->latest_timestamp, t, NOISE_TIMESTAMP_LEN);
+ 	memcpy(handshake->hash, hash, NOISE_HASH_LEN);
+ 	memcpy(handshake->chaining_key, chaining_key, NOISE_HASH_LEN);
+-	handshake->remote_index = src->sender_index;
++	handshake->remote_index = sender_index;
++	handshake_free_kem(handshake);
++	handshake->remote_kem = remote_kem;
++	remote_kem = NULL;
+ 	initiation_consumption = ktime_get_coarse_boottime_ns();
+ 	if ((s64)(handshake->last_initiation_consumption - initiation_consumption) < 0)
+ 		handshake->last_initiation_consumption = initiation_consumption;
+@@ -659,15 +826,41 @@ wg_noise_handshake_consume_initiation(struct message_handshake_initiation *src,
+ 	memzero_explicit(hash, NOISE_HASH_LEN);
+ 	memzero_explicit(chaining_key, NOISE_HASH_LEN);
+ 	up_read(&wg->static_identity.lock);
++	kfree_sensitive(remote_kem);
+ 	if (!ret_peer)
+ 		wg_peer_put(peer);
+ 	return ret_peer;
+ }
+ 
+-bool wg_noise_handshake_create_response(struct message_handshake_response *dst,
+-					struct noise_handshake *handshake)
++struct wg_peer *
++wg_noise_handshake_consume_initiation(struct message_handshake_initiation *src,
++				      struct wg_device *wg)
++{
++	return consume_initiation(wg, src->sender_index,
++				  src->unencrypted_ephemeral, NULL,
++				  src->encrypted_static,
++				  src->encrypted_timestamp);
++}
++
++struct wg_peer *wg_noise_handshake_consume_initiation_hybrid(
++	struct message_handshake_initiation_hybrid *src, struct wg_device *wg)
++{
++	return consume_initiation(wg, src->sender_index,
++				  src->unencrypted_ephemeral,
++				  src->encrypted_kem, src->encrypted_static,
++				  src->encrypted_timestamp);
++}
++
++/* @kem is the response's kem field, or NULL for a classic response. */
++static bool create_response(struct noise_handshake *handshake,
++			    struct message_header *header,
++			    __le32 *sender_index, __le32 *receiver_index,
++			    u8 unencrypted_ephemeral[NOISE_PUBLIC_KEY_LEN],
++			    u8 *kem, u8 encrypted_nothing[noise_encrypted_len(0)])
+ {
++	u8 kem_shared[MLKEM768_SS_SIZE];
+ 	u8 key[NOISE_SYMMETRIC_KEY_LEN];
++	bool hybrid = kem != NULL;
+ 	bool ret = false;
+ 
+ 	/* We need to wait for crng _before_ taking any locks, since
+@@ -680,24 +873,35 @@ bool wg_noise_handshake_create_response(struct message_handshake_response *dst,
+ 
+ 	if (handshake->state != HANDSHAKE_CONSUMED_INITIATION)
+ 		goto out;
++	if (handshake->hybrid != hybrid ||
++	    hybrid != (handshake->remote_kem != NULL))
++		goto out;
+ 
+-	dst->header.type = cpu_to_le32(MESSAGE_HANDSHAKE_RESPONSE);
+-	dst->receiver_index = handshake->remote_index;
++	header->type = cpu_to_le32(MESSAGE_HANDSHAKE_RESPONSE);
++	*receiver_index = handshake->remote_index;
+ 
+ 	/* e */
+ 	curve25519_generate_secret(handshake->ephemeral_private);
+-	if (!curve25519_generate_public(dst->unencrypted_ephemeral,
++	if (!curve25519_generate_public(unencrypted_ephemeral,
+ 					handshake->ephemeral_private))
+ 		goto out;
+-	message_ephemeral(dst->unencrypted_ephemeral,
+-			  dst->unencrypted_ephemeral, handshake->chaining_key,
+-			  handshake->hash);
++	message_ephemeral(unencrypted_ephemeral, unencrypted_ephemeral,
++			  handshake->chaining_key, handshake->hash);
+ 
+ 	/* ee */
+-	if (!mix_dh(handshake->chaining_key, NULL, handshake->ephemeral_private,
+-		    handshake->remote_ephemeral))
++	if (!mix_dh(handshake->chaining_key, hybrid ? key : NULL,
++		    handshake->ephemeral_private, handshake->remote_ephemeral))
+ 		goto out;
+ 
++	/* kem: the ciphertext is made in the kem field and sealed in place */
++	if (hybrid) {
++		if (mlkem768_encaps(kem, kem_shared, handshake->remote_kem))
++			goto out;
++		message_encrypt(kem, kem, MLKEM768_CT_SIZE, key,
++				handshake->hash);
++		mix_key(handshake->chaining_key, kem_shared, MLKEM768_SS_SIZE);
++	}
++
+ 	/* se */
+ 	if (!mix_dh(handshake->chaining_key, NULL, handshake->ephemeral_private,
+ 		    handshake->remote_static))
+@@ -708,12 +912,13 @@ bool wg_noise_handshake_create_response(struct message_handshake_response *dst,
+ 		handshake->preshared_key);
+ 
+ 	/* {} */
+-	message_encrypt(dst->encrypted_nothing, NULL, 0, key, handshake->hash);
++	message_encrypt(encrypted_nothing, NULL, 0, key, handshake->hash);
+ 
+-	dst->sender_index = wg_index_hashtable_insert(
++	*sender_index = wg_index_hashtable_insert(
+ 		handshake->entry.peer->device->index_hashtable,
+ 		&handshake->entry);
+ 
++	handshake_free_kem(handshake);
+ 	handshake->state = HANDSHAKE_CREATED_RESPONSE;
+ 	ret = true;
+ 
+@@ -721,22 +926,53 @@ bool wg_noise_handshake_create_response(struct message_handshake_response *dst,
+ 	up_write(&handshake->lock);
+ 	up_read(&handshake->static_identity->lock);
+ 	memzero_explicit(key, NOISE_SYMMETRIC_KEY_LEN);
++	memzero_explicit(kem_shared, MLKEM768_SS_SIZE);
+ 	return ret;
+ }
+ 
+-struct wg_peer *
+-wg_noise_handshake_consume_response(struct message_handshake_response *src,
+-				    struct wg_device *wg)
++bool wg_noise_handshake_create_response(struct message_handshake_response *dst,
++					struct noise_handshake *handshake)
++{
++	return create_response(handshake, &dst->header, &dst->sender_index,
++			       &dst->receiver_index, dst->unencrypted_ephemeral,
++			       NULL, dst->encrypted_nothing);
++}
++
++bool wg_noise_handshake_create_response_hybrid(
++	struct message_handshake_response_hybrid *dst,
++	struct noise_handshake *handshake)
++{
++	return create_response(handshake, &dst->header, &dst->sender_index,
++			       &dst->receiver_index, dst->unencrypted_ephemeral,
++			       dst->encrypted_kem, dst->encrypted_nothing);
++}
++
++/* @kem is the response's sealed kem field, or NULL for a classic one. */
++static struct wg_peer *
++consume_response(struct wg_device *wg, __le32 sender_index,
++		 __le32 receiver_index,
++		 const u8 unencrypted_ephemeral[NOISE_PUBLIC_KEY_LEN],
++		 const u8 *kem, const u8 encrypted_nothing[noise_encrypted_len(0)])
+ {
+ 	enum noise_handshake_state state = HANDSHAKE_ZEROED;
+ 	struct wg_peer *peer = NULL, *ret_peer = NULL;
+ 	struct noise_handshake *handshake;
++	bool hybrid = kem != NULL;
+ 	u8 key[NOISE_SYMMETRIC_KEY_LEN];
+ 	u8 hash[NOISE_HASH_LEN];
+ 	u8 chaining_key[NOISE_HASH_LEN];
+ 	u8 e[NOISE_PUBLIC_KEY_LEN];
+ 	u8 ephemeral_private[NOISE_PUBLIC_KEY_LEN];
+ 	u8 preshared_key[NOISE_SYMMETRIC_KEY_LEN];
++	u8 kem_shared[MLKEM768_SS_SIZE];
++	u8 *kem_secret = NULL, *ct = NULL;
++	bool mode_ok;
++
++	if (hybrid) {
++		ct = kmalloc(MLKEM768_CT_SIZE, GFP_KERNEL);
++		if (unlikely(!ct))
++			return NULL;
++	}
+ 
+ 	down_read(&wg->static_identity.lock);
+ 
+@@ -745,12 +981,17 @@ wg_noise_handshake_consume_response(struct message_handshake_response *src,
+ 
+ 	handshake = (struct noise_handshake *)wg_index_hashtable_lookup(
+ 		wg->index_hashtable, INDEX_HASHTABLE_HANDSHAKE,
+-		src->receiver_index, &peer);
++		receiver_index, &peer);
+ 	if (unlikely(!handshake))
+ 		goto out;
+ 
+ 	down_read(&handshake->lock);
+ 	state = handshake->state;
++	mode_ok = handshake->hybrid == hybrid &&
++		  hybrid == (handshake->kem_secret != NULL);
++	if (mode_ok && hybrid)
++		kem_secret = kmemdup(handshake->kem_secret, MLKEM768_DK_SIZE,
++				     GFP_KERNEL);
+ 	memcpy(hash, handshake->hash, NOISE_HASH_LEN);
+ 	memcpy(chaining_key, handshake->chaining_key, NOISE_HASH_LEN);
+ 	memcpy(ephemeral_private, handshake->ephemeral_private,
+@@ -759,16 +1000,27 @@ wg_noise_handshake_consume_response(struct message_handshake_response *src,
+ 	       NOISE_SYMMETRIC_KEY_LEN);
+ 	up_read(&handshake->lock);
+ 
+-	if (state != HANDSHAKE_CREATED_INITIATION)
++	if (state != HANDSHAKE_CREATED_INITIATION || !mode_ok ||
++	    (hybrid && !kem_secret))
+ 		goto fail;
+ 
+ 	/* e */
+-	message_ephemeral(e, src->unencrypted_ephemeral, chaining_key, hash);
++	message_ephemeral(e, unencrypted_ephemeral, chaining_key, hash);
+ 
+ 	/* ee */
+-	if (!mix_dh(chaining_key, NULL, ephemeral_private, e))
++	if (!mix_dh(chaining_key, hybrid ? key : NULL, ephemeral_private, e))
+ 		goto fail;
+ 
++	/* kem */
++	if (hybrid) {
++		if (!message_decrypt(ct, kem,
++				     noise_encrypted_len(MLKEM768_CT_SIZE),
++				     key, hash) ||
++		    mlkem768_decaps(kem_shared, ct, kem_secret))
++			goto fail;
++		mix_key(chaining_key, kem_shared, MLKEM768_SS_SIZE);
++	}
++
+ 	/* se */
+ 	if (!mix_dh(chaining_key, NULL, wg->static_identity.static_private, e))
+ 		goto fail;
+@@ -777,8 +1029,8 @@ wg_noise_handshake_consume_response(struct message_handshake_response *src,
+ 	mix_psk(chaining_key, hash, key, preshared_key);
+ 
+ 	/* {} */
+-	if (!message_decrypt(NULL, src->encrypted_nothing,
+-			     sizeof(src->encrypted_nothing), key, hash))
++	if (!message_decrypt(NULL, encrypted_nothing, noise_encrypted_len(0),
++			     key, hash))
+ 		goto fail;
+ 
+ 	/* Success! Copy everything to peer */
+@@ -794,7 +1046,8 @@ wg_noise_handshake_consume_response(struct message_handshake_response *src,
+ 	memcpy(handshake->remote_ephemeral, e, NOISE_PUBLIC_KEY_LEN);
+ 	memcpy(handshake->hash, hash, NOISE_HASH_LEN);
+ 	memcpy(handshake->chaining_key, chaining_key, NOISE_HASH_LEN);
+-	handshake->remote_index = src->sender_index;
++	handshake->remote_index = sender_index;
++	handshake_free_kem(handshake);
+ 	handshake->state = HANDSHAKE_CONSUMED_RESPONSE;
+ 	up_write(&handshake->lock);
+ 	ret_peer = peer;
+@@ -808,10 +1061,30 @@ wg_noise_handshake_consume_response(struct message_handshake_response *src,
+ 	memzero_explicit(chaining_key, NOISE_HASH_LEN);
+ 	memzero_explicit(ephemeral_private, NOISE_PUBLIC_KEY_LEN);
+ 	memzero_explicit(preshared_key, NOISE_SYMMETRIC_KEY_LEN);
++	memzero_explicit(kem_shared, MLKEM768_SS_SIZE);
+ 	up_read(&wg->static_identity.lock);
++	kfree_sensitive(kem_secret);
++	kfree(ct);
+ 	return ret_peer;
+ }
+ 
++struct wg_peer *
++wg_noise_handshake_consume_response(struct message_handshake_response *src,
++				    struct wg_device *wg)
++{
++	return consume_response(wg, src->sender_index, src->receiver_index,
++				src->unencrypted_ephemeral, NULL,
++				src->encrypted_nothing);
++}
++
++struct wg_peer *wg_noise_handshake_consume_response_hybrid(
++	struct message_handshake_response_hybrid *src, struct wg_device *wg)
++{
++	return consume_response(wg, src->sender_index, src->receiver_index,
++				src->unencrypted_ephemeral, src->encrypted_kem,
++				src->encrypted_nothing);
++}
++
+ bool wg_noise_handshake_begin_session(struct noise_handshake *handshake,
+ 				      struct noise_keypairs *keypairs)
+ {
+diff --git a/drivers/net/wireguard/noise.h b/drivers/net/wireguard/noise.h
+index c527253db..5835fab24 100644
+--- a/drivers/net/wireguard/noise.h
++++ b/drivers/net/wireguard/noise.h
+@@ -83,6 +83,17 @@ struct noise_handshake {
+ 	u8 latest_timestamp[NOISE_TIMESTAMP_LEN];
+ 	__le32 remote_index;
+ 
++	/* Tailscale hybrid handshake (Noise_IKhfs+psk2, ML-KEM-768).  @hybrid
++	 * is the configured mode; both sides must agree, as wireguard-go does
++	 * not fall back.  @kem_secret is the initiator's ephemeral ML-KEM
++	 * decapsulation key and @remote_kem the responder's copy of the
++	 * initiator's encapsulation key; both are heap buffers that live only
++	 * while a hybrid handshake is in flight.
++	 */
++	bool hybrid;
++	u8 *kem_secret;
++	u8 *remote_kem;
++
+ 	/* Protects all members except the immutable (after noise_handshake_
+ 	 * init): remote_static, precomputed_static_static, static_identity.
+ 	 */
+@@ -98,6 +109,9 @@ void wg_noise_handshake_init(struct noise_handshake *handshake,
+ 			     const u8 peer_preshared_key[NOISE_SYMMETRIC_KEY_LEN],
+ 			     struct wg_peer *peer);
+ void wg_noise_handshake_clear(struct noise_handshake *handshake);
++void wg_noise_handshake_set_hybrid(struct noise_handshake *handshake,
++				   bool hybrid);
++void wg_noise_handshake_free(struct noise_handshake *handshake);
+ static inline void wg_noise_reset_last_sent_handshake(atomic64_t *handshake_ns)
+ {
+ 	atomic64_set(handshake_ns, ktime_get_coarse_boottime_ns() -
+@@ -129,6 +143,20 @@ struct wg_peer *
+ wg_noise_handshake_consume_response(struct message_handshake_response *src,
+ 				    struct wg_device *wg);
+ 
++/* The hybrid variants allocate and may sleep; call them from process
++ * context, as the handshake workers do.
++ */
++bool wg_noise_handshake_create_initiation_hybrid(
++	struct message_handshake_initiation_hybrid *dst,
++	struct noise_handshake *handshake);
++struct wg_peer *wg_noise_handshake_consume_initiation_hybrid(
++	struct message_handshake_initiation_hybrid *src, struct wg_device *wg);
++bool wg_noise_handshake_create_response_hybrid(
++	struct message_handshake_response_hybrid *dst,
++	struct noise_handshake *handshake);
++struct wg_peer *wg_noise_handshake_consume_response_hybrid(
++	struct message_handshake_response_hybrid *src, struct wg_device *wg);
++
+ bool wg_noise_handshake_begin_session(struct noise_handshake *handshake,
+ 				      struct noise_keypairs *keypairs);
+ 
+diff --git a/drivers/net/wireguard/peer.c b/drivers/net/wireguard/peer.c
+index 487817ec1..b26aff1f0 100644
+--- a/drivers/net/wireguard/peer.c
++++ b/drivers/net/wireguard/peer.c
+@@ -198,6 +198,7 @@ static void rcu_release(struct rcu_head *rcu)
+ 	for (i = 0; i < WG_MAX_TX_LANES; ++i)
+ 		WARN_ON(wg_prev_queue_peek(&peer->tx_lane[i].queue));
+ 	WARN_ON(wg_prev_queue_peek(&peer->rx_queue));
++	wg_noise_handshake_free(&peer->handshake);
+ 
+ 	/* The final zeroing takes care of clearing any remaining handshake key
+ 	 * material and other potentially sensitive information.
+diff --git a/drivers/net/wireguard/receive.c b/drivers/net/wireguard/receive.c
+index 7f708975c..9ae313ac8 100644
+--- a/drivers/net/wireguard/receive.c
++++ b/drivers/net/wireguard/receive.c
+@@ -26,20 +26,40 @@ static void update_rx_stats(struct wg_peer *peer, size_t len)
+ 
+ #define SKB_TYPE_LE32(skb) (((struct message_header *)(skb)->data)->type)
+ 
++/* The message type, without the retry flag that wireguard-go may set on a
++ * handshake initiation or response.  The flag is not part of the Noise
++ * transcript, but MAC1 and MAC2 cover it, so it stays in the packet.
++ */
++static __le32 message_type(struct sk_buff *skb)
++{
++	__le32 type = SKB_TYPE_LE32(skb);
++	__le32 base = type & ~cpu_to_le32(MESSAGE_HANDSHAKE_RETRY_FLAG);
++
++	if (base == cpu_to_le32(MESSAGE_HANDSHAKE_INITIATION) ||
++	    base == cpu_to_le32(MESSAGE_HANDSHAKE_RESPONSE))
++		return base;
++	return type;
++}
++
+ static size_t validate_header_len(struct sk_buff *skb)
+ {
++	__le32 type;
++
+ 	if (unlikely(skb->len < sizeof(struct message_header)))
+ 		return 0;
+-	if (SKB_TYPE_LE32(skb) == cpu_to_le32(MESSAGE_DATA) &&
++	type = message_type(skb);
++	if (type == cpu_to_le32(MESSAGE_DATA) &&
+ 	    skb->len >= MESSAGE_MINIMUM_LENGTH)
+ 		return sizeof(struct message_data);
+-	if (SKB_TYPE_LE32(skb) == cpu_to_le32(MESSAGE_HANDSHAKE_INITIATION) &&
+-	    skb->len == sizeof(struct message_handshake_initiation))
+-		return sizeof(struct message_handshake_initiation);
+-	if (SKB_TYPE_LE32(skb) == cpu_to_le32(MESSAGE_HANDSHAKE_RESPONSE) &&
+-	    skb->len == sizeof(struct message_handshake_response))
+-		return sizeof(struct message_handshake_response);
+-	if (SKB_TYPE_LE32(skb) == cpu_to_le32(MESSAGE_HANDSHAKE_COOKIE) &&
++	if (type == cpu_to_le32(MESSAGE_HANDSHAKE_INITIATION) &&
++	    (skb->len == sizeof(struct message_handshake_initiation) ||
++	     skb->len == sizeof(struct message_handshake_initiation_hybrid)))
++		return skb->len;
++	if (type == cpu_to_le32(MESSAGE_HANDSHAKE_RESPONSE) &&
++	    (skb->len == sizeof(struct message_handshake_response) ||
++	     skb->len == sizeof(struct message_handshake_response_hybrid)))
++		return skb->len;
++	if (type == cpu_to_le32(MESSAGE_HANDSHAKE_COOKIE) &&
+ 	    skb->len == sizeof(struct message_handshake_cookie))
+ 		return sizeof(struct message_handshake_cookie);
+ 	return 0;
+@@ -102,7 +122,7 @@ static void wg_receive_handshake_packet(struct wg_device *wg,
+ 	bool packet_needs_cookie;
+ 	bool under_load;
+ 
+-	if (SKB_TYPE_LE32(skb) == cpu_to_le32(MESSAGE_HANDSHAKE_COOKIE)) {
++	if (message_type(skb) == cpu_to_le32(MESSAGE_HANDSHAKE_COOKIE)) {
+ 		net_dbg_skb_ratelimited("%s: Receiving cookie response from %pISpfsc\n",
+ 					wg->dev->name, skb);
+ 		wg_cookie_message_consume(
+@@ -132,7 +152,10 @@ static void wg_receive_handshake_packet(struct wg_device *wg,
+ 		return;
+ 	}
+ 
+-	switch (SKB_TYPE_LE32(skb)) {
++	/* Both handshake messages start with the header and the sender index,
++	 * and the hybrid ones differ only in length.
++	 */
++	switch (message_type(skb)) {
+ 	case cpu_to_le32(MESSAGE_HANDSHAKE_INITIATION): {
+ 		struct message_handshake_initiation *message =
+ 			(struct message_handshake_initiation *)skb->data;
+@@ -142,7 +165,12 @@ static void wg_receive_handshake_packet(struct wg_device *wg,
+ 							message->sender_index);
+ 			return;
+ 		}
+-		peer = wg_noise_handshake_consume_initiation(message, wg);
++		if (skb->len == sizeof(struct message_handshake_initiation_hybrid))
++			peer = wg_noise_handshake_consume_initiation_hybrid(
++				(struct message_handshake_initiation_hybrid *)skb->data,
++				wg);
++		else
++			peer = wg_noise_handshake_consume_initiation(message, wg);
+ 		if (unlikely(!peer)) {
+ 			net_dbg_skb_ratelimited("%s: Invalid handshake initiation from %pISpfsc\n",
+ 						wg->dev->name, skb);
+@@ -164,7 +192,12 @@ static void wg_receive_handshake_packet(struct wg_device *wg,
+ 							message->sender_index);
+ 			return;
+ 		}
+-		peer = wg_noise_handshake_consume_response(message, wg);
++		if (skb->len == sizeof(struct message_handshake_response_hybrid))
++			peer = wg_noise_handshake_consume_response_hybrid(
++				(struct message_handshake_response_hybrid *)skb->data,
++				wg);
++		else
++			peer = wg_noise_handshake_consume_response(message, wg);
+ 		if (unlikely(!peer)) {
+ 			net_dbg_skb_ratelimited("%s: Invalid handshake response from %pISpfsc\n",
+ 						wg->dev->name, skb);
+@@ -566,7 +599,7 @@ void wg_packet_receive(struct wg_device *wg, struct sk_buff *skb)
+ {
+ 	if (unlikely(prepare_skb_header(skb, wg) < 0))
+ 		goto err;
+-	switch (SKB_TYPE_LE32(skb)) {
++	switch (message_type(skb)) {
+ 	case cpu_to_le32(MESSAGE_HANDSHAKE_INITIATION):
+ 	case cpu_to_le32(MESSAGE_HANDSHAKE_RESPONSE):
+ 	case cpu_to_le32(MESSAGE_HANDSHAKE_COOKIE): {
+diff --git a/drivers/net/wireguard/send.c b/drivers/net/wireguard/send.c
+index f2cac2c0b..9551a56c0 100644
+--- a/drivers/net/wireguard/send.c
++++ b/drivers/net/wireguard/send.c
+@@ -18,9 +18,23 @@
+ #include <net/udp.h>
+ #include <net/sock.h>
+ 
++/* Build a handshake initiation in @buf, which must hold the hybrid message,
++ * in the mode configured for @peer.  Return its length, or 0 on failure.
++ */
++static size_t create_initiation(struct wg_peer *peer, void *buf)
++{
++	if (READ_ONCE(peer->handshake.hybrid))
++		return wg_noise_handshake_create_initiation_hybrid(buf,
++				&peer->handshake) ?
++			sizeof(struct message_handshake_initiation_hybrid) : 0;
++	return wg_noise_handshake_create_initiation(buf, &peer->handshake) ?
++		sizeof(struct message_handshake_initiation) : 0;
++}
++
+ static void wg_packet_send_handshake_initiation(struct wg_peer *peer)
+ {
+-	struct message_handshake_initiation packet;
++	struct message_handshake_initiation_hybrid *packet;
++	size_t len;
+ 
+ 	if (!wg_birthdate_has_expired(atomic64_read(&peer->last_sent_handshake),
+ 				      REKEY_TIMEOUT))
+@@ -31,16 +45,22 @@ static void wg_packet_send_handshake_initiation(struct wg_peer *peer)
+ 			    peer->device->dev->name, peer->internal_id,
+ 			    &peer->endpoint.addr);
+ 
+-	if (wg_noise_handshake_create_initiation(&packet, &peer->handshake)) {
+-		wg_cookie_add_mac_to_packet(&packet, sizeof(packet), peer);
++	/* Too large for the stack once it carries an ML-KEM key. */
++	packet = kmalloc(sizeof(*packet), GFP_KERNEL);
++	if (unlikely(!packet))
++		return;
++	len = create_initiation(peer, packet);
++	if (len) {
++		wg_cookie_add_mac_to_packet(packet, len, peer);
+ 		wg_timers_any_authenticated_packet_traversal(peer);
+ 		wg_timers_any_authenticated_packet_sent(peer);
+ 		atomic64_set(&peer->last_sent_handshake,
+ 			     ktime_get_coarse_boottime_ns());
+-		wg_socket_send_buffer_to_peer(peer, &packet, sizeof(packet),
++		wg_socket_send_buffer_to_peer(peer, packet, len,
+ 					      HANDSHAKE_DSCP);
+ 		wg_timers_handshake_initiated(peer);
+ 	}
++	kfree(packet);
+ }
+ 
+ void wg_packet_handshake_send_worker(struct work_struct *work)
+@@ -82,17 +102,32 @@ void wg_packet_send_queued_handshake_initiation(struct wg_peer *peer,
+ 	rcu_read_unlock_bh();
+ }
+ 
++static size_t create_response(struct wg_peer *peer, void *buf)
++{
++	if (READ_ONCE(peer->handshake.hybrid))
++		return wg_noise_handshake_create_response_hybrid(buf,
++				&peer->handshake) ?
++			sizeof(struct message_handshake_response_hybrid) : 0;
++	return wg_noise_handshake_create_response(buf, &peer->handshake) ?
++		sizeof(struct message_handshake_response) : 0;
++}
++
+ void wg_packet_send_handshake_response(struct wg_peer *peer)
+ {
+-	struct message_handshake_response packet;
++	struct message_handshake_response_hybrid *packet;
++	size_t len;
+ 
+ 	atomic64_set(&peer->last_sent_handshake, ktime_get_coarse_boottime_ns());
+ 	net_dbg_ratelimited("%s: Sending handshake response to peer %llu (%pISpfsc)\n",
+ 			    peer->device->dev->name, peer->internal_id,
+ 			    &peer->endpoint.addr);
+ 
+-	if (wg_noise_handshake_create_response(&packet, &peer->handshake)) {
+-		wg_cookie_add_mac_to_packet(&packet, sizeof(packet), peer);
++	packet = kmalloc(sizeof(*packet), GFP_KERNEL);
++	if (unlikely(!packet))
++		return;
++	len = create_response(peer, packet);
++	if (len) {
++		wg_cookie_add_mac_to_packet(packet, len, peer);
+ 		if (wg_noise_handshake_begin_session(&peer->handshake,
+ 						     &peer->keypairs)) {
+ 			wg_timers_session_derived(peer);
+@@ -100,11 +135,11 @@ void wg_packet_send_handshake_response(struct wg_peer *peer)
+ 			wg_timers_any_authenticated_packet_sent(peer);
+ 			atomic64_set(&peer->last_sent_handshake,
+ 				     ktime_get_coarse_boottime_ns());
+-			wg_socket_send_buffer_to_peer(peer, &packet,
+-						      sizeof(packet),
++			wg_socket_send_buffer_to_peer(peer, packet, len,
+ 						      HANDSHAKE_DSCP);
+ 		}
+ 	}
++	kfree(packet);
+ }
+ 
+ void wg_packet_send_handshake_cookie(struct wg_device *wg,
+diff --git a/include/uapi/linux/wireguard.h b/include/uapi/linux/wireguard.h
+index a100b9715..dfeca019e 100644
+--- a/include/uapi/linux/wireguard.h
++++ b/include/uapi/linux/wireguard.h
+@@ -53,6 +53,7 @@ enum wgpeer_attribute {
+ 	WGPEER_A_TX_BYTES,
+ 	WGPEER_A_ALLOWEDIPS,
+ 	WGPEER_A_PROTOCOL_VERSION,
++	WGPEER_A_HYBRID_HANDSHAKE,
+ 
+ 	__WGPEER_A_LAST
+ };

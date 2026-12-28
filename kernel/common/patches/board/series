@@ -176,3 +176,9 @@
 # handshake in wireguard.ko. The source lives in kernel/common/files/.
 # Upstream-Status: Inappropriate | Risk-Tier: B
 4037-lib-crypto-mlkem.patch
+
+# wireguard: Tailscale hybrid Noise_IKhfs+psk2 X25519 + ML-KEM-768 handshake,
+# selected per peer with WGPEER_A_HYBRID_HANDSHAKE (YNL spec + regenerated
+# policy). Needs 4037.
+# Upstream-Status: Inappropriate | Risk-Tier: B
+4038-wireguard-hybrid-handshake.patch
