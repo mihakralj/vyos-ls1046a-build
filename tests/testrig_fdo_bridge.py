@@ -207,7 +207,13 @@ if host in ("test@gen1", "test@gen2"):
             intervals.append(iv)
         state["bridge_hits"] = state.get("bridge_hits", 0) + 100000
         save()
-        print(json.dumps({"intervals": intervals}))
+        m_cc = re.search(r"(?:^| )-C (\S+)", cmd)
+        cc = m_cc.group(1) if m_cc else "bbr"
+        end = {
+            "sender_tcp_congestion": state.get("fake_sender_cc", cc),
+            "receiver_tcp_congestion": state.get("fake_receiver_cc", cc),
+        }
+        print(json.dumps({"intervals": intervals, "end": end}))
         sys.exit(0)
     sys.exit(0)
 
@@ -241,7 +247,7 @@ def rig(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     shutil.copy(ROOT / "bin/testrig-env.sh", bindir / "testrig-env.sh")
-    for helper in ("testrig-wg-resource.sh", "testrig-wg-server.py", "testrig-wgfp-stop.py"):
+    for helper in ("testrig-wg-resource.sh", "testrig-wg-server.py", "testrig-wgfp-stop.py", "testrig_iperf.py"):
         shutil.copy(ROOT / "bin" / helper, bindir / helper)
     source = (ROOT / "bin/testrig-fdo-bridge.sh").read_text().replace(
         "/tmp/testrig-dut2-battery.lock", str(tmp_path / "dut2-battery.lock"),
@@ -522,3 +528,22 @@ def test_s0_retains_lease_when_s1_restore_fails(rig):
     res = run("run", MTUS="1500", FDO_MODE="s0")
     assert res.returncode != 0
     assert lease().exists(), "a disarmed DUT must never release the lease"
+
+
+def test_single_stream_selects_and_enforces_cubic(rig):
+    run, log, _, _, lease, _ = rig
+    res = run("run", MTUS="1500", STREAMS="1")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert not lease().exists()
+    clients = [line for line in log() if "iperf3 -c " in line]
+    assert clients and all(" -C cubic" in line for line in clients)
+
+
+def test_single_stream_rejects_receiver_congestion_mismatch(rig):
+    run, _, current, state, _, _ = rig
+    st = current()
+    st["fake_receiver_cc"] = "bbr"
+    state.write_text(json.dumps(st))
+    res = run("run", MTUS="1500", STREAMS="1")
+    assert res.returncode != 0
+    assert "receiver congestion control 'bbr', expected 'cubic'" in res.stderr

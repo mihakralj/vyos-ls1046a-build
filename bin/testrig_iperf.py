@@ -51,12 +51,30 @@ def _sample(sample, label):
 
 def _explicit_congestion(iperf_args):
     words = shlex.split(iperf_args or "")
-    for i, word in enumerate(words):
+    chosen = None
+    i = 0
+    while i < len(words):
+        word = words[i]
         if word in ("-C", "--congestion"):
-            return words[i + 1] if i + 1 < len(words) else ""
+            if i + 1 >= len(words) or not words[i + 1] or words[i + 1].startswith("-"):
+                raise ValueError(f"missing congestion control value after {word}")
+            chosen = words[i + 1]
+            i += 2
+            continue
         if word.startswith("--congestion="):
-            return word.split("=", 1)[1]
-    return None
+            value = word.split("=", 1)[1]
+            if not value or value.startswith("-"):
+                raise ValueError(f"missing congestion control value in {word!r}")
+            chosen = value
+        elif word.startswith("-C") and len(word) > 2:
+            value = word[2:]
+            if value.startswith("="):
+                value = value[1:]
+            if not value or value.startswith("-"):
+                raise ValueError(f"missing congestion control value in {word!r}")
+            chosen = value
+        i += 1
+    return chosen
 
 
 def expected_congestion(streams, iperf_args="", udp=False):
@@ -65,7 +83,7 @@ def expected_congestion(streams, iperf_args="", udp=False):
         return None
     explicit = _explicit_congestion(iperf_args)
     if explicit is not None:
-        return explicit or None
+        return explicit
     return SINGLE_STREAM_CC if int(streams) == 1 else None
 
 
@@ -184,13 +202,17 @@ def measure_tcp(data, duration, steady_from, measure_to=None, direction=None, st
         _number(summary.get("bits_per_second"), f"{field} rate")
         if not duration - JITTER <= seconds <= latest + (FAR_END_TAIL if field in far_end else JITTER):
             raise ValueError(f"incomplete or inconsistent {field} duration: {seconds:.3f} s, client {latest:.3f} s")
-    actual_cc = end.get("sender_tcp_congestion")
-    if congestion and actual_cc != congestion:
-        raise ValueError(f"sender congestion control {actual_cc!r}, expected {congestion!r}")
+    sender_cc = end.get("sender_tcp_congestion")
+    receiver_cc = end.get("receiver_tcp_congestion")
+    if congestion:
+        if sender_cc != congestion:
+            raise ValueError(f"sender congestion control {sender_cc!r}, expected {congestion!r}")
+        if receiver_cc != congestion:
+            raise ValueError(f"receiver congestion control {receiver_cc!r}, expected {congestion!r}")
     return {
         "valid": True, "duration": duration, "steady_from": steady_from,
         "measure_to": measure_to, "timestamp_tolerance_seconds": JITTER,
-        "streams": count, "direction": actual_direction, "tcp_mss": mss, "congestion": actual_cc,
+        "streams": count, "direction": actual_direction, "tcp_mss": mss, "congestion": sender_cc,
         "rate_basis": "client sender plus client receiver" if bidir else f"client {directions['forward']['role']}",
         "gbps": sum(value["gbps"] for value in directions.values()),
         "bytes": sum(value["bytes"] for value in directions.values()),

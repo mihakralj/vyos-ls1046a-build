@@ -133,7 +133,7 @@ flowchart LR
   with `fq`). BBR's PROBE_RTT phase drops one flow by about 19 % for about 200 ms every 10 s, which with a single
   stream pulls the 30 s window mean about 2 % below line rate (S0 and S1 alike). The rule lives in
   `bin/testrig_iperf.py` (`congestion_arg`, `expected_congestion`); every driver checks
-  `end.sender_tcp_congestion` and fails the rep on a mismatch. An explicit `-C` in `IPERF_ARGS` (parity profile)
+  `end.sender_tcp_congestion` and `end.receiver_tcp_congestion` and fails the rep on a mismatch. An explicit `-C` in `IPERF_ARGS` (parity profile)
   takes precedence.
 - TRex rows: NDR/PDR/MRR binary search with three confirming trials. Flow scaling: REPS=2 per flow count.
 - CPS and latency: three runs; use the highest passing CPS or lowest passing latency, and keep the p99 from the selected run when available.
@@ -201,7 +201,7 @@ a skipped scope.
 
 ## 6. Ledger and publishing
 
-- The manifest has `rolling_sw`, `rolling_hw`, `trixie_sw` and `trixie_hw` columns. Fill them from the wave CSVs.
+- The manifest has `rolling_sw`, `rolling_hw`, `trixie_sw`, `trixie_hw`, `rolling_vpp` and `trixie_vpp` columns. Fill the S0/S1 cells from the wave CSVs and the S2 cells from Block V (§2.4).
   Each cell is the best of its PASS repetitions (highest for rate, lowest for metrics such as latency and loss)
   plus a raw-file reference. An S1 cell also needs the proof named
   by the row's `hw_proof`, and every cell needs a VALID `fe_arm` verdict.
@@ -214,7 +214,7 @@ a skipped scope.
   loss and failover inverted), plus both image names. `perf/runs.csv` carries every repetition with its `channel`.
 - A trixie value that differs from rolling by more than the anchor spread gets a one-line note. Name a known cause
   where one exists: PREEMPT_LAZY on Linux 7.4, or fastnetmon being enabled only on rolling.
-- A row is complete only when all four channel cells hold a value or a recorded failure reason (coverage rule).
+- A row is complete only when all four S0/S1 cells (and both S2 cells for `vpp=Y` rows) hold a value or a recorded failure reason (coverage rule).
   The campaign is not signed off while any applicable row is incomplete.
 - Update `benchmarks.md` after Block A, never from one block alone. Stage the change for review.
 

@@ -516,9 +516,12 @@ for m in "${MTU_LIST[@]}"; do
         gb=$(python3 - "$j" "$sf" "${MEASURE_TO:-}" "$CC_EXPECT" <<'PY'
 import json, sys
 j = json.load(open(sys.argv[1]))
-cc = j.get("end", {}).get("sender_tcp_congestion")
-if sys.argv[4] and cc != sys.argv[4]:
-    sys.exit(f"ERROR: sender congestion control {cc!r}, expected {sys.argv[4]!r}")
+end = j.get("end") or {}
+if sys.argv[4]:
+    for role in ("sender", "receiver"):
+        cc = end.get(f"{role}_tcp_congestion")
+        if cc != sys.argv[4]:
+            sys.exit(f"ERROR: {role} congestion control {cc!r}, expected {sys.argv[4]!r}")
 sf = float(sys.argv[2])
 mt = float(sys.argv[3]) if sys.argv[3] else None
 iv = [

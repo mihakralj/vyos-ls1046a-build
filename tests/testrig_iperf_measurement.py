@@ -231,7 +231,10 @@ def test_far_end_may_stop_late_but_not_early(direction, remote, local):
     (8, "", False, "", None),
     (1, "", True, "", None),
     (1, "-C bbr", False, "", "bbr"),
+    (1, "-Cbbr", False, "", "bbr"),
+    (1, "-C=reno", False, "", "reno"),
     (8, "--congestion=reno", False, "", "reno"),
+    (1, "-C bbr -C reno", False, "", "reno"),
 ])
 def test_single_stream_tcp_selects_cubic_unless_overridden(streams, args, udp, flag, expected):
     iperf = importlib.import_module("testrig_iperf")
@@ -239,16 +242,36 @@ def test_single_stream_tcp_selects_cubic_unless_overridden(streams, args, udp, f
     assert iperf.expected_congestion(streams, args, udp=udp) == expected
 
 
-@pytest.mark.parametrize("reported, valid", [("cubic", True), ("bbr", False), (None, False)])
-def test_expected_congestion_is_enforced(reported, valid):
-    data = tcp_result(streams=1)
-    if reported:
-        data["end"].update(sender_tcp_congestion=reported, receiver_tcp_congestion=reported)
+@pytest.mark.parametrize("bad_args", ["-C", "--congestion", "--congestion=", "-C -R", "-C="])
+def test_malformed_congestion_flag_raises(bad_args):
+    iperf = importlib.import_module("testrig_iperf")
+    with pytest.raises(ValueError, match="missing congestion control"):
+        iperf.expected_congestion(1, bad_args)
+    with pytest.raises(ValueError, match="missing congestion control"):
+        iperf.congestion_arg(1, bad_args)
+
+
+@pytest.mark.parametrize("direction", ["up", "down", "bidir"])
+@pytest.mark.parametrize("sender_cc, receiver_cc, valid", [
+    ("cubic", "cubic", True),
+    ("bbr", "cubic", False),
+    ("cubic", "bbr", False),
+    ("bbr", "bbr", False),
+    (None, "cubic", False),
+    ("cubic", None, False),
+    (None, None, False),
+])
+def test_expected_congestion_is_enforced(direction, sender_cc, receiver_cc, valid):
+    data = tcp_result(streams=1, reverse=direction == "down", bidir=direction == "bidir")
+    if sender_cc is not None:
+        data["end"]["sender_tcp_congestion"] = sender_cc
+    if receiver_cc is not None:
+        data["end"]["receiver_tcp_congestion"] = receiver_cc
     if valid:
-        assert measure(data, streams=1, congestion="cubic")["congestion"] == "cubic"
+        assert measure(data, direction=direction, streams=1, congestion="cubic")["congestion"] == "cubic"
     else:
         with pytest.raises(ValueError, match="congestion"):
-            measure(data, streams=1, congestion="cubic")
+            measure(data, direction=direction, streams=1, congestion="cubic")
 
 
 def test_congestion_cli_prints_the_iperf_flag():

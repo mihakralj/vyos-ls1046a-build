@@ -185,10 +185,13 @@ for _cand in fdo-pppoe-server.service ask2-pppoe-server.service; do
   if [ -f "/etc/systemd/system/$_cand" ]; then PPPOE_SVC="$_cand"; break; fi
 done
 # Bare plugin name: pppd loads it from its own versioned plugin dir (rp-pppoe.so became pppoe.so in ppp 2.5.3+).
-PPPOE_PLUGIN=$(basename "$(ls /usr/lib/pppd/*/pppoe.so /usr/lib/pppd/*/rp-pppoe.so 2>/dev/null | sort -V | tail -n1)")
 if [ "$ROLE" = dell1 ] && [ -n "$PPPOE_SVC" ]; then
-  [ -n "$PPPOE_PLUGIN" ] || { echo "no pppd PPPoE plugin under /usr/lib/pppd" >&2; exit 1; }
-  sed -i -e "s/ -I [^ ]* / -I $P1 /" -e "s# -g [^ ]* # -g $PPPOE_PLUGIN #" "/etc/systemd/system/$PPPOE_SVC"
+  _pppoe_path=$(for _p in /usr/lib/pppd/*/pppoe.so /usr/lib/pppd/*/rp-pppoe.so; do
+    [ -e "$_p" ] && printf '%s\n' "$_p"
+  done | sort -V | tail -n1)
+  [ -n "$_pppoe_path" ] || { echo "no pppd PPPoE plugin under /usr/lib/pppd" >&2; exit 1; }
+  PPPOE_PLUGIN=$(basename "$_pppoe_path")
+  sed -i -e "s/ -I [^ ]* / -I $P1 /" -e "s# -g [^ ]*# -g $PPPOE_PLUGIN#" "/etc/systemd/system/$PPPOE_SVC"
   systemctl daemon-reload
   systemctl restart "$PPPOE_SVC"
 fi

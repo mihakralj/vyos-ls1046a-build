@@ -55,10 +55,14 @@ elif "iperf3 -c " in command:
     duration = int(re.search(r"(?:^| )-t (\d+)(?: |$)", command).group(1))
     streams = int(re.search(r"(?:^| )-P (\d+)(?: |$)", command).group(1))
     reverse = bool(re.search(r"(?:^| )-R(?: |$)", command))
+    cc_match = re.search(r"(?:^| )(?:-C\s*|--congestion[= ])(\S+)", command)
+    cc = cc_match.group(1) if cc_match else "bbr"
     stats = {"seconds": duration, "bits_per_second": rate}
     end = {
         "sum_sent": dict(stats, retransmits=int(os.environ.get("FAKE_FORWARD_RETRANS", "0"))),
         "sum_received": dict(stats),
+        "sender_tcp_congestion": os.environ.get("FAKE_SENDER_CC", cc),
+        "receiver_tcp_congestion": os.environ.get("FAKE_RECEIVER_CC", cc),
         "cpu_utilization_percent": {"host_total": 10},
     }
     if "--bidir" in command:
@@ -1392,6 +1396,23 @@ def test_multi_passes_common_congestion_control_to_actual_clients(tmp_path, pari
     clients = [command for command in commands if "iperf3 -c " in command]
     assert len(clients) == 2
     assert all("-C cubic" in command for command in clients)
+
+
+def test_multi_single_stream_selects_and_enforces_cubic(tmp_path):
+    result, commands = run_rig(
+        tmp_path, MULTI, {"TUNNELS": "2", "ACTIVE": "2", "DIRS": "down", "STREAMS": "1"},
+    )
+    assert result.returncode == 0, result.stderr
+    clients = [command for command in commands if "iperf3 -c " in command]
+    assert len(clients) == 2
+    assert all("-C cubic" in command for command in clients)
+
+    bad, _ = run_rig(
+        tmp_path, MULTI,
+        {"TUNNELS": "2", "ACTIVE": "2", "DIRS": "down", "STREAMS": "1", "FAKE_RECEIVER_CC": "bbr"},
+    )
+    assert bad.returncode != 0
+    assert "receiver congestion control" in bad.stderr
 
 
 @pytest.mark.parametrize("script", [SINGLE, MULTI])
