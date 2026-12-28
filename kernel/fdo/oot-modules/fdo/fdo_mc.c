@@ -415,6 +415,9 @@ static void fdo_mc_learn(const struct fdo_mc_key *k, const u8 *l4, s32 oif)
 	unsigned int i;
 	int idx;
 
+	/* A verdict reached while policy is being revoked proves nothing. */
+	if (fdo_flow_policy_admission_fenced())
+		return;
 	spin_lock_bh(&fdo_mc_lock);
 	if (!fdo_mc_hw || !fdo_mc_tbl)
 		goto out;
@@ -647,7 +650,7 @@ static void fdo_mc_root_reconcile(struct fdo_mc_root *r)
 		fdo_mc_root_delete(r);
 		return;
 	case FDO_MC_RS_PENDING:
-		if (!n) {
+		if (!n || fdo_flow_policy_admission_fenced()) {
 			spin_lock_bh(&fdo_mc_lock);
 			fdo_mc_root_free(r);
 			spin_unlock_bh(&fdo_mc_lock);
@@ -774,6 +777,41 @@ int fdo_mc_dev_quiesce(u8 hw_port_id, int ifindex)
 			rc = -EBUSY;
 	}
 	mutex_unlock(&fdo_mc_hw_mutex);
+	return rc;
+}
+
+/*
+ * Policy revocation (fdo_flow_policy_revoke()): delete every root and forget
+ * every verdict learnt before it. The caller has fenced admission and waited
+ * for the forward hooks in flight; the mutex orders this against an install
+ * that read the fence before it closed. A failed delete stays UNSETTLED, is
+ * retried by the worker, and keeps the revocation unresolved.
+ */
+int fdo_mc_policy_revoke(void)
+{
+	struct fdo_mc_root *r;
+	unsigned int i;
+	int rc = 0;
+
+	if (!READ_ONCE(fdo_mc_hw))
+		return 0;
+	rtnl_lock();
+	mutex_lock(&fdo_mc_hw_mutex);
+	for (i = 0; fdo_mc_hw && i < FDO_MC_MAX_ROOTS; i++) {
+		r = &fdo_mc_hw->r[i];
+		if (r->state == FDO_MC_RS_INSTALLED ||
+		    r->state == FDO_MC_RS_UNSETTLED) {
+			if (fdo_mc_root_delete(r))
+				rc = -EBUSY;
+			continue;
+		}
+		spin_lock_bh(&fdo_mc_lock);
+		if (r->state != FDO_MC_RS_FREE)
+			fdo_mc_root_free(r);
+		spin_unlock_bh(&fdo_mc_lock);
+	}
+	mutex_unlock(&fdo_mc_hw_mutex);
+	rtnl_unlock();
 	return rc;
 }
 

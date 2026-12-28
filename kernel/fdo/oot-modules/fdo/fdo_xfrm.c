@@ -102,6 +102,7 @@ int fdo_xfrm_mode_check(const struct xfrm_state *x, bool transport)
 EXPORT_SYMBOL_GPL(fdo_xfrm_mode_check);
 #endif
 
+#ifdef FDO_KUNIT_EXPORTS	/* no caller until the NH offset is proven (above) */
 /*
  * Describe the IP header at @iph (@len linear bytes) of a transport frame.
  * Encapsulating, the headers Linux keeps ahead of ESP (ip6_find_1stfragopt():
@@ -160,9 +161,7 @@ int fdo_xfrm_trs_hdr(const u8 *iph, unsigned int len, u8 family, bool encap,
 	h->nexthdr = nexthdr;
 	return 0;
 }
-#ifdef FDO_KUNIT_EXPORTS
 EXPORT_SYMBOL_GPL(fdo_xfrm_trs_hdr);
-#endif
 
 /* SEC RM table 9-13: OVRD | IP Header Length | NH OFFSET | Next Header (encap) */
 u32 fdo_xfrm_trs_dpovrd(const struct fdo_xfrm_trs_hdr *h, bool encap)
@@ -170,9 +169,8 @@ u32 fdo_xfrm_trs_dpovrd(const struct fdo_xfrm_trs_hdr *h, bool encap)
 	return BIT(31) | (u32)h->len << 16 | (u32)h->nh_off << 8 |
 	       (encap ? IPPROTO_ESP : 0);
 }
-#ifdef FDO_KUNIT_EXPORTS
 EXPORT_SYMBOL_GPL(fdo_xfrm_trs_dpovrd);
-#endif
+#endif /* FDO_KUNIT_EXPORTS */
 
 /*
  * Fill in the SEC's parameters for @x, or refuse it. XFRM does not process the

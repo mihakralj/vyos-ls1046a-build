@@ -1524,6 +1524,7 @@ int  fdo_bridge_fe_action(const u8 *key, u32 egress_tx_fqid,
 int  fdo_mc_init(void);
 void fdo_mc_exit(void);
 int  fdo_mc_dev_quiesce(u8 hw_port_id, int ifindex);	/* rtnl held */
+int  fdo_mc_policy_revoke(void);	/* takes rtnl; admission fenced */
 
 /* ------------------------------------------------------------------------- */
 /* fdo_neigh.c — netevent notifier for L2 nexthop updates                     */

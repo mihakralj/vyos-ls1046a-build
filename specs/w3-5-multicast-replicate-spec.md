@@ -180,6 +180,16 @@ Lifetime rules:
   every root on the port, run one INV0 SYNC, free all chains, then allow the
   existing FE disengage to destroy the table. `dma_pool_destroy` must never
   run with live member blocks.
+- **Netdev retained after a failed unregister:** member records hold no TX FQ
+  slot user, so each unregister rebroadcast retries the root deletes and keeps
+  the netdev until none is left.
+- **Policy revocation (`FLUSH_FLOWS`):** with admission fenced, delete every
+  root and forget every learnt verdict. A failed delete reports `UNRESOLVED`
+  and keeps the fence. No stream is learnt or installed while it is closed.
+  Known limit: a packet parked in NFQUEUE before the revocation and accepted
+  after it resumes past the earlier hooks, so it can still teach its stream
+  under the old verdict. Do not combine `mc_offload=1` with a forward-hook
+  queue rule for multicast.
 - **Module unload:** the same flush for every port before the existing table
   teardown. Unload fails closed if a SYNC times out; the retained records stay
   quarantined and are never freed.
@@ -242,7 +252,7 @@ sequenceDiagram
   edited in place.
 
 The quiescence argument: SYNC stalls until preceding FMan tasks complete (RM
-§5.6). INV0 is the RM's mechanism for live AD changes (RM §5.12.14.1). A frame
+§5.7.2). INV0 is the RM's mechanism for live AD changes (RM §5.12.14.1). A frame
 that read the old first-member address before the store finishes its walk
 before SYNC returns, so no task holds an old member after SYNC. This rests on
 the RM and the FDO microcode reference (§5.3.4), not on a silicon trace of a

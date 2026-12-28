@@ -5,7 +5,9 @@ from __future__ import annotations
 import importlib.util
 import ipaddress
 import json
+import re
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -519,3 +521,65 @@ def test_translated_frames_after_del_fail(probe, tmp_path, monkeypatch, capsys):
     assert rc == 1, out
     assert state["rounds"] == 2
     assert "after del" in out
+
+
+SETTLE_HARNESS = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+typedef uint8_t u8;
+#define FDO_FE_KEY_SIZE_DUAL 4
+#define lockdep_assert_held(m) assert(*(m))
+#define mutex_lock(m) (*(m) = true)
+#define mutex_unlock(m) (*(m) = false)
+struct fdo_flow_key { u8 port_id; };
+enum { NATPT_NONE, NATPT_LIVE, NATPT_ORPHANED };
+static struct { int state; struct fdo_flow_key key; int rc; } fdo_natpt_slot;
+static struct { bool emergency; } fdo_fe_emergency[256];
+static bool fdo_natpt_lock = true, fdo_fe_orphan_lock, listed;
+static void fdo_fe_build_key_dual(const struct fdo_flow_key *key, u8 *k) { k[0] = key->port_id; }
+static bool fdo_fe_orphan_present_locked(u8 port, const u8 *k)
+{
+	assert(fdo_fe_orphan_lock && port == 0x10 && k[0] == 0x10);
+	return listed;
+}
+#include "body.h"
+int main(void)
+{
+	fdo_natpt_slot.key.port_id = 0x10;
+	fdo_natpt_slot.state = NATPT_LIVE;
+	fdo_natpt_settle_locked();
+	assert(fdo_natpt_slot.state == NATPT_LIVE);
+	fdo_natpt_slot.state = NATPT_ORPHANED;
+	fdo_natpt_slot.rc = -ESHUTDOWN;	/* delete skipped, nothing recorded */
+	fdo_natpt_settle_locked();
+	assert(fdo_natpt_slot.state == NATPT_ORPHANED);
+	fdo_natpt_slot.rc = -EAGAIN;
+	listed = true;
+	fdo_natpt_settle_locked();
+	assert(fdo_natpt_slot.state == NATPT_ORPHANED);
+	listed = false;
+	fdo_fe_emergency[0x10].emergency = true;	/* key never recorded */
+	fdo_natpt_settle_locked();
+	assert(fdo_natpt_slot.state == NATPT_ORPHANED);
+	fdo_fe_emergency[0x10].emergency = false;
+	fdo_natpt_settle_locked();
+	assert(fdo_natpt_slot.state == NATPT_NONE && !fdo_fe_orphan_lock);
+	return 0;
+}
+"""
+
+
+def test_readmitted_key_frees_the_probe_slot(tmp_path):
+    src = (ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c").read_text()
+    body = re.search(r"^static void fdo_natpt_settle_locked\(void\)\n\{.*?^\}\n", src, re.M | re.S)
+    assert body, "an orphaned probe slot is never re-evaluated"
+    for user in ("static int fdo_natpt_add(", "static int fdo_natpt_show("):
+        fn = src[src.index(user):]
+        assert "fdo_natpt_settle_locked();" in fn[:fn.index("\n}\n")], user
+    (tmp_path / "body.h").write_text(body.group())
+    (tmp_path / "t.c").write_text(SETTLE_HARNESS)
+    subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
+                    str(tmp_path / "t.c"), "-o", str(tmp_path / "t")], check=True)
+    subprocess.run([str(tmp_path / "t")], check=True, timeout=30)

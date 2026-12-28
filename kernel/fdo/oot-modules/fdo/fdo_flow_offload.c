@@ -50,6 +50,7 @@
 #include <linux/of.h>
 #include <linux/string.h>
 #include <linux/if_ether.h>
+#include <linux/if_bridge.h>
 #include <linux/if_vlan.h>
 #include <linux/etherdevice.h>
 #include <linux/workqueue.h>
@@ -230,8 +231,7 @@ static int fdo_vlan_homog_walk_cb(struct net_device *upper,
 /* W3-1: fail-closed per-port DSCP->PCP homogeneity check. Unwraps all nested
  * VLAN levels to the physical port and walks all upper VLAN devices under RCU. */
 static bool fdo_vlan_port_dscp_pcp_homogeneous(const struct net_device *phys,
-					       const struct net_device *egress_vlan,
-					       bool *has_map)
+					       const struct net_device *egress_vlan)
 {
 	struct fdo_vlan_homog_ctx ctx = {
 		.ref_vlan = egress_vlan,
@@ -241,15 +241,10 @@ static bool fdo_vlan_port_dscp_pcp_homogeneous(const struct net_device *phys,
 		.data = &ctx,
 	};
 
-	*has_map = false;
 	if (!phys || !egress_vlan || !is_vlan_dev(egress_vlan))
 		return true;
 	while (is_vlan_dev(phys))
 		phys = vlan_dev_real_dev(phys);
-	if (vlan_dev_priv(egress_vlan)->nr_egress_mappings == 0)
-		return true;
-
-	*has_map = true;
 	netdev_walk_all_upper_dev_rcu((struct net_device *)phys,
 				      fdo_vlan_homog_walk_cb, &priv);
 	return !ctx.conflict;
@@ -3658,7 +3653,7 @@ EXPORT_SYMBOL_GPL(fdo_natpt_build);
 enum fdo_natpt_state {
 	NATPT_NONE,
 	NATPT_LIVE,
-	NATPT_ORPHANED,	/* FE delete failed: the key is quarantined until cold boot */
+	NATPT_ORPHANED,	/* FE delete failed: quarantined until readmitted or cold boot */
 };
 
 static struct {
@@ -3698,11 +3693,35 @@ static int fdo_natpt_teardown_locked(void)
 	} else {
 		fdo_natpt_slot.state = NATPT_ORPHANED;
 		fdo_natpt_slot.rc = rc;
-		pr_err("fdo: natpt: delete failed rc=%d; record quarantined, cold boot required\n",
+		pr_err("fdo: natpt: delete failed rc=%d; record quarantined until fe_orphan_readmit or a cold boot\n",
 		       rc);
 	}
 	module_put(THIS_MODULE);
 	return rc;
+}
+
+/*
+ * fe_orphan_readmit may since have settled the quarantined key. Absence from
+ * the orphan list proves that only for -EAGAIN: -ESHUTDOWN skipped the delete
+ * without recording the key, and neither does a port in emergency.
+ */
+static void fdo_natpt_settle_locked(void)
+{
+	u8 port = fdo_natpt_slot.key.port_id;
+	u8 k[FDO_FE_KEY_SIZE_DUAL];
+
+	lockdep_assert_held(&fdo_natpt_lock);
+	if (fdo_natpt_slot.state != NATPT_ORPHANED ||
+	    fdo_natpt_slot.rc != -EAGAIN)
+		return;
+	fdo_fe_build_key_dual(&fdo_natpt_slot.key, k);
+	mutex_lock(&fdo_fe_orphan_lock);
+	if (!fdo_fe_emergency[port].emergency &&
+	    !fdo_fe_orphan_present_locked(port, k)) {
+		fdo_natpt_slot.state = NATPT_NONE;
+		fdo_natpt_slot.rc = 0;
+	}
+	mutex_unlock(&fdo_fe_orphan_lock);
 }
 
 static int fdo_natpt_add(const struct fdo_natpt_req *req)
@@ -3749,6 +3768,7 @@ static int fdo_natpt_add(const struct fdo_natpt_req *req)
 	key.oif_phys_ifindex = odev->ifindex;
 
 	mutex_lock(&fdo_natpt_lock);
+	fdo_natpt_settle_locked();
 	if (fdo_natpt_slot.state != NATPT_NONE) {
 		rc = -EBUSY;
 		goto unlock_natpt;
@@ -3920,6 +3940,7 @@ static int fdo_natpt_show(struct seq_file *m, void *v)
 	seq_printf(m, "natpt abi=1 enabled=%d ucode=%s opcodes=0x51,0x52 max=1\n",
 		   READ_ONCE(fdo_natpt_enabled), ucode);
 	mutex_lock(&fdo_natpt_lock);
+	fdo_natpt_settle_locked();
 	switch (fdo_natpt_slot.state) {
 	case NATPT_NONE:
 		seq_puts(m, "record none\n");
@@ -3972,11 +3993,15 @@ void fdo_natpt_exit(void)
 	int rc;
 
 	mutex_lock(&fdo_natpt_lock);
-	if (fdo_natpt_slot.state == NATPT_LIVE) {
+	/* -ESHUTDOWN: an earlier teardown skipped the delete (module going). */
+	if (fdo_natpt_slot.state == NATPT_LIVE ||
+	    (fdo_natpt_slot.state == NATPT_ORPHANED &&
+	     fdo_natpt_slot.rc == -ESHUTDOWN)) {
 		mutex_lock(&fdo_flow_lifecycle_lock);
 		rc = fdo_fe_flow_remove(&fdo_natpt_slot.key,
 					fdo_natpt_slot.token);
-		fdo_hw_flow_remove(fdo_natpt_slot.hw_id);
+		if (fdo_natpt_slot.hw_id)
+			fdo_hw_flow_remove(fdo_natpt_slot.hw_id);
 		mutex_unlock(&fdo_flow_lifecycle_lock);
 		if (!fdo_fe_del_settled(rc))
 			pr_err("fdo: natpt: exit delete failed rc=%d; teardown not verified, cold boot required\n",
@@ -4246,7 +4271,7 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key,
 		 * egress-qos-map tables or the owner map is not representable. */
 		if (READ_ONCE(fdo_dscp_pcp_offload) &&
 		    (key->vlan_edit_flags & FDO_VLANF_PUSH)) {
-			bool homogeneous = true, has_map = false;
+			bool homogeneous = true;
 			u8 opid = 0;
 			int pcp;
 
@@ -4269,7 +4294,7 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key,
 				if (phys && vdev)
 					homogeneous =
 						fdo_vlan_port_dscp_pcp_homogeneous(
-							phys, vdev, &has_map);
+							phys, vdev);
 				if (phys && fdo_dpaa_get_fman_port_id(phys, &opid))
 					opid = 0;
 			}
@@ -6121,10 +6146,59 @@ static bool fdo_flow_ingress_eligible(struct net_device *dev)
 	return eligible;
 }
 
+/*
+ * The FE key carries only the outer TCI, so a frame tagged 100+10 matches the
+ * record of a flow tagged 100 alone. When a second tag is terminated above the
+ * ingress VLAN (or above its bridge or bond), keep the VLAN's own flows in
+ * software so stacked frames always reach their interface. Linking such an
+ * upper raises NETDEV_CHANGEUPPER, which retires the records already installed.
+ */
+static bool fdo_vlan_ingress_stacked_rcu(struct net_device *vlan)
+{
+	struct net_device *dev, *upper;
+	struct list_head *iter;
+
+	for (dev = vlan; dev; dev = netdev_master_upper_dev_get_rcu(dev))
+		netdev_for_each_upper_dev_rcu(dev, upper, iter)
+			if (is_vlan_dev(upper))
+				return true;
+	return false;
+}
+
+/*
+ * The tuple can name a physical port even for a routed VLAN: find the VLAN
+ * device behind @vid on @dev or a master and check it. A bridge PVID has no
+ * device of its own (the VID belongs to the bridge itself), so check what is
+ * stacked on the bridge instead.
+ */
+static bool fdo_flow_ingress_vid_ok_rcu(struct net_device *dev, u16 vid)
+{
+	struct net_device *vlan;
+	u16 pvid = 0;
+
+	if (!vid)
+		return true;
+	if (is_vlan_dev(dev))
+		dev = vlan_dev_real_dev(dev);
+	for (; dev; dev = netdev_master_upper_dev_get_rcu(dev)) {
+		vlan = __vlan_find_dev_deep_rcu(dev, htons(ETH_P_8021Q), vid);
+		if (vlan) {
+			if (!fdo_flow_ingress_eligible_rcu(vlan) ||
+			    fdo_vlan_ingress_stacked_rcu(vlan))
+				return false;
+		} else if (netif_is_bridge_master(dev) &&
+			   !br_vlan_get_pvid_rcu(dev, &pvid) && pvid == vid &&
+			   fdo_vlan_ingress_stacked_rcu(dev)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 static bool fdo_flow_resolved_ingress_eligible(const struct fdo_flow_key *key,
 					     u32 meta_iif, u16 vid)
 {
-	struct net_device *dev, *vlan;
+	struct net_device *dev;
 	bool eligible = false;
 
 	rcu_read_lock();
@@ -6138,17 +6212,11 @@ static bool fdo_flow_resolved_ingress_eligible(const struct fdo_flow_key *key,
 	if (!fdo_flow_ingress_eligible_rcu(dev))
 		goto out;
 
-	/* The tuple can name a physical port even for a routed VLAN. */
-	if (vid) {
-		if (is_vlan_dev(dev))
-			dev = vlan_dev_real_dev(dev);
-		for (; dev; dev = netdev_master_upper_dev_get_rcu(dev)) {
-			vlan = __vlan_find_dev_deep_rcu(dev, htons(ETH_P_8021Q), vid);
-			if (vlan && !fdo_flow_ingress_eligible_rcu(vlan))
-				goto out;
-		}
-	}
-	eligible = true;
+	/* The owner heuristic can give the hardware key another VID than the
+	 * flow tuple has: check both.
+	 */
+	eligible = fdo_flow_ingress_vid_ok_rcu(dev, vid) &&
+		   fdo_flow_ingress_vid_ok_rcu(dev, key->vlan_ingress_vid);
 out:
 	rcu_read_unlock();
 	return eligible;
@@ -9076,6 +9144,7 @@ EXPORT_SYMBOL_GPL(fdo_policy_get_telemetry);
  * Explicit NAT-preserving L3 policy revocation (FDO_CMD_FLUSH_FLOWS).
  * Fences SW+HW admission, drains deferred replay, tears down all flowtable
  * entries (preserving conntrack + NAT), sweeps remaining routed FDO owners,
+ * including WireGuard and routed multicast,
  * and reports RETIRED only when both directions and all in-flight work have
  * settled with zero orphans. Any failure or unrecoverable orphan transitions
  * to sticky UNRESOLVED with admission kept fenced (never falsely claims
@@ -9091,7 +9160,7 @@ int fdo_flow_policy_revoke(void)
 	u32 rem_hw, unresolved;
 	bool sweep_identity_lost = false, exhausted, sticky_id_lost;
 	bool concurrent_unresolved;
-	int ft_rc, sweep_rc, wgfp_rc;
+	int ft_rc, sweep_rc, wgfp_rc, mc_rc;
 
 	mutex_lock(&fdo_policy_revoke_mutex);
 
@@ -9121,6 +9190,7 @@ int fdo_flow_policy_revoke(void)
 	ft_rc = nf_flow_table_revoke_all(&init_net, true, &ft_unresolved);
 	sweep_rc = fdo_flow_policy_sweep_hw(&sweep_identity_lost);
 	wgfp_rc = dpaa_wgfp_policy_revoke();
+	mc_rc = fdo_mc_policy_revoke();
 	orphans = fdo_fe_orphan_count_get();
 	hw_cnt = t ? atomic_read(&t->num_hw_backed) : 0;
 	rem_hw = hw_cnt > 0 ? (u32)hw_cnt : 0;
@@ -9139,6 +9209,8 @@ int fdo_flow_policy_revoke(void)
 	if (sweep_rc && !rem_hw)
 		unresolved = fdo_u32_sat_add(unresolved, 1);
 	if (wgfp_rc)
+		unresolved = fdo_u32_sat_add(unresolved, 1);
+	if (mc_rc)
 		unresolved = fdo_u32_sat_add(unresolved, 1);
 	if ((sticky_id_lost || exhausted || concurrent_unresolved) && !unresolved)
 		unresolved = 1;
@@ -9175,9 +9247,9 @@ int fdo_flow_policy_revoke(void)
 	fdo_policy_unresolved_count = unresolved;
 	fdo_policy_revoke_state = FDO_REVOKE_UNRESOLVED;
 	spin_unlock_bh(&fdo_policy_lock);
-	pr_err("fdo: policy revocation UNRESOLVED (ft=%u hw=%u orphans=%u ft_rc=%d sweep_rc=%d wgfp_rc=%d id_lost=%u exhausted=%u race=%u); admission stays fenced\n",
+	pr_err("fdo: policy revocation UNRESOLVED (ft=%u hw=%u orphans=%u ft_rc=%d sweep_rc=%d wgfp_rc=%d mc_rc=%d id_lost=%u exhausted=%u race=%u); admission stays fenced\n",
 	       ft_unresolved, rem_hw, orphans, ft_rc, sweep_rc, wgfp_rc,
-	       sticky_id_lost, exhausted, concurrent_unresolved);
+	       mc_rc, sticky_id_lost, exhausted, concurrent_unresolved);
 	mutex_unlock(&fdo_policy_revoke_mutex);
 	return -EBUSY;
 }

@@ -381,4 +381,130 @@ def test_hw_stage_is_gated_and_owner_scoped():
     assert "fman_pcd_fe_mc_root_add(" in glue and "fman_pcd_fe_mc_root_update(" in glue
     assert "FMAN_PCD_FE_OWNER_MC" in glue
     hw = (FDO / "fdo_hw.c").read_text()
-    assert hw.count("fdo_mc_dev_quiesce(") == 3, "quiesce on port owners, CEETM pre-change and unregister"
+    assert hw.count("fdo_mc_dev_quiesce(") == 4, "quiesce on port owners, CEETM pre-change, unregister and its rebroadcast"
+
+
+ROOTS_HARNESS = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64; typedef int32_t s32;
+#include "fdo_mc.h"
+#define HZ 100
+#define READ_ONCE(x) (x)
+#define ASSERT_RTNL() assert(rtnl)
+#define DECLARE_HASHTABLE(n, b) int n
+#define hash_del(n) ((void)(n))
+#define mutex_lock(m) do { assert(!*(m)); *(m) = true; } while (0)
+#define mutex_unlock(m) (*(m) = false)
+#define spin_lock_bh(m) mutex_lock(m)
+#define spin_unlock_bh(m) mutex_unlock(m)
+#define time_after(a, b) ((long)((b) - (a)) < 0)
+#define FMAN_PCD_FE_OWNER_MC 1
+struct hlist_node { int x; };
+struct fman { int x; };
+struct fman_pcd_mc_member { u32 tx_fqid; u16 eth_type; u8 dst[6], src[6]; };
+static unsigned long jiffies = 1000;
+static bool rtnl, fdo_mc_hw_mutex, fdo_mc_lock, fenced;
+static int adds, dels, del_rc;
+static struct fman fman0;
+static void rtnl_lock(void) { assert(!rtnl && !fdo_mc_hw_mutex); rtnl = true; }
+static void rtnl_unlock(void) { rtnl = false; }
+static bool fdo_flow_policy_admission_fenced(void) { return fenced; }
+static struct fman *fdo_hw_get_fman(void) { return &fman0; }
+static u64 fman_pcd_fe_alloc_token(void) { return 42; }
+#include "types.h"
+static struct fdo_mc_hw hw, *fdo_mc_hw = &hw;
+static struct fdo_mc_table tbl, *fdo_mc_tbl = &tbl;
+static int fman_pcd_fe_flow_del_identified(struct fman *f, u8 p, const u8 *k, int n, int o, u64 t)
+{ (void)f; (void)p; (void)k; (void)n; (void)o; assert(t == 42 && rtnl && !fdo_mc_lock); dels++; return del_rc; }
+static int fman_pcd_fe_mc_root_add(struct fman *f, u8 p, const u8 *k, int n, struct fman_pcd_mc_member *m, int c, u64 t)
+{ (void)f; (void)p; (void)k; (void)n; (void)m; (void)c; (void)t; adds++; return 0; }
+static int fman_pcd_fe_mc_root_update(struct fman *f, u8 p, const u8 *k, int n, struct fman_pcd_mc_member *m, int c, u64 t)
+{ (void)f; (void)p; (void)k; (void)n; (void)m; (void)c; (void)t; return 0; }
+int fdo_mc_stream_group(const struct fdo_mc_table *t, const struct fdo_mc_key *s) { (void)t; (void)s; return 0; }
+int fdo_mc_chain_build(const struct fdo_mc_group *g, struct fdo_mc_node *out)
+{ (void)g; memset(out, 0, sizeof(*out)); out->oif = 7; return 1; }
+bool fdo_mc_root_key(const struct fdo_mc_key *s, const u8 l4[4], u8 key[FDO_MC_ROOT_KEY_SIZE])
+{ (void)s; (void)l4; (void)key; return true; }
+static int fdo_mc_admit(const struct fdo_mc_root *r, const struct fdo_mc_node *c, unsigned int n, u8 *port, struct fman_pcd_mc_member *m)
+{ (void)r; (void)c; (void)n; (void)m; *port = 0x10; return 0; }
+#define hash_add(t, n, k) ((void)(t), (void)(n), (void)(k))
+static u32 fdo_mc_root_hash(const struct fdo_mc_key *k, const u8 *l4) { (void)k; (void)l4; return 0; }
+static struct fdo_mc_root *fdo_mc_root_find(const struct fdo_mc_key *k, const u8 *l4) { (void)k; (void)l4; return NULL; }
+static void fdo_mc_hw_kick(unsigned long delay) { (void)delay; }
+#include "body.h"
+static void pending(struct fdo_mc_root *r)
+{ memset(r, 0, sizeof(*r)); r->state = FDO_MC_RS_PENDING; r->seen[0] = 7; r->nseen = 1; hw.live++; }
+static void reconcile(struct fdo_mc_root *r) { rtnl = true; fdo_mc_root_reconcile(r); rtnl = false; }
+int main(void)
+{
+	struct fdo_mc_root *r = &hw.r[0];
+
+	pending(r); reconcile(r);
+	assert(adds == 1 && r->state == FDO_MC_RS_INSTALLED);
+
+	/* Revocation deletes installed roots and forgets pre-revocation verdicts. */
+	pending(&hw.r[1]);
+	fenced = true;
+	assert(!fdo_mc_policy_revoke());
+	assert(dels == 1 && r->state == FDO_MC_RS_FREE && hw.r[1].state == FDO_MC_RS_FREE && !hw.live);
+
+	/* Nothing installs behind the fence. */
+	pending(r); reconcile(r);
+	assert(adds == 1 && r->state == FDO_MC_RS_FREE);
+
+	/* A failed delete is reported, stays owned, and a later revocation settles it. */
+	fenced = false;
+	pending(r); reconcile(r);
+	assert(adds == 2);
+	fenced = true; del_rc = -EIO;
+	assert(fdo_mc_policy_revoke() == -EBUSY && r->state == FDO_MC_RS_UNSETTLED);
+	rtnl = true; assert(fdo_mc_dev_quiesce(0xff, 7) == -EBUSY); rtnl = false;
+	del_rc = 0;
+	assert(!fdo_mc_policy_revoke() && r->state == FDO_MC_RS_FREE);
+	assert(!rtnl && !fdo_mc_hw_mutex && !fdo_mc_lock);
+
+	/* A forwarded packet teaches a stream only while the fence is open. */
+	{
+		struct fdo_mc_key k = { .iif = 5 };
+		const u8 l4[4] = { 1, 2, 3, 4 };
+
+		fdo_mc_learn(&k, l4, 7);
+		assert(!hw.live && r->state == FDO_MC_RS_FREE);
+		fenced = false;
+		fdo_mc_learn(&k, l4, 7);
+		assert(hw.live == 1 && r->state == FDO_MC_RS_PENDING && r->seen[0] == 7);
+	}
+
+	fdo_mc_hw = NULL;	/* mc_offload=0 */
+	assert(!fdo_mc_policy_revoke());
+	puts("roots ok");
+	return 0;
+}
+"""
+
+
+def _glue_fn(src: str, name: str) -> str:
+    m = re.search(rf"^(?:static )?\w+ {name}\([^;{{]*\)\n\{{.*?^\}}\n", src, re.M | re.S)
+    assert m, f"{name}() missing from fdo_mc.c"
+    return m.group()
+
+
+def test_policy_revocation_and_fence_cover_multicast_roots(tmp_path):
+    src = MC_GLUE.read_text()
+    types = src[src.index("#define FDO_MC_MAX_ROOTS"):src.index("static DEFINE_MUTEX(fdo_mc_hw_mutex);")]
+    (tmp_path / "types.h").write_text(types)
+    (tmp_path / "body.h").write_text("".join(_glue_fn(src, n) for n in (
+        "fdo_mc_root_free", "fdo_mc_root_delete", "fdo_mc_root_fail", "fdo_mc_oif_in",
+        "fdo_mc_root_reconcile", "fdo_mc_dev_quiesce", "fdo_mc_policy_revoke",
+        "fdo_mc_root_seen", "fdo_mc_learn")))
+    (tmp_path / "t.c").write_text(ROOTS_HARNESS)
+    subprocess.run(["cc", "-std=gnu11", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-sign-compare",
+                    "-Wno-unused-function", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                    "-I", str(FDO / "include"), str(tmp_path / "t.c"), "-o", str(tmp_path / "t")], check=True)
+    out = subprocess.run([str(tmp_path / "t")], check=True, timeout=30, capture_output=True, text=True)
+    assert "roots ok" in out.stdout

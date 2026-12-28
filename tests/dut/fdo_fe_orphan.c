@@ -475,6 +475,7 @@ static int nf_flow_table_revoke_all(struct net *net, bool wait_hw,
 	return nf_flow_table_revoke_match(net, NULL, NULL, wait_hw, unresolved);
 }
 static int dpaa_wgfp_policy_revoke(void) { return 0; }
+static int __attribute__((unused)) fdo_mc_policy_revoke(void) { return 0; }
 
 #include "fdo_fe_g3_body.h"
 

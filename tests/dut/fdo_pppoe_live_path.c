@@ -258,11 +258,9 @@ fdo_find_push_vlan_dev_rcu(struct net_device *base, const struct fdo_flow_key *k
 	return NULL;
 }
 static bool fdo_vlan_port_dscp_pcp_homogeneous(const struct net_device *phys,
-					       const struct net_device *egress,
-					       bool *has_map)
+					       const struct net_device *egress)
 {
 	(void)phys; (void)egress;
-	*has_map = false;
 	return true;
 }
 static void fdo_fallback_inc(int reason) { (void)reason; }

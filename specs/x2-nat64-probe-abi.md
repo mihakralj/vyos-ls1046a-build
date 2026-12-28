@@ -195,8 +195,9 @@ while holding `fdo_natpt_lock`. The slot pins the module
 
 - A settled result (`0`, `-ENOENT`, `-ESTALE`) empties the slot.
 - Any other result leaves the key on the FE orphan list (`F-269`), sets the
-  slot to `orphaned`, and refuses further `add` until a cold boot. The
-  record may still forward, and the probe reports that.
+  slot to `orphaned`, and refuses further `add` until `fe_orphan_readmit`
+  settles that key or the board is cold-booted. The record may still forward,
+  and the probe reports that. A port in FE emergency needs the cold boot.
 
 Disengage of `iif` or `oif` runs the teardown before it touches the port's
 tables. `fdo_natpt_exit()` is the first step of `fdo_exit()`, before

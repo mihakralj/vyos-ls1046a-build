@@ -4420,14 +4420,16 @@ static int fdo_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 		bool retry_disengage = has_port &&
 				       fdo_hw_port_retry_disengage_locked(h, port_id);
 		bool clean;
+		int mrc;
 
-		if (retry_disengage) {
-			mutex_unlock(&h->lock);
-			if (!fdo_xfrm_port_quiesce(port_id))
-				(void)fdo_hw_offload_disengage(port_id);
-			mutex_lock(&h->lock);
-		}
-		clean = h->noconf_tx[slot_idx].dev == dev &&
+		mutex_unlock(&h->lock);
+		/* Multicast members hold no slot user: ask their owner. */
+		mrc = fdo_mc_dev_quiesce(has_port ? port_id : 0xff,
+					 dev->ifindex);
+		if (retry_disengage && !mrc && !fdo_xfrm_port_quiesce(port_id))
+			(void)fdo_hw_offload_disengage(port_id);
+		mutex_lock(&h->lock);
+		clean = !mrc && h->noconf_tx[slot_idx].dev == dev &&
 			h->noconf_tx[slot_idx].retained &&
 			fdo_hw_noconf_slot_users_locked(h, slot_idx) == 0 &&
 			(!has_port || !fdo_hw_port_active_locked(h, port_id)) &&

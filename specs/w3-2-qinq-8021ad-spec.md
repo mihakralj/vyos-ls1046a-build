@@ -1,6 +1,6 @@
 # W3-2 (`G12` / `#22`): QinQ / 802.1ad Stacked VLAN Offload Specification
 
-**Status: default off (`qinq_offload=0`). Routed push of two 802.1Q tags is proven on a cold-booted board: hardware record hits, both tags on the wire, TTL decremented. Two-tag ingress stays in software because `fdo_parse_action()` refuses a second `VLAN_POP`. Bridged QinQ (two 802.1Q tags, plain bridge) is forwarded with both tags intact. 802.1ad is not verified. Do not enable by default until the inner-tag defect in §1.1 is fixed.**
+**Status: default off (`qinq_offload=0`). Routed push of two 802.1Q tags is proven on a cold-booted board: hardware record hits, both tags on the wire, TTL decremented. Two-tag ingress stays in software because `fdo_parse_action()` refuses a second `VLAN_POP`. Bridged QinQ (two 802.1Q tags, plain bridge) is forwarded with both tags intact. 802.1ad is not verified. Do not enable by default until the containment in §1.1 is verified on a board.**
 
 ## 1. KeyGen & Single-Tag Invariant
 
@@ -13,8 +13,9 @@
 The routed key holds only the outer TCI (`gec[6]`). A frame tagged 100 + 10 therefore matches the hardware record of a flow tagged 100 alone when port and 5-tuple are equal, and is forwarded as that flow. It skips the policy of its own interface (`eth3.100.10`). This does not depend on `qinq_offload`: a cold-booted board shows it with the default settings.
 
 - Exposure: one port carries both a single-tagged VLAN with offloaded flows and a second tag inside the same outer VID, and the 5-tuples are equal.
-- All eight generic extracts of the routed scheme are in use, so the inner TCI cannot simply be added to the key. The options are a separate scheme for two-tag frames (G4 class dispatch), or a punt of two-tag frames to software.
-- Two-tag ingress offload (double pop) needs the separate scheme.
+- Containment: `fdo_flow_ingress_vid_ok_rcu()` keeps a VLAN's own flows in software while a second VLAN is configured above it, or above its bridge or bond. It checks the tuple VID, the VID in the hardware key and a bridge PVID that has no VLAN device. Linking the second VLAN raises `NETDEV_CHANGEUPPER`, which retires the records already installed. Host-tested only; not yet verified on a board.
+- Remaining: with no second VLAN configured, a two-tag frame can still match a single-tag record, where software would drop it. An outer priority tag (VID 0) plus inner tag 10 can match an untagged `eth3` record, where software delivers the frame to `eth3.10`: a misdelivery that needs only an ordinary `eth3.10`. An 802.1ad outer tag can match the 802.1Q record with the same VID, because the key has no TPID.
+- All eight generic extracts of the routed scheme are in use, so the inner TCI cannot simply be added to the key. A complete fix, and two-tag ingress offload (double pop), need a separate scheme for two-tag frames (G4 class dispatch).
 
 ### 1.2 Bridged QinQ
 

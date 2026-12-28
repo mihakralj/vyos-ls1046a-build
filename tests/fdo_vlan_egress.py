@@ -238,17 +238,20 @@ int main(void)
 	key.vlan_push_tci = htons(201);
 	assert(fdo_find_push_vlan_dev_rcu(&phys, &key) == NULL);
 
-	bool has_map = true;
-	assert(fdo_vlan_port_dscp_pcp_homogeneous(NULL, &inner, &has_map) && !has_map);
-	assert(fdo_vlan_port_dscp_pcp_homogeneous(&phys, NULL, &has_map) && !has_map);
-	assert(fdo_vlan_port_dscp_pcp_homogeneous(&phys, &non_vlan, &has_map) && !has_map);
-	assert(fdo_vlan_port_dscp_pcp_homogeneous(&inner, &inner, &has_map) && has_map);
+	assert(fdo_vlan_port_dscp_pcp_homogeneous(NULL, &inner));
+	assert(fdo_vlan_port_dscp_pcp_homogeneous(&phys, NULL));
+	assert(fdo_vlan_port_dscp_pcp_homogeneous(&phys, &non_vlan));
+	assert(fdo_vlan_port_dscp_pcp_homogeneous(&inner, &inner));
 	b_head.vlan_qos = 0xa000;
-	assert(!fdo_vlan_port_dscp_pcp_homogeneous(&direct, &direct, &has_map) && has_map);
+	assert(!fdo_vlan_port_dscp_pcp_homogeneous(&direct, &direct));
 	b_head.vlan_qos = 0x8000;
 	inner.vlan = &empty;
-	assert(!fdo_vlan_port_dscp_pcp_homogeneous(&phys, &direct, &has_map) && has_map);
-	assert(fdo_vlan_port_dscp_pcp_homogeneous(&phys, &inner, &has_map) && !has_map);
+	assert(!fdo_vlan_port_dscp_pcp_homogeneous(&phys, &direct));
+	/* A VLAN without a map conflicts with a mapped sibling, both ways round. */
+	assert(!fdo_vlan_port_dscp_pcp_homogeneous(&phys, &inner));
+	outer.vlan = &empty;
+	direct.vlan = &empty;
+	assert(fdo_vlan_port_dscp_pcp_homogeneous(&phys, &inner));
 	check_vlan_actions();
 	return 0;
 }
