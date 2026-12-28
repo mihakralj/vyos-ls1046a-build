@@ -136,8 +136,20 @@ else
 fi
 
 if grep -qw 'tsk_acl_test=1' /proc/cmdline; then
-	# Keep peers visible while denying b -> a and c -> b. The stock b node
-	# is a control for policy propagation before testing a.
+	# Confirm every path involved works before restricting policy, including
+	# c -> b (stock control target) and b -> a (kernel deny target).
+	if [ -n "$A" ] && [ -n "$B" ] && [ -n "$C" ] \
+		&& ping_ok c "$B" && ping_ok b "$A" \
+		&& ping_ok a "$B" && ping_ok b "$C" && ping_ok c "$A"; then
+		result acl-pre-baseline PASS
+	else
+		result acl-pre-baseline FAIL
+	fi
+
+	# Keep peers visible while denying b -> a and c -> b. Confirm sustained
+	# denial on stock node b AND restricted PacketFilter receipt on kernel
+	# node a before testing b -> a, then re-verify allowed paths after the
+	# deny probe so lost connectivity cannot produce a false pass.
 	cat > /tmp/restricted-policy.json <<EOF
 {"acls":[
   {"action":"accept","src":["$A"],"dst":["$B:*","$C:*"]},
@@ -148,24 +160,60 @@ EOF
 	if ! hsc policy set --file /tmp/restricted-policy.json >/tmp/policy.log 2>&1; then
 		result acl-policy-update FAIL
 		cat /tmp/policy.log
+		result acl-stock-control "FAIL(policy update failed)"
+		result acl-kernel-netmap "FAIL(policy update failed)"
+		result acl-kernel-deny "FAIL(policy update failed)"
 	else
 		result acl-policy-update PASS
 		i=0
 		while [ "$i" -lt 30 ]; do
-			ip netns exec c ping -q -c 1 -w 2 "$B" >/dev/null 2>&1 || break
+			if ! ip netns exec c ping -q -c 1 -w 2 "$B" >/dev/null 2>&1 \
+				&& ! ip netns exec c ping -q -c 3 -w 5 "$B" >/dev/null 2>&1; then
+				break
+			fi
 			sleep 1
 			i=$((i + 1))
 		done
+		stock_ok=0
 		if [ "$i" -lt 30 ] && ping_ok a "$B" && ping_ok b "$C" && ping_ok c "$A"; then
 			result acl-stock-control PASS
-			if ip netns exec b ping -q -c 3 -w 5 "$A" >/dev/null 2>&1; then
-				result acl-kernel-deny FAIL
-			else
-				result acl-kernel-deny PASS
-			fi
+			stock_ok=1
 		else
 			result acl-stock-control FAIL
-			result acl-kernel-deny "FAIL(policy not confirmed)"
+		fi
+
+		j=0
+		kmap_ok=0
+		while [ "$j" -lt 30 ]; do
+			ts a debug netmap > /tmp/a/netmap.json 2>/dev/null || true
+			if grep -q '	"PacketFilter": \[$' /tmp/a/netmap.json; then
+				sed -n '/^	"PacketFilter": \[$/,/^	\]/p' /tmp/a/netmap.json > /tmp/a/pfilter.json
+				if grep -Fq "\"$C/32\"" /tmp/a/pfilter.json \
+					&& ! grep -Fq "\"$B/32\"" /tmp/a/pfilter.json \
+					&& ! grep -Fq '"0.0.0.0/0"' /tmp/a/pfilter.json; then
+					kmap_ok=1
+					break
+				fi
+			fi
+			sleep 1
+			j=$((j + 1))
+		done
+		if [ "$kmap_ok" = 1 ]; then
+			result acl-kernel-netmap PASS
+		else
+			result acl-kernel-netmap FAIL
+		fi
+
+		if [ "$stock_ok" = 1 ] && [ "$kmap_ok" = 1 ]; then
+			if ip netns exec b ping -q -c 3 -w 5 "$A" >/dev/null 2>&1; then
+				result acl-kernel-deny FAIL
+			elif ping_ok a "$B" && ping_ok b "$C" && ping_ok c "$A"; then
+				result acl-kernel-deny PASS
+			else
+				result acl-kernel-deny "FAIL(allowed path lost after deny check)"
+			fi
+		else
+			result acl-kernel-deny "FAIL(policy not confirmed on stock=$stock_ok kernel=$kmap_ok)"
 		fi
 	fi
 fi

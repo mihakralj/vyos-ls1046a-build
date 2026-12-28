@@ -616,10 +616,14 @@ tests are satisfied.
 
 `TSK_ACL_TEST=1 tests/tailscale-kernel-e2e/run.sh <kernel-src> <build-dir>
 <tailscale-src> <headscale-bin>` exercises a restrictive policy update in
-QEMU. A stock node confirms policy propagation while allowed paths remain
-usable; the kernel node must reject the newly denied source. This test is
-expected to fail until kernel ACL enforcement is implemented. It does not
-test established-flow revocation or fast-path invalidation.
+QEMU. It verifies all five paths (`c -> b`, `b -> a`, `a -> b`, `b -> c`,
+`c -> a`) before applying the policy, confirms sustained denial on the stock
+node (`c -> b`) and restricted `PacketFilter` receipt in the kernel node's
+own live netmap (`tailscale debug netmap`), checks that the kernel node
+rejects `b -> a`, and re-verifies allowed paths (`a -> b`, `b -> c`,
+`c -> a`) after the deny probe so lost connectivity cannot fake a pass. This
+test is expected to fail until kernel ACL enforcement is implemented. It does
+not test established-flow revocation or fast-path invalidation.
 
 The prototype must match the stock filter and VyOS zones before routing.
 Translate both `SetFilter` and `SetJailedFilter` atomically to a dedicated
@@ -634,6 +638,23 @@ replies and pre/post-NAT tuples. Default deny during startup and on unsupported
 grants or translation failure.
 Never put unconditional `ct state established,related accept` ahead of current
 authorization. An nftables transaction alone cannot revoke a fast-path record.
+
+- **Guard ownership and link lifecycle.** Reject unguarded reused links and
+  static `wg*` links at attach time; fence the interface in `inet ts-acl`
+  before activation and before every restrictive update. Clear kernel peers
+  and private key on reused-link shutdown, and ensure a daemon crash
+  (`SIGKILL`/OOM) cannot leave an unguarded kernel link forwarding (persistent
+  fail-closed fence plus systemd `ExecStopPost` teardown when direct UDP
+  lands). VyOS firewall commits delete only `vyos_*` tables rather than
+  flushing the whole ruleset, so `inet ts-acl` survives normal VyOS reloads,
+  but the engine must still scope rules by `iifname`/`oifname` (not numeric
+  `ifindex`), detect link recreation (`RTM_DELLINK`/`RTM_NEWLINK` stale
+  `ifindex`) or external ruleset flush, and fail closed on any netlink, key,
+  peer-removal or chunked-`AllowedIPs` write error.
+- **Fast-path exclusion until revocation is proven.** Exclude tailnet
+  interfaces from software/hardware flowtables (`VYOS_FDO_AUTO_FORWARD` and
+  user `firewall flowtable` definitions) and keep Tailscale out of `wgfp_peer`
+  until scoped invalidation is proven end to end.
 
 - On a restrictive netmap, grant, peer, route or local firewall change, fence
   affected traffic and new admissions first. Invalidate **both directions**

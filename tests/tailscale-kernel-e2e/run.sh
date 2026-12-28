@@ -65,9 +65,20 @@ timeout 900 qemu-system-aarch64 -machine virt -cpu max -smp 4 -m 3072 \
 	-append "console=ttyAMA0 rdinit=/init panic=-1 quiet loglevel=4 tsk_acl_test=$acl_test" \
 	| tee "$log"
 
-grep -q TSK-DONE "$log" || { echo "guest did not finish" >&2; exit 1; }
-if grep 'TSK-RESULT' "$log" | grep -v -q ' PASS'; then
-	echo "FAILED:"; grep 'TSK-RESULT' "$log" | grep -v ' PASS'
+clean="$root/console.clean.log"
+tr -d '\r' < "$log" > "$clean"
+grep -q TSK-DONE "$clean" || { echo "guest did not finish" >&2; exit 1; }
+grep -q '^TSK-RESULT ' "$clean" || { echo "no TSK-RESULT lines recorded" >&2; exit 1; }
+if [ "$acl_test" = 1 ]; then
+	for check in acl-pre-baseline acl-policy-update acl-stock-control acl-kernel-netmap acl-kernel-deny; do
+		grep -q "^TSK-RESULT $check " "$clean" || {
+			echo "missing expected ACL check: $check" >&2
+			exit 1
+		}
+	done
+fi
+if grep '^TSK-RESULT ' "$clean" | grep -v -q ' PASS$'; then
+	echo "FAILED:"; grep '^TSK-RESULT ' "$clean" | grep -v ' PASS$'
 	exit 1
 fi
 echo "all checks passed"
