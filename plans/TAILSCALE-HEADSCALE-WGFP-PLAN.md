@@ -521,11 +521,53 @@ window.
   Re-run it on every Tailscale pin bump: the construction is
   Tailscale-specific and not standardized. Cookie-under-load and the DUT run
   are still open.
-- `tailscaled`: a kernel engine that replaces the `wireguard-go` device in
-  `wgengine`. It configures peers over netlink, reports handshake state from
-  netlink, relays DERP and peer-relay traffic through loopback endpoints, and
-  shares the UDP port with DISCO and STUN as described below. The
-  retry-over-DERP mirroring becomes a loopback copy of retried initiations.
+- `tailscaled` engine core, step 3a (done, experimental):
+  `data/tailscale/0001-wgengine-kernel-wireguard-engine.patch`, build feature
+  `kernelwg` (omit with `ts_omit_kernelwg`).
+  - `tailscaled --tun=wgkernel:<link>` attaches to an existing `wireguard`
+    link, or creates one and deletes it on exit. `userspaceEngine` stays, but
+    its `wireguard-go` device is replaced by a genetlink driver of the kernel
+    link.
+  - Peers are configured eagerly from `SetPeerConfigFunc` and
+    `SyncDevicePeer`, with `WGPEER_A_HYBRID_HANDSHAKE` taken from the peer
+    capability.
+  - Every kernel peer endpoint is a per-peer `127.0.0.1` socket. Datagrams
+    that `magicsock` receives (direct, DERP or peer relay) are written to the
+    kernel from that peer's socket, and kernel output goes out through
+    `magicsock`. Path selection is therefore unchanged, and WireGuard
+    payloads are encrypted and decrypted only in the kernel.
+  - A 1 s poller derives counters, session state and the hybrid label from
+    netlink. It follows the kernel's listen port, and re-pins an endpoint
+    that roamed off its loopback socket (with `WGPEER_F_UPDATE_ONLY`).
+  - The kernel routes a prefix to one peer only, so a prefix wanted by
+    several peers is installed on the peer that the outbound selection picks,
+    and the poller follows failover.
+  - One `opMu` serializes each peer mutation, from its snapshot to its last
+    netlink write.
+  - Test: `tests/tailscale-kernel-e2e/run.sh <kernel-src> <build-dir>
+    <tailscale-src> <headscale-bin>` boots a qemu kernel with the ML-KEM and
+    hybrid-handshake patches. It runs Headscale with embedded DERP, two kernel-engine nodes
+    and one stock node, and checks:
+    - pings in all directions, and hybrid sessions on the kernel peers and
+      the stock peer;
+    - a forced DERP relay and recovery after `down`/`up`;
+    - link cleanup and a clean dmesg.
+
+  Limits that keep it out of the VyOS CLI until 3b to 3d land:
+  - Kernel traffic bypasses tstun, so the packet filter, netstack, quad-100
+    MagicDNS, TSMP and disco-ping-over-TSMP do not see it. 3b must install
+    the `inet ts-acl` policy before any exposure.
+  - Kernel WireGuard checks inbound sources against the single owner of a
+    prefix, while Tailscale's `wireguard-go` fork does not. During an HA
+    subnet-router handover, traffic sourced via the non-primary router is
+    dropped.
+  - The kernel listens on a random port; the shared port 41641 is 3c.
+  - One socket and one goroutine per peer.
+  - A datagram from an endpoint not yet mapped to a peer is dropped.
+- `tailscaled` remaining (3b to 3d): the `ts-acl` filter translation, the
+  shared UDP port with DISCO and STUN as described below, and native
+  services. The retry-over-DERP mirroring becomes a loopback copy of retried
+  initiations.
 
 **Fallback: split handshake and data path.** `wireguard-go` keeps only the
 handshake; a new netlink operation installs, rotates and expires per-peer
