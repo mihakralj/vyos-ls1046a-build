@@ -475,22 +475,52 @@ window.
   SHAKE XOF, and `CONFIG_CRYPTO_SHA3=m` cannot serve a built-in WireGuard, so
   the library does not depend on it. The polynomial workspace is one heap
   allocation freed with `kfree_sensitive`; every API may sleep. The hidden
-  tristate is selected only by `CRYPTO_LIB_MLKEM_KUNIT_TEST` until WireGuard
-  selects it. KUnit suite `mlkem768`: FIPS 202 SHA-3/SHAKE vectors, split
+  tristate is selected by `WIREGUARD` and `CRYPTO_LIB_MLKEM_KUNIT_TEST`. KUnit suite `mlkem768`: FIPS 202 SHA-3/SHAKE vectors, split
   absorb/squeeze, the C2SP CCTV accumulated test at 100 and 10,000 iterations
   (the values Go's `crypto/mlkem` checks), ek modulus boundary, implicit
   rejection and the dk hash check. It runs in KUnit debug ISOs.
-- `messages.h`, `noise.c`, `cookie.c` and `receive.c`: hybrid initiation and
-  response formats and sizes, the IKhfs chain-key schedule, MAC1/MAC2 over the
-  longer messages, masking the retry bit on receive, and setting it on
-  retransmitted initiations.
-- Netlink: a per-peer hybrid flag (new `WGPEER_A_FLAGS` bit or attribute) set
-  by `tailscaled` from the peer capability; classic peers keep the classic
-  handshake.
-- Interop vectors generated from the pinned `wireguard-go` in both directions
-  (hybrid and classic, initiator and responder, retry, cookie under load),
-  re-run on every Tailscale pin bump, because the construction is
-  Tailscale-specific and not standardized.
+- Hybrid handshake (done): patch `4037-wireguard-hybrid-handshake.patch` on
+  `rolling`, `4038` on `trixie`. `WIREGUARD` selects `CRYPTO_LIB_MLKEM`.
+  - `messages.h`: `message_handshake_initiation_hybrid` (1348 bytes) and
+    `message_handshake_response_hybrid` (1196 bytes), each with an
+    `encrypted_kem` field.
+  - `noise.c`: the IKhfs schedule, built from shared create/consume cores
+    where a NULL KEM field means classic.
+    - Initiation: the ek is sealed with nonce 0 under the `es` key and `s`
+      with nonce 1.
+    - Response: `ee` yields both the chain key and the key that seals the
+      ciphertext, and the KEM secret is mixed in before `se`.
+    - Received encapsulation keys are checked with `mlkem768_ek_valid()`.
+    - KEM secrets are freed with `kfree_sensitive` on every drop path,
+      including peer release.
+    - A message whose mode differs from the peer's flag is refused; there is
+      no fallback.
+  - `receive.c`: a handshake message is accepted at exactly its classic or
+    its hybrid length. Bit 31 (retry) of the type is masked for initiation
+    and response only. MAC1/MAC2 already cover `skb->len`, so `cookie.c` is
+    unchanged. The kernel never sets the retry bit: it is outside the
+    transcript, and `wireguard-go` only logs it.
+  - `send.c`: handshake buffers are heap-allocated at hybrid size.
+- Netlink (done): per-peer `WGPEER_A_HYBRID_HANDSHAKE` (u8, maximum 1), a
+  Frontier-only uapi attribute, set by `tailscaled` from the peer capability.
+  A dump reports it only when it is 1, so classic dumps are unchanged. On
+  `trixie` (7.4, YNL) it is declared in
+  `Documentation/netlink/specs/wireguard.yaml`, and the policy and uapi enum
+  are regenerated with `tools/net/ynl/ynl-regen.sh`.
+- Interop (done): `tests/wg-hybrid-interop/run.sh <kernel-src> <build-dir>`
+  boots a qemu kernel that has the patch, together with a peer built on the
+  pinned `tailscale/wireguard-go`.
+  - Exchanges: hybrid and classic, with each side as initiator, and the
+    Go-set retry bit.
+  - Rejections: all four mode-mismatch cases are refused.
+  - Netlink: the flag reads back, clears, and an out-of-range value is
+    refused.
+  - Rehandshake, a clean dmesg under `PROVE_LOCKING`/`DEBUG_ATOMIC_SLEEP`,
+    and the `mlkem768` KUnit suite.
+
+  Re-run it on every Tailscale pin bump: the construction is
+  Tailscale-specific and not standardized. Cookie-under-load and the DUT run
+  are still open.
 - `tailscaled`: a kernel engine that replaces the `wireguard-go` device in
   `wgengine`. It configures peers over netlink, reports handshake state from
   netlink, relays DERP and peer-relay traffic through loopback endpoints, and

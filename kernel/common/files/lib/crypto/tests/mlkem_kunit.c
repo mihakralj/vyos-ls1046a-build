@@ -238,10 +238,12 @@ static void mlkem_ek_modulus_check(struct kunit *test)
 	/* Coefficient 0 is ek[0] | (ek[1] & 0x0f) << 8. */
 	b->ek[0] = 0x00;
 	b->ek[1] = (b->ek[1] & 0xf0) | 0x0d;	/* 3328 = q - 1 */
+	KUNIT_EXPECT_TRUE(test, mlkem768_ek_valid(b->ek));
 	KUNIT_EXPECT_EQ(test, 0,
 			mlkem768_encaps_derand(b->ct, b->k, b->ek, b->msg));
 
 	b->ek[0] = 0x01;			/* 3329 = q */
+	KUNIT_EXPECT_FALSE(test, mlkem768_ek_valid(b->ek));
 	KUNIT_EXPECT_EQ(test, -EINVAL,
 			mlkem768_encaps_derand(b->ct, b->k, b->ek, b->msg));
 	KUNIT_EXPECT_EQ(test, -EINVAL, mlkem768_encaps(b->ct, b->k, b->ek));
@@ -251,6 +253,7 @@ static void mlkem_ek_modulus_check(struct kunit *test)
 	KUNIT_ASSERT_EQ(test, 0, mlkem768_keygen_derand(b->ek, b->dk, b->seed));
 	b->ek[1150] |= 0xf0;
 	b->ek[1151] = 0xff;
+	KUNIT_EXPECT_FALSE(test, mlkem768_ek_valid(b->ek));
 	KUNIT_EXPECT_EQ(test, -EINVAL,
 			mlkem768_encaps_derand(b->ct, b->k, b->ek, b->msg));
 }

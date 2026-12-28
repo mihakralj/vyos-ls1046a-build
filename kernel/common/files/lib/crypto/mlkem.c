@@ -769,6 +769,12 @@ int mlkem768_keygen(u8 ek[MLKEM768_EK_SIZE], u8 dk[MLKEM768_DK_SIZE])
 }
 EXPORT_SYMBOL_GPL(mlkem768_keygen);
 
+bool mlkem768_ek_valid(const u8 ek[MLKEM768_EK_SIZE])
+{
+	return ek_modulus_ok(ek);
+}
+EXPORT_SYMBOL_GPL(mlkem768_ek_valid);
+
 int mlkem768_encaps_derand(u8 ct[MLKEM768_CT_SIZE], u8 ss[MLKEM768_SS_SIZE],
 			   const u8 ek[MLKEM768_EK_SIZE],
 			   const u8 m[MLKEM768_MSG_SIZE])

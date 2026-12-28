@@ -27,7 +27,11 @@ bool wg_fastpath_rx_tail(struct wg_peer *peer, struct sk_buff *skb);
 static inline bool wg_fastpath_rx_tail(struct wg_peer *peer, struct sk_buff *skb) { return false; }
 #endif
 /* wg_receive(): record an outer tuple the stack admitted, for P3. */
+#if IS_ENABLED(CONFIG_FSL_DPAA_ETH)
 void wg_fastpath_rx_observe(struct wg_device *wg, struct sk_buff *skb);
+#else
+static inline void wg_fastpath_rx_observe(struct wg_device *wg, struct sk_buff *skb) { }
+#endif
 /* receive.c bookkeeping for packets fastpath.c decrypts itself (P6). */
 bool wg_fastpath_rx_validate(struct noise_keypair *keypair, u64 nonce);
 void wg_fastpath_rx_timers(struct wg_peer *peer);
