@@ -10,8 +10,6 @@ PCD = FMAN / "fman_pcd.c"
 KG = FMAN / "fman_pcd_kg.c"
 INTERNAL = FMAN / "fman_pcd_internal.h"
 PLCR = FMAN / "fman_pcd_plcr.c"
-PORT = FMAN / "fman_port.c"
-PORT_H = FMAN / "fman_port.h"
 HDR = Path("include/linux/fsl/fman_pcd.h")
 
 PLCR_INSTALL_SIG = """int fman_pcd_plcr_install(struct fman_pcd *pcd, u8 port_id, u8 profile_id,
@@ -126,8 +124,7 @@ int fman_pcd_fe_prepare_punt(struct fman_pcd *pcd, u8 port_id, u32 node_off,
 \t\t\t\t\t       FE_MISS_PLCR_NIA | fp->miss_plcr_profile_id);
 }
 
-int fman_pcd_fe_retire_punt(struct fman_pcd *pcd, u8 port_id,
-\t\t\t   struct fman_port *rxport)
+int fman_pcd_fe_retire_punt(struct fman_pcd *pcd, u8 port_id)
 {
 \tstruct fman_pcd_fe_port *fp;
 \tint err;
@@ -137,10 +134,13 @@ int fman_pcd_fe_retire_punt(struct fman_pcd *pcd, u8 port_id,
 \tif (!fp || !fp->miss_plcr_profile_id)
 \t\treturn 0;
 
-\t/* With all MISS producers detached, even a momentary RX idle
-\t * proves no old frame is between PLCR and the secondary RSS SID.
+\t/* The caller has detached every MISS producer and cleared RCCB. A SYNC
+\t * issued now stalls until all FPM tasks ahead of it finish (RM 5.7.2),
+\t * so no old frame is left between PLCR and the secondary RSS SID. BMI
+\t * BSY proves nothing here because RX stays enabled. On failure keep
+\t * the profile and the SID.
 \t */
-\terr = fman_port_wait_rx_idle(rxport);
+\terr = fman_pcd_fe_teardown_sync(pcd);
 \tif (err)
 \t\treturn err;
 \terr = fman_pcd_plcr_destroy_punt(pcd, port_id, fp->miss_plcr_profile_id);
@@ -221,7 +221,7 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
 
 
 def apply(root: Path) -> None:
-    paths = (PLCR, HDR, PCD, KG, INTERNAL, PORT, PORT_H)
+    paths = (PLCR, HDR, PCD, KG, INTERNAL)
     sources = {rel: (root / rel).read_text() for rel in paths}
     if all(MARK in sources[rel] for rel in paths):
         return
@@ -335,8 +335,7 @@ int fman_pcd_plcr_destroy_punt(struct fman_pcd *pcd, u8 port_id, u8 profile_id);
 int fman_pcd_fe_prepare_punt(struct fman_pcd *pcd, u8 port_id, u32 node_off,
 \t\t\t    u8 rss_sid,
 \t\t\t    const struct fman_pcd_plcr_hw_profile *punt, bool *unowned);
-int fman_pcd_fe_retire_punt(struct fman_pcd *pcd, u8 port_id,
-\t\t\t   struct fman_port *rxport);
+int fman_pcd_fe_retire_punt(struct fman_pcd *pcd, u8 port_id);
 struct list_head *fman_pcd_get_cc_list(""", "declare internal lifecycle methods"),
         ),
         PCD: (
@@ -434,6 +433,8 @@ struct list_head *fman_pcd_get_cc_list(""", "declare internal lifecycle methods"
 \t\t\terr = fman_pcd_fe_prepare_punt(pcd, hw_port_id, fe_enter_off,
 \t\t\t\t\t\t       rss_sid, punt, &unowned);
 \t\t\tif (err) {
+\t\t\t\tunsigned int polls = 0;
+\t\t\t\tu32 extc = 0;
 \t\t\t\tint cleanup;
 
 \t\t\t\t/* Nothing references PLCR on an allocation failure with
@@ -444,11 +445,17 @@ struct list_head *fman_pcd_get_cc_list(""", "declare internal lifecycle methods"
 \t\t\t\t\treturn err;
 \t\t\t\tmutex_lock(lock);
 \t\t\t\tcleanup = keygen_bind_port_to_schemes(keygen, rss_sid, false);
-\t\t\t\tif (!cleanup)
-\t\t\t\t\tcleanup = fman_port_wait_rx_idle(rxport);
-\t\t\t\tif (!cleanup)
-\t\t\t\t\tcleanup = keygen_scheme_clear(keygen, rss_sid);
 \t\t\t\tmutex_unlock(lock);
+\t\t\t\t/* fe_lock keeps the slot ours while the KG lock is
+\t\t\t\t * dropped; SYNC must not run under it.
+\t\t\t\t */
+\t\t\t\tif (!cleanup)
+\t\t\t\t\tcleanup = fman_fpm_extc_sync(fman, &extc, &polls);
+\t\t\t\tif (!cleanup) {
+\t\t\t\t\tmutex_lock(lock);
+\t\t\t\t\tcleanup = keygen_scheme_clear(keygen, rss_sid);
+\t\t\t\t\tmutex_unlock(lock);
+\t\t\t\t}
 \t\t\t\tif (cleanup) {
 \t\t\t\t\tpr_err("fman_pcd: F-352 port 0x%02x punt arm failed (%d), RSS rollback failed (%d)\\n",
 \t\t\t\t\t       hw_port_id, err, cleanup);
@@ -468,31 +475,9 @@ struct list_head *fman_pcd_get_cc_list(""", "declare internal lifecycle methods"
              "\t\tif (punt)\n\t\t\treturn err;\n"
              "\t\tpr_err(\"fman_pcd: F-311", "retain if primary scheme changed"),
             ("\t/* F-332: allow any frame redispatched",
-             "\terr = fman_pcd_fe_retire_punt(pcd, hw_port_id, rxport);\n"
+             "\terr = fman_pcd_fe_retire_punt(pcd, hw_port_id);\n"
              "\tif (err)\n\t\treturn err;\n"
              "\t/* F-332: allow any frame redispatched", "retire PLCR before clearing RSS SID"),
-        ),
-        PORT_H: (
-            ("int fman_port_verify_fe_detached(struct fman_port *port);",
-             "int fman_port_verify_fe_detached(struct fman_port *port);\n"
-             "int fman_port_wait_rx_idle(struct fman_port *port);\t/* F-352 */", "declare RX drain"),
-        ),
-        PORT: (
-            ("#include <linux/delay.h>\n", "#include <linux/delay.h>\n#include <linux/iopoll.h>\n",
-             "use bounded register polling"),
-            ("EXPORT_SYMBOL_GPL(fman_port_verify_fe_detached);\n",
-             "EXPORT_SYMBOL_GPL(fman_port_verify_fe_detached);\n" + """
-/* F-352: RM 5.5.4.5.2, BSY is asserted while RX frames are in process. */
-int fman_port_wait_rx_idle(struct fman_port *port)
-{
-\tu32 status;
-
-\tif (!port || port->port_type != FMAN_PORT_TYPE_RX)
-\t\treturn -EINVAL;
-\treturn read_poll_timeout(ioread32be, status, !(status & BMI_PORT_STATUS_BSY),
-\t\t\t\t 10, 5000, false, &port->bmi_regs->rx.fmbm_rst);
-}
-""", "wait for RX idle without toggling the port"),
         ),
     }
 

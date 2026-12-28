@@ -132,7 +132,8 @@ static int muram_write_cnt;
 
 #ifdef FMAN_F352
 static u8 plcr_rss_sid;
-static int fail_plcr_alloc, fail_plcr_commit, fail_idle, fail_plcr_destroy, plcr_retire_step;
+static int fail_plcr_alloc, fail_plcr_commit, fail_drain, fail_plcr_destroy, plcr_retire_step;
+static int verify_step, drain_step;
 #endif
 static struct fman_keygen *model_kg;
 static struct fman_pcd *model_pcd;
@@ -182,12 +183,16 @@ static int fman_port_set_lcv_split(struct fman_port *port, u32 a, u32 b, u32 c) 
 static int fman_port_clear_lcv_split(struct fman_port *port) { return 0; }
 static void fman_pcd_fe_v6node_set_miss_nia(struct fman_pcd *pcd, u32 node, u32 nia) {}
 static void fman_port_clear_kg_direct_scheme(struct fman_port *port) {}
-static int fman_port_verify_fe_detached(struct fman_port *port) { return 0; }
-static void udelay(unsigned long us) { (void)us; udelay_calls++; }
 #ifdef FMAN_F352
-static int fman_port_wait_rx_idle(struct fman_port *port);
+static int fman_port_verify_fe_detached(struct fman_port *port)
+{
+	verify_step = ++steps;
+	return 0;
+}
+#else
+static int fman_port_verify_fe_detached(struct fman_port *port) { return 0; }
 #endif
-
+static void udelay(unsigned long us) { (void)us; udelay_calls++; }
 static void iowrite32be(u32 val, void *addr)
 {
 	u32 *p = (u32 *)addr;
@@ -299,9 +304,12 @@ static int fman_port_set_cc_base(struct fman_port *port, u32 base)
 	return 0;
 }
 
+static struct fman_pcd pcd;
+
 static int fman_fpm_extc_sync(struct fman *fm, u32 *extc, unsigned int *polls)
 {
 	(void)fm;
+	assert(!pcd.lock.held);
 	sync_step = ++steps;
 	*extc = 0;
 	*polls = 1;
@@ -315,7 +323,7 @@ static int fman_pcd_fe_node_set_miss_kg(struct fman_pcd *pcd, u32 node_off, u8 r
 #ifdef FMAN_F352
 int fman_pcd_fe_prepare_punt(struct fman_pcd *pcd, u8 port, u32 node, u8 sid,
 			    const struct fman_pcd_plcr_hw_profile *punt, bool *unowned);
-int fman_pcd_fe_retire_punt(struct fman_pcd *pcd, u8 port, struct fman_port *rxport);
+int fman_pcd_fe_retire_punt(struct fman_pcd *pcd, u8 port);
 #endif
 
 #include "f332_kg_body.h"
@@ -341,22 +349,20 @@ static int fman_pcd_plcr_alloc_punt(struct fman_pcd *pcd, u8 port,
 	return fail_plcr_commit ? -EUCLEAN : 0;
 }
 
-static int fman_port_wait_rx_idle(struct fman_port *port)
+/* The drain is a second SYNC, issued only once the port is proven detached. */
+static int fman_pcd_fe_teardown_sync(struct fman_pcd *pcd)
 {
-	assert(!rccb);
-	if (rccb_step) {
-		assert(detach_step < sync_step && sync_step < rccb_clear_step);
-		assert(hw_bound[plcr_rss_sid]);
-	} else {
-		assert(rss_unbind_step && !hw_bound[plcr_rss_sid]);
-	}
-	return fail_idle ? -ETIMEDOUT : 0;
+	assert(!rccb && !pcd->lock.held && hw_bound[plcr_rss_sid]);
+	assert(detach_step < sync_step && sync_step < rccb_clear_step &&
+	       rccb_clear_step < verify_step);
+	drain_step = ++steps;
+	return fail_drain ? -ETIMEDOUT : 0;
 }
 
 static int fman_pcd_plcr_destroy_punt(struct fman_pcd *pcd, u8 port, u8 id)
 {
 	assert(port == PORT && id == pcd->fp.miss_plcr_profile_id);
-	assert(!fail_idle && hw_bound[plcr_rss_sid]);
+	assert(!fail_drain && drain_step && hw_bound[plcr_rss_sid]);
 	plcr_retire_step = ++steps;
 	return fail_plcr_destroy ? -EIO : 0;
 }
@@ -464,8 +470,6 @@ static int fman_port_sp_disarm(struct fman_port *port, u32 hxs, u32 saved)
 static struct fman_keygen kg;
 static struct fman_port rxport;
 static struct fman fm;
-static struct fman_pcd pcd;
-
 static void reset_all(void)
 {
 	memset(&kg, 0, sizeof(kg));
@@ -525,7 +529,8 @@ static void reset_all(void)
 	pcd.fe_lock.held = true;
 	pcd.fp.scaffold_gro = NODE;
 	plcr_rss_sid = 0;
-	fail_plcr_alloc = fail_plcr_commit = fail_idle = fail_plcr_destroy = plcr_retire_step = 0;
+	fail_plcr_alloc = fail_plcr_commit = fail_drain = fail_plcr_destroy = plcr_retire_step = 0;
+	verify_step = drain_step = 0;
 #endif
 }
 
@@ -545,7 +550,8 @@ static void check_punt_lifecycle(void)
 	fail_plcr_alloc = -ENOSPC;
 	assert((fman_pcd_kg_port_arm_fe)(&pcd, PORT, NODE, &saved, 1, &started, &requested) == -ENOSPC);
 	assert(!started && !pcd.fp.miss_plcr_profile_id && !rccb_step);
-	assert(rss_unbind_step && rss_clear_step && !kg.schemes[plcr_rss_sid].used);
+	assert(rss_unbind_step && rss_unbind_step < sync_step && sync_step < rss_clear_step &&
+	       !kg.schemes[plcr_rss_sid].used);
 	fail_plcr_alloc = 0;
 	assert((fman_pcd_kg_port_arm_fe)(&pcd, PORT, NODE, &saved, 1, &started, &requested) == 0);
 
@@ -555,12 +561,21 @@ static void check_punt_lifecycle(void)
 	assert((fman_pcd_kg_port_arm_fe)(&pcd, PORT, NODE, &saved, 1, &started, &requested) == -EIO);
 	assert(started && hw_bound[plcr_rss_sid] && !rss_clear_step && !rccb_step);
 
+	/* A rollback SYNC failure keeps the scheme owned and the lock released. */
+	reset_all();
+	fail_plcr_alloc = -ENOSPC;
+	fail_sync = 1;
+	assert((fman_pcd_kg_port_arm_fe)(&pcd, PORT, NODE, &saved, 1, &started, &requested) == -ETIMEDOUT);
+	assert(started && !pcd.lock.held && !rss_clear_step && !rccb_step);
+	assert(kg.schemes[plcr_rss_sid].used && kg.schemes[plcr_rss_sid].miss_rss);
+
 	reset_all();
 	assert((fman_pcd_kg_port_arm_fe)(&pcd, PORT, NODE, &saved, 1, &started, &requested) == 0);
 	assert(started && model_muram.words[3] == (FE_MISS_PLCR_NIA | 240U));
 	assert(rss_bind_step < node_step && node_step < rccb_step);
 	assert(fman_pcd_kg_port_disarm_fe(&pcd, PORT, 0) == 0);
-	assert(plcr_retire_step && plcr_retire_step < rss_unbind_step);
+	assert(verify_step < drain_step && drain_step < plcr_retire_step &&
+	       plcr_retire_step < rss_unbind_step);
 	assert(!pcd.fp.miss_plcr_profile_id && hw_cleared[plcr_rss_sid]);
 
 	reset_all();
@@ -576,10 +591,11 @@ static void check_punt_lifecycle(void)
 	for (int failure = 0; failure < 2; failure++) {
 		reset_all();
 		assert((fman_pcd_kg_port_arm_fe)(&pcd, PORT, NODE, &saved, 1, &started, &requested) == 0);
-		fail_idle = failure == 0;
+		fail_drain = failure == 0;
 		fail_plcr_destroy = failure == 1;
-		assert(fman_pcd_kg_port_disarm_fe(&pcd, PORT, 0) == (fail_idle ? -ETIMEDOUT : -EIO));
+		assert(fman_pcd_kg_port_disarm_fe(&pcd, PORT, 0) == (fail_drain ? -ETIMEDOUT : -EIO));
 		assert(pcd.fp.miss_plcr_profile_id && hw_bound[plcr_rss_sid] && !rss_unbind_step);
+		assert(!fail_drain || !plcr_retire_step);
 	}
 }
 #endif

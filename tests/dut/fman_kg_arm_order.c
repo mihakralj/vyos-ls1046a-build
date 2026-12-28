@@ -166,7 +166,7 @@ static int fman_pcd_fe_prepare_punt(struct fman_pcd *pcd, u8 port, u32 node, u8 
 	assert(!"unexpected punt profile in unpoliced arm");
 	return -EINVAL;
 }
-static int fman_port_wait_rx_idle(struct fman_port *port)
+static int fman_fpm_extc_sync(struct fman *fm, u32 *extc, unsigned int *polls)
 {
 	assert(!"unexpected punt rollback in unpoliced arm");
 	return -EINVAL;

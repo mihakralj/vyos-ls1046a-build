@@ -191,7 +191,7 @@ Each step closes one path to the workspace:
   clear. `fman_port_disable()` (`fman_port.c:3321-3392`) does this and returns
   `-EBUSY` on timeout (`F-274`).
 - **No in-flight tasks.** BMI/QMI idle does not prove the DDR ehash walker has
-  drained (`F-274`/`F-277`). The barrier is a completed `INV0` SYNC. RM §5.6
+  drained (`F-274`/`F-277`). The barrier is a completed `INV0` SYNC. RM §5.7.2
   says a SYNC task stalls until all older tasks finish, and §5.7.3.14 says
   `INVn` is cleared by FMan after execution. `F-307` measured this on silicon
   (2026-11-07 and 2026-11-08, `.185`, power-cycled): with the walker probe,

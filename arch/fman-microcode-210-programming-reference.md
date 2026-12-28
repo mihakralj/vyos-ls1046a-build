@@ -793,7 +793,7 @@ taps clean, port healthy — **the register itself is safe and responsive in
 isolation.**
 
 **Note — FPM SYNC scope.** The RM gives a general ordering contract beyond
-the Action Descriptor example in §5.12.14.1: §5.6 says a SYNC task stalls
+the Action Descriptor example in §5.12.14.1: §5.7.2 says a SYNC task stalls
 until all tasks ahead of it have finished, and §5.7.3.14 maps `FMFP_EXTC`
 `INVn` to execution of an external-request TNUM. The 210.10.1 FE external-hash
 lookup is part of packet processing through the FPM, so a completed `INV0`

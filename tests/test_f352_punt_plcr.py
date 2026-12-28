@@ -118,6 +118,13 @@ def check_generated_sources(root: Path):
             < disarm.index("fman_pcd_fe_retire_punt(")
             < disarm.index("keygen_bind_port_to_schemes(keygen, (u8)i, false)",
                            disarm.index("fman_pcd_fe_retire_punt(")))
+    # A single BSY zero on an enabled port is no drain proof: retirement needs a
+    # completed SYNC issued after the port is verified detached.
+    for source in (pcd, kg):
+        assert "fman_port_wait_rx_idle" not in source
+    retire = pcd.split("int fman_pcd_fe_retire_punt(", 1)[1].split("\n}", 1)[0]
+    assert (retire.index("err = fman_pcd_fe_teardown_sync(pcd);")
+            < retire.index("fman_pcd_plcr_destroy_punt("))
     release = pcd.split("void fman_pcd_release(", 1)[1].split("\n}", 1)[0]
     drain = release.index("err = fman_pcd_fe_port_drain(pcd);")
     drain_failure = release.index("if (err) {", drain)
