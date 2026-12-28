@@ -2,7 +2,7 @@
   "architecture": "arm64",
   "packages": {
     "tailscale": {
-      "version": "1.106.6+frontier1",
+      "version": "1.106.6+frontier2",
       "source": {
         "repository": "https://github.com/tailscale/tailscale.git",
         "commit": "bd219a1824803eebe7d61aa7454d94c684f2d22d",
@@ -19,7 +19,7 @@
         ],
         "stamps": {
           "tailscale.com/version.shortStamp": "1.106.6",
-          "tailscale.com/version.longStamp": "1.106.6-tbd219a182-frontier1",
+          "tailscale.com/version.longStamp": "1.106.6-tbd219a182-frontier2",
           "tailscale.com/version.gitCommitStamp": "bd219a1824803eebe7d61aa7454d94c684f2d22d"
         },
         "binaries": {
@@ -50,8 +50,8 @@
         }
       },
       "files": {
-        "usr/bin/tailscale": "655466881e793a39b75d5e4bfa5d76807e778118078feaeef7339d9be5cc4343",
-        "usr/sbin/tailscaled": "9a138fb02e0a05c0f01bf0d1f48b04fc1ca0b0ca6239c88b219a1286587bc79d",
+        "usr/bin/tailscale": "6a163e6ba5557c452b6ca7f9d717300f75f103ac8711439eac4fe1194cca445d",
+        "usr/sbin/tailscaled": "529d0dd689ee70289ada7531f0062def77d40fdefcc036fd3e6c36564e148872",
         "usr/share/doc/tailscale/copyright": "a7ca6186a7963a0a60740f6047760eecd7a0234e8c38bd7e1e0bbcb324bda45b",
         "usr/share/doc/tailscale/copyright.PATENTS": "debc5ca73d082a6c7de743fecdba6f75deafdf9200acfbddeb8ca32d66e6e128",
         "usr/share/doc/tailscale/copyright.licenses.md": "73f5be3bc5db0ddc4141b9b702595a2c5908d6cb2913c0e3c5184b918bcafed1"
