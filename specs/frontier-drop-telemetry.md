@@ -47,7 +47,7 @@ exported as Prometheus text or JSON for VyView (`specs/vyview-readonly-contract.
 
 | Metric | Type | Unit | Labels |
 |---|---|---|---|
-| `frontier_drop_packets_total` | counter | packets | `source`, `interface` or `cpu`, `counter`, `reason`; `tc` adds `qdisc`, `kind`, `offloaded` |
+| `frontier_drop_packets_total` | counter | packets | `source`, `interface` or `cpu`, `counter`, `reason`; `tc` adds `qdisc`, `parent`, `kind`, `offloaded` |
 | `frontier_softnet_time_squeeze_total` | counter | events | `cpu` |
 | `frontier_port_frames_total` | counter | frames | `interface`, `counter` (`fmbm_rfrc`, `fmbm_rlfc`, `fmbm_tfrc`); width 32 |
 | `frontier_bmi_counters_enabled` | gauge | 0/1 | `interface`, `direction` (`rx`: FMBM_RSTC[EN], `tx`: FMBM_TSTC[EN]) |
@@ -131,6 +131,10 @@ FMBM_RFLDEC, not a plain DMA error counter.
 The same frame can be counted by more than one counter (for example a CEETM
 ERN increments netdev `tx_fifo_errors` and `tx_dropped`). Sum within one
 `counter`, never across counters or sources.
+
+A classful or multiqueue root qdisc already includes the drops of its
+children. Sum `tc` series over `parent="root"` only. The children of `mq` all
+report handle `0:`, so `parent` is what tells them apart.
 
 Offloaded CEETM qdiscs (`offloaded="true"`) do not update their software
 `tc` drop counters. Rejections of software (CPU) enqueues appear in netdev

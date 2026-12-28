@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import errno
 import importlib.util
 import json
 import os
@@ -51,6 +52,8 @@ TC_JSON = json.dumps([
     {"kind": "mq", "handle": "0:", "dev": "eth3", "root": True,
      "bytes": 0, "packets": 0, "drops": 17, "overlimits": 0, "requeues": 0,
      "backlog": 0, "qlen": 0},
+    {"kind": "fq_codel", "handle": "0:", "dev": "eth3", "parent": ":1", "drops": 9},
+    {"kind": "fq_codel", "handle": "0:", "dev": "eth3", "parent": ":2", "drops": 8},
     {"kind": "htb", "handle": "1:", "dev": "eth4", "root": True, "offloaded": True,
      "bytes": 0, "packets": 0, "drops": 2, "overlimits": 0, "requeues": 0,
      "backlog": 0, "qlen": 0},
@@ -325,6 +328,38 @@ def test_source_error_is_isolated(board_root):
     assert "genl family fdo not found" in doc["sources"]["fdo"]["detail"]
     assert doc["sources"]["tc"]["status"] == "error"
     assert doc["sources"]["netdev"]["status"] == "available"
+
+
+def test_multiqueue_qdiscs_are_distinct_series(board_root):
+    mod = _load()
+    doc = mod.collect(root=board_root, runner=_full_runner(), fdo_info=lambda: FDO_INFO)
+    keys = [(m["name"], tuple(sorted(m["labels"].items()))) for m in doc["metrics"]]
+    assert len(keys) == len(set(keys))
+    tc = {m["labels"]["parent"]: m["value"] for m in doc["metrics"]
+          if m["source"] == "tc" and m["labels"]["interface"] == "eth3"}
+    # The root's count already includes its children: sum parent="root" only.
+    assert tc == {"root": 17, ":1": 9, ":2": 8}
+    samples = [line.rsplit(" ", 1)[0] for line in mod.render_prometheus(doc).splitlines()
+               if line and not line.startswith("#")]
+    assert len(samples) == len(set(samples))
+
+
+@pytest.mark.parametrize("err", [errno.EIO, errno.EINVAL, errno.ENXIO, errno.EACCES])
+def test_one_unreadable_attribute_does_not_drop_the_source(board_root, monkeypatch, err):
+    mod = _load()
+    real_open = builtins.open
+
+    def failing_open(file, *args, **kwargs):
+        if str(file).endswith("eth3/statistics/rx_crc_errors"):
+            raise OSError(err, os.strerror(err))
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", failing_open)
+    doc = mod.collect(root=board_root, runner=_full_runner(), fdo_info=lambda: FDO_INFO)
+    assert doc["sources"]["netdev"]["status"] == "available"
+    seen = {m["labels"]["counter"] for m in doc["metrics"]
+            if m["source"] == "netdev" and m["labels"]["interface"] == "eth3"}
+    assert "rx_dropped" in seen and "rx_crc_errors" not in seen
 
 
 def test_fdo_module_absent_is_unavailable(board_root):

@@ -187,7 +187,7 @@ def _read_text(path: Path) -> str | None:
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
             return fh.read()
-    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+    except OSError:  # one attribute may be absent or fail (EIO, ENXIO); skip only that one
         return None
 
 
@@ -321,7 +321,8 @@ def collect_tc(runner: Runner) -> list[dict[str, Any]]:
             continue
         out.append(_metric("frontier_drop_packets_total", int(q["drops"]), "tc",
                            {"source": "tc", "interface": str(q["dev"]),
-                            "qdisc": str(q.get("handle", "")), "kind": str(q.get("kind", "")),
+                            "qdisc": str(q.get("handle", "")),
+                            "parent": str(q.get("parent") or "root"), "kind": str(q.get("kind", "")),
                             "offloaded": "true" if q.get("offloaded") else "false"},
                            unit="packets", reason="qdisc_drop"))
     return out

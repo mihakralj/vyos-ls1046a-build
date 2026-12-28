@@ -3,8 +3,10 @@
 name: DCO
 
 on:
-  # GitHub blocks pull_request_target by default on public repositories; use
-  # unprivileged pull_request and check out the trusted base SHA explicitly.
+  # GitHub blocks pull_request_target by default on public repositories, so
+  # this runs as unprivileged pull_request with the checker from the base SHA.
+  # The workflow file itself comes from the pull request: a change to it can
+  # fake a pass. The check is advisory; review any PR that edits this file.
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review]
 
