@@ -135,6 +135,41 @@ else
 	result reestablish-after-down-up "FAIL(while-down=$d)"
 fi
 
+if grep -qw 'tsk_acl_test=1' /proc/cmdline; then
+	# Keep peers visible while denying b -> a and c -> b. The stock b node
+	# is a control for policy propagation before testing a.
+	cat > /tmp/restricted-policy.json <<EOF
+{"acls":[
+  {"action":"accept","src":["$A"],"dst":["$B:*","$C:*"]},
+  {"action":"accept","src":["$B"],"dst":["$C:*"]},
+  {"action":"accept","src":["$C"],"dst":["$A:*"]}
+]}
+EOF
+	if ! hsc policy set --file /tmp/restricted-policy.json >/tmp/policy.log 2>&1; then
+		result acl-policy-update FAIL
+		cat /tmp/policy.log
+	else
+		result acl-policy-update PASS
+		i=0
+		while [ "$i" -lt 30 ]; do
+			ip netns exec c ping -q -c 1 -w 2 "$B" >/dev/null 2>&1 || break
+			sleep 1
+			i=$((i + 1))
+		done
+		if [ "$i" -lt 30 ] && ping_ok a "$B" && ping_ok b "$C" && ping_ok c "$A"; then
+			result acl-stock-control PASS
+			if ip netns exec b ping -q -c 3 -w 5 "$A" >/dev/null 2>&1; then
+				result acl-kernel-deny FAIL
+			else
+				result acl-kernel-deny PASS
+			fi
+		else
+			result acl-stock-control FAIL
+			result acl-kernel-deny "FAIL(policy not confirmed)"
+		fi
+	fi
+fi
+
 # Clean shutdown deletes the link the engine created.
 ts a down >/dev/null 2>&1
 for p in $(ip netns pids a); do kill "$p" 2>/dev/null; done

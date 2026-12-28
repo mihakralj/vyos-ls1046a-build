@@ -1,14 +1,14 @@
 # Tailscale and Headscale on VyOS Frontier
 
-**Status: Phase 0 review and Phase 2A packaging implemented; Phase 2B client
-CLI and Phase 2C standalone Headscale implemented in the vyos-1x overlay, not
-yet validated on a DUT; Tailscale is built reproducibly from source with an
-empty patch series; Phase 3 has the kernel ML-KEM-768 library with KUnit
-vectors, but no hybrid handshake in `wireguard.ko`, kernel engine or WGFP code
-yet;
-exact ISOs not yet qualified.** Both pipelines ship the packages inert on `rolling`
-(Debian 12) and `trixie` (Debian 13). Nothing starts until `vpn tailscale` is
-committed.
+**Status: Phase 2A packaging, 2B client CLI and 2C standalone Headscale are
+implemented. Tailscale is built from source with Frontier patches; Headscale
+uses the upstream package. Phase 3 has the hybrid kernel handshake and an
+experimental kernel engine, tested in QEMU and on DUT1 in isolated namespaces.
+Kernel-engine ACL enforcement and Tailscale WGFP integration remain open; the
+kernel backend is not exposed in the VyOS CLI. Exact ISOs are not yet
+qualified.** Both pipelines ship the packages inert on `rolling`
+(Debian 12) and `trixie` (Debian 13). Each service starts only when its
+corresponding VPN configuration is committed.
 Keep one image per channel. The proposed default client is `vpn tailscale
 backend userspace`: stock `tailscaled` with `wireguard-go` and a Linux TUN named
 `tailscale0`, **not** `--tun=userspace-networking` (no TUN).
@@ -605,6 +605,21 @@ a size estimate.
 | Native services | Prove MagicDNS on `100.100.100.100/32` and `fd7a:115c:a1e0::53/128` with the port-53 guard and no unintended remote access. Test native PeerAPI on self addresses (including exit-node DoH), TSMP protocol 99 on the tunnel only, and route/table cleanup. No blanket service exemptions. |
 
 ### Revoking a grant must stop matching established traffic
+
+The experimental engine currently sends `SetFilter` and `SetJailedFilter` to
+the TUN wrapper, which does not see kernel WireGuard packets. Those callbacks
+and `SetPeerRoutes` publish separate values without an error return, and
+incremental control updates can publish filter and peer changes separately.
+They do not provide the generation or acknowledgment contract below. Keep the
+kernel backend unavailable for normal use until that contract and the exit
+tests are satisfied.
+
+`TSK_ACL_TEST=1 tests/tailscale-kernel-e2e/run.sh <kernel-src> <build-dir>
+<tailscale-src> <headscale-bin>` exercises a restrictive policy update in
+QEMU. A stock node confirms policy propagation while allowed paths remain
+usable; the kernel node must reject the newly denied source. This test is
+expected to fail until kernel ACL enforcement is implemented. It does not
+test established-flow revocation or fast-path invalidation.
 
 The prototype must match the stock filter and VyOS zones before routing.
 Translate both `SetFilter` and `SetJailedFilter` atomically to a dedicated
