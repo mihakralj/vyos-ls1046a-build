@@ -621,7 +621,8 @@ QEMU. It verifies all five paths (`c -> b`, `b -> a`, `a -> b`, `b -> c`,
 node (`c -> b`) and restricted `PacketFilter` receipt in the kernel node's
 own live netmap (`tailscale debug netmap`), checks that the kernel node
 rejects `b -> a`, and re-verifies allowed paths (`a -> b`, `b -> c`,
-`c -> a`) after the deny probe so lost connectivity cannot fake a pass. This
+`c -> a`) after the deny probe so lost connectivity cannot fake a pass. Each
+probe covers ICMP, TCP and UDP over IPv4 and IPv6. This
 test is expected to fail until kernel ACL enforcement is implemented. It does
 not test established-flow revocation or fast-path invalidation.
 

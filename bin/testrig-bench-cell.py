@@ -1760,7 +1760,7 @@ def cmd_run(rows_file: Path, dry: bool) -> int:
 
 def iperf_cmd(dst_ip: str, port: int, n: int, dur: int, direction: str, *, bind: str = "", udp_len: int = 0,
               rate_mbit: int = 0, interval: str = "1") -> str:
-    """iperf3 client command; single-stream TCP adds testrig_iperf's congestion control (CUBIC)."""
+    """iperf3 client command; TCP always names testrig_iperf's congestion control."""
     flags = {"up": "", "down": " -R", "bidir": " --bidir"}[direction]
     if udp_len:
         flags += f" -u -l {udp_len} -b {max(1, (rate_mbit or UDP_RATE_MBIT) // n)}M"
@@ -1837,7 +1837,7 @@ def self_test() -> int:
     assert set(FEATURE_HANDLER.values()) <= set(HANDLERS)
     assert quick_cell(mk(feature="nat66", flow="Down · 1 stream")) == ("nat-v6-rev", False)
     assert " -Z -C cubic -J" in iperf_cmd("10.0.0.1", 5201, 1, 30, "down")
-    assert " -C " not in iperf_cmd("10.0.0.1", 5201, 8, 30, "up")
+    assert " -R -Z -C bbr -J" in iperf_cmd("10.0.0.1", 5201, 8, 30, "down")
     assert " -C " not in iperf_cmd("10.0.0.1", 5201, 1, 30, "up", udp_len=64)
     assert quick_cell(mk(feature="dnat", flow="Both", category="Port forward IPv6")) == ("portfwd-down-v6", True)
     assert quick_cell(mk(feature="vlan-port", flow="Down")) == ("portvlan-v4", False)

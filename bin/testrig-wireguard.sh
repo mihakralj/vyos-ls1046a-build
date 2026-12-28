@@ -41,7 +41,7 @@
 #      DUT_KIND=fdo|vendor    (vendor = OpenWrt NXP ASK; RIG_NS=$VENDOR_NS is implied; legacy alias: ask2). Hosts and key: bin/testrig-env.sh
 #      WG_PORT=eth4|eth3 (the DUT port that carries the encrypted leg; default eth4)
 #      REPS (repeat each cell/direction, summary mean/min/max/sd), DUT, DIRS, DUR, STEADY_FROM, MEASURE_TO (default DUR-1), STREAMS, WGMTU, OUTER=4|6, MODE=tcp|udp, LEN, RATE, OUT, KEEP
-#      STREAMS=1 TCP adds -C cubic unless IPERF_ARGS sets -C (see bin/testrig_iperf.py SINGLE_STREAM_CC)
+#      TCP adds -C cubic for STREAMS=1, else -C bbr, unless IPERF_ARGS sets -C (see bin/testrig_iperf.py)
 #      WG_SKIP_SERVERS=1 leaves iperf servers untouched. For run, also set
 #      WG_EXTERNAL_IPERF=1 and provide the server on WG_IPERF_PORT (default 5231).
 #      FDO software and WGFP runs both require the exclusive wgfp_peer_lease reservation.

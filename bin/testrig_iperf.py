@@ -16,6 +16,9 @@ JITTER = 0.02
 # BBR's PROBE_RTT collapses a lone flow's window for ~200 ms every 10 s, a ~2 % dip inside a
 # 30 s window that more streams hide. Single-stream TCP cells measure with CUBIC instead.
 SINGLE_STREAM_CC = "cubic"
+# Multi-stream cells name the generators' default explicitly: an iperf3 server up to 3.18 keeps the
+# last client's -C, so a client without one makes a -R/--bidir server send with a stale algorithm.
+MULTI_STREAM_CC = "bbr"
 # The far end stops when the client's end-of-test message arrives; on a full link that can take a resend.
 # Its total only confirms that the trial completed: the score comes from the client's intervals.
 FAR_END_TAIL = 1.0
@@ -78,20 +81,20 @@ def _explicit_congestion(iperf_args):
 
 
 def expected_congestion(streams, iperf_args="", udp=False):
-    """Congestion control a TCP trial must report: explicit -C, else CUBIC for one stream."""
+    """Congestion control a TCP trial must report: explicit -C, else CUBIC for one stream and BBR for more."""
     if udp:
         return None
     explicit = _explicit_congestion(iperf_args)
     if explicit is not None:
         return explicit
-    return SINGLE_STREAM_CC if int(streams) == 1 else None
+    return SINGLE_STREAM_CC if int(streams) == 1 else MULTI_STREAM_CC
 
 
 def congestion_arg(streams, iperf_args="", udp=False):
-    """iperf3 flag to add to a client command; empty unless the single-stream rule applies."""
-    if udp or int(streams) != 1 or _explicit_congestion(iperf_args) is not None:
+    """iperf3 flag to add to a TCP client command; empty for UDP and when iperf_args already has -C."""
+    if udp or _explicit_congestion(iperf_args) is not None:
         return ""
-    return f"-C {SINGLE_STREAM_CC}"
+    return f"-C {expected_congestion(streams)}"
 
 
 def measure_tcp(data, duration, steady_from, measure_to=None, direction=None, streams=None,

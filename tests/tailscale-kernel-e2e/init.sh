@@ -136,25 +136,48 @@ else
 fi
 
 if grep -qw 'tsk_acl_test=1' /proc/cmdline; then
+	A6=$(ts a ip -6); B6=$(ts b ip -6); C6=$(ts c ip -6)
+	for node in a b c; do ip netns exec $node wghtest echo :7777 & done
+
+	ALL=" icmp4 icmp6 tcp4 tcp6 udp4 udp6"
+	reach() { # <from> <v4> <v6> <seconds>: list the protocols that get through
+		r=
+		ip netns exec $1 ping -q -c 1 -w $4 "$2" >/dev/null 2>&1 && r="$r icmp4"
+		ip netns exec $1 ping -q -c 1 -w $4 "$3" >/dev/null 2>&1 && r="$r icmp6"
+		for l4 in tcp udp; do
+			ip netns exec $1 wghtest probe $l4 "$2:7777" ${4}s && r="$r ${l4}4"
+			ip netns exec $1 wghtest probe $l4 "[$3]:7777" ${4}s && r="$r ${l4}6"
+		done
+		echo "$r"
+	}
+	path_ok() { # <from> <v4> <v6>
+		got=$(reach $1 "$2" "$3" 20)
+		[ "$got" = "$ALL" ] || { echo "path $1 -> $2: only$got"; return 1; }
+	}
+	allowed_ok() { path_ok a "$B" "$B6" && path_ok b "$C" "$C6" && path_ok c "$A" "$A6"; }
+
 	# Confirm every path involved works before restricting policy, including
 	# c -> b (stock control target) and b -> a (kernel deny target).
 	if [ -n "$A" ] && [ -n "$B" ] && [ -n "$C" ] \
-		&& ping_ok c "$B" && ping_ok b "$A" \
-		&& ping_ok a "$B" && ping_ok b "$C" && ping_ok c "$A"; then
+		&& [ -n "$A6" ] && [ -n "$B6" ] && [ -n "$C6" ] \
+		&& path_ok c "$B" "$B6" && path_ok b "$A" "$A6" && allowed_ok; then
 		result acl-pre-baseline PASS
 	else
 		result acl-pre-baseline FAIL
 	fi
 
-	# Keep peers visible while denying b -> a and c -> b. Confirm sustained
-	# denial on stock node b AND restricted PacketFilter receipt on kernel
-	# node a before testing b -> a, then re-verify allowed paths after the
-	# deny probe so lost connectivity cannot produce a false pass.
+	# Keep peers visible while denying b -> a and c -> b, over IPv4 and IPv6.
+	# Confirm sustained denial on stock node b AND restricted PacketFilter
+	# receipt on kernel node a before testing b -> a, then re-verify allowed
+	# paths after the deny probe so lost connectivity cannot produce a false
+	# pass.  Every probe covers ICMP, TCP and UDP.
 	cat > /tmp/restricted-policy.json <<EOF
-{"acls":[
-  {"action":"accept","src":["$A"],"dst":["$B:*","$C:*"]},
-  {"action":"accept","src":["$B"],"dst":["$C:*"]},
-  {"action":"accept","src":["$C"],"dst":["$A:*"]}
+{"hosts":{
+  "a4":"$A/32","a6":"$A6/128","b4":"$B/32","b6":"$B6/128","c4":"$C/32","c6":"$C6/128"},
+"acls":[
+  {"action":"accept","src":["a4","a6"],"dst":["b4:*","b6:*","c4:*","c6:*"]},
+  {"action":"accept","src":["b4","b6"],"dst":["c4:*","c6:*"]},
+  {"action":"accept","src":["c4","c6"],"dst":["a4:*","a6:*"]}
 ]}
 EOF
 	if ! hsc policy set --file /tmp/restricted-policy.json >/tmp/policy.log 2>&1; then
@@ -167,15 +190,12 @@ EOF
 		result acl-policy-update PASS
 		i=0
 		while [ "$i" -lt 30 ]; do
-			if ! ip netns exec c ping -q -c 1 -w 2 "$B" >/dev/null 2>&1 \
-				&& ! ip netns exec c ping -q -c 3 -w 5 "$B" >/dev/null 2>&1; then
-				break
-			fi
+			[ -z "$(reach c "$B" "$B6" 4)" ] && break
 			sleep 1
 			i=$((i + 1))
 		done
 		stock_ok=0
-		if [ "$i" -lt 30 ] && ping_ok a "$B" && ping_ok b "$C" && ping_ok c "$A"; then
+		if [ "$i" -lt 30 ] && allowed_ok; then
 			result acl-stock-control PASS
 			stock_ok=1
 		else
@@ -189,8 +209,11 @@ EOF
 			if grep -q '	"PacketFilter": \[$' /tmp/a/netmap.json; then
 				sed -n '/^	"PacketFilter": \[$/,/^	\]/p' /tmp/a/netmap.json > /tmp/a/pfilter.json
 				if grep -Fq "\"$C/32\"" /tmp/a/pfilter.json \
+					&& grep -Fq "\"$C6/128\"" /tmp/a/pfilter.json \
 					&& ! grep -Fq "\"$B/32\"" /tmp/a/pfilter.json \
-					&& ! grep -Fq '"0.0.0.0/0"' /tmp/a/pfilter.json; then
+					&& ! grep -Fq "\"$B6/128\"" /tmp/a/pfilter.json \
+					&& ! grep -Fq '"0.0.0.0/0"' /tmp/a/pfilter.json \
+					&& ! grep -Fq '"::/0"' /tmp/a/pfilter.json; then
 					kmap_ok=1
 					break
 				fi
@@ -205,9 +228,10 @@ EOF
 		fi
 
 		if [ "$stock_ok" = 1 ] && [ "$kmap_ok" = 1 ]; then
-			if ip netns exec b ping -q -c 3 -w 5 "$A" >/dev/null 2>&1; then
-				result acl-kernel-deny FAIL
-			elif ping_ok a "$B" && ping_ok b "$C" && ping_ok c "$A"; then
+			leaked=$(reach b "$A" "$A6" 5)
+			if [ -n "$leaked" ]; then
+				result acl-kernel-deny "FAIL(reachable:$leaked)"
+			elif allowed_ok; then
 				result acl-kernel-deny PASS
 			else
 				result acl-kernel-deny "FAIL(allowed path lost after deny check)"

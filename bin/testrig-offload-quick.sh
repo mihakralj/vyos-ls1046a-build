@@ -36,8 +36,8 @@
 #        QUICK_G{1,2}_IPV{4,6}, QUICK_G{1,2}_VLAN{4,6} override routed test endpoints
 #        RIG_VERIFY_PORTS=1 requires traffic on both vendor DUT test ports
 #        IPERF_TIMEOUT (default DUR+45); DUT_TRACE=1 captures per-second FDO FE/MAC counters.
-#        STREAMS=1 adds -C cubic (BBR PROBE_RTT dips a lone flow every 10 s) unless IPERF_ARGS sets -C;
-#        the parser rejects a result whose sender congestion control differs.
+#        STREAMS=1 adds -C cubic (BBR PROBE_RTT dips a lone flow every 10 s), more streams -C bbr, unless
+#        IPERF_ARGS sets -C; the parser rejects a result whose sender or receiver congestion control differs.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$(dirname "$0")/testrig-env.sh"

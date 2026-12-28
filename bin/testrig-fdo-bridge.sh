@@ -21,7 +21,7 @@
 #   FB_FEARM_TAG=<tag>        sample fe_arm per measured phase; verdicts append to $OUTDIR/fearm.txt
 #   RIG_NS=<namespace>        use GEN_IF_NS on both generators; MTU 1500 only
 #   REPS=3 DUR=10 STEADY_FROM=3 BIDIR_DUR=20 BIDIR_STEADY_FROM=12 STREAMS=8
-#                             (STREAMS=1 adds -C cubic unless IPERF_ARGS sets -C; bin/testrig_iperf.py)
+#                             (adds -C cubic for STREAMS=1, else -C bbr, unless IPERF_ARGS sets -C; bin/testrig_iperf.py)
 #   RIG_PARITY=1              applies matched profile from bin/testrig-parity-profile.sh
 set -Eeuo pipefail
 

@@ -110,10 +110,13 @@ flowchart LR
   the S0/S1 matrix and rolling drift anchors, before the dut2 crossover. Do not change the active S0/S1 runner state.
 - Applicability comes from the VyOS `vpp` CLI: forwarding over linux-cp routes, 802.1Q and nested VLAN
   sub-interfaces, `nat44`, `acl` (including `permit-reflect`), `ipfix`, and `interfaces vpp` bridge (with BVI),
-  bonding, GRE, IPIP and VXLAN. Rows that are Linux-only (IPsec, WireGuard, OpenVPN, L2TP, PPPoE client, NAT66,
+  bonding, GRE, IPIP and VXLAN. Rows that are Linux-only (WireGuard, OpenVPN, L2TP, PPPoE client, NAT66,
   NPTv6, NAT64, shaping, multicast, multi-WAN, Suricata, router-terminated traffic), FDO-specific, or 9k MTU are
-  `NA`. The current VPP setup is limited to MTU 1766; see [VPP setup and limits](VPP.md). Before the first S2
-  run on each image, confirm that every listed equivalent commits and appears in `vppctl`.
+  `NA`. IPsec uses `vpp settings ipsec-acceleration`, which mirrors kernel xfrm SAs into VPP in route mode. It covers
+  AES-GCM and AES-CBC; AES-CTR and 3DES are `NA` because the mirror does not match the kernel's algorithm names, and
+  so are the Linux crypto-provider rows. IPsec under VPP is untested on this board: before its S2 rows, confirm that
+  the SAs appear in `vppctl show ipsec sa` and that ESP is not forwarded by Linux.
+  The current VPP setup is limited to MTU 1766; see [VPP setup and limits](VPP.md). Before the first S2 run on each image, confirm that every listed equivalent commits and appears in `vppctl`.
 - Cold boot each S2 image with the needed CPU and hugepage resources verified. Disengage FDO before assigning
   both test ports to VPP; keep management outside VPP. Capture the VPP version, CPU allocation and config,
   `vpp-check`, and before/after VPP interface and zero-copy RX counter deltas on the relevant ingress ports.
@@ -129,12 +132,13 @@ flowchart LR
 - iperf3 rows: REPS=3, DUR=15 s, OMIT=3 s (MONO convention). Report the best rep, as `benchmarks.md` does, and keep
   all reps in the raw CSV. `testrig-fdo-matrix.sh` keeps its own steady-state window (DUR=10, STEADY_FROM=3,
   BIDIR_DUR=20, BIDIR_STEADY_FROM=12).
-- Congestion control: single-stream TCP runs with `-C cubic`; multi-stream TCP keeps the generator default (`bbr`
-  with `fq`). BBR's PROBE_RTT phase drops one flow by about 19 % for about 200 ms every 10 s, which with a single
-  stream pulls the 30 s window mean about 2 % below line rate (S0 and S1 alike). The rule lives in
+- Congestion control: single-stream TCP runs with `-C cubic`; multi-stream TCP runs with `-C bbr`,
+  the generator default (with `fq`). BBR's PROBE_RTT phase drops one flow by about 19 % for about 200 ms every 10 s,
+  which with a single stream pulls the 30 s window mean about 2 % below line rate (S0 and S1 alike). The rule lives in
   `bin/testrig_iperf.py` (`congestion_arg`, `expected_congestion`); every driver checks
   `end.sender_tcp_congestion` and `end.receiver_tcp_congestion` and fails the rep on a mismatch. An explicit `-C` in `IPERF_ARGS` (parity profile)
-  takes precedence.
+  takes precedence. Never omit `-C`: an iperf3 server up to 3.18 keeps the previous client's algorithm and would send
+  `-R` and `--bidir` data with it. Rows that end on the router follow the same rule; VyOS makes `bbr` its default.
 - TRex rows: NDR/PDR/MRR binary search with three confirming trials. Flow scaling: REPS=2 per flow count.
 - CPS and latency: three runs; use the highest passing CPS or lowest passing latency, and keep the p99 from the selected run when available.
 - Record CPU load (all four cores = 100 %) for every cell. The expected signatures are S1 at line rate and a few
