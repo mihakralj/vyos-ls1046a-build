@@ -3146,7 +3146,10 @@ def test_w1_6c_natt_inbound_16_spi_limit_and_fallback(tmp_path):
     fn_in_find = grab(xfrm_src, r"^static struct fdo_xfrm_in_natt_root \*\nfdo_xfrm_in_natt_find_locked\(.*?^\}\n")
     fn_in_prep = grab(xfrm_src, r"^static int fdo_steer_in_prepare\(.*?^\}\n")
     fn_in_add = grab(xfrm_src, r"^static int fdo_xfrm_in_natt_add_locked\(.*?^\}\n")
-    fn_in_del = grab(xfrm_src, r"^static int fdo_xfrm_in_natt_del_locked\(.*?^\}\n")
+    fn_in_add = ("static int fdo_xfrm_in_natt_del_locked(struct fdo_xfrm_sa *sa);\n"
+                 + grab(xfrm_src, r"^static int fdo_xfrm_in_natt_settle_locked\(.*?^\}\n")
+                 + fn_in_add)
+    fn_in_del = grab(xfrm_src, r"^static int fdo_xfrm_in_natt_del_locked\(struct fdo_xfrm_sa \*sa\)\n\{.*?^\}\n")
     fn_esp_oh = grab(xfrm_src, r"^static u16 fdo_xfrm_esp_overhead\(.*?^\}\n")
     fn_add = grab(xfrm_src, r"^static int fdo_xfrm_state_add\(.*?^\}\n")
 
@@ -3235,6 +3238,11 @@ static inline int list_empty(const struct list_head *h) {{ return h->next == h; 
     for (pos = container_of((head)->next, typeof(*pos), member); \\
          &pos->member != (head); \\
          pos = container_of(pos->member.next, typeof(*pos), member))
+#define list_for_each_entry_safe(pos, n, head, member) \\
+    for (pos = container_of((head)->next, typeof(*pos), member), \\
+         n = container_of(pos->member.next, typeof(*pos), member); \\
+         &pos->member != (head); \\
+         pos = n, n = container_of(n->member.next, typeof(*n), member))
 
 struct mutex {{ int held; }};
 #define DEFINE_MUTEX(name) struct mutex name = {{ 0 }}
@@ -3329,7 +3337,7 @@ struct fdo_xfrm_sa {{
     struct net_device *dev;
     u64 id;
     u32 if_id, pcpu_num;
-    bool encap, outer_v6, natt, out_steered, out_esp_record_live, in_steered, esp_record_live, to_cp_retained;
+    bool encap, outer_v6, natt, out_steered, out_esp_record_live, in_steered, esp_record_live, to_cp_retained, natt_del_failed;
     u8 family, inner_family, wan_port, esp_class_idx, oh_esp_class_idx, natt_in_table_idx, natt_in_slot;
     u16 vlan_tag, esp_oh, oh_esp_mtu;
     __be16 sport, dport;

@@ -10,7 +10,8 @@ import pytest
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
 FIXUP = ROOT / "bin/kernel-fixups/F_346.py"
-SIGNATURE = "static void memac_1g_pcs_auto_step(struct work_struct *work)\n{"
+STEP = "static void memac_1g_pcs_auto_step(struct work_struct *work)\n{"
+CONFIG = "\tif (state->interface == PHY_INTERFACE_MODE_1000BASEX &&\n\t    !IS_ERR_OR_NULL("
 
 HARNESS = r"""
 #include <assert.h>
@@ -38,16 +39,30 @@ struct fman_mac {
 	u64 pcs_1g_rx_snap;
 };
 static int pcs_1g_autoneg = 2, programmed, scheduled;
-static bool hw_fixed, link;
+static bool hw_fixed, link, pending;
 static bool lynx_pcs_read_c22_link(struct phylink_pcs *p) { (void)p; return link; }
 static u64 memac_read_rfrm(void *r) { (void)r; return 0; }
 static void lynx_pcs_set_1000basex_fixed(struct phylink_pcs *p, bool fixed)
 { (void)p; hw_fixed = fixed; programmed++; }
-static void schedule_delayed_work(struct delayed_work *w, int d) { (void)w; (void)d; scheduled++; }
+static void schedule_delayed_work(struct delayed_work *w, int d) { (void)w; (void)d; scheduled++; pending = true; }
+static void cancel_delayed_work_sync(struct delayed_work *w) { (void)w; pending = false; }
+#define PHY_INTERFACE_MODE_SGMII 1
+#define PHY_INTERFACE_MODE_1000BASEX 2
+struct phylink_link_state { int interface; };
 static struct phylink_pcs pcs;
 static struct fman_mac mac = { .sgmii_pcs = &pcs, .pcs_1g_active = true };
 
-%s
+@STEP@
+
+/* The PCS part of memac_mac_config(). */
+static void config(int interface)
+{
+	struct phylink_link_state st = { interface }, *state = &st;
+	struct fman_mac *memac = &mac;
+	void *regs = memac->regs;
+
+	(void)regs;
+@CONFIG@}
 
 static void step(void)
 {
@@ -83,22 +98,46 @@ int main(void)
 	programmed = scheduled = 0;
 	memac_1g_pcs_auto_step(&mac.pcs_1g_work.work);
 	assert(!programmed && !scheduled);
+
+	/* A link configured in any mode follows later writes. */
+	for (int from = 0; from < 3; from++) {
+		for (int to = 0; to < 3; to++) {
+			memset(&mac, 0, sizeof(mac));
+			mac.sgmii_pcs = &pcs;
+			pending = false;
+			pcs_1g_autoneg = from;
+			config(PHY_INTERFACE_MODE_1000BASEX);
+			assert(hw_fixed == (from == 0) && pending);
+			config(PHY_INTERFACE_MODE_1000BASEX);
+			assert(hw_fixed == (from == 0) && pending);
+			pcs_1g_autoneg = to;
+			step();
+			assert(hw_fixed == (to == 0));
+			for (int i = 0; i < 2; i++)
+				step();
+			/* only mode 2 falls back while the link is down */
+			assert(hw_fixed == (to == 0) || to == 2);
+			config(PHY_INTERFACE_MODE_SGMII);
+			assert(!hw_fixed && !pending && !mac.pcs_1g_active);
+		}
+	}
 	return 0;
 }
 """
 
 
-def step_source():
+def block(signature, end):
     for node in ast.walk(ast.parse(FIXUP.read_text())):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and SIGNATURE in node.value:
-            start = node.value.index(SIGNATURE)
-            return node.value[start:node.value.index("\n}\n", start) + 3]
-    raise AssertionError("memac_1g_pcs_auto_step() not found in F_346.py")
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and signature in node.value:
+            start = node.value.index(signature)
+            return node.value[start:node.value.index(end, start) + 3]
+    raise AssertionError(f"{signature!r} not found in F_346.py")
 
 
 def test_runtime_mode_changes(tmp_path):
     source = tmp_path / "step.c"
-    source.write_text(HARNESS.replace("%s", step_source()))
+    source.write_text(HARNESS.replace("@STEP@", block(STEP, "\n}\n"))
+                      .replace("@CONFIG@", block(CONFIG, "\n}\n")[:-2]))
     binary = tmp_path / "step"
     subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", str(source),
                     "-o", str(binary)], check=True)

@@ -17,7 +17,8 @@ comes up locally while the peer discards traffic waiting for AN.
    - Add module parameter pcs_1g_autoneg (2 = auto default, 1 = Clause-37 AN,
      0 = fixed 1000BASE-X).
    - Run 1 Hz memac_1g_pcs_auto_step() delayed_work while configured in
-     PHY_INTERFACE_MODE_1000BASEX with pcs_1g_autoneg == 2:
+     PHY_INTERFACE_MODE_1000BASEX. It applies a run-time parameter write; with
+     pcs_1g_autoneg == 2:
        * 3 s without link -> toggle Clause-37 AN <-> fixed 1000BASE-X
        * In fixed mode, verify mEMAC rfrm advances within 10 s; if 0 RX frames
          arrive in 10 s (one-way link) or link drops, revert immediately to
@@ -302,23 +303,20 @@ MEMAC_EDITS = [
         "\t    !IS_ERR_OR_NULL(memac->sgmii_pcs)) {\n"
         "\t\tint an_mode = READ_ONCE(pcs_1g_autoneg);\n"
         "\n"
-        "\t\tif (an_mode == 0) {\n"
+        "\t\t/* The work runs in every mode, so a later write takes effect. */\n"
+        "\t\tif (an_mode == 0 || an_mode == 1 ||\n"
+        "\t\t    !READ_ONCE(memac->pcs_1g_active)) {\n"
         "\t\t\tWRITE_ONCE(memac->pcs_1g_active, false);\n"
         "\t\t\tcancel_delayed_work_sync(&memac->pcs_1g_work);\n"
-        "\t\t\tlynx_pcs_set_1000basex_fixed(memac->sgmii_pcs, true);\n"
-        "\t\t} else if (an_mode == 1) {\n"
-        "\t\t\tWRITE_ONCE(memac->pcs_1g_active, false);\n"
-        "\t\t\tcancel_delayed_work_sync(&memac->pcs_1g_work);\n"
-        "\t\t\tlynx_pcs_set_1000basex_fixed(memac->sgmii_pcs, false);\n"
-        "\t\t} else if (!READ_ONCE(memac->pcs_1g_active)) {\n"
-        "\t\t\tmemac->pcs_1g_forced = false;\n"
-        "\t\t\tmemac->pcs_1g_fixed = false;\n"
+        "\t\t\tmemac->pcs_1g_forced = an_mode == 0 || an_mode == 1;\n"
+        "\t\t\tmemac->pcs_1g_fixed = an_mode == 0;\n"
         "\t\t\tmemac->pcs_1g_link = false;\n"
         "\t\t\tmemac->pcs_1g_heard = false;\n"
         "\t\t\tmemac->pcs_1g_down_ticks = 0;\n"
         "\t\t\tmemac->pcs_1g_quiet_ticks = 0;\n"
         "\t\t\tmemac->pcs_1g_rx_snap = memac_read_rfrm(regs);\n"
-        "\t\t\tlynx_pcs_set_1000basex_fixed(memac->sgmii_pcs, false);\n"
+        "\t\t\tlynx_pcs_set_1000basex_fixed(memac->sgmii_pcs,\n"
+        "\t\t\t\t\t\t     memac->pcs_1g_fixed);\n"
         "\t\t\tWRITE_ONCE(memac->pcs_1g_active, true);\n"
         "\t\t\tschedule_delayed_work(&memac->pcs_1g_work, HZ);\n"
         "\t\t}\n"

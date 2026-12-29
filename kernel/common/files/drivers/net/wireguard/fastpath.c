@@ -1333,7 +1333,8 @@ static void wgfp_rx_fold(struct wgfp_pst *pst)
  * after IP input and the INPUT hook, so that observation proves this tuple
  * passed INPUT; skb_iif identifies the port.  The record then steers later
  * packets around that path, so nothing is observed while it works:
- * wgfp_rx_held() keeps the admission until a policy change (wgfp_obs_epoch),
+ * wgfp_rx_held() keeps the admission until a policy change (wgfp_obs_epoch:
+ * a ruleset commit or an explicit revocation),
  * the endpoint, the listen port, the path or the port's family policy ends it.
  */
 #define WGFP_OBS_PER_CPU	8
@@ -3222,6 +3223,28 @@ static bool wgfp_rx_observed(struct wgfp_pst *pst, struct dpaa_wgfp_tuple *rt,
 }
 
 /*
+ * A new rule must reach peers whose packets bypass INPUT.  Every nftables
+ * commit moves base_seq and then gencursor, which switches the rules; compare
+ * both, or a check between the two would miss the switch.  Packets the old
+ * rules accepted are observed before the grace period ends, so none of them
+ * admits a record in the new epoch.  Refresh workers call this once a second.
+ */
+static void wgfp_ruleset_poll(void)
+{
+#if IS_ENABLED(CONFIG_NF_TABLES)
+	static atomic64_t last = ATOMIC64_INIT(0);
+	u64 gen = (u64)READ_ONCE(init_net.nft.base_seq) << 8 |
+		  READ_ONCE(init_net.nft.gencursor);
+
+	if (atomic64_read(&last) == gen)
+		return;
+	synchronize_rcu();
+	atomic64_inc(&wgfp_obs_epoch);
+	atomic64_set(&last, gen);
+#endif
+}
+
+/*
  * With a record in place the peer's packets no longer reach wg_receive(), so
  * the absence of a fresh observation says nothing.  The one that admitted the
  * record holds while the record exists, no policy change ended its epoch, and
@@ -3263,6 +3286,7 @@ static void wgfp_pst_rx_sync(struct wgfp_pst *pst)
 	int ifindex = 0, seen_ifindex = 0;
 	u64 epoch = 0;
 
+	wgfp_ruleset_poll();
 	if (READ_ONCE(wgfp_rx) && !READ_ONCE(pst->peer->is_dead) &&
 	    !READ_ONCE(pst->stopping) && netif_running(pst->wgdev) &&
 	    (wgfp_rx_observed(pst, &rt, &ifindex, &epoch) ||

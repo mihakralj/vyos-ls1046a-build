@@ -184,7 +184,13 @@ static void *kzalloc(size_t size, int flags)
 	(void)flags;
 	return calloc(1, size);
 }
-static int init_net;
+static struct net { struct { unsigned int base_seq; u8 gencursor; } nft; } init_net;
+#define CONFIG_NF_TABLES 1
+#define IS_ENABLED(x) (x)
+static unsigned int grace_periods;
+#define atomic64_set(a, v) ((a)->counter = (v))
+static __attribute__((unused)) void synchronize_rcu(void) { grace_periods++; }
+#define atomic64_inc(a) ((a)->counter++)
 static struct net_device fake_dev = { .mtu = 1500 };
 static struct net_device *dev_get_by_index(void *net, int ifindex)
 {
@@ -286,6 +292,23 @@ static int test_held_record(struct wgfp_pst *pst, struct wg_device *wg,
 	wgfp_pst_rx_sync(pst);
 	if (pst->rxfl)
 		return 25;
+	/* a commit of any nftables rule, seen before and after the switch to
+	 * the new rules: neither the record nor an older packet survives it */
+	for (i = 0; i < 2; i++) {
+		READMIT();
+		obs_put(eth, t, eth->ifindex);
+		if (i)
+			init_net.nft.gencursor ^= 1;
+		else
+			init_net.nft.base_seq++;
+		grace_periods = 0;
+		wgfp_pst_rx_sync(pst);
+		if (pst->rxfl || grace_periods != 1)
+			return 28;
+		wgfp_pst_rx_sync(pst);
+		if (pst->rxfl || grace_periods != 1)
+			return 29;
+	}
 	READMIT();
 	wg->incoming_port++;
 	wgfp_pst_rx_sync(pst);

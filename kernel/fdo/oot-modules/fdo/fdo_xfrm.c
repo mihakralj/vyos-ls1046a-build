@@ -406,6 +406,7 @@ struct fdo_xfrm_sa {
 	bool out_esp_record_live;	/* O/H 0x05 outbound ESP/NAT-T record live */
 	bool in_steered;
 	bool esp_record_live;
+	bool natt_del_failed;		/* still owns natt_in_slot, under fdo_xfrm_esp_lock */
 	bool to_cp_retained;		/* unwind failed: never kfree(sa) */
 	u8 family;
 	u8 inner_family;
@@ -1752,6 +1753,27 @@ static int fdo_xfrm_oh_esp_program_locked(struct fdo_xfrm_sa *sa,
 	return 0;
 }
 
+static int fdo_xfrm_in_natt_del_locked(struct fdo_xfrm_sa *sa);
+
+/* A failed delete may already have unlinked the FMan record, so a new record
+ * would hand out a slot of @root that its old SA still owns.  Complete such
+ * deletes first; may free @root. */
+static int fdo_xfrm_in_natt_settle_locked(struct fdo_xfrm_in_natt_root *root)
+{
+	struct fdo_xfrm_sa *old, *tmp;
+
+	list_for_each_entry_safe(old, tmp, &fdo_xfrm_esp_sas, esp_list) {
+		int rc;
+
+		if (old->in_natt_root != root || !old->natt_del_failed)
+			continue;
+		rc = fdo_xfrm_in_natt_del_locked(old);
+		if (rc)
+			return rc;
+	}
+	return 0;
+}
+
 static int fdo_xfrm_in_natt_add_locked(struct fdo_xfrm_sa *sa)
 {
 	struct fman *fm = fdo_hw_get_fman();
@@ -1779,6 +1801,16 @@ static int fdo_xfrm_in_natt_add_locked(struct fdo_xfrm_sa *sa)
 	root = fdo_xfrm_in_natt_find_locked(sa->wan_port, sa->natt_in_table_idx,
 					    sa->family, sa->saddr6, sa->daddr6,
 					    sa->sport, sa->dport);
+	if (root) {
+		ret = fdo_xfrm_in_natt_settle_locked(root);
+		if (ret)
+			return ret;
+		root = fdo_xfrm_in_natt_find_locked(sa->wan_port,
+						    sa->natt_in_table_idx,
+						    sa->family, sa->saddr6,
+						    sa->daddr6, sa->sport,
+						    sa->dport);
+	}
 	if (!root) {
 		u64 tok = fman_pcd_fe_alloc_token();
 
@@ -1845,12 +1877,15 @@ static int fdo_xfrm_in_natt_del_locked(struct fdo_xfrm_sa *sa)
 		spin_unlock_bh(&fdo_xfrm_lock);
 		sa->esp_fe_token = 0;
 		sa->in_natt_root = NULL;
+		sa->natt_del_failed = false;
 		root->used_mask &= ~BIT(sa->natt_in_slot);
 		if (!root->used_mask) {
 			list_del(&root->list);
 			kfree(root);
 		}
 		rc = 0;
+	} else {
+		sa->natt_del_failed = true;
 	}
 	return rc;
 }
