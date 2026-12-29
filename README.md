@@ -3,7 +3,7 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/hw-offload/vyos-ls1046a-build/badge)](https://scorecard.dev/viewer/?uri=github.com/hw-offload/vyos-ls1046a-build)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18501/badge)](https://www.bestpractices.dev/projects/18501)
 
-[![Code Quality](https://app.codacy.com/project/badge/Grade/5ac03c2f661140cb82b1b4975437bcd9)](https://app.codacy.com/gh/hw-offload/vyos-ls1046a-build/dashboard)
+[![Code Quality](https://app.codacy.com/project/badge/Grade/f926f1e51c9541c08b9c6e2452d19f10)](https://app.codacy.com/gh/hw-offload/vyos-ls1046a-build/dashboard)
 [![Security Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=security_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
 [![Reliability Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=reliability_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
 [![Maintainability Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=sqale_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
