@@ -730,7 +730,7 @@ jobs:
           security_url = f"https://github.com/{repo}/security/code-scanning"
           sonar_url = "https://sonarqube.us/dashboard?id=" + os.environ["SONAR_PROJECT_KEY"]
           semgrep_query = urllib.parse.urlencode({"repo": repo, "ref": f"refs/heads/{ref_name}"})
-          semgrep_url = f"https://semgrep.dev/orgs/vyos-ls1046a/findings?{semgrep_query}"
+          semgrep_url = f"https://semgrep.dev/orgs/hw-offload/findings?{semgrep_query}"
           dashboards_value = f"[Code Scanning]({security_url}) · [SonarQube US]({sonar_url}) · [Semgrep Cloud]({semgrep_url}) · [Run #{run_number}]({run_url})"
 
           def read_text_file(path_str: str) -> str:
