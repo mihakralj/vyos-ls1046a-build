@@ -43,6 +43,10 @@ def _resolve_op_ref(path):
     return d
 
 
+def load_op_ref():
+    return _get_op_xml().op_ref
+
+
 def _is_tag(node_dict):
     return node_dict.get('node_data', {}).get('node_type') == 'tag'
 
@@ -214,24 +218,6 @@ def config_path_valid(path):
         next_d = d.get(key)
         if next_d is None:
             return True
-        d = next_d
-    return True
-
-
-def op_path_valid(path):
-    if not path:
-        return True
-
-    xml = _get_op_xml()
-    d = xml.op_ref
-    for key in path:
-        if not isinstance(d, dict):
-            return False
-        next_d = d.get(key)
-        if next_d is None:
-            return True
-        if '__node_data' not in next_d:
-            return False
         d = next_d
     return True
 

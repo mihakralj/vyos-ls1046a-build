@@ -16,19 +16,15 @@ from ..session import SessionState
 LOG = logging.getLogger('http_api.mcp.routers')
 
 _session_manager = None
+_session_task = None
 _startup_registered = False
 
 
 async def _mcp_auth_check(scope, receive, send):
     request = StarletteRequest(scope, receive)
 
-    # If the request already carries a valid MCP session ID, trust it —
-    # the session was authenticated on the initial GET.
-    session_id = request.headers.get('Mcp-Session-Id') or request.headers.get('mcp-session-id')
-    if session_id and _session_manager is not None:
-        if session_id in getattr(_session_manager, '_server_instances', {}):
-            return True
-
+    # Every request is authenticated: an MCP session ID is not a credential,
+    # and a revoked key must stop working while its session is still open.
     try:
         await mcp_auth(request)
     except HTTPException as e:
@@ -52,17 +48,21 @@ async def _mcp_entry(scope, receive, send):
 
 
 def _start_session_manager():
-    global _session_manager
+    global _session_task
     if _session_manager is None:
         return
     LOG.debug('Starting MCP session manager background task')
     loop = asyncio.get_event_loop()
-    loop.create_task(_run_session_manager())
+    _session_task = loop.create_task(_run_session_manager())
 
 
-def _stop_session_manager():
-    global _session_manager
+async def _stop_session_manager():
+    global _session_manager, _session_task
     LOG.debug('Stopping MCP session manager')
+    task, _session_task = _session_task, None
+    if task is not None:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
     _session_manager = None
 
 
@@ -85,8 +85,8 @@ async def _run_session_manager():
 def mcp_init(app: FastAPI):
     global _session_manager, _startup_registered
 
-    if any(getattr(r, 'path', '') == '/mcp/' for r in app.router.routes):
-        return
+    # A reload may change the mode: always replace the mount.
+    mcp_clear(app)
 
     mcp_server = create_mcp_server()
     session = SessionState()

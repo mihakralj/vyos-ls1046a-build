@@ -1,51 +1,47 @@
+import hmac
+
 from fastapi import Request, HTTPException, status
 from ..session import SessionState
 
+
 def check_auth(key_list, key):
-    for api_key in key_list:
-        if api_key.get("key") == key:
-            return api_key.get("id")
-    return None
+    # Constant-time comparison; iterate over all keys without early exit.
+    key = key.encode('utf-8', 'surrogatepass')
+    key_id = None
+    for api_key in key_list or []:
+        candidate = api_key.get('key')
+        if candidate and hmac.compare_digest(candidate.encode('utf-8'), key):
+            key_id = api_key.get('id')
+    return key_id
+
+
+def _bearer_identity(request, token):
+    from ..rest.libs.token_auth import verify_token
+    from ..graphql.libs.token_auth import get_user_context
+
+    return verify_token(token) or get_user_context(request).get('user')
+
 
 async def mcp_auth(request: Request):
     """
-    Dependency to authenticate MCP requests via apikey.
-    Checks the 'apikey' header or query parameter, or 'Authorization: Bearer' token.
-    Throws 401 if unauthorized, otherwise returns the session identity.
+    Authenticate an MCP request from its 'Authorization: Bearer' token or its
+    'apikey' header. Query parameters are not accepted: they end up in logs.
+    Returns the session identity, or raises 401.
     """
-    session = SessionState()
-    
-    # Check for Bearer token
-    auth_header = request.headers.get("Authorization")
-    if auth_header and auth_header.lower().startswith("bearer "):
-        from ..graphql.libs.token_auth import get_user_context
-        # Use existing logic from graphql token_auth to fetch context which includes verifying the JWT
+    scheme, _, token = (request.headers.get('Authorization') or '').partition(' ')
+    token = token.strip()
+    if scheme.lower() == 'bearer' and token:
         try:
-            # We construct a fake request object with headers that get_user_context expects
-            user, error = get_user_context(request)
-            if error:
-                 raise HTTPException(
-                     status_code=status.HTTP_401_UNAUTHORIZED,
-                     detail=error
-                 )
-            if user:
-               return user
-        except Exception as e:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=str(e)
-            ) from e
+            identity = _bearer_identity(request, token)
+        except Exception:
+            identity = None
+    else:
+        api_key = request.headers.get('apikey')
+        identity = check_auth(SessionState().keys, api_key) if api_key else None
 
-    # Check for API key in headers or query parameters
-    api_key = request.headers.get("apikey") or request.query_params.get("apikey")
-    
-    if api_key:
-        api_keys = session.keys
-        key_id = check_auth(api_keys, api_key)
-        if key_id:
-            return key_id
-            
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Invalid or missing authentication credentials"
-    )
+    if not identity:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail='Invalid or missing authentication credentials'
+        )
+    return identity

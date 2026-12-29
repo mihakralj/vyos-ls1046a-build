@@ -43,6 +43,7 @@ def _read_config_running(path_str):
     # (SSH public keys, certificates and CRLs) intentionally remains visible.
     from vyos.config import Config
     from vyos.configtree import ConfigTree
+    from api.rest.routers import lock
     from .redaction import strip_mcp_secrets
     state = SessionState()
     session = state.session
@@ -50,7 +51,8 @@ def _read_config_running(path_str):
     config = Config(session_env=env)
     path = _split_path(path_str)
     try:
-        full = config.show_config([])
+        with lock:
+            full = config.show_config([])
     except Exception as e:
         LOG.error(f'Failed to read config at {path_str}: {e}')
         raise
@@ -69,13 +71,15 @@ def _read_config_running(path_str):
 
 def _read_config_effective(path_str):
     from vyos.config import Config
+    from api.rest.routers import lock
     state = SessionState()
     session = state.session
     env = session.get_session_env()
     config = Config(session_env=env)
     path = _split_path(path_str)
     try:
-        effective = config.exists_effective(path)
+        with lock:
+            effective = config.exists_effective(path)
         return json.dumps({'effective': effective}, separators=(',', ':'))
     except Exception as e:
         LOG.error(f'Failed to check effective config at {path_str}: {e}')
@@ -95,20 +99,14 @@ def _read_schema_op(path_str, depth=1):
 
 
 def _read_state_operational(path_str):
-    from vyos.configsession import ConfigSessionError
-    state = SessionState()
-    session = state.session
+    # Same resolver, deny list, redaction and limits as the execute tool.
+    from .tools import run_operational_path
     path = _split_path(path_str)
     if not path:
         raise ValueError('operational state requires a command path')
-    try:
-        res = session.show(path)
-    except ConfigSessionError as e:
-        raise ValueError(str(e)) from e
-    except Exception as e:
-        LOG.error(f'Failed to run operational command {path}: {e}')
-        raise
-    return res
+    if path[0] != 'show':
+        path = ['show'] + path
+    return run_operational_path(path)
 
 
 _RESOURCE_HANDLERS = {

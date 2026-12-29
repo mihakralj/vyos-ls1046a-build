@@ -46,7 +46,8 @@ def _extract_readonly_verbs() -> set[str]:
 
 def test_readonly_op_verbs_exclude_all_mutating_commands():
     verbs = _extract_readonly_verbs()
-    assert verbs == {"show", "monitor", "ping", "traceroute"}
+    # "monitor" streams until it is killed and can write captures.
+    assert verbs == {"show", "ping", "traceroute"}
     assert verbs.isdisjoint(FORBIDDEN_WRITE_VERBS)
 
 

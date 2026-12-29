@@ -5,6 +5,8 @@ import grp
 import json
 import logging
 import os
+import shlex
+import signal
 import sys
 
 logging.basicConfig(stream=sys.stderr, level=logging.INFO,
@@ -16,6 +18,7 @@ if _SERVICES_DIR not in sys.path:
     sys.path.insert(0, _SERVICES_DIR)
 
 CFG_GROUP = 'vyattacfg'
+_REEXEC = 'VYOS_MCP_REEXEC'
 
 
 def _prepare_config_access():
@@ -26,8 +29,13 @@ def _prepare_config_access():
 
     if os.geteuid() == 0:
         os.setgid(cfg_gid)
-    elif cfg_gid != os.getgid() and cfg_gid not in os.getgroups():
-        raise PermissionError(f'user must belong to {CFG_GROUP}')
+    elif cfg_gid != os.getegid():
+        # Only a set-group-ID helper can change the group of a user process.
+        if cfg_gid not in os.getgroups() or os.environ.get(_REEXEC):
+            raise PermissionError(f'user must belong to {CFG_GROUP}')
+        os.environ[_REEXEC] = '1'
+        command = shlex.join([sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
+        os.execv('/usr/bin/sg', ['sg', CFG_GROUP, '-c', f'exec {command}'])
     # Config-session files must stay writable by vyattacfg, not readable by others.
     os.umask(0o007)
 
@@ -69,6 +77,26 @@ def _prime_session_state(server_config):
     return state
 
 
+def _teardown(state):
+    # ConfigSession unmounts its overlay only from a weakref finalizer, which
+    # a signal death skips. The finalizer runs at most once.
+    finalizer = getattr(state.session, '_finalizer', None)
+    if finalizer is not None:
+        finalizer()
+
+
+def _install_signal_handlers(state):
+    def handler(signum, _frame):
+        # The stdin reader thread cannot be cancelled, so do not unwind.
+        try:
+            _teardown(state)
+        finally:
+            os._exit(128 + signum)
+
+    for signum in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(signum, handler)
+
+
 async def _serve():
     from mcp.server.stdio import stdio_server
     from api.mcp.server import create_mcp_server
@@ -94,10 +122,13 @@ def main():
     state = _prime_session_state(server_config)
     LOG.info('starting (mode=%s introspection=%s)',
              state.mcp_mode, state.mcp_introspection)
+    _install_signal_handlers(state)
     try:
         asyncio.run(_serve())
     except (KeyboardInterrupt, EOFError):
         LOG.info('closed')
+    finally:
+        _teardown(state)
     return 0
 
 
