@@ -184,12 +184,24 @@ static void *kzalloc(size_t size, int flags)
 	(void)flags;
 	return calloc(1, size);
 }
-static struct net { struct { unsigned int base_seq; u8 gencursor; } nft; } init_net;
+static struct net { struct { unsigned int base_seq, commits; u8 gencursor; } nft; } init_net;
 #define CONFIG_NF_TABLES 1
 #define IS_ENABLED(x) (x)
 static unsigned int grace_periods;
 #define atomic64_set(a, v) ((a)->counter = (v))
-static __attribute__((unused)) void synchronize_rcu(void) { grace_periods++; }
+#define DEFINE_MUTEX(n) int n
+static void mutex_lock(int *lock) { assert(!*lock); *lock = 1; }
+static void mutex_unlock(int *lock) { assert(*lock); *lock = 0; }
+#define smp_load_acquire(p) (*(p))
+#define smp_store_release(p, v) (*(p) = (v))
+/* a packet judged by the old rules that is observed within the grace period */
+static void (*late_packet)(void);
+static void synchronize_rcu(void)
+{
+	grace_periods++;
+	if (late_packet)
+		late_packet();
+}
 #define atomic64_inc(a) ((a)->counter++)
 static struct net_device fake_dev = { .mtu = 1500 };
 static struct net_device *dev_get_by_index(void *net, int ifindex)
@@ -223,6 +235,10 @@ static void obs_put(struct net_device *dev, struct dpaa_wgfp_tuple *t,
 	o->epoch = atomic64_read(&wgfp_obs_epoch);
 	ring->seq++;
 }
+
+static struct net_device *late_dev;
+static struct dpaa_wgfp_tuple *late_tuple;
+static void late_obs(void) { obs_put(late_dev, late_tuple, late_dev->ifindex); }
 
 static void obs_clear(void)
 {
@@ -292,23 +308,26 @@ static int test_held_record(struct wgfp_pst *pst, struct wg_device *wg,
 	wgfp_pst_rx_sync(pst);
 	if (pst->rxfl)
 		return 25;
-	/* a commit of any nftables rule, seen before and after the switch to
-	 * the new rules: neither the record nor an older packet survives it */
-	for (i = 0; i < 2; i++) {
-		READMIT();
-		obs_put(eth, t, eth->ifindex);
-		if (i)
-			init_net.nft.gencursor ^= 1;
-		else
-			init_net.nft.base_seq++;
-		grace_periods = 0;
-		wgfp_pst_rx_sync(pst);
-		if (pst->rxfl || grace_periods != 1)
-			return 28;
-		wgfp_pst_rx_sync(pst);
-		if (pst->rxfl || grace_periods != 1)
-			return 29;
-	}
+	/* A commit moves base_seq and gencursor first; until its sets are
+	 * published a packet may still pass.  Neither the record nor such a
+	 * packet, nor one within the grace period, survives the commit. */
+	READMIT();
+	init_net.nft.base_seq++;
+	init_net.nft.gencursor ^= 1;
+	wgfp_pst_rx_sync(pst);
+	obs_put(eth, t, eth->ifindex);
+	init_net.nft.commits++;
+	grace_periods = 0;
+	late_dev = eth;
+	late_tuple = t;
+	late_packet = late_obs;
+	wgfp_pst_rx_sync(pst);
+	late_packet = NULL;
+	if (pst->rxfl || grace_periods != 1)
+		return 28;
+	wgfp_pst_rx_sync(pst);
+	if (pst->rxfl || grace_periods != 1)
+		return 29;
 	READMIT();
 	wg->incoming_port++;
 	wgfp_pst_rx_sync(pst);

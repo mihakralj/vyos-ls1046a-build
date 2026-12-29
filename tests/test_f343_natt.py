@@ -49,10 +49,13 @@ def _base_tree() -> Path:
                 "work/replay-7.4-rc6/linux-7.4-rc6",
                 "work/linux-roundtrip", "work/linux-roundtrip-7.4"):
         cand = ROOT / rel
-        if (cand / "drivers/net/ethernet/freescale/fman/fman_pcd.c").is_file():
+        pcd = cand / "drivers/net/ethernet/freescale/fman/fman_pcd.c"
+        # A tree that already has F-343 may have an old one, or later fixups
+        # on top of it: only the CLI gate, at its place in the order, fits.
+        if pcd.is_file() and "F-343" not in pcd.read_text():
             return cand
     if pytest is not None:
-        pytest.skip("no kernel source tree available; set KERNEL_TREE")
+        pytest.skip("no kernel source tree without F-343 available; set KERNEL_TREE")
     raise RuntimeError("no kernel source tree available; set KERNEL_TREE")
 
 
@@ -72,8 +75,11 @@ def _stage_patched_tree(tmp_path: Path) -> Path:
     if "F-342" not in _read(tmp_path, "drivers/net/ethernet/freescale/fman/fman_pcd.c"):
         subprocess.run([sys.executable, str(ROOT / "bin/kernel-fixups/F_342.py")],
                        cwd=tmp_path, check=True)
-    subprocess.run([sys.executable, str(ROOT / "bin/kernel-fixups/F_343.py")],
-                   cwd=tmp_path, check=True)
+    first = subprocess.run([sys.executable, str(ROOT / "bin/kernel-fixups/F_343.py")],
+                           cwd=tmp_path, capture_output=True, text=True, check=False)
+    if first.returncode and "expected 1" in first.stdout and not os.environ.get("KERNEL_TREE"):
+        pytest.skip(f"{base} is a leftover tree of another state: {first.stdout.strip()}")
+    assert not first.returncode, first.stdout + first.stderr
     subprocess.run([sys.executable, str(ROOT / "bin/kernel-fixups/F_343.py")],
                    cwd=tmp_path, check=True)
     return tmp_path

@@ -198,6 +198,16 @@ int main(void)
 	assert(rec.live && rec.spi[c.natt_in_slot] == 3);
 	assert(!DEL(c));
 	CLEAN();
+
+	/* The same SPI comes back (a manually keyed SA). */
+	a = sa(1); b = sa(1);
+	assert(!ADD(a));
+	failing = 1;
+	assert(DEL(a) == -EBUSY);
+	assert(!ADD(b) && !a.in_natt_root && b.in_natt_root);
+	assert(ADD(a) == -EEXIST);
+	assert(!DEL(b));
+	CLEAN();
 	puts("fdo_natt_failed_delete: OK");
 	return 0;
 }

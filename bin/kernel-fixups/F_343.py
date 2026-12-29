@@ -488,7 +488,7 @@ int fman_pcd_fe_natt_del(struct fman *fm, u8 hw_port_id, u8 table_idx,
 \t\treturn err == -ENOENT ? 0 : err;
 \t}
 \t/* The caller retires the SA's SEC FQ next: like a record delete, this
-\t * needs both barriers (INV0 and the host command), and fails closed. */
+\t * needs the ehash barrier, and fails closed. */
 \terr = fman_pcd_ehash_sync(t, &extc);
 \tif (err) {
 \t\tt->poisoned = true;

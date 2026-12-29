@@ -2811,7 +2811,9 @@ static bool wgfp_endpoint_matches(const struct wg_peer *peer,
  * P3: an inbound outer frame of a peer endpoint (the record admits only
  * that exact UDP 5-tuple).  Copy it into an sk_buff and give it to upstream
  * wg_packet_receive() as wg_receive() would, minus the IP/netfilter/UDP layers
- * in front.  Packets that fail the IP or UDP checks go through the full stack.
+ * in front.  Packets that fail the IP or UDP checks go through the full stack,
+ * and so does every packet once the record is withdrawn or its admission has
+ * ended: the hardware delete comes later and may fail.
  * NAPI context, RCU held by the sink.
  */
 static int wgfp_rx_frame(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl)
@@ -2827,6 +2829,9 @@ static int wgfp_rx_frame(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl)
 	if (!dev || !(dev->flags & IFF_UP) ||
 	    !fl->pst || !netif_running(fl->pst->wgdev))
 		return 0;
+	if (READ_ONCE(fl->del) || READ_ONCE(fl->pst->stopping) ||
+	    READ_ONCE(fl->pst->rx_seen_epoch) != atomic64_read(&wgfp_obs_epoch))
+		return wgfp_punt(f, fl, false);
 	if (READ_ONCE(wgfp_rx_fast)) {
 		if (wgfp_rx_path_blocked(dev_net(dev), dev) ||
 		    !wgfp_rx_xfrm_policy_allows(dev_net(dev))) {
@@ -3223,24 +3228,30 @@ static bool wgfp_rx_observed(struct wgfp_pst *pst, struct dpaa_wgfp_tuple *rt,
 }
 
 /*
- * A new rule must reach peers whose packets bypass INPUT.  Every nftables
- * commit moves base_seq and then gencursor, which switches the rules; compare
- * both, or a check between the two would miss the switch.  Packets the old
- * rules accepted are observed before the grace period ends, so none of them
- * admits a record in the new epoch.  Refresh workers call this once a second.
+ * A new rule must reach peers whose packets bypass INPUT.  nft.commits (F-359)
+ * moves once a commit has switched rules, policies and sets; base_seq and
+ * gencursor move earlier, while a new rule's set may still be empty.  Packets
+ * the old rules accepted are observed before the grace period ends, so none
+ * of them admits a record in the new epoch.  Refresh workers call this once a
+ * second and may run together: one of them handles the change, the others wait.
  */
 static void wgfp_ruleset_poll(void)
 {
 #if IS_ENABLED(CONFIG_NF_TABLES)
-	static atomic64_t last = ATOMIC64_INIT(0);
-	u64 gen = (u64)READ_ONCE(init_net.nft.base_seq) << 8 |
-		  READ_ONCE(init_net.nft.gencursor);
+	static DEFINE_MUTEX(lock);
+	static unsigned int last;
+	unsigned int commits;
 
-	if (atomic64_read(&last) == gen)
+	if (smp_load_acquire(&last) == smp_load_acquire(&init_net.nft.commits))
 		return;
-	synchronize_rcu();
-	atomic64_inc(&wgfp_obs_epoch);
-	atomic64_set(&last, gen);
+	mutex_lock(&lock);
+	commits = smp_load_acquire(&init_net.nft.commits);
+	if (last != commits) {
+		synchronize_rcu();
+		atomic64_inc(&wgfp_obs_epoch);
+		smp_store_release(&last, commits);
+	}
+	mutex_unlock(&lock);
 #endif
 }
 
@@ -3345,7 +3356,7 @@ static void wgfp_pst_rx_sync(struct wgfp_pst *pst)
 	if (want) {
 		pst->rx_seen = seen;
 		pst->rx_seen_ifindex = seen_ifindex;
-		pst->rx_seen_epoch = epoch;
+		WRITE_ONCE(pst->rx_seen_epoch, epoch);
 	}
 	if (want && !fl && !atomic_read(&wgfp_quiesce_active) &&
 	    wgfp_nflows < WGFP_FLOW_MAX &&

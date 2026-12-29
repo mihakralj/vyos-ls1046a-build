@@ -2075,6 +2075,8 @@ def test_w1_6a_xfrm_quiesce_and_mtu_races(tmp_path):
         return m.group(0)
 
     fn_prog = grab(r"^static int fdo_xfrm_oh_esp_program_locked\(.*?^\}\n")
+    fn_oh_unprog = "".join(grab(rf"^static {f}\(.*?^\}}\n") for f in (
+        "void fdo_xfrm_oh_natt_settled_locked", "int fdo_xfrm_oh_natt_unprogram_locked"))
     fn_qscope = grab(r"^static int fdo_xfrm_port_quiesce_scope\(.*?^\}\n")
     fn_quiesce = grab(r"^int fdo_xfrm_port_quiesce\(.*?^\}\n")
     fn_esp_oh = grab(r"^static u16 fdo_xfrm_esp_overhead\(.*?^\}\n")
@@ -2222,6 +2224,7 @@ struct fdo_xfrm_oh_natt_root {{
     __be16 sport, dport;
     u8 fe_key[FDO_FE_KEY_SIZE_DUAL];
     u64 fe_token;
+    bool del_failed;
     u16 mtu;
     unsigned int refcnt;
 }};
@@ -2349,6 +2352,7 @@ static int fdo_xfrm_in_natt_add_locked(struct fdo_xfrm_sa *sa) {{ (void)sa; retu
 static int fdo_xfrm_in_natt_del_locked(struct fdo_xfrm_sa *sa) {{ (void)sa; return 0; }}
 static int fdo_xfrm_oh_natt_add_locked(struct fdo_xfrm_sa *sa, unsigned int mtu) {{ (void)sa; (void)mtu; return 0; }}
 static int fdo_xfrm_oh_natt_program_root_locked(struct fdo_xfrm_oh_natt_root *r, unsigned int mtu) {{ (void)r; (void)mtu; return 0; }}
+{fn_oh_unprog}
 static int fdo_flow_xfrm_flush_all(bool policy_change)
 {{
     (void)policy_change;
@@ -2794,7 +2798,9 @@ def test_w1_6c_natt_outbound_refcount_and_quiesce(tmp_path):
     fn_max_in = grab(xfrm_src, r"^unsigned int fdo_xfrm_out_max_in_mtu\(.*?^\}\n")
     fn_build_natt = grab(xfrm_src, r"^static void fdo_xfrm_build_natt_key\(.*?^\}\n")
     fn_oh_find = grab(xfrm_src, r"^static struct fdo_xfrm_oh_natt_root \*\nfdo_xfrm_oh_natt_find_locked\(.*?^\}\n")
-    fn_oh_prog = grab(xfrm_src, r"^static int fdo_xfrm_oh_natt_program_root_locked\(.*?^\}\n")
+    fn_oh_prog = "".join(grab(xfrm_src, rf"^static {f}\(.*?^\}}\n") for f in (
+        "void fdo_xfrm_oh_natt_settled_locked", "int fdo_xfrm_oh_natt_unprogram_locked",
+        "int fdo_xfrm_oh_natt_program_root_locked"))
     fn_oh_add = grab(xfrm_src, r"^static int fdo_xfrm_oh_natt_add_locked\(.*?^\}\n")
     fn_oh_del = grab(xfrm_src, r"^static int fdo_xfrm_del_oh_esp_record\(.*?^\}\n")
     fn_qscope = grab(xfrm_src, r"^static int fdo_xfrm_port_quiesce_scope\(.*?^\}\n")
@@ -2914,6 +2920,7 @@ struct fdo_xfrm_oh_natt_root {{
     __be16 sport, dport;
     u8 fe_key[FDO_FE_KEY_SIZE_DUAL];
     u64 fe_token;
+    bool del_failed;
     u16 mtu;
     unsigned int refcnt;
 }};
@@ -2943,7 +2950,7 @@ static struct {{ struct {{ u32 tx_fqid; }} egress[0x12]; }} steer = {{ .egress =
 static struct fman fake_fm;
 static u64 next_token = 100;
 static int flow_add_calls, flow_del_calls, flush_all_calls, flush_out_calls, msleep_calls, sync_net_calls;
-static int sim_flush_out_rc, sim_flow_add_rc;
+static int sim_flush_out_rc, sim_flow_add_rc, sim_flow_del_rc;
 static struct fman_pcd_fe_flow_action last_add;
 static struct fdo_xfrm_sa *race_sa;
 static void (*on_flush_outbound)(int call_num);
@@ -2958,7 +2965,7 @@ static int fman_pcd_fe_flow_add(struct fman *fm, u8 port, struct fman_pcd_fe_flo
     last_add = *a; flow_add_calls++; return 0;
 }}
 static int fman_pcd_fe_flow_del_identified(struct fman *fm, u8 port, const u8 *k, u8 ks, u32 o, u64 t) {{
-    (void)fm; (void)port; (void)k; (void)ks; (void)o; (void)t; flow_del_calls++; return 0;
+    (void)fm; (void)port; (void)k; (void)ks; (void)o; (void)t; flow_del_calls++; return sim_flow_del_rc;
 }}
 static int fman_pcd_fe_class_flow_del_identified(struct fman *fm, u8 port, u8 idx, const u8 *k, u8 ks, u32 o, u64 t) {{
     (void)fm; (void)port; (void)idx; (void)k; (void)ks; (void)o; (void)t; flow_del_calls++; return 0;
@@ -3118,6 +3125,26 @@ int main(void) {{
     sim_flow_add_rc = 0;
     assert(flow_del_calls == 3 && list_empty(&fdo_xfrm_oh_natt_roots));
     assert(!sa1.oh_natt_root && !sa2.oh_natt_root);
+
+    /* 11. The last SA's delete fails and may have unlinked the record: the next SA
+     * stays out until the delete completes, then gets a record of its own. */
+    mutex_lock(&fdo_xfrm_esp_lock);
+    assert(fdo_xfrm_oh_natt_add_locked(&sa1, 1500) == 0);
+    sa1.x = NULL;		/* released */
+    mutex_unlock(&fdo_xfrm_esp_lock);
+    sim_flow_del_rc = -ETIMEDOUT;
+    assert(fdo_xfrm_del_oh_esp_record(&sa1) == -ETIMEDOUT);
+    flow_add_calls = 0;
+    mutex_lock(&fdo_xfrm_esp_lock);
+    assert(fdo_xfrm_oh_natt_add_locked(&sa2, 1500) == -ETIMEDOUT);
+    assert(!sa2.oh_natt_root && !sa2.out_esp_record_live && !flow_add_calls);
+    sim_flow_del_rc = 0;
+    assert(fdo_xfrm_oh_natt_add_locked(&sa2, 1500) == 0);
+    mutex_unlock(&fdo_xfrm_esp_lock);
+    assert(flow_add_calls == 1 && sa2.out_esp_record_live && !sa1.oh_natt_root);
+    assert(sa2.oh_natt_root->refcnt == 1);
+    assert(fdo_xfrm_del_oh_esp_record(&sa1) == 0 && sa2.oh_natt_root->fe_token);
+    assert(fdo_xfrm_del_oh_esp_record(&sa2) == 0 && list_empty(&fdo_xfrm_oh_natt_roots));
     assert(!fdo_xfrm_esp_lock.held && !fdo_xfrm_lock.held);
     return 0;
 }}
@@ -3316,6 +3343,7 @@ struct fdo_xfrm_oh_natt_root {{
     __be16 sport, dport;
     u8 fe_key[FDO_FE_KEY_SIZE_DUAL];
     u64 fe_token;
+    bool del_failed;
     u16 mtu;
     unsigned int refcnt;
 }};
@@ -3566,7 +3594,9 @@ def test_w1_6d_outer_v6_no_oh_frag_and_mtu_caps(tmp_path):
     fn_max_in = grab(xfrm_src, r"^unsigned int fdo_xfrm_out_max_in_mtu\(.*?^\}\n")
     fn_build_natt = grab(xfrm_src, r"^static void fdo_xfrm_build_natt_key\(.*?^\}\n")
     fn_oh_find = grab(xfrm_src, r"^static struct fdo_xfrm_oh_natt_root \*\nfdo_xfrm_oh_natt_find_locked\(.*?^\}\n")
-    fn_oh_prog = grab(xfrm_src, r"^static int fdo_xfrm_oh_natt_program_root_locked\(.*?^\}\n")
+    fn_oh_prog = "".join(grab(xfrm_src, rf"^static {f}\(.*?^\}}\n") for f in (
+        "void fdo_xfrm_oh_natt_settled_locked", "int fdo_xfrm_oh_natt_unprogram_locked",
+        "int fdo_xfrm_oh_natt_program_root_locked"))
     fn_oh_add = grab(xfrm_src, r"^static int fdo_xfrm_oh_natt_add_locked\(.*?^\}\n")
     fn_oh_esp = grab(xfrm_src, r"^static int fdo_xfrm_oh_esp_program_locked\(.*?^\}\n")
 
@@ -3627,6 +3657,11 @@ static inline void list_del(struct list_head *e) {{
 static inline void list_del_init(struct list_head *e) {{
     list_del(e); INIT_LIST_HEAD(e);
 }}
+#define list_for_each_entry_safe(pos, n, head, member) \\
+    for (pos = container_of((head)->next, typeof(*pos), member), \\
+         n = container_of(pos->member.next, typeof(*pos), member); \\
+         &pos->member != (head); \\
+         pos = n, n = container_of(n->member.next, typeof(*n), member))
 #define list_for_each_entry(pos, head, member) \\
     for (pos = container_of((head)->next, typeof(*pos), member); \\
          &pos->member != (head); \\
@@ -3670,6 +3705,7 @@ struct fdo_xfrm_oh_natt_root {{
     __be16 sport, dport;
     u8 fe_key[FDO_FE_KEY_SIZE_DUAL];
     u64 fe_token;
+    bool del_failed;
     u16 mtu;
     unsigned int refcnt;
 }};

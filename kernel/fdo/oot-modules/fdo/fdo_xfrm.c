@@ -365,6 +365,7 @@ struct fdo_xfrm_oh_natt_root {
 	__be16 sport, dport;
 	u8 fe_key[FDO_FE_KEY_SIZE_DUAL];
 	u64 fe_token;
+	bool del_failed;		/* the record may be gone although fe_token is set */
 	u16 mtu;
 	unsigned int refcnt;
 };
@@ -1399,6 +1400,47 @@ int fdo_xfrm_flow_fqid(u64 id, u8 in_port, u32 *fqid)
 	return ret;
 }
 
+/* A failed delete is over: drop the retired SAs that were kept for it. */
+static void fdo_xfrm_oh_natt_settled_locked(struct fdo_xfrm_oh_natt_root *root)
+{
+	struct fdo_xfrm_sa *s, *tmp;
+
+	if (!root->del_failed)
+		return;
+	root->del_failed = false;
+	list_for_each_entry_safe(s, tmp, &root->sas, oh_natt_node) {
+		if (rcu_access_pointer(s->x))
+			continue;
+		list_del_init(&s->oh_natt_node);
+		s->oh_natt_root = NULL;
+		root->refcnt--;
+	}
+}
+
+/* Delete @root's record; @root itself stays.  A delete that fails may already
+ * have unlinked the record: del_failed keeps new SAs off it until a later
+ * delete succeeds. */
+static int fdo_xfrm_oh_natt_unprogram_locked(struct fdo_xfrm_oh_natt_root *root)
+{
+	struct fman *fm = fdo_hw_get_fman();
+	int rc = 0;
+
+	if (root->fe_token)
+		rc = fm ? fman_pcd_fe_flow_del_identified(fm, STEER_OH_PORT,
+							  root->fe_key,
+							  sizeof(root->fe_key),
+							  FMAN_PCD_FE_OWNER_FDO,
+							  root->fe_token) : -ENODEV;
+	if (rc && rc != -ENOENT && rc != -ESTALE) {
+		root->del_failed = true;
+		return rc;
+	}
+	root->fe_token = 0;
+	root->mtu = 0;
+	fdo_xfrm_oh_natt_settled_locked(root);
+	return 0;
+}
+
 static int fdo_xfrm_oh_natt_program_root_locked(struct fdo_xfrm_oh_natt_root *root,
 						unsigned int wan_mtu)
 {
@@ -1445,10 +1487,12 @@ static int fdo_xfrm_oh_natt_program_root_locked(struct fdo_xfrm_oh_natt_root *ro
 		}
 		root->fe_token = 0;
 		root->mtu = 0;
+		fdo_xfrm_oh_natt_settled_locked(root);
 		return ret;
 	}
 	root->fe_token = tok;
 	root->mtu = wan_mtu;
+	fdo_xfrm_oh_natt_settled_locked(root);
 	return 0;
 }
 
@@ -1464,6 +1508,11 @@ static int fdo_xfrm_oh_natt_add_locked(struct fdo_xfrm_sa *sa,
 	root = fdo_xfrm_oh_natt_find_locked(sa->wan_port, sa->family,
 					    sa->saddr6, sa->daddr6,
 					    sa->sport, sa->dport);
+	if (root && root->del_failed) {
+		ret = fdo_xfrm_oh_natt_unprogram_locked(root);
+		if (ret)
+			return ret;
+	}
 	if (!root) {
 		root = kzalloc(sizeof(*root), GFP_KERNEL);
 		if (!root)
@@ -1507,24 +1556,11 @@ static int fdo_xfrm_oh_natt_add_locked(struct fdo_xfrm_sa *sa,
 				if (frc) {
 					mutex_lock(&fdo_xfrm_esp_lock);
 					if (--root->refcnt == 0) {
-						if (root->fe_token) {
-							struct fman *fm = fdo_hw_get_fman();
-							int drc = fm ? fman_pcd_fe_flow_del_identified(
-									fm, STEER_OH_PORT,
-									root->fe_key,
-									sizeof(root->fe_key),
-									FMAN_PCD_FE_OWNER_FDO,
-									root->fe_token) : -ENODEV;
+						int drc = fdo_xfrm_oh_natt_unprogram_locked(root);
 
-							if (drc == 0 || drc == -ENOENT ||
-							    drc == -ESTALE) {
-								root->fe_token = 0;
-								root->mtu = 0;
-							} else {
-								fdo_pr_warn("IPsec: O/H 0x05 NAT-T unwind delete failed (%d)\n",
-									    drc);
-							}
-						}
+						if (drc)
+							fdo_pr_warn("IPsec: O/H 0x05 NAT-T unwind delete failed (%d)\n",
+								    drc);
 						if (!root->fe_token) {
 							list_del(&root->list);
 							kfree(root);
@@ -1553,24 +1589,11 @@ static int fdo_xfrm_oh_natt_add_locked(struct fdo_xfrm_sa *sa,
 			ret = fdo_xfrm_oh_natt_program_root_locked(root, wan_mtu);
 			if (ret) {
 				if (--root->refcnt == 0) {
-					if (root->fe_token) {
-						struct fman *fm = fdo_hw_get_fman();
-						int drc = fm ? fman_pcd_fe_flow_del_identified(
-								fm, STEER_OH_PORT,
-								root->fe_key,
-								sizeof(root->fe_key),
-								FMAN_PCD_FE_OWNER_FDO,
-								root->fe_token) : -ENODEV;
+					int drc = fdo_xfrm_oh_natt_unprogram_locked(root);
 
-						if (drc == 0 || drc == -ENOENT ||
-						    drc == -ESTALE) {
-							root->fe_token = 0;
-							root->mtu = 0;
-						} else {
-							fdo_pr_warn("IPsec: O/H 0x05 NAT-T unwind delete failed (%d)\n",
-								    drc);
-						}
-					}
+					if (drc)
+						fdo_pr_warn("IPsec: O/H 0x05 NAT-T unwind delete failed (%d)\n",
+							    drc);
 					if (!root->fe_token) {
 						list_del(&root->list);
 						kfree(root);
@@ -1640,20 +1663,13 @@ static int fdo_xfrm_del_oh_esp_record(struct fdo_xfrm_sa *sa)
 				sa->oh_natt_root = NULL;
 				root->refcnt--;
 			} else {
-				if (root->fe_token)
-					rc = fm ? fman_pcd_fe_flow_del_identified(
-							fm, STEER_OH_PORT,
-							root->fe_key,
-							sizeof(root->fe_key),
-							FMAN_PCD_FE_OWNER_FDO,
-							root->fe_token) : -ENODEV;
-				if (rc == 0 || rc == -ENOENT || rc == -ESTALE) {
+				rc = fdo_xfrm_oh_natt_unprogram_locked(root);
+				if (!rc) {
 					list_del_init(&sa->oh_natt_node);
 					sa->oh_natt_root = NULL;
 					root->refcnt = 0;
 					list_del(&root->list);
 					kfree(root);
-					rc = 0;
 				}
 			}
 		}
@@ -1783,6 +1799,20 @@ static int fdo_xfrm_in_natt_add_locked(struct fdo_xfrm_sa *sa)
 	u8 slot = 0;
 	int ret;
 
+	/* First, or an SA whose delete failed blocks its own SPI. */
+	root = fdo_xfrm_in_natt_find_locked(sa->wan_port, sa->natt_in_table_idx,
+					    sa->family, sa->saddr6, sa->daddr6,
+					    sa->sport, sa->dport);
+	if (root) {
+		ret = fdo_xfrm_in_natt_settle_locked(root);
+		if (ret)
+			return ret;
+		root = fdo_xfrm_in_natt_find_locked(sa->wan_port,
+						    sa->natt_in_table_idx,
+						    sa->family, sa->saddr6,
+						    sa->daddr6, sa->sport,
+						    sa->dport);
+	}
 	list_for_each_entry(dup, &fdo_xfrm_esp_sas, esp_list) {
 		if (dup->wan_port == sa->wan_port && dup->natt &&
 		    dup->natt_in_table_idx == sa->natt_in_table_idx &&
@@ -1798,19 +1828,6 @@ static int fdo_xfrm_in_natt_add_locked(struct fdo_xfrm_sa *sa)
 	if (!fm || !caam_esp_sa_fqid(sa->sec))
 		return -ENODEV;
 
-	root = fdo_xfrm_in_natt_find_locked(sa->wan_port, sa->natt_in_table_idx,
-					    sa->family, sa->saddr6, sa->daddr6,
-					    sa->sport, sa->dport);
-	if (root) {
-		ret = fdo_xfrm_in_natt_settle_locked(root);
-		if (ret)
-			return ret;
-		root = fdo_xfrm_in_natt_find_locked(sa->wan_port,
-						    sa->natt_in_table_idx,
-						    sa->family, sa->saddr6,
-						    sa->daddr6, sa->sport,
-						    sa->dport);
-	}
 	if (!root) {
 		u64 tok = fman_pcd_fe_alloc_token();
 
@@ -2067,14 +2084,8 @@ static int fdo_xfrm_port_quiesce_scope(u8 hw_port_id, bool include_outbound)
 
 			if (root->wan_port != hw_port_id || !root->fe_token)
 				continue;
-			drc = fm ? fman_pcd_fe_flow_del_identified(fm, STEER_OH_PORT,
-								   root->fe_key,
-								   sizeof(root->fe_key),
-								   FMAN_PCD_FE_OWNER_FDO,
-								   root->fe_token) : -ENODEV;
-			if (drc == 0 || drc == -ENOENT || drc == -ESTALE) {
-				root->fe_token = 0;
-				root->mtu = 0;
+			drc = fdo_xfrm_oh_natt_unprogram_locked(root);
+			if (!drc) {
 				if (!root->refcnt) {
 					list_del(&root->list);
 					kfree(root);
@@ -2672,23 +2683,13 @@ static int fdo_xfrm_netdev_event(struct notifier_block *nb, unsigned long event,
 				}
 			}
 			list_for_each_entry_safe(root, rtmp, &fdo_xfrm_oh_natt_roots, list) {
-				struct fman *fm = fdo_hw_get_fman();
-
 				if (root->wan_port != port || !root->fe_token)
 					continue;
 				if (oob) {
-					int drc = fm ? fman_pcd_fe_flow_del_identified(
-							fm, STEER_OH_PORT, root->fe_key,
-							sizeof(root->fe_key),
-							FMAN_PCD_FE_OWNER_FDO,
-							root->fe_token) : -ENODEV;
-					if (drc == 0 || drc == -ENOENT || drc == -ESTALE) {
-						root->fe_token = 0;
-						root->mtu = 0;
-						if (!root->refcnt) {
-							list_del(&root->list);
-							kfree(root);
-						}
+					if (!fdo_xfrm_oh_natt_unprogram_locked(root) &&
+					    !root->refcnt) {
+						list_del(&root->list);
+						kfree(root);
 					}
 				} else {
 					int urc = fdo_xfrm_oh_natt_program_root_locked(root, new_mtu);

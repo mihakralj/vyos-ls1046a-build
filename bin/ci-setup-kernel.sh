@@ -1355,7 +1355,7 @@ git clean -fdxq || true
 # touches one of them fails even though the file is right there.
 if [ -d "${PATCH_DIR}/../files" ]; then
     cp -a "${PATCH_DIR}/../files/." .
-    (cd "${PATCH_DIR}/../files" && find . -type f -print0 | sed -z 's#^\./##') \
+    (cd "${PATCH_DIR}/../files" && find . -type f -print0 | sed -z 's#^\\./##') \
         | xargs -0 -r git -c user.email=ci@local -c user.name=ci add -A --
     git -c user.email=ci@local -c user.name=ci commit -q -m "kernel pristine + LS1046A new-file source tree" --allow-empty
 fi
@@ -3343,6 +3343,8 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # F-358: W3-3 INSERT_L3_HDR (0x44) 6in4/4in6 tunnel encap emitter (fdo.ko default-off).
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_358.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_f358_tunnel_insert.py" "$(pwd)" 2>&1
+    # F-359: count finished nftables commits (WireGuard receive offload polls it).
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_359.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-f332-miss-rss.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_workspace_disarm,fman_arm_table,fman_kg_arm_order 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fe-stats-lock.py" "$(pwd)" 2>&1
