@@ -7,9 +7,9 @@ bidirectional established-flow revocation, `sharedsock` direct UDP port
 sharing, native loopback-bound MagicDNS and link-bound TSMP/diagnostic ICMP,
 and VyOS `vpn tailscale backend kernel`), and Phase 4 (`vyos.wgfp` serialized
 `wgfp_peer` reconciler, `vpn tailscale dataplane wgfp enable`, and `show vpn
-tailscale offload`) are implemented and verified in host and QEMU E2E suites on
-`rolling`. Mode C (2E co-located edge hub), cold-DUT WGFP soak, `trixie`
-forward-port, and exact-ISO qualification remain open.** Both pipelines ship the packages inert on `rolling`
+tailscale offload`) are implemented on `rolling` and `trixie` and verified in
+host and QEMU E2E suites. Mode C (2E co-located edge hub), DUT checks, the
+cold-DUT WGFP soak and exact-ISO qualification remain open.** Both pipelines ship the packages inert on `rolling`
 (Debian 12) and `trixie` (Debian 13). Each service starts only when its
 corresponding VPN configuration is committed.
 Keep one image per channel. The proposed default client is `vpn tailscale
@@ -686,7 +686,7 @@ services or relay handover fail. Never silently switch a live tunnel's backend.
 
 ## Phase 4: opt-in WGFP for direct kernel peers only
 
-**Blocked pending acceptance.** Existing static WireGuard defaults do not
+**Implemented, off by default; production use blocked pending acceptance.** Existing static WireGuard defaults do not
 qualify Tailscale. Acceleration is **off by default**. Reject the opt-in
 `vpn tailscale dataplane wgfp enable` for `backend userspace`. Production use
 requires Phases 1–3, scoped revocation and the WGFP safety gates to pass.
