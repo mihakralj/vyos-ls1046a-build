@@ -14,14 +14,15 @@ Frontier-Upstream: Pending
 Frontier-Drop-When: upstream vyos-build defaults to Trixie
 Frontier-Risk-Tier: B
 ---
- data/defaults.toml                                        | 2 +-
- ...backports.pref.chroot => trixie-backports.pref.chroot} | 8 ++++----
- scripts/image-build/build-vyos-image                      | 2 +-
- 3 files changed, 6 insertions(+), 6 deletions(-)
+ data/defaults.toml                                     |  2 +-
+ ...kports.pref.chroot => trixie-backports.pref.chroot} |  8 ++++----
+ .../hooks/live/97-remove-leftover-files.chroot         | 10 ++--------
+ scripts/image-build/build-vyos-image                   |  2 +-
+ 4 files changed, 8 insertions(+), 14 deletions(-)
  rename data/live-build-config/archives/{bookworm-backports.pref.chroot => trixie-backports.pref.chroot} (57%)
 
 diff --git a/data/defaults.toml b/data/defaults.toml
-index cd37b96b2299303027d018fe4e22d22e82bdeb82..9f0cbec349d895c152fdc52b8acd06dd1e0603ab 100644
+index 83f42ea0..492a074f 100644
 --- a/data/defaults.toml
 +++ b/data/defaults.toml
 @@ -2,7 +2,7 @@ build_type = "development"
@@ -37,7 +38,7 @@ diff --git a/data/live-build-config/archives/bookworm-backports.pref.chroot b/da
 similarity index 57%
 rename from data/live-build-config/archives/bookworm-backports.pref.chroot
 rename to data/live-build-config/archives/trixie-backports.pref.chroot
-index f007d178ab9751c9d6a1c92dbc129d6cab498546..c0cf9dc6623de05e0b28a27110583a6ed9e9e84c 100644
+index f007d178..c0cf9dc6 100644
 --- a/data/live-build-config/archives/bookworm-backports.pref.chroot
 +++ b/data/live-build-config/archives/trixie-backports.pref.chroot
 @@ -1,15 +1,15 @@
@@ -60,11 +61,31 @@ index f007d178ab9751c9d6a1c92dbc129d6cab498546..c0cf9dc6623de05e0b28a27110583a6e
 -Pin: release n=bookworm-backports
 +Pin: release n=trixie-backports
  Pin-Priority: -100
+diff --git a/data/live-build-config/hooks/live/97-remove-leftover-files.chroot b/data/live-build-config/hooks/live/97-remove-leftover-files.chroot
+index 80295417..c785d29f 100644
+--- a/data/live-build-config/hooks/live/97-remove-leftover-files.chroot
++++ b/data/live-build-config/hooks/live/97-remove-leftover-files.chroot
+@@ -1,13 +1,7 @@
+ #!/bin/sh
+ 
+-# live-build drops chroot-only APT sources and preferences once the chroot
+-# stage is done, but not the chroot-only keys that belong to them
+-for key in /etc/apt/trusted.gpg.d/*.key.chroot.asc \
+-           /etc/apt/trusted.gpg.d/*.key.chroot.gpg; do
+-    [ -e "${key}" ] || continue
+-    echo "I: Removing chroot-only APT key ${key}"
+-    rm -f "${key}"
+-done
++# Trixie's live-build (lb chroot_archives chroot remove) removes
++# *.key.chroot.{asc,gpg} itself right after chroot hooks using bare rm.
+ 
+ # Build-time leftovers: dpkg conffile copies (*.dpkg-new from conffiles
+ # diverted by vyos-1x, *.dpkg-old from replaced ones) and the XML catalog
 diff --git a/scripts/image-build/build-vyos-image b/scripts/image-build/build-vyos-image
-index e4f5bc0e7866525bb84ed0be653fa081c5c48e3a..555cacb58ef33413286c7ac9c65845e26505230d 100755
+index 7c6797ac..37e98c78 100755
 --- a/scripts/image-build/build-vyos-image
 +++ b/scripts/image-build/build-vyos-image
-@@ -782,7 +782,7 @@ menu clear
+@@ -783,7 +783,7 @@ menu clear
                  --checksums "sha256" \
                  --chroot-squashfs-compression-type "{{squashfs_compression_type}}" \
                  --debian-installer none \
