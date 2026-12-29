@@ -2,9 +2,11 @@
 /*
  * FDO multicast (W3-5 / G6) control-plane core.
  *
- * Bounded replication groups keyed (S|*, G, ingress ifindex) for routed
- * IPv4/IPv6 MFC and (bridge ifindex, VID, group MAC) for bridged MDB, each
- * with at most FDO_MC_MAX_LISTENERS egress listeners. A group with a local
+ * Bounded replication groups: routed (S, G) keyed without the ingress, as
+ * ipmr/ip6mr key them, routed (*, G) keyed with it, and bridged MDB keyed
+ * (bridge ifindex, VID, group MAC), each with at most FDO_MC_MAX_LISTENERS
+ * egress listeners. A routed (S, G) that cannot be offloaded stays in the
+ * table blocked, because it still shadows (*, G) in the kernel. A group with a local
  * (host) member stays in software: the chain never carries a copy to the
  * CPU (spec A5). The functions are pure over a caller-locked table
  * and build unchanged in fdo.ko and in the host harness
@@ -63,8 +65,9 @@ enum fdo_mc_reason {
 	FDO_MC_R_TABLE_FULL,	/* FDO_MC_MAX_GROUPS in use */
 	FDO_MC_R_HOST,		/* local (host) member: no copy to the CPU */
 	FDO_MC_R_MTU,		/* an egress MTU below the ingress MTU */
-	FDO_MC_R_TTL,		/* a vif TTL threshold above 1 */
+	FDO_MC_R_TTL,		/* a vif TTL threshold other than 1 */
 	FDO_MC_R_DUP,		/* two members on one egress */
+	FDO_MC_R_XFRM,		/* an XFRM policy may claim the stream */
 	FDO_MC_R_NR,
 };
 
@@ -72,7 +75,7 @@ struct fdo_mc_key {
 	u8 kind;		/* enum fdo_mc_kind */
 	u8 any_src;		/* (*, G) */
 	u16 vid;		/* L2 only */
-	s32 iif;		/* routed: ingress ifindex; L2: bridge ifindex */
+	s32 iif;		/* routed: RPF ifindex, 0 unknown; L2: bridge ifindex */
 	u8 src[16];		/* IPv4 in src[0..3], network order */
 	u8 grp[16];		/* IPv4 in grp[0..3]; L2: group MAC in grp[0..5] */
 };
@@ -98,6 +101,7 @@ struct fdo_mc_group {
 	u8 in_use;
 	u8 host;		/* local member: the group stays in software */
 	u8 iif_down;
+	u8 blocked;		/* routed (S,G) kept only to shadow (*,G) */
 	u16 n_over;		/* L2 members not stored: group stays in software */
 	u16 iif_mtu;		/* ingress MTU, 0 unknown */
 	u32 gen;		/* bumped whenever the published chain changes */
@@ -131,6 +135,11 @@ struct fdo_mc_table {
 	 * no new group is created by fdo_mc_join()/fdo_mc_host() until a flush.
 	 */
 	u8 join_lossy;
+	/*
+	 * A routed (S,G) had no slot: which streams it shadows is unknown, so
+	 * no stream may fall back to (*,G) until a flush of the routed kinds.
+	 */
+	u8 sg_lossy;
 };
 
 const char *fdo_mc_reason_name(enum fdo_mc_reason r);
@@ -156,6 +165,7 @@ enum fdo_mc_reason fdo_mc_set_mtu(struct fdo_mc_table *t,
 				  u16 iif_mtu, struct fdo_mc_delta *d);
 void fdo_mc_del(struct fdo_mc_table *t, const struct fdo_mc_key *k,
 		struct fdo_mc_delta *d);
+void fdo_mc_del_star(struct fdo_mc_table *t, const struct fdo_mc_key *k);
 enum fdo_mc_reason fdo_mc_join(struct fdo_mc_table *t,
 			       const struct fdo_mc_key *k,
 			       const struct fdo_mc_listener *l, bool oif_ok,

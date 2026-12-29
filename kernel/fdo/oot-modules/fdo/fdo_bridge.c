@@ -44,8 +44,9 @@
  *
  * A pair (in, out) qualifies when both are DPAA ports of the same bridge,
  * engaged as L2_DA, FORWARDING, neither isolated nor locked; out's TX FQ is
- * already cached (never allocated under rtnl, CR-012); in's `offload
- * ipv4|ipv6` mask allows the EtherType; and a tagged record's VID has no
+ * already cached (never allocated under rtnl, CR-012); every port of the
+ * bridge is offloaded for the EtherType's family (`offload ipv4|ipv6`), so
+ * one port that is not keeps the whole bridge in software; and a tagged record's VID has no
  * VLAN device on in (frames for a vif never reach the bridge).
  *
  * Not covered: frames the bridge filter would drop later in the same flow
@@ -446,6 +447,29 @@ enum fman_pcd_fe_profile fdo_bridge_port_profile(struct net_device *dev)
 				      netdev_master_upper_dev_get(dev) : NULL);
 }
 
+/* Is all traffic of @dev offloaded for @fam?  A VLAN follows its parent, a
+ * bridge or bond needs every port. */
+static bool fdo_bridge_dev_offloaded(struct net_device *dev, u8 fam)
+{
+	struct net_device *lower;
+	struct list_head *iter;
+	bool any = false;
+	u8 port;
+
+	ASSERT_RTNL();
+	if (is_vlan_dev(dev))
+		dev = vlan_dev_real_dev(dev);
+	if (!netif_is_bridge_master(dev) && !netif_is_bond_master(dev))
+		return !fdo_hw_dev_port(dev, &port) &&
+		       (fdo_hw_port_family_mask(port) & fam);
+	netdev_for_each_lower_dev(dev, lower, iter) {
+		if (!fdo_bridge_dev_offloaded(lower, fam))
+			return false;
+		any = true;
+	}
+	return any;
+}
+
 /* @dev is a usable, L2_DA-engaged member of @br; returns its port id. */
 static bool fdo_bridge_member_ok(struct net_device *dev,
 				 struct net_device *br, u8 *port)
@@ -639,7 +663,7 @@ static bool fdo_bridge_flow_ok(int br_ifindex, int in_ifindex, int out_ifindex,
 	    br_vlan_enabled(br) != filtering ||
 	    !fdo_bridge_member_ok(in, br, iport) ||
 	    !fdo_bridge_member_ok(out, br, &eport) ||
-	    !(fdo_hw_port_family_mask(*iport) & fam) ||
+	    !fdo_bridge_dev_offloaded(br, fam) ||
 	    fdo_hw_oif_fqid_cached(out_ifindex, fqid) ||
 	    !fdo_bridge_vid(br, in, tci, &v) || v != vid ||
 	    (filtering && !fdo_bridge_vlan_ok(in, out, vid, tci, &out_tagged)))

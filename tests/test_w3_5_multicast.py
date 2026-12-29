@@ -409,7 +409,10 @@ struct fman { int x; };
 struct fman_pcd_mc_member { u32 tx_fqid; u16 eth_type; u8 dst[6], src[6]; };
 static unsigned long jiffies = 1000;
 static bool rtnl, fdo_mc_hw_mutex, fdo_mc_lock, fenced;
-static int adds, dels, del_rc;
+static int adds, dels, del_rc, pins;
+#define THIS_MODULE 0
+static bool try_module_get(int m) { (void)m; pins++; return true; }
+static void module_put(int m) { (void)m; assert(pins > 0); pins--; }
 static struct fman fman0;
 static void rtnl_lock(void) { assert(!rtnl && !fdo_mc_hw_mutex); rtnl = true; }
 static void rtnl_unlock(void) { rtnl = false; }
@@ -445,13 +448,14 @@ int main(void)
 	struct fdo_mc_root *r = &hw.r[0];
 
 	pending(r); reconcile(r);
-	assert(adds == 1 && r->state == FDO_MC_RS_INSTALLED);
+	assert(adds == 1 && r->state == FDO_MC_RS_INSTALLED && pins == 1);
 
 	/* Revocation deletes installed roots and forgets pre-revocation verdicts. */
 	pending(&hw.r[1]);
 	fenced = true;
 	assert(!fdo_mc_policy_revoke());
 	assert(dels == 1 && r->state == FDO_MC_RS_FREE && hw.r[1].state == FDO_MC_RS_FREE && !hw.live);
+	assert(!pins);
 
 	/* Nothing installs behind the fence. */
 	pending(r); reconcile(r);
@@ -463,9 +467,10 @@ int main(void)
 	assert(adds == 2);
 	fenced = true; del_rc = -EIO;
 	assert(fdo_mc_policy_revoke() == -EBUSY && r->state == FDO_MC_RS_UNSETTLED);
+	assert(pins == 1);	/* only this module knows the token */
 	rtnl = true; assert(fdo_mc_dev_quiesce(0xff, 7) == -EBUSY); rtnl = false;
 	del_rc = 0;
-	assert(!fdo_mc_policy_revoke() && r->state == FDO_MC_RS_FREE);
+	assert(!fdo_mc_policy_revoke() && r->state == FDO_MC_RS_FREE && !pins);
 	assert(!rtnl && !fdo_mc_hw_mutex && !fdo_mc_lock);
 
 	/* A forwarded packet teaches a stream only while the fence is open. */
@@ -489,7 +494,7 @@ int main(void)
 
 
 def _glue_fn(src: str, name: str) -> str:
-    m = re.search(rf"^(?:static )?\w+ {name}\([^;{{]*\)\n\{{.*?^\}}\n", src, re.M | re.S)
+    m = re.search(rf"^(?:static )?(?:unsigned )?\w+ {name}\([^;{{]*\)\n\{{.*?^\}}\n", src, re.M | re.S)
     assert m, f"{name}() missing from fdo_mc.c"
     return m.group()
 
@@ -508,3 +513,35 @@ def test_policy_revocation_and_fence_cover_multicast_roots(tmp_path):
                     "-I", str(FDO / "include"), str(tmp_path / "t.c"), "-o", str(tmp_path / "t")], check=True)
     out = subprocess.run([str(tmp_path / "t")], check=True, timeout=30, capture_output=True, text=True)
     assert "roots ok" in out.stdout
+
+
+def _code(text: str) -> str:
+    return re.sub(r"/\*[\s\S]*?\*/", "", text)
+
+
+def test_streams_are_learnt_after_nat_and_never_for_ipsec():
+    glue = _code(MC_GLUE.read_text())
+    assert glue.count(".hooknum = NF_INET_POST_ROUTING") == 2 and "NF_INET_FORWARD" not in glue
+    hook = _glue_fn(glue, "fdo_mc_nf_hook")
+    learn = hook.index("fdo_mc_learn(")
+    for gate in ("fdo_mc_skb_rewritten(skb)", "!fdo_mc_xfrm_allows()", "ip->ihl != 5",
+                 "IPSKB_FORWARDED", "IP6SKB_FORWARDED"):
+        assert hook.index(gate) < learn, gate
+    # At POST_ROUTING st->in is the egress vif (IPv6) or NULL (IPv4).
+    assert "st->in" not in hook and "k.iif = skb->skb_iif;" in hook
+    rewritten = _glue_fn(glue, "fdo_mc_skb_rewritten")
+    for gate in ("IPS_NAT_MASK", "secpath_exists(skb)", "dst_xfrm(skb_dst(skb))"):
+        assert gate in rewritten, gate
+    admit = _glue_fn(glue, "fdo_mc_admit")
+    assert "fdo_mc_xfrm_allows()" in admit and "fdo_hw_port_ttl_punt(*port)" in admit
+    assert "XFRM_POLICY_FWD" in (FDO / "fdo_tunnel.c").read_text()
+
+
+def test_unicast_withdraw_failure_does_not_skip_multicast():
+    for name in ("fdo_hw.c", "fdo_flow_offload.c"):
+        code = _code((FDO / name).read_text())
+        for m in re.finditer(r"fdo_mc_dev_quiesce\(", code):
+            before = code[:m.start()].rstrip().splitlines()[-2:]
+            assert not any(re.search(r"\bif \(", line) for line in before), (name, before)
+    withdraw = _glue_fn((FDO / "fdo_flow_offload.c").read_text(), "fdo_tc_qdisc_withdraw_dev")
+    assert "fdo_mc_dev_quiesce(0xff, dev->ifindex)" in withdraw

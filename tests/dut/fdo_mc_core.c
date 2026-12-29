@@ -79,6 +79,16 @@ static int chain(const struct fdo_mc_table *t, const struct fdo_mc_key *k,
 	return idx < 0 ? 0 : fdo_mc_chain_build(&t->g[idx], c);
 }
 
+/* A routed (S,G) in software: still listed, to shadow (*,G), but no chain. */
+static bool blocked(const struct fdo_mc_table *t, const struct fdo_mc_key *k)
+{
+	struct fdo_mc_node c[FDO_MC_CHAIN_MAX];
+	int idx = fdo_mc_find(t, k);
+
+	return idx >= 0 && t->g[idx].blocked && !chain(t, k, c) &&
+	       fdo_mc_stream_group(t, k) < 0;
+}
+
 #define IP(a, b, c, d) (((unsigned int)(a) << 24) | ((b) << 16) | ((c) << 8) | (d))
 
 static void test_admit_and_dmac(void)
@@ -155,13 +165,13 @@ static void test_set_bound_dedup_and_order(void)
 	l[FDO_MC_MAX_LISTENERS] = L(99, 0);
 	CHECK(fdo_mc_set(t, &k, l, FDO_MC_MAX_LISTENERS + 1, 0, &d) == FDO_MC_R_LISTENERS);
 	CHECK(d.changed && d.sync && d.n_after == 0);
-	CHECK(fdo_mc_find(t, &k) < 0 && t->n_groups == 0);
+	CHECK(blocked(t, &k) && t->n_groups == 1);
 	CHECK(t->refused[FDO_MC_R_LISTENERS] == 1 && t->syncs == 1);
 
 	/* Link-local never enters the table. */
 	k = k4(0, IP(224, 0, 0, 13), 5);
 	CHECK(fdo_mc_set(t, &k, l, 1, 0, &d) == FDO_MC_R_LINK_LOCAL);
-	CHECK(t->n_groups == 0 && t->refused[FDO_MC_R_LINK_LOCAL] == 1);
+	CHECK(t->n_groups == 1 && t->refused[FDO_MC_R_LINK_LOCAL] == 1);
 	free(t);
 }
 
@@ -185,19 +195,19 @@ static void test_refusals(void)
 
 	/* A duplicate egress is refused, not folded. */
 	CHECK(fdo_mc_set(t, &k, l, 3, 0, &d) == FDO_MC_R_DUP);
-	CHECK(fdo_mc_find(t, &k) < 0 && t->refused[FDO_MC_R_DUP] == 1);
+	CHECK(blocked(t, &k) && t->refused[FDO_MC_R_DUP] == 1);
 
 	/* Host membership retires an installed group. */
 	CHECK(fdo_mc_set(t, &k, l, 2, 0, &d) == FDO_MC_R_OK && d.n_after == 2);
 	CHECK(fdo_mc_set(t, &k, l, 2, FDO_MC_GF_HOST, &d) == FDO_MC_R_HOST);
-	CHECK(d.sync && d.n_after == 0 && fdo_mc_find(t, &k) < 0);
+	CHECK(d.sync && d.n_after == 0 && blocked(t, &k));
 	CHECK(t->refused[FDO_MC_R_HOST] == 1);
 
 	/* Member MTU below the ingress MTU. */
 	l[0].mtu = 1500;
 	l[1].mtu = 1400;
 	CHECK(fdo_mc_set_mtu(t, &k, l, 2, 0, 1500, &d) == FDO_MC_R_MTU);
-	CHECK(fdo_mc_find(t, &k) < 0 && t->refused[FDO_MC_R_MTU] == 1);
+	CHECK(blocked(t, &k) && t->refused[FDO_MC_R_MTU] == 1);
 	l[1].mtu = 9000;
 	CHECK(fdo_mc_set_mtu(t, &k, l, 2, 0, 1500, &d) == FDO_MC_R_OK);
 	CHECK(chain(t, &k, c) == 2);
@@ -259,7 +269,7 @@ static void test_port_flap_and_remove(void)
 	CHECK(fdo_mc_port_remove(t, 6, all) == 1);
 	CHECK(chain(t, &k, c) == 1 && c[0].oif == 7);
 	CHECK(fdo_mc_port_remove(t, 5, all) == 1);
-	CHECK(fdo_mc_find(t, &k) < 0 && t->n_groups == 0);
+	CHECK(blocked(t, &k) && t->n_groups == 1);
 
 	/* A listener parked by the caller (port already down) is not published. */
 	l[1].flags = FDO_MC_LF_DOWN;
@@ -320,12 +330,13 @@ static void test_table_full_and_lossy_join(void)
 	int i;
 
 	for (i = 0; i < FDO_MC_MAX_GROUPS; i++) {
-		k = k4(IP(10, 0, i >> 8, i & 0xff), IP(239, 0, 0, 1), 5);
+		k = k4(0, IP(239, 0, i >> 8, i & 0xff), 5);
 		CHECK(fdo_mc_set(t, &k, &l, 1, 0, NULL) == FDO_MC_R_OK);
 	}
-	k = k4(IP(10, 1, 0, 0), IP(239, 0, 0, 1), 5);
+	k = k4(0, IP(239, 9, 0, 1), 5);
 	CHECK(fdo_mc_set(t, &k, &l, 1, 0, NULL) == FDO_MC_R_TABLE_FULL);
 	CHECK(t->n_groups == FDO_MC_MAX_GROUPS && t->refused[FDO_MC_R_TABLE_FULL] == 1);
+	CHECK(!t->sg_lossy);
 
 	k = kl2(mac, 9, 1);
 	CHECK(fdo_mc_join(t, &k, &l, true, NULL) == FDO_MC_R_TABLE_FULL);
@@ -360,6 +371,8 @@ static void test_mfc_lower(void)
 	/* The FE cannot enforce a vif TTL threshold above 1. */
 	CHECK(fdo_mc_mfc_lower(ifx, ok, 0, ttls, 0, 4, out, &n, &iif) == FDO_MC_R_TTL);
 	CHECK(iif == 5);
+	ttls[2] = 0;	/* would forward an expiring packet */
+	CHECK(fdo_mc_mfc_lower(ifx, ok, 0, ttls, 0, 4, out, &n, &iif) == FDO_MC_R_TTL);
 	ttls[2] = 1;
 	CHECK(fdo_mc_mfc_lower(ifx, ok, 0, ttls, 0, 4, out, &n, &iif) == FDO_MC_R_OK);
 	CHECK(iif == 5 && n == 2 && out[0].oif == 6 && out[1].oif == 7 && out[1].ttl_min == 1);
@@ -430,6 +443,75 @@ static void test_root_key_and_stream(void)
 	free(t);
 }
 
+/*
+ * The kernel finds (S,G) without the ingress and never falls through to
+ * (*,G) once it exists. Every way (S,G) can stop forwarding must therefore
+ * stop its streams from riding (*,G) too.
+ */
+static void test_sg_shadows_star(void)
+{
+	struct fdo_mc_table *t = tbl_new();
+	struct fdo_mc_listener l = L(6, 0);
+	struct fdo_mc_key star = k4(0, IP(239, 1, 1, 1), 5);
+	struct fdo_mc_key sg = k4(IP(10, 0, 0, 1), IP(239, 1, 1, 1), 5);
+	struct fdo_mc_key other = k4(IP(10, 0, 0, 2), IP(239, 1, 1, 1), 5);
+	struct fdo_mc_key moved = sg;
+	struct fdo_mc_delta d;
+	int i;
+
+	CHECK(fdo_mc_set(t, &star, &l, 1, 0, NULL) == FDO_MC_R_OK);
+	CHECK(fdo_mc_stream_group(t, &sg) == fdo_mc_find(t, &star));
+
+	/* Pruned: no egress left. */
+	CHECK(fdo_mc_set(t, &sg, &l, 0, 0, NULL) == FDO_MC_R_OK);
+	CHECK(blocked(t, &sg));
+	CHECK(fdo_mc_stream_group(t, &other) == fdo_mc_find(t, &star));
+	/* Refused. */
+	fdo_mc_refuse(t, &sg, FDO_MC_R_OIF, NULL);
+	CHECK(blocked(t, &sg));
+	/* Refused with an unknown parent vif. */
+	moved.iif = 0;
+	fdo_mc_refuse(t, &moved, FDO_MC_R_IIF, NULL);
+	CHECK(blocked(t, &sg) && t->n_groups == 2);
+
+	/* RPF change: one entry, and the old ingress stops at once. */
+	CHECK(fdo_mc_set(t, &sg, &l, 1, 0, NULL) == FDO_MC_R_OK);
+	CHECK(fdo_mc_stream_group(t, &sg) == fdo_mc_find(t, &sg));
+	moved.iif = 7;
+	CHECK(fdo_mc_set(t, &moved, &l, 1, 0, &d) == FDO_MC_R_OK);
+	CHECK(d.changed && d.sync && t->n_groups == 2);
+	CHECK(fdo_mc_stream_group(t, &sg) < 0);
+	CHECK(fdo_mc_stream_group(t, &moved) == fdo_mc_find(t, &sg));
+
+	/* The last egress, then the parent vif, disappear. */
+	CHECK(fdo_mc_port_remove(t, 6, FDO_MC_KINDS_ALL) == 2);
+	CHECK(blocked(t, &moved) && fdo_mc_find(t, &star) < 0);
+	CHECK(fdo_mc_set(t, &star, &l, 1, 0, NULL) == FDO_MC_R_OK);
+	fdo_mc_port_remove(t, 7, FDO_MC_KINDS_ALL);
+	CHECK(blocked(t, &sg));
+
+	/* Only the kernel's delete gives the streams back to (*,G). */
+	fdo_mc_del(t, &sg, NULL);
+	CHECK(fdo_mc_stream_group(t, &sg) == fdo_mc_find(t, &star));
+
+	/* (*,G) moved in place: every ingress of the group goes. */
+	fdo_mc_del_star(t, &star);
+	CHECK(fdo_mc_find(t, &star) < 0 && t->n_groups == 0);
+
+	/* No slot for an (S,G): nobody may use (*,G) until a flush. */
+	CHECK(fdo_mc_set(t, &star, &l, 1, 0, NULL) == FDO_MC_R_OK);
+	for (i = 1; i < FDO_MC_MAX_GROUPS; i++) {
+		struct fdo_mc_key k = k4(0, IP(239, 2, i >> 8, i & 0xff), 5);
+
+		CHECK(fdo_mc_set(t, &k, &l, 1, 0, NULL) == FDO_MC_R_OK);
+	}
+	fdo_mc_refuse(t, &sg, FDO_MC_R_OIF, NULL);
+	CHECK(t->sg_lossy && fdo_mc_stream_group(t, &sg) < 0);
+	fdo_mc_flush(t, FDO_MC_KINDS_ALL);
+	CHECK(!t->sg_lossy && t->n_groups == 0);
+	free(t);
+}
+
 int main(void)
 {
 	test_admit_and_dmac();
@@ -441,6 +523,7 @@ int main(void)
 	test_table_full_and_lossy_join();
 	test_mfc_lower();
 	test_root_key_and_stream();
+	test_sg_shadows_star();
 	printf("fdo_mc_core: all checks passed\n");
 	return 0;
 }

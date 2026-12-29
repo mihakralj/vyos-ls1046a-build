@@ -185,5 +185,6 @@ def test_unregister_rebroadcast_waits_for_multicast_roots():
     assert "clean = !mrc &&" in fast
     assert len(re.findall(r"\bmrc = ", fast)) == 1
     first = event[event.index("/* First unregister pass:"):]
-    assert re.search(r"if \(!frc\)\s+frc = fdo_mc_dev_quiesce\(", first)
+    # A failed unicast withdraw must not leave multicast copies on the port.
+    assert re.search(r";\s+mrc = fdo_mc_dev_quiesce\([^;]+;\s+frc = frc \? frc : mrc;", first)
     assert "clean = !brc && !frc &&" in first

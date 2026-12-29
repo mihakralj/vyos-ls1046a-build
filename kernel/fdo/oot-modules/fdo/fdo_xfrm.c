@@ -2061,6 +2061,7 @@ int fdo_xfrm_port_quiesce(u8 hw_port_id)
 static void fdo_xfrm_policy_changed_cb(void)
 {
 	(void)fdo_flow_xfrm_flush_all(true);
+	fdo_mc_recheck();
 }
 
 static void fdo_xfrm_sa_release(struct work_struct *work)
@@ -2377,7 +2378,7 @@ static void fdo_xfrm_state_delete(struct net_device *dev, struct xfrm_state *x)
 	spin_lock_bh(&fdo_xfrm_lock);
 	list_del(&sa->list);
 	spin_unlock_bh(&fdo_xfrm_lock);
-	queue_work(system_unbound_wq, &sa->work);
+	queue_work(fdo_walk_wq, &sa->work);
 }
 
 /* Both run under rcu_read_lock(). */

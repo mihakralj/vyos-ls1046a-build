@@ -77,6 +77,35 @@ def test_netflow_warning_fires_on_bridge_member_and_stays_silent_when_clean():
     ) is None
 
 
+@pytest.mark.parametrize("ifname", ["br0", "br0.10", "br0.10.20", "bond1.5", "pppoe0", "pppoe1", "peth0"])
+def test_guards_see_through_stacked_interfaces(ifname):
+    guard = _load_guard_module()
+    topology = {
+        "br0": {"member": {"interface": {"eth3": {}}}},
+        "bond1": {"member": {"interface": ["eth3"]}},
+        "pppoe0": {"source_interface": "eth3.35"},
+        "pppoe1": {"source_interface": "br0.7"},
+        "peth0": {"source_interface": "eth3"},
+        "loop0": {"source_interface": "loop0"},
+    }
+    eth = {"eth3": {"offload": {"ipv4": {}}}}
+    assert "eth3" in guard.resolve_base_ifaces(ifname, topology)
+    with pytest.raises(guard.ConfigError):
+        guard.verify_suricata_offload_guard({"interface": [ifname]}, ethernet=eth, bridges=topology)
+    firewall = {"ipv4": {"forward": {"filter": {"rule": {"10": {
+        "action": "queue", "inbound_interface": {"name": ifname}}}}}}}
+    with pytest.raises(guard.ConfigError):
+        guard.verify_queue_offload_guard(firewall, ethernet=eth, bridges=topology)
+    assert guard.resolve_base_ifaces("loop0", topology) == {"loop0"}
+    assert guard.resolve_base_ifaces("br1.10", topology) == {"br1.10", "br1"}
+
+
+def test_ethernet_checks_the_queue_guard_before_arming():
+    patch = (REPO_ROOT / "data/vyos-1x-091-offload-guard-lower-interfaces.patch").read_text()
+    ethernet = patch.split("+++ b/src/conf_mode/interfaces_ethernet.py")[1].split("diff --git")[0]
+    assert "+            verify_queue_offload_guard(" in ethernet
+
+
 # ── T-OA-A4 & T-OA-B2: Post-ISO manifest & handler-to-backend auditor ────────
 
 @functools.lru_cache(maxsize=None)
@@ -667,11 +696,23 @@ def test_qualify_iso_template_and_validation(tmp_path):
     for gate in tpl["gates"].values():
         gate["status"] = "PASS"
         gate["summary"] = "verified on cold boot"
+        gate["command"] = "fdo-check"
+        gate["evidence_ref"] = "qualification.log"
     tpl["a5_smoketests"]["passed"] = 120
     tpl["a5_smoketests"]["expected_failures"] = [
         {"test": "test_nat64_vpp", "reason": "non-goal in S1", "owner": "T-OA-A5"}
     ]
     assert qmod.validate_record(tpl, qmod.sha256_file(iso)) == []
+
+    # A PASS without provenance, or with no smoketest executed, is rejected
+    for field in ("command", "evidence_ref"):
+        saved, tpl["gates"]["fdo-check"][field] = tpl["gates"]["fdo-check"][field], " "
+        assert any(field in e for e in qmod.validate_record(tpl, qmod.sha256_file(iso)))
+        tpl["gates"]["fdo-check"][field] = saved
+    for passed in (0, None, True, "120"):
+        tpl["a5_smoketests"]["passed"] = passed
+        assert any("positive count" in e for e in qmod.validate_record(tpl, qmod.sha256_file(iso)))
+    tpl["a5_smoketests"]["passed"] = 120
 
     # Warm boot rejected
     tpl["boot_type"] = "warm"

@@ -16,12 +16,14 @@
  * parameter.
  *
  * Hardware stage (routed only, spec D1-D5): a forwarded UDP packet of an
- * installable (S,G) or (*,G) group is seen at NF_INET_FORWARD once per
+ * installable (S,G) or (*,G) group is seen at NF_INET_POST_ROUTING once per
  * egress vif; the stream becomes one FMAN_PCD_FE_OWNER_MC root (F-355) in
  * the ingress port's routed ehash table, keyed like a unicast UDP flow,
  * whose REPLICATE_PKT chain holds one member per egress. Every member must
- * have been seen accepted by the forward chain, so a firewall verdict on
- * one vif is never bypassed. A worker under rtnl reconciles every root once
+ * have been seen accepted by the forward and postrouting chains, so a
+ * firewall verdict on one vif is never bypassed. Streams that NAT rewrites
+ * or IPsec handles stay in software, and no root exists while init_net has an
+ * outbound or forward XFRM policy. A worker under rtnl reconciles every root once
  * a second and on every table change: a shrinking member set swaps the
  * chain (one SYNC); growth, a local (host) member on the ingress, a lost
  * admission or a vanished group deletes the root and the stream relearns
@@ -52,8 +54,11 @@
 #include <net/addrconf.h>
 #include <net/fib_notifier.h>
 #include <net/if_inet6.h>
+#include <net/ip.h>
 #include <net/ipv6.h>
+#include <net/netfilter/nf_conntrack.h>
 #include <net/switchdev.h>
+#include <net/xfrm.h>
 
 #include "fdo_internal.h"
 #include "fdo_mc.h"
@@ -77,7 +82,7 @@ static bool fdo_mc_nd_on, fdo_mc_sd_on, fdo_mc_fib_on, fdo_mc_nf_on;
 
 /*
  * Hardware roots. Lock order: rtnl -> fdo_mc_hw_mutex -> fdo_mc_lock.
- * The forward hook only creates PENDING slots and records seen egresses;
+ * The postrouting hook only creates PENDING slots and records seen egresses;
  * everything else, and every FMan call, belongs to the mutex holder.
  */
 #define FDO_MC_MAX_ROOTS	256
@@ -123,7 +128,14 @@ static DECLARE_DELAYED_WORK(fdo_mc_hw_work, fdo_mc_hw_work_fn);
 static void fdo_mc_hw_kick(unsigned long delay)
 {
 	if (fdo_mc_hw)
-		mod_delayed_work(system_wq, &fdo_mc_hw_work, delay);
+		mod_delayed_work(fdo_ctrl_wq, &fdo_mc_hw_work, delay);
+}
+
+void fdo_mc_recheck(void)
+{
+	spin_lock_bh(&fdo_mc_lock);
+	fdo_mc_hw_kick(0);
+	spin_unlock_bh(&fdo_mc_lock);
 }
 
 static struct fdo_mc_vifs *fdo_mc_vifs_of(u8 kind)
@@ -200,12 +212,16 @@ static void fdo_mc_mfc_event(u8 kind, unsigned long event,
 			     c->mfc_un.res.ttls, c->mfc_un.res.minvif,
 			     c->mfc_un.res.maxvif, l, &n, &k.iif);
 	if (event == FIB_EVENT_ENTRY_DEL) {
-		if (k.iif)
+		if (k.iif || !k.any_src)
 			fdo_mc_del(fdo_mc_tbl, &k, NULL);
 		return;
 	}
+	/* ipmr changed the parent in place: the old ingress is not reported. */
+	if (event == FIB_EVENT_ENTRY_REPLACE && k.any_src &&
+	    fdo_mc_find(fdo_mc_tbl, &k) < 0)
+		fdo_mc_del_star(fdo_mc_tbl, &k);
 	if (r) {
-		if (k.iif)
+		if (k.iif || !k.any_src)
 			fdo_mc_refuse(fdo_mc_tbl, &k, r, NULL);
 		else
 			fdo_mc_tbl->refused[r]++;
@@ -407,7 +423,7 @@ static void fdo_mc_root_free(struct fdo_mc_root *r)
 	fdo_mc_hw->live--;
 }
 
-/* Softirq: a stream of an installable group crossed the forward chain. */
+/* Softirq: a stream of an installable group crossed postrouting. */
 static void fdo_mc_learn(const struct fdo_mc_key *k, const u8 *l4, s32 oif)
 {
 	struct fdo_mc_node c[FDO_MC_CHAIN_MAX];
@@ -457,6 +473,29 @@ out:
 	spin_unlock_bh(&fdo_mc_lock);
 }
 
+/* An outbound or forward policy may claim multicast: leave it to the stack. */
+static bool fdo_mc_xfrm_allows(void)
+{
+	return fdo_tnl_net_xfrm_allows(&init_net, XFRM_POLICY_OUT) &&
+	       fdo_tnl_net_xfrm_allows(&init_net, XFRM_POLICY_FWD);
+}
+
+/* The stack changes this packet in a way the replication chain cannot. */
+static bool fdo_mc_skb_rewritten(const struct sk_buff *skb)
+{
+	enum ip_conntrack_info ctinfo;
+	const struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
+
+	return (ct && (READ_ONCE(ct->status) & IPS_NAT_MASK)) ||
+	       secpath_exists(skb) ||
+	       (skb_dst(skb) && dst_xfrm(skb_dst(skb)));
+}
+
+/*
+ * st->in is not the ingress here: ip6mr_forward2() has already moved
+ * skb->dev, and ip_mc_output() passes none. skb_iif is what ipmr itself
+ * recorded, and the FORWARDED flag excludes the router's own multicast.
+ */
 static unsigned int fdo_mc_nf_hook(void *priv, struct sk_buff *skb,
 				   const struct nf_hook_state *st)
 {
@@ -464,42 +503,45 @@ static unsigned int fdo_mc_nf_hook(void *priv, struct sk_buff *skb,
 	unsigned int off;
 	u8 l4[4];
 
-	if (!st->in || !st->out || !READ_ONCE(fdo_mc_hw))
+	if (!st->out || !skb->skb_iif || !READ_ONCE(fdo_mc_hw))
 		return NF_ACCEPT;
 	if (st->pf == NFPROTO_IPV4) {
 		const struct iphdr *ip = ip_hdr(skb);
 
 		if (!ipv4_is_multicast(ip->daddr) || ip->protocol != IPPROTO_UDP ||
-		    ip_is_fragment(ip))
+		    ip->ihl != 5 || ip_is_fragment(ip) ||
+		    !(IPCB(skb)->flags & IPSKB_FORWARDED))
 			return NF_ACCEPT;
 		k.kind = FDO_MC_IP4;
 		memcpy(k.src, &ip->saddr, 4);
 		memcpy(k.grp, &ip->daddr, 4);
-		off = ip->ihl * 4;
+		off = sizeof(*ip);
 	} else {
 		const struct ipv6hdr *ip6 = ipv6_hdr(skb);
 
 		if (!ipv6_addr_is_multicast(&ip6->daddr) ||
-		    ip6->nexthdr != IPPROTO_UDP)
+		    ip6->nexthdr != IPPROTO_UDP ||
+		    !(IP6CB(skb)->flags & IP6SKB_FORWARDED))
 			return NF_ACCEPT;
 		k.kind = FDO_MC_IP6;
 		memcpy(k.src, &ip6->saddr, 16);
 		memcpy(k.grp, &ip6->daddr, 16);
 		off = sizeof(*ip6);
 	}
-	if (skb_copy_bits(skb, skb_network_offset(skb) + off, l4, sizeof(l4)))
+	if (fdo_mc_skb_rewritten(skb) || !fdo_mc_xfrm_allows() ||
+	    skb_copy_bits(skb, skb_network_offset(skb) + off, l4, sizeof(l4)))
 		return NF_ACCEPT;
-	k.iif = st->in->ifindex;
+	k.iif = skb->skb_iif;
 	fdo_mc_learn(&k, l4, st->out->ifindex);
 	return NF_ACCEPT;
 }
 
-/* Last priority: only packets every other forward hook accepted teach. */
+/* Last priority: only packets every filter and NAT hook accepted teach. */
 static const struct nf_hook_ops fdo_mc_nf_ops[] = {
 	{ .hook = fdo_mc_nf_hook, .pf = NFPROTO_IPV4,
-	  .hooknum = NF_INET_FORWARD, .priority = NF_IP_PRI_LAST },
+	  .hooknum = NF_INET_POST_ROUTING, .priority = NF_IP_PRI_LAST },
 	{ .hook = fdo_mc_nf_hook, .pf = NFPROTO_IPV6,
-	  .hooknum = NF_INET_FORWARD, .priority = NF_IP6_PRI_LAST },
+	  .hooknum = NF_INET_POST_ROUTING, .priority = NF_IP6_PRI_LAST },
 };
 
 /* The router itself listens on the ingress: ipmr would deliver a copy. */
@@ -531,8 +573,9 @@ static bool fdo_mc_host_member(struct net_device *dev,
 }
 
 /*
- * Admission under rtnl: a physical FDO ingress with the family armed, no
- * L2 role and no G4 UDP class (F-323), no local member, and per member a
+ * Admission under rtnl: no outbound or forward XFRM policy, a physical FDO
+ * ingress with the family armed, TTL punt active (the FE forwards an expiring
+ * packet), no L2 role and no G4 UDP class (F-323), no local member, and per member a
  * physical FDO egress whose MTU covers the ingress, a resolvable no-confirm
  * TX FQ and no software egress qdisc. Fills @port and @m; 0 or a reason.
  */
@@ -548,10 +591,13 @@ static int fdo_mc_admit(const struct fdo_mc_root *r,
 	u32 fqid;
 
 	ASSERT_RTNL();
+	if (!fdo_mc_xfrm_allows())
+		return FDO_MC_R_XFRM;
 	in = __dev_get_by_index(&init_net, r->stream.iif);
 	if (!in || fdo_hw_dev_port(in, port) ||
 	    !(fdo_hw_port_family_mask(*port) & fam) ||
-	    fdo_hw_port_is_l2(*port) || fdo_hw_get_udp_class(*port)) {
+	    fdo_hw_port_is_l2(*port) || fdo_hw_get_udp_class(*port) ||
+	    !fdo_hw_port_ttl_punt(*port)) {
 		fdo_mc_hw->ingress++;
 		return FDO_MC_R_IIF;
 	}
@@ -596,6 +642,8 @@ static int fdo_mc_root_delete(struct fdo_mc_root *r)
 		fdo_mc_root_free(r);
 	}
 	spin_unlock_bh(&fdo_mc_lock);
+	if (!rc)
+		module_put(THIS_MODULE);	/* taken by the install */
 	return rc;
 }
 
@@ -658,7 +706,7 @@ static void fdo_mc_root_reconcile(struct fdo_mc_root *r)
 		}
 		for (i = 0; i < n; i++)
 			if (!fdo_mc_oif_in(c[i].oif, seen, nseen)) {
-				/* Dropped by a forward hook on that vif. */
+				/* Dropped by a netfilter hook on that vif. */
 				fdo_mc_hw->unseen++;
 				fdo_mc_root_fail(r, 0);
 				return;
@@ -672,11 +720,20 @@ static void fdo_mc_root_reconcile(struct fdo_mc_root *r)
 			fdo_mc_root_fail(r, 0);
 			return;
 		}
+		/*
+		 * A live or unsettled root pins the module: only this table
+		 * knows the token that deletes it.
+		 */
+		if (!try_module_get(THIS_MODULE)) {
+			fdo_mc_root_fail(r, 0);
+			return;
+		}
 		r->token = fman_pcd_fe_alloc_token();
 		rc = fman_pcd_fe_mc_root_add(fm, port, r->key,
 					     FDO_MC_ROOT_KEY_SIZE, m, n,
 					     r->token);
 		if (rc) {
+			module_put(THIS_MODULE);
 			fdo_mc_hw->errors++;
 			fdo_mc_root_fail(r, 0);
 			return;
@@ -783,7 +840,7 @@ int fdo_mc_dev_quiesce(u8 hw_port_id, int ifindex)
 /*
  * Policy revocation (fdo_flow_policy_revoke()): delete every root and forget
  * every verdict learnt before it. The caller has fenced admission and waited
- * for the forward hooks in flight; the mutex orders this against an install
+ * for the netfilter hooks in flight; the mutex orders this against an install
  * that read the fence before it closed. A failed delete stays UNSETTLED, is
  * retried by the worker, and keeps the revocation unresolved.
  */
@@ -831,10 +888,10 @@ static int fdo_mc_stats_get(char *buf, const struct kernel_param *kp)
 		listeners += fdo_mc_tbl->g[i].n;
 	}
 	len = scnprintf(buf, PAGE_SIZE,
-			"groups=%u installable=%u listeners=%u syncs=%u events=%u join_lossy=%u hw=%s\n",
+			"groups=%u installable=%u listeners=%u syncs=%u events=%u join_lossy=%u sg_lossy=%u hw=%s\n",
 			fdo_mc_tbl->n_groups, installed, listeners,
 			fdo_mc_tbl->syncs, fdo_mc_events,
-			fdo_mc_tbl->join_lossy, fdo_mc_hw ? "on" : "off");
+			fdo_mc_tbl->join_lossy, fdo_mc_tbl->sg_lossy, fdo_mc_hw ? "on" : "off");
 	if (fdo_mc_hw)
 		len += scnprintf(buf + len, PAGE_SIZE - len,
 				 "roots=%u installs=%u updates=%u deletes=%u errors=%u unseen=%u full=%u ingress=%u host=%u\n",

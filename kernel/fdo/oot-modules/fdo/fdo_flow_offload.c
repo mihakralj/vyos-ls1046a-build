@@ -2935,28 +2935,10 @@ static __be32 fdo_z11_other_src_v4(unsigned long cookie, int *out_dir,
 	}
 
 	/*
-	 * Routed endpoint: other->src_v4 is the far-end host, which is only
-	 * the neighbour when it is on-link. The kernel's own
-	 * flow_offload_eth_dst() resolves it through dst_neigh_lookup(), i.e.
-	 * the route's gateway when the dst uses one. Do the same.
-	 */
-	if (t->xmit_type == FLOW_OFFLOAD_XMIT_NEIGH && t->dst_cache &&
-	    t->l3proto == NFPROTO_IPV4)
-		return rt_nexthop((const struct rtable *)t->dst_cache,
-				  other->src_v4.s_addr);
-	/* fdo_xfrm_flow() has checked it. The packets go to the tunnel's peer. */
-	if (t->xmit_type == FLOW_OFFLOAD_XMIT_XFRM && t->dst_cache &&
-	    dst_xfrm(t->dst_cache))
-		return rt_nexthop((const struct rtable *)xfrm_dst_path(t->dst_cache),
-				  dst_xfrm(t->dst_cache)->id.daddr.a4);
-
-	/*
-	 * Hardware flowtables use FLOW_OFFLOAD_XMIT_DIRECT and discard the
-	 * dst_cache. The kernel has already resolved the policy-aware next-hop
-	 * MAC into out.h_dest; use that MAC rather than resolving the gateway
-	 * again through an unrelated main-table route. The retained tuple gives
-	 * us the source, input/output interfaces and conntrack mark for the
-	 * auxiliary route lookup below; the packet mark itself is not retained.
+	 * FLOW_OFFLOAD_XMIT_DIRECT: the kernel resolved the policy-aware next
+	 * hop into out.h_dest. The tuple keeps the route it used (patch 155,
+	 * released only after the flow's grace period), and that route, not a
+	 * new lookup without the packet's mark or DSCP, names the gateway.
 	 */
 	if (t->xmit_type == FLOW_OFFLOAD_XMIT_DIRECT) {
 		if (out_direct)
@@ -2967,6 +2949,24 @@ static __be32 fdo_z11_other_src_v4(unsigned long cookie, int *out_dir,
 			ether_addr_copy(out_direct_src_mac, t->out.h_source);
 	}
 
+	/*
+	 * Routed endpoint: other->src_v4 is the far-end host, which is only
+	 * the neighbour when it is on-link. The kernel's own
+	 * flow_offload_eth_dst() resolves it through dst_neigh_lookup(), i.e.
+	 * the route's gateway when the dst uses one. Do the same.
+	 */
+	if ((t->xmit_type == FLOW_OFFLOAD_XMIT_NEIGH ||
+	     t->xmit_type == FLOW_OFFLOAD_XMIT_DIRECT) && t->dst_cache &&
+	    t->l3proto == NFPROTO_IPV4)
+		return rt_nexthop((const struct rtable *)t->dst_cache,
+				  other->src_v4.s_addr);
+	/* fdo_xfrm_flow() has checked it. The packets go to the tunnel's peer. */
+	if (t->xmit_type == FLOW_OFFLOAD_XMIT_XFRM && t->dst_cache &&
+	    dst_xfrm(t->dst_cache))
+		return rt_nexthop((const struct rtable *)xfrm_dst_path(t->dst_cache),
+				  dst_xfrm(t->dst_cache)->id.daddr.a4);
+
+	/* No retained dst: ask the main table with what the tuple still has. */
 	if (t->l3proto == NFPROTO_IPV4) {
 		struct flowi4 fl4 = {
 			.saddr = t->src_v4.s_addr,
@@ -3057,8 +3057,9 @@ static bool fdo_z11_other_src_v6(unsigned long cookie, int *out_dir,
 		if (x && x->props.family == AF_INET6)
 			*out_nh = *rt6_nexthop((const struct rt6_info *)xfrm_dst_path(t->dst_cache),
 					       &x->id.daddr.in6);
-	} else if (t->xmit_type == FLOW_OFFLOAD_XMIT_NEIGH && t->dst_cache &&
-	    t->l3proto == NFPROTO_IPV6)
+	} else if ((t->xmit_type == FLOW_OFFLOAD_XMIT_NEIGH ||
+		    t->xmit_type == FLOW_OFFLOAD_XMIT_DIRECT) && t->dst_cache &&
+		   t->l3proto == NFPROTO_IPV6)
 		*out_nh = *rt6_nexthop((const struct rt6_info *)t->dst_cache,
 				       &other->src_v6);
 	else if (t->l3proto == NFPROTO_IPV6) {
@@ -6473,6 +6474,11 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 		return -EOPNOTSUPP;
 	}
 
+	if (!smp_load_acquire(&fdo_fib_nb_ok)) {
+		fdo_fallback_inc(FDO_FALLBACK_POLICY_FENCED);
+		return -EAGAIN;
+	}
+
 	rc = fdo_flow_retained_owner(t, f);
 	if (rc) {
 		fdo_fallback_inc(FDO_FALLBACK_POLICY_FENCED);
@@ -9289,8 +9295,9 @@ static bool fdo_ifindex_uses_phys_rcu(u32 idx, int phys_ifindex)
 	d = dev_get_by_index_rcu(&init_net, idx);
 	if (!d)
 		return false;
-	if (is_vlan_dev(d)) {
-		d = vlan_dev_real_dev(d);
+	/* One level at a time: @phys_ifindex may be the S-VLAN of a QinQ vif. */
+	while (is_vlan_dev(d)) {
+		d = vlan_dev_priv(d)->real_dev;
 		if (d->ifindex == phys_ifindex)
 			return true;
 	}
@@ -9382,6 +9389,7 @@ static int fdo_port_withdraw_collect(struct fdo_flow *f, void *arg)
 						  fdo_port_withdraw_ifindex) ||
 			fdo_ifindex_uses_phys_rcu(f->key.nh_ifindex,
 						  fdo_port_withdraw_ifindex) ||
+			f->key.tnl_ifindex == (u32)fdo_port_withdraw_ifindex ||
 			fdo_ifindex_uses_phys_rcu(f->key.pppoe_session.ifindex,
 						  fdo_port_withdraw_ifindex);
 		rcu_read_unlock();
@@ -9407,6 +9415,7 @@ static void fdo_flow_pending_drop_port(u8 hw_port_id, int ifindex)
 			       fdo_ifindex_uses_phys_rcu(p->key.logical_iif, ifindex) ||
 			       fdo_ifindex_uses_phys_rcu(p->oif, ifindex) ||
 			       fdo_ifindex_uses_phys_rcu(p->key.nh_ifindex, ifindex) ||
+			       p->key.tnl_ifindex == (u32)ifindex ||
 			       fdo_ifindex_uses_phys_rcu(p->key.pppoe_session.ifindex,
 							 ifindex)));
 		if (!match)
@@ -9901,17 +9910,23 @@ static bool fdo_tc_qdisc_is_soft(struct net_device *dev)
 
 static bool fdo_tc_qdisc_stopped;
 static void fdo_tc_qdisc_workfn(struct work_struct *work);
+static void fdo_fib_nb_try(void);
 static DECLARE_DELAYED_WORK(fdo_tc_qdisc_work, fdo_tc_qdisc_workfn);
 
 static bool fdo_tc_qdisc_withdraw_dev(struct net_device *dev)
 {
-	int brc, frc;
+	int brc, frc, mrc;
 
 	brc = fdo_bridge_dev_quiesce(0xff, dev->ifindex);
 	frc = fdo_flow_port_withdraw(0xff, dev->ifindex);
-	if (brc || frc) {
-		fdo_pr_warn("flow_offload: G10 soft-qdisc withdraw on %s incomplete (bridge=%d flow=%d); will retry\n",
-			    netdev_name(dev), brc, frc);
+	mrc = fdo_mc_dev_quiesce(0xff, dev->ifindex);
+	/* Drops the WireGuard forward records to @dev, whatever it returns
+	 * (-EBUSY is about records arriving on it).  Transmit templates follow
+	 * within a second: their refresh asks the egress policy. */
+	(void)dpaa_wgfp_port_quiesce(dev);
+	if (brc || frc || mrc) {
+		fdo_pr_warn("flow_offload: G10 soft-qdisc withdraw on %s incomplete (bridge=%d flow=%d mc=%d); will retry\n",
+			    netdev_name(dev), brc, frc, mrc);
 		return false;
 	}
 	return true;
@@ -9926,9 +9941,11 @@ static void fdo_tc_qdisc_workfn(struct work_struct *work)
 
 	if (READ_ONCE(fdo_tc_qdisc_stopped))
 		return;
+	fdo_fib_nb_try();
 
 	rtnl_lock();
 	if (!READ_ONCE(fdo_tc_qdisc_stopped)) {
+		fdo_hw_soft_qdisc_scan(true);
 		for_each_netdev(&init_net, dev) {
 			struct net_device *phys = is_vlan_dev(dev) ?
 						  vlan_dev_real_dev(dev) : dev;
@@ -9937,9 +9954,14 @@ static void fdo_tc_qdisc_workfn(struct work_struct *work)
 				     (is_vlan_dev(dev) && phys &&
 				      netif_is_bridge_master(phys));
 			bool is_ppp = (dev->type == ARPHRD_PPP);
+			bool is_tnl = dev->type == ARPHRD_SIT ||
+				      dev->type == ARPHRD_TUNNEL6 ||
+				      (dev->rtnl_link_ops &&
+				       !strcmp(dev->rtnl_link_ops->kind,
+					       "wireguard"));
 			bool soft, changed;
 
-			if (!is_dpaa && !is_br && !is_ppp)
+			if (!is_dpaa && !is_br && !is_ppp && !is_tnl)
 				continue;
 			soft = fdo_tc_qdisc_is_soft(dev);
 			if (!soft && is_dpaa) {
@@ -9976,6 +9998,7 @@ static void fdo_tc_qdisc_workfn(struct work_struct *work)
 				}
 			}
 		}
+		fdo_hw_soft_qdisc_scan(false);
 	}
 	rtnl_unlock();
 
@@ -10033,6 +10056,29 @@ int fdo_flow_offload_register(void)
 	return 0;
 }
 
+/*
+ * Without this notifier a route change would never retire a hardware flow,
+ * so REPLACE refuses flows until it is registered. register_fib_notifier()
+ * can fail with -EBUSY while routes churn: fdo_tc_qdisc_work tries again.
+ */
+static void fdo_fib_nb_try(void)
+{
+	int rc;
+
+	if (READ_ONCE(fdo_fib_nb_ok))
+		return;
+	rc = register_fib_notifier(&init_net, &fdo_fib_nb, NULL, NULL);
+	if (rc) {
+		pr_warn_ratelimited("fdo: flow_offload: FIB notifier failed: %d; flows stay in software until it registers\n",
+				    rc);
+		return;
+	}
+	spin_lock_bh(&fdo_fibchg_lock);
+	WRITE_ONCE(fdo_fib_live, true);
+	spin_unlock_bh(&fdo_fibchg_lock);
+	smp_store_release(&fdo_fib_nb_ok, true);
+}
+
 int fdo_flow_offload_init(void)
 {
 	int rc;
@@ -10078,14 +10124,7 @@ int fdo_flow_offload_init(void)
 	fdo_pppoe_nb_ok = !rc;
 
 	/* G3: retire HW flows on route changes (the dump replay is ignored). */
-	rc = register_fib_notifier(&init_net, &fdo_fib_nb, NULL, NULL);
-	if (rc)
-		fdo_pr_warn("flow_offload: FIB notifier failed: %d (route changes will not retire HW flows)\n",
-			    rc);
-	fdo_fib_nb_ok = !rc;
-	spin_lock_bh(&fdo_fibchg_lock);
-	WRITE_ONCE(fdo_fib_live, fdo_fib_nb_ok);
-	spin_unlock_bh(&fdo_fibchg_lock);
+	fdo_fib_nb_try();
 
 	/* G5a: fdo_bridge's FDB notifier feeds fdo_flow_fdb_change(). */
 	spin_lock_bh(&fdo_fdbchg_lock);
@@ -10114,8 +10153,7 @@ void fdo_flow_offload_exit(void)
 	cancel_delayed_work_sync(&fdo_tc_qdisc_work);
 
 	/*
-	 * PR14z9: stop the active poller before unregistering the
-	 * netevent notifier and draining the list.  cancel_delayed_work_sync
+	 * PR14z9: stop the active poller before draining the list.  cancel_delayed_work_sync
 	 * guarantees no poll callback is in flight when we return.
 	 */
 	cancel_delayed_work_sync(&fdo_flow_pending_poll_work);
@@ -10139,6 +10177,7 @@ void fdo_flow_offload_exit(void)
 	spin_unlock_bh(&fdo_fibchg_lock);
 	if (fdo_fib_nb_ok)
 		unregister_fib_notifier(&init_net, &fdo_fib_nb);
+	fdo_fib_nb_ok = false;
 	cancel_delayed_work_sync(&fdo_fibchg_flush_work);
 
 	if (fdo_flow_offload_registered) {
@@ -10151,12 +10190,10 @@ void fdo_flow_offload_exit(void)
 	fdo_policy_revoke_exit();
 	xa_destroy(&fdo_offload_first_seen);
 	xa_destroy(&fdo_flow_owner_block);
-	/* T-M6-3: netevent notifier unregistration moved to fdo_neigh_exit(). */
-
 	/*
-	 * PR14y: drain any still-pending deferred-insert entries.  The
-	 * netevent notifier is already unregistered so no new entries
-	 * can land; the kernel SW flowtable will continue to carry the
+	 * PR14y: drain any still-pending deferred-insert entries.
+	 * fdo_neigh_exit() ran first (fdo_main.c), so no neighbour event can
+	 * park or publish one now; the kernel SW flowtable will continue to carry the
 	 * flow until userspace tears down the rule.  Just free memory.
 	 */
 	spin_lock_bh(&fdo_flow_pending_lock);

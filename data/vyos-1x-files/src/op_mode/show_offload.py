@@ -42,6 +42,7 @@ from ipaddress import ip_address
 from tabulate import tabulate
 
 from vyos.fdo_inspection_guard import describe_inspection_bypass_status
+from vyos.fdo_inspection_guard import get_lower_topology
 from vyos.configquery import ConfigTreeQuery
 from vyos.utils.process import rc_cmd
 
@@ -322,10 +323,7 @@ def show_config():
                                     key_mangling=('-', '_'),
                                     get_first_key=True,
                                     no_tag_node_value_mangle=True) or {}
-    bridges = conf.get_config_dict(['interfaces', 'bridge'],
-                                   key_mangling=('-', '_'),
-                                   get_first_key=True,
-                                   no_tag_node_value_mangle=True) or {}
+    bridges = get_lower_topology(conf)
     firewall = conf.get_config_dict(['firewall'],
                                     key_mangling=('-', '_'),
                                     get_first_key=True,

@@ -190,6 +190,7 @@ static bool fdo_pppoe_port_armed(int ifindex, u8 l3_proto)
 	       (READ_ONCE(fdo_hw_port_family[0x10]) & family);
 }
 static struct fdo_flow_table *fdo_flow_default_table(void) { return &table; }
+static void fdo_bridge_kick(void) { }
 static bool fdo_flow_gen_is_current(struct fdo_flow_table *t, u64 cookie,
 				    u64 generation)
 {

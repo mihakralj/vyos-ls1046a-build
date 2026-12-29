@@ -69,7 +69,9 @@ set firewall global-options hardware-offload-delay 0
 
 #### L2 Bridge Hardware Offload
 
-Arming member ports of a Linux bridge (`br<n>`) offloads known-unicast IPv4/IPv6 forwarding between them without requiring a flowtable (`051`):
+Offload follows the physical port. A VLAN is offloaded when its port is. A bridge is offloaded for an address family only when **every** member is (`offload ipv4` / `ipv6`): one member that is not, such as `wlan0` or a disabled port, keeps all switched and routed traffic of that bridge in software (`094`). Its offloaded members keep offload for traffic outside the bridge.
+
+Arming all member ports of a Linux bridge (`br<n>`) offloads known-unicast IPv4/IPv6 forwarding between them without requiring a flowtable (`051`):
 
 ```text
 set interfaces bridge br0 member interface eth3
@@ -237,7 +239,7 @@ All eight `*-check` probes return **`0` healthy**, **`1` fault**, **`2` wrong bo
 | `frontier-telemetry` | Read-only unified drop, offload-fallback, CAAM and SFP DOM counters as Prometheus text or JSON (`sudo frontier-telemetry --format json`; model in [`specs/frontier-drop-telemetry.md`](specs/frontier-drop-telemetry.md)). |
 | `ynl` | Vendored Linux kernel Python YNL client (`ynl --family fdo ...`; see [`board/ynl/VENDORED.md`](board/ynl/VENDORED.md)). |
 | `led` | Smooth 50 ms RGBW LED CLI + 32-step throughput palette ([`HWCTL.md`](HWCTL.md#2-front-panel-rgbw-status-led-led--monoledd)). |
-| `fan-pid` / `monoledd` / `fman-fq-qdisc` | Systemd background services: 8-zone PID fan control, FMan QMI frame-rate LED driver, and 10G `fq` qdisc tuning. |
+| `fan-pid` / `monoledd` | Systemd background services: 8-zone PID fan control and FMan QMI frame-rate LED driver. |
 | `vyos-offload-fdo` / `vyos-postinstall` / `vyos-mcp` | Internal CLI/boot/MCP helpers invoked by `vyos-1x` and `ssh vyos@<router> vyos-mcp`. |
 
 ---

@@ -34,37 +34,99 @@ def _normalize_list(val):
 
 
 def _parent_physical(ifname):
-    """Return physical parent for a VLAN vif (e.g. eth3.10 -> eth3), else None."""
+    """Return the parent of a VLAN vif (eth3.10 -> eth3, br0.10 -> br0,
+    eth3.100.10 -> eth3), else None."""
     if '.' in ifname:
         return ifname.split('.', 1)[0]
     return None
 
 
+# Interface types whose traffic leaves through the interfaces they name.
+_UPPER_TYPES = ('bridge', 'bonding', 'pppoe', 'pseudo-ethernet')
+
+
+def get_guard_config(conf, path):
+    return conf.get_config_dict(
+        path,
+        key_mangling=('-', '_'),
+        get_first_key=True,
+        no_tag_node_value_mangle=True,
+    ) or {}
+
+
+def get_lower_topology(conf):
+    """Map every stacked interface to its configuration, for the `bridges`
+    argument of the guards. Interface names are unique across types."""
+    topology = {}
+    for iftype in _UPPER_TYPES:
+        topology.update(get_guard_config(conf, ['interfaces', iftype]))
+    return topology
+
+
+def _lower_ifaces(ifname, topology):
+    parent = _parent_physical(ifname)
+    if parent:
+        yield parent
+    if_conf = topology.get(ifname)
+    if not isinstance(if_conf, dict):
+        return
+    if if_conf.get('source_interface'):
+        yield if_conf['source_interface']
+    members = (if_conf.get('member') or {}).get('interface') or {}
+    yield from members if isinstance(members, dict) else _normalize_list(members)
+
+
 def resolve_base_ifaces(ifname, bridges=None):
-    """Expand an interface name into the set of interfaces/ports it covers.
+    """Expand an interface name into itself and every interface below it.
 
     - Physical port `eth3` -> {'eth3'}
     - VLAN vif `eth3.10` -> {'eth3.10', 'eth3'}
-    - Bridge `br0` -> {'br0'} union its configured member interfaces (and their
-      VLAN parents if a member is a vif).
+    - Bridge or bond `br0`, and its vif `br0.10` -> also the members and
+      their parents
+    - `pppoe0` -> also its source interface and what is below that
     """
-    covered = {ifname}
+    covered = set()
+    pending = [ifname]
+    while pending:
+        name = pending.pop()
+        if name not in covered:
+            covered.add(name)
+            pending.extend(_lower_ifaces(name, bridges or {}))
+    return covered
+
+
+def is_offloaded(ifname, family, ethernet, topology):
+    """Offload follows the physical port: a VLAN is offloaded if its parent
+    is, a bridge or bond only if every member is."""
     parent = _parent_physical(ifname)
     if parent:
-        covered.add(parent)
-    br_conf = (bridges or {}).get(ifname)
-    if isinstance(br_conf, dict):
-        members = (br_conf.get('member') or {}).get('interface') or {}
-        if isinstance(members, dict):
-            member_names = members.keys()
-        else:
-            member_names = _normalize_list(members)
-        for member in member_names:
-            covered.add(member)
-            mp = _parent_physical(member)
-            if mp:
-                covered.add(mp)
-    return covered
+        return is_offloaded(parent, family, ethernet, topology)
+    if ifname in ethernet:
+        if_conf = ethernet[ifname] or {}
+        return 'disable' not in if_conf and family in (if_conf.get('offload') or {})
+    if_conf = topology.get(ifname)
+    if not isinstance(if_conf, dict):
+        return False
+    members = (if_conf.get('member') or {}).get('interface') or {}
+    return bool(members) and all(
+        is_offloaded(member, family, ethernet, topology) for member in members
+    )
+
+
+def get_software_uppers(family, ethernet, topology, ports):
+    """Interfaces that must stay in software although `ports` below them are
+    offloaded: each bridge with a member that is not, and what is stacked on
+    it. VLANs of the returned names are implied."""
+    partial = {
+        name for name, if_conf in topology.items()
+        if name.startswith('br')
+        and resolve_base_ifaces(name, topology) & set(ports)
+        and not is_offloaded(name, family, ethernet, topology)
+    }
+    return sorted(
+        name for name in topology
+        if resolve_base_ifaces(name, topology) & partial
+    )
 
 
 def get_offloaded_ifaces(ethernet=None, firewall=None):

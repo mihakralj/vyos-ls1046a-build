@@ -351,10 +351,16 @@ Implementation (default off, `fdo.mc_offload=1` at load):
   flag (F-189), so MFC counters are not fed from hardware.
 - A root is one UDP stream: the 50-byte routed key with `(S, G)` and the UDP
   ports. A `(*,G)` group installs one root per observed `(S, ports)`.
-- `fdo_mc.c` learns a stream at `NF_INET_FORWARD` (last priority), once per
-  egress vif. It installs a root only when every chain member was seen
-  accepted by the forward chain, so a per-vif firewall verdict is never
-  bypassed.
+- `fdo_mc.c` learns a stream at `NF_INET_POST_ROUTING` (last priority), once
+  per egress vif. It installs a root only when every chain member was seen
+  accepted by both the forward and the postrouting chain, so a per-vif
+  firewall verdict is never bypassed. A copy that was NATed, came through
+  IPsec, or carries IPv4 options is not admitted.
+- Routed `(S,G)` entries are matched without the ingress vif, as the kernel
+  MFC does. An `(S,G)` entry that cannot be offloaded blocks the `(*,G)`
+  entry for that source instead of falling through to it.
+- A root holds a reference on `fdo.ko`: unloading is refused while one is
+  installed.
 - Reconciliation:
   - A shrinking member set swaps the chain under one SYNC.
   - Growth, a lost admission or a vanished group deletes the root; the
@@ -365,7 +371,9 @@ Implementation (default off, `fdo.mc_offload=1` at load):
   - `refused_host`: the router itself is a member on the ingress. The
     worker re-checks this once a second, so a host join can take up to 1 s
     to withdraw a root.
-  - `refused_ttl_threshold`: an MFC vif threshold above 1.
+  - `refused_ttl_threshold`: an MFC vif threshold other than 1.
+  - `refused_xfrm_policy`: an OUT or FWD IPsec policy exists.
+  - TTL punting is off (`ttl_punt=0`): expiring packets would be replicated.
   - `refused_mtu`: a member MTU below the ingress MTU.
   - `refused_dup_egress`: two members on one egress.
 

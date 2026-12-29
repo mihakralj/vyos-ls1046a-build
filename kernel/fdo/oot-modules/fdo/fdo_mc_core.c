@@ -36,6 +36,7 @@ static const char *const fdo_mc_reason_names[FDO_MC_R_NR] = {
 	[FDO_MC_R_MTU]		= "mtu",
 	[FDO_MC_R_TTL]		= "ttl_threshold",
 	[FDO_MC_R_DUP]		= "dup_egress",
+	[FDO_MC_R_XFRM]		= "xfrm_policy",
 };
 
 const char *fdo_mc_reason_name(enum fdo_mc_reason r)
@@ -127,7 +128,7 @@ int fdo_mc_chain_build(const struct fdo_mc_group *g, struct fdo_mc_node *out)
 	unsigned int i;
 
 	if (!g->in_use || g->iif_down || g->n_over || g->host ||
-	    !fdo_mc_dmac(&g->key, mac))
+	    g->blocked || !fdo_mc_dmac(&g->key, mac))
 		return 0;
 	for (i = 0; i < g->n && i < FDO_MC_MAX_LISTENERS; i++) {
 		if (g->l[i].flags & FDO_MC_LF_DOWN)
@@ -151,8 +152,8 @@ FDO_MC_EXPORT(fdo_mc_chain_build);
 /*
  * MFC -> listener set. @maxvif is exclusive, as in ip_mr_forward(); a vif
  * forwards when its threshold is below 255. Every egress vif must be an FDO
- * port, at most FDO_MC_MAX_LISTENERS may forward, and no threshold may
- * exceed 1 (the FE replicates without a per-member TTL compare), else the
+ * port, at most FDO_MC_MAX_LISTENERS may forward, and every threshold must
+ * be 1 (the FE replicates without a per-member TTL compare), else the
  * whole group stays in software. *iif is set as soon as the parent vif is known, so a
  * refused replace can still retire the old group.
  */
@@ -182,7 +183,7 @@ enum fdo_mc_reason fdo_mc_mfc_lower(const s32 *vif_ifindex, const u8 *vif_ok,
 			return FDO_MC_R_OIF;
 		if (*n == FDO_MC_MAX_LISTENERS)
 			return FDO_MC_R_LISTENERS;
-		if (ttls[v] > 1)
+		if (ttls[v] != 1)
 			return FDO_MC_R_TTL;
 		memset(&out[*n], 0, sizeof(out[*n]));
 		out[*n].oif = vif_ifindex[v];
@@ -193,10 +194,19 @@ enum fdo_mc_reason fdo_mc_mfc_lower(const s32 *vif_ifindex, const u8 *vif_ok,
 }
 FDO_MC_EXPORT(fdo_mc_mfc_lower);
 
+static bool fdo_mc_is_sg(const struct fdo_mc_key *k)
+{
+	return (k->kind == FDO_MC_IP4 || k->kind == FDO_MC_IP6) && !k->any_src;
+}
+
+/*
+ * The kernel finds a routed (S,G) entry by (S,G) alone and compares the
+ * ingress afterwards, so its iif is an attribute here, not part of the key.
+ */
 static bool fdo_mc_key_eq(const struct fdo_mc_key *a, const struct fdo_mc_key *b)
 {
 	return a->kind == b->kind && a->any_src == b->any_src &&
-	       a->vid == b->vid && a->iif == b->iif &&
+	       a->vid == b->vid && (a->iif == b->iif || fdo_mc_is_sg(a)) &&
 	       !memcmp(a->src, b->src, sizeof(a->src)) &&
 	       !memcmp(a->grp, b->grp, sizeof(a->grp));
 }
@@ -243,6 +253,7 @@ struct fdo_mc_snap {
 	struct fdo_mc_node c[FDO_MC_CHAIN_MAX];
 	int n;
 	int idx;
+	s32 iif;
 };
 
 static void fdo_mc_snap_begin(const struct fdo_mc_table *t, int idx,
@@ -250,6 +261,7 @@ static void fdo_mc_snap_begin(const struct fdo_mc_table *t, int idx,
 {
 	memset(s->c, 0, sizeof(s->c));
 	s->idx = idx;
+	s->iif = idx >= 0 ? t->g[idx].key.iif : 0;
 	s->n = idx >= 0 ? fdo_mc_chain_build(&t->g[idx], s->c) : 0;
 }
 
@@ -262,7 +274,8 @@ static bool fdo_mc_snap_end(struct fdo_mc_table *t, const struct fdo_mc_snap *s,
 
 	memset(c, 0, sizeof(c));
 	n = s->idx >= 0 ? fdo_mc_chain_build(&t->g[s->idx], c) : 0;
-	changed = n != s->n || memcmp(c, s->c, sizeof(c[0]) * n);
+	changed = n != s->n || memcmp(c, s->c, sizeof(c[0]) * n) ||
+		  (n && t->g[s->idx].key.iif != s->iif);
 	if (changed && s->idx >= 0 && t->g[s->idx].in_use)
 		t->g[s->idx].gen++;
 	if (changed && s->n)
@@ -359,13 +372,69 @@ void fdo_mc_del(struct fdo_mc_table *t, const struct fdo_mc_key *k,
 }
 FDO_MC_EXPORT(fdo_mc_del);
 
+/* (*,G) on every ingress: an in-place RPF change does not name the old one. */
+void fdo_mc_del_star(struct fdo_mc_table *t, const struct fdo_mc_key *k)
+{
+	struct fdo_mc_snap s;
+	int i;
+
+	for (i = 0; i < FDO_MC_MAX_GROUPS; i++) {
+		const struct fdo_mc_key *o = &t->g[i].key;
+
+		if (!t->g[i].in_use || !o->any_src || o->kind != k->kind ||
+		    memcmp(o->grp, k->grp, sizeof(o->grp)))
+			continue;
+		fdo_mc_snap_begin(t, i, &s);
+		fdo_mc_free(t, i);
+		fdo_mc_snap_end(t, &s, NULL);
+	}
+}
+FDO_MC_EXPORT(fdo_mc_del_star);
+
+static void fdo_mc_group_block(struct fdo_mc_group *g, s32 iif)
+{
+	memset(g->l, 0, sizeof(g->l));
+	g->n = 0;
+	g->key.iif = iif;
+	g->blocked = 1;
+}
+
+/*
+ * The key's traffic belongs to software. A routed (S,G) stays as a blocked
+ * entry until the kernel deletes it, so its streams never ride (*,G).
+ */
+static void fdo_mc_block(struct fdo_mc_table *t, const struct fdo_mc_key *k,
+			 struct fdo_mc_delta *d)
+{
+	struct fdo_mc_snap s;
+	int idx;
+
+	if (!fdo_mc_is_sg(k) || fdo_mc_key_admit(k)) {
+		fdo_mc_del(t, k, d);
+		return;
+	}
+	idx = fdo_mc_find(t, k);
+	fdo_mc_snap_begin(t, idx, &s);
+	if (idx < 0) {
+		idx = fdo_mc_alloc(t, k);
+		if (idx < 0) {
+			t->sg_lossy = 1;
+			fdo_mc_delta_none(d);
+			return;
+		}
+		s.idx = idx;
+	}
+	fdo_mc_group_block(&t->g[idx], k->iif);
+	fdo_mc_snap_end(t, &s, d);
+}
+
 /* Count a fallback and retire any group the key had: it goes to software. */
 void fdo_mc_refuse(struct fdo_mc_table *t, const struct fdo_mc_key *k,
 		   enum fdo_mc_reason r, struct fdo_mc_delta *d)
 {
 	if ((unsigned int)r < FDO_MC_R_NR)
 		t->refused[r]++;
-	fdo_mc_del(t, k, d);
+	fdo_mc_block(t, k, d);
 }
 FDO_MC_EXPORT(fdo_mc_refuse);
 
@@ -414,7 +483,7 @@ enum fdo_mc_reason fdo_mc_set_mtu(struct fdo_mc_table *t,
 	}
 	idx = fdo_mc_find(t, k);
 	if (!m) {
-		fdo_mc_del(t, k, d);
+		fdo_mc_block(t, k, d);
 		return FDO_MC_R_OK;
 	}
 	fdo_mc_snap_begin(t, idx, &s);
@@ -422,12 +491,16 @@ enum fdo_mc_reason fdo_mc_set_mtu(struct fdo_mc_table *t,
 		idx = fdo_mc_alloc(t, k);
 		if (idx < 0) {
 			t->refused[FDO_MC_R_TABLE_FULL]++;
+			if (fdo_mc_is_sg(k))
+				t->sg_lossy = 1;
 			fdo_mc_delta_none(d);
 			return FDO_MC_R_TABLE_FULL;
 		}
 		s.idx = idx;
 	}
 	g = &t->g[idx];
+	g->key.iif = k->iif;
+	g->blocked = 0;
 	memcpy(g->l, set, sizeof(g->l));
 	g->n = m;
 	g->n_over = 0;
@@ -618,13 +691,21 @@ unsigned int fdo_mc_port_remove(struct fdo_mc_table *t, s32 ifindex,
 			continue;
 		fdo_mc_snap_begin(t, i, &s);
 		if (g->key.iif == ifindex) {
-			fdo_mc_free(t, i);
-		} else {
+			/* The kernel keeps an (S,G) whose parent vif is gone. */
+			if (fdo_mc_is_sg(&g->key))
+				fdo_mc_group_block(g, 0);
+			else
+				fdo_mc_free(t, i);
+		} else if (!g->blocked) {
 			for (j = g->n; j-- > 0;)
 				if (g->l[j].oif == ifindex)
 					fdo_mc_lremove(g, g->l[j].oif, g->l[j].vid);
-			if (fdo_mc_group_empty(g))
-				fdo_mc_free(t, i);
+			if (fdo_mc_group_empty(g)) {
+				if (fdo_mc_is_sg(&g->key))
+					fdo_mc_group_block(g, g->key.iif);
+				else
+					fdo_mc_free(t, i);
+			}
 		}
 		changed += fdo_mc_snap_end(t, &s, NULL);
 	}
@@ -676,12 +757,17 @@ void fdo_mc_flush(struct fdo_mc_table *t, unsigned int kinds)
 	}
 	if (kinds & FDO_MC_KIND_BIT(FDO_MC_L2))
 		t->join_lossy = 0;
+	if ((kinds & FDO_MC_KIND_BIT(FDO_MC_IP4)) &&
+	    (kinds & FDO_MC_KIND_BIT(FDO_MC_IP6)))
+		t->sg_lossy = 0;
 }
 FDO_MC_EXPORT(fdo_mc_flush);
 
 /*
  * The group a routed stream (S, G, iif) rides: its (S,G) entry, else the
  * (*,G) entry on the same ingress, as ipmr_cache_find()/_any() resolve it.
+ * An (S,G) entry that is blocked or expects another ingress ends the lookup:
+ * the kernel drops or punts that stream and never consults (*,G) for it.
  */
 int fdo_mc_stream_group(const struct fdo_mc_table *t,
 			const struct fdo_mc_key *stream)
@@ -695,7 +781,10 @@ int fdo_mc_stream_group(const struct fdo_mc_table *t,
 	k.vid = 0;
 	idx = fdo_mc_find(t, &k);
 	if (idx >= 0)
-		return idx;
+		return t->g[idx].blocked || t->g[idx].key.iif != stream->iif ?
+		       -1 : idx;
+	if (t->sg_lossy)
+		return -1;
 	k.any_src = 1;
 	memset(k.src, 0, sizeof(k.src));
 	return fdo_mc_find(t, &k);

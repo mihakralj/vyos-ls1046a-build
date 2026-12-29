@@ -182,6 +182,7 @@ static void mutex_lock(struct mutex *lock)
 static void mutex_unlock(struct mutex *lock) { assert(!pthread_mutex_unlock(&lock->native)); }
 static unsigned long fdo_hw_get_enq_fe_off(void) { return current_enq_off; }
 static void fdo_flow_pppoe_flush(void) {}
+static void fdo_bridge_kick(void) {}
 void fdo_hw_offload_set_family(u8 port, u8 family);
 static bool test_bit(u8 port, const unsigned long *map) { return ingress_is_l2; }
 static bool fdo_hw_pppoe_offload_armed(void) { return pppoe_enabled; }

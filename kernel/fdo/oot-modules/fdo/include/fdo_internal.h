@@ -151,6 +151,7 @@ void fdo_hw_l2_fq_put(u32 fqid, int out_ifindex);
 int fdo_hw_l2_record_hits(u8 hw_port_id, const u8 *key, u64 fe_token,
 			   u64 *pkts, u64 *bytes_out);
 bool fdo_hw_port_is_l2(u8 hw_port_id);
+bool fdo_hw_port_ttl_punt(u8 hw_port_id);	/* takes the PCD lock */
 bool fdo_hw_irb_mixed_enabled(void);
 void fdo_hw_g4_pause_port(u8 hw_port_id);
 void fdo_hw_g4_resume_port(u8 hw_port_id);
@@ -543,6 +544,7 @@ int  fdo_hw_flow_query_stats(u32 hw_flow_id, u64 *packets, u64 *bytes);
 int  fdo_hw_egress_ceetm_event(struct net_device *dev, int ev, u32 fqid);
 bool fdo_hw_dev_has_soft_qdisc(u32 ifindex);
 bool fdo_hw_set_dev_soft_qdisc(u32 ifindex, bool soft);
+void fdo_hw_soft_qdisc_scan(bool begin);	/* rtnl held */
 
 /* ------------------------------------------------------------------------- */
 /* fdo_genl_attr.c — nla_policy tables shared across nested attribute sets    */
@@ -1525,6 +1527,7 @@ int  fdo_mc_init(void);
 void fdo_mc_exit(void);
 int  fdo_mc_dev_quiesce(u8 hw_port_id, int ifindex);	/* rtnl held */
 int  fdo_mc_policy_revoke(void);	/* takes rtnl; admission fenced */
+void fdo_mc_recheck(void);		/* any context: reconcile roots now */
 
 /* ------------------------------------------------------------------------- */
 /* fdo_neigh.c — netevent notifier for L2 nexthop updates                     */

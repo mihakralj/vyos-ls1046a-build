@@ -204,7 +204,8 @@ EXPORT_SYMBOL_GPL(fdo_tnl_xfrm_allows);
 bool fdo_tnl_net_xfrm_allows(const struct net *net, int dir)
 {
 #if IS_ENABLED(CONFIG_XFRM)
-	if (dir != XFRM_POLICY_IN && dir != XFRM_POLICY_OUT)
+	if (dir != XFRM_POLICY_IN && dir != XFRM_POLICY_OUT &&
+	    dir != XFRM_POLICY_FWD)
 		return false;
 	return fdo_tnl_xfrm_allows(READ_ONCE(net->xfrm.policy_count[dir]),
 				   READ_ONCE(net->xfrm.policy_default[dir]));
