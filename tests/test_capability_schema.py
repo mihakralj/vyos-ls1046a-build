@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -41,7 +42,8 @@ def test_fdo_and_vpp_mixed_board_validates():
             "insert_errors": 0,
             "delete_errors": 0,
         },
-        raw_fallbacks={"control-punt": 310, "packet-gate": 98, "unsupported": 4},
+        raw_fallbacks={"port-unengaged": 310, "admission-gate": 98,
+                       "unsupported-proto": 1, "unsupported-action": 3},
     )
     p_vpp = fc.build_vpp_port("eth4")
     p_sw = fc.build_kernel_sw_port("eth0", driver="fsl_dpa")
@@ -60,7 +62,7 @@ def test_fdo_and_vpp_mixed_board_validates():
     assert p_fdo["features"]["ipsec_esp"] == "active"
     assert p_fdo["features"]["vlan_qinq"] == "unsupported"
     assert p_fdo["fallback_reasons"] == {
-        "control_plane_punt": 310,
+        "policy_bypass": 310,
         "packet_gate_warmup": 98,
         "unsupported_feature": 4,
     }
@@ -68,6 +70,72 @@ def test_fdo_and_vpp_mixed_board_validates():
     assert p_vpp["max_offload_mtu"] == 1766
     assert p_sw["owner"] == "kernel-sw"
     assert all(v == "unsupported" for v in p_sw["features"].values())
+
+
+def _spec_fallback_keys():
+    text = (REPO_ROOT / "kernel/fdo/uapi/fdo.yaml").read_text()
+    block = text.split("name-prefix: fdo-fallback-attr-", 1)[1].split("name-prefix:", 1)[0]
+    # The next attribute set's own "name:" line sits at a lower indent.
+    return set(re.findall(r"^      - name: (\S+)$", block, re.M))
+
+
+def test_fallback_map_covers_the_netlink_spec():
+    keys = _spec_fallback_keys()
+    assert "admission-gate" in keys and len(keys) == 8
+    assert set(fc.FDO_FALLBACK_MAP) == keys
+    assert set(fc.FDO_FALLBACK_MAP.values()) <= set(fc.VALID_FALLBACK_REASONS)
+    telemetry = (REPO_ROOT / "board/scripts/frontier-telemetry.py").read_text()
+    block = telemetry.split("FDO_FALLBACK_REASONS: dict[str, str] = {", 1)[1].split("}", 1)[0]
+    assert dict(re.findall(r'"([\w-]+)": "(\w+)"', block)) == fc.FDO_FALLBACK_MAP
+
+
+def _run_probe(monkeypatch, capsys, *, loaded, info, stats):
+    script = REPO_ROOT / "board/scripts/fdo-check"
+    source = script.read_text().split("exec python3 -I -c '\n", 1)[1].split("\n' \"$0\"", 1)[0]
+    dirs = {"/sys/class/net/eth3"} | ({"/sys/module/fdo"} if loaded else set())
+    monkeypatch.setitem(sys.modules, "frontier_capability", fc)
+    monkeypatch.setattr(sys, "argv", ["python3", str(script)])
+    monkeypatch.setattr(os, "access", lambda *_: True)
+    monkeypatch.setattr(os.path, "isdir", lambda _: False)
+    monkeypatch.setattr(Path, "is_dir", lambda path: str(path) in dirs)
+    monkeypatch.setattr(Path, "is_file", lambda _: False)
+
+    def run(args, **_kwargs):
+        if args[0].endswith("vyatta-op-cmd-wrapper"):
+            return subprocess.CompletedProcess(args, 0, "set interfaces ethernet eth3 offload ipv4\n", "")
+        if args[0].endswith("ynl"):
+            assert loaded
+            reply = info if "get-info" in args else stats
+            return subprocess.CompletedProcess(args, 0 if reply is not None else 1, json.dumps(reply), "")
+        return subprocess.CompletedProcess(args, 3, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    exec(compile(source, "<fdo-check>", "exec"), {})
+    doc = json.loads(capsys.readouterr().out)
+    assert fc.validate_capability_document(doc) == []
+    return doc["backend"], doc["ports"][0]
+
+
+def test_probe_reports_live_counters_and_state(monkeypatch, capsys):
+    info = {"info": {"ucode-family": 210, "ucode-major": 10, "ucode-minor": 1, "num-flows": 7,
+                     "max-flows": 100, "fallback": {"admission-gate": 5, "hw-error": 0}}}
+    stats = [{"ifname": "eth3", "hw-rx-packets": 40, "hw-tx-packets": 2,
+              "hw-rx-bytes": 4000, "hw-tx-bytes": 200}]
+    backend, port = _run_probe(monkeypatch, capsys, loaded=True, info=info, stats=stats)
+    assert backend["state"] == "active" and backend["flows"] == {"active": 7, "max": 100}
+    assert backend["fallback_reasons"] == {"packet_gate_warmup": 5}
+    assert backend["firmware"] == "fman-ucode-210.10.1"
+    assert port["state"] == "active"
+    assert (port["counters"]["hw_packets"], port["counters"]["hw_bytes"]) == (42, 4200)
+
+    for kwargs, reason in (
+        ({"loaded": False, "info": None, "stats": None}, "fdo-module-not-loaded"),
+        ({"loaded": True, "info": None, "stats": None}, "fdo-telemetry-unavailable"),
+        ({"loaded": True, "info": info, "stats": []}, "port-not-registered-with-fdo"),
+    ):
+        backend, port = _run_probe(monkeypatch, capsys, **kwargs)
+        assert (port["state"], port["degraded_reason"]) == ("degraded", reason)
+        assert "active" not in port["features"].values()
 
 
 def test_degraded_without_reason_fails_validation():

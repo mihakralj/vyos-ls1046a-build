@@ -132,10 +132,14 @@ def validate_record(
         status = str(entry.get("status") or "").upper()
         if status != "PASS":
             errors.append(f"Gate '{gate}' is not PASS (status={status or 'EMPTY'})")
-        if not str(entry.get("summary") or "").strip():
-            errors.append(f"Gate '{gate}' missing non-empty summary")
+        for field in ("command", "summary", "evidence_ref"):
+            if not str(entry.get(field) or "").strip():
+                errors.append(f"Gate '{gate}' missing non-empty {field}")
 
     a5 = record.get("a5_smoketests") or {}
+    passed = a5.get("passed")
+    if not isinstance(passed, int) or isinstance(passed, bool) or passed <= 0:
+        errors.append(f"a5_smoketests.passed must be a positive count (got {passed!r})")
     unreviewed = a5.get("failed_unreviewed") or []
     if unreviewed:
         errors.append(

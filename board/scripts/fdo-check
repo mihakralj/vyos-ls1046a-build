@@ -67,6 +67,23 @@ vpp_running = subprocess.run(
     capture_output=True, check=False, timeout=5,
 ).returncode == 0
 
+def ynl(*args):
+    # Needs CAP_NET_ADMIN; None means the counters could not be read.
+    try:
+        res = subprocess.run(["/usr/local/bin/ynl", "--family", "fdo", *args, "--output-json"],
+                             capture_output=True, text=True, check=False, timeout=5)
+        return json.loads(res.stdout) if res.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+fdo_loaded = Path("/sys/module/fdo").is_dir()
+info = stats = None
+if fdo_loaded:
+    info = ynl("--do", "get-info")
+    stats = ynl("--dump", "get-port-stats")
+info = (info or {}).get("info")
+port_stats = {s.get("ifname"): s for s in stats or []}
+
 ver = "?"
 vp = Path("/sys/module/fdo/version")
 if vp.is_file():
@@ -81,8 +98,22 @@ for dev in ("eth0", "eth1", "eth2", "eth3", "eth4"):
         if re.search(rf"^set interfaces ethernet {dev} offload {fam}$", cfg, re.M):
             fams.append(fam)
     vpp_owned = bool(re.search(rf"^set vpp settings interface {dev}\b", cfg, re.M))
+    st = port_stats.get(dev, {})
+    degraded = None
+    if fams and not vpp_owned:
+        if not fdo_loaded:
+            degraded = "fdo-module-not-loaded"
+        elif stats is None:
+            degraded = "fdo-telemetry-unavailable"
+        elif not st:
+            degraded = "port-not-registered-with-fdo"
     ports.append(fc.build_fdo_port(
         dev,
+        counters={
+            "hw_packets": st.get("hw-rx-packets", 0) + st.get("hw-tx-packets", 0),
+            "hw_bytes": st.get("hw-rx-bytes", 0) + st.get("hw-tx-bytes", 0),
+        },
+        degraded_reason=degraded,
         families=fams,
         killswitches=ks,
         vpp_owned=vpp_owned,
@@ -95,8 +126,11 @@ doc = fc.build_capability_document(
     backend_id="fdo-dpaa1",
     driver="fdo",
     version=ver,
-    firmware="fman-ucode-210.10.1",
-    backend_state="active" if Path("/sys/module/fdo").is_dir() else "idle",
+    firmware="fman-ucode-{ucode-family}.{ucode-major}.{ucode-minor}".format(**info) if info else "unknown",
+    backend_state=("active" if info else "degraded") if fdo_loaded else "idle",
+    degraded_reason="fdo-telemetry-unavailable" if fdo_loaded and not info else None,
+    flows={"active": info["num-flows"], "max": info["max-flows"]} if info else None,
+    raw_fallbacks=info.get("fallback", {}) if info else None,
     ports=ports,
 )
 errs = fc.validate_capability_document(doc)

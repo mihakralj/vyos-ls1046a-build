@@ -71,6 +71,8 @@ FDO behavior does not change; `fdo.ko` and `fdo-check` map onto this schema with
 }
 ```
 
+`backend` may also carry two optional objects for counters that a backend keeps globally rather than per port: `flows` (`active`, `max`) and `fallback_reasons` (the canonical reason keys below). `fdo-dpaa1` reports both there; its per-port `hw_flows_*` and fallback counters stay zero.
+
 ## Enumerated states and fallback reasons
 
 ### Feature / port states

@@ -800,12 +800,6 @@ cp board/scripts/10-lp5812-monoledd.rules "$CHROOT/etc/udev/rules.d/10-lp5812-mo
 ### service was deleted to eliminate the systemd-ordering race over
 ### /sys/.../pwm1 between fan-pid and the notify chirp.
 
-### FQ qdisc for BBR pacing on 10G SFP+ interfaces
-cp board/scripts/fman-fq-qdisc "$CHROOT/usr/local/bin/fman-fq-qdisc"
-chmod +x "$CHROOT/usr/local/bin/fman-fq-qdisc"
-cp board/systemd/fman-fq-qdisc.service "$CHROOT/etc/systemd/system/fman-fq-qdisc.service"
-cp board/systemd/fman-fq-qdisc.tmpfiles "$CHROOT/usr/lib/tmpfiles.d/fman-fq-qdisc.conf"
-
 ### SFP TX_DISABLE handling: FDO reuses mainline phylink's SFP
 ### state machine (sfp_state_machine() drives TX_DISABLE via gpiod) — no
 ### legacy SDK-only helper script is needed any more. The previous

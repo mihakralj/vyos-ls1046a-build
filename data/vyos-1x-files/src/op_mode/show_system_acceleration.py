@@ -230,6 +230,11 @@ def format_summary(doc: Mapping[str, Any]) -> str:
     ]
     if backend.get("degraded_reason"):
         lines.append(f"Degraded:       {backend['degraded_reason']}")
+    if backend.get("flows"):
+        lines.append(f"HW flows:       {backend['flows'].get('active', 0)}/{backend['flows'].get('max', 0)}")
+    if backend.get("fallback_reasons"):
+        fb = backend["fallback_reasons"]
+        lines.append("Fallback:       " + ", ".join(f"{k}={fb[k]}" for k in sorted(fb)))
 
     ports = doc.get("ports", [])
     if not ports:
@@ -246,13 +251,19 @@ def format_summary(doc: Mapping[str, Any]) -> str:
     )
     for port in ports:
         c = port.get("counters", {})
-        flows = f"{c.get('hw_flows_active', 0)}/{c.get('hw_flows_max', 0)}"
+        # "-": the backend counts this only as a whole (shown above)
+        flows = "-"
+        if c.get("hw_flows_max"):
+            flows = f"{c.get('hw_flows_active', 0)}/{c['hw_flows_max']}"
+        fallback = c.get("sw_fallback_packets") or ("-" if "fallback_reasons" in backend else 0)
         errs = f"{c.get('insert_errors', 0)}/{c.get('delete_errors', 0)}"
         lines.append(
             f"{port['ifname']:<10} {port['owner']:<12} {port['state']:<10} "
             f"{flows:<12} {c.get('hw_packets', 0):<12} "
-            f"{c.get('sw_fallback_packets', 0):<12} {errs}"
+            f"{fallback:<12} {errs}"
         )
+        if port.get("degraded_reason"):
+            lines.append(f"  degraded: {port['degraded_reason']}")
         fb = port.get("fallback_reasons", {})
         if fb:
             reasons = ", ".join(f"{k}={fb[k]}" for k in sorted(fb))

@@ -72,29 +72,17 @@ REQUIRED_COUNTER_KEYS = (
     "delete_errors",
 )
 
-# Mapping from FDO YNL/sysfs fallback counter names to canonical P2 reason keys.
+# FDO YNL get-info fallback counter (kernel/fdo/uapi/fdo.yaml) to canonical P2
+# reason. board/scripts/frontier-telemetry.py carries the same map.
 FDO_FALLBACK_MAP: Dict[str, str] = {
-    "control-punt": "control_plane_punt",
-    "control_punt": "control_plane_punt",
-    "packet-gate": "packet_gate_warmup",
-    "packet_gate": "packet_gate_warmup",
-    "unsupported": "unsupported_feature",
+    "admission-gate": "packet_gate_warmup",
+    "policy-fenced": "policy_bypass",
+    "unsupported-proto": "unsupported_feature",
     "unsupported-action": "unsupported_feature",
-    "unsupported_action": "unsupported_feature",
-    "mtu-exceeded": "mtu_or_frag",
-    "mtu_exceeded": "mtu_or_frag",
-    "frag-guard": "mtu_or_frag",
-    "frag_guard": "mtu_or_frag",
-    "table-full": "table_full",
-    "table_full": "table_full",
+    "neigh-unresolved": "backend_fault",
+    "port-unengaged": "policy_bypass",
     "max-flows": "table_full",
-    "max_flows": "table_full",
-    "policy-bypass": "policy_bypass",
-    "policy_bypass": "policy_bypass",
-    "killswitch": "policy_bypass",
     "hw-error": "backend_fault",
-    "hw_error": "backend_fault",
-    "unresolved": "backend_fault",
 }
 
 
@@ -165,6 +153,8 @@ def build_fdo_port(
             return "unsupported"
         if blocked_reason:
             return "blocked"
+        if degraded_reason:
+            return "degraded"
         if ks_key is not None and not ks.get(ks_key, True):
             return "idle"
         if not engaged:
@@ -278,6 +268,8 @@ def build_capability_document(
     backend_state: str,
     ports: Sequence[Mapping[str, Any]],
     degraded_reason: Optional[str] = None,
+    flows: Optional[Mapping[str, int]] = None,
+    raw_fallbacks: Optional[Mapping[str, int]] = None,
 ) -> Dict[str, Any]:
     """Assemble a complete T-FR-P2 capability JSON document."""
     backend: Dict[str, Any] = {
@@ -289,6 +281,11 @@ def build_capability_document(
     }
     if degraded_reason:
         backend["degraded_reason"] = degraded_reason
+    # FDO counts flows and fallbacks per backend, not per port.
+    if flows is not None:
+        backend["flows"] = {k: int(flows.get(k, 0)) for k in ("active", "max")}
+    if raw_fallbacks is not None:
+        backend["fallback_reasons"] = map_fdo_fallback_reasons(raw_fallbacks)
     return {
         "schema_version": SCHEMA_VERSION,
         "board_id": board_id,
@@ -322,6 +319,12 @@ def validate_capability_document(doc: Mapping[str, Any]) -> List[str]:
         for req in ("driver", "version", "firmware"):
             if not isinstance(backend.get(req), str):
                 errors.append(f"backend.{req} must be a string")
+        for opt, keys in (("flows", ("active", "max")), ("fallback_reasons", VALID_FALLBACK_REASONS)):
+            for ck, val in (backend.get(opt) or {}).items():
+                if ck not in keys:
+                    errors.append(f"backend.{opt} has unknown key {ck!r}")
+                if not isinstance(val, int) or isinstance(val, bool) or val < 0:
+                    errors.append(f"backend.{opt}.{ck} must be a non-negative int, got {val!r}")
 
     ports = doc.get("ports")
     if not isinstance(ports, list):

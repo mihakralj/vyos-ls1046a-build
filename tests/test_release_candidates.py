@@ -82,7 +82,7 @@ def _write_candidate(directory, channel, secret, *, kunit=False):
         "rig": "test rig",
         "boot_type": "cold",
         "gates": {
-            gate: {"status": "PASS", "summary": "passed"}
+            gate: {"status": "PASS", "command": "run", "summary": "passed", "evidence_ref": "log"}
             for gate in (
                 "fdo-check",
                 "offload-quick",
@@ -93,7 +93,7 @@ def _write_candidate(directory, channel, secret, *, kunit=False):
                 "G1-lead-gate",
             )
         },
-        "a5_smoketests": {"failed_unreviewed": [], "expected_failures": []},
+        "a5_smoketests": {"passed": 1, "failed_unreviewed": [], "expected_failures": []},
     }
     qualification_path = directory.parent / f"{channel}-qualification.json"
     qualification_path.write_text(json.dumps(qualification))

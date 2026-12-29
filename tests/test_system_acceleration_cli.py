@@ -79,7 +79,7 @@ def test_summary_capabilities_and_json_render(monkeypatch, capsys):
             "insert_errors": 0,
             "delete_errors": 0,
         },
-        raw_fallbacks={"frag-guard": 12},
+        raw_fallbacks={"admission-gate": 12},
     )
     doc = cap.build_capability_document(
         board_id="ls1046a-mono",
@@ -99,7 +99,7 @@ def test_summary_capabilities_and_json_render(monkeypatch, capsys):
     assert "Backend:        fdo-dpaa1" in summary
     assert "eth3" in summary
     assert "42/65536" in summary
-    assert "mtu_or_frag=12" in summary
+    assert "packet_gate_warmup=12" in summary
 
     assert script.main(["--action=capabilities"]) == 0
     capabilities = capsys.readouterr().out
