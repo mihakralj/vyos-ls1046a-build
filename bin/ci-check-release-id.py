@@ -36,7 +36,8 @@ def github_json(arguments: list[str]) -> Any:
         },
     )
     try:
-        with urlopen(request, timeout=30) as response:
+        # The host is fixed above, so no file:// or other address can be opened.
+        with urlopen(request, timeout=30) as response:  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
             body = response.read().decode("utf-8")
     except HTTPError as exc:
         if exc.code == 404:
