@@ -850,7 +850,7 @@ int mlkem768_decaps(u8 ss[MLKEM768_SS_SIZE], const u8 ct[MLKEM768_CT_SIZE],
 	memzero_explicit(&ctx, sizeof(ctx));
 
 	/* mask = 0xff when neq == 0 (ct matched), 0x00 otherwise; branch-free */
-	mask = (u8)(((neq | -neq) >> (BITS_PER_LONG - 1)) - 1UL);
+	mask = (u8)(((neq | (0UL - neq)) >> (BITS_PER_LONG - 1)) - 1UL);
 	OPTIMIZER_HIDE_VAR(mask);
 	for (i = 0; i < MLKEM768_SS_SIZE; i++)
 		ss[i] ^= mask & (ss[i] ^ ws->kr[i]);
