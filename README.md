@@ -200,12 +200,20 @@ python3 bin/ci-prepare-release.py \
   --trixie-scan-artifact-id <scan-artifact-id> \
   --trixie-commit <full-sha> \
   --trixie-qualification work/qual/trixie.qual.json \
+  --notes release-candidates/2026.12.20-1957.md \
   --output-dir work/promotion-plan
 ```
 
+Write the release notes first, in `release-candidates/<release_id>.md`: every
+user-visible change since the previous release, under `## Highlights` (short
+bullets, up to 1024 characters) and `## What's New in This Build`, optionally
+followed by `## Upstream Changes`. They become the top of the release page, the
+images and checksums follow, and Discord shows the Highlights. Nothing is
+published without them.
+
 After validation, save the JSON report as
-`release-candidates/<release_id>.json` and merge that immutable report to
-`main` with the corresponding rolling source. The shadow job
+`release-candidates/<release_id>.json` and merge that immutable report and the
+notes to `main` with the corresponding rolling source. The shadow job
 checks the report against both channel source commits and rejects changes to
 build inputs made after either ISO was built. Later changes to docs, tests,
 the bench harness (`bin/qual-*`, `bin/testrig-*`) and CI or release tooling
