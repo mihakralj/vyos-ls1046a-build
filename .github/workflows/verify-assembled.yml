@@ -23,7 +23,7 @@ name: Pre-compile assembled source verification
 # Results appear in:
 #   1. Actions Run "Summary" tab ($GITHUB_STEP_SUMMARY)
 #   2. GitHub Security -> Code scanning tab (per-sensor SARIF uploads)
-#   3. SonarQube Cloud dashboard (https://sonarqube.us/dashboard?id=mihakralj_vyos-ls1046a-build)
+#   3. SonarQube Cloud dashboard (sonarqube.us, project vars.SONAR_PROJECT_KEY)
 #   4. Downloadable `verify-report-*` workflow artifact & Discord CI channel
 
 on:
@@ -63,6 +63,9 @@ permissions:
   contents: read
 
 env:
+  # Repository variables override these after a SonarQube project move.
+  SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION || 'mihakralj' }}
+  SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY || 'mihakralj_vyos-ls1046a-build' }}
   SONAR_REQUESTED: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) }}
 
 concurrency:
@@ -397,7 +400,7 @@ jobs:
             tests/fdo_hw_disengage.py tests/fdo_telemetry.py tests/test_hardware_diagnostics.py \
             tests/test_mcp_error_handling.py tests/test_ci_sonar_gate.py tests/test_ci_sonar_badges.py \
             tests/test_ci_coderabbit_install.py tests/test_ci_coderabbit_review.py \
-            tests/test_ci_coverage_report.py tests/test_ci_codacy_report.py tests/test_ci_scanner_notification.py tests/test_ci_scanner_health.py \
+            tests/test_ci_coverage_report.py tests/test_ci_codacy_report.py tests/test_ci_scanner_notification.py tests/test_ci_scanner_health.py tests/test_repo_move.py \
             tests/test_factory_ssh.py tests/test_dco_check.py tests/test_release_stamp.py
           "$python" -m coverage run -m pytest -c /dev/null --rootdir="$PWD" \
             --noconftest -p no:cacheprovider -o "pythonpath=$PWD/data/vyos-1x-files/python" \
@@ -425,8 +428,8 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9
         with:
           args: >
-            -Dsonar.organization=${{ steps.sonar_auth.outputs.organization || 'mihakralj' }}
-            -Dsonar.projectKey=${{ steps.sonar_auth.outputs.project-key || 'mihakralj_vyos-ls1046a-build' }}
+            -Dsonar.organization=${{ steps.sonar_auth.outputs.organization || env.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ steps.sonar_auth.outputs.project-key || env.SONAR_PROJECT_KEY }}
             -Dsonar.sources=bin,board,data/hooks,data/vyos-1x-files,kernel/common/files,kernel/common/scripts,kernel/fdo/oot-modules/fdo,work/sonar-staged
             -Dsonar.cfamily.compile-commands=work/sonar-staged/compile_commands.json
             -Dsonar.scanner.metadataFilePath=${{ runner.temp }}/sonar-${{ github.run_id }}-${{ github.run_attempt }}.txt
@@ -453,7 +456,7 @@ jobs:
           {
             echo ""
             echo "> [!WARNING]"
-            echo "> **SonarQube Cloud CI scan failed** (auth=\`${AUTH_OUTCOME}\`, scan=\`${SCAN_OUTCOME}\`). Verify Secretless Analysis is enabled in Organization Settings and **Automatic Analysis is turned OFF** under \`Project -> Administration -> Analysis Method\` on https://sonarqube.us/project/analysis_method?id=mihakralj_vyos-ls1046a-build."
+            echo "> **SonarQube Cloud CI scan failed** (auth=\`${AUTH_OUTCOME}\`, scan=\`${SCAN_OUTCOME}\`). Verify Secretless Analysis is enabled in Organization Settings and **Automatic Analysis is turned OFF** under \`Project -> Administration -> Analysis Method\` on https://sonarqube.us/project/analysis_method?id=${SONAR_PROJECT_KEY}."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload SARIF to GitHub Security -> Code Scanning
@@ -488,7 +491,7 @@ jobs:
     name: Codacy uploads (advisory)
     needs: verify
     if: >-
-      !cancelled() && github.repository == 'mihakralj/vyos-ls1046a-build' &&
+      !cancelled() && !github.event.repository.fork &&
       github.ref == 'refs/heads/main' && needs.verify.outputs.codacy-ready == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -704,7 +707,7 @@ jobs:
           run_url = f"https://github.com/{repo}/actions/runs/{run_id}"
           commit_url = f"https://github.com/{repo}/commit/{sha}"
           security_url = f"https://github.com/{repo}/security/code-scanning"
-          sonar_url = "https://sonarqube.us/dashboard?id=mihakralj_vyos-ls1046a-build"
+          sonar_url = "https://sonarqube.us/dashboard?id=" + os.environ["SONAR_PROJECT_KEY"]
           semgrep_query = urllib.parse.urlencode({"repo": repo, "ref": f"refs/heads/{ref_name}"})
           semgrep_url = f"https://semgrep.dev/orgs/vyos-ls1046a/findings?{semgrep_query}"
           dashboards_value = f"[Code Scanning]({security_url}) · [SonarQube US]({sonar_url}) · [Semgrep Cloud]({semgrep_url}) · [Run #{run_number}]({run_url})"
@@ -1043,7 +1046,7 @@ jobs:
           fi
           HTTP_CODE=$(curl --proto '=https' --tlsv1.2 -sS -o /tmp/discord-resp.txt -w '%{http_code}' -X POST \
             -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
-            -H "User-Agent: DiscordBot (https://github.com/mihakralj/vyos-ls1046a-build, 1.0)" \
+            -H "User-Agent: DiscordBot (https://github.com/${GITHUB_REPOSITORY}, 1.0)" \
             "${BODY[@]}" \
             "https://discord.com/api/v10/channels/1519025519327318239/messages")
           if [[ "${HTTP_CODE}" -lt 200 || "${HTTP_CODE}" -ge 300 ]]; then

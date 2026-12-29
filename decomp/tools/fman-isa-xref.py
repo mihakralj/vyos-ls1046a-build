@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Full field-level decode: parse bit-layout per instruction row, extract
 actual operand values from each matched word (not just the mnemonic)."""
-import re, struct, sys, html as htmlmod
+import os, re, struct, sys, html as htmlmod
 
-HTML = "/mnt/builds/vyos-ls1046a-build/arch/fman-instruction-table.html"
+HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../arch/fman-instruction-table.html")
 BLOB = "/tmp/kilo/fman-ucode-mtd3.bin"
 
 def load_words(path):

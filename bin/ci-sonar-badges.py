@@ -16,12 +16,13 @@ Usage: ci-sonar-badges.py release|scan
 """
 
 import json
+import os
 from pathlib import Path
 import sys
 import urllib.parse
 import urllib.request
 
-PROJECT = "mihakralj_vyos-ls1046a-build"
+PROJECT = os.environ.get("SONAR_PROJECT_KEY") or "mihakralj_vyos-ls1046a-build"
 BASE = "https://sonarqube.us"
 DASHBOARD = f"{BASE}/dashboard?id={PROJECT}"
 METRICS = (

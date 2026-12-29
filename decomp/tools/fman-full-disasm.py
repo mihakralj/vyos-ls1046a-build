@@ -15,7 +15,7 @@ import re
 import struct
 import sys
 
-DEFAULT_HTML = "/mnt/builds/vyos-ls1046a-build/arch/fman-instruction-table.html"
+DEFAULT_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../arch/fman-instruction-table.html")
 DEFAULT_BLOB = "/tmp/kilo/fman-ucode-mtd3.bin"
 
 # Register symbolic aliases

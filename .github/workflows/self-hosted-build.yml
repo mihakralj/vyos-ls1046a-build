@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       BUILD_BY:
-        description: 'Builder identifier (auto: mihakralj@users.noreply.github.com)'
+        description: 'Builder identifier (auto: <repository owner>@users.noreply.github.com)'
         default: ''
       build_version:
         description: 'Build version, or a reserved shared UTC stamp YYYY.MM.DD-HHMM for an unpublished rolling/trixie pair'
