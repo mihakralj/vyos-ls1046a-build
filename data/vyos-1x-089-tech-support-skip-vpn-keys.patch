@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS maintainers <maintainers@vyos.io>
+Subject: [PATCH] op-mode: keep VPN private state out of tech-support archives
+
+generate tech-support archive tars /opt/vyatta/etc/config whole.
+vpn tailscale keeps the node private key in /config/tailscale and
+vpn headscale keeps the server keys in /config/headscale, so a support
+bundle would leak them. Skip both directories.
+---
+diff --git a/src/op_mode/generate_tech-support_archive.py b/src/op_mode/generate_tech-support_archive.py
+index 583a7e418..184d1cdc2 100755
+--- a/src/op_mode/generate_tech-support_archive.py
++++ b/src/op_mode/generate_tech-support_archive.py
+@@ -48,6 +48,15 @@ EXCLUDED_ARCHIVE_EXT = ('.iso', '.gz', '.tar', '.zip')
+ # Nested mount points are not archived (see __make_tar_filter), except for
+ # these small tmpfs which do hold information we need
+ ARCHIVED_MOUNT_POINTS = ('/etc/cni/net.d',)
++# Private VPN keys and runtime API/TLS/auth secrets never leave the router
++EXCLUDED_PRIVATE_DIRS = (
++    'opt/vyatta/etc/config/tailscale', 'opt/vyatta/etc/config/headscale',
++    'run/vyos-headscale/tls.key',
++    'run/http-api-state',
++    'run/tailscale',
++    'var/lib/tailscale',
++    'var/lib/headscale',
++)
+ 
+ vyos_op_scripts_dir = directories['op_mode']
+ 
+@@ -154,6 +163,11 @@ def __generate_archived_files(location_path: str) -> None:
+                 if basename == 'messages' or basename.startswith('messages.'):
+                     return None
+ 
++            if name in EXCLUDED_PRIVATE_DIRS or name.startswith(
++                tuple(f'{path}/' for path in EXCLUDED_PRIVATE_DIRS)
++            ):
++                return None
++
+             # /tmp, /home: exclude previous tech-support archives and temporary archive directories
+             if name.startswith(('tmp/', 'home/')):
+                 if ARCHIVE_PATTERN in name or basename.startswith(ARCHIVE_TMP_DIR_PATTERN):

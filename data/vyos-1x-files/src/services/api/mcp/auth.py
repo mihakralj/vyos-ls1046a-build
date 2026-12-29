@@ -1,51 +1,59 @@
-from fastapi import Request, HTTPException, status
+import hmac
+
+from fastapi import HTTPException, Request, status
+
 from ..session import SessionState
 
+
 def check_auth(key_list, key):
-    for api_key in key_list:
-        if api_key.get("key") == key:
-            return api_key.get("id")
-    return None
+    # Constant-time comparison; iterate over all keys without early exit.
+    key = key.encode('utf-8', 'surrogatepass')
+    key_id = None
+    for api_key in key_list or []:
+        candidate = api_key.get('key')
+        if candidate and hmac.compare_digest(candidate.encode('utf-8'), key):
+            key_id = api_key.get('id')
+    return key_id
+
+
+def _bearer_identity(request, token):
+    from ..graphql.libs.token_auth import get_user_context
+    from ..rest.libs import token_auth as rest_token_auth
+
+    key_id = rest_token_auth.verify_token(token)
+    if key_id is not None:
+        valid_ids = {k.get('id') for k in (SessionState().keys or [])
+                     if isinstance(k, dict)}
+        if key_id in valid_ids:
+            return key_id
+    verify_oidc = getattr(rest_token_auth, 'verify_oidc_token', None)
+    if verify_oidc is not None:
+        oidc_sub = verify_oidc(token)
+        if oidc_sub:
+            return oidc_sub
+    return get_user_context(request).get('user')
+
 
 async def mcp_auth(request: Request):
     """
-    Dependency to authenticate MCP requests via apikey.
-    Checks the 'apikey' header or query parameter, or 'Authorization: Bearer' token.
-    Throws 401 if unauthorized, otherwise returns the session identity.
+    Authenticate an MCP request from its 'Authorization: Bearer' token or its
+    'apikey' header. Query parameters are not accepted: they end up in logs.
+    Returns the session identity, or raises 401.
     """
-    session = SessionState()
-    
-    # Check for Bearer token
-    auth_header = request.headers.get("Authorization")
-    if auth_header and auth_header.lower().startswith("bearer "):
-        from ..graphql.libs.token_auth import get_user_context
-        # Use existing logic from graphql token_auth to fetch context which includes verifying the JWT
+    scheme, _, token = (request.headers.get('Authorization') or '').partition(' ')
+    token = token.strip()
+    if scheme.lower() == 'bearer' and token:
         try:
-            # We construct a fake request object with headers that get_user_context expects
-            user, error = get_user_context(request)
-            if error:
-                 raise HTTPException(
-                     status_code=status.HTTP_401_UNAUTHORIZED,
-                     detail=error
-                 )
-            if user:
-               return user
-        except Exception as e:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=str(e)
-            ) from e
+            identity = _bearer_identity(request, token)
+        except Exception:  # noqa: BLE001
+            identity = None
+    else:
+        api_key = request.headers.get('apikey')
+        identity = check_auth(SessionState().keys, api_key) if api_key else None
 
-    # Check for API key in headers or query parameters
-    api_key = request.headers.get("apikey") or request.query_params.get("apikey")
-    
-    if api_key:
-        api_keys = session.keys
-        key_id = check_auth(api_keys, api_key)
-        if key_id:
-            return key_id
-            
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Invalid or missing authentication credentials"
-    )
+    if not identity:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail='Invalid or missing authentication credentials'
+        )
+    return identity

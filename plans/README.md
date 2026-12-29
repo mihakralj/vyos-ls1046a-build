@@ -19,7 +19,7 @@ Live planning, operational, and reference documents for VyOS Frontier on the LS1
 | [`FDO-IPSEC-OFFLOAD-PLAN.md`](FDO-IPSEC-OFFLOAD-PLAN.md) | IPsec ESP acceleration via CAAM (`T-M6-4`): Tier 1 kernel crypto verification and Tier 2 FMan-to-CAAM fast-path staging. |
 | [`FDO-WIREGUARD-FASTPATH-PLAN.md`](FDO-WIREGUARD-FASTPATH-PLAN.md) | Active WireGuard fast-path plan (WGFP): remaining software-path checks, zero-skb stages P2b-2 through P5, and kill criteria. |
 | [`FDO-WIREGUARD-ACCELERATION-RESEARCH.md`](FDO-WIREGUARD-ACCELERATION-RESEARCH.md) | WireGuard acceleration research on Cortex-A72 and DPAA1: why ChaCha20-Poly1305 bypasses CAAM in favor of ARM64 NEON SIMD plus zero-skb forwarding. |
-| [`TAILSCALE-HEADSCALE-WGFP-PLAN.md`](TAILSCALE-HEADSCALE-WGFP-PLAN.md) | Tailscale (kernel WireGuard mode paired with WGFP) and Headscale control-server integration plan. |
+| [`TAILSCALE-HEADSCALE-WGFP-PLAN.md`](TAILSCALE-HEADSCALE-WGFP-PLAN.md) | Pinned, dormant stock packages first; independent client and server delivery on both channels. Co-location, kernel WireGuard and opt-in WGFP have separate gates. |
 | [`FDO-SILICON-TELEMETRY-PLAN.md`](FDO-SILICON-TELEMETRY-PLAN.md) | Silicon-native telemetry: IPFIX flow accounting from hardware ehash counters and sFlow sampling boundaries. |
 | [`FDO-SURICATA-OFFLOAD-PLAN.md`](FDO-SURICATA-OFFLOAD-PLAN.md) | Suricata IDS inspection paired with conditional FDO flow offload approval, revocation, and fail-safe bypass rules. |
 | [`CC-ACL-OFFLOAD-PLAN.md`](CC-ACL-OFFLOAD-PLAN.md) | Static ACL / ntuple / `tc-flower` hardware backend: settled ehash ntuple facts (`0194`) and open Phase 2 drop-ACL work. |
@@ -54,7 +54,9 @@ Live planning, operational, and reference documents for VyOS Frontier on the LS1
 | [`TA-2026-07-18-002-patch-architecture.md`](TA-2026-07-18-002-patch-architecture.md) | Kernel patch architecture: three-layer audit, persistent canonical branch, risk tiers, and §17 compile/KUnit tripwires. |
 | [`FDO-RENAMING-PLAN.md`](FDO-RENAMING-PLAN.md) | FDO (formerly ASK2) naming migration: collision inventory, compatibility rules, and namespace audit gates. |
 | [`DNS-FORWARDING-FILTERING-PLAN.md`](DNS-FORWARDING-FILTERING-PLAN.md) | `T9806`: Python implementation and dual-channel qualification for native PowerDNS Recursor blocklists ([spec](../specs/dns-forwarding-filtering-spec.md)). |
+| [`TRIXIE-TX4-TX1-REPORT.md`](TRIXIE-TX4-TX1-REPORT.md) | `TX-4` trixie vs rolling image diff (sysctl, capabilities, setuid, systemd units, packages, kernel config) and `TX-1` same-source reproducibility check. |
 | [`STRONGSWAN-6.0.7-CVE-AUDIT.md`](STRONGSWAN-6.0.7-CVE-AUDIT.md) | `T-OA-B9`: strongSwan 6.0.7 vs 6.1.0 CVE reachability audit for VyOS IPsec configurations. |
+| [`USERLAND-N1-N3-PREP.md`](USERLAND-N1-N3-PREP.md) | `N1`/`N3` preparation: `libbpf`/`libxdp`/`bpftool`/`iproute2` and FRR `stable/10.8` sources, patch apply matrix, consumer risks, and required CI/board proof. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Chronological build and release changelog (newest first). |
 
 ## Hardware, boot, and porting reference

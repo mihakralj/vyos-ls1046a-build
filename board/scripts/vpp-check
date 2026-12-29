@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # vpp-check — VPP AF_XDP Zero-Copy status probe for LS1046A board
 #
-# Usage:   vpp-check
+# Usage:   vpp-check [--capability-json]
 #
 # Reports:
 #   1) Board & Kernel Posture — LS1046A SoC, isolcpus, 2M Hugepages
@@ -20,6 +20,80 @@
 
 set -u
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+
+# `vpp-check --capability-json` emits a T-FR-P2 capability document for the
+# VPP-owned ports (`set vpp settings interface <if>`), merged by
+# `show system acceleration`. Board-generic; no vppctl access.
+if [ "${1:-}" = "--capability-json" ]; then
+    exec python3 -I -c '
+import json, os, re, subprocess, sys
+from pathlib import Path
+for p in ("/usr/lib/python3/dist-packages/vyos",
+          str(Path(sys.argv[1]).resolve().parents[2] / "data/vyos-1x-files/python/vyos")):
+    if os.path.isdir(p) and p not in sys.path:
+        sys.path.insert(0, p)
+import frontier_capability as fc
+
+def run(args):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+cfg = ""
+wrapper = "/opt/vyatta/bin/vyatta-op-cmd-wrapper"
+if os.access(wrapper, os.X_OK):
+    res = run([wrapper, "show", "configuration", "commands"])
+    cfg = res.stdout if res is not None and res.returncode == 0 else ""
+
+ifnames = []
+for m in re.finditer(r"^set vpp settings interface [\x27\x22]?([^\s\x27\x22]+)", cfg, re.M):
+    if m.group(1) not in ifnames:
+        ifnames.append(m.group(1))
+
+res = run(["systemctl", "is-active", "--quiet", "vpp.service"])
+vpp_running = res is not None and res.returncode == 0
+
+res = run(["dpkg-query", "-W", "-f=${Version}", "vpp"])
+version = res.stdout.strip() if res is not None and res.returncode == 0 and res.stdout.strip() else "unknown"
+
+board_id = "generic"
+compat = Path("/proc/device-tree/compatible")
+if compat.is_file() and b"fsl,ls1046a" in compat.read_bytes():
+    board_id = "ls1046a"
+
+degraded_reason = None if vpp_running else "vpp-not-running"
+ports = []
+for dev in ifnames:
+    drv = Path(f"/sys/class/net/{dev}/device/driver")
+    ports.append(fc.build_vpp_port(
+        dev,
+        driver=drv.resolve().name if drv.exists() else "unknown",
+        degraded_reason=degraded_reason,
+    ))
+
+if not ports:
+    state = "idle"
+else:
+    state = "active" if vpp_running else "degraded"
+doc = fc.build_capability_document(
+    board_id=board_id,
+    backend_id="vpp-afxdp",
+    driver="vpp",
+    version=version,
+    firmware="none",
+    backend_state=state,
+    ports=ports,
+    degraded_reason=degraded_reason if state == "degraded" else None,
+)
+errs = fc.validate_capability_document(doc)
+if errs:
+    for e in errs:
+        print(f"vpp-check: capability schema error: {e}", file=sys.stderr)
+    sys.exit(1)
+print(json.dumps(doc, indent=2, sort_keys=True))
+' "$0"
+fi
 
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
     C_RST=$'\033[0m'

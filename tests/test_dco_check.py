@@ -12,10 +12,12 @@ import unittest
 from pathlib import Path
 
 import pytest
+import yaml
 
 pytestmark = pytest.mark.host
+ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
-    "ci_check_dco", Path(__file__).resolve().parents[1] / "bin/ci-check-dco.py"
+    "ci_check_dco", ROOT / "bin/ci-check-dco.py"
 )
 assert SPEC is not None and SPEC.loader is not None
 CHECKER = importlib.util.module_from_spec(SPEC)
@@ -139,6 +141,17 @@ class DcoCheckTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(message, result.stderr)
+
+    def test_workflow_uses_unprivileged_pull_request_and_base_sha_checkout(self):
+        wf = yaml.safe_load((ROOT / ".github/workflows/dco.yml").read_text(encoding="utf-8"))
+        triggers = wf.get("on") or wf.get(True)
+        self.assertIn("pull_request", triggers)
+        self.assertNotIn("pull_request_target", triggers)
+        self.assertEqual(wf["permissions"], {"contents": "read", "pull-requests": "read"})
+        checkout = wf["jobs"]["signoff"]["steps"][0]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.base.sha }}")
+        self.assertIs(checkout["with"]["persist-credentials"], False)
 
 
 if __name__ == "__main__":

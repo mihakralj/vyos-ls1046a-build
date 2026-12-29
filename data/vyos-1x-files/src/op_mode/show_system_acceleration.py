@@ -7,6 +7,11 @@ validates it against the T-FR-P2 capability schema
 output. Python helpers accept injected test inputs; the installed CLI exposes
 only output-format selection and falls back to a valid `kernel-sw` document
 when no hardware backend probe is present.
+
+The installed CLI also merges the fixed `caam-check --capability-json` and
+`vpp-check --capability-json` adapter probes. They fail soft: an absent probe
+is skipped silently, and a broken one is skipped with a warning on stderr so
+the backend document is still reported unchanged.
 """
 
 from __future__ import annotations
@@ -18,11 +23,13 @@ import os
 import platform
 import subprocess
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional, Sequence
-
+from typing import Any
 
 DEFAULT_PROBE_BIN = "/usr/local/bin/fdo-check"
+DEFAULT_CAAM_PROBE_BIN = "/usr/local/bin/caam-check"
+DEFAULT_VPP_PROBE_BIN = "/usr/local/bin/vpp-check"
 
 
 def _load_capability_module():
@@ -44,7 +51,7 @@ def _load_capability_module():
         return mod
 
 
-def _fallback_kernel_sw_doc(cap_mod) -> Dict[str, Any]:
+def _fallback_kernel_sw_doc(cap_mod) -> dict[str, Any]:
     return cap_mod.build_capability_document(
         board_id=os.environ.get("FRONTIER_BOARD", "generic"),
         backend_id="kernel-sw",
@@ -62,7 +69,7 @@ def _validate_or_raise(cap_mod, raw: Mapping[str, Any]) -> None:
         raise ValueError("capability schema validation failed: " + "; ".join(errors))
 
 
-def _run_json_probe(probe_bin: str, args: Sequence[str]) -> Dict[str, Any]:
+def _run_json_probe(probe_bin: str, args: Sequence[str]) -> dict[str, Any]:
     exe = Path(probe_bin)
     if not exe.exists():
         raise RuntimeError(f"backend probe not found: {probe_bin}")
@@ -72,6 +79,7 @@ def _run_json_probe(probe_bin: str, args: Sequence[str]) -> Dict[str, Any]:
         text=True,
         timeout=10,
         check=False,
+        cwd="/",
     )
     if proc.returncode != 0 or not proc.stdout.strip():
         raise RuntimeError(
@@ -80,7 +88,7 @@ def _run_json_probe(probe_bin: str, args: Sequence[str]) -> Dict[str, Any]:
     return json.loads(proc.stdout)
 
 
-def apply_caam_adapter(doc: Dict[str, Any], caam_status: Mapping[str, Any]) -> Dict[str, Any]:
+def apply_caam_adapter(doc: dict[str, Any], caam_status: Mapping[str, Any]) -> dict[str, Any]:
     """Apply live CAAM availability to IPsec ESP feature states."""
     available = caam_status.get("available")
     if not isinstance(available, bool):
@@ -94,7 +102,7 @@ def apply_caam_adapter(doc: Dict[str, Any], caam_status: Mapping[str, Any]) -> D
     return doc
 
 
-def apply_vpp_adapter(doc: Dict[str, Any], vpp_doc: Mapping[str, Any]) -> Dict[str, Any]:
+def apply_vpp_adapter(doc: dict[str, Any], vpp_doc: Mapping[str, Any]) -> dict[str, Any]:
     """Merge VPP-owned ports into the capability document."""
     vpp_ports = vpp_doc.get("ports")
     if not isinstance(vpp_ports, list):
@@ -107,33 +115,59 @@ def apply_vpp_adapter(doc: Dict[str, Any], vpp_doc: Mapping[str, Any]) -> Dict[s
     return doc
 
 
+def _apply_caam_probe(cap_mod, doc: dict[str, Any], probe_bin: str) -> None:
+    caam_status = _run_json_probe(probe_bin, ("--capability-json",))
+    if not isinstance(caam_status, Mapping):
+        raise ValueError("CAAM adapter must report a JSON object")
+    apply_caam_adapter(doc, caam_status)
+
+
+def _apply_vpp_probe(cap_mod, doc: dict[str, Any], probe_bin: str) -> None:
+    vpp_doc = _run_json_probe(probe_bin, ("--capability-json",))
+    if not isinstance(vpp_doc, Mapping):
+        raise ValueError("VPP adapter must report a JSON object")
+    errors = cap_mod.validate_capability_document(vpp_doc)
+    if errors:
+        raise ValueError("VPP adapter schema validation failed: " + "; ".join(errors))
+    apply_vpp_adapter(doc, vpp_doc)
+
+
 def _apply_adapter_probes(
     cap_mod,
-    doc: Dict[str, Any],
+    doc: dict[str, Any],
     *,
-    caam_probe_bin: Optional[str],
-    vpp_probe_bin: Optional[str],
-) -> Dict[str, Any]:
-    if caam_probe_bin:
-        caam_status = _run_json_probe(caam_probe_bin, ("--capability-json",))
-        apply_caam_adapter(doc, caam_status)
-    if vpp_probe_bin:
-        vpp_doc = _run_json_probe(vpp_probe_bin, ("--capability-json",))
-        errors = cap_mod.validate_capability_document(vpp_doc)
-        if errors:
-            raise ValueError("VPP adapter schema validation failed: " + "; ".join(errors))
-        apply_vpp_adapter(doc, vpp_doc)
+    caam_probe_bin: str | None,
+    vpp_probe_bin: str | None,
+    soft_adapters: bool = False,
+) -> dict[str, Any]:
+    adapters = (
+        ("CAAM", caam_probe_bin, _apply_caam_probe),
+        ("VPP", vpp_probe_bin, _apply_vpp_probe),
+    )
+    for label, probe_bin, apply in adapters:
+        if not probe_bin:
+            continue
+        if not soft_adapters:
+            apply(cap_mod, doc, probe_bin)
+            continue
+        if not Path(probe_bin).exists():
+            continue
+        try:
+            apply(cap_mod, doc, probe_bin)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"warning: {label} adapter skipped: {exc}", file=sys.stderr)
     return doc
 
 
 def load_capability_document(
     cap_mod,
     *,
-    input_json: Optional[str] = None,
+    input_json: str | None = None,
     probe_cmd: Sequence[str] = (DEFAULT_PROBE_BIN, "--capability-json"),
-    caam_probe_bin: Optional[str] = None,
-    vpp_probe_bin: Optional[str] = None,
-) -> Dict[str, Any]:
+    caam_probe_bin: str | None = None,
+    vpp_probe_bin: str | None = None,
+    soft_adapters: bool = False,
+) -> dict[str, Any]:
     if input_json:
         in_path = Path(input_json)
         if ".." in in_path.parts:
@@ -147,6 +181,7 @@ def load_capability_document(
             raw,
             caam_probe_bin=caam_probe_bin,
             vpp_probe_bin=vpp_probe_bin,
+            soft_adapters=soft_adapters,
         )
 
     exe = Path(probe_cmd[0])
@@ -158,6 +193,7 @@ def load_capability_document(
             doc,
             caam_probe_bin=caam_probe_bin,
             vpp_probe_bin=vpp_probe_bin,
+            soft_adapters=soft_adapters,
         )
 
     proc = subprocess.run(
@@ -166,6 +202,7 @@ def load_capability_document(
         text=True,
         timeout=10,
         check=False,
+        cwd="/",
     )
     if proc.returncode != 0 or not proc.stdout.strip():
         raise RuntimeError(
@@ -178,6 +215,7 @@ def load_capability_document(
         raw,
         caam_probe_bin=caam_probe_bin,
         vpp_probe_bin=vpp_probe_bin,
+        soft_adapters=soft_adapters,
     )
 
 
@@ -192,6 +230,11 @@ def format_summary(doc: Mapping[str, Any]) -> str:
     ]
     if backend.get("degraded_reason"):
         lines.append(f"Degraded:       {backend['degraded_reason']}")
+    if backend.get("flows"):
+        lines.append(f"HW flows:       {backend['flows'].get('active', 0)}/{backend['flows'].get('max', 0)}")
+    if backend.get("fallback_reasons"):
+        fb = backend["fallback_reasons"]
+        lines.append("Fallback:       " + ", ".join(f"{k}={fb[k]}" for k in sorted(fb)))
 
     ports = doc.get("ports", [])
     if not ports:
@@ -208,13 +251,19 @@ def format_summary(doc: Mapping[str, Any]) -> str:
     )
     for port in ports:
         c = port.get("counters", {})
-        flows = f"{c.get('hw_flows_active', 0)}/{c.get('hw_flows_max', 0)}"
+        # "-": the backend counts this only as a whole (shown above)
+        flows = "-"
+        if c.get("hw_flows_max"):
+            flows = f"{c.get('hw_flows_active', 0)}/{c['hw_flows_max']}"
+        fallback = c.get("sw_fallback_packets") or ("-" if "fallback_reasons" in backend else 0)
         errs = f"{c.get('insert_errors', 0)}/{c.get('delete_errors', 0)}"
         lines.append(
             f"{port['ifname']:<10} {port['owner']:<12} {port['state']:<10} "
             f"{flows:<12} {c.get('hw_packets', 0):<12} "
-            f"{c.get('sw_fallback_packets', 0):<12} {errs}"
+            f"{fallback:<12} {errs}"
         )
+        if port.get("degraded_reason"):
+            lines.append(f"  degraded: {port['degraded_reason']}")
         fb = port.get("fallback_reasons", {})
         if fb:
             reasons = ", ".join(f"{k}={fb[k]}" for k in sorted(fb))
@@ -247,7 +296,7 @@ def format_capabilities(doc: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Show vendor-neutral dataplane acceleration status."
     )
@@ -260,8 +309,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     cap_mod = _load_capability_module()
     try:
-        doc = load_capability_document(cap_mod)
-    except Exception as exc:
+        doc = load_capability_document(
+            cap_mod,
+            probe_cmd=(DEFAULT_PROBE_BIN, "--capability-json"),
+            caam_probe_bin=DEFAULT_CAAM_PROBE_BIN,
+            vpp_probe_bin=DEFAULT_VPP_PROBE_BIN,
+            soft_adapters=True,
+        )
+    except (OSError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

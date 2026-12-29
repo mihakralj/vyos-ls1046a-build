@@ -23,7 +23,7 @@ name: Pre-compile assembled source verification
 # Results appear in:
 #   1. Actions Run "Summary" tab ($GITHUB_STEP_SUMMARY)
 #   2. GitHub Security -> Code scanning tab (per-sensor SARIF uploads)
-#   3. SonarQube Cloud dashboard (https://sonarqube.us/dashboard?id=mihakralj_vyos-ls1046a-build)
+#   3. SonarQube Cloud dashboard (sonarqube.us, project vars.SONAR_PROJECT_KEY)
 #   4. Downloadable `verify-report-*` workflow artifact & Discord CI channel
 
 on:
@@ -63,6 +63,9 @@ permissions:
   contents: read
 
 env:
+  # Repository variables override these after a SonarQube project move.
+  SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION || 'vyview' }}
+  SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY || 'mihakralj_vyos-ls1046a-build' }}
   SONAR_REQUESTED: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) }}
 
 concurrency:
@@ -96,12 +99,17 @@ jobs:
         run: |
           mkdir -p work/scan
           gitleaks_ver="8.24.2"
+          gitleaks_sha256="fa0500f6b7e41d28791ebc680f5dd9899cd42b58629218a5f041efa899151a8e"
+          tmp_gl="$(mktemp -d)"
           curl --proto '=https' --tlsv1.2 -fsSL \
             "https://github.com/gitleaks/gitleaks/releases/download/v${gitleaks_ver}/gitleaks_${gitleaks_ver}_linux_x64.tar.gz" \
-            | tar -xz -C /usr/local/bin gitleaks
+            -o "${tmp_gl}/gitleaks.tar.gz"
+          echo "${gitleaks_sha256}  ${tmp_gl}/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "${tmp_gl}/gitleaks.tar.gz" -C /usr/local/bin gitleaks
+          rm -rf "${tmp_gl}"
+          rc=0
           gitleaks detect --no-git --redact --config .gitleaks.toml \
-            --report-format sarif --report-path work/scan/gitleaks.sarif
-          rc=$?
+            --report-format sarif --report-path work/scan/gitleaks.sarif || rc=$?
           if [[ -f work/scan/gitleaks.sarif ]]; then
             # Gitleaks can emit endColumn=0 on multiline matches, which GitHub Code Scanning rejects.
             jq '(.runs[]?.results[]?.locations[]?.physicalLocation?.region? // empty) |= (if (.endColumn? != null and .endColumn < 1) then .endColumn = 1 else . end)' \
@@ -140,20 +148,22 @@ jobs:
           mkdir -p work/scan
           python3 -m venv /tmp/semgrep-venv
           /tmp/semgrep-venv/bin/pip install --quiet --no-deps --require-hashes -r .github/requirements/verify-tools.txt
+          rc=0
           if [[ -n "${SEMGREP_APP_TOKEN}" ]]; then
-            /tmp/semgrep-venv/bin/semgrep ci --sarif --output work/scan/semgrep-ci.sarif
+            /tmp/semgrep-venv/bin/semgrep ci --sarif --output work/scan/semgrep-ci.sarif || rc=$?
           else
             /tmp/semgrep-venv/bin/semgrep scan \
               --config p/github-actions \
               --config p/owasp-top-ten \
               --sarif --output work/scan/semgrep-ci.sarif \
-              --error
+              --error || rc=$?
           fi
           if [[ -f work/scan/semgrep-ci.sarif ]]; then
             jq '.runs[].results |= map(select((.suppressions // []) | length == 0))' \
               work/scan/semgrep-ci.sarif > work/scan/semgrep-ci.sarif.tmp
             mv work/scan/semgrep-ci.sarif.tmp work/scan/semgrep-ci.sarif
           fi
+          exit "$rc"
 
       - name: Upload Semgrep Cloud/Security SARIF
         if: always() && hashFiles('work/scan/semgrep-ci.sarif') != ''
@@ -324,7 +334,7 @@ jobs:
             rm -rf "$GITHUB_WORKSPACE/.git/hooks" 2>/dev/null || true
           fi
 
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           lfs: true
@@ -411,7 +421,7 @@ jobs:
             tests/fdo_hw_disengage.py tests/fdo_telemetry.py tests/test_hardware_diagnostics.py \
             tests/test_mcp_error_handling.py tests/test_ci_sonar_gate.py tests/test_ci_sonar_badges.py \
             tests/test_ci_coderabbit_install.py tests/test_ci_coderabbit_review.py \
-            tests/test_ci_coverage_report.py tests/test_ci_codacy_report.py tests/test_ci_scanner_notification.py \
+            tests/test_ci_coverage_report.py tests/test_ci_codacy_report.py tests/test_ci_scanner_notification.py tests/test_ci_scanner_health.py tests/test_repo_move.py \
             tests/test_factory_ssh.py tests/test_dco_check.py \
             tests/test_release_candidates.py tests/test_release_shadow.py \
             tests/test_release_main_scan.py tests/test_release_prepare.py \
@@ -442,8 +452,8 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9
         with:
           args: >
-            -Dsonar.organization=${{ steps.sonar_auth.outputs.organization || 'mihakralj' }}
-            -Dsonar.projectKey=${{ steps.sonar_auth.outputs.project-key || 'mihakralj_vyos-ls1046a-build' }}
+            -Dsonar.organization=${{ steps.sonar_auth.outputs.organization || env.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ steps.sonar_auth.outputs.project-key || env.SONAR_PROJECT_KEY }}
             -Dsonar.sources=bin,board,data/hooks,data/vyos-1x-files,kernel/common/files,kernel/common/scripts,kernel/fdo/oot-modules/fdo,work/sonar-staged
             -Dsonar.cfamily.compile-commands=work/sonar-staged/compile_commands.json
             -Dsonar.scanner.metadataFilePath=${{ runner.temp }}/sonar-${{ github.run_id }}-${{ github.run_attempt }}.txt
@@ -470,7 +480,7 @@ jobs:
           {
             echo ""
             echo "> [!WARNING]"
-            echo "> **SonarQube Cloud CI scan failed** (auth=\`${AUTH_OUTCOME}\`, scan=\`${SCAN_OUTCOME}\`). Verify Secretless Analysis is enabled in Organization Settings and **Automatic Analysis is turned OFF** under \`Project -> Administration -> Analysis Method\` on https://sonarqube.us/project/analysis_method?id=mihakralj_vyos-ls1046a-build."
+            echo "> **SonarQube Cloud CI scan failed** (auth=\`${AUTH_OUTCOME}\`, scan=\`${SCAN_OUTCOME}\`). Verify Secretless Analysis is enabled in Organization Settings and **Automatic Analysis is turned OFF** under \`Project -> Administration -> Analysis Method\` on https://sonarqube.us/project/analysis_method?id=${SONAR_PROJECT_KEY}."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload SARIF to GitHub Security -> Code Scanning
@@ -505,7 +515,7 @@ jobs:
     name: Codacy uploads (advisory)
     needs: verify
     if: >-
-      !cancelled() && github.repository == 'mihakralj/vyos-ls1046a-build' &&
+      !cancelled() && !github.event.repository.fork &&
       github.ref == 'refs/heads/main' && needs.verify.outputs.codacy-ready == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -570,6 +580,9 @@ jobs:
           CODACY_USERNAME: ${{ github.repository_owner }}
           CODACY_PROJECT_NAME: ${{ github.event.repository.name }}
         run: |
+          # An empty token variable is an error for the Codacy tools, not an unset one.
+          [[ -n "$CODACY_PROJECT_TOKEN" ]] || unset CODACY_PROJECT_TOKEN
+          [[ -n "$CODACY_API_TOKEN" ]] || unset CODACY_API_TOKEN
           timeout 90s "$RUNNER_TEMP/codacy-coverage-reporter" report --commit-uuid "$GITHUB_SHA" \
             -r "$RUNNER_TEMP/codacy-reports/python.lcov" -r "$RUNNER_TEMP/codacy-reports/c.lcov"
 
@@ -590,8 +603,11 @@ jobs:
           CODACY_PROJECT_TOKEN: ${{ steps.credentials.outputs.auth == 'repository' && secrets.CODACY_PROJECT_TOKEN || '' }}
           CODACY_API_TOKEN: ${{ steps.credentials.outputs.auth == 'account' && secrets.CODACY_API_TOKEN || '' }}
         run: |
+          # An empty token variable is an error for the Codacy tools, not an unset one.
+          [[ -n "$CODACY_PROJECT_TOKEN" ]] || unset CODACY_PROJECT_TOKEN
+          [[ -n "$CODACY_API_TOKEN" ]] || unset CODACY_API_TOKEN
           repo=()
-          if [[ -n "$CODACY_API_TOKEN" ]]; then
+          if [[ -n "${CODACY_API_TOKEN:-}" ]]; then
             repo=(--repository gh "$GITHUB_REPOSITORY_OWNER" "${GITHUB_REPOSITORY#*/}")
           fi
           log="$RUNNER_TEMP/codacy-analysis-upload.log"
@@ -636,7 +652,7 @@ jobs:
       copilot-requests: write
       security-events: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -712,9 +728,9 @@ jobs:
           run_url = f"https://github.com/{repo}/actions/runs/{run_id}"
           commit_url = f"https://github.com/{repo}/commit/{sha}"
           security_url = f"https://github.com/{repo}/security/code-scanning"
-          sonar_url = "https://sonarqube.us/dashboard?id=mihakralj_vyos-ls1046a-build"
+          sonar_url = "https://sonarqube.us/dashboard?id=" + os.environ["SONAR_PROJECT_KEY"]
           semgrep_query = urllib.parse.urlencode({"repo": repo, "ref": f"refs/heads/{ref_name}"})
-          semgrep_url = f"https://semgrep.dev/orgs/vyos-ls1046a/findings?{semgrep_query}"
+          semgrep_url = f"https://semgrep.dev/orgs/hw-offload/findings?{semgrep_query}"
           dashboards_value = f"[Code Scanning]({security_url}) · [SonarQube US]({sonar_url}) · [Semgrep Cloud]({semgrep_url}) · [Run #{run_number}]({run_url})"
 
           def read_text_file(path_str: str) -> str:
@@ -1042,7 +1058,7 @@ jobs:
 
           HTTP_CODE=$(curl --proto '=https' --tlsv1.2 -sS -o /tmp/discord-resp.txt -w '%{http_code}' -X POST \
             -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
-            -H "User-Agent: DiscordBot (https://github.com/mihakralj/vyos-ls1046a-build, 1.0)" \
+            -H "User-Agent: DiscordBot (https://github.com/${GITHUB_REPOSITORY}, 1.0)" \
             -H "Content-Type: application/json" \
             --data-binary "${PAYLOAD}" \
             "https://discord.com/api/v10/channels/1519025519327318239/messages")

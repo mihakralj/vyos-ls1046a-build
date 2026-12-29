@@ -537,6 +537,9 @@ static void fdo_hw_set_family_locked(u8 hw_port_id, u8 family_mask)
 		}
 	}
 	WRITE_ONCE(fdo_hw_port_family[hw_port_id], family_mask);
+	/* One port decides for its whole bridge. */
+	if (old != family_mask)
+		fdo_bridge_kick();
 	/* A session's physical port may differ from its flow's ingress port. */
 	if (old & ~family_mask)
 		fdo_flow_pppoe_flush();
@@ -815,6 +818,7 @@ static DEFINE_SPINLOCK(fdo_soft_qdisc_lock);
 static u32 fdo_soft_qdisc_ifindexes[FDO_SOFT_QDISC_MAX];
 static unsigned int fdo_soft_qdisc_cnt;
 static bool fdo_soft_qdisc_overflow;
+static bool fdo_soft_qdisc_missed;	/* a device found no slot in this scan */
 
 bool fdo_hw_dev_has_soft_qdisc(u32 ifindex)
 {
@@ -853,8 +857,6 @@ bool fdo_hw_set_dev_soft_qdisc(u32 ifindex, bool soft)
 			if (!soft) {
 				fdo_soft_qdisc_ifindexes[i] =
 					fdo_soft_qdisc_ifindexes[--fdo_soft_qdisc_cnt];
-				if (fdo_soft_qdisc_cnt < FDO_SOFT_QDISC_MAX)
-					fdo_soft_qdisc_overflow = false;
 				changed = true;
 			}
 			spin_unlock_irqrestore(&fdo_soft_qdisc_lock, flags);
@@ -865,15 +867,70 @@ bool fdo_hw_set_dev_soft_qdisc(u32 ifindex, bool soft)
 		if (fdo_soft_qdisc_cnt < FDO_SOFT_QDISC_MAX) {
 			fdo_soft_qdisc_ifindexes[fdo_soft_qdisc_cnt++] = ifindex;
 			changed = true;
-		} else if (!fdo_soft_qdisc_overflow) {
-			fdo_soft_qdisc_overflow = true;
-			changed = true;
-			fdo_pr_warn("hw: G10 soft-qdisc guard table full (%u); failing closed to SW\n",
-				    FDO_SOFT_QDISC_MAX);
+		} else {
+			fdo_soft_qdisc_missed = true;
+			if (!fdo_soft_qdisc_overflow) {
+				fdo_soft_qdisc_overflow = true;
+				changed = true;
+				fdo_pr_warn("hw: G10 soft-qdisc guard table full (%u); failing closed to SW\n",
+					    FDO_SOFT_QDISC_MAX);
+			}
 		}
 	}
 	spin_unlock_irqrestore(&fdo_soft_qdisc_lock, flags);
 	return changed;
+}
+
+/*
+ * Bracket one scan of every netdev (rtnl held). Only a scan in which every
+ * software-qdisc device got a slot may reopen admission after an overflow:
+ * a freed slot alone says nothing about the devices never recorded.
+ */
+void fdo_hw_soft_qdisc_scan(bool begin)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&fdo_soft_qdisc_lock, flags);
+	if (begin)
+		fdo_soft_qdisc_missed = false;
+	else if (!fdo_soft_qdisc_missed)
+		fdo_soft_qdisc_overflow = false;
+	spin_unlock_irqrestore(&fdo_soft_qdisc_lock, flags);
+}
+
+/* @ifindex, or any device below it through VLANs, runs a software qdisc. */
+static bool fdo_hw_ifindex_soft_qdisc_rcu(u32 ifindex)
+{
+	struct net_device *dev;
+
+	if (!ifindex)
+		return false;
+	if (fdo_hw_dev_has_soft_qdisc(ifindex))
+		return true;
+	dev = dev_get_by_index_rcu(&init_net, ifindex);
+	while (dev && is_vlan_dev(dev)) {
+		dev = vlan_dev_priv(dev)->real_dev;
+		if (fdo_hw_dev_has_soft_qdisc(dev->ifindex))
+			return true;
+	}
+	return false;
+}
+
+/*
+ * Every netdev the kernel would queue this flow through on egress: @oif,
+ * the SVI or VLAN that owns the next hop, the bridge and the tunnel.
+ */
+static bool fdo_hw_flow_soft_qdisc(const struct fdo_flow_key *key, u32 oif)
+{
+	bool soft;
+
+	rcu_read_lock();
+	soft = fdo_hw_ifindex_soft_qdisc_rcu(oif) ||
+	       fdo_hw_ifindex_soft_qdisc_rcu(key->nh_ifindex) ||
+	       fdo_hw_ifindex_soft_qdisc_rcu(key->br_oif) ||
+	       fdo_hw_ifindex_soft_qdisc_rcu(key->tnl_ifindex);
+	rcu_read_unlock();
+	return soft;
 }
 
 static u32 fdo_hw_noconf_slot_users_locked(const struct fdo_hw_pcd *h,
@@ -2255,7 +2312,7 @@ static int fdo_hw_offload_quiesce_port_owners(u8 hw_port_id)
 {
 	struct net_device *dev;
 	int ifindex = 0;
-	int brc, frc, wrc;
+	int brc, frc, wrc, mrc;
 
 	ASSERT_RTNL();
 	dev = fdo_hw_port_netdev(hw_port_id);
@@ -2263,13 +2320,16 @@ static int fdo_hw_offload_quiesce_port_owners(u8 hw_port_id)
 		ifindex = dev->ifindex;
 	brc = fdo_bridge_port_quiesce(hw_port_id);
 	frc = fdo_flow_port_withdraw(hw_port_id, ifindex);
+	mrc = fdo_mc_dev_quiesce(hw_port_id, ifindex);
 	wrc = dev ? dpaa_wgfp_port_quiesce(dev) : 0;
-	if (!brc && !frc && !wrc)
+	if (!brc && !frc && !wrc && !mrc)
 		wrc = fdo_xfrm_port_quiesce(hw_port_id);
 	if (brc)
 		return brc;
 	if (frc)
 		return frc;
+	if (mrc)
+		return mrc;
 	return wrc;
 }
 
@@ -3219,6 +3279,27 @@ bool fdo_hw_port_is_l2(u8 hw_port_id)
 	       test_bit(hw_port_id, fdo_hw_port_l2);
 }
 
+/* The parser of @hw_port_id sends TTL/hop limit <= 1 to the kernel. */
+bool fdo_hw_port_ttl_punt(u8 hw_port_id)
+{
+	struct fdo_hw_pcd *h = fdo_hw_pcd_get();
+	bool armed = false;
+	unsigned int i;
+
+	if (!h)
+		return false;
+	mutex_lock(&h->lock);
+	for (i = 0; i < FDO_HW_MAX_PORTS; i++) {
+		const struct fdo_hw_port *p = &h->port[i];
+
+		if (p->in_use && p->port_id == hw_port_id)
+			armed = p->punt_mask != FDO_HW_PUNT_UNKNOWN &&
+				(p->punt_mask & FMAN_PCD_PUNT_TTL);
+	}
+	mutex_unlock(&h->lock);
+	return armed;
+}
+
 /* Cache-only egress FQ lookup: safe under rtnl (never allocates). */
 int fdo_hw_oif_fqid_cached(u32 ifindex, u32 *fqid)
 {
@@ -3536,7 +3617,7 @@ int fdo_hw_egress_ceetm_event(struct net_device *dev, int ev, u32 fqid)
 {
 	struct fdo_hw_pcd *h = fdo_hw_pcd_get();
 	unsigned int i;
-	int slot = -1, brc = 0, frc = 0;
+	int slot = -1, brc = 0, frc = 0, mrc;
 
 	if (!dev)
 		return 0;
@@ -3562,6 +3643,8 @@ int fdo_hw_egress_ceetm_event(struct net_device *dev, int ev, u32 fqid)
 	if (ev == DPAA_EGRESS_CEETM_PRE_CHANGE) {
 		brc = fdo_bridge_dev_quiesce(0xff, dev->ifindex);
 		frc = fdo_flow_port_withdraw(0xff, dev->ifindex);
+		mrc = fdo_mc_dev_quiesce(0xff, dev->ifindex);
+		frc = frc ? frc : mrc;
 		if (brc || frc)
 			fdo_pr_warn("hw: G10 CEETM pre-change quiesce on %s incomplete (bridge=%d flow=%d)\n",
 				    netdev_name(dev), brc, frc);
@@ -4133,6 +4216,9 @@ int fdo_hw_flow_preflight(const struct fdo_flow_key *key,
 	    is_zero_ether_addr(key->egress_mac))
 		return -EAGAIN;
 
+	if (fdo_hw_flow_soft_qdisc(key, oif))
+		return -EOPNOTSUPP;
+
 	/* Egress forward FQ must exist before we publish. CR-013: this runs
 	 * in the flow-insert hot path under flow_block_lock -- never allow
 	 * the cold-cache allocation here. */
@@ -4216,7 +4302,7 @@ int fdo_hw_flow_insert(const struct fdo_flow_key *key,
 		rc = -EAGAIN;
 		goto out_unlock;
 	}
-	if (fdo_hw_dev_has_soft_qdisc(oif) ||
+	if (fdo_hw_flow_soft_qdisc(key, oif) ||
 	    fdo_hw_dev_has_soft_qdisc(h->noconf_tx[oif_slot].ifindex)) {
 		rc = -EOPNOTSUPP;
 		goto out_unlock;
@@ -4354,7 +4440,7 @@ static int fdo_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 {
 	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
 	struct fdo_hw_pcd *h = fdo_hw_pcd_get();
-	int slot_idx = -1, brc = 0, frc = 0, wrc = 0, xrc = 0, drc = 0;
+	int slot_idx = -1, brc = 0, frc = 0, mrc = 0, wrc = 0, xrc = 0, drc = 0;
 	u8 port_id = 0xff;
 	bool has_port = false;
 	unsigned int i;
@@ -4415,14 +4501,16 @@ static int fdo_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 		bool retry_disengage = has_port &&
 				       fdo_hw_port_retry_disengage_locked(h, port_id);
 		bool clean;
+		int mrc;
 
-		if (retry_disengage) {
-			mutex_unlock(&h->lock);
-			if (!fdo_xfrm_port_quiesce(port_id))
-				(void)fdo_hw_offload_disengage(port_id);
-			mutex_lock(&h->lock);
-		}
-		clean = h->noconf_tx[slot_idx].dev == dev &&
+		mutex_unlock(&h->lock);
+		/* Multicast members hold no slot user: ask their owner. */
+		mrc = fdo_mc_dev_quiesce(has_port ? port_id : 0xff,
+					 dev->ifindex);
+		if (retry_disengage && !mrc && !fdo_xfrm_port_quiesce(port_id))
+			(void)fdo_hw_offload_disengage(port_id);
+		mutex_lock(&h->lock);
+		clean = !mrc && h->noconf_tx[slot_idx].dev == dev &&
 			h->noconf_tx[slot_idx].retained &&
 			fdo_hw_noconf_slot_users_locked(h, slot_idx) == 0 &&
 			(!has_port || !fdo_hw_port_active_locked(h, port_id)) &&
@@ -4459,6 +4547,8 @@ static int fdo_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 	/* Synchronously withdraw every owner referencing dev (ingress or egress). */
 	brc = fdo_bridge_dev_quiesce(port_id, dev->ifindex);
 	frc = fdo_flow_port_withdraw(port_id, dev->ifindex);
+	mrc = fdo_mc_dev_quiesce(has_port ? port_id : 0xff, dev->ifindex);
+	frc = frc ? frc : mrc;
 	wrc = dpaa_wgfp_port_quiesce(dev);
 	xrc = has_port ? fdo_xfrm_port_quiesce(port_id) : 0;
 	if (has_port && !brc && !frc && !wrc && !xrc)
@@ -4636,8 +4726,17 @@ static int fdo_sec_rate_enable_set(const char *val, const struct kernel_param *k
 		return rc;
 	new_val = READ_ONCE(fdo_sec_rate_enable);
 	WRITE_ONCE(fdo_sec_plcr.enabled, new_val);
-	if (old_val != new_val && fdo_hw_is_ready())
-		(void)fdo_flow_xfrm_flush_outbound();
+	if (old_val == new_val || !fdo_hw_is_ready())
+		return 0;
+	rc = fdo_flow_xfrm_flush_outbound();
+	if (rc) {
+		/* Records that stayed carry the old setting: keep it. */
+		WRITE_ONCE(fdo_sec_rate_enable, old_val);
+		WRITE_ONCE(fdo_sec_plcr.enabled, old_val);
+		fdo_pr_warn("hw: sec_rate stays %d: outbound IPsec flush failed: %d\n",
+			    old_val, rc);
+		return rc;
+	}
 	return 0;
 }
 
@@ -4947,15 +5046,25 @@ bool fdo_hw_is_ready(void)
 }
 EXPORT_SYMBOL_GPL(fdo_hw_is_ready);
 
+/* G10 for the WireGuard fast path (dpaa_wgfp.h). */
+static bool fdo_hw_wgfp_egress_soft(int ifindex)
+{
+	return fdo_hw_dev_has_soft_qdisc(ifindex);
+}
+
 void fdo_hw_set_ready(bool ready)
 {
-	if (!ready)	/* waits for running WGFP callers before teardown */
+	if (!ready) {	/* waits for running WGFP callers before teardown */
 		dpaa_wgfp_set_family_policy(NULL);
+		dpaa_wgfp_set_egress_policy(NULL);
+	}
 	kernel_param_lock(THIS_MODULE);
 	WRITE_ONCE(fdo_hw_ready, ready);
 	kernel_param_unlock(THIS_MODULE);
-	if (ready)
+	if (ready) {
+		dpaa_wgfp_set_egress_policy(fdo_hw_wgfp_egress_soft);
 		dpaa_wgfp_set_family_policy(fdo_hw_wgfp_family);
+	}
 }
 
 void fdo_hw_exit(void)

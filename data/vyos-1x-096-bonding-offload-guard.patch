@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS maintainers <maintainers@vyos.io>
+Subject: [PATCH] bonding: check inspection against offload when members change
+
+An offloaded port that joins a bond under Suricata or an NFQUEUE rule makes
+the bond's traffic bypass them. interfaces_bonding.py did not check that, so
+the commit passed, or failed in the firewall dependency after the bond had
+changed. Run the same two guards as interfaces_bridge.py.
+---
+diff --git a/data/templates/firewall/nftables-offload.j2 b/data/templates/firewall/nftables-offload.j2
+index 861929fbf..0754179a4 100644
+--- a/data/templates/firewall/nftables-offload.j2
++++ b/data/templates/firewall/nftables-offload.j2
+@@ -12,7 +12,7 @@
+    ipv4|ipv6` ports that no user flowtable covers. The chain hooks forward
+    AFTER the filter chains (priority 10), so it only sees packets the
+    firewall accepted; ALG control sessions stay in software, and so does
+-   everything through a bridge with a member that is not offloaded. In a VRF
++   everything through a bridge or bond with a member that is not. In a VRF
+    the forward hook sees the VRF as iifname and the interface as sdifname. #}
+ {% macro fdo_auto(devices, min_packets=0, software_uppers=[]) %}
+     flowtable VYOS_FLOWTABLE_FDO_AUTO {
+diff --git a/src/conf_mode/interfaces_bonding.py b/src/conf_mode/interfaces_bonding.py
+index 80a4adc62..f3084dc8d 100644
+--- a/src/conf_mode/interfaces_bonding.py
++++ b/src/conf_mode/interfaces_bonding.py
+@@ -15,7 +15,12 @@
+ from sys import exit
+ 
+ from vyos.config import Config
+-from vyos.fdo_inspection_guard import get_guard_config
++from vyos.fdo_inspection_guard import (
++    get_guard_config,
++    get_lower_topology,
++    verify_queue_offload_guard,
++    verify_suricata_offload_guard,
++)
+ from vyos.configdict import get_interface_dict
+ from vyos.configdict import is_node_changed
+ from vyos.configdict import is_vrf_changed
+@@ -165,8 +170,8 @@ def get_config(config=None):
+     if 'static_arp' in bond:
+         set_dependents('static_arp', conf)
+ 
+-    # firewall.py keeps a bridge with a non-offloaded member out of the auto
+-    # hardware flowtable.
++    # firewall.py keeps a bond, and a bridge on it, with a non-offloaded member
++    # out of the auto hardware flowtable.
+     if is_node_changed(conf, base + [ifname, 'member', 'interface']) and any(
+         'offload' in (port or {}) for port in get_guard_config(
+             conf, ['interfaces', 'ethernet']).values()
+@@ -181,6 +186,12 @@ def get_config(config=None):
+ 
+     bond['vpp_ifaces'] = cli_ifaces_list(conf)
+ 
++    # G7: a new member can put offloaded traffic under Suricata or NFQUEUE
++    bond['_g7_suricata'] = get_guard_config(conf, ['service', 'suricata'])
++    bond['_g7_ethernet'] = get_guard_config(conf, ['interfaces', 'ethernet'])
++    bond['_g7_firewall'] = get_guard_config(conf, ['firewall'])
++    bond['_g7_topology'] = get_lower_topology(conf)
++
+     return bond
+ 
+ 
+@@ -189,6 +200,18 @@ def verify(bond):
+         verify_bridge_delete(bond)
+         return None
+ 
++    verify_suricata_offload_guard(
++        bond.get('_g7_suricata'),
++        ethernet=bond.get('_g7_ethernet'),
++        firewall=bond.get('_g7_firewall'),
++        bridges=bond.get('_g7_topology'),
++    )
++    verify_queue_offload_guard(
++        bond.get('_g7_firewall'),
++        ethernet=bond.get('_g7_ethernet'),
++        bridges=bond.get('_g7_topology'),
++    )
++
+     if 'arp_monitor' in bond:
+         if 'target' in bond['arp_monitor'] and len(bond['arp_monitor']['target']) > 16:
+             raise ConfigError('The maximum number of arp-monitor targets is 16')

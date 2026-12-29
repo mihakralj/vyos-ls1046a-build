@@ -248,18 +248,19 @@ setup(){
   fi
 }
 
-steady(){ PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 - "$STEADY_FROM" "$DUR" "${MEASURE_TO:-$((DUR-1))}" "$STREAMS" "$@" <<'PY'
+steady(){ PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 - "$STEADY_FROM" "$DUR" "${MEASURE_TO:-$((DUR-1))}" "$STREAMS" "${IPERF_ARGS:-}" "$@" <<'PY'
 import json,sys
-from testrig_iperf import measure_tcp, report_json
+from testrig_iperf import expected_congestion, measure_tcp, report_json
 f=float(sys.argv[1]); duration=float(sys.argv[2]); measure_to=float(sys.argv[3])
-streams=int(sys.argv[4]); direction=sys.argv[5]; tot=0; per=[]; retr=0
-if not sys.argv[6:]:
+streams=int(sys.argv[4]); iperf_args=sys.argv[5]; direction=sys.argv[6]; tot=0; per=[]; retr=0
+if not sys.argv[7:]:
     sys.exit("ERROR: missing per-tunnel iperf results")
-for p in sys.argv[6:]:
+cc=expected_congestion(streams, iperf_args)
+for p in sys.argv[7:]:
     try:
         with open(p) as source:
             j=json.load(source)
-        report=measure_tcp(j, duration, f, measure_to, direction=direction, streams=streams)
+        report=measure_tcp(j, duration, f, measure_to, direction=direction, streams=streams, congestion=cc)
         report_json(p, report)
     except (OSError,ValueError,TypeError,KeyError) as exc:
         print(f"ERROR: invalid iperf output {p}: {exc}",file=sys.stderr); sys.exit(1)
@@ -333,6 +334,7 @@ echo "DUT=$DUT kind=$DUT_KIND tunnels=$TUNNELS active=$ACTIVE streams/tunnel=$ST
 win=$((DUR-STEADY_FROM-2))
 for dir in $DIRS; do
   case $dir in up) flag="";; down) flag="-R";; bidir) flag="--bidir";; esac
+  cc=$(python3 "$HERE/testrig_iperf.py" cc-arg "$STREAMS" "${IPERF_ARGS:-}") || exit 2
   for rep in $(seq 1 $REPS); do
     wgfp_counter_sample "$TUNNELS$CTAG" "$dir" "$rep" before || exit 1
     dut_stat=${WG_DUT_STAT:-/tmp/wgm-dut.stat}
@@ -345,7 +347,7 @@ EOS
     for k in $(seq 0 $((ACTIVE-1))); do
       f="$J/$JPRE-$dir-n$ACTIVE-k$k-r$rep.json"; files="$files $f"
       if [ "$INNER" = 6 ]; then dst=$(far6 $k); src=$P6; else dst=10.99.$(sub $k).113; src=$P4; fi
-      $D1 "$NSX timeout --signal=TERM --kill-after=5s ${WG_CLIENT_TIMEOUT}s iperf3 -c $dst -B $src -p $(sport $k) -P $STREAMS -t $DUR -i 1 -Z -J ${IPERF_ARGS:-} $flag" > "$f" &
+      $D1 "$NSX timeout --signal=TERM --kill-after=5s ${WG_CLIENT_TIMEOUT}s iperf3 -c $dst -B $src -p $(sport $k) -P $STREAMS -t $DUR -i 1 -Z -J ${IPERF_ARGS:-} $cc $flag" > "$f" &
       pids="$pids $!"
     done
     client_status=0

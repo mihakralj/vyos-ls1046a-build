@@ -21,6 +21,7 @@
 #   FB_FEARM_TAG=<tag>        sample fe_arm per measured phase; verdicts append to $OUTDIR/fearm.txt
 #   RIG_NS=<namespace>        use GEN_IF_NS on both generators; MTU 1500 only
 #   REPS=3 DUR=10 STEADY_FROM=3 BIDIR_DUR=20 BIDIR_STEADY_FROM=12 STREAMS=8
+#                             (adds -C cubic for STREAMS=1, else -C bbr, unless IPERF_ARGS sets -C; bin/testrig_iperf.py)
 #   RIG_PARITY=1              applies matched profile from bin/testrig-parity-profile.sh
 set -Eeuo pipefail
 
@@ -84,6 +85,8 @@ for _n in "$REPS" "$DUR" "$STEADY_FROM" "$BIDIR_DUR" "$BIDIR_STEADY_FROM" "$STRE
 done
 (( REPS > 0 && STREAMS > 0 && DUR > STEADY_FROM && BIDIR_DUR > BIDIR_STEADY_FROM )) ||
   { echo "ERROR: invalid duration, steady window, streams or repetitions" >&2; exit 2; }
+CC_ARG=$(python3 "$HERE/testrig_iperf.py" cc-arg "$STREAMS" "$IPERF_ARGS")
+CC_EXPECT=$(python3 "$HERE/testrig_iperf.py" cc-expect "$STREAMS" "$IPERF_ARGS")
 if [ -n "$MEASURE_TO" ]; then
   [[ $MEASURE_TO =~ ^[0-9]+$ ]] && (( MEASURE_TO > STEADY_FROM )) ||
     { echo "ERROR: invalid MEASURE_TO: $MEASURE_TO" >&2; exit 2; }
@@ -443,7 +446,7 @@ df_probe_bridge(){
   g1 "ping -M do -c 3 -W 2 -s $s4 -I $A1 $A2 >/dev/null" || die "MTU $m IPv4 DF ping g1->g2 failed"
   g2 "ping -M do -c 3 -W 2 -s $s4 -I $A2 $A1 >/dev/null" || die "MTU $m IPv4 DF ping g2->g1 failed"
   ok=0
-  for i in 1 2 3 4 5 6 7 8 9 10; do
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
     if g1 "ping -6 -c 1 -W 1 -s 56 -I $B1 $B2 >/dev/null"; then ok=1; break; fi
     sleep 1
   done
@@ -506,26 +509,34 @@ for m in "${MTU_LIST[@]}"; do
         j="$RUN/json-bridge/bridge-$m-v$fam-$dir-r$r.json"
         h0=$(bridge_hits)
         c0=$(dut_cpu)
-        g1 "timeout $((t + 30)) iperf3 -c $dst -B $src -p $IPERF_PORT -P $STREAMS -t $t -i 1 -Z -J $IPERF_ARGS $f" > "$j"
+        g1 "timeout $((t + 30)) iperf3 -c $dst -B $src -p $IPERF_PORT -P $STREAMS -t $t -i 1 -Z -J $IPERF_ARGS $CC_ARG $f" > "$j"
         c1=$(dut_cpu)
         h1=$(bridge_hits)
         dh=$(( ${h1:-0} - ${h0:-0} ))
-        gb=$(python3 - "$j" "$sf" "${MEASURE_TO:-}" <<'PY'
+        gb=$(python3 - "$HERE" "$j" "$t" "$sf" "${MEASURE_TO:-}" "$dir" "$STREAMS" "$CC_EXPECT" <<'PY'
 import json, sys
-j = json.load(open(sys.argv[1]))
-sf = float(sys.argv[2])
-mt = float(sys.argv[3]) if sys.argv[3] else None
-iv = [
-    i for i in j.get("intervals", [])
-    if i["sum"]["start"] >= sf - 0.01 and (mt is None or i["sum"]["end"] <= mt + 0.05)
-]
-v = [
-    i["sum"]["bits_per_second"] + i.get("sum_bidir_reverse", {}).get("bits_per_second", 0)
-    for i in iv
-]
-print("%.3f" % (sum(v) / len(v) / 1e9 if v else 0))
+sys.path.insert(0, sys.argv[1])
+import testrig_iperf
+
+j_path, dur, sf, mt_raw, direction, streams, cc_expect = sys.argv[2:9]
+data = json.load(open(j_path))
+mt = float(mt_raw) if mt_raw else None
+try:
+    rep = testrig_iperf.measure_tcp(
+        data,
+        float(dur),
+        float(sf),
+        mt,
+        direction=direction,
+        streams=int(streams),
+        congestion=cc_expect or None,
+    )
+except ValueError as exc:
+    sys.exit(f"ERROR: {exc}")
+testrig_iperf.report_json(j_path, rep)
+print("%.3f" % rep["gbps"])
 PY
-)
+) || die "invalid iperf3 result for bridge mtu $m v$fam $dir r$r (see $j)"
         b=$(busy_pct "$c0" "$c1")
         printf 'bridge mtu %-4s v%s %-5s r%s %7s Gbit/s  DUT busy %5s%%  hw_hits %d\n' \
           "$m" "$fam" "$dir" "$r" "$gb" "$b" "$dh"

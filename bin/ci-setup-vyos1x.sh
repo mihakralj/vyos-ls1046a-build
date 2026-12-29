@@ -101,6 +101,7 @@ VYOS1X_COMMIT=$(git ls-remote https://github.com/vyos/vyos-1x.git refs/heads/rol
 [[ "$VYOS1X_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot resolve vyos-1x rolling HEAD"; exit 1; }
 echo "### ${RELEASE_CHANNEL:-trixie}: vyos-1x rolling HEAD $VYOS1X_COMMIT"
 echo "VYOS1X_COMMIT=$VYOS1X_COMMIT" >> "${GITHUB_ENV:-/dev/null}"
+echo "vyos_1x_commit=$VYOS1X_COMMIT" >> "${GITHUB_OUTPUT:-/dev/null}"
 cat > "$VYOS1X_BUILD/package.toml" <<'EOF'
 [[packages]]
 name = "vyos-1x"

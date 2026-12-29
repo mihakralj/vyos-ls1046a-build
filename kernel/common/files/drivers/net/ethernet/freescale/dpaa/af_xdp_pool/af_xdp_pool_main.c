@@ -213,6 +213,7 @@ struct af_xdp_port {
 	u16 rx_off;		/* FD offset FMan applies */
 	u32 data_max;		/* largest frame one buffer holds */
 	struct afx_stats st;
+	bool rx_on;		/* RX was enabled when detach began */
 };
 
 struct qman_fq;
@@ -639,7 +640,7 @@ static int af_xdp_pool_xsk_pool_attach(struct dpaa_priv *priv,
 	struct fman_port *rxp;
 	u32 rx_off, data_max, bsize;
 	u32 slots = 1U << AFX_TABLE_BITS;
-	bool txc_freed = true;
+	bool txc_freed = true, rx_on;
 	int ret, target_cpu;
 
 	if (!priv || !pool)
@@ -732,7 +733,6 @@ static int af_xdp_pool_xsk_pool_attach(struct dpaa_priv *priv,
 					 MEM_TYPE_XSK_BUFF_POOL, NULL);
 	if (ret)
 		goto err_rxq;
-	xsk_pool_set_rxq_info(pool, &priv->xsk_zc_rxq[queue_id]);
 
 	/* The qband's Tx is submitted and confirmed on this CPU. */
 	target_cpu = afx_pick_cpu();
@@ -748,9 +748,43 @@ static int af_xdp_pool_xsk_pool_attach(struct dpaa_priv *priv,
 		goto err_rxq;
 	}
 
+	{
+		struct fman *fm = fman_bind(priv->mac_dev->fman_dev);
+		struct fman_pcd *pcd = fm ? fman_get_pcd(fm) : NULL;
+
+		/* A valid per-port FM_CTL params page, or FE_ENTER books
+		 * workspace at MURAM offset 0 on every frame (F-072).
+		 */
+		if (pcd)
+			(void)fman_pcd_port_ensure_params_page(pcd, rxp);
+	}
+
+	/* The BMI must be quiet while its pool registers are rewritten.  Nothing
+	 * is published yet: until the port uses the new pool no poll may fill it
+	 * or transmit from the UMEM, or a failure here would leave UMEM
+	 * addresses in a BPID that goes back to the allocator.
+	 */
+	rx_on = fman_port_rx_enabled(rxp);
+	ret = fman_port_disable(rxp);
+	if (!ret)
+		ret = fman_port_set_rx_bpool(rxp, (u8)priv->dpaa_bp->bpid,
+					     port->bpid, (u16)bsize);
+	if (ret) {
+		/* F-274: a drain timeout (-EBUSY) skips the reprogram; the
+		 * port comes back up on the kernel's pool.
+		 */
+		if (rx_on)
+			fman_port_enable(rxp);
+		dev_warn(ndev->dev.parent,
+			 "af_xdp_pool: RX port BPID reprogram failed (%d); no zero-copy\n",
+			 ret);
+		goto err_txc;
+	}
+
 	priv->xsk_bpid[queue_id] = port->bpid;
 	priv->xsk_bpool[queue_id] = port->bpool;
 	priv->xsk_max_frm = data_max;
+	xsk_pool_set_rxq_info(pool, &priv->xsk_zc_rxq[queue_id]);
 	rcu_assign_pointer(priv->xsk_pool[queue_id], pool);
 	/* Pairs with smp_load_acquire() in the RX paths. */
 	smp_store_release(&priv->xsk_port, port);
@@ -766,32 +800,8 @@ static int af_xdp_pool_xsk_pool_attach(struct dpaa_priv *priv,
 		WRITE_ONCE(priv->qmap[queue_id].cpu, target_cpu);
 	}
 
-	{
-		struct fman *fm = fman_bind(priv->mac_dev->fman_dev);
-		struct fman_pcd *pcd = fm ? fman_get_pcd(fm) : NULL;
-
-		/* A valid per-port FM_CTL params page, or FE_ENTER books
-		 * workspace at MURAM offset 0 on every frame (F-072).
-		 */
-		if (pcd)
-			(void)fman_pcd_port_ensure_params_page(pcd, rxp);
-	}
-
-	/* The BMI must be quiet while its pool registers are rewritten. */
-	ret = fman_port_disable(rxp);
-	if (!ret)
-		ret = fman_port_set_rx_bpool(rxp, (u8)priv->dpaa_bp->bpid,
-					     port->bpid, (u16)bsize);
-	/* F-274: a drain timeout (-EBUSY) skips the reprogram; the port must
-	 * come back up either way.
-	 */
-	fman_port_enable(rxp);
-	if (ret) {
-		dev_warn(ndev->dev.parent,
-			 "af_xdp_pool: RX port BPID reprogram failed (%d); no zero-copy\n",
-			 ret);
-		goto err_unpublish;
-	}
+	if (rx_on && netif_running(ndev))
+		fman_port_enable(rxp);
 
 	spin_lock_bh(&port->lock);
 	afx_fill_locked(priv, port);
@@ -808,6 +818,8 @@ static int af_xdp_pool_xsk_pool_attach(struct dpaa_priv *priv,
 		dev_warn(ndev->dev.parent,
 			 "af_xdp_pool: cannot enable allmulti; multicast may be dropped\n");
 
+	/* One per attached pool: its FQ and the port's hooks call this module. */
+	__module_get(THIS_MODULE);
 	priv->xsk_zc_rx_armed++;
 	priv->xsk_pool_attach_ok++;
 	dev_info(ndev->dev.parent,
@@ -815,13 +827,7 @@ static int af_xdp_pool_xsk_pool_attach(struct dpaa_priv *priv,
 		 port->bpid, bsize, rx_off, data_max);
 	return 0;
 
-err_unpublish:
-	smp_store_release(&priv->xsk_port, NULL);
-	rcu_assign_pointer(priv->xsk_pool[queue_id], NULL);
-	priv->xsk_max_frm = 0;
-	priv->xsk_bpid[queue_id] = 0;
-	priv->xsk_bpool[queue_id] = NULL;
-	synchronize_net();
+err_txc:
 	txc_freed = afx_txconf_destroy(priv, &port->txc);
 err_rxq:
 	xdp_rxq_info_unreg(&priv->xsk_zc_rxq[queue_id]);
@@ -833,6 +839,7 @@ err_map:
 	kvfree(port->map.slot);
 	port->map.slot = NULL;
 err_port:
+	/* afx_txconf_destroy() pins THIS_MODULE before returning false. */
 	if (txc_freed)
 		kfree(port);
 	priv->xsk_pool_attach_fail++;
@@ -902,13 +909,14 @@ static void afx_drain_release(void *ctx, u64 addr)
  *     -EAGAIN and is resumed by the retry.
  *  4. Unpublish and wait out NAPI readers, then release the DMA mapping,
  *     the BMan pool and the map.
- *  5. Re-enable the RX port for the kernel pool.
+ *  5. Re-enable the RX port for the kernel pool, if it was receiving and the
+ *     interface is still up.
  */
 static int af_xdp_pool_xsk_pool_detach(struct dpaa_priv *priv, u16 queue_id)
 {
 	struct af_xdp_port *port;
 	struct fman_port *rxp;
-	bool txc_freed;
+	bool txc_freed, rx_on;
 	int ret, tries;
 	u32 live;
 
@@ -929,6 +937,8 @@ static int af_xdp_pool_xsk_pool_detach(struct dpaa_priv *priv, u16 queue_id)
 			priv->xsk_pool_detach_timeout++;
 			return -EAGAIN;
 		}
+		/* Sticky: a retry finds the port already stopped by us. */
+		port->rx_on |= fman_port_rx_enabled(rxp);
 		ret = fman_port_disable(rxp);
 		if (ret) {
 			priv->xsk_pool_detach_timeout++;
@@ -1013,13 +1023,18 @@ static int af_xdp_pool_xsk_pool_detach(struct dpaa_priv *priv, u16 queue_id)
 	priv->xsk_bpid[queue_id] = 0;
 	kvfree(port->map.slot);
 	port->map.slot = NULL;
+	rx_on = port->rx_on;
 	if (txc_freed)
 		kfree(port);
 
-	if (rxp && fman_port_enable(rxp))
+	if (rxp && rx_on && netif_running(priv->net_dev) &&
+	    fman_port_enable(rxp))
 		priv->xsk_pool_detach_timeout++;
 
 	priv->xsk_pool_detach_ok++;
+	/* An FQ that could not be retired still calls into this module. */
+	if (txc_freed)
+		module_put(THIS_MODULE);
 	return 0;
 }
 
@@ -1317,6 +1332,7 @@ static bool af_xdp_pool_tx_err_zc(struct dpaa_priv *priv,
 /* ---------- Ops tables ---------- */
 
 static const struct dpaa_qmgmt_ops af_xdp_pool_qmgmt_ops = {
+.owner                  = THIS_MODULE,
 .alloc_rx_fqs           = af_xdp_pool_alloc_rx_fqs,
 .rx_hook                = af_xdp_pool_rx_hook,
 .rx_release             = af_xdp_pool_rx_release,

@@ -31,17 +31,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import ci_crypto_inventory  # noqa: E402
-
+import ci_crypto_inventory
+import ci_vpn_packages
 
 # Modules referenced in upstream VyOS conf_mode handlers that belong solely to
 # x86/non-LS1046A hardware or optional subsystems intentionally not shipped on
 # ARM64 LS1046A board. Any module NOT in this map MUST exist in the ISO.
-EXCLUDED_HANDLER_KMODS: Dict[str, str] = {
+EXCLUDED_HANDLER_KMODS: dict[str, str] = {
     "qat_c62x": "Intel QAT PCIe card (x86-only)",
     "qat_dh895xcc": "Intel QAT PCIe card (x86-only)",
     "qat_4xxx": "Intel QAT PCIe card (x86-only)",
@@ -65,7 +65,7 @@ EXCLUDED_HANDLER_KMODS: Dict[str, str] = {
 # Packages that MUST be installed (`Status: install ok installed`) in every
 # qualified LS1046A ISO. Prefix match is used for versioned packages (e.g.
 # linux-image-, vyos-fdo-modules-).
-REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
+REQUIRED_INSTALLED_PACKAGES: tuple[str, ...] = (
     "vyos-1x",
     "accel-ppp-ng",
     "jool",
@@ -90,7 +90,7 @@ REQUIRED_INSTALLED_PACKAGES: Tuple[str, ...] = (
 
 # Minimum upstream version prefix required for security-pinned packages
 # (T-OA-B9: refuse silent apt fallback to strongSwan 6.0.7).
-REQUIRED_PACKAGE_VERSION_PREFIXES: Dict[str, str] = {
+REQUIRED_PACKAGE_VERSION_PREFIXES: dict[str, str] = {
     "strongswan": "6.1.0-",
     "strongswan-swanctl": "6.1.0-",
     "charon-systemd": "6.1.0-",
@@ -109,18 +109,18 @@ REQUIRED_PACKAGE_VERSION_PREFIXES: Dict[str, str] = {
 # package of the same name installs fine but lacks what the image needs.
 # vyos-http-api-tools +mcp carries the MCP SDK that `service https api mcp`
 # imports; stock 2.x crash-loops vyos-http-api.
-REQUIRED_PACKAGE_VERSION_MARKERS: Dict[str, str] = {
+REQUIRED_PACKAGE_VERSION_MARKERS: dict[str, str] = {
     "vyos-http-api-tools": "+mcp",
 }
 
-REQUIRED_INSTALLED_PREFIXES: Tuple[str, ...] = (
+REQUIRED_INSTALLED_PREFIXES: tuple[str, ...] = (
     "linux-image-",
     "vyos-fdo-modules-",
 )
 
 # Normalized kernel module names that MUST exist in /lib/modules/<kver>/
 # (loadable or builtin) in every qualified LS1046A ISO.
-REQUIRED_KMODS: Tuple[str, ...] = (
+REQUIRED_KMODS: tuple[str, ...] = (
     "fdo",
     "jool",
     "jool_common",
@@ -133,7 +133,7 @@ REQUIRED_KMODS: Tuple[str, ...] = (
 )
 
 # Relative paths (no leading slash) that MUST exist in the ISO rootfs.
-REQUIRED_ROOTFS_FILES: Tuple[str, ...] = (
+REQUIRED_ROOTFS_FILES: tuple[str, ...] = (
     "usr/local/bin/fdo-ipfix-exporter",
     "usr/local/bin/fdo-check",
     "usr/local/bin/vyos-offload-fdo",
@@ -157,9 +157,9 @@ def norm_kmod(name: str) -> str:
     return base.replace("-", "_").lower()
 
 
-def parse_dpkg_status(text: str) -> Dict[str, str]:
+def parse_dpkg_status(text: str) -> dict[str, str]:
     """Parse /var/lib/dpkg/status and return {package: version} for installed pkgs."""
-    installed: Dict[str, str] = {}
+    installed: dict[str, str] = {}
     for stanza in re.split(r"\n\s*\n", text.strip()):
         pkg = None
         ver = None
@@ -176,21 +176,21 @@ def parse_dpkg_status(text: str) -> Dict[str, str]:
     return installed
 
 
-def _extract_string_literals(node: ast.AST) -> List[str]:
+def _extract_string_literals(node: ast.AST) -> list[str]:
     """Extract string literals from a Constant, List, Tuple, Set, or Dict values."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return [node.value]
     if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
-        out: List[str] = []
+        out: list[str] = []
         for elt in node.elts:
             out.extend(_extract_string_literals(elt))
         return out
     return []
 
 
-def scan_handler_kmods(source: str, filename: str = "<handler>") -> Set[str]:
+def scan_handler_kmods(source: str, filename: str = "<handler>") -> set[str]:
     """Statically scan a Python VyOS conf_mode handler for required kmod names."""
-    found: Set[str] = set()
+    found: set[str] = set()
     try:
         tree = ast.parse(source, filename=filename)
     except SyntaxError:
@@ -198,7 +198,7 @@ def scan_handler_kmods(source: str, filename: str = "<handler>") -> Set[str]:
 
     # Track simple module-level constant lists/dicts of strings so patterns like
     # `KMODS = ['jool']; check_kmod(KMODS)` are resolved too.
-    const_lists: Dict[str, List[str]] = {}
+    const_lists: dict[str, list[str]] = {}
     for stmt in tree.body:
         if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
             tgt = stmt.targets[0]
@@ -229,9 +229,9 @@ def scan_handler_kmods(source: str, filename: str = "<handler>") -> Set[str]:
     return found
 
 
-def scan_handlers_dir(handlers_dir: Path) -> Dict[str, List[str]]:
+def scan_handlers_dir(handlers_dir: Path) -> dict[str, list[str]]:
     """Scan all *.py handlers in a directory and return {kmod: [handler_names]}."""
-    kmod_to_handlers: Dict[str, List[str]] = {}
+    kmod_to_handlers: dict[str, list[str]] = {}
     if not handlers_dir.is_dir():
         return kmod_to_handlers
     for py_file in sorted(handlers_dir.glob("*.py")):
@@ -247,11 +247,11 @@ def scan_handlers_dir(handlers_dir: Path) -> Dict[str, List[str]]:
 def collect_modules_from_listing(
     file_paths: Iterable[str],
     modules_builtin_text: str = "",
-) -> Tuple[Optional[str], Set[str], List[str]]:
+) -> tuple[str | None, set[str], list[str]]:
     """Collect normalized module names and sorted raw paths from a rootfs listing."""
-    kver: Optional[str] = None
-    modules: Set[str] = set()
-    raw_paths: List[str] = []
+    kver: str | None = None
+    modules: set[str] = set()
+    raw_paths: list[str] = []
 
     mod_re = re.compile(r"^(?:usr/)?lib/modules/([^/]+)/(.+\.ko(?:\.(?:xz|zst|gz))?)$")
     for raw in file_paths:
@@ -274,21 +274,21 @@ def collect_modules_from_listing(
 
 
 def verify_rootfs_state(
-    installed_pkgs: Dict[str, str],
-    available_kmods: Set[str],
-    rootfs_files: Set[str],
-    handler_kmods: Dict[str, List[str]],
+    installed_pkgs: dict[str, str],
+    available_kmods: set[str],
+    rootfs_files: set[str],
+    handler_kmods: dict[str, list[str]],
     required_pkgs: Sequence[str] = REQUIRED_INSTALLED_PACKAGES,
     required_prefixes: Sequence[str] = REQUIRED_INSTALLED_PREFIXES,
     required_kmods: Sequence[str] = REQUIRED_KMODS,
     required_files: Sequence[str] = REQUIRED_ROOTFS_FILES,
-    version_prefixes: Dict[str, str] = REQUIRED_PACKAGE_VERSION_PREFIXES,
-) -> Tuple[List[str], Dict[str, object]]:
+    version_prefixes: dict[str, str] = REQUIRED_PACKAGE_VERSION_PREFIXES,
+) -> tuple[list[str], dict[str, object]]:
     """Validate packages, required kmods, required files, and handler backends.
 
     Returns `(errors, report)`. `errors` is empty on PASS.
     """
-    errors: List[str] = []
+    errors: list[str] = []
     norm_files = {p.lstrip("./").lstrip("/") for p in rootfs_files}
 
     # 1. Required installed packages and security-pinned minimum versions
@@ -350,9 +350,9 @@ def verify_rootfs_state(
         errors.append("FORBIDDEN legacy YNL spec in rootfs: /usr/share/ynl/specs/ask.yaml")
 
     # 4. T-OA-A4 static handler-to-backend audit
-    excluded_hits: Dict[str, Dict[str, object]] = {}
-    missing_handler_kmods: Dict[str, List[str]] = {}
-    verified_handler_kmods: List[str] = []
+    excluded_hits: dict[str, dict[str, object]] = {}
+    missing_handler_kmods: dict[str, list[str]] = {}
+    verified_handler_kmods: list[str] = []
 
     for kmod, handlers in sorted(handler_kmods.items()):
         if kmod in available_kmods:
@@ -369,7 +369,7 @@ def verify_rootfs_state(
                 f"{', '.join(handlers)} is absent from the ISO"
             )
 
-    report: Dict[str, object] = {
+    report: dict[str, object] = {
         "installed_package_count": len(installed_pkgs),
         "available_kmod_count": len(available_kmods),
         "handler_kmods_verified": verified_handler_kmods,
@@ -384,22 +384,22 @@ def verify_rootfs_state(
 def is_rolling(workspace: Path) -> bool:
     """The rolling channel takes upstream's package versions at build time."""
     text = (workspace / "versions.lock").read_text(encoding="utf-8")
-    return bool(re.search(r'^: "\$\{RELEASE_CHANNEL:=rolling\}"', text, re.M))
+    return bool(re.search(r'^: "\$\{RELEASE_CHANNEL:=rolling\}"', text, re.MULTILINE))
 
 
-def read_feed_pins(workspace: Path) -> Dict[str, str]:
+def read_feed_pins(workspace: Path) -> dict[str, str]:
     """Return FEED_PACKAGE_PINS of versions.lock as {package: version}, none on rolling."""
     if is_rolling(workspace):
         return {}
     text = (workspace / "versions.lock").read_text(encoding="utf-8")
-    m = re.search(r'^: "\$\{FEED_PACKAGE_PINS:=([^}]*)\}"', text, re.M)
+    m = re.search(r'^: "\$\{FEED_PACKAGE_PINS:=([^}]*)\}"', text, re.MULTILINE)
     pins = dict(line.split("=", 1) for line in m.group(1).split()) if m else {}
     if not pins:
         sys.exit("::error::FEED_PACKAGE_PINS missing from versions.lock")
     return pins
 
 
-def check_feed_pins(installed_pkgs: Dict[str, str], pins: Dict[str, str]) -> List[str]:
+def check_feed_pins(installed_pkgs: dict[str, str], pins: dict[str, str]) -> list[str]:
     """T-FR-C1: feed packages must have exactly the version in versions.lock."""
     return [
         f"FEED package '{pkg}' is '{installed_pkgs.get(pkg)}', versions.lock has "
@@ -432,16 +432,16 @@ def _git_cmd(repo: Path, *args: str) -> str:
         return ""
 
 
-def _resolve_vyos1x_pin(workspace: Path) -> Dict[str, object]:
+def _resolve_vyos1x_pin(workspace: Path) -> dict[str, object]:
     script = workspace / "bin/ci-setup-vyos1x.sh"
     pin = ""
     pinned_date = ""
     if script.is_file():
         text = script.read_text()
-        m = re.search(r"^VYOS1X_COMMIT=([0-9a-f]{40})$", text, re.M)
+        m = re.search(r"^VYOS1X_COMMIT=([0-9a-f]{40})$", text, re.MULTILINE)
         if m:
             pin = m.group(1)
-        dm = re.search(r"^VYOS1X_COMMIT_DATE=(\S+)$", text, re.M)
+        dm = re.search(r"^VYOS1X_COMMIT_DATE=(\S+)$", text, re.MULTILINE)
         if dm:
             pinned_date = dm.group(1)
     # -rolling resolves vyos-1x's HEAD at build time (ci-setup-vyos1x.sh).
@@ -450,7 +450,7 @@ def _resolve_vyos1x_pin(workspace: Path) -> Dict[str, object]:
         if not re.fullmatch(r"[0-9a-f]{40}", override):
             sys.exit("::error::VYOS1X_COMMIT must be a full lowercase Git commit ID")
         pin, pinned_date = override, ""
-    info: Dict[str, object] = {"pinned_commit": pin}
+    info: dict[str, object] = {"pinned_commit": pin}
     iso_date = ""
     v1x_repo = workspace / "vyos-build/scripts/package-build/vyos-1x/vyos-1x"
     if pin and (v1x_repo / ".git").exists():
@@ -462,15 +462,17 @@ def _resolve_vyos1x_pin(workspace: Path) -> Dict[str, object]:
         try:
             commit_dt = dt.datetime.fromisoformat(iso_date.replace("Z", "+00:00"))
             if commit_dt.tzinfo is None:
-                commit_dt = commit_dt.replace(tzinfo=dt.timezone.utc)
-            age_days = (dt.datetime.now(dt.timezone.utc) - commit_dt).days
+                commit_dt = commit_dt.replace(tzinfo=dt.UTC)
+            age_days = (dt.datetime.now(dt.UTC) - commit_dt).days
             info["base_age_days"] = max(age_days, 0)
         except ValueError:
             pass
     return info
 
 
-def extract_from_iso(iso_path: Path, work_dir: Path) -> Tuple[str, Set[str], str, Path]:
+def extract_from_iso(
+    iso_path: Path, work_dir: Path, vpn_pins: ci_vpn_packages.Pins
+) -> tuple[str, set[str], str, Path, Path]:
     """Extract squashfs dpkg/status, file listing, modules.builtin, and handlers."""
     sqfs = work_dir / "filesystem.squashfs"
     subprocess.run(
@@ -504,10 +506,10 @@ def extract_from_iso(iso_path: Path, work_dir: Path) -> Tuple[str, Set[str], str
         if line.strip() and line.strip() != "squashfs-root"
     }
 
-    # Extract only the small files we need (dpkg status, modules.builtin, conf_mode/*.py, crypto configs)
+    # Extract only the files needed for manifest checks.
     extract_dir = work_dir / "extracted"
     targets = ["var/lib/dpkg/status", "usr/libexec/vyos/conf_mode"]
-    builtin_targets: List[str] = []
+    builtin_targets: list[str] = []
     for rel in rootfs_files:
         if re.match(r"^(?:usr/)?lib/modules/[^/]+/modules\.builtin$", rel):
             builtin_targets.append(rel)
@@ -515,6 +517,7 @@ def extract_from_iso(iso_path: Path, work_dir: Path) -> Tuple[str, Set[str], str
     for extra_rel in ci_crypto_inventory.EXTRA_ISO_EXTRACT_PATHS:
         if extra_rel in rootfs_files:
             targets.append(extra_rel)
+    targets.extend(sorted(ci_vpn_packages.iso_targets(vpn_pins) & rootfs_files))
 
     subprocess.run(
         ["unsquashfs", "-f", "-d", str(extract_dir), str(sqfs), *targets],
@@ -534,12 +537,12 @@ def extract_from_iso(iso_path: Path, work_dir: Path) -> Tuple[str, Set[str], str
     return dpkg_text, rootfs_files, builtin_text, handlers_dir, extract_dir
 
 
-def extract_from_rootfs_dir(rootfs_dir: Path) -> Tuple[str, Set[str], str, Path]:
+def extract_from_rootfs_dir(rootfs_dir: Path) -> tuple[str, set[str], str, Path]:
     """Read dpkg/status, file listing, modules.builtin, and handlers from a dir."""
     dpkg_text = (rootfs_dir / "var/lib/dpkg/status").read_text(
         encoding="utf-8", errors="replace"
     )
-    rootfs_files: Set[str] = set()
+    rootfs_files: set[str] = set()
     builtin_text = ""
     for root, _dirs, files in os.walk(rootfs_dir):
         root_p = Path(root)
@@ -554,12 +557,12 @@ def extract_from_rootfs_dir(rootfs_dir: Path) -> Tuple[str, Set[str], str, Path]
     return dpkg_text, rootfs_files, builtin_text, handlers_dir, rootfs_dir
 
 
-def load_board_env(workspace: Path, board_id: str) -> Dict[str, str]:
+def load_board_env(workspace: Path, board_id: str) -> dict[str, str]:
     """Load key=value pairs from boards/<board_id>/board.env if present (T-FR-P1)."""
     env_path = workspace / "boards" / board_id / "board.env"
     if not env_path.is_file():
         return {}
-    out: Dict[str, str] = {}
+    out: dict[str, str] = {}
     for raw in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
@@ -573,13 +576,13 @@ def load_board_env(workspace: Path, board_id: str) -> Dict[str, str]:
     return out
 
 
-def _board_list(board_env: Dict[str, str], key: str, default: Sequence[str]) -> Tuple[str, ...]:
+def _board_list(board_env: dict[str, str], key: str, default: Sequence[str]) -> tuple[str, ...]:
     if key not in board_env:
         return tuple(default)
     return tuple(tok for tok in board_env[key].split() if tok)
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     src = parser.add_mutually_exclusive_group(required=True)
     src.add_argument("--iso", type=Path, help="Path to built hybrid ISO")
@@ -609,8 +612,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     work_dir = Path(tempfile.mkdtemp(prefix="iso-verify."))
     try:
+        vpn_pins = ci_vpn_packages.load_pins()
         if args.iso:
-            dpkg_text, rootfs_files, builtin_text, handlers_dir, inspect_root = extract_from_iso(args.iso, work_dir)
+            dpkg_text, rootfs_files, builtin_text, handlers_dir, inspect_root = extract_from_iso(
+                args.iso, work_dir, vpn_pins
+            )
         else:
             dpkg_text, rootfs_files, builtin_text, handlers_dir, inspect_root = extract_from_rootfs_dir(args.rootfs_dir)
 
@@ -633,6 +639,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             installed_pkgs, rootfs_files, inspect_root, is_rolling=rolling_channel
         )
         errors += crypto_errors
+        vpn_inventory, vpn_errors = ci_vpn_packages.verify_installed(
+            dpkg_text, rootfs_files, inspect_root, vpn_pins
+        )
+        errors += vpn_errors
         audit_report["error_count"] = len(errors)
 
         # Write artifacts alongside the ISO (even on failure, for forensics)
@@ -650,6 +660,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             k: installed_pkgs.get(k)
             for k in (
                 "vyos-1x",
+                "tailscale",
+                "headscale",
                 "vpp",
                 "strongswan",
                 "frr",
@@ -675,11 +687,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     key_pkgs[p] = v
 
         vyos_build_repo = args.workspace / "vyos-build"
-        manifest: Dict[str, object] = {
+        manifest: dict[str, object] = {
             "schema_version": 1,
             "board_id": args.board,
             "offload_backend": offload_backend,
-            "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "generated_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "build_version": args.build_version,
             "source_branch": os.environ.get("GITHUB_REF_NAME", ""),
             "build_profile": {
@@ -700,6 +712,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             },
             "key_packages": key_pkgs,
             "crypto_inventory": crypto_inventory,
+            "vpn_packages": vpn_inventory,
             "audit": audit_report,
         }
         manifest_path = args.out_dir / f"{args.prefix}.release-manifest.json"

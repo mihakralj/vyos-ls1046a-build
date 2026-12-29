@@ -1,9 +1,9 @@
-[![Release](https://img.shields.io/github/v/release/mihakralj/vyos-ls1046a-build?label=release&display_name=tag)](https://github.com/mihakralj/vyos-ls1046a-build/releases/latest)
-[![Published](https://img.shields.io/github/release-date/mihakralj/vyos-ls1046a-build?display_date=published_at&label=published)](https://github.com/mihakralj/vyos-ls1046a-build/releases/latest)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mihakralj/vyos-ls1046a-build/badge)](https://scorecard.dev/viewer/?uri=github.com/mihakralj/vyos-ls1046a-build)
+[![Release](https://img.shields.io/github/v/release/hw-offload/vyos-ls1046a-build?label=release&display_name=tag)](https://github.com/hw-offload/vyos-ls1046a-build/releases/latest)
+[![Published](https://img.shields.io/github/release-date/hw-offload/vyos-ls1046a-build?display_date=published_at&label=published)](https://github.com/hw-offload/vyos-ls1046a-build/releases/latest)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/hw-offload/vyos-ls1046a-build/badge)](https://scorecard.dev/viewer/?uri=github.com/hw-offload/vyos-ls1046a-build)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18501/badge)](https://www.bestpractices.dev/projects/18501)
 
-[![Code Quality](https://app.codacy.com/project/badge/Grade/5ac03c2f661140cb82b1b4975437bcd9)](https://app.codacy.com/gh/mihakralj/vyos-ls1046a-build/dashboard)
+[![Code Quality](https://app.codacy.com/project/badge/Grade/f926f1e51c9541c08b9c6e2452d19f10)](https://app.codacy.com/gh/hw-offload/vyos-ls1046a-build/dashboard)
 [![Security Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=security_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
 [![Reliability Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=reliability_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
 [![Maintainability Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=sqale_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
@@ -19,7 +19,7 @@
 > * It is **not** endorsed, warranted, or commercially supported by Mono (`we-are-mono`).
 > * It implements **FDO** (FMan DPAA1 Offload, formerly ASK2; `fdo.ko`, an out-of-tree kernel module paired with the in-kernel FMan PCD subsystem) for FMan/QMan hardware offload via nftables flowtables alongside VPP/AF_XDP, rather than NXP's legacy ASK1/CDX stack.
 > * If you are looking for Mono's official, vendor-maintained VyOS build using their standard `we-are-mono/ASK` (NXP ASK) board support package, see **[we-are-mono/vyos](https://github.com/we-are-mono/vyos)** instead.
-> * Please report non-security issues with this build **only** in [this repository's issue tracker](https://github.com/mihakralj/vyos-ls1046a-build/issues) — do not file support requests with Mono or upstream VyOS (`vyos.dev`). Report vulnerabilities privately using the [security policy](SECURITY.md).
+> * Please report non-security issues with this build **only** in [this repository's issue tracker](https://github.com/hw-offload/vyos-ls1046a-build/issues) — do not file support requests with Mono or upstream VyOS (`vyos.dev`). Report vulnerabilities privately using the [security policy](SECURITY.md).
 >
 > **Community & Discussion:** Join the **[VyOS Frontier Discord server](https://discord.gg/QvbbwX3a6Y)** for build discussions, benchmarks, and development updates.
 
@@ -37,7 +37,7 @@ The LS1046A SoC uses the Data Path Acceleration Architecture (DPAA1), which defi
 
 ## Build Comparison: Community (`FDO`) vs. Official Mono (`ASK1`)
 
-| Aspect | `mihakralj/vyos-ls1046a-build` (This Repo) | `we-are-mono/vyos` (Official Vendor Repo) |
+| Aspect | `hw-offload/vyos-ls1046a-build` (This Repo) | `we-are-mono/vyos` (Official Vendor Repo) |
 | ------ | ----------------------------------------- | ----------------------------------------- |
 | **Maintainer & Support** | Independent community R&D (best-effort, no SLA) | Maintained by Mono (`we-are-mono`) |
 | **HW Offload Engine** | **FDO** (`fdo.ko` out-of-tree module + in-kernel FMan PCD; nftables flowtable) | **ASK1** — legacy NXP ASK / CDX flowtable stack |
@@ -59,12 +59,12 @@ The LS1046A SoC uses the Data Path Acceleration Architecture (DPAA1), which defi
 | **Manage VyOS via a web UI**                       | [VYMANAGER.md](VYMANAGER.md): Manage VyOS using the Vymanager SDN controller & web GUI                                                                            |
 | **See how this started**                           | [STARTING-GATE.md](STARTING-GATE.md): Getting mainline VyOS to work (at all)                                                                                      |
 | **See what's changed**                             | [plans/CHANGELOG.md](plans/CHANGELOG.md): Per-build changelog                                                                                                     |
-| **Download a signed image**                        | [GitHub Releases](https://github.com/mihakralj/vyos-ls1046a-build/releases): ISO, signature, checksum and release notes                                          |
-| **Report a bug or request a feature**              | [GitHub Issues](https://github.com/mihakralj/vyos-ls1046a-build/issues)                                                                                          |
+| **Download a signed image**                        | [GitHub Releases](https://github.com/hw-offload/vyos-ls1046a-build/releases): ISO, signature, checksum and release notes                                          |
+| **Report a bug or request a feature**              | [GitHub Issues](https://github.com/hw-offload/vyos-ls1046a-build/issues)                                                                                          |
 | **Report a vulnerability**                         | [SECURITY.md](SECURITY.md): Private reporting; never in a public issue                                                                                            |
 | **Contribute**                                     | [CONTRIBUTING.md](CONTRIBUTING.md): Pull requests, coding requirements, test policy and DCO sign-off                                                              |
 
-> Review the [open issues](https://github.com/mihakralj/vyos-ls1046a-build/issues) before installing. Some limitations are permanent hardware constraints. Better to know before you're three hours into a rack installation.
+> Review the [open issues](https://github.com/hw-offload/vyos-ls1046a-build/issues) before installing. Some limitations are permanent hardware constraints. Better to know before you're three hours into a rack installation.
 ## Architecture & Design
 
 The design specs and deep-dives behind the build. Start here to understand *how* it works, not just how to run it.
@@ -89,7 +89,7 @@ Built on demand via GitHub Actions (`workflow_dispatch` — trigger "VyOS LS1046
 
 The [assembled verification workflow](.github/workflows/verify-assembled.yml) uploads Python and C line coverage and local ShellCheck/Ruff findings to Codacy on `main` runs that generate host coverage. The uploads and Codacy findings are advisory; they do not change any release gate.
 
-To enable uploads, create a [Codacy repository API token](https://docs.codacy.com/codacy-api/api-tokens/#repository-api-tokens) and save it as the GitHub Actions repository secret `CODACY_PROJECT_TOKEN` (run `gh secret set CODACY_PROJECT_TOKEN --repo mihakralj/vyos-ls1046a-build` and paste the token at the prompt). If that secret is absent, CI accepts an account API token in `CODACY_API_TOKEN` with permission to upload to this repository. For local findings, also enable **Run analysis on your build server** in the Codacy repository's general settings. Check the Actions run summary for upload status.
+To enable uploads, create a [Codacy repository API token](https://docs.codacy.com/codacy-api/api-tokens/#repository-api-tokens) and save it as the GitHub Actions repository secret `CODACY_PROJECT_TOKEN` (run `gh secret set CODACY_PROJECT_TOKEN --repo hw-offload/vyos-ls1046a-build` and paste the token at the prompt). If that secret is absent, CI accepts an account API token in `CODACY_API_TOKEN` with permission to upload to this repository. For local findings, also enable **Run analysis on your build server** in the Codacy repository's general settings. Check the Actions run summary for upload status.
 
 | File                                      | Description                                                                                                                                    |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -124,7 +124,7 @@ build provenance attestation for the ISO, the release manifest, and the SBOM.
 Verify it with the GitHub CLI:
 
 ```bash
-gh attestation verify vyos-<version>-arm64.iso --repo mihakralj/vyos-ls1046a-build
+gh attestation verify vyos-<version>-arm64.iso --repo hw-offload/vyos-ls1046a-build
 ```
 
 ### Paired rolling/trixie candidates
@@ -134,7 +134,8 @@ and once on `trixie`, passing the same unused `build_version` stamp
 (`YYYY.MM.DD-HHMM`) to both and leaving `publish` disabled. Each build derives
 its channel-suffixed image version and is retained for up to 90 days. The
 workflow rejects a reused stamp and gates candidate builds on the assembled
-static scans. CodeRabbit is opt-in; a review that ran but did not complete
+static scans. CodeRabbit is opt-in (`coderabbit=true`): request it once per
+release, on the final rolling candidate. A review that ran but did not complete
 cannot satisfy the promotion gate. Complete an exact-ISO
 qualification record for each ISO, then run the read-only pair validator
 against the exact ISO and scan artifact IDs, their source commits, and those
@@ -177,7 +178,7 @@ evidence files are not included in the generated public asset list.
 
 ```bash
 python3 bin/ci-prepare-release.py \
-  --repo mihakralj/vyos-ls1046a-build \
+  --repo hw-offload/vyos-ls1046a-build \
   --release-id 2026.12.20-1957 \
   --rolling-run-id <run-id> --rolling-run-attempt <attempt> \
   --rolling-artifact-id <iso-artifact-id> \

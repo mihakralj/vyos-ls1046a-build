@@ -652,8 +652,10 @@ int main(void)
 	expect_unpublished = true;
 	assert(fdo_genl_engage_doit(NULL, &info) == 0);
 	expect_unpublished = false;
-	assert(families[0x10] == FDO_FAM_V6 && prewarms == 1 && bridge_kicks == 1);
+	assert(families[0x10] == FDO_FAM_V6 && prewarms == 1 && bridge_kicks == 2);
 	assert(fdo_hw_offload_disengage(0x10) == 0);
+	/* Its bridge is no longer offloaded: recheck the records now. */
+	assert(!families[0x10] && bridge_kicks == 3);
 	fdo_hw_pcd_teardown();
 
 	reset();

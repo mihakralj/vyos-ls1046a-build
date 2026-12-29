@@ -28,6 +28,9 @@ on:
 permissions:
   contents: read
 
+env:
+  SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY || 'mihakralj_vyos-ls1046a-build' }}
+
 jobs:
   announce:
     runs-on: ubuntu-24.04
@@ -38,7 +41,7 @@ jobs:
       contents: read
       copilot-requests: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -123,7 +126,7 @@ jobs:
           ' || true)
           [ -n "${HIGHLIGHTS}" ] || HIGHLIGHTS="_See the full release notes for build highlights._"
           SONAR=$(python3 bin/ci-sonar-badges.py release 2>/dev/null) || SONAR=""
-          [ -z "${SONAR}" ] || SONAR="${SONAR} · [Dashboard](https://sonarqube.us/dashboard?id=mihakralj_vyos-ls1046a-build)"
+          [ -z "${SONAR}" ] || SONAR="${SONAR} · [Dashboard](https://sonarqube.us/dashboard?id=${SONAR_PROJECT_KEY})"
           payload=$(jq -n \
             --arg id "${RELEASE_ID}" \
             --arg highlights "${HIGHLIGHTS}" \

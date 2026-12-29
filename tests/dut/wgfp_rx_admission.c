@@ -51,7 +51,9 @@ typedef struct { int counter; } atomic_t;
 #define ipv6_hdr(skb) ((struct ipv6hdr *)(skb)->data)
 #define ip_is_fragment(iph) ((iph)->frag_off & htons(0x3fff))
 
+#define IFF_LOOPBACK 0x8
 struct sk_buff {
+	struct net_device *dev;
 	u8 *head, *data, *tail;
 	__be16 protocol;
 	int skb_iif;
@@ -59,7 +61,7 @@ struct sk_buff {
 
 struct net_device {
 	int ifindex;
-	unsigned int mtu;
+	unsigned int mtu, flags;
 	bool down;
 };
 #define netif_running(dev) (!(dev)->down)
@@ -93,7 +95,9 @@ struct wgfp_l2_path {
 	u16 pppoe_sid;
 	bool has_vlan;
 	bool has_pppoe;
+	bool vlan_stacked;
 };
+static bool vlan_stacked;
 
 static bool wgfp_resolve_l2_path(struct net_device *dev,
 				 struct wgfp_l2_path *out)
@@ -102,6 +106,7 @@ static bool wgfp_resolve_l2_path(struct net_device *dev,
 	if (!dev)
 		return false;
 	out->phys_ifindex = dev->ifindex;
+	out->vlan_stacked = vlan_stacked;
 	return true;
 }
 
@@ -124,6 +129,9 @@ struct wgfp_pst {
 	struct wg_peer *peer;
 	struct net_device *wgdev;
 	struct wgfp_flow *rxfl;
+	struct dpaa_wgfp_tuple rx_seen;
+	int rx_seen_ifindex;
+	u64 rx_seen_epoch;
 	unsigned int nflows;
 	bool stopping;
 };
@@ -176,7 +184,25 @@ static void *kzalloc(size_t size, int flags)
 	(void)flags;
 	return calloc(1, size);
 }
-static int init_net;
+static struct net { struct { unsigned int base_seq, commits; u8 gencursor; } nft; } init_net;
+#define CONFIG_NF_TABLES 1
+#define IS_ENABLED(x) (x)
+static unsigned int grace_periods;
+#define atomic64_set(a, v) ((a)->counter = (v))
+#define DEFINE_MUTEX(n) int n
+static void mutex_lock(int *lock) { assert(!*lock); *lock = 1; }
+static void mutex_unlock(int *lock) { assert(*lock); *lock = 0; }
+#define smp_load_acquire(p) (*(p))
+#define smp_store_release(p, v) (*(p) = (v))
+/* a packet judged by the old rules that is observed within the grace period */
+static void (*late_packet)(void);
+static void synchronize_rcu(void)
+{
+	grace_periods++;
+	if (late_packet)
+		late_packet();
+}
+#define atomic64_inc(a) ((a)->counter++)
 static struct net_device fake_dev = { .mtu = 1500 };
 static struct net_device *dev_get_by_index(void *net, int ifindex)
 {
@@ -210,8 +236,141 @@ static void obs_put(struct net_device *dev, struct dpaa_wgfp_tuple *t,
 	ring->seq++;
 }
 
+static struct net_device *late_dev;
+static struct dpaa_wgfp_tuple *late_tuple;
+static void late_obs(void) { obs_put(late_dev, late_tuple, late_dev->ifindex); }
+
+static void obs_clear(void)
+{
+	memset(&wgfp_obs, 0, sizeof(wgfp_obs));
+}
+
+/* A packet of @t through the real per-packet hook. */
+static void rx_packet(struct wg_device *wg, struct net_device *in,
+		      const struct dpaa_wgfp_tuple *t)
+{
+	u8 buf[60] = {};
+	struct iphdr *ip = (struct iphdr *)buf;
+	struct udphdr *udp = (struct udphdr *)(buf + 20);
+	struct sk_buff skb = { .dev = in, .head = buf, .data = buf,
+			       .tail = buf + sizeof(buf), .protocol = htons(ETH_P_IP),
+			       .skb_iif = in->ifindex };
+
+	ip->version = 4;
+	ip->ihl = 5;
+	ip->protocol = IPPROTO_UDP;
+	ip->saddr = t->saddr;
+	ip->daddr = t->daddr;
+	udp->source = t->sport;
+	udp->dest = t->dport;
+	wg_fastpath_rx_observe(wg, &skb);
+}
+
+/*
+ * A record that works hides its own packets from the observer. It must live
+ * on through silence, and end for every reason that is not silence.
+ */
+static int test_held_record(struct wgfp_pst *pst, struct wg_device *wg,
+			    struct net_device *eth, struct dpaa_wgfp_tuple *t)
+{
+	struct wgfp_flow *fl;
+	int i;
+
+	obs_put(eth, t, eth->ifindex);
+	wgfp_pst_rx_sync(pst);
+	fl = pst->rxfl;
+	if (!fl)
+		return 20;
+	for (i = 0; i < 600; i++) {
+		jiffies += HZ;
+		if (i == 5)
+			obs_clear();	/* other peers took every slot */
+		wgfp_pst_rx_sync(pst);
+		if (pst->rxfl != fl || fl->del)
+			return 21;
+	}
+	/* a VLAN stacked on the ingress makes the key ambiguous */
+	vlan_stacked = true;
+	wgfp_pst_rx_sync(pst);
+	if (pst->rxfl || !fl->del)
+		return 22;
+	vlan_stacked = false;
+	/* and once gone, silence does not bring it back */
+	wgfp_pst_rx_sync(pst);
+	if (pst->rxfl)
+		return 23;
+
+#define READMIT() do { obs_put(eth, t, eth->ifindex); wgfp_pst_rx_sync(pst); \
+		       obs_clear(); wgfp_pst_rx_sync(pst); \
+		       if (!pst->rxfl) return 24; } while (0)
+	READMIT();
+	wgfp_obs_epoch.counter++;	/* firewall change */
+	wgfp_pst_rx_sync(pst);
+	if (pst->rxfl)
+		return 25;
+	/* A commit moves base_seq and gencursor first; until its sets are
+	 * published a packet may still pass.  Neither the record nor such a
+	 * packet, nor one within the grace period, survives the commit. */
+	READMIT();
+	init_net.nft.base_seq++;
+	init_net.nft.gencursor ^= 1;
+	wgfp_pst_rx_sync(pst);
+	obs_put(eth, t, eth->ifindex);
+	init_net.nft.commits++;
+	grace_periods = 0;
+	late_dev = eth;
+	late_tuple = t;
+	late_packet = late_obs;
+	wgfp_pst_rx_sync(pst);
+	late_packet = NULL;
+	if (pst->rxfl || grace_periods != 1)
+		return 28;
+	wgfp_pst_rx_sync(pst);
+	if (pst->rxfl || grace_periods != 1)
+		return 29;
+	READMIT();
+	wg->incoming_port++;
+	wgfp_pst_rx_sync(pst);
+	wg->incoming_port--;
+	if (pst->rxfl)
+		return 26;
+	READMIT();
+	pst->peer->endpoint.addr4.sin_addr.s_addr ^= htonl(1);	/* roamed */
+	wgfp_pst_rx_sync(pst);
+	pst->peer->endpoint.addr4.sin_addr.s_addr ^= htonl(1);
+	if (pst->rxfl)
+		return 27;
+	return 0;
+}
+
+static int test_ring_per_tuple(void)
+{
+	struct net_device wgdev = { .ifindex = 9 }, in = { .ifindex = 3 };
+	struct net_device lo = { .ifindex = 1, .flags = IFF_LOOPBACK };
+	struct wg_device wg = { .dev = &wgdev, .incoming_port = 51820 };
+	struct dpaa_wgfp_tuple a = { .family = AF_INET, .proto = IPPROTO_UDP,
+		.saddr = htonl(0x0a000001), .daddr = htonl(0x0a0000fe),
+		.sport = htons(1000), .dport = htons(51820) }, b = a;
+	unsigned int i, n = 0, found_a = 0;
+
+	b.saddr = htonl(0x0a000002);
+	obs_clear();
+	rx_packet(&wg, &in, &a);
+	for (i = 0; i < 100; i++)
+		rx_packet(&wg, &in, &b);
+	rx_packet(&wg, &lo, &a);
+	for (i = 0; i < WGFP_OBS_PER_CPU; i++) {
+		n += wgfp_obs.e[i].t.family != 0;
+		found_a += !memcmp(&wgfp_obs.e[i].t, &a, sizeof(a));
+		if (wgfp_obs.e[i].ifindex == lo.ifindex)
+			return 31;
+	}
+	return n == 2 && found_a == 1 ? 0 : 30;
+}
+
 int main(void)
 {
+	int rc;
 	struct net_device eth4 = { .ifindex = 4 };
 	struct wg_device wg = { .incoming_port = 51999 };
 	struct wg_peer peer = { .device = &wg };
@@ -317,5 +476,11 @@ int main(void)
 		fprintf(stderr, "downed WireGuard device kept the record\n");
 		return 9;
 	}
-	return 0;
+	eth4.down = false;
+	rc = test_held_record(&pst, &wg, &eth4, &t);
+	if (!rc)
+		rc = test_ring_per_tuple();
+	if (rc)
+		fprintf(stderr, "held record / ring case %d failed\n", rc);
+	return rc;
 }

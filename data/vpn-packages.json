@@ -1,0 +1,80 @@
+{
+  "architecture": "arm64",
+  "packages": {
+    "tailscale": {
+      "version": "1.106.6+frontier3",
+      "source": {
+        "repository": "https://github.com/tailscale/tailscale.git",
+        "commit": "bd219a1824803eebe7d61aa7454d94c684f2d22d",
+        "patches": "data/tailscale",
+        "go": {
+          "version": "go1.27.5",
+          "url": "https://go.dev/dl/go1.27.5.linux-arm64.tar.gz",
+          "sha256": "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb",
+          "size": 67208130
+        },
+        "tags": [
+          "osusergo",
+          "netgo",
+          "ts_omit_kernelwg"
+        ],
+        "stamps": {
+          "tailscale.com/version.shortStamp": "1.106.6",
+          "tailscale.com/version.longStamp": "1.106.6-tbd219a182-frontier3",
+          "tailscale.com/version.gitCommitStamp": "bd219a1824803eebe7d61aa7454d94c684f2d22d"
+        },
+        "binaries": {
+          "usr/bin/tailscale": "./cmd/tailscale",
+          "usr/sbin/tailscaled": "./cmd/tailscaled"
+        },
+        "install": {
+          "usr/lib/systemd/system/tailscaled.service": "cmd/tailscaled/tailscaled.service",
+          "usr/lib/systemd/system/tailscale-online.target": "cmd/tailscaled/tailscale-online.target",
+          "usr/lib/systemd/system/tailscale-wait-online.service": "cmd/tailscaled/tailscale-wait-online.service",
+          "etc/default/tailscaled": "cmd/tailscaled/tailscaled.defaults",
+          "usr/share/doc/tailscale/copyright": "LICENSE",
+          "usr/share/doc/tailscale/copyright.PATENTS": "PATENTS",
+          "usr/share/doc/tailscale/copyright.licenses.md": "licenses/tailscale.md"
+        },
+        "conffiles": [
+          "etc/default/tailscaled"
+        ],
+        "control": {
+          "Section": "net",
+          "Priority": "optional",
+          "Depends": "iptables",
+          "Recommends": "iproute2",
+          "Conflicts": "tailscale-relay",
+          "Replaces": "tailscale-relay",
+          "Homepage": "https://github.com/tailscale/tailscale",
+          "Description": "Tailscale node agent built from source for VyOS Frontier\n Built reproducibly from the pinned upstream commit plus the data/tailscale patch series."
+        }
+      },
+      "files": {
+        "usr/bin/tailscale": "7aba9077631bc729c2186ed9156a113e69c94a0db0fa0074710946cfb15c9ea3",
+        "usr/sbin/tailscaled": "1ee1b9b6c6adb5c1685891f326a11c078d85145dbcd5dedad80cee3899719b2b",
+        "usr/share/doc/tailscale/copyright": "a7ca6186a7963a0a60740f6047760eecd7a0234e8c38bd7e1e0bbcb324bda45b",
+        "usr/share/doc/tailscale/copyright.PATENTS": "debc5ca73d082a6c7de743fecdba6f75deafdf9200acfbddeb8ca32d66e6e128",
+        "usr/share/doc/tailscale/copyright.licenses.md": "73f5be3bc5db0ddc4141b9b702595a2c5908d6cb2913c0e3c5184b918bcafed1"
+      },
+      "units": [
+        "tailscaled.service",
+        "tailscale-wait-online.service",
+        "tailscale-online.target"
+      ]
+    },
+    "headscale": {
+      "version": "0.29.9",
+      "url": "https://github.com/juanfont/headscale/releases/download/v0.29.9/headscale_0.29.9_linux_arm64.deb",
+      "sha256": "f806a35c05a2e73c002844b0987b0c731d5c7201ce24fa68abdb3c3c6af671a7",
+      "size": 18190976,
+      "files": {
+        "usr/bin/headscale": "06a6bd3a64847786bac16c1ee27a9fbd77e9bdeae2341c53b076e32acf30cea9",
+        "usr/share/doc/headscale/copyright": "e77c52635a2043a215a2905d3cf5288562acdf119a32bc8fd794d45b542c9fd8"
+      },
+      "units": [
+        "headscale.service"
+      ]
+    }
+  }
+}

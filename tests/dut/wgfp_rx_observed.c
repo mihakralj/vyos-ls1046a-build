@@ -132,6 +132,7 @@ int main(void)
 	struct wgfp_pst pst = { .peer = &peer, .wgdev = &wgdev };
 	struct dpaa_wgfp_tuple rt = {};
 	int ifindex = 0;
+	u64 epoch = 0;
 
 	peer.endpoint.addr.sa_family = AF_INET;
 	peer.endpoint.addr4.sin_addr.s_addr = htonl(0x0a000002);
@@ -153,7 +154,7 @@ int main(void)
 		.epoch = 1,
 	};
 	wg.incoming_port = 51821; /* listen-port changed */
-	assert(!wgfp_rx_observed(&pst, &rt, &ifindex));
+	assert(!wgfp_rx_observed(&pst, &rt, &ifindex, &epoch));
 
 	/* 2. Newest jiffies across CPUs must win over older CPU0 observation. */
 	wg.incoming_port = 51820;
@@ -170,7 +171,7 @@ int main(void)
 		.jiffies = 9900,
 		.epoch = 1,
 	};
-	assert(wgfp_rx_observed(&pst, &rt, &ifindex));
+	assert(wgfp_rx_observed(&pst, &rt, &ifindex, &epoch));
 	assert(ifindex == 4 && rt.daddr == htonl(0x0a000009));
 
 	/* 3. wgfp_endpoint_matches() must reject stale udp->source after listen-port change. */

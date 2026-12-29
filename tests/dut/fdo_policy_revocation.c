@@ -244,6 +244,21 @@ static unsigned int fdo_fe_orphan_count_get(void)
 {
 	return mock_orphan_count;
 }
+static int mock_mc_revoke_rc;
+static unsigned int fdo_policy_fence_depth;
+static struct spinlock fdo_policy_lock;
+static int mc_revoke_calls;
+static unsigned int mc_sync_seen;
+static int fdo_mc_policy_revoke(void)
+{
+	/* The fence must already stop new roots, and no spinlock may be held. */
+	assert(fdo_policy_fence_depth > 0 && !fdo_policy_lock.held);
+	/* Forward hooks that read the fence as open must have finished. */
+	assert(sync_rcu_calls > mc_sync_seen);
+	mc_sync_seen = sync_rcu_calls;
+	mc_revoke_calls++;
+	return mock_mc_revoke_rc;
+}
 static int dpaa_wgfp_policy_revoke(void)
 {
 	assert(!fdo_flow_lifecycle_lock.held);
@@ -393,6 +408,7 @@ static void reset_all(void)
 	default_table.num_hw_backed.v = 0;
 	default_table.num_flows.v = 0;
 
+	mc_sync_seen = 0;
 	fdo_policy_epoch = 1;
 	fdo_policy_epoch_exhausted = false;
 	fdo_policy_fence_depth = 0;
@@ -491,6 +507,14 @@ static void test_revoke_clean_and_concurrent_unresolved(void)
 	fdo_policy_get_telemetry(&epoch, &state, &unresolved);
 	assert(state == FDO_REVOKE_UNRESOLVED && unresolved >= 1 && nf_fence_depth == 1);
 	mock_wgfp_revoke_rc = 0;
+	/* So must a multicast root that could not be deleted. */
+	mock_mc_revoke_rc = -EBUSY;
+	mc_revoke_calls = 0;
+	assert(fdo_flow_policy_revoke() == -EBUSY);
+	assert(mc_revoke_calls == 1);
+	fdo_policy_get_telemetry(&epoch, &state, &unresolved);
+	assert(state == FDO_REVOKE_UNRESOLVED && unresolved >= 1 && nf_fence_depth == 1);
+	mock_mc_revoke_rc = 0;
 
 	assert(fdo_flow_policy_revoke() == 0);
 	fdo_policy_get_telemetry(&epoch, &state, &unresolved);

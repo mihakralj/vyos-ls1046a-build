@@ -109,7 +109,9 @@ struct net_device {
 	struct net *net;
 	u16 mtu;
 	bool no_forwarding;
+	int vrf;
 };
+static int l3mdev_master_ifindex_rcu(const struct net_device *d) { return d->vrf; }
 struct in_device { struct net_device *dev; };
 static struct in_device *__in_dev_get_rcu(struct net_device *d)
 {
@@ -202,6 +204,7 @@ struct flowi4 {
 	u32 daddr, saddr, flowi4_mark;
 	dscp_t flowi4_dscp;
 	int flowi4_flags;
+	int flowi4_l3mdev;
 	u8 flowi4_proto;
 	u16 fl4_sport, fl4_dport;
 };
@@ -991,6 +994,7 @@ static void test_ipv4_route_revalidation(void)
 	assert(route_lookups == 1 && t->dst_gen_ok == 6);
 	assert(last_fl4.daddr == 0xc633640a && last_fl4.saddr == 0x0a000002);
 	assert(last_fl4.flowi4_mark == 7 && last_fl4.flowi4_dscp == 10);
+	assert(!last_fl4.flowi4_l3mdev);
 	assert(last_fl4.flowi4_flags & FLOWI_FLAG_ANYSRC);
 	assert(last_fl4.flowi4_proto == 6 && last_fl4.fl4_sport == 40000 &&
 	       last_fl4.fl4_dport == 443);
@@ -1050,6 +1054,19 @@ static void test_ipv4_route_revalidation(void)
 	iif_rules = true;
 	assert(!nf_flow_dst_check(t));
 	iif_rules = false;
+
+	/* Inside one VRF the route is looked up in that VRF... */
+	net_rt_genid++;
+	dev_in.vrf = dev_out.vrf = 50;
+	assert(nf_flow_dst_check(t));
+	assert(last_fl4.flowi4_l3mdev == 50);
+	/* ...and a flow that crosses VRFs is not confirmed from either table. */
+	net_rt_genid++;
+	dev_out.vrf = 0;
+	assert(!nf_flow_dst_check(t));
+	dev_out.vrf = 51;
+	assert(!nf_flow_dst_check(t));
+	dev_in.vrf = dev_out.vrf = 0;
 
 	/* A NATed flow whose translated keys now match an IPsec policy. */
 	net_rt_genid++;

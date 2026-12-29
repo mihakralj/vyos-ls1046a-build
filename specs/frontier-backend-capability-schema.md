@@ -71,6 +71,8 @@ FDO behavior does not change; `fdo.ko` and `fdo-check` map onto this schema with
 }
 ```
 
+`backend` may also carry two optional objects for counters that a backend keeps globally rather than per port: `flows` (`active`, `max`) and `fallback_reasons` (the canonical reason keys below). `fdo-dpaa1` reports both there; its per-port `hw_flows_*` and fallback counters stay zero.
+
 ## Enumerated states and fallback reasons
 
 ### Feature / port states
@@ -100,6 +102,16 @@ FDO behavior does not change; `fdo.ko` and `fdo-check` map onto this schema with
 | Backend | Primary source | Capability producer |
 |---|---|---|
 | `fdo-dpaa1` | `fdo` genl (`dump-flows`, `get-info`), `/sys/kernel/debug/fman_pcd/`, `ethtool -S` | `fdo-check` / VyOS op-mode adapter |
-| `vpp-afxdp` / `vpp-dpdk` | VPP API (`show hardware-interfaces`, `show runtime`, `show buffers`) | VyOS VPP op-mode adapter |
+| `vpp-afxdp` / `vpp-dpdk` | VyOS `vpp settings interface` config and `vpp.service` liveness; VPP API (`show hardware-interfaces`, `show runtime`, `show buffers`) for future counters | `vpp-check --capability-json` (VPP-owned ports, zero counters today) |
 | `mtk-ppe` / `switchdev` | `nft list flowtables`, `tc -s`, `devlink`, `/sys/kernel/debug/ppe0/` | Generic `nf_flowtable` adapter |
 | `kernel-sw` | `ip -s link`, `/proc/net/nf_conntrack` | Base Linux adapter (all offload features report `unsupported`) |
+
+## `show system acceleration` composition
+
+The VyOS op-mode command `show system acceleration [capabilities|json]` builds one document from fixed, root-owned probes; callers cannot select probe paths or input files.
+
+1. Base document: `fdo-check --capability-json`. When the probe is not installed, a `kernel-sw` document with no ports is reported. A probe that is installed but fails, or emits a document that fails validation, makes the command exit 1 (fail closed).
+2. CAAM adapter: `caam-check --capability-json` reports `{"available", "job_rings", "caam_algorithms"}`. When `available` is false, `ipsec_esp` becomes `unsupported` on every `fdo-dpaa1` and `kernel-sw` port. A true value never promotes a feature.
+3. VPP adapter: `vpp-check --capability-json` emits a validated `vpp-afxdp` document. Each VPP port replaces the base port with the same `ifname`, preserving the single-owner invariant.
+
+Both adapters fail soft. An absent probe is skipped silently. A probe that fails, times out, or emits an invalid document is skipped with `warning: <CAAM|VPP> adapter skipped: <reason>` on stderr, and stdout still carries the valid base document. All probes run with working directory `/` and with `python3 -I`, so neither the caller's directory nor `PYTHONPATH` can inject modules into the root-run probes. The vyos-1x smoketest `test_op-mode_show_system_acceleration.py` checks the installed composition on the image.

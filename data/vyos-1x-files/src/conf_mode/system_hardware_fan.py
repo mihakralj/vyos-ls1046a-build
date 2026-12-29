@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-
 import os
 import select
 import signal
@@ -8,12 +6,24 @@ import sys
 from pathlib import Path
 
 from vyos import ConfigError
-from vyos.base import Warning
+from vyos.base import Warning  # pylint: disable=redefined-builtin
 from vyos.config import Config
-from vyos.fan_control import (PENDING_TIMEOUT, boot_failure_latched, boot_failure_marker,
-                              boot_marker, effective, invalidate_verification,
-                              load_snapshot_record, mark_boot_failed, mark_boot_ready, mark_pending,
-                              read_applied, read_verification, write_snapshot, write_verification)
+from vyos.fan_control import (
+    PENDING_TIMEOUT,
+    boot_failure_latched,
+    boot_failure_marker,
+    boot_marker,
+    effective,
+    invalidate_verification,
+    load_snapshot_record,
+    mark_boot_failed,
+    mark_boot_ready,
+    mark_pending,
+    read_applied,
+    read_verification,
+    write_snapshot,
+    write_verification,
+)
 from vyos.utils.boot import boot_configuration_complete, boot_configuration_success
 from vyos.utils.commit import acquire_commit_lock_file, release_commit_lock_file
 
@@ -178,7 +188,7 @@ def _refresh_steady_state():
                 not boot_approved()):
             return False
         write_verification(values, generation)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return False
     return True
 
@@ -302,7 +312,7 @@ def reconcile_daemon(interval=RECONCILE_INTERVAL, fast_interval=RECONCILE_FAST_I
             try:
                 reconcile()
                 last_error = None
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 try:
                     fail_closed()
                 except OSError:

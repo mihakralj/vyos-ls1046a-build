@@ -51,7 +51,7 @@ on:
         required: false
         default: false
       coderabbit:
-        description: 'Opt in to CodeRabbit CLI review on candidate builds; publish builds also enable it when CODERABBIT_KEY is set'
+        description: 'Run one CodeRabbit review; use once per release, on the final rolling candidate'
         type: boolean
         required: false
         default: false
@@ -119,6 +119,8 @@ jobs:
       contents: read
       actions: read
       security-events: write # upload the pre-compile SARIF
+      id-token: write # Sigstore OIDC identity for candidate ISO/manifest/SBOM provenance attestations
+      attestations: write # store build-provenance attestations on candidate and publish runs
     # Single-image build: there is one ISO. The fdo.ko / VPP dataplanes ship
     # dormant in it and are switched at runtime (set interfaces ethernet ethN
     # offload ipv4|ipv6 / set vpp settings), not selected at build time. The FLAVOR
@@ -150,6 +152,7 @@ jobs:
       kernel_version: ${{ steps.resolve_kernel_version.outputs.kernel_version }}
       kernel_revision: ${{ steps.resolve_kernel_version.outputs.kernel_revision }}
       vyos_build_commit: ${{ steps.resolve_vyos_build_pin.outputs.vyos_build_commit }}
+      vyos_1x_commit: ${{ steps.setup_vyos1x.outputs.vyos_1x_commit }}
 
     steps:
       - name: Verify Hardware
@@ -228,7 +231,7 @@ jobs:
             sudo rm -rf "$GITHUB_WORKSPACE/.git" 2>/dev/null || true
           fi
 
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
           persist-credentials: false
@@ -276,7 +279,7 @@ jobs:
           echo "### vyos-build commit (${RELEASE_CHANNEL}): ${VYOS_BUILD_COMMIT}"
 
       - name: Checkout vyos-build repo
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: vyos/vyos-build
           path: vyos-build
@@ -342,6 +345,7 @@ jobs:
         run: bin/ci-setup-opam.sh
 
       - name: Setup vyos-1x patches
+        id: setup_vyos1x
         env:
           MOK_KEY: ${{ secrets.MOK_KEY }}
           MINISIGN_PRIVATE_KEY: ${{ secrets.MINISIGN_PRIVATE_KEY }}
@@ -404,7 +408,6 @@ jobs:
           RUN_CR_INPUT: ${{ inputs.coderabbit }}
           CANDIDATE_ID: ${{ steps.set_env_variables.outputs.candidate_id }}
           VYOS_BUILD_COMMIT: ${{ steps.resolve_vyos_build_pin.outputs.vyos_build_commit }}
-          IS_PUBLISH_REF: ${{ github.ref_name == 'main' || (github.ref_name == 'trixie' && inputs.publish) }}
         run: |
           VERIFY_ARGS=(--report-dir "${GITHUB_WORKSPACE}/work/verify-report")
           RUN_AS_VYOS=0
@@ -415,7 +418,7 @@ jobs:
             : "${VYOS_BUILD_COMMIT:?}" "${VYOS1X_COMMIT:?}" "${KERNEL_VERSION:?}" "${KERNEL_REVISION:?}"
             VERIFY_ARGS+=(--pinned)
           fi
-          if [ "$RUN_CR_INPUT" = "true" ] || { [ "$IS_PUBLISH_REF" = "true" ] && [ -n "${CODERABBIT_KEY:-}" ]; }; then
+          if [ "$RUN_CR_INPUT" = "true" ]; then
             if [ "$RUN_AS_VYOS" -eq 1 ]; then
               env -u CODERABBIT_KEY -u SEMGREP_APP_TOKEN \
                 su -m vyos -c 'HOME=/home/vyos sh bin/ci-install-coderabbit.sh'
@@ -530,6 +533,20 @@ jobs:
           KASAN: ${{ inputs.kasan }}
         run: bin/ci-build-iso.sh
 
+      - name: Generate SPDX SBOM
+        env:
+          IMAGE_ISO: ${{ steps.build_iso.outputs.image_iso }}
+          IMAGE_NAME: ${{ steps.build_iso.outputs.image_name }}
+          SBOM_VERSION: ${{ steps.set_env_variables.outputs.candidate_id != '' && format('{0}-frontier', steps.set_env_variables.outputs.candidate_id) || (startsWith(github.ref_name, 'nxp-sdk') && 'nxp-ask' || steps.set_env_variables.outputs.build_version) }}
+        run: |
+          python3 bin/ci-dpkg-sbom.py \
+            --dpkg-status "$IMAGE_NAME.dpkg-status" \
+            --name "$IMAGE_NAME" \
+            --version "$SBOM_VERSION" \
+            --namespace "https://github.com/$GITHUB_REPOSITORY/releases/download/$SBOM_VERSION/$IMAGE_NAME.spdx.json#run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --iso-sha256-file "$IMAGE_ISO.sha256" \
+            --output "$IMAGE_NAME.spdx.json"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ steps.build_iso.outputs.image_name }}
@@ -543,9 +560,18 @@ jobs:
             ${{ steps.build_iso.outputs.image_name }}.packages.txt
             ${{ steps.build_iso.outputs.image_name }}.modules.txt
             ${{ steps.build_iso.outputs.image_name }}.dpkg-status
+            ${{ steps.build_iso.outputs.image_name }}.spdx.json
           retention-days: ${{ steps.set_env_variables.outputs.candidate_id != '' && 90 || 15 }}
           if-no-files-found: error
           compression-level: 0
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ steps.build_iso.outputs.image_iso }}
+            ${{ steps.build_iso.outputs.image_name }}.release-manifest.json
+            ${{ steps.build_iso.outputs.image_name }}.spdx.json
 
   publish:
     needs:
@@ -570,12 +596,12 @@ jobs:
       # The default depth of 1 exposes only the merge commit, so a dpaa1 merge
       # reached the notes generator as a single "Merge dpaa1 into main" subject
       # (2026.10.16-2149-rolling).
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Clone vyos-build repo
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: vyos/vyos-build
           path: vyos-build
@@ -584,10 +610,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Clone vyos-1x source code
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: vyos/vyos-1x
           path: vyos-1x
+          ref: ${{ needs.build_iso.outputs.vyos_1x_commit }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -615,13 +642,13 @@ jobs:
 
       - name: "Release publishing: generate changelog for vyos-1x"
         id: generate_changelog_for_vyos-1x
-        uses: mikepenz/release-changelog-builder-action@a34a8009a9588bb86b02a873cf592440e96a5da8 # v6.1.1
+        uses: mikepenz/release-changelog-builder-action@fd5e5bd95bc816fdb5da704f80acfdb18895aca6 # v6.6.0
         with:
           owner: "vyos"
           repo: "vyos-1x"
           fetchReviewers: false
           fromTag: ${{ steps.commit_ids.outputs.CHANGELOG_COMMIT_VYOS_1X }}
-          toTag: HEAD
+          toTag: ${{ needs.build_iso.outputs.vyos_1x_commit || 'HEAD' }}
           configurationJson: |
             {
               "categories": [{"title": "", "labels": []}],
@@ -631,7 +658,7 @@ jobs:
 
       - name: "Release publishing: generate changelog for vyos-build"
         id: generate_changelog_for_vyos-build
-        uses: mikepenz/release-changelog-builder-action@a34a8009a9588bb86b02a873cf592440e96a5da8 # v6.1.1
+        uses: mikepenz/release-changelog-builder-action@fd5e5bd95bc816fdb5da704f80acfdb18895aca6 # v6.6.0
         with:
           owner: "vyos"
           repo: "vyos-build"
@@ -928,13 +955,15 @@ jobs:
           IMAGE_NAME: ${{ needs.build_iso.outputs.image_name }}
           RELEASE_TAG: ${{ startsWith(github.ref_name, 'nxp-sdk') && 'nxp-ask' || needs.build_iso.outputs.build_version }}
         run: |
-          python3 bin/ci-dpkg-sbom.py \
-            --dpkg-status "$IMAGE_NAME.dpkg-status" \
-            --name "$IMAGE_NAME" \
-            --version "$RELEASE_TAG" \
-            --namespace "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$IMAGE_NAME.spdx.json#run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --iso-sha256-file "$IMAGE_ISO.sha256" \
-            --output "$IMAGE_NAME.spdx.json"
+          if [[ ! -f "$IMAGE_NAME.spdx.json" ]]; then
+            python3 bin/ci-dpkg-sbom.py \
+              --dpkg-status "$IMAGE_NAME.dpkg-status" \
+              --name "$IMAGE_NAME" \
+              --version "$RELEASE_TAG" \
+              --namespace "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$IMAGE_NAME.spdx.json#run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+              --iso-sha256-file "$IMAGE_ISO.sha256" \
+              --output "$IMAGE_NAME.spdx.json"
+          fi
 
       - name: "Release publishing: attest build provenance"
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

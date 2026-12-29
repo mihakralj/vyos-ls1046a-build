@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import re
 import socket
 import struct
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.host
+ROOT = Path(__file__).resolve().parents[1]
+FDO_DIR = ROOT / "kernel/fdo/oot-modules/fdo"
 
 SP_ARENA_MAX_BYTES = 1984
 OPC_INSERT_L3_HDR = 0x44
@@ -41,17 +49,29 @@ def build_6in4_outer_template(
     dst_v4: str,
     ttl: int = 64,
     *,
+    tos: int = 0,
     dynamic_df: bool = False,
     nested: bool = False,
 ) -> bytes:
-    """Build 20-byte outer IPv4 header template for INSERT_L3_HDR (0x44) 6in4 encap."""
+    """Build the 20-byte outer IPv4 template for INSERT_L3_HDR (0x44) 6in4 encap.
+
+    Total length, identification and checksum stay zero and the ECN bits are
+    cleared, as in the vendor tnl_build_header(); the microcode is expected to
+    fill the per-packet fields (unproven on silicon). DF is never set (D5):
+    210.10.1 ignores it and the MTU rule keeps every frame below the underlay
+    MTU instead.
+    """
     if dynamic_df:
         raise ValueError("dynamic outer DF unsupported by microcode 0x44 (fallback to SW)")
     if nested:
         raise ValueError("nested tunnels unsupported (fallback to SW)")
+    if ttl == 0:
+        raise ValueError("inherited TTL unsupported (fallback to SW)")
     src = socket.inet_pton(socket.AF_INET, src_v4)
     dst = socket.inet_pton(socket.AF_INET, dst_v4)
-    return struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20, 0, 0, ttl, 0x29, 0, src, dst)
+    if src == bytes(4) or dst == bytes(4):
+        raise ValueError("wildcard endpoint unsupported (fallback to SW)")
+    return struct.pack("!BBHHHBBH4s4s", 0x45, tos & 0xFC, 0, 0, 0, ttl, 0x29, 0, src, dst)
 
 
 def build_4in6_outer_template(
@@ -59,14 +79,26 @@ def build_4in6_outer_template(
     dst_v6: str,
     hop_limit: int = 64,
     *,
+    tclass: int = 0,
+    flowlabel: int = 0,
+    ext_hdr: bool = False,
     nested: bool = False,
 ) -> bytes:
-    """Build 40-byte outer IPv6 header template for INSERT_L3_HDR (0x44) 4in6 encap."""
+    """Build the 40-byte outer IPv6 template for INSERT_L3_HDR (0x44) 4in6 encap."""
     if nested:
         raise ValueError("nested tunnels unsupported (fallback to SW)")
+    if ext_hdr:
+        raise ValueError("encapsulation-limit option header unsupported (fallback to SW)")
+    if hop_limit == 0:
+        raise ValueError("inherited hop limit unsupported (fallback to SW)")
+    if flowlabel >> 20:
+        raise ValueError("flow label wider than 20 bits")
     src = socket.inet_pton(socket.AF_INET6, src_v6)
     dst = socket.inet_pton(socket.AF_INET6, dst_v6)
-    return struct.pack("!IHBB16s16s", 6 << 28, 0, 0x04, hop_limit, src, dst)
+    if src == bytes(16) or dst == bytes(16):
+        raise ValueError("wildcard endpoint unsupported (fallback to SW)")
+    word0 = (6 << 28) | ((tclass & 0xFC) << 20) | flowlabel
+    return struct.pack("!IHBB16s16s", word0, 0, 0x04, hop_limit, src, dst)
 
 
 def test_sp_arena_layout_is_non_overlapping_and_within_1984_bytes():
@@ -100,3 +132,159 @@ def test_6in4_and_4in6_outer_templates_and_fallbacks():
             assert False, f"expected refusal for {kwargs}"
         except ValueError:
             pass
+
+
+def _kunit_golden(name: str) -> bytes:
+    source = (FDO_DIR / "tests/fdo_test_tunnel.c").read_text()
+    match = re.search(rf"{name}\[[^\]]*\] = \{{(.*?)\}};", source, re.DOTALL)
+    assert match, f"{name} missing from fdo_test_tunnel.c"
+    return bytes(int(tok, 16) for tok in re.findall(r"0x[0-9a-fA-F]{2}", match.group(1)))
+
+
+def test_kunit_golden_templates_match_host_model():
+    assert _kunit_golden("fdo_tnl_golden_6in4") == build_6in4_outer_template(
+        "198.51.100.1", "198.51.100.2", ttl=64, tos=0xBB)
+    assert _kunit_golden("fdo_tnl_golden_4in6") == build_4in6_outer_template(
+        "2001:db8::1", "2001:db8::2", hop_limit=64, tclass=0xB8, flowlabel=0x12345)
+
+
+def test_model_refuses_per_packet_outer_fields():
+    for kwargs in ({"ttl": 0}, {"dynamic_df": True}, {"nested": True}):
+        with pytest.raises(ValueError):
+            build_6in4_outer_template("198.51.100.1", "198.51.100.2", **kwargs)
+    with pytest.raises(ValueError):
+        build_6in4_outer_template("0.0.0.0", "198.51.100.2")
+    for kwargs in ({"hop_limit": 0}, {"ext_hdr": True}, {"flowlabel": 1 << 20}):
+        with pytest.raises(ValueError):
+            build_4in6_outer_template("2001:db8::1", "2001:db8::2", **kwargs)
+    with pytest.raises(ValueError):
+        build_4in6_outer_template("2001:db8::1", "::")
+
+
+def _function(source: str, signature: str) -> str:
+    """Return the definition of a C function, skipping earlier prototypes."""
+    start = source.index(signature)
+    while source.index(";", start) < source.index("{", start):
+        start = source.index(signature, start + 1)
+    end = source.index("\n}", start) + 2
+    return source[start:end]
+
+
+def test_tunnel_offload_switch_is_default_off_and_built():
+    source = (FDO_DIR / "fdo_tunnel.c").read_text()
+    assert re.search(r"^static bool fdo_tunnel_offload;$", source, re.MULTILINE)
+    assert "module_param_cb(tunnel_offload, &fdo_tunnel_offload_ops, &fdo_tunnel_offload, 0644);" in source
+    assert "fdo_tunnel.o" in (FDO_DIR / "Kbuild").read_text()
+    assert "fdo_test_tunnel.o" in (FDO_DIR / "tests/Kbuild").read_text()
+    assert "&fdo_tunnel_suite" in (FDO_DIR / "tests/fdo_test_main.c").read_text()
+
+
+def test_replace_runs_tunnel_gate_only_when_enabled_and_fails_closed():
+    source = (FDO_DIR / "fdo_flow_offload.c").read_text()
+    replace = _function(source, "static int fdo_flow_offload_replace(")
+    gate = _function(source, "static int fdo_tnl_replace_gate(")
+
+    call = replace.index("fdo_tnl_replace_gate(&key, egress_dev, f->cookie, &tnl_path)")
+    assert replace.rindex("if (fdo_tnl_enabled())", 0, call) > replace.index(
+        "rc = fdo_parse_action(f, &key, &action_flags, &oif, &egress_dev,")
+    # Without tunnel_offload a TUNNEL_ENCAP action is refused in parse_action.
+    parse = _function(source, "static int fdo_parse_action(")
+    encap = parse[parse.index("case FLOW_ACTION_TUNNEL_ENCAP:"):]
+    encap = encap[:encap.index("break;")]
+    assert "if (!fdo_tnl_enabled() || tnl->mode)" in encap
+    assert "fdo_tnl_info_params(act->tunnel, tnl)" in encap
+    assert "case FLOW_ACTION_TUNNEL_DECAP:" not in parse
+    # Only an approved encap returns 1; decap and every refusal return
+    # -EOPNOTSUPP, a non-tunnel flow returns 0.
+    assert gate.count("return 1;") == 1 and gate.count("return 0;") == 1
+    for verdict in ("FDO_TNL_DECAP_SOFTWARE", "FDO_TNL_NO_PATH", "FDO_TNL_TRANSIT",
+                    "FDO_TNL_COMBO", "FDO_TNL_PATH_MISMATCH", "FDO_TNL_MTU",
+                    "FDO_TNL_NO_EMITTER"):
+        assert verdict in gate, verdict
+    assert "#ifndef FMAN_PCD_FE_TNL_INSERT" in gate
+    ok = gate.index("return 1;")
+    assert gate.rindex("if (v != FDO_TNL_OK", 0, ok) > gate.index("FDO_TNL_MTU")
+    # Approved tunnel flows skip the z11 inner next-hop lookup, resolve the
+    # underlay next hop through the neighbour path (so MAC changes republish)
+    # and must agree with the rule's REDIRECT and ETH mangles.
+    assert "if (!tnl_encap) {" in replace
+    assert "key.nh_family = nh_v6 ? FDO_FLOW_NH_IPV6 : FDO_FLOW_NH_IPV4;" in replace
+    assert "ether_addr_equal(key.next_hop_mac, tnl_path.eth.hdr)" in replace
+    assert "ether_addr_equal(key.egress_mac, tnl_path.eth.hdr + ETH_ALEN)" in replace
+    assert "if (tnl_path.p.mode && (!tnl_encap || pppoe))" in replace
+    # The F-262 MTU block refuses an oversize-capable tunnel flow.
+    assert "if (key.tnl_type && emtu && emtu < in_mtu)" in replace
+
+
+def test_hw_insert_hands_template_to_f358_only():
+    source = (FDO_DIR / "fdo_flow_offload.c").read_text()
+    ins = _function(source, "static int fdo_fe_flow_insert(")
+    blk = ins[ins.index("if (key->tnl_type) {"):]
+    blk = blk[:blk.index("#endif")]
+    assert "#ifdef FMAN_PCD_FE_TNL_INSERT" in blk
+    assert "action.tnl_type = key->tnl_type;" in blk
+    assert "memcpy(action.tnl_hdr, key->tnl_hdr, key->tnl_hdr_len);" in blk
+    assert "return -EOPNOTSUPP;" in blk
+
+
+def test_tunnel_flows_are_revoked():
+    source = (FDO_DIR / "fdo_flow_offload.c").read_text()
+    assert "!fdo_devchg_hit(f->key.tnl_ifindex) &&" in _function(
+        source, "static int fdo_devchg_collect(")
+    fib = _function(source, "static int fdo_fibchg_collect(")
+    assert "f->key.tnl_type &&" in fib and "f->key.tnl_remote" in fib
+    ev = _function(source, "static int fdo_pppoe_netdev_event(")
+    assert "dev->type == ARPHRD_SIT || dev->type == ARPHRD_TUNNEL6" in ev
+    assert "event == NETDEV_CHANGE" in ev
+
+
+def mtu_ok(ingress: int, tunnel: int, lower: int, hdr_len: int) -> bool:
+    """Conservative MTU rule for both families until B4 proves 6in4 host-pass:
+    no inner frame from the ingress port can exceed the tunnel MTU, and the
+    encapsulated frame always fits the underlay."""
+    return bool(ingress and tunnel and lower) and ingress <= tunnel and ingress + hdr_len <= lower
+
+
+def test_mtu_rule_model():
+    assert mtu_ok(1480, 1480, 1500, 20)
+    assert not mtu_ok(1500, 1480, 1500, 20)
+    assert mtu_ok(1460, 1460, 1500, 40)
+    assert not mtu_ok(1500, 1500, 1500, 40)
+    assert mtu_ok(1500, 1500, 1540, 40)
+    assert not mtu_ok(0, 1500, 1540, 40)
+    src = (FDO_DIR / "tests/fdo_test_tunnel.c").read_text()
+    rows = re.findall(r"\{\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(true|false)\s*\}", src)
+    assert len(rows) >= 5, "fdo_tnl_mtu_cases missing from fdo_test_tunnel.c"
+    for row in rows:
+        *nums, want = row
+        assert mtu_ok(*map(int, nums)) == (want == "true"), row
+
+
+def test_tunnel_gate_preserves_w2_6_holds():
+    source = (FDO_DIR / "fdo_flow_offload.c").read_text()
+    gate = _function(source, "static int fdo_tnl_replace_gate(")
+    tunnel = (FDO_DIR / "fdo_tunnel.c").read_text()
+    xfrm = _function(tunnel, "bool fdo_tnl_net_xfrm_allows(")
+
+    assert "fdo_flow_ingress_eligible_rcu(tdev)" in gate
+    assert "fdo_flow_ingress_eligible_rcu(link)" in gate
+    assert "FDO_TNL_HOLD_PATH" in gate and "FDO_TNL_HOLD_XFRM" in gate
+    assert "XFRM_POLICY_IN" in gate and "XFRM_POLICY_OUT" in gate
+    assert "policy_count[dir]" in xfrm and "policy_default[dir]" in xfrm
+    # The replace path checks the conntrack zone before any tunnel gate.
+    replace = _function(source, "static int fdo_flow_offload_replace(")
+    assert replace.index("fdo_flow_cookie_default_zone(f->cookie)") < replace.index(
+        "fdo_tnl_replace_gate(")
+
+
+def test_tunnel_netdev_identification_is_exact():
+    source = (FDO_DIR / "fdo_tunnel.c").read_text()
+    params = _function(source, "bool fdo_tnl_dev_params(")
+    # vti6 shares ARPHRD_TUNNEL6; match on the link kind as well.
+    assert "ARPHRD_SIT" in params and '"sit"' in params
+    assert "ARPHRD_TUNNEL6" in params and '"ip6tnl"' in params
+    assert "IP6_TNL_F_IGN_ENCAP_LIMIT" in params
+    assert "IP6_TNL_F_USE_ORIG_TCLASS" in params
+    assert "IP6_TNL_F_USE_ORIG_FLOWLABEL" in params
+    assert "IP6_TNL_F_RCV_DSCP_COPY" in params
+    assert "IFF_ISATAP" in params

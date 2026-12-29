@@ -19,11 +19,11 @@ import struct
 import sys
 from pathlib import Path
 
-DEFAULT_HTML = "/mnt/builds/vyos-ls1046a-build/arch/fman-instruction-table.html"
+DEFAULT_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../arch/fman-instruction-table.html")
 UCODE_106 = "/tmp/fman-decomp/qoriq-fm-ucode/fsl_fman_ucode_ls1046_r1.0_106_4_18.bin"
 UCODE_108 = "/tmp/fman-decomp/qoriq-fm-ucode/fsl_fman_ucode_ls1046_r1.0_108_4_9.bin"
 UCODE_210 = "/tmp/fman-decomp/fman-ucode-210.10.1.bin"
-OUT_MD = "/mnt/builds/vyos-ls1046a-build/decomp/out/corpus-differential.md"
+OUT_MD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../decomp/out/corpus-differential.md")
 
 HDR_LEN = 124
 DESC_LEN = 120

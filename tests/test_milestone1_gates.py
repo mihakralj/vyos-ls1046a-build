@@ -13,10 +13,12 @@ Covers:
 from __future__ import annotations
 
 import functools
+import importlib
 import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +26,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from _vpn_package_fixtures import required_gate_with_vpn_fixtures, write_vpn_rootfs
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -74,9 +77,38 @@ def test_netflow_warning_fires_on_bridge_member_and_stays_silent_when_clean():
     ) is None
 
 
+@pytest.mark.parametrize("ifname", ["br0", "br0.10", "br0.10.20", "bond1.5", "pppoe0", "pppoe1", "peth0"])
+def test_guards_see_through_stacked_interfaces(ifname):
+    guard = _load_guard_module()
+    topology = {
+        "br0": {"member": {"interface": {"eth3": {}}}},
+        "bond1": {"member": {"interface": ["eth3"]}},
+        "pppoe0": {"source_interface": "eth3.35"},
+        "pppoe1": {"source_interface": "br0.7"},
+        "peth0": {"source_interface": "eth3"},
+        "loop0": {"source_interface": "loop0"},
+    }
+    eth = {"eth3": {"offload": {"ipv4": {}}}}
+    assert "eth3" in guard.resolve_base_ifaces(ifname, topology)
+    with pytest.raises(guard.ConfigError):
+        guard.verify_suricata_offload_guard({"interface": [ifname]}, ethernet=eth, bridges=topology)
+    firewall = {"ipv4": {"forward": {"filter": {"rule": {"10": {
+        "action": "queue", "inbound_interface": {"name": ifname}}}}}}}
+    with pytest.raises(guard.ConfigError):
+        guard.verify_queue_offload_guard(firewall, ethernet=eth, bridges=topology)
+    assert guard.resolve_base_ifaces("loop0", topology) == {"loop0"}
+    assert guard.resolve_base_ifaces("br1.10", topology) == {"br1.10", "br1"}
+
+
+def test_ethernet_checks_the_queue_guard_before_arming():
+    patch = (REPO_ROOT / "data/vyos-1x-091-offload-guard-lower-interfaces.patch").read_text()
+    ethernet = patch.split("+++ b/src/conf_mode/interfaces_ethernet.py")[1].split("diff --git")[0]
+    assert "+            verify_queue_offload_guard(" in ethernet
+
+
 # ── T-OA-A4 & T-OA-B2: Post-ISO manifest & handler-to-backend auditor ────────
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _trixie() -> Path:
     """A workspace whose versions.lock is on the trixie channel, which pins
     and version-checks its own packages; rolling checks neither."""
@@ -165,11 +197,22 @@ def _make_complete_rootfs(root: Path, kver: str = "6.18.65-1-vyos") -> None:
     )
 
 
-def test_iso_manifest_gate_passes_complete_rootfs(tmp_path):
+@pytest.fixture
+def complete_rootfs(tmp_path, monkeypatch):
+    root = tmp_path / "rootfs"
+    _make_complete_rootfs(root)
+    vpn = importlib.import_module("ci_vpn_packages")
+    pins = vpn.load_pins()
+    write_vpn_rootfs(root, pins)
+    monkeypatch.setattr(vpn, "load_pins", lambda: pins)
+    return root
+
+
+@pytest.mark.host
+def test_iso_manifest_gate_passes_complete_rootfs(tmp_path, complete_rootfs):
     mod = _load_module("ci_verify_iso_manifest", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     rc = mod.main([
         "--rootfs-dir", str(rootfs),
@@ -182,6 +225,8 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path):
     manifest = json.loads((out / "vyos-test-arm64.release-manifest.json").read_text())
     assert manifest["kernel_release"] == "6.18.65-1-vyos"
     assert manifest["audit"]["error_count"] == 0
+    assert manifest["key_packages"]["headscale"]
+    assert manifest["vpn_packages"]["tailscale"]["architecture"] == "arm64"
     # T-FR-C1/C6: every Frontier userland layer is recorded, even when absent
     for layer in ("openssh-server", "wireguard-tools", "nftables", "iproute2", "libbpf1", "libxdp1"):
         assert layer in manifest["key_packages"]
@@ -192,11 +237,45 @@ def test_iso_manifest_gate_passes_complete_rootfs(tmp_path):
     assert (out / "vyos-test-arm64.dpkg-status").is_file()
 
 
-def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path):
+@pytest.mark.host
+def test_iso_manifest_gate_rejects_missing_vpn_package(tmp_path, complete_rootfs, capsys):
     mod = _load_module("ci_verify_iso_manifest", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
+    status = rootfs / "var/lib/dpkg/status"
+    status.write_text("\n\n".join(
+        stanza for stanza in status.read_text().split("\n\n")
+        if not stanza.startswith("Package: headscale\n")
+    ))
+
+    rc = mod.main(["--rootfs-dir", str(rootfs), "--out-dir", str(tmp_path / "out"),
+                   "--prefix", "no-headscale", "--workspace", str(_trixie())])
+    assert rc == 1
+    assert "headscale: expected one dpkg stanza, found 0" in capsys.readouterr().err
+
+
+@pytest.mark.host
+@pytest.mark.skipif(not all(shutil.which(tool) for tool in ("mksquashfs", "xorriso", "unsquashfs")),
+                    reason="ISO and squashfs tools are required")
+def test_iso_manifest_extracts_vpn_payload_and_masks(tmp_path, complete_rootfs):
+    mod = _load_module("ci_verify_iso_manifest", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+    live = tmp_path / "iso-root/live"
+    live.mkdir(parents=True)
+    subprocess.run(["mksquashfs", str(complete_rootfs), str(live / "filesystem.squashfs"),
+                    "-noappend", "-processors", "1"], check=True, capture_output=True)
+    iso = tmp_path / "test.iso"
+    subprocess.run(["xorriso", "-as", "mkisofs", "-o", str(iso), str(live.parent)],
+                   check=True, capture_output=True)
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
+    assert mod.main(["--iso", str(iso), "--out-dir", str(out), "--prefix", "vpn-iso",
+                     "--workspace", str(_trixie())]) == 0
+    manifest = json.loads((out / "vpn-iso.release-manifest.json").read_text())
+    assert manifest["vpn_packages"]["headscale"]["masked_units"] == ["headscale.service"]
+
+
+def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path, complete_rootfs):
+    mod = _load_module("ci_verify_iso_manifest", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
+    rootfs = complete_rootfs
+    out = tmp_path / "out"
 
     # Deliberately add a handler requiring an unshipped kmod and drop jool.ko
     (rootfs / "usr/libexec/vyos/conf_mode/custom_feat.py").write_text(
@@ -220,11 +299,10 @@ def test_iso_manifest_gate_fails_on_missing_handler_kmod_or_package(tmp_path):
     assert "jool" in errs
 
 
-def test_iso_manifest_gate_rejects_legacy_ask_artifacts(tmp_path):
+def test_iso_manifest_gate_rejects_legacy_ask_artifacts(tmp_path, complete_rootfs):
     mod = _load_module("ci_verify_iso_manifest_legacy", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(
@@ -254,11 +332,10 @@ def test_iso_manifest_gate_rejects_legacy_ask_artifacts(tmp_path):
     assert "etc/modules-load.d/ask.conf" in errs
 
 
-def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path):
+def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path, complete_rootfs):
     mod = _load_module("ci_verify_iso_manifest_ss", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(status_p.read_text().replace("6.1.0-2+vyos0", "6.0.7-1+vyos0"))
@@ -276,13 +353,12 @@ def test_iso_manifest_gate_rejects_downgraded_strongswan_607(tmp_path):
     assert "6.0.7-1+vyos0" in errs
 
 
-def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path):
+def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path, complete_rootfs):
     # e951157b purged the staged +mcp .deb, so images shipped stock 2.9 and
     # `service https api mcp` crash-looped vyos-http-api (No module named 'mcp').
     mod = _load_module("ci_verify_iso_manifest_mcp", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(status_p.read_text().replace("2.9+mcp1", "2.9"))
@@ -299,7 +375,8 @@ def test_iso_manifest_gate_rejects_http_api_tools_without_mcp(tmp_path):
     assert "'vyos-http-api-tools'" in errs and "+mcp" in errs
 
 
-def test_iso_manifest_gate_on_rolling_takes_upstream_versions(tmp_path):
+@pytest.mark.host
+def test_iso_manifest_gate_on_rolling_takes_upstream_versions(tmp_path, complete_rootfs):
     # -rolling ships upstream's strongSwan 6.0.7 and the feed's current VPP.
     mod = _load_module("ci_verify_iso_manifest_rolling", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
     rolling = tmp_path / "ws"
@@ -307,8 +384,7 @@ def test_iso_manifest_gate_on_rolling_takes_upstream_versions(tmp_path):
     lock = (_trixie() / "versions.lock").read_text(encoding="utf-8")
     (rolling / "versions.lock").write_text(
         lock.replace('RELEASE_CHANNEL:=trixie', 'RELEASE_CHANNEL:=rolling'), encoding="utf-8")
-    rootfs = tmp_path / "rootfs"
-    _make_complete_rootfs(rootfs)
+    rootfs = complete_rootfs
     status_p = rootfs / "var/lib/dpkg/status"
     pins = mod.read_feed_pins(_trixie())
     status_p.write_text(status_p.read_text().replace("6.1.0-2+vyos0", "6.0.7-1+vyos0")
@@ -317,7 +393,7 @@ def test_iso_manifest_gate_on_rolling_takes_upstream_versions(tmp_path):
                      "--prefix", "vyos-rolling", "--workspace", str(rolling)]) == 0
 
 
-def test_iso_manifest_gate_rejects_feed_package_drift(tmp_path):
+def test_iso_manifest_gate_rejects_feed_package_drift(tmp_path, complete_rootfs):
     # T-FR-C1: the feed moved VPP from 25.10.0-65 to -68 without a commit here.
     mod = _load_module("ci_verify_iso_manifest_feed", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
     pins = mod.read_feed_pins(_trixie())
@@ -329,8 +405,7 @@ def test_iso_manifest_gate_rejects_feed_package_drift(tmp_path):
     assert len(mod.check_feed_pins({k: v for k, v in pins.items() if k != "frr"}, pins)) == 1
 
     # The gate itself fails, and a lock without pins is an error, not a pass.
-    rootfs = tmp_path / "rootfs"
-    _make_complete_rootfs(rootfs)
+    rootfs = complete_rootfs
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(status_p.read_text().replace(pins["vpp"], "25.10.0-99"))
     assert mod.main(["--rootfs-dir", str(rootfs), "--out-dir", str(tmp_path / "out"),
@@ -349,11 +424,10 @@ def test_strongswan_610_pin_and_patches_present():
     assert len(patches) == 5
 
 
-def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path):
+def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path, complete_rootfs):
     mod = _load_module("ci_verify_iso_manifest_ssh", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
-    rootfs = tmp_path / "rootfs"
+    rootfs = complete_rootfs
     out = tmp_path / "out"
-    _make_complete_rootfs(rootfs)
 
     status_p = rootfs / "var/lib/dpkg/status"
     status_p.write_text(status_p.read_text().replace("1:10.6p2-1+vyos0", "1:9.2p1-2+deb12u10"))
@@ -404,10 +478,11 @@ def _build_dummy_deb(dest: Path, pkg: str, ver: str = "1.0-1") -> Path:
     return dest
 
 
+@pytest.mark.host
 def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path):
-    script = REPO_ROOT / "bin/ci-check-required-packages.sh"
     pkg_dir = tmp_path / "packages"
     pkg_dir.mkdir()
+    script = required_gate_with_vpn_fixtures(tmp_path, pkg_dir)
     required = {
         "linux-image": "linux-image-6.18.65-1-vyos_6.18.65-1_arm64.deb",
         "vyos-fdo-modules": "vyos-fdo-modules-6.18.65-1-vyos_2.1.0_arm64.deb",
@@ -433,7 +508,7 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
     for label, fname in required.items():
         _build_dummy_deb(pkg_dir / fname, label)
 
-    ok = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True)
+    ok = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, check=False)
     assert ok.returncode == 0, ok.stdout + ok.stderr
 
     # Negative test: removing ANY single required artifact fails and names it
@@ -442,19 +517,20 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
         backup = tmp_path / f"bak-{fname}"
         target.rename(backup)
         try:
-            bad = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True)
+            bad = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, check=False)
             assert bad.returncode != 0, f"Gate unexpectedly passed without {label}"
             assert label in (bad.stdout + bad.stderr), f"Gate error did not name {label}"
         finally:
             backup.rename(target)
 
 
+@pytest.mark.host
 def test_required_package_gate_on_rolling_refuses_trixie_builds(tmp_path):
     # -rolling takes strongSwan, OpenSSH, wireguard-tools and squid from the
     # VyOS repository: none of our own builds may reach its image.
-    script = REPO_ROOT / "bin/ci-check-required-packages.sh"
     pkg_dir = tmp_path / "packages"
     pkg_dir.mkdir()
+    script = required_gate_with_vpn_fixtures(tmp_path, pkg_dir)
     for fname in ("linux-image-6.18.67-1-vyos_6.18.67-1_arm64.deb",
                   "vyos-fdo-modules-6.18.67-1-vyos_2.1.0_arm64.deb", "accel-ppp-ng_1.12.0_arm64.deb",
                   "jool_4.1.15-1vyos_arm64.deb", "nat-rtsp_0.0+5aeee02-vyos_arm64.deb",
@@ -462,11 +538,11 @@ def test_required_package_gate_on_rolling_refuses_trixie_builds(tmp_path):
                   "vyos-http-api-tools_2.9+mcp1_arm64.deb"):
         _build_dummy_deb(pkg_dir / fname, fname.split("_")[0])
     env = {**os.environ, "RELEASE_CHANNEL": "rolling"}
-    ok = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, env=env)
+    ok = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, env=env, check=False)
     assert ok.returncode == 0, ok.stdout + ok.stderr
 
     _build_dummy_deb(pkg_dir / "squid_7.8-1+vyos0_arm64.deb", "squid")
-    bad = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, env=env)
+    bad = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, env=env, check=False)
     assert bad.returncode != 0 and "squid_7.8-1+vyos0_arm64.deb" in bad.stdout + bad.stderr
 
 
@@ -485,7 +561,7 @@ def test_vyos1x_setup_restores_isolated_nose2_and_keeps_completeness_deps():
 @pytest.mark.parametrize("broken_patch", [False, True])
 def test_vyos1x_hook_patches_files_before_packaging_adjustments(tmp_path, broken_patch):
     source = (REPO_ROOT / "bin/ci-setup-vyos1x.sh").read_text(encoding="utf-8")
-    hook = re.search(r"^pre_build_hook = '''\n(.*?)\n'''$", source, re.M | re.S)
+    hook = re.search(r"^pre_build_hook = '''\n(.*?)\n'''$", source, re.MULTILINE | re.DOTALL)
     assert hook
     # Do not remove the runner's shared cache when executing the hook in a test.
     script = "\n".join(line for line in hook[1].splitlines()
@@ -519,7 +595,7 @@ def test_vyos1x_hook_patches_files_before_packaging_adjustments(tmp_path, broken
 
     if broken_patch:
         (staging / "vyos-1x-010-broken.patch").write_text("not a patch\n", encoding="utf-8")
-    result = subprocess.run(["bash", "-c", script], cwd=upstream, capture_output=True, text=True)
+    result = subprocess.run(["bash", "-c", script], cwd=upstream, capture_output=True, text=True, check=False)
     if broken_patch:
         assert result.returncode != 0
         assert "::error::vyos-1x-010-broken.patch" in result.stderr
@@ -540,7 +616,7 @@ def test_vyos1x_hook_patches_files_before_packaging_adjustments(tmp_path, broken
 
 def test_vyos_build_pin_is_declared_and_consumed_by_auto_build():
     lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
-    m = re.search(r'^: "\$\{VYOS_BUILD_COMMIT:=([0-9a-f]{40})\}"', lock, re.M)
+    m = re.search(r'^: "\$\{VYOS_BUILD_COMMIT:=([0-9a-f]{40})\}"', lock, re.MULTILINE)
     assert m, "versions.lock must pin VYOS_BUILD_COMMIT to a 40-hex commit SHA"
 
     wf = (REPO_ROOT / ".github/workflows/auto-build.yml").read_text(encoding="utf-8")
@@ -591,7 +667,7 @@ gh() {
            "RELEASE_NOTES": "notes.md", "RELEASE_TITLE": "Release title", "RELEASE_TAG": "tag",
            "RELEASE_LATEST": latest, "RELEASE_PRERELEASE": "false", "GITHUB_REPOSITORY": "owner/repo"}
     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", stub + step["run"]],
-                            cwd=tmp_path, env=env, text=True, capture_output=True, timeout=5)
+                            cwd=tmp_path, env=env, text=True, capture_output=True, timeout=5, check=False)
     assert (result.returncode == 0) == (mode in {"create", "rerun"}), result.stderr
     log = tmp_path / "gh-args"
     args = [line.rstrip("\0").split("\0") for line in log.read_text().splitlines()] if log.exists() else []
@@ -620,11 +696,23 @@ def test_qualify_iso_template_and_validation(tmp_path):
     for gate in tpl["gates"].values():
         gate["status"] = "PASS"
         gate["summary"] = "verified on cold boot"
+        gate["command"] = "fdo-check"
+        gate["evidence_ref"] = "qualification.log"
     tpl["a5_smoketests"]["passed"] = 120
     tpl["a5_smoketests"]["expected_failures"] = [
         {"test": "test_nat64_vpp", "reason": "non-goal in S1", "owner": "T-OA-A5"}
     ]
     assert qmod.validate_record(tpl, qmod.sha256_file(iso)) == []
+
+    # A PASS without provenance, or with no smoketest executed, is rejected
+    for field in ("command", "evidence_ref"):
+        saved, tpl["gates"]["fdo-check"][field] = tpl["gates"]["fdo-check"][field], " "
+        assert any(field in e for e in qmod.validate_record(tpl, qmod.sha256_file(iso)))
+        tpl["gates"]["fdo-check"][field] = saved
+    for passed in (0, None, True, "120"):
+        tpl["a5_smoketests"]["passed"] = passed
+        assert any("positive count" in e for e in qmod.validate_record(tpl, qmod.sha256_file(iso)))
+    tpl["a5_smoketests"]["passed"] = 120
 
     # Warm boot rejected
     tpl["boot_type"] = "warm"
@@ -659,15 +747,15 @@ def test_strongswan_starter_not_shipped():
     # strongswan-starter's unit runs /usr/lib/ipsec/charon, which ships in the excluded strongswan-charon;
     # VyOS runs charon-systemd + swanctl, so the starter only adds a unit that fails at boot.
     ss = (REPO_ROOT / "bin/ci-build-strongswan.sh").read_text(encoding="utf-8")
-    assert re.search(r"^\s+strongswan-starter\s*$", ss, re.M) is None
+    assert re.search(r"^\s+strongswan-starter\s*$", ss, re.MULTILINE) is None
     pick = (REPO_ROOT / "bin/ci-pick-packages.sh").read_text(encoding="utf-8")
-    assert re.search(r"^\s+strongswan-starter\s*$", pick, re.M)
+    assert re.search(r"^\s+strongswan-starter\s*$", pick, re.MULTILINE)
 
 
 def test_ci_review_invariants_strongswan_nose2_and_manifest_age(monkeypatch):
     # Fix #1: strongswan-charon conflicts with charon-systemd in packages.chroot
     ss = (REPO_ROOT / "bin/ci-build-strongswan.sh").read_text(encoding="utf-8")
-    assert re.search(r"^\s+strongswan-charon\s*$", ss, re.M) is None
+    assert re.search(r"^\s+strongswan-charon\s*$", ss, re.MULTILINE) is None
     assert "sed -i '/ systemd-dev/d;" in ss
     pick = (REPO_ROOT / "bin/ci-pick-packages.sh").read_text(encoding="utf-8")
     assert "strongswan-charon" in pick

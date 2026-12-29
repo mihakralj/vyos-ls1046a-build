@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       BUILD_BY:
-        description: 'Builder identifier (auto: mihakralj@users.noreply.github.com)'
+        description: 'Builder identifier (auto: <repository owner>@users.noreply.github.com)'
         default: ''
       build_version:
         description: 'Build version, or a reserved shared UTC stamp YYYY.MM.DD-HHMM for an unpublished rolling/trixie pair'
@@ -33,7 +33,7 @@ on:
         type: boolean
         default: false
       coderabbit:
-        description: 'Opt in to CodeRabbit CLI review on candidate builds; publish builds also enable it when CODERABBIT_KEY is configured'
+        description: 'Run one CodeRabbit review; use once per release, on the final rolling candidate'
         type: boolean
         default: false
 

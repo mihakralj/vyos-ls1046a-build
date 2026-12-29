@@ -1,10 +1,10 @@
-#!/usr/bin/env python3
 """Host gate for F-344 (W1-6f SEC packet-mode policer & 0x05 PREEMPT_POLICE_PKT).
 
 Supports both:
   - CLI gate against an already-staged tree: ``python3 tests/test_f344_sec_policer.py <kernel-tree>``
   - Standalone pytest: stages FMan files into tmp_path (applying F_339/F_342/F_343/F_344
-    as needed) without mutating any repository tree, then checks structural invariants and
+    as needed; a fully assembled tree that already carries F-344 is staged as-is)
+    without mutating any repository tree, then checks structural invariants and
     compiles/runs C unit tests extracted from patched ``fman_pcd.h``, ``fman_pcd_plcr.c``,
     and ``fman_pcd.c``.
 """
@@ -89,6 +89,12 @@ def _stage_patched_tree(tmp_path: Path) -> Path:
             dst = tmp_path / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
+    hdr = base / "include/linux/fsl/fman_pcd.h"
+    if hdr.is_file() and "F-344" in hdr.read_text():
+        # A fully assembled tree already carries F-344 plus later fixups
+        # (F-350, F-352) that rewrite F-344's anchors, so F-344 cannot be
+        # replayed on it. Check the assembled sources as CI built them.
+        return tmp_path
     # Reapply the canonical PLCR source so this harness covers its current
     # teardown logic even when the staged tree predates the latest fixup edits.
     staged_plcr = tmp_path / "drivers/net/ethernet/freescale/fman/fman_pcd_plcr.c"
@@ -136,6 +142,28 @@ def test_staged_tree_includes_fman_release_caller(tmp_path, monkeypatch):
 
     tree = _stage_patched_tree(tmp_path / "staged")
     assert (tree / "drivers/net/ethernet/freescale/fman/fman.c").is_file()
+
+
+def test_staged_tree_keeps_assembled_sources(tmp_path, monkeypatch):
+    base = tmp_path / "base"
+    fman_dir = base / "drivers/net/ethernet/freescale/fman"
+    fman_dir.mkdir(parents=True)
+    hdr = base / "include/linux/fsl/fman_pcd.h"
+    hdr.parent.mkdir(parents=True)
+    hdr.write_text("F-344 F-350\n")
+    (fman_dir / "fman_pcd.c").write_text("F-339 F-342 F-343 F-344 F-352\n")
+    (fman_dir / "fman_pcd_plcr.c").write_text("uncertain; F-352\n")
+    monkeypatch.setitem(globals(), "_base_tree", lambda: base)
+
+    def no_replay(*args, **kwargs):
+        raise AssertionError(f"fixup replayed on assembled tree: {args}")
+
+    monkeypatch.setattr(subprocess, "run", no_replay)
+
+    tree = _stage_patched_tree(tmp_path / "staged")
+    staged_plcr = tree / "drivers/net/ethernet/freescale/fman/fman_pcd_plcr.c"
+    assert staged_plcr.read_text() == "uncertain; F-352\n"
+    assert _read(tree, "include/linux/fsl/fman_pcd.h") == "F-344 F-350\n"
 
 
 def _extract_c_function(source: str, signature: str, path: Path) -> str:
@@ -281,15 +309,15 @@ def check_plcr_behavior(root: Path, tmp_path: Path) -> None:
     m_hdr_plcr = re.search(
         r"#define FMAN_PCD_PLCR_SEC_PROFILE_ID.*?^struct fman_pcd_plcr_hw_profile \{.*?\};",
         hdr,
-        re.M | re.S,
+        re.MULTILINE | re.DOTALL,
     )
     assert m_hdr_plcr, "missing F-344 struct fman_pcd_plcr_hw_profile in fman_pcd.h"
 
     body_start = plcr.index("#define FMAN_PLCR_BLOCK_OFFSET")
     body = plcr[body_start:]
     # Stop before update_next_nia / read_nias or keep read_counters while dropping EXPORT_SYMBOL_GPL.
-    body = re.sub(r"^EXPORT_SYMBOL_GPL\(.*?\);\n", "", body, flags=re.M)
-    body = re.sub(r"^static DEFINE_SPINLOCK\(plcr_hw_lock\);\n", "", body, flags=re.M)
+    body = re.sub(r"^EXPORT_SYMBOL_GPL\(.*?\);\n", "", body, flags=re.MULTILINE)
+    body = re.sub(r"^static DEFINE_SPINLOCK\(plcr_hw_lock\);\n", "", body, flags=re.MULTILINE)
 
     c_code = f"""
 #include <assert.h>
@@ -610,13 +638,13 @@ def check_pcd_0x05_emit(root: Path, tmp_path: Path) -> None:
     m_val = re.search(
         r"/\* F-342 \(W1-6a\): validate IPsec.*?(?=\n\t/\*\n\t \* F-219)",
         pcd,
-        re.S,
+        re.DOTALL,
     )
     assert m_val, "missing F-342..F-344 validation block in fman_pcd.c"
     m_seal = re.search(
         r"if \(pre_off\) \{.*?(?=\n\t+/\* F-328:)",
         pcd,
-        re.S,
+        re.DOTALL,
     )
     assert m_seal, "missing PREEMPTIVE_CHECKS seal block in fman_pcd.c"
 

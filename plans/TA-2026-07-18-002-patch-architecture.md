@@ -9,7 +9,7 @@ Sections marked **v1.1** are additions since v1.0; sections marked **v1.2** are 
 ---
 
 **Document ID:** TA-2026-07-18-002
-**Repository:** `mihakralj/vyos-ls1046a-build`
+**Repository:** `hw-offload/vyos-ls1046a-build`
 **Branch:** `dpaa1`
 **Commits:** `4a32406` (v1.0 baseline, 2026-07-18) → `fa2f147` (v1.1, 2026-07-19) → `5811c91` (v1.2, 2026-07-19) → `9f67b56` (v1.3, 2026-07-19, last HEAD: "§17 — wrap NIA constants with #ifdef guards") → v1.4 (2026-08-01, canonical silicon-reality update)
 **Scope:** The complete patching pipeline — patch stack, series management, application mechanics, the F-0xx fixup layer, downstream vyos-build integration, CI verification, and upstream-drift survival.

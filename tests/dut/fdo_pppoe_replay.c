@@ -71,6 +71,7 @@ struct fdo_flow_key {
 	u32 ceetm_classid;
 	u32 nh_ifindex;
 	u8 nh_ip[16];
+	u8 tnl_type, tnl_hdr_len, tnl_hdr[40];
 	u64 xfrm_id, in_xfrm_id, xfrm_policy_epoch;
 	int oif_phys_ifindex;
 };
@@ -84,6 +85,7 @@ struct fman_pcd_fe_flow_action {
 	u32 enq_off, tx_fqid;
 	u64 owner_token;
 	bool dscp_fq_map, dscp_pcp_map, sec_police;
+	u8 dscp_pcp_port;
 };
 
 static bool pppoe_enabled, fdo_ipv6_hw_frag = true, fdo_vlan_push_only = true;
@@ -180,6 +182,7 @@ static void mutex_lock(struct mutex *lock)
 static void mutex_unlock(struct mutex *lock) { assert(!pthread_mutex_unlock(&lock->native)); }
 static unsigned long fdo_hw_get_enq_fe_off(void) { return current_enq_off; }
 static void fdo_flow_pppoe_flush(void) {}
+static void fdo_bridge_kick(void) {}
 void fdo_hw_offload_set_family(u8 port, u8 family);
 static bool test_bit(u8 port, const unsigned long *map) { return ingress_is_l2; }
 static bool fdo_hw_pppoe_offload_armed(void) { return pppoe_enabled; }
@@ -220,14 +223,23 @@ fdo_find_push_vlan_dev_rcu(struct net_device *base, const struct fdo_flow_key *k
 	return NULL;
 }
 static bool fdo_vlan_port_dscp_pcp_homogeneous(const struct net_device *phys,
-					       const struct net_device *egress,
-					       bool *has_map)
+					       const struct net_device *egress)
 {
 	(void)phys; (void)egress;
-	*has_map = false;
 	return true;
 }
 static void fdo_fallback_inc(int reason) { (void)reason; }
+static int fdo_dscp_pcp_decide(bool homogeneous, int port_state)
+{
+	(void)homogeneous;
+	return port_state;
+}
+static struct fman *fdo_hw_get_fman(void) { return &fm; }
+static int fman_pcd_dscp_pcp_port_state(struct fman *owner, u8 port)
+{
+	(void)owner; (void)port;
+	return 0;	/* no DSCP->PCP map owner */
+}
 static bool fdo_hw_sec_plcr_get(u8 *pp_no) { (void)pp_no; return false; }
 static u64 xfrm_fwd_policy_epoch(void) { return 1; }
 static bool fdo_xfrm_id_live(u64 id) { return true; }

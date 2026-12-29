@@ -9,7 +9,10 @@ fman_pcd_vlan_params:
     (vlan->push_tpid2). Refuses PPPoE-over-QinQ and non-802.1Q/802.1ad TPIDs
     fail-closed (-EOPNOTSUPP).
   - dscp_pcp_map: when true, sets bit 30 (0x40000000) of the INSERT_VLAN_HDR
-    control word to enable per-packet DSCP->PCP MURAM table lookup.
+    control word to enable the per-packet lookup in the FMan-global 8-byte
+    dscp_vlanpcp map (en_exthash_global_mem +0, index DSCP >> 3).
+    fman_pcd_fe_flow_add() refuses it here; F-354 admits it for the
+    verified owner port of that map.
 
 When push_tpid2 == 0 and dscp_pcp_map == false, the emitted record is 100%
 byte-identical to existing single-tag flows.
@@ -26,32 +29,32 @@ PCD_C = "drivers/net/ethernet/freescale/fman/fman_pcd.c"
 H_EDITS = [
     (
         "add W3-1/W3-2 fields to struct fman_pcd_fe_flow_action",
-        "\tbool sec_police;\t/* F-344 (W1-6f): 0x05 PREEMPT_POLICE_PKT */\n"
-        "};\n",
-        "\tbool sec_police;\t/* F-344 (W1-6f): 0x05 PREEMPT_POLICE_PKT */\n"
+        ("\tbool sec_police;\t/* F-344 (W1-6f): 0x05 PREEMPT_POLICE_PKT */\n"
+        "};\n"),
+        ("\tbool sec_police;\t/* F-344 (W1-6f): 0x05 PREEMPT_POLICE_PKT */\n"
         "\t/* F-350 (W3-2): optional outer S-tag for 2-tag QinQ push (0 = single-tag). */\n"
         "\tu16  vlan_push_tci2;\n"
         "\tu16  vlan_push_tpid2;\n"
         "\t/* F-350 (W3-1): set INSERT_VLAN_HDR bit 30 (DSCP->PCP MURAM lookup). */\n"
         "\tbool dscp_pcp_map;\n"
-        "};\n",
+        "};\n"),
     ),
     (
         "add W3-1/W3-2 fields to struct fman_pcd_vlan_params",
-        "\tbool sec_police;\t/* F-344: set OpMask |= 0x04 */\n"
-        "};\n",
-        "\tbool sec_police;\t/* F-344: set OpMask |= 0x04 */\n"
+        ("\tbool sec_police;\t/* F-344: set OpMask |= 0x04 */\n"
+        "};\n"),
+        ("\tbool sec_police;\t/* F-344: set OpMask |= 0x04 */\n"
         "\tu16 push_tci2;\t\t/* F-350 (W3-2): outer S-tag TCI */\n"
         "\tu16 push_tpid2;\t\t/* F-350 (W3-2): outer S-tag TPID (0 = single) */\n"
         "\tbool dscp_pcp_map;\t/* F-350 (W3-1): INSERT_VLAN_HDR bit 30 */\n"
-        "};\n",
+        "};\n"),
     ),
 ]
 
 C_EDITS = [
     (
         "extend INSERT_VLAN_HDR (0x42) emitter for W3-1 bit 30 and W3-2 2-tag QinQ",
-        "\t\t\tif (vlan && (vlan->flags & FMAN_PCD_VLANF_PUSH)) {\n"
+        ("\t\t\tif (vlan && (vlan->flags & FMAN_PCD_VLANF_PUSH)) {\n"
         "\t\t\t\tr[opc_off + oi++] = FMAN_EHASH_OPC_INSERT_VLAN_HDR;\n"
         "\t\t\t\t*(__be32 *)(r + l2poff + 0) =\n"
         "\t\t\t\t\tcpu_to_be32((1u << 24) |\n"
@@ -61,8 +64,8 @@ C_EDITS = [
         "\t\t\t\t\t\t    l2_eth_type); /* F-272: 0x8864 after 0x43 */\n"
         "\t\t\t\tl2poff += 8;\n"
         "\t\t\t\tl2_eth_type = vlan->push_tpid;\n"
-        "\t\t\t}\n",
-        "\t\t\tif (vlan && (vlan->flags & FMAN_PCD_VLANF_PUSH)) {\n"
+        "\t\t\t}\n"),
+        ("\t\t\tif (vlan && (vlan->flags & FMAN_PCD_VLANF_PUSH)) {\n"
         "\t\t\t\tbool qinq = vlan->push_tpid2 != 0;\n"
         "\t\t\t\tu32 ctrl = ((qinq ? 2u : 1u) << 24) |\n"
         "\t\t\t\t\t   (t->pcd->fe_stats_off & 0x00ffffff);\n"
@@ -92,13 +95,13 @@ C_EDITS = [
         "\t\t\t\t\tl2poff += 8;\n"
         "\t\t\t\t\tl2_eth_type = vlan->push_tpid;\n"
         "\t\t\t\t}\n"
-        "\t\t\t}\n",
+        "\t\t\t}\n"),
     ),
     (
         "thread W3-1/W3-2 fields and fail-closed QinQ validation in fman_pcd_fe_flow_add",
-        "\t\t\t.sec_police = action->sec_police,\t/* F-344 */\n"
-        "\t\t};\n",
-        "\t\t\t.sec_police = action->sec_police,\t/* F-344 */\n"
+        ("\t\t\t.sec_police = action->sec_police,\t/* F-344 */\n"
+        "\t\t};\n"),
+        ("\t\t\t.sec_police = action->sec_police,\t/* F-344 */\n"
         "\t\t\t.push_tci2   = action->vlan_push_tci2,\t/* F-350 */\n"
         "\t\t\t.push_tpid2  = action->vlan_push_tpid2,\t/* F-350 */\n"
         "\t\t\t.dscp_pcp_map = action->dscp_pcp_map,\t/* F-350 */\n"
@@ -111,11 +114,11 @@ C_EDITS = [
         "\t\t      _vlan.push_tpid != 0x8100 /* ETH_P_8021Q */)) ||\n"
         "\t\t    _vlan.dscp_pcp_map) {\n"
         "\t\t\t/* F-350: unlock fe_lock before returning; dscp_pcp_map\n"
-        "\t\t\t * fails closed until the 64-entry DSCP->PCP MURAM\n"
-        "\t\t\t * table allocator is wired on cold-boot DUT1. */\n"
+        "\t\t\t * fails closed unless the FMan-global 8-byte DSCP->PCP\n"
+        "\t\t\t * map has a verified owner port. */\n"
         "\t\t\tmutex_unlock(&pcd->fe_lock);\n"
         "\t\t\treturn -EOPNOTSUPP;\n"
-        "\t\t}\n",
+        "\t\t}\n"),
     ),
 ]
 

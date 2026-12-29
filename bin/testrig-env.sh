@@ -14,7 +14,7 @@
 #   VENDOR_NS            network namespace that holds GEN_IF_NS on both generators (default n106)
 #   RSS_G1_IP, RSS_G2_IP generator test addresses for testrig-gen-tune.sh rss-check
 #   PPPOE_USER           PPPoE test account in gen1's /etc/ppp/chap-secrets
-#   PPPOE_PLUGIN         rp-pppoe plugin path for pppoe-server on gen1
+#   PPPOE_PLUGIN         pppd PPPoE plugin for pppoe-server on gen1 (bare name: pppd searches its plugin dir)
 #   RUN_ON=gen2          the driver runs on generator 2 (its commands run locally); `dell2` is an alias
 
 _testrig_load(){
@@ -53,7 +53,7 @@ _rig_resolve_compat PARITY_FDO_COLD_BOOT_ID PARITY_ASK2_COLD_BOOT_ID
 
 export RIG_KEY=${RIG_KEY:-} RIG_OUT=${RIG_OUT:-$HOME/testrig/out}
 export GEN_IF=${GEN_IF:-enp1s0f0np0} GEN_IF_NS=${GEN_IF_NS:-enp1s0f1np1} VENDOR_NS=${VENDOR_NS:-n106}
-export PPPOE_USER=${PPPOE_USER:-pppoe-test} PPPOE_PLUGIN=${PPPOE_PLUGIN:-/usr/lib/pppd/2.5.2/rp-pppoe.so}
+export PPPOE_USER=${PPPOE_USER:-pppoe-test} PPPOE_PLUGIN=${PPPOE_PLUGIN:-pppoe.so}
 case ${RUN_ON:-} in gen2) RUN_ON=dell2 ;; esac
 RIG_SSHK=""; [ -n "$RIG_KEY" ] && RIG_SSHK="-i $RIG_KEY"
 

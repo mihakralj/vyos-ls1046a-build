@@ -1,260 +1,781 @@
-# Tailscale (Kernel WireGuard + WGFP) and Headscale Implementation Plan
+# Tailscale and Headscale on VyOS Frontier
 
-Status: **Planned (Phase 0 codebase audit completed against local tree)**
-Channels: Both `rolling` (Debian 12) and `trixie` (Debian 13)
-Target platform: NXP QorIQ LS1046A (4× Cortex-A72, DPAA1/FMan v3, Linux 6.18.x, VyOS Frontier)
+**Status: Phase 2A packaging, 2B client CLI and 2C standalone Headscale are
+implemented. Tailscale is built from source with Frontier patches; Headscale
+uses the upstream package. Phase 3 has the hybrid kernel handshake and an
+experimental kernel engine, tested in QEMU and on DUT1 in isolated namespaces.
+Kernel-engine ACL enforcement and Tailscale WGFP integration remain open; the
+kernel backend is not exposed in the VyOS CLI. Exact ISOs are not yet
+qualified.** Both pipelines ship the packages inert on `rolling`
+(Debian 12) and `trixie` (Debian 13). Each service starts only when its
+corresponding VPN configuration is committed.
+Keep one image per channel. The proposed default client is `vpn tailscale
+backend userspace`: stock `tailscaled` with `wireguard-go` and a Linux TUN named
+`tailscale0`, **not** `--tun=userspace-networking` (no TUN).
 
----
+On the NXP LS1046A, the WireGuard Fast Path (WGFP) uses DPAA1 for steering
+and Cortex-A72 NEON for packet encryption, not a CAAM crypto offload.
+[Kernel setup](../bin/ci-setup-kernel.sh) builds WireGuard and conntrack in.
+Neither the kernel backend experiment nor WGFP blocks the stock release.
 
-## 1. Executive Summary & Architectural Goal
+| Mode | What the operator configures | Required result |
+| --- | --- | --- |
+| A: client/router | `vpn tailscale` with Tailscale SaaS or external Headscale | Host access, direct and relayed connectivity; subnet routing and exit-node use/advertisement only when explicitly configured and authorized. |
+| B: coordination server | `vpn headscale` | Independent HTTPS service with persistent identity, policy and registrations; optional embedded DERP/STUN. No local client required. |
+| C: edge hub (experimental, 2E) | Both, with `control-plane use-local-headscale` | Independently gated. Headscale becomes ready before local enrollment. Neither control reachability nor bootstrap DNS depends on the tunnel. No implicit routing grants or acceleration. |
 
-This plan defines the end-to-end design and phased implementation to run **Tailscale** and self-hosted **Headscale** as first-class VyOS 1.5 router features on the LS1046A platform, migrating Tailscale's data plane from userspace `wireguard-go` to Linux kernel WireGuard (`wireguard.ko`) accelerated by the repository's DPAA1 **WireGuard Fast Path (WGFP)**.
-
-On the LS1046A (4× Cortex-A72 at 1.6 GHz nominal / up to 1.8 GHz):
-- **CAAM (SEC 5.4)** cannot accelerate ChaCha20-Poly1305.
-- **FDO (`fdo.ko`)** offloads cleartext L2/L3/NAT/VLAN/PPPoE in FMan silicon (~9.4–9.9 Gbit/s uni, ~3% CPU) and does not offload tunneled traffic.
-- **WGFP (`dpaa_wgfp.c` + `drivers/net/wireguard/fastpath.c`)** pairs DPAA1 zero-copy fast-path forwarding with 4-core ARM64 NEON ChaCha20-Poly1305 inside kernel space, reaching **4.70 Gbit/s up / 4.77 Gbit/s down** across 4 streams (4.53–4.75 Gbit/s across 1–4 IPv4/IPv6 tunnels) while eliminating `/dev/net/tun` copies, syscall crossings, and Go GC/scheduling from the hot forwarding path.
-
-By implementing a parallel Linux kernel backend (`NewKernelEngine`) behind `tailscale/tailscale`'s existing `wgengine.Engine` interface and exposing both `vpn tailscale` and `vpn headscale` in `vyos-1x`, a single LS1046A appliance can operate as:
-1. **Mode A — Tailscale Client Only**: Kernel-WG + WGFP gateway connected to Tailscale SaaS or an external Headscale server.
-2. **Mode B — Headscale Server Only**: Self-hosted Headscale v0.29.8+ coordination server with optional embedded DERP/STUN.
-3. **Mode C — Co-Located Edge Hub**: Self-contained Headscale control plane (commit priority 890) + WGFP-accelerated Tailscale router, exit node, and Geneve Peer Relay (commit priority 900).
+[Headscale upstream does not support co-location](https://headscale.net/stable/about/faq/)
+with a Tailscale client on the same host; subnet routing, relays and MagicDNS
+can fail. Do not expose Mode C until its independent tests pass. Modes A and B
+do not depend on it.
 
 ```mermaid
 flowchart LR
-    subgraph Hardware["LS1046A DPAA1 / FMan Silicon"]
-        ETH["eth3 / eth4 (fsl_dpa, MTU 1500)"]
-        FMAN["FMan PCD ehash"]
-        FDO["FDO Cleartext Offload (~3% CPU)"]
-        SINK["QMan WGFP Sinks (WQ6)"]
-    end
-
-    subgraph Kernel["Linux 6.18.x Kernel Data Plane"]
-        WGFP["wireguard/fastpath.c + dpaa_wgfp.c (4-core NEON)"]
-        WGKO["wireguard.ko (tailscale0, fwmark 0x80000)"]
-        NFT["nftables: table inet ts-acl + VyOS zones"]
-        STACK["netif_receive_skb() + table 52 + lo"]
-    end
-
-    subgraph Userspace["Control Plane & Relays (Zero Bulk Hot-Path CPU)"]
-        SSOCK["sharedsock (AF_PACKET + cBPF / SOCK_RAW)"]
-        MSOCK["magicsock (STUN / DISCO / DERP / Geneve)"]
-        LOPROXY["127.0.0.1:&lt;port&gt; Loopback Relay Proxy"]
-        TSD["tailscaled (NewKernelEngine + MagicDNS + PeerAPI + TSMP proto 99)"]
-        HS["headscale v0.29.8+ (optional, priority 890, tcp/443 + udp/3478)"]
-    end
-
-    ETH --> FMAN
-    FMAN -->|"Cleartext LAN↔WAN"| FDO
-    FMAN -->|"Direct P2P WG 5-tuple"| SINK
-    SINK -->|"MESSAGE_DATA (0x04)"| WGFP
-    WGFP -->|"Zero-copy QMan TX"| ETH
-    WGFP -->|"Non-0x01..0x04 punt (DISCO/STUN/Geneve)"| STACK
-    WGKO <--> NFT
-    STACK --> SSOCK
-    SSOCK <--> MSOCK
-    MSOCK <--> LOPROXY
-    LOPROXY <-->|"Relayed peers only"| WGKO
-    TSD -->|"wgctrl Netlink + nftables Netlink"| WGKO
-    TSD -->|"SO_MARK 0x80000"| HS
+    V["VyOS commit"] --> H["Headscale (optional)"]
+    V --> T["tailscaled"]
+    H -. "local coordination" .-> T
+    C["SaaS or external Headscale"] -. "alternative" .-> T
+    T --> U["Default: wireguard-go + TUN"]
+    T --> K["Experimental: kernel WireGuard"]
+    U --> S["Linux routing and VyOS firewall"]
+    K --> S
+    K -->|"Eligible direct flows only, after qualification"| W["Opt-in WGFP"]
 ```
 
----
+## Phase 0: evidence and dependencies
 
-## 2. Phase 0 Audit Findings (Verified Against Local Checkout)
+This is a source and artifact review, not a DUT result. The
+[VPN package pins](../data/vpn-packages.json) are shared by both channels,
+independent of their VyOS and Debian feed policies. Record the exact ISO hash
+for every qualification result.
 
-Before implementation begins, auditing the local `vyos-ls1046a-build` tree against the design uncovered five concrete codebase realities that directly govern the implementation:
+| Evidence | Design consequence |
+| --- | --- |
+| Tailscale [v1.106.7 `tailcfg`](https://github.com/tailscale/tailscale/blob/v1.106.7/tailcfg/tailcfg.go) identifies capability 152 as hybrid post-quantum handshake support. [Headscale v0.29.8](https://github.com/juanfont/headscale/releases/tag/v0.29.8) fixes per-peer capability reporting in [juanfont/headscale#3724](https://github.com/juanfont/headscale/pull/3724). | Require that fix for managed Headscale. It does **not** establish kernel compatibility. Keep upstream negotiation and security policy intact; no capability override or forced downgrade. If either control plane or a required peer cannot interoperate, keep the stock backend. |
+| The tagged [`linuxfw` runner](https://github.com/tailscale/tailscale/blob/v1.106.7/util/linuxfw/nftables_runner.go) and [`osrouter`](https://github.com/tailscale/tailscale/blob/v1.106.7/wgengine/router/osrouter/router_linux.go) include native-endian marks, a nil-table guard and checks of effective netfilter state. See [tailscale/tailscale#11803](https://github.com/tailscale/tailscale/issues/11803) and [tailscale/tailscale#19885](https://github.com/tailscale/tailscale/issues/19885). | Test actual ARM64 marks, missing connmark support and failed rule setup. Issue closure is not a router test. |
+| [Headscale v0.29.9](https://github.com/juanfont/headscale/releases/tag/v0.29.9) publishes `headscale_0.29.9_linux_arm64.deb` and checksums. [v0.30.0-beta.1](https://github.com/juanfont/headscale/releases/tag/v0.30.0-beta.1) describes strict configuration, positional CLI arguments, gRPC removal and an irreversible migration. | Start with a tested 0.29.x pin containing the fix. Treat 0.30 as a separate port, not an automatically selected template. Require new schema/JSON fixtures, `headscale check all`, API migration and a restore rehearsal before changing trains. |
 
-1. **WGFP RX Punt Fix Required for `sharedsock` DISCO/STUN/Geneve (`kernel/common/files/drivers/net/wireguard/fastpath.c`)**:
-   - In `wgfp_rx_fast_frame()` (`fastpath.c:2587`), any UDP payload whose 4-byte type is not `MESSAGE_DATA` (`0x04`) returns `0` to fall back to `wgfp_rx_frame()`.
-   - However, in `wgfp_rx_frame()` (`fastpath.c:2780-2818`), for untagged (non-VLAN, non-PPPoE) steered 5-tuples, `plain` evaluates to `true` for *any* valid UDP packet and invokes `wg_packet_receive()` directly—**bypassing `netif_receive_skb()` and `AF_PACKET` (`sharedsock`)**.
-   - On an active Direct P2P Tailscale peer, incoming DISCO pongs on the steered 5-tuple would be silently dropped inside `wg_packet_receive()` with `-EINVAL`, causing `magicsock` to declare the direct path dead and oscillate between DERP and Direct.
-   - **Required kernel fix**: In `wgfp_rx_frame()` before line 2808, inspect the 4-byte little-endian WireGuard message type at `udp + 1`. If `udp_len < sizeof(*udp) + 4` or `type` is not in `{MESSAGE_HANDSHAKE_INITIATION, MESSAGE_HANDSHAKE_RESPONSE, MESSAGE_HANDSHAKE_COOKIE, MESSAGE_DATA}`, set `plain = false` so the frame enters `netif_receive_skb()` (incrementing `wgfp_rx_stack`) and reaches `AF_PACKET`.
+### Reviewed package provenance
 
-2. **WGFP Interface Binding Is Explicit via `wgfp_peer`, Not Name-Filtered (`fastpath.c` + `vyos-1x-059`)**:
-   - `wgfp_peer_start()` (`fastpath.c:4379`) validates `dev->rtnl_link_ops->kind == "wireguard"`, so `tailscale0` is accepted natively without requiring a `wg*` name prefix.
-   - WGFP only accelerates interfaces listed in `/sys/module/wireguard/parameters/wgfp_peer` (space-separated, max `WGFP_MAX_BIND = 8`).
-   - Currently, `data/vyos-1x-059-wireguard-offload-auto.patch` computes `wgfp_ifaces` exclusively from `interfaces wireguard <wgN>` and overwrites `wgfp_peer` on every WireGuard commit.
-   - **Required integration**: Extract a shared Python helper (e.g., in `python/vyos/utils/wgfp.py` or shared between `interfaces_wireguard.py` and `vpn_tailscale.py`) that collects the union of active `interfaces wireguard` devices and `vpn tailscale interface` (when `backend == 'kernel'` and `dataplane.wgfp` is not disabled) before writing `/sys/module/wireguard/parameters/wgfp_peer`, respecting `/sys/module/wireguard/parameters/wgfp_peer_lease`.
+- **Tailscale 1.106.6, built from source** ([pinned commit](https://github.com/tailscale/tailscale/tree/bd219a1824803eebe7d61aa7454d94c684f2d22d)):
+  the kernel backend and WGFP need patches, so the vendor DEB is not used.
+  The vendor binaries come from Tailscale's Go fork and an internal release
+  repository and cannot be reproduced. [ci_vpn_packages.py](../bin/ci_vpn_packages.py)
+  fetches the pinned commit, applies [the patch series](../data/tailscale/series),
+  and builds `cmd/tailscale` and `cmd/tailscaled` with the pinned stock Go
+  toolchain (version, URL, size and SHA-256 in the pin; `GOTOOLCHAIN=local`,
+  `-mod=readonly` against upstream's `go.sum`, `GOSUMDB` on). It uses the
+  vendor's flags (`CGO_ENABLED=0`, `GOARM64=v8.0`, `-trimpath`, tags
+  `osusergo,netgo`) plus `-s -w` and version stamps. It packages upstream's
+  units, defaults, `LICENSE` and `PATENTS` in the vendor layout without its
+  maintainer scripts. Independent cold-cache builds are bit-identical; the
+  pinned `files` hashes are the reviewed output, and any drift fails the build.
+  Bump the `+frontierN` version and refresh `files` whenever the commit, toolchain
+  or series changes.
+- **Headscale 0.29.9 ARM64** ([release source](https://github.com/juanfont/headscale/tree/22e4ee9a40b2d2a2ed2c189c10465fbf2b197323)):
+  the GitHub release asset digest and the same release's `checksums.txt` match
+  the pinned asset. These are publisher evidence from one release, **not** an
+  independently verified signature.
+- Review changes to the URL, size, hash, Debian control fields, unit/install
+  scripts, installed files and redistribution notices together. Tailscale
+  depends on `iptables`; live-build disables recommended packages. Headscale
+  declares no package dependencies. Headscale's stock maintainer scripts can
+  enable the daemon, so install-time suppression alone does not make it dormant.
+- Verify upstream provenance **when updating pins**. Each build checks the
+  reviewed SHA-256, length and embedded Debian metadata (for Tailscale, the
+  rebuilt payload), including on cache hits; it neither trusts a freshly
+  downloaded key/checksum nor resolves versions against a moving index. If an
+  upstream asset disappears, an intact digest-matched cache can still build;
+  otherwise fail, never substitute.
 
-3. **WireGuard Conntrack Bypass Coordination (`vyos-1x-057`)**:
-   - `data/vyos-1x-057-conntrack-wireguard-bypass.patch` renders `udp dport { ... } fib daddr type local counter notrack` and `udp sport { ... } counter notrack` in `table ip/ip6 vyos_conntrack` for all `interfaces wireguard <wgN> port` values.
-   - Extend `system_conntrack.py` (and declare `conntrack` in `data/config-mode-dependencies/vyos-1x.json` for `vpn_tailscale`) to include `vpn tailscale port` (when `backend == 'kernel'` and not disabled), keeping the outer UDP port off conntrack on fallback/serial paths. Note: verify WAN `input` firewall policy explicitly permits `udp dport <port>` since `notrack` frames are `ct state untracked`.
+Phase 2 can ship without Phase 1. Phase 3 requires a working stock reference;
+Phase 4 requires the RX fix, stock reference, kernel backend and
+[WGFP acceptance gates](FDO-WIREGUARD-FASTPATH-PLAN.md). Failure of an experiment
+must not delay a working stock client or server.
 
-4. **Verified WGFP Scatter-Gather Ceiling and Debugfs Paths**:
-   - `kernel/common/files/include/linux/fsl/dpaa_wgfp.h:64` defines `DPAA_WGFP_MAX_CONTIG_MTU = 3300` (4096 B raw BMan buffer minus `skb_shared_info` and Erratum A050385 alignment/headroom). Ports above 1500 B / jumbo (9000–9578 B) produce `qm_fd_sg` frames that WGFP sinks release/drop.
-   - Verified debugfs endpoints: `/sys/kernel/debug/dpaa_wgfp/{ctl,stats,stats_sw}` (from `dpaa_wgfp.c:2422-2425`) and `/sys/module/wireguard/parameters/{wgfp_peer,wgfp_peer_lease}` (from `fastpath.c`).
+## Phase 1: isolate the shared-port receive issue
 
-5. **Actual `vyos-1x` Patch Numbering & FDO Terminology**:
-   - The current highest `vyos-1x` patch in `data/` is `data/vyos-1x-082-wireguard-psk-policy.patch`.
-   - New patches use **`data/vyos-1x-083-vpn-tailscale.patch`** and **`data/vyos-1x-084-vpn-headscale.patch`** (plus targeted updates to `057`/`059` or a shared WGFP bind helper).
-   - All CLI help text, telemetry labels, and docs use **FDO** (`fdo.ko`) terminology throughout.
+**Scope.** In [fastpath.c](../kernel/common/files/drivers/net/wireguard/fastpath.c),
+`wgfp_pst_rx_sync()` installs an RX record for a stack-observed outer UDP
+5-tuple on a particular ingress. `wgfp_peer_frame()` dispatches a matching RX
+frame to `wgfp_rx_frame()`. P6 (`wgfp_rx_fast_frame()`) declines non-DATA
+messages and keepalives. P3 then sends valid, untagged, otherwise eligible UDP
+directly to `wg_packet_receive()` without checking the payload type. This skips
+`netif_receive_skb()` and therefore the `AF_PACKET` tap a shared socket needs.
+DISCO from the current direct endpoint can be affected. STUN or Geneve from
+another tuple normally takes the stack already; sharing the port alone is not
+enough. VLAN/PPPoE non-P6 frames already return to the stack.
 
----
+1. **Reproduce first.** Extend [the host RX harness](../tests/dut/wgfp_rx.c)
+   driven by [wireguard_fastpath_rx.py](../tests/wireguard_fastpath_rx.py).
+   Its current positive UDP fixture contains just three bytes (`wg!`): replace
+   the positive fixture with a valid WireGuard message and keep the short case
+   as a stack expectation. Show the missing punt with DISCO (`0x5453f09f92ac`)
+   on the matching tuple for IPv4 and IPv6, P6 on and off.
+   The P3 harness stubs P6 to decline packets. Use a separate harness running
+   the real P6 implementation for P6 acceptance.
+2. **Proposed change.** After the existing IP/UDP length and checksum checks,
+   before the P3 direct call, set `plain = false` if `udp_len < sizeof(*udp) + 4`.
+   Only then, for still-plain packets, read the unaligned little-endian 32-bit
+   type from the **copied skb**, never the released DPAA buffer. For anything
+   other than initiation, response, cookie or DATA (types 1–4), use the same
+   `!plain` stack path. Do not change steering keys, P6 DATA handling or
+   WireGuard validation. Preserve checksum, truncation and lifetime tests.
+3. **Gate the kernel change.** Before editing, run the three focused Qdrant
+   queries and cross-check the [FMan reference](../arch/fman-microcode-210-programming-reference.md)
+   and [flow-key spec](../specs/fman-keygen-flow-key-spec.md). Stop on conflict.
+   Require independent correctness review of diagnosis and diff, the canonical
+   kernel workflow, `bin/test-fixups.sh`, `bin/kernel-roundtrip.sh verify`,
+   and an authorized `bin/dev-build.sh kernel` (writes the relay).
+4. **Cold-DUT proof when WGFP testing is cleared.** Confirm steering first.
+   Compare before/after capture and `wgfp_peer` counter deltas: same-tuple
+   non-WG traffic reaches the tap once and `rx_stack` rises; different-tuple
+   controls reach the stack without a WGFP hit. Handshakes, cookies and empty
+   keepalives still reach WireGuard, not `magicsock`; eligible DATA still
+   advances `p6_fwd`. Cover VLAN/PPPoE and malformed lengths. No proof from an
+   idle tunnel or `p6_punt` alone. Stop on any lost or misdelivered WG traffic.
 
-## 3. LS1046A Hardware Envelope & Four Mandatory Pitfall Guards
+## Phase 2: stock packages and VyOS integration
 
-### 3.1 Forwarding Regimes on LS1046A
+### 2A: pinned packages only, no activation
 
-| Forwarding Path | Execution Engine | Crypto | Measured LS1046A Throughput | Coexistence with Kernel Tailscale |
-|---|---|---|---|---|
-| **FDO Hardware Offload** (`fdo.ko` + FMan PCD) | FMan silicon flow classification + HM | Cleartext L2/L3/NAT/VLAN/PPPoE only | 9.42 / 9.90 Gbit/s uni (18.4 / 18.9 bidir); 6.08 Mpps @ 64 B (~3% CPU) | Coexists on physical ports for non-VPN LAN↔WAN, freeing all 4 cores for WGFP |
-| **VPP AF_XDP Zero-Copy** | Userspace VPP over XSK BMan pools | Optional VPP plugins (not WGFP) | 5.4–9.3 Gbit/s TCP (1 core @ 100%, 1 GiB hugepages) | **Incompatible** on ports carrying `wireguard.ko` (netdevs renamed `defunct_*`) |
-| **IPsec via CAAM (SEC 5.4)** | CAAM Job Rings + Linux forwarding | AES-GCM, SHA (no ChaCha20-Poly1305) | 1.61 up / 1.03 down (1 tun); 2.44 up / 1.23 down (4 tun) | Unavailable to WireGuard / Tailscale |
-| **WGFP** (`dpaa_wgfp.c` + `fastpath.c`) | DPAA1 zero-copy + `wireguard.ko` + 4-core NEON | ChaCha20-Poly1305 (ARM64 NEON) | 1.32 up / 3.24 down (1 stream); **4.70 up / 4.77 down** (4 streams) | **Primary fast path** for Direct P2P Tailscale tunnels |
-| **Standard Linux Forwarding** | `fsl_dpa` NAPI → `sk_buff` → Netfilter → FIB | Cleartext baseline | ~3.6 Gbit/s @ 1500 B; ~650 Mbit/s @ 64 B (700–1100 ns/pkt) | Fallback for relayed/unaccelerated flows |
+- [The package build](../bin/ci-build-packages.sh) builds the source-pinned
+  Tailscale DEB into a cache keyed on the pin, patch series and builder.
+  [The picker](../bin/ci-pick-packages.sh) stages it and the vendor Headscale
+  DEB **after** the recursive build and feed-archive sweep. Both caches stay
+  outside the sweep; neither source may compete with the reviewed packages,
+  even under an alternate basename. The [required-package gate](../bin/ci-check-required-packages.sh)
+  and [ISO build](../bin/ci-build-iso.sh) check the selected bytes (Headscale)
+  or rebuilt payload (Tailscale) and exact metadata; the ISO requests exact APT
+  versions. No extra-packages fallback, vendor APT feed or router-time
+  download is needed.
+- Live-build denies package start requests via `policy-rc.d`. The
+  [final-chroot hook](../data/hooks/99-mask-services.chroot) removes enablement
+  links and masks both daemons, `tailscale-wait-online.service` and
+  `tailscale-online.target`. None belongs in
+  [96-enable-services.chroot](../data/hooks/96-enable-services.chroot).
+- Upstream's `92-strip-symbols.chroot` strips every unstripped ELF in
+  `/usr/bin` and `/usr/sbin`.
+  [vyos-build-018](../data/vyos-build-018-strip-keep-pinned-packages.patch)
+  excludes every file owned by the packages the picker lists in
+  `/usr/share/vyos-frontier/strip-keep-packages`, and fails the build if one is
+  not installed. Pinned payloads ship byte-for-byte and still pass `dpkg --verify`.
+  The source-built Tailscale strips at compile time and keeps the same rule.
+- The [post-ISO gate](../bin/ci-verify-iso-manifest.py) checks one installed
+  stanza per package, exact version/architecture, binary and notice hashes,
+  vendor units, final masks and absence of boot dependency links. Matching
+  dpkg versions alone do not prove a reused chroot contains the pinned bytes.
+  The manifest records installed identity, hashes and masked units.
+- Before publication, review [redistribution notices](../LICENSING.md#stock-vpn-packages)
+  and boot both exact ISOs unconfigured. Confirm there are no active units,
+  listening sockets, `tailscale0`, Tailscale policy routes or enrolled state.
+  A package install or static mask check does not prove live behavior.
 
-At 4.77 Gbit/s TCP goodput (~632.9 MB/s encrypted WireGuard payload across 6.4 Gcycles/s), the aggregate budget is ~10.1–10.3 CPU cycles/byte. Any extra conntrack pass, userspace copy, or heavy per-packet lock directly erodes that ceiling.
+### 2B: basic stock client (Mode A)
 
-### 3.2 Four Technical Pitfalls Engineered Around From Day One
+- Unmask only from the later VyOS lifecycle code, with starts gated on current
+  runtime config in `/run`. Qualify basic enrollment/status, idempotent commit,
+  disable/delete/re-enable, direct and relayed host access, SaaS and external
+  Headscale. No subnet routes, exit-node, DNS replacement or local server yet.
+- Put new XML, `src/conf_mode/vpn_{headscale,tailscale}.py`, op-mode scripts,
+  templates and helpers under [data/vyos-1x-files/](../data/vyos-1x-files/)
+  at their upstream paths. Use ordered patches only for edits to upstream
+  files. `083` is taken by VPP on `trixie`; `084` is RAID cleanup on both
+  channels and `085`–`088` exist. 2B uses `089`; recheck **both** stacks
+  before allocating the next number.
+- Replay [ci-setup-vyos1x.sh](../bin/ci-setup-vyos1x.sh) ordering (overlay
+  before patches) at each channel's **resolved** `VYOS1X_COMMIT`. Check each
+  patch in sequence with `git apply --3way --check`, review the applied diff,
+  validate Relax NG, run config/op-mode tests and require a fresh successful
+  `vyos-1x` package build (`### Cached N vyos-1x .deb(s)`, N >= 1, no
+  `Failed to build package vyos-1x`). Verify installed CLI and service behavior
+  on both exact ISOs. A patch check or a package cache hit alone is not enough.
 
-1. **Tailscale v1.106 Hybrid Post-Quantum Handshakes (ML-KEM-768 / Noise `IKhfs+psk2`)**:
-   - Tailscale v1.106+ initiates enlarged ML-KEM-768 hybrid handshakes (`e1` / `ekem1` tokens) against peers advertising `CapabilityVersion >= 152`. Mainline `wireguard.ko` drops them with `-EINVAL` in `validate_header_len()`.
-   - **Fix**: Cap `tailcfg.CurrentCapabilityVersion` at **151** in kernel mode and force `wgcfg.PeerConfig.Hybrid = false`. This preserves Geneve Peer Relays (`>= 121`) and `TSMPDiscoKeyAdvertisement` (`>= 144`) while negotiating classical X25519 with stock v1.106+ peers.
-   - **Headscale companion requirement**: Headscale **MUST be >= v0.29.8** (PR #3724). Earlier Headscale versions stamped the *receiving* node's capability version onto all peers in the NetMap, tricking v1.106+ peers into sending ML-KEM-768 handshakes to a capability-151 kernel router.
+#### 2B implementation
 
-2. **WGFP Scatter-Gather (`qm_fd_sg`) Drops & MTU Discipline**:
-   - Keep physical WAN/LAN ports serving Tailscale at **MTU 1500** (never 9000–9578 B jumbo).
-   - Default `tailscale0` to **MTU 1280** (with optional DISCO PMTUD route promotion to **1360** via rtnetlink), avoiding IPv6/VLAN/PPPoE/Geneve outer fragmentation at <3% modeled throughput delta vs. 1420.
-   - Run `ethtool -K <iface> sg off` (`disable-scatter-gather`) so locally originated router packets do not emit nonlinear SKBs (`nr_frags > 0`) into `dpaa_eth.c` `skb_to_sg_fd()`.
-   - Enforce `tcp flags syn / syn,rst tcp option maxseg size set rt mtu` on `<iface>` forward flows.
+- Files: [vpn_tailscale.xml.in](../data/vyos-1x-files/interface-definitions/vpn_tailscale.xml.in),
+  [vpn-tailscale.xml.in](../data/vyos-1x-files/op-mode-definitions/vpn-tailscale.xml.in),
+  [vpn_tailscale.py](../data/vyos-1x-files/src/conf_mode/vpn_tailscale.py),
+  [op_mode/tailscale.py](../data/vyos-1x-files/src/op_mode/tailscale.py), the
+  lifecycle helper [vyos/tailscale.py](../data/vyos-1x-files/python/vyos/tailscale.py)
+  and the unit drop-in
+  [override.conf](../data/vyos-1x-files/src/etc/systemd/system/tailscaled.service.d/override.conf).
+  Host tests: [tests/vpn_tailscale.py](../tests/vpn_tailscale.py), in the lead gate.
+- The drop-in starts `tailscaled --statedir=/config/tailscale` on the
+  configured `--port` and `--tun` and only when
+  `/run/vyos-tailscale/tailscaled.env` exists. The unit is never enabled.
+  conf_mode writes that file atomically, unmasks, restarts only when the env
+  file changed or the unit is inactive, waits for a backend state, then applies
+  preferences with `tailscale set`. Any failure stops and re-masks the unit and
+  fails the commit. Disable or delete stops the unit (`--cleanup` runs),
+  removes the env file and masks again; `/config/tailscale` (mode `0700`,
+  root-owned) keeps the node identity.
+- The pinned CLI defaults to accepting tailnet DNS and leaves auto-update to the
+  tailnet. VyOS always sets `--accept-dns=false`, `--accept-routes=false`,
+  `--auto-update=false`, `--ssh=false` and `--webclient=false`.
+- `tailscale set` cannot change `--login-server` or tags, and `tailscale login`
+  resets every preference it is not given. A changed server or tag set on a
+  running node produces a commit warning and needs `disconnect tailscale`
+  followed by `connect tailscale`. Login passes the full managed set and then
+  reapplies `set`. Login is refused while the node is already running, because
+  a second login can create another profile.
+- Op mode: `show vpn tailscale [peers]` (allow-listed fields only, no keys,
+  endpoints, users or auth URLs), and the privileged `restart tailscale`,
+  `connect tailscale [auth-key]` and `disconnect tailscale`. `auth-key` reads
+  the key from the terminal into a random `0600` file under `/run/tailscale`,
+  passes `--auth-key=file:`, and removes the file on every exit.
+- [089](../data/vyos-1x-089-tech-support-skip-vpn-keys.patch) keeps
+  `/config/tailscale` and `/config/headscale` out of `generate tech-support
+  archive`, which otherwise archives `/config` whole.
+- Verified on both channels' ISOs: the CLI smoketest (run as root), non-root
+  `show vpn tailscale [peers]`, `connect tailscale auth-key` against an
+  on-box Headscale, IPv4 and IPv6 between the nodes, and node identity across
+  a warm reboot. A committed but unsaved configuration leaves both units
+  unmasked after a reboot; `ConditionPathExists` on the `/run` file keeps them
+  inert.
+- The stock `ts-input` chain drops `100.64.0.0/10` sources that do not arrive
+  on the Tailscale interface. A router managed through another tailnet's
+  subnet router without SNAT loses that management path once `tailscaled`
+  runs; 2D must account for it.
+- Still to verify on a DUT: the stock netfilter mode next to the VyOS nftables
+  ruleset, policy rules `5210`–`5270` and table `52` against PBR, and
+  enrollment against SaaS. WireGuard's own verify does not yet reject the
+  Tailscale port; that check belongs to 2D.
 
-3. **UDP Port Multiplexing & Relay↔Direct Handover Races**:
-   - Do **not** patch `SO_REUSEPORT` + `BPF_PROG_TYPE_SK_REUSEPORT` onto `wg->sock4`/`wg->sock6` (userspace has no FD for kernel sockets to populate `BPF_MAP_TYPE_REUSEPORT_SOCKARRAY`, causing hash-split packet loss).
-   - Use **`sharedsock`**: `wireguard.ko` owns UDP port `P` (default `41641`) unmodified; `magicsock` receives STUN, DISCO (`0x5453f09f92ac`), and Geneve via `AF_PACKET` + cBPF (explicitly rejecting WireGuard types `0x01–0x04`) and transmits via `SOCK_RAW` (`IP_HDRINCL`/`IPV6_HDRINCL`, `SO_MARK = 0x80000`, `RTM_GETROUTE` policy-route lookup, and incoming-destination source IP pinning).
-   - Use **Loopback Endpoint Addressing** (`127.0.0.1:<proxy_port>` marked `SO_MARK = 0x80000`, never `lo` eBPF hooks or raw-socket IP spoofing) for `PathDERP` and `PathPeerRelayIPv4/6`.
-   - Enforce a **Drain-Before-Switch** state machine (`ModeDirect` vs. `ModeRelayed`) under `endpoint.mu`: on Relay → Direct upgrade, halt loopback writes first (dropping in-flight relay stragglers), wait `drain-ms` (default 50 ms), then call Netlink `WG_CMD_SET_DEVICE` (`WGPEER_F_UPDATE_ONLY`, `WGPEER_A_ENDPOINT = direct_addr`). This prevents both silent kernel endpoint hijack back to `127.0.0.1` and the IPv6 `::1` cached reply-source martian leak (`Ip6InHdrErrors`).
+### 2C: standalone Headscale and lifecycle (Mode B)
 
-4. **Eliminating `tstun` & `netstack` Without Breaking Tailscale Services**:
-   - **MagicDNS**: Assign `100.100.100.100/32` and `fd7a:115c:a1e0::53/128` onto `tailscale0` via rtnetlink; bind `net/dns/resolver` directly on native UDP/TCP port 53 sockets; block remote `iifname "tailscale0"` ingress to `100.100.100.100` in nftables.
-   - **PeerAPI (Exit-Node DoH)**: Bind native TCP listener on `<self-tailnet-ip>:<port>` using a fixed non-ephemeral port (default `10443`, constrained outside Linux's `32768–60999` SNAT range to avoid SNAT collisions).
-   - **TSMP (IP Protocol 99)**: Open `SOCK_RAW` IP protocol 99 sockets (`AF_INET` & `AF_INET6`) with `SO_BINDTODEVICE` on `tailscale0`; drop proto 99 on physical WAN/LAN interfaces in nftables.
-   - **ACLs / Grants**: Compile `wgengine/filter` atomically via nftables Netlink into `table inet ts-acl` (priority `filter + 5`, scoped to `iifname "tailscale0"` on `input` and `forward`), running `tailscaled` with `--netfilter-mode=nodivert` to coexist cleanly with VyOS firewall zones.
-   - **Optional Selective Interception (Tailscale SSH / Serve / 4via6)**: Compiled out by default (`ts_omit_ssh`, `ts_omit_drive`, `ts_omit_taildrop`, `ts_omit_netstack`); if ever required later, use TC eBPF `BPF_PROG_TYPE_SCHED_CLS` `bpf_redirect()` to a secondary IP-less `ts-punt0` TUN.
+Expose only tested leaves that map to the pinned binaries. Tailscale commits
+at priority 901 with the other VPN services; Headscale must commit at 900 or
+lower so a local server exists before the client. Priorities are ordering, not
+readiness signals. Validate them against upstream and register dependencies for changes
+on either side, including disable/delete in one commit.
 
----
+| Subtree | First delivery |
+| --- | --- |
+| `vpn headscale` | `disable`, required HTTPS `server-url`, explicit `listen-address` and `port` (443), one TLS mode (VyOS PKI full chain or trusted terminating proxy), IPv4/IPv6 prefixes within `100.64.0.0/10` and `fd7a:115c:a1e0::/48`, SQLite WAL under `/config/headscale`, file policy, DNS base domain and nameservers, optional embedded DERP with client verification and STUN (`3478/udp`). Keep admin and metrics local. |
+| `vpn tailscale` | In 2B: `disable`, `backend userspace` (default), `interface tailscale0`, UDP `port` (41641), `hostname`, `login-server`, tags and `firewall shields-up`. Routing, exit and DNS options follow in 2D; `control-plane use-local-headscale` belongs only to 2E. |
+| Operational mode | `show vpn headscale` status, version, users, nodes, routes, policy status and DERP; `show vpn tailscale` status, version, IPs, peers, routes, DNS and `offload`. Separate privileged authentication, approval, logout and restart actions from read-only inspection. Use version-tested structured output, redact before display, and report unsupported fields explicitly. |
 
-## 4. `tailscale/tailscale` Fork Architecture (`NewKernelEngine`)
+Defer PostgreSQL, OIDC, ACME, automatic enrollment, peer-relay hosting, VRF
+placement and custom routing tables until they have lifecycle and rollback
+tests. Do not expose SSH, webclient, Serve or other optional services just
+because a CLI flag exists. No capability-version, ACL-disable or SG switch.
 
-Base the fork on **Tailscale v1.102.1+** (specifically the v1.106.x line, which includes the `util/linuxfw` native-endian nftables fwmark fix `#11803` and connmark nil-deref guard `#19885`).
+Without OIDC, qualify privileged first-user creation and explicit first-node
+registration, approval and removal. Keep Headscale admin commands privileged;
+do not broaden access to its unauthenticated local gRPC socket. In v0.29.9,
+configured remote DERP-map fetches happen before the listener and embedded DERP
+region are ready, and a failed fetch can abort startup. An offline deployment
+needs a verified non-empty local map or a tested embedded-only configuration
+without remote map URLs. Document expected service degradation otherwise.
 
-### 4.1 Subsystem Migration Map
+#### 2C implementation
 
-| Package / File | Modification |
-|---|---|
-| `cmd/tailscaled/tailscaled.go` | Add `--wg-backend=kernel\|userspace` flag and kernel branch in `tryEngine()` calling `wgengine.NewKernelEngine`. Register `MagicSock`, `Router`, and `DNSManager` in `tsd.System`; leave `sys.Tun` and `sys.Netstack` unset (`GetOK()` already guards both). |
-| `wgengine/kernel_linux.go` *(new)* | Implement `wgengine.Engine` using `golang.zx2c4.com/wireguard/wgctrl` and `vishvananda/netlink`. Eagerly push active peers and resolved `AllowedIPs` on `SetPeerRoutes`, `SyncDevicePeer`, `ResetDevicePeer`, and netmap updates (kernel `wg_xmit()` cannot lazily create peers). Always pass `WGDEVICE_F_REPLACE_PEERS` on `ResetAndStop()` / profile switch and `WGPEER_F_UPDATE_ONLY` on endpoint handovers. Poll `WG_CMD_GET_DEVICE` for `PeerByKey` / `RequestStatus` / `IdleFunc`. |
-| `wgengine/magicsock/` | Detach `connBind` data path from `wireguard-go`; preserve lock order `magicsock.Conn.mu -> wgLock -> mu` via async Netlink endpoint callback. Add `sharedsock` (`AF_PACKET` + cBPF RX, `RTM_GETROUTE` + `SOCK_RAW` TX with `SO_MARK = 0x80000` and local-address source pinning) and per-peer `127.0.0.1:<proxy_port>` loopback proxies with Drain-Before-Switch handovers. |
-| `ipn/ipnlocal/`, `control/controlclient/`, `wgengine/wgcfg` | Cap `tailcfg.CurrentCapabilityVersion` at `151` in kernel mode; force `wgcfg.PeerConfig.Hybrid = false`. Bind `peerAPIListeners` natively on self tailnet IPs on configured non-ephemeral port. |
-| `net/packet/tsmp.go`, `net/dns/resolver` | Wire TSMP IP protocol 99 to `SOCK_RAW` sockets bound to `<iface>` (`OnTSMPPongReceived`). Bind MagicDNS resolver natively on `100.100.100.100:53` and `[fd7a:115c:a1e0::53]:53`. |
-| `wgengine/filter/nft_linux.go` *(new)* | Compile `SetFilter()` / `SetJailedFilter()` atomically into `table inet ts-acl` at priority `filter + 5` via nftables Netlink (extending `util/linuxfw`), with `ct state established,related accept`, `ip protocol 99 accept`, PeerAPI port allow, and interval sets. |
-| `wgengine/router/router_linux.go`, `net/netmon` | Reuse `osrouter` + `nftablesRunner` (`TS_DEBUG_FIREWALL_MODE=nftables`, `--netfilter-mode=nodivert`, fwmark `0x80000`/`0x40000` mask `0xff0000`, table `52`). Exclude `tailscale0` and all kernel `wg*` interfaces from `netmon` endpoint candidate discovery to prevent WireGuard-in-WireGuard loops. |
+- Files: [vpn_headscale.xml.in](../data/vyos-1x-files/interface-definitions/vpn_headscale.xml.in),
+  [vpn-headscale.xml.in](../data/vyos-1x-files/op-mode-definitions/vpn-headscale.xml.in),
+  [vpn_headscale.py](../data/vyos-1x-files/src/conf_mode/vpn_headscale.py),
+  [op_mode/headscale.py](../data/vyos-1x-files/src/op_mode/headscale.py), the
+  lifecycle helper [vyos/headscale.py](../data/vyos-1x-files/python/vyos/headscale.py),
+  the unit drop-in
+  [override.conf](../data/vyos-1x-files/src/etc/systemd/system/headscale.service.d/override.conf),
+  the PKI dependency
+  [vyos-frontier.json](../data/vyos-1x-files/data/config-mode-dependencies/vyos-frontier.json)
+  with [090](../data/vyos-1x-090-pki-headscale-dependency.patch) (PKI `sync_search`).
+  Host tests: [tests/vpn_headscale.py](../tests/vpn_headscale.py), in the lead
+  gate; with `HEADSCALE_BIN` set they also run the pinned binary. CLI
+  smoketests: [test_vpn_headscale.py](../data/vyos-1x-files/smoketest/scripts/cli/test_vpn_headscale.py)
+  and [test_vpn_tailscale.py](../data/vyos-1x-files/smoketest/scripts/cli/test_vpn_tailscale.py).
+  On-DUT read-only checker: [testrig-vpn-stock.sh](../bin/testrig-vpn-stock.sh)
+  (`inert`, `configured`, `enrolled`, `reboot`).
+- `vpn headscale` commits at priority 900. The drop-in runs
+  `headscale -c /run/vyos-headscale/config.yaml serve` only when that file
+  exists and adds `ReadWritePaths=/config/headscale`. conf_mode renders the
+  configuration as JSON (valid YAML), and publishes config, policy and TLS
+  files `0640 root:headscale` in a `0750` run directory. State under
+  `/config/headscale` (SQLite WAL, noise and DERP keys) is `0700` and is
+  re-owned recursively by the numeric `headscale` UID on every apply.
+- A config or TLS change restarts; a policy-only change is first checked with
+  `headscale policy check` through the running server and then reloaded.
+  SIGHUP with an invalid policy only logs an error and keeps the old one, so the
+  check runs before publication. Any failure stops and re-masks the unit and
+  fails the commit. Disable or delete keeps users, nodes and keys.
+- Without `policy file` the default is `{"acls": []}`, which is deny-all in
+  0.29.9 (an empty or missing policy is allow-all); the commit warns. An empty
+  policy file is rejected. Editing the file is not a config change:
+  `restart headscale` checks and re-publishes it.
+- Deviations from the first-delivery table: no ACME (rejected in verify,
+  certbot needs the same port); `derp server region-id` is limited to
+  900–999; `trusted-proxy` hosts become `/32` or `/128` because 0.29.9 accepts
+  only prefixes, and `/0` is rejected. Metrics and debug are disabled. With TLS,
+  0.29.9 always opens remote gRPC; it is pinned to `127.0.0.1:50443`. A `derp
+  server` or at least one `derp map-url` is required, because an empty DERP
+  map aborts `serve`. `dns base-domain` must not contain the `server-url` host
+  (`isSafeServerURL`). Removed keys such as `randomize_client_port` are fatal
+  in 0.29.9 and are never rendered.
+- Op mode: `show vpn headscale [users|nodes]` (allow-listed fields; no machine,
+  node, disco or OIDC data), `restart headscale`, `add|delete vpn headscale
+  user`, `add vpn headscale node <auth-id> user <user>`, `delete vpn headscale
+  node <id>` and `generate vpn headscale preauth-key user <user> [reusable |
+  expiration <dur>]` (single-use, 1 h by default, shown once).
+- Verified on both channels' ISOs: the CLI smoketest, VyOS PKI TLS with
+  embedded DERP and STUN, sandboxed writes under `/config/headscale`, two
+  nodes under an allow-all file policy, and nodes kept across a warm reboot.
+  `tls trusted-proxy` takes an address or a prefix (`ip-address` or
+  `ip-prefix`; VyOS `ip-host` means an address with a prefix length).
+- Still to verify on a DUT: numeric ownership after an image copy, `users
+  destroy` on a user that still owns nodes, the two-node deny-all policy, and
+  DERP behind a trusted proxy.
 
-### 4.2 Compact ARM64 Binary Build (`featuretags` Allowlist)
+### 2D: firewall, routing, DNS, subnets and exit nodes
 
-Build `tailscaled` and `tailscale` natively on ARM64 with `--extra-small` / `featuretags` allowlist:
-- **Include**: `udptransport`, `nattraversal`, `portmapper`, `listenrawdisco`, `advertise-routes`, `accept-routes`, `advertise-exit-node`, `use-exit-node`, `dns`, `peerapiserver` *(mandatory for exit-node DoH)*, `osrouter`, `iptables` *(gates `util/linuxfw` nftables)*, `health`, `unixsocketidentity`, `ipnbus`.
-- **Omit**: `netstack` *(saves ~2.31 MB RAM once native MagicDNS/PeerAPI pass)*, `clientupdate`, `cachenetmap`, `logtail`, `netlog`, `ssh`, `drive`, `taildrop`, GUI/Kubernetes modules.
+Opt in to `routing accept-routes`, `routing advertise-routes`, `exit-node
+advertise` or `exit-node use`, `exit-node allow-lan-access`, and `dns accept-dns`.
 
----
+- Check both proposed and active listeners by protocol, address, namespace and
+  wildcard/dual-stack overlap. Include static WireGuard, `service https`,
+  OpenConnect, DERP/STUN, metrics and PeerAPI. Reject interface ownership
+  conflicts. Reserve IPv4 and IPv6 rule priorities `5210`, `5230`, `5250` and
+  `5270`, table `52`, and marks (bypass `0x80000`, subnet `0x40000`, mask
+  `0xff0000`) before start; check both candidate and live PBR, local-route and
+  QoS state. Tailscale startup and cleanup delete using priority/table
+  selectors. Check prefix overlap, forwarding sysctls, return routes and
+  mutually exclusive exit roles.
+- Keep the stock Tailscale packet filter. VyOS owns host firewall/zone policy.
+  Set [`--netfilter-mode=off`](https://tailscale.com/docs/reference/netfilter-modes)
+  via `tailscale up`/`set` only with explicit VyOS rules for anti-spoofing,
+  WAN UDP input, forwarding, marks, reverse-path checks, MSS and any required
+  SNAT. Install and verify these protections before bringing up the tunnel;
+  otherwise fail the commit. Never flush the VyOS ruleset.
+  `nodivert` creates inactive chains, not working integration. Test firewall
+  reload and coexistence with user and [automatic flowtables](../data/vyos-1x-058-offload-auto-flowtable.patch);
+  keep tailnet flows out of bypass paths until revocation is proven.
+- Distinguish Headscale DNS policy, stock in-tunnel MagicDNS and a native
+  listener. Do not seize the router resolver. For any native bind, reject
+  conflicts with `service dns forwarding` and other UDP **and** TCP port 53
+  listeners on the intended addresses (including wildcards). Require bootstrap
+  resolution and certificate validation of `server-url` without MagicDNS.
 
-## 5. VyOS 1.5 Integration Design (`vyos-1x`)
+### Shared apply, restart and credential contract (2B onward)
 
-Both features live under `vpn` (daemon-driven VPN model alongside `vpn openconnect`, `vpn sstp`, `vpn ipsec`) and ship as companion `vyos-1x` patches applied by `bin/ci-setup-vyos1x.sh` on both `rolling` and `trixie`:
-- **`data/vyos-1x-083-vpn-tailscale.patch`** — `vpn tailscale` (commit priority **900**)
-- **`data/vyos-1x-084-vpn-headscale.patch`** — `vpn headscale` (commit priority **890**)
-- **Shared updates**: `interfaces_wireguard.py` (shared WGFP `wgfp_peer` binding helper) and `system_conntrack.py` (outer UDP `notrack` port list).
+1. Validate the whole candidate, stage private files in the daemon's `/run`
+   directory and publish atomically. Run Headscale as `headscale:headscale`
+   with `CAP_NET_BIND_SERVICE` only for privileged ports. Keep persistent state
+   private in `/config/headscale` and `/config/tailscale`; verify ownership
+   after image changes. Review and test systemd drop-ins against the pinned
+   units: Headscale uses `ProtectSystem=strict`, `ReadWritePaths=/var/lib/headscale`,
+   `RuntimeDirectory=headscale` and includes `CAP_CHOWN`; grant only needed
+   write paths/capabilities. Stock Tailscale uses `/var/lib/tailscale/tailscaled.state`
+   and `ExecStopPost=... --cleanup`; point it at the intended private state and
+   verify cleanup cannot remove other policy. Validate numeric UID/GID and
+   permissions after image copies, not just ownership by name.
+   Use an explicit deny-by-default Headscale policy, not an empty policy file.
+2. Prefer interactive enrollment or a short-lived, single-use key supplied
+   out of band. The stock CLI accepts `--auth-key=file:<path>`; restrict the
+   temporary file to `0600` in `/run/tailscale` and remove it on all exits.
+   Never put the value in `config.boot`, argv, environment, CLI history,
+   commit archives, logs, API output or support bundles. Test redaction with a
+   sentinel in `show configuration commands`, archive uploads and failed commits.
+   Do not regenerate credentials on boot.
+3. Restart only for daemon-level changes; wait for the LocalAPI socket and
+   check backend state. Use `tailscale set` for supported preference deltas,
+   including removal. Do not replay `up --reset` on every commit. Surface
+   `NeedsLogin` and require deliberate reauthentication for a server change.
+   Verify state after apply; on failure restore the last verified configuration
+   or leave the affected service stopped and report why. Disable/delete removes
+   owned runtime resources, not identity, registrations or unrelated firewall
+   rules. Purge is separate.
 
-### 5.1 `vpn tailscale` Configuration Tree (`priority 900`)
+### Headscale migration and rollback
 
-| Subtree | Configuration Leaves (Defaults) |
-|---|---|
-| **Core & Lifecycle** | `disable`, `description <text>`, `interface <tailscaleN\|wgN>` (`tailscale0`), `backend <kernel\|userspace>` (`kernel`), `port <1-65535>` (`41641`), `state-directory <path>` (`/config/tailscale`), `ephemeral`, `hostname <name>`, `nickname <name>`, `operator <user>` (`vyos`), `vrf <vrf-name>`, `log-level <error\|info\|debug>` (`info`), `system disable-logtail` (default on), `system disable-update-check` (default on) |
-| **Control Plane & Auth** | `login-server <url>`, `control-plane use-local-headscale`, `control-plane auto-enroll user <username>`, `authentication auth-key <secret>`, `authentication oauth client-id <id>` / `client-secret <secret>`, `authentication workload-identity id-token <secret>` / `audience <aud>`, `authentication exchange-attempts <1-100>` (`3`), `advertise-tags <tag:name>` (multi), `report-posture` |
-| **Routing & Exit Node** | `routing accept-routes`, `routing advertise-routes <cidr>` (multi), `routing advertise-connector`, `routing disable-snat`, `routing table <1-252>` (`52`), `routing fwmark bypass <hex>` (`0x80000`), `routing fwmark subnet-route <hex>` (`0x40000`), `routing fwmark mask <hex>` (`0xff0000`), `routing disable-src-valid-mark`, `routing bird-socket <path>`, `exit-node advertise`, `exit-node use <target>`, `exit-node allow-lan-access` |
-| **DNS & Native Services** | `dns accept-dns`, `dns magic-dns listen`, `dns magic-dns allow-lan-interface <ifname>` (multi), `services peerapi port <1024-32767\|61000-65535>` (`10443`), `services tsmp disable`, `services ssh enable`, `services accept-risk <lose-ssh\|all>`, `services webclient`, `services proxy http-listen <ip:port>`, `services proxy socks5-listen <ip:port>` |
-| **Transport & Peer Relay** | `transport exclude-interface <ifname>` (multi; auto-excludes `<iface>` and all `interfaces wireguard`), `transport loopback-proxy-port-range <start-end>` (`20000-29999`), `transport relay-handover drain-ms <0-500>` (`50`), `peer-relay port <1-65535>`, `peer-relay static-endpoint <ip:port>` (multi) |
-| **Firewall Coexistence** | `firewall netfilter-mode <nodivert\|off\|on>` (`nodivert`), `firewall acl-engine <nftables\|disabled>` (`nftables`), `firewall stateful-filtering`, `firewall shields-up`, `firewall allow-external-cgnat`, `firewall disable-clamp-mss` |
-| **Dataplane (WGFP) & Metrics** | `dataplane mtu <1280-1500>` (`1280`), `dataplane pmtud`, `dataplane max-capability-version <121-151>` (`151`), `dataplane wgfp disable`, `dataplane disable-scatter-gather`, `dataplane txqueuelen <100-10000>` (`1000`), `dataplane status-poll-interval <1-60>` (`5`), `metrics listen-address <ip>`, `metrics port <1-65535>` (`9002`) |
+**Back up before any version change, including preflight with a new binary.**
+In 0.29.9 [`configtest`](https://github.com/juanfont/headscale/blob/v0.29.9/cmd/headscale/cli/configtest.go)
+constructs a server. `NewHeadscale` initializes keys and `state.NewState`
+opens the [database and runs migrations](https://github.com/juanfont/headscale/blob/v0.29.9/hscontrol/db/db.go).
+Never use the production DB or key paths for candidate validation.
 
-**Commit-time `verify()` guards in `src/conf_mode/vpn_tailscale.py`**:
-- Port collision checks across Tailscale (`port`, `peer_relay.port`, `services.peerapi.port`, `metrics.port`), co-located Headscale, and existing VyOS listeners.
-- VPP & jumbo MTU guards when `backend == 'kernel'` and WGFP is enabled (reject if all WAN ports are VPP `defunct_*`; warn/reject on underlay Ethernet MTU > 1500).
-- Reject `dataplane.max_capability_version > 151` in kernel mode.
-- Reject `<iface>` collision with static `interfaces wireguard`; check fwmark overlap with VyOS PBR/QoS.
-- Validate `use-local-headscale` requires enabled `vpn headscale` with `server-url` and forbids simultaneous `login-server`; warn/reject DNS deadlock when `dns.accept_dns` is set alongside local Headscale `override_local_dns`.
-- Mutual exclusions (`exit-node advertise` vs `use`; `ephemeral` vs custom `state-directory`; `services ssh` requires `userspace` or TC eBPF punt); enforce IPv4/IPv6 forwarding sysctls when advertising routes or exit node.
+1. Follow the [upstream upgrade sequence](https://headscale.net/stable/setup/upgrade/)
+   without skipping minor releases. VyOS copies `/config` per image,
+   preserving numeric ownership; encrypted config is also per image. Fence
+   both services and stop writers at the image-copy boundary. Check space and take a
+   consistent, access-restricted snapshot of the database (including WAL state),
+   identity/DERP keys, policy and matching configuration. Record source version,
+   image, state generation and checksum; verify the backup can be read before
+   proceeding and verify copied ownership and permissions before the new boot.
+2. Run `configtest` and policy checks against a disposable copy with isolated
+   DB, key, socket and cache paths. For a policy-only change use the verified
+   0.29 file-policy SIGHUP path and check effective policy, not signal delivery.
+   Do not assume `headscale policy reload` exists on 0.29.
+3. Persist the version and a migration-in-progress marker before the first
+   live open. Clear the marker only after health and registration checks.
+   Check compatibility before every start, including automatic image rollback.
+   On failed migration or downgrade keep the server stopped, preserve failed
+   state and restore the matching pre-upgrade snapshot **before** the old
+   daemon    opens it. If the newer image accepted writes, reconcile the state and
+   revocations explicitly before starting an older image. A separate older
+   `/config` can carry stale grants even without a schema downgrade. If no
+   compatible, reconciled state can be verified, fail closed. Rehearse
+   interrupted migration, rollback and rejoin without losing users, node
+   identities, grants or route approvals. Never initialize an empty replacement.
 
-**Two-tier zero-flap `apply()`**:
-- **Tier 1 (daemon reload)**: Restart `tailscaled.service` only if `/run/tailscale/tailscaled.env` hash changed, then poll `/run/tailscale/tailscaled.sock`.
-- **Tier 2 (hitless socket sync)**: Run `tailscale up --reset` only on auth/control-plane/tag changes or `NeedsLogin` (secrets written to `0600` files in `/run/tailscale/`, never CLI args); apply all other runtime prefs via `tailscale set`.
-- **Post-apply**: Set link MTU/`txqueuelen`, run `ethtool -K <iface> sg off` if configured, update unified `/sys/module/wireguard/parameters/wgfp_peer`, and refresh TCPMSS clamping.
+### 2E: experimental co-location (Mode C)
 
-### 5.2 `vpn tailscale` Operational Mode Commands (`src/op_mode/vpn_tailscale.py`)
+Require an enabled local server and forbid a second login URL. Wait with a
+deadline for the local socket **and** a TLS-verified `GET /health` at the
+configured URL, not just a PID. On timeout, report the failed dependency
+without attempting enrollment. Do not block unrelated boot work on WAN access.
+Stop the client first when removing both services. Qualify bootstrap DNS and
+certificate verification without MagicDNS, both relay paths, subnet routes
+and rollback before exposing this mode. Do not delay delivery of Modes A or B.
 
-- **Read-only (`show`)**: `show vpn tailscale [status [detail]|ip [ipv4|ipv6]|peers [<peer>]|interfaces|routes|netcheck|derp-map|dns|exit-nodes|peer-relay|firewall|offload|profiles|whois <ip>|metrics|prefs|log [tail <N>]|version]`
-  - `show vpn tailscale offload` merges `/sys/kernel/debug/dpaa_wgfp/stats`, `/sys/module/wireguard/parameters/wgfp_peer`, direct vs. loopback-proxied peer counts, `sharedsock` cBPF stats, `nstat -az Ip6InHdrErrors`, and concurrent FDO port offload status.
-- **Session & diagnostics**: `connect vpn tailscale`, `disconnect vpn tailscale`, `authenticate vpn tailscale [qr]`, `set vpn tailscale profile <profile>`, `ping tailscale <peer> [count <N>] [mode <disco|tsmp|icmp|peerapi>] [until-direct]`, `test vpn tailscale derp <region-code>`, `monitor vpn tailscale <traffic|disco|events>`, `generate vpn tailscale bugreport`.
-- **Clear / Reset / Restart**: `clear vpn tailscale counters`, `reset vpn tailscale peer <peer>`, `reset vpn tailscale peers`, `reset vpn tailscale authentication [force-reauth|logout]`, `restart vpn tailscale`.
+**Stock exit (2A through 2D):** On both channels test A/B and the unconfigured
+case, cold boot with and without WAN, idempotent commit, conflict rejection, disable,
+delete, re-enable, upgrade and rollback. Exercise unmodified Linux, macOS and
+mobile peers, SaaS and Headscale, IPv4/IPv6, direct and forced DERP, DNS,
+subnet SNAT and exit-node traffic. Record the stock performance and policy
+baseline. No `wgfp_peer` or static WireGuard changes in this phase.
 
-### 5.3 `vpn headscale` Configuration Tree (`priority 890`)
+## Phase 3: experimental kernel backend, WGFP off
 
-Ships with **Headscale >= v0.29.8** (mandatory for PR #3724 per-peer capability version propagation) and a **version-adaptive template & CLI bridge** (`config_v029.yaml.j2` vs. `config_v030.yaml.j2`) so future upgrades to Headscale v0.30.0 (strict YAML schema, gRPC removal, positional CLI) do not break VyOS configs.
+**Entry decision:** First prove the required peer and control-plane combinations
+can use supported handshakes without weakening policy. If SaaS retires support
+or the kernel cannot meet a required mode, stop here. Do not advertise support
+that the backend does not provide.
 
-| Subtree | Configuration Leaves (Defaults) |
-|---|---|
-| **Core & Listening** | `disable`, `description <text>`, `server-url <url>` (required), `listen-address <ip>` (`0.0.0.0`), `port <1-65535>` (`443`, systemd `AmbientCapabilities=CAP_NET_BIND_SERVICE`), `state-directory <path>` (`/config/headscale`), `unix-socket <path>` (`/run/headscale/headscale.sock`, `0770`), `trusted-proxy <cidr>` (multi), `vrf <vrf-name>`, `grpc listen-address/port/allow-insecure` (0.29.x only), `metrics listen-address/port` (`127.0.0.1:9090`), `log level/format`, `system disable-update-check` (default on) |
-| **TLS & VyOS PKI** | `tls pki-certificate <cert-name>` *(exports full X.509 chain via `vyos.pki.find_chain()` for Android compatibility)*, `tls cert-file/key-file`, `tls acme hostname/challenge-type/http-listen-address/url/email`, `tls reverse-proxy-termination` |
-| **Prefixes & Embedded DERP** | `prefixes ipv4` (`100.64.0.0/10`), `prefixes ipv6` (`fd7a:115c:a1e0::/48`), `prefixes allocation <sequential\|random>`, `derp server enable`, `derp server region-id <900-999>` (`999`), `derp server region-code/region-name/stun-listen-address (0.0.0.0:3478)/ipv4/ipv6`, `derp server disable-client-verification`, `derp server no-auto-add-region`, `derp disable-default-map`, `derp map-url/map-file/disable-region/disable-auto-update/update-frequency (3h)` |
-| **DNS, Policy, DB, OIDC & Tuning** | `dns disable-magic-dns`, `dns base-domain` (`tailnet.internal`), `dns disable-override-local-dns`, `dns nameserver global/split`, `dns search-domain`, `dns extra-record/extra-records-file`, `policy mode <file\|database>` (`file`), `policy file <path>`, `policy default-deny`, `policy randomize-client-port`, `policy tag-owner`, `policy auto-approve route/exit-node`, `policy peer-relay-grant` (`tailscale.com/cap/relay`), `policy grant` (`source/destination/ip/via`), `database type <sqlite\|postgres>` (`sqlite`, WAL mode), `oidc ...` (`0600` secret file), `node expiry/ephemeral inactivity-timeout (>65s)/ha-routes/device-approval (0.30+)`, `features ...`, `tuning ...` |
+**Stock `wireguard.ko` cannot interoperate with current peers.** At the pinned
+commit, `peerUsesHybridHandshakes()` in `ipn/ipnlocal/node_backend.go` selects
+the hybrid handshake for every peer with capability `>= 152`, unless control
+sets `nodecap.DisableHybridHandshakes`. Upstream documents that attribute as a
+temporary rollout kill switch that will be deleted. The pinned
+`tailscale/wireguard-go` (`5d2f71d3`) implements
+`Noise_IKhfs+psk2_25519+MLKEM768_ChaChaPoly_BLAKE2s`:
 
-**Commit-time & apply behavior (`src/conf_mode/vpn_headscale.py`)**:
-- `verify()`: Validates `server-url`, TLS mode mutual exclusion, VyOS PKI cert, `https://` when embedded DERP is enabled, prefix bounds (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), `inactivity_timeout > 65s`, port collisions against `service https` / `vpn openconnect` / `vpn tailscale`, Headscale version >= 0.29.8 warning/check when kernel Tailscale is active, and rejects `grpc` on 0.30+.
-- `generate()`: Writes `0600` TLS/OIDC/DB secrets in `/run/headscale/`, renders `config.yaml`, `policy.hujson`, and `derp-disabled.yaml`, and runs pre-flight `headscale configtest` (0.29) or `headscale check all` (0.30) + offline HuJSON syntax validation before touching the live daemon.
-- `apply()`: Hitless SIGHUP / `headscale policy reload` when only `policy.hujson` changed; otherwise `systemctl reload-or-restart headscale.service` and wait for `/run/headscale/headscale.sock` readiness before returning to priority 900 (`vpn tailscale`).
+- The initiator generates an ephemeral ML-KEM-768 key pair and appends the
+  AEAD-sealed encapsulation key to the initiation (148 bytes plus 1184 plus 16).
+- The responder encapsulates to it, appends the sealed ciphertext to the
+  response (92 bytes plus 1088 plus 16) and mixes the KEM shared secret into
+  the chain key after the ephemeral-ephemeral DH.
+- Retried handshakes set bit 31 of the type field.
+- Both sides require `HasKEM` to equal the per-peer hybrid flag; there is no
+  fallback in either direction.
 
-### 5.4 `vpn headscale` Operational Mode Commands (`src/op_mode/vpn_headscale.py`)
+In-tree `wireguard.ko` rejects the larger messages and the retry bit, so it
+interoperates only after a downgrade, which this plan forbids (Phase 0).
+Transport messages are unchanged: type 4, the same header, ChaCha20-Poly1305
+keys from `KDF2` of the final chain key, and the same counter and replay
+window.
 
-- **Inspect & test**: `show vpn headscale [status|users [<user>]|nodes [<id\|name>] [user <user>]|routes [node <id>]|preauth-keys [user <user>]|api-keys|policy|config|derp|log [tail <N>]|version]`, `test vpn headscale config`, `test vpn headscale policy [file <path>]`.
-- **Admin lifecycle** (auto-translating 0.29 vs 0.30 CLI syntax): `add/set/delete vpn headscale user`, `generate/expire/delete vpn headscale preauth-key`, `generate/expire/delete vpn headscale api-key`, `approve vpn headscale registration`, `approve/reject vpn headscale node`, `approve/clear vpn headscale routes`, `set/expire/delete vpn headscale node`, `set/reload vpn headscale policy`, `restart vpn headscale`.
+**Preferred: hybrid handshake in `wireguard.ko`, no `wireguard-go`.**
 
----
+- Kernel crypto (done): `CRYPTO_LIB_MLKEM` (patch 4036, source in
+  `kernel/common/files/lib/crypto/mlkem.c` and `include/crypto/mlkem.h`) is
+  ML-KEM-768 per FIPS 203, ported from the pq-crystals reference, with the
+  section 7.2 encapsulation-key modulus check and the section 7.3
+  decapsulation-key hash check. Keccak-f[1600], SHAKE128/256 and
+  SHA3-256/512 are private to the file. 6.18's `crypto/sha3_generic.c` has no
+  SHAKE XOF, and `CONFIG_CRYPTO_SHA3=m` cannot serve a built-in WireGuard, so
+  the library does not depend on it. The polynomial workspace is one heap
+  allocation freed with `kfree_sensitive`; every API may sleep. The hidden
+  tristate is selected by `WIREGUARD` and `CRYPTO_LIB_MLKEM_KUNIT_TEST`. KUnit suite `mlkem768`: FIPS 202 SHA-3/SHAKE vectors, split
+  absorb/squeeze, the C2SP CCTV accumulated test at 100 and 10,000 iterations
+  (the values Go's `crypto/mlkem` checks), ek modulus boundary, implicit
+  rejection and the dk hash check. It runs in KUnit debug ISOs.
+- Hybrid handshake (done): patch `4037-wireguard-hybrid-handshake.patch` on
+  `rolling`, `4038` on `trixie`. `WIREGUARD` selects `CRYPTO_LIB_MLKEM`.
+  - `messages.h`: `message_handshake_initiation_hybrid` (1348 bytes) and
+    `message_handshake_response_hybrid` (1196 bytes), each with an
+    `encrypted_kem` field.
+  - `noise.c`: the IKhfs schedule, built from shared create/consume cores
+    where a NULL KEM field means classic.
+    - Initiation: the ek is sealed with nonce 0 under the `es` key and `s`
+      with nonce 1.
+    - Response: `ee` yields both the chain key and the key that seals the
+      ciphertext, and the KEM secret is mixed in before `se`.
+    - Received encapsulation keys are checked with `mlkem768_ek_valid()`.
+    - KEM secrets are freed with `kfree_sensitive` on every drop path,
+      including peer release.
+    - A message whose mode differs from the peer's flag is refused; there is
+      no fallback.
+  - `receive.c`: a handshake message is accepted at exactly its classic or
+    its hybrid length. Bit 31 (retry) of the type is masked for initiation
+    and response only. MAC1/MAC2 already cover `skb->len`, so `cookie.c` is
+    unchanged. The kernel never sets the retry bit: it is outside the
+    transcript, and `wireguard-go` only logs it.
+  - `send.c`: handshake buffers are heap-allocated at hybrid size.
+- Netlink (done): per-peer `WGPEER_A_HYBRID_HANDSHAKE` (u8, maximum 1), a
+  Frontier-only uapi attribute, set by `tailscaled` from the peer capability.
+  A dump reports it only when it is 1, so classic dumps are unchanged. On
+  `trixie` (7.4, YNL) it is declared in
+  `Documentation/netlink/specs/wireguard.yaml`, and the policy and uapi enum
+  are regenerated with `tools/net/ynl/ynl-regen.sh`.
+- Interop (done): `tests/wg-hybrid-interop/run.sh <kernel-src> <build-dir>`
+  boots a qemu kernel that has the patch, together with a peer built on the
+  pinned `tailscale/wireguard-go`.
+  - Exchanges: hybrid and classic, with each side as initiator, and the
+    Go-set retry bit.
+  - Rejections: all four mode-mismatch cases are refused.
+  - Netlink: the flag reads back, clears, and an out-of-range value is
+    refused.
+  - Rehandshake, a clean dmesg under `PROVE_LOCKING`/`DEBUG_ATOMIC_SLEEP`,
+    and the `mlkem768` KUnit suite.
 
-## 6. Packaging & CI Integration
+  Re-run it on every Tailscale pin bump: the construction is
+  Tailscale-specific and not standardized. Cookie-under-load and the DUT run
+  are still open.
+- `tailscaled` engine core, step 3a (done, experimental):
+  `data/tailscale/0001-wgengine-kernel-wireguard-engine.patch`, build feature
+  `kernelwg` (omit with `ts_omit_kernelwg`).
+  - `tailscaled --tun=wgkernel:<link>` attaches to an existing `wireguard`
+    link, or creates one and deletes it on exit. `userspaceEngine` stays, but
+    its `wireguard-go` device is replaced by a genetlink driver of the kernel
+    link.
+  - Peers are configured eagerly from `SetPeerConfigFunc` and
+    `SyncDevicePeer`, with `WGPEER_A_HYBRID_HANDSHAKE` taken from the peer
+    capability.
+  - Every kernel peer endpoint is a per-peer `127.0.0.1` socket. Datagrams
+    that `magicsock` receives (direct, DERP or peer relay) are written to the
+    kernel from that peer's socket, and kernel output goes out through
+    `magicsock`. Path selection is therefore unchanged, and WireGuard
+    payloads are encrypted and decrypted only in the kernel.
+  - A 1 s poller derives counters, session state and the hybrid label from
+    netlink. It follows the kernel's listen port, and re-pins an endpoint
+    that roamed off its loopback socket (with `WGPEER_F_UPDATE_ONLY`).
+  - The kernel routes a prefix to one peer only, so a prefix wanted by
+    several peers is installed on the peer that the outbound selection picks,
+    and the poller follows failover.
+  - One `opMu` serializes each peer mutation, from its snapshot to its last
+    netlink write.
+  - Test: `tests/tailscale-kernel-e2e/run.sh <kernel-src> <build-dir>
+    <tailscale-src> <headscale-bin>` boots a qemu kernel with the ML-KEM and
+    hybrid-handshake patches. It runs Headscale with embedded DERP, two kernel-engine nodes
+    and one stock node, and checks:
+    - pings in all directions, and hybrid sessions on the kernel peers and
+      the stock peer;
+    - a forced DERP relay and recovery after `down`/`up`;
+    - link cleanup and a clean dmesg.
 
-To build and ship `tailscaled`, `tailscale`, and `headscale` into both `rolling` and `trixie` ISOs:
-1. Add ARM64 Go build scripts (e.g., `bin/ci-build-tailscale.sh` building our kernel-WG fork with `featuretags`, and `bin/ci-build-headscale.sh` building pinned `headscale >= v0.29.8` into `.deb` packages cached in `bin/ci-build-packages.sh`).
-2. Ship systemd units (`tailscaled.service` reading `/run/tailscale/tailscaled.env`, `headscale.service` running as unprivileged `headscale:headscale` with `AmbientCapabilities=CAP_NET_BIND_SERVICE`) disabled by default until configured via VyOS commit (`data/hooks/96-enable-services.chroot` / package postinst).
-3. Add `data/vyos-1x-083-vpn-tailscale.patch` and `data/vyos-1x-084-vpn-headscale.patch` (plus `057`/`059` coordination) to both `rolling` and `trixie` branches, verifying `git apply --3way --check` and `### Cached N vyos-1x .deb(s)` in CI.
+  Limits that keep it out of the VyOS CLI until 3b to 3d land:
+  - Kernel traffic bypasses tstun, so the packet filter, netstack, quad-100
+    MagicDNS, TSMP and disco-ping-over-TSMP do not see it. 3b must install
+    the `inet ts-acl` policy before any exposure.
+  - Kernel WireGuard checks inbound sources against the single owner of a
+    prefix, while Tailscale's `wireguard-go` fork does not. During an HA
+    subnet-router handover, traffic sourced via the non-primary router is
+    dropped.
+  - The kernel listens on a random port; the shared port 41641 is 3c.
+  - One socket and one goroutine per peer.
+  - A datagram from an endpoint not yet mapped to a peer is dropped.
+- `tailscaled` remaining (3b to 3d): the `ts-acl` filter translation, the
+  shared UDP port with DISCO and STUN as described below, and native
+  services. The retry-over-DERP mirroring becomes a loopback copy of retried
+  initiations.
 
----
+**Fallback: split handshake and data path.** `wireguard-go` keeps only the
+handshake; a new netlink operation installs, rotates and expires per-peer
+session keypairs, and the kernel carries transport data only. Use it if the
+kernel ML-KEM port fails review or performance.
 
-## 7. Phased Implementation & Verification Roadmap
+Both designs are new kernel work in `drivers/net/wireguard/` under the kernel
+patch rules, the Qdrant gate and independent review. Without one of them,
+Phase 3 stops at stock. Re-check this section whenever the pin moves.
 
-### Phase 1 — Kernel WGFP Non-WG Punt Guard (LS1046A Dev Loop)
-- **Change**: Add the 4-byte WireGuard message-type check in `wgfp_rx_frame()` (`kernel/common/files/drivers/net/wireguard/fastpath.c`) so non-`0x01..0x04` UDP packets on steered 5-tuples set `plain = false` and punt to `netif_receive_skb()`.
-- **Failing check first**: Send a synthetic UDP packet with DISCO magic `0x5453f09f92ac` on an active WGFP-steered `wg0` 5-tuple and observe it missing from `tcpdump`/`AF_PACKET` (`wgfp_rx_stack` does not increment).
-- **Verify**: `bin/test-fixups.sh`, `bin/kernel-roundtrip.sh verify`, `bin/dev-build.sh kernel`, and DUT confirmation that DISCO magic reaches `AF_PACKET` while `MESSAGE_DATA` remains on WGFP at ~4.7 Gbit/s.
+Home: the [in-repo patch series](../data/tailscale/series) applied to the
+pinned upstream commit, built by the existing package pipeline (a
+`mihakralj/tailscale` fork remains an option, subject to maintainer approval).
+Record the immutable upstream base, patch series and release owner before
+offering `vpn tailscale backend kernel`.
+Review upstream weekly, rebase onto each supported stable release, triage
+security fixes within 24 hours and qualify critical fixes within 72 hours or
+withdraw the experiment. The kernel backend ships in the same source-built
+client/daemon pair as a runtime option; the stock `wireguard-go` engine stays
+the default. No owner, no kernel option.
 
-### Phase 2 — `tailscale/tailscale` Fork: `NewKernelEngine` & Direct P2P
-- **Change**: Fork `tailscale/tailscale` (v1.106.x line), add `--wg-backend=kernel` in `cmd/tailscaled/tailscaled.go`, implement `wgengine/kernel_linux.go` (`wgctrl` + `vishvananda/netlink`), cap `CapabilityVersion = 151` with `Hybrid = false`, eager peer/AllowedIPs sync, `WGDEVICE_F_REPLACE_PEERS` on reset, and exclude `tailscale0`/`wg*` from `netmon`.
-- **Verify**: Direct P2P handshake and ping against unmodified stock Tailscale v1.106+ peer; `tailscale logout` leaves 0 peers in `wg show`.
+The package pipeline provisions this Go build (see
+[provenance](#reviewed-package-provenance)): a pinned ARM64 stock toolchain,
+`GOTOOLCHAIN=local`, verified `go.sum`, and a cache keyed on arch, toolchain,
+source, patches and feature tags. Test the full build first. Only trim features
+after testing the exact shipped client/daemon pair; do not remove `netstack` on
+a size estimate.
 
-### Phase 3 — `sharedsock`, Native MagicDNS / PeerAPI / TSMP, & Loopback Relay Proxy
-- **Change**: Implement `AF_PACKET` + cBPF + `RTM_GETROUTE` `SOCK_RAW` `sharedsock` in `magicsock`; bind native MagicDNS (`100.100.100.100:53`, `[fd7a:115c:a1e0::53]:53`), non-ephemeral PeerAPI (`10443`), and `SOCK_RAW` IP proto 99 TSMP; implement per-peer `127.0.0.1:<proxy_port>` loopback proxies for DERP & Geneve Peer Relays with Drain-Before-Switch `WGPEER_F_UPDATE_ONLY` handovers.
-- **Verify**: `dig @100.100.100.100`, exit-node client DNS (`flags: ... ra`), `tailscale ping --tsmp`, and forced DERP ↔ Direct IPv4/IPv6 handover stress test confirming `nstat -az Ip6InHdrErrors == 0` and no endpoint hijack back to `127.0.0.1`.
+| Boundary | Prototype obligation and stop condition |
+| --- | --- |
+| Engine | In `cmd/tailscaled`'s `tryEngine()` add `NewKernelEngine` behind the pinned [`wgengine.Engine`](https://github.com/tailscale/tailscale/blob/v1.106.7/wgengine/wgengine.go) contract. Audit TUN/netstack callers, status and callbacks. Use `wgctrl`/rtnetlink to reconcile peers and resolved `AllowedIPs` eagerly on full and incremental maps. Remove stale peers on route withdrawal, logout and profile switch. Require normal upstream security negotiation and interoperability, not just a successful ping. |
+| Link ownership | For **kernel only**, VyOS creates and owns `tailscale0` as a `wireguard` link in `init_net`; the engine attaches and never deletes it on restart. Do not claim a stock TUN or static `wg*` link. On backend switch stop forwarding, withdraw owned state, then transfer the name. Prove daemon crash cannot leave stale forwarding active. |
+| Direct UDP | Kernel WireGuard owns `P` (default `41641`). Prototype `sharedsock`: `AF_PACKET` + cBPF for local DISCO/STUN/Geneve only, never WG payloads; marked raw sends with route lookup and correct local source. Validate ingress and destination independently of later netfilter hooks. Preserve `magicsock` path selection; exclude the tunnel and static WG links from candidate discovery. No `SO_REUSEPORT` split. |
+| DERP and Geneve peer relays | Use per-peer `127.0.0.1:<proxy_port>` endpoints. No DPAA route/template means software, not an accelerated relay. Serialize endpoint changes per peer, stop and drain old writes, discard stale callbacks and verify the endpoint after switching. A fixed delay is not a drain proof. Test both directions, late arrivals, roaming, rekey and direct IPv4/IPv6 recovery without loopback relapse or an `Ip6InHdrErrors` increase. |
+| Native services | Prove MagicDNS on `100.100.100.100/32` and `fd7a:115c:a1e0::53/128` with the port-53 guard and no unintended remote access. Test native PeerAPI on self addresses (including exit-node DoH), TSMP protocol 99 on the tunnel only, and route/table cleanup. No blanket service exemptions. |
 
-### Phase 4 — Atomic nftables ACLs & Compact Binary Build
-- **Change**: Implement `wgengine/filter/nft_linux.go` compiling `SetFilter`/`SetJailedFilter` atomically into `table inet ts-acl` (priority `filter + 5`), run `--netfilter-mode=nodivert`, add TCPMSS clamping, and rebuild with `--extra-small` `featuretags` allowlist (omitting `netstack`).
-- **Verify**: Atomic ACL updates enforce allow/deny without dropping established flows or clobbering VyOS firewall zones.
+### Revoking a grant must stop matching established traffic
 
-### Phase 5 — `vyos-1x` Patches (`083`/`084`) & CI Packaging
-- **Change**: Author `data/vyos-1x-083-vpn-tailscale.patch`, `data/vyos-1x-084-vpn-headscale.patch`, shared WGFP `wgfp_peer` binding helper (`vyos-1x-059`), and conntrack bypass extension (`vyos-1x-057`); wire ARM64 package builds for `tailscale` and `headscale >= v0.29.8`.
-- **Verify**: RelaxNG XML validation, `git apply --3way --check` on both `rolling` and `trixie`, and clean CI ISO build.
+The experimental engine currently sends `SetFilter` and `SetJailedFilter` to
+the TUN wrapper, which does not see kernel WireGuard packets. Those callbacks
+and `SetPeerRoutes` publish separate values without an error return, and
+incremental control updates can publish filter and peer changes separately.
+They do not provide the generation or acknowledgment contract below. Keep the
+kernel backend unavailable for normal use until that contract and the exit
+tests are satisfied.
 
-### Phase 6 — End-to-End Hardware Acceptance Suite (Cold-Booted LS1046A DUT)
-1. **Control & PQ Interop**: Join unmodified stock v1.106+ Linux/macOS/mobile clients over both Tailscale SaaS and local Headscale `>= v0.29.8` (PR #3724); verify classical X25519 handshakes with zero `-EINVAL` drops and zero stale peers after logout/profile switch.
-2. **WGFP Fast-Path Lock & Zero SG Drops**: Under 4-stream `iperf3` over Direct P2P Tailscale at MTU 1280 and 1360, verify goodput tracks within ~3% of static-WG WGFP (~4.5–4.7 Gbit/s), `/sys/kernel/debug/dpaa_wgfp/stats` hit counters increment, and SG drop counters remain `0` across 1-stream, 4-stream, and 64 B / 256 B loads.
-3. **Relay ↔ Direct Resilience**: Force peers onto embedded DERP and Geneve Peer Relay (`udp/40000`), then lift blocks across IPv4 and IPv6; confirm `Ip6InHdrErrors == 0`, `wg show` stays locked to direct WAN `ip:port`, and RTT drops to direct baseline.
-4. **FDO Coexistence & Thermal Stability**: Drive 9+ Gbit/s cleartext LAN↔WAN through FDO on separate ports concurrently with 4-stream WGFP Tailscale; confirm CPU headroom and thermal stability via `fan-check` / `fan-pid`.
-5. **Dual-Mode Cold-Boot & Zero-Touch Enrollment**: Cold-boot with both `vpn headscale` (890) and `vpn tailscale` (900) configured (`use-local-headscale` + `auto-enroll`); verify Headscale socket readiness before `tailscaled` enrolls, zero DNS deadlock, and auto-approved subnet/exit-node routes in `show vpn headscale routes`.
+`TSK_ACL_TEST=1 tests/tailscale-kernel-e2e/run.sh <kernel-src> <build-dir>
+<tailscale-src> <headscale-bin>` exercises a restrictive policy update in
+QEMU. It verifies all five paths (`c -> b`, `b -> a`, `a -> b`, `b -> c`,
+`c -> a`) before applying the policy, confirms sustained denial on the stock
+node (`c -> b`) and restricted `PacketFilter` receipt in the kernel node's
+own live netmap (`tailscale debug netmap`), checks that the kernel node
+rejects `b -> a`, and re-verifies allowed paths (`a -> b`, `b -> c`,
+`c -> a`) after the deny probe so lost connectivity cannot fake a pass. Each
+probe covers ICMP, TCP and UDP over IPv4 and IPv6. This
+test is expected to fail until kernel ACL enforcement is implemented. It does
+not test established-flow revocation or fast-path invalidation.
+
+The prototype must match the stock filter and VyOS zones before routing.
+Translate both `SetFilter` and `SetJailedFilter` atomically to a dedicated
+`inet ts-acl` policy, scoped to tailnet traffic in input, output and both
+forward directions. These are separate upstream callbacks with no error
+returns. Define an explicit generation, completion and failure contract across
+both callbacks and the netmap consumer. Fence traffic until both policies are
+installed and read back; a callback's return is not acknowledgment.
+Verify hook ordering against VyOS zones and all flow-add
+rules, including patch 058's forward priority 10. Account for peer identity,
+replies and pre/post-NAT tuples. Default deny during startup and on unsupported
+grants or translation failure.
+Never put unconditional `ct state established,related accept` ahead of current
+authorization. An nftables transaction alone cannot revoke a fast-path record.
+
+- **Guard ownership and link lifecycle.** Reject unguarded reused links and
+  static `wg*` links at attach time; fence the interface in `inet ts-acl`
+  before activation and before every restrictive update. Clear kernel peers
+  and private key on reused-link shutdown, and ensure a daemon crash
+  (`SIGKILL`/OOM) cannot leave an unguarded kernel link forwarding (persistent
+  fail-closed fence plus systemd `ExecStopPost` teardown when direct UDP
+  lands). VyOS firewall commits delete only `vyos_*` tables rather than
+  flushing the whole ruleset, so `inet ts-acl` survives normal VyOS reloads,
+  but the engine must still scope rules by `iifname`/`oifname` (not numeric
+  `ifindex`), detect link recreation (`RTM_DELLINK`/`RTM_NEWLINK` stale
+  `ifindex`) or external ruleset flush, and fail closed on any netlink, key,
+  peer-removal or chunked-`AllowedIPs` write error.
+- **Fast-path exclusion until revocation is proven.** Exclude tailnet
+  interfaces from software/hardware flowtables (`VYOS_FDO_AUTO_FORWARD` and
+  user `firewall flowtable` definitions) and keep Tailscale out of `wgfp_peer`
+  until scoped invalidation is proven end to end.
+
+- On a restrictive netmap, grant, peer, route or local firewall change, fence
+  affected traffic and new admissions first. Invalidate **both directions**
+  of affected cached decisions, including WGFP TX, outer RX and learned inner
+  return flows. Drain old work, atomically publish the new policy generation
+  and reopen only after readback. Never acknowledge success while stale paths
+  remain; keep affected traffic blocked and report a failed update on timeout.
+- A scoped fence/withdrawal mechanism is **new work**, not an existing API.
+  `FDO_CMD_FLUSH_FLOWS` calls [fdo_flow_policy_revoke()](../kernel/fdo/oot-modules/fdo/fdo_flow_offload.c)
+  and `dpaa_wgfp_policy_revoke()` globally. A separate `ts-acl` update is not a
+  VyOS firewall rebuild. Do not depend on a global flush, unrelated conntrack
+  deletion or normal aging. If scope cannot be proven, exclude tailnet traffic
+  from software/hardware flowtables and keep Tailscale out of WGFP.
+- **Exit test:** establish concurrent allowed TCP and UDP flows and a static WG
+  control. Remove one grant under traffic; record sequence numbers before,
+  during and after local enforcement acknowledgment, not just a control-plane
+  edit. Measure time to enforcement. No packet sent after acknowledgment may
+  pass in either direction for the revoked flow; new attempts fail, the control
+  and unrelated grants survive. Restore the grant and prove recovery.
+  Repeat for IPv4/IPv6, SNAT, peer removal, firewall changes and failed updates,
+  first in software and again with confirmed fast-path hits in Phase 4.
+
+**Stop at stock** if filter parity, safe teardown, supported handshakes, native
+services or relay handover fail. Never silently switch a live tunnel's backend.
+
+## Phase 4: opt-in WGFP for direct kernel peers only
+
+**Blocked pending acceptance.** Existing static WireGuard defaults do not
+qualify Tailscale. Acceleration is **off by default**. Reject the opt-in
+`vpn tailscale dataplane wgfp enable` for `backend userspace`. Production use
+requires Phases 1–3, scoped revocation and the WGFP safety gates to pass.
+The [fast-path plan](FDO-WIREGUARD-FASTPATH-PLAN.md) tracks P6 firewall
+recovery stalls, black-holed flows, buffer ownership, drain and binding rebuild.
+The [T-OA-D4 gate](../specs/t-oa-d4-wgfp-wedge-diagnosis.md) requires at least
+60 cold-boot saturated spread/P6 cycles with serial capture on post-`F-338`
+images on both channels. The guard alone does not close the FMan-global wedge.
+Do not change global WGFP settings to enable or disable one Tailscale link.
+
+### One binding owner
+
+[Patch 059](../data/vyos-1x-059-wireguard-offload-auto.patch) computes only
+enabled static devices. `wgfp_defer_missing()` can defer the whole update;
+there is no registration retry there. `wgfp_peer_cfg_set()` stops the existing
+set before starting its replacement. On unregister `wgfp_stop_work_fn()`
+tears down the binding and attempts to rebind only survivors when unleased.
+Registering the same name later does not restore membership.
+
+1. Extract a single serialized reconciler for `interfaces_wireguard.py`,
+   `vpn_tailscale.py` and a daemon-ready/link-recreation hook. Compute the
+   current desired set afresh. Bind present, enabled static interfaces first,
+   then the opted-in, ready, VyOS-owned kernel link. `wgfp_peer_start()`
+   checks kind `wireguard`, not a `wg*` prefix. Never add a TUN. A missing
+   optional link cannot defer static WG. Keep the static replacement safeguards:
+   reject a change that would leave an unwanted binding while its replacement
+   is missing.
+2. Respect `WGFP_MAX_BIND = 8`; never displace static tunnels. Report excluded
+   links as software. Preflight `/sys/module/wireguard/parameters/wgfp_peer`
+   and `wgfp_peer_lease` before mutation. Refuse foreign reservations,
+   `stopping=1` and unknown state. Skip unchanged sets. Verify writes; on
+   `ENODEV` re-read membership and lease, reconcile surviving static devices
+   and schedule bounded retry on readiness. Surface errors, never force
+   teardown or overwrite a lease. Unbind and confirm before deleting the link.
+3. Extend [wgfp_cli.py](../tests/wgfp_cli.py) and lease tests: static boot
+   before Tailscale, commits in either order, no-op, restart without unregister,
+   unexpected unregister/recreate, backend switch, disable/delete, 8+1 capacity,
+   reserved/busy and failed replacement. Check both membership and traffic:
+   no needless static rebind on restart, recovery after unavoidable rebuild.
+4. Use the scoped withdrawal barrier on endpoint changes. Before switching to
+   relay, retire stale direct templates and records for that peer. Require
+   fresh stack observation of the new tuple before restoring direct RX
+   steering. Test one roaming peer while another stays direct.
+
+### Eligibility and operator evidence
+
+`verify()` warns on known hold-offs. `show vpn tailscale offload` must explain
+actual backend, requested vs bound vs active, peer path, family, hold-off and
+counter deltas. A bound name or global FDO throughput is not proof of a hit.
+WGFP counters are aggregate: do not report per-peer hits without defensible
+attribution. Return unknown where attribution is unavailable. Verify VyView
+shows the same state or explicitly marks the fields unsupported.
+
+| Check | Expected behavior |
+| --- | --- |
+| Port and family | [fdo_hw_wgfp_family()](../kernel/fdo/oot-modules/fdo/fdo_hw.c) and `dpaa_wgfp_family_ok()` require the matching port family: `offload ipv4` for IPv4, `offload ipv6` for IPv6. Check inner ingress and outer physical path independently. Pure L2, unarmed, VPP-owned (`defunct_*`) or non-DPAA ports are not eligible. Never silently arm a port. |
+| VRF and XFRM | `wgfp_vrf_count_rebuild()` counts **any** L3 master in `init_net`, even unrelated to this tunnel. `wgfp_rx_path_blocked()` and TX checks hold off both directions; also check RX handlers. `wgfp_rx_xfrm_policy_allows()` punts RX for any inbound XFRM policy or default block. Test attach/remove and recovery, including Mode C. |
+| MTU | [DPAA_WGFP_MAX_CONTIG_MTU](../kernel/common/files/include/linux/fsl/dpaa_wgfp.h) is **3300**. `wgfp_ingress_mtu_ok()` declines admission above it: warn and verify software forwarding, including jumbo. Do not reject all MTUs over 1500 or force `sg off`. Test 1500, 3300, 3301, 9000 and live MTU changes. Start with inner MTU 1280; prove PMTU, ICMP/PTB and MSS before trying 1360. |
+| Conntrack and NAT | `wgfp_ct_admitted()` accepts eligible established, default-zone IPv4/IPv6 inner TCP/UDP including NAT, not every exit/subnet flow. Locally NATed outer tuples are different and held off. Test SNAT and non-SNAT, both directions, and negative zone/helper cases. |
+
+[Patch 057](../data/vyos-1x-057-conntrack-wireguard-bypass.patch) exempts
+configured static WG ports in IPv4/IPv6 `vyos_conntrack`. Keep stock Tailscale
+tracked. Before extending `system_conntrack.py` for an enabled kernel listener,
+prove sharing `P` with discovery and relay traffic works untracked, honor
+`disable-wireguard-bypass` and require explicit WAN input policy for untracked
+UDP. Limit matching to local destination and local output, never transit.
+Register the `vpn_tailscale` → `system_conntrack` dependency in
+`data/config-mode-dependencies/vyos-1x.json` and call dependents on port,
+backend, enable/disable and delete changes. Verify old ports return to tracking;
+otherwise defer bypass.
+
+### Performance and stop criteria
+
+- Compare stock Tailscale, kernel-only Tailscale, kernel+WGFP Tailscale and
+  static WireGuard (with and without WGFP) on the same image, ports, family,
+  policy, stream count and **inner MTU**.
+  At fixed byte rate, `1420 / 1280 - 1` is about 11% more packets before
+  headers. The historical image 0746 IPv4 one-tunnel **5.01 / 5.00 Gbit/s**
+  up/down is fastest-of-three static WG, not a Tailscale result or a target.
+- Use at least three matched 30-second runs per direction, 1 and 4 streams,
+  IPv4/IPv6, direct, plus separate relay and small-packet controls. Report
+  medians, retransmits, loss, CPU, thermal and management responsiveness.
+  Target direct four-stream median >= 97% of matched static WGFP in each
+  direction. Repeat with unrelated FDO traffic; do not count relays as hits.
+- Correlate `wgfp_peer` (`sealed`, `rx_stack`, `p6_fwd`, installs/withdrawals)
+  with `/sys/kernel/debug/dpaa_wgfp/{stats,stats_sw}`, peer endpoint and
+  per-interval traffic. `ctl` is write-only, not a status source. Isolate
+  other WG traffic for attribution. Recheck after drain and teardown.
+  For jumbo ingress prove no new steering record
+  and successful software delivery. Record boot type and image hashes.
+- **Stop on the first** wedge, unexplained stall, management loss, queue or
+  ownership error, stale forwarding or failed teardown. Preserve serial and
+  counter evidence; no retries to hide failures. Keep management `eth0` out
+  of experiments. If correctness holds but the performance target fails,
+  leave WGFP off and retain the last qualified backend.

@@ -230,7 +230,11 @@ def test_candidate_merge_rejects_trixie_build_input_drift(candidate_merge):
 
 def test_candidate_merge_allows_and_reports_release_tooling_drift(candidate_merge):
     repo, source_sha, _ = candidate_merge
-    for name in (".github/workflows/build.yml", "bin/ci-build-iso.sh", "docs/notes.md"):
+    for name in (
+        ".github/workflows/release-publish-pair.yml",
+        "bin/ci-prepare-release.py",
+        "docs/notes.md",
+    ):
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("tooling change\n")
@@ -243,13 +247,24 @@ def test_candidate_merge_allows_and_reports_release_tooling_drift(candidate_merg
     assert result.returncode == 0, result.stderr
     check = json.loads(result.stdout)["shadow_checks"][0]
     assert check["tooling_differences"] == [
-        ".github/workflows/build.yml",
-        "bin/ci-build-iso.sh",
+        ".github/workflows/release-publish-pair.yml",
+        "bin/ci-prepare-release.py",
         "docs/notes.md",
     ]
 
 
-@pytest.mark.parametrize("name", ["bin/ci-setup-kernel.sh", "data/vyos-1x-001.patch"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "bin/ci-setup-kernel.sh",
+        "bin/ci-build-iso.sh",
+        "bin/ci-build-packages.sh",
+        "bin/ci-pick-packages.sh",
+        ".github/workflows/auto-build.yml",
+        ".github/workflows/self-hosted-build.yml",
+        "data/vyos-1x-001.patch",
+    ],
+)
 def test_candidate_merge_rejects_iso_content_drift(candidate_merge, name):
     repo, source_sha, _ = candidate_merge
     path = repo / name

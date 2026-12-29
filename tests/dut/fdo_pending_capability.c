@@ -190,6 +190,7 @@ static bool fdo_pppoe_port_armed(int ifindex, u8 l3_proto)
 	       (READ_ONCE(fdo_hw_port_family[0x10]) & family);
 }
 static struct fdo_flow_table *fdo_flow_default_table(void) { return &table; }
+static void fdo_bridge_kick(void) { }
 static bool fdo_flow_gen_is_current(struct fdo_flow_table *t, u64 cookie,
 				    u64 generation)
 {
@@ -273,6 +274,9 @@ static struct net_device device = { .ifindex = 7 };
 static struct neighbour neighbor = { .nud_state = 1, .ha = { 2, 1, 2, 3, 4, 5 } };
 static int init_net, arp_tbl;
 #define ARPHRD_PPP 512
+#define ARPHRD_SIT 776
+#define ARPHRD_TUNNEL6 769
+#define NETDEV_CHANGE 9
 #define NETDEV_DOWN 1
 #define NETDEV_UNREGISTER 2
 #define NETDEV_CHANGEMTU 3

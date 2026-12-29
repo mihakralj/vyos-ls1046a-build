@@ -46,13 +46,14 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import testrig_env  # noqa: E402
-import testrig_iperf  # noqa: E402
+import testrig_env
+import testrig_iperf
 
 FIELDS = ["row", "channel", "mode", "metric", "unit", "value", "verdict", "proof_kind", "proof_ref", "fearm",
           "raw_ref", "direction", "duration_s", "note"]
@@ -104,7 +105,7 @@ class MeasureError(Exception):
 
 # --------------------------------------------------------------------------- row semantics
 class Row:
-    def __init__(self, d: Dict[str, str]):
+    def __init__(self, d: dict[str, str]):
         self.d = d
         self.id, self.category, self.flow = d["row_id"], d.get("category", ""), d.get("flow", "")
         self.feature, self.metric, self.unit = d.get("feature", ""), d.get("metric", ""), d.get("unit", "")
@@ -126,9 +127,9 @@ def handler_key(r: Row) -> str:
 
 
 # --------------------------------------------------------------------------- parsers
-def parse_ehash(text: str) -> Tuple[Dict[str, int], Dict[str, int]]:
+def parse_ehash(text: str) -> tuple[dict[str, int], dict[str, int]]:
     """Sampler output -> ({record: pkt_count} at A, at B)."""
-    snaps: Dict[str, Dict[str, int]] = {"A": {}, "B": {}}
+    snaps: dict[str, dict[str, int]] = {"A": {}, "B": {}}
     cur = None
     for ln in text.splitlines():
         ln = ln.strip()
@@ -142,12 +143,12 @@ def parse_ehash(text: str) -> Tuple[Dict[str, int], Dict[str, int]]:
     return snaps["A"], snaps["B"]
 
 
-def ehash_delta(a: Dict[str, int], b: Dict[str, int]) -> int:
+def ehash_delta(a: dict[str, int], b: dict[str, int]) -> int:
     """A record that is new, or whose count shrank (reused slot), counts in full."""
     return sum(cnt - a[rec] if rec in a and cnt >= a[rec] else cnt for rec, cnt in b.items())
 
 
-def udp_rate(data: Dict[str, Any]) -> Tuple[float, float]:
+def udp_rate(data: dict[str, Any]) -> tuple[float, float]:
     """iperf3 -u -J -> (received Gbit/s, received pps) summed over both directions for --bidir."""
     if not isinstance(data, dict) or data.get("error"):
         raise MeasureError(f"iperf3 failed: {data.get('error') if isinstance(data, dict) else 'invalid JSON'}")
@@ -171,7 +172,7 @@ def udp_rate(data: Dict[str, Any]) -> Tuple[float, float]:
     return bps / 1e9, pps
 
 
-def parse_fixed(text: str) -> Dict[str, int]:
+def parse_fixed(text: str) -> dict[str, int]:
     """trex/fdo_fixed.py output -> {tx0, rx0, tx1, rx1}."""
     out = {}
     for m in re.finditer(r"port(\d) tx=(\d+) rx=(\d+)", text):
@@ -188,16 +189,16 @@ def parse_ping(text: str) -> float:
     return statistics.median(rtts)
 
 
-def cps_pick(results: List[Dict[str, Any]], p99_ms: float) -> Tuple[Optional[int], Optional[int]]:
+def cps_pick(results: list[dict[str, Any]], p99_ms: float) -> tuple[int | None, int | None]:
     """Ramp results -> (highest cps with p99 <= p99_ms, highest cps overall), both with < 0.1 % failures."""
     good = [r for r in results if r.get("attempted") and r.get("failed", 0) <= 0.001 * r["attempted"]]
     p99 = [r["cps"] for r in good if r.get("connect_ms_p99") is not None and r["connect_ms_p99"] <= p99_ms]
     return (max(p99) if p99 else None), (max(r["cps"] for r in good) if good else None)
 
 
-def wg_csv(text: str) -> Dict[str, List[float]]:
+def wg_csv(text: str) -> dict[str, list[float]]:
     """testrig-wireguard.sh CSV -> {dir: [gbps per rep]}."""
-    out: Dict[str, List[float]] = {}
+    out: dict[str, list[float]] = {}
     for r in csv.DictReader(text.splitlines()):
         try:
             v = float(r["gbps"])
@@ -207,7 +208,7 @@ def wg_csv(text: str) -> Dict[str, List[float]]:
     return out
 
 
-def quick_csv(text: str, cell: str) -> Tuple[float, float, str]:
+def quick_csv(text: str, cell: str) -> tuple[float, float, str]:
     """testrig-offload-quick.sh CSV -> (gbps, hw_ratio, verdict) of `cell` (its BIDIR=1 tag is `<cell>-bidir`)."""
     for r in csv.reader(text.splitlines()):
         if len(r) >= 11 and r[1] in (cell, f"{cell}-bidir"):
@@ -238,7 +239,7 @@ def iperf2_mbps(text: str) -> float:
     return sum(rates)
 
 
-def gap_ms(data: Dict[str, Any]) -> float:
+def gap_ms(data: dict[str, Any]) -> float:
     """Longest run of 0.1 s intervals below 10 % of the median rate, in ms (bond failover)."""
     rates = [iv["sum"]["bits_per_second"] for iv in data.get("intervals", [])]
     if len(rates) < 10:
@@ -257,7 +258,7 @@ class Proof:
         self.ok, self.seen, self.kind, self.ref, self.note = ok, seen, kind, ref, note
 
 
-def judge(mode: str, row: Row, value: Optional[float], proof: Optional[Proof]) -> Tuple[str, str, str, str]:
+def judge(mode: str, row: Row, value: float | None, proof: Proof | None) -> tuple[str, str, str, str]:
     """-> (verdict, proof_kind, proof_ref, note)."""
     note = proof.note if proof else ""
     if value is None:
@@ -319,24 +320,24 @@ class Rig:
         if missing and not dry:
             sys.exit(f"ERROR: rig hosts unknown: {missing} (testrig.env)")
         self.gen_if = self.s.get("GEN_IF", "enp1s0f0np0")
-        self.undo: List[Tuple[str, Callable[[], Any]]] = []
+        self.undo: list[tuple[str, Callable[[], Any]]] = []
         self.nat66_removed = False
         (outdir / "raw").mkdir(parents=True, exist_ok=True)
         self.logf = (outdir / "adapter.log").open("a")
-        self.rec: Optional[Recorder] = None
+        self.rec: Recorder | None = None
 
     # ---- shell
     def log(self, msg: str) -> None:
         self.logf.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
         self.logf.flush()
 
-    def argv(self, where: str, cmd: str) -> List[str]:
+    def argv(self, where: str, cmd: str) -> list[str]:
         if where == "g2" and self.local_g2:
             return ["bash", "-c", cmd]
         return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=5",
                 "-o", "ServerAliveCountMax=3", *testrig_env.key_args(self.s), self.hosts[where], cmd]
 
-    def run(self, where: str, cmd: str, *, inp: Optional[str] = None, timeout: int = 120,
+    def run(self, where: str, cmd: str, *, inp: str | None = None, timeout: int = 120,
             check: bool = True, quiet: bool = False) -> str:
         # stdin can carry secrets (the PPPoE options file), so only its size is logged.
         stdin = "" if inp is None else f"  <<< stdin ({len(inp)} bytes)"
@@ -346,7 +347,7 @@ class Rig:
             return ""
         try:
             p = subprocess.run(self.argv(where, cmd), input=inp, capture_output=True, text=True, timeout=timeout,
-                               stdin=None if inp is not None else subprocess.DEVNULL)
+                               stdin=None if inp is not None else subprocess.DEVNULL, check=False)
         except subprocess.TimeoutExpired as e:
             raise CmdError(where, cmd, -1, f"timeout after {timeout}s") from e
         self.log(f"  rc={p.returncode} out={'<quiet>' if quiet else repr(p.stdout[-400:])} err={p.stderr[-300:]!r}")
@@ -366,7 +367,7 @@ class Rig:
         except CmdError:
             return False
 
-    def popen(self, where: str, cmd: str, inp: Optional[str] = None) -> subprocess.Popen:
+    def popen(self, where: str, cmd: str, inp: str | None = None) -> subprocess.Popen:
         self.log(f"[{where} &] {cmd}")
         p = subprocess.Popen(self.argv(where, cmd), stdin=subprocess.PIPE if inp else subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -383,7 +384,7 @@ class Rig:
             time.sleep(wait)
             try:
                 if subprocess.run(self.argv("dut", "true"), capture_output=True, timeout=25,
-                                  stdin=subprocess.DEVNULL).returncode == 0:
+                                  stdin=subprocess.DEVNULL, check=False).returncode == 0:
                     return True
             except subprocess.TimeoutExpired:
                 pass
@@ -402,7 +403,7 @@ class Rig:
             self.log(f"undo: {desc}")
             try:
                 fn()
-            except Exception as e:  # keep unwinding: every later step restores something else
+            except Exception as e:  # noqa: BLE001  # keep unwinding: every later step restores something else
                 self.log(f"undo failed: {desc}: {e}")
                 print(f"WARNING: undo failed: {desc}: {e}", file=sys.stderr)
 
@@ -421,14 +422,14 @@ class Rig:
         return out
 
     # ---- DUT configuration
-    def _commit(self, lines: List[str], where: str = "dut") -> Tuple[bool, str]:
+    def _commit(self, lines: list[str], where: str = "dut") -> tuple[bool, str]:
         script = "\n".join(["source /opt/vyatta/etc/functions/script-template", "configure", *lines, "commit",
                             "exit discard", ""])
         out = self.run(where, "vbash -s", inp=script, timeout=300, check=False)
-        bad = re.search(r"commit failed|failed|error|invalid|not valid", out, re.I)
+        bad = re.search(r"commit failed|failed|error|invalid|not valid", out, re.IGNORECASE)
         return not bad, out
 
-    def vyos(self, lines: List[str], undo: List[str], where: str = "dut") -> None:
+    def vyos(self, lines: list[str], undo: list[str], where: str = "dut") -> None:
         ok, out = self._commit(lines, where)
         if not ok:
             self._commit(undo, where)
@@ -546,7 +547,7 @@ class Rig:
         raise Abort("blocked: no iperf3 port 5291-5299 free on both generators")
 
     # ---- bridges (mirrors bin/testrig-fdo-bridge.sh)
-    def bridge(self, members: List[str], name: str = "FBbr") -> None:
+    def bridge(self, members: list[str], name: str = "FBbr") -> None:
         for m in members:
             if not self.dry and "master" in self.run("dut", f"ip -o link show {m}"):
                 raise Abort(f"blocked: {m} is already enslaved")
@@ -562,16 +563,11 @@ class Rig:
 
     # ---- measurement
     def iperf(self, row: Row, rep: int, src: str, dst_ip: str, port: int, *, bind: str = "", udp_len: int = 0,
-              streams: Optional[int] = None, direction: Optional[str] = None, rate_mbit: int = 0,
-              interval: str = "1", dur: int = 0, tag: str = "") -> Tuple[Dict[str, Any], str]:
+              streams: int | None = None, direction: str | None = None, rate_mbit: int = 0,
+              interval: str = "1", dur: int = 0, tag: str = "") -> tuple[dict[str, Any], str]:
         dur = dur or DUR
-        n = streams or row.streams or STREAMS
-        d = direction or row.direction
-        flags = {"up": "", "down": " -R", "bidir": " --bidir"}[d]
-        flags += f" -u -l {udp_len} -b {max(1, (rate_mbit or UDP_RATE_MBIT) // n)}M" if udp_len else " -Z"
-        b = f" -B {bind}" if bind else ""
-        cmd = (f"timeout --signal=TERM --kill-after=5s {dur + 30}s iperf3 -c {dst_ip}{b} -p {port} -P {n} "
-               f"-t {dur} -i {interval}{flags} -J")
+        cmd = iperf_cmd(dst_ip, port, streams or row.streams or STREAMS, dur, direction or row.direction,
+                        bind=bind, udp_len=udp_len, rate_mbit=rate_mbit, interval=interval)
         raw = self.out / "raw" / f"{row.id}-{self.mode}-r{rep}{tag}.json"
         out = self.run(src, cmd, timeout=dur + 90, check=False)
         raw.write_text(out)
@@ -581,12 +577,13 @@ class Rig:
             raise MeasureError(f"iperf3 printed no JSON: {out[-200:]!r}") from e
         return data, str(raw.relative_to(self.out))
 
-    def tcp_gbps(self, data: Dict[str, Any], raw: str, row: Row, streams: Optional[int] = None,
-                 direction: Optional[str] = None, dur: int = 0) -> Tuple[float, int]:
+    def tcp_gbps(self, data: dict[str, Any], raw: str, row: Row, streams: int | None = None,
+                 direction: str | None = None, dur: int = 0) -> tuple[float, int]:
+        n = streams or row.streams or STREAMS
         try:
             rep = testrig_iperf.measure_tcp(data, dur or DUR, STEADY_FROM, MEASURE_TO,
-                                            direction=direction or row.direction,
-                                            streams=streams or row.streams or STREAMS)
+                                            direction=direction or row.direction, streams=n,
+                                            congestion=testrig_iperf.expected_congestion(n))
         except ValueError as e:
             raise MeasureError(str(e)) from e
         testrig_iperf.report_json(self.out / raw, rep)
@@ -622,7 +619,7 @@ class Ehash:
 
 
 # --------------------------------------------------------------------------- measuring loops
-def reps(rig: Rig, row: Row, one: Callable[[int], Tuple[Optional[float], Optional[Proof], str]],
+def reps(rig: Rig, row: Row, one: Callable[[int], tuple[float | None, Proof | None, str]],
          n: int = 0) -> None:
     """one(rep) -> (value, proof, raw_ref). A MeasureError is a FAIL rep; a dead DUT stops the job."""
     assert rig.rec
@@ -641,13 +638,13 @@ def reps(rig: Rig, row: Row, one: Callable[[int], Tuple[Optional[float], Optiona
 
 
 def flow(rig: Rig, row: Row, src: str, dst: str, dst_ip: str, *, bind: str = "", udp_len: int = 0,
-         prove: Optional[bool] = None, port: int = 0, post: Optional[Callable[[int], Proof]] = None) -> None:
+         prove: bool | None = None, port: int = 0, post: Callable[[int], Proof] | None = None) -> None:
     """One iperf3 row: TCP Gbit/s (steady window) or UDP received Gbit/s, with the ehash proof when the row has one
     (or `post(rep)`, a prover sampled right after each rep)."""
     port = port or rig.server(dst)
     prove = row.proof == "ehash" if prove is None else prove
 
-    def one(rep: int) -> Tuple[Optional[float], Optional[Proof], str]:
+    def one(rep: int) -> tuple[float | None, Proof | None, str]:
         probe = Ehash(rig, row, rep) if prove else None
         data, raw = rig.iperf(row, rep, src, dst_ip, port, bind=bind, udp_len=udp_len)
         if udp_len:
@@ -661,7 +658,7 @@ def flow(rig: Rig, row: Row, src: str, dst: str, dst_ip: str, *, bind: str = "",
 
 
 # --------------------------------------------------------------------------- handlers
-def addrs(v6: bool, kind: str) -> Tuple[str, str, str, str]:
+def addrs(v6: bool, kind: str) -> tuple[str, str, str, str]:
     """-> (dell1 address, dell2 address, DUT eth3, DUT eth4) for kind routed|vlan."""
     if kind == "vlan":
         return ("fd99:10::112", "fd99:20::113", "fd99:10::185", "fd99:20::185") if v6 else \
@@ -669,7 +666,7 @@ def addrs(v6: bool, kind: str) -> Tuple[str, str, str, str]:
     return (G1_6, G2_6, D3_6, D4_6) if v6 else (G1_4, G2_4, D3_4, D4_4)
 
 
-def h_routed(rig: Rig, rows: List[Row]) -> None:
+def h_routed(rig: Rig, rows: list[Row]) -> None:
     """udp (routed), udp-nat, udp-vlan, udp-pppoe: 1400 B UDP at UDP_RATE_MBIT offered per direction."""
     for (feat, v6), grp in itertools.groupby(rows, key=lambda r: (r.feature, r.v6)):
         grp = list(grp)
@@ -692,13 +689,13 @@ def h_routed(rig: Rig, rows: List[Row]) -> None:
                 flow(rig, r, "g1", "g2", a2, bind=a1, udp_len=1400)
 
 
-def h_udp_frag(rig: Rig, rows: List[Row]) -> None:
+def h_udp_frag(rig: Rig, rows: list[Row]) -> None:
     """M261: 2000 B UDP datagrams, IP-fragmented by dell1, routed through the DUT."""
     for r in rows:
         flow(rig, r, "g1", "g2", G2_4, bind=G1_4, udp_len=2000, prove=False)
 
 
-def h_bridge(rig: Rig, rows: List[Row]) -> None:
+def h_bridge(rig: Rig, rows: list[Row]) -> None:
     """bridge, bridge-b7b, udp-bridge: runtime Linux bridge on the DUT (bin/testrig-fdo-bridge.sh topology)."""
     for b7b, grp in itertools.groupby(rows, key=lambda r: r.feature == "bridge-b7b"):
         grp = list(grp)
@@ -736,7 +733,7 @@ def h_bridge(rig: Rig, rows: List[Row]) -> None:
                     flow(rig, r, "g1", "g2", a2, bind=a1, udp_len=1400 if r.feature == "udp-bridge" else 0)
 
 
-def h_irb(rig: Rig, rows: List[Row]) -> None:
+def h_irb(rig: Rig, rows: list[Row]) -> None:
     """F20-F25: eth3 in a runtime bridge that carries the LAN address; routed to and from eth4."""
     with rig.scope():
         rig.param("irb_mixed_profile", "1")
@@ -769,7 +766,7 @@ def pppoe_secret(rig: Rig) -> str:
     return pw
 
 
-def h_bridge_pppoe(rig: Rig, rows: List[Row]) -> None:
+def h_bridge_pppoe(rig: Rig, rows: list[Row]) -> None:
     """F26-F28: dell2 runs a PPPoE client through the DUT bridge to dell1's PPPoE server (10.99.50.1)."""
     pw = pppoe_secret(rig)
     rig.require_tool("g2", "pppd")
@@ -795,7 +792,7 @@ def h_bridge_pppoe(rig: Rig, rows: List[Row]) -> None:
             flow(rig, r, "g2", "g1", "10.99.50.1", bind=local or "PPP77")
 
 
-def h_qinq(rig: Rig, rows: List[Row]) -> None:
+def h_qinq(rig: Rig, rows: list[Row]) -> None:
     """F29-31 (802.1Q outer, fdo.qinq_offload) and M080-82 (802.1ad): S-tag 100, C-tag 10 on eth3."""
     for feat, grp in itertools.groupby(rows, key=lambda r: r.feature):
         grp = list(grp)
@@ -817,7 +814,7 @@ def h_qinq(rig: Rig, rows: List[Row]) -> None:
                 flow(rig, r, "g1", "g2", G2_4, bind="10.99.110.112")
 
 
-def h_ipfix(rig: Rig, rows: List[Row]) -> None:
+def h_ipfix(rig: Rig, rows: list[Row]) -> None:
     """F69: IPFIX (netflow v10) export from eth3/eth4 to dell2 while routed TCP flows."""
     with rig.scope():
         rig.free_name("system flow-accounting")
@@ -831,7 +828,7 @@ def h_ipfix(rig: Rig, rows: List[Row]) -> None:
             flow(rig, r, "g1", "g2", G2_4, bind=G1_4)
 
 
-def h_hwfrag(rig: Rig, rows: List[Row]) -> None:
+def h_hwfrag(rig: Rig, rows: list[Row]) -> None:
     """F62/F63: eth4.20 at MTU 1400, DF clear on dell1: the DUT fragments 1472/1452 B datagrams."""
     with rig.scope():
         if not rig.ok("dut", "ip -o addr show eth4.20 | grep -q inet"):
@@ -849,7 +846,7 @@ def h_hwfrag(rig: Rig, rows: List[Row]) -> None:
                 flow(rig, r, "g1", "g2", a2, bind=a1, udp_len=1452 if r.v6 else 1472)
 
 
-def h_acl(rig: Rig, rows: List[Row]) -> None:
+def h_acl(rig: Rig, rows: list[Row]) -> None:
     """F68: tc-flower exact-match drop on eth3 ingress, TRex 64 B at line rate (needs TRex up on dell1)."""
     if not rig.ok("g1", "pgrep -x t-rex-64 >/dev/null || pgrep -f '_t-rex-64' >/dev/null"):
         raise Abort("blocked: TRex is not running on dell1 (W5 TRex window)")
@@ -865,7 +862,7 @@ def h_acl(rig: Rig, rows: List[Row]) -> None:
             rig.defer_cmd("dut", "sudo tc filter del dev eth3 ingress pref 49999")
             secs = 10
 
-            def one(rep: int) -> Tuple[Optional[float], Optional[Proof], str]:
+            def one(rep: int, r: Row = r, secs: int = secs) -> tuple[float | None, Proof | None, str]:
                 out = rig.run("g1", f"cd /opt/trex && sudo python3 fdo_fixed.py 64 1 100% {secs} 0 2>&1",
                               timeout=secs + 120, check=False)
                 raw = rig.out / "raw" / f"{r.id}-{rig.mode}-r{rep}.trex.txt"
@@ -879,11 +876,11 @@ def h_acl(rig: Rig, rows: List[Row]) -> None:
             reps(rig, r, one)
 
 
-def h_ceetm(rig: Rig, rows: List[Row]) -> None:
+def h_ceetm(rig: Rig, rows: list[Row]) -> None:
     """M144-150, F65-67: HTB on eth3+eth4, `offload` in S1 (CEETM) and software in S0; DSCP-classified leaves."""
     off = " offload" if rig.mode == "S1" else ""
 
-    def tree(dev: str, mbit: int, leaves: List[Tuple[str, str, str]], dscp: Dict[int, str]) -> None:
+    def tree(dev: str, mbit: int, leaves: list[tuple[str, str, str]], dscp: dict[int, str]) -> None:
         """Port root, one channel at `mbit` (rate == ceil), leaves; unclassified traffic goes to the last leaf."""
         rate = f"{mbit}mbit"
         dflt = leaves[-1][0].split(":")[1]
@@ -935,7 +932,7 @@ def h_ceetm(rig: Rig, rows: List[Row]) -> None:
                 tree("eth4", mbit, [("1:10", "prio 0", child)], {})
                 port = rig.server("g2")
 
-                def one(rep: int, r: Row = r, port: int = port) -> Tuple[Optional[float], Optional[Proof], str]:
+                def one(rep: int, r: Row = r, port: int = port) -> tuple[float | None, Proof | None, str]:
                     load = rig.popen("g1", f"timeout {DUR + 30}s iperf3 -c {G2_4} -B {G1_4} -p {port} -P 8 "
                                      f"-t {DUR} -J")
                     time.sleep(STEADY_FROM)
@@ -957,8 +954,8 @@ def h_ceetm(rig: Rig, rows: List[Row]) -> None:
                 want = 0.0
             ports = (rig.server("g2"), rig.server("g2"))
 
-            def one2(rep: int, r: Row = r, ports: Tuple[int, int] = ports,
-                     want: float = want) -> Tuple[Optional[float], Optional[Proof], str]:
+            def one2(rep: int, r: Row = r, ports: tuple[int, int] = ports,
+                     want: float = want) -> tuple[float | None, Proof | None, str]:
                 rate = f"{SHAPER_MBIT}M"
                 ps = [rig.popen("g1", f"timeout {DUR + 30}s iperf3 -c {G2_4} -B {G1_4} -p {p} -u -l 1400 -b {rate} "
                                 f"-S {tos} -t {DUR} -J") for p, tos in zip(ports, (40, 80))]
@@ -980,7 +977,7 @@ def h_ceetm(rig: Rig, rows: List[Row]) -> None:
             reps(rig, r, one2)
 
 
-def h_cps(rig: Rig, rows: List[Row]) -> None:
+def h_cps(rig: Rig, rows: list[Row]) -> None:
     """M218/M219: testrig-cps.py ramp dell1 -> dell2 through the DUT (routed)."""
     p99 = float(os.environ.get("CPS_P99_MS") or 0.73)
     ramp = [int(x) for x in (os.environ.get("CPS_RAMP") or "2000 5000 10000 15000 20000 25000 30000 35000").split()]
@@ -996,9 +993,9 @@ def h_cps(rig: Rig, rows: List[Row]) -> None:
                "echo $! > /tmp/fb-cps.pid", undo="[ -f /tmp/fb-cps.pid ] && kill -- -$(cat /tmp/fb-cps.pid) "
                "2>/dev/null; pkill -f 'fb-cps.py serve' ; rm -f /tmp/fb-cps.pid; true")
         time.sleep(0 if rig.dry else 2)
-        cache: Dict[int, Tuple[Optional[int], Optional[int], str]] = {}
+        cache: dict[int, tuple[int | None, int | None, str]] = {}
 
-        def ramp_run(rep: int) -> Tuple[Optional[int], Optional[int], str]:
+        def ramp_run(rep: int) -> tuple[int | None, int | None, str]:
             if rep in cache:
                 return cache[rep]
             res = []
@@ -1018,7 +1015,7 @@ def h_cps(rig: Rig, rows: List[Row]) -> None:
             cache[rep] = (a, b, raw)
             return cache[rep]
         for r in rows:
-            def one(rep: int, r: Row = r) -> Tuple[Optional[float], Optional[Proof], str]:
+            def one(rep: int, r: Row = r) -> tuple[float | None, Proof | None, str]:
                 a, b, raw = ramp_run(rep)
                 v = a if "p99" in r.flow else b
                 if v is None:
@@ -1027,7 +1024,7 @@ def h_cps(rig: Rig, rows: List[Row]) -> None:
             reps(rig, r, one)
 
 
-def h_host(rig: Rig, rows: List[Row]) -> None:
+def h_host(rig: Rig, rows: list[Row]) -> None:
     """M258-260: TCP to and from the DUT's own eth3 address (iperf3 server on the DUT)."""
     rig.require_tool("dut", "iperf3")
     with rig.scope():
@@ -1036,7 +1033,7 @@ def h_host(rig: Rig, rows: List[Row]) -> None:
             flow(rig, r, "g1", "dut", D3_4, bind=G1_4, prove=False, port=port)
 
 
-def h_wgfp(rig: Rig, rows: List[Row]) -> None:
+def h_wgfp(rig: Rig, rows: list[Row]) -> None:
     """F17-19: testrig-wireguard.sh wg-v4 with dpaa_wgfp spread on (S1: WGFP=1, counters gate every attempt)."""
     with rig.scope():
         wgfp = rig.mode == "S1"
@@ -1050,28 +1047,62 @@ def h_wgfp(rig: Rig, rows: List[Row]) -> None:
         dirs = " ".join(dict.fromkeys(r.direction for r in rows))
         csvp = rig.out / "raw" / f"wg-spread-{rig.mode}.csv"
         log = rig.out / "raw" / f"wgfp-counters-{rig.mode}.tsv"
-        env = (f"WGFP={int(wgfp)} DIRS={shlex.quote(dirs)} REPS={REPS} DUR={DUR} STEADY_FROM={STEADY_FROM} "
-               f"MEASURE_TO={MEASURE_TO} STREAMS={STREAMS} OUT={csvp}"
-               + (f" WGFP_COUNTER_LOG={log}" if wgfp else ""))
-        out = rig.run("g2", f"cd {HERE} && {env} ./testrig-wireguard.sh run wg-v4", timeout=REPS * 3 * (DUR + 90) + 600,
-                      check=False)
-        (rig.out / "raw" / f"wg-spread-{rig.mode}.log").write_text(out)
+        script = HERE / "testrig-wireguard.sh"
+        knobs = {
+            "WGFP": str(int(wgfp)),
+            "DIRS": dirs,
+            "REPS": str(REPS),
+            "DUR": str(DUR),
+            "STEADY_FROM": str(STEADY_FROM),
+            "MEASURE_TO": str(MEASURE_TO),
+            "STREAMS": str(STREAMS),
+            "OUT": str(csvp),
+        }
+        if wgfp:
+            knobs["WGFP_COUNTER_LOG"] = str(log)
         if rig.dry:
+            print("    [local] " + " ".join(f"{k}={shlex.quote(v)}" for k, v in knobs.items())
+                  + f" {script.name} run wg-v4")
             for r in rows:
                 assert rig.rec
                 rig.rec.emit(r, None, "NOT_RUN", note="dry-run")
             return
-        got = wg_csv(csvp.read_text()) if csvp.exists() else {}
-        for r in rows:
-            vals = got.get(r.direction, [])
-            assert rig.rec
-            if not vals:
-                rig.rec.emit(r, None, "FAIL", note="testrig-wireguard.sh produced no result; see raw log")
-            pr = Proof(ok=True, seen=True, kind="wgfp", ref=str(log.relative_to(rig.out))) \
-                if wgfp and log.exists() and log.stat().st_size else None
-            for v in vals:
-                verdict, kind, ref, note = judge(rig.mode, r, v, pr)
-                rig.rec.emit(r, v, verdict, kind, ref, str(csvp.relative_to(rig.out)), note, duration=DUR)
+        csvp.unlink(missing_ok=True)
+        log.unlink(missing_ok=True)
+        rig.log(f"[local] {' '.join(f'{k}={shlex.quote(v)}' for k, v in knobs.items())} {script} run wg-v4")
+        try:
+            p = subprocess.run(
+                [str(script), "run", "wg-v4"],
+                env=dict(os.environ, **knobs),
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                timeout=REPS * 3 * (DUR + 90) + 600,
+                check=False,
+            )
+            rc = p.returncode
+            out = p.stdout + p.stderr
+        except subprocess.TimeoutExpired as e:
+            rc = -1
+            out = ((e.stdout or "") if isinstance(e.stdout, str) else "") + "\nTIMEOUT"
+        (rig.out / "raw" / f"wg-spread-{rig.mode}.log").write_text(out)
+        if rc != 0:
+            for r in rows:
+                assert rig.rec
+                rig.rec.emit(r, None, "FAIL",
+                             note=f"testrig-wireguard.sh failed (rc={rc}); see raw log")
+        else:
+            got = wg_csv(csvp.read_text()) if csvp.exists() else {}
+            for r in rows:
+                vals = got.get(r.direction, [])
+                assert rig.rec
+                if not vals:
+                    rig.rec.emit(r, None, "FAIL", note="testrig-wireguard.sh produced no result; see raw log")
+                pr = Proof(ok=True, seen=True, kind="wgfp", ref=str(log.relative_to(rig.out))) \
+                    if wgfp and log.exists() and log.stat().st_size else None
+                for v in vals:
+                    verdict, kind, ref, note = judge(rig.mode, r, v, pr)
+                    rig.rec.emit(r, v, verdict, kind, ref, str(csvp.relative_to(rig.out)), note, duration=DUR)
         if not rig.alive():
             raise DutLost("after wireguard run")
 
@@ -1086,7 +1117,7 @@ CIPHERS = {
 }
 
 
-def ipsec_variant(r: Row) -> Tuple[str, str, int]:
+def ipsec_variant(r: Row) -> tuple[str, str, int]:
     """-> (variant, cipher, tunnels)."""
     c = r.category
     cipher = "cbc" if "CBC" in c else "ctr" if "CTR" in c else "3des" if "3DES" in c else "gcm"
@@ -1117,7 +1148,7 @@ class Tunnel:
         return (f"sudo ip xfrm state add src {src} dst {dst} proto esp spi {spi:#x} reqid {self.reqid} mode tunnel "
                 f"{key}{esn} replay-window {win}{encap}{off}")
 
-    def pol(self, lin: str, rin: str, lo: str, ro: str, spi_out: int, *, offload: bool, fwd: bool) -> List[str]:
+    def pol(self, lin: str, rin: str, lo: str, ro: str, spi_out: int, *, offload: bool, fwd: bool) -> list[str]:
         off = " offload packet dev eth4" if offload else ""
         out = []
         for d, s, t, ts, td, spi in (("out", lin, rin, lo, ro, spi_out), ("in", rin, lin, ro, lo, 0),
@@ -1170,7 +1201,7 @@ class Tunnel:
                                  for s, d, spi in (a, b)), check=False)
 
 
-def h_ipsec(rig: Rig, rows: List[Row]) -> None:
+def h_ipsec(rig: Rig, rows: list[Row]) -> None:
     """M123-143, F01-F13: native xfrm tunnels DUT eth4 <-> dell2; S1 = FDO inline ESP (offload packet)."""
     if rig.mode == "S1":
         p = "" if rig.dry else rig.run("dut", f"cat {FDO_PARAM}ipsec", check=False).strip()
@@ -1220,7 +1251,7 @@ def h_ipsec(rig: Rig, rows: List[Row]) -> None:
                 raise Abort(f"blocked: no path through the {variant} tunnel")
             ports = [rig.server("g2") for _ in tuns]
 
-            def xproof(ref: str) -> Proof:
+            def xproof(ref: str, ntun: int = ntun) -> Proof:
                 st = rig.run("dut", "sudo ip -s xfrm state", check=False)
                 (rig.out / ref).write_text(st)
                 n = st.count("crypto offload parameters")
@@ -1229,7 +1260,8 @@ def h_ipsec(rig: Rig, rows: List[Row]) -> None:
 
             for r in grp:
                 if variant == "policer":
-                    def one_p(rep: int, r: Row = r) -> Tuple[Optional[float], Optional[Proof], str]:
+                    def one_p(rep: int, r: Row = r, tuns: list[Any] = tuns,
+                              ports: list[int] = ports) -> tuple[float | None, Proof | None, str]:
                         cir = int(rig.run("dut", f"cat {FDO_PARAM}sec_rate_cir", check=False).strip() or 740000)
                         mbit = int(2 * cir * 64 * 8 / 1e6) + 1
                         data, raw = rig.iperf(r, rep, "g1", tuns[0].rin, ports[0], bind=tuns[0].src, udp_len=64,
@@ -1240,14 +1272,28 @@ def h_ipsec(rig: Rig, rows: List[Row]) -> None:
                         return pps, pr, raw
                     reps(rig, r, one_p)
                 elif variant == "rekey":
-                    def one_k(rep: int, r: Row = r) -> Tuple[Optional[float], Optional[Proof], str]:
-                        timer = threading.Timer(12, tuns[0].rekey)
+                    def one_k(rep: int, r: Row = r, tuns: list[Any] = tuns,
+                              ports: list[int] = ports) -> tuple[float | None, Proof | None, str]:
+                        rekey_err: list[BaseException] = []
+
+                        def _do_rekey(tuns: list[Any] = tuns) -> None:
+                            try:
+                                tuns[0].rekey()
+                            except BaseException as exc:  # noqa: BLE001
+                                rekey_err.append(exc)
+
+                        timer = threading.Timer(12, _do_rekey)
                         timer.start()
                         try:
                             data, raw = rig.iperf(r, rep, "g1", tuns[0].rin, ports[0], bind=tuns[0].src,
                                                   direction="up")
                         finally:
+                            timer.cancel()
                             timer.join()
+                        if rekey_err:
+                            raise MeasureError(f"rekey failed during trial: {rekey_err[0]}") from rekey_err[0]
+                        if data.get("error"):
+                            raise MeasureError(f"iperf3 failed: {data['error']}")
                         rates = [iv["sum"]["bits_per_second"] / 1e9 for iv in data.get("intervals", [])][2:-1]
                         if not rates:
                             raise MeasureError("no iperf intervals")
@@ -1256,19 +1302,20 @@ def h_ipsec(rig: Rig, rows: List[Row]) -> None:
                         return min(rates), pr, raw
                     reps(rig, r, one_k)
                 else:
-                    def one(rep: int, r: Row = r) -> Tuple[Optional[float], Optional[Proof], str]:
+                    def one(rep: int, r: Row = r, ntun: int = ntun, tuns: list[Any] = tuns,
+                            ports: list[int] = ports) -> tuple[float | None, Proof | None, str]:
                         if ntun == 1:
                             data, raw = rig.iperf(r, rep, "g1", tuns[0].rin, ports[0], bind=tuns[0].src)
                             gbps, _ = rig.tcp_gbps(data, raw, r)
                         else:
                             n = max(1, (r.streams or STREAMS) // ntun)
-                            res: List[Any] = [None] * ntun
+                            res: list[Any] = [None] * ntun
 
-                            def go(i: int) -> None:
+                            def go(i: int, tuns: list[Any] = tuns, ports: list[int] = ports) -> None:
                                 try:
                                     res[i] = rig.iperf(r, rep, "g1", tuns[i].rin, ports[i], bind=tuns[i].src,
                                                        streams=n, tag=f"-t{i}")
-                                except Exception as e:  # collected below
+                                except Exception as e:  # noqa: BLE001  # collected below
                                     res[i] = e
                             th = [threading.Thread(target=go, args=(i,)) for i in range(ntun)]
                             for t in th:
@@ -1286,12 +1333,12 @@ def h_ipsec(rig: Rig, rows: List[Row]) -> None:
 
 
 # ---- W7 ad hoc software features (hw=P: S1 is the CPU path with FDO armed)
-def tunnel_flow(rig: Rig, rows: List[Row], dst_ip: str, bind: str = G1_4) -> None:
+def tunnel_flow(rig: Rig, rows: list[Row], dst_ip: str, bind: str = G1_4) -> None:
     for r in rows:
         flow(rig, r, "g1", "g2", dst_ip, bind=bind, prove=False)
 
 
-def h_nat64(rig: Rig, rows: List[Row]) -> None:
+def h_nat64(rig: Rig, rows: list[Row]) -> None:
     if not rig.ok("dut", "test -d /opt/vyatta/share/vyatta-cfg/templates/nat64 && command -v jool >/dev/null"):
         raise Abort("unsupported: no NAT64 translator (jool) in this image")
     with rig.scope():
@@ -1303,7 +1350,7 @@ def h_nat64(rig: Rig, rows: List[Row]) -> None:
         tunnel_flow(rig, rows, "64:ff9b::a63:271", bind=G1_6)
 
 
-def h_nptv6(rig: Rig, rows: List[Row]) -> None:
+def h_nptv6(rig: Rig, rows: list[Row]) -> None:
     with rig.scope():
         rig.free_name("nat66 source rule 91")
         rig.vyos(["set nat66 source rule 91 outbound-interface name eth4",
@@ -1313,7 +1360,7 @@ def h_nptv6(rig: Rig, rows: List[Row]) -> None:
         tunnel_flow(rig, rows, G2_6, bind=G1_6)
 
 
-def h_tunnel(rig: Rig, rows: List[Row]) -> None:
+def h_tunnel(rig: Rig, rows: list[Row]) -> None:
     """gre, sit, vxlan, l2tp: DUT eth4 <-> dell2 tunnel; dell1 sends to dell2's tunnel address."""
     for feat, grp in itertools.groupby(rows, key=lambda r: r.feature):
         grp = list(grp)
@@ -1372,7 +1419,7 @@ def h_tunnel(rig: Rig, rows: List[Row]) -> None:
             tunnel_flow(rig, grp, dst, bind=src)
 
 
-def h_openvpn(rig: Rig, rows: List[Row]) -> None:
+def h_openvpn(rig: Rig, rows: list[Row]) -> None:
     """M117-122: site-to-site OpenVPN over UDP, TLS (DCO needs TLS); DUT passive, dell2 active."""
     rig.require_tool("g2", "openvpn")
     for dco, grp in itertools.groupby(rows, key=lambda r: "DCO" in r.category):
@@ -1387,7 +1434,7 @@ def h_openvpn(rig: Rig, rows: List[Row]) -> None:
                    "ec_paramgen_curve:prime256v1 -nodes -subj /CN=fb$n -keyout $n.key -out $n.csr 2>/dev/null && "
                    "openssl x509 -req -in $n.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -out $n.crt "
                    "2>/dev/null && openssl pkcs8 -topk8 -nocrypt -in $n.key -out $n.p8; done", undo=f"rm -rf {d}")
-            body = lambda f: "" if rig.dry else "".join(
+            body = lambda f, d=d: "" if rig.dry else "".join(
                 ln for ln in rig.run("g2", f"cat {d}/{f}").splitlines() if not ln.startswith("-----"))
             rig.free_name("interfaces openvpn vtun91")
             rig.free_name("pki ca FBCA")
@@ -1422,7 +1469,7 @@ def h_openvpn(rig: Rig, rows: List[Row]) -> None:
             tunnel_flow(rig, grp, "10.99.91.2")
 
 
-def h_suricata(rig: Rig, rows: List[Row]) -> None:
+def h_suricata(rig: Rig, rows: list[Row]) -> None:
     """M151-169: VyOS Suricata (IDS on eth3/eth4). M152 is the IDS-off baseline; IPS (inline) is not offered."""
     ips = [r for r in rows if "IPS" in r.category]
     for r in ips:
@@ -1452,7 +1499,7 @@ def h_suricata(rig: Rig, rows: List[Row]) -> None:
             flow(rig, r, "g1", "g2", G2_4, bind=G1_4, prove=False)
 
 
-def h_dns(rig: Rig, rows: List[Row]) -> None:
+def h_dns(rig: Rig, rows: list[Row]) -> None:
     """M170: DNS forwarding (PowerDNS recursor in VyOS) answering an authoritative test zone; dnsperf on dell1."""
     rig.require_tool("g1", "dnsperf")
     with rig.scope():
@@ -1464,7 +1511,7 @@ def h_dns(rig: Rig, rows: List[Row]) -> None:
                  ["delete service dns forwarding"])
         rig.do("g1", "printf 'www.fb.test A\\n%.0s' $(seq 1 1000) > /tmp/fb-dns.txt", undo="rm -f /tmp/fb-dns.txt")
         for r in rows:
-            def one(rep: int, r: Row = r) -> Tuple[Optional[float], Optional[Proof], str]:
+            def one(rep: int, r: Row = r) -> tuple[float | None, Proof | None, str]:
                 out = rig.run("g1", f"dnsperf -s {D3_4} -d /tmp/fb-dns.txt -l {DUR} -c 64 -Q 500000 -T 4",
                               timeout=DUR + 60, check=False)
                 raw = f"raw/{r.id}-{rig.mode}-r{rep}.dnsperf.txt"
@@ -1473,7 +1520,7 @@ def h_dns(rig: Rig, rows: List[Row]) -> None:
             reps(rig, r, one)
 
 
-def h_mcast(rig: Rig, rows: List[Row]) -> None:
+def h_mcast(rig: Rig, rows: list[Row]) -> None:
     """M304-306: PIM-SM on eth3/eth4 (RP = DUT), iperf2 UDP to 239.1.1.1; value = receiver Gbit/s."""
     for w in ("g1", "g2"):
         if not rig.ok(w, "iperf -v 2>&1 | grep -q 'iperf version 2'"):
@@ -1484,7 +1531,7 @@ def h_mcast(rig: Rig, rows: List[Row]) -> None:
                   "set protocols pim interface eth3 igmp", "set protocols pim interface eth4 igmp",
                   f"set protocols pim rp address {D3_4} group 239.0.0.0/8"], ["delete protocols pim"])
         for r in rows:
-            def one(rep: int, r: Row = r) -> Tuple[Optional[float], Optional[Proof], str]:
+            def one(rep: int, r: Row = r) -> tuple[float | None, Proof | None, str]:
                 pairs = {"up": [("g1", G1_4, "g2", G2_4, "239.1.1.1")],
                          "down": [("g2", G2_4, "g1", G1_4, "239.1.1.2")]}
                 use = pairs["up"] + pairs["down"] if r.direction == "bidir" else pairs[r.direction]
@@ -1510,7 +1557,7 @@ BOND_PORTS = ("eth1", "eth2")  # dut1 eth1/eth2 <-> dut2 eth1/eth2, 1G copper
 BOND_SRC, BOND_DST = "10.99.61.112", "10.99.62.113"  # fresh prefixes: dut2 mirrors dut1's 10.99.x.185 plan
 
 
-def h_bond(rig: Rig, rows: List[Row]) -> None:
+def h_bond(rig: Rig, rows: list[Row]) -> None:
     """M253-257: 802.3ad bond91 over the dut1<->dut2 eth1/eth2 1G pair, routed end to end:
     dell1 (10.99.61.112) -> dut1 eth3 -> bond91 -> dut2 -> dut2 eth4 -> dell2 netns n106 (10.99.62.113).
     dut1 is the device under test (mode, ehash proof); dut2 is a transit peer and is only touched with
@@ -1567,7 +1614,7 @@ def h_bond(rig: Rig, rows: List[Row]) -> None:
         time.sleep(0 if rig.dry else 1)
         for r in rows:
             if r.feature == "bond-failover":
-                def one_f(rep: int, r: Row = r) -> Tuple[Optional[float], Optional[Proof], str]:
+                def one_f(rep: int, r: Row = r) -> tuple[float | None, Proof | None, str]:
                     victim = BOND_PORTS[rep % 2]
                     probe = Ehash(rig, r, rep) if r.proof == "ehash" else None
                     t = threading.Timer(12, lambda: rig.run("dut", f"sudo ip link set {victim} down"))
@@ -1588,8 +1635,8 @@ def h_bond(rig: Rig, rows: List[Row]) -> None:
                     return gap_ms(data), pr, raw
                 reps(rig, r, one_f)
             elif "per link" in r.flow.lower():
-                def one_l(rep: int, r: Row = r) -> Tuple[Optional[float], Optional[Proof], str]:
-                    def tx() -> List[int]:
+                def one_l(rep: int, r: Row = r) -> tuple[float | None, Proof | None, str]:
+                    def tx() -> list[int]:
                         return [int(rig.run("dut", f"cat /sys/class/net/{p}/statistics/tx_bytes").strip() or 0)
                                 for p in BOND_PORTS]
                     probe = Ehash(rig, r, rep) if r.proof == "ehash" else None
@@ -1626,13 +1673,13 @@ QUICK_REASON = {
 RSS_FAIL = "generator X710 RSS check failed"
 
 
-def quick_cell(r: Row) -> Tuple[str, bool]:
+def quick_cell(r: Row) -> tuple[str, bool]:
     up, down, both = QUICK_CELLS[QUICK_TYPE[r.feature]]
     fam = "6" if r.v6 or r.feature == "nat66" else "4"
     return {"up": up, "down": down, "bidir": both}[r.direction].format(f=fam), r.direction == "bidir"
 
 
-def h_quick(rig: Rig, rows: List[Row]) -> None:
+def h_quick(rig: Rig, rows: list[Row]) -> None:
     """Port-to-port rows (routed, NAT44/66, port forward, VLAN, PPPoE): one bin/testrig-offload-quick.sh cell per
     rep with the row's stream count and direction, on a private iperf3 port pair. The quick harness sets up and
     clears its own NAT rules and samples fe_ehash_stats; its hw_ratio is the ehash proof."""
@@ -1656,8 +1703,8 @@ def h_quick(rig: Rig, rows: List[Row]) -> None:
         if rig.dry:
             print("    [local] " + " ".join(f"{k}={v}" for k, v in knobs.items()) + f" {script.name} {cell}")
 
-        def one(rep: int, r: Row = r, cell: str = cell, knobs: Dict[str, str] = knobs
-                ) -> Tuple[Optional[float], Optional[Proof], str]:
+        def one(rep: int, r: Row = r, cell: str = cell, knobs: dict[str, str] = knobs
+                ) -> tuple[float | None, Proof | None, str]:
             tag = f"{r.id}-{rig.mode}-r{rep}"
             out = rig.out / "raw" / f"{tag}.quick.csv"
             env = dict(os.environ, **knobs, OUT=str(out), J=str(rig.out / "raw" / f"{tag}.quick"),
@@ -1665,7 +1712,7 @@ def h_quick(rig: Rig, rows: List[Row]) -> None:
             rig.log(f"[local] {' '.join(f'{k}={v}' for k, v in knobs.items())} {script} {cell}")
             try:
                 p = subprocess.run([str(script), cell], env=env, capture_output=True, text=True,
-                                   stdin=subprocess.DEVNULL, timeout=DUR + 300)
+                                   stdin=subprocess.DEVNULL, timeout=DUR + 300, check=False)
             except subprocess.TimeoutExpired as e:
                 raise MeasureError(f"{script.name} {cell} timed out") from e
             (rig.out / "raw" / f"{tag}.quick.log").write_text(p.stdout + p.stderr)
@@ -1699,7 +1746,7 @@ FEATURE_HANDLER = {
     "gre": "tunnel", "sit": "tunnel", "vxlan": "tunnel", "l2tp": "tunnel", "mcast": "mcast",
     "bond": "bond", "bond-failover": "bond",
 }
-HANDLERS: Dict[str, Callable[[Rig, List[Row]], None]] = {
+HANDLERS: dict[str, Callable[[Rig, list[Row]], None]] = {
     "routed": h_routed, "udp-frag": h_udp_frag, "bridge": h_bridge, "irb": h_irb, "bridge-pppoe": h_bridge_pppoe,
     "qinq": h_qinq, "ipfix": h_ipfix, "hw-frag": h_hwfrag, "acl": h_acl, "ceetm": h_ceetm, "cps": h_cps,
     "host": h_host, "wgfp": h_wgfp, "ipsec": h_ipsec, "nat64": h_nat64, "nptv6": h_nptv6, "openvpn": h_openvpn,
@@ -1728,7 +1775,7 @@ def cmd_run(rows_file: Path, dry: bool) -> int:
         raise SystemExit(128 + signum)
     signal.signal(signal.SIGTERM, term)
     rc = 0
-    groups: Dict[str, List[Row]] = {}
+    groups: dict[str, list[Row]] = {}
     for r in rows:
         groups.setdefault(handler_key(r), []).append(r)
     print(f"{channel} {mode}: {len(rows)} rows in {len(groups)} handler groups -> {outdir}/cells.csv", flush=True)
@@ -1760,6 +1807,20 @@ def cmd_run(rows_file: Path, dry: bool) -> int:
     finally:
         rig.unwind(0)
     return rc
+
+
+def iperf_cmd(dst_ip: str, port: int, n: int, dur: int, direction: str, *, bind: str = "", udp_len: int = 0,
+              rate_mbit: int = 0, interval: str = "1") -> str:
+    """iperf3 client command; TCP always names testrig_iperf's congestion control."""
+    flags = {"up": "", "down": " -R", "bidir": " --bidir"}[direction]
+    if udp_len:
+        flags += f" -u -l {udp_len} -b {max(1, (rate_mbit or UDP_RATE_MBIT) // n)}M"
+    else:
+        cc = testrig_iperf.congestion_arg(n)
+        flags += " -Z" + (f" {cc}" if cc else "")
+    b = f" -B {bind}" if bind else ""
+    return (f"timeout --signal=TERM --kill-after=5s {dur + 30}s iperf3 -c {dst_ip}{b} -p {port} -P {n} "
+            f"-t {dur} -i {interval}{flags} -J")
 
 
 def self_test() -> int:
@@ -1826,6 +1887,9 @@ def self_test() -> int:
                  Proof(True, True, "ceetm", "raw/t"))[0] == "PASS"
     assert set(FEATURE_HANDLER.values()) <= set(HANDLERS)
     assert quick_cell(mk(feature="nat66", flow="Down · 1 stream")) == ("nat-v6-rev", False)
+    assert " -Z -C cubic -J" in iperf_cmd("10.0.0.1", 5201, 1, 30, "down")
+    assert " -R -Z -C bbr -J" in iperf_cmd("10.0.0.1", 5201, 8, 30, "down")
+    assert " -C " not in iperf_cmd("10.0.0.1", 5201, 1, 30, "up", udp_len=64)
     assert quick_cell(mk(feature="dnat", flow="Both", category="Port forward IPv6")) == ("portfwd-down-v6", True)
     assert quick_cell(mk(feature="vlan-port", flow="Down")) == ("portvlan-v4", False)
     assert quick_cell(mk(feature="pppoe", flow="Up · 4 streams")) == ("pppoe-up-v4", False)
@@ -1844,7 +1908,7 @@ def self_test() -> int:
     return 0
 
 
-def main(argv: List[str]) -> int:
+def main(argv: list[str]) -> int:
     import argparse
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)

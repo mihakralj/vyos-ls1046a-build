@@ -18,7 +18,6 @@ from typing import Any
 
 from ci_download_artifact import download_artifact
 
-
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR = ROOT / "bin/ci-validate-release-candidates.py"
 STAMP_RE = re.compile(r"^\d{4}\.\d{2}\.\d{2}-\d{4}$")
@@ -34,6 +33,7 @@ ARTIFACT_SUFFIXES = (
     ".packages.txt",
     ".modules.txt",
     ".dpkg-status",
+    ".spdx.json",
 )
 
 

@@ -1,12 +1,11 @@
-#!/usr/bin/env python3
 """Host checks for F-352 reserved punt-policer profile ownership."""
 
 import ast
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 try:
     import pytest
@@ -32,7 +31,7 @@ def check_reserved_profile_range_and_pcd_api_contract():
     match = re.search(
         r"static bool plcr_profile_id_reserved\(u8 profile_id\)\s*\{.*?\n\}",
         fixup.replace(r"\t", "\t"),
-        re.S,
+        re.DOTALL,
     )
     assert match, "reserved-profile predicate is missing"
 
@@ -118,6 +117,13 @@ def check_generated_sources(root: Path):
             < disarm.index("fman_pcd_fe_retire_punt(")
             < disarm.index("keygen_bind_port_to_schemes(keygen, (u8)i, false)",
                            disarm.index("fman_pcd_fe_retire_punt(")))
+    # A single BSY zero on an enabled port is no drain proof: retirement needs a
+    # completed SYNC issued after the port is verified detached.
+    for source in (pcd, kg):
+        assert "fman_port_wait_rx_idle" not in source
+    retire = pcd.split("int fman_pcd_fe_retire_punt(", 1)[1].split("\n}", 1)[0]
+    assert (retire.index("err = fman_pcd_fe_teardown_sync(pcd);")
+            < retire.index("fman_pcd_plcr_destroy_punt("))
     release = pcd.split("void fman_pcd_release(", 1)[1].split("\n}", 1)[0]
     drain = release.index("err = fman_pcd_fe_port_drain(pcd);")
     drain_failure = release.index("if (err) {", drain)
@@ -146,7 +152,7 @@ def check_fman_release_lifecycle(root: Path):
 
     caller_sites = []
     for source in (root / "drivers").rglob("*.c"):
-        text = re.sub(r"/\*.*?\*/|//[^\n]*", "", source.read_text(), flags=re.S)
+        text = re.sub(r"/\*.*?\*/|//[^\n]*", "", source.read_text(), flags=re.DOTALL)
         caller_sites.extend(
             source.relative_to(root).as_posix()
             for _ in re.finditer(r"\bfman_pcd_release\s*\(", text)
@@ -238,6 +244,7 @@ def test_fman_release_lifecycle_invariant_is_applied(tmp_path):
         cwd=tmp_path,
         capture_output=True,
         text=True,
+        check=False,
     )
     assert rejected.returncode != 0
     assert "PCD devres action must follow PCD initialization" in rejected.stdout
@@ -250,7 +257,7 @@ def check_fdo_integration():
     enable_setter = re.search(
         r"static int fdo_punt_rate_enable_set\(.*?^\}",
         fdo_hw,
-        re.S | re.M,
+        re.DOTALL | re.MULTILINE,
     )
     assert enable_setter
     assert "if (requested)\n\t\treturn -EOPNOTSUPP;" in enable_setter.group(0)

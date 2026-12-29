@@ -25,6 +25,7 @@ dependency setup, safe invocation and existing image/TFTP tools.
 | [requirements.txt](requirements.txt) | Pinned Python dependencies |
 | [_harness_tests.py](_harness_tests.py) | Host-only adapter regressions; run explicitly |
 | [fdo_fe_orphan.py](fdo_fe_orphan.py) | Host FE ownership and G3 failed-delete regressions; run explicitly |
+| [fman_port_recover_offset.py](fman_port_recover_offset.py) | Host W4-2 FE workspace recovery fault injection (F-356: ownership, applicability, F-274 busy, barrier, readback, D3 injection) |
 
 ## Coverage Boundaries
 
@@ -54,6 +55,12 @@ policy sweep and FE owner-retention code with a mocked FMan delete. The
 timeout case must report `UNRESOLVED`, preserve the owner and refuse
 re-admission after another flush. The clean control must report `RETIRED`.
 This does not test wire containment, restart persistence or silicon faults.
+
+The `readmit` case covers the opt-in W4-3 `fe_orphan_readmit` retry: a
+quarantined key is released only when its retried delete settles (`0`,
+`-ENOENT`, `-ESTALE`), a timeout or latched INV0 keeps it held, and an
+emergency slot is never readmitted. It does not prove DDR-walker
+quiescence after a natural SYNC timeout.
 
 Changing a DUT address is not a backend port. In particular, `/proc/cdx_flowtable`,
 native generation cookies, CDX ioctl layouts and allocator fault controls have

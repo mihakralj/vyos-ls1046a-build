@@ -38,10 +38,17 @@ grep -qF "+                        xdp_api_params['mode'] = 'zero-copy'" data/vy
 echo "=== [4/6] Python syntax check on CI & board tooling ==="
 python3 -m py_compile \
   bin/ci-verify-iso-manifest.py \
+  bin/ci_vpn_packages.py \
   bin/qualify-iso.py \
   board/scripts/fdo-ipfix-exporter.py \
   data/vyos-1x-files/python/vyos/fdo_inspection_guard.py \
-  data/vyos-1x-files/python/vyos/frontier_capability.py
+  data/vyos-1x-files/python/vyos/frontier_capability.py \
+  data/vyos-1x-files/python/vyos/headscale.py \
+  data/vyos-1x-files/python/vyos/tailscale.py \
+  data/vyos-1x-files/src/conf_mode/vpn_headscale.py \
+  data/vyos-1x-files/src/conf_mode/vpn_tailscale.py \
+  data/vyos-1x-files/src/op_mode/headscale.py \
+  data/vyos-1x-files/src/op_mode/tailscale.py
 
 echo "=== [5/6] Shell syntax check on CI pipeline scripts ==="
 for sh in \
@@ -66,6 +73,9 @@ done
 echo "=== [6/6] Host pytest suite (Milestone 1 gates, fan config, harness) ==="
 pytest -p pytester -q --noconftest \
   tests/test_milestone1_gates.py \
+  tests/test_vpn_packages.py \
+  tests/vpn_headscale.py \
+  tests/vpn_tailscale.py \
   tests/fan_configuration.py \
   tests/show_hardware_fan.py \
   tests/vpp_fdo_mutex.py \

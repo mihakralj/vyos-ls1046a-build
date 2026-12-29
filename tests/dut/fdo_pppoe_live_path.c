@@ -90,6 +90,7 @@ struct fdo_flow_key {
 	u32 nh_ifindex;
 	u8 nh_ip[16];
 	u8 nh_family;
+	u8 tnl_type, tnl_hdr_len, tnl_hdr[40];
 	u16 nat_sport, nat_dport, egress_mtu, vlan_ingress_vid;
 	u16 vlan_push_tci, vlan_push_tpid, vlan_push_tci2, vlan_push_tpid2;
 	u16 pppoe_push_sid, in_xfrm_tag;
@@ -130,6 +131,7 @@ struct fman_pcd_fe_flow_action {
 	u32 enq_off, tx_fqid;
 	u64 owner_token;
 	bool dscp_fq_map, dscp_pcp_map, sec_police;
+	u8 dscp_pcp_port;
 };
 
 enum fdo_hw_dir { FDO_HW_DIR_FWD };
@@ -256,14 +258,23 @@ fdo_find_push_vlan_dev_rcu(struct net_device *base, const struct fdo_flow_key *k
 	return NULL;
 }
 static bool fdo_vlan_port_dscp_pcp_homogeneous(const struct net_device *phys,
-					       const struct net_device *egress,
-					       bool *has_map)
+					       const struct net_device *egress)
 {
 	(void)phys; (void)egress;
-	*has_map = false;
 	return true;
 }
 static void fdo_fallback_inc(int reason) { (void)reason; }
+static int fdo_dscp_pcp_decide(bool homogeneous, int port_state)
+{
+	(void)homogeneous;
+	return port_state;
+}
+static struct fman *fdo_hw_get_fman(void) { return &fm; }
+static int fman_pcd_dscp_pcp_port_state(struct fman *owner, u8 port)
+{
+	(void)owner; (void)port;
+	return 0;	/* no DSCP->PCP map owner */
+}
 static bool fdo_hw_sec_plcr_get(u8 *pp_no) { (void)pp_no; return false; }
 static u64 xfrm_fwd_policy_epoch(void) { return 1; }
 static bool fdo_xfrm_id_live(u64 id) { return true; }

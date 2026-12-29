@@ -30,6 +30,13 @@ fi
 
 cd "${GITHUB_WORKSPACE:-.}/vyos-build"
 
+vpn_specs=$(python3 "$GITHUB_WORKSPACE/bin/ci_vpn_packages.py" apt-specs packages)
+vpn_args=()
+read -r -a vpn_packages <<< "$vpn_specs"
+for spec in "${vpn_packages[@]}"; do
+  vpn_args+=(--custom-package "$spec")
+done
+
 ### Pre-flight: verify custom kernel is present (defense-in-depth)
 # FDO (rewrite-in-progress): the legacy ASK-consume path
 # (ASK_KERNEL_TAG → data/live-build-config/packages.chroot/) was removed
@@ -116,6 +123,7 @@ rm -f build/config/packages.chroot/*.deb data/live-build-config/packages.chroot/
   --debian-security-mirror "$DEBIAN_SECURITY_MIRROR" \
   --version "$BUILD_VERSION" \
   --vyos-mirror "$VYOS_MIRROR" \
+  "${vpn_args[@]}" \
   --custom-package accel-ppp-ng \
   --custom-package jool \
   --custom-package nat-rtsp \

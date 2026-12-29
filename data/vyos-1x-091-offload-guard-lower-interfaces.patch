@@ -1,0 +1,205 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS maintainers <maintainers@vyos.io>
+Subject: [PATCH] offload: apply the inspection guards below bridges, bonds and PPPoE
+
+The guards mapped br0.10 only to br0 and pppoe0 to nothing, so Suricata,
+NFQUEUE and NetFlow on them committed over an offloaded port. Pass the
+guards every stacked interface type, check PPPoE sessions, and check the
+queue guard in interfaces_ethernet.py, which arms the port before the
+dependent firewall.py can refuse the commit.
+---
+diff --git a/src/conf_mode/firewall.py b/src/conf_mode/firewall.py
+index b68068e35..ca7823945 100644
+--- a/src/conf_mode/firewall.py
++++ b/src/conf_mode/firewall.py
+@@ -19,6 +19,7 @@
+ 
+ from sys import exit
+ from vyos.fdo_inspection_guard import (
++    get_lower_topology,
+     verify_queue_offload_guard,
+     verify_suricata_offload_guard,
+ )
+@@ -237,12 +238,7 @@ def get_config(config=None):
+         get_first_key=True,
+         no_tag_node_value_mangle=True,
+     ) or {}
+-    firewall['_g7_bridges'] = conf.get_config_dict(
+-        ['interfaces', 'bridge'],
+-        key_mangling=('-', '_'),
+-        get_first_key=True,
+-        no_tag_node_value_mangle=True,
+-    ) or {}
++    firewall['_g7_bridges'] = get_lower_topology(conf)
+ 
+     return firewall
+ 
+diff --git a/src/conf_mode/interfaces_bridge.py b/src/conf_mode/interfaces_bridge.py
+index 53d32a0ee..ace477635 100644
+--- a/src/conf_mode/interfaces_bridge.py
++++ b/src/conf_mode/interfaces_bridge.py
+@@ -15,6 +15,7 @@
+ from sys import exit
+ 
+ from vyos.fdo_inspection_guard import (
++    get_lower_topology,
+     verify_queue_offload_guard,
+     verify_suricata_offload_guard,
+ )
+@@ -153,12 +154,7 @@ def get_config(config=None):
+         get_first_key=True,
+         no_tag_node_value_mangle=True,
+     ) or {}
+-    bridge['_g7_bridges'] = conf.get_config_dict(
+-        ['interfaces', 'bridge'],
+-        key_mangling=('-', '_'),
+-        get_first_key=True,
+-        no_tag_node_value_mangle=True,
+-    ) or {}
++    bridge['_g7_bridges'] = get_lower_topology(conf)
+     bridge['_g7_firewall'] = conf.get_config_dict(
+         ['firewall'],
+         key_mangling=('-', '_'),
+diff --git a/src/conf_mode/interfaces_ethernet.py b/src/conf_mode/interfaces_ethernet.py
+index ef58bdab5..d855ec426 100644
+--- a/src/conf_mode/interfaces_ethernet.py
++++ b/src/conf_mode/interfaces_ethernet.py
+@@ -16,6 +16,8 @@
+ 
+ from sys import exit
+ 
++from vyos.fdo_inspection_guard import get_lower_topology
++from vyos.fdo_inspection_guard import verify_queue_offload_guard
+ from vyos.fdo_inspection_guard import verify_suricata_offload_guard
+ from vyos.base import Warning
+ from vyos.config import Config
+@@ -289,12 +291,7 @@ def get_config(config=None):
+         get_first_key=True,
+         no_tag_node_value_mangle=True,
+     ) or {}
+-    ethernet['_g7_bridges'] = conf.get_config_dict(
+-        ['interfaces', 'bridge'],
+-        key_mangling=('-', '_'),
+-        get_first_key=True,
+-        no_tag_node_value_mangle=True,
+-    ) or {}
++    ethernet['_g7_bridges'] = get_lower_topology(conf)
+     ethernet['_g7_firewall'] = conf.get_config_dict(
+         ['firewall'],
+         key_mangling=('-', '_'),
+@@ -486,6 +483,13 @@ def verify_offload(ethernet: dict, ethtool: Ethtool):
+                 firewall=ethernet.get('_g7_firewall'),
+                 bridges=ethernet.get('_g7_bridges'),
+             )
++            # firewall.py runs after this script has armed the port: refuse
++            # here, before apply().
++            verify_queue_offload_guard(
++                ethernet.get('_g7_firewall'),
++                ethernet=ethernet.get('_g7_ethernet') or {ifname: ethernet},
++                bridges=ethernet.get('_g7_bridges'),
++            )
+         # All five DPAA ports can offload (kernel admits eth0=0x0c too). eth0
+         # is management by convention; offloading it is the operator's choice.
+         if ifname not in ('eth0', 'eth1', 'eth2', 'eth3', 'eth4'):
+diff --git a/src/conf_mode/interfaces_pppoe.py b/src/conf_mode/interfaces_pppoe.py
+index 7cc59406f..f290d2bbb 100644
+--- a/src/conf_mode/interfaces_pppoe.py
++++ b/src/conf_mode/interfaces_pppoe.py
+@@ -17,6 +17,10 @@
+ from sys import exit
+ 
+ from vyos.config import Config
++from vyos.fdo_inspection_guard import get_guard_config
++from vyos.fdo_inspection_guard import get_lower_topology
++from vyos.fdo_inspection_guard import verify_queue_offload_guard
++from vyos.fdo_inspection_guard import verify_suricata_offload_guard
+ from vyos.configdict import get_interface_dict
+ from vyos.configdict import is_node_changed
+ from vyos.configdict import is_vrf_changed
+@@ -77,6 +81,12 @@ def get_config(config=None):
+     if is_vrf_changed(conf, ifname):
+         set_dependents('firewall', conf)
+ 
++    if 'deleted' not in pppoe:
++        pppoe['_g7_suricata'] = get_guard_config(conf, ['service', 'suricata'])
++        pppoe['_g7_ethernet'] = get_guard_config(conf, ['interfaces', 'ethernet'])
++        pppoe['_g7_firewall'] = get_guard_config(conf, ['firewall'])
++        pppoe['_g7_topology'] = get_lower_topology(conf)
++
+     return pppoe
+ 
+ def verify(pppoe):
+@@ -90,6 +100,21 @@ def verify(pppoe):
+     verify_mtu_ipv6(pppoe)
+     verify_mirror_redirect(pppoe)
+ 
++    # The session may cover an offloaded port that an inspection rule on
++    # pppoeN did not reach before.
++    if 'disable' not in pppoe:
++        verify_suricata_offload_guard(
++            pppoe.get('_g7_suricata'),
++            ethernet=pppoe.get('_g7_ethernet'),
++            firewall=pppoe.get('_g7_firewall'),
++            bridges=pppoe.get('_g7_topology'),
++        )
++        verify_queue_offload_guard(
++            pppoe.get('_g7_firewall'),
++            ethernet=pppoe.get('_g7_ethernet'),
++            bridges=pppoe.get('_g7_topology'),
++        )
++
+     if {'connect_on_demand', 'vrf'} <= set(pppoe):
+         raise ConfigError('On-demand dialing and VRF cannot be used at the same time')
+ 
+diff --git a/src/conf_mode/service_suricata.py b/src/conf_mode/service_suricata.py
+index 98c61bb95..b5bb10f32 100644
+--- a/src/conf_mode/service_suricata.py
++++ b/src/conf_mode/service_suricata.py
+@@ -16,6 +16,7 @@
+ 
+ from sys import exit
+ 
++from vyos.fdo_inspection_guard import get_lower_topology
+ from vyos.fdo_inspection_guard import verify_suricata_offload_guard
+ from vyos.base import Warning
+ from vyos.config import Config
+@@ -49,12 +50,7 @@ def get_config(config=None):
+         get_first_key=True,
+         no_tag_node_value_mangle=True,
+     ) or {}
+-    suricata['_g7_bridges'] = conf.get_config_dict(
+-        ['interfaces', 'bridge'],
+-        key_mangling=('-', '_'),
+-        get_first_key=True,
+-        no_tag_node_value_mangle=True,
+-    ) or {}
++    suricata['_g7_bridges'] = get_lower_topology(conf)
+     suricata['_g7_firewall'] = conf.get_config_dict(
+         ['firewall'],
+         key_mangling=('-', '_'),
+diff --git a/src/conf_mode/system_flow-accounting.py b/src/conf_mode/system_flow-accounting.py
+index a83dc2489..26029ada1 100644
+--- a/src/conf_mode/system_flow-accounting.py
++++ b/src/conf_mode/system_flow-accounting.py
+@@ -29,6 +29,7 @@
+ from vyos.utils.network import interface_exists
+ from vyos.utils.network import is_addr_assigned
+ from vyos.fdo_inspection_guard import format_netflow_offload_warning
++from vyos.fdo_inspection_guard import get_lower_topology
+ from vyos.base import Warning
+ from vyos import ConfigError
+ from vyos import airbag
+@@ -76,12 +77,7 @@ def get_config(config=None):
+         get_first_key=True,
+         no_tag_node_value_mangle=True,
+     ) or {}
+-    flow_accounting['_fdo_bridges'] = conf.get_config_dict(
+-        ['interfaces', 'bridge'],
+-        key_mangling=('-', '_'),
+-        get_first_key=True,
+-        no_tag_node_value_mangle=True,
+-    ) or {}
++    flow_accounting['_fdo_bridges'] = get_lower_topology(conf)
+     flow_accounting['_fdo_firewall'] = conf.get_config_dict(
+         ['firewall'],
+         key_mangling=('-', '_'),

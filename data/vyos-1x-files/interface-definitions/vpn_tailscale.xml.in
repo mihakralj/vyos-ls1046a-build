@@ -1,0 +1,113 @@
+<?xml version="1.0"?>
+<interfaceDefinition>
+  <node name="vpn">
+    <children>
+      <node name="tailscale" owner="${vyos_conf_scripts_dir}/vpn_tailscale.py">
+        <properties>
+          <help>Tailscale client (stock tailscaled)</help>
+          <priority>901</priority>
+        </properties>
+        <children>
+          #include <include/generic-disable-node.xml.i>
+          <leafNode name="backend">
+            <properties>
+              <help>Packet backend</help>
+              <completionHelp>
+                <list>userspace</list>
+              </completionHelp>
+              <valueHelp>
+                <format>userspace</format>
+                <description>wireguard-go with a kernel TUN interface</description>
+              </valueHelp>
+              <constraint>
+                <regex>userspace</regex>
+              </constraint>
+            </properties>
+            <defaultValue>userspace</defaultValue>
+          </leafNode>
+          <leafNode name="interface">
+            <properties>
+              <help>TUN interface name</help>
+              <valueHelp>
+                <format>tailscaleN</format>
+                <description>Tailscale TUN interface name</description>
+              </valueHelp>
+              <constraint>
+                <regex>tailscale[0-9]{1,3}</regex>
+              </constraint>
+              <constraintErrorMessage>Interface name must be tailscaleN</constraintErrorMessage>
+            </properties>
+            <defaultValue>tailscale0</defaultValue>
+          </leafNode>
+          <leafNode name="port">
+            <properties>
+              <help>UDP port for WireGuard and peer-to-peer traffic</help>
+              <valueHelp>
+                <format>u32:1-65535</format>
+                <description>Numeric IP port</description>
+              </valueHelp>
+              <constraint>
+                <validator name="numeric" argument="--range 1-65535"/>
+              </constraint>
+              <constraintErrorMessage>Port number must be in range 1 to 65535</constraintErrorMessage>
+            </properties>
+            <defaultValue>41641</defaultValue>
+          </leafNode>
+          <leafNode name="hostname">
+            <properties>
+              <help>Hostname announced to the tailnet</help>
+              <valueHelp>
+                <format>txt</format>
+                <description>Single DNS label (defaults to the system host name)</description>
+              </valueHelp>
+              <constraint>
+                <regex>[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?</regex>
+              </constraint>
+              <constraintErrorMessage>Hostname must be a single DNS label</constraintErrorMessage>
+            </properties>
+          </leafNode>
+          <leafNode name="login-server">
+            <properties>
+              <help>Coordination server URL (Tailscale SaaS or external Headscale)</help>
+              <valueHelp>
+                <format>url</format>
+                <description>https:// URL (default https://controlplane.tailscale.com)</description>
+              </valueHelp>
+              <constraint>
+                <regex>https://[^\s@?#]+</regex>
+              </constraint>
+              <constraintErrorMessage>Login server must be an https:// URL</constraintErrorMessage>
+            </properties>
+          </leafNode>
+          <leafNode name="tag">
+            <properties>
+              <help>ACL tag requested at login</help>
+              <valueHelp>
+                <format>tag:txt</format>
+                <description>Tailscale ACL tag</description>
+              </valueHelp>
+              <constraint>
+                <regex>tag:[A-Za-z][A-Za-z0-9-]{0,63}</regex>
+              </constraint>
+              <constraintErrorMessage>Tag must be tag:name</constraintErrorMessage>
+              <multi/>
+            </properties>
+          </leafNode>
+          <node name="firewall">
+            <properties>
+              <help>Tailscale packet filter options</help>
+            </properties>
+            <children>
+              <leafNode name="shields-up">
+                <properties>
+                  <help>Block all incoming connections from the tailnet</help>
+                  <valueless/>
+                </properties>
+              </leafNode>
+            </children>
+          </node>
+        </children>
+      </node>
+    </children>
+  </node>
+</interfaceDefinition>

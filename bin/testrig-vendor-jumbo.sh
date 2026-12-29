@@ -487,9 +487,9 @@ export QUICK_G1_VLAN6=$JUMBO_G1_VLAN6 QUICK_G2_VLAN6=$JUMBO_G2_VLAN6
 validate_result(){
   PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 - "$1" "$2" "$3" "$STREAMS" "$PORT" "$DUR" "$STEADY_FROM" \
     "$BR_G1_IPV4" "$BR_G2_IPV4" "$BR_G1_IPV6" "$BR_G2_IPV6" \
-    "$JUMBO_G1_VLAN4" "$JUMBO_G2_VLAN4" "$JUMBO_G1_VLAN6" "$JUMBO_G2_VLAN6" "${MEASURE_TO:-$((DUR-1))}" <<'PY'
+    "$JUMBO_G1_VLAN4" "$JUMBO_G2_VLAN4" "$JUMBO_G1_VLAN6" "$JUMBO_G2_VLAN6" "${MEASURE_TO:-$((DUR-1))}" "${IPERF_ARGS:-}" <<'PY'
 import csv, ipaddress, json, math, sys
-from testrig_iperf import measure_tcp
+from testrig_iperf import expected_congestion, measure_tcp
 csv_path, json_path, tag = sys.argv[1:4]
 streams, port, duration, steady_from = map(int, sys.argv[4:8])
 p1_4, p2_4, p1_6, p2_6, v1_4, v2_4, v1_6, v2_6 = sys.argv[8:16]
@@ -536,8 +536,10 @@ if (len(connections) != streams * (2 if bidir else 1) or
             ipaddress.ip_address(c["remote_host"]) != ipaddress.ip_address(dest) or
             c["remote_port"] != port for c in connections)):
     raise SystemExit("jumbo iperf connections do not match test endpoints")
+iperf_args = sys.argv[17] if len(sys.argv) > 17 else ""
 measured = measure_tcp(result, duration, steady_from, float(sys.argv[16]),
-                       direction="bidir" if bidir else "up", streams=streams)["gbps"]
+                       direction="bidir" if bidir else "up", streams=streams,
+                       congestion=expected_congestion(streams, iperf_args))["gbps"]
 if not math.isfinite(measured) or abs(measured - rate) > 0.001:
     raise SystemExit("jumbo CSV does not match iperf data")
 PY

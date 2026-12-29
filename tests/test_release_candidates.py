@@ -73,6 +73,25 @@ def _write_candidate(directory, channel, secret, *, kunit=False):
             text=True,
         )
 
+    spdx = {
+        "spdxVersion": "SPDX-2.3",
+        "dataLicense": "CC0-1.0",
+        "SPDXID": "SPDXRef-DOCUMENT",
+        "name": f"{stem}-{RELEASE_ID}-frontier",
+        "documentNamespace": f"https://example.invalid/{stem}.spdx.json",
+        "creationInfo": {"created": "2026-12-20T19:57:00Z", "creators": ["Tool: test"]},
+        "packages": [
+            {
+                "SPDXID": "SPDXRef-Image",
+                "name": stem,
+                "versionInfo": f"{RELEASE_ID}-frontier",
+                "checksums": [{"algorithm": "SHA256", "checksumValue": iso_sha}],
+            }
+        ],
+        "relationships": [],
+    }
+    (directory / f"{stem}.spdx.json").write_text(json.dumps(spdx))
+
     qualification = {
         "iso": {
             "filename": iso.name,
@@ -82,7 +101,7 @@ def _write_candidate(directory, channel, secret, *, kunit=False):
         "rig": "test rig",
         "boot_type": "cold",
         "gates": {
-            gate: {"status": "PASS", "summary": "passed"}
+            gate: {"status": "PASS", "command": "run", "summary": "passed", "evidence_ref": "log"}
             for gate in (
                 "fdo-check",
                 "offload-quick",
@@ -93,7 +112,7 @@ def _write_candidate(directory, channel, secret, *, kunit=False):
                 "G1-lead-gate",
             )
         },
-        "a5_smoketests": {"failed_unreviewed": [], "expected_failures": []},
+        "a5_smoketests": {"passed": 1, "failed_unreviewed": [], "expected_failures": []},
     }
     qualification_path = directory.parent / f"{channel}-qualification.json"
     qualification_path.write_text(json.dumps(qualification))
@@ -717,6 +736,25 @@ def test_paired_candidates_reject_unreadable_checksum(
     assert "ISO checksum: cannot read" in result.stderr
 
 
+def test_paired_candidates_reject_missing_or_mismatched_spdx_sbom(
+    tmp_path, signing_key, monkeypatch, capsys
+):
+    pair = _candidate_pair(tmp_path, signing_key)
+    spdx_path = pair[0] / f"vyos-{RELEASE_ID}-rolling-arm64.spdx.json"
+    spdx = json.loads(spdx_path.read_text(encoding="utf-8"))
+    spdx["packages"][0]["checksums"][0]["checksumValue"] = "0" * 64
+    spdx_path.write_text(json.dumps(spdx), encoding="utf-8")
+
+    result = _validate(*pair, monkeypatch, capsys)
+    assert result.returncode != 0
+    assert "SPDX SBOM does not record matching ISO SHA-256" in result.stderr
+
+    spdx_path.unlink()
+    result = _validate(*pair, monkeypatch, capsys)
+    assert result.returncode != 0
+    assert "rolling SPDX SBOM: required regular file is missing" in result.stderr
+
+
 def test_paired_candidates_reject_missing_iso_before_hashing(
     tmp_path, signing_key, monkeypatch, capsys
 ):
@@ -767,6 +805,10 @@ def test_paired_candidates_reject_malformed_manifest_provenance(
         ("coderabbit", "incomplete", "static scan evidence failed"),
         ("gates", [], "qualification gates field must be an object"),
         ("smoke", [], "qualification A5 fields have an invalid shape"),
+        ("smoke", {"passed": 0}, "a5_smoketests.passed must be a positive count"),
+        ("smoke", {}, "a5_smoketests.passed must be a positive count"),
+        ("command", "", "Gate 'D1-sgmii' missing non-empty command"),
+        ("evidence_ref", "", "Gate 'D1-sgmii' missing non-empty evidence_ref"),
     ],
 )
 def test_paired_candidates_reject_invalid_scan_or_qualification_evidence(
@@ -788,6 +830,8 @@ def test_paired_candidates_reject_invalid_scan_or_qualification_evidence(
         qualification = json.loads(qualification_path.read_text(encoding="utf-8"))
         if target == "gates":
             qualification["gates"] = value
+        elif target in {"command", "evidence_ref"}:
+            qualification["gates"]["D1-sgmii"][target] = value
         else:
             qualification["a5_smoketests"] = value
         qualification_path.write_text(json.dumps(qualification), encoding="utf-8")

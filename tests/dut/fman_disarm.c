@@ -203,7 +203,7 @@ static int fman_pcd_fe_begin_disarm_punt_fence(struct fman_pcd *pcd,
 #endif
 
 #ifdef FMAN_F352
-static int fman_pcd_fe_retire_punt(struct fman_pcd *pcd, u8 port, struct fman_port *rxport)
+static int fman_pcd_fe_retire_punt(struct fman_pcd *pcd, u8 port)
 {
 	return 0;
 }

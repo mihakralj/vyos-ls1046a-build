@@ -1,6 +1,8 @@
 """Host regression tests for Priority 2 (T1b/T1f) and Priority 3 (P3.4/WGFP revoke) in fdo.ko."""
 
+import re
 from pathlib import Path
+
 import pytest
 
 pytestmark = pytest.mark.host
@@ -170,3 +172,20 @@ def test_bridge_runner_per_phase_pcd_snapshot_and_muram_check():
     assert loop.index('"$HERE/testrig-fdo-9k.sh" up') < loop.index("pcd-snapshot capture")
     assert loop.index("pcd-snapshot diff") < loop.index('"$HERE/testrig-fdo-9k.sh" down')
     assert "PCD_SNAP_FAILED=1" in loop
+
+
+def test_unregister_rebroadcast_waits_for_multicast_roots():
+    """A retained netdev is released only after every root feeding its TX FQ is gone."""
+    hw = (ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c").read_text()
+    event = _between(hw, "static int fdo_hw_netdev_event(", "\nstatic struct notifier_block fdo_hw_netdev_nb")
+    fast = _between(event, "Fast-path for netdev_wait_allrefs_any()", "/* First unregister pass:")
+    quiesce = fast.index("mrc = fdo_mc_dev_quiesce(")
+    # Lock order is fdo_mc_hw_mutex -> h->lock, so h->lock is dropped around it.
+    assert fast.index("mutex_unlock(&h->lock);") < quiesce < fast.index("mutex_lock(&h->lock);")
+    assert quiesce < fast.index("fdo_hw_offload_disengage(port_id)")
+    assert "clean = !mrc &&" in fast
+    assert len(re.findall(r"\bmrc = ", fast)) == 1
+    first = event[event.index("/* First unregister pass:"):]
+    # A failed unicast withdraw must not leave multicast copies on the port.
+    assert re.search(r";\s+mrc = fdo_mc_dev_quiesce\([^;]+;\s+frc = frc \? frc : mrc;", first)
+    assert "clean = !brc && !frc &&" in first

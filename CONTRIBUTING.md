@@ -16,10 +16,10 @@ the question before submitting the change.
 ## Getting the software and giving feedback
 
 - Download signed images from
-  [GitHub Releases](https://github.com/mihakralj/vyos-ls1046a-build/releases)
+  [GitHub Releases](https://github.com/hw-offload/vyos-ls1046a-build/releases)
   and install them with [INSTALL.md](INSTALL.md).
 - Report bugs and request features in
-  [GitHub Issues](https://github.com/mihakralj/vyos-ls1046a-build/issues).
+  [GitHub Issues](https://github.com/hw-offload/vyos-ls1046a-build/issues).
   Include the image name (`show version`), channel, board, steps to reproduce,
   and sanitized logs. Issues are public and searchable.
 - Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md),

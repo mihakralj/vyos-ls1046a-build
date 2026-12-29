@@ -34,7 +34,7 @@
 #   --pinned                Assemble using pinned versions.lock commits (offline-friendly)
 #   --skip-kconfig          Pass --skip-kconfig to assemble-sources.sh
 #   --source-ref REF        Assemble from committed git REF instead of working tree
-#   --semgrep-registry      Also run Semgrep registry packs (p/c, p/python, p/bash)
+#   --semgrep-registry      Also run Semgrep registry packs (p/c, p/python, r/bash)
 #   --coderabbit            Enable CodeRabbit CLI delta review against baseline ref
 #   --baseline-ref REF      Baseline git ref for delta review (default: auto origin/main or HEAD^1)
 #   --require-coderabbit    Fail if CodeRabbit CLI or authentication is unavailable
@@ -289,47 +289,45 @@ fi
 
 # ── 6. Run Semgrep CE across assembled trees + repo scripts ────────────
 hdr "[3/5] Running Semgrep CE (--baseline-commit verify-base)"
-run_semgrep_tree() {
-    local name="$1" dir="$2" extra_pack="$3" use_baseline="$4"
-    local out_json="$REPORT_DIR/raw/semgrep-${name}.json"
-    [[ -d "$dir" ]] || { printf '{"results":[],"errors":[]}\n' > "$out_json"; return 0; }
-
-    local -a cmd=("$SEMGREP_BIN" scan --json --quiet --config "$REPO_ROOT/.semgrep/ls1046a.yaml")
-    if [[ "$SEMGREP_REGISTRY" == "1" ]] && [[ -n "$extra_pack" ]]; then
-        cmd+=(--config "$extra_pack")
-    else
-        cmd+=(--metrics=off)
-    fi
-    if [[ "$use_baseline" == "1" ]]; then
-        cmd+=(--baseline-commit verify-base)
-    fi
-
-    echo "  scanning $name ($dir)..."
-    (
-        cd "$dir"
-        # Ensure Semgrep CE runs locally even if SEMGREP_APP_TOKEN is exported;
-        # token-authenticated cloud runs require `semgrep ci`.
-        env -u SEMGREP_APP_TOKEN "${cmd[@]}" . > "$out_json"
-    ) || true
+# Run one Semgrep pass and record its exit code; the report blocks on a pass
+# that failed or read no files.
+run_semgrep_pass() {
+    local name="$1" dir="$2" rc=0
+    shift 2
+    # Ensure Semgrep CE runs locally even if SEMGREP_APP_TOKEN is exported;
+    # token-authenticated cloud runs require `semgrep ci`.
+    (cd "$dir" && env -u SEMGREP_APP_TOKEN "$SEMGREP_BIN" scan --json --quiet "$@") \
+        > "$REPORT_DIR/raw/semgrep-${name}.json" || rc=$?
+    printf '%s\n' "$rc" > "$REPORT_DIR/raw/semgrep-${name}.rc"
 }
 
-run_semgrep_tree "linux"      "$ASSEMBLED_DIR/linux"      "p/c"      "1"
-run_semgrep_tree "vyos-1x"    "$ASSEMBLED_DIR/vyos-1x"    "p/python" "1"
-run_semgrep_tree "vyos-build" "$ASSEMBLED_DIR/vyos-build" "p/bash"   "1"
+# The repository rules and the registry packs run separately: a dead pack or a
+# slow registry rule must not stop the repository rules. Threshold 0 keeps
+# Semgrep from dropping a file after repeated rule timeouts.
+run_semgrep_tree() {
+    local name="$1" dir="$2" packs="$3" pack
+    shift 3
+    # ShellCheck covers shell style, so skip the packs' style notes.
+    local -a registry_args=(--severity WARNING --severity ERROR
+        --exclude-rule bash.lang.best-practice.useless-cat.useless-cat)
+    echo "  scanning $name ($dir)..."
+    run_semgrep_pass "$name" "$dir" --metrics=off --timeout 30 --timeout-threshold 0 \
+        --config "$REPO_ROOT/.semgrep/ls1046a.yaml" "$@"
+    if [[ "$SEMGREP_REGISTRY" == "1" ]]; then
+        for pack in $packs; do
+            registry_args+=(--config "$pack")
+        done
+        run_semgrep_pass "${name}-registry" "$dir" --timeout-threshold 0 "${registry_args[@]}" "$@"
+    fi
+}
+
+run_semgrep_tree "linux"      "$ASSEMBLED_DIR/linux"      "p/c"      --baseline-commit verify-base .
+run_semgrep_tree "vyos-1x"    "$ASSEMBLED_DIR/vyos-1x"    "p/python" --baseline-commit verify-base .
+run_semgrep_tree "vyos-build" "$ASSEMBLED_DIR/vyos-build" "r/bash"   --baseline-commit verify-base .
 
 # Also scan first-party bin/ and board/ directly in REPO_ROOT.
-echo "  scanning repo first-party scripts (bin/, board/, data/hooks/)..."
-(
-    cd "$REPO_ROOT" &&
-    sg_args=(scan --json --quiet --config "$REPO_ROOT/.semgrep/ls1046a.yaml")
-    if [[ "$SEMGREP_REGISTRY" == "1" ]]; then
-        sg_args+=(--config "p/bash" --config "p/python")
-    else
-        sg_args+=(--metrics=off)
-    fi
-    env -u SEMGREP_APP_TOKEN "$SEMGREP_BIN" "${sg_args[@]}" \
-        bin board/scripts data/hooks data/vyos-1x-files > "$REPORT_DIR/raw/semgrep-repo.json"
-) || true
+run_semgrep_tree "repo" "$REPO_ROOT" "r/bash p/python" \
+    bin board/scripts data/hooks data/vyos-1x-files
 
 # ── 7. Run VyOS config.boot & assembled XML schema sanity check ────────
 hdr "[4/5] Running VyOS config.boot & XML interface-definition sanity check"
@@ -469,8 +467,12 @@ if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
             CR_STATUS="ran"
             CR_REASON=""
             cr_auth_args=()
+            # A login uses the plan's included reviews, up to 300 files each. An
+            # API key can be billed: 3 credits per 50 files, one block per release.
+            cr_max_files=300
             if [[ -n "$CR_INLINE_KEY" ]]; then
                 cr_auth_args+=(--api-key "$CR_INLINE_KEY")
+                cr_max_files=50
             fi
             RESOLVED_BASE_REF="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("baseline_ref",""))' "$ASSEMBLED_DIR/assembly-manifest.json")"
             if [[ "$REQUIRE_CODERABBIT" -eq 1 ]] && ! git -C "$REPO_ROOT" rev-parse --verify -q "${RESOLVED_BASE_REF}^{commit}" >/dev/null 2>&1; then
@@ -478,14 +480,21 @@ if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
                 exit 1
             fi
 
-            # 8a. Review repo-level delta (rolling vs origin/main, or HEAD^1 when already merged)
+            # One review of the repo delta (rolling vs origin/main, or HEAD^1 when
+            # already merged). The repo holds every patch and overlay, so the
+            # assembled trees are not reviewed again. Never pass --use-credits.
             if [[ -n "$RESOLVED_BASE_REF" ]] && git -C "$REPO_ROOT" rev-parse --verify -q "${RESOLVED_BASE_REF}^{commit}" >/dev/null 2>&1; then
                 mbase="$(git -C "$REPO_ROOT" merge-base "$RESOLVED_BASE_REF" HEAD)"
                 if [[ "$mbase" == "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]] && git -C "$REPO_ROOT" rev-parse --verify -q 'HEAD^1^{commit}' >/dev/null 2>&1; then
                     mbase="$(git -C "$REPO_ROOT" rev-parse 'HEAD^1^{commit}')"
                 fi
                 if [[ "$mbase" != "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]]; then
-                    echo "  reviewing repo delta against ${mbase:0:12} ($RESOLVED_BASE_REF)..."
+                    cr_files="$(git -C "$REPO_ROOT" diff --name-only "$mbase" HEAD | wc -l)"
+                    if (( cr_files > cr_max_files )); then
+                        echo "ERROR: CodeRabbit review not started: ${cr_files} files changed, limit is ${cr_max_files}" >&2
+                        exit 1
+                    fi
+                    echo "  reviewing repo delta (${cr_files} files) against ${mbase:0:12} ($RESOLVED_BASE_REF)..."
                     if ! (
                         cd "$REPO_ROOT"
                         "$CR_BIN" review --agent --committed "${cr_auth_args[@]}" --base-commit "$mbase" \
@@ -495,43 +504,6 @@ if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
                     fi
                 fi
             fi
-
-            # 8b. Review assembled post-patch source deltas where verify-baseline..verify-assembled differs.
-            # Materialize a 2-commit linear branch (verify-baseline -> verify-assembled tree) so
-            # `--base-commit` always sees an ancestor commit on the current branch.
-            for tree_name in linux vyos-1x vyos-build; do
-                tdir="$ASSEMBLED_DIR/$tree_name"
-                if [[ ! -d "$tdir/.git" ]]; then
-                    [[ "$REQUIRE_CODERABBIT" -eq 0 ]] || { echo "ERROR: missing CodeRabbit tree: $tree_name" >&2; exit 1; }
-                    continue
-                fi
-                if git -C "$tdir" rev-parse --verify -q 'verify-baseline^{commit}' >/dev/null 2>&1; then
-                    if ! git -C "$tdir" diff --quiet verify-baseline..verify-assembled; then
-                        base_sha="$(git -C "$tdir" rev-parse 'verify-baseline^{commit}')"
-                        echo "  reviewing assembled $tree_name delta (${base_sha:0:12}..verify-assembled)..."
-                        : > "$REPORT_DIR/raw/coderabbit/${tree_name}.ndjson"
-                        if ! (
-                            cd "$tdir" &&
-                            git checkout -q -B assembled-cr-delta "$base_sha" &&
-                            git read-tree --reset -u verify-assembled &&
-                            git -c user.email=verify@local -c user.name=verify commit -q --allow-empty -m "assembled delta vs baseline" &&
-                            "$CR_BIN" review --agent --committed "${cr_auth_args[@]}" --base-commit "$base_sha" \
-                                > "$REPORT_DIR/raw/coderabbit/${tree_name}.ndjson" \
-                                2>"$REPORT_DIR/raw/coderabbit/${tree_name}.err"
-                        ); then
-                            printf '%s\n' '{"type":"error","status":"error","message":"CodeRabbit review or setup exited non-zero"}' >> "$REPORT_DIR/raw/coderabbit/${tree_name}.ndjson"
-                        fi
-                        if ! git -C "$tdir" checkout -q -f verify-assembled; then
-                            printf '%s\n' '{"type":"error","status":"error","message":"Failed to restore assembled tree"}' >> "$REPORT_DIR/raw/coderabbit/${tree_name}.ndjson"
-                        fi
-                    else
-                        echo "  assembled $tree_name unchanged vs baseline — skipping review"
-                    fi
-                elif [[ "$REQUIRE_CODERABBIT" -eq 1 ]]; then
-                    echo "ERROR: missing CodeRabbit baseline for $tree_name" >&2
-                    exit 1
-                fi
-            done
         fi
     fi
 else
@@ -551,7 +523,7 @@ fi
 # ── 9. Aggregate findings, attribute back to patches/fixups, emit SARIF + Markdown ──
 hdr "Generating attributed verification report & SARIF"
 EXIT_RC=0
-python3 - "$REPO_ROOT" "$ASSEMBLED_DIR" "$REPORT_DIR" "$CR_STATUS" "$CR_REASON" "$FAIL_ON_CR" <<'PY' || EXIT_RC=$?
+python3 - "$REPO_ROOT" "$ASSEMBLED_DIR" "$REPORT_DIR" "$CR_STATUS" "$CR_REASON" "$FAIL_ON_CR" "$SEMGREP_REGISTRY" <<'PY' || EXIT_RC=$?
 import json, os, pathlib, re, subprocess, sys
 
 repo_root = pathlib.Path(sys.argv[1]).resolve()
@@ -560,6 +532,7 @@ report = pathlib.Path(sys.argv[3]).resolve()
 cr_status = sys.argv[4]
 cr_reason = sys.argv[5]
 fail_on_cr = sys.argv[6]
+semgrep_registry = sys.argv[7] == "1"
 
 manifest = json.loads((assembled / "assembly-manifest.json").read_text())
 findings = []  # unified dicts: tool, severity(error|warning|info), tree, file, line, rule, message, origin_repo_path, origin_line, attribution
@@ -736,21 +709,51 @@ for fname, sev in (("ruff-fatal.json", "error"), ("ruff-audit.json", "warning"))
         loc = item.get("location") or {}
         add_finding("Ruff", sev, item.get("filename", ""), loc.get("row", 1), item.get("code", "RUFF"), item.get("message", ""))
 
-# 3. Parse Semgrep
+# 3. Parse Semgrep: repository rules, plus registry packs when requested.
+scan_notes = []
+# Host tests and bench tools run the compiler or board named in the environment.
+harness = re.compile(r"bin/(test-|testrig)[^/]*$")
 for tree_tag in ("linux", "vyos-1x", "vyos-build", "repo"):
-    sg_file = report / "raw" / f"semgrep-{tree_tag}.json"
-    if not sg_file.exists():
-        continue
     base_dir = repo_root if tree_tag == "repo" else (assembled / tree_tag)
-    sg_data = json.loads(sg_file.read_text())
-    for res in sg_data.get("results", []):
-        extra = res.get("extra") or {}
-        raw_sev = (extra.get("severity") or "WARNING").upper()
-        sev = "error" if raw_sev == "ERROR" else ("warning" if raw_sev == "WARNING" else "info")
-        fpath = str(base_dir / res.get("path", ""))
-        line = (res.get("start") or {}).get("line", 1)
-        check_id = res.get("check_id", "semgrep").split(".")[-1]
-        add_finding("Semgrep", sev, fpath, line, check_id, extra.get("message", ""))
+    for suffix in ("", "-registry") if semgrep_registry else ("",):
+        name = tree_tag + suffix
+        problem = ""
+        sg_data = {}
+        try:
+            code = int((report / "raw" / f"semgrep-{name}.rc").read_text())
+            sg_data = json.loads((report / "raw" / f"semgrep-{name}.json").read_text())
+        except (OSError, ValueError) as error:
+            problem = f"no usable output ({error})"
+        sg_errors = sg_data.get("errors", [])
+        timeouts = [e for e in sg_errors if e.get("type") == "Timeout"]
+        fatal = [e for e in sg_errors if e.get("level") == "error"]
+        if problem:
+            pass
+        elif code not in (0, 1) or fatal:
+            detail = (fatal[0].get("message") or "") if fatal else ""
+            problem = f"exit code {code} {detail}".strip()
+        elif not (sg_data.get("paths") or {}).get("scanned"):
+            problem = "no files were scanned"
+        elif timeouts and not suffix:
+            problem = f"{len(timeouts)} repository rule timeouts, first in {timeouts[0].get('path')}"
+        if problem:
+            add_finding("Semgrep", "error", str(repo_root / "bin/verify-assembled.sh"), 1,
+                        f"scan-incomplete-{name}", f"Semgrep did not complete the {name} scan: {problem}")
+        elif timeouts:
+            files = len({e.get("path") for e in timeouts})
+            scan_notes.append(f"Semgrep `{name}`: {len(timeouts)} rule timeouts in {files} file(s); "
+                              "those rules did not check those files.")
+        for res in sg_data.get("results", []):
+            extra = res.get("extra") or {}
+            raw_sev = (extra.get("severity") or "WARNING").upper()
+            sev = "error" if raw_sev == "ERROR" else ("warning" if raw_sev == "WARNING" else "info")
+            path = res.get("path", "")
+            line = (res.get("start") or {}).get("line", 1)
+            check_id = res.get("check_id", "semgrep").split(".")[-1]
+            if (tree_tag == "repo" and check_id == "dangerous-subprocess-use-tainted-env-args"
+                    and harness.match(path)):
+                continue
+            add_finding("Semgrep", sev, str(base_dir / path), line, check_id, extra.get("message", ""))
 
 # 4. Parse VyOS sanity checks
 for item in json.loads((report / "raw" / "vyos-sanity.json").read_text()):
@@ -925,6 +928,7 @@ summary_json = {
     "assembly": manifest,
     "coderabbit": {"status": cr_status, "reason": cr_reason, "targets": cr_reviews},
     "counts": counts,
+    "scan_notes": scan_notes,
     "findings": findings,
 }
 (report / "verify-results.json").write_text(json.dumps(summary_json, indent=2) + "\n")
@@ -963,6 +967,9 @@ for t in tools:
     else:
         st = "PASS"
     md.append(f"| **{t}** | {st} | {c['error']} | {c['warning']} | {c['info']} |")
+
+if scan_notes:
+    md.extend(["", "### Incomplete scanner coverage", ""] + [f"- {note}" for note in scan_notes])
 
 if cr_reviews:
     md.extend(["", "### CodeRabbit Delta Review Targets", ""])

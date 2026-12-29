@@ -3,10 +3,10 @@
 import importlib.util
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -198,16 +198,64 @@ if host in ("test@gen1", "test@gen2"):
     if "iperf3 -c " in cmd:
         mtu = state["gen_mtu"][g]
         bidir = "--bidir" in cmd
+        reverse = bool(re.search(r"(?:^| )-R(?: |$)", cmd))
+        m_dur = re.search(r"(?:^| )-t (\d+)", cmd)
+        dur = int(m_dur.group(1)) if m_dur else 5
+        m_st = re.search(r"(?:^| )-P (\d+)", cmd)
+        streams = int(m_st.group(1)) if m_st else 4
         bps = (9.89e9 if mtu == 9000 else 9.35e9)
+        overrun = float(state.get("terminal_overrun_sec", 0.0))
         intervals = []
-        for s in range(0, 6):
-            iv = {"sum": {"start": float(s), "end": float(s + 1), "bits_per_second": bps}}
+        for s in range(0, dur):
+            is_last = (s == dur - 1)
+            sec = 1.0 + (overrun if is_last else 0.0)
+            rate = (0.0 if (is_last and overrun > 0) else bps)
+            iv = {"sum": {
+                "start": float(s),
+                "end": float(s) + sec,
+                "seconds": sec,
+                "bits_per_second": rate,
+                "bytes": int(round(rate * sec / 8.0)),
+                "omitted": False,
+                "sender": not reverse,
+            }}
             if bidir:
-                iv["sum_bidir_reverse"] = {"start": float(s), "end": float(s + 1), "bits_per_second": bps * 0.94}
+                rev_rate = (0.0 if (is_last and overrun > 0) else bps * 0.94)
+                iv["sum_bidir_reverse"] = {
+                    "start": float(s),
+                    "end": float(s) + sec,
+                    "seconds": sec,
+                    "bits_per_second": rev_rate,
+                    "bytes": int(round(rev_rate * sec / 8.0)),
+                    "omitted": False,
+                    "sender": False,
+                }
             intervals.append(iv)
         state["bridge_hits"] = state.get("bridge_hits", 0) + 100000
         save()
-        print(json.dumps({"intervals": intervals}))
+        m_cc = re.search(r"(?:^| )-C (\S+)", cmd)
+        cc = m_cc.group(1) if m_cc else "bbr"
+        total_sec = float(dur) + overrun
+        end = {
+            "sum_sent": {"seconds": total_sec, "bits_per_second": bps},
+            "sum_received": {"seconds": total_sec, "bits_per_second": bps},
+            "sender_tcp_congestion": state.get("fake_sender_cc", cc),
+            "receiver_tcp_congestion": state.get("fake_receiver_cc", cc),
+        }
+        if bidir:
+            end["sum_sent_bidir_reverse"] = {"seconds": total_sec, "bits_per_second": bps * 0.94}
+            end["sum_received_bidir_reverse"] = {"seconds": total_sec, "bits_per_second": bps * 0.94}
+        start = {
+            "tcp_mss_default": 8948 if mtu == 9000 else 1448,
+            "test_start": {
+                "protocol": "TCP",
+                "num_streams": streams,
+                "duration": dur,
+                "reverse": 1 if reverse else 0,
+                "bidir": 1 if bidir else 0,
+            },
+        }
+        print(json.dumps({"start": start, "intervals": intervals, "end": end}))
         sys.exit(0)
     sys.exit(0)
 
@@ -241,7 +289,7 @@ def rig(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     shutil.copy(ROOT / "bin/testrig-env.sh", bindir / "testrig-env.sh")
-    for helper in ("testrig-wg-resource.sh", "testrig-wg-server.py", "testrig-wgfp-stop.py"):
+    for helper in ("testrig-wg-resource.sh", "testrig-wg-server.py", "testrig-wgfp-stop.py", "testrig_iperf.py"):
         shutil.copy(ROOT / "bin" / helper, bindir / helper)
     source = (ROOT / "bin/testrig-fdo-bridge.sh").read_text().replace(
         "/tmp/testrig-dut2-battery.lock", str(tmp_path / "dut2-battery.lock"),
@@ -341,6 +389,7 @@ def rig(tmp_path):
             capture_output=True,
             text=True,
             timeout=30,
+            check=False,
         )
 
     def current():
@@ -522,3 +571,34 @@ def test_s0_retains_lease_when_s1_restore_fails(rig):
     res = run("run", MTUS="1500", FDO_MODE="s0")
     assert res.returncode != 0
     assert lease().exists(), "a disarmed DUT must never release the lease"
+
+
+def test_single_stream_selects_and_enforces_cubic(rig):
+    run, log, _, _, lease, _ = rig
+    res = run("run", MTUS="1500", STREAMS="1")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert not lease().exists()
+    clients = [line for line in log() if "iperf3 -c " in line]
+    assert clients and all(" -C cubic" in line for line in clients)
+
+
+def test_single_stream_rejects_receiver_congestion_mismatch(rig):
+    run, _, current, state, _, _ = rig
+    st = current()
+    st["fake_receiver_cc"] = "bbr"
+    state.write_text(json.dumps(st))
+    res = run("run", MTUS="1500", STREAMS="1")
+    assert res.returncode != 0
+    assert "receiver congestion control 'bbr', expected 'cubic'" in res.stderr
+
+
+def test_terminal_stalled_interval_is_excluded_from_steady_score(rig):
+    run, _, current, state, _, outdir = rig
+    st = current()
+    st["terminal_overrun_sec"] = 2.0
+    state.write_text(json.dumps(st))
+    res = run("run", MTUS="1500")
+    assert res.returncode == 0, res.stdout + res.stderr
+    table = _load_matrix_table().collect(outdir)
+    val, count, verdict, _ = table[("bridge", "4", "up")]
+    assert count == 1 and val == pytest.approx(9.35, abs=0.01) and verdict == "HW"

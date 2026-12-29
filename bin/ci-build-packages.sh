@@ -1083,6 +1083,13 @@ for package in $packages; do
   cd ..
 done
 
+### Source-built VPN packages (data/vpn-packages.json "source" pins)
+# Tailscale is built from the pinned commit plus data/tailscale/series with a
+# pinned Go toolchain so Frontier patches (wireguard.ko + WGFP) can land; the
+# payload must match the reviewed hashes. ci-pick-packages.sh stages the
+# cached result.
+python3 "$GITHUB_WORKSPACE/bin/ci_vpn_packages.py" build "${RUNNER_TOOL_CACHE:-$HOME/.cache}/frontier-vpn"
+
 ### HTTP API virtualenv with MCP SDK
 # vyos-http-api-server runs under /usr/share/vyos-http-api-tools/bin/python3,
 # not system Python. Rebuild that dh-virtualenv package with mcp==1.8.1 and

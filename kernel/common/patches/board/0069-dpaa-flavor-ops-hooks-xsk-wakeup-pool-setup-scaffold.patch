@@ -1,3 +1,4 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vyos-ls1046a-build CI <ci@local>
 Date: Wed, 26 Aug 2026 00:00:00 +0000
 Subject: [PATCH] dpaa: flavor-ops hooks + AF_XDP wakeup/pool-setup/ZC scaffold
@@ -18,7 +19,12 @@ Touches: dpaa_eth.{c,h}, dpaa_flavor.{c,h}.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 159 +++++++++++++++++-
+ .../net/ethernet/freescale/dpaa/dpaa_eth.h    |  99 +++++++++++
+ 2 files changed, 257 insertions(+), 1 deletion(-)
+
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
+index 3edc8d142..8ffdcae44 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 @@ -30,6 +30,8 @@
@@ -30,7 +36,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  #include <soc/fsl/bman.h>
  #include <soc/fsl/qman.h>
  #include "fman.h"
-@@ -247,7 +249,8 @@
+@@ -247,7 +249,8 @@ static int dpaa_netdev_init(struct net_device *net_dev,
  
  	net_dev->xdp_features = NETDEV_XDP_ACT_BASIC |
  				NETDEV_XDP_ACT_REDIRECT |
@@ -40,7 +46,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  
  	if (is_valid_ether_addr(mac_addr)) {
  		memcpy(net_dev->perm_addr, mac_addr, net_dev->addr_len);
-@@ -2429,6 +2432,10 @@
+@@ -2429,6 +2432,10 @@ static int dpaa_eth_poll(struct napi_struct *napi, int budget)
  {
  	struct dpaa_napi_portal *np =
  			container_of(napi, struct dpaa_napi_portal, napi);
@@ -51,7 +57,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  	int cleaned;
  
  	np->xdp_act = 0;
-@@ -2440,6 +2447,19 @@
+@@ -2440,6 +2447,19 @@ static int dpaa_eth_poll(struct napi_struct *napi, int budget)
  
  	if (cleaned < budget) {
  		napi_complete_done(napi, cleaned);
@@ -71,7 +77,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  		qman_p_irqsource_add(np->p, QM_PIRQ_DQRI);
  	} else if (np->down) {
  		qman_p_irqsource_add(np->p, QM_PIRQ_DQRI);
-@@ -3056,11 +3076,80 @@
+@@ -3056,11 +3076,76 @@ static int dpaa_setup_xdp(struct net_device *net_dev, struct netdev_bpf *bpf)
  	return 0;
  }
  
@@ -95,10 +101,12 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
 +{
 +struct dpaa_priv *priv = netdev_priv(net_dev);
 +const struct dpaa_qmgmt_ops *ops;
++struct module *owner;
 +u16 queue_id = xdp->xsk.queue_id;
 +int (*attach_fn)(struct dpaa_priv *, struct xsk_buff_pool *, u16);
 +int (*detach_fn)(struct dpaa_priv *, u16);
 +struct xsk_buff_pool *pool = xdp->xsk.pool;
++int err = -EOPNOTSUPP;
 +
 +/*
 + * Capture the callback function pointers under RCU then drop the
@@ -113,33 +121,27 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
 + * waits for the very kworker that is blocked on it) - then the
 + * watchdog reboots.  Reproduced on the DUT 2026-05-27.
 + *
-+ * Lifetime safety after rcu_read_unlock(): the af_xdp_pool flavor
-+ * module installs its ops table with rcu_assign_pointer() and
-+ * cannot return from module_exit() until dpaa_unregister_flavor_ops()
-+ * has cleared the slot AND a subsequent synchronize_rcu() has
-+ * drained all in-flight readers.  XDP_SETUP_XSK_POOL is invoked
-+ * from process context with RTNL held, so the ops table and the
-+ * function pointers we captured remain valid for the duration of
-+ * the call.
++ * Neither RCU nor RTNL keeps the flavor module loaded once the read
++ * lock is dropped: its exit path clears the slot and waits for RCU
++ * readers only.  Hold a module reference across the callback.
 + */
 +rcu_read_lock();
 +ops = rcu_dereference(priv->qmgmt_ops);
-+if (!ops) {
++if (!ops || !try_module_get(ops->owner)) {
 +rcu_read_unlock();
 +return -EOPNOTSUPP;
 +}
++owner = ops->owner;
 +attach_fn = ops->xsk_pool_attach;
 +detach_fn = ops->xsk_pool_detach;
 +rcu_read_unlock();
 +
-+if (pool) {
-+if (!attach_fn)
-+return -EOPNOTSUPP;
-+return attach_fn(priv, pool, queue_id);
-+}
-+if (!detach_fn)
-+return -EOPNOTSUPP;
-+return detach_fn(priv, queue_id);
++if (pool && attach_fn)
++err = attach_fn(priv, pool, queue_id);
++else if (!pool && detach_fn)
++err = detach_fn(priv, queue_id);
++module_put(owner);
++return err;
 +}
 +
  static int dpaa_xdp(struct net_device *net_dev, struct netdev_bpf *xdp)
@@ -152,7 +154,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  	default:
  		return -EINVAL;
  	}
-@@ -3143,6 +3232,46 @@
+@@ -3143,6 +3228,46 @@ static int dpaa_ioctl(struct net_device *net_dev, struct ifreq *rq, int cmd)
  	return phylink_mii_ioctl(priv->mac_dev->phylink, rq, cmd);
  }
  
@@ -199,7 +201,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  static const struct net_device_ops dpaa_ops = {
  	.ndo_open = dpaa_open,
  	.ndo_start_xmit = dpaa_start_xmit,
-@@ -3157,6 +3286,7 @@
+@@ -3157,6 +3282,7 @@ static const struct net_device_ops dpaa_ops = {
  	.ndo_change_mtu = dpaa_change_mtu,
  	.ndo_bpf = dpaa_xdp,
  	.ndo_xdp_xmit = dpaa_xdp_xmit,
@@ -207,7 +209,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  	.ndo_hwtstamp_get = dpaa_hwtstamp_get,
  	.ndo_hwtstamp_set = dpaa_hwtstamp_set,
  };
-@@ -3508,6 +3638,24 @@
+@@ -3508,6 +3634,24 @@ static int dpaa_eth_probe(struct platform_device *pdev)
  	netif_set_real_num_tx_queues(net_dev,
  				     priv->num_tc * dpaa_num_txqs_per_tc());
  
@@ -232,7 +234,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  	/* Initialize NAPI */
  	err = dpaa_napi_add(net_dev);
  	if (err < 0)
-@@ -3556,6 +3704,17 @@
+@@ -3556,6 +3700,17 @@ static void dpaa_remove(struct platform_device *pdev)
  
  	dpaa_eth_sysfs_remove(dev);
  
@@ -250,7 +252,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  	dev_set_drvdata(dev, NULL);
  	unregister_netdev(net_dev);
  	phylink_destroy(priv->mac_dev->phylink);
-@@ -3572,6 +3731,8 @@
+@@ -3572,6 +3727,8 @@ static void dpaa_remove(struct platform_device *pdev)
  
  	dpaa_napi_del(net_dev);
  
@@ -260,6 +262,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethern
  
  	free_netdev(net_dev);
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
+index 5e9cc5598..881f27964 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h
 @@ -8,6 +8,7 @@
@@ -270,7 +273,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethern
  #include <net/xdp.h>
  #include <soc/fsl/qman.h>
  #include <soc/fsl/bman.h>
-@@ -130,6 +131,37 @@
+@@ -130,6 +131,37 @@ struct dpaa_eth_swbp {
  struct dpaa_pcd_ops;
  struct dpaa_qmgmt_ops;
  
@@ -308,7 +311,7 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethern
  struct dpaa_priv {
  	struct dpaa_percpu_priv __percpu *percpu_priv;
  	struct dpaa_bp *dpaa_bp;
-@@ -183,7 +215,74 @@
+@@ -183,8 +215,75 @@ struct dpaa_priv {
  	const struct dpaa_pcd_ops   __rcu *pcd_ops;
  	const struct dpaa_qmgmt_ops __rcu *qmgmt_ops;
  	void *flavor_priv;
@@ -383,5 +386,4 @@ diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.h b/drivers/net/ethern
 +
  /* from dpaa_ethtool.c */
  extern const struct ethtool_ops dpaa_ethtool_ops;
---
-2.0
+ 

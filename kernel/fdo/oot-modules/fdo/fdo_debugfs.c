@@ -44,6 +44,7 @@ static ssize_t fdo_offload_write(struct file *file, const char __user *ubuf,
 {
 	char buf[96];
 	char verb[16];
+	char port_str[16];
 	unsigned int port;
 	int rc;
 
@@ -80,10 +81,10 @@ static ssize_t fdo_offload_write(struct file *file, const char __user *ubuf,
 		return rc ? rc : len;
 	}
 
-	/* "engage <port>" | "disengage <port>"; %i accepts 0x-hex or decimal. */
-	if (sscanf(buf, "%15s %i", verb, &port) != 2)
+	/* "engage <port>" | "disengage <port>"; base 0 accepts 0x-hex or decimal. */
+	if (sscanf(buf, "%15s %15s", verb, port_str) != 2)
 		return -EINVAL;
-	if (port > 0xff)
+	if (kstrtouint(port_str, 0, &port) || port > 0xff)
 		return -EINVAL;
 
 	if (!strcmp(verb, "engage")) {
@@ -132,6 +133,7 @@ int fdo_debugfs_init(void)
 
 	debugfs_create_file("offload", 0200, fdo_debugfs_root, NULL,
 			    &fdo_offload_fops);
+	fdo_natpt_debugfs_init(fdo_debugfs_root);
 
 	fdo_pr_dbg("debugfs: /sys/kernel/debug/%s/offload ready\n",
 		   FDO_DRV_NAME);

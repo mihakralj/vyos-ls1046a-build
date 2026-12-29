@@ -1,4 +1,4 @@
-# Full benchmark retest: rolling and trixie, S0 and S1
+# Full benchmark retest: rolling and trixie, S0, S1 and S2
 
 This plan re-measures every row of [`benchmarks.md`](../benchmarks.md) and of the public Mono Gateway matrix
 (`benchmarks/mono-gateway-performance.csv`, upstream <https://mono-opnsense.sincevic20.com/performance/>) on both
@@ -16,13 +16,21 @@ stated: `rx_gbps`, `mpps`, `ms`, `us`, `cps`, `flows`, `s`), `hw_proof` names th
 (`ehash`, `xfrm-offload`, `wgfp`, `ladder`, `ceetm`, `tc-hw`, `none`), and `prereq` lists rig or module
 preconditions. `sw` is `Y` or `NA`. `hw` is `Y` (offloaded), `P` (CPU path in both modes: the S1 cell proves the
 function survives with FDO armed), `G` (offload behind a module parameter or feature gate: measure if it can be
-enabled at runtime, otherwise record `gated:`), or `NA`.
+enabled at runtime, otherwise record `gated:`), or `NA`. `vpp` is `Y` when the row has a native VPP equivalent in
+the shipped VyOS `vpp` CLI, otherwise `NA`. `vpp_equiv` names that equivalent, or for `NA` gives the reason
+(`unsupported:` or `n/a:`). `rolling_vpp` and `trixie_vpp` hold the best passing S2 values.
 
-**Coverage rule.** Every applicable row gets four cells: rolling S0, rolling S1, trixie S0 and trixie S1. No row is
+**S0/S1 coverage rule.** Every applicable row gets four cells: rolling S0, rolling S1, trixie S0 and trixie S1. No row is
 measured on one channel only, in one mode only, or spot-checked on either channel. The only rows without cells are
 the rows that are not VyOS features (CARP, captive portal, web proxy) and the S0 cell of offload-only rows
 (`sw=NA`, such as engage delay). A cell that cannot be measured is recorded with
 the reason and blocks sign-off. It is never left blank by choice.
+
+**S2 (VPP) coverage rule.** Every manifest row is audited in the `vpp` column. Each `vpp=Y` row gets two more
+cells, rolling S2 and trixie S2. If the exact image does not provide the audited equivalent on one channel, record
+that explicitly for that cell. A `vpp=Y` row without a working driver remains open, not unsupported. Preserve the
+original feature, direction, frame size, metric and test criteria. A Linux fallback or mixed VPP/Linux forwarding
+path does not count as an S2 result. S2 does not replace or reuse either S0/S1 column.
 
 ## 1. Start conditions
 
@@ -65,7 +73,8 @@ flowchart LR
   P0[Phase 0<br/>preflight] --> R[Block R<br/>rolling, all waves<br/>S0 + S1]
   R --> T[Block T<br/>trixie, all waves<br/>S0 + S1]
   T --> A[Block A<br/>rolling anchors]
-  A --> X[Block X<br/>dut2 crossover<br/>trixie, ns-capable cells]
+  A --> V[Block V<br/>dut1 VPP<br/>rolling + trixie S2]
+  V --> X[Block X<br/>dut2 crossover<br/>trixie, ns-capable cells]
   X --> L[Ledger, review,<br/>CSV + benchmarks.md]
 ```
 
@@ -95,13 +104,43 @@ flowchart LR
   with the ports disengaged, which leaves xfrm on CAAM job rings. NAT-T, `esp6` and fragmented ESP have wedged the DPAA
   network before. Run them last in their block, behind a ping watchdog that stops the block on a wedge.
 
-### 2.4 Repetitions and reporting
+### 2.4 VPP block (S2)
+
+- The `d3-vpp` release gate checks transitions and connectivity, not performance. Run S2 separately on dut1 after
+  the S0/S1 matrix and rolling drift anchors, before the dut2 crossover. Do not change the active S0/S1 runner state.
+- Applicability comes from the VyOS `vpp` CLI: forwarding over linux-cp routes, 802.1Q and nested VLAN
+  sub-interfaces, `nat44`, `acl` (including `permit-reflect`), `ipfix`, and `interfaces vpp` bridge (with BVI),
+  bonding, GRE, IPIP and VXLAN. Rows that are Linux-only (WireGuard, OpenVPN, L2TP, PPPoE client, NAT66,
+  NPTv6, NAT64, shaping, multicast, multi-WAN, Suricata, router-terminated traffic), FDO-specific, or 9k MTU are
+  `NA`. IPsec uses `vpp settings ipsec-acceleration`, which mirrors kernel xfrm SAs into VPP in route mode. It covers
+  AES-GCM and AES-CBC; AES-CTR and 3DES are `NA` because the mirror does not match the kernel's algorithm names, and
+  so are the Linux crypto-provider rows. IPsec under VPP is untested on this board: before its S2 rows, confirm that
+  the SAs appear in `vppctl show ipsec sa` and that ESP is not forwarded by Linux.
+  The current VPP setup is limited to MTU 1766; see [VPP setup and limits](VPP.md). Before the first S2 run on each image, confirm that every listed equivalent commits and appears in `vppctl`.
+- Cold boot each S2 image with the needed CPU and hugepage resources verified. Disengage FDO before assigning
+  both test ports to VPP; keep management outside VPP. Capture the VPP version, CPU allocation and config,
+  `vpp-check`, and before/after VPP interface and zero-copy RX counter deltas on the relevant ingress ports.
+  Also verify that FDO stays disarmed and capture feature-specific proof. Restore the original test-port and
+  resource settings afterward and recheck the routed S1 anchor.
+- Key S2 evidence and coverage by manifest row ID and channel. Store repetitions and proofs separately from
+  S0/S1, ingest validated repetitions as `S2`, and report paired deltas separately. The full-bench runner
+  currently schedules only S0/S1. Before the S2 block can run or be signed off, it needs S2 drivers and
+  validation. Do not publish S2 figures into the existing Mono CPU/HW columns.
+
+### 2.5 Repetitions and reporting
 
 - iperf3 rows: REPS=3, DUR=15 s, OMIT=3 s (MONO convention). Report the best rep, as `benchmarks.md` does, and keep
   all reps in the raw CSV. `testrig-fdo-matrix.sh` keeps its own steady-state window (DUR=10, STEADY_FROM=3,
   BIDIR_DUR=20, BIDIR_STEADY_FROM=12).
+- Congestion control: single-stream TCP runs with `-C cubic`; multi-stream TCP runs with `-C bbr`,
+  the generator default (with `fq`). BBR's PROBE_RTT phase drops one flow by about 19 % for about 200 ms every 10 s,
+  which with a single stream pulls the 30 s window mean about 2 % below line rate (S0 and S1 alike). The rule lives in
+  `bin/testrig_iperf.py` (`congestion_arg`, `expected_congestion`); every driver checks
+  `end.sender_tcp_congestion` and `end.receiver_tcp_congestion` and fails the rep on a mismatch. An explicit `-C` in `IPERF_ARGS` (parity profile)
+  takes precedence. Never omit `-C`: an iperf3 server up to 3.18 keeps the previous client's algorithm and would send
+  `-R` and `--bidir` data with it. Rows that end on the router follow the same rule; VyOS makes `bbr` its default.
 - TRex rows: NDR/PDR/MRR binary search with three confirming trials. Flow scaling: REPS=2 per flow count.
-- CPS and latency: three runs; report the median, and the p99 of the best run.
+- CPS and latency: three runs; use the highest passing CPS or lowest passing latency, and keep the p99 from the selected run when available.
 - Record CPU load (all four cores = 100 %) for every cell. The expected signatures are S1 at line rate and a few
   percent CPU, and S0 near 6 Gbit/s on large frames with every core busy. A cell that does not match its signature
   gets investigated before the block continues.
@@ -166,19 +205,20 @@ a skipped scope.
 
 ## 6. Ledger and publishing
 
-- The manifest has `rolling_sw`, `rolling_hw`, `trixie_sw` and `trixie_hw` columns. Fill them from the wave CSVs.
-  Each cell is the median of its PASS repetitions plus a raw-file reference. An S1 cell also needs the proof named
+- The manifest has `rolling_sw`, `rolling_hw`, `trixie_sw`, `trixie_hw`, `rolling_vpp` and `trixie_vpp` columns. Fill the S0/S1 cells from the wave CSVs and the S2 cells from Block V (§2.4).
+  Each cell is the best of its PASS repetitions (highest for rate, lowest for metrics such as latency and loss)
+  plus a raw-file reference. An S1 cell also needs the proof named
   by the row's `hw_proof`, and every cell needs a VALID `fe_arm` verdict.
 - The public CSV has one VyOS CPU column and one VyOS HW column, and `bin/mono-csv-update.py` writes only those
   (`v1`/`v2`). **Rolling feeds the public columns**, because `main` publishes it and the file keeps the upstream
   website schema.
 - **Both channels are recorded in CSV**: `full-bench.py ledger --write` writes
-  `benchmarks/vyos-channel-comparison.csv` with one line per row and mode: `rolling`, `trixie` (median or failure
+  `benchmarks/vyos-channel-comparison.csv` with one line per row and mode: `rolling`, `trixie` (best passing value or failure
   reason), `delta_pct` (trixie vs rolling) and `better` (`=` inside ±2 %, lower-is-better metrics such as latency,
   loss and failover inverted), plus both image names. `perf/runs.csv` carries every repetition with its `channel`.
 - A trixie value that differs from rolling by more than the anchor spread gets a one-line note. Name a known cause
   where one exists: PREEMPT_LAZY on Linux 7.4, or fastnetmon being enabled only on rolling.
-- A row is complete only when all four channel cells hold a value or a recorded failure reason (coverage rule).
+- A row is complete only when all four S0/S1 cells (and both S2 cells for `vpp=Y` rows) hold a value or a recorded failure reason (coverage rule).
   The campaign is not signed off while any applicable row is incomplete.
 - Update `benchmarks.md` after Block A, never from one block alone. Stage the change for review.
 

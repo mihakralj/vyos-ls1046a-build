@@ -1,6 +1,7 @@
 """Host tests for T-FR-C4: the weekly patch-rot check replays the real kernel and VPP patch stacks."""
 
 import ast
+import difflib
 import os
 import subprocess
 import sys
@@ -31,7 +32,11 @@ def test_target_checkout_and_replays_use_isolated_shell():
     assert job["defaults"]["run"]["shell"] == "bash .github/scripts/patch-rot-sandbox.sh {0}"
     steps = _steps()
     assert "shell" not in steps["Check out branch under test"]
-    assert steps["Prepare isolated replay workspace"]["shell"] == "bash"
+    prep = steps["Prepare isolated replay workspace"]
+    assert prep["shell"] == "bash"
+    assert "/etc/apparmor.d/bwrap" in prep["run"]
+    assert "apparmor_parser -r /etc/apparmor.d/bwrap" in prep["run"]
+    assert "bwrap --unshare-all --unshare-user --disable-userns" in prep["run"]
     assert all("ref" not in step.get("with", {}) for step in job["steps"]
                if "actions/checkout@" in step.get("uses", ""))
 
@@ -52,7 +57,7 @@ subprocess.run(["git", "config", "--get", "merge.mergiraf.driver"],
     bwrap.chmod(0o755)
     result = subprocess.run(
         ["bash", ".github/scripts/patch-rot-sandbox.sh", "/dev/null"],
-        cwd=ROOT, capture_output=True, text=True, timeout=5,
+        cwd=ROOT, capture_output=True, text=True, timeout=5, check=False,
         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
              "RUNNER_TEMP": str(tmp_path), "PATCH_ROT_SCRATCH": str(tmp_path),
              "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
@@ -85,6 +90,77 @@ def test_replacement_block_extracts_to_valid_shell(tmp_path):
     body = ast.literal_eval('"""' + s[i:s.index('"""', i)] + '"""')
     out = tmp_path / "replay.sh"
     out.write_text(body)
-    assert subprocess.run(["bash", "-n", str(out)], capture_output=True).returncode == 0
+    assert subprocess.run(["bash", "-n", str(out)], capture_output=True, check=False).returncode == 0
     assert 'git apply --3way --whitespace=nowarn "$patch"' in body
     assert head in (ROOT / "bin/kernel-replay.sh").read_text()
+
+
+def _fallback_block():
+    """The per-patch loop CI runs, from the shell string it is stored in."""
+    text = (ROOT / "bin/ci-setup-kernel.sh").read_text()
+    body = text.split('REPLACEMENT = SENTINEL + """', 1)[1]
+    body = ast.literal_eval('"""' + body[:body.index('"""')] + '"""')
+    start = body.index("PATCH_FAIL=0\n")
+    return body[start:body.index("\ndone\n", start) + 6]
+
+
+@pytest.mark.parametrize(("case", "failed"), [
+    ("good", False), ("missing-target", True), ("already-applied", True), ("conflict", True)])
+def test_patch_fallback_fails_closed(tmp_path, case, failed):
+    tree, patches = tmp_path / "tree", tmp_path / "patches"
+    tree.mkdir()
+    patches.mkdir()
+    lines = [f"line {i}\n" for i in range(12)]
+    (tree / "a.c").write_text("".join(lines))
+
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              cwd=tree, check=True, capture_output=True, text=True).stdout
+
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    old = lines[:]
+    if case == "conflict":
+        old = [f"other {i}\n" for i in range(12)]
+    new = old[:6] + ["changed\n"] + old[7:]
+    path = "gone.c" if case == "missing-target" else "a.c"
+    diff = "".join(difflib.unified_diff(old, new, f"a/{path}", f"b/{path}"))
+    if case == "already-applied":
+        (tree / "a.c").write_text("".join(new))
+        git("commit", "-qam", "applied")
+    if case == "good":
+        # Drift git apply refuses and patch(1) tolerates.
+        diff = diff.replace(" line 3\n", " line 3 moved\n")
+    (patches / "0001-x.patch").write_text(diff)
+    before = (tree / "a.c").read_text()
+    result = subprocess.run(
+        ["bash", "-c", _fallback_block() + '\necho "fail=$PATCH_FAIL fallback=$PATCH_FALLBACK_COUNT"'],
+        cwd=tree, env={**os.environ, "PATCH_DIR": str(patches), "TMPDIR": str(tmp_path)},
+        capture_output=True, text=True, timeout=30, check=False)
+    assert result.stdout.splitlines()[-1] == f"fail={int(failed)} fallback={int(not failed)}", result
+    if failed:
+        assert (tree / "a.c").read_text() == before
+    else:
+        assert "changed" in (tree / "a.c").read_text()
+
+
+@pytest.mark.parametrize(("kver", "dropped"), [
+    ("6.18.68", "181"), ("7.4", "180"), ("7.3.2", "180"), ("6.19.1", None), ("7.40", None)])
+def test_replay_selects_one_vlan_priority_patch(tmp_path, kver, dropped):
+    text = (ROOT / "bin/kernel-replay.sh").read_text()
+    block = text[text.index('case "$KVER" in'):]
+    block = block[:block.index("esac") + 4]
+    stage = tmp_path / "patches/kernel"
+    stage.mkdir(parents=True)
+    names = {n: next((ROOT / "kernel/common/patches/fixes").glob(f"{n}-*.patch")).name
+             for n in ("180", "181")}
+    for name in names.values():
+        (stage / name).touch()
+    result = subprocess.run(["bash", "-e", "-c", block], capture_output=True, text=True,
+                            env={**os.environ, "KVER": kver, "OUT": str(tmp_path)}, check=False)
+    left = {p.name[:3] for p in stage.iterdir()}
+    if dropped is None:
+        assert result.returncode == 1 and "no validated" in result.stderr
+    else:
+        assert result.returncode == 0 and left == {"180", "181"} - {dropped}

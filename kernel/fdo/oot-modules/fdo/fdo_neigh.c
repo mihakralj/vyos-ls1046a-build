@@ -157,7 +157,7 @@ out:
 static void fdo_neigh_cache_commit(int ifindex, u8 l3_proto, const u8 *dst_ip,
 				   const u8 *mac, u64 ev_gen)
 {
-	struct fdo_neigh_cache_entry *e, *fresh;
+	struct fdo_neigh_cache_entry *e = NULL, *fresh;
 	u32 bkt = fdo_neigh_cache_bucket(ifindex, l3_proto, dst_ip);
 
 	spin_lock_bh(&fdo_neigh_cache_lock);
@@ -218,7 +218,7 @@ static void fdo_neigh_cache_commit(int ifindex, u8 l3_proto, const u8 *dst_ip,
 static void fdo_neigh_cache_invalidate(int ifindex, u8 l3_proto,
 				       const u8 *dst_ip)
 {
-	struct fdo_neigh_cache_entry *e;
+	struct fdo_neigh_cache_entry *e = NULL;
 	u32 bkt = fdo_neigh_cache_bucket(ifindex, l3_proto, dst_ip);
 
 	spin_lock_bh(&fdo_neigh_cache_lock);
@@ -237,7 +237,7 @@ static void fdo_neigh_cache_invalidate(int ifindex, u8 l3_proto,
 
 static void fdo_neigh_cache_purge_dev(int ifindex)
 {
-	struct fdo_neigh_cache_entry *e, *tmp;
+	struct fdo_neigh_cache_entry *e = NULL, *tmp = NULL;
 
 	spin_lock_bh(&fdo_neigh_cache_lock);
 	WRITE_ONCE(fdo_neigh_cache_gen, fdo_neigh_cache_gen + 1);
@@ -254,7 +254,7 @@ static void fdo_neigh_cache_purge_dev(int ifindex)
 
 static void fdo_neigh_cache_clear(void)
 {
-	struct fdo_neigh_cache_entry *e, *tmp;
+	struct fdo_neigh_cache_entry *e = NULL, *tmp = NULL;
 
 	spin_lock_bh(&fdo_neigh_cache_lock);
 	WRITE_ONCE(fdo_neigh_cache_gen, fdo_neigh_cache_gen + 1);
@@ -265,6 +265,28 @@ static void fdo_neigh_cache_clear(void)
 	}
 	fdo_neigh_cache_count = 0;
 	spin_unlock_bh(&fdo_neigh_cache_lock);
+}
+
+/*
+ * Notifiers for one neighbour can queue out of order, so the captured MAC is
+ * only a hint. Read the live one: a change after this read raises its own
+ * event, because @ev is no longer on the list to be coalesced into.
+ */
+static void fdo_neigh_ev_refresh(struct fdo_neigh_event *ev)
+{
+	struct neighbour *n;
+
+	n = neigh_lookup(ev->l3_proto == FDO_FLOW_L3_IPV4 ? &arp_tbl : &nd_tbl,
+			 ev->dst_ip, ev->dev);
+	if (!n)
+		return;
+	read_lock_bh(&n->lock);
+	if ((n->nud_state & NUD_VALID) && !ether_addr_equal(ev->mac, n->ha)) {
+		ether_addr_copy(ev->mac, n->ha);
+		ev->force_walk = true;
+	}
+	read_unlock_bh(&n->lock);
+	neigh_release(n);
 }
 
 /* Process context: safe to run the sleeping (GFP_KERNEL) flow entry points. */
@@ -283,6 +305,7 @@ static void fdo_neigh_work_fn(struct work_struct *w)
 		spin_unlock_bh(&fdo_neigh_ev_lock);
 		if (!ev)
 			break;
+		fdo_neigh_ev_refresh(ev);
 
 		/* Deferred-insert drain, then stale-MAC rebuild, for this
 		 * now-resolved next-hop.
@@ -318,6 +341,27 @@ static void fdo_neigh_work_fn(struct work_struct *w)
 		kfree(ev);
 		cond_resched();
 	}
+}
+
+/* Merge into a queued event for the same neighbour. Holds fdo_neigh_ev_lock. */
+static bool fdo_neigh_ev_coalesce(const struct net_device *dev, u8 l3_proto,
+				  const u8 *dst_ip, unsigned int key_len,
+				  const u8 *mac, u64 cur_gen)
+{
+	struct fdo_neigh_event *ev = NULL;
+
+	list_for_each_entry(ev, &fdo_neigh_ev_list, node) {
+		if (ev->dev != dev || ev->l3_proto != l3_proto ||
+		    memcmp(ev->dst_ip, dst_ip, key_len))
+			continue;
+		if (!ether_addr_equal(ev->mac, mac) || ev->cache_gen != cur_gen)
+			ev->force_walk = true;
+		ether_addr_copy(ev->mac, mac);
+		ev->cache_gen = cur_gen;
+		atomic_inc(&fdo_neigh_ev_coalesced);
+		return true;
+	}
+	return false;
 }
 
 static int fdo_neigh_netevent(struct notifier_block *nb,
@@ -378,19 +422,10 @@ static int fdo_neigh_netevent(struct notifier_block *nb,
 	 * the stale-MAC walk so a cached A cannot mask flows installed with B.
 	 */
 	spin_lock_bh(&fdo_neigh_ev_lock);
-	list_for_each_entry(ev, &fdo_neigh_ev_list, node) {
-		if (ev->dev == dev && ev->l3_proto == l3_proto &&
-		    memcmp(ev->dst_ip, dst_ip, key_len) == 0) {
-			if (!ether_addr_equal(ev->mac, mac) ||
-			    ev->cache_gen != cur_gen)
-				ev->force_walk = true;
-			ether_addr_copy(ev->mac, mac);
-			ev->cache_gen = cur_gen;
-			spin_unlock_bh(&fdo_neigh_ev_lock);
-			atomic_inc(&fdo_neigh_ev_coalesced);
-			queue_work(fdo_walk_wq, &fdo_neigh_work);
-			return NOTIFY_DONE;
-		}
+	if (fdo_neigh_ev_coalesce(dev, l3_proto, dst_ip, key_len, mac, cur_gen)) {
+		spin_unlock_bh(&fdo_neigh_ev_lock);
+		queue_work(fdo_walk_wq, &fdo_neigh_work);
+		return NOTIFY_DONE;
 	}
 	if (fdo_neigh_ev_count >= FDO_NEIGH_EV_MAX) {
 		fdo_neigh_cache_invalidate(dev->ifindex, l3_proto, dst_ip);
@@ -421,11 +456,17 @@ static int fdo_neigh_netevent(struct notifier_block *nb,
 	ether_addr_copy(ev->mac, mac);
 
 	/*
-	 * Re-check the cap after the unlocked kzalloc: a concurrent notifier
-	 * may have filled the queue in the window. Racing to one over the cap
-	 * would be harmless, but re-checking keeps the bound exact.
+	 * Re-check after the unlocked kzalloc: a concurrent notifier may have
+	 * queued this neighbour, or filled the queue, in the window.
 	 */
 	spin_lock_bh(&fdo_neigh_ev_lock);
+	if (fdo_neigh_ev_coalesce(dev, l3_proto, dst_ip, key_len, mac, cur_gen)) {
+		spin_unlock_bh(&fdo_neigh_ev_lock);
+		dev_put(dev);
+		kfree(ev);
+		queue_work(fdo_walk_wq, &fdo_neigh_work);
+		return NOTIFY_DONE;
+	}
 	if (fdo_neigh_ev_count >= FDO_NEIGH_EV_MAX) {
 		fdo_neigh_cache_invalidate(dev->ifindex, l3_proto, dst_ip);
 		spin_unlock_bh(&fdo_neigh_ev_lock);

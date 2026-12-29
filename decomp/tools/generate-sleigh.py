@@ -10,8 +10,8 @@ import os
 import re
 import sys
 
-DEFAULT_HTML = "/mnt/builds/vyos-ls1046a-build/arch/fman-instruction-table.html"
-DEFAULT_OUT = "/mnt/builds/vyos-ls1046a-build/decomp/ghidra/fman-risc/data/languages/fman-risc.slaspec"
+DEFAULT_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../arch/fman-instruction-table.html")
+DEFAULT_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../decomp/ghidra/fman-risc/data/languages/fman-risc.slaspec")
 
 FIELD_RE = re.compile(
     r'<span class="bits">([^<]+)</span>\s*<span class="segment (\w+)">([^<]*)</span>'
