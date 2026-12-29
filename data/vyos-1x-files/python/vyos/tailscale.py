@@ -12,33 +12,53 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
-"""Lifecycle helpers for the stock tailscaled client (vpn tailscale)."""
+"""Lifecycle helpers for the tailscaled client (vpn tailscale)."""
 
+import importlib.util
 import json
 import os
+from pathlib import Path
 import re
 import secrets
 import stat
 import subprocess
+import sys
 import tempfile
 import time
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from vyos import ConfigError
 
+try:
+    from vyos import wgfp
+except ImportError:
+    _wgfp_spec = importlib.util.spec_from_file_location(
+        'vyos.wgfp', Path(__file__).with_name('wgfp.py'))
+    wgfp = importlib.util.module_from_spec(_wgfp_spec)
+    sys.modules['vyos.wgfp'] = wgfp
+    _wgfp_spec.loader.exec_module(wgfp)
+wgfp.ConfigError = ConfigError
+
 UNIT = 'tailscaled.service'
 TAILSCALE = '/usr/bin/tailscale'
+TAILSCALED = '/usr/sbin/tailscaled'
 SYSTEMCTL = '/usr/bin/systemctl'
+IP_CMD = '/sbin/ip'
+NFT_CMD = '/usr/sbin/nft'
 SOCKET = '/run/tailscale/tailscaled.sock'
 KEY_DIR = Path('/run/tailscale')
 RUN_DIR = Path('/run/vyos-tailscale')
 ENV_FILE = RUN_DIR / 'tailscaled.env'
+KERNEL_LINK_FILE = RUN_DIR / 'kernel-link'
 STATE_DIR = Path('/config/tailscale')
 STATE_OWNER = (0, 0)
+SYS_NET = '/sys/class/net'
+KERNEL_LINK_ALIAS = 'vyos-tailscale'
+KERNEL_LINK_MTU = '1280'
+ACL_TABLE = 'ts_acl'
 DEFAULT_CONTROL_URL = 'https://controlplane.tailscale.com'
 DEFAULTS = {'backend': 'userspace', 'interface': 'tailscale0', 'port': '41641'}
-BACKENDS = ('userspace',)
+BACKENDS = ('userspace', 'kernel')
 READY_STATES = ('NeedsLogin', 'NeedsMachineAuth', 'Stopped', 'Starting', 'Running')
 LOGIN_TIMEOUT = '600s'
 
@@ -47,9 +67,22 @@ HOSTNAME_RE = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$')
 TAG_RE = re.compile(r'^tag:[A-Za-z][A-Za-z0-9-]{0,63}$')
 
 
-def _run(argv, check=True, timeout=60):
-    return subprocess.run(argv, check=check, timeout=timeout, text=True,
-                          stdin=subprocess.DEVNULL, capture_output=True)
+def _run(argv, check=True, timeout=60, input_text=None):
+    return subprocess.run(
+        argv, check=check, timeout=timeout, text=True,
+        input=input_text,
+        stdin=(None if input_text is not None else subprocess.DEVNULL),
+        capture_output=True,
+    )
+
+
+def _call(run, argv, check=True, timeout=60, input_text=None):
+    if input_text is not None:
+        try:
+            return run(argv, check=check, timeout=timeout, input_text=input_text)
+        except TypeError:
+            return _run(argv, check=check, timeout=timeout, input_text=input_text)
+    return run(argv, check=check, timeout=timeout)
 
 
 def effective(conf):
@@ -60,9 +93,12 @@ def effective(conf):
     tags = values.get('tag', [])
     if isinstance(tags, str):
         tags = [tags]
+    dataplane = values.get('dataplane') or {}
+    wgfp_node = dataplane.get('wgfp') if isinstance(dataplane, dict) else {}
     return {
         'disable': 'disable' in conf,
         'backend': values['backend'],
+        'wgfp': isinstance(wgfp_node, dict) and 'enable' in wgfp_node,
         'interface': values['interface'],
         'port': int(values['port']),
         'hostname': values.get('hostname', ''),
@@ -77,6 +113,8 @@ def validate(settings, wireguard_ports=(), interfaces=(), headscale_stun_port=No
         return
     if settings['backend'] not in BACKENDS:
         raise ConfigError(f"Tailscale backend '{settings['backend']}' is not supported")
+    if settings.get('wgfp') and settings['backend'] != 'kernel':
+        raise ConfigError("Tailscale WGFP dataplane requires 'backend kernel'")
     if not INTERFACE_RE.match(settings['interface']):
         raise ConfigError('Tailscale interface must be named tailscaleN')
     if settings['interface'] in interfaces:
@@ -99,8 +137,115 @@ def validate(settings, wireguard_ports=(), interfaces=(), headscale_stun_port=No
             raise ConfigError(f"Invalid Tailscale tag '{tag}', expected tag:<name>")
 
 
+def tun_arg(settings):
+    if settings['backend'] == 'kernel':
+        return f"wgkernel:{settings['interface']}"
+    return settings['interface']
+
+
 def daemon_env(settings):
-    return f"PORT={settings['port']}\nTUN={settings['interface']}\n"
+    return f"PORT={settings['port']}\nTUN={tun_arg(settings)}\n"
+
+
+def render_fence_ruleset(ifname):
+    return (
+        f'table inet {ACL_TABLE}\n'
+        f'delete table inet {ACL_TABLE}\n'
+        f'table inet {ACL_TABLE} {{\n'
+        '\tchain gen_fence_vyos {\n\t}\n'
+        '\tchain input {\n'
+        '\t\ttype filter hook input priority filter - 5; policy accept;\n'
+        f'\t\tiifname "{ifname}" drop\n'
+        '\t}\n'
+        '\tchain forward {\n'
+        '\t\ttype filter hook forward priority filter - 5; policy accept;\n'
+        f'\t\tiifname "{ifname}" drop\n'
+        f'\t\toifname "{ifname}" drop\n'
+        '\t}\n'
+        '\tchain output {\n'
+        '\t\ttype filter hook output priority filter - 5; policy accept;\n'
+        f'\t\toifname "{ifname}" drop\n'
+        '\t}\n'
+        '}\n'
+    )
+
+
+def _install_acl_fence(ifname, run=_run):
+    if not INTERFACE_RE.match(ifname):
+        raise ConfigError(f'Refusing to fence invalid interface {ifname}')
+    _call(run, [NFT_CMD, '-f', '-'], input_text=render_fence_ruleset(ifname))
+    listed = _call(run, [NFT_CMD, 'list', 'table', 'inet', ACL_TABLE]).stdout
+    if (f'iifname "{ifname}"' not in listed or f'oifname "{ifname}"' not in listed):
+        raise ConfigError(f'Failed to verify inet {ACL_TABLE} fail-closed fence for {ifname}')
+
+
+def _delete_acl_table(run=_run):
+    _call(run, [NFT_CMD, 'delete', 'table', 'inet', ACL_TABLE], check=False)
+
+
+def _read_link_alias(ifname, sys_net=SYS_NET):
+    alias_path = Path(sys_net) / ifname / 'ifalias'
+    try:
+        return alias_path.read_text(encoding='utf-8').strip()
+    except OSError:
+        return ''
+
+
+def _teardown_kernel_link(ifname, run=_run, sys_net=SYS_NET, wgfp_kwargs=None):
+    """Unbind WGFP, fence, wipe kernel WireGuard state, delete link, and drop ts_acl."""
+    if not ifname:
+        return
+    wgfp.unbind_and_confirm(ifname, sys_net=sys_net, **(wgfp_kwargs or {}))
+    kind = wgfp.link_kind(ifname, sys_net=sys_net)
+    if kind == 'wireguard':
+        alias = _read_link_alias(ifname, sys_net=sys_net)
+        if alias and alias != KERNEL_LINK_ALIAS:
+            raise ConfigError(
+                f'Refusing to delete foreign WireGuard interface {ifname} (alias {alias!r})')
+        _install_acl_fence(ifname, run=run)
+        _call(run, [TAILSCALED, '--cleanup', f'--tun=wgkernel:{ifname}'], check=False)
+        _call(run, [IP_CMD, 'link', 'delete', 'dev', ifname], check=False)
+    _delete_acl_table(run=run)
+
+
+def ensure_kernel_link(ifname, run=_run, sys_net=SYS_NET,
+                       link_marker=KERNEL_LINK_FILE, wgfp_kwargs=None):
+    """Create and fail-closed fence a VyOS-owned kernel WireGuard link before tailscaled starts."""
+    if link_marker is not None and link_marker.is_file():
+        old_if = link_marker.read_text(encoding='utf-8').strip()
+        if old_if and old_if != ifname:
+            if _active(run):
+                _call(run, [SYSTEMCTL, 'stop', UNIT])
+            _teardown_kernel_link(old_if, run=run, sys_net=sys_net, wgfp_kwargs=wgfp_kwargs)
+            link_marker.unlink(missing_ok=True)
+
+    kind = wgfp.link_kind(ifname, sys_net=sys_net)
+    if kind not in ('absent', 'wireguard'):
+        # Switching userspace TUN -> kernel WireGuard: stop tailscaled so its
+        # TUN closes before creating the kernel WireGuard device of the same name.
+        if _active(run):
+            _call(run, [SYSTEMCTL, 'stop', UNIT])
+        _call(run, [IP_CMD, 'link', 'delete', 'dev', ifname], check=False)
+        kind = wgfp.link_kind(ifname, sys_net=sys_net)
+        if kind not in ('absent', 'wireguard'):
+            raise ConfigError(f'Interface {ifname} still exists as {kind}; cannot create kernel WireGuard link')
+
+    if kind == 'wireguard':
+        alias = _read_link_alias(ifname, sys_net=sys_net)
+        if alias != KERNEL_LINK_ALIAS:
+            raise ConfigError(
+                f'Existing WireGuard link {ifname} is not owned by VyOS (alias {alias!r})')
+
+    # Fence traffic in inet ts_acl BEFORE creating or activating the link.
+    _install_acl_fence(ifname, run=run)
+
+    if kind == 'absent':
+        _call(run, [IP_CMD, 'link', 'add', 'dev', ifname, 'type', 'wireguard'])
+        _call(run, [IP_CMD, 'link', 'set', 'dev', ifname, 'mtu', KERNEL_LINK_MTU,
+                    'alias', KERNEL_LINK_ALIAS])
+
+    if link_marker is not None:
+        _write_atomic(link_marker, ifname + '\n', 0o600)
 
 
 def control_url(settings):
@@ -171,7 +316,7 @@ def ensure_state_dir(path=STATE_DIR):
 
 
 def status(run=_run):
-    result = run([TAILSCALE, f'--socket={SOCKET}', 'status', '--json'], check=False, timeout=15)
+    result = _call(run, [TAILSCALE, f'--socket={SOCKET}', 'status', '--json'], check=False, timeout=15)
     if result.returncode != 0:
         return None
     try:
@@ -181,7 +326,7 @@ def status(run=_run):
 
 
 def prefs(run=_run):
-    result = run([TAILSCALE, f'--socket={SOCKET}', 'debug', 'prefs'], check=False, timeout=15)
+    result = _call(run, [TAILSCALE, f'--socket={SOCKET}', 'debug', 'prefs'], check=False, timeout=15)
     if result.returncode != 0:
         return None
     try:
@@ -202,21 +347,59 @@ def wait_ready(run=_run, timeout=30.0, sleep=time.sleep, clock=time.monotonic):
 
 
 def _active(run):
-    return run([SYSTEMCTL, 'is-active', '--quiet', UNIT], check=False).returncode == 0
+    return _call(run, [SYSTEMCTL, 'is-active', '--quiet', UNIT], check=False).returncode == 0
 
 
 def _masked(run):
-    result = run([SYSTEMCTL, 'is-enabled', UNIT], check=False)
+    result = _call(run, [SYSTEMCTL, 'is-enabled', UNIT], check=False)
     return result.stdout.strip().startswith('masked')
 
 
-def stop(run=_run, env_file=ENV_FILE):
+def _previous_kernel_link(env_file, link_marker):
+    if link_marker is not None and link_marker.is_file():
+        name = link_marker.read_text(encoding='utf-8').strip()
+        if name:
+            return name
+    if env_file is not None and env_file.is_file():
+        for line in env_file.read_text(encoding='utf-8').splitlines():
+            if line.startswith('TUN=wgkernel:'):
+                return line.split('TUN=wgkernel:', 1)[1].strip()
+    return None
+
+
+def stop(run=_run, env_file=ENV_FILE, link_marker=KERNEL_LINK_FILE,
+         sys_net=SYS_NET, wgfp_kwargs=None):
     """Return to the shipped inert state; persistent identity is kept."""
+    eff_wgfp_kwargs = {
+        'lock_path': env_file.parent / 'wgfp.lock' if env_file != ENV_FILE else wgfp.LOCK_FILE,
+        'tailscale_state_file': env_file.parent / 'wgfp.json',
+    }
+    if wgfp_kwargs:
+        eff_wgfp_kwargs.update(wgfp_kwargs)
+    prev_klink = _previous_kernel_link(env_file, link_marker)
+    unbind_err = None
+    if prev_klink:
+        try:
+            wgfp.unbind_and_confirm(prev_klink, sys_net=sys_net, **eff_wgfp_kwargs)
+        except ConfigError as error:
+            unbind_err = error
     if _active(run):
-        run([SYSTEMCTL, 'stop', UNIT])
+        _call(run, [SYSTEMCTL, 'stop', UNIT])
+    if prev_klink:
+        if unbind_err is None:
+            _teardown_kernel_link(prev_klink, run=run, sys_net=sys_net, wgfp_kwargs=eff_wgfp_kwargs)
+            if link_marker is not None:
+                link_marker.unlink(missing_ok=True)
+        else:
+            # Keep the bound link registered so kernel unregister cannot block,
+            # while fencing it fail-closed and wiping keys/peers via --cleanup.
+            _install_acl_fence(prev_klink, run=run)
+            _call(run, [TAILSCALED, '--cleanup', f'--tun=wgkernel:{prev_klink}'], check=False)
     env_file.unlink(missing_ok=True)
     if not _masked(run):
-        run([SYSTEMCTL, 'mask', UNIT])
+        _call(run, [SYSTEMCTL, 'mask', UNIT])
+    if unbind_err is not None:
+        raise unbind_err
 
 
 def drift(settings, current_prefs, current_status):
@@ -231,32 +414,78 @@ def drift(settings, current_prefs, current_status):
     return changes
 
 
-def apply(settings, run=_run, env_file=ENV_FILE, state_dir=STATE_DIR, wait=wait_ready):
+def apply(settings, run=_run, env_file=ENV_FILE, state_dir=STATE_DIR, wait=wait_ready,
+          link_marker=None, sys_net=SYS_NET, ethernet_conf=None, vrfs=(),
+          xfrm_active=None, wgfp_kwargs=None):
     """Converge tailscaled on settings and return warnings for the operator."""
+    if link_marker is None:
+        link_marker = env_file.parent / 'kernel-link'
+    default_wgfp_kwargs = {
+        'lock_path': env_file.parent / 'wgfp.lock' if env_file != ENV_FILE else wgfp.LOCK_FILE,
+        'tailscale_state_file': env_file.parent / 'wgfp.json',
+    }
+    if wgfp_kwargs:
+        default_wgfp_kwargs.update(wgfp_kwargs)
+
     if settings is None or settings['disable']:
-        stop(run, env_file)
+        stop(run, env_file, link_marker=link_marker, sys_net=sys_net,
+             wgfp_kwargs=default_wgfp_kwargs)
         return []
+
     ensure_state_dir(state_dir)
+    prev_klink = _previous_kernel_link(env_file, link_marker)
+
+    if prev_klink and (settings['backend'] != 'kernel' or prev_klink != settings['interface']):
+        # Transitioning kernel -> userspace or renaming kernel interface:
+        # unbind WGFP, stop daemon, wipe & remove the old VyOS-owned wireguard link.
+        wgfp.unbind_and_confirm(prev_klink, sys_net=sys_net, **default_wgfp_kwargs)
+        if _active(run):
+            _call(run, [SYSTEMCTL, 'stop', UNIT])
+        _teardown_kernel_link(prev_klink, run=run, sys_net=sys_net,
+                              wgfp_kwargs=default_wgfp_kwargs)
+        link_marker.unlink(missing_ok=True)
+    elif settings['backend'] == 'kernel' and not settings.get('wgfp'):
+        wgfp.unbind_and_confirm(settings['interface'], sys_net=sys_net, **default_wgfp_kwargs)
+
+    if settings['backend'] == 'kernel':
+        ensure_kernel_link(settings['interface'], run=run, sys_net=sys_net,
+                           link_marker=link_marker, wgfp_kwargs=default_wgfp_kwargs)
+
     env = daemon_env(settings)
     try:
         previous = env_file.read_text(encoding='utf-8')
     except FileNotFoundError:
         previous = None
     _write_atomic(env_file, env, 0o644)
+    warnings = []
     try:
         if _masked(run):
-            run([SYSTEMCTL, 'unmask', UNIT])
+            _call(run, [SYSTEMCTL, 'unmask', UNIT])
         if previous != env or not _active(run):
-            run([SYSTEMCTL, 'restart', UNIT])
+            _call(run, [SYSTEMCTL, 'restart', UNIT])
         current = wait(run)
         if current is None:
             raise ConfigError('tailscaled did not become ready')
-        run([TAILSCALE, f'--socket={SOCKET}', 'set', *set_args(settings)])
+        _call(run, [TAILSCALE, f'--socket={SOCKET}', 'set', *set_args(settings)])
+        want_ts_wgfp = settings['interface'] if (settings['backend'] == 'kernel' and settings.get('wgfp')) else None
+        warnings.extend(wgfp.reconcile(
+            tailscale_iface=want_ts_wgfp,
+            update_tailscale=True,
+            sys_net=sys_net,
+            **default_wgfp_kwargs,
+        ))
     except (ConfigError, OSError, subprocess.SubprocessError) as error:
         detail = (getattr(error, 'stderr', None) or str(error)).strip()
-        stop(run, env_file)
+        stop(run, env_file, link_marker=link_marker, sys_net=sys_net,
+             wgfp_kwargs=default_wgfp_kwargs)
         raise ConfigError(f'Tailscale apply failed, service stopped: {detail}') from error
-    warnings = []
+
+    if settings.get('wgfp'):
+        for holdoff in wgfp.evaluate_holdoffs(
+            settings, ethernet_conf=ethernet_conf, vrfs=vrfs,
+            xfrm_active=xfrm_active, sys_net=sys_net,
+        ):
+            warnings.append(f'Tailscale WGFP hold-off: {holdoff}')
     if current.get('BackendState') in ('NeedsLogin', 'NeedsMachineAuth'):
         warnings.append("Tailscale needs login: run 'connect tailscale'")
     changed = drift(settings, prefs(run), current)
@@ -287,7 +516,7 @@ def login(settings, key=None, run=_run, key_dir=KEY_DIR, interactive=subprocess.
     finally:
         if key_file is not None:
             key_file.unlink(missing_ok=True)
-    run([TAILSCALE, f'--socket={SOCKET}', 'set', *set_args(settings)])
+    _call(run, [TAILSCALE, f'--socket={SOCKET}', 'set', *set_args(settings)])
     return result.returncode
 
 

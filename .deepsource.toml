@@ -2,11 +2,19 @@
 # SPDX-FileCopyrightText: 2026 Miha Kralj
 version = 1
 
-# Keep in step with .codacy.yml: imported, retired and reference trees.
+# Imported, retired and reference trees (keep in step with .codacy.yml), then
+# lab and fixup-check scripts that never ship.
 exclude_patterns = [
   "arch/**",
+  "bin/ask-vendor*",
+  "bin/m2-*",
   "bin/opnsense-testrig-config.php",
+  "bin/owrt-testrig-config.sh",
+  "bin/test-*",
+  "bin/testrig*",
   "bin/trex/**",
+  "bin/verify-1*",
+  "bin/wg-*",
   "board/ynl/**",
   "decomp/**",
   "kernel/ask/**",
@@ -15,8 +23,6 @@ exclude_patterns = [
 ]
 
 test_patterns = [
-  "bin/test-*",
-  "bin/testrig*",
   "data/vyos-1x-files/smoketest/**",
   "data/vyos-1x-files/src/tests/**",
   "data/vyos-1x-files/tests/**",

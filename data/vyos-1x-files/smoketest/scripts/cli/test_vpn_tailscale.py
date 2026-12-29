@@ -155,6 +155,12 @@ class TestVPNTailscale(VyOSUnitTestSHIM.TestCase):
             with self.assertRaises(ConfigSessionError):
                 self.cli_set(base_path + path, value)
 
+        # WGFP dataplane opt-in must be rejected while backend is userspace
+        self.cli_set(base_path + ['dataplane', 'wgfp', 'enable'])
+        with self.assertRaises(ConfigSessionError):
+            self.cli_commit()
+        self.cli_delete(base_path + ['dataplane'])
+
         # The tailscaled UDP port must not collide with a WireGuard interface
         self.cli_set(base_path + ['login-server', 'https://hs.smoke.vyos.invalid'])
         self.cli_set(base_path + ['tag', 'tag:router'])

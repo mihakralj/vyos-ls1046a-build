@@ -2,3 +2,4 @@
 # Generate each with `git format-patch` against that commit; bump the pin's
 # "+frontierN" version and refresh its "files" hashes whenever this series changes.
 0001-wgengine-kernel-wireguard-engine.patch
+0002-wgengine-kernel-acl-sharedsock-services.patch

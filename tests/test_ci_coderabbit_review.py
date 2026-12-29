@@ -101,20 +101,12 @@ def commit(repo, files, *tags):
 
 @pytest.fixture
 def sources(tmp_path):
-    """A release that changes the kernel, vyos-1x and the repository on a newer upstream."""
-    for tree in ("linux", "vyos-1x"):
-        repo = tmp_path / "assembled" / tree
-        commit(repo, {"patched.c": "old\n", "dropped.c": "stock\n", "upstream.c": "1\n"}, "verify-baseline-base")
-        commit(repo, {"patched.c": "ours 1\n", "dropped.c": "ours\n"}, "verify-baseline")
-        subprocess.run([*GIT, "checkout", "-q", "verify-baseline-base"], cwd=repo, check=True)
-        commit(repo, {"upstream.c": "2\n"}, "verify-base")
-        commit(repo, {"patched.c": "ours 2\n", "new.c": "new\n"}, "verify-assembled")
+    """A release that changes a script, a patch and a driver source."""
+    (tmp_path / "assembled").mkdir()
     (tmp_path / "assembled/assembly-manifest.json").write_text('{"baseline_ref": "base"}')
-    commit(tmp_path / "repo", {"bin/x.sh": "1\n"}, "base")
+    commit(tmp_path / "repo", {"bin/x.sh": "1\n", "bin/same.sh": "1\n"}, "base")
     commit(tmp_path / "repo", {
-        "bin/x.sh": "2\n", "data/vyos-1x-001-a.patch": "p\n", "data/vyos-1x-files/a.py": "p\n",
-        "data/vyos-build-001-a.patch": "p\n", "kernel/common/patches/board/1.patch": "p\n",
-        "kernel/common/files/a.c": "p\n", "kernel/fdo/oot-modules/fdo/a.c": "p\n", "kernel/AGENTS.md": "p\n",
+        "bin/x.sh": "2\n", "data/vyos-1x-001-a.patch": "p\n", "kernel/common/files/a.c": "p\n",
     })
     return tmp_path
 
@@ -134,8 +126,8 @@ case "$1" in
     usage) echo '{usage}'; exit ;;
 esac
 for base do :; done
-{{ echo "$@"; git remote get-url origin; git diff --name-status "$base" HEAD; git status --short; echo; }} >> {tmp_path}/calls
-git show "$base:upstream.c" >> {tmp_path}/upstream 2>/dev/null
+{{ echo "$@"; git remote get-url origin; git rev-parse HEAD; git diff --name-status "$base" HEAD
+   git status --short; echo; }} >> {tmp_path}/calls
 echo '{{"type":"complete","status":"review_completed"}}'
 exit {review_exit}
 """)
@@ -160,54 +152,54 @@ exit {review_exit}
     return done, calls.read_text().split("\n\n")[:-1] if calls.exists() else []
 
 
-def test_release_review_covers_patched_sources_and_the_repository(sources):
+def rev(repo, ref):
+    return subprocess.run(["git", "rev-parse", ref], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test_release_review_compares_the_real_commits(sources):
+    # CodeRabbit reads the surrounding files from GitHub: a commit made here fails the review.
     done, calls = run_review(sources)
     assert done.returncode == 0, done.stderr
-    assert len(calls) == 3
-    for call in calls:
-        command, origin, *_ = call.splitlines()
-        assert "--use-credits" not in command and "--api-key" not in command
-        assert origin == "https://github.com/hw-offload/vyos-ls1046a-build.git"
-    # A dropped patch is our change; the newer upstream file is not.
-    ours = ["M\tdropped.c", "A\tnew.c", "M\tpatched.c"]
-    assert [call.splitlines()[2:] for call in calls[:2]] == [ours, ours]
-    assert (sources / "upstream").read_text() == "2\n2\n"
-    # Files that reach the patched trees are not reviewed twice; vyos-build has no review of its own.
-    assert calls[2].splitlines()[2:] == ["M\tbin/x.sh", "A\tdata/vyos-build-001-a.patch", "A\tkernel/AGENTS.md"]
-    assert sorted(f.name for f in (sources / "report/raw/coderabbit").glob("*.ndjson")) == [
-        "linux.ndjson", "repo.ndjson", "vyos-1x.ndjson"]
+    assert len(calls) == 1
+    command, origin, head, *files = calls[0].splitlines()
+    assert command.split()[-1] == rev(sources / "repo", "base")
+    assert head == rev(sources / "repo", "HEAD")
+    assert "--use-credits" not in command and "--api-key" not in command
+    assert origin == "https://github.com/hw-offload/vyos-ls1046a-build.git"
+    assert files == ["M\tbin/x.sh", "A\tdata/vyos-1x-001-a.patch", "A\tkernel/common/files/a.c"]
+    assert [f.name for f in (sources / "report/raw/coderabbit").glob("*.ndjson")] == ["repo.ndjson"]
+
+
+def test_release_already_on_the_baseline_compares_with_its_parent(sources):
+    before = rev(sources / "repo", "base")
+    subprocess.run([*GIT, "tag", "-f", "base"], cwd=sources / "repo", check=True, capture_output=True)
+    done, calls = run_review(sources)
+    assert done.returncode == 0, done.stderr
+    assert calls[0].splitlines()[0].split()[-1] == before
 
 
 def test_review_leaves_the_sources_as_they_were(sources):
-    repos = [sources / "repo", sources / "assembled/linux", sources / "assembled/vyos-1x"]
-
     def state():
-        return [subprocess.run("git rev-parse HEAD; git status --short; git remote; git for-each-ref", shell=True,
-                               cwd=repo, capture_output=True, text=True, check=True).stdout for repo in repos]
+        return subprocess.run("git rev-parse HEAD; git status --short; git remote; git for-each-ref", shell=True,
+                              cwd=sources / "repo", capture_output=True, text=True, check=True).stdout
 
     before = state()
     assert run_review(sources)[0].returncode == 0
     assert state() == before
 
 
-def test_unchanged_tree_needs_no_review(sources):
-    commit(sources / "assembled/linux", {}, "verify-baseline", "verify-baseline-base", "verify-base")
-    done, calls = run_review(sources, remaining=2)
-    assert done.returncode == 0, done.stderr
-    assert len(calls) == 2
-
-
 @pytest.mark.parametrize(("setup", "options", "message"), [
     ("", {"login": False}, "not logged in"),
-    ("", {"remaining": 2}, "3 reviews needed, 2 of 3 included reviews left"),
-    ("many", {}, "repo: 303 files changed, the limit is 300"),
-    ("no baseline", {}, "vyos-1x: 'verify-baseline' is missing"),
+    ("", {"remaining": 0}, "0 of 3 included reviews left"),
+    ("", {"remaining": None}, "does not say how many included reviews are left"),
+    ("many", {}, "303 files changed, the limit is 300"),
+    ("no baseline", {}, "'base' is missing"),
 ])
 def test_review_that_cannot_complete_never_starts(sources, setup, options, message):
     if setup == "many":
         commit(sources / "repo", {f"tests/f{number}": "x\n" for number in range(300)})
     elif setup:
-        subprocess.run([*GIT, "tag", "-d", "verify-baseline"], cwd=sources / "assembled/vyos-1x", check=True)
+        subprocess.run([*GIT, "tag", "-d", "base"], cwd=sources / "repo", check=True)
     done, calls = run_review(sources, **options)
     assert done.returncode != 0
     assert calls == []
@@ -220,16 +212,10 @@ def test_optional_review_that_cannot_start_is_incomplete(sources):
     assert "STATUS=incomplete" in done.stdout
 
 
-def test_unknown_allowance_does_not_stop_the_review(sources):
-    done, calls = run_review(sources, remaining=None)
-    assert done.returncode == 0 and len(calls) == 3
-    assert "reviews left: unknown" in done.stdout
-
-
 def test_failed_review_is_recorded_as_an_error(sources):
     done, _ = run_review(sources, review_exit=3)
     assert done.returncode == 0
-    events = (sources / "report/raw/coderabbit/linux.ndjson").read_text().splitlines()
+    events = (sources / "report/raw/coderabbit/repo.ndjson").read_text().splitlines()
     assert json.loads(events[-1])["type"] == "error"
 
 

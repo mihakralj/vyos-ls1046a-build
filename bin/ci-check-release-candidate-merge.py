@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ci_release_notes import read_notes
+
 RELEASE_ID_RE = re.compile(r"^\d{4}\.\d{2}\.\d{2}-\d{4}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -62,6 +64,7 @@ TOOLING_FILES = {
     "bin/ci-validate-release-candidates.py",
     "bin/ci_crypto_inventory.py",
     "bin/ci_download_artifact.py",
+    "bin/ci_release_notes.py",
     "bin/ci_release_scan.py",
     "bin/dev-build.sh",
     "bin/fdo-matrix-table.py",
@@ -292,6 +295,11 @@ def main(argv: list[str] | None = None) -> int:
             continue
         validated = validate_report(path, report, errors)
         if validated is None:
+            continue
+        try:
+            read_notes(path.with_suffix(".md"))
+        except (OSError, RuntimeError, UnicodeDecodeError) as exc:
+            errors.append(str(exc))
             continue
         source_commits = validated["source_commits"]
         rolling_commit = source_commits["rolling"]

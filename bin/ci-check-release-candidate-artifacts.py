@@ -324,6 +324,7 @@ def main(argv: list[str] | None = None) -> int:
                     repo=args.repo,
                     output_dir=args.bundle,
                     artifact_dirs={channel: temp / channel for channel in CHANNELS},
+                    notes_file=args.record.with_suffix(".md"),
                 )
     except (OSError, RuntimeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

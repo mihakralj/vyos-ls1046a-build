@@ -25,13 +25,17 @@ esac
 mkdir -p "$out"
 [ "$(uname -m)" = aarch64 ] || { echo "needs an aarch64 host" >&2; exit 2; }
 
-if [ ! -f "$out/.config" ]; then
+if [ ! -f "$out/.config" ] \
+	|| ! grep -q '^CONFIG_NF_TABLES=y' "$out/.config" \
+	|| ! grep -q '^CONFIG_BRIDGE=y' "$out/.config"; then
 	make -C "$src" O="$out" defconfig >/dev/null
 	"$src/scripts/kconfig/merge_config.sh" -m -O "$out" "$out/.config" \
 		"$here/kernel.config" >/dev/null
 	make -C "$src" O="$out" olddefconfig >/dev/null
 fi
-grep -q '^CONFIG_WIREGUARD=y' "$out/.config" || { echo "CONFIG_WIREGUARD=y did not stick" >&2; exit 2; }
+for sym in CONFIG_WIREGUARD=y CONFIG_NF_TABLES=y CONFIG_BRIDGE=y; do
+	grep -q "^$sym" "$out/.config" || { echo "$sym did not stick" >&2; exit 2; }
+done
 make -C "$src" O="$out" -j"$(nproc)" Image >/dev/null
 
 (cd "$here/../wg-hybrid-interop" && CGO_ENABLED=0 go build -trimpath -o "$out/wghtest" .)
@@ -41,7 +45,8 @@ make -C "$src" O="$out" -j"$(nproc)" Image >/dev/null
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root"/{bin,proc,sys,dev,run,tmp,lib,etc,var/lib/headscale,var/run/headscale}
-for b in sh ip ping sleep cat grep mkdir mount dmesg mknod sed tail env nft; do
+export PATH="/usr/sbin:/sbin:$PATH"
+for b in sh ip ping sleep cat grep mkdir mount dmesg mknod sed tail env nft rm; do
 	p=$(command -v "$b")
 	cp -L "$p" "$root/bin/$b"
 	ldd "$p" 2>/dev/null | grep -o '/[^ ]*' | while read -r l; do
@@ -62,7 +67,7 @@ log="$out/console.log"
 timeout 900 qemu-system-aarch64 -machine virt -cpu max -smp 4 -m 3072 \
 	-nographic -no-reboot -kernel "$out/arch/arm64/boot/Image" \
 	-initrd "$out/initramfs.gz" \
-	-append "console=ttyAMA0 rdinit=/init panic=-1 quiet loglevel=4 tsk_acl_test=$acl_test" \
+	-append "console=ttyAMA0 rdinit=/init panic=-1 quiet loglevel=4 tsk_acl_test=$acl_test" </dev/null \
 	| tee "$log"
 
 clean="$root/console.clean.log"
@@ -70,7 +75,7 @@ tr -d '\r' < "$log" > "$clean"
 grep -q TSK-DONE "$clean" || { echo "guest did not finish" >&2; exit 1; }
 grep -q '^TSK-RESULT ' "$clean" || { echo "no TSK-RESULT lines recorded" >&2; exit 1; }
 if [ "$acl_test" = 1 ]; then
-	for check in acl-pre-baseline acl-policy-update acl-stock-control acl-kernel-netmap acl-kernel-deny; do
+	for check in acl-pre-baseline acl-policy-update acl-stock-control acl-kernel-netmap acl-established-revoke acl-kernel-deny acl-grant-restore; do
 		grep -q "^TSK-RESULT $check " "$clean" || {
 			echo "missing expected ACL check: $check" >&2
 			exit 1

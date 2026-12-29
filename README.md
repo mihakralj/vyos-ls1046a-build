@@ -136,9 +136,10 @@ its channel-suffixed image version and is retained for up to 90 days. The
 workflow rejects a reused stamp and gates candidate builds on the assembled
 static scans. CodeRabbit is opt-in (`coderabbit=true`): request it once per
 release, on the final rolling candidate or on a `rolling` scan before the merge
-to `main`. It reviews the patched kernel, the patched vyos-1x and this
-repository, with the CodeRabbit login on the build machine. A review that ran but did not complete
-cannot satisfy the promotion gate. Complete an exact-ISO
+to `main`. It reviews everything this repository changed, patches included,
+against the previous commit on GitHub, and starts only when a free review is
+left. A review that ran but did not complete cannot satisfy the promotion gate.
+Complete an exact-ISO
 qualification record for each ISO, then run the read-only pair validator
 against the exact ISO and scan artifact IDs, their source commits, and those
 qualification records.
@@ -192,12 +193,20 @@ python3 bin/ci-prepare-release.py \
   --trixie-scan-artifact-id <scan-artifact-id> \
   --trixie-commit <full-sha> \
   --trixie-qualification work/qual/trixie.qual.json \
+  --notes release-candidates/2026.12.20-1957.md \
   --output-dir work/promotion-plan
 ```
 
+Write the release notes first, in `release-candidates/<release_id>.md`: every
+user-visible change since the previous release, under `## Highlights` (short
+bullets, up to 1024 characters) and `## What's New in This Build`, optionally
+followed by `## Upstream Changes`. They become the top of the release page, the
+images and checksums follow, and Discord shows the Highlights. Nothing is
+published without them.
+
 After validation, save the JSON report as
-`release-candidates/<release_id>.json` and merge that immutable report to
-`main` with the corresponding rolling source. The shadow job
+`release-candidates/<release_id>.json` and merge that immutable report and the
+notes to `main` with the corresponding rolling source. The shadow job
 checks the report against both channel source commits and rejects changes to
 build inputs made after either ISO was built. Later changes to docs, tests,
 the bench harness (`bin/qual-*`, `bin/testrig-*`) and CI or release tooling

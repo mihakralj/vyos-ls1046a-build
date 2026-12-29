@@ -81,6 +81,19 @@ def test_wgfp_fastpath_outer_and_down_guards():
 
     refresh = _extract_fn(src, "wgfp_pst_refresh")
     assert "netif_running(pst->wgdev)" in refresh, "wgfp_pst_refresh must drop template when wgdev down"
+    assert "spin_lock_bh(&wgfp_flows_lock)" in refresh and "wgfp_fenced_locked(" in refresh, (
+        "wgfp_pst_refresh must serialize pst->tmpl swap under wgfp_flows_lock and honor fence"
+    )
+
+    revoke = _extract_fn(src, "wgfp_revoke_scope")
+    assert "mutex_lock(&wgfp_lab_lock)" in revoke and "mutex_unlock(&wgfp_lab_lock)" in revoke, (
+        "wgfp_revoke_scope must serialize with wgfp_stop_work_fn / wgfp_peer_stop via wgfp_lab_lock"
+    )
+    assert revoke.count("wgfp_bind_raise_min_obs_locked(") >= 2
+    reap = _extract_fn(src, "wgfp_psts_reap")
+    assert "wgfp_bind_raise_min_obs_locked(" in reap
+    pst_get = _extract_fn(src, "wgfp_pst_get_locked")
+    assert "wgfp_bind_min_obs_locked(wgdev)" in pst_get
 
     nd_ev = _extract_fn(src, "wgfp_netdev_event")
     assert "NETDEV_DOWN" in nd_ev and "wgfp_refresh_psts()" in nd_ev

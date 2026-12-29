@@ -18,14 +18,14 @@ import getpass
 import subprocess
 import sys
 
-import vyos.opmode
 from tabulate import tabulate
+import vyos.opmode
 from vyos import tailscale
 
 BASE = ['vpn', 'tailscale']
 
 
-def _settings():
+def _query_context():
     from vyos.configquery import ConfigTreeQuery
 
     config = ConfigTreeQuery()
@@ -35,6 +35,16 @@ def _settings():
         BASE, key_mangling=('-', '_'), get_first_key=True, with_recursive_defaults=True))
     if settings['disable']:
         raise vyos.opmode.UnconfiguredSubsystem('Tailscale is disabled')
+    ethernet = (config.get_config_dict(
+        ['interfaces', 'ethernet'], key_mangling=('-', '_'), get_first_key=True)
+        if config.exists(['interfaces', 'ethernet']) else {})
+    vrfs = config.list_nodes(['vrf', 'name']) if config.exists(['vrf', 'name']) else []
+    xfrm_cfg = True if config.exists(['vpn', 'ipsec']) else None
+    return settings, ethernet, vrfs, xfrm_cfg
+
+
+def _settings():
+    settings, _, _, _ = _query_context()
     return settings
 
 
@@ -68,6 +78,52 @@ def _format_peers(peers):
     return tabulate(rows, ['Peer', 'Addresses', 'OS', 'Online', 'Connection', 'RX bytes', 'TX bytes'])
 
 
+def _format_offload(report):
+    lines = [
+        f"Backend:    {report['backend']}",
+        f"Interface:  {report['interface']} ({report['link_kind']})",
+        f"Requested:  {'yes' if report['requested'] else 'no'}",
+        f"Supported:  {'yes' if report['supported'] else 'no'}",
+        f"Bound:      {'yes' if report['bound'] else 'no'}",
+        f"Active:     {report['active_state']}",
+        f"Lease:      {report['lease']}",
+        f"Conntrack:  {report['outer_conntrack_bypass']}",
+    ]
+    counters = report.get('aggregate_counters')
+    if counters:
+        bound_devs = ', '.join(counters.get('bound_devices') or ()) or 'none'
+        lines.append(f'Bound devs: {bound_devs}')
+        stats_parts = [
+            f'{k}={counters[k]}'
+            for k in ('sealed', 'p6_fwd', 'rx_stack', 'stopping')
+            if k in counters
+        ]
+        if stats_parts:
+            lines.append(f"Counters:   {' '.join(stats_parts)} (device-aggregate)")
+    else:
+        lines.append('Counters:   unavailable')
+    for holdoff in report.get('holdoffs') or ():
+        lines.append(f'Hold-off:   {holdoff}')
+    if report.get('peers'):
+        rows = [
+            [
+                peer['hostname'],
+                ', '.join(peer['addresses']),
+                'yes' if peer['online'] else 'no',
+                peer['path'],
+                'yes' if peer['wgfp_eligible'] else 'no (software)',
+                'unknown (aggregate)',
+            ]
+            for peer in report['peers']
+        ]
+        lines.append('')
+        lines.append(tabulate(
+            rows,
+            ['Peer', 'Addresses', 'Online', 'Path', 'WGFP eligible', 'Per-peer hits'],
+        ))
+    return '\n'.join(lines)
+
+
 def show_status(raw: bool):
     data = _summary()
     return data if raw else _format_status(data)
@@ -81,6 +137,19 @@ def show_peers(raw: bool):
     return peers if raw else _format_peers(peers)
 
 
+def show_offload(raw: bool):
+    settings, ethernet, vrfs, xfrm_cfg = _query_context()
+    summary = tailscale.summarize(tailscale.status())
+    report = tailscale.wgfp.inspect_offload(
+        settings,
+        status_summary=summary,
+        ethernet_conf=ethernet,
+        vrfs=vrfs,
+        xfrm_active=xfrm_cfg,
+    )
+    return report if raw else _format_offload(report)
+
+
 def restart():
     settings = _settings()
     if tailscale._masked(tailscale._run) or not tailscale.ENV_FILE.is_file():
@@ -89,11 +158,22 @@ def restart():
         except tailscale.ConfigError as error:
             raise vyos.opmode.InternalError(str(error)) from error
         return
+    if settings['backend'] == 'kernel':
+        try:
+            tailscale.ensure_kernel_link(settings['interface'])
+        except tailscale.ConfigError as error:
+            raise vyos.opmode.InternalError(str(error)) from error
     subprocess.run([tailscale.SYSTEMCTL, 'restart', tailscale.UNIT], check=True)
     if tailscale.wait_ready() is None:
         raise vyos.opmode.InternalError('tailscaled did not become ready')
     tailscale._run([tailscale.TAILSCALE, f'--socket={tailscale.SOCKET}', 'set',
                     *tailscale.set_args(settings)])
+    if settings['backend'] == 'kernel':
+        want_ts = settings['interface'] if settings.get('wgfp') else None
+        try:
+            tailscale.wgfp.reconcile(tailscale_iface=want_ts, update_tailscale=True)
+        except tailscale.ConfigError as error:
+            raise vyos.opmode.InternalError(str(error)) from error
 
 
 def execute_login(auth_key: bool):

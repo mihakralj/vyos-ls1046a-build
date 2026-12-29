@@ -10,6 +10,7 @@ import pytest
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bin"))
 SCRIPT = ROOT / "bin/ci-check-release-candidate-merge.py"
 RELEASE_ID = "2026.12.20-1957"
 SPEC = importlib.util.spec_from_file_location("ci_check_release_candidate_merge", SCRIPT)
@@ -148,6 +149,9 @@ def candidate_merge(tmp_path):
     for candidate in report["channels"].values():
         candidate["source_commit"] = source_sha
     (report_dir / f"{RELEASE_ID}.json").write_text(json.dumps(report))
+    (report_dir / f"{RELEASE_ID}.md").write_text(
+        "## Highlights\n\n- One\n\n## What's New in This Build\n\n- Two\n"
+    )
     (repo / "version.json").write_text("legacy feed\n")
     _git(repo, "add", "release-candidates", "version.json")
     _git(repo, "commit", "--quiet", "-m", "merge candidate report")
@@ -181,6 +185,17 @@ def test_candidate_report_on_main_passes_without_publish_side_effects(candidate_
     summary = json.loads(result.stdout)
     assert summary["shadow_checks"][0]["shadow_status"] == "PASS"
     assert summary["shadow_checks"][0]["published"] is False
+
+
+def test_candidate_merge_rejects_a_release_without_notes(candidate_merge):
+    repo, source_sha, _ = candidate_merge
+    _git(repo, "rm", "--quiet", f"release-candidates/{RELEASE_ID}.md")
+    _git(repo, "commit", "--quiet", "-m", "drop the notes")
+
+    result = _run(repo, source_sha, _git(repo, "rev-parse", "HEAD"))
+
+    assert result.returncode != 0
+    assert f"release notes are missing: release-candidates/{RELEASE_ID}.md" in result.stderr
 
 
 def test_candidate_merge_rejects_build_input_drift(candidate_merge):
@@ -250,6 +265,7 @@ def test_candidate_merge_allows_and_reports_release_tooling_drift(candidate_merg
         ".github/workflows/release-publish-pair.yml",
         "bin/ci-prepare-release.py",
         "docs/notes.md",
+        f"release-candidates/{RELEASE_ID}.md",
     ]
 
 

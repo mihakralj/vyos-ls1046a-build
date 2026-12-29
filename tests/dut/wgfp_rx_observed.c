@@ -53,6 +53,7 @@ struct dpaa_wgfp_tuple {
 struct wgfp_pst {
 	struct wg_peer *peer;
 	struct net_device *wgdev;
+	u64 rx_min_obs_seq;
 };
 
 struct wgfp_tmpl {
@@ -97,6 +98,7 @@ struct wgfp_obs {
 	int ifindex;
 	unsigned long jiffies;
 	u64 epoch;
+	u64 obs_seq;
 };
 
 struct wgfp_obs_ring {
@@ -173,6 +175,14 @@ int main(void)
 	};
 	assert(wgfp_rx_observed(&pst, &rt, &ifindex, &epoch));
 	assert(ifindex == 4 && rt.daddr == htonl(0x0a000009));
+
+	/* 2b. Scoped rx_min_obs_seq rejects pre-revoke observations without touching epoch. */
+	mock_rings[1].e[2].obs_seq = 5;
+	pst.rx_min_obs_seq = 6;
+	assert(!wgfp_rx_observed(&pst, &rt, &ifindex, &epoch));
+	mock_rings[1].e[2].obs_seq = 6;
+	assert(wgfp_rx_observed(&pst, &rt, &ifindex, &epoch));
+	pst.rx_min_obs_seq = 0;
 
 	/* 3. wgfp_endpoint_matches() must reject stale udp->source after listen-port change. */
 	struct wgfp_tmpl tmpl = { .family = AF_INET, .l2_hlen = 14, .hlen = 14 + sizeof(struct iphdr) + sizeof(struct udphdr) };

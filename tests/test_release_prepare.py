@@ -33,6 +33,15 @@ prepare_release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(prepare_release)
 
 
+NOTES = "## Highlights\n\n- **VPP** works\n\n## What's New in This Build\n\n- Everything\n"
+
+
+def _notes(tmp_path, text=NOTES):
+    path = tmp_path / "notes.md"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def _prepare_main_args(tmp_path, **overrides):
     values = {
         "release-id": "2026.12.20-1957",
@@ -50,6 +59,7 @@ def _prepare_main_args(tmp_path, **overrides):
         "trixie-scan-artifact-id": "3002",
         "trixie-commit": "b" * 40,
         "trixie-qualification": str(tmp_path / "trixie-qualification.json"),
+        "notes": str(tmp_path / "notes.md"),
     }
     values.update(overrides)
     return [part for key, value in values.items() for part in (f"--{key}", value)]
@@ -85,7 +95,12 @@ def test_promotion_plan_contains_paired_feeds_and_tag_pinned_asset_urls(tmp_path
         repo="owner/repo",
         output_dir=output_dir,
         artifact_dirs=artifact_dirs,
+        notes_file=_notes(tmp_path),
     )
+
+    page = (output_dir / "release-notes.md").read_text(encoding="utf-8")
+    assert page.startswith(NOTES.strip())
+    assert page.index("Everything") < page.index("## Images and Checksums") < page.index("b" * 64)
 
     rolling_feed = json.loads((output_dir / "version.json").read_text(encoding="utf-8"))
     trixie_feed = json.loads((output_dir / "version-trixie.json").read_text(encoding="utf-8"))
@@ -118,6 +133,7 @@ def test_promotion_plan_refuses_to_overwrite_an_existing_directory(tmp_path):
             repo="owner/repo",
             output_dir=output_dir,
             artifact_dirs={},
+            notes_file=_notes(tmp_path),
         )
 
 
@@ -293,6 +309,7 @@ def test_prepare_rejects_symlinked_release_assets(tmp_path):
             repo="owner/repo",
             output_dir=tmp_path / "promotion-plan",
             artifact_dirs=artifact_dirs,
+            notes_file=_notes(tmp_path),
         )
 
 
@@ -330,7 +347,8 @@ def test_prepare_main_binds_run_attempts_and_builds_read_only_outputs(tmp_path, 
         "write_promotion_outputs",
         lambda **kwargs: outputs.append(kwargs),
     )
-    args = ["--release-id", release_id, "--repo", "owner/repo", "--output-dir", str(tmp_path / "plan")]
+    args = ["--release-id", release_id, "--repo", "owner/repo", "--output-dir", str(tmp_path / "plan"),
+            "--notes", str(tmp_path / "notes.md")]
     for channel, run, attempt, iso, scan, commit in (
         ("rolling", "1001", "1", "2001", "3001", "a" * 40),
         ("trixie", "1002", "2", "2002", "3002", "b" * 40),
@@ -350,6 +368,7 @@ def test_prepare_main_binds_run_attempts_and_builds_read_only_outputs(tmp_path, 
     assert len(downloads) == 4
     assert [item[0] for item in downloads] == ["2001", "3001", "2002", "3002"]
     assert outputs[0]["report"] == report
+    assert outputs[0]["notes_file"] == tmp_path / "notes.md"
     assert "Read-only promotion plan prepared" in capsys.readouterr().out
 
 
