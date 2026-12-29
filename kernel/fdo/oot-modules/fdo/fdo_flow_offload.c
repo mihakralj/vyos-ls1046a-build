@@ -3361,10 +3361,6 @@ static int fdo_fe_flow_remove_one_retain(const struct fdo_flow_key *key,
 		mutex_unlock(&fdo_fe_orphan_lock);
 		return -EAGAIN;
 	}
-	if (fdo_flow_policy_admission_fenced()) {
-		rc = -EBUSY;
-		goto unlock_natpt;
-	}
 	if (!try_module_get(THIS_MODULE)) {
 		mutex_unlock(&fdo_fe_orphan_lock);
 		pr_warn_ratelimited("fdo: flow_offload: %s cannot pin module; FE delete skipped cookie=0x%llx\n",
@@ -9684,11 +9680,7 @@ static int fdo_flow_offload_setup_tc_common(struct net_device *dev,
 				NULL, cleanup);
 		} else {
 			/* Native DPAA callbacks have no provider cleanup hook. */
-			if (fdo_flow_policy_admission_fenced()) {
-		rc = -EBUSY;
-		goto unlock_natpt;
-	}
-	if (!try_module_get(THIS_MODULE)) {
+			if (!try_module_get(THIS_MODULE)) {
 				fdo_flow_block_priv_free(&e->priv);
 				return -ENODEV;
 			}
