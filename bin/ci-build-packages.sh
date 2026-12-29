@@ -335,8 +335,6 @@ for package in $packages; do
     fi
     PATCH_HASH=$( {
       cat "$GITHUB_WORKSPACE"/data/vyos-1x-*.patch 2>/dev/null &&
-      # The staged set differs by release channel (ci-setup-vyos1x.sh).
-      printf '%s\n' ls1046a-patches/vyos-1x-*.patch &&
       cat "$GITHUB_WORKSPACE"/bin/ci-setup-vyos1x.sh 2>/dev/null &&
       printf '%s\0%s\0' "$SOURCE_OVERLAY_HASH" "$STAGED_OVERLAY_HASH"
     } | sha256sum | cut -c1-16)
@@ -1098,38 +1096,12 @@ python3 "$GITHUB_WORKSPACE/bin/ci_vpn_packages.py" build "${RUNNER_TOOL_CACHE:-$
 # dormant until `set service https api mcp ...` is explicitly configured.
 "$GITHUB_WORKSPACE/bin/ci-build-http-api-tools.sh"
 
-### Newer package versions, trixie channel only. -rolling ships exactly
-# upstream's versions from the VyOS repository (versions.lock RELEASE_CHANNEL).
-RELEASE_CHANNEL=${RELEASE_CHANNEL:-trixie}
-if [ "$RELEASE_CHANNEL" = trixie ]; then
-  ### strongSwan 6.1.0 + python3-vici (T-OA-B9 security update)
-  # Builds debian/6.1.0-2 + VyOS DMVPN/VICI/ML-KEM patches (IKEv1 disabled by
-  # default) into scripts/package-build/strongswan/ so ci-pick-packages.sh sweeps
-  # them into vyos-build/packages/ ahead of the upstream 6.0.7-1+vyos0 apt repo.
-  "$GITHUB_WORKSPACE/bin/ci-build-strongswan.sh" \
-    "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
-
-  ### OpenSSH 10.x (T-FR-PQ4: mlkem768x25519-sha256 hybrid key exchange)
-  # Builds the pinned Debian packaging for bookworm into the strongswan package
-  # directory so ci-pick-packages.sh sweeps it into vyos-build/packages/ ahead
-  # of the bookworm 9.2p1 packages.
-  "$GITHUB_WORKSPACE/bin/ci-build-openssh.sh" \
-    "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
-
-  ### wireguard-tools (T-FR-N1): current upstream release for bookworm.
-  "$GITHUB_WORKSPACE/bin/ci-build-wireguard-tools.sh" \
-    "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
-
-  ### squid 7.8: security fixes that VyOS's 7.6 lacks.
-  "$GITHUB_WORKSPACE/bin/ci-build-squid.sh" \
-    "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan"
-else
-  # The vyos-build checkout keeps untracked files: drop a trixie build's
-  # .debs, which ci-pick-packages.sh would otherwise sweep into this image.
-  find "$GITHUB_WORKSPACE/vyos-build/scripts/package-build/strongswan" \
-    -maxdepth 1 -name '*.deb' -print -delete
-  echo "### $RELEASE_CHANNEL: strongSwan, OpenSSH, wireguard-tools and squid from the VyOS repository"
-fi
+### Leftovers of a trixie build in this checkout: vyos-build keeps untracked
+# files, and ci-pick-packages.sh would sweep these .debs into the image.
+for dir in strongswan vyatta-cfg; do
+  dir="$GITHUB_WORKSPACE/vyos-build/scripts/package-build/$dir"
+  [ ! -d "$dir" ] || find "$dir" -maxdepth 1 -name '*.deb' -print -delete
+done
 
 ### FDO note: the legacy ASK-consume mode userspace rebuild block was removed
 ### along with ci-consume-ask-kernel.sh and ci-build-ask-userspace.sh. FDO

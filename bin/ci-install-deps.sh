@@ -47,17 +47,11 @@ apt-get install -y \
   libnftnl-dev libnl-nf-3-dev libnl-genl-3-dev libpopt-dev libpcap-dev libbpf-dev \
   libreadline-dev liblua5.3-dev libpcre2-dev libxtables-dev libsnmp-dev snmpd \
   `# Toolchains used by sub-package builds (accel-ppp, jool, nat-rtsp, ipt-netflow,` \
-  `# strongswan 6.1.0; FDO components declare their own deps here).` \
+  `# FDO components declare their own deps here).` \
   autoconf automake libtool pkg-config bubblewrap clang llvm cmake bison byacc flex \
   dh-apparmor gperf libcap-dev libcurl4-openssl-dev libgcrypt20-dev libiptc-dev \
   libpam0g-dev libssl-dev libtss2-dev \
   libgmp-dev libkrb5-dev libsqlite3-dev libxml2-dev po-debconf \
-  `# OpenSSH 10.x bookworm build (bin/ci-build-openssh.sh)` \
-  dh-exec dh-runit libaudit-dev libedit-dev libfido2-dev libselinux1-dev \
-  libwrap0-dev \
-  `# squid 7.8 (bin/ci-build-squid.sh)` \
-  ed libltdl-dev libcppunit-dev libecap3-dev libgnutls28-dev comerr-dev libldap2-dev \
-  libnetfilter-conntrack-dev libsasl2-dev libtdb-dev nettle-dev \
   `# Protobuf path (vyconf .proto compilation)` \
   `# python3-cracklib: https://github.com/vyos/vyos-build/commit/e846e68f9f6457865f3e3af92adfe42933555c59` \
   `# protobuf-compiler: https://github.com/vyos/vyos-build/commit/0a6c197226400c4bbe210b435baaa716d4fb8377` \

@@ -149,34 +149,33 @@ else
   echo "### build-vyos-image vyos-1x checkout fallback already present (or file missing) — skipping"
 fi
 
-### build-vyos-image: stamp the release train as `trixie`.
+### build-vyos-image: stamp what the login banner shows (vyos-1x-012).
 #
-# defaults.toml sets release_train = "rolling", which build-vyos-image writes
-# into version.json (`show version`, "Release train") and os-release. It is
-# also the APT suite the VyOS repository pin matches (`Pin: release n=`), so
-# the config value must stay `rolling`; only the displayed stamp changes.
+# vyos-build is on a detached commit, so its own branch name is useless, and
+# its bug tracker is upstream's. The release train keeps upstream's value.
 # Count-gated and idempotent via the sentinel.
-# -rolling keeps upstream's stamp.
-if [ "${RELEASE_CHANNEL:-trixie}" = trixie ] && [ -f "$BVI" ] && ! grep -q 'LS1046A-trixie-train' "$BVI"; then
-  python3 - "$BVI" <<'PYTRAIN'
+if [ -f "$BVI" ] && ! grep -q 'LS1046A-build-stamp' "$BVI"; then
+  python3 - "$BVI" "${GITHUB_REF_NAME:-}" <<'PYSTAMP'
 import sys
-path = sys.argv[1]
+path, branch = sys.argv[1:]
 s = open(path).read()
 reps = [
-    ("'release_train': build_config['release_train'],",
-     "'release_train': 'trixie',  # LS1046A-trixie-train", 1),
-    ("({build_config['release_train']})", "(trixie)", 2),
+    ("'build_branch': git_branch,",
+     f"'build_branch': {branch!r},  # LS1046A-build-stamp\n"
+     "            'debian_distribution': build_config['debian_distribution'],"),
+    ("'bugtracker_url': build_config['bugtracker_url'],",
+     "'bugtracker_url': 'https://github.com/hw-offload/vyos-ls1046a-build/issues',"),
 ]
-for old, new, want in reps:
-    if s.count(old) != want:
-        sys.stderr.write(f'FATAL: expected {want} x {old!r}, found {s.count(old)}\n')
+for old, new in reps:
+    if s.count(old) != 1:
+        sys.stderr.write(f'FATAL: expected 1 x {old!r}, found {s.count(old)}\n')
         sys.exit(1)
     s = s.replace(old, new)
 open(path, 'w').write(s)
-print('### Patched build-vyos-image release train stamp to trixie')
-PYTRAIN
+print('### Stamped build-vyos-image: branch, Debian release and bug tracker')
+PYSTAMP
 else
-  echo "### build-vyos-image train stamp: ${RELEASE_CHANNEL:-trixie} (trixie stamp present, not wanted, or file missing)"
+  echo "### build-vyos-image stamp already present (or file missing) — skipping"
 fi
 
 ### Remove --uefi-secure-boot from grub-install

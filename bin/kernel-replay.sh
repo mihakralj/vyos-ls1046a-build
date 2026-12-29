@@ -20,11 +20,15 @@ mkdir -p "$OUT" "$TARBALLS"
 OUT=$(cd "$OUT" && pwd)
 LOG="$OUT/replay-$KVER.log"
 
-tar_xz="$TARBALLS/linux-$KVER.tar.xz"
-[ -s "$tar_xz" ] || curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$tar_xz" \
-    "https://cdn.kernel.org/pub/linux/kernel/v${KVER%%.*}.x/linux-$KVER.tar.xz"
+# cdn.kernel.org carries releases only; an -rc comes from the mainline tree, as in the build.
+url="https://cdn.kernel.org/pub/linux/kernel/v${KVER%%.*}.x/linux-$KVER.tar.xz"
+if [[ $KVER == *-rc* ]]; then
+    url="https://git.kernel.org/torvalds/t/linux-$KVER.tar.gz"
+fi
+tarball="$TARBALLS/${url##*/}"
+[ -s "$tarball" ] || curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$tarball" "$url"
 rm -rf "$OUT/linux-$KVER" "$OUT/patches" "$OUT/tmp"
-tar -C "$OUT" -xJf "$tar_xz"
+tar -C "$OUT" -xf "$tarball"
 
 # Stage like bin/ci-setup-kernel.sh.
 mkdir -p "$OUT/patches/kernel" "$OUT/tmp"
