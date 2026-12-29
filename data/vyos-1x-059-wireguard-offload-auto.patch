@@ -1,5 +1,5 @@
 diff --git a/src/conf_mode/interfaces_wireguard.py b/src/conf_mode/interfaces_wireguard.py
-index dd19f1b6..26999ed0 100644
+index 4d5b80861..24b2e6209 100644
 --- a/src/conf_mode/interfaces_wireguard.py
 +++ b/src/conf_mode/interfaces_wireguard.py
 @@ -56,6 +56,14 @@ def get_config(config=None):
@@ -17,7 +17,7 @@ index dd19f1b6..26999ed0 100644
      # Check if a port was changed
      tmp = is_node_changed(conf, base + [ifname, 'port'])
      if tmp: wireguard['port_changed'] = {}
-@@ -169,10 +177,101 @@ def generate(wireguard):
+@@ -173,10 +181,111 @@ def generate(wireguard):
      return None
  
  
@@ -58,7 +58,8 @@ index dd19f1b6..26999ed0 100644
 +def wgfp_defer_missing(ifaces, cur, warn=True):
 +    missing = [name for name in ifaces if not os.path.exists(f'/sys/class/net/{name}')]
 +    if missing:
-+        bound = cur.partition(' dev=')[2].split() if cur != 'off' else []
++        bound = [name for name in (cur.partition(' dev=')[2].split() if cur != 'off' else [])
++                 if name.startswith('wg')]
 +        if any(name not in ifaces for name in bound):
 +            raise ConfigError(f'Cannot defer WireGuard offload replacement; interfaces unavailable: {", ".join(missing)}')
 +        if warn:
@@ -80,6 +81,15 @@ index dd19f1b6..26999ed0 100644
 +    most WGFP_MAX_BIND devices; the rest stay on the software path.
 +    """
 +    from errno import ENODEV
++
++    try:
++        from vyos import wgfp as _vyos_wgfp
++    except ImportError:
++        _vyos_wgfp = None
++    if _vyos_wgfp is not None and WGFP_PARAM == _vyos_wgfp.WGFP_PARAM:
++        for msg in _vyos_wgfp.reconcile(static_ifaces=ifaces, update_static=True):
++            print(f'WARNING: {msg}')
++        return
 +
 +    if not os.path.exists(WGFP_PARAM):
 +        return
@@ -119,7 +129,7 @@ index dd19f1b6..26999ed0 100644
      wg = WireGuardIf(**wireguard)
  
      if 'deleted' in wireguard:
-@@ -220,6 +319,8 @@ def apply(wireguard):
+@@ -224,6 +333,8 @@ def apply(wireguard):
              domain_action = 'stop'
      call(f'systemctl {domain_action} vyos-domain-resolver.service')
  

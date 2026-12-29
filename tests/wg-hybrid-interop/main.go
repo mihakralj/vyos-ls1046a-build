@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -241,6 +242,15 @@ func printPeer(d *netlink.AttributeDecoder) error {
 		switch d.Type() {
 		case wgPeerAPublicKey:
 			out = append(out, "pub="+hex.EncodeToString(d.Bytes())[:8])
+		case wgPeerAEndpoint:
+			b := d.Bytes()
+			if len(b) >= 8 && binary.NativeEndian.Uint16(b[0:2]) == syscall.AF_INET {
+				ap := netip.AddrPortFrom(netip.AddrFrom4([4]byte(b[4:8])), binary.BigEndian.Uint16(b[2:4]))
+				out = append(out, "endpoint="+ap.String())
+			} else if len(b) >= 24 && binary.NativeEndian.Uint16(b[0:2]) == syscall.AF_INET6 {
+				ap := netip.AddrPortFrom(netip.AddrFrom16([16]byte(b[8:24])).Unmap(), binary.BigEndian.Uint16(b[2:4]))
+				out = append(out, "endpoint="+ap.String())
+			}
 		case wgPeerALastHandshake:
 			out = append(out, fmt.Sprintf("handshake_sec=%d",
 				binary.NativeEndian.Uint64(d.Bytes())))
@@ -254,6 +264,40 @@ func printPeer(d *netlink.AttributeDecoder) error {
 	}
 	fmt.Println(strings.Join(append(out, "hybrid="+hybrid), " "))
 	return nil
+}
+
+func kport(args []string) {
+	if len(args) != 1 {
+		die("kport <dev>")
+	}
+	ae := netlink.NewAttributeEncoder()
+	ae.String(wgDeviceAIfname, args[0])
+	data, err := ae.Encode()
+	if err != nil {
+		die("encode: %v", err)
+	}
+	c, fam := dial()
+	defer c.Close()
+	msgs, err := c.Execute(genetlink.Message{
+		Header: genetlink.Header{Command: wgCmdGetDevice, Version: fam.Version},
+		Data:   data,
+	}, fam.ID, netlink.Request|netlink.Dump)
+	if err != nil {
+		die("get device: %v", err)
+	}
+	var port uint16
+	for _, m := range msgs {
+		ad, err := netlink.NewAttributeDecoder(m.Data)
+		if err != nil {
+			die("decode: %v", err)
+		}
+		for ad.Next() {
+			if ad.Type() == wgDeviceAListenPort {
+				port = ad.Uint16()
+			}
+		}
+	}
+	fmt.Println(port)
 }
 
 func echo(args []string) {
@@ -332,9 +376,200 @@ func probeOnce(network, addr string, deadline time.Time) bool {
 	return err == nil && string(got) == msg
 }
 
+func bidirServer(args []string) {
+	if len(args) < 2 || len(args) > 3 {
+		die("usage: bidir-server <addr> <pushTriggerFile> [postRecvLogFile]")
+	}
+	addr, trigger := args[0], args[1]
+	var postLog string
+	if len(args) == 3 {
+		postLog = args[2]
+	}
+	var logMu sync.Mutex
+	recordPost := func(proto string, remote net.Addr) {
+		if postLog == "" || remote == nil {
+			return
+		}
+		host, _, err := net.SplitHostPort(remote.String())
+		if err != nil {
+			host = remote.String()
+		}
+		logMu.Lock()
+		defer logMu.Unlock()
+		f, err := os.OpenFile(postLog, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+		if err == nil {
+			_, _ = fmt.Fprintf(f, "%s:%s\n", proto, host)
+			_ = f.Close()
+		}
+	}
+	waitTrigger := func() {
+		for {
+			if _, err := os.Stat(trigger); err == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		die("bidir listen tcp: %v", err)
+	}
+	pc, err := net.ListenPacket("udp", addr)
+	if err != nil {
+		die("bidir listen udp: %v", err)
+	}
+
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			msg := strings.TrimSpace(string(buf[:n]))
+			if msg == "INIT" {
+				_, _ = pc.WriteTo([]byte("PRE_ACK"), from)
+			} else if msg == "INIT2" {
+				_, _ = pc.WriteTo([]byte("PRE_ACK2"), from)
+				peer := from
+				go func() {
+					waitTrigger()
+					time.Sleep(250 * time.Millisecond)
+					for range 5 {
+						_, _ = pc.WriteTo([]byte("POST_PUSH"), peer)
+						time.Sleep(150 * time.Millisecond)
+					}
+				}()
+			} else if strings.HasPrefix(msg, "POST_") {
+				recordPost("udp", from)
+				_, _ = pc.WriteTo([]byte("POST_ECHO"), from)
+			}
+		}
+	}()
+
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go func(conn net.Conn) {
+			defer conn.Close()
+			buf := make([]byte, 256)
+			n, err := conn.Read(buf)
+			if err != nil || !strings.Contains(string(buf[:n]), "INIT") {
+				return
+			}
+			_, _ = conn.Write([]byte("PRE_ACK\n"))
+			waitTrigger()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for range 5 {
+					_, _ = conn.Write([]byte("POST_PUSH\n"))
+					time.Sleep(150 * time.Millisecond)
+				}
+			}()
+			_ = conn.SetReadDeadline(time.Now().Add(1500 * time.Millisecond))
+			for {
+				rn, rerr := conn.Read(buf)
+				if rn > 0 && strings.Contains(string(buf[:rn]), "POST_") {
+					recordPost("tcp", conn.RemoteAddr())
+					_, _ = conn.Write([]byte("POST_ECHO\n"))
+				}
+				if rerr != nil {
+					break
+				}
+			}
+			<-done
+		}(c)
+	}
+}
+
+func bidirClient(args []string) {
+	if len(args) != 5 || (args[0] != "tcp" && args[0] != "udp") {
+		die("usage: bidir-client <tcp|udp> <addr> <readyFile> <triggerFile> <resultFile>")
+	}
+	proto, addr, readyFile, triggerFile, resultFile := args[0], args[1], args[2], args[3], args[4]
+	c, err := (&net.Dialer{Timeout: 10 * time.Second}).Dial(proto, addr)
+	if err != nil {
+		_ = os.WriteFile(resultFile, []byte("DIAL_ERR:"+err.Error()), 0600)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	// Exchange TWO full pre-revoke round trips in both directions so Linux UDP
+	// conntrack transitions UNREPLIED -> SEEN_REPLY -> ASSURED (120s stream
+	// timeout instead of 30s unassured timeout).
+	exchange := func(sendMsg, wantReply string) bool {
+		for range 10 {
+			_ = c.SetDeadline(time.Now().Add(1 * time.Second))
+			_, _ = c.Write([]byte(sendMsg + "\n"))
+			buf := make([]byte, 128)
+			n, rerr := c.Read(buf)
+			if rerr == nil && strings.Contains(string(buf[:n]), wantReply) {
+				return true
+			}
+		}
+		return false
+	}
+	preOK := exchange("INIT", "PRE_ACK")
+	if preOK && proto == "udp" {
+		// Linux nf_conntrack_udp_packet requires > 2*HZ (2s) elapsed since
+		// confirmation before promoting a bidirectional UDP flow to ASSURED
+		// (120s stream timeout).
+		time.Sleep(2200 * time.Millisecond)
+		preOK = exchange("INIT2", "PRE_ACK2")
+	}
+	if !preOK {
+		_ = os.WriteFile(resultFile, []byte("PRE_FAIL"), 0600)
+		os.Exit(1)
+	}
+	_ = c.SetDeadline(time.Time{})
+	_ = os.WriteFile(readyFile, []byte("ready\n"), 0600)
+
+	for {
+		if _, err := os.Stat(triggerFile); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// Send post-revoke client->server packets while simultaneously reading any
+	// server->client push or echo on the already-established socket.
+	gotPost := false
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		_ = c.SetReadDeadline(time.Now().Add(1400 * time.Millisecond))
+		buf := make([]byte, 256)
+		for {
+			n, rerr := c.Read(buf)
+			if n > 0 && strings.Contains(string(buf[:n]), "POST_") {
+				gotPost = true
+				return
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}()
+	for range 5 {
+		_ = c.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
+		_, _ = c.Write([]byte("POST_CLIENT\n"))
+		time.Sleep(150 * time.Millisecond)
+	}
+	<-readDone
+	if gotPost {
+		_ = os.WriteFile(resultFile, []byte("PASSED"), 0600)
+	} else {
+		_ = os.WriteFile(resultFile, []byte("BLOCKED"), 0600)
+	}
+}
+
 func main() {
 	if len(os.Args) < 2 {
-		die("usage: go-peer|kset|kget|echo|probe")
+		die("usage: go-peer|kset|kget|kport|echo|probe|bidir-server|bidir-client")
 	}
 	switch os.Args[1] {
 	case "go-peer":
@@ -343,10 +578,16 @@ func main() {
 		kset(os.Args[2:])
 	case "kget":
 		kget(os.Args[2:])
+	case "kport":
+		kport(os.Args[2:])
 	case "echo":
 		echo(os.Args[2:])
 	case "probe":
 		probe(os.Args[2:])
+	case "bidir-server":
+		bidirServer(os.Args[2:])
+	case "bidir-client":
+		bidirClient(os.Args[2:])
 	default:
 		die("unknown command %q", os.Args[1])
 	}

@@ -91,13 +91,46 @@ check_ping ping-c-to-a c "$A"
 check_ping ping-b-to-c b "$C"
 
 peers=$(ip netns exec a wghtest kget tailscale0)
-echo "kernel peers on a:"; echo "$peers"
+kport_a=$(ip netns exec a wghtest kport tailscale0)
+echo "kernel peers on a (port=$kport_a):"; echo "$peers"
 np=$(echo "$peers" | grep -c 'hybrid=1$')
 nh=$(echo "$peers" | grep -c 'handshake_sec=[1-9]')
 if [ "$np" = 2 ] && [ "$nh" = 2 ]; then
 	result kernel-peers-hybrid PASS
 else
 	result kernel-peers-hybrid "FAIL(hybrid=$np handshakes=$nh)"
+fi
+
+# Shared UDP port 41641 + direct kernel peer endpoints + native TSMP ping.
+i=0
+while [ "$i" -lt 15 ]; do
+	peers=$(ip netns exec a wghtest kget tailscale0)
+	echo "$peers" | grep -q 'endpoint=10\.0\.0\.3:41641' && echo "$peers" | grep -q 'endpoint=10\.0\.0\.4:41641' && break
+	check_ping_quiet=0
+	ip netns exec a ping -q -c 1 -w 2 "$B" >/dev/null 2>&1 || true
+	ip netns exec a ping -q -c 1 -w 2 "$C" >/dev/null 2>&1 || true
+	sleep 1
+	i=$((i + 1))
+done
+ndir=$(echo "$peers" | grep -c 'endpoint=10\.0\.0\.[34]:41641')
+if [ "$kport_a" = "41641" ] && [ "$ndir" = "2" ]; then
+	result shared-port-direct PASS
+else
+	result shared-port-direct "FAIL(kport=$kport_a direct_peers=$ndir)"
+fi
+
+if ts a ping --tsmp --timeout=5s -c=1 "$B" >/tmp/a/tsmp-b.log 2>&1 \
+	&& ts a ping --tsmp --timeout=5s -c=1 "$C" >/tmp/a/tsmp-c.log 2>&1; then
+	result kernel-tsmp-ping PASS
+else
+	result kernel-tsmp-ping "FAIL($(tail -n 1 /tmp/a/tsmp-b.log) / $(tail -n 1 /tmp/a/tsmp-c.log))"
+fi
+
+if ts a ping --icmp --timeout=5s -c=1 "$B" >/tmp/a/icmp-b.log 2>&1 \
+	&& ts a ping --icmp --timeout=5s -c=1 "$C" >/tmp/a/icmp-c.log 2>&1; then
+	result kernel-icmp-ping PASS
+else
+	result kernel-icmp-ping "FAIL($(tail -n 1 /tmp/a/icmp-b.log) / $(tail -n 1 /tmp/a/icmp-c.log))"
 fi
 
 ts b status --json > /tmp/b/status.json 2>&1
@@ -118,8 +151,15 @@ else
 	result kernel-status-hybrid "FAIL($na)"
 fi
 
-# DERP: with direct UDP between a and b dropped, traffic must fall back to
-# the embedded DERP and flow through a's loopback relay to the kernel.
+# DERP + WAN-INPUT direct-WG drop fallback: block inbound UDP 41641 on kernel
+# node a (so AF_PACKET still sees DISCO while NF_INET_LOCAL_IN drops naked WG)
+# AND on b, proving kernel node a detects stalled direct RX and switches its
+# kernel endpoint back to 127.0.0.1 loopback relay, then recovers direct after.
+ip netns exec a nft -f - <<'NFT'
+table inet derponly_a {
+	chain in { type filter hook input priority 0; ip saddr 10.0.0.3 udp dport 41641 drop; }
+}
+NFT
 ip netns exec b nft -f - <<'NFT'
 table inet derponly {
 	chain in { type filter hook input priority 0; ip saddr 10.0.0.2 udp dport 41641 drop; }
@@ -128,14 +168,16 @@ table inet derponly {
 NFT
 if ping_ok b "$A" && ping_ok a "$B"; then
 	ts b status > /tmp/b/derp.txt 2>&1
-	if grep -q ' a .*relay "hs"' /tmp/b/derp.txt; then
+	kpeers_derp=$(ip netns exec a wghtest kget tailscale0)
+	if grep -q ' a .*relay "hs"' /tmp/b/derp.txt && echo "$kpeers_derp" | grep -q 'endpoint=127\.0\.0\.1:'; then
 		result derp-relay PASS
 	else
-		result derp-relay "FAIL($(grep ' a ' /tmp/b/derp.txt))"
+		result derp-relay "FAIL($(grep ' a ' /tmp/b/derp.txt) / $kpeers_derp)"
 	fi
 else
 	result derp-relay "FAIL(no ping)"
 fi
+ip netns exec a nft delete table inet derponly_a
 ip netns exec b nft delete table inet derponly
 
 # Engine-driven reset: traffic must stop while a is down, and after up the
@@ -182,6 +224,28 @@ if grep -qw 'tsk_acl_test=1' /proc/cmdline; then
 		result acl-pre-baseline FAIL
 	fi
 
+	# Establish persistent bidirectional TCP & UDP flows (IPv4 and IPv6) BEFORE
+	# revoking b -> a, plus concurrent allowed control flows c -> a, so we prove
+	# established connections stop in BOTH directions immediately after local
+	# acknowledgment while unrelated established connections survive.
+	rm -f /tmp/bidir-*
+	ip netns exec a wghtest bidir-server :7778 /tmp/bidir-trigger /tmp/bidir-server-post.log &
+	sleep 1
+	ip netns exec b wghtest bidir-client tcp "$A:7778" /tmp/bidir-r-bt4 /tmp/bidir-trigger /tmp/bidir-res-bt4 &
+	ip netns exec b wghtest bidir-client tcp "[$A6]:7778" /tmp/bidir-r-bt6 /tmp/bidir-trigger /tmp/bidir-res-bt6 &
+	ip netns exec b wghtest bidir-client udp "$A:7778" /tmp/bidir-r-bu4 /tmp/bidir-trigger /tmp/bidir-res-bu4 &
+	ip netns exec b wghtest bidir-client udp "[$A6]:7778" /tmp/bidir-r-bu6 /tmp/bidir-trigger /tmp/bidir-res-bu6 &
+	ip netns exec c wghtest bidir-client tcp "$A:7778" /tmp/bidir-r-ct4 /tmp/bidir-trigger /tmp/bidir-res-ct4 &
+	ip netns exec c wghtest bidir-client udp "$A:7778" /tmp/bidir-r-cu4 /tmp/bidir-trigger /tmp/bidir-res-cu4 &
+	w=0
+	while [ "$w" -lt 40 ]; do
+		[ -f /tmp/bidir-r-bt4 ] && [ -f /tmp/bidir-r-bt6 ] \
+			&& [ -f /tmp/bidir-r-bu4 ] && [ -f /tmp/bidir-r-bu6 ] \
+			&& [ -f /tmp/bidir-r-ct4 ] && [ -f /tmp/bidir-r-cu4 ] && break
+		sleep 1
+		w=$((w + 1))
+	done
+
 	# Keep peers visible while denying b -> a and c -> b, over IPv4 and IPv6.
 	# Confirm sustained denial on stock node b AND restricted PacketFilter
 	# receipt on kernel node a before testing b -> a, then re-verify allowed
@@ -206,7 +270,7 @@ EOF
 		result acl-policy-update PASS
 		i=0
 		while [ "$i" -lt 30 ]; do
-			[ -z "$(reach c "$B" "$B6" 4)" ] && break
+			[ -z "$(reach c "$B" "$B6" 1)" ] && break
 			sleep 1
 			i=$((i + 1))
 		done
@@ -244,6 +308,41 @@ EOF
 		fi
 
 		if [ "$stock_ok" = 1 ] && [ "$kmap_ok" = 1 ]; then
+			# Trigger mid-connection bidirectional checks on the already-open sockets.
+			: > /tmp/bidir-trigger
+			w=0
+			while [ "$w" -lt 10 ]; do
+				[ -f /tmp/bidir-res-bt4 ] && [ -f /tmp/bidir-res-bt6 ] \
+					&& [ -f /tmp/bidir-res-bu4 ] && [ -f /tmp/bidir-res-bu6 ] \
+					&& [ -f /tmp/bidir-res-ct4 ] && [ -f /tmp/bidir-res-cu4 ] && break
+				sleep 1
+				w=$((w + 1))
+			done
+			bt4=$(cat /tmp/bidir-res-bt4 2>/dev/null)
+			bt6=$(cat /tmp/bidir-res-bt6 2>/dev/null)
+			bu4=$(cat /tmp/bidir-res-bu4 2>/dev/null)
+			bu6=$(cat /tmp/bidir-res-bu6 2>/dev/null)
+			ct4=$(cat /tmp/bidir-res-ct4 2>/dev/null)
+			cu4=$(cat /tmp/bidir-res-cu4 2>/dev/null)
+			srv_leak=0
+			if grep -Fq ":$B" /tmp/bidir-server-post.log 2>/dev/null \
+				|| grep -Fq ":$B6" /tmp/bidir-server-post.log 2>/dev/null; then
+				srv_leak=1
+			fi
+			srv_ctrl=0
+			if grep -Fq "tcp:$C" /tmp/bidir-server-post.log 2>/dev/null \
+				&& grep -Fq "udp:$C" /tmp/bidir-server-post.log 2>/dev/null; then
+				srv_ctrl=1
+			fi
+			if [ "$bt4" = BLOCKED ] && [ "$bt6" = BLOCKED ] \
+				&& [ "$bu4" = BLOCKED ] && [ "$bu6" = BLOCKED ] \
+				&& [ "$ct4" = PASSED ] && [ "$cu4" = PASSED ] \
+				&& [ "$srv_leak" = 0 ] && [ "$srv_ctrl" = 1 ]; then
+				result acl-established-revoke PASS
+			else
+				result acl-established-revoke "FAIL(bt4=$bt4 bt6=$bt6 bu4=$bu4 bu6=$bu6 ct4=$ct4 cu4=$cu4 srv_leak=$srv_leak srv_ctrl=$srv_ctrl)"
+			fi
+
 			leaked=$(reach b "$A" "$A6" 5)
 			if [ -n "$leaked" ]; then
 				result acl-kernel-deny "FAIL(reachable:$leaked)"
@@ -252,21 +351,45 @@ EOF
 			else
 				result acl-kernel-deny "FAIL(allowed path lost after deny check)"
 			fi
+
+			# Restore allow-all grant and prove b -> a recovers over IPv4 and IPv6.
+			cat > /tmp/restore-policy.json <<EOF
+{"acls":[{"action":"accept","src":["*"],"dst":["*:*"]}]}
+EOF
+			if hsc policy set --file /tmp/restore-policy.json >/tmp/restore.log 2>&1 \
+				&& path_ok b "$A" "$A6" && allowed_ok; then
+				result acl-grant-restore PASS
+			else
+				result acl-grant-restore FAIL
+			fi
 		else
+			result acl-established-revoke "FAIL(policy not confirmed)"
 			result acl-kernel-deny "FAIL(policy not confirmed on stock=$stock_ok kernel=$kmap_ok)"
+			result acl-grant-restore "FAIL(policy not confirmed)"
 		fi
 	fi
 fi
 
-# Clean shutdown deletes the link the engine created.
+# Clean shutdown deletes the link and ts_acl table the engine created, and
+# --cleanup fences a pre-created VyOS-aliased kernel link fail-closed.
 ts a down >/dev/null 2>&1
 for p in $(ip netns pids a); do kill "$p" 2>/dev/null; done
 i=0
 while ip -n a link show tailscale0 >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done
-if ip -n a link show tailscale0 >/dev/null 2>&1; then
+if ip -n a link show tailscale0 >/dev/null 2>&1 \
+	|| ip netns exec a nft list table inet ts_acl >/dev/null 2>&1; then
 	result link-cleanup FAIL
 else
-	result link-cleanup PASS
+	ip -n a link add dev tailscale0 type wireguard
+	ip -n a link set dev tailscale0 alias vyos-tailscale
+	ip netns exec a tailscaled --cleanup --tun=wgkernel:tailscale0 >/dev/null 2>&1 || true
+	if ip netns exec a nft list table inet ts_acl 2>/dev/null | grep -q 'chain gen_fence_'; then
+		ip -n a link delete dev tailscale0
+		ip netns exec a nft delete table inet ts_acl
+		result link-cleanup PASS
+	else
+		result link-cleanup "FAIL(cleanup did not fence reused link)"
+	fi
 fi
 
 if dmesg | grep -E -q 'BUG:|WARNING:|circular locking|sleeping function|possible recursive'; then

@@ -16,6 +16,12 @@
                 </properties>
                 <command>${vyos_op_scripts_dir}/tailscale.py show_peers</command>
               </leafNode>
+              <leafNode name="offload">
+                <properties>
+                  <help>Show Tailscale kernel/WGFP dataplane and eligibility status</help>
+                </properties>
+                <command>sudo ${vyos_op_scripts_dir}/tailscale.py show_offload</command>
+              </leafNode>
             </children>
           </node>
         </children>

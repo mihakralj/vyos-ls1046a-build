@@ -22,7 +22,9 @@ typedef struct { int counter; } atomic_t;
 #define ATOMIC64_INIT(v) { (v) }
 #define ATOMIC_INIT(v) { (v) }
 #define atomic64_read(a) ((a)->counter)
+#define atomic64_inc_return(a) (++(a)->counter)
 #define atomic_read(a) ((a)->counter)
+#define NOISE_PUBLIC_KEY_LEN 32
 #define HZ 250UL
 #define time_after(a, b) ((long)((b) - (a)) < 0)
 #define DPAA_WGFP_MAX_CONTIG_MTU 3300
@@ -82,6 +84,7 @@ struct dpaa_wgfp_tuple {
 
 #define ETH_ALEN 6
 #define VLAN_VID_MASK 0x0fff
+#define max(a, b) ((a) > (b) ? (a) : (b))
 #define rcu_read_lock() do { } while (0)
 #define rcu_read_unlock() do { } while (0)
 static inline void ether_addr_copy(u8 *dst, const u8 *src) { memcpy(dst, src, ETH_ALEN); }
@@ -121,6 +124,7 @@ struct endpoint {
 struct wg_peer {
 	struct endpoint endpoint;
 	struct wg_device *device;
+	struct { u8 remote_static[NOISE_PUBLIC_KEY_LEN]; } handshake;
 	bool is_dead;
 };
 
@@ -132,6 +136,7 @@ struct wgfp_pst {
 	struct dpaa_wgfp_tuple rx_seen;
 	int rx_seen_ifindex;
 	u64 rx_seen_epoch;
+	u64 rx_min_obs_seq;
 	unsigned int nflows;
 	bool stopping;
 };
@@ -346,6 +351,54 @@ static int test_held_record(struct wgfp_pst *pst, struct wg_device *wg,
 	pst->peer->endpoint.addr4.sin_addr.s_addr ^= htonl(1);
 	if (pst->rxfl)
 		return 27;
+
+	/* Scoped per-device/peer revocation invalidates prior stack observations
+	 * without touching wgfp_obs_epoch, and blocks re-admission while fenced. */
+	rx_packet(wg, eth, t);
+	wgfp_pst_rx_sync(pst);
+	if (!pst->rxfl)
+		return 32;
+	wgfp_fenced_wg_ifindex = pst->wgdev->ifindex;
+	pst->rx_min_obs_seq = atomic64_inc_return(&wgfp_obs_seq) + 1;
+	pst->rx_seen_epoch = 0;
+	wgfp_pst_rx_sync(pst);
+	if (pst->rxfl)
+		return 33;
+	/* even a fresh packet arriving while fenced must not re-admit */
+	rx_packet(wg, eth, t);
+	wgfp_pst_rx_sync(pst);
+	if (pst->rxfl)
+		return 34;
+	/* post-drain fence bump rejects packets observed before fence clear,
+	 * and wgfp_dev_floors preserves the floor across wgfp_peer rebinds & pst reap */
+	struct wg_peer *saved_peer = pst->peer;
+	struct net_device *saved_wgdev = pst->wgdev;
+	u64 bind_floor = atomic64_inc_return(&wgfp_obs_seq) + 1;
+	wgfp_bind_raise_min_obs_locked(saved_wgdev, bind_floor);
+	pst->rx_min_obs_seq = bind_floor;
+	wgfp_fenced_wg_ifindex = 0;
+	wgfp_pst_rx_sync(pst);
+	if (pst->rxfl)
+		return 35;
+	/* even if wgfp_peer unbound/rebound and zero-flow pst was reaped and
+	 * recreated from wgfp_bind_min_obs_locked, pre-revoke RX observations
+	 * cannot re-admit */
+	memset(pst, 0, sizeof(*pst));
+	pst->peer = saved_peer;
+	pst->wgdev = saved_wgdev;
+	pst->rx_min_obs_seq = wgfp_bind_min_obs_locked(saved_wgdev);
+	wgfp_pst_rx_sync(pst);
+	if (pst->rxfl)
+		return 37;
+	/* clearing the floor on NETDEV_UNREGISTER cleans up the device slot */
+	wgfp_bind_clear_min_obs_locked(saved_wgdev->ifindex);
+	if (wgfp_bind_min_obs_locked(saved_wgdev) != 0)
+		return 38;
+	/* fresh packet after fence clear re-admits cleanly */
+	rx_packet(wg, eth, t);
+	wgfp_pst_rx_sync(pst);
+	if (!pst->rxfl)
+		return 36;
 	return 0;
 }
 
@@ -378,7 +431,7 @@ int main(void)
 {
 	int rc;
 	struct net_device eth4 = { .ifindex = 4 };
-	struct wg_device wg = { .incoming_port = 51999 };
+	struct wg_device wg = { .dev = &eth4, .incoming_port = 51999 };
 	struct wg_peer peer = { .device = &wg };
 	struct wgfp_pst pst = { .peer = &peer, .wgdev = &eth4 };
 	struct dpaa_wgfp_tuple t = { 0 };

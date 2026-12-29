@@ -26,13 +26,22 @@ BASE = ['vpn', 'tailscale']
 def get_config(config=None):
     conf = config if config is not None else Config()
     if not conf.exists(BASE):
-        return {'settings': None, 'wireguard_ports': [], 'vrfs': [], 'headscale_stun_port': None}
+        return {
+            'settings': None,
+            'wireguard_ports': [],
+            'vrfs': [],
+            'headscale_stun_port': None,
+            'ethernet': {},
+            'xfrm_configured': False,
+        }
     settings = conf.get_config_dict(BASE, key_mangling=('-', '_'), get_first_key=True,
                                     with_recursive_defaults=True)
     wireguard = conf.get_config_dict(['interfaces', 'wireguard'], key_mangling=('-', '_'),
                                      get_first_key=True)
     ports = [options['port'] for options in wireguard.values()
              if isinstance(options, dict) and 'disable' not in options and 'port' in options]
+    ethernet = conf.get_config_dict(['interfaces', 'ethernet'], key_mangling=('-', '_'),
+                                    get_first_key=True)
     stun_port = None
     if conf.exists(['vpn', 'headscale']):
         hs = headscale.effective(conf.get_config_dict(
@@ -41,8 +50,14 @@ def get_config(config=None):
         if hs and not hs['disable'] and hs['derp_server']:
             stun_port = hs['stun_port']
     # Interface types have their own prefixes, but a VRF may be named tailscaleN.
-    return {'settings': tailscale.effective(settings), 'wireguard_ports': ports,
-            'vrfs': conf.list_nodes(['vrf', 'name']), 'headscale_stun_port': stun_port}
+    return {
+        'settings': tailscale.effective(settings),
+        'wireguard_ports': ports,
+        'vrfs': conf.list_nodes(['vrf', 'name']),
+        'headscale_stun_port': stun_port,
+        'ethernet': ethernet if isinstance(ethernet, dict) else {},
+        'xfrm_configured': bool(conf.exists(['vpn', 'ipsec'])),
+    }
 
 
 def verify(config):
@@ -55,7 +70,15 @@ def generate(config):
 
 
 def apply(config):
-    for message in tailscale.apply(config['settings']):
+    settings = config['settings']
+    kwargs = {}
+    if settings and settings.get('wgfp'):
+        kwargs = {
+            'ethernet_conf': config.get('ethernet'),
+            'vrfs': config.get('vrfs') or (),
+            'xfrm_active': True if config.get('xfrm_configured') else None,
+        }
+    for message in tailscale.apply(settings, **kwargs):
         Warning(message)
 
 

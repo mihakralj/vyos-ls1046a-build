@@ -1299,6 +1299,7 @@ struct wgfp_pst {
 	struct dpaa_wgfp_tuple rx_seen;
 	int rx_seen_ifindex;
 	u64 rx_seen_epoch;
+	u64 rx_min_obs_seq;
 	struct wgfp_rx_cnt __percpu *rx_pend;	/* P6 bytes not yet in peer->rx_bytes */
 	int last_rx_egress;		/* P6 speculative TX slot egress hint */
 	int last_rx_ifindex;		/* P6 speculative TX slot ifindex hint */
@@ -1357,6 +1358,7 @@ struct wgfp_obs {
 	int ifindex;
 	unsigned long jiffies;
 	u64 epoch;
+	u64 obs_seq;
 };
 
 struct wgfp_obs_ring {
@@ -1367,8 +1369,94 @@ struct wgfp_obs_ring {
 
 static DEFINE_PER_CPU(struct wgfp_obs_ring, wgfp_obs);
 static atomic64_t wgfp_obs_epoch = ATOMIC64_INIT(1);
+static atomic64_t wgfp_obs_seq = ATOMIC64_INIT(1);
 static atomic_t wgfp_quiesce_active = ATOMIC_INIT(0);
 static atomic_t wgfp_vrf_count = ATOMIC_INIT(0);
+/* Scoped per-device / per-peer revocation fence, guarded by wgfp_flows_lock. */
+static int wgfp_fenced_wg_ifindex;
+static bool wgfp_fenced_has_key;
+static u8 wgfp_fenced_pubkey[NOISE_PUBLIC_KEY_LEN];
+static u64 wgfp_fenced_peer_id;
+
+static inline bool wgfp_peer_key_eq(const struct wg_peer *peer, const u8 *key)
+{
+	return peer && !memcmp(peer->handshake.remote_static, key,
+			       NOISE_PUBLIC_KEY_LEN);
+}
+
+static inline bool wgfp_fenced_locked(int wg_ifindex,
+				      const struct wg_peer *peer, u64 peer_id)
+{
+	if (!wgfp_fenced_wg_ifindex || wgfp_fenced_wg_ifindex != wg_ifindex)
+		return false;
+	if (!wgfp_fenced_has_key)
+		return true;
+	if (peer)
+		return wgfp_peer_key_eq(peer, wgfp_fenced_pubkey);
+	return !wgfp_fenced_peer_id || peer_id == wgfp_fenced_peer_id;
+}
+
+#define WGFP_DEV_FLOOR_SLOTS	64
+static struct {
+	int ifindex;
+	u64 min_obs_seq;
+} wgfp_dev_floors[WGFP_DEV_FLOOR_SLOTS];
+static u64 wgfp_dev_floor_overflow;
+
+static inline u64 wgfp_bind_min_obs_locked(const struct net_device *wgdev)
+{
+	unsigned int i;
+
+	if (!wgdev || wgdev->ifindex <= 0)
+		return wgfp_dev_floor_overflow;
+	for (i = 0; i < WGFP_DEV_FLOOR_SLOTS; i++) {
+		if (wgfp_dev_floors[i].ifindex == wgdev->ifindex)
+			return max(wgfp_dev_floors[i].min_obs_seq,
+				   wgfp_dev_floor_overflow);
+	}
+	return wgfp_dev_floor_overflow;
+}
+
+static inline void wgfp_bind_raise_min_obs_locked(const struct net_device *wgdev,
+						  u64 seq)
+{
+	int free_idx = -1;
+	unsigned int i;
+
+	if (!seq || !wgdev || wgdev->ifindex <= 0)
+		return;
+	for (i = 0; i < WGFP_DEV_FLOOR_SLOTS; i++) {
+		if (wgfp_dev_floors[i].ifindex == wgdev->ifindex) {
+			if (seq > wgfp_dev_floors[i].min_obs_seq)
+				wgfp_dev_floors[i].min_obs_seq = seq;
+			return;
+		}
+		if (free_idx < 0 && wgfp_dev_floors[i].ifindex == 0)
+			free_idx = (int)i;
+	}
+	if (free_idx >= 0) {
+		wgfp_dev_floors[free_idx].ifindex = wgdev->ifindex;
+		wgfp_dev_floors[free_idx].min_obs_seq = seq;
+		return;
+	}
+	if (seq > wgfp_dev_floor_overflow)
+		wgfp_dev_floor_overflow = seq;
+}
+
+static inline void wgfp_bind_clear_min_obs_locked(int ifindex)
+{
+	unsigned int i;
+
+	if (ifindex <= 0)
+		return;
+	for (i = 0; i < WGFP_DEV_FLOOR_SLOTS; i++) {
+		if (wgfp_dev_floors[i].ifindex == ifindex) {
+			wgfp_dev_floors[i].ifindex = 0;
+			wgfp_dev_floors[i].min_obs_seq = 0;
+			return;
+		}
+	}
+}
 /* Dedicated high-priority unbound workqueue for WGFP control/teardown work so
  * nice-0 NAPI/softirq saturation cannot starve refreshes or flow withdrawals.
  * Intentionally omits WQ_MEM_RECLAIM because workers sleep/acquire locks. */
@@ -1867,6 +1955,8 @@ out:
 #endif
 }
 
+static DEFINE_SPINLOCK(wgfp_flows_lock);
+
 static void wgfp_pst_refresh(struct work_struct *w)
 {
 	struct wgfp_pst *pst = container_of(to_delayed_work(w), struct wgfp_pst,
@@ -1874,9 +1964,11 @@ static void wgfp_pst_refresh(struct work_struct *w)
 	struct wg_peer *peer = pst->peer;
 	struct wgfp_tmpl *t = NULL, *old;
 	struct endpoint ep;
+	u64 min_seq;
 
 	if (READ_ONCE(pst->stopping))
 		return;
+	min_seq = READ_ONCE(pst->rx_min_obs_seq);
 	if (netif_running(pst->wgdev)) {
 		read_lock_bh(&peer->endpoint_lock);
 		ep = peer->endpoint;
@@ -1888,7 +1980,15 @@ static void wgfp_pst_refresh(struct work_struct *w)
 		else if (ep.addr.sa_family == AF_INET6)
 			t = wgfp_tmpl6(pst, &ep);
 	}
-	old = rcu_replace_pointer(pst->tmpl, t, true);
+	spin_lock_bh(&wgfp_flows_lock);
+	if (t && (pst->stopping || pst->rx_min_obs_seq != min_seq ||
+		  wgfp_fenced_locked(pst->wgdev->ifindex, peer, 0))) {
+		kfree(t);
+		t = NULL;
+	}
+	old = rcu_replace_pointer(pst->tmpl, t,
+				  lockdep_is_held(&wgfp_flows_lock));
+	spin_unlock_bh(&wgfp_flows_lock);
 	if (old)
 		kfree_rcu(old, rcu);
 	wgfp_pst_rx_sync(pst);
@@ -1935,7 +2035,6 @@ struct wgfp_flow {
 
 static DEFINE_HASHTABLE(wgfp_flows, WGFP_FLOW_BITS);
 static DEFINE_HASHTABLE(wgfp_psts, WGFP_PST_BITS);
-static DEFINE_SPINLOCK(wgfp_flows_lock);
 static unsigned int wgfp_nflows, wgfp_npsts;
 static atomic64_t wgfp_installs, wgfp_withdraws, wgfp_install_fail, wgfp_withdraw_fail;
 static atomic64_t wgfp_decline_withdraws, wgfp_aip_withdraws;
@@ -2349,7 +2448,8 @@ static unsigned int wgfp_rflow_hook(void *priv, struct sk_buff *skb,
 	r->l2.hlen = ETH_HLEN;
 
 	spin_lock_bh(&wgfp_flows_lock);
-	if (unlikely(atomic_read(&wgfp_quiesce_active))) {
+	if (unlikely(atomic_read(&wgfp_quiesce_active) ||
+		     wgfp_fenced_locked(wgdev->ifindex, NULL, r->peer_id))) {
 		kfree(r);
 		r = NULL;
 	} else if ((old = wgfp_rflow_lookup(&orig, wgdev->ifindex, hash))) {
@@ -2909,6 +3009,24 @@ static int wgfp_rx_frame(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl)
 		} else if (fl->t.family == AF_INET6) {
 			plain = false;
 		}
+		if (plain) {
+			if (udp_len < sizeof(*udp) + 4) {
+				plain = false;
+			} else {
+				u32 wg_type = get_unaligned_le32(udp + 1);
+				u32 wg_pay = udp_len - sizeof(*udp);
+				u32 wg_base = wg_type & ~MESSAGE_HANDSHAKE_RETRY_FLAG;
+
+				if (wg_type != wg_base)
+					plain = (wg_base == MESSAGE_HANDSHAKE_INITIATION &&
+						 wg_pay == sizeof(struct message_handshake_initiation_hybrid)) ||
+						(wg_base == MESSAGE_HANDSHAKE_RESPONSE &&
+						 wg_pay == sizeof(struct message_handshake_response_hybrid));
+				else
+					plain = wg_type >= MESSAGE_HANDSHAKE_INITIATION &&
+						wg_type <= MESSAGE_DATA;
+			}
+		}
 	}
 	if (unlikely(!plain)) {
 		dpaa_wgfp_stat_inc(&wgfp_rx_stack);
@@ -2968,6 +3086,8 @@ static int wgfp_peer_frame(void *priv, struct dpaa_wgfp_frame *f)
 		return wgfp_rx_frame(f, fl);
 	pst = fl->pst;
 	peer = pst->peer;
+	if (unlikely(READ_ONCE(fl->del) || READ_ONCE(pst->stopping)))
+		goto decline;
 	if (unlikely(!netif_running(pst->wgdev)))
 		goto decline;
 	if (unlikely(atomic_read(&wgfp_vrf_count)))
@@ -3195,6 +3315,7 @@ void wg_fastpath_rx_observe(struct wg_device *wg, struct sk_buff *skb)
 	o->ifindex = skb->skb_iif;
 	o->jiffies = jiffies;
 	o->epoch = atomic64_read(&wgfp_obs_epoch);
+	o->obs_seq = (u64)atomic64_inc_return(&wgfp_obs_seq);
 	smp_wmb();
 	WRITE_ONCE(ring->seq, ring->seq + 1);
 }
@@ -3229,6 +3350,7 @@ static bool wgfp_rx_observed(struct wgfp_pst *pst, struct dpaa_wgfp_tuple *rt,
 			    cand.wg_ifindex != pst->wgdev->ifindex ||
 			    cand.ifindex <= 0 ||
 			    cand.epoch != cur_epoch ||
+			    cand.obs_seq < READ_ONCE(pst->rx_min_obs_seq) ||
 			    cand.t.dport != want_dport ||
 			    time_after(now, cand.jiffies + WGFP_OBS_TTL))
 				continue;
@@ -3318,7 +3440,7 @@ static void wgfp_pst_rx_sync(struct wgfp_pst *pst)
 	u8 dst_mac[ETH_ALEN] = {};
 	bool want = false;
 	int ifindex = 0, seen_ifindex = 0;
-	u64 epoch = 0;
+	u64 epoch = 0, min_seq = READ_ONCE(pst->rx_min_obs_seq);
 
 	wgfp_ruleset_poll();
 	if (READ_ONCE(wgfp_rx) && !READ_ONCE(pst->peer->is_dead) &&
@@ -3365,6 +3487,9 @@ static void wgfp_pst_rx_sync(struct wgfp_pst *pst)
 			pr_info_once("wireguard: P3 receive offload admits only tuples observed on the stack\n");
 	}
 	spin_lock_bh(&wgfp_flows_lock);
+	if (pst->stopping || pst->rx_min_obs_seq != min_seq ||
+	    wgfp_fenced_locked(pst->wgdev->ifindex, pst->peer, 0))
+		want = false;
 	fl = pst->rxfl;
 	if (fl && (!want || fl->ifindex != ifindex ||
 		   !wgfp_tuple_eq(&fl->t, &rt) ||
@@ -3655,6 +3780,7 @@ static struct wgfp_pst *wgfp_pst_get_locked(struct wg_peer *peer,
 	}
 	pst->peer = wg_peer_get(peer);
 	pst->wgdev = wgdev;
+	pst->rx_min_obs_seq = wgfp_bind_min_obs_locked(wgdev);
 	pst->last_rx_egress = -1;
 	INIT_DELAYED_WORK(&pst->refresh, wgfp_pst_refresh);
 	hash_add(wgfp_psts, &pst->node, (unsigned long)peer);
@@ -3746,7 +3872,8 @@ void wg_fastpath_learn(struct wg_peer *peer, struct sk_buff *skb)
 	/* ponytail: one global lock per slow-path packet of a bound device;
 	 * an RCU fast check first if it ever shows in a profile. */
 	spin_lock_bh(&wgfp_flows_lock);
-	if (atomic_read(&wgfp_quiesce_active))
+	if (atomic_read(&wgfp_quiesce_active) ||
+	    wgfp_fenced_locked(peer->device->dev->ifindex, peer, 0))
 		goto out;
 	fl = wgfp_flow_find(&t, skb->skb_iif, hash);
 	if (fl) {
@@ -4013,6 +4140,219 @@ static int wgfp_policy_revoke(void *priv)
 	return rc;
 }
 
+static DEFINE_MUTEX(wgfp_revoke_lock);
+
+/*
+ * Scoped revocation barrier for one bound WireGuard device, optionally narrowed
+ * to one peer ("<ifname>" or "<ifname> <64-hex-pubkey>").  Fences new TX, RX
+ * and P6 return-flow admissions for that scope, retires matching TX templates,
+ * invalidates prior stack RX observations (without bumping the global epoch of
+ * other bound WireGuard devices), deletes matching P6 rflows and drains
+ * matching hardware flow withdrawals.  Returns -EBUSY if any matching flow
+ * remains stuck or pending.
+ */
+static int wgfp_revoke_scope(struct net_device *wgdev, bool has_key,
+			     const u8 *pubkey)
+{
+	const unsigned int max_passes =
+		DIV_ROUND_UP(WGFP_FLOW_MAX, WGFP_BATCH) + 16;
+	struct wgfp_binds *bs;
+	struct wgfp_pst *pst;
+	struct wgfp_flow *fl;
+	struct wgfp_rflow *r;
+	struct hlist_node *tmp;
+	struct wg_device *wg;
+	struct wg_peer *peer;
+	unsigned int bkt, i, pass, pending = 0, stuck = 0;
+	u64 target_peer_id = 0, fence_seq;
+	bool bound = false;
+
+	if (has_key) {
+		wg = netdev_priv(wgdev);
+		mutex_lock(&wg->device_update_lock);
+		list_for_each_entry(peer, &wg->peer_list, peer_list) {
+			if (wgfp_peer_key_eq(peer, pubkey)) {
+				target_peer_id = peer->internal_id;
+				break;
+			}
+		}
+		mutex_unlock(&wg->device_update_lock);
+	}
+
+	mutex_lock(&wgfp_lab_lock);
+	bs = rcu_dereference_protected(wgfp_bs, lockdep_is_held(&wgfp_lab_lock));
+	if (bs && !READ_ONCE(bs->stopping)) {
+		for (i = 0; i < bs->n; i++) {
+			if (bs->wgdev[i] == wgdev) {
+				bound = true;
+				break;
+			}
+		}
+	}
+	if (!bound) {
+		fence_seq = (u64)atomic64_inc_return(&wgfp_obs_seq) + 1;
+		spin_lock_bh(&wgfp_flows_lock);
+		wgfp_bind_raise_min_obs_locked(wgdev, fence_seq);
+		spin_unlock_bh(&wgfp_flows_lock);
+		mutex_unlock(&wgfp_lab_lock);
+		return 0;
+	}
+
+	mutex_lock(&wgfp_revoke_lock);
+	fence_seq = (u64)atomic64_inc_return(&wgfp_obs_seq) + 1;
+	spin_lock_bh(&wgfp_flows_lock);
+	wgfp_fenced_wg_ifindex = wgdev->ifindex;
+	wgfp_fenced_has_key = has_key;
+	wgfp_fenced_peer_id = target_peer_id;
+	if (has_key)
+		memcpy(wgfp_fenced_pubkey, pubkey, NOISE_PUBLIC_KEY_LEN);
+	else
+		memset(wgfp_fenced_pubkey, 0, NOISE_PUBLIC_KEY_LEN);
+	wgfp_bind_raise_min_obs_locked(wgdev, fence_seq);
+
+	hash_for_each(wgfp_psts, bkt, pst, node) {
+		struct wgfp_tmpl *old_tmpl;
+
+		if (pst->wgdev != wgdev ||
+		    (has_key && !wgfp_peer_key_eq(pst->peer, pubkey)))
+			continue;
+		if (!target_peer_id && pst->peer) {
+			target_peer_id = pst->peer->internal_id;
+			if (has_key)
+				wgfp_fenced_peer_id = target_peer_id;
+		}
+		WRITE_ONCE(pst->rx_min_obs_seq, fence_seq);
+		WRITE_ONCE(pst->rx_seen_epoch, 0);
+		pst->rxfl = NULL;
+		old_tmpl = rcu_replace_pointer(pst->tmpl, NULL,
+					       lockdep_is_held(&wgfp_flows_lock));
+		if (old_tmpl)
+			kfree_rcu(old_tmpl, rcu);
+	}
+	hash_for_each_safe(wgfp_rflows, bkt, tmp, r, node) {
+		if (r->wg_ifindex != wgdev->ifindex)
+			continue;
+		if (has_key && target_peer_id && r->peer_id != target_peer_id)
+			continue;
+		hash_del_rcu(&r->node);
+		wgfp_nrflows--;
+		kfree_rcu(r, rcu);
+	}
+	hash_for_each(wgfp_flows, bkt, fl, node) {
+		if (!fl->pst || fl->pst->wgdev != wgdev)
+			continue;
+		if (has_key && !wgfp_peer_key_eq(fl->pst->peer, pubkey))
+			continue;
+		WRITE_ONCE(fl->del, true);
+	}
+	spin_unlock_bh(&wgfp_flows_lock);
+
+	synchronize_rcu();
+
+	for (pass = 0; pass < max_passes; pass++) {
+		pending = 0;
+		stuck = 0;
+		spin_lock_bh(&wgfp_flows_lock);
+		hash_for_each(wgfp_flows, bkt, fl, node) {
+			if (!fl->pst || fl->pst->wgdev != wgdev)
+				continue;
+			if (has_key && !wgfp_peer_key_eq(fl->pst->peer, pubkey))
+				continue;
+			if (fl->state == WGFP_STUCK) {
+				stuck++;
+				continue;
+			}
+			WRITE_ONCE(fl->del, true);
+			if (fl->pst->rxfl == fl)
+				fl->pst->rxfl = NULL;
+			if (fl->state == WGFP_PENDING ||
+			    fl->state == WGFP_INSTALLING ||
+			    fl->state == WGFP_INSTALLED ||
+			    fl->state == WGFP_LEARNING ||
+			    fl->state == WGFP_FAILED)
+				pending++;
+		}
+		spin_unlock_bh(&wgfp_flows_lock);
+		if (!pending)
+			break;
+		queue_work(wgfp_wq(), &wgfp_flow_work);
+		flush_work(&wgfp_flow_work);
+	}
+
+	fence_seq = (u64)atomic64_inc_return(&wgfp_obs_seq) + 1;
+	spin_lock_bh(&wgfp_flows_lock);
+	wgfp_bind_raise_min_obs_locked(wgdev, fence_seq);
+	hash_for_each(wgfp_psts, bkt, pst, node) {
+		if (pst->wgdev != wgdev ||
+		    (has_key && !wgfp_peer_key_eq(pst->peer, pubkey)))
+			continue;
+		WRITE_ONCE(pst->rx_min_obs_seq, fence_seq);
+		WRITE_ONCE(pst->rx_seen_epoch, 0);
+		if (!pst->stopping)
+			mod_delayed_work(wgfp_wq(), &pst->refresh, HZ);
+	}
+	wgfp_fenced_wg_ifindex = 0;
+	wgfp_fenced_has_key = false;
+	wgfp_fenced_peer_id = 0;
+	memset(wgfp_fenced_pubkey, 0, NOISE_PUBLIC_KEY_LEN);
+	spin_unlock_bh(&wgfp_flows_lock);
+	mutex_unlock(&wgfp_revoke_lock);
+	mutex_unlock(&wgfp_lab_lock);
+
+	return (stuck || pending) ? -EBUSY : 0;
+}
+
+static int wgfp_revoke_set(const char *val, const struct kernel_param *kp)
+{
+	u8 pubkey[NOISE_PUBLIC_KEY_LEN];
+	struct net_device *dev;
+	char *input, *args, *ifname, *key_hex;
+	bool has_key = false;
+	int err = 0;
+
+	(void)kp;
+	input = kstrdup(val, GFP_KERNEL);
+	if (!input)
+		return -ENOMEM;
+	args = strim(input);
+	ifname = strsep(&args, " \t\n");
+	while (args && (*args == ' ' || *args == '\t' || *args == '\n'))
+		args++;
+	key_hex = (args && *args) ? strsep(&args, " \t\n") : NULL;
+	while (args && (*args == ' ' || *args == '\t' || *args == '\n'))
+		args++;
+	if (!ifname || !*ifname || strlen(ifname) >= IFNAMSIZ || (args && *args)) {
+		kfree(input);
+		return -EINVAL;
+	}
+	if (key_hex) {
+		if (strlen(key_hex) != NOISE_PUBLIC_KEY_LEN * 2 ||
+		    hex2bin(pubkey, key_hex, NOISE_PUBLIC_KEY_LEN)) {
+			kfree(input);
+			return -EINVAL;
+		}
+		has_key = true;
+	}
+	dev = dev_get_by_name(&init_net, ifname);
+	kfree(input);
+	if (!dev)
+		return -ENODEV;
+	if (!dev->rtnl_link_ops || strcmp(dev->rtnl_link_ops->kind, "wireguard")) {
+		dev_put(dev);
+		return -EINVAL;
+	}
+	err = wgfp_revoke_scope(dev, has_key, pubkey);
+	dev_put(dev);
+	return err;
+}
+
+static const struct kernel_param_ops wgfp_revoke_param_ops = {
+	.set = wgfp_revoke_set,
+};
+module_param_cb(wgfp_revoke, &wgfp_revoke_param_ops, NULL, 0200);
+MODULE_PARM_DESC(wgfp_revoke,
+		 "Withdraw WGFP state for one wg device or peer: \"<ifname> [<64-hex-pubkey>]\"");
+
 /* Free peers without flows: unhash under the lock, then let every sink-path
  * reader that may still see them finish before the refresh work is cancelled
  * for good (the sink path re-arms it only while !stopping). */
@@ -4028,6 +4368,8 @@ static void wgfp_psts_reap(bool all)
 		hash_for_each_safe(wgfp_psts, bkt, tmp, pst, node) {
 			if ((pst->nflows && !all) || n == WGFP_BATCH)
 				continue;
+			wgfp_bind_raise_min_obs_locked(pst->wgdev,
+						       pst->rx_min_obs_seq);
 			pst->stopping = true;
 			hash_del(&pst->node);
 			wgfp_npsts--;
@@ -4038,9 +4380,13 @@ static void wgfp_psts_reap(bool all)
 			return;
 		synchronize_rcu();
 		for (i = 0; i < n; i++) {
+			struct wgfp_tmpl *old_tmpl;
+
 			pst = dead[i];
 			cancel_delayed_work_sync(&pst->refresh);
-			kfree_rcu(rcu_dereference_protected(pst->tmpl, true), rcu);
+			old_tmpl = rcu_replace_pointer(pst->tmpl, NULL, true);
+			if (old_tmpl)
+				kfree_rcu(old_tmpl, rcu);
 			/* no reader is left after synchronize_rcu() */
 			wgfp_rx_fold(pst);
 			free_percpu(pst->rx_pend);
@@ -4348,6 +4694,7 @@ static int wgfp_flows_flush(void)
 	/* no worker runs now; nothing else frees entries, so drop the lock
 	 * around the sleeping record delete */
 	spin_lock_bh(&wgfp_flows_lock);
+restart:
 	hash_for_each_safe(wgfp_flows, bkt, tmp, fl, node) {
 		int err = 0;
 
@@ -4356,6 +4703,7 @@ static int wgfp_flows_flush(void)
 			int ifindex = fl->ifindex;
 			struct net_device *dev;
 
+			fl->state = WGFP_INSTALLING;
 			spin_unlock_bh(&wgfp_flows_lock);
 			dev = dev_get_by_index(&init_net, ifindex);
 			if (dev) {
@@ -4375,6 +4723,12 @@ static int wgfp_flows_flush(void)
 				atomic64_inc(&wgfp_withdraws);
 				wgfp_flow_free_locked(fl);
 			}
+			goto restart;
+		} else if (fl->state == WGFP_INSTALLING) {
+			spin_unlock_bh(&wgfp_flows_lock);
+			flush_work(&wgfp_flow_work);
+			spin_lock_bh(&wgfp_flows_lock);
+			goto restart;
 		} else if (fl->state == WGFP_STUCK) {
 			pr_warn_ratelimited("wgfp: teardown with an unresolved record\n");
 			if (!first_err)
@@ -4490,6 +4844,11 @@ static int wgfp_netdev_event(struct notifier_block *nb, unsigned long event,
 	}
 	if (event != NETDEV_UNREGISTER)
 		return NOTIFY_DONE;
+	if (dev) {
+		spin_lock_bh(&wgfp_flows_lock);
+		wgfp_bind_clear_min_obs_locked(dev->ifindex);
+		spin_unlock_bh(&wgfp_flows_lock);
+	}
 	rcu_read_lock();
 	bs = rcu_dereference(wgfp_bs);
 	for (i = 0; bs && i < bs->n; i++)

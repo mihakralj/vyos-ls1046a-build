@@ -45,8 +45,9 @@ enum {
 
 static struct wgfp_flow *wgfp_flows;
 static struct wgfp_pst *wgfp_psts;
-static int delete_result, delete_calls, frees, queued;
+static int delete_result, delete_calls, frees, queued, flushed;
 static int wgfp_withdraw_fail, wgfp_withdraws, wgfp_decline_withdraws;
+static void (*on_flush_work)(void);
 
 #define hash_for_each(head, bkt, obj, member) \
 	for ((bkt) = 0, (void)(bkt), (obj) = (head); (obj); \
@@ -59,6 +60,13 @@ static int wgfp_withdraw_fail, wgfp_withdraws, wgfp_decline_withdraws;
 #define spin_unlock_bh(lock) ((void)(lock))
 #define cancel_delayed_work_sync(work) ((void)(work))
 #define cancel_work_sync(work) ((void)(work))
+static void flush_work(int *work)
+{
+	(void)work;
+	flushed++;
+	if (on_flush_work)
+		on_flush_work();
+}
 #define atomic64_inc(counter) (++*(counter))
 #define pr_warn_ratelimited(...) ((void)0)
 #define READ_ONCE(x) (x)
@@ -184,12 +192,38 @@ static void missing_interface_keeps_record_owner(void)
 	wgfp_flows = NULL;
 }
 
+static struct wgfp_flow *inflight_installing;
+static void finish_inflight_installing(void)
+{
+	if (inflight_installing) {
+		wgfp_flow_free_locked(inflight_installing);
+		inflight_installing = NULL;
+	}
+}
+
+static void installing_flow_waits_for_worker_instead_of_freeing(void)
+{
+	struct wgfp_pst pst = {};
+
+	wgfp_flows = NULL;
+	wgfp_psts = &pst;
+	delete_calls = frees = flushed = wgfp_withdraw_fail = wgfp_withdraws = 0;
+	delete_result = 0;
+	inflight_installing = add_flow(WGFP_INSTALLING, 7);
+	add_flow(WGFP_INSTALLED, 7);
+	on_flush_work = finish_inflight_installing;
+	assert(wgfp_flows_flush() == 0);
+	on_flush_work = NULL;
+	assert(flushed == 1 && delete_calls == 1 && wgfp_withdraws == 1 && frees == 2 && !wgfp_flows);
+}
+
 int main(void)
 {
 	stopping_peer_does_not_queue_new_withdrawal();
 	failed_delete_is_retained_and_not_retried();
 	successful_delete_releases_only_after_success();
 	missing_interface_keeps_record_owner();
+	installing_flow_waits_for_worker_instead_of_freeing();
 	puts("WGFP teardown ownership: OK");
 	return 0;
 }

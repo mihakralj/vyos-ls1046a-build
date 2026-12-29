@@ -222,7 +222,7 @@ wg_dut_up(){
   k2=$($D2 'wg genkey') || return 1
   p2=$(printf '%s\n' "$k2" | $D2I 'wg pubkey') || return 1
   wg_resource_add link-dut wg_link dut create || return 1
-  printf '%s\n' "$k1" | duti "sudo wg set wg0 private-key /dev/stdin listen-port $WGP peer $p2 allowed-ips $TI4/32,$TI6/128 endpoint $EP" || return 1
+  printf '%s\n' "$k1" | duti "sudo sh -c 'cat | wg set wg0 private-key /dev/stdin listen-port $WGP peer $p2 allowed-ips $TI4/32,$TI6/128 endpoint $EP'" || return 1
   dut "sudo ip addr add 10.99.200.1/24 dev wg0 && sudo ip -6 addr add fd99:200::1/64 dev wg0 && sudo ip link set wg0 mtu $WGMTU up" || return 1
   # WG_THREADED=0|1 overrides wg0's threaded NAPI (6.18 defaults to 1, the vendor 6.12 kernel to 0); the value read back is printed
   if [ -n "${WG_THREADED:-}" ]; then
@@ -235,7 +235,7 @@ wg_dut_up(){
     dut "for p in \$(pgrep -f 'napi/wg0'); do sudo taskset -cp $WG_NAPI_CPU \$p >/dev/null || exit 1; done; echo napi/wg0 pinned to cpu$WG_NAPI_CPU: \$(pgrep -f 'napi/wg0' | wc -l) 'thread(s)'" >&2 || return 1
   fi
   wg_resource_add link-far wg_link far create || return 1
-  printf '%s\n' "$k2" | $D2I "$NSX wg set wg0 private-key /dev/stdin listen-port $WGP peer $p1 allowed-ips 10.99.200.1/32,$PSUB4,fd99:200::1/128,$PSUB6 endpoint $FAR_EP" || return 1
+  printf '%s\n' "$k2" | $D2I "$NSX sh -c 'cat | wg set wg0 private-key /dev/stdin listen-port $WGP peer $p1 allowed-ips 10.99.200.1/32,$PSUB4,fd99:200::1/128,$PSUB6 endpoint $FAR_EP'" || return 1
   $D2 "$NSX ip addr add $TI4/24 dev wg0 && $NSX ip -6 addr add $TI6/64 dev wg0 && $NSX ip link set wg0 mtu $WGMTU up" || return 1
   for route in far4 plain4 far6 plain6; do
     wg_resource_add "route-$route" wg_route "$route" add || return 1
@@ -299,10 +299,10 @@ wg_direct_up(){   # dell1 <-> dell2 over enp2s0 (no DUT); root namespaces
   k2=$($DD2 'wg genkey') || return 1
   p2=$(printf '%s\n' "$k2" | $DD2I 'wg pubkey') || return 1
   wg_resource_add link-direct1 wg_link direct1 create || return 1
-  printf '%s\n' "$k1" | $DD1I "sudo wg set wgd private-key /dev/stdin listen-port $WGPD peer $p2 allowed-ips 10.99.201.113/32 endpoint 10.99.99.113:$WGPD" || return 1
+  printf '%s\n' "$k1" | $DD1I "sudo sh -c 'cat | wg set wgd private-key /dev/stdin listen-port $WGPD peer $p2 allowed-ips 10.99.201.113/32 endpoint 10.99.99.113:$WGPD'" || return 1
   $DD1 "sudo ip addr add 10.99.201.112/24 dev wgd && sudo ip link set wgd mtu $WGMTU up" || return 1
   wg_resource_add link-direct2 wg_link direct2 create || return 1
-  printf '%s\n' "$k2" | $DD2I "sudo wg set wgd private-key /dev/stdin listen-port $WGPD peer $p1 allowed-ips 10.99.201.112/32 endpoint 10.99.99.112:$WGPD" || return 1
+  printf '%s\n' "$k2" | $DD2I "sudo sh -c 'cat | wg set wgd private-key /dev/stdin listen-port $WGPD peer $p1 allowed-ips 10.99.201.112/32 endpoint 10.99.99.112:$WGPD'" || return 1
   $DD2 "sudo ip addr add 10.99.201.113/24 dev wgd && sudo ip link set wgd mtu $WGMTU up"
 }
 

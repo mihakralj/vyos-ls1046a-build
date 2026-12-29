@@ -397,3 +397,84 @@ def test_tailscale_configuration_reads_conflicting_services(box, monkeypatch):
     box.tree["interfaces"]["wireguard"]["wg0"]["port"] = "41641"
     with pytest.raises(box.ConfigError, match="WireGuard"):
         conf.verify(conf.get_config())
+
+
+def test_tailscale_show_offload_reports_eligibility_and_aggregate_counters(tailscale, monkeypatch, tmp_path):
+    sys_net = tmp_path / "sys_net"
+    (sys_net / "tailscale0").mkdir(parents=True)
+    (sys_net / "tailscale0" / "uevent").write_text("DEVTYPE=wireguard\n")
+    param = tmp_path / "wgfp_peer"
+    param.write_text("on stopping=0 sealed=128 p6_fwd=256 rx_stack=4 dev=wg0 tailscale0\n")
+    lease = tmp_path / "wgfp_peer_lease"
+    lease.write_text("unowned\n")
+
+    tailscale.tree = {
+        "vpn": {"tailscale": {"backend": "kernel", "dataplane": {"wgfp": {"enable": {}}}, "port": "41641"}},
+        "interfaces": {"ethernet": {"eth1": {"offload": {"ipv4": {}, "ipv6": {}}, "mtu": "1500"}}},
+    }
+    tailscale.status = {
+        "BackendState": "Running",
+        "Version": "1.106.6",
+        "Self": {"HostName": "edge"},
+        "TailscaleIPs": ["100.64.0.1"],
+        "Peer": {
+            "k1": {"HostName": "direct-peer", "OS": "linux", "Online": True, "CurAddr": "192.0.2.9:41641",
+                   "TailscaleIPs": ["100.64.0.2"]},
+            "k2": {"HostName": "relayed-peer", "OS": "linux", "Online": True, "Relay": "fra",
+                   "TailscaleIPs": ["100.64.0.3"]},
+        },
+    }
+    orig_inspect = tailscale.tailscale.wgfp.inspect_offload
+    monkeypatch.setattr(
+        tailscale.tailscale.wgfp,
+        "inspect_offload",
+        lambda settings, **kw: orig_inspect(
+            settings, param_path=str(param), lease_path=str(lease),
+            sys_net=str(sys_net), stats_path=str(tmp_path / "none"),
+            **{**kw, "xfrm_active": False},
+        ),
+    )
+
+    raw = tailscale.op.show_offload(raw=True)
+    assert raw["backend"] == "kernel" and raw["bound"] is True and raw["active_state"] == "eligible-direct"
+    peers = {p["hostname"]: p for p in raw["peers"]}
+    assert peers["direct-peer"]["wgfp_eligible"] is True
+    assert peers["relayed-peer"]["wgfp_eligible"] is False
+    assert "unknown" in peers["direct-peer"]["hit_attribution"]
+
+    text = tailscale.op.show_offload(raw=False)
+    assert "Active:     eligible-direct" in text
+    assert "sealed=128 p6_fwd=256 rx_stack=4" in text
+    assert "direct-peer" in text and "no (software)" in text
+
+    # Restart in kernel mode delegates to wgfp.reconcile and maps ConfigError to InternalError.
+    monkeypatch.setattr(tailscale.op.subprocess, "run", lambda *a, **kw: None)
+    monkeypatch.setattr(tailscale.tailscale, "_masked", lambda *a: False)
+    env_p = tmp_path / "tailscaled.env"
+    env_p.write_text("PORT=41641\nTUN=wgkernel:tailscale0\n")
+    monkeypatch.setattr(tailscale.tailscale, "ENV_FILE", env_p)
+    monkeypatch.setattr(tailscale.tailscale, "ensure_kernel_link", lambda *a, **kw: None)
+    monkeypatch.setattr(tailscale.tailscale, "wait_ready", lambda *a, **kw: {"BackendState": "Running"})
+    monkeypatch.setattr(tailscale.tailscale, "_run", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        tailscale.tailscale.wgfp, "reconcile",
+        lambda **kw: (_ for _ in ()).throw(tailscale.tailscale.ConfigError("lease busy")),
+    )
+    with pytest.raises(tailscale.opmode.InternalError, match="lease busy"):
+        tailscale.op.restart()
+
+
+def test_opmode_entrypoints_avoid_pep604_union_types(box):
+    """vyos.opmode crashes on PEP 604 `X | None` union annotations (`UnionType is not callable`)."""
+    import inspect
+
+    for name in ("headscale", "tailscale"):
+        mod = box.command("op_mode", name)
+        for fn_name, fn in inspect.getmembers(mod, inspect.isfunction):
+            if fn_name.startswith("_"):
+                continue
+            for param_name, ann in getattr(fn, "__annotations__", {}).items():
+                assert not isinstance(ann, types.UnionType), (
+                    f"{name}.{fn_name} parameter {param_name} uses PEP 604 union {ann!r}; "
+                    "use typing.Optional / typing.Union for vyos.opmode compatibility"
+                )

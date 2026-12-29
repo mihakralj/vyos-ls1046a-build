@@ -4,7 +4,7 @@
     <children>
       <node name="tailscale" owner="${vyos_conf_scripts_dir}/vpn_tailscale.py">
         <properties>
-          <help>Tailscale client (stock tailscaled)</help>
+          <help>Tailscale client</help>
           <priority>901</priority>
         </properties>
         <children>
@@ -13,24 +13,48 @@
             <properties>
               <help>Packet backend</help>
               <completionHelp>
-                <list>userspace</list>
+                <list>userspace kernel</list>
               </completionHelp>
               <valueHelp>
                 <format>userspace</format>
-                <description>wireguard-go with a kernel TUN interface</description>
+                <description>wireguard-go with a kernel TUN interface (default)</description>
+              </valueHelp>
+              <valueHelp>
+                <format>kernel</format>
+                <description>Linux kernel WireGuard with inet ts_acl packet filter</description>
               </valueHelp>
               <constraint>
-                <regex>userspace</regex>
+                <regex>userspace|kernel</regex>
               </constraint>
             </properties>
             <defaultValue>userspace</defaultValue>
           </leafNode>
+          <node name="dataplane">
+            <properties>
+              <help>Tailscale dataplane acceleration options</help>
+            </properties>
+            <children>
+              <node name="wgfp">
+                <properties>
+                  <help>DPAA1 WireGuard fast-path steering (direct kernel peers only)</help>
+                </properties>
+                <children>
+                  <leafNode name="enable">
+                    <properties>
+                      <help>Enable opt-in WGFP hardware steering for eligible direct flows</help>
+                      <valueless/>
+                    </properties>
+                  </leafNode>
+                </children>
+              </node>
+            </children>
+          </node>
           <leafNode name="interface">
             <properties>
-              <help>TUN interface name</help>
+              <help>Tunnel interface name</help>
               <valueHelp>
                 <format>tailscaleN</format>
-                <description>Tailscale TUN interface name</description>
+                <description>Tailscale tunnel interface name</description>
               </valueHelp>
               <constraint>
                 <regex>tailscale[0-9]{1,3}</regex>
