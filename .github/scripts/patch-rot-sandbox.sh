@@ -20,6 +20,7 @@ bwrap --unshare-all --unshare-user --disable-userns --share-net \
   --setenv GIT_CONFIG_KEY_1 merge.mergiraf.recursive --setenv GIT_CONFIG_VALUE_1 binary \
   --setenv CHECK_REPO "$GITHUB_REPOSITORY" --setenv CHECK_BRANCH "$CHECK_BRANCH" \
   --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib \
+  --ro-bind /etc/alternatives /etc/alternatives \
   --ro-bind /etc/ssl/certs /etc/ssl/certs \
   --ro-bind /etc/resolv.conf /etc/resolv.conf --ro-bind /etc/hosts /etc/hosts \
   --dev /dev --proc /proc --tmpfs /tmp \

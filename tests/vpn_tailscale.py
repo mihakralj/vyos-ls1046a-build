@@ -282,3 +282,51 @@ def test_schema_drop_in_and_support_bundle_contract(ts):
     for secret_path in ('run/vyos-headscale/tls.key', 'run/http-api-state', 'run/tailscale',
                         'var/lib/tailscale', 'var/lib/headscale'):
         assert f"'{secret_path}'" in patch
+
+
+def test_validation_rejects_an_out_of_range_port_and_accepts_one_tag(ts):
+    with pytest.raises(ts.ConfigError, match='between 1 and 65535'):
+        ts.validate(settings(ts, port='0'))
+    assert settings(ts, tag='tag:router')['tags'] == ['tag:router']
+
+
+def test_state_directory_must_be_a_real_directory(ts, tmp_path, monkeypatch):
+    (tmp_path / 'target').mkdir(mode=0o755)
+    (tmp_path / 'link').symlink_to(tmp_path / 'target')
+    with pytest.raises(ts.ConfigError, match='must be a directory'):
+        ts.ensure_state_dir(tmp_path / 'link')
+    owners = []
+    monkeypatch.setattr(ts, 'STATE_OWNER', (os.getuid() + 1, os.getgid()))
+    monkeypatch.setattr(ts.os, 'fchown', lambda fd, uid, gid: owners.append((uid, gid)))
+    ts.ensure_state_dir(tmp_path / 'target')
+    assert owners == [ts.STATE_OWNER]
+    assert stat.S_IMODE((tmp_path / 'target').stat().st_mode) == 0o700
+
+
+def test_failed_write_removes_its_temporary_file(ts, tmp_path, monkeypatch):
+    def fail(*args):
+        raise OSError('read-only')
+    monkeypatch.setattr(ts.os, 'replace', fail)
+    with pytest.raises(OSError, match='read-only'):
+        ts._write_atomic(tmp_path / 'env', 'PORT=1')
+    assert not list(tmp_path.iterdir())
+
+
+def test_status_and_prefs_tolerate_a_stopped_or_garbled_daemon(ts):
+    def reply(rc, out):
+        return lambda argv, check=True, timeout=60: subprocess.CompletedProcess(argv, rc, out, '')
+    for query in (ts.status, ts.prefs):
+        assert query(reply(1, '')) is None
+        assert query(reply(0, 'not json')) is None
+        assert query(reply(0, '{"a": 1}')) == {'a': 1}
+
+
+def test_wait_ready_gives_up_at_the_deadline(ts):
+    slept, clock = [], iter([0, 1, 31])
+
+    def run(argv, check=True, timeout=60):
+        return subprocess.CompletedProcess(argv, 0, '{"BackendState": "NoState"}', '')
+    assert ts.wait_ready(run, timeout=30, sleep=slept.append, clock=lambda: next(clock)) is None
+    assert slept == [0.5]
+    system = FakeSystem(active=True, state='Running')
+    assert ts.wait_ready(system)['BackendState'] == 'Running'

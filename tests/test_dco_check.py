@@ -66,6 +66,35 @@ class DcoCheckTest(unittest.TestCase):
         item["author"] = {"type": "Bot", "login": "build[bot]"}
         self.assertTrue(CHECKER.check_commits([item], 1, item["sha"]))
 
+    def test_dependabot_signoff_needs_a_commit_github_vouches_for(self):
+        def item():
+            value = commit(
+                # Dependabot puts a "---" block before the trailer.
+                "Bump\n\n---\nupdated-dependencies:\n- dependency-name: x\n...\n\n"
+                "Signed-off-by: dependabot[bot] <support@github.com>\n",
+                author=("dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com"),
+                committer=("GitHub", "noreply@github.com"),
+            )
+            value["author"] = {"id": 49699333, "login": "dependabot[bot]", "type": "Bot"}
+            value["committer"] = {"id": 19864447, "login": "web-flow", "type": "User"}
+            value["commit"]["verification"] = {"verified": True, "reason": "valid"}
+            return value
+
+        self.assertEqual(CHECKER.check_commits([item()], 1, "a" * 40), [])
+        for change in (
+            lambda c: c["commit"]["verification"].update(verified=False),
+            lambda c: c["commit"].pop("verification"),
+            lambda c: c["author"].update(id=1),
+            lambda c: c.update(author=None),
+            lambda c: c["committer"].update(id=1),
+            lambda c: c.update(committer=None),
+            lambda c: c["commit"].update(message="Bump\n"),
+            lambda c: c["commit"].update(message="Bump\n\nSigned-off-by: Other <support@github.com>\n"),
+        ):
+            forged = item()
+            change(forged)
+            self.assertTrue(CHECKER.check_commits([forged], 1, "a" * 40))
+
     def test_incomplete_or_stale_commit_list_fails(self):
         item = commit("Change\n\nSigned-off-by: Author <author@example.org>\n")
         for count, head in ((2, item["sha"]), (1, "b" * 40), (251, item["sha"])):

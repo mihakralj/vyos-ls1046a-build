@@ -567,10 +567,12 @@ static bool fdo_mc_host_member(struct net_device *dev,
 	} else {
 		struct inet6_dev *in6 = __in6_dev_get(dev);
 		struct ifmcaddr6 *mc;
+		struct in6_addr g;
 
+		memcpy(&g, k->grp, sizeof(g));
 		for (mc = in6 ? rcu_dereference(in6->mc_list) : NULL;
 		     mc && !hit; mc = rcu_dereference(mc->next))
-			hit = !memcmp(&mc->mca_addr, k->grp, sizeof(mc->mca_addr));
+			hit = ipv6_addr_equal(&mc->mca_addr, &g);
 	}
 	rcu_read_unlock();
 	return hit;

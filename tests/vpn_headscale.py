@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import re
 import socket
 import stat
 import subprocess
@@ -412,3 +413,110 @@ def test_pinned_binary_refuses_to_start_with_invalid_policy(hs, tmp_path):
     result = subprocess.run([binary, '-c', str(run_dir / 'config.yaml'), 'serve'],
                             capture_output=True, text=True, timeout=30, check=False)
     assert result.returncode != 0 and 'policy' in (result.stdout + result.stderr).lower()
+
+
+def test_smoketest_policy_files_are_where_the_router_accepts_them(hs):
+    smoke = (FILES / 'smoketest/scripts/cli/test_vpn_headscale.py').read_text()
+    paths = [Path(value) for value in re.findall(r"'(/[^']+\.hujson)'", smoke)]
+    assert len(paths) == 3
+    for path in paths:
+        assert path.parent == Path('/config'), f'{path}: vpn headscale accepts policy files only under /config'
+
+
+def test_validation_rejects_values_that_do_not_parse(hs):
+    bad = [
+        ({'server_url': 'https://hs.example.net:99999'}, 'invalid port'),
+        ({'listen_address': ''}, 'listen-address is required'),
+        ({'port': '70000'}, 'port must be between'),
+        ({'tls': {'trusted_proxy': ['proxy']}}, 'trusted-proxy prefix'),
+        ({'prefix': {'ipv4': '100.64.0.1/10'}}, 'Invalid Headscale prefix ipv4'),
+        ({'dns': {'base_domain': 'not a name'}}, 'must be a DNS name'),
+        ({'derp': {'server': {'stun_port': '0'}}}, 'stun-port'),
+    ]
+    for extra, message in bad:
+        with pytest.raises(hs.ConfigError, match=message):
+            hs.validate(hs.effective(conf(**extra)))
+
+
+def test_policy_text_must_be_readable_bounded_and_not_empty(hs, tmp_path):
+    policy = tmp_path / 'policy.hujson'
+    settings = hs.effective(conf(policy={'file': str(policy)}))
+    for data, message in ((b' \n', 'allows all traffic'), (b'\xff', 'Cannot read'),
+                          (b'x' * (hs.POLICY_MAX_BYTES + 1), 'larger than 1 MiB')):
+        policy.write_bytes(data)
+        with pytest.raises(hs.ConfigError, match=message):
+            hs.read_policy(settings)
+    policy.unlink()
+    policy.mkdir()
+    with pytest.raises(hs.ConfigError, match='does not exist'):
+        hs.read_policy(settings)
+    # The size check may race with a growing file; the read itself is bounded too.
+    policy.rmdir()
+    policy.write_text('é' * hs.POLICY_MAX_BYTES)
+    hs._resolve_policy_path = lambda *args, **kwargs: policy
+    with pytest.raises(hs.ConfigError, match='larger than 1 MiB'):
+        hs.read_policy(settings)
+
+
+def test_tls_material_is_the_chain_and_the_wrapped_key(hs, monkeypatch):
+    pki = types.ModuleType('vyos.pki')
+    pki.load_certificate = lambda text: text
+    pki.find_chain = lambda cert, cas: [cert, *sorted(cas)]
+    pki.encode_certificate = lambda cert: f'PEM {cert}'
+    pki.wrap_private_key = lambda key: f'KEY {key}'
+    monkeypatch.setitem(sys.modules, 'vyos.pki', pki)
+    settings = hs.effective(conf(tls={'certificate': 'hs'}))
+    tree = {'certificate': {'hs': {'certificate': 'leaf', 'private': {'key': 'k'}}},
+            'ca': {'root': {'certificate': 'root'}, 'empty': {}}}
+    assert hs.tls_material(settings, tree) == {'cert': 'PEM leaf\nPEM root', 'key': 'KEY k\n'}
+    assert hs.tls_material(hs.effective(conf()), tree) is None
+    del tree['certificate']['hs']['private']['key']
+    with pytest.raises(hs.ConfigError, match='material is missing'):
+        hs.tls_material(settings, tree)
+
+
+def test_filesystem_failures_leave_nothing_behind(hs, tmp_path, monkeypatch):
+    def no_user(name):
+        raise KeyError(name)
+    monkeypatch.setattr(hs.pwd, 'getpwnam', no_user)
+    with pytest.raises(hs.ConfigError, match='not installed'):
+        hs.service_owner()
+    (tmp_path / 'target').mkdir()
+    (tmp_path / 'link').symlink_to(tmp_path / 'target')
+    with pytest.raises(hs.ConfigError, match='must be a directory'):
+        hs.ensure_state_dir(OWNER, tmp_path / 'link')
+
+    def fail(*args):
+        raise OSError('read-only')
+    monkeypatch.setattr(hs.os, 'replace', fail)
+    with pytest.raises(OSError, match='read-only'):
+        hs._write_atomic(tmp_path / 'target/out', 'secret', 0o600, OWNER)
+    assert not list((tmp_path / 'target').iterdir()), 'a failed write must remove its temporary file'
+
+
+def test_health_waits_until_the_deadline(hs):
+    replies = iter([(1, ''), (0, 'not json'), (0, '{"database_connectivity": false}')])
+
+    def run(argv, check=True, timeout=60):
+        rc, out = next(replies, (0, '{"database_connectivity": true}'))
+        return subprocess.CompletedProcess(argv, rc, out, '')
+    slept = []
+    assert hs.wait_ready(run, sleep=slept.append, clock=lambda: 0) == {'database_connectivity': True}
+    assert len(slept) == 3
+    clock = iter([0, 1, 31])
+
+    def down(argv, check=True, timeout=60):
+        return subprocess.CompletedProcess(argv, 1, '', '')
+    assert hs.wait_ready(down, timeout=30, sleep=slept.append, clock=lambda: next(clock)) is None
+
+
+def test_cli_decodes_json_and_reports_the_server_error(hs, tmp_path):
+    def reply(rc, out, err=''):
+        return lambda argv, check=True, timeout=60: subprocess.CompletedProcess(argv, rc, out, err)
+    assert hs.cli(['users', 'list'], run=reply(0, '[{"id": 1}]')) == [{'id': 1}]
+    assert hs.cli(['users', 'list'], run=reply(0, '')) is None
+    for run, message in ((reply(1, '{"error": "user exists"}'), 'user exists'),
+                         (reply(1, 'not json', 'refused'), 'refused'),
+                         (reply(1, ''), 'headscale users list failed')):
+        with pytest.raises(RuntimeError, match=message):
+            hs.cli(['users', 'list'], run=run)

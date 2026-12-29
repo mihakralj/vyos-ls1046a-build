@@ -15,6 +15,23 @@ SHA = re.compile(r"^[0-9a-f]{40}$")
 REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
+# Dependabot signs off with an address that is neither its author nor committer.
+DEPENDABOT_SIGNOFF = ("dependabot[bot]", "support@github.com")
+DEPENDABOT_ID = 49699333
+GITHUB_WEB_FLOW_ID = 19864447
+
+
+def is_dependabot(item):
+    """True only for a commit that GitHub signed and attributes to Dependabot."""
+    def account(role):
+        value = item.get(role)
+        return value.get("id") if isinstance(value, dict) else None
+
+    verification = item["commit"].get("verification")
+    return (isinstance(verification, dict) and verification.get("verified") is True
+            and account("author") == DEPENDABOT_ID and account("committer") == GITHUB_WEB_FLOW_ID)
+
+
 def identity(value):
     if not isinstance(value, dict):
         raise ValueError("commit identity is missing")
@@ -42,8 +59,10 @@ def check_commits(commits, expected_count, expected_head):
         if not isinstance(data, dict) or not isinstance(data.get("message"), str):
             raise ValueError(f"{item['sha']}: commit message or metadata is missing")
         identities = {identity(data.get("author")), identity(data.get("committer"))}
+        if is_dependabot(item):
+            identities.add(DEPENDABOT_SIGNOFF)
         result = subprocess.run(
-            ["git", "interpret-trailers", "--parse"],
+            ["git", "interpret-trailers", "--parse", "--no-divider"],
             input=data["message"], text=True, capture_output=True, check=True,
         )
         signed = set()

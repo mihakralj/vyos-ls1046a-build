@@ -40,8 +40,8 @@ listen_address = '127.0.0.1'
 port = '18443'
 stun_port = '13478'
 server_url = 'https://hs.smoke.vyos.invalid'
-policy_ok = '/tmp/headscale-smoke-ok.hujson'
-policy_bad = '/tmp/headscale-smoke-bad.hujson'
+policy_ok = '/config/headscale-smoke-ok.hujson'
+policy_bad = '/config/headscale-smoke-bad.hujson'
 policy_allow = '{"acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}]}\n'
 policy_deny_all = '{"acls": []}\n'
 
@@ -236,7 +236,7 @@ class TestVPNHeadscale(VyOSUnitTestSHIM.TestCase):
             self.cli_commit()
         self.cli_delete(base_path + ['prefix'])
 
-        self.cli_set(base_path + ['policy', 'file', '/tmp/headscale-smoke-missing.hujson'])
+        self.cli_set(base_path + ['policy', 'file', '/config/headscale-smoke-missing.hujson'])
         with self.assertRaises(ConfigSessionError):
             self.cli_commit()
         self.cli_delete(base_path + ['policy'])

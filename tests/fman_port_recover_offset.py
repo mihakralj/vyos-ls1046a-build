@@ -172,3 +172,27 @@ def test_f356_recovery_fault_injection(tmp_path):
     result = _run_recover_harness(kernel, tmp_path / "work")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "fman_port_recover: OK" in result.stdout
+
+
+def test_f356_applies_once_to_every_file_and_refuses_partial_trees(tmp_path):
+    f356 = _load(REPO_ROOT / "bin/kernel-fixups/F_356.py")
+    sources = {f356.PCD: f356.INCLUDE_OLD + f356.RECOVERY_DISABLED + f356.DEBUGFS_OLD}
+    sources.update({rel: "".join(old for old, _new, _label in changes) for rel, changes in f356.EDITS.items()})
+    for rel, text in sources.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    f356.apply(tmp_path)
+    applied = {rel: (tmp_path / rel).read_text() for rel in sources}
+    assert all(f356.MARK in text for text in applied.values())
+    f356.apply(tmp_path)
+    assert {rel: (tmp_path / rel).read_text() for rel in sources} == applied
+
+    (tmp_path / f356.PORT_H).write_text(sources[f356.PORT_H])
+    with pytest.raises(ValueError, match="partial F-356"):
+        f356.apply(tmp_path)
+    for rel, text in sources.items():
+        (tmp_path / rel).write_text(text)
+    (tmp_path / f356.PORT_H).write_text("")
+    with pytest.raises(ValueError, match="expected one anchor, found 0"):
+        f356.apply(tmp_path)
+    assert (tmp_path / f356.PCD).read_text() == sources[f356.PCD], "a refused fixup must write nothing"

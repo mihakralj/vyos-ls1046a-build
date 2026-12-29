@@ -37,7 +37,7 @@ export FRONTIER_KERNEL_SERIES
 # Pinned upstream vyos/vyos-build commit SHA so builds are reproducible
 # instead of following a moving rolling HEAD. Update deliberately after
 # checking data/vyos-build-*.patch and kernel_version compatibility.
-: "${VYOS_BUILD_COMMIT:=bb7236d4f2e047a1992fe7a007bed2dcbe134a3d}"
+: "${VYOS_BUILD_COMMIT:=a25e1fed462e9cefa78d578c390c883a8e6b6a30}"
 export VYOS_BUILD_COMMIT
 
 # Trixie channel only, from here to FEED_PACKAGE_PINS.
