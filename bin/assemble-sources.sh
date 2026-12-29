@@ -337,6 +337,9 @@ assemble_from_source_root() {
     local kver="${6:-$RESOLVED_KVER}"
     local krev="${7:-$RESOLVED_KREV}"
     local stage_ws="$STAGE_WS_ROOT"
+    # Upstream commit under the assembled tree; the target's is what scanners compare with.
+    local upstream_tag="verify-base"
+    [[ "$target_tag" == "verify-assembled" ]] || upstream_tag="${target_tag}-base"
 
     for entry in bin board data kernel tests versions.lock; do
         rm -rf "${stage_ws:?}/$entry"
@@ -360,18 +363,18 @@ assemble_from_source_root() {
     prepare_cached_repo "https://github.com/vyos/vyos-build.git" \
         "$vb_commit" "$CACHE_BASE/vyos-build.git" "$VB_DIR" "vyos-build"
     git -C "$VB_DIR" checkout -q -B "assembled-${target_tag}" "$vb_commit"
-    [[ "$target_tag" == "verify-assembled" ]] && git -C "$VB_DIR" tag -f verify-base "$vb_commit" >/dev/null
+    git -C "$VB_DIR" tag -f "$upstream_tag" "$vb_commit" >/dev/null
 
     if want_tree "vyos-1x"; then
         prepare_cached_repo "https://github.com/vyos/vyos-1x.git" \
             "$v1x_commit" "$CACHE_BASE/vyos-1x.git" "$V1X_DIR" "vyos-1x"
         git -C "$V1X_DIR" checkout -q -B "assembled-${target_tag}" "$v1x_commit"
-        [[ "$target_tag" == "verify-assembled" ]] && git -C "$V1X_DIR" tag -f verify-base "$v1x_commit" >/dev/null
+        git -C "$V1X_DIR" tag -f "$upstream_tag" "$v1x_commit" >/dev/null
     fi
     if want_tree "linux"; then
         prepare_linux_base "$kver" "$LINUX_DIR"
         git -C "$LINUX_DIR" checkout -q -B "assembled-${target_tag}" "refs/tags/v${kver}"
-        [[ "$target_tag" == "verify-assembled" ]] && git -C "$LINUX_DIR" tag -f verify-base "refs/tags/v${kver}^{commit}" >/dev/null
+        git -C "$LINUX_DIR" tag -f "$upstream_tag" "refs/tags/v${kver}^{commit}" >/dev/null
     fi
 
     # 1. Stage vyos-1x, kernel, and vyos-build using the real CI setup scripts.
@@ -600,15 +603,38 @@ if [[ "$WITH_BASELINE" -eq 1 ]]; then
     [[ -n "$base_krev" ]] || base_krev="$RESOLVED_KREV"
     [[ -n "$base_v1x" ]] || base_v1x="$RESOLVED_VYOS1X_COMMIT"
 
-    # Assemble baseline against the same target upstream kernel tag first so
-    # verify-baseline..verify-assembled captures only LS1046A patch/fixup deltas
-    # (not upstream rc-to-rc kernel diffs); fall back to historical base_kver if needed.
-    if ! ( assemble_from_source_root "$BASE_WT" "verify-baseline" "0" "$base_vb" "$base_v1x" "$RESOLVED_KVER" "$RESOLVED_KREV" ); then
-        if [[ "$base_kver" != "$RESOLVED_KVER" ]] && ( assemble_from_source_root "$BASE_WT" "verify-baseline" "0" "$base_vb" "$base_v1x" "$base_kver" "$base_krev" ); then
-            :
-        else
-            echo "WARN: historical baseline '${BASELINE_REF}' assembly incomplete; falling back to repo merge-base delta" >&2
+    for tree in "$VB_DIR" "$V1X_DIR" "$LINUX_DIR"; do
+        git -C "$tree" tag -d verify-baseline verify-baseline-base >/dev/null 2>&1 || true
+    done
+
+    # Assemble the baseline on the target's upstream versions, so the delta holds
+    # only this repository's changes. When its patches do not apply there, use the
+    # upstream versions it was made for.
+    baseline_done=0
+    declare -A tried=()
+    for inputs in \
+        "$RESOLVED_VB_COMMIT $RESOLVED_VYOS1X_COMMIT $RESOLVED_KVER $RESOLVED_KREV" \
+        "$base_vb $base_v1x $RESOLVED_KVER $RESOLVED_KREV" \
+        "$base_vb $base_v1x $base_kver $base_krev"; do
+        [[ -z "${tried[$inputs]:-}" ]] || continue
+        tried[$inputs]=1
+        read -r try_vb try_v1x try_kver try_krev <<<"$inputs"
+        # errexit works in the subshell only outside a condition.
+        set +e
+        ( set -e; assemble_from_source_root "$BASE_WT" "verify-baseline" "0" "$try_vb" "$try_v1x" "$try_kver" "$try_krev" )
+        rc=$?
+        set -e
+        if [[ "$rc" -eq 0 ]]; then
+            baseline_done=1
+            break
         fi
+        echo "WARN: baseline '${BASELINE_REF}' does not assemble on vyos-build ${try_vb:0:12}, vyos-1x ${try_v1x:0:12}, kernel ${try_kver}" >&2
+    done
+    if [[ "$baseline_done" -eq 0 ]]; then
+        echo "WARN: baseline '${BASELINE_REF}' could not be assembled; no delta is available" >&2
+        for tree in "$VB_DIR" "$V1X_DIR" "$LINUX_DIR"; do
+            git -C "$tree" tag -d verify-baseline verify-baseline-base >/dev/null 2>&1 || true
+        done
     fi
     cleanup_wt
     trap - EXIT

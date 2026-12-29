@@ -149,7 +149,6 @@ jobs:
       MINISIGN_PRIVATE_KEY: ${{ secrets.MINISIGN_PRIVATE_KEY }}
       DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
       OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}
-      CODERABBIT_KEY: ${{ secrets.CODERABBIT_KEY }}
       SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
 
   # NOTE: VM deallocation is intentionally NOT a CI step. The VM runs a

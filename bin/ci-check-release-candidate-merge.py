@@ -42,6 +42,7 @@ TOOLING_FILES = {
     "bin/assemble-sources.sh",
     "bin/ci-ai-complete.sh",
     "bin/ci-check-coderabbit.py",
+    "bin/ci-coderabbit-review.py",
     "bin/ci-check-coverage.py",
     "bin/ci-check-dco.py",
     "bin/ci-check-release-candidate-artifacts.py",
