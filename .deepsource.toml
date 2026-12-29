@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: 2026 Miha Kralj
+version = 1
+
+# Keep in step with .codacy.yml: imported, retired and reference trees.
+exclude_patterns = [
+  "arch/**",
+  "bin/opnsense-testrig-config.php",
+  "bin/trex/**",
+  "board/ynl/**",
+  "decomp/**",
+  "kernel/ask/**",
+  "plans/**",
+  "specs/**",
+]
+
+test_patterns = [
+  "bin/test-*",
+  "bin/testrig*",
+  "data/vyos-1x-files/smoketest/**",
+  "data/vyos-1x-files/src/tests/**",
+  "data/vyos-1x-files/tests/**",
+  "kernel/fdo/oot-modules/fdo/tests/**",
+  "tests/**",
+]
+
+[[analyzers]]
+name = "python"
+enabled = true
+
+  [analyzers.meta]
+  runtime_version = "3.x.x"
+  max_line_length = 120
+
+[[analyzers]]
+name = "shell"
+enabled = true
+
+[[analyzers]]
+name = "cxx"
+enabled = true
