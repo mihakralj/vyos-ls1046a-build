@@ -10,9 +10,9 @@
 #   3. Semgrep CE  — AST & silicon/VyOS invariant scan (--baseline-commit verify-base)
 #                    across assembled linux (+ fdo.ko), vyos-1x, and vyos-build
 #   4. VyOS config — Validates board/vyos-config/config.boot.* brace/comment rules
-#   5. CodeRabbit  — Optional (--coderabbit) AI review of the delta since the
-#                    baseline (rolling vs origin/main, others vs HEAD^1): patched
-#                    linux, patched vyos-1x, and this repo without their patches
+#   5. CodeRabbit  — Optional (--coderabbit) AI review of what this repo
+#                    changed since the baseline (rolling vs origin/main, others
+#                    vs HEAD^1), patches included; both commits must be on GitHub
 #   6. SonarCloud  — Optional (--prepare-sonar / --sonar) stages deduplicated
 #                    assembled files + Kbuild compile_commands.json + sonar.sarif
 #                    for SonarQube Cloud CFamily/Python/Bash analysis (OIDC in CI)
@@ -457,7 +457,7 @@ if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
             CR_REASON=""
             RESOLVED_BASE_REF="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("baseline_ref",""))' "$ASSEMBLED_DIR/assembly-manifest.json")"
             if ! python3 "$REPO_ROOT/bin/ci-coderabbit-review.py" --cli "$CR_BIN" --repo "$REPO_ROOT" \
-                    --assembled "$ASSEMBLED_DIR" --output "$REPORT_DIR/raw/coderabbit" \
+                    --scratch "$ASSEMBLED_DIR" --output "$REPORT_DIR/raw/coderabbit" \
                     --baseline-ref "${RESOLVED_BASE_REF:-missing-baseline}"; then
                 [[ "$REQUIRE_CODERABBIT" -eq 1 ]] && exit 1
                 CR_STATUS="incomplete"
