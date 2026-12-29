@@ -1285,6 +1285,10 @@ struct wgfp_pst {
 	unsigned long last_refresh_kick;/* rate-limit TX alloc failure refresh */
 	unsigned int nflows;		/* under wgfp_flows_lock */
 	struct wgfp_flow *rxfl;		/* P3 outer record, under the lock */
+	/* The observation rxfl was admitted on; refresh worker only. */
+	struct dpaa_wgfp_tuple rx_seen;
+	int rx_seen_ifindex;
+	u64 rx_seen_epoch;
 	struct wgfp_rx_cnt __percpu *rx_pend;	/* P6 bytes not yet in peer->rx_bytes */
 	int last_rx_egress;		/* P6 speculative TX slot egress hint */
 	int last_rx_ifindex;		/* P6 speculative TX slot ifindex hint */
@@ -1328,9 +1332,9 @@ static void wgfp_rx_fold(struct wgfp_pst *pst)
  * wg_receive() runs when the UDP tunnel encap delivers to the socket, i.e.
  * after IP input and the INPUT hook, so that observation proves this tuple
  * passed INPUT; skb_iif identifies the port.  The record then steers later
- * packets around that path.  As with an offloaded flowtable flow, the record
- * stays until the endpoint, the template or the binding changes, or the port
- * drops the family; a later firewall change does not re-admit it.
+ * packets around that path, so nothing is observed while it works:
+ * wgfp_rx_held() keeps the admission until a policy change (wgfp_obs_epoch),
+ * the endpoint, the listen port, the path or the port's family policy ends it.
  */
 #define WGFP_OBS_PER_CPU	8
 
@@ -1459,9 +1463,24 @@ struct wgfp_l2_path {
 	u8 src_mac[ETH_ALEN];
 	u16 vlan_vid;
 	u16 pppoe_sid;
+	int vlan_ifindex;	/* the VLAN device, also under a PPPoE session */
 	bool has_vlan;
 	bool has_pppoe;
+	bool vlan_stacked;	/* another VLAN is terminated above it */
 };
+
+/* The FMan key carries the outer tag only: a frame tagged 100+10 matches the
+ * record of tag 100.  Caller holds RCU. */
+static bool wgfp_vlan_stacked(struct net_device *vlan)
+{
+	struct net_device *upper;
+	struct list_head *iter;
+
+	netdev_for_each_upper_dev_rcu(vlan, upper, iter)
+		if (is_vlan_dev(upper))
+			return true;
+	return false;
+}
 
 /* Resolve a logical outer egress/ingress device (physical DPAA port, single
  * 802.1Q VLAN vif, PPPoE session, or PPPoE-over-802.1Q) to its physical
@@ -1510,6 +1529,8 @@ static bool wgfp_resolve_l2_path(struct net_device *dev,
 				    !net_eq(dev_net(path->dev), dev_net(dev)))
 					return false;
 				out->vlan_vid = path->encap.id;
+				out->vlan_ifindex = path->dev->ifindex;
+				out->vlan_stacked = wgfp_vlan_stacked((struct net_device *)path->dev);
 				out->has_vlan = true;
 				seen_vlan = true;
 				break;
@@ -1548,6 +1569,8 @@ static bool wgfp_resolve_l2_path(struct net_device *dev,
 		out->phys_ifindex = real->ifindex;
 		ether_addr_copy(out->src_mac, dev->dev_addr);
 		out->vlan_vid = vid;
+		out->vlan_ifindex = dev->ifindex;
+		out->vlan_stacked = wgfp_vlan_stacked(dev);
 		out->has_vlan = true;
 		return true;
 	}
@@ -1658,6 +1681,19 @@ static bool wgfp_tmpl_l2_path(struct wgfp_tmpl *t, struct net_device *dev,
 	return true;
 }
 
+/* A template transmits around the qdisc and the egress filters of every device
+ * a stack packet would pass: the tunnel, the route's device, its VLAN and the
+ * port.  Any of them in software keeps the peer's transmit on the stack. */
+static bool wgfp_tx_path_soft(const struct wgfp_pst *pst,
+			      const struct net_device *out,
+			      const struct wgfp_l2_path *path)
+{
+	return dpaa_wgfp_egress_soft(pst->wgdev->ifindex) ||
+	       dpaa_wgfp_egress_soft(out->ifindex) ||
+	       (path->has_vlan && dpaa_wgfp_egress_soft(path->vlan_ifindex)) ||
+	       dpaa_wgfp_egress_soft(path->phys_ifindex);
+}
+
 static struct wgfp_tmpl *wgfp_tmpl4(struct wgfp_pst *pst, const struct endpoint *ep)
 {
 	struct wg_device *wg = pst->peer->device;
@@ -1692,7 +1728,7 @@ static struct wgfp_tmpl *wgfp_tmpl4(struct wgfp_pst *pst, const struct endpoint 
 	rcu_read_lock();
 	resolved = wgfp_resolve_l2_path(rt->dst.dev, &path);
 	rcu_read_unlock();
-	if (!resolved)
+	if (!resolved || wgfp_tx_path_soft(pst, rt->dst.dev, &path))
 		goto out;
 	phys_dev = dev_get_by_index(dev_net(pst->wgdev), path.phys_ifindex);
 	if (!phys_dev)
@@ -1769,7 +1805,7 @@ static struct wgfp_tmpl *wgfp_tmpl6(struct wgfp_pst *pst, const struct endpoint 
 	rcu_read_lock();
 	resolved = wgfp_resolve_l2_path(dst->dev, &path);
 	rcu_read_unlock();
-	if (!resolved)
+	if (!resolved || wgfp_tx_path_soft(pst, dst->dev, &path))
 		goto out;
 	phys_dev = dev_get_by_index(net, path.phys_ifindex);
 	if (!phys_dev)
@@ -2240,7 +2276,8 @@ static unsigned int wgfp_rflow_hook(void *priv, struct sk_buff *skb,
 		return NF_ACCEPT;
 	/* ponytail: a VLAN egress takes the stack hand-off; direct transmit
 	 * needs the tag in the template and the physical port's handle */
-	if (is_vlan_dev(out) || !dpaa_wgfp_family_ok(out, t.family))
+	if (is_vlan_dev(out) || !dpaa_wgfp_family_ok(out, t.family) ||
+	    dpaa_wgfp_egress_soft(out->ifindex))
 		return NF_ACCEPT;
 	egress = dpaa_wgfp_egress_find(out);
 	if (egress < 0) {
@@ -3069,9 +3106,13 @@ void wg_fastpath_rx_observe(struct wg_device *wg, struct sk_buff *skb)
 	const struct iphdr *iph;
 	const struct ipv6hdr *ip6;
 	const struct udphdr *udp;
+	unsigned int i;
 	u32 avail;
 
 	if (!wg || !skb || !wg->dev || !netif_running(wg->dev) || !skb->skb_iif)
+		return;
+	/* a peer on this host has no port to offload */
+	if (skb->dev && (skb->dev->flags & IFF_LOOPBACK))
 		return;
 	if ((u8 *)skb_transport_header(skb) < skb->head ||
 	    (u8 *)(udp_hdr(skb) + 1) > skb_tail_pointer(skb))
@@ -3109,7 +3150,15 @@ void wg_fastpath_rx_observe(struct wg_device *wg, struct sk_buff *skb)
 	/* No conntrack lookup here (per packet): wgfp_pst_rx_sync() checks NAT
 	 * on the observed tuple before it admits a record. */
 	ring = this_cpu_ptr(&wgfp_obs);
-	o = &ring->e[ring->next++ % WGFP_OBS_PER_CPU];
+	/* one entry per tuple and port, or one busy peer evicts all others */
+	for (i = 0; i < WGFP_OBS_PER_CPU; i++) {
+		o = &ring->e[i];
+		if (o->wg_ifindex == wg->dev->ifindex &&
+		    o->ifindex == skb->skb_iif && wgfp_tuple_eq(&o->t, &t))
+			break;
+	}
+	if (i == WGFP_OBS_PER_CPU)
+		o = &ring->e[ring->next++ % WGFP_OBS_PER_CPU];
 	WRITE_ONCE(ring->seq, ring->seq + 1);
 	smp_wmb();
 	o->t = t;
@@ -3123,7 +3172,7 @@ void wg_fastpath_rx_observe(struct wg_device *wg, struct sk_buff *skb)
 
 /* Find the newest fresh observation of @pst's current endpoint and listen-port. */
 static bool wgfp_rx_observed(struct wgfp_pst *pst, struct dpaa_wgfp_tuple *rt,
-			     int *ifindex)
+			     int *ifindex, u64 *epoch)
 {
 	u64 cur_epoch = atomic64_read(&wgfp_obs_epoch);
 	__be16 want_dport = htons(READ_ONCE(pst->peer->device->incoming_port));
@@ -3168,6 +3217,32 @@ static bool wgfp_rx_observed(struct wgfp_pst *pst, struct dpaa_wgfp_tuple *rt,
 		return false;
 	*rt = best_rt;
 	*ifindex = best_ifindex;
+	*epoch = cur_epoch;
+	return true;
+}
+
+/*
+ * With a record in place the peer's packets no longer reach wg_receive(), so
+ * the absence of a fresh observation says nothing.  The one that admitted the
+ * record holds while the record exists, no policy change ended its epoch, and
+ * the tuple still is this peer's endpoint and our listen port.  The caller
+ * checks path, MTU, family and NAT again.
+ */
+static bool wgfp_rx_held(struct wgfp_pst *pst, struct dpaa_wgfp_tuple *rt,
+			 int *ifindex, u64 *epoch)
+{
+	bool installed;
+
+	spin_lock_bh(&wgfp_flows_lock);
+	installed = pst->rxfl && !pst->rxfl->del;
+	spin_unlock_bh(&wgfp_flows_lock);
+	if (!installed || pst->rx_seen_epoch != atomic64_read(&wgfp_obs_epoch) ||
+	    pst->rx_seen.dport != htons(READ_ONCE(pst->peer->device->incoming_port)) ||
+	    !wgfp_endpoint_is(pst->peer, &pst->rx_seen))
+		return false;
+	*rt = pst->rx_seen;
+	*ifindex = pst->rx_seen_ifindex;
+	*epoch = pst->rx_seen_epoch;
 	return true;
 }
 
@@ -3181,15 +3256,17 @@ static bool wgfp_ingress_mtu_ok(const struct net_device *dev)
 /* Install, move or withdraw the peer's outer RX record. */
 static void wgfp_pst_rx_sync(struct wgfp_pst *pst)
 {
-	struct dpaa_wgfp_tuple rt = {};
+	struct dpaa_wgfp_tuple rt = {}, seen = {};
 	struct wgfp_flow *fl;
 	u8 dst_mac[ETH_ALEN] = {};
 	bool want = false;
-	int ifindex = 0;
+	int ifindex = 0, seen_ifindex = 0;
+	u64 epoch = 0;
 
 	if (READ_ONCE(wgfp_rx) && !READ_ONCE(pst->peer->is_dead) &&
 	    !READ_ONCE(pst->stopping) && netif_running(pst->wgdev) &&
-	    wgfp_rx_observed(pst, &rt, &ifindex) &&
+	    (wgfp_rx_observed(pst, &rt, &ifindex, &epoch) ||
+	     wgfp_rx_held(pst, &rt, &ifindex, &epoch)) &&
 	    !wgfp_outer_ct_natted(dev_net(pst->wgdev), rt.family,
 				  rt.family == AF_INET ? (const void *)&rt.daddr :
 							 (const void *)&rt.daddr6,
@@ -3198,6 +3275,8 @@ static void wgfp_pst_rx_sync(struct wgfp_pst *pst)
 				  rt.dport, rt.sport)) {
 		struct net_device *dev = dev_get_by_index(&init_net, ifindex);
 
+		seen = rt;	/* before the port and the tags replace them */
+		seen_ifindex = ifindex;
 		if (dev) {
 			struct wgfp_l2_path path;
 			struct net_device *phys_dev = NULL;
@@ -3207,7 +3286,7 @@ static void wgfp_pst_rx_sync(struct wgfp_pst *pst)
 			resolved = wgfp_resolve_l2_path(dev, &path);
 			rcu_read_unlock();
 			dev_put(dev);
-			if (resolved)
+			if (resolved && !path.vlan_stacked)
 				phys_dev = dev_get_by_index(&init_net,
 							    path.phys_ifindex);
 			if (phys_dev) {
@@ -3238,6 +3317,11 @@ static void wgfp_pst_rx_sync(struct wgfp_pst *pst)
 		}
 		pst->rxfl = NULL;
 		fl = NULL;
+	}
+	if (want) {
+		pst->rx_seen = seen;
+		pst->rx_seen_ifindex = seen_ifindex;
+		pst->rx_seen_epoch = epoch;
 	}
 	if (want && !fl && !atomic_read(&wgfp_quiesce_active) &&
 	    wgfp_nflows < WGFP_FLOW_MAX &&

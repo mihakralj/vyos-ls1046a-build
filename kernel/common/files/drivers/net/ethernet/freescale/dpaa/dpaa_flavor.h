@@ -23,6 +23,7 @@
 #include <linux/seq_file.h>
 #include <linux/netlink.h>
 
+struct module;
 struct dpaa_priv;
 struct qman_fq;
 struct qm_dqrr_entry;
@@ -54,6 +55,7 @@ struct qm_fd;
 
 /**
  * struct dpaa_qmgmt_ops - per-queue management operations
+ * @owner:            Pinned across the XSK pool callbacks, which sleep.
  * @alloc_rx_fqs:     Optional: append flavor-specific RX FQs at probe time.
  * @rx_hook:          Optional per-frame hook called from the QMan DQRR
  *                    callback BEFORE the normal RX path. Return true to
@@ -77,6 +79,7 @@ struct qm_fd;
  *                    and atomic_dec(xsk_tx_inflight). Spec sec 6.1.4.
  */
 struct dpaa_qmgmt_ops {
+	struct module *owner;
 	int  (*alloc_rx_fqs)(struct dpaa_priv *priv, struct list_head *list);
 	bool (*rx_hook)(struct dpaa_priv *priv, struct qman_fq *fq,
 			const struct qm_dqrr_entry *dq);

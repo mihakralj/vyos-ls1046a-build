@@ -1942,6 +1942,30 @@ bool dpaa_wgfp_family_ok(struct net_device *dev, u8 family)
 }
 EXPORT_SYMBOL_GPL(dpaa_wgfp_family_ok);
 
+static dpaa_wgfp_egress_soft_fn __rcu wgfp_egress_soft_fn;
+
+void dpaa_wgfp_set_egress_policy(dpaa_wgfp_egress_soft_fn fn)
+{
+	rcu_assign_pointer(wgfp_egress_soft_fn, fn);
+	if (!fn)
+		synchronize_rcu();
+}
+EXPORT_SYMBOL_GPL(dpaa_wgfp_set_egress_policy);
+
+bool dpaa_wgfp_egress_soft(int ifindex)
+{
+	dpaa_wgfp_egress_soft_fn fn;
+	bool soft = true;
+
+	rcu_read_lock();
+	fn = rcu_dereference(wgfp_egress_soft_fn);
+	if (fn)
+		soft = fn(ifindex);
+	rcu_read_unlock();
+	return soft;
+}
+EXPORT_SYMBOL_GPL(dpaa_wgfp_egress_soft);
+
 bool dpaa_wgfp_port_ok(struct net_device *dev)
 {
 	struct fman *fm;

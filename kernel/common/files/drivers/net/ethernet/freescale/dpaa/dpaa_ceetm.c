@@ -3143,8 +3143,14 @@ int dpaa_ceetm_setup_dscp_block(struct net_device *net_dev,
 static u32 dpaa_ceetm_dscp_sw_minor_lookup(struct net_device *net_dev,
 					   const struct sk_buff *skb)
 {
+	union {
+		struct vlan_hdr vlan;
+		struct iphdr ip4;
+		struct ipv6hdr ip6;
+	} _h;
+	const void *h;
 	__be16 proto;
-	int nh_off;
+	int nh_off, i;
 	u8 dscp;
 
 	if (smp_load_acquire(&dpaa_ceetm_dscp_state) != DPAA_DSCP_ON ||
@@ -3153,15 +3159,27 @@ static u32 dpaa_ceetm_dscp_sw_minor_lookup(struct net_device *net_dev,
 	nh_off = skb_network_offset(skb);
 	if (nh_off < (int)ETH_HLEN)
 		return 0;
-	proto = vlan_get_protocol(skb);
+	proto = skb->protocol;
+	/* With the tag in the frame the network header may point at either. */
+	if (eth_type_vlan(proto))
+		nh_off = ETH_HLEN;
+	for (i = 0; i < 2 && eth_type_vlan(proto); i++) {
+		h = skb_header_pointer(skb, nh_off, sizeof(_h.vlan), &_h.vlan);
+		if (!h)
+			return 0;
+		proto = ((const struct vlan_hdr *)h)->h_vlan_encapsulated_proto;
+		nh_off += VLAN_HLEN;
+	}
 	if (proto == htons(ETH_P_IP)) {
-		if (skb_headlen(skb) < (unsigned int)nh_off + sizeof(struct iphdr))
+		h = skb_header_pointer(skb, nh_off, sizeof(_h.ip4), &_h.ip4);
+		if (!h)
 			return 0;
-		dscp = ipv4_get_dsfield(ip_hdr(skb)) >> DPAA_CEETM_DSCP_SHIFT;
+		dscp = ipv4_get_dsfield(h) >> DPAA_CEETM_DSCP_SHIFT;
 	} else if (proto == htons(ETH_P_IPV6)) {
-		if (skb_headlen(skb) < (unsigned int)nh_off + sizeof(struct ipv6hdr))
+		h = skb_header_pointer(skb, nh_off, sizeof(_h.ip6), &_h.ip6);
+		if (!h)
 			return 0;
-		dscp = ipv6_get_dsfield(ipv6_hdr(skb)) >> DPAA_CEETM_DSCP_SHIFT;
+		dscp = ipv6_get_dsfield(h) >> DPAA_CEETM_DSCP_SHIFT;
 	} else {
 		return 0;
 	}

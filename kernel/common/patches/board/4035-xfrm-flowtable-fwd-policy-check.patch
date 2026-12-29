@@ -1,4 +1,4 @@
-From 0ba6cfb8cda2de3957e817774fb86750037e7f1f Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Miha Kralj <miha.kralj@outlook.com>
 Date: Thu, 17 Dec 2026 01:19:24 +0000
 Subject: [PATCH] xfrm: export FWD policy check and epoch notifier for
@@ -14,15 +14,15 @@ Upstream-Status: Inappropriate
 Risk-Tier: B
 ---
  include/net/xfrm.h     |  19 ++++++
- net/xfrm/xfrm_policy.c | 129 +++++++++++++++++++++++++++++++++++++++++
+ net/xfrm/xfrm_policy.c | 130 +++++++++++++++++++++++++++++++++++++++++
  net/xfrm/xfrm_user.c   |   4 +-
- 3 files changed, 151 insertions(+), 1 deletion(-)
+ 3 files changed, 152 insertions(+), 1 deletion(-)
 
 diff --git a/include/net/xfrm.h b/include/net/xfrm.h
-index c53a32a2b..b031d17da 100644
+index 07d2e1e54..6d86e7c66 100644
 --- a/include/net/xfrm.h
 +++ b/include/net/xfrm.h
-@@ -2118,6 +2118,21 @@ int xfrm_dev_packet_input(struct xfrm_state *x, struct sk_buff *skb);
+@@ -2116,6 +2116,21 @@ int xfrm_dev_packet_input(struct xfrm_state *x, struct sk_buff *skb);
  void xfrm_dev_state_delete(struct xfrm_state *x);
  void xfrm_dev_state_free(struct xfrm_state *x);
  
@@ -44,7 +44,7 @@ index c53a32a2b..b031d17da 100644
  static inline void xfrm_dev_state_advance_esn(struct xfrm_state *x)
  {
  	struct xfrm_dev_offload *xso = &x->xso;
-@@ -2223,6 +2238,10 @@ static inline int xfrm_dev_packet_input(struct xfrm_state *x, struct sk_buff *sk
+@@ -2221,6 +2236,10 @@ static inline int xfrm_dev_packet_input(struct xfrm_state *x, struct sk_buff *sk
  	return -EOPNOTSUPP;
  }
  
@@ -56,7 +56,7 @@ index c53a32a2b..b031d17da 100644
  {
  }
 diff --git a/net/xfrm/xfrm_policy.c b/net/xfrm/xfrm_policy.c
-index 400a53e89..8f6225f44 100644
+index da3639124..7ed4b25de 100644
 --- a/net/xfrm/xfrm_policy.c
 +++ b/net/xfrm/xfrm_policy.c
 @@ -2329,6 +2329,8 @@ static void __xfrm_policy_link(struct xfrm_policy *pol, int dir)
@@ -77,7 +77,7 @@ index 400a53e89..8f6225f44 100644
  
  	return pol;
  }
-@@ -4707,6 +4711,8 @@ int xfrm_migrate(const struct xfrm_selector *sel, u8 dir, u8 type,
+@@ -4733,6 +4737,8 @@ int xfrm_migrate(const struct xfrm_selector *sel, u8 dir, u8 type,
  	err = xfrm_policy_migrate(pol, m, num_migrate, extack);
  	if (err < 0)
  		goto restore_state;
@@ -86,7 +86,7 @@ index 400a53e89..8f6225f44 100644
  
  	/* Stage 4 - delete old state(s) */
  	if (nx_cur) {
-@@ -4735,3 +4741,126 @@ int xfrm_migrate(const struct xfrm_selector *sel, u8 dir, u8 type,
+@@ -4761,3 +4767,127 @@ int xfrm_migrate(const struct xfrm_selector *sel, u8 dir, u8 type,
  }
  EXPORT_SYMBOL(xfrm_migrate);
  #endif
@@ -115,7 +115,8 @@ index 400a53e89..8f6225f44 100644
 +void xfrm_fwd_policy_changed(void)
 +{
 +	(void)atomic64_inc_return(&xfrm_fwd_epoch);
-+	schedule_work(&xfrm_fwd_notify_work);
++	/* The callback waits for hardware: keep it off the per-CPU pool. */
++	queue_work(system_unbound_wq, &xfrm_fwd_notify_work);
 +}
 +EXPORT_SYMBOL_GPL(xfrm_fwd_policy_changed);
 +
@@ -214,10 +215,10 @@ index 400a53e89..8f6225f44 100644
 +EXPORT_SYMBOL_GPL(xfrm_flowtable_fwd_check);
 +#endif
 diff --git a/net/xfrm/xfrm_user.c b/net/xfrm/xfrm_user.c
-index 2560f3653..6616c3398 100644
+index 2646ac6e7..ff4942630 100644
 --- a/net/xfrm/xfrm_user.c
 +++ b/net/xfrm/xfrm_user.c
-@@ -2500,8 +2500,10 @@ static int xfrm_set_default(struct sk_buff *skb, struct nlmsghdr *nlh,
+@@ -2502,8 +2502,10 @@ static int xfrm_set_default(struct sk_buff *skb, struct nlmsghdr *nlh,
  	if (xfrm_userpolicy_is_valid(up->in))
  		WRITE_ONCE(net->xfrm.policy_default[XFRM_POLICY_IN], up->in);
  
@@ -229,6 +230,3 @@ index 2560f3653..6616c3398 100644
  
  	if (xfrm_userpolicy_is_valid(up->out))
  		WRITE_ONCE(net->xfrm.policy_default[XFRM_POLICY_OUT], up->out);
--- 
-2.39.5
-
