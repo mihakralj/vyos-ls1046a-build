@@ -46,7 +46,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           mapfile -d '' reports < <(
-            git diff --diff-filter=A --name-only -z "$BASE_SHA" "$GITHUB_SHA" -- release-candidates
+            git diff --diff-filter=A --name-only -z "$BASE_SHA" "$GITHUB_SHA" -- 'release-candidates/*.json'
           )
           for report in "${reports[@]}"; do
             name="${report##*/}"
@@ -64,7 +64,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           mapfile -d '' reports < <(
-            git diff --diff-filter=A --name-only -z "$BASE_SHA" "$HEAD_SHA" -- release-candidates
+            git diff --diff-filter=A --name-only -z "$BASE_SHA" "$HEAD_SHA" -- 'release-candidates/*.json'
           )
           for report in "${reports[@]}"; do
             name="${report##*/}"
@@ -134,17 +134,15 @@ jobs:
         run: jq -er '"release_id=\(.release_id)"' work/paired-release/promotion-plan.json >> "$GITHUB_OUTPUT"
 
   # The card lives in discord-pair.yml so a release can be re-announced by
-  # hand. It runs without write access, so the Discord and OpenRouter keys
-  # never share a job with the publisher's contents:write token.
+  # hand. It runs without write access, so the Discord key never shares a job
+  # with the publisher's contents:write token.
   announce-pair:
     needs: publish-pair
     if: needs.publish-pair.outputs.published == 'true'
     uses: $/.github/workflows/discord-pair.yml
     permissions:
       contents: read
-      copilot-requests: write
     with:
       release_id: ${{ needs.publish-pair.outputs.release_id }}
     secrets:
       DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
-      OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}

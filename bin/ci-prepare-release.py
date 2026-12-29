@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ci_download_artifact import download_artifact
+from ci_release_notes import read_notes
 
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR = ROOT / "bin/ci-validate-release-candidates.py"
@@ -151,9 +152,11 @@ def write_promotion_outputs(
     repo: str,
     output_dir: Path,
     artifact_dirs: dict[str, Path],
+    notes_file: Path,
 ) -> None:
     if output_dir.exists():
         raise RuntimeError(f"output directory already exists; refusing to overwrite: {output_dir}")
+    reviewed_notes = read_notes(notes_file)
     output_dir.mkdir(parents=True)
     asset_dir = output_dir / "assets"
     asset_dir.mkdir()
@@ -207,9 +210,9 @@ def write_promotion_outputs(
         asset_names.append(name)
 
     notes = [
-        f"# VyOS Frontier {release_id}",
+        reviewed_notes,
         "",
-        f"Paired rolling and Trixie images. Public release tag: `{tag}`.",
+        "## Images and Checksums",
         "",
         *channel_notes,
     ]
@@ -249,6 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--trixie-scan-artifact-id", required=True)
     parser.add_argument("--trixie-commit", required=True)
     parser.add_argument("--trixie-qualification", type=Path, required=True)
+    parser.add_argument("--notes", type=Path, required=True, help="reviewed notes, release-candidates/<release_id>.md")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args(argv)
 
@@ -330,6 +334,7 @@ def main(argv: list[str] | None = None) -> int:
                 repo=args.repo,
                 output_dir=args.output_dir,
                 artifact_dirs=artifact_dirs,
+                notes_file=args.notes,
             )
     except (OSError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
