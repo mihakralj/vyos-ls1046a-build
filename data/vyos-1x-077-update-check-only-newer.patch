@@ -24,7 +24,7 @@ index 50359ddf6..49bc9e37b42259365aaa6143dea00851c493610b 100644
      headers = {}
      session = requests.Session()
  
-@@ -168,3 +169,49 @@ def get_remote_version(url):
+@@ -168,3 +169,47 @@ def get_remote_version(url):
      except requests.exceptions.RequestException as err:
          print ("Unable to get remote data", err)
      return False
@@ -53,26 +53,24 @@ index 50359ddf6..49bc9e37b42259365aaa6143dea00851c493610b 100644
 +# Keep channel-aware feed selection within the configured URL family. Legacy
 +# configs keep using raw-branch feeds; configs moved to release assets stay on
 +# release assets. This avoids depending on release assets before cutover.
-+_LS1046A_FEED = 'https://raw.githubusercontent.com/mihakralj/vyos-ls1046a-build/refs/heads/'
-+CHANNEL_FEEDS = {
-+    'rolling': _LS1046A_FEED + 'main/version.json',
-+    'trixie': _LS1046A_FEED + 'trixie/version-trixie.json',
-+}
-+_LS1046A_RELEASE_FEED = 'https://github.com/mihakralj/vyos-ls1046a-build/releases/latest/download/'
-+RELEASE_CHANNEL_FEEDS = {
-+    'rolling': _LS1046A_RELEASE_FEED + 'version.json',
-+    'trixie': _LS1046A_RELEASE_FEED + 'version-trixie.json',
-+}
++# The repository may be served under either owner. A router keeps the URL in its
++# config, so match both and keep the owner and URL family it uses.
++_LS1046A_REPOS = ('mihakralj/vyos-ls1046a-build', 'hw-offload/vyos-ls1046a-build')
++_LS1046A_FEEDS = (
++    ('https://raw.githubusercontent.com/{}/refs/heads/',
++     {'rolling': 'main/version.json', 'trixie': 'trixie/version-trixie.json'}),
++    ('https://github.com/{}/releases/latest/download/',
++     {'rolling': 'version.json', 'trixie': 'version-trixie.json'}),
++)
 +
 +
 +def channel_feed(url, train):
-+    """Select the running channel without changing legacy/release URL families."""
-+    if train not in CHANNEL_FEEDS:
-+        return url
-+    if url in CHANNEL_FEEDS.values():
-+        return CHANNEL_FEEDS[train]
-+    if url in RELEASE_CHANNEL_FEEDS.values():
-+        return RELEASE_CHANNEL_FEEDS[train]
++    """Select the running channel without changing the repository or URL family."""
++    for repo in _LS1046A_REPOS:
++        for base, files in _LS1046A_FEEDS:
++            feeds = {channel: base.format(repo) + name for channel, name in files.items()}
++            if train in feeds and url in feeds.values():
++                return feeds[train]
 +    return url
 diff --git a/src/op_mode/system.py b/src/op_mode/system.py
 index 6d0815a4a..894ffce6a 100755
@@ -114,7 +112,7 @@ new file mode 100644
 index 000000000..c793bddf3
 --- /dev/null
 +++ b/src/tests/test_version_compare.py
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,48 @@
 +from unittest import TestCase
 +
 +from vyos.version import channel_feed, is_newer_version
@@ -157,3 +155,9 @@ index 000000000..c793bddf3
 +        self.assertEqual(channel_feed(other, 'trixie'), other)
 +        self.assertEqual(channel_feed(self.LEGACY_ROLLING, 'circinus'), self.LEGACY_ROLLING)
 +        self.assertEqual(channel_feed(self.RELEASE_ROLLING, None), self.RELEASE_ROLLING)
++
++    def test_feeds_follow_the_channel_for_both_owners(self):
++        for url, expected in ((self.RELEASE_ROLLING, self.RELEASE_TRIXIE),
++                              (self.LEGACY_ROLLING, self.LEGACY_TRIXIE)):
++            moved = url.replace('mihakralj/', 'hw-offload/')
++            self.assertEqual(channel_feed(moved, 'trixie'), expected.replace('mihakralj/', 'hw-offload/'))

@@ -66,6 +66,9 @@ on:
 permissions:
   contents: read
 
+env:
+  SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY || 'mihakralj_vyos-ls1046a-build' }}
+
 jobs:
   notify:
     runs-on: ubuntu-24.04
@@ -251,7 +254,7 @@ jobs:
               SONAR_BADGES=$(python3 bin/ci-sonar-badges.py release) || echo "::warning::Could not render Sonar badges."
             fi
           fi
-          [ -z "${SONAR_BADGES}" ] || SONAR_BADGES="${SONAR_BADGES} · [Dashboard](https://sonarqube.us/dashboard?id=mihakralj_vyos-ls1046a-build)"
+          [ -z "${SONAR_BADGES}" ] || SONAR_BADGES="${SONAR_BADGES} · [Dashboard](https://sonarqube.us/dashboard?id=${SONAR_PROJECT_KEY})"
 
           if [ "${IS_RELEASE}" = "1" ]; then
             if [[ "${BUILD_BRANCH}" == nxp-sdk* ]]; then
