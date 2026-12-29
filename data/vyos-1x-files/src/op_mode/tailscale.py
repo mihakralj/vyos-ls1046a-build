@@ -74,7 +74,10 @@ def show_status(raw: bool):
 
 
 def show_peers(raw: bool):
-    peers = _summary()['peers']
+    data = _summary()
+    if 'peers' not in data:
+        raise vyos.opmode.DataUnavailable('tailscaled is not running')
+    peers = data['peers']
     return peers if raw else _format_peers(peers)
 
 
