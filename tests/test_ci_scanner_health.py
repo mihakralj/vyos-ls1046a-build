@@ -197,3 +197,28 @@ def test_patch_rot_sandbox_resolves_alternatives():
     """Ubuntu's /usr/bin/cc is a link through /etc/alternatives; a fixup compiles with it."""
     sandbox = (ROOT / ".github/scripts/patch-rot-sandbox.sh").read_text(encoding="utf-8")
     assert "--ro-bind /etc/alternatives /etc/alternatives" in sandbox
+
+
+def test_coverage_step_names_real_tests_and_uploads_every_checked_report():
+    workflow = (ROOT / ".github/workflows/verify-assembled.yml").read_text(encoding="utf-8")
+    start = workflow.index("name: Measure host test coverage for SonarQube")
+    step = workflow[start:workflow.index("name: Authenticate with SonarQube", start)]
+    tests = re.findall(r"(?<![\w/])tests/\w+\.py", step)
+    assert len(tests) == len(set(tests)) and all((ROOT / name).is_file() for name in tests)
+    checked = re.findall(r"work/verify-report/\w+-coverage\.xml", step.split("ci-check-coverage.py")[1])
+    uploaded = re.search(r"-Dsonar\.coverageReportPaths=(\S+)", workflow).group(1).split(",")
+    assert checked[0].endswith("/python-coverage.xml") and checked[1:] == uploaded
+
+
+def test_coverage_exclusions_are_exact_and_never_hide_a_measured_file():
+    settings = dict(line.split("=", 1) for line in
+                    (ROOT / "sonar-project.properties").read_text(encoding="utf-8").splitlines()
+                    if "=" in line and not line.startswith("#"))
+    excluded = settings["sonar.coverage.exclusions"].split(",")
+    for entry in excluded:
+        path = ROOT / entry.removesuffix("/**")
+        assert path.is_dir() if entry.endswith("/**") else path.is_file(), entry
+    workflow = (ROOT / ".github/workflows/verify-assembled.yml").read_text(encoding="utf-8")
+    measured = re.search(r"-Dsonar\.coverageReportPaths=(\S+)", workflow).group(1).split(",")
+    names = {Path(report).name.removesuffix("-coverage.xml") for report in measured}
+    assert not names & {Path(entry).stem for entry in excluded}

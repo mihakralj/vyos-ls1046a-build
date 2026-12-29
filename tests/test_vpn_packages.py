@@ -2,6 +2,7 @@
 """Host regression checks for pinned stock VPN packages."""
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -284,3 +285,46 @@ def test_strip_hook_fails_closed_on_unknown_pinned_package(strip_hook):
     assert result.returncode != 0
     assert "pinned packages" in result.stderr
     assert not stripped
+
+
+def test_command_line_reports_the_gate_result(monkeypatch, capsys, vpn_deb_inputs, tmp_path):
+    debs, pins = vpn_deb_inputs
+    monkeypatch.setattr(vpn, "load_pins", lambda: pins)
+
+    def run(*args):
+        monkeypatch.setattr(sys, "argv", ["ci_vpn_packages.py", *map(str, args)])
+        return vpn.main()
+    assert run("check", debs) == 0
+    assert "gate PASSED" in capsys.readouterr().out
+    assert run("apt-specs", debs) == 0
+    specs = capsys.readouterr().out.split()
+    assert specs == [f"{name}={pin['version']}" for name, pin in pins["packages"].items()]
+
+    calls = []
+    monkeypatch.setattr(vpn, "build_source", lambda cache, name, pin, arch: calls.append((name, arch)))
+    assert run("build", tmp_path / "cache") == 0
+    assert calls == [(name, "arm64") for name, pin in pins["packages"].items() if "source" in pin]
+    assert run("stage", debs, tmp_path / "includes", tmp_path / "cache") == 1
+    assert "::error::FATAL: VPN packages:" in capsys.readouterr().err
+    assert run("check", tmp_path / "missing") == 1
+
+
+def test_pins_need_both_packages_and_one_origin_each(monkeypatch, tmp_path):
+    path = tmp_path / "pins.json"
+    monkeypatch.setattr(vpn, "PIN_PATH", path)
+    good = json.loads((ROOT / "data/vpn-packages.json").read_text())
+    path.write_text(json.dumps({**good, "architecture": "amd64"}))
+    with pytest.raises(ValueError, match="expected ARM64 pins"):
+        vpn.load_pins()
+    for pin in good["packages"].values():
+        pin.pop("source", None)
+        pin.pop("url", None)
+    path.write_text(json.dumps(good))
+    with pytest.raises(ValueError, match="exactly one of a vendor DEB or a source build"):
+        vpn.load_pins()
+
+
+def test_artifact_must_be_a_regular_file(tmp_path):
+    (tmp_path / "link").symlink_to(tmp_path / "missing")
+    with pytest.raises(ValueError, match="regular pinned artifact"):
+        vpn.verify_artifact(tmp_path / "link", {"size": 0, "sha256": ""})
