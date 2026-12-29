@@ -33,7 +33,7 @@ on:
         type: boolean
         default: false
       coderabbit:
-        description: 'Opt in to CodeRabbit CLI review on candidate builds; publish builds also enable it when CODERABBIT_KEY is configured'
+        description: 'Run one CodeRabbit review; use once per release, on the final rolling candidate'
         type: boolean
         default: false
 

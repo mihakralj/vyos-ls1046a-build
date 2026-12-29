@@ -50,7 +50,7 @@ on:
         required: false
         default: false
       coderabbit:
-        description: 'Opt in to CodeRabbit CLI review on candidate builds; publish builds also enable it when CODERABBIT_KEY is set'
+        description: 'Run one CodeRabbit review; use once per release, on the final rolling candidate'
         type: boolean
         required: false
         default: false
@@ -411,7 +411,6 @@ jobs:
           RUN_CR_INPUT: ${{ inputs.coderabbit }}
           CANDIDATE_ID: ${{ steps.set_env_variables.outputs.candidate_id }}
           KERNEL_REVISION: ${{ steps.resolve_kernel_version.outputs.kernel_revision }}
-          IS_PUBLISH_REF: ${{ github.ref_name == 'main' || (github.ref_name == 'trixie' && inputs.publish) }}
         run: |
           VERIFY_ARGS=(--report-dir "${GITHUB_WORKSPACE}/work/verify-report")
           RUN_AS_VYOS=0
@@ -422,7 +421,7 @@ jobs:
             : "${VYOS_BUILD_COMMIT:?}" "${VYOS1X_COMMIT:?}" "${KERNEL_VERSION:?}" "${KERNEL_REVISION:?}"
             VERIFY_ARGS+=(--pinned)
           fi
-          if [ "$RUN_CR_INPUT" = "true" ] || { [ "$IS_PUBLISH_REF" = "true" ] && [ -n "${CODERABBIT_KEY:-}" ]; }; then
+          if [ "$RUN_CR_INPUT" = "true" ]; then
             if [ "$RUN_AS_VYOS" -eq 1 ]; then
               env -u CODERABBIT_KEY -u SEMGREP_APP_TOKEN \
                 su -m vyos -c 'HOME=/home/vyos sh bin/ci-install-coderabbit.sh'
