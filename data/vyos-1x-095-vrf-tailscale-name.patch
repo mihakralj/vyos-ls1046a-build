@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS maintainers <maintainers@vyos.io>
+Subject: [PATCH] vrf: refuse the interface name used by vpn tailscale
+
+A VRF is a network device, so one named like the Tailscale interface
+would be taken for that interface instead of being created.
+---
+diff --git a/src/conf_mode/vrf.py b/src/conf_mode/vrf.py
+index b58a4aa1c..f9af7c802 100644
+--- a/src/conf_mode/vrf.py
++++ b/src/conf_mode/vrf.py
+@@ -196,6 +196,13 @@ def get_config(config=None):
+ 
+     if 'name' in vrf:
+         vrf['conntrack'] = conntrack_required(conf)
++        if conf.exists(['vpn', 'tailscale']) and not conf.exists(
++            ['vpn', 'tailscale', 'disable']
++        ):
++            vrf['tailscale_interface'] = conf.get_config_dict(
++                ['vpn', 'tailscale'], key_mangling=('-', '_'), get_first_key=True,
++                with_recursive_defaults=True,
++            ).get('interface')
+ 
+     # We need to merge the FRR rendering dict into the VRF dict
+     # this is required to get the route-map information to FRR
+@@ -225,6 +232,9 @@ def verify(vrf):
+             if name in reserved_names:
+                 raise ConfigError(f'VRF name "{name}" is reserved and cannot be used!')
+ 
++            if name == vrf.get('tailscale_interface'):
++                raise ConfigError(f'VRF name "{name}" is used by "vpn tailscale"!')
++
+             # table id is mandatory
+             if 'table' not in vrf_config:
+                 raise ConfigError(f'VRF "{name}" table id is mandatory!')

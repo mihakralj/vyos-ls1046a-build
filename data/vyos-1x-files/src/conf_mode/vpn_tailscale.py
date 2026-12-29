@@ -30,18 +30,20 @@ BASE = ['vpn', 'tailscale']
 def get_config(config=None):
     conf = config if config is not None else Config()
     if not conf.exists(BASE):
-        return {'settings': None, 'wireguard_ports': []}
+        return {'settings': None, 'wireguard_ports': [], 'vrfs': []}
     settings = conf.get_config_dict(BASE, key_mangling=('-', '_'), get_first_key=True,
                                     with_recursive_defaults=True)
     wireguard = conf.get_config_dict(['interfaces', 'wireguard'], key_mangling=('-', '_'),
                                      get_first_key=True)
     ports = [options['port'] for options in wireguard.values()
              if isinstance(options, dict) and 'port' in options]
-    return {'settings': tailscale.effective(settings), 'wireguard_ports': ports}
+    # Interface types have their own prefixes, but a VRF may be named tailscaleN.
+    return {'settings': tailscale.effective(settings), 'wireguard_ports': ports,
+            'vrfs': conf.list_nodes(['vrf', 'name'])}
 
 
 def verify(config):
-    tailscale.validate(config['settings'], config['wireguard_ports'])
+    tailscale.validate(config['settings'], config['wireguard_ports'], config['vrfs'])
 
 
 def generate(config):

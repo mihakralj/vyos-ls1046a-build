@@ -99,6 +99,29 @@ def test_validation_accepts_defaults_and_rejects_out_of_scope_values(ts):
     assert ts.effective({}) is None
 
 
+def test_conf_mode_refuses_the_name_of_a_vrf(ts):
+    class Conf:
+        def exists(self, path):
+            return True
+
+        def get_config_dict(self, path, **kwargs):
+            return dict(ts.DEFAULTS) if path == ['vpn', 'tailscale'] else {}
+
+        def list_nodes(self, path):
+            assert path == ['vrf', 'name']
+            return ['blue', 'tailscale0']
+
+    source = (FILES / 'src/conf_mode/vpn_tailscale.py').read_text()
+    body = source[source.index('BASE ='):source.index('def generate(')]
+    names = {'tailscale': ts}
+    exec(body, names)
+    config = names['get_config'](Conf())
+    with pytest.raises(ts.ConfigError, match='already configured'):
+        names['verify'](config)
+    config['vrfs'].remove('tailscale0')
+    names['verify'](config)
+
+
 def test_apply_unmasks_starts_once_and_is_idempotent(ts, tmp_path):
     system = FakeSystem()
     env, state = tmp_path / 'run/tailscaled.env', tmp_path / 'config/tailscale'

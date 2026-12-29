@@ -767,6 +767,10 @@ def test_paired_candidates_reject_malformed_manifest_provenance(
         ("coderabbit", "incomplete", "static scan evidence failed"),
         ("gates", [], "qualification gates field must be an object"),
         ("smoke", [], "qualification A5 fields have an invalid shape"),
+        ("smoke", {"passed": 0}, "a5_smoketests.passed must be a positive count"),
+        ("smoke", {}, "a5_smoketests.passed must be a positive count"),
+        ("command", "", "Gate 'D1-sgmii' missing non-empty command"),
+        ("evidence_ref", "", "Gate 'D1-sgmii' missing non-empty evidence_ref"),
     ],
 )
 def test_paired_candidates_reject_invalid_scan_or_qualification_evidence(
@@ -788,6 +792,8 @@ def test_paired_candidates_reject_invalid_scan_or_qualification_evidence(
         qualification = json.loads(qualification_path.read_text(encoding="utf-8"))
         if target == "gates":
             qualification["gates"] = value
+        elif target in {"command", "evidence_ref"}:
+            qualification["gates"]["D1-sgmii"][target] = value
         else:
             qualification["a5_smoketests"] = value
         qualification_path.write_text(json.dumps(qualification), encoding="utf-8")
