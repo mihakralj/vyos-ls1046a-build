@@ -10,9 +10,9 @@
 #   3. Semgrep CE  — AST & silicon/VyOS invariant scan (--baseline-commit verify-base)
 #                    across assembled linux (+ fdo.ko), vyos-1x, and vyos-build
 #   4. VyOS config — Validates board/vyos-config/config.boot.* brace/comment rules
-#   5. CodeRabbit  — Optional (--coderabbit) semantic AI review of the no-PR branch
-#                    delta (e.g. rolling vs origin/main, or main vs HEAD^1) across
-#                    both this repo and the assembled C/Python/XML post-patch trees
+#   5. CodeRabbit  — Optional (--coderabbit) AI review of the delta since the
+#                    baseline (rolling vs origin/main, others vs HEAD^1): patched
+#                    linux, patched vyos-1x, and this repo without their patches
 #   6. SonarCloud  — Optional (--prepare-sonar / --sonar) stages deduplicated
 #                    assembled files + Kbuild compile_commands.json + sonar.sarif
 #                    for SonarQube Cloud CFamily/Python/Bash analysis (OIDC in CI)
@@ -445,64 +445,23 @@ if [[ "$RUN_CODERABBIT" -eq 1 ]]; then
         echo "  WARN: $CR_REASON"
         [[ "$REQUIRE_CODERABBIT" -eq 1 ]] && { echo "ERROR: --require-coderabbit set" >&2; exit 1; }
     else
-        # Prefer an active host OAuth session (`coderabbit auth login` on persistent
-        # self-hosted runner); otherwise use inline CODERABBIT_KEY / CODERABBIT_API_KEY
-        # via `coderabbit review --api-key` without requiring a desktop keychain.
-        auth_json="$("$CR_BIN" auth status --agent 2>/dev/null || true)"
-        HOST_CR_AUTH=0
-        if printf '%s' "$auth_json" | grep -q '"authenticated":[[:space:]]*true'; then
-            HOST_CR_AUTH=1
-        fi
-        CR_INLINE_KEY=""
-        if [[ "$HOST_CR_AUTH" -eq 0 ]] && [[ "${GITHUB_ACTIONS:-false}" == "true" ]]; then
-            CR_INLINE_KEY="${CODERABBIT_KEY:-${CODERABBIT_API_KEY:-}}"
-        fi
-
-        if [[ "$HOST_CR_AUTH" -eq 0 ]] && [[ -z "$CR_INLINE_KEY" ]]; then
+        # Only the login on the build machine is used: an API key can be billed.
+        if ! env -u CODERABBIT_API_KEY "$CR_BIN" auth status --agent 2>/dev/null \
+                | grep -q '"authenticated":[[:space:]]*true'; then
             CR_STATUS="unauthenticated"
-            CR_REASON="CodeRabbit CLI is not authenticated (set secrets.CODERABBIT_KEY in CI or run 'coderabbit auth login' on runner)"
+            CR_REASON="CodeRabbit CLI is not logged in (run 'coderabbit auth login' on the build machine as the runner's user)"
             echo "  WARN: $CR_REASON"
-            [[ "$REQUIRE_CODERABBIT" -eq 1 ]] && { echo "ERROR: --require-coderabbit set" >&2; exit 1; }
+            [[ "$REQUIRE_CODERABBIT" -eq 1 ]] && { echo "ERROR: $CR_REASON" >&2; exit 1; }
         else
             CR_STATUS="ran"
             CR_REASON=""
-            cr_auth_args=()
-            # A login uses the plan's included reviews, up to 300 files each. An
-            # API key can be billed: 3 credits per 50 files, one block per release.
-            cr_max_files=300
-            if [[ -n "$CR_INLINE_KEY" ]]; then
-                cr_auth_args+=(--api-key "$CR_INLINE_KEY")
-                cr_max_files=50
-            fi
             RESOLVED_BASE_REF="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("baseline_ref",""))' "$ASSEMBLED_DIR/assembly-manifest.json")"
-            if [[ "$REQUIRE_CODERABBIT" -eq 1 ]] && ! git -C "$REPO_ROOT" rev-parse --verify -q "${RESOLVED_BASE_REF}^{commit}" >/dev/null 2>&1; then
-                echo "ERROR: required CodeRabbit baseline is unavailable" >&2
-                exit 1
-            fi
-
-            # One review of the repo delta (rolling vs origin/main, or HEAD^1 when
-            # already merged). The repo holds every patch and overlay, so the
-            # assembled trees are not reviewed again. Never pass --use-credits.
-            if [[ -n "$RESOLVED_BASE_REF" ]] && git -C "$REPO_ROOT" rev-parse --verify -q "${RESOLVED_BASE_REF}^{commit}" >/dev/null 2>&1; then
-                mbase="$(git -C "$REPO_ROOT" merge-base "$RESOLVED_BASE_REF" HEAD)"
-                if [[ "$mbase" == "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]] && git -C "$REPO_ROOT" rev-parse --verify -q 'HEAD^1^{commit}' >/dev/null 2>&1; then
-                    mbase="$(git -C "$REPO_ROOT" rev-parse 'HEAD^1^{commit}')"
-                fi
-                if [[ "$mbase" != "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]]; then
-                    cr_files="$(git -C "$REPO_ROOT" diff --name-only "$mbase" HEAD | wc -l)"
-                    if (( cr_files > cr_max_files )); then
-                        echo "ERROR: CodeRabbit review not started: ${cr_files} files changed, limit is ${cr_max_files}" >&2
-                        exit 1
-                    fi
-                    echo "  reviewing repo delta (${cr_files} files) against ${mbase:0:12} ($RESOLVED_BASE_REF)..."
-                    if ! (
-                        cd "$REPO_ROOT"
-                        "$CR_BIN" review --agent --committed "${cr_auth_args[@]}" --base-commit "$mbase" \
-                            > "$REPORT_DIR/raw/coderabbit/repo.ndjson" 2>"$REPORT_DIR/raw/coderabbit/repo.err"
-                    ); then
-                        printf '%s\n' '{"type":"error","status":"error","message":"CodeRabbit CLI exited non-zero"}' >> "$REPORT_DIR/raw/coderabbit/repo.ndjson"
-                    fi
-                fi
+            if ! python3 "$REPO_ROOT/bin/ci-coderabbit-review.py" --cli "$CR_BIN" --repo "$REPO_ROOT" \
+                    --assembled "$ASSEMBLED_DIR" --output "$REPORT_DIR/raw/coderabbit" \
+                    --baseline-ref "${RESOLVED_BASE_REF:-missing-baseline}"; then
+                [[ "$REQUIRE_CODERABBIT" -eq 1 ]] && exit 1
+                CR_STATUS="incomplete"
+                CR_REASON="the review could not start"
             fi
         fi
     fi
@@ -676,6 +635,9 @@ def add_finding(tool, severity, raw_path, line, rule, message):
 
     # Deduplicate overlapping scan passes (e.g. board/scripts scanned in repo and includes.chroot)
     dedup_key = (tool, rule, origin_path, origin_line, rel if origin_path.startswith("bin/ci-setup-") else "")
+    if tool == "CodeRabbit":
+        # Findings in patched code share one origin line, and one severity is one rule.
+        dedup_key = (tool, tree, rel, line, message)
     for existing in findings:
         if existing["_dedup"] == dedup_key:
             return

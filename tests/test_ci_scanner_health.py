@@ -188,7 +188,7 @@ def test_codacy_gets_only_the_configured_token(tmp_path, step_name, command, use
 def test_kernel_baseline_is_a_commit_not_a_release_tag():
     """Semgrep runs `git diff --merge-base verify-base`, which rejects an annotated tag."""
     script = (ROOT / "bin/assemble-sources.sh").read_text(encoding="utf-8")
-    targets = re.findall(r'tag -f verify-base "(refs/tags/[^"]+)"', script)
+    targets = re.findall(r'tag -f (?:verify-base|"\$upstream_tag") "(refs/tags/[^"]+)"', script)
     assert len(targets) == 2
     assert all(target.endswith("^{commit}") for target in targets), targets
 

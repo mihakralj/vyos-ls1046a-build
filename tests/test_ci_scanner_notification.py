@@ -161,6 +161,13 @@ def test_coderabbit_findings_are_listed_worst_first(monkeypatch, tmp_path, capsy
     assert "Clean" not in embed["title"]
 
 
+def test_finding_in_patched_code_names_the_patched_file(monkeypatch, tmp_path, capsys):
+    finding = cr_finding("major") | {"tree": "linux", "file": "net/a.c", "line": 12, "origin_line": 1,
+                                     "origin_repo_path": "kernel/common/patches/board/1.patch"}
+    _, fields, _ = run_notifier(monkeypatch, tmp_path, capsys, coderabbit=RAN, findings=[finding])
+    assert "`linux/net/a.c:12`" in fields["CodeRabbit review"]
+
+
 def test_long_coderabbit_suggestions_fit_the_field(monkeypatch, tmp_path, capsys):
     findings = [cr_finding("major", "x" * 5000) for _ in range(9)]
     _, fields, _ = run_notifier(monkeypatch, tmp_path, capsys, coderabbit=RAN, findings=findings)

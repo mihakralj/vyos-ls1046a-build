@@ -63,8 +63,6 @@ on:
         required: false
       OPENROUTER_KEY:
         required: false
-      CODERABBIT_KEY:
-        required: false
       SEMGREP_APP_TOKEN:
         required: false
 
@@ -406,7 +404,6 @@ jobs:
 
       - name: Verify assembled post-patch sources before compile
         env:
-          CODERABBIT_KEY: ${{ secrets.CODERABBIT_KEY }}
           SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
           RUN_CR_INPUT: ${{ inputs.coderabbit }}
           CANDIDATE_ID: ${{ steps.set_env_variables.outputs.candidate_id }}
@@ -423,10 +420,10 @@ jobs:
           fi
           if [ "$RUN_CR_INPUT" = "true" ]; then
             if [ "$RUN_AS_VYOS" -eq 1 ]; then
-              env -u CODERABBIT_KEY -u SEMGREP_APP_TOKEN \
+              env -u SEMGREP_APP_TOKEN \
                 su -m vyos -c 'HOME=/home/vyos sh bin/ci-install-coderabbit.sh'
             else
-              env -u CODERABBIT_KEY -u SEMGREP_APP_TOKEN sh bin/ci-install-coderabbit.sh
+              env -u SEMGREP_APP_TOKEN sh bin/ci-install-coderabbit.sh
             fi
             VERIFY_ARGS+=(--coderabbit --require-coderabbit --fail-on-cr major)
           fi

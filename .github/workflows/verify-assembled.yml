@@ -12,7 +12,7 @@ name: Pre-compile assembled source verification
 #   3. start-vm + verify (self-hosted ARM64-runner2):
 #        - Assembles complete post-patch source trees (linux + fdo.ko, vyos-1x, vyos-build)
 #        - ShellCheck, Ruff, Semgrep CE (--baseline-commit + .semgrep/ls1046a.yaml),
-#          VyOS config.boot & stacked XML schema checks, CodeRabbit CLI delta review
+#          VyOS config.boot & stacked XML schema checks, CodeRabbit release review
 #        - SonarQube Cloud US secretless OIDC analysis (CFamily compile_commands.json +
 #          Python/Shell + external SARIF import)
 #   4. codacy (ubuntu-24.04, advisory): uploads tracked-file coverage and local findings.
@@ -39,7 +39,7 @@ on:
   workflow_dispatch:
     inputs:
       coderabbit:
-        description: 'Run CodeRabbit CLI delta review against baseline (uses secrets.CODERABBIT_KEY)'
+        description: 'Run the CodeRabbit release review: patched kernel, patched vyos-1x, this repo (uses the login on the build machine)'
         type: boolean
         default: false
       sonarcloud:
@@ -347,7 +347,6 @@ jobs:
       - name: Assemble final post-patch sources and run verification suite
         id: assembled_verify
         env:
-          CODERABBIT_KEY: ${{ secrets.CODERABBIT_KEY }}
           WANT_CR: ${{ github.event_name == 'workflow_dispatch' && inputs.coderabbit }}
           INPUT_BASELINE: ${{ inputs.baseline_ref }}
           INPUT_PINNED: ${{ inputs.pinned }}
@@ -367,7 +366,7 @@ jobs:
             ARGS+=(--baseline-ref "$INPUT_BASELINE")
           fi
           if [[ "$WANT_CR" == "true" ]]; then
-            env -u CODERABBIT_KEY sh bin/ci-install-coderabbit.sh
+            sh bin/ci-install-coderabbit.sh
             ARGS+=(--require-coderabbit)
           fi
           bash bin/verify-assembled.sh "${ARGS[@]}"
@@ -734,7 +733,7 @@ jobs:
               """Verdict, decision and the worst suggestions of this run's CodeRabbit review."""
               status = review.get("status", "n/a")
               if status == "skipped":
-                  return "Not run. This paid review runs only on request, once per release."
+                  return "Not run. This review runs only on request, once per release."
               if status == "n/a":
                   return "No report: the scan stopped before it wrote its results."
               if status != "ran":
@@ -760,6 +759,9 @@ jobs:
               lines = [f"{'❌' if serious else '⚠️'} **{summary}**", f"**Decision:** {decision}"]
               for _, level, item in rows[:4]:
                   place = f"{item.get('origin_repo_path') or item.get('file')}:{item.get('origin_line') or item.get('line')}"
+                  if item.get("tree") in ("linux", "vyos-1x") and item.get("origin_line") != item.get("line"):
+                      # Patched code has no line of its own in this repository.
+                      place = f"{item['tree']}/{item.get('file')}:{item.get('line')}"
                   message = " ".join(str(item.get("message", "")).split())
                   lines.append(f"• **{level}** `{trunc(place, 80)}` {trunc(message, 100)}")
               if len(rows) > 4:
@@ -1007,7 +1009,7 @@ jobs:
               or bool(cs_count)
               or cs_plus
           )
-          # Sonar analyses only main, and CodeRabbit is paid and runs only on dispatch:
+          # Sonar analyses only main, and CodeRabbit runs only on dispatch:
           # a scan that was not requested is not missing evidence.
           incomplete = (
               (sonar_requested and (sonar_gate in ("unavailable", "skipped", "NONE") or not sonar_total.isdigit()))

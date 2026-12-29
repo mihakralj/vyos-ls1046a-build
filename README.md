@@ -142,7 +142,9 @@ and once on `trixie`, passing the same unused `build_version` stamp
 its channel-suffixed image version and is retained for up to 90 days. The
 workflow rejects a reused stamp and gates candidate builds on the assembled
 static scans. CodeRabbit is opt-in (`coderabbit=true`): request it once per
-release, on the final rolling candidate. A review that ran but did not complete
+release, on the final rolling candidate or on a `rolling` scan before the merge
+to `main`. It reviews the patched kernel, the patched vyos-1x and this
+repository, with the CodeRabbit login on the build machine. A review that ran but did not complete
 cannot satisfy the promotion gate. Complete an exact-ISO
 qualification record for each ISO, then run the read-only pair validator
 against the exact ISO and scan artifact IDs, their source commits, and those
