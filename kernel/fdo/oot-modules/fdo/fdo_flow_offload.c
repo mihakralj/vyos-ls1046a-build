@@ -53,6 +53,7 @@
 #include <linux/if_bridge.h>
 #include <linux/if_vlan.h>
 #include <linux/etherdevice.h>
+#include <linux/hex.h>
 #include <linux/workqueue.h>
 #include <linux/jiffies.h>
 #include <net/flow_offload.h>
@@ -6424,7 +6425,7 @@ static bool fdo_tnl_underlay_nh(const struct fdo_tnl_params *p,
 		if (rt->dst.dev == egress_dev && rt->rt_type == RTN_UNICAST) {
 			memcpy(path->nh, &nh, sizeof(nh));
 			path->nh_v6 = false;
-			n = neigh_lookup(&arp_tbl, &nh, egress_dev);
+			n = neigh_lookup(fdo_arp_table(egress_dev), &nh, egress_dev);
 			ok = true;
 		} else {
 			n = NULL;
@@ -6448,7 +6449,7 @@ static bool fdo_tnl_underlay_nh(const struct fdo_tnl_params *p,
 		if (dst->dev == egress_dev) {
 			memcpy(path->nh, nh, sizeof(*nh));
 			path->nh_v6 = true;
-			n = neigh_lookup(&nd_tbl, nh, egress_dev);
+			n = neigh_lookup(fdo_nd_table(egress_dev), nh, egress_dev);
 			ok = true;
 		} else {
 			n = NULL;

@@ -277,7 +277,10 @@ static void fdo_neigh_ev_refresh(struct fdo_neigh_event *ev)
 {
 	struct neighbour *n;
 
-	n = neigh_lookup(ev->l3_proto == FDO_FLOW_L3_IPV4 ? &arp_tbl : &nd_tbl,
+	if (!ev->dev)
+		return;
+	n = neigh_lookup(ev->l3_proto == FDO_FLOW_L3_IPV4 ?
+			 fdo_arp_table(ev->dev) : fdo_nd_table(ev->dev),
 			 ev->dst_ip, ev->dev);
 	if (!n)
 		return;
