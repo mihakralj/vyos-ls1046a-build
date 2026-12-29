@@ -1,4 +1,4 @@
-"""Offload follows the port: VLANs inherit it, a bridge needs every member."""
+"""Offload follows the port: VLANs inherit it, a bridge or bond needs every member."""
 
 import importlib.util
 from pathlib import Path
@@ -48,6 +48,14 @@ def test_vlan_follows_port_and_bridge_needs_all(guard):
     assert not any(map(on, ("br1", "br1.7", "br3", "br4", "br5", "br9")))
 
 
+def test_partial_bond_stays_in_software(guard):
+    eth = {"eth1": {}, "eth3": ON, "eth4": ON}
+    topo = {"bond0": bridge("eth3", "eth1"), "bond1": bridge("eth4"),
+            "br0": bridge("bond0"), "pppoe0": {"source_interface": "bond0.7"}}
+    assert guard.get_software_uppers("ipv4", eth, topo, ["eth3", "eth4"]) == [
+        "bond0", "br0", "pppoe0"]
+
+
 def test_only_partial_bridges_and_what_is_on_them_stay_in_software(guard):
     eth = {"eth1": {}, "eth3": ON, "eth4": ON}
     topo = {"br0": bridge("eth4"), "br1": bridge("eth3", "eth1"), "br2": bridge("eth1"),
@@ -64,3 +72,10 @@ def test_kernel_bridge_rule(tmp_path):
     subprocess.run([str(binary)], check=True, timeout=30)
     flow_ok = BRIDGE[BRIDGE.index("static bool fdo_bridge_flow_ok("):]
     assert "!fdo_bridge_dev_offloaded(br, fam)" in flow_ok[:flow_ok.index("\n}\n")]
+
+
+def test_bonding_checks_inspection_like_bridge():
+    patch = (ROOT / "data/vyos-1x-096-bonding-offload-guard.patch").read_text()
+    for guard_name in ("verify_suricata_offload_guard", "verify_queue_offload_guard"):
+        assert f"+    {guard_name}(\n" in patch
+    assert "+    bond['_g7_topology'] = get_lower_topology(conf)" in patch

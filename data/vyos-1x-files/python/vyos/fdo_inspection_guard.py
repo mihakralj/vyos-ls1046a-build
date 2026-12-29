@@ -115,11 +115,11 @@ def is_offloaded(ifname, family, ethernet, topology):
 
 def get_software_uppers(family, ethernet, topology, ports):
     """Interfaces that must stay in software although `ports` below them are
-    offloaded: each bridge with a member that is not, and what is stacked on
-    it. VLANs of the returned names are implied."""
+    offloaded: each bridge or bond with a member that is not, and what is
+    stacked on it. VLANs of the returned names are implied."""
     partial = {
         name for name, if_conf in topology.items()
-        if name.startswith('br')
+        if name.startswith(('br', 'bond'))
         and resolve_base_ifaces(name, topology) & set(ports)
         and not is_offloaded(name, family, ethernet, topology)
     }
