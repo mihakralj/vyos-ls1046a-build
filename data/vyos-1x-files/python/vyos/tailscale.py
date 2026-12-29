@@ -165,7 +165,7 @@ def ensure_state_dir(path=STATE_DIR):
         if (info.st_uid, info.st_gid) != STATE_OWNER:
             os.fchown(fd, *STATE_OWNER)
         if info.st_mode & 0o7777 != 0o700:
-            os.fchmod(fd, 0o700)
+            os.fchmod(fd, 0o700)  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
     finally:
         os.close(fd)
 

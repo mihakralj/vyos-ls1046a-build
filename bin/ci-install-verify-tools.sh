@@ -5,8 +5,15 @@
 set -euo pipefail
 
 CACHE_BASE="${VERIFY_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}}"
-VERIFY_VENV="${VERIFY_VENV_DIR:-${CACHE_BASE}/vyos-verify-venv}"
 VERIFY_LOCK="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.github/requirements/verify-tools.txt"
+# One venv per lock file version: a changed pin installs into a new directory,
+# so it never replaces tools that another branch's build is running.
+LOCK_SHA="$(sha256sum "$VERIFY_LOCK" | cut -d' ' -f1)"
+VERIFY_VENV="${VERIFY_VENV_DIR:-${CACHE_BASE}/vyos-verify-venv-${LOCK_SHA:0:12}}"
+VERIFY_STAMP="$VERIFY_VENV/.verify-tools.sha256"
+mkdir -p "$(dirname "$VERIFY_VENV")"
+exec 9>"${VERIFY_VENV}.lock"
+flock 9
 
 # Ensure shellcheck is installed when running on a fresh CI runner.
 if ! command -v shellcheck >/dev/null 2>&1; then
@@ -24,12 +31,12 @@ fi
 
 # Bootstrap isolated Python venv for ruff + semgrep (idempotent & cached).
 NEED_INSTALL=0
-if [[ ! -x "$VERIFY_VENV/bin/ruff" ]] || [[ ! -x "$VERIFY_VENV/bin/semgrep" ]]; then
+if [[ "$(cat "$VERIFY_STAMP" 2>/dev/null)" != "$LOCK_SHA" ]] \
+    || [[ ! -x "$VERIFY_VENV/bin/ruff" ]] || [[ ! -x "$VERIFY_VENV/bin/semgrep" ]]; then
     NEED_INSTALL=1
 fi
 
 if [[ "$NEED_INSTALL" -eq 1 ]]; then
-    mkdir -p "$(dirname "$VERIFY_VENV")"
     UV_BIN="$(command -v uv 2>/dev/null || true)"
     if [[ -z "$UV_BIN" ]] && [[ -x "${HOME:-/nonexistent}/.local/bin/uv" ]]; then
         UV_BIN="${HOME}/.local/bin/uv"
@@ -43,6 +50,7 @@ if [[ "$NEED_INSTALL" -eq 1 ]]; then
         [[ -x "$VERIFY_VENV/bin/python3" ]] || python3 -m venv "$VERIFY_VENV"
         "$VERIFY_VENV/bin/pip" install -q --no-deps --require-hashes -r "$VERIFY_LOCK"
     fi
+    printf '%s\n' "$LOCK_SHA" > "$VERIFY_STAMP"
 fi
 
 # Ensure mergiraf is installed on PATH or inside $VERIFY_VENV/bin (needed by
