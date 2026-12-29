@@ -11,7 +11,8 @@
 # PRE_REBOOT is a command run before that reboot; it may block, for example until a peer test ends.
 # Run detached; never edit this file while it runs.
 #   DURATION=172800 REBOOT=1 OUT=<dir> bin/testrig-mixed-soak.sh   (hosts and keys from bin/testrig-env.sh)
-# Second DUT: add FDO_DUT=<second DUT> RIG_NS=$VENDOR_NS BRIDGE=0 (testrig-fdo-bridge.sh has no netns support).
+# Second DUT: set FDO_DUT to its SSH target and RIG_NS=$VENDOR_NS. Use a separate
+# XDG_STATE_HOME for its bridge lease. The bridge phase uses MTU 1500 on either DUT.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=/dev/null

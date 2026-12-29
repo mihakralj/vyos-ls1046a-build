@@ -479,6 +479,7 @@ cp board/systemd/ls1046a-console.service "$CHROOT/etc/systemd/system/ls1046a-con
 ### the NXP SDK fsl_dpa pr_err spam at T+62-64s that otherwise buries
 ### the login prompt on ttyS0. Applied by systemd-sysctl.service.
 mkdir -p "$CHROOT/etc/sysctl.d"
+cp board/scripts/90-ls1046a-default-qdisc.conf "$CHROOT/etc/sysctl.d/90-ls1046a-default-qdisc.conf"
 cp board/scripts/99-ls1046a-quiet-console.conf "$CHROOT/etc/sysctl.d/99-ls1046a-quiet-console.conf"
 cp board/scripts/50-debian-defaults.conf "$CHROOT/etc/sysctl.d/50-debian-defaults.conf"
 
@@ -718,7 +719,10 @@ cp board/scripts/vyos-offload-fdo "$CHROOT/usr/local/bin/vyos-offload-fdo"
 cp board/scripts/vyos-offload-ask "$CHROOT/usr/local/bin/vyos-offload-ask"
 cp board/scripts/fdo-ipfix-exporter.py "$CHROOT/usr/local/bin/fdo-ipfix-exporter"
 cp board/scripts/ask-ipfix-exporter "$CHROOT/usr/local/bin/ask-ipfix-exporter"
+# T-FR-X5 read-only unified drop telemetry (specs/frontier-drop-telemetry.md).
+cp board/scripts/frontier-telemetry.py "$CHROOT/usr/local/bin/frontier-telemetry"
 chmod +x \
+  "$CHROOT/usr/local/bin/frontier-telemetry" \
   "$CHROOT/usr/local/bin/vyos-offload-fdo" \
   "$CHROOT/usr/local/bin/vyos-offload-ask" \
   "$CHROOT/usr/local/bin/pcd-snapshot" \
@@ -798,12 +802,6 @@ cp board/scripts/10-lp5812-monoledd.rules "$CHROOT/etc/udev/rules.d/10-lp5812-mo
 ### (play_startup_whistle()).  The standalone boot-complete-notify
 ### service was deleted to eliminate the systemd-ordering race over
 ### /sys/.../pwm1 between fan-pid and the notify chirp.
-
-### FQ qdisc for BBR pacing on 10G SFP+ interfaces
-cp board/scripts/fman-fq-qdisc "$CHROOT/usr/local/bin/fman-fq-qdisc"
-chmod +x "$CHROOT/usr/local/bin/fman-fq-qdisc"
-cp board/systemd/fman-fq-qdisc.service "$CHROOT/etc/systemd/system/fman-fq-qdisc.service"
-cp board/systemd/fman-fq-qdisc.tmpfiles "$CHROOT/usr/lib/tmpfiles.d/fman-fq-qdisc.conf"
 
 ### SFP TX_DISABLE handling: FDO reuses mainline phylink's SFP
 ### state machine (sfp_state_machine() drives TX_DISABLE via gpiod) — no

@@ -51,9 +51,15 @@ if ! PATH="$VERIFY_VENV/bin:$PATH" command -v mergiraf >/dev/null 2>&1; then
     MERGIRAF_VERSION="v0.17.0"
     arch="$(uname -m)"
     case "$arch" in
-        aarch64|arm64) tarball="mergiraf_aarch64-unknown-linux-gnu.tar.gz" ;;
-        x86_64|amd64)  tarball="mergiraf_x86_64-unknown-linux-gnu.tar.gz" ;;
-        *) tarball="" ;;
+        aarch64|arm64)
+            tarball="mergiraf_aarch64-unknown-linux-gnu.tar.gz"
+            sha256="df1f8111acb6df3fa6b9fa9977bd18b7ef8fc1f814b8d81f426602f9fb4f547a"
+            ;;
+        x86_64|amd64)
+            tarball="mergiraf_x86_64-unknown-linux-gnu.tar.gz"
+            sha256="8affcef50b86ce7ed450147f894ba3688bf3925bcbc2a9b3af2074d27e79e7c9"
+            ;;
+        *) tarball=""; sha256="" ;;
     esac
     if [[ -n "$tarball" ]]; then
         mkdir -p "$VERIFY_VENV/bin"
@@ -61,6 +67,7 @@ if ! PATH="$VERIFY_VENV/bin:$PATH" command -v mergiraf >/dev/null 2>&1; then
         curl --proto '=https' --tlsv1.2 -fsSL \
             "https://codeberg.org/mergiraf/mergiraf/releases/download/${MERGIRAF_VERSION}/${tarball}" \
             -o "$tmp/m.tar.gz"
+        echo "${sha256}  $tmp/m.tar.gz" | sha256sum -c - >&2
         tar -xzf "$tmp/m.tar.gz" -C "$tmp"
         install -m 0755 "$tmp"/mergiraf*/mergiraf "$VERIFY_VENV/bin/mergiraf" 2>/dev/null \
             || install -m 0755 "$tmp/mergiraf" "$VERIFY_VENV/bin/mergiraf"

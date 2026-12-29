@@ -8,9 +8,17 @@ receiver goodputs. Zero-byte intervals are valid evidence and stay in the score.
 
 import json
 import math
+import shlex
+import sys
 from pathlib import Path
 
 JITTER = 0.02
+# BBR's PROBE_RTT collapses a lone flow's window for ~200 ms every 10 s, a ~2 % dip inside a
+# 30 s window that more streams hide. Single-stream TCP cells measure with CUBIC instead.
+SINGLE_STREAM_CC = "cubic"
+# Multi-stream cells name the generators' default explicitly: an iperf3 server up to 3.18 keeps the
+# last client's -C, so a client without one makes a -R/--bidir server send with a stale algorithm.
+MULTI_STREAM_CC = "bbr"
 # The far end stops when the client's end-of-test message arrives; on a full link that can take a resend.
 # Its total only confirms that the trial completed: the score comes from the client's intervals.
 FAR_END_TAIL = 1.0
@@ -44,7 +52,51 @@ def _sample(sample, label):
     return start, stop, seconds, rate, size
 
 
-def measure_tcp(data, duration, steady_from, measure_to=None, direction=None, streams=None):
+def _explicit_congestion(iperf_args):
+    words = shlex.split(iperf_args or "")
+    chosen = None
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word in ("-C", "--congestion"):
+            if i + 1 >= len(words) or not words[i + 1] or words[i + 1].startswith("-"):
+                raise ValueError(f"missing congestion control value after {word}")
+            chosen = words[i + 1]
+            i += 2
+            continue
+        if word.startswith("--congestion="):
+            value = word.split("=", 1)[1]
+            if not value or value.startswith("-"):
+                raise ValueError(f"missing congestion control value in {word!r}")
+            chosen = value
+        elif word.startswith("-C") and len(word) > 2:
+            value = word[2:].removeprefix("=")
+            if not value or value.startswith("-"):
+                raise ValueError(f"missing congestion control value in {word!r}")
+            chosen = value
+        i += 1
+    return chosen
+
+
+def expected_congestion(streams, iperf_args="", udp=False):
+    """Congestion control a TCP trial must report: explicit -C, else CUBIC for one stream and BBR for more."""
+    if udp:
+        return None
+    explicit = _explicit_congestion(iperf_args)
+    if explicit is not None:
+        return explicit
+    return SINGLE_STREAM_CC if int(streams) == 1 else MULTI_STREAM_CC
+
+
+def congestion_arg(streams, iperf_args="", udp=False):
+    """iperf3 flag to add to a TCP client command; empty for UDP and when iperf_args already has -C."""
+    if udp or _explicit_congestion(iperf_args) is not None:
+        return ""
+    return f"-C {expected_congestion(streams)}"
+
+
+def measure_tcp(data, duration, steady_from, measure_to=None, direction=None, streams=None,
+                congestion=None):
     """Validate a full requested trial and return bounded per-direction evidence.
 
     A 20 ms timestamp tolerance accommodates iperf reporting jitter, never
@@ -151,10 +203,17 @@ def measure_tcp(data, duration, steady_from, measure_to=None, direction=None, st
         _number(summary.get("bits_per_second"), f"{field} rate")
         if not duration - JITTER <= seconds <= latest + (FAR_END_TAIL if field in far_end else JITTER):
             raise ValueError(f"incomplete or inconsistent {field} duration: {seconds:.3f} s, client {latest:.3f} s")
+    sender_cc = end.get("sender_tcp_congestion")
+    receiver_cc = end.get("receiver_tcp_congestion")
+    if congestion:
+        if sender_cc != congestion:
+            raise ValueError(f"sender congestion control {sender_cc!r}, expected {congestion!r}")
+        if receiver_cc != congestion:
+            raise ValueError(f"receiver congestion control {receiver_cc!r}, expected {congestion!r}")
     return {
         "valid": True, "duration": duration, "steady_from": steady_from,
         "measure_to": measure_to, "timestamp_tolerance_seconds": JITTER,
-        "streams": count, "direction": actual_direction, "tcp_mss": mss,
+        "streams": count, "direction": actual_direction, "tcp_mss": mss, "congestion": sender_cc,
         "rate_basis": "client sender plus client receiver" if bidir else f"client {directions['forward']['role']}",
         "gbps": sum(value["gbps"] for value in directions.values()),
         "bytes": sum(value["bytes"] for value in directions.values()),
@@ -166,3 +225,13 @@ def report_json(path, report):
     """Keep the original iperf JSON and an adjacent machine-readable score."""
     Path(path).with_suffix(".measurement.json").write_text(
         json.dumps(report, indent=2, allow_nan=False) + "\n")
+
+
+if __name__ == "__main__":
+    # testrig_iperf.py cc-arg STREAMS "IPERF_ARGS" [udp]   -> flag for a shell driver's iperf3 client
+    # testrig_iperf.py cc-expect STREAMS "IPERF_ARGS" [udp] -> congestion control the result must report
+    if len(sys.argv) not in (4, 5) or sys.argv[1] not in ("cc-arg", "cc-expect"):
+        sys.exit("usage: testrig_iperf.py cc-arg|cc-expect STREAMS IPERF_ARGS [udp]")
+    is_udp = len(sys.argv) == 5 and sys.argv[4] == "udp"
+    fn = congestion_arg if sys.argv[1] == "cc-arg" else expected_congestion
+    print(fn(sys.argv[2], sys.argv[3], udp=is_udp) or "")

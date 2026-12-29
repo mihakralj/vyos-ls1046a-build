@@ -14,12 +14,14 @@
 #
 # Env:
 #   OUTDIR=<matrix run dir>   required in run mode; writes bridge-<mtu>.csv + json-bridge/
-#   MTUS="1500 9000"          space-separated list of 1500 and/or 9000 (default "1500 9000")
+#   MTUS="1500 9000"          space-separated MTUs (default: "1500 9000", or "1500" with RIG_NS)
 #   BRIDGE_OFFLOAD=1          1 (HW offload, default) or 0 (SW bridge baseline)
 #   FDO_MODE=s1               s1 (default) or s0: each MTU phase disarms 0x10/0x11 via
 #                             testrig-fdo-mode.sh s0 and restores s1 before any 9k transition
 #   FB_FEARM_TAG=<tag>        sample fe_arm per measured phase; verdicts append to $OUTDIR/fearm.txt
+#   RIG_NS=<namespace>        use GEN_IF_NS on both generators; MTU 1500 only
 #   REPS=3 DUR=10 STEADY_FROM=3 BIDIR_DUR=20 BIDIR_STEADY_FROM=12 STREAMS=8
+#                             (adds -C cubic for STREAMS=1, else -C bbr, unless IPERF_ARGS sets -C; bin/testrig_iperf.py)
 #   RIG_PARITY=1              applies matched profile from bin/testrig-parity-profile.sh
 set -Eeuo pipefail
 
@@ -29,9 +31,16 @@ case "$MODE" in preflight|status|run) [ "$#" -eq 1 ] ;; *) false ;; esac ||
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testrig-env.sh"
+. "$HERE/testrig-wg-resource.sh"
 if [ "${RIG_PARITY:-0}" = 1 ]; then . "$HERE/testrig-parity-profile.sh" || exit 2; fi
 rig_require FDO_DUT GEN1 GEN2 GEN_IF
 
+RIG_NS=${RIG_NS:-}
+if [ -n "$RIG_NS" ]; then
+  [[ $RIG_NS =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] ||
+    { echo "ERROR: invalid RIG_NS: $RIG_NS" >&2; exit 2; }
+  GEN_IF=$GEN_IF_NS
+fi
 [[ $GEN_IF =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,11}$ ]] ||
   { echo "ERROR: invalid GEN_IF: $GEN_IF" >&2; exit 2; }
 
@@ -41,7 +50,9 @@ FDO_MODE=${FDO_MODE:-s1}
 case "$FDO_MODE" in s0|s1) ;; *) echo "ERROR: FDO_MODE must be s0 or s1" >&2; exit 2 ;; esac
 CUR_WANT=on   # fe_arm state the run currently expects on 0x10/0x11; off only inside an S0 phase
 
-MTUS_RAW=${MTUS:-"1500 9000"}
+MTUS_DEFAULT="1500 9000"
+if [ -n "$RIG_NS" ]; then MTUS_DEFAULT=1500; fi
+MTUS_RAW=${MTUS:-$MTUS_DEFAULT}
 MTU_LIST=()
 WANT_9K=0
 for _m in $MTUS_RAW; do
@@ -55,6 +66,10 @@ for _m in $MTUS_RAW; do
   [ "$_m" = 9000 ] && WANT_9K=1
 done
 [ "${#MTU_LIST[@]}" -gt 0 ] || { echo "ERROR: MTUS must not be empty" >&2; exit 2; }
+if [ "$WANT_9K" = 1 ] && [ -n "$RIG_NS" ]; then
+  echo "ERROR: MTU 9000 is not supported with RIG_NS" >&2
+  exit 2
+fi
 
 REPS=${REPS:-3}
 DUR=${DUR:-10}
@@ -70,6 +85,8 @@ for _n in "$REPS" "$DUR" "$STEADY_FROM" "$BIDIR_DUR" "$BIDIR_STEADY_FROM" "$STRE
 done
 (( REPS > 0 && STREAMS > 0 && DUR > STEADY_FROM && BIDIR_DUR > BIDIR_STEADY_FROM )) ||
   { echo "ERROR: invalid duration, steady window, streams or repetitions" >&2; exit 2; }
+CC_ARG=$(python3 "$HERE/testrig_iperf.py" cc-arg "$STREAMS" "$IPERF_ARGS")
+CC_EXPECT=$(python3 "$HERE/testrig_iperf.py" cc-expect "$STREAMS" "$IPERF_ARGS")
 if [ -n "$MEASURE_TO" ]; then
   [[ $MEASURE_TO =~ ^[0-9]+$ ]] && (( MEASURE_TO > STEADY_FROM )) ||
     { echo "ERROR: invalid MEASURE_TO: $MEASURE_TO" >&2; exit 2; }
@@ -83,8 +100,21 @@ fi
 SSHO=(-o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
 [ -z "$RIG_KEY" ] || SSHO+=(-i "$RIG_KEY")
 d(){ ssh -n "${SSHO[@]}" "$FDO_DUT" "$@"; }
-g1(){ ssh -n "${SSHO[@]}" "$GEN1" "$@"; }
-g2(){ ssh -n "${SSHO[@]}" "$GEN2" "$@"; }
+gen(){
+  local host=$1 cmd=$2
+  if [ -n "$RIG_NS" ]; then
+    cmd="sudo ip netns exec $RIG_NS bash -c $(printf '%q' "$cmd")"
+  fi
+  ssh -n "${SSHO[@]}" "$host" "$cmd"
+}
+g1(){ gen "$GEN1" "$1"; }
+g2(){ gen "$GEN2" "$1"; }
+wg_server_run(){
+  [ "$1" = bridge ] || return 1
+  local cmd=$2
+  [ -z "$RIG_NS" ] || cmd="sudo ip netns exec $RIG_NS $cmd"
+  ssh "${SSHO[@]}" "$GEN2" "$cmd"
+}
 say(){ printf '[%s] %s\n' "$(date +%T)" "$*"; }
 die(){ echo "ERROR: $*" >&2; exit 1; }
 
@@ -191,7 +221,7 @@ preflight(){
   g2a=$(g2 "ip -o addr show dev $GEN_IF") || g2a=""
   grep -qE "(${A1}|${B1})" <<<"$g1a" && c+=("GEN1 $GEN_IF already carries test bridge address")
   grep -qE "(${A2}|${B2})" <<<"$g2a" && c+=("GEN2 $GEN_IF already carries test bridge address")
-  srv=$(g2 "ss -H -ltn 'sport = :$IPERF_PORT'" 2>/dev/null || true)
+  srv=$(g2 "ss -H -ltn 'sport = :$IPERF_PORT'") || c+=("cannot inspect GEN2 port $IPERF_PORT")
   [ -z "$srv" ] || c+=("GEN2 port $IPERF_PORT is already listening")
   if [ "$WANT_9K" = 1 ]; then
     "$HERE/testrig-fdo-9k.sh" preflight >/dev/null || c+=("testrig-fdo-9k.sh preflight failed")
@@ -215,12 +245,15 @@ fi
 # ── run mode ───────────────────────────────────────────────────────────
 preflight || die "preflight failed; nothing changed"
 
-TOKEN=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
-[[ $TOKEN =~ ^[0-9a-f]{16}$ ]] || die "cannot generate lease token"
+TOKEN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+[[ $TOKEN =~ ^[0-9a-f]{32}$ ]] || die "cannot generate lease token"
 BOOT=$(d 'cat /proc/sys/kernel/random/boot_id')
 [[ $BOOT =~ ^[0-9a-f-]{36}$ ]] || die "cannot read DUT boot_id"
 BR="br-mx-${TOKEN:0:8}"
 SNAP_FILE="/tmp/fdo-bridge-${TOKEN}.json"
+WG_OWNER_TOKEN=$TOKEN
+WG_SERVER_HELPER="$HERE/testrig-wg-server.py"
+WG_STOP_HELPER="$HERE/testrig-wgfp-stop.py"
 
 HAVE_LEASE=0
 CREATED_BR=0
@@ -304,10 +337,10 @@ mode_restore(){ # S1 again before testrig-fdo-9k.sh down/up, which require confi
 cleanup(){
   local orig_rc=$? clean_rc=0 boot_now kerr_now muram_now
   set +e
-  if [ "$STARTED_SRV" = 1 ]; then
-    g2 "pkill -f '^iperf3 -s -p $IPERF_PORT'" 2>/dev/null || true
-    STARTED_SRV=0
-  fi
+  case "$STARTED_SRV" in
+    1) wg_server_stop bridge "$IPERF_PORT" || clean_rc=1 ;;
+    pending) echo "ERROR: bridge iperf server ownership is uncertain" >&2; clean_rc=1 ;;
+  esac
   if [ "$ADDED_G1" = 1 ]; then
     g1 "sudo ip addr del $A1/24 dev $GEN_IF 2>/dev/null || true; sudo ip -6 addr del $B1/64 dev $GEN_IF 2>/dev/null || true" || clean_rc=1
     ADDED_G1=0
@@ -327,7 +360,7 @@ cleanup(){
   # re-engages 0x10/0x11 (which can legitimately swap fmbm_rccb offsets).
   if [ "$HAVE_PCD_SNAP" = 1 ]; then
     verify_bridge_quiesced || clean_rc=1
-    if ! d "sudo /usr/local/bin/pcd-snapshot diff $SNAP_FILE" >/dev/null; then
+    if ! d "sudo /usr/local/bin/pcd-snapshot diff $SNAP_FILE"; then
       echo "ERROR: pcd-snapshot diff failed after bridge teardown" >&2
       clean_rc=1
     fi
@@ -398,8 +431,13 @@ ADDED_G1=1
 g1 "set -e; sudo ip addr add $A1/24 dev $GEN_IF; sudo ip -6 addr add $B1/64 dev $GEN_IF nodad"
 ADDED_G2=1
 g2 "set -e; sudo ip addr add $A2/24 dev $GEN_IF; sudo ip -6 addr add $B2/64 dev $GEN_IF nodad"
-STARTED_SRV=1
-g2 "iperf3 -s -p $IPERF_PORT -D"
+STARTED_SRV=pending
+if wg_server_start bridge "$IPERF_PORT"; then
+  STARTED_SRV=1
+else
+  case $? in 10|11) STARTED_SRV=0 ;; esac
+  die "could not start the owned bridge iperf server"
+fi
 
 df_probe_bridge(){
   local m=$1 s4 s6 ok i
@@ -408,7 +446,7 @@ df_probe_bridge(){
   g1 "ping -M do -c 3 -W 2 -s $s4 -I $A1 $A2 >/dev/null" || die "MTU $m IPv4 DF ping g1->g2 failed"
   g2 "ping -M do -c 3 -W 2 -s $s4 -I $A2 $A1 >/dev/null" || die "MTU $m IPv4 DF ping g2->g1 failed"
   ok=0
-  for i in 1 2 3 4 5 6 7 8 9 10; do
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
     if g1 "ping -6 -c 1 -W 1 -s 56 -I $B1 $B2 >/dev/null"; then ok=1; break; fi
     sleep 1
   done
@@ -471,26 +509,34 @@ for m in "${MTU_LIST[@]}"; do
         j="$RUN/json-bridge/bridge-$m-v$fam-$dir-r$r.json"
         h0=$(bridge_hits)
         c0=$(dut_cpu)
-        g1 "timeout $((t + 30)) iperf3 -c $dst -B $src -p $IPERF_PORT -P $STREAMS -t $t -i 1 -Z -J $IPERF_ARGS $f" > "$j"
+        g1 "timeout $((t + 30)) iperf3 -c $dst -B $src -p $IPERF_PORT -P $STREAMS -t $t -i 1 -Z -J $IPERF_ARGS $CC_ARG $f" > "$j"
         c1=$(dut_cpu)
         h1=$(bridge_hits)
         dh=$(( ${h1:-0} - ${h0:-0} ))
-        gb=$(python3 - "$j" "$sf" "${MEASURE_TO:-}" <<'PY'
+        gb=$(python3 - "$HERE" "$j" "$t" "$sf" "${MEASURE_TO:-}" "$dir" "$STREAMS" "$CC_EXPECT" <<'PY'
 import json, sys
-j = json.load(open(sys.argv[1]))
-sf = float(sys.argv[2])
-mt = float(sys.argv[3]) if sys.argv[3] else None
-iv = [
-    i for i in j.get("intervals", [])
-    if i["sum"]["start"] >= sf - 0.01 and (mt is None or i["sum"]["end"] <= mt + 0.05)
-]
-v = [
-    i["sum"]["bits_per_second"] + i.get("sum_bidir_reverse", {}).get("bits_per_second", 0)
-    for i in iv
-]
-print("%.3f" % (sum(v) / len(v) / 1e9 if v else 0))
+sys.path.insert(0, sys.argv[1])
+import testrig_iperf
+
+j_path, dur, sf, mt_raw, direction, streams, cc_expect = sys.argv[2:9]
+data = json.load(open(j_path))
+mt = float(mt_raw) if mt_raw else None
+try:
+    rep = testrig_iperf.measure_tcp(
+        data,
+        float(dur),
+        float(sf),
+        mt,
+        direction=direction,
+        streams=int(streams),
+        congestion=cc_expect or None,
+    )
+except ValueError as exc:
+    sys.exit(f"ERROR: {exc}")
+testrig_iperf.report_json(j_path, rep)
+print("%.3f" % rep["gbps"])
 PY
-)
+) || die "invalid iperf3 result for bridge mtu $m v$fam $dir r$r (see $j)"
         b=$(busy_pct "$c0" "$c1")
         printf 'bridge mtu %-4s v%s %-5s r%s %7s Gbit/s  DUT busy %5s%%  hw_hits %d\n' \
           "$m" "$fam" "$dir" "$r" "$gb" "$b" "$dh"
@@ -503,7 +549,7 @@ PY
   teardown_bridge || die "failed to tear down $BR after MTU $m"
   verify_bridge_quiesced || die "bridge FE state not clean after MTU $m teardown"
   if [ "$HAVE_PCD_SNAP" = 1 ]; then
-    if ! d "sudo /usr/local/bin/pcd-snapshot diff \"$SNAP_FILE\"" >/dev/null; then
+    if ! d "sudo /usr/local/bin/pcd-snapshot diff \"$SNAP_FILE\""; then
       PCD_SNAP_FAILED=1
       HAVE_PCD_SNAP=0
       die "pcd-snapshot diff failed after MTU $m bridge teardown"

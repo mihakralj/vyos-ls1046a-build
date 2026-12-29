@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-#
 # Copyright VyOS maintainers and contributors <maintainers@vyos.io>
 #
 # This program is free software; you can redistribute it and/or modify
@@ -16,10 +14,8 @@
 
 import sys
 
-from vyos import ConfigError
-from vyos import airbag
-from vyos import tailscale
-from vyos.base import Warning
+from vyos import ConfigError, airbag, headscale, tailscale
+from vyos.base import Warning  # pylint: disable=redefined-builtin
 from vyos.config import Config
 
 airbag.enable()
@@ -30,18 +26,28 @@ BASE = ['vpn', 'tailscale']
 def get_config(config=None):
     conf = config if config is not None else Config()
     if not conf.exists(BASE):
-        return {'settings': None, 'wireguard_ports': []}
+        return {'settings': None, 'wireguard_ports': [], 'vrfs': [], 'headscale_stun_port': None}
     settings = conf.get_config_dict(BASE, key_mangling=('-', '_'), get_first_key=True,
                                     with_recursive_defaults=True)
     wireguard = conf.get_config_dict(['interfaces', 'wireguard'], key_mangling=('-', '_'),
                                      get_first_key=True)
     ports = [options['port'] for options in wireguard.values()
-             if isinstance(options, dict) and 'port' in options]
-    return {'settings': tailscale.effective(settings), 'wireguard_ports': ports}
+             if isinstance(options, dict) and 'disable' not in options and 'port' in options]
+    stun_port = None
+    if conf.exists(['vpn', 'headscale']):
+        hs = headscale.effective(conf.get_config_dict(
+            ['vpn', 'headscale'], key_mangling=('-', '_'), get_first_key=True,
+            with_recursive_defaults=True))
+        if hs and not hs['disable'] and hs['derp_server']:
+            stun_port = hs['stun_port']
+    # Interface types have their own prefixes, but a VRF may be named tailscaleN.
+    return {'settings': tailscale.effective(settings), 'wireguard_ports': ports,
+            'vrfs': conf.list_nodes(['vrf', 'name']), 'headscale_stun_port': stun_port}
 
 
 def verify(config):
-    tailscale.validate(config['settings'], config['wireguard_ports'])
+    tailscale.validate(config['settings'], config['wireguard_ports'], config['vrfs'],
+                       config.get('headscale_stun_port'))
 
 
 def generate(config):

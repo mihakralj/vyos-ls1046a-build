@@ -7,6 +7,9 @@
 //	wghtest go-peer <flags>   run a wireguard-go device on a TUN
 //	wghtest kset <flags>      configure a kernel interface over genetlink
 //	wghtest kget <dev>        print the kernel peers, one per line
+//	wghtest echo <addr>       echo TCP and UDP on addr until killed
+//	wghtest probe <tcp|udp> <addr> <timeout>
+//	                          exit 0 once addr echoes, 1 at the timeout
 package main
 
 import (
@@ -15,11 +18,14 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"io"
+	"net"
 	"net/netip"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/mdlayher/genetlink"
 	"github.com/mdlayher/netlink"
@@ -250,9 +256,85 @@ func printPeer(d *netlink.AttributeDecoder) error {
 	return nil
 }
 
+func echo(args []string) {
+	if len(args) != 1 {
+		die("usage: echo <addr>")
+	}
+	l, err := net.Listen("tcp", args[0])
+	if err != nil {
+		die("listen tcp: %v", err)
+	}
+	pc, err := net.ListenPacket("udp", args[0])
+	if err != nil {
+		die("listen udp: %v", err)
+	}
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				die("read udp: %v", err)
+			}
+			pc.WriteTo(buf[:n], from)
+		}
+	}()
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			die("accept: %v", err)
+		}
+		go func() {
+			defer c.Close()
+			io.Copy(c, c)
+		}()
+	}
+}
+
+// probe retries until the deadline, so a slow first handshake or a lost
+// datagram is not reported as a denial.
+func probe(args []string) {
+	if len(args) != 3 || (args[0] != "tcp" && args[0] != "udp") {
+		die("usage: probe <tcp|udp> <addr> <timeout>")
+	}
+	timeout, err := time.ParseDuration(args[2])
+	if err != nil {
+		die("timeout: %v", err)
+	}
+	try := timeout
+	if args[0] == "udp" {
+		try = time.Second
+	}
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		end := time.Now().Add(try)
+		if end.After(deadline) {
+			end = deadline
+		}
+		if probeOnce(args[0], args[1], end) {
+			return
+		}
+	}
+	os.Exit(1)
+}
+
+func probeOnce(network, addr string, deadline time.Time) bool {
+	c, err := (&net.Dialer{Deadline: deadline}).Dial(network, addr)
+	if err != nil {
+		return false
+	}
+	defer c.Close()
+	c.SetDeadline(deadline)
+	const msg = "wghtest-probe"
+	if _, err := io.WriteString(c, msg); err != nil {
+		return false
+	}
+	got := make([]byte, len(msg))
+	_, err = io.ReadFull(c, got)
+	return err == nil && string(got) == msg
+}
+
 func main() {
 	if len(os.Args) < 2 {
-		die("usage: go-peer|kset|kget")
+		die("usage: go-peer|kset|kget|echo|probe")
 	}
 	switch os.Args[1] {
 	case "go-peer":
@@ -261,6 +343,10 @@ func main() {
 		kset(os.Args[2:])
 	case "kget":
 		kget(os.Args[2:])
+	case "echo":
+		echo(os.Args[2:])
+	case "probe":
+		probe(os.Args[2:])
 	default:
 		die("unknown command %q", os.Args[1])
 	}

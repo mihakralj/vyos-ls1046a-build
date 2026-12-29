@@ -15,22 +15,23 @@ Patch-Name: 4037-lib-crypto-mlkem.patch
 Upstream-Status: Inappropriate [Tailscale hybrid handshake in wireguard.ko]
 Risk-Tier: B
 ---
- lib/crypto/Kconfig        | 6 ++++++
+ lib/crypto/Kconfig        | 7 +++++++
  lib/crypto/Makefile       | 5 +++++
  lib/crypto/tests/Kconfig  | 9 +++++++++
  lib/crypto/tests/Makefile | 1 +
- 4 files changed, 21 insertions(+)
+ 4 files changed, 22 insertions(+)
 
 diff --git a/lib/crypto/Kconfig b/lib/crypto/Kconfig
-index 4644dee78..8245effff 100644
+index 4644dee78..a9a0b2e68 100644
 --- a/lib/crypto/Kconfig
 +++ b/lib/crypto/Kconfig
-@@ -172,6 +172,12 @@ config CRYPTO_LIB_MLDSA
+@@ -172,6 +172,13 @@ config CRYPTO_LIB_MLDSA
  	  The ML-DSA library functions.  Select this if your module uses any of
  	  the functions from <crypto/mldsa.h>.
  
 +config CRYPTO_LIB_MLKEM
 +	tristate
++	select CRYPTO_LIB_UTILS
 +	help
 +	  The ML-KEM-768 library functions.  Select this if your module uses
 +	  any of the functions from <crypto/mlkem.h>.

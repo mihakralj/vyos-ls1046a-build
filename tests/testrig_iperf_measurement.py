@@ -3,9 +3,9 @@
 import copy
 import importlib
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -27,7 +27,8 @@ def tcp_result(*, bidir=False, reverse=False, duration=8, streams=2, rate=8e9, r
             interval["sum_bidir_reverse"]["sender"] = False
         intervals.append(interval)
     stats = {"seconds": duration, "bits_per_second": rate, "retransmits": 0}
-    end = {"sum_sent": dict(stats), "sum_received": dict(stats)}
+    end = {"sum_sent": dict(stats), "sum_received": dict(stats),
+           "sender_tcp_congestion": "bbr", "receiver_tcp_congestion": "bbr"}
     if bidir:
         end.update(sum_sent_bidir_reverse=dict(stats), sum_received_bidir_reverse=dict(stats))
     return {
@@ -199,8 +200,8 @@ def test_wg_tcp_parser_uses_the_same_guarded_window(tmp_path, direction):
     path.write_text(json.dumps(data))
     result = subprocess.run(
         ["bash", "-c",
-         f'HERE="{root / "bin"}"\nSTEADY_FROM=2 DUR=8 STREAMS=2 MODE=tcp\n'
-         f'{parser}\nparse "$1" "$2"\n', "test", str(path), direction],
+         (f'HERE="{root / "bin"}"\nSTEADY_FROM=2 DUR=8 STREAMS=2 MODE=tcp\n'
+         f'{parser}\nparse "$1" "$2"\n'), "test", str(path), direction],
         capture_output=True, text=True, check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -224,3 +225,67 @@ def test_far_end_may_stop_late_but_not_early(direction, remote, local):
     for field, extra in ((remote, 1.5), (remote, -0.22), (local, 0.22)):
         with pytest.raises(ValueError, match=f"inconsistent {field} duration"):
             measure(total(field, extra), direction=direction)
+
+
+@pytest.mark.parametrize("streams, args, udp, flag, expected", [
+    (1, "", False, "-C cubic", "cubic"),
+    (2, "", False, "-C bbr", "bbr"),
+    (8, "", False, "-C bbr", "bbr"),
+    (8, "", True, "", None),
+    (1, "", True, "", None),
+    (1, "-C bbr", False, "", "bbr"),
+    (1, "-Cbbr", False, "", "bbr"),
+    (1, "-C=reno", False, "", "reno"),
+    (8, "--congestion=reno", False, "", "reno"),
+    (1, "-C bbr -C reno", False, "", "reno"),
+])
+def test_tcp_always_names_its_congestion_control(streams, args, udp, flag, expected):
+    iperf = importlib.import_module("testrig_iperf")
+    assert iperf.congestion_arg(streams, args, udp=udp) == flag
+    assert iperf.expected_congestion(streams, args, udp=udp) == expected
+
+
+@pytest.mark.parametrize("bad_args", ["-C", "--congestion", "--congestion=", "-C -R", "-C="])
+def test_malformed_congestion_flag_raises(bad_args):
+    iperf = importlib.import_module("testrig_iperf")
+    with pytest.raises(ValueError, match="missing congestion control"):
+        iperf.expected_congestion(1, bad_args)
+    with pytest.raises(ValueError, match="missing congestion control"):
+        iperf.congestion_arg(1, bad_args)
+
+
+@pytest.mark.parametrize("direction", ["up", "down", "bidir"])
+@pytest.mark.parametrize("sender_cc, receiver_cc, valid", [
+    ("cubic", "cubic", True),
+    ("bbr", "cubic", False),
+    ("cubic", "bbr", False),
+    ("bbr", "bbr", False),
+    (None, "cubic", False),
+    ("cubic", None, False),
+    (None, None, False),
+])
+def test_expected_congestion_is_enforced(direction, sender_cc, receiver_cc, valid):
+    data = tcp_result(streams=1, reverse=direction == "down", bidir=direction == "bidir")
+    for role, cc in (("sender", sender_cc), ("receiver", receiver_cc)):
+        data["end"][f"{role}_tcp_congestion"] = cc
+        if cc is None:
+            del data["end"][f"{role}_tcp_congestion"]
+    if valid:
+        assert measure(data, direction=direction, streams=1, congestion="cubic")["congestion"] == "cubic"
+    else:
+        with pytest.raises(ValueError, match="congestion"):
+            measure(data, direction=direction, streams=1, congestion="cubic")
+
+
+def test_congestion_cli_prints_the_iperf_flag():
+    out = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "bin/testrig_iperf.py"),
+                          "cc-arg", "1", ""], check=True, capture_output=True, text=True).stdout
+    assert out.strip() == "-C cubic"
+
+
+def test_multi_stream_rejects_an_algorithm_left_over_on_the_server():
+    iperf = importlib.import_module("testrig_iperf")
+    data = tcp_result(streams=8, reverse=True)
+    data["end"]["sender_tcp_congestion"] = "cubic"
+    with pytest.raises(ValueError, match="sender congestion control 'cubic', expected 'bbr'"):
+        measure(data, direction="down", streams=8, congestion=iperf.expected_congestion(8))

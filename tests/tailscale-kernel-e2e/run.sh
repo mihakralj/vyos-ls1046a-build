@@ -8,6 +8,7 @@
 #   tests/tailscale-kernel-e2e/run.sh <kernel-source> <build-dir> \
 #       <tailscale-source> <headscale-binary>
 #
+# Set TSK_ACL_TEST=1 to test restrictive policy propagation and enforcement.
 # Exit status is 0 only when every check passes.
 set -euo pipefail
 
@@ -16,6 +17,11 @@ src=${1:?kernel source}
 out=${2:?build dir}
 tsrc=${3:?tailscale source}
 hs=${4:?headscale binary}
+acl_test=${TSK_ACL_TEST:-0}
+case "$acl_test" in
+	0|1) ;;
+	*) echo "TSK_ACL_TEST must be 0 or 1" >&2; exit 2 ;;
+esac
 mkdir -p "$out"
 [ "$(uname -m)" = aarch64 ] || { echo "needs an aarch64 host" >&2; exit 2; }
 
@@ -46,6 +52,9 @@ done
 cp "$out/wghtest" "$out/tailscaled" "$out/tailscale" "$root/bin/"
 cp "$hs" "$root/bin/headscale"
 cp "$here/headscale.yaml" "$root/etc/headscale.yaml"
+if [ "$acl_test" = 1 ]; then
+	printf '\npolicy:\n  mode: database\n' >> "$root/etc/headscale.yaml"
+fi
 install -m 755 "$here/init.sh" "$root/init"
 (cd "$root" && find . | cpio -o -H newc --quiet | gzip -1) > "$out/initramfs.gz"
 
@@ -53,12 +62,23 @@ log="$out/console.log"
 timeout 900 qemu-system-aarch64 -machine virt -cpu max -smp 4 -m 3072 \
 	-nographic -no-reboot -kernel "$out/arch/arm64/boot/Image" \
 	-initrd "$out/initramfs.gz" \
-	-append "console=ttyAMA0 rdinit=/init panic=-1 quiet loglevel=4" \
+	-append "console=ttyAMA0 rdinit=/init panic=-1 quiet loglevel=4 tsk_acl_test=$acl_test" \
 	| tee "$log"
 
-grep -q TSK-DONE "$log" || { echo "guest did not finish" >&2; exit 1; }
-if grep 'TSK-RESULT' "$log" | grep -v -q ' PASS'; then
-	echo "FAILED:"; grep 'TSK-RESULT' "$log" | grep -v ' PASS'
+clean="$root/console.clean.log"
+tr -d '\r' < "$log" > "$clean"
+grep -q TSK-DONE "$clean" || { echo "guest did not finish" >&2; exit 1; }
+grep -q '^TSK-RESULT ' "$clean" || { echo "no TSK-RESULT lines recorded" >&2; exit 1; }
+if [ "$acl_test" = 1 ]; then
+	for check in acl-pre-baseline acl-policy-update acl-stock-control acl-kernel-netmap acl-kernel-deny; do
+		grep -q "^TSK-RESULT $check " "$clean" || {
+			echo "missing expected ACL check: $check" >&2
+			exit 1
+		}
+	done
+fi
+if grep '^TSK-RESULT ' "$clean" | grep -v -q ' PASS$'; then
+	echo "FAILED:"; grep '^TSK-RESULT ' "$clean" | grep -v ' PASS$'
 	exit 1
 fi
 echo "all checks passed"

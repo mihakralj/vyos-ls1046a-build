@@ -42,7 +42,7 @@
 set -u
 
 if [ "${1:-}" = "--capability-json" ]; then
-    exec python3 - <<'PY'
+    exec python3 -I - <<'PY'
 import glob, json
 from pathlib import Path
 

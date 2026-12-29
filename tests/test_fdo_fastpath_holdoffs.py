@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
 FDO = ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"
@@ -55,8 +54,10 @@ def test_fdo_checks_metadata_and_resolved_vlan_ingress_before_offload():
     assert "dev_get_by_index_rcu(&init_net, meta_iif)" in guard
     assert "dev_get_by_index_rcu(&init_net, key->iif)" in guard
     assert "dev_get_by_index_rcu(&init_net, key->logical_iif)" in guard
-    assert "__vlan_find_dev_deep_rcu(" in guard
-    assert "fdo_flow_ingress_eligible_rcu(vlan)" in guard
+    vid_ok = _function(source, "static bool fdo_flow_ingress_vid_ok_rcu(")
+    assert "fdo_flow_ingress_vid_ok_rcu(dev, vid)" in guard
+    assert "__vlan_find_dev_deep_rcu(" in vid_ok
+    assert "fdo_flow_ingress_eligible_rcu(vlan)" in vid_ok
     check = replace.index("fdo_flow_resolved_ingress_eligible(&key, meta_iif")
     assert replace.index("fdo_cookie_ingress_vid(f->cookie)") < check
     assert check < replace.index("fdo_hw_port_bind(pid,")
@@ -118,6 +119,145 @@ int main(void)
 """
     )
     binary = tmp_path / "ingress"
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", str(test), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+
+
+def test_fdo_refuses_vlan_ingress_with_a_stacked_vlan(tmp_path):
+    """The FE key holds only the outer TCI, so 100+10 would hit a VID 100 record."""
+    source = FDO.read_text()
+    guard = _function(source, "static bool fdo_vlan_ingress_stacked_rcu(")
+    vid_ok = _function(source, "static bool fdo_flow_ingress_vid_ok_rcu(")
+    assert "fdo_vlan_ingress_stacked_rcu(vlan)" in vid_ok
+
+    test = tmp_path / "stacked.c"
+    test.write_text(
+        """
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+struct list_head { int unused; };
+struct net_device {
+    bool vlan;
+    struct net_device *master, *uppers[4];
+};
+#define is_vlan_dev(dev) ((dev)->vlan)
+#define netdev_master_upper_dev_get_rcu(dev) ((dev)->master)
+#define netdev_for_each_upper_dev_rcu(dev, updev, iter) \\
+    for (int i = ((void)(iter), 0); ((updev) = (dev)->uppers[i]); i++)
+"""
+        + guard
+        + """
+int main(void)
+{
+    struct net_device other = { 0 }, cvlan = { .vlan = true };
+    struct net_device br = { 0 }, svlan = { .vlan = true };
+
+    assert(!fdo_vlan_ingress_stacked_rcu(&svlan));
+    svlan.uppers[0] = &other;
+    assert(!fdo_vlan_ingress_stacked_rcu(&svlan));
+    svlan.uppers[1] = &cvlan;
+    assert(fdo_vlan_ingress_stacked_rcu(&svlan));
+
+    /* eth3.100 in br0 with br0.10: 100+10 belongs to br0.10, not br0. */
+    svlan.uppers[0] = svlan.master = &br;
+    svlan.uppers[1] = NULL;
+    assert(!fdo_vlan_ingress_stacked_rcu(&svlan));
+    br.uppers[0] = &cvlan;
+    assert(fdo_vlan_ingress_stacked_rcu(&svlan));
+    return 0;
+}
+"""
+    )
+    binary = tmp_path / "stacked"
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", str(test), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+
+
+def test_fdo_stacked_check_covers_every_ingress_vid(tmp_path):
+    source = FDO.read_text()
+    stacked = _function(source, "static bool fdo_vlan_ingress_stacked_rcu(")
+    vid_ok = _function(source, "static bool fdo_flow_ingress_vid_ok_rcu(")
+    resolved = _function(source, "static bool fdo_flow_resolved_ingress_eligible(")
+    # The tuple VID and the VID the hardware key will carry can differ.
+    assert "fdo_flow_ingress_vid_ok_rcu(dev, vid)" in resolved
+    assert "fdo_flow_ingress_vid_ok_rcu(dev, key->vlan_ingress_vid)" in resolved
+
+    test = tmp_path / "vid.c"
+    test.write_text(
+        """
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+typedef unsigned short u16;
+#define ETH_P_8021Q 0x8100
+#define htons(x) (x)
+struct list_head { int unused; };
+struct net_device {
+    bool vlan, bridge, ineligible;
+    u16 vid, pvid;
+    struct net_device *master, *real_dev, *uppers[4];
+};
+#define is_vlan_dev(dev) ((dev)->vlan)
+#define vlan_dev_real_dev(dev) ((dev)->real_dev)
+#define netif_is_bridge_master(dev) ((dev)->bridge)
+#define netdev_master_upper_dev_get_rcu(dev) ((dev)->master)
+#define netdev_for_each_upper_dev_rcu(dev, updev, iter) \\
+    for (int i = ((void)(iter), 0); ((updev) = (dev)->uppers[i]); i++)
+static int br_vlan_get_pvid_rcu(const struct net_device *dev, u16 *pvid)
+{
+    *pvid = dev->pvid;
+    return 0;
+}
+static bool fdo_flow_ingress_eligible_rcu(struct net_device *dev)
+{
+    return !dev->ineligible;
+}
+static struct net_device *__vlan_find_dev_deep_rcu(struct net_device *dev, int proto, u16 vid)
+{
+    (void)proto;
+    for (; dev; dev = dev->master)
+        for (int i = 0; dev->uppers[i]; i++)
+            if (dev->uppers[i]->vlan && dev->uppers[i]->vid == vid)
+                return dev->uppers[i];
+    return NULL;
+}
+"""
+        + stacked
+        + vid_ok
+        + """
+int main(void)
+{
+    struct net_device br = { .bridge = true, .pvid = 100 };
+    struct net_device br10 = { .vlan = true, .vid = 10, .real_dev = &br };
+    struct net_device eth = { .master = &br, .uppers = { &br } };
+    struct net_device plain = { 0 };
+    struct net_device sv = { .vlan = true, .vid = 100, .real_dev = &plain };
+    struct net_device cv = { .vlan = true, .vid = 10, .real_dev = &sv };
+
+    assert(fdo_flow_ingress_vid_ok_rcu(&eth, 0));
+    assert(fdo_flow_ingress_vid_ok_rcu(&eth, 100));
+    /* VID 100 is br0's PVID: no br0.100 exists, 100+10 belongs to br0.10. */
+    br.uppers[0] = &br10;
+    assert(!fdo_flow_ingress_vid_ok_rcu(&eth, 100));
+    /* br0.10's own single-tag flows are not stacked. */
+    assert(fdo_flow_ingress_vid_ok_rcu(&eth, 10));
+
+    plain.uppers[0] = &sv;
+    assert(fdo_flow_ingress_vid_ok_rcu(&plain, 100));
+    assert(fdo_flow_ingress_vid_ok_rcu(&sv, 100));
+    sv.uppers[0] = &cv;
+    assert(!fdo_flow_ingress_vid_ok_rcu(&plain, 100));
+    sv.uppers[0] = NULL;
+    sv.ineligible = true;
+    assert(!fdo_flow_ingress_vid_ok_rcu(&plain, 100));
+    return 0;
+}
+"""
+    )
+    binary = tmp_path / "vid"
     subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", str(test), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
 

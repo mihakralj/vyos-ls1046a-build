@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS maintainers <maintainers@vyos.io>
+Subject: [PATCH] https: keep the API key state file private to the config group
+
+/run/http-api-state holds the HTTP API keys in clear text and was created
+with mode 0644. Create it as 0640 root:vyattacfg and replace it atomically.
+---
+diff --git a/src/conf_mode/service_https.py b/src/conf_mode/service_https.py
+index 3e1b4427d..ef3d25cd9 100644
+--- a/src/conf_mode/service_https.py
++++ b/src/conf_mode/service_https.py
+@@ -35,6 +35,7 @@ from vyos.pki import wrap_private_key
+ from vyos.pki import wrap_dh_parameters
+ from vyos.template import render
+ from vyos.utils.dict import dict_search
++from vyos.utils.permission import chown
+ from vyos.utils.process import call
+ from vyos.utils.process import is_systemd_service_active
+ from vyos.utils.network import check_port_availability
+@@ -197,18 +198,28 @@ def verify(https):
+ 
+ def generate(https):
+     if https is None:
+-        for file in [systemd_service_api, config_file, systemd_override]:
+-            if os.path.exists(file):
++        for file in [systemd_service_api, api_config_state, config_file, systemd_override]:
++            if os.path.lexists(file):
+                 os.unlink(file)
+         return None
+ 
+     if 'api' in https:
+         render(systemd_service_api, 'https/vyos-http-api.service.j2', https)
+-        with open(api_config_state, 'w') as f:
++        # Holds the API keys in clear text: readable by the config group only.
++        # Replace the file, an existing one may be open to others.
++        tmp_state = f'{api_config_state}.tmp'
++        if os.path.lexists(tmp_state):
++            os.unlink(tmp_state)
++        fd = os.open(tmp_state, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
++        with os.fdopen(fd, 'w') as f:
+             json.dump(https['api'], f, indent=2)
++        chown(tmp_state, 'root', 'vyattacfg')
++        os.chmod(tmp_state, 0o640)
++        os.replace(tmp_state, api_config_state)
+     else:
+-        if os.path.exists(systemd_service_api):
+-            os.unlink(systemd_service_api)
++        for file in [systemd_service_api, api_config_state]:
++            if os.path.lexists(file):
++                os.unlink(file)
+ 
+     # get certificate data
+     if 'certificates' in https and 'certificate' in https['certificates']:

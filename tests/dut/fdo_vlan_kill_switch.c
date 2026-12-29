@@ -125,6 +125,9 @@ typedef u8 (*dpaa_wgfp_family_fn)(struct net_device *dev);
 static u8 fdo_hw_wgfp_family(struct net_device *dev) { (void)dev; return 0; }
 static dpaa_wgfp_family_fn family_policy;
 static void dpaa_wgfp_set_family_policy(dpaa_wgfp_family_fn fn) { family_policy = fn; }
+static bool (*egress_policy)(int ifindex);
+static bool fdo_hw_wgfp_egress_soft(int ifindex) { (void)ifindex; return false; }
+static void dpaa_wgfp_set_egress_policy(bool (*fn)(int ifindex)) { egress_policy = fn; }
 
 #include "vlan_switch_body.h"
 
@@ -146,6 +149,7 @@ static void *publish_ready(void *arg)
 	assert(!pthread_mutex_unlock(&test_lock));
 	fdo_hw_set_ready(true);
 	assert(family_policy == fdo_hw_wgfp_family);
+	assert(egress_policy == fdo_hw_wgfp_egress_soft);
 	assert(!pthread_mutex_lock(&test_lock));
 	ready_done = true;
 	pthread_cond_broadcast(&test_cond);

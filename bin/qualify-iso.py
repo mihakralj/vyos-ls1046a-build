@@ -28,11 +28,11 @@ import datetime as dt
 import hashlib
 import json
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any
 
-
-REQUIRED_GATES: Tuple[str, ...] = (
+REQUIRED_GATES: tuple[str, ...] = (
     "fdo-check",
     "offload-quick",
     "A5-smoketests",
@@ -57,16 +57,16 @@ def build_template(
     iso_path: Path,
     rig: str,
     boot_type: str,
-    manifest_path: Optional[Path] = None,
-) -> Dict[str, Any]:
+    manifest_path: Path | None = None,
+) -> dict[str, Any]:
     iso_sha = sha256_file(iso_path)
-    manifest: Dict[str, Any] = {}
+    manifest: dict[str, Any] = {}
     if manifest_path and manifest_path.is_file():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     return {
         "schema_version": 1,
-        "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "iso": {
             "filename": iso_path.name,
             "sha256": iso_sha,
@@ -96,11 +96,11 @@ def build_template(
 
 
 def validate_record(
-    record: Dict[str, Any],
-    expected_iso_sha256: Optional[str] = None,
-) -> List[str]:
+    record: dict[str, Any],
+    expected_iso_sha256: str | None = None,
+) -> list[str]:
     """Validate a qualification record. Returns list of errors (empty = PASS)."""
-    errors: List[str] = []
+    errors: list[str] = []
 
     iso = record.get("iso") or {}
     rec_sha = str(iso.get("sha256") or "").strip().lower()
@@ -132,10 +132,14 @@ def validate_record(
         status = str(entry.get("status") or "").upper()
         if status != "PASS":
             errors.append(f"Gate '{gate}' is not PASS (status={status or 'EMPTY'})")
-        if not str(entry.get("summary") or "").strip():
-            errors.append(f"Gate '{gate}' missing non-empty summary")
+        for field in ("command", "summary", "evidence_ref"):
+            if not str(entry.get(field) or "").strip():
+                errors.append(f"Gate '{gate}' missing non-empty {field}")
 
     a5 = record.get("a5_smoketests") or {}
+    passed = a5.get("passed")
+    if not isinstance(passed, int) or isinstance(passed, bool) or passed <= 0:
+        errors.append(f"a5_smoketests.passed must be a positive count (got {passed!r})")
     unreviewed = a5.get("failed_unreviewed") or []
     if unreviewed:
         errors.append(
@@ -152,7 +156,7 @@ def validate_record(
     return errors
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--template", action="store_true", help="Emit qualification JSON template for an ISO")

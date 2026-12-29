@@ -20,8 +20,10 @@ policy rule matches the input interface, which an output lookup cannot
 see. The dst itself is
 not replaced, because offload workers and drivers read dst_cache outside
 RCU. Killed dsts, IPsec-transmit tuples and IPv6 (validated per route by
-the fib6 node sernum) keep the plain check. Tunnel tuples are
-skipped: their dst is the outer route.
+the fib6 node sernum) keep the plain check. A flow inside one VRF is looked
+up in that VRF; one that crosses VRFs also keeps the plain check, because
+neither table alone decides its route. Tunnel tuples are skipped: their dst
+is the outer route.
 
 On 7.4 both nf_flow_dst_check() copies (mainline's and 155's
 version-guarded one) take the revalidation.
@@ -29,7 +31,7 @@ version-guarded one) take the revalidation.
 Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
 ---
 diff --git a/include/net/netfilter/nf_flow_table.h b/include/net/netfilter/nf_flow_table.h
-index 937fb57..20792c6 100644
+index 937fb5774..20792c63d 100644
 --- a/include/net/netfilter/nf_flow_table.h
 +++ b/include/net/netfilter/nf_flow_table.h
 @@ -11,6 +11,7 @@
@@ -100,20 +102,21 @@ index 937fb57..20792c6 100644
  
  struct flow_offload_tuple_rhash *flow_offload_lookup(struct nf_flowtable *flow_table,
 diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
-index 9bf5f52..5a33a3a 100644
+index 9bf5f52a3..b89b5d993 100644
 --- a/net/netfilter/nf_flow_table_core.c
 +++ b/net/netfilter/nf_flow_table_core.c
-@@ -7,6 +7,9 @@
+@@ -7,6 +7,10 @@
  #include <linux/netdevice.h>
  #include <net/ip.h>
  #include <net/ip6_route.h>
 +#include <net/xfrm.h>
 +#include <net/fib_rules.h>
++#include <net/l3mdev.h>
 +#include <linux/inetdevice.h>
  #include <net/netfilter/nf_tables.h>
  #include <net/netfilter/nf_flow_table.h>
  #include <net/netfilter/nf_conntrack.h>
-@@ -106,6 +109,8 @@ static int flow_offload_fill_route(struct flow_offload *flow,
+@@ -106,6 +110,8 @@ static int flow_offload_fill_route(struct flow_offload *flow,
  	switch (flow_tuple->l3proto) {
  	case NFPROTO_IPV4:
  		flow_tuple->mtu = ip_dst_mtu_maybe_forward(dst, true);
@@ -122,13 +125,14 @@ index 9bf5f52..5a33a3a 100644
  		break;
  	case NFPROTO_IPV6:
  		flow_tuple->mtu = ip6_dst_mtu_maybe_forward(dst, true);
-@@ -625,6 +630,130 @@ static void nf_flow_table_extend_ct_timeout(struct nf_conn *ct)
+@@ -625,6 +631,141 @@ static void nf_flow_table_extend_ct_timeout(struct nf_conn *ct)
  	nf_ct_put(ct);
  }
  
 +/*
-+ * Revalidation uses an output lookup, which cannot see the input interface:
-+ * a policy rule that matches it could change this flow's route unseen.
++ * Revalidation uses an output lookup without an output device, which sees
++ * neither interface: a policy rule that matches one could change this flow's
++ * route unseen. The VRF rule (l3mdev) names no interface and is fine.
 + */
 +static bool nf_flow_fib4_iif_rules(struct net *net)
 +{
@@ -141,7 +145,7 @@ index 9bf5f52..5a33a3a 100644
 +
 +	rcu_read_lock();
 +	list_for_each_entry_rcu(rule, &net->ipv4.rules_ops->rules_list, list) {
-+		if (rule->iifname[0]) {
++		if (rule->iifname[0] || rule->oifname[0]) {
 +			found = true;
 +			break;
 +		}
@@ -175,8 +179,8 @@ index 9bf5f52..5a33a3a 100644
 +	struct in_device *in_dev;
 +	struct flowi4 fl4 = {};
 +	struct net *net;
++	int gen, vrf;
 +	bool same;
-+	int gen;
 +
 +	/* Only a generation bump on a live dst can be a false alarm. */
 +	if (tuple->l3proto != NFPROTO_IPV4 || tuple->tun_num ||
@@ -215,6 +219,16 @@ index 9bf5f52..5a33a3a 100644
 +		rcu_read_unlock();
 +		return false;
 +	}
++	/*
++	 * VRF: both devices in one table, or none. A leaked route is decided
++	 * by two tables, so do not guess from one of them.
++	 */
++	vrf = l3mdev_master_ifindex_rcu(in_dev->dev);
++	if (vrf != l3mdev_master_ifindex_rcu(dst_dev_rcu(dst))) {
++		rcu_read_unlock();
++		return false;
++	}
++	fl4.flowi4_l3mdev = vrf;
 +	rcu_read_unlock();
 +
 +	rt = ip_route_output_key(net, &fl4);
@@ -254,7 +268,7 @@ index 9bf5f52..5a33a3a 100644
  				    struct flow_offload *flow, void *data)
  {
 diff --git a/net/netfilter/nft_flow_offload.c b/net/netfilter/nft_flow_offload.c
-index 706705e..1b4473b 100644
+index 706705efd..1b4473b44 100644
 --- a/net/netfilter/nft_flow_offload.c
 +++ b/net/netfilter/nft_flow_offload.c
 @@ -116,6 +116,9 @@ static void nft_flow_offload_eval(const struct nft_expr *expr,

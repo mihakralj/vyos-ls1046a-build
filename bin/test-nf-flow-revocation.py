@@ -3,11 +3,10 @@
 
 import argparse
 import os
-from pathlib import Path
 import shlex
 import subprocess
 import tempfile
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS = ROOT / "tests/dut/nf_flow_revocation.c"
@@ -68,6 +67,8 @@ def main():
                          "every link, MTU or address change re-learns all flows")
     if "static bool nf_flow_fib4_iif_rules(" not in core:
         raise SystemExit("FAIL: revalidation ignores policy rules that match the input interface")
+    if "rule->iifname[0] || rule->oifname[0]" not in core:
+        raise SystemExit("FAIL: revalidation ignores policy rules that match the output interface")
     route_start = "static struct dst_entry *nft_flow_route_policy(" \
         if "static struct dst_entry *nft_flow_route_policy(" in path else "int nft_flow_route("
     route_fn = section(path, route_start, "\nEXPORT_SYMBOL_GPL(nft_flow_route);")

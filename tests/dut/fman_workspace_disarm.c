@@ -31,11 +31,13 @@ struct fman_pcd_fe_port {
 	unsigned long mgmt_off, pool_raw_off;
 	size_t mgmt_size, pool_raw_size;
 	unsigned long scaffold_ato, scaffold_mto, scaffold_gro;
+	u8 miss_plcr_profile_id;
 };
 struct fman_pcd {
 	struct fman *fman;
 	struct fman_pcd_fe_port *port;
 	struct gen_pool *muram_pool;
+	bool fe_stats_lock;
 };
 
 enum failure {
@@ -59,6 +61,12 @@ static struct fman_port *fman_port_lookup_rx(struct fman *fm, u8 port)
 	assert(port == 0x10);
 	return failure == NO_PORT ? NULL : fm->port;
 }
+static __attribute__((unused)) struct fman_port *fman_port_lookup_oh(struct fman *fm, u8 port)
+{
+	assert(!"unexpected O/H port");
+	return NULL;
+}
+
 static struct fman_pcd_fe_port *fman_pcd_fe_port_find(struct fman_pcd *pcd,
 						      u8 port)
 {
@@ -105,7 +113,12 @@ static int fman_pcd_ehash_table_free(struct fman_pcd *pcd,
 {
 	assert(pcd->port->table_v4 == table);
 	table_frees++;
-	return failure == TABLE_FAILURE ? -ETIMEDOUT : 0;
+	if (failure == TABLE_FAILURE)
+		return -ETIMEDOUT;
+#ifdef FMAN_F312
+	pcd->port->table_v4 = NULL;
+#endif
+	return 0;
 }
 static void fman_pcd_muram_free(struct fman_pcd *pcd, unsigned long off,
 				size_t size)
@@ -125,6 +138,11 @@ static __attribute__((unused)) int fman_pcd_fe_teardown_sync(struct fman_pcd *pc
 static void list_del(struct list_head *node) { node->removed = true; }
 static void kfree(void *ptr) { assert(ptr); entry_frees++; }
 
+#ifdef FMAN_F312
+static void spin_lock(bool *lock) { assert(!*lock); *lock = true; }
+static void spin_unlock(bool *lock) { assert(*lock); *lock = false; }
+#endif
+
 #include "workspace_disarm_body.h"
 
 int main(void)
@@ -136,6 +154,12 @@ int main(void)
 	struct fman_pcd_ehash_table table = {};
 	struct fman_pcd_fe_port fp;
 	struct fman_pcd pcd = { .fman = &fm, .port = &fp };
+
+#ifdef FMAN_F352
+	fp = (struct fman_pcd_fe_port) { .miss_plcr_profile_id = 240 };
+	assert(fman_pcd_fe_port_del(&pcd, 0x10) == -EBUSY);
+	assert(!writes && !table_frees && !syncs && !muram_frees && !entry_frees);
+#endif
 
 #ifdef FMAN_F310
 	for (failure = NO_ENTRY; failure <= SYNC_FAILURE; failure++) {

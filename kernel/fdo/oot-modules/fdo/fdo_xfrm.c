@@ -47,6 +47,132 @@ module_param_named(ipsec_ccm_test, fdo_ipsec_ccm_test, bool, 0644);
 MODULE_PARM_DESC(ipsec_ccm_test, "Allow rfc4309(ccm(aes)) IPsec offload (test only)");
 
 /*
+ * W1-8: ESP transport mode, off by default. soc/fsl/caam_esp.h defines
+ * CAAM_ESP_TRANSPORT when esp_sa.c builds the legacy IPsec (PROTID 01h) PDBs.
+ * Those cover IP headers without IPv4 options or IPv6 extension headers; the
+ * CAAM driver refuses other frames, and XFRM counts and drops them, until the
+ * NH-offset unit of fdo_xfrm_trs_dpovrd() is proven on silicon.
+ */
+static bool fdo_ipsec_transport;
+module_param_named(ipsec_transport, fdo_ipsec_transport, bool, 0444);
+MODULE_PARM_DESC(ipsec_transport, "Offer ESP transport-mode packet offload (default: false)");
+
+#ifdef CAAM_ESP_TRANSPORT
+#define FDO_CAAM_ESP_TRANSPORT	true
+#else
+#define FDO_CAAM_ESP_TRANSPORT	false
+#endif
+
+static bool fdo_xfrm_transport_on(void)
+{
+	return FDO_CAAM_ESP_TRANSPORT && READ_ONCE(fdo_ipsec_transport);
+}
+
+/*
+ * Which XFRM modes the SEC runs. Tunnel: as before. Transport (only when
+ * @transport): the inner family is the outer one, no NAT-T (the SEC builds
+ * the UDP header on its tunnel protocol only), no AF_UNSPEC selector, and an
+ * inbound window of at most 64: ARS 128 on the legacy protocol is unproven.
+ */
+int fdo_xfrm_mode_check(const struct xfrm_state *x, bool transport)
+{
+	unsigned int window;
+
+	if (x->id.proto != IPPROTO_ESP ||
+	    (x->props.family != AF_INET && x->props.family != AF_INET6))
+		return -EOPNOTSUPP;
+	switch (x->props.mode) {
+	case XFRM_MODE_TUNNEL:
+		if (x->inner_mode.family != AF_INET && x->inner_mode.family != AF_INET6)
+			return -EOPNOTSUPP;
+		return 0;
+	case XFRM_MODE_TRANSPORT:
+		if (!transport || x->inner_mode.family != x->props.family || x->encap ||
+		    (x->props.flags & XFRM_STATE_AF_UNSPEC))
+			return -EOPNOTSUPP;
+		window = x->replay_esn ? x->replay_esn->replay_window : x->props.replay_window;
+		if (x->xso.dir == XFRM_DEV_OFFLOAD_IN && window > 64)
+			return -EOPNOTSUPP;
+		return 0;
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+#ifdef FDO_KUNIT_EXPORTS
+EXPORT_SYMBOL_GPL(fdo_xfrm_mode_check);
+#endif
+
+#ifdef FDO_KUNIT_EXPORTS	/* no caller until the NH offset is proven (above) */
+/*
+ * Describe the IP header at @iph (@len linear bytes) of a transport frame.
+ * Encapsulating, the headers Linux keeps ahead of ESP (ip6_find_1stfragopt():
+ * hop-by-hop, routing, destination options before a routing header) stay in
+ * the clear and the last next-header byte names the payload. Decapsulating,
+ * every option header up to ESP stays, and the byte must name ESP. The SEC
+ * reads NH OFFSET 1 as the fixed header's byte (IPv4 9, IPv6 6) and larger
+ * values as that many 8-byte units into the IPv6 header (SEC RM 9.1.4.3).
+ */
+int fdo_xfrm_trs_hdr(const u8 *iph, unsigned int len, u8 family, bool encap,
+		     struct fdo_xfrm_trs_hdr *h)
+{
+	unsigned int off, nh_pos;
+	bool rhdr = false;
+	u8 nexthdr;
+
+	if (family == AF_INET) {
+		if (len < sizeof(struct iphdr) || (iph[0] >> 4) != 4)
+			return -EINVAL;
+		off = (iph[0] & 0x0f) * 4U;
+		if (off < sizeof(struct iphdr) || off > len)
+			return -EINVAL;
+		nh_pos = offsetof(struct iphdr, protocol);
+		nexthdr = iph[nh_pos];
+	} else if (family == AF_INET6) {
+		if (len < sizeof(struct ipv6hdr) || (iph[0] >> 4) != 6)
+			return -EINVAL;
+		off = sizeof(struct ipv6hdr);
+		nh_pos = offsetof(struct ipv6hdr, nexthdr);
+		nexthdr = iph[nh_pos];
+		for (;;) {
+			if (nexthdr == NEXTHDR_ROUTING)
+				rhdr = true;
+			else if (nexthdr != NEXTHDR_HOP &&
+				 !(nexthdr == NEXTHDR_DEST && (!encap || !rhdr)))
+				break;
+			if (off + 2 > len)
+				return -EINVAL;
+			nh_pos = off;
+			nexthdr = iph[off];
+			off += (iph[off + 1] + 1U) * 8U;
+			if (off > FDO_XFRM_TRS_HDR_MAX)
+				return -E2BIG;
+			if (off > len)
+				return -EINVAL;
+		}
+	} else {
+		return -EINVAL;
+	}
+	if (off > FDO_XFRM_TRS_HDR_MAX)
+		return -E2BIG;
+	if (!encap && nexthdr != IPPROTO_ESP)
+		return -EPROTO;
+	h->len = off;
+	h->nh_off = nh_pos < sizeof(struct ipv6hdr) ? 1 : nh_pos / 8;
+	h->nexthdr = nexthdr;
+	return 0;
+}
+EXPORT_SYMBOL_GPL(fdo_xfrm_trs_hdr);
+
+/* SEC RM table 9-13: OVRD | IP Header Length | NH OFFSET | Next Header (encap) */
+u32 fdo_xfrm_trs_dpovrd(const struct fdo_xfrm_trs_hdr *h, bool encap)
+{
+	return BIT(31) | (u32)h->len << 16 | (u32)h->nh_off << 8 |
+	       (encap ? IPPROTO_ESP : 0);
+}
+EXPORT_SYMBOL_GPL(fdo_xfrm_trs_dpovrd);
+#endif /* FDO_KUNIT_EXPORTS */
+
+/*
  * Fill in the SEC's parameters for @x, or refuse it. XFRM does not process the
  * packets of an offloaded SA, so anything the SEC would ignore is refused here.
  * The caller adds the output queue and buffer pool, and must only steer flows
@@ -63,9 +189,7 @@ int fdo_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 	    (!encap && x->xso.dir != XFRM_DEV_OFFLOAD_IN) ||
 	    x->xso.flags & XFRM_DEV_OFFLOAD_FLAG_ACQ)
 		return -EOPNOTSUPP;
-	if (x->id.proto != IPPROTO_ESP || x->props.mode != XFRM_MODE_TUNNEL ||
-	    (x->props.family != AF_INET && x->props.family != AF_INET6) ||
-	    (x->inner_mode.family != AF_INET && x->inner_mode.family != AF_INET6))
+	if (fdo_xfrm_mode_check(x, fdo_xfrm_transport_on()))
 		return -EOPNOTSUPP;
 	/* W1-6e suite allow-list matching esp_sa.c. AES-CCM stays refused by
 	 * default (tests/fdo_ipsec_gcm_fallback.py) unless ipsec_ccm_test=1. */
@@ -161,6 +285,9 @@ int fdo_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 		.inner_family = x->inner_mode.family,
 		.copy_df = !(x->props.flags & XFRM_STATE_NOPMTUDISC),
 	};
+#ifdef CAAM_ESP_TRANSPORT
+	p->transport = x->props.mode == XFRM_MODE_TRANSPORT;
+#endif
 	if (p->outer_v6) {
 		memcpy(p->saddr6, x->props.saddr.a6, sizeof(p->saddr6));
 		memcpy(p->daddr6, x->id.daddr.a6, sizeof(p->daddr6));
@@ -238,6 +365,7 @@ struct fdo_xfrm_oh_natt_root {
 	__be16 sport, dport;
 	u8 fe_key[FDO_FE_KEY_SIZE_DUAL];
 	u64 fe_token;
+	bool del_failed;		/* the record may be gone although fe_token is set */
 	u16 mtu;
 	unsigned int refcnt;
 };
@@ -279,6 +407,9 @@ struct fdo_xfrm_sa {
 	bool out_esp_record_live;	/* O/H 0x05 outbound ESP/NAT-T record live */
 	bool in_steered;
 	bool esp_record_live;
+	bool natt_del_failed;		/* still owns natt_in_slot, under fdo_xfrm_esp_lock */
+	bool in_release_deferred;	/* re-queue release work once natt_del_failed settles */
+	bool oh_release_deferred;	/* dev_put + kfree once oh_natt_root->del_failed settles */
 	bool to_cp_retained;		/* unwind failed: never kfree(sa) */
 	u8 family;
 	u8 inner_family;
@@ -1271,6 +1402,55 @@ int fdo_xfrm_flow_fqid(u64 id, u8 in_port, u32 *fqid)
 	return ret;
 }
 
+/* A failed delete is over: drop the retired SAs that were kept for it. */
+static void fdo_xfrm_oh_natt_settled_locked(struct fdo_xfrm_oh_natt_root *root)
+{
+	struct fdo_xfrm_sa *s, *tmp;
+
+	if (!root->del_failed)
+		return;
+	root->del_failed = false;
+	list_for_each_entry_safe(s, tmp, &root->sas, oh_natt_node) {
+		bool release = s->oh_release_deferred;
+
+		if (!release && (rcu_access_pointer(s->x) || s->sec || s->dev))
+			continue;
+		list_del_init(&s->oh_natt_node);
+		s->oh_natt_root = NULL;
+		s->oh_release_deferred = false;
+		root->refcnt--;
+		if (release) {
+			if (s->dev)
+				dev_put(s->dev);
+			kfree(s);
+		}
+	}
+}
+
+/* Delete @root's record; @root itself stays.  A delete that fails may already
+ * have unlinked the record: del_failed keeps new SAs off it until a later
+ * delete succeeds. */
+static int fdo_xfrm_oh_natt_unprogram_locked(struct fdo_xfrm_oh_natt_root *root)
+{
+	struct fman *fm = fdo_hw_get_fman();
+	int rc = 0;
+
+	if (root->fe_token)
+		rc = fm ? fman_pcd_fe_flow_del_identified(fm, STEER_OH_PORT,
+							  root->fe_key,
+							  sizeof(root->fe_key),
+							  FMAN_PCD_FE_OWNER_FDO,
+							  root->fe_token) : -ENODEV;
+	if (rc && rc != -ENOENT && rc != -ESTALE) {
+		root->del_failed = true;
+		return rc;
+	}
+	root->fe_token = 0;
+	root->mtu = 0;
+	fdo_xfrm_oh_natt_settled_locked(root);
+	return 0;
+}
+
 static int fdo_xfrm_oh_natt_program_root_locked(struct fdo_xfrm_oh_natt_root *root,
 						unsigned int wan_mtu)
 {
@@ -1317,10 +1497,12 @@ static int fdo_xfrm_oh_natt_program_root_locked(struct fdo_xfrm_oh_natt_root *ro
 		}
 		root->fe_token = 0;
 		root->mtu = 0;
+		fdo_xfrm_oh_natt_settled_locked(root);
 		return ret;
 	}
 	root->fe_token = tok;
 	root->mtu = wan_mtu;
+	fdo_xfrm_oh_natt_settled_locked(root);
 	return 0;
 }
 
@@ -1336,6 +1518,11 @@ static int fdo_xfrm_oh_natt_add_locked(struct fdo_xfrm_sa *sa,
 	root = fdo_xfrm_oh_natt_find_locked(sa->wan_port, sa->family,
 					    sa->saddr6, sa->daddr6,
 					    sa->sport, sa->dport);
+	if (root && root->del_failed) {
+		ret = fdo_xfrm_oh_natt_unprogram_locked(root);
+		if (ret)
+			return ret;
+	}
 	if (!root) {
 		root = kzalloc(sizeof(*root), GFP_KERNEL);
 		if (!root)
@@ -1379,24 +1566,11 @@ static int fdo_xfrm_oh_natt_add_locked(struct fdo_xfrm_sa *sa,
 				if (frc) {
 					mutex_lock(&fdo_xfrm_esp_lock);
 					if (--root->refcnt == 0) {
-						if (root->fe_token) {
-							struct fman *fm = fdo_hw_get_fman();
-							int drc = fm ? fman_pcd_fe_flow_del_identified(
-									fm, STEER_OH_PORT,
-									root->fe_key,
-									sizeof(root->fe_key),
-									FMAN_PCD_FE_OWNER_FDO,
-									root->fe_token) : -ENODEV;
+						int drc = fdo_xfrm_oh_natt_unprogram_locked(root);
 
-							if (drc == 0 || drc == -ENOENT ||
-							    drc == -ESTALE) {
-								root->fe_token = 0;
-								root->mtu = 0;
-							} else {
-								fdo_pr_warn("IPsec: O/H 0x05 NAT-T unwind delete failed (%d)\n",
-									    drc);
-							}
-						}
+						if (drc)
+							fdo_pr_warn("IPsec: O/H 0x05 NAT-T unwind delete failed (%d)\n",
+								    drc);
 						if (!root->fe_token) {
 							list_del(&root->list);
 							kfree(root);
@@ -1425,24 +1599,11 @@ static int fdo_xfrm_oh_natt_add_locked(struct fdo_xfrm_sa *sa,
 			ret = fdo_xfrm_oh_natt_program_root_locked(root, wan_mtu);
 			if (ret) {
 				if (--root->refcnt == 0) {
-					if (root->fe_token) {
-						struct fman *fm = fdo_hw_get_fman();
-						int drc = fm ? fman_pcd_fe_flow_del_identified(
-								fm, STEER_OH_PORT,
-								root->fe_key,
-								sizeof(root->fe_key),
-								FMAN_PCD_FE_OWNER_FDO,
-								root->fe_token) : -ENODEV;
+					int drc = fdo_xfrm_oh_natt_unprogram_locked(root);
 
-						if (drc == 0 || drc == -ENOENT ||
-						    drc == -ESTALE) {
-							root->fe_token = 0;
-							root->mtu = 0;
-						} else {
-							fdo_pr_warn("IPsec: O/H 0x05 NAT-T unwind delete failed (%d)\n",
-								    drc);
-						}
-					}
+					if (drc)
+						fdo_pr_warn("IPsec: O/H 0x05 NAT-T unwind delete failed (%d)\n",
+							    drc);
 					if (!root->fe_token) {
 						list_del(&root->list);
 						kfree(root);
@@ -1512,20 +1673,13 @@ static int fdo_xfrm_del_oh_esp_record(struct fdo_xfrm_sa *sa)
 				sa->oh_natt_root = NULL;
 				root->refcnt--;
 			} else {
-				if (root->fe_token)
-					rc = fm ? fman_pcd_fe_flow_del_identified(
-							fm, STEER_OH_PORT,
-							root->fe_key,
-							sizeof(root->fe_key),
-							FMAN_PCD_FE_OWNER_FDO,
-							root->fe_token) : -ENODEV;
-				if (rc == 0 || rc == -ENOENT || rc == -ESTALE) {
+				rc = fdo_xfrm_oh_natt_unprogram_locked(root);
+				if (!rc) {
 					list_del_init(&sa->oh_natt_node);
 					sa->oh_natt_root = NULL;
 					root->refcnt = 0;
 					list_del(&root->list);
 					kfree(root);
-					rc = 0;
 				}
 			}
 		}
@@ -1625,6 +1779,27 @@ static int fdo_xfrm_oh_esp_program_locked(struct fdo_xfrm_sa *sa,
 	return 0;
 }
 
+static int fdo_xfrm_in_natt_del_locked(struct fdo_xfrm_sa *sa);
+
+/* A failed delete may already have unlinked the FMan record, so a new record
+ * would hand out a slot of @root that its old SA still owns.  Complete such
+ * deletes first; may free @root. */
+static int fdo_xfrm_in_natt_settle_locked(struct fdo_xfrm_in_natt_root *root)
+{
+	struct fdo_xfrm_sa *old, *tmp;
+
+	list_for_each_entry_safe(old, tmp, &fdo_xfrm_esp_sas, esp_list) {
+		int rc;
+
+		if (old->in_natt_root != root || !old->natt_del_failed)
+			continue;
+		rc = fdo_xfrm_in_natt_del_locked(old);
+		if (rc)
+			return rc;
+	}
+	return 0;
+}
+
 static int fdo_xfrm_in_natt_add_locked(struct fdo_xfrm_sa *sa)
 {
 	struct fman *fm = fdo_hw_get_fman();
@@ -1634,6 +1809,20 @@ static int fdo_xfrm_in_natt_add_locked(struct fdo_xfrm_sa *sa)
 	u8 slot = 0;
 	int ret;
 
+	/* First, or an SA whose delete failed blocks its own SPI. */
+	root = fdo_xfrm_in_natt_find_locked(sa->wan_port, sa->natt_in_table_idx,
+					    sa->family, sa->saddr6, sa->daddr6,
+					    sa->sport, sa->dport);
+	if (root) {
+		ret = fdo_xfrm_in_natt_settle_locked(root);
+		if (ret)
+			return ret;
+		root = fdo_xfrm_in_natt_find_locked(sa->wan_port,
+						    sa->natt_in_table_idx,
+						    sa->family, sa->saddr6,
+						    sa->daddr6, sa->sport,
+						    sa->dport);
+	}
 	list_for_each_entry(dup, &fdo_xfrm_esp_sas, esp_list) {
 		if (dup->wan_port == sa->wan_port && dup->natt &&
 		    dup->natt_in_table_idx == sa->natt_in_table_idx &&
@@ -1649,9 +1838,6 @@ static int fdo_xfrm_in_natt_add_locked(struct fdo_xfrm_sa *sa)
 	if (!fm || !caam_esp_sa_fqid(sa->sec))
 		return -ENODEV;
 
-	root = fdo_xfrm_in_natt_find_locked(sa->wan_port, sa->natt_in_table_idx,
-					    sa->family, sa->saddr6, sa->daddr6,
-					    sa->sport, sa->dport);
 	if (!root) {
 		u64 tok = fman_pcd_fe_alloc_token();
 
@@ -1718,12 +1904,19 @@ static int fdo_xfrm_in_natt_del_locked(struct fdo_xfrm_sa *sa)
 		spin_unlock_bh(&fdo_xfrm_lock);
 		sa->esp_fe_token = 0;
 		sa->in_natt_root = NULL;
+		sa->natt_del_failed = false;
 		root->used_mask &= ~BIT(sa->natt_in_slot);
 		if (!root->used_mask) {
 			list_del(&root->list);
 			kfree(root);
 		}
+		if (sa->in_release_deferred) {
+			sa->in_release_deferred = false;
+			queue_work(fdo_walk_wq, &sa->work);
+		}
 		rc = 0;
+	} else {
+		sa->natt_del_failed = true;
 	}
 	return rc;
 }
@@ -1905,14 +2098,8 @@ static int fdo_xfrm_port_quiesce_scope(u8 hw_port_id, bool include_outbound)
 
 			if (root->wan_port != hw_port_id || !root->fe_token)
 				continue;
-			drc = fm ? fman_pcd_fe_flow_del_identified(fm, STEER_OH_PORT,
-								   root->fe_key,
-								   sizeof(root->fe_key),
-								   FMAN_PCD_FE_OWNER_FDO,
-								   root->fe_token) : -ENODEV;
-			if (drc == 0 || drc == -ENOENT || drc == -ESTALE) {
-				root->fe_token = 0;
-				root->mtu = 0;
+			drc = fdo_xfrm_oh_natt_unprogram_locked(root);
+			if (!drc) {
 				if (!root->refcnt) {
 					list_del(&root->list);
 					kfree(root);
@@ -1934,6 +2121,7 @@ int fdo_xfrm_port_quiesce(u8 hw_port_id)
 static void fdo_xfrm_policy_changed_cb(void)
 {
 	(void)fdo_flow_xfrm_flush_all(true);
+	fdo_mc_recheck();
 }
 
 static void fdo_xfrm_sa_release(struct work_struct *work)
@@ -1947,9 +2135,17 @@ static void fdo_xfrm_sa_release(struct work_struct *work)
 		/* Step 1: withdraw WAN G4 ESP class record (stop WAN -> TO_SEC). */
 		ret = fdo_xfrm_del_esp_record(sa);
 		if (ret) {
-			fdo_pr_warn("IPsec: WAN ESP record delete failed (%d), retaining SA/tag %u\n",
-				    ret, sa->vlan_tag);
-			return;
+			mutex_lock(&fdo_xfrm_esp_lock);
+			if (sa->natt && sa->natt_del_failed)
+				sa->in_release_deferred = true;
+			else if (sa->natt && !sa->esp_fe_token)
+				ret = 0;
+			mutex_unlock(&fdo_xfrm_esp_lock);
+			if (ret) {
+				fdo_pr_warn("IPsec: WAN ESP record delete failed (%d), retaining SA/tag %u\n",
+					    ret, sa->vlan_tag);
+				return;
+			}
 		}
 		/* Step 2: flush all O/H 0x05 flows (including pending & orphan check). */
 		for (i = 0; (ret = fdo_flow_xfrm_flush_all(false)) && i < 10; i++)
@@ -2005,13 +2201,35 @@ static void fdo_xfrm_sa_release(struct work_struct *work)
 		fdo_pr_warn("IPsec: outbound SEC teardown failed (%d), retaining SA/O/H record\n", ret);
 		return;
 	}
+	sa->sec = NULL;
 	if (sa->out_steered) {
 		msleep(20);
 		synchronize_net();
 		ret = fdo_xfrm_del_oh_esp_record(sa);
 		if (ret) {
-			fdo_pr_warn("IPsec: O/H 0x05 outbound ESP delete failed (%d), retaining SA\n", ret);
-			return;
+			bool settled = false;
+
+			mutex_lock(&fdo_xfrm_esp_lock);
+			if (sa->natt && sa->oh_natt_root) {
+				struct fdo_xfrm_oh_natt_root *root = sa->oh_natt_root;
+
+				if (root->del_failed) {
+					sa->oh_release_deferred = true;
+				} else {
+					list_del_init(&sa->oh_natt_node);
+					sa->oh_natt_root = NULL;
+					if (!--root->refcnt && !root->fe_token) {
+						list_del(&root->list);
+						kfree(root);
+					}
+					settled = true;
+				}
+			}
+			mutex_unlock(&fdo_xfrm_esp_lock);
+			if (!settled) {
+				fdo_pr_warn("IPsec: O/H 0x05 outbound ESP delete failed (%d), retaining SA\n", ret);
+				return;
+			}
 		}
 		if (sa->dev)
 			dev_put(sa->dev);
@@ -2038,6 +2256,7 @@ static int fdo_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 	struct fdo_xfrm_sa *sa;
 	int ret;
 	u8 port, fam_bit;
+	bool tunnel_steer;
 
 	/* A placeholder while the key manager negotiates: no keys yet. */
 	if (x->xso.flags & XFRM_DEV_OFFLOAD_FLAG_ACQ)
@@ -2092,12 +2311,16 @@ static int fdo_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 	sa->spi = p.spi;
 	sa->if_id = x->if_id;
 	sa->pcpu_num = x->pcpu_num;
-	if (p.encap && fdo_ipsec_steer) {
+	/* Steering builds tunnel frames, and FMan has no per-frame DPOVRD:
+	 * transport SAs run on the CPU path only.
+	 */
+	tunnel_steer = fdo_ipsec_steer && x->props.mode == XFRM_MODE_TUNNEL;
+	if (p.encap && tunnel_steer) {
 		ret = fdo_steer_params(x, dev, port, sa, &p);
 		if (ret)
 			fdo_pr_info("IPsec: SA 0x%08x is not steered (%d), CPUs handle its packets\n",
 				    be32_to_cpu(x->id.spi), ret);
-	} else if (!p.encap && fdo_ipsec_steer) {
+	} else if (!p.encap && tunnel_steer) {
 		ret = fdo_steer_in_prepare(x, dev, port, sa, &p);
 		if (ret) {
 			if (sa->to_cp_retained) {
@@ -2245,7 +2468,7 @@ static void fdo_xfrm_state_delete(struct net_device *dev, struct xfrm_state *x)
 	spin_lock_bh(&fdo_xfrm_lock);
 	list_del(&sa->list);
 	spin_unlock_bh(&fdo_xfrm_lock);
-	queue_work(system_unbound_wq, &sa->work);
+	queue_work(fdo_walk_wq, &sa->work);
 }
 
 /* Both run under rcu_read_lock(). */
@@ -2321,7 +2544,7 @@ static void fdo_xfrm_advance_esn(struct xfrm_state *x)
 static void fdo_xfrm_state_update_stats(struct xfrm_state *x)
 {
 	struct fdo_xfrm_sa *sa;
-	bool encap;
+	bool encap, in_steered;
 	u64 seq;
 
 	rcu_read_lock();
@@ -2331,8 +2554,15 @@ static void fdo_xfrm_state_update_stats(struct xfrm_state *x)
 		return;
 	}
 	encap = sa->encap;
+	in_steered = sa->in_steered;
 	seq = caam_esp_sa_seq(sa->sec);
 	rcu_read_unlock();
+
+	/* CPU-submitted inbound SAs (unsteered tunnel and transport mode) run
+	 * xfrm_replay_advance() on completion; writing seq without shifting the
+	 * replay bitmap drops valid packets in xfrm_replay_recheck(). */
+	if (!encap && !in_steered)
+		return;
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(7, 4, 0)
 	if (!spin_trylock_bh(&x->lock))
@@ -2504,25 +2734,15 @@ static int fdo_xfrm_netdev_event(struct notifier_block *nb, unsigned long event,
 				}
 			}
 			list_for_each_entry_safe(root, rtmp, &fdo_xfrm_oh_natt_roots, list) {
-				struct fman *fm = fdo_hw_get_fman();
-
 				if (root->wan_port != port || !root->fe_token)
 					continue;
-				if (oob) {
-					int drc = fm ? fman_pcd_fe_flow_del_identified(
-							fm, STEER_OH_PORT, root->fe_key,
-							sizeof(root->fe_key),
-							FMAN_PCD_FE_OWNER_FDO,
-							root->fe_token) : -ENODEV;
-					if (drc == 0 || drc == -ENOENT || drc == -ESTALE) {
-						root->fe_token = 0;
-						root->mtu = 0;
-						if (!root->refcnt) {
-							list_del(&root->list);
-							kfree(root);
-						}
-					}
-				} else {
+				if ((oob || root->del_failed) &&
+				    fdo_xfrm_oh_natt_unprogram_locked(root))
+					continue;
+				if (!root->refcnt) {
+					list_del(&root->list);
+					kfree(root);
+				} else if (!oob) {
 					int urc = fdo_xfrm_oh_natt_program_root_locked(root, new_mtu);
 
 					if (urc) {
@@ -2559,13 +2779,29 @@ static int fdo_xfrm_netdev_event(struct notifier_block *nb, unsigned long event,
 			list_for_each_entry_safe(root, rtmp, &fdo_xfrm_oh_natt_roots, list) {
 				int urc;
 
-				if (root->wan_port != port || !root->fe_token ||
-				    !root->refcnt)
+				if (root->wan_port != port || !root->fe_token)
 					continue;
+				if (root->del_failed &&
+				    fdo_xfrm_oh_natt_unprogram_locked(root))
+					continue;
+				if (!root->refcnt) {
+					list_del(&root->list);
+					kfree(root);
+					continue;
+				}
 				urc = fdo_xfrm_oh_natt_program_root_locked(root, new_mtu);
-				if (urc)
+				if (urc) {
 					fdo_pr_warn("IPsec: O/H 0x05 NAT-T MTU update to %u failed (%d); CPU path active\n",
 						    new_mtu, urc);
+				} else {
+					list_for_each_entry(sa, &root->sas, oh_natt_node) {
+						if (!rcu_access_pointer(sa->x))
+							continue;
+						spin_lock_bh(&fdo_xfrm_lock);
+						WRITE_ONCE(sa->out_esp_record_live, true);
+						spin_unlock_bh(&fdo_xfrm_lock);
+					}
+				}
 			}
 			mutex_unlock(&fdo_xfrm_esp_lock);
 			(void)fdo_flow_xfrm_flush_outbound();
@@ -2608,6 +2844,8 @@ void fdo_xfrm_attach(void)
 
 	if (!fdo_ipsec)
 		return;
+	if (fdo_ipsec_transport && !FDO_CAAM_ESP_TRANSPORT)
+		fdo_pr_warn("IPsec: ipsec_transport=1 ignored, this kernel's CAAM ESP runs tunnel mode only\n");
 	rtnl_lock();
 	for_each_netdev(&init_net, dev) {
 		if (dev->xfrmdev_ops || fdo_hw_dev_port(dev, &port) ||

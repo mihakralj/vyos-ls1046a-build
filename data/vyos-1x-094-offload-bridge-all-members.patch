@@ -1,0 +1,173 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS maintainers <maintainers@vyos.io>
+Subject: [PATCH] offload: offload a bridge only if every member is offloaded
+
+Offload follows the physical port: a VLAN inherits it, a bridge has it only
+when all its members do. The auto flowtable still admitted routed flows of
+an offloaded member of a partly offloaded bridge. Keep flows through such a
+bridge, and through what is stacked on it, out of the auto flowtable, and
+rebuild the ruleset when bridge or bond members change.
+---
+diff --git a/data/templates/firewall/nftables-offload.j2 b/data/templates/firewall/nftables-offload.j2
+index e85f9e906..861929fbf 100644
+--- a/data/templates/firewall/nftables-offload.j2
++++ b/data/templates/firewall/nftables-offload.j2
+@@ -11,8 +11,10 @@
+ {# LS1046A FDO (G1): auto flowtable for `interfaces ethernet ethN offload
+    ipv4|ipv6` ports that no user flowtable covers. The chain hooks forward
+    AFTER the filter chains (priority 10), so it only sees packets the
+-   firewall accepted; ALG control sessions stay in software. #}
+-{% macro fdo_auto(devices, min_packets=0) %}
++   firewall accepted; ALG control sessions stay in software, and so does
++   everything through a bridge with a member that is not offloaded. In a VRF
++   the forward hook sees the VRF as iifname and the interface as sdifname. #}
++{% macro fdo_auto(devices, min_packets=0, software_uppers=[]) %}
+     flowtable VYOS_FLOWTABLE_FDO_AUTO {
+         hook ingress priority 0; devices = { {{ devices | join(', ') }} };
+         flags offload;
+@@ -22,6 +24,12 @@
+     chain VYOS_FDO_AUTO_FORWARD {
+         type filter hook forward priority 10; policy accept;
+         ct state != established return
++{%     for ifname in software_uppers %}
++{%         for key in ['iifname', 'oifname', 'meta sdifname'] %}
++        {{ key }} "{{ ifname }}" return
++        {{ key }} "{{ ifname }}.*" return
++{%         endfor %}
++{%     endfor %}
+         meta l4proto tcp ct original proto-dst { 21, 1723, 5060, 5061 } return
+         meta l4proto udp ct original proto-dst { 5060, 5061 } return
+         meta l4proto { tcp, udp } {{ 'ct packets >= ' ~ min_packets ~ ' ' if min_packets else '' }}counter flow add @VYOS_FLOWTABLE_FDO_AUTO
+diff --git a/data/templates/firewall/nftables.j2 b/data/templates/firewall/nftables.j2
+index d18d15d25..e19e16c47 100755
+--- a/data/templates/firewall/nftables.j2
++++ b/data/templates/firewall/nftables.j2
+@@ -230,7 +230,7 @@ table ip vyos_filter {
+     }
+ {% endif %}
+ {% if fdo_auto_flowtable.ipv4 is vyos_defined %}
+-{{ offload_tmpl.fdo_auto(fdo_auto_flowtable.ipv4, fdo_offload_min_packets) }}
++{{ offload_tmpl.fdo_auto(fdo_auto_flowtable.ipv4, fdo_offload_min_packets, fdo_software_uppers.ipv4) }}
+ {% endif %}
+ }
+ 
+@@ -429,7 +429,7 @@ table ip6 vyos_filter {
+     }
+ {% endif %}
+ {% if fdo_auto_flowtable.ipv6 is vyos_defined %}
+-{{ offload_tmpl.fdo_auto(fdo_auto_flowtable.ipv6, fdo_offload_min_packets) }}
++{{ offload_tmpl.fdo_auto(fdo_auto_flowtable.ipv6, fdo_offload_min_packets, fdo_software_uppers.ipv6) }}
+ {% endif %}
+ }
+ 
+diff --git a/src/conf_mode/firewall.py b/src/conf_mode/firewall.py
+index ca7823945..99397227e 100644
+--- a/src/conf_mode/firewall.py
++++ b/src/conf_mode/firewall.py
+@@ -20,6 +20,7 @@ from glob import glob
+ from sys import exit
+ from vyos.fdo_inspection_guard import (
+     get_lower_topology,
++    get_software_uppers,
+     verify_queue_offload_guard,
+     verify_suricata_offload_guard,
+ )
+@@ -239,6 +240,13 @@ def get_config(config=None):
+         no_tag_node_value_mangle=True,
+     ) or {}
+     firewall['_g7_bridges'] = get_lower_topology(conf)
++    # A bridge is offloaded only if all its members are.
++    firewall['fdo_software_uppers'] = {
++        family: get_software_uppers(
++            family, firewall['_g7_ethernet'], firewall['_g7_bridges'], ports
++        )
++        for family, ports in firewall['fdo_auto_flowtable'].items()
++    }
+ 
+     return firewall
+ 
+diff --git a/src/conf_mode/interfaces_bonding.py b/src/conf_mode/interfaces_bonding.py
+index aea0bc83b..80a4adc62 100644
+--- a/src/conf_mode/interfaces_bonding.py
++++ b/src/conf_mode/interfaces_bonding.py
+@@ -15,6 +15,7 @@
+ from sys import exit
+ 
+ from vyos.config import Config
++from vyos.fdo_inspection_guard import get_guard_config
+ from vyos.configdict import get_interface_dict
+ from vyos.configdict import is_node_changed
+ from vyos.configdict import is_vrf_changed
+@@ -164,6 +165,15 @@ def get_config(config=None):
+     if 'static_arp' in bond:
+         set_dependents('static_arp', conf)
+ 
++    # firewall.py keeps a bridge with a non-offloaded member out of the auto
++    # hardware flowtable.
++    if is_node_changed(conf, base + [ifname, 'member', 'interface']) and any(
++        'offload' in (port or {}) for port in get_guard_config(
++            conf, ['interfaces', 'ethernet']).values()
++    ):
++        bond['fdo_member_changed'] = {}
++        set_dependents('firewall', conf)
++
+     # Check vrf membership, to ensure firewall is updated
+     if is_vrf_changed(conf, ifname):
+         bond.update({'vrf_changed': {}})
+@@ -295,6 +305,7 @@ def apply(bond):
+         dict_search('member.interface_remove', bond)
+         or 'static_arp' in bond
+         or 'vrf_changed' in bond
++        or 'fdo_member_changed' in bond
+     ):
+         try:
+             call_dependents()
+diff --git a/src/conf_mode/interfaces_bridge.py b/src/conf_mode/interfaces_bridge.py
+index ace477635..f2e8e29bf 100644
+--- a/src/conf_mode/interfaces_bridge.py
++++ b/src/conf_mode/interfaces_bridge.py
+@@ -15,12 +15,14 @@
+ from sys import exit
+ 
+ from vyos.fdo_inspection_guard import (
++    get_guard_config,
+     get_lower_topology,
+     verify_queue_offload_guard,
+     verify_suricata_offload_guard,
+ )
+ from vyos.config import Config
+ from vyos.configdict import get_interface_dict
++from vyos.configdict import is_node_changed
+ from vyos.configdict import is_vrf_changed
+ from vyos.configdict import node_changed
+ from vyos.configdict import is_member
+@@ -138,6 +140,15 @@ def get_config(config=None):
+         bridge.update({'vrf_changed': {}})
+         set_dependents('firewall', conf)
+ 
++    # firewall.py keeps a bridge with a non-offloaded member out of the auto
++    # hardware flowtable.
++    if is_node_changed(conf, base + [ifname, 'member', 'interface']) and any(
++        'offload' in (port or {}) for port in get_guard_config(
++            conf, ['interfaces', 'ethernet']).values()
++    ):
++        bridge['fdo_member_changed'] = {}
++        set_dependents('firewall', conf)
++
+     bridge['vpp_ifaces'] = cli_ifaces_list(conf)
+ 
+     # G7 Track 0 (D8): snapshot Suricata, ethernet, bridge, and firewall state
+@@ -276,7 +287,12 @@ def apply(bridge):
+         if iface.startswith(('vxlan', 'wlan')) and interface_exists(iface)
+     ]
+ 
+-    if interfaces_need_update or 'static_arp' in bridge or 'vrf_changed' in bridge:
++    if (
++        interfaces_need_update
++        or 'static_arp' in bridge
++        or 'vrf_changed' in bridge
++        or 'fdo_member_changed' in bridge
++    ):
+         try:
+             call_dependents()
+         except ConfigError:

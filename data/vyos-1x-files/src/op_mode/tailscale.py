@@ -18,9 +18,8 @@ import getpass
 import subprocess
 import sys
 
-from tabulate import tabulate
-
 import vyos.opmode
+from tabulate import tabulate
 from vyos import tailscale
 
 BASE = ['vpn', 'tailscale']
@@ -80,10 +79,18 @@ def show_peers(raw: bool):
 
 
 def restart():
-    _settings()
+    settings = _settings()
+    if tailscale._masked(tailscale._run) or not tailscale.ENV_FILE.is_file():
+        try:
+            tailscale.apply(settings)
+        except tailscale.ConfigError as error:
+            raise vyos.opmode.InternalError(str(error)) from error
+        return
     subprocess.run([tailscale.SYSTEMCTL, 'restart', tailscale.UNIT], check=True)
     if tailscale.wait_ready() is None:
         raise vyos.opmode.InternalError('tailscaled did not become ready')
+    tailscale._run([tailscale.TAILSCALE, f'--socket={tailscale.SOCKET}', 'set',
+                    *tailscale.set_args(settings)])
 
 
 def execute_login(auth_key: bool):

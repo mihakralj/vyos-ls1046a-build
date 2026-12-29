@@ -95,12 +95,17 @@ jobs:
         run: |
           mkdir -p work/scan
           gitleaks_ver="8.24.2"
+          gitleaks_sha256="fa0500f6b7e41d28791ebc680f5dd9899cd42b58629218a5f041efa899151a8e"
+          tmp_gl="$(mktemp -d)"
           curl --proto '=https' --tlsv1.2 -fsSL \
             "https://github.com/gitleaks/gitleaks/releases/download/v${gitleaks_ver}/gitleaks_${gitleaks_ver}_linux_x64.tar.gz" \
-            | tar -xz -C /usr/local/bin gitleaks
+            -o "${tmp_gl}/gitleaks.tar.gz"
+          echo "${gitleaks_sha256}  ${tmp_gl}/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "${tmp_gl}/gitleaks.tar.gz" -C /usr/local/bin gitleaks
+          rm -rf "${tmp_gl}"
+          rc=0
           gitleaks detect --no-git --redact --config .gitleaks.toml \
-            --report-format sarif --report-path work/scan/gitleaks.sarif
-          rc=$?
+            --report-format sarif --report-path work/scan/gitleaks.sarif || rc=$?
           if [[ -f work/scan/gitleaks.sarif ]]; then
             # Gitleaks can emit endColumn=0 on multiline matches, which GitHub Code Scanning rejects.
             jq '(.runs[]?.results[]?.locations[]?.physicalLocation?.region? // empty) |= (if (.endColumn? != null and .endColumn < 1) then .endColumn = 1 else . end)' \
@@ -139,20 +144,22 @@ jobs:
           mkdir -p work/scan
           python3 -m venv /tmp/semgrep-venv
           /tmp/semgrep-venv/bin/pip install --quiet --no-deps --require-hashes -r .github/requirements/verify-tools.txt
+          rc=0
           if [[ -n "${SEMGREP_APP_TOKEN}" ]]; then
-            /tmp/semgrep-venv/bin/semgrep ci --sarif --output work/scan/semgrep-ci.sarif
+            /tmp/semgrep-venv/bin/semgrep ci --sarif --output work/scan/semgrep-ci.sarif || rc=$?
           else
             /tmp/semgrep-venv/bin/semgrep scan \
               --config p/github-actions \
               --config p/owasp-top-ten \
               --sarif --output work/scan/semgrep-ci.sarif \
-              --error
+              --error || rc=$?
           fi
           if [[ -f work/scan/semgrep-ci.sarif ]]; then
             jq '.runs[].results |= map(select((.suppressions // []) | length == 0))' \
               work/scan/semgrep-ci.sarif > work/scan/semgrep-ci.sarif.tmp
             mv work/scan/semgrep-ci.sarif.tmp work/scan/semgrep-ci.sarif
           fi
+          exit "$rc"
 
       - name: Upload Semgrep Cloud/Security SARIF
         if: always() && hashFiles('work/scan/semgrep-ci.sarif') != ''
@@ -321,7 +328,7 @@ jobs:
             rm -rf "$GITHUB_WORKSPACE/.git/hooks" 2>/dev/null || true
           fi
 
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           lfs: true
@@ -364,6 +371,7 @@ jobs:
         env:
           COVERAGE_FILE: ${{ github.workspace }}/work/verify-report/.coverage
           HOST_C_COVERAGE_DIR: ${{ github.workspace }}/work/verify-report
+          KERNEL_TREE: ${{ github.workspace }}/work/assembled/linux
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
         run: |
           venv=$(mktemp -d)
@@ -380,6 +388,8 @@ jobs:
             tests/test_system_acceleration_cli.py tests/test_capability_schema.py tests/test_crypto_inventory.py \
             tests/test_iso_manifest_inputs.py tests/xdp_rxcap_cli.py \
             tests/test_f350_f351_w3_x3.py tests/fdo_align.py tests/fdo_vlan_egress.py \
+            tests/test_f344_sec_policer.py::test_plcr_destroy_all_retains_uncertain_profiles \
+            tests/test_f352_punt_plcr.py::test_fman_release_lifecycle_invariant_is_applied \
             tests/fdo_hw_disengage.py tests/fdo_telemetry.py tests/test_hardware_diagnostics.py \
             tests/test_mcp_error_handling.py tests/test_ci_sonar_gate.py tests/test_ci_sonar_badges.py \
             tests/test_ci_coderabbit_install.py tests/test_ci_coderabbit_review.py \
@@ -479,7 +489,7 @@ jobs:
       copilot-requests: write
       security-events: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |

@@ -13,8 +13,6 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
 
-#define KERNEL_VERSION(a, b, c) (((a) << 16) | ((b) << 8) | (c))
-#define LINUX_VERSION_CODE KERNEL_VERSION(7, 4, 0)
 #define ETH_ALEN 6
 #define ETH_P_IP 0x0800
 #define ETH_P_IPV6 0x86dd
@@ -37,6 +35,13 @@ typedef uint64_t u64;
 #define FDO_VLANF_PUSH 2
 #define FDO_VLANF_PPPOE_STRIP 4
 #define FDO_VLANF_PPPOE_INSERT 8
+#define FDO_VLANF_PUSH2 16
+#define FDO_VLANF_HW_MASK 15
+#define FDO_IPSEC_OH_PORT 0x05
+#define FDO_IPSEC_MIN_MTU 576
+#define FMAN_PCD_VLANF_FRAG_DISABLE 0x10
+#define FDO_FALLBACK_UNSUPPORTED_ACTION 0
+#define FDO_MAX_BOND_PEERS 4
 #define ARPHRD_PPP 512
 #define NETREG_REGISTERED 1
 #define NETREG_UNREGISTERING 2
@@ -50,24 +55,11 @@ typedef uint64_t u64;
 #define fdo_pr_warn(...) ((void)0)
 #define fdo_pr_dbg(...) ((void)0)
 
-static int init_net;
-
 struct net_device {
-	const int *net;
 	int ifindex, type, reg_state;
 	u8 port;
 	bool running;
 	u8 dev_addr[ETH_ALEN] __aligned(2);
-};
-
-struct dst_entry {
-	const struct net_device *dev;
-};
-
-struct net_device_path_ctx {
-	const struct net_device *dev;
-	u8 daddr[ETH_ALEN];
-	u16 ether_type;
 };
 
 enum net_device_path_type {
@@ -97,22 +89,27 @@ struct fdo_flow_key {
 	u8 nat_src_ip[16], nat_dst_ip[16];
 	u32 nh_ifindex;
 	u8 nh_ip[16];
+	u8 nh_family;
+	u8 tnl_type, tnl_hdr_len, tnl_hdr[40];
 	u16 nat_sport, nat_dport, egress_mtu, vlan_ingress_vid;
-	u16 vlan_push_tci, vlan_push_tpid, pppoe_push_sid;
+	u16 vlan_push_tci, vlan_push_tpid, vlan_push_tci2, vlan_push_tpid2;
+	u16 pppoe_push_sid, in_xfrm_tag;
 	struct fdo_pppoe_info pppoe_session;
 	u64 pppoe_session_epoch;
 	u32 ceetm_classid;
-	u64 xfrm_id;
+	u64 xfrm_id, in_xfrm_id, xfrm_policy_epoch;
 	int oif_phys_ifindex;
+	u8 n_bond_peers;
+	u8 bond_peer_pids[FDO_MAX_BOND_PEERS];
+	u8 bond_peer_tidx[FDO_MAX_BOND_PEERS];
 } __attribute__((packed));
 
 struct flow_offload_tuple {
 	int dir, iifidx, xmit_type;
 	u8 encap_num, in_vlan_ingress;
 	struct { u16 proto, id; } encap[NF_FLOW_TABLE_ENCAP_MAX];
-	const struct dst_entry *dst_cache;
 	struct {
-		u32 ifidx;
+		int ifidx, hw_ifidx;
 		u8 h_dest[ETH_ALEN] __aligned(2);
 		u8 h_source[ETH_ALEN] __aligned(2);
 	} out;
@@ -129,10 +126,12 @@ struct fman_pcd_fe_flow_action {
 	u8 next_hop_mac[ETH_ALEN], egress_mac[ETH_ALEN];
 	u8 nat_flags, nat_sip[16], nat_dip[16], vlan_flags;
 	u16 eth_type, egress_mtu, nat_sport, nat_dport;
-	u16 vlan_ingress_vid, vlan_push_tci, vlan_push_tpid, pppoe_sid;
+	u16 vlan_ingress_vid, vlan_push_tci, vlan_push_tpid, vlan_push_tci2;
+	u16 vlan_push_tpid2, pppoe_sid, sec_plcr_pp_no;
 	u32 enq_off, tx_fqid;
 	u64 owner_token;
-	bool dscp_fq_map;
+	bool dscp_fq_map, dscp_pcp_map, sec_police;
+	u8 dscp_pcp_port;
 };
 
 enum fdo_hw_dir { FDO_HW_DIR_FWD };
@@ -142,11 +141,9 @@ struct fdo_flow { u64 fe_token; bool hw_backed; };
 static const u8 source_mac[ETH_ALEN] __aligned(2) = { 2, 0, 0, 0, 0, 7 };
 static const u8 peer_mac[ETH_ALEN] __aligned(2) = { 2, 0, 0, 0, 0, 9 };
 static struct net_device session_dev = {
-	.net = &init_net,
 	.ifindex = 12, .type = ARPHRD_PPP, .reg_state = NETREG_REGISTERED,
 	.running = true,
 };
-static const struct dst_entry session_dst = { .dev = &session_dev };
 static struct net_device physical_dev = {
 	.ifindex = 7, .port = 0x11, .reg_state = NETREG_REGISTERED,
 	.running = true, .dev_addr = { 2, 0, 0, 0, 0, 7 },
@@ -163,10 +160,11 @@ static struct net_device_path_stack live_path;
 static bool path_live = true, pppoe_enabled = true, sessions_usable = true;
 static bool session_port_enabled = true, fdo_ipv6_hw_frag = true;
 static bool fdo_vlan_push_only = true, sw_live, model_error;
+static bool fdo_qinq_offload, fdo_dscp_pcp_offload;
 static u8 session_family = FDO_FAM_V4;
 static u64 session_epoch = 4;
 static unsigned int publications, withdrawals, dev_refs, rcu_depth;
-static int fdo_flow_lifecycle_lock;
+static int init_net, fdo_flow_lifecycle_lock;
 static struct fman fm;
 static struct fdo_hw_pcd hardware;
 static struct fdo_flow current_flow;
@@ -192,15 +190,6 @@ static bool is_zero_ether_addr(const u8 *addr)
 static void rcu_read_lock(void) { rcu_depth++; }
 static void rcu_read_unlock(void) { rcu_depth--; }
 static bool netif_running(const struct net_device *dev) { return dev->running; }
-static const int *dev_net(const struct net_device *dev) { return dev->net; }
-static bool net_eq(const int *a, const int *b) { return a == b; }
-
-static const struct net_device *dst_dev_rcu(const struct dst_entry *dst)
-{
-	if (!rcu_depth)
-		model_error = true;
-	return dst->dev;
-}
 
 static struct net_device *dev_get_by_index_rcu(void *net, int ifindex)
 {
@@ -219,33 +208,28 @@ static struct net_device *dev_get_by_index(void *net, int ifindex)
 
 static void dev_put(struct net_device *dev) { dev_refs--; }
 
-static int dev_fill_forward_path(struct net_device_path_ctx *ctx,
+static int dev_fill_forward_path(const struct net_device *dev, const u8 *daddr,
 				 struct net_device_path_stack *stack)
 {
-	if (!rcu_depth || ctx->dev != &session_dev ||
-	    !is_zero_ether_addr(ctx->daddr) ||
-	    (ctx->ether_type != htons(ETH_P_IP) &&
-	     ctx->ether_type != htons(ETH_P_IPV6)))
+	if (!rcu_depth || dev != &session_dev || !is_zero_ether_addr(daddr))
 		model_error = true;
 	if (!path_live)
 		return -ENODEV;
 	*stack = live_path;
-	dev_refs += stack->num_paths;
 	return 0;
-}
-
-static void dev_fill_forward_path_release(struct net_device_path_stack *stack)
-{
-	if (!rcu_depth || dev_refs < (unsigned int)stack->num_paths) {
-		model_error = true;
-		return;
-	}
-	dev_refs -= stack->num_paths;
 }
 
 static bool fdo_pppoe_session_is_current(u64 epoch)
 {
 	return sessions_usable && epoch == session_epoch;
+}
+
+static int fdo_fe_flow_remove_one_retain(const struct fdo_flow_key *key,
+					u64 cookie, u64 fe_token,
+					const char *reason)
+{
+	(void)key; (void)cookie; (void)fe_token; (void)reason;
+	return 0;
 }
 
 static bool fdo_pppoe_sessions_usable(void) { return sessions_usable; }
@@ -263,6 +247,43 @@ static int fdo_dpaa_get_fman_port_id(struct net_device *dev, u8 *port)
 static bool fdo_hw_vlan_offload_armed_port(u8 port) { return true; }
 static bool fdo_hw_nat44_offload_armed(void) { return true; }
 static bool fdo_hw_nat66_offload_armed(void) { return true; }
+static u8 fdo_flow_hw_port(const struct fdo_flow_key *key)
+{
+	return key->in_xfrm_id ? FDO_IPSEC_OH_PORT : key->port_id;
+}
+static struct net_device *
+fdo_find_push_vlan_dev_rcu(struct net_device *base, const struct fdo_flow_key *key)
+{
+	(void)base; (void)key;
+	return NULL;
+}
+static bool fdo_vlan_port_dscp_pcp_homogeneous(const struct net_device *phys,
+					       const struct net_device *egress)
+{
+	(void)phys; (void)egress;
+	return true;
+}
+static void fdo_fallback_inc(int reason) { (void)reason; }
+static int fdo_dscp_pcp_decide(bool homogeneous, int port_state)
+{
+	(void)homogeneous;
+	return port_state;
+}
+static struct fman *fdo_hw_get_fman(void) { return &fm; }
+static int fman_pcd_dscp_pcp_port_state(struct fman *owner, u8 port)
+{
+	(void)owner; (void)port;
+	return 0;	/* no DSCP->PCP map owner */
+}
+static bool fdo_hw_sec_plcr_get(u8 *pp_no) { (void)pp_no; return false; }
+static u64 xfrm_fwd_policy_epoch(void) { return 1; }
+static bool fdo_xfrm_id_live(u64 id) { return true; }
+static bool fdo_xfrm_in_id_live(u64 id) { return true; }
+static int fdo_xfrm_in_flow_check(u64 id, u16 tag, u64 policy_epoch) { return 0; }
+static u8 fdo_flow_key_nh_family(const struct fdo_flow_key *key)
+{
+	return key->nh_family ? (u8)(key->nh_family - 1) : key->l3_proto;
+}
 static int fdo_hw_flow_family_ok(u8 port, const struct fdo_flow_key *key) { return 0; }
 static int fdo_hw_flow_publish_begin(const struct fdo_flow_key *key, unsigned long enq_off,
 				     struct fdo_hw_pcd **guard, struct fman **owner)
@@ -428,8 +449,8 @@ static void make_flow(struct flow_offload *flow, bool tagged)
 	out->dir = 0;
 	in->dir = 1;
 	out->xmit_type = FLOW_OFFLOAD_XMIT_DIRECT;
-	out->dst_cache = &session_dst;
-	out->out.ifidx = physical_dev.ifindex;
+	out->out.ifidx = session_dev.ifindex;
+	out->out.hw_ifidx = physical_dev.ifindex;
 	ether_addr_copy(out->out.h_dest, peer_mac);
 	ether_addr_copy(out->out.h_source, source_mac);
 	in->iifidx = physical_dev.ifindex;
@@ -467,17 +488,9 @@ static int test_cookie_and_snapshot(void)
 	key.pppoe_session = decap;
 	CHECK(!fdo_pppoe_path_current(&key));
 	flow.tuplehash[0].tuple.xmit_type = FLOW_OFFLOAD_XMIT_DIRECT;
-	flow.tuplehash[0].tuple.out.ifidx = other_dev.ifindex;
+	flow.tuplehash[0].tuple.out.hw_ifidx = other_dev.ifindex;
 	CHECK(fdo_flow_cookie_pppoe((unsigned long)&flow.tuplehash[1].tuple,
 				    &decap) == FDO_PPPOE_DECAP);
-	key.pppoe_session = decap;
-	CHECK(!fdo_pppoe_path_current(&key));
-
-	flow.tuplehash[0].tuple.out.ifidx = physical_dev.ifindex;
-	flow.tuplehash[0].tuple.dst_cache = NULL;
-	CHECK(fdo_flow_cookie_pppoe((unsigned long)&flow.tuplehash[1].tuple,
-				    &decap) == FDO_PPPOE_DECAP);
-	CHECK(!decap.session_ifindex);
 	key.pppoe_session = decap;
 	CHECK(!fdo_pppoe_path_current(&key));
 

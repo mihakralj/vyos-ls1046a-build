@@ -16,6 +16,9 @@ ok = True
 with open('bin/ci-setup-kernel.sh') as f:
     content = f.read()
 
+# A commented-out invocation does not run: it must not count as a reference.
+active = '\n'.join(line for line in content.splitlines() if not line.lstrip().startswith('#'))
+
 m = re.search(r'REPLACEMENT = SENTINEL \+ """(.*?)^"""', content, re.DOTALL|re.MULTILINE)
 if not m:
     print("ERROR: REPLACEMENT block not found"); sys.exit(1)
@@ -26,9 +29,7 @@ try:
 except Exception as e:
     print(f"ERROR: Python escape processing failed: {e}"); sys.exit(1)
 
-with open('_fixup_bash_check.sh', 'w') as f:
-    f.write('#!/bin/bash\n' + processed)
-r = subprocess.run(['bash', '-n', '_fixup_bash_check.sh'], capture_output=True, text=True)
+r = subprocess.run(['bash', '-n'], input=processed, capture_output=True, text=True)
 if r.returncode != 0:
     print(f"FAIL [1]: REPLACEMENT bash syntax:\n{r.stderr}")
     ok = False
@@ -51,7 +52,7 @@ else:
     print(f"OK [2]: {len(fixup_files)} fixup files pass py_compile")
 
 # ── 3. Referenced files exist ──────────────────────────────────────────────
-refs = re.findall(r'bin/kernel-fixups/(\S+\.py)', content)
+refs = re.findall(r'bin/kernel-fixups/(\S+\.py)', active)
 missing = []
 for ref in set(refs):
     if not (pathlib.Path('bin/kernel-fixups') / ref).exists():
@@ -68,7 +69,7 @@ with open('bin/kernel-fixups/manifest.json') as f:
 on_disk = set(f.name for f in pathlib.Path('bin/kernel-fixups').glob('*.py'))
 manifested = set(manifest['active'].keys())
 referenced = set(m.group(1) for m in re.finditer(
-    r'bin/kernel-fixups/(\S+\.py)', content))
+    r'bin/kernel-fixups/(\S+\.py)', active))
 
 zombie_disk = on_disk - manifested
 zombie_manifest = manifested - on_disk

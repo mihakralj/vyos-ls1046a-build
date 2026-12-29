@@ -115,6 +115,8 @@ struct dpaa_wgfp_tuple {
 #define DPAA_WGFP_FAM_V4	0x1
 #define DPAA_WGFP_FAM_V6	0x2
 typedef u8 (*dpaa_wgfp_family_fn)(struct net_device *dev);
+/* Does the device run a software qdisc or an egress filter? */
+typedef bool (*dpaa_wgfp_egress_soft_fn)(int ifindex);
 
 #if IS_ENABLED(CONFIG_FSL_DPAA_ETH)
 /* @fn runs under rcu_read_lock() and must not sleep; NULL unregisters and
@@ -122,6 +124,11 @@ typedef u8 (*dpaa_wgfp_family_fn)(struct net_device *dev);
 void dpaa_wgfp_set_family_policy(dpaa_wgfp_family_fn fn);
 /* Does @dev's port have offload for @family (AF_INET or AF_INET6)? */
 bool dpaa_wgfp_family_ok(struct net_device *dev, u8 family);
+/* Same rules for @fn as above. */
+void dpaa_wgfp_set_egress_policy(dpaa_wgfp_egress_soft_fn fn);
+/* Direct transmit skips the device's qdisc and egress filters: true keeps the
+ * frames on the stack.  Also true with no provider.  Any context. */
+bool dpaa_wgfp_egress_soft(int ifindex);
 /* True when @dev is a DPAA port whose ehash table is armed (ASK engaged). */
 bool dpaa_wgfp_port_ok(struct net_device *dev);
 /* Steer @t arriving on @in to a sink belonging to @in (so the dequeued frame
@@ -174,6 +181,8 @@ void dpaa_wgfp_drop(struct dpaa_wgfp_frame *f);
 #else
 static inline void dpaa_wgfp_set_family_policy(dpaa_wgfp_family_fn fn) { }
 static inline bool dpaa_wgfp_family_ok(struct net_device *dev, u8 family) { return false; }
+static inline void dpaa_wgfp_set_egress_policy(dpaa_wgfp_egress_soft_fn fn) { }
+static inline bool dpaa_wgfp_egress_soft(int ifindex) { return true; }
 static inline bool dpaa_wgfp_port_ok(struct net_device *dev) { return false; }
 static inline int dpaa_wgfp_flow_add(struct net_device *in,
 				     const struct dpaa_wgfp_tuple *t, u32 hash,

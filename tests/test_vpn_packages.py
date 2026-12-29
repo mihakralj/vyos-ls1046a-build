@@ -12,7 +12,7 @@ import pytest
 from _vpn_package_fixtures import ROOT, build_vpn_inputs, write_vpn_rootfs
 
 sys.path.insert(0, str(ROOT / "bin"))
-import ci_vpn_packages as vpn  # noqa: E402
+import ci_vpn_packages as vpn
 
 pytestmark = pytest.mark.host
 

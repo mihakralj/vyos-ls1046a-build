@@ -44,8 +44,9 @@
  *
  * A pair (in, out) qualifies when both are DPAA ports of the same bridge,
  * engaged as L2_DA, FORWARDING, neither isolated nor locked; out's TX FQ is
- * already cached (never allocated under rtnl, CR-012); in's `offload
- * ipv4|ipv6` mask allows the EtherType; and a tagged record's VID has no
+ * already cached (never allocated under rtnl, CR-012); every port of the
+ * bridge is offloaded for the EtherType's family (`offload ipv4|ipv6`), so
+ * one port that is not keeps the whole bridge in software; and a tagged record's VID has no
  * VLAN device on in (frames for a vif never reach the bridge).
  *
  * Not covered: frames the bridge filter would drop later in the same flow
@@ -393,10 +394,8 @@ int fdo_bridge_sync_port_class(struct net_device *dev)
 					    netdev_name(dev), port, rc);
 		return rc == -ENODEV ? 0 : rc;
 	}
-	/* If detaching L2_DA (or recovering an aborted join) will re-attach G4
-	 * UDP/ESP classes, withdraw live row-0 routed flows first so HXS 11/12
-	 * cannot divert packets away from active row-0 records. */
-	if (fdo_hw_port_wants_g4_restore(port)) {
+	/* HXS 11 would divert live row-0 UDP flows. HXS 12 only sees ESP/AH. */
+	if (fdo_hw_port_wants_g4_udp_restore(port)) {
 		rc = fdo_flow_port_withdraw(port, dev->ifindex);
 		if (rc) {
 			pr_warn_ratelimited("fdo: bridge: G5b routed withdraw before G4 restore on %s (port 0x%02x) failed: %d\n",
@@ -446,6 +445,31 @@ enum fman_pcd_fe_profile fdo_bridge_port_profile(struct net_device *dev)
 	ASSERT_RTNL();
 	return fdo_bridge_profile_for(netif_is_bridge_port(dev) ?
 				      netdev_master_upper_dev_get(dev) : NULL);
+}
+
+/* Is all traffic of @dev offloaded for @fam?  A VLAN follows its parent, a
+ * bridge or bond needs every port. */
+static bool fdo_bridge_dev_offloaded(struct net_device *dev, u8 fam)
+{
+	struct net_device *lower;
+	struct list_head *iter;
+	bool any = false;
+	u8 port;
+
+	ASSERT_RTNL();
+	while (dev && is_vlan_dev(dev))
+		dev = vlan_dev_real_dev(dev);
+	if (!dev)
+		return false;
+	if (!netif_is_bridge_master(dev) && !netif_is_bond_master(dev))
+		return !fdo_hw_dev_port(dev, &port) &&
+		       (fdo_hw_port_family_mask(port) & fam);
+	netdev_for_each_lower_dev(dev, lower, iter) {
+		if (!fdo_bridge_dev_offloaded(lower, fam))
+			return false;
+		any = true;
+	}
+	return any;
 }
 
 /* @dev is a usable, L2_DA-engaged member of @br; returns its port id. */
@@ -641,7 +665,7 @@ static bool fdo_bridge_flow_ok(int br_ifindex, int in_ifindex, int out_ifindex,
 	    br_vlan_enabled(br) != filtering ||
 	    !fdo_bridge_member_ok(in, br, iport) ||
 	    !fdo_bridge_member_ok(out, br, &eport) ||
-	    !(fdo_hw_port_family_mask(*iport) & fam) ||
+	    !fdo_bridge_dev_offloaded(br, fam) ||
 	    fdo_hw_oif_fqid_cached(out_ifindex, fqid) ||
 	    !fdo_bridge_vid(br, in, tci, &v) || v != vid ||
 	    (filtering && !fdo_bridge_vlan_ok(in, out, vid, tci, &out_tagged)))
@@ -663,6 +687,9 @@ static bool fdo_bridge_flow_ok(int br_ifindex, int in_ifindex, int out_ifindex,
 		rcu_read_lock();
 		v = __vlan_find_dev_deep_rcu(in, htons(ETH_P_8021Q),
 					     tci & VLAN_VID_MASK);
+		if (!v)
+			v = __vlan_find_dev_deep_rcu(in, htons(ETH_P_8021AD),
+						     tci & VLAN_VID_MASK);
 		vif = v && vlan_dev_real_dev(v) == in;
 		rcu_read_unlock();
 	}

@@ -78,17 +78,16 @@ show_version_noninteractive() {
 }
 
 show_active_subtree() {
-    local path="$1"
     if ! command -v cli-shell-api >/dev/null 2>&1; then
         echo "cli-shell-api unavailable"
         return 1
     fi
-    cli-shell-api showCfg --show-active-only "$path" 2>&1 || true
+    cli-shell-api showCfg --show-active-only --show-hide-secrets "$@" 2>&1 || true
 }
 
 offload_state() {
     echo "--- active ethernet configuration ---"
-    show_active_subtree interfaces | grep -E -A3 -B3 'ethernet|offload|mtu|address' || true
+    show_active_subtree interfaces ethernet || true
 
     echo "--- active firewall flowtable configuration ---"
     show_active_subtree firewall | grep -E -A5 -B3 'flowtable|offload-target|offload hardware|eth3|eth4' || true

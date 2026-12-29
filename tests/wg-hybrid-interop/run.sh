@@ -49,9 +49,15 @@ timeout 900 qemu-system-aarch64 -machine virt -cpu max -smp 4 -m 2048 \
 	-append "console=ttyAMA0 rdinit=/init panic=-1 quiet loglevel=4" \
 	| tee "$log"
 
-grep -q WGH-DONE "$log" || { echo "guest did not finish" >&2; exit 1; }
-if grep 'WGH-RESULT' "$log" | grep -v -q ' PASS'; then
-	echo "FAILED:"; grep 'WGH-RESULT' "$log" | grep -v ' PASS'
+tr -d '\r' <"$log" | grep -qx 'WGH-DONE' || { echo "guest did not finish" >&2; exit 1; }
+results=$(tr -d '\r' <"$log" | grep '^WGH-RESULT ' || true)
+if [ -z "$results" ]; then
+	echo "FAILED: no WGH-RESULT lines emitted" >&2
+	exit 1
+fi
+if printf '%s\n' "$results" | grep -v -q ' PASS$'; then
+	echo "FAILED:"
+	printf '%s\n' "$results" | grep -v ' PASS$'
 	exit 1
 fi
 echo "all checks passed"

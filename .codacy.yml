@@ -1,0 +1,21 @@
+---
+exclude_paths:
+  - "arch/**"
+  - "bin/opnsense-testrig-config.php"
+  - "bin/trex/**"
+  - "board/ynl/**"
+  - "decomp/**"
+  - "kernel/ask/**"
+  - "plans/**"
+  - "specs/**"
+engines:
+  bandit:
+    exclude_paths:
+      - "data/vyos-1x-files/smoketest/**"
+      - "data/vyos-1x-files/src/tests/**"
+      - "data/vyos-1x-files/tests/**"
+      - "tests/**"
+  duplication:
+    exclude_paths:
+      - "bin/kernel-fixups/**"
+      - "tests/**"

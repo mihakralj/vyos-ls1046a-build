@@ -1,7 +1,7 @@
 """Host regression test for dedicated high-priority fdo_ctrl_wq in fdo.ko."""
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 import pytest
 
@@ -27,8 +27,9 @@ def test_fdo_ctrl_wq_created_highpri_without_mem_reclaim():
 
 
 def test_fdo_control_workers_use_fdo_ctrl_wq():
-    for fname in ("fdo_align.c", "fdo_bridge.c", "fdo_neigh.c", "fdo_flow_offload.c"):
-        src = (FDO_DIR / fname).read_text()
+    users = 0
+    for path in sorted(FDO_DIR.glob("*.c")):
+        fname, src = path.name, path.read_text()
         # Strip comments so explanatory comments don't trigger false positives
         code = re.sub(r"/\*[\s\S]*?\*/", "", src)
         code = re.sub(r"//.*", "", code)
@@ -36,7 +37,8 @@ def test_fdo_control_workers_use_fdo_ctrl_wq():
         assert "schedule_delayed_work(" not in code, f"{fname} must use queue_delayed_work(fdo_ctrl_wq, ...)"
         assert "system_wq" not in code, f"{fname} must use fdo_ctrl_wq instead of system_wq"
         assert "system_unbound_wq" not in code, f"{fname} must use fdo_ctrl_wq instead of system_unbound_wq"
-        assert "fdo_ctrl_wq" in code or "fdo_walk_wq" in code, f"{fname} must use an FDO workqueue"
+        users += "fdo_ctrl_wq" in code or "fdo_walk_wq" in code
+    assert users >= 6, "the glob must still find the FDO workers"
 
 
 def _code(fname):

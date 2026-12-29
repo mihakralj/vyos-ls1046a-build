@@ -170,22 +170,59 @@ static struct fman *fdo_hw_get_fman(void) { return fman_ptr; }
 #define FDO_VLANF_PUSH 2
 #define FDO_VLANF_PPPOE_STRIP 4
 #define FDO_VLANF_PPPOE_INSERT 8
+#define FDO_IPSEC_OH_PORT 0x05
+#define FDO_MAX_BOND_PEERS 4
+struct fdo_pppoe_info {
+	u16 sid, vid;
+	int ifindex, session_ifindex;
+	u8 peer_mac[6], src_mac[6];
+};
 struct fdo_flow_key {
 	u8 port_id;
 	u8 id;
 	u8 l3_proto;
 	u8 nat_flags;
 	u8 vlan_edit_flags;
+	u8 table_idx, n_bond_peers;
+	u8 bond_peer_pids[FDO_MAX_BOND_PEERS];
+	u8 bond_peer_tidx[FDO_MAX_BOND_PEERS];
+	u32 bond_peer_iifs[FDO_MAX_BOND_PEERS];
+	u32 iif, nh_ifindex, oif_phys_ifindex, phys_iif, logical_iif;
+	u32 br_iif, br_oif;
 	u16 egress_mtu;
-	u64 xfrm_id;
+	u64 xfrm_id, in_xfrm_id, xfrm_policy_epoch;
+	u16 in_xfrm_tag;
+	struct fdo_pppoe_info pppoe_session;
 };
 static bool fdo_xfrm_id_live(u64 id) { return true; }
+static bool fdo_xfrm_in_id_live(u64 id) { return true; }
+static u64 xfrm_fwd_policy_epoch(void) { return 1; }
+static int fdo_xfrm_in_flow_check(u64 id, u16 tag, u64 policy_epoch) { return 0; }
 static void fdo_fe_build_key_dual(const struct fdo_flow_key *key,
 				  u8 k[FDO_FE_KEY_SIZE_DUAL])
 {
 	memset(k, 0, FDO_FE_KEY_SIZE_DUAL);
 	k[0] = key->id;
 }
+
+struct fdo_flow_pending {
+	struct list_head node;
+	u64 cookie;
+	struct fdo_flow_key key;
+	u32 oif, action_flags;
+	int egress_ifindex, ingress_ifindex, pppoe_session_ifindex;
+	u32 dst_ip;
+	u64 generation, vlan_epoch, pppoe_epoch, nat44_epoch;
+	u64 pppoe_session_epoch, policy_epoch, neigh_epoch;
+};
+static LIST_HEAD(fdo_flow_pending_list);
+static struct mutex fdo_flow_pending_lock = {
+	.native = PTHREAD_MUTEX_INITIALIZER,
+};
+static unsigned int fdo_flow_pending_count;
+#define spin_lock_bh(m) mutex_lock(m)
+#define spin_unlock_bh(m) mutex_unlock(m)
+#define DEFINE_SPINLOCK(n) DEFINE_MUTEX(n)
 
 /* Per-key (k[0]) delete outcome and call count. */
 static int del_rc[256], del_calls[256], add_calls;
@@ -425,9 +462,6 @@ static u64 fdo_flow_gen_current(struct fdo_flow_table *t, u64 cookie)
 #define U32_MAX UINT32_MAX
 #define U64_MAX UINT64_MAX
 #define EXPORT_SYMBOL_GPL(sym)
-#define DEFINE_SPINLOCK(n) DEFINE_MUTEX(n)
-#define spin_lock_bh(m) mutex_lock(m)
-#define spin_unlock_bh(m) mutex_unlock(m)
 enum fdo_g3_subsys { FDO_G3_FIB, FDO_G3_DEV, FDO_G3_FDB };
 struct sk_buff;
 struct genl_info;
@@ -447,6 +481,7 @@ static int nf_flow_table_revoke_all(struct net *net, bool wait_hw,
 	return nf_flow_table_revoke_match(net, NULL, NULL, wait_hw, unresolved);
 }
 static int dpaa_wgfp_policy_revoke(void) { return 0; }
+static int __attribute__((unused)) fdo_mc_policy_revoke(void) { return 0; }
 
 #include "fdo_fe_g3_body.h"
 
@@ -989,6 +1024,92 @@ static void check_orphan_cap_scope(void)
 	assert(live_allocs == 0 && !module_refs);
 }
 
+/* W4-3: same-boot readmission only after a retried delete settles. */
+static void check_orphan_readmit(void)
+{
+	struct fdo_flow_key a = { .port_id = 0x10, .id = 40 };
+	struct fdo_flow_key b = { .port_id = 0x10, .id = 41 };
+	struct fdo_flow_key e = { .port_id = 0x30, .id = 42 };
+	struct fman_pcd_fe_flow_action action = { .owner_token = 9 };
+	u8 ka[FDO_FE_KEY_SIZE_DUAL];
+	int allocs = live_allocs;
+
+	key_bytes(40, ka);
+	memcpy(action.key, ka, sizeof(ka));
+	assert(fdo_fe_orphan_readmit() == 0);
+
+	/* Unproven deletes are quarantined and block republication. */
+	del_rc[40] = -ETIMEDOUT;
+	del_rc[41] = -ETIMEDOUT;
+	assert(fdo_fe_flow_remove_retain(&a, 40, 7, "t") == -EAGAIN);
+	assert(fdo_fe_flow_remove_retain(&b, 41, 8, "t") == -EAGAIN);
+	assert(fdo_fe_orphan_count == 2 && module_refs == 2);
+	assert(fdo_fe_flow_publish(&the_fman, 0x10, ka, &action) == -EBUSY);
+
+	/* INV0 latched (F-293): the retry cannot reclaim, keys stay held. */
+	del_rc[40] = -ESHUTDOWN;
+	del_rc[41] = -ESHUTDOWN;
+	assert(fdo_fe_orphan_readmit() == 0);
+	assert(fdo_fe_orphan_count == 2 && module_refs == 2);
+	assert(!fdo_fe_orphan_readmitted);
+	assert(fdo_fe_flow_publish(&the_fman, 0x10, ka, &action) == -EBUSY);
+
+	/* A retry that times out again proves nothing; keys stay held. */
+	del_rc[40] = -ETIMEDOUT;
+	del_rc[41] = -ETIMEDOUT;
+	assert(fdo_fe_orphan_readmit() == 0);
+	assert(fdo_fe_orphan_count == 2 && module_refs == 2);
+	assert(del_calls[40] == 3 && del_calls[41] == 3);
+
+	/* A settled retry (0 or -ENOENT) releases exactly that owner. */
+	del_rc[40] = 0;
+	assert(fdo_fe_orphan_readmit() == 1);
+	assert(fdo_fe_orphan_count == 1 && module_refs == 1);
+	assert(fdo_fe_orphan_readmitted == 1);
+	assert(fdo_fe_flow_publish(&the_fman, 0x10, ka, &action) == 0);
+	del_rc[41] = -ENOENT;
+	assert(fdo_fe_orphan_readmit() == 1);
+	assert(!fdo_fe_orphan_count && !module_refs && fdo_fe_orphan_readmitted == 2);
+	assert(live_allocs == allocs);
+
+	/* The retry deletes with the recorded owner token. */
+	replacement_present[40] = true;
+	replacement_token[40] = 9;
+	del_rc[40] = -ETIMEDOUT;
+	assert(fdo_fe_flow_remove_retain(&a, 40, 9, "t") == -EAGAIN);
+	del_rc[40] = 0;
+	assert(fdo_fe_orphan_readmit() == 1 && !replacement_present[40]);
+	assert(!fdo_fe_orphan_count && !module_refs);
+
+	/* -ESTALE: a different owner replaced this one, so the old one is gone. */
+	{
+		struct fdo_flow_key c = { .port_id = 0x10, .id = 43 };
+
+		del_rc[43] = -ETIMEDOUT;
+		assert(fdo_fe_flow_remove_retain(&c, 43, 11, "t") == -EAGAIN);
+		del_rc[43] = -ESTALE;
+		assert(fdo_fe_orphan_readmit() == 1);
+		assert(!fdo_fe_orphan_count && !module_refs);
+		assert(fdo_fe_orphan_readmitted == 4);
+	}
+
+	/* An emergency slot covers untracked deletes; it is never readmitted. */
+	alloc_fail = 1;
+	del_rc[42] = -ETIMEDOUT;
+	assert(fdo_fe_flow_remove_retain(&e, 42, 10, "t") == -EAGAIN);
+	alloc_fail = 0;
+	del_rc[42] = 0;
+	{
+		int calls = del_calls[42];
+
+		assert(fdo_fe_orphan_readmit() == 0);
+		assert(del_calls[42] == calls);
+	}
+	assert(fdo_fe_orphan_count == 1 && module_refs == 1);
+	assert(fdo_fe_emergency[0x30].emergency);
+	puts("readmit: OK");
+}
+
 int main(int argc, char **argv)
 {
 	struct fdo_flow_key a = { .port_id = 0x10, .id = 1 };
@@ -1018,6 +1139,10 @@ int main(int argc, char **argv)
 	}
 	if (argc > 1 && !strcmp(argv[1], "pppoe-sw-remove-failure")) {
 		check_pppoe_mismatch_with_sw_failure();
+		return 0;
+	}
+	if (argc > 1 && !strcmp(argv[1], "readmit")) {
+		check_orphan_readmit();
 		return 0;
 	}
 	if (argc > 1 && !strcmp(argv[1], "cap-scope")) {

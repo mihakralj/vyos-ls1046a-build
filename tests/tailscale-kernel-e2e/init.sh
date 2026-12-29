@@ -76,9 +76,13 @@ check_ping() { # <name> <from> <to-ip>
 	if ping_ok $2 $3; then result $1 PASS; else result $1 FAIL; fi
 }
 
-ip -n a link show tailscale0 | grep -q 'link/none' && k=ok || k=bad
-ip -n a -d link show tailscale0 | grep -q wireguard && k=$k-ok || k=$k-bad
-[ "$k" = ok-ok ] && result kernel-link PASS || result kernel-link "FAIL($k)"
+if ip -n a link show tailscale0 | grep -q 'link/none'; then k=ok; else k=bad; fi
+if ip -n a -d link show tailscale0 | grep -q wireguard; then k=$k-ok; else k=$k-bad; fi
+if [ "$k" = ok-ok ]; then
+	result kernel-link PASS
+else
+	result kernel-link "FAIL($k)"
+fi
 
 check_ping ping-a-to-b a "$B"
 check_ping ping-b-to-a b "$A"
@@ -90,20 +94,29 @@ peers=$(ip netns exec a wghtest kget tailscale0)
 echo "kernel peers on a:"; echo "$peers"
 np=$(echo "$peers" | grep -c 'hybrid=1$')
 nh=$(echo "$peers" | grep -c 'handshake_sec=[1-9]')
-[ "$np" = 2 ] && [ "$nh" = 2 ] && result kernel-peers-hybrid PASS ||
+if [ "$np" = 2 ] && [ "$nh" = 2 ]; then
+	result kernel-peers-hybrid PASS
+else
 	result kernel-peers-hybrid "FAIL(hybrid=$np handshakes=$nh)"
+fi
 
 ts b status --json > /tmp/b/status.json 2>&1
 grep -c '"Protocol": "wg-v1-ts-pqh-v1"' /tmp/b/status.json > /tmp/b/np
-[ "$(cat /tmp/b/np)" -ge 2 ] && result stock-sees-hybrid PASS ||
+if [ "$(cat /tmp/b/np)" -ge 2 ]; then
+	result stock-sees-hybrid PASS
+else
 	result stock-sees-hybrid "FAIL($(cat /tmp/b/np))"
+fi
 
 ts a status > /tmp/a/status.txt 2>&1
 cat /tmp/a/status.txt
 ts a status --json > /tmp/a/status.json 2>&1
 na=$(grep -c '"Protocol": "wg-v1-ts-pqh-v1"' /tmp/a/status.json)
-[ "$na" -ge 2 ] && result kernel-status-hybrid PASS ||
+if [ "$na" -ge 2 ]; then
+	result kernel-status-hybrid PASS
+else
 	result kernel-status-hybrid "FAIL($na)"
+fi
 
 # DERP: with direct UDP between a and b dropped, traffic must fall back to
 # the embedded DERP and flow through a's loopback relay to the kernel.
@@ -115,8 +128,11 @@ table inet derponly {
 NFT
 if ping_ok b "$A" && ping_ok a "$B"; then
 	ts b status > /tmp/b/derp.txt 2>&1
-	grep -q ' a .*relay "hs"' /tmp/b/derp.txt && result derp-relay PASS ||
+	if grep -q ' a .*relay "hs"' /tmp/b/derp.txt; then
+		result derp-relay PASS
+	else
 		result derp-relay "FAIL($(grep ' a ' /tmp/b/derp.txt))"
+	fi
 else
 	result derp-relay "FAIL(no ping)"
 fi
@@ -126,7 +142,7 @@ ip netns exec b nft delete table inet derponly
 # stock node must re-handshake with a's re-keyed kernel device.
 ts a down >/dev/null 2>&1
 sleep 2
-ip netns exec b ping -q -c 2 -w 4 "$A" >/dev/null 2>&1 && d=leak || d=ok
+if ip netns exec b ping -q -c 2 -w 4 "$A" >/dev/null 2>&1; then d=leak; else d=ok; fi
 ts a up --login-server=http://10.0.0.1:8080 --hostname=a --netfilter-mode=off \
 	--accept-dns=false --timeout=60s >/dev/null 2>&1
 if [ "$d" = ok ] && ping_ok b "$A" && ping_ok a "$C"; then
@@ -135,12 +151,123 @@ else
 	result reestablish-after-down-up "FAIL(while-down=$d)"
 fi
 
+if grep -qw 'tsk_acl_test=1' /proc/cmdline; then
+	A6=$(ts a ip -6); B6=$(ts b ip -6); C6=$(ts c ip -6)
+	for node in a b c; do ip netns exec $node wghtest echo :7777 & done
+
+	ALL=" icmp4 icmp6 tcp4 tcp6 udp4 udp6"
+	reach() { # <from> <v4> <v6> <seconds>: list the protocols that get through
+		r=
+		ip netns exec $1 ping -q -c 1 -w $4 "$2" >/dev/null 2>&1 && r="$r icmp4"
+		ip netns exec $1 ping -q -c 1 -w $4 "$3" >/dev/null 2>&1 && r="$r icmp6"
+		for l4 in tcp udp; do
+			ip netns exec $1 wghtest probe $l4 "$2:7777" ${4}s && r="$r ${l4}4"
+			ip netns exec $1 wghtest probe $l4 "[$3]:7777" ${4}s && r="$r ${l4}6"
+		done
+		echo "$r"
+	}
+	path_ok() { # <from> <v4> <v6>
+		got=$(reach $1 "$2" "$3" 20)
+		[ "$got" = "$ALL" ] || { echo "path $1 -> $2: only$got"; return 1; }
+	}
+	allowed_ok() { path_ok a "$B" "$B6" && path_ok b "$C" "$C6" && path_ok c "$A" "$A6"; }
+
+	# Confirm every path involved works before restricting policy, including
+	# c -> b (stock control target) and b -> a (kernel deny target).
+	if [ -n "$A" ] && [ -n "$B" ] && [ -n "$C" ] \
+		&& [ -n "$A6" ] && [ -n "$B6" ] && [ -n "$C6" ] \
+		&& path_ok c "$B" "$B6" && path_ok b "$A" "$A6" && allowed_ok; then
+		result acl-pre-baseline PASS
+	else
+		result acl-pre-baseline FAIL
+	fi
+
+	# Keep peers visible while denying b -> a and c -> b, over IPv4 and IPv6.
+	# Confirm sustained denial on stock node b AND restricted PacketFilter
+	# receipt on kernel node a before testing b -> a, then re-verify allowed
+	# paths after the deny probe so lost connectivity cannot produce a false
+	# pass.  Every probe covers ICMP, TCP and UDP.
+	cat > /tmp/restricted-policy.json <<EOF
+{"hosts":{
+  "a4":"$A/32","a6":"$A6/128","b4":"$B/32","b6":"$B6/128","c4":"$C/32","c6":"$C6/128"},
+"acls":[
+  {"action":"accept","src":["a4","a6"],"dst":["b4:*","b6:*","c4:*","c6:*"]},
+  {"action":"accept","src":["b4","b6"],"dst":["c4:*","c6:*"]},
+  {"action":"accept","src":["c4","c6"],"dst":["a4:*","a6:*"]}
+]}
+EOF
+	if ! hsc policy set --file /tmp/restricted-policy.json >/tmp/policy.log 2>&1; then
+		result acl-policy-update FAIL
+		cat /tmp/policy.log
+		result acl-stock-control "FAIL(policy update failed)"
+		result acl-kernel-netmap "FAIL(policy update failed)"
+		result acl-kernel-deny "FAIL(policy update failed)"
+	else
+		result acl-policy-update PASS
+		i=0
+		while [ "$i" -lt 30 ]; do
+			[ -z "$(reach c "$B" "$B6" 4)" ] && break
+			sleep 1
+			i=$((i + 1))
+		done
+		stock_ok=0
+		if [ "$i" -lt 30 ] && allowed_ok; then
+			result acl-stock-control PASS
+			stock_ok=1
+		else
+			result acl-stock-control FAIL
+		fi
+
+		j=0
+		kmap_ok=0
+		while [ "$j" -lt 30 ]; do
+			ts a debug netmap > /tmp/a/netmap.json 2>/dev/null || true
+			if grep -q '	"PacketFilter": \[$' /tmp/a/netmap.json; then
+				sed -n '/^	"PacketFilter": \[$/,/^	\]/p' /tmp/a/netmap.json > /tmp/a/pfilter.json
+				if grep -Fq "\"$C/32\"" /tmp/a/pfilter.json \
+					&& grep -Fq "\"$C6/128\"" /tmp/a/pfilter.json \
+					&& ! grep -Fq "\"$B/32\"" /tmp/a/pfilter.json \
+					&& ! grep -Fq "\"$B6/128\"" /tmp/a/pfilter.json \
+					&& ! grep -Fq '"0.0.0.0/0"' /tmp/a/pfilter.json \
+					&& ! grep -Fq '"::/0"' /tmp/a/pfilter.json; then
+					kmap_ok=1
+					break
+				fi
+			fi
+			sleep 1
+			j=$((j + 1))
+		done
+		if [ "$kmap_ok" = 1 ]; then
+			result acl-kernel-netmap PASS
+		else
+			result acl-kernel-netmap FAIL
+		fi
+
+		if [ "$stock_ok" = 1 ] && [ "$kmap_ok" = 1 ]; then
+			leaked=$(reach b "$A" "$A6" 5)
+			if [ -n "$leaked" ]; then
+				result acl-kernel-deny "FAIL(reachable:$leaked)"
+			elif allowed_ok; then
+				result acl-kernel-deny PASS
+			else
+				result acl-kernel-deny "FAIL(allowed path lost after deny check)"
+			fi
+		else
+			result acl-kernel-deny "FAIL(policy not confirmed on stock=$stock_ok kernel=$kmap_ok)"
+		fi
+	fi
+fi
+
 # Clean shutdown deletes the link the engine created.
 ts a down >/dev/null 2>&1
 for p in $(ip netns pids a); do kill "$p" 2>/dev/null; done
 i=0
 while ip -n a link show tailscale0 >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done
-ip -n a link show tailscale0 >/dev/null 2>&1 && result link-cleanup FAIL || result link-cleanup PASS
+if ip -n a link show tailscale0 >/dev/null 2>&1; then
+	result link-cleanup FAIL
+else
+	result link-cleanup PASS
+fi
 
 if dmesg | grep -E -q 'BUG:|WARNING:|circular locking|sleeping function|possible recursive'; then
 	dmesg | grep -E -A20 'BUG:|WARNING:|circular locking|sleeping function|possible recursive'

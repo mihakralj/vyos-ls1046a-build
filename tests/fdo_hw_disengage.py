@@ -153,12 +153,18 @@ def test_cookie_fault_preflight_leaves_injector_untouched(tmp_path, initial, mes
 def test_failed_disengage_is_reported_and_retained(tmp_path):
     source = SOURCE.read_text()
     body = "\n".join((
+        _slice(source, "u8 fdo_hw_get_udp_class(",
+               "\n/*\n * W1-6c:").removesuffix("\n/*\n * W1-6c:"),
         _slice(source, "static void fdo_hw_set_family_locked(",
                "\n}\n\n/* Flow admission").removesuffix("\n\n/* Flow admission"),
         _slice(source, "void fdo_hw_offload_set_family(u8 hw_port_id,",
                "EXPORT_SYMBOL_GPL(fdo_hw_offload_set_family);"),
         _slice(source, "void fdo_hw_pcd_teardown(void)\n{",
                'fdo_pr_dbg("hw: pcd teardown complete\\n");\n}'),
+        _slice(source, "static int fdo_hw_fe_engage_locked(struct fdo_hw_pcd *h, struct fdo_hw_port *p,\n"
+               "\t\t\t\t   enum fman_pcd_fe_profile profile)\n{",
+               "\n}\n\nstatic int fdo_punt_rate_stats_get(").removesuffix(
+                   "\n\nstatic int fdo_punt_rate_stats_get("),
         _slice(source, "static int fdo_hw_offload_engage_profile(u8 hw_port_id,",
                "\n}\n\nint fdo_hw_offload_engage(").removesuffix(
                    "\n\nint fdo_hw_offload_engage("),
@@ -171,6 +177,9 @@ def test_failed_disengage_is_reported_and_retained(tmp_path):
                "EXPORT_SYMBOL_GPL(fdo_hw_offload_disengage);"),
         _slice(source, "int fdo_hw_fe_reengage(u8 hw_port_id)\n{",
                "EXPORT_SYMBOL_GPL(fdo_hw_fe_reengage);"),
+        _slice(source, "static bool fdo_hw_g4_restore_allowed_locked(",
+               "\n/*\n * Add or remove one bridge record").removesuffix(
+                   "\n/*\n * Add or remove one bridge record"),
     ))
     (tmp_path / "fdo_hw_disengage_body.h").write_text(body)
     genl = GENL.read_text()

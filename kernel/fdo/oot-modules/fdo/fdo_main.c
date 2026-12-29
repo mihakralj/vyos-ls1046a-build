@@ -61,6 +61,12 @@ rc = fdo_flow_init();
 if (rc)
 goto err_flow;
 
+	/* Neighbour and bridge events feed the flow offload state: it is set
+	 * up before their notifiers and torn down after them. */
+	rc = fdo_flow_offload_init();
+	if (rc)
+		goto err_offload;
+
 	rc = fdo_neigh_init();
 	if (rc)
 		goto err_neigh;
@@ -77,10 +83,6 @@ goto err_flow;
 	if (rc)
 		goto err_caam;
 
-	rc = fdo_flow_offload_init();
-	if (rc)
-		goto err_offload;
-
 	rc = fdo_debugfs_init();
 	if (rc)
 		goto err_debugfs;
@@ -94,6 +96,7 @@ goto err_flow;
 	if (rc)
 		goto err_register;
 
+	fdo_mc_init();		/* W3-5, default off; never fails the load */
 	fdo_align_start();
 	fdo_hw_set_ready(true);
 	fdo_xfrm_attach();	/* last: the module then stays loaded */
@@ -105,8 +108,6 @@ err_register:
 err_genl:
 	fdo_debugfs_exit();
 err_debugfs:
-	fdo_flow_offload_exit();
-err_offload:
 	fdo_caam_exit();
 err_caam:
 	fdo_op_exit();
@@ -115,6 +116,8 @@ err_op:
 err_bridge:
 	fdo_neigh_exit();
 err_neigh:
+	fdo_flow_offload_exit();
+err_offload:
 	fdo_flow_exit();
 err_flow:
 fdo_stats_exit();
@@ -133,15 +136,17 @@ err_wq:
 
 static void __exit fdo_exit(void)
 {
+	fdo_natpt_exit();
 	fdo_hw_set_ready(false);
+	fdo_mc_exit();
 	fdo_align_stop();
 	fdo_genl_unregister();
 	fdo_debugfs_exit();
-	fdo_flow_offload_exit();
 	fdo_caam_exit();
 	fdo_op_exit();
 	fdo_bridge_exit();
 	fdo_neigh_exit();
+	fdo_flow_offload_exit();
 	fdo_flow_exit();
 	fdo_stats_exit();
 	fdo_hw_exit();

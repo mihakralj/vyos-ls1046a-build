@@ -19,12 +19,12 @@ Touches: dpaa_eth.{c,h}, dpaa_flavor.{c,h}.
 
 Signed-off-by: vyos-ls1046a-build CI <ci@local>
 ---
- .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 163 +++++++++++++++++-
+ .../net/ethernet/freescale/dpaa/dpaa_eth.c    | 159 +++++++++++++++++-
  .../net/ethernet/freescale/dpaa/dpaa_eth.h    |  99 +++++++++++
- 2 files changed, 261 insertions(+), 1 deletion(-)
+ 2 files changed, 257 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
-index 9da505271..e10773893 100644
+index 9da505271..fbb72c14c 100644
 --- a/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 +++ b/drivers/net/ethernet/freescale/dpaa/dpaa_eth.c
 @@ -29,6 +29,8 @@
@@ -77,7 +77,7 @@ index 9da505271..e10773893 100644
  		qman_p_irqsource_add(np->p, QM_PIRQ_DQRI);
  	} else if (np->down) {
  		qman_p_irqsource_add(np->p, QM_PIRQ_DQRI);
-@@ -3054,11 +3074,80 @@ static int dpaa_setup_xdp(struct net_device *net_dev, struct netdev_bpf *bpf)
+@@ -3054,11 +3074,76 @@ static int dpaa_setup_xdp(struct net_device *net_dev, struct netdev_bpf *bpf)
  	return 0;
  }
  
@@ -101,10 +101,12 @@ index 9da505271..e10773893 100644
 +{
 +struct dpaa_priv *priv = netdev_priv(net_dev);
 +const struct dpaa_qmgmt_ops *ops;
++struct module *owner;
 +u16 queue_id = xdp->xsk.queue_id;
 +int (*attach_fn)(struct dpaa_priv *, struct xsk_buff_pool *, u16);
 +int (*detach_fn)(struct dpaa_priv *, u16);
 +struct xsk_buff_pool *pool = xdp->xsk.pool;
++int err = -EOPNOTSUPP;
 +
 +/*
 + * Capture the callback function pointers under RCU then drop the
@@ -119,33 +121,27 @@ index 9da505271..e10773893 100644
 + * waits for the very kworker that is blocked on it) - then the
 + * watchdog reboots.  Reproduced on the DUT 2026-05-27.
 + *
-+ * Lifetime safety after rcu_read_unlock(): the af_xdp_pool flavor
-+ * module installs its ops table with rcu_assign_pointer() and
-+ * cannot return from module_exit() until dpaa_unregister_flavor_ops()
-+ * has cleared the slot AND a subsequent synchronize_rcu() has
-+ * drained all in-flight readers.  XDP_SETUP_XSK_POOL is invoked
-+ * from process context with RTNL held, so the ops table and the
-+ * function pointers we captured remain valid for the duration of
-+ * the call.
++ * Neither RCU nor RTNL keeps the flavor module loaded once the read
++ * lock is dropped: its exit path clears the slot and waits for RCU
++ * readers only.  Hold a module reference across the callback.
 + */
 +rcu_read_lock();
 +ops = rcu_dereference(priv->qmgmt_ops);
-+if (!ops) {
++if (!ops || !try_module_get(ops->owner)) {
 +rcu_read_unlock();
 +return -EOPNOTSUPP;
 +}
++owner = ops->owner;
 +attach_fn = ops->xsk_pool_attach;
 +detach_fn = ops->xsk_pool_detach;
 +rcu_read_unlock();
 +
-+if (pool) {
-+if (!attach_fn)
-+return -EOPNOTSUPP;
-+return attach_fn(priv, pool, queue_id);
-+}
-+if (!detach_fn)
-+return -EOPNOTSUPP;
-+return detach_fn(priv, queue_id);
++if (pool && attach_fn)
++err = attach_fn(priv, pool, queue_id);
++else if (!pool && detach_fn)
++err = detach_fn(priv, queue_id);
++module_put(owner);
++return err;
 +}
 +
  static int dpaa_xdp(struct net_device *net_dev, struct netdev_bpf *xdp)
@@ -158,7 +154,7 @@ index 9da505271..e10773893 100644
  	default:
  		return -EINVAL;
  	}
-@@ -3141,6 +3230,46 @@ static int dpaa_ioctl(struct net_device *net_dev, struct ifreq *rq, int cmd)
+@@ -3141,6 +3226,46 @@ static int dpaa_ioctl(struct net_device *net_dev, struct ifreq *rq, int cmd)
  	return phylink_mii_ioctl(priv->mac_dev->phylink, rq, cmd);
  }
  
@@ -205,7 +201,7 @@ index 9da505271..e10773893 100644
  static const struct net_device_ops dpaa_ops = {
  	.ndo_open = dpaa_open,
  	.ndo_start_xmit = dpaa_start_xmit,
-@@ -3155,6 +3284,7 @@ static const struct net_device_ops dpaa_ops = {
+@@ -3155,6 +3280,7 @@ static const struct net_device_ops dpaa_ops = {
  	.ndo_change_mtu = dpaa_change_mtu,
  	.ndo_bpf = dpaa_xdp,
  	.ndo_xdp_xmit = dpaa_xdp_xmit,
@@ -213,7 +209,7 @@ index 9da505271..e10773893 100644
  	.ndo_hwtstamp_get = dpaa_hwtstamp_get,
  	.ndo_hwtstamp_set = dpaa_hwtstamp_set,
  };
-@@ -3504,6 +3634,24 @@ static int dpaa_eth_probe(struct platform_device *pdev)
+@@ -3504,6 +3630,24 @@ static int dpaa_eth_probe(struct platform_device *pdev)
  	netif_set_real_num_tx_queues(net_dev,
  				     priv->num_tc * dpaa_num_txqs_per_tc());
  
@@ -238,7 +234,7 @@ index 9da505271..e10773893 100644
  	/* Initialize NAPI */
  	err = dpaa_napi_add(net_dev);
  	if (err < 0)
-@@ -3552,6 +3700,17 @@ static void dpaa_remove(struct platform_device *pdev)
+@@ -3552,6 +3696,17 @@ static void dpaa_remove(struct platform_device *pdev)
  
  	dpaa_eth_sysfs_remove(dev);
  
@@ -256,7 +252,7 @@ index 9da505271..e10773893 100644
  	dev_set_drvdata(dev, NULL);
  	unregister_netdev(net_dev);
  	phylink_destroy(priv->mac_dev->phylink);
-@@ -3568,6 +3727,8 @@ static void dpaa_remove(struct platform_device *pdev)
+@@ -3568,6 +3723,8 @@ static void dpaa_remove(struct platform_device *pdev)
  
  	dpaa_napi_del(net_dev);
  

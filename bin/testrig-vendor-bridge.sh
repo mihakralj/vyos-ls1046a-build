@@ -35,6 +35,7 @@ for number in "$REPS" "$DUR" "$STEADY_FROM" "$STREAMS"; do
 done
 (( REPS > 0 && STREAMS > 0 && DUR > STEADY_FROM + 2 )) ||
   { echo "ERROR: invalid duration, steady window, or repetitions" >&2; exit 2; }
+CC_ARG=$(python3 "$HERE/testrig_iperf.py" cc-arg "$STREAMS" "${IPERF_ARGS:-}") || exit 2
 TOKEN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 [[ $TOKEN =~ ^[0-9a-f]{32}$ ]] || { echo "ERROR: cannot generate owner token" >&2; exit 1; }
 BR="brt${TOKEN:0:8}"
@@ -362,13 +363,13 @@ for family in 4 6; do
          sleep $((DUR-STEADY_FROM-2)); head -1 /proc/stat; for i in eth3 eth4; do echo RX_\$i \$(cat /sys/class/net/\$i/statistics/rx_packets); done; l2" > "$sample" &
       sampler=$!
       client_status=0
-      g "$GEN1" "timeout --signal=TERM --kill-after=5s $((DUR+45))s iperf3 -c $dest -B $source -p 5277 -P $STREAMS -t $DUR -i 1 -Z ${IPERF_ARGS:-} $flag -J" > "$json" || client_status=$?
+      g "$GEN1" "timeout --signal=TERM --kill-after=5s $((DUR+45))s iperf3 -c $dest -B $source -p 5277 -P $STREAMS -t $DUR -i 1 -Z ${IPERF_ARGS:-} $CC_ARG $flag -J" > "$json" || client_status=$?
       wait "$sampler" || fail "DUT sampler failed"
       [ "$client_status" = 0 ] || { fail "iperf3 failed with status $client_status"; exit 1; }
       read -r gbps busy hw_packets < <(PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 - "$json" "$sample" "$STEADY_FROM" "$BR" "$MAC1" "$MAC2" "$family" "$TEST_MTU" \
-        "$DUR" "$STREAMS" "$direction" "$source" "$dest" 5277 "${MEASURE_TO:-$((DUR-1))}" <<'PY'
+        "$DUR" "$STREAMS" "$direction" "$source" "$dest" 5277 "${MEASURE_TO:-$((DUR-1))}" "${IPERF_ARGS:-}" <<'PY'
 import ipaddress, json, sys
-from testrig_iperf import measure_tcp, report_json
+from testrig_iperf import expected_congestion, measure_tcp, report_json
 with open(sys.argv[1]) as source:
     data = json.load(source)
 if data.get("error"):
@@ -400,8 +401,10 @@ if sys.argv[8] == "9000":
         raise SystemExit("invalid jumbo bridge endpoint")
     if len(connections) != streams * (2 if bidir else 1) or not valid_connections:
         raise SystemExit("jumbo bridge connections do not match test endpoints")
+iperf_args = sys.argv[16] if len(sys.argv) > 16 else ""
 report = measure_tcp(data, int(sys.argv[9]), float(sys.argv[3]), float(sys.argv[15]),
-                     direction=sys.argv[11], streams=int(sys.argv[10]))
+                     direction=sys.argv[11], streams=int(sys.argv[10]),
+                     congestion=expected_congestion(sys.argv[10], iperf_args))
 report_json(sys.argv[1], report)
 rate = report["gbps"]
 cpus, rx, l2, current = [], {}, [], None

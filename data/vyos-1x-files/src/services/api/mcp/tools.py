@@ -1,18 +1,19 @@
 import logging
-import subprocess
+
+from fastapi.concurrency import run_in_threadpool
+from vyos.configsession import ConfigSessionError
 
 from mcp.server import Server
-from mcp.types import Tool, TextContent
-from fastapi.concurrency import run_in_threadpool
+from mcp.types import TextContent, Tool
 
-from vyos.configsession import ConfigSessionError
-from . import schema as mcp_schema
 from ..session import SessionState
+from . import op_policy
+from . import schema as mcp_schema
 
 LOG = logging.getLogger('http_api.mcp.tools')
 
 _READ_ONLY_OP_VERBS = frozenset({
-    'show', 'monitor', 'ping', 'traceroute',
+    'show', 'ping', 'traceroute',
 })
 
 TOOL_EXECUTE_OP = 'execute_operational_command'
@@ -25,7 +26,8 @@ TOOL_SAVE_CONFIG = 'save_configuration'
 _READ_ONLY_TOOLS = [
     Tool(
         name=TOOL_EXECUTE_OP,
-        description='Run a VyOS operational-mode (show/monitor/...) command.',
+        description='Run a VyOS operational-mode (show/ping/...) command. '
+                    'Time and output are limited.',
         inputSchema={
             'type': 'object',
             'properties': {
@@ -110,15 +112,11 @@ _WRITE_TOOLS = [
     ),
     Tool(
         name=TOOL_SAVE_CONFIG,
-        description='Save running configuration to file.',
+        description='Save running configuration to /config/config.boot.',
         inputSchema={
             'type': 'object',
-            'properties': {
-                'file': {
-                    'type': 'string',
-                    'description': 'Optional file path to save config to (defaults to /config/config.boot)'
-                }
-            }
+            'properties': {},
+            'additionalProperties': False
         }
     ),
 ]
@@ -138,15 +136,17 @@ def _redacted_show_configuration(remainder):
     # masked, public keys/certs kept). Only the presentation verbs are handled
     # here; anything else (e.g. a bare subtree path) is rendered from the
     # stripped tree too.
+    from api.rest.routers import lock
     from vyos.config import Config
     from vyos.configtree import ConfigTree
+
     from .redaction import strip_mcp_secrets
 
     state = SessionState()
     session = state.session
     env = session.get_session_env() if session is not None else None
-    config = Config(session_env=env)
-    ct = ConfigTree(config.show_config([]))
+    with lock:
+        ct = ConfigTree(Config(session_env=env).show_config([]))
     strip_mcp_secrets(ct)
 
     # remainder is the tokens after 'configuration'
@@ -164,12 +164,11 @@ def _redacted_show_configuration(remainder):
 
 
 def _execute_operational_command(arguments):
-    path = arguments.get('path', [])
-    if not path:
-        raise ValueError('path is required')
+    return run_operational_path(arguments.get('path', []))
 
-    if not mcp_schema.op_path_valid(path):
-        raise ValueError(f'Invalid operational command path: {path}')
+
+def run_operational_path(path):
+    path = op_policy.check_op_path(path)
 
     state = SessionState()
     session = state.session
@@ -179,21 +178,10 @@ def _execute_operational_command(arguments):
     if len(path) >= 2 and path[0] == 'show' and path[1] == 'configuration':
         return _redacted_show_configuration(path[2:])
 
-    # All VyOS operational commands are driven by vyatta-op-cmd-wrapper
-    cmd = ['/opt/vyatta/bin/vyatta-op-cmd-wrapper'] + list(path)
+    # No config lock: these commands do not touch the shared candidate, and a
+    # slow one must not block commits.
     env = session.get_session_env() if session is not None else None
-
-    p = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        env=env,
-    )
-    stdout_data, _ = p.communicate()
-    output = stdout_data.decode() if stdout_data else ''
-    if p.returncode != 0:
-        raise ValueError(output.strip() or f'Operational command failed with exit status {p.returncode}')
-    return output
+    return op_policy.run_op_command(path, env)
 
 
 def _modify_configuration(arguments):
@@ -274,38 +262,45 @@ def _manage_system_image(arguments):
         raise ValueError(str(e)) from e
 
 
-def _reboot_system(arguments):
-    path = arguments.get('path', ['now'])
+def _power_op(verb, arguments):
+    path = arguments.get('path')
+    if path is None or path == []:
+        path = ['now']
+    elif not isinstance(path, (list, tuple)):
+        raise ValueError('path must be a list of strings')
+    checked = op_policy.check_op_path([verb, *path])
     state = SessionState()
     session = state.session
     if session is None:
         raise ValueError('Config session is not initialized')
     try:
-        return session.reboot(path)
+        return op_policy.run_op_command(checked, session.get_session_env())
     except ConfigSessionError as e:
         raise ValueError(str(e)) from e
+
+
+def _reboot_system(arguments):
+    return _power_op('reboot', arguments)
 
 
 def _poweroff_system(arguments):
-    path = arguments.get('path', ['now'])
-    state = SessionState()
-    session = state.session
-    if session is None:
-        raise ValueError('Config session is not initialized')
-    try:
-        return session.poweroff(path)
-    except ConfigSessionError as e:
-        raise ValueError(str(e)) from e
+    return _power_op('poweroff', arguments)
 
 
 def _save_configuration(arguments):
-    file_path = arguments.get('file') or '/config/config.boot'
+    from api.rest.routers import lock
+
+    # The destination is fixed: vyos-save-config.py runs as root and accepts
+    # any local path, option or upload URL.
+    if arguments:
+        raise ValueError('save_configuration takes no arguments')
     state = SessionState()
     session = state.session
     if session is None:
         raise ValueError('Config session is not initialized')
     try:
-        return session.save_config(file_path)
+        with lock:
+            return session.save_config('/config/config.boot')
     except ConfigSessionError as e:
         raise ValueError(str(e)) from e
 
@@ -338,7 +333,7 @@ def register_tools(server: Server, read_only: bool = True):
             raise ValueError(f'Unknown tool: {name}')
 
         if read_only and name == TOOL_EXECUTE_OP:
-            op = (arguments.get('path') or [None])[0]
+            op = op_policy.resolve_op_path(arguments.get('path'))[0][0]
             if op not in _READ_ONLY_OP_VERBS:
                 raise ValueError(f'Operational verb not allowed in read-only mode: {op}')
 

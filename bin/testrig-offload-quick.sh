@@ -36,6 +36,8 @@
 #        QUICK_G{1,2}_IPV{4,6}, QUICK_G{1,2}_VLAN{4,6} override routed test endpoints
 #        RIG_VERIFY_PORTS=1 requires traffic on both vendor DUT test ports
 #        IPERF_TIMEOUT (default DUR+45); DUT_TRACE=1 captures per-second FDO FE/MAC counters.
+#        STREAMS=1 adds -C cubic (BBR PROBE_RTT dips a lone flow every 10 s), more streams -C bbr, unless
+#        IPERF_ARGS sets -C; the parser rejects a result whose sender or receiver congestion control differs.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$(dirname "$0")/testrig-env.sh"
@@ -43,6 +45,7 @@ if [ "${RIG_PARITY:-0}" = 1 ]; then . "$HERE/testrig-parity-profile.sh" || exit 
 DUR=${DUR:-30}; STEADY_FROM=${STEADY_FROM:-10}; STREAMS=${STREAMS:-8}
 MEASURE_TO=${MEASURE_TO:-$((DUR-1))}
 IPERF_TIMEOUT=${IPERF_TIMEOUT:-$((DUR+45))}
+CC_ARG=$(python3 "$HERE/testrig_iperf.py" cc-arg "$STREAMS" "${IPERF_ARGS:-}") || exit 2
 if ! [[ $IPERF_TIMEOUT =~ ^[1-9][0-9]{0,6}$ ]] || (( IPERF_TIMEOUT <= DUR )); then
   echo "IPERF_TIMEOUT must be an integer greater than DUR" >&2; exit 2
 fi
@@ -317,15 +320,15 @@ if [ $vyos_nat66_present = 1 ]; then
   $S 'h=$(sudo nft -a list chain ip6 vyos_nat POSTROUTING | sed -n "s/.*SRC-NAT66-100.*# handle \([0-9]*\)/\1/p"); [ -n "$h" ] && sudo nft delete rule ip6 vyos_nat POSTROUTING handle $h'
 fi
 
-parse(){ PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 - "$1" "$STEADY_FROM" "$DUR" "${MEASURE_TO:-$((DUR-1))}" "$STREAMS" "$BIDIR" "${REV:-}" <<'PY'
+parse(){ PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 - "$1" "$STEADY_FROM" "$DUR" "${MEASURE_TO:-$((DUR-1))}" "$STREAMS" "$BIDIR" "${REV:-}" "${IPERF_ARGS:-}" <<'PY'
 import json,sys
-from testrig_iperf import measure_tcp, report_json
+from testrig_iperf import expected_congestion, measure_tcp, report_json
 try:
     with open(sys.argv[1]) as source:
         j=json.load(source)
     report=measure_tcp(j, float(sys.argv[3]), float(sys.argv[2]), float(sys.argv[4]),
                        direction="bidir" if sys.argv[6]=="1" else "down" if sys.argv[7]=="-R" else "up",
-                       streams=int(sys.argv[5]))
+                       streams=int(sys.argv[5]), congestion=expected_congestion(sys.argv[5], sys.argv[8]))
 except (OSError,ValueError,TypeError,KeyError) as exc:
     report_json(sys.argv[1], {"valid":False, "error":str(exc)})
     sys.exit(str(exc))
@@ -457,7 +460,7 @@ done
 EOS
   smp=$!
   fi
-  $G "$NSX timeout --signal=TERM --kill-after=5s ${IPERF_TIMEOUT}s iperf3 -c $b -B $a -p $IPERF_PORT -P $STREAMS -t $DUR -i 1 -Z $REV $BIDIR_ARG ${IPERF_ARGS:-} -J" > "$J/$tag.json" &
+  $G "$NSX timeout --signal=TERM --kill-after=5s ${IPERF_TIMEOUT}s iperf3 -c $b -B $a -p $IPERF_PORT -P $STREAMS -t $DUR -i 1 -Z $REV $BIDIR_ARG ${IPERF_ARGS:-} $CC_ARG -J" > "$J/$tag.json" &
   p1=$!; client_status=0; wait "$p1" || client_status=$?
   sampler_status=0; wait "$sp" || sampler_status=$?
   [ -z "$smp" ] || wait "$smp" || true

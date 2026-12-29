@@ -372,9 +372,12 @@ def verify_installed(
                 errors.append(f"{name}: {unit} is not masked to /dev/null")
         for rel in sorted(paths):
             directory, _, unit = rel.rpartition("/")
-            if unit in pin["units"] and directory.endswith((".wants", ".requires", ".upholds")):
-                if any(directory.startswith(f"{unit_dir}/") for unit_dir in UNIT_DIRS):
-                    errors.append(f"{name}: unexpected boot dependency {rel}")
+            if (
+                unit in pin["units"]
+                and directory.endswith((".wants", ".requires", ".upholds"))
+                and any(directory.startswith(f"{unit_dir}/") for unit_dir in UNIT_DIRS)
+            ):
+                errors.append(f"{name}: unexpected boot dependency {rel}")
 
         inventory[name] = {
             "version": record.get("Version"),

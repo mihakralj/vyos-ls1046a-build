@@ -15,6 +15,7 @@
  */
 
 #include <crypto/mlkem.h>
+#include <crypto/utils.h>
 #include <kunit/visibility.h>
 #include <linux/bitops.h>
 #include <linux/build_bug.h>
@@ -820,15 +821,16 @@ int mlkem768_decaps(u8 ss[MLKEM768_SS_SIZE], const u8 ct[MLKEM768_CT_SIZE],
 	const u8 *h = dk + MLKEM768_DK_SIZE - 2 * MLKEM_SYM;
 	const u8 *z = dk + MLKEM768_DK_SIZE - MLKEM_SYM;
 	struct mlkem_keccak ctx;
-	u8 diff = 0, mask;
+	unsigned long neq;
 	unsigned int i;
+	u8 mask;
 
 	if (!ws)
 		return -ENOMEM;
 
 	/* FIPS 203 section 7.3: H(ek) stored in dk must match. */
 	mlkem_sha3_256(ws->kr, ek, MLKEM768_EK_SIZE);
-	if (memcmp(ws->kr, h, MLKEM_SYM))
+	if (crypto_memneq(ws->kr, h, MLKEM_SYM))
 		return -EINVAL;
 
 	/* m' = Decrypt(ct); (K', r') = G(m' || h) */
@@ -837,8 +839,8 @@ int mlkem768_decaps(u8 ss[MLKEM768_SS_SIZE], const u8 ct[MLKEM768_CT_SIZE],
 	mlkem_sha3_512(ws->kr, ws->buf, 2 * MLKEM_SYM);
 	kpke_encrypt(ws, ws->cmp, ek, ws->buf, ws->kr + MLKEM_SYM);
 
-	for (i = 0; i < MLKEM768_CT_SIZE; i++)
-		diff |= ct[i] ^ ws->cmp[i];
+	neq = crypto_memneq(ct, ws->cmp, MLKEM768_CT_SIZE);
+	OPTIMIZER_HIDE_VAR(neq);
 
 	/* Implicit rejection key J(z || ct) = SHAKE256(z || ct, 32) */
 	mlkem_shake256_init(&ctx);
@@ -847,8 +849,8 @@ int mlkem768_decaps(u8 ss[MLKEM768_SS_SIZE], const u8 ct[MLKEM768_CT_SIZE],
 	mlkem_keccak_squeeze(&ctx, ss, MLKEM768_SS_SIZE);
 	memzero_explicit(&ctx, sizeof(ctx));
 
-	/* mask = 0xff when ct matched, branch-free */
-	mask = (u8)(((u32)diff - 1) >> 8);
+	/* mask = 0xff when neq == 0 (ct matched), 0x00 otherwise; branch-free */
+	mask = (u8)(((neq | -neq) >> (BITS_PER_LONG - 1)) - 1UL);
 	OPTIMIZER_HIDE_VAR(mask);
 	for (i = 0; i < MLKEM768_SS_SIZE; i++)
 		ss[i] ^= mask & (ss[i] ^ ws->kr[i]);

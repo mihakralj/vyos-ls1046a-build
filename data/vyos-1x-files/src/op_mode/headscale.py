@@ -18,11 +18,9 @@ import json
 import re
 import subprocess
 import sys
-import typing
-
-from tabulate import tabulate
 
 import vyos.opmode
+from tabulate import tabulate
 from vyos import headscale
 
 BASE = ['vpn', 'headscale']
@@ -126,7 +124,7 @@ def delete_user(name: str):
     print(f"Deleted Headscale user '{name}'")
 
 
-def generate_preauth_key(raw: bool, user: str, expiration: typing.Optional[str] = None,
+def generate_preauth_key(raw: bool, user: str, expiration: str | None = None,
                          reusable: bool = False):
     """Generate a pre-authorized key; it is shown once and never stored by VyOS."""
     expiration = expiration or '1h'
@@ -165,7 +163,21 @@ def delete_node(node_id: int):
 
 def restart():
     """Re-validate and publish the policy file, then restart the server."""
+    from vyos.configquery import ConfigTreeQuery
+
     settings = _settings()
+    if (headscale._masked(headscale._run)
+            or not (headscale.RUN_DIR / headscale.CONFIG_NAME).is_file()):
+        pki = {}
+        if settings['tls_certificate']:
+            pki = ConfigTreeQuery().get_config_dict(
+                ['pki'], key_mangling=('-', '_'), get_first_key=True,
+                no_tag_node_value_mangle=True)
+        try:
+            headscale.apply(settings, headscale.tls_material(settings, pki))
+        except headscale.ConfigError as error:
+            raise vyos.opmode.InternalError(str(error)) from error
+        return
     try:
         headscale.refresh_policy(settings)
     except headscale.ConfigError as error:

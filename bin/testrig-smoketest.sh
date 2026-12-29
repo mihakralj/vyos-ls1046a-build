@@ -40,6 +40,19 @@ run(){ # file log -> rc
   ( cd "$DIR" && timeout -k 30 "$LIMIT" "./$1" ) > "$2" 2>&1; }
 count(){ grep -cE '^(FAIL|ERROR): ' "$1"; }
 LINK=/tmp/a5-link; touch "$LINK.lock"
+wait_initial_hold(){
+  local w=0 n=0 i
+  until flock "$LINK.lock" bash -c '[ -s "$1.hold" ] && [ "$(cat "$1.hold")" -gt "$(date +%s)" ] && exit 1; exit 0' _ "$LINK"; do
+    [ $w = 1 ] || say "WAIT start: peer holds the test links"; w=1; sleep 10
+  done
+  if [ -e "$LINK.hold" ]; then
+    for i in $TEST_ETH; do
+      while [ "$(cat "/sys/class/net/$i/carrier" 2>/dev/null)" != 1 ] && [ $n -lt 60 ]; do n=$((n + 1)); sleep 5; done
+    done
+    rm -f "$LINK.hold"
+  fi
+}
+wait_initial_hold
 carrier0=$(for i in $TEST_ETH; do [ "$(cat "/sys/class/net/$i/carrier" 2>/dev/null)" = 1 ] && echo "$i"; done)
 linked(){ [[ $1 == test_interfaces_* ]] || grep -qE 'TEST_ETH|eth[12]|interfaces\(.ethernet' "$DIR/$1"; }
 link_acquire(){ # file: wait out a peer hold, then record the file as running on the test links
@@ -68,7 +81,7 @@ link_check(){ # file -> appends CARRIER-LOST to $r when the set of dead TEST_ETH
   done
   [ "$down" = "$lost" ] || { i=${down# }; r+=" CARRIER-LOST=${i:-none}"; }; lost=$down
 }
-twice=0; retried=0
+twice=0; retried=0; kerrs=0; restore_ok=1; rebooted=0
 for t in "${tests[@]}"; do
   l=$OUT/${t%.py}.log; t0=$SECONDS; link_acquire "$t"; run "$t" "$l"; rc=$?; r=PASS
   if [ $rc -ne 0 ]; then
@@ -79,12 +92,12 @@ for t in "${tests[@]}"; do
     cfg "load $OUT/plain.boot" commit || say "WARN cannot reload the plain config after $t"
   fi
   link_check "$t"; link_release
-  k=$(kerr); [ "$k" = "$k0" ] || { r+=" NEW-KERNEL-ERRORS=$((k - k0))"; k0=$k; }
+  k=$(kerr); [ "$k" = "$k0" ] || { r+=" NEW-KERNEL-ERRORS=$((k - k0))"; kerrs=$((kerrs + k - k0)); k0=$k; }
   say "$t: $r $(grep -oE '^Ran [0-9]+ tests?' "$l" | tail -1) $((SECONDS - t0))s"
 done
 [ ! -d "$OUT/original-dhcp" ] || sudo cp -a "$OUT/original-dhcp/." /config/dhcp/
 # test_service_https saves its own config over config.boot, so restore from the copy.
-if cfg "load $OUT/original.boot" commit save; then say "original config restored"; else say "FAIL restore: $(tail -3 "$OUT/cfg.log")"; fi
-[ "$boot" = "$(cat /proc/sys/kernel/random/boot_id)" ] || say "FAIL the DUT rebooted"
-say "RESULT smoketest files=${#tests[@]} fail-twice=$twice pass-on-retry=$retried"
-[ $twice -eq 0 ]
+if cfg "load $OUT/original.boot" commit save; then say "original config restored"; else restore_ok=0; say "FAIL restore: $(tail -3 "$OUT/cfg.log")"; fi
+[ "$boot" = "$(cat /proc/sys/kernel/random/boot_id)" ] || { rebooted=1; say "FAIL the DUT rebooted"; }
+say "RESULT smoketest files=${#tests[@]} fail-twice=$twice pass-on-retry=$retried kernel-errors=$kerrs carrier-lost=${lost:-none}"
+[ $twice -eq 0 ] && [ $restore_ok -eq 1 ] && [ $rebooted -eq 0 ] && [ -z "$lost" ] && [ $kerrs -eq 0 ]

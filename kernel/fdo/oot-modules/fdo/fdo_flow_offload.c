@@ -50,6 +50,7 @@
 #include <linux/of.h>
 #include <linux/string.h>
 #include <linux/if_ether.h>
+#include <linux/if_bridge.h>
 #include <linux/if_vlan.h>
 #include <linux/etherdevice.h>
 #include <linux/workqueue.h>
@@ -86,6 +87,10 @@
 #include <linux/fsl/dpaa_flow_offload.h>
 #include <linux/fsl/fman_pcd.h>       /* F-109: fman_pcd_fe_flow_add/del, fman_pcd_fe_flow_action */
 #include <linux/unaligned.h>
+#include <linux/debugfs.h>	/* X2 natpt probe node */
+#include <linux/seq_file.h>
+#include <linux/inet.h>		/* in4_pton/in6_pton */
+#include <linux/uaccess.h>
 
 /*
  * Single-image OOT re-declares (board patches 0121 + 0104).
@@ -148,10 +153,37 @@ MODULE_PARM_DESC(vlan_push_only,
 /* W3-1 / W3-2: opt-in hardware offload gates (default off until cold-boot DUT1
  * wire-PCP and FMPR_PxCTPID 0x88A8 verification passes). */
 static bool fdo_dscp_pcp_offload;
-module_param_named(dscp_pcp_offload, fdo_dscp_pcp_offload, bool, 0644);
+static int fdo_flow_dscp_pcp_flush(void);
+
+static int fdo_dscp_pcp_offload_set(const char *val, const struct kernel_param *kp)
+{
+	bool enabled;
+	int rc;
+
+	if (!try_module_get(THIS_MODULE))
+		return -ENODEV;
+	rc = kstrtobool(val ? val : "1", &enabled);
+	if (rc)
+		goto out;
+	mutex_lock(&fdo_killswitch_mutex);
+	WRITE_ONCE(fdo_dscp_pcp_offload, enabled);
+	if (!enabled)
+		rc = fdo_flow_dscp_pcp_flush();
+	mutex_unlock(&fdo_killswitch_mutex);
+out:
+	module_put(THIS_MODULE);
+	return rc;
+}
+
+static const struct kernel_param_ops fdo_dscp_pcp_offload_ops = {
+	.set = fdo_dscp_pcp_offload_set,
+	.get = param_get_bool,
+};
+module_param_cb(dscp_pcp_offload, &fdo_dscp_pcp_offload_ops, &fdo_dscp_pcp_offload, 0644);
 MODULE_PARM_DESC(dscp_pcp_offload,
-		 "W3-1: enable INSERT_VLAN_HDR bit 30 DSCP->PCP lookup on "
-		 "egress ports with homogeneous VLAN egress-qos-map (default off)");
+		 "W3-1: enable INSERT_VLAN_HDR bit 30 DSCP->PCP lookup on the "
+		 "FMan's registered DSCP->PCP owner port (fman_pcd fe_pcp_map) "
+		 "with homogeneous VLAN egress-qos-map (default off)");
 
 static bool fdo_qinq_offload;
 module_param_named(qinq_offload, fdo_qinq_offload, bool, 0644);
@@ -226,8 +258,7 @@ static int fdo_vlan_homog_walk_cb(struct net_device *upper,
 /* W3-1: fail-closed per-port DSCP->PCP homogeneity check. Unwraps all nested
  * VLAN levels to the physical port and walks all upper VLAN devices under RCU. */
 static bool fdo_vlan_port_dscp_pcp_homogeneous(const struct net_device *phys,
-					       const struct net_device *egress_vlan,
-					       bool *has_map)
+					       const struct net_device *egress_vlan)
 {
 	struct fdo_vlan_homog_ctx ctx = {
 		.ref_vlan = egress_vlan,
@@ -237,18 +268,26 @@ static bool fdo_vlan_port_dscp_pcp_homogeneous(const struct net_device *phys,
 		.data = &ctx,
 	};
 
-	*has_map = false;
 	if (!phys || !egress_vlan || !is_vlan_dev(egress_vlan))
 		return true;
 	while (is_vlan_dev(phys))
 		phys = vlan_dev_real_dev(phys);
-	if (vlan_dev_priv(egress_vlan)->nr_egress_mappings == 0)
-		return true;
-
-	*has_map = true;
 	netdev_walk_all_upper_dev_rcu((struct net_device *)phys,
 				      fdo_vlan_homog_walk_cb, &priv);
 	return !ctx.conflict;
+}
+
+/* W3-1: bit 30 (1), no bit 30 (0) or software fallback (<0) from the
+ * fman_pcd_dscp_pcp_port_state() of the egress port. The hardware map is
+ * FMan-global, so only its owner port may set bit 30, and an owner whose
+ * map is not constant per DSCP group of 8 stays in software. */
+static int fdo_dscp_pcp_decide(bool homogeneous, int port_state)
+{
+	if (port_state < 0)
+		return -EOPNOTSUPP;
+	if (!port_state)
+		return 0;
+	return homogeneous ? 1 : -EOPNOTSUPP;
 }
 
 /* Shared with the bridge offload: a bridge access->trunk push is the same
@@ -2449,9 +2488,11 @@ EXPORT_SYMBOL_GPL(fdo_intent_lower);
 static int fdo_parse_action(struct flow_cls_offload *f,
 			    struct fdo_flow_key *key,
 			    u32 *out_action_flags, u32 *out_oif,
-			    struct net_device **out_egress_dev)
+			    struct net_device **out_egress_dev,
+			    struct fdo_tnl_path *tnl_path)
 {
 	struct flow_rule *rule = flow_cls_offload_flow_rule(f);
+	struct fdo_tnl_params *tnl = &tnl_path->p;
 	struct flow_action_entry *act;
 	struct net_device *egress = NULL;
 	struct fdo_flow_intent intent = {
@@ -2529,6 +2570,12 @@ static int fdo_parse_action(struct flow_cls_offload *f,
 		 */
 		case FLOW_ACTION_MANGLE:
 			if (act->mangle.htype == FLOW_ACT_MANGLE_HDR_TYPE_ETH) {
+				/* W3-3: a tunnel flow takes its underlay MACs
+				 * from these; others ignore the record. */
+				fdo_tnl_eth_mangle(&tnl_path->eth,
+						   act->mangle.offset,
+						   act->mangle.mask,
+						   act->mangle.val);
 				rc = fdo_intent_add(&intent,
 						    FDO_ACTION_L2_REWRITE, 0);
 				if (rc)
@@ -2699,6 +2746,16 @@ static int fdo_parse_action(struct flow_cls_offload *f,
 			 * by the routed nft flowtable path. Fail closed rather than silently
 			 * applying incomplete semantics. */
 			return -EOPNOTSUPP;
+		case FLOW_ACTION_TUNNEL_ENCAP:
+			/* W3-3 D1: the outer header for a sit/ip6tnl egress.
+			 * One per rule; refused unless tunnel_offload=1. The
+			 * replace gate decides whether it is offloadable.
+			 * TUNNEL_DECAP stays in the default refusal. */
+			if (!fdo_tnl_enabled() || tnl->mode)
+				return -EOPNOTSUPP;
+			if (fdo_tnl_info_params(act->tunnel, tnl))
+				return -EOPNOTSUPP;
+			break;
 		default:
 			pr_info_ratelimited("fdo: flow_offload: parse_action: unhandled act->id=%u (treating as -EOPNOTSUPP)\n",
 					    act->id);
@@ -2905,28 +2962,10 @@ static __be32 fdo_z11_other_src_v4(unsigned long cookie, int *out_dir,
 	}
 
 	/*
-	 * Routed endpoint: other->src_v4 is the far-end host, which is only
-	 * the neighbour when it is on-link. The kernel's own
-	 * flow_offload_eth_dst() resolves it through dst_neigh_lookup(), i.e.
-	 * the route's gateway when the dst uses one. Do the same.
-	 */
-	if (t->xmit_type == FLOW_OFFLOAD_XMIT_NEIGH && t->dst_cache &&
-	    t->l3proto == NFPROTO_IPV4)
-		return rt_nexthop((const struct rtable *)t->dst_cache,
-				  other->src_v4.s_addr);
-	/* fdo_xfrm_flow() has checked it. The packets go to the tunnel's peer. */
-	if (t->xmit_type == FLOW_OFFLOAD_XMIT_XFRM && t->dst_cache &&
-	    dst_xfrm(t->dst_cache))
-		return rt_nexthop((const struct rtable *)xfrm_dst_path(t->dst_cache),
-				  dst_xfrm(t->dst_cache)->id.daddr.a4);
-
-	/*
-	 * Hardware flowtables use FLOW_OFFLOAD_XMIT_DIRECT and discard the
-	 * dst_cache. The kernel has already resolved the policy-aware next-hop
-	 * MAC into out.h_dest; use that MAC rather than resolving the gateway
-	 * again through an unrelated main-table route. The retained tuple gives
-	 * us the source, input/output interfaces and conntrack mark for the
-	 * auxiliary route lookup below; the packet mark itself is not retained.
+	 * FLOW_OFFLOAD_XMIT_DIRECT: the kernel resolved the policy-aware next
+	 * hop into out.h_dest. The tuple keeps the route it used (patch 155,
+	 * released only after the flow's grace period), and that route, not a
+	 * new lookup without the packet's mark or DSCP, names the gateway.
 	 */
 	if (t->xmit_type == FLOW_OFFLOAD_XMIT_DIRECT) {
 		if (out_direct)
@@ -2937,6 +2976,24 @@ static __be32 fdo_z11_other_src_v4(unsigned long cookie, int *out_dir,
 			ether_addr_copy(out_direct_src_mac, t->out.h_source);
 	}
 
+	/*
+	 * Routed endpoint: other->src_v4 is the far-end host, which is only
+	 * the neighbour when it is on-link. The kernel's own
+	 * flow_offload_eth_dst() resolves it through dst_neigh_lookup(), i.e.
+	 * the route's gateway when the dst uses one. Do the same.
+	 */
+	if ((t->xmit_type == FLOW_OFFLOAD_XMIT_NEIGH ||
+	     t->xmit_type == FLOW_OFFLOAD_XMIT_DIRECT) && t->dst_cache &&
+	    t->l3proto == NFPROTO_IPV4)
+		return rt_nexthop((const struct rtable *)t->dst_cache,
+				  other->src_v4.s_addr);
+	/* fdo_xfrm_flow() has checked it. The packets go to the tunnel's peer. */
+	if (t->xmit_type == FLOW_OFFLOAD_XMIT_XFRM && t->dst_cache &&
+	    dst_xfrm(t->dst_cache))
+		return rt_nexthop((const struct rtable *)xfrm_dst_path(t->dst_cache),
+				  dst_xfrm(t->dst_cache)->id.daddr.a4);
+
+	/* No retained dst: ask the main table with what the tuple still has. */
 	if (t->l3proto == NFPROTO_IPV4) {
 		struct flowi4 fl4 = {
 			.saddr = t->src_v4.s_addr,
@@ -3027,8 +3084,9 @@ static bool fdo_z11_other_src_v6(unsigned long cookie, int *out_dir,
 		if (x && x->props.family == AF_INET6)
 			*out_nh = *rt6_nexthop((const struct rt6_info *)xfrm_dst_path(t->dst_cache),
 					       &x->id.daddr.in6);
-	} else if (t->xmit_type == FLOW_OFFLOAD_XMIT_NEIGH && t->dst_cache &&
-	    t->l3proto == NFPROTO_IPV6)
+	} else if ((t->xmit_type == FLOW_OFFLOAD_XMIT_NEIGH ||
+		    t->xmit_type == FLOW_OFFLOAD_XMIT_DIRECT) && t->dst_cache &&
+		   t->l3proto == NFPROTO_IPV6)
 		*out_nh = *rt6_nexthop((const struct rt6_info *)t->dst_cache,
 				       &other->src_v6);
 	else if (t->l3proto == NFPROTO_IPV6) {
@@ -3209,6 +3267,7 @@ struct fdo_fe_orphan {
 	u8 cap_mask;
 	u8 k[FDO_FE_KEY_SIZE_DUAL];
 	bool emergency;
+	struct fdo_flow_key *retry_key;	/* W4-3: NULL for emergency slots */
 };
 
 static LIST_HEAD(fdo_fe_orphans);
@@ -3216,6 +3275,7 @@ static DEFINE_MUTEX(fdo_fe_orphan_lock);
 static struct fdo_fe_orphan fdo_fe_emergency[256];
 static unsigned int fdo_fe_orphan_count;
 static atomic_t fdo_fe_orphan_retained = ATOMIC_INIT(0);
+static unsigned int fdo_fe_orphan_readmitted;
 
 static u8 fdo_fe_key_cap_mask(const struct fdo_flow_key *key)
 {
@@ -3316,7 +3376,11 @@ static int fdo_fe_flow_remove_one_retain(const struct fdo_flow_key *key,
 	}
 
 	/* The orphan owns the module pin until recovery or forced teardown. */
-	o = kzalloc(sizeof(*o), GFP_KERNEL);
+	o = kzalloc(sizeof(*o) + sizeof(*key), GFP_KERNEL);
+	if (o) {
+		o->retry_key = (struct fdo_flow_key *)(o + 1);
+		*o->retry_key = *key;
+	}
 	if (!o) {
 		o = &fdo_fe_emergency[hw_port];
 		o->emergency = true;
@@ -3384,6 +3448,45 @@ static int fdo_fe_flow_publish(struct fman *fm, u8 port_id,
 	return rc;
 }
 
+/*
+ * W4-3: same-boot readmission of quarantined FE keys, run only on an explicit
+ * fe_orphan_readmit write. The retried delete reclaims the table quarantine
+ * (fman_pcd_ehash_recover) behind a completed INV0+HC barrier before it can
+ * settle; after a natural SYNC timeout INV0 stays latched (F-293), every retry
+ * fails and the key stays quarantined until cold boot. Emergency slots never
+ * readmit: later deletes on that port were refused without being recorded.
+ */
+static unsigned int fdo_fe_orphan_readmit(void)
+{
+	struct fdo_fe_orphan *o, *tmp;
+	unsigned int readmitted = 0, held = 0;
+	int rc;
+
+	mutex_lock(&fdo_fe_orphan_lock);
+	list_for_each_entry_safe(o, tmp, &fdo_fe_orphans, node) {
+		if (o->emergency || !o->retry_key) {
+			held++;
+			continue;
+		}
+		rc = fdo_fe_flow_remove(o->retry_key, o->fe_token);
+		if (!fdo_fe_del_settled(rc)) {
+			held++;
+			continue;
+		}
+		list_del(&o->node);
+		fdo_fe_orphan_count--;
+		fdo_fe_orphan_readmitted++;
+		kfree(o);
+		module_put(THIS_MODULE);
+		readmitted++;
+	}
+	mutex_unlock(&fdo_fe_orphan_lock);
+	if (readmitted || held)
+		fdo_pr_info("flow_offload: FE orphan readmit settled=%u held=%u\n",
+			    readmitted, held);
+	return readmitted;
+}
+
 /* Module exit does not prove that retained hardware owners were settled. */
 static void fdo_fe_orphan_exit(void)
 {
@@ -3405,6 +3508,546 @@ static void fdo_fe_orphan_exit(void)
 	fdo_pr_info("flow_offload: quarantined FE keys=%d unsettled_at_exit=%u\n",
 		    atomic_read(&fdo_fe_orphan_retained), left);
 }
+
+static int fdo_fe_orphan_readmit_set(const char *val,
+				     const struct kernel_param *kp)
+{
+	bool run;
+	int rc;
+
+	rc = kstrtobool(val ? val : "1", &run);
+	if (rc || !run)
+		return rc;
+	if (!try_module_get(THIS_MODULE))
+		return -ENODEV;
+	fdo_fe_orphan_readmit();
+	module_put(THIS_MODULE);
+	return 0;
+}
+
+static const struct kernel_param_ops fdo_fe_orphan_readmit_ops = {
+	.set = fdo_fe_orphan_readmit_set,
+	.get = param_get_uint,
+};
+module_param_cb(fe_orphan_readmit, &fdo_fe_orphan_readmit_ops,
+		&fdo_fe_orphan_readmitted, 0600);
+MODULE_PARM_DESC(fe_orphan_readmit,
+		 "Lab only (W4-3): write 1 to retry quarantined FE deletes; reads the number readmitted. Natural SYNC timeouts still need a cold boot.");
+
+/* X2 NATPT probe: begin */
+/*
+ * Lab-only probe of the 210.10.1 NATPT_4to6 (0x51) and NATPT_6to4 (0x52)
+ * handlers (specs/x2-nat64-probe-abi.md). One UDP flow, one slot, no Jool.
+ * The parser and template builder are pure so the KUnit suite can pin them;
+ * the node itself exists only in CONFIG_NET_FDO_DEBUG_FS builds.
+ */
+#if defined(CONFIG_NET_FDO_DEBUG_FS) || defined(FDO_KUNIT_EXPORTS)
+#define FDO_NATPT_NTOK		12
+
+static bool fdo_natpt_ifname(const char *s, char out[IFNAMSIZ])
+{
+	size_t n = strlen(s);
+
+	/* eth0 is the management lifeline and never carries a probe. */
+	if (!n || n >= IFNAMSIZ || !strcmp(s, "eth0") || strchr(s, '/'))
+		return false;
+	memcpy(out, s, n + 1);
+	return true;
+}
+
+static bool fdo_natpt_addr(const char *s, bool v6, u8 out[16])
+{
+	const char *end;
+	size_t n = strlen(s);
+
+	memset(out, 0, 16);
+	if (v6) {
+		if (in6_pton(s, n, out, -1, &end) != 1 || end != s + n)
+			return false;
+		return !ipv6_addr_any((const struct in6_addr *)out) &&
+		       !ipv6_addr_is_multicast((const struct in6_addr *)out);
+	}
+	if (in4_pton(s, n, out, -1, &end) != 1 || end != s + n)
+		return false;
+	return out[0] && !ipv4_is_multicast(*(__be32 *)out) &&
+	       !ipv4_is_lbcast(*(__be32 *)out);
+}
+
+static bool fdo_natpt_port(const char *s, __be16 *out)
+{
+	u16 v;
+
+	if (kstrtou16(s, 10, &v) || !v)
+		return false;
+	*out = htons(v);
+	return true;
+}
+
+/*
+ * add <iif> <4to6|6to4> udp <src> <sport> <dst> <dport> <tsrc> <tdst>
+ *     <oif> <dmac>
+ * del
+ */
+int fdo_natpt_parse(const char *line, struct fdo_natpt_req *req)
+{
+	char buf[FDO_NATPT_LINE_MAX + 1];
+	char *tok[FDO_NATPT_NTOK + 1];
+	char *cur, *t;
+	unsigned int n = 0;
+	bool in6;
+
+	if (!line || !req || strscpy(buf, line, sizeof(buf)) < 0)
+		return -EINVAL;
+	memset(req, 0, sizeof(*req));
+	cur = strim(buf);
+	while ((t = strsep(&cur, " \t")) != NULL) {
+		if (!*t)
+			continue;
+		if (n == ARRAY_SIZE(tok))
+			return -EINVAL;
+		tok[n++] = t;
+	}
+	if (n == 1 && !strcmp(tok[0], "del")) {
+		req->del = true;
+		return 0;
+	}
+	if (n != FDO_NATPT_NTOK || strcmp(tok[0], "add") ||
+	    strcmp(tok[3], "udp"))
+		return -EINVAL;
+	if (!strcmp(tok[2], "4to6"))
+		req->dir = FDO_NATPT_4TO6;
+	else if (!strcmp(tok[2], "6to4"))
+		req->dir = FDO_NATPT_6TO4;
+	else
+		return -EINVAL;
+	in6 = req->dir == FDO_NATPT_6TO4;
+	if (!fdo_natpt_ifname(tok[1], req->iif) ||
+	    !fdo_natpt_addr(tok[4], in6, req->src) ||
+	    !fdo_natpt_port(tok[5], &req->sport) ||
+	    !fdo_natpt_addr(tok[6], in6, req->dst) ||
+	    !fdo_natpt_port(tok[7], &req->dport) ||
+	    !fdo_natpt_addr(tok[8], !in6, req->tsrc) ||
+	    !fdo_natpt_addr(tok[9], !in6, req->tdst) ||
+	    !fdo_natpt_ifname(tok[10], req->oif) ||
+	    strlen(tok[11]) != 3 * ETH_ALEN - 1 ||
+	    !mac_pton(tok[11], req->dmac) ||
+	    !is_valid_ether_addr(req->dmac))
+		return -EINVAL;
+	return 0;
+}
+#ifdef FDO_KUNIT_EXPORTS
+EXPORT_SYMBOL_GPL(fdo_natpt_parse);
+#endif
+
+/*
+ * Output L3 header template and parameter word, after we-are-mono/ASK
+ * cdx_ehash.c create_natpt_hm(). Bit 24 copies TTL/hop limit from the
+ * replaced header; [23:16] is the template length. The 6to4 word carries the
+ * first IPv4 ID (1). Protocol, length, ID, TTL and checksum stay zero: the
+ * microcode adds them to the template's sum.
+ */
+int fdo_natpt_build(const struct fdo_natpt_req *req, u32 *word,
+		    u8 tmpl[FDO_NATPT_TMPL_MAX], u8 *len)
+{
+	if (!req || req->del || !word || !tmpl || !len)
+		return -EINVAL;
+	memset(tmpl, 0, FDO_NATPT_TMPL_MAX);
+	switch (req->dir) {
+	case FDO_NATPT_4TO6:
+		tmpl[0] = 0x60;
+		tmpl[6] = IPPROTO_UDP;
+		memcpy(&tmpl[8], req->tsrc, 16);
+		memcpy(&tmpl[24], req->tdst, 16);
+		*len = 40;
+		*word = BIT(24) | (40U << 16);
+		return 0;
+	case FDO_NATPT_6TO4:
+		tmpl[0] = 0x45;
+		tmpl[6] = 0x40;			/* DF */
+		memcpy(&tmpl[12], req->tsrc, 4);
+		memcpy(&tmpl[16], req->tdst, 4);
+		*len = 20;
+		*word = BIT(24) | (20U << 16) | 1U;
+		return 0;
+	}
+	return -EINVAL;
+}
+#ifdef FDO_KUNIT_EXPORTS
+EXPORT_SYMBOL_GPL(fdo_natpt_build);
+#endif
+#endif /* CONFIG_NET_FDO_DEBUG_FS || FDO_KUNIT_EXPORTS */
+
+#ifdef CONFIG_NET_FDO_DEBUG_FS
+enum fdo_natpt_state {
+	NATPT_NONE,
+	NATPT_LIVE,
+	NATPT_ORPHANED,	/* FE delete failed: quarantined until readmitted or cold boot */
+};
+
+static struct {
+	enum fdo_natpt_state state;
+	struct fdo_flow_key key;
+	char iif[IFNAMSIZ];
+	int iif_ifindex;
+	int oif_ifindex;
+	u8 dir;
+	u32 hw_id;
+	u64 token;
+	int rc;
+} fdo_natpt_slot;
+static DEFINE_MUTEX(fdo_natpt_lock);
+static bool fdo_natpt_enabled;
+
+/*
+ * Delete the live record. A failed delete leaves the key on the F-269
+ * orphan list, which owns its own module pin and blocks port disengage.
+ */
+static int fdo_natpt_teardown_locked(void)
+{
+	int rc;
+
+	lockdep_assert_held(&fdo_natpt_lock);
+	if (fdo_natpt_slot.state != NATPT_LIVE)
+		return 0;
+	mutex_lock(&fdo_flow_lifecycle_lock);
+	rc = fdo_fe_flow_remove_one_retain(&fdo_natpt_slot.key, 0,
+					   fdo_natpt_slot.token, "natpt probe");
+	fdo_hw_flow_remove(fdo_natpt_slot.hw_id);
+	mutex_unlock(&fdo_flow_lifecycle_lock);
+	fdo_natpt_slot.hw_id = 0;
+	if (fdo_fe_del_settled(rc)) {
+		fdo_natpt_slot.state = NATPT_NONE;
+		rc = 0;
+	} else {
+		fdo_natpt_slot.state = NATPT_ORPHANED;
+		fdo_natpt_slot.rc = rc;
+		pr_err("fdo: natpt: delete failed rc=%d; record quarantined until fe_orphan_readmit or a cold boot\n",
+		       rc);
+	}
+	module_put(THIS_MODULE);
+	return rc;
+}
+
+/*
+ * fe_orphan_readmit may since have settled the quarantined key. Absence from
+ * the orphan list proves that only for -EAGAIN: -ESHUTDOWN skipped the delete
+ * without recording the key, and neither does a port in emergency.
+ */
+static void fdo_natpt_settle_locked(void)
+{
+	u8 port = fdo_natpt_slot.key.port_id;
+	u8 k[FDO_FE_KEY_SIZE_DUAL];
+
+	lockdep_assert_held(&fdo_natpt_lock);
+	if (fdo_natpt_slot.state != NATPT_ORPHANED ||
+	    fdo_natpt_slot.rc != -EAGAIN)
+		return;
+	fdo_fe_build_key_dual(&fdo_natpt_slot.key, k);
+	mutex_lock(&fdo_fe_orphan_lock);
+	if (!fdo_fe_emergency[port].emergency &&
+	    !fdo_fe_orphan_present_locked(port, k)) {
+		fdo_natpt_slot.state = NATPT_NONE;
+		fdo_natpt_slot.rc = 0;
+	}
+	mutex_unlock(&fdo_fe_orphan_lock);
+}
+
+static int fdo_natpt_add(const struct fdo_natpt_req *req)
+{
+	struct fman_pcd_fe_flow_action action;
+	struct net_device *idev = NULL, *odev = NULL;
+	struct fdo_flow_key key;
+	struct fdo_hw_pcd *guard;
+	struct fman *fm;
+	unsigned long enq_off;
+	u32 hw_id = 0, tx_fqid = 0, word;
+	u8 k[FDO_FE_KEY_SIZE_DUAL];
+	u8 tmpl[FDO_NATPT_TMPL_MAX];
+	u8 iport, oport, tlen;
+	u64 seq, token;
+	bool in6 = req->dir == FDO_NATPT_6TO4;
+	int rc;
+
+#ifndef FMAN_PCD_NATPT_4TO6
+	return -EOPNOTSUPP;	/* kernel without the F-357 emitter */
+#endif
+	rc = fdo_natpt_build(req, &word, tmpl, &tlen);
+	if (rc)
+		return rc;
+	idev = dev_get_by_name(&init_net, req->iif);
+	odev = dev_get_by_name(&init_net, req->oif);
+	rc = -ENODEV;
+	if (!idev || !odev || is_vlan_dev(idev) || is_vlan_dev(odev) ||
+	    fdo_dpaa_get_fman_port_id(idev, &iport) ||
+	    fdo_dpaa_get_fman_port_id(odev, &oport))
+		goto put_dev;
+
+	memset(&key, 0, sizeof(key));
+	key.l3_proto = in6 ? FDO_FLOW_L3_IPV6 : FDO_FLOW_L3_IPV4;
+	key.l4_proto = IPPROTO_UDP;
+	key.sport = req->sport;
+	key.dport = req->dport;
+	key.iif = idev->ifindex;
+	key.port_id = iport;
+	memcpy(key.src_ip, req->src, 16);
+	memcpy(key.dst_ip, req->dst, 16);
+	ether_addr_copy(key.next_hop_mac, req->dmac);
+	ether_addr_copy(key.egress_mac, odev->dev_addr);
+	key.oif_phys_ifindex = odev->ifindex;
+
+	mutex_lock(&fdo_natpt_lock);
+	fdo_natpt_settle_locked();
+	if (fdo_natpt_slot.state != NATPT_NONE) {
+		rc = -EBUSY;
+		goto unlock_natpt;
+	}
+	if (fdo_flow_policy_admission_fenced()) {
+		rc = -EBUSY;
+		goto unlock_natpt;
+	}
+	if (!try_module_get(THIS_MODULE)) {
+		rc = -ESHUTDOWN;
+		goto unlock_natpt;
+	}
+	rc = fdo_hw_flow_policy_snapshot(&seq);
+	if (rc)
+		goto put_module;
+	key.family_policy_seq = seq;
+	enq_off = fdo_hw_get_enq_fe_off();
+	if (!enq_off) {
+		rc = -ENODEV;
+		goto put_module;
+	}
+
+	mutex_lock(&fdo_flow_lifecycle_lock);
+	rc = fdo_hw_flow_insert(&key, odev->ifindex, 0, FDO_HW_DIR_FWD, &hw_id);
+	if (rc)
+		goto unlock_lifecycle;
+	rc = fdo_hw_flow_get_sink_fqid(hw_id, &tx_fqid);
+	if (!rc && (!tx_fqid || (tx_fqid & 0x00F00000U) == 0x00F00000U))
+		rc = -EOPNOTSUPP;	/* no-confirm TX FQ only, no CEETM */
+	if (rc)
+		goto remove_hw;
+
+	token = fman_pcd_fe_alloc_token();
+	if (!token) {
+		rc = -ENOMEM;
+		goto remove_hw;
+	}
+	fdo_fe_build_key_dual(&key, k);
+	memset(&action, 0, sizeof(action));
+	memcpy(action.key, k, FDO_FE_KEY_SIZE_DUAL);
+	action.key_size = FDO_FE_KEY_SIZE_DUAL;
+	action.owner_token = token;
+	action.enq_off = enq_off;
+	action.table_idx = 0;
+	action.tx_fqid = tx_fqid;
+	ether_addr_copy(action.next_hop_mac, key.next_hop_mac);
+	ether_addr_copy(action.egress_mac, key.egress_mac);
+	action.eth_type = in6 ? ETH_P_IP : ETH_P_IPV6;	/* output family */
+#ifdef FMAN_PCD_NATPT_4TO6
+	BUILD_BUG_ON(FDO_NATPT_4TO6 != FMAN_PCD_NATPT_4TO6 ||
+		     FDO_NATPT_6TO4 != FMAN_PCD_NATPT_6TO4 ||
+		     FDO_NATPT_TMPL_MAX != FMAN_PCD_NATPT_TMPL_MAX);
+	action.natpt_dir = req->dir;
+	action.natpt_tmpl_len = tlen;
+	action.natpt_word = word;
+	memcpy(action.natpt_tmpl, tmpl, sizeof(action.natpt_tmpl));
+#endif
+
+	rc = fdo_hw_flow_publish_begin(&key, enq_off, &guard, &fm);
+	if (rc)
+		goto remove_hw;
+	if (!fdo_hw_tx_fqid_live_locked(guard, tx_fqid))
+		rc = -ENODEV;
+	else if (fdo_hw_get_udp_class(iport))
+		rc = -EOPNOTSUPP;	/* G4 UDP class would steer the key away */
+	else
+		rc = fdo_fe_flow_publish(fm, iport, k, &action);
+	fdo_hw_flow_publish_end(guard);
+	if (rc)
+		goto remove_hw;
+	mutex_unlock(&fdo_flow_lifecycle_lock);
+
+	fdo_natpt_slot.state = NATPT_LIVE;
+	fdo_natpt_slot.key = key;
+	strscpy(fdo_natpt_slot.iif, req->iif, sizeof(fdo_natpt_slot.iif));
+	fdo_natpt_slot.iif_ifindex = idev->ifindex;
+	fdo_natpt_slot.oif_ifindex = odev->ifindex;
+	fdo_natpt_slot.dir = req->dir;
+	fdo_natpt_slot.hw_id = hw_id;
+	fdo_natpt_slot.token = token;
+	fdo_natpt_slot.rc = 0;
+	mutex_unlock(&fdo_natpt_lock);
+	pr_info("fdo: natpt: %s probe live on %s port=0x%02x token=0x%llx\n",
+		req->dir == FDO_NATPT_4TO6 ? "4to6" : "6to4", req->iif, iport,
+		token);
+	dev_put(odev);
+	dev_put(idev);
+	return 0;
+
+remove_hw:
+	fdo_hw_flow_remove(hw_id);
+unlock_lifecycle:
+	mutex_unlock(&fdo_flow_lifecycle_lock);
+put_module:
+	module_put(THIS_MODULE);
+unlock_natpt:
+	mutex_unlock(&fdo_natpt_lock);
+put_dev:
+	dev_put(odev);
+	dev_put(idev);
+	return rc;
+}
+
+static int fdo_natpt_del(void)
+{
+	int rc;
+
+	mutex_lock(&fdo_natpt_lock);
+	rc = fdo_natpt_teardown_locked();
+	mutex_unlock(&fdo_natpt_lock);
+	return rc;
+}
+
+/* Called from fdo_flow_port_withdraw() under rtnl, before the lifecycle lock. */
+void fdo_natpt_port_withdraw(u8 hw_port_id, int ifindex)
+{
+	mutex_lock(&fdo_natpt_lock);
+	if (fdo_natpt_slot.state == NATPT_LIVE &&
+	    ((hw_port_id != 0xff && hw_port_id == fdo_natpt_slot.key.port_id) ||
+	     (ifindex > 0 && (ifindex == fdo_natpt_slot.iif_ifindex ||
+			      ifindex == fdo_natpt_slot.oif_ifindex))))
+		fdo_natpt_teardown_locked();
+	mutex_unlock(&fdo_natpt_lock);
+}
+
+static int fdo_natpt_param_set(const char *val, const struct kernel_param *kp)
+{
+	bool on;
+	int rc;
+
+	rc = kstrtobool(val, &on);
+	if (rc)
+		return rc;
+	WRITE_ONCE(fdo_natpt_enabled, on);
+	if (!on)
+		fdo_natpt_del();
+	return 0;
+}
+
+static const struct kernel_param_ops fdo_natpt_param_ops = {
+	.set = fdo_natpt_param_set,
+	.get = param_get_bool,
+};
+module_param_cb(natpt_probe, &fdo_natpt_param_ops, &fdo_natpt_enabled, 0600);
+MODULE_PARM_DESC(natpt_probe,
+		 "Debug only: enable the X2 NATPT probe node /sys/kernel/debug/fdo/natpt (default N).");
+
+static ssize_t fdo_natpt_write(struct file *file, const char __user *ubuf,
+			       size_t len, loff_t *ppos)
+{
+	struct fdo_natpt_req req;
+	char buf[FDO_NATPT_LINE_MAX + 1];
+	int rc;
+
+	if (!READ_ONCE(fdo_natpt_enabled))
+		return -EPERM;
+	if (!len || len > FDO_NATPT_LINE_MAX)
+		return -EINVAL;
+	if (copy_from_user(buf, ubuf, len))
+		return -EFAULT;
+	buf[len] = '\0';
+	rc = fdo_natpt_parse(buf, &req);
+	if (rc)
+		return rc;
+	rc = req.del ? fdo_natpt_del() : fdo_natpt_add(&req);
+	return rc ? rc : len;
+}
+
+static int fdo_natpt_show(struct seq_file *m, void *v)
+{
+	struct fdo_hw_ucode_version uv = {};
+	char ucode[24] = "unknown";
+
+	if (!fdo_hw_ucode_get_version(&uv))
+		snprintf(ucode, sizeof(ucode), "%u.%u.%u", uv.family, uv.major,
+			 uv.minor);
+	seq_printf(m, "natpt abi=1 enabled=%d ucode=%s opcodes=0x51,0x52 max=1\n",
+		   READ_ONCE(fdo_natpt_enabled), ucode);
+	mutex_lock(&fdo_natpt_lock);
+	fdo_natpt_settle_locked();
+	switch (fdo_natpt_slot.state) {
+	case NATPT_NONE:
+		seq_puts(m, "record none\n");
+		break;
+	case NATPT_LIVE: {
+		u8 k[FDO_FE_KEY_SIZE_DUAL];
+
+		fdo_fe_build_key_dual(&fdo_natpt_slot.key, k);
+		seq_printf(m, "record live iif=%s port=0x%02x dir=%s token=0x%llx key=%*phN\n",
+			   fdo_natpt_slot.iif, fdo_natpt_slot.key.port_id,
+			   fdo_natpt_slot.dir == FDO_NATPT_4TO6 ? "4to6" : "6to4",
+			   fdo_natpt_slot.token, FDO_FE_KEY_SIZE_DUAL, k);
+		break;
+	}
+	case NATPT_ORPHANED:
+		seq_printf(m, "record orphaned port=0x%02x rc=%d\n",
+			   fdo_natpt_slot.key.port_id, fdo_natpt_slot.rc);
+		break;
+	}
+	mutex_unlock(&fdo_natpt_lock);
+	return 0;
+}
+
+static int fdo_natpt_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, fdo_natpt_show, inode->i_private);
+}
+
+static const struct file_operations fdo_natpt_fops = {
+	.owner	 = THIS_MODULE,
+	.open	 = fdo_natpt_open,
+	.read	 = seq_read,
+	.write	 = fdo_natpt_write,
+	.llseek	 = seq_lseek,
+	.release = single_release,
+};
+
+void fdo_natpt_debugfs_init(struct dentry *root)
+{
+	if (root)
+		debugfs_create_file("natpt", 0600, root, NULL, &fdo_natpt_fops);
+}
+
+/*
+ * A live record pins the module, so only a forced unload gets here with one.
+ * try_module_get() fails while the module is going, so delete directly.
+ */
+void fdo_natpt_exit(void)
+{
+	int rc;
+
+	mutex_lock(&fdo_natpt_lock);
+	/* -ESHUTDOWN: an earlier teardown skipped the delete (module going). */
+	if (fdo_natpt_slot.state == NATPT_LIVE ||
+	    (fdo_natpt_slot.state == NATPT_ORPHANED &&
+	     fdo_natpt_slot.rc == -ESHUTDOWN)) {
+		mutex_lock(&fdo_flow_lifecycle_lock);
+		rc = fdo_fe_flow_remove(&fdo_natpt_slot.key,
+					fdo_natpt_slot.token);
+		if (fdo_natpt_slot.hw_id)
+			fdo_hw_flow_remove(fdo_natpt_slot.hw_id);
+		mutex_unlock(&fdo_flow_lifecycle_lock);
+		if (!fdo_fe_del_settled(rc))
+			pr_err("fdo: natpt: exit delete failed rc=%d; teardown not verified, cold boot required\n",
+			       rc);
+		fdo_natpt_slot.state = NATPT_NONE;
+	}
+	mutex_unlock(&fdo_natpt_lock);
+}
+#endif /* CONFIG_NET_FDO_DEBUG_FS */
+/* X2 NATPT probe: end */
 
 /*
  * Compare the flowtable snapshot with the live PPP path. This is an
@@ -3584,6 +4227,23 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key,
 		action.egress_mtu = key->egress_mtu;
 	}
 
+	/* W3-3: approved 6in4/4in6 encap. F-358 emits INSERT_L3_HDR (0x44)
+	 * and switches the L2 EtherType to the outer family; eth_type above
+	 * stays the inner one. */
+	if (key->tnl_type) {
+#ifdef FMAN_PCD_FE_TNL_INSERT
+		if (!fdo_tnl_enabled() || !tx_fqid || key->egress_mtu ||
+		    !fdo_tnl_net_xfrm_allows(&init_net, XFRM_POLICY_OUT) ||
+		    key->tnl_hdr_len > sizeof(action.tnl_hdr))
+			return -EOPNOTSUPP;
+		action.tnl_type = key->tnl_type;
+		action.tnl_hdr_len = key->tnl_hdr_len;
+		memcpy(action.tnl_hdr, key->tnl_hdr, key->tnl_hdr_len);
+#else
+		return -EOPNOTSUPP;
+#endif
+	}
+
 	/*
 	 * T-M6-7.1 arming: copy the parsed/carry NAT tuple into the public
 	 * FMan action only when the family's NAT gate
@@ -3661,12 +4321,16 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key,
 			action.vlan_push_tpid2 = ntohs(key->vlan_push_tpid2);
 		}
 		action.pppoe_sid = key->pppoe_push_sid;	/* F-261 */
-		/* W3-1: opt-in DSCP->PCP lookup on tagged egress; fail closed
-		 * to software if sibling VLANs on the same physical port have
-		 * conflicting egress-qos-map tables. */
+		/* W3-1: opt-in DSCP->PCP lookup on tagged egress through the
+		 * egress port when it owns the FMan-global map; fail closed to
+		 * software if sibling VLANs on that port have conflicting
+		 * egress-qos-map tables or the owner map is not representable. */
 		if (READ_ONCE(fdo_dscp_pcp_offload) &&
-		    (key->vlan_edit_flags & FDO_VLANF_PUSH)) {
-			bool homogeneous = true, has_map = false;
+		    (key->vlan_edit_flags & FDO_VLANF_PUSH) &&
+		    !(key->vlan_edit_flags & FDO_VLANF_PUSH2)) {
+			bool homogeneous = true;
+			u8 opid = 0;
+			int pcp;
 
 			rcu_read_lock();
 			{
@@ -3687,14 +4351,20 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key,
 				if (phys && vdev)
 					homogeneous =
 						fdo_vlan_port_dscp_pcp_homogeneous(
-							phys, vdev, &has_map);
+							phys, vdev);
+				if (phys && fdo_dpaa_get_fman_port_id(phys, &opid))
+					opid = 0;
 			}
 			rcu_read_unlock();
-			if (!homogeneous) {
+			pcp = fdo_dscp_pcp_decide(homogeneous, opid ?
+				fman_pcd_dscp_pcp_port_state(fdo_hw_get_fman(),
+							     opid) : 0);
+			if (pcp < 0) {
 				fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
 				return -EOPNOTSUPP;
 			}
-			action.dscp_pcp_map = has_map;
+			action.dscp_pcp_map = pcp > 0;
+			action.dscp_pcp_port = opid;
 		}
 	}
 
@@ -4485,6 +5155,9 @@ static int fdo_xfrm_collect_policy(struct fdo_flow *f, void *arg)
 		drop = true;
 	if (f->key.xfrm_policy_epoch && f->key.xfrm_policy_epoch != cur_epoch)
 		drop = true;
+	if (f->key.tnl_type &&
+	    !fdo_tnl_net_xfrm_allows(&init_net, XFRM_POLICY_OUT))
+		drop = true;
 	if (!drop)
 		return 0;
 	return fdo_collect_flush_victim(f, arg);
@@ -4535,6 +5208,9 @@ static void fdo_flow_pending_drop_xfrm(bool policy_change, bool all_out)
 			drop = true;
 		if (policy_change && p->key.xfrm_policy_epoch &&
 		    p->key.xfrm_policy_epoch != cur_epoch)
+			drop = true;
+		if (policy_change && p->key.tnl_type &&
+		    !fdo_tnl_net_xfrm_allows(&init_net, XFRM_POLICY_OUT))
 			drop = true;
 		if (!drop)
 			continue;
@@ -4807,6 +5483,67 @@ int fdo_flow_nat44_flush(void)
 	return rc;
 }
 
+static int fdo_tunnel_collect(struct fdo_flow *f, void *arg)
+{
+	if (!f->hw_backed || !f->key.tnl_type)
+		return 0;
+	return fdo_collect_flush_victim(f, arg);
+}
+
+static void fdo_flow_pending_drop_tunnel(void)
+{
+	struct fdo_flow_pending *p, *tmp;
+
+	lockdep_assert_held(&fdo_flow_lifecycle_lock);
+	spin_lock_bh(&fdo_flow_pending_lock);
+	list_for_each_entry_safe(p, tmp, &fdo_flow_pending_list, node) {
+		if (!p->key.tnl_type)
+			continue;
+		list_del(&p->node);
+		fdo_flow_pending_count--;
+		kfree(p);
+	}
+	spin_unlock_bh(&fdo_flow_pending_lock);
+}
+
+int fdo_flow_tunnel_flush(void)
+{
+	int rc;
+
+	if (!fdo_flow_default_table())
+		return 0;
+	mutex_lock(&fdo_flow_lifecycle_lock);
+	fdo_flow_pending_drop_tunnel();
+	rc = __fdo_flow_flush_matching(fdo_tunnel_collect,
+				       "W3-3 tunnel offload flush", true, NULL);
+	mutex_unlock(&fdo_flow_lifecycle_lock);
+	return rc;
+}
+
+static int fdo_dscp_pcp_collect(struct fdo_flow *f, void *arg)
+{
+	if (!f->hw_backed || !(f->key.vlan_edit_flags & FDO_VLANF_PUSH) ||
+	    (f->key.vlan_edit_flags & FDO_VLANF_PUSH2))
+		return 0;
+	return fdo_collect_flush_victim(f, arg);
+}
+
+static int fdo_flow_dscp_pcp_flush(void)
+{
+	int rc;
+
+	if (READ_ONCE(fdo_dscp_pcp_offload))
+		return -EINVAL;
+	if (!fdo_flow_default_table())
+		return 0;
+	mutex_lock(&fdo_flow_lifecycle_lock);
+	rc = __fdo_flow_flush_matching(fdo_dscp_pcp_collect,
+				       "W3-1 DSCP->PCP offload disabled",
+				       true, NULL);
+	mutex_unlock(&fdo_flow_lifecycle_lock);
+	return rc;
+}
+
 int fdo_flow_nat66_flush(void)
 {
 	int rc;
@@ -4935,6 +5672,7 @@ static int fdo_devchg_collect(struct fdo_flow *f, void *arg)
 	    !fdo_devchg_hit(f->key.logical_iif) &&
 	    !fdo_devchg_hit(f->key.nh_ifindex) &&
 	    !fdo_devchg_hit(f->key.br_iif) &&
+	    !fdo_devchg_hit(f->key.tnl_ifindex) &&
 	    !fdo_devchg_hit(f->key.br_oif)) {
 		bool peer_hit = false;
 
@@ -5221,7 +5959,11 @@ static int fdo_fibchg_collect(struct fdo_flow *f, void *arg)
 		hit = fdo_fibchg_pfx_match(p, f->key.l3_proto, f->key.dst_ip) ||
 		      ((f->key.nat_flags & FDO_NATF_DNAT) &&
 		       fdo_fibchg_pfx_match(p, f->key.l3_proto,
-					    f->key.nat_dst_ip));
+					    f->key.nat_dst_ip)) ||
+		      /* W3-3: the route to the outer destination moved. */
+		      (f->key.tnl_type &&
+		       fdo_fibchg_pfx_match(p, f->key.tnl_outer_l3,
+					    f->key.tnl_remote));
 	}
 	if (!hit)
 		return 0;
@@ -5404,6 +6146,13 @@ static int fdo_pppoe_netdev_event(struct notifier_block *nb,
 	    (event == NETDEV_DOWN || event == NETDEV_UNREGISTER ||
 	     event == NETDEV_CHANGEMTU))
 		fdo_flow_pppoe_flush();
+	/* W3-3: ip tunnel change (NETDEV_CHANGE) rewrites the outer header a
+	 * 0x44 record carries; an MTU change can break the MTU rule. */
+	if ((dev->type == ARPHRD_SIT || dev->type == ARPHRD_TUNNEL6) &&
+	    (event == NETDEV_DOWN || event == NETDEV_UNREGISTER ||
+	     event == NETDEV_CHANGE || event == NETDEV_CHANGEMTU) &&
+	    fdo_flow_default_table())
+		fdo_devchg_queue(dev->ifindex);
 	if (event == NETDEV_CHANGEUPPER && fdo_flow_default_table()) {
 		struct netdev_notifier_changeupper_info *cu = ptr;
 		struct net_device *lower = is_vlan_dev(dev) ?
@@ -5547,10 +6296,66 @@ static bool fdo_flow_ingress_eligible(struct net_device *dev)
 	return eligible;
 }
 
+/*
+ * The FE key carries only the outer TCI, so a frame tagged 100+10 matches the
+ * record of a flow tagged 100 alone. When a second tag is terminated above the
+ * ingress VLAN (or above its bridge or bond), keep the VLAN's own flows in
+ * software so stacked frames always reach their interface. Linking such an
+ * upper raises NETDEV_CHANGEUPPER, which retires the records already installed.
+ */
+static bool fdo_vlan_ingress_stacked_rcu(struct net_device *vlan)
+{
+	struct net_device *dev, *upper;
+	struct list_head *iter;
+
+	for (dev = vlan; dev; dev = netdev_master_upper_dev_get_rcu(dev))
+		netdev_for_each_upper_dev_rcu(dev, upper, iter)
+			if (is_vlan_dev(upper))
+				return true;
+	return false;
+}
+
+/*
+ * The tuple can name a physical port even for a routed VLAN: find the VLAN
+ * device behind @vid on @dev or a master and check it. A bridge PVID has no
+ * device of its own (the VID belongs to the bridge itself), so check what is
+ * stacked on the bridge instead.
+ */
+static bool fdo_flow_ingress_vid_ok_rcu(struct net_device *dev, u16 vid)
+{
+	struct net_device *vlan;
+	struct bridge_vlan_info vinfo;
+	u16 pvid = 0;
+
+	if (!vid)
+		return true;
+	if (is_vlan_dev(dev))
+		dev = vlan_dev_real_dev(dev);
+	for (; dev; dev = netdev_master_upper_dev_get_rcu(dev)) {
+		vlan = __vlan_find_dev_deep_rcu(dev, htons(ETH_P_8021Q), vid);
+		if (!vlan)
+			vlan = __vlan_find_dev_deep_rcu(dev,
+							htons(ETH_P_8021AD),
+							vid);
+		if (vlan) {
+			if (!fdo_flow_ingress_eligible_rcu(vlan) ||
+			    fdo_vlan_ingress_stacked_rcu(vlan))
+				return false;
+		} else if (netif_is_bridge_master(dev) &&
+			   ((!br_vlan_get_pvid_rcu(dev, &pvid) && pvid == vid) ||
+			    (!br_vlan_get_info_rcu(dev, vid, &vinfo) &&
+			     (vinfo.flags & BRIDGE_VLAN_INFO_UNTAGGED))) &&
+			   fdo_vlan_ingress_stacked_rcu(dev)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 static bool fdo_flow_resolved_ingress_eligible(const struct fdo_flow_key *key,
 					     u32 meta_iif, u16 vid)
 {
-	struct net_device *dev, *vlan;
+	struct net_device *dev;
 	bool eligible = false;
 
 	rcu_read_lock();
@@ -5564,20 +6369,222 @@ static bool fdo_flow_resolved_ingress_eligible(const struct fdo_flow_key *key,
 	if (!fdo_flow_ingress_eligible_rcu(dev))
 		goto out;
 
-	/* The tuple can name a physical port even for a routed VLAN. */
-	if (vid) {
-		if (is_vlan_dev(dev))
-			dev = vlan_dev_real_dev(dev);
-		for (; dev; dev = netdev_master_upper_dev_get_rcu(dev)) {
-			vlan = __vlan_find_dev_deep_rcu(dev, htons(ETH_P_8021Q), vid);
-			if (vlan && !fdo_flow_ingress_eligible_rcu(vlan))
-				goto out;
-		}
-	}
-	eligible = true;
+	/* The owner heuristic can give the hardware key another VID than the
+	 * flow tuple has: check both.
+	 */
+	eligible = fdo_flow_ingress_vid_ok_rcu(dev, vid) &&
+		   fdo_flow_ingress_vid_ok_rcu(dev, key->vlan_ingress_vid);
 out:
 	rcu_read_unlock();
 	return eligible;
+}
+
+/* W3-3: with D1 the rule's REDIRECT names the underlay port and the tuple's
+ * NEIGH output device is the sit/ip6tnl netdev. */
+static struct net_device *fdo_tnl_cookie_dev_rcu(unsigned long cookie)
+{
+	const struct flow_offload_tuple *t;
+
+	if (!cookie || !virt_addr_valid((void *)cookie))
+		return NULL;
+	t = (const struct flow_offload_tuple *)cookie;
+	if (t->xmit_type != FLOW_OFFLOAD_XMIT_NEIGH)
+		return NULL;
+	return dev_get_by_index_rcu(&init_net, t->ifidx);
+}
+
+/*
+ * Underlay next hop for the outer destination. The route must leave by the
+ * rule's REDIRECT port and its neighbour, when cached, must be the MAC the
+ * rule's ETH mangle wrote. The replace path then resolves and follows that
+ * neighbour like any routed next hop. Caller holds rcu_read_lock().
+ */
+static bool fdo_tnl_underlay_nh(const struct fdo_tnl_params *p,
+				struct net_device *egress_dev,
+				struct fdo_tnl_path *path)
+{
+	struct net *net = dev_net(egress_dev);
+	struct neighbour *n;
+	bool ok = false;
+
+	memset(path->nh, 0, sizeof(path->nh));
+	if (p->mode == FDO_TNL_6IN4) {
+		struct flowi4 fl4 = {
+			.daddr = p->dst.v4,
+			.saddr = p->src.v4,
+			.flowi4_proto = IPPROTO_IPV6,
+			.flowi4_oif = p->link,
+		};
+		struct rtable *rt = ip_route_output_key(net, &fl4);
+		__be32 nh;
+
+		if (IS_ERR(rt))
+			return false;
+		nh = rt_nexthop(rt, p->dst.v4);
+		if (rt->dst.dev == egress_dev && rt->rt_type == RTN_UNICAST) {
+			memcpy(path->nh, &nh, sizeof(nh));
+			path->nh_v6 = false;
+			n = neigh_lookup(&arp_tbl, &nh, egress_dev);
+			ok = true;
+		} else {
+			n = NULL;
+		}
+		ip_rt_put(rt);
+	} else {
+		struct flowi6 fl6 = {
+			.daddr = p->dst.v6,
+			.saddr = p->src.v6,
+			.flowi6_proto = IPPROTO_IPIP,
+			.flowi6_oif = p->link,
+		};
+		struct dst_entry *dst = ip6_route_output(net, NULL, &fl6);
+		const struct in6_addr *nh;
+
+		if (dst->error) {
+			dst_release(dst);
+			return false;
+		}
+		nh = rt6_nexthop(dst_rt6_info(dst), &fl6.daddr);
+		if (dst->dev == egress_dev) {
+			memcpy(path->nh, nh, sizeof(*nh));
+			path->nh_v6 = true;
+			n = neigh_lookup(&nd_tbl, nh, egress_dev);
+			ok = true;
+		} else {
+			n = NULL;
+		}
+		dst_release(dst);
+	}
+	if (n) {
+		if ((READ_ONCE(n->nud_state) & NUD_VALID) &&
+		    !ether_addr_equal(n->ha, path->eth.hdr))
+			ok = false;
+		neigh_release(n);
+	}
+	return ok;
+}
+
+/*
+ * W3-3 (tunnel_offload=1 only): classify a flow that enters through or
+ * leaves by a sit (6in4) or ip6tnl (4in6) netdev. Returns 0 for a
+ * non-tunnel flow, 1 for an approved encap flow (key->tnl_* filled, the
+ * underlay next hop in @path), and -EOPNOTSUPP for every other tunnel
+ * flow, which stays in software. Decap always stays in software: the
+ * 0x19 record needs the RFC 6040 ECN/TTL punt (soft parser) first.
+ */
+static int fdo_tnl_replace_gate(struct fdo_flow_key *key,
+				struct net_device *egress_dev,
+				unsigned long cookie,
+				struct fdo_tnl_path *path)
+{
+	struct fdo_tnl_params in_p, out_p, *p;
+	struct net_device *idev, *tdev = NULL, *link;
+	enum fdo_tnl_verdict v;
+	bool in_tnl, out_tnl, decap;
+	int hdr_len = 0;
+
+	rcu_read_lock();
+	idev = dev_get_by_index_rcu(&init_net, key->iif);
+	in_tnl = fdo_tnl_dev_params(idev, &in_p);
+	if (path->p.mode)
+		tdev = fdo_tnl_cookie_dev_rcu(cookie);
+	if (!tdev)
+		tdev = egress_dev;
+	out_tnl = fdo_tnl_dev_params(tdev, &out_p);
+	if (!in_tnl && !out_tnl) {
+		if (!path->p.mode && key->l4_proto != IPPROTO_IPV6 &&
+		    key->l4_proto != IPPROTO_IPIP) {
+			rcu_read_unlock();
+			return 0;
+		}
+		/* A TUNNEL_ENCAP for some other device (lwtunnel), or the
+		 * outer packets of a tunnel this router only forwards. */
+		v = path->p.mode ? FDO_TNL_PATH_MISMATCH : FDO_TNL_TRANSIT;
+		decap = false;
+		goto out;
+	}
+	decap = in_tnl;
+	p = decap ? &in_p : &out_p;
+	if (decap)
+		tdev = idev;
+	link = p->link ? dev_get_by_index_rcu(dev_net(tdev), p->link) : NULL;
+
+	if (in_tnl && out_tnl)
+		v = FDO_TNL_NESTED;
+	else
+		v = fdo_tnl_check(p);
+	/* 6in4 carries IPv6 inside; 4in6 carries IPv4 inside. */
+	if (v == FDO_TNL_OK &&
+	    ((p->mode == FDO_TNL_6IN4 && key->l3_proto != FDO_FLOW_L3_IPV6) ||
+	     (p->mode == FDO_TNL_4IN6 && key->l3_proto != FDO_FLOW_L3_IPV4)))
+		v = FDO_TNL_BAD_MODE;
+	if (v == FDO_TNL_OK &&
+	    (!fdo_flow_ingress_eligible_rcu(tdev) ||
+	     (p->link && !fdo_flow_ingress_eligible_rcu(link))))
+		v = FDO_TNL_HOLD_PATH;
+	/* Decap must honour inbound policy; encap must not leak cleartext. */
+	if (v == FDO_TNL_OK &&
+	    !fdo_tnl_net_xfrm_allows(dev_net(tdev),
+				     decap ? XFRM_POLICY_IN : XFRM_POLICY_OUT))
+		v = FDO_TNL_HOLD_XFRM;
+	if (v == FDO_TNL_OK && decap)
+		v = FDO_TNL_DECAP_SOFTWARE;
+	/* Without D1 the kernel hands over the tunnel netdev itself. */
+	if (v == FDO_TNL_OK && !path->p.mode)
+		v = FDO_TNL_NO_PATH;
+	if (v == FDO_TNL_OK &&
+	    (!fdo_tnl_eth_ok(&path->eth) ||
+	     !fdo_tnl_params_match(p, &path->p) ||
+	     !egress_dev || egress_dev == tdev ||
+	     egress_dev->type != ARPHRD_ETHER || is_vlan_dev(egress_dev) ||
+	     netif_is_bridge_port(egress_dev) || netif_is_bond_slave(egress_dev) ||
+	     (p->link && p->link != egress_dev->ifindex)))
+		v = FDO_TNL_PATH_MISMATCH;
+	if (v == FDO_TNL_OK &&
+	    (key->nat_flags || key->vlan_edit_flags || key->xfrm_id ||
+	     key->in_xfrm_id || key->pppoe_sid || key->pppoe_push_sid))
+		v = FDO_TNL_COMBO;
+	if (v == FDO_TNL_OK) {
+		hdr_len = p->mode == FDO_TNL_6IN4 ? FDO_TNL_V4_HDR_LEN :
+						    FDO_TNL_V6_HDR_LEN;
+		if (!fdo_tnl_mtu_ok(idev ? READ_ONCE(idev->mtu) : 0,
+				    READ_ONCE(tdev->mtu),
+				    READ_ONCE(egress_dev->mtu), hdr_len))
+			v = FDO_TNL_MTU;
+	}
+	if (v == FDO_TNL_OK && !fdo_tnl_underlay_nh(p, egress_dev, path))
+		v = FDO_TNL_PATH_MISMATCH;
+#ifndef FMAN_PCD_FE_TNL_INSERT
+	/* The kernel's fman_pcd lacks F-358: no 0x44 record can be built. */
+	if (v == FDO_TNL_OK)
+		v = FDO_TNL_NO_EMITTER;
+#endif
+	if (v == FDO_TNL_OK) {
+		if (fdo_tnl_build_outer(p, key->tnl_hdr,
+					sizeof(key->tnl_hdr)) != hdr_len)
+			v = FDO_TNL_BAD_MODE;
+		key->tnl_type = p->mode == FDO_TNL_4IN6 ? 1 : 2;
+		key->tnl_hdr_len = hdr_len;
+		key->tnl_ifindex = tdev->ifindex;
+		key->tnl_outer_l3 = p->mode == FDO_TNL_4IN6 ?
+				    FDO_FLOW_L3_IPV6 : FDO_FLOW_L3_IPV4;
+		if (p->mode == FDO_TNL_4IN6)
+			memcpy(key->tnl_remote, &p->dst.v6, 16);
+		else
+			memcpy(key->tnl_remote, &p->dst.v4, 4);
+	}
+out:
+	rcu_read_unlock();
+
+	fdo_tnl_count(v);
+	if (v != FDO_TNL_OK) {
+		key->tnl_type = 0;
+		pr_info_ratelimited("fdo: flow_offload: REPLACE %s tunnel flow kept in software (%s) cookie=0x%lx\n",
+				    decap ? "decap" : "encap",
+				    fdo_tnl_verdict_name(v), cookie);
+		return -EOPNOTSUPP;
+	}
+	return 1;
 }
 
 static int fdo_flow_offload_replace(struct net_device *ingress_dev,
@@ -5608,15 +6615,24 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	u32 meta_iif = 0;
 	bool have_meta_iif = false;
 	struct fdo_pppoe_info pppoe_info;
+	struct fdo_tnl_path tnl_path;
+	bool tnl_encap = false;
+	int tnl_lower = 0;
 	int pppoe;
 	int rc;
 
 	lockdep_assert_held(&fdo_flow_lifecycle_lock);
+	memset(&tnl_path, 0, sizeof(tnl_path));
 	if (!t) {
 		fdo_fallback_inc(FDO_FALLBACK_HW_ERROR);
 		pr_info_ratelimited("fdo: flow_offload: REPLACE early-return (no default table) cookie=0x%lx\n",
 				    f->cookie);
 		return -EOPNOTSUPP;
+	}
+
+	if (!smp_load_acquire(&fdo_fib_nb_ok)) {
+		fdo_fallback_inc(FDO_FALLBACK_POLICY_FENCED);
+		return -EAGAIN;
 	}
 
 	rc = fdo_flow_retained_owner(t, f);
@@ -5880,13 +6896,31 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 		}
 	}
 
-	rc = fdo_parse_action(f, &key, &action_flags, &oif, &egress_dev);
+	rc = fdo_parse_action(f, &key, &action_flags, &oif, &egress_dev,
+			      &tnl_path);
 	if (rc) {
 		fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
 		pr_info_ratelimited("fdo: flow_offload: REPLACE early-return (parse_action=%d) cookie=0x%lx\n",
 				    rc, f->cookie);
 		return rc;
 	}
+
+	if (fdo_tnl_enabled()) {
+		rc = fdo_tnl_replace_gate(&key, egress_dev, f->cookie, &tnl_path);
+		if (rc < 0) {
+			fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
+			return rc;
+		}
+		tnl_encap = rc == 1;
+	}
+	/* A TUNNEL_ENCAP rule must never install as a plain routed record,
+	 * even if tunnel_offload was cleared after fdo_parse_action(). */
+	if (tnl_path.p.mode && (!tnl_encap || pppoe)) {
+		fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
+		return -EOPNOTSUPP;
+	}
+	if (tnl_encap)
+		tnl_lower = egress_dev->ifindex;
 
 	/* NAT can change which policy applies, and the SEC copies 14 bytes of Ethernet. */
 	if (key.xfrm_id && (key.nat_flags || pppoe || key.vlan_edit_flags & ~FDO_VLANF_POP)) {
@@ -6050,7 +7084,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	 * L3 destination IP. We only mutate the local dst_ip variable
 	 * for routing/neighbour resolution purposes.
 	 */
-	{
+	if (!tnl_encap) {
 		struct net_device *z11_iif = NULL;
 
 		if (nh_v6) {
@@ -6096,6 +7130,16 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 					    f->cookie);
 			return -EAGAIN;
 		}
+	} else {
+		/* W3-3: resolve and follow the underlay next hop of the
+		 * outer header, as for an outbound IPsec flow. */
+		nh_v6 = tnl_path.nh_v6;
+		nh_family = nh_v6 ? FDO_FLOW_L3_IPV6 : FDO_FLOW_L3_IPV4;
+		key.nh_family = nh_v6 ? FDO_FLOW_NH_IPV6 : FDO_FLOW_NH_IPV4;
+		if (nh_v6)
+			memcpy(&dst_ip6, tnl_path.nh, sizeof(dst_ip6));
+		else
+			memcpy(&dst_ip, tnl_path.nh, sizeof(dst_ip));
 	}
 
 	/*
@@ -6473,6 +7517,17 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 			ether_addr_copy(key.egress_mac, direct_src_mac);
 	}
 
+	/* W3-3: the underlay port and MACs must still be the ones the rule's
+	 * REDIRECT and ETH mangles named (no VLAN owner, no new neighbour). */
+	if (tnl_encap &&
+	    (!egress_dev || egress_dev->ifindex != tnl_lower ||
+	     (!is_zero_ether_addr(key.next_hop_mac) &&
+	      !ether_addr_equal(key.next_hop_mac, tnl_path.eth.hdr)) ||
+	     !ether_addr_equal(key.egress_mac, tnl_path.eth.hdr + ETH_ALEN))) {
+		fdo_fallback_inc(FDO_FALLBACK_NEIGH_UNRESOLVED);
+		return -EAGAIN;
+	}
+
 	/*
 	 * F-111: Reject multicast/broadcast next-hop MACs before HW insert.
 	 * The FMan HM chain writes the next-hop MAC into the L2 header;
@@ -6631,6 +7686,14 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 						 * DF=1 oversize to fmbm_oefqid (drop);
 						 * keep MTU-constrained inbound flows in SW
 						 * so Linux generates ICMP Frag-Needed. */
+						if (true_iif_dev)
+							dev_put(true_iif_dev);
+						fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
+						return -EOPNOTSUPP;
+					}
+					if (key.tnl_type && emtu && emtu < in_mtu) {
+						/* W3-3: 0x44 neither fragments nor
+						 * checks DF; Linux must see oversize. */
 						if (true_iif_dev)
 							dev_put(true_iif_dev);
 						fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
@@ -6912,14 +7975,17 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	 * HW-backed table if the FE-VM record was actually installed. */
 	rc = fdo_flow_fe_install(&key, hw_id, egress_dev, f->cookie, fe_token);
 	if (rc) {
+		bool pre_hw_refusal = (rc == -EAGAIN || rc == -EOPNOTSUPP);
 		int rrc = fdo_flow_withdraw_owned(t, (u64)f->cookie, generation,
 						  fe_token, &key,
-						  rc != -EAGAIN,
+						  !pre_hw_refusal,
 						  "REPLACE rollback", NULL);
 
-		fdo_fallback_inc(FDO_FALLBACK_HW_ERROR);
-		fdo_pr_warn("flow_offload: REPLACE rollback cookie=0x%lx fe_flow_insert=%d\n",
-			    f->cookie, rc);
+		if (rc != -EOPNOTSUPP) {
+			fdo_fallback_inc(FDO_FALLBACK_HW_ERROR);
+			fdo_pr_warn("flow_offload: REPLACE rollback cookie=0x%lx fe_flow_insert=%d\n",
+				    f->cookie, rc);
+		}
 		if (rrc && rrc != -ENOENT && rrc != -ESTALE) {
 			fdo_pr_warn("flow_offload: REPLACE rollback remove=%d cookie=0x%lx\n",
 				    rrc, f->cookie);
@@ -8245,6 +9311,7 @@ EXPORT_SYMBOL_GPL(fdo_policy_get_telemetry);
  * Explicit NAT-preserving L3 policy revocation (FDO_CMD_FLUSH_FLOWS).
  * Fences SW+HW admission, drains deferred replay, tears down all flowtable
  * entries (preserving conntrack + NAT), sweeps remaining routed FDO owners,
+ * including WireGuard and routed multicast,
  * and reports RETIRED only when both directions and all in-flight work have
  * settled with zero orphans. Any failure or unrecoverable orphan transitions
  * to sticky UNRESOLVED with admission kept fenced (never falsely claims
@@ -8260,7 +9327,7 @@ int fdo_flow_policy_revoke(void)
 	u32 rem_hw, unresolved;
 	bool sweep_identity_lost = false, exhausted, sticky_id_lost;
 	bool concurrent_unresolved;
-	int ft_rc, sweep_rc, wgfp_rc;
+	int ft_rc, sweep_rc, wgfp_rc, mc_rc, natpt_rc = 0;
 
 	mutex_lock(&fdo_policy_revoke_mutex);
 
@@ -8290,6 +9357,10 @@ int fdo_flow_policy_revoke(void)
 	ft_rc = nf_flow_table_revoke_all(&init_net, true, &ft_unresolved);
 	sweep_rc = fdo_flow_policy_sweep_hw(&sweep_identity_lost);
 	wgfp_rc = dpaa_wgfp_policy_revoke();
+	mc_rc = fdo_mc_policy_revoke();
+#ifdef CONFIG_NET_FDO_DEBUG_FS
+	natpt_rc = fdo_natpt_del();
+#endif
 	orphans = fdo_fe_orphan_count_get();
 	hw_cnt = t ? atomic_read(&t->num_hw_backed) : 0;
 	rem_hw = hw_cnt > 0 ? (u32)hw_cnt : 0;
@@ -8305,9 +9376,13 @@ int fdo_flow_policy_revoke(void)
 	unresolved = fdo_u32_sat_add(unresolved, (u32)orphans);
 	if (ft_rc && !ft_unresolved)
 		unresolved = fdo_u32_sat_add(unresolved, 1);
+	if (natpt_rc)
+		unresolved = fdo_u32_sat_add(unresolved, 1);
 	if (sweep_rc && !rem_hw)
 		unresolved = fdo_u32_sat_add(unresolved, 1);
 	if (wgfp_rc)
+		unresolved = fdo_u32_sat_add(unresolved, 1);
+	if (mc_rc)
 		unresolved = fdo_u32_sat_add(unresolved, 1);
 	if ((sticky_id_lost || exhausted || concurrent_unresolved) && !unresolved)
 		unresolved = 1;
@@ -8344,9 +9419,9 @@ int fdo_flow_policy_revoke(void)
 	fdo_policy_unresolved_count = unresolved;
 	fdo_policy_revoke_state = FDO_REVOKE_UNRESOLVED;
 	spin_unlock_bh(&fdo_policy_lock);
-	pr_err("fdo: policy revocation UNRESOLVED (ft=%u hw=%u orphans=%u ft_rc=%d sweep_rc=%d wgfp_rc=%d id_lost=%u exhausted=%u race=%u); admission stays fenced\n",
+	pr_err("fdo: policy revocation UNRESOLVED (ft=%u hw=%u orphans=%u ft_rc=%d sweep_rc=%d wgfp_rc=%d mc_rc=%d id_lost=%u exhausted=%u race=%u); admission stays fenced\n",
 	       ft_unresolved, rem_hw, orphans, ft_rc, sweep_rc, wgfp_rc,
-	       sticky_id_lost, exhausted, concurrent_unresolved);
+	       mc_rc, sticky_id_lost, exhausted, concurrent_unresolved);
 	mutex_unlock(&fdo_policy_revoke_mutex);
 	return -EBUSY;
 }
@@ -8386,8 +9461,9 @@ static bool fdo_ifindex_uses_phys_rcu(u32 idx, int phys_ifindex)
 	d = dev_get_by_index_rcu(&init_net, idx);
 	if (!d)
 		return false;
-	if (is_vlan_dev(d)) {
-		d = vlan_dev_real_dev(d);
+	/* One level at a time: @phys_ifindex may be the S-VLAN of a QinQ vif. */
+	while (is_vlan_dev(d)) {
+		d = vlan_dev_priv(d)->real_dev;
 		if (d->ifindex == phys_ifindex)
 			return true;
 	}
@@ -8479,6 +9555,7 @@ static int fdo_port_withdraw_collect(struct fdo_flow *f, void *arg)
 						  fdo_port_withdraw_ifindex) ||
 			fdo_ifindex_uses_phys_rcu(f->key.nh_ifindex,
 						  fdo_port_withdraw_ifindex) ||
+			f->key.tnl_ifindex == (u32)fdo_port_withdraw_ifindex ||
 			fdo_ifindex_uses_phys_rcu(f->key.pppoe_session.ifindex,
 						  fdo_port_withdraw_ifindex);
 		rcu_read_unlock();
@@ -8504,6 +9581,7 @@ static void fdo_flow_pending_drop_port(u8 hw_port_id, int ifindex)
 			       fdo_ifindex_uses_phys_rcu(p->key.logical_iif, ifindex) ||
 			       fdo_ifindex_uses_phys_rcu(p->oif, ifindex) ||
 			       fdo_ifindex_uses_phys_rcu(p->key.nh_ifindex, ifindex) ||
+			       p->key.tnl_ifindex == (u32)ifindex ||
 			       fdo_ifindex_uses_phys_rcu(p->key.pppoe_session.ifindex,
 							 ifindex)));
 		if (!match)
@@ -8527,6 +9605,7 @@ int fdo_flow_port_withdraw(u8 hw_port_id, int ifindex)
 	bool identity_lost = false;
 	int ft_rc = 0, rc;
 
+	fdo_natpt_port_withdraw(hw_port_id, ifindex);
 	/* Fence SW flowtable admission and drain in-flight adds across revoke
 	 * and HW flush so live traffic on this or a peer port cannot re-admit
 	 * matching flows inside patch 155's settle loop (-EBUSY). */
@@ -8997,17 +10076,23 @@ static bool fdo_tc_qdisc_is_soft(struct net_device *dev)
 
 static bool fdo_tc_qdisc_stopped;
 static void fdo_tc_qdisc_workfn(struct work_struct *work);
+static void fdo_fib_nb_try(void);
 static DECLARE_DELAYED_WORK(fdo_tc_qdisc_work, fdo_tc_qdisc_workfn);
 
 static bool fdo_tc_qdisc_withdraw_dev(struct net_device *dev)
 {
-	int brc, frc;
+	int brc, frc, mrc;
 
 	brc = fdo_bridge_dev_quiesce(0xff, dev->ifindex);
 	frc = fdo_flow_port_withdraw(0xff, dev->ifindex);
-	if (brc || frc) {
-		fdo_pr_warn("flow_offload: G10 soft-qdisc withdraw on %s incomplete (bridge=%d flow=%d); will retry\n",
-			    netdev_name(dev), brc, frc);
+	mrc = fdo_mc_dev_quiesce(0xff, dev->ifindex);
+	/* Drops the WireGuard forward records to @dev, whatever it returns
+	 * (-EBUSY is about records arriving on it).  Transmit templates follow
+	 * within a second: their refresh asks the egress policy. */
+	(void)dpaa_wgfp_port_quiesce(dev);
+	if (brc || frc || mrc) {
+		fdo_pr_warn("flow_offload: G10 soft-qdisc withdraw on %s incomplete (bridge=%d flow=%d mc=%d); will retry\n",
+			    netdev_name(dev), brc, frc, mrc);
 		return false;
 	}
 	return true;
@@ -9022,20 +10107,32 @@ static void fdo_tc_qdisc_workfn(struct work_struct *work)
 
 	if (READ_ONCE(fdo_tc_qdisc_stopped))
 		return;
+	fdo_fib_nb_try();
+	if (!fdo_tnl_net_xfrm_allows(&init_net, XFRM_POLICY_OUT))
+		(void)fdo_flow_tunnel_flush();
 
 	rtnl_lock();
 	if (!READ_ONCE(fdo_tc_qdisc_stopped)) {
+		fdo_hw_soft_qdisc_scan(true);
 		for_each_netdev(&init_net, dev) {
-			struct net_device *phys = is_vlan_dev(dev) ?
-						  vlan_dev_real_dev(dev) : dev;
-			bool is_dpaa = phys && !fdo_hw_dev_port(phys, &pid);
-			bool is_br = netif_is_bridge_master(dev) ||
-				     (is_vlan_dev(dev) && phys &&
-				      netif_is_bridge_master(phys));
-			bool is_ppp = (dev->type == ARPHRD_PPP);
+			struct net_device *phys = dev;
+			bool is_dpaa, is_br, is_ppp, is_tnl;
 			bool soft, changed;
 
-			if (!is_dpaa && !is_br && !is_ppp)
+			while (phys && is_vlan_dev(phys))
+				phys = vlan_dev_real_dev(phys);
+			is_dpaa = phys && !fdo_hw_dev_port(phys, &pid);
+			is_br = netif_is_bridge_master(dev) ||
+				(is_vlan_dev(dev) && phys &&
+				 netif_is_bridge_master(phys));
+			is_ppp = (dev->type == ARPHRD_PPP);
+			is_tnl = dev->type == ARPHRD_SIT ||
+				 dev->type == ARPHRD_TUNNEL6 ||
+				 (dev->rtnl_link_ops &&
+				  !strcmp(dev->rtnl_link_ops->kind,
+					  "wireguard"));
+
+			if (!is_dpaa && !is_br && !is_ppp && !is_tnl)
 				continue;
 			soft = fdo_tc_qdisc_is_soft(dev);
 			if (!soft && is_dpaa) {
@@ -9072,6 +10169,7 @@ static void fdo_tc_qdisc_workfn(struct work_struct *work)
 				}
 			}
 		}
+		fdo_hw_soft_qdisc_scan(false);
 	}
 	rtnl_unlock();
 
@@ -9129,6 +10227,29 @@ int fdo_flow_offload_register(void)
 	return 0;
 }
 
+/*
+ * Without this notifier a route change would never retire a hardware flow,
+ * so REPLACE refuses flows until it is registered. register_fib_notifier()
+ * can fail with -EBUSY while routes churn: fdo_tc_qdisc_work tries again.
+ */
+static void fdo_fib_nb_try(void)
+{
+	int rc;
+
+	if (READ_ONCE(fdo_fib_nb_ok))
+		return;
+	rc = register_fib_notifier(&init_net, &fdo_fib_nb, NULL, NULL);
+	if (rc) {
+		pr_warn_ratelimited("fdo: flow_offload: FIB notifier failed: %d; flows stay in software until it registers\n",
+				    rc);
+		return;
+	}
+	spin_lock_bh(&fdo_fibchg_lock);
+	WRITE_ONCE(fdo_fib_live, true);
+	spin_unlock_bh(&fdo_fibchg_lock);
+	smp_store_release(&fdo_fib_nb_ok, true);
+}
+
 int fdo_flow_offload_init(void)
 {
 	int rc;
@@ -9174,14 +10295,7 @@ int fdo_flow_offload_init(void)
 	fdo_pppoe_nb_ok = !rc;
 
 	/* G3: retire HW flows on route changes (the dump replay is ignored). */
-	rc = register_fib_notifier(&init_net, &fdo_fib_nb, NULL, NULL);
-	if (rc)
-		fdo_pr_warn("flow_offload: FIB notifier failed: %d (route changes will not retire HW flows)\n",
-			    rc);
-	fdo_fib_nb_ok = !rc;
-	spin_lock_bh(&fdo_fibchg_lock);
-	WRITE_ONCE(fdo_fib_live, fdo_fib_nb_ok);
-	spin_unlock_bh(&fdo_fibchg_lock);
+	fdo_fib_nb_try();
 
 	/* G5a: fdo_bridge's FDB notifier feeds fdo_flow_fdb_change(). */
 	spin_lock_bh(&fdo_fdbchg_lock);
@@ -9210,8 +10324,7 @@ void fdo_flow_offload_exit(void)
 	cancel_delayed_work_sync(&fdo_tc_qdisc_work);
 
 	/*
-	 * PR14z9: stop the active poller before unregistering the
-	 * netevent notifier and draining the list.  cancel_delayed_work_sync
+	 * PR14z9: stop the active poller before draining the list.  cancel_delayed_work_sync
 	 * guarantees no poll callback is in flight when we return.
 	 */
 	cancel_delayed_work_sync(&fdo_flow_pending_poll_work);
@@ -9235,6 +10348,7 @@ void fdo_flow_offload_exit(void)
 	spin_unlock_bh(&fdo_fibchg_lock);
 	if (fdo_fib_nb_ok)
 		unregister_fib_notifier(&init_net, &fdo_fib_nb);
+	fdo_fib_nb_ok = false;
 	cancel_delayed_work_sync(&fdo_fibchg_flush_work);
 
 	if (fdo_flow_offload_registered) {
@@ -9247,12 +10361,10 @@ void fdo_flow_offload_exit(void)
 	fdo_policy_revoke_exit();
 	xa_destroy(&fdo_offload_first_seen);
 	xa_destroy(&fdo_flow_owner_block);
-	/* T-M6-3: netevent notifier unregistration moved to fdo_neigh_exit(). */
-
 	/*
-	 * PR14y: drain any still-pending deferred-insert entries.  The
-	 * netevent notifier is already unregistered so no new entries
-	 * can land; the kernel SW flowtable will continue to carry the
+	 * PR14y: drain any still-pending deferred-insert entries.
+	 * fdo_neigh_exit() ran first (fdo_main.c), so no neighbour event can
+	 * park or publish one now; the kernel SW flowtable will continue to carry the
 	 * flow until userspace tears down the rule.  Just free memory.
 	 */
 	spin_lock_bh(&fdo_flow_pending_lock);

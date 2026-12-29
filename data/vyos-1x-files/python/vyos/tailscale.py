@@ -18,6 +18,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import subprocess
 import tempfile
 import time
@@ -71,7 +72,7 @@ def effective(conf):
     }
 
 
-def validate(settings, wireguard_ports=(), interfaces=()):
+def validate(settings, wireguard_ports=(), interfaces=(), headscale_stun_port=None):
     if settings is None or settings['disable']:
         return
     if settings['backend'] not in BACKENDS:
@@ -84,6 +85,8 @@ def validate(settings, wireguard_ports=(), interfaces=()):
         raise ConfigError('Tailscale port must be between 1 and 65535')
     if settings['port'] in {int(port) for port in wireguard_ports}:
         raise ConfigError(f"UDP port {settings['port']} is already used by a WireGuard interface")
+    if headscale_stun_port is not None and settings['port'] == int(headscale_stun_port):
+        raise ConfigError(f"UDP port {settings['port']} is already used by Headscale STUN")
     if settings['hostname'] and not HOSTNAME_RE.match(settings['hostname']):
         raise ConfigError('Tailscale hostname must be a single DNS label')
     if settings['login_server']:
@@ -151,13 +154,20 @@ def _write_atomic(path, text, mode=0o600):
 
 def ensure_state_dir(path=STATE_DIR):
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if path.is_symlink() or not path.is_dir():
-        raise ConfigError(f'{path} must be a directory')
-    info = path.stat()
-    if (info.st_uid, info.st_gid) != STATE_OWNER:
-        os.chown(path, *STATE_OWNER)
-    if info.st_mode & 0o7777 != 0o700:
-        os.chmod(path, 0o700)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as error:
+        raise ConfigError(f'{path} must be a directory') from error
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise ConfigError(f'{path} must be a directory')
+        if (info.st_uid, info.st_gid) != STATE_OWNER:
+            os.fchown(fd, *STATE_OWNER)
+        if info.st_mode & 0o7777 != 0o700:
+            os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
 
 
 def status(run=_run):

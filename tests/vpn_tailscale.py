@@ -95,8 +95,51 @@ def test_validation_accepts_defaults_and_rejects_out_of_scope_values(ts):
             ts.validate(settings(ts, **conf))
     with pytest.raises(ts.ConfigError, match='WireGuard'):
         ts.validate(settings(ts, port='51820'), wireguard_ports=['51820'])
+    with pytest.raises(ts.ConfigError, match='Headscale STUN'):
+        ts.validate(settings(ts, port='3478'), headscale_stun_port=3478)
     ts.validate(settings(ts, disable={}, backend='kernel'))
     assert ts.effective({}) is None
+
+
+def test_conf_mode_refuses_the_name_of_a_vrf(ts):
+    spec = importlib.util.spec_from_file_location('vyos.headscale', FILES / 'python/vyos/headscale.py')
+    hs_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hs_mod)
+
+    class Conf:
+        wg = {'wg0': {'port': '41641', 'disable': {}}, 'wg1': {'port': '51820'}}
+        hs = {'derp': {'server': {'stun_port': '3478'}}}
+
+        def exists(self, path):
+            return path in (['vpn', 'tailscale'], ['vpn', 'headscale'])
+
+        def get_config_dict(self, path, **kwargs):
+            if path == ['vpn', 'tailscale']:
+                return dict(ts.DEFAULTS)
+            if path == ['interfaces', 'wireguard']:
+                return self.wg
+            if path == ['vpn', 'headscale']:
+                return self.hs
+            return {}
+
+        def list_nodes(self, path):
+            assert path == ['vrf', 'name']
+            return ['blue', 'tailscale0']
+
+    source = (FILES / 'src/conf_mode/vpn_tailscale.py').read_text()
+    body = source[source.index('BASE ='):source.index('def generate(')]
+    names = {'tailscale': ts, 'headscale': hs_mod}
+    exec(body, names)  # noqa: S102
+    config = names['get_config'](Conf())
+    assert config['wireguard_ports'] == ['51820']
+    assert config['headscale_stun_port'] == 3478
+    with pytest.raises(ts.ConfigError, match='already configured'):
+        names['verify'](config)
+    config['vrfs'].remove('tailscale0')
+    names['verify'](config)
+    config['settings']['port'] = 3478
+    with pytest.raises(ts.ConfigError, match='Headscale STUN'):
+        names['verify'](config)
 
 
 def test_apply_unmasks_starts_once_and_is_idempotent(ts, tmp_path):
@@ -236,3 +279,6 @@ def test_schema_drop_in_and_support_bundle_contract(ts):
 
     patch = (ROOT / 'data/vyos-1x-089-tech-support-skip-vpn-keys.patch').read_text()
     assert "'opt/vyatta/etc/config/tailscale', 'opt/vyatta/etc/config/headscale'" in patch
+    for secret_path in ('run/vyos-headscale/tls.key', 'run/http-api-state', 'run/tailscale',
+                        'var/lib/tailscale', 'var/lib/headscale'):
+        assert f"'{secret_path}'" in patch

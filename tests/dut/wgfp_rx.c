@@ -62,9 +62,10 @@ struct dpaa_wgfp_frame {
 };
 
 struct peer { void *device; };
-struct pst { struct peer *peer; struct net_device *wgdev; };
+struct pst { struct peer *peer; struct net_device *wgdev; bool stopping; uint64_t rx_seen_epoch; };
+static uint64_t wgfp_obs_epoch = 1;
 static struct net_device wgdev = { .running = true };
-struct wgfp_flow { int ifindex; struct { int family; uint16_t vlan_vid, pppoe_sid; } t; struct pst *pst; };
+struct wgfp_flow { bool del; int ifindex; struct { int family; uint16_t vlan_vid, pppoe_sid; } t; struct pst *pst; };
 
 static int wgfp_rx_frames, wgfp_rx_stack, fast, stack, delivered_len;
 static struct net_device dev = { .flags = IFF_UP, .ifindex = 3 };
@@ -204,6 +205,17 @@ static int wgfp_rx_fast_frame(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl,
 	return 0;
 }
 
+#define atomic64_read(p) (*(p))
+static int punted;
+static __attribute__((unused)) int wgfp_punt(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl,
+					     bool withdraw)
+{
+	(void)f;
+	(void)fl;
+	punted += !withdraw;
+	return 1;
+}
+
 #include "wgfp_rx_body.h"
 
 enum packet_kind {
@@ -224,7 +236,7 @@ static int test_packet(int family, enum packet_kind kind, bool expect_fast,
 	u32 ip_len = hl + (kind == TRUNCATED_UDP ? 4 : udp_len);
 	struct dpaa_wgfp_frame f = { .buf = frame, .len = ETH_HLEN + ip_len };
 	struct peer peer = { 0 };
-	struct pst pst = { .peer = &peer, .wgdev = &wgdev };
+	struct pst pst = { .peer = &peer, .wgdev = &wgdev, .rx_seen_epoch = wgfp_obs_epoch };
 	struct wgfp_flow flow = { .ifindex = 3, .t.family = family, .pst = &pst };
 	struct iphdr *ip = (struct iphdr *)(frame + ETH_HLEN);
 	struct ipv6hdr *ip6 = (struct ipv6hdr *)(frame + ETH_HLEN);
@@ -303,7 +315,7 @@ int main(void)
 		u8 frame[64] = { 0 };
 		struct dpaa_wgfp_frame f = { .buf = frame, .len = sizeof(frame) };
 		struct peer peer = { 0 };
-		struct pst pst = { .peer = &peer, .wgdev = &wgdev };
+		struct pst pst = { .peer = &peer, .wgdev = &wgdev, .rx_seen_epoch = wgfp_obs_epoch };
 		struct wgfp_flow flow = { .ifindex = 3, .t.family = AF_INET, .pst = &pst };
 
 		fast = stack = 0;
@@ -312,6 +324,29 @@ int main(void)
 		wgdev.running = true;
 		flow.pst = NULL;
 		failures += wgfp_rx_frame(&f, &flow) != 0 || fast || stack;
+	}
+
+	/* A record that outlives its admission (withdrawn, policy changed, teardown)
+	 * still delivers frames: all of them go to the stack, none to WireGuard. */
+	for (int i = 0; i < 4; i++) {
+		u8 frame[64] = { 0 };
+		struct dpaa_wgfp_frame f = { .buf = frame, .len = sizeof(frame) };
+		struct peer peer = { 0 };
+		struct pst pst = { .peer = &peer, .wgdev = &wgdev,
+				   .rx_seen_epoch = wgfp_obs_epoch - (i == 2),
+				   .stopping = i == 3 };
+		struct wgfp_flow flow = { .ifindex = 3, .t.family = AF_INET, .pst = &pst,
+					  .del = i == 1 };
+
+		fast = p6_attempts = punted = 0;
+		rx_path_blocked = false;
+		xfrm_policy_allowed = true;
+		wgfp_rx_frame(&f, &flow);
+		if (punted != !!i || p6_attempts != !i || fast) {
+			fprintf(stderr, "ended admission %d: punted=%d p6=%d fast=%d\n",
+				i, punted, p6_attempts, fast);
+			failures++;
+		}
 	}
 	return failures ? 1 : 0;
 }

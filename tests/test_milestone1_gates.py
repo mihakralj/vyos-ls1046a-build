@@ -519,7 +519,7 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
     for label, fname in required.items():
         _build_dummy_deb(pkg_dir / fname, label)
 
-    ok = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True)
+    ok = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, check=False)
     assert ok.returncode == 0, ok.stdout + ok.stderr
 
     # Negative test: removing ANY single required artifact fails and names it
@@ -528,7 +528,7 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
         backup = tmp_path / f"bak-{fname}"
         target.rename(backup)
         try:
-            bad = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True)
+            bad = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, check=False)
             assert bad.returncode != 0, f"Gate unexpectedly passed without {label}"
             assert label in (bad.stdout + bad.stderr), f"Gate error did not name {label}"
         finally:
@@ -551,7 +551,7 @@ def test_vyos1x_setup_restores_isolated_nose2_and_keeps_completeness_deps():
 @pytest.mark.parametrize("broken_patch", [False, True])
 def test_vyos1x_hook_patches_files_before_packaging_adjustments(tmp_path, broken_patch):
     source = (REPO_ROOT / "bin/ci-setup-vyos1x.sh").read_text(encoding="utf-8")
-    hook = re.search(r"^pre_build_hook = '''\n(.*?)\n'''$", source, re.M | re.S)
+    hook = re.search(r"^pre_build_hook = '''\n(.*?)\n'''$", source, re.MULTILINE | re.DOTALL)
     assert hook
     # Do not remove the runner's shared cache when executing the hook in a test.
     script = "\n".join(line for line in hook[1].splitlines()
@@ -585,7 +585,7 @@ def test_vyos1x_hook_patches_files_before_packaging_adjustments(tmp_path, broken
 
     if broken_patch:
         (staging / "vyos-1x-010-broken.patch").write_text("not a patch\n", encoding="utf-8")
-    result = subprocess.run(["bash", "-c", script], cwd=upstream, capture_output=True, text=True)
+    result = subprocess.run(["bash", "-c", script], cwd=upstream, capture_output=True, text=True, check=False)
     if broken_patch:
         assert result.returncode != 0
         assert "::error::vyos-1x-010-broken.patch" in result.stderr
@@ -720,7 +720,7 @@ gh() {
            "RELEASE_NOTES": "notes.md", "RELEASE_TITLE": "Release title", "RELEASE_TAG": "tag",
            "RELEASE_LATEST": latest, "RELEASE_PRERELEASE": "false", "GITHUB_REPOSITORY": "owner/repo"}
     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", stub + step["run"]],
-                            cwd=tmp_path, env=env, text=True, capture_output=True, timeout=5)
+                            cwd=tmp_path, env=env, text=True, capture_output=True, timeout=5, check=False)
     assert (result.returncode == 0) == (mode in {"create", "rerun"}), result.stderr
     log = tmp_path / "gh-args"
     args = [line.rstrip("\0").split("\0") for line in log.read_text().splitlines()] if log.exists() else []
@@ -749,11 +749,23 @@ def test_qualify_iso_template_and_validation(tmp_path):
     for gate in tpl["gates"].values():
         gate["status"] = "PASS"
         gate["summary"] = "verified on cold boot"
+        gate["command"] = "fdo-check"
+        gate["evidence_ref"] = "qualification.log"
     tpl["a5_smoketests"]["passed"] = 120
     tpl["a5_smoketests"]["expected_failures"] = [
         {"test": "test_nat64_vpp", "reason": "non-goal in S1", "owner": "T-OA-A5"}
     ]
     assert qmod.validate_record(tpl, qmod.sha256_file(iso)) == []
+
+    # A PASS without provenance, or with no smoketest executed, is rejected
+    for field in ("command", "evidence_ref"):
+        saved, tpl["gates"]["fdo-check"][field] = tpl["gates"]["fdo-check"][field], " "
+        assert any(field in e for e in qmod.validate_record(tpl, qmod.sha256_file(iso)))
+        tpl["gates"]["fdo-check"][field] = saved
+    for passed in (0, None, True, "120"):
+        tpl["a5_smoketests"]["passed"] = passed
+        assert any("positive count" in e for e in qmod.validate_record(tpl, qmod.sha256_file(iso)))
+    tpl["a5_smoketests"]["passed"] = 120
 
     # Warm boot rejected
     tpl["boot_type"] = "warm"
@@ -810,15 +822,15 @@ def test_strongswan_starter_not_shipped():
     # strongswan-starter's unit runs /usr/lib/ipsec/charon, which ships in the excluded strongswan-charon;
     # VyOS runs charon-systemd + swanctl, so the starter only adds a unit that fails at boot.
     ss = (REPO_ROOT / "bin/ci-build-strongswan.sh").read_text(encoding="utf-8")
-    assert re.search(r"^\s+strongswan-starter\s*$", ss, re.M) is None
+    assert re.search(r"^\s+strongswan-starter\s*$", ss, re.MULTILINE) is None
     pick = (REPO_ROOT / "bin/ci-pick-packages.sh").read_text(encoding="utf-8")
-    assert re.search(r"^\s+strongswan-starter\s*$", pick, re.M)
+    assert re.search(r"^\s+strongswan-starter\s*$", pick, re.MULTILINE)
 
 
 def test_ci_review_invariants_strongswan_nose2_and_manifest_age(monkeypatch, tmp_path):
     # Fix #1: strongswan-charon conflicts with charon-systemd in packages.chroot
     ss = (REPO_ROOT / "bin/ci-build-strongswan.sh").read_text(encoding="utf-8")
-    assert re.search(r"^\s+strongswan-charon\s*$", ss, re.M) is None
+    assert re.search(r"^\s+strongswan-charon\s*$", ss, re.MULTILINE) is None
     assert "sed -i '/libldap2-dev/d; /libnm-dev/d'" in ss
     deps = (REPO_ROOT / "bin/ci-install-deps.sh").read_text(encoding="utf-8")
     assert "systemd-dev" in deps

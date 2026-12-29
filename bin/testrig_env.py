@@ -6,7 +6,7 @@ import sys
 DEFAULTS = {
     "RIG_KEY": "", "RIG_OUT": "~/testrig/out",
     "GEN_IF": "enp1s0f0np0", "GEN_IF_NS": "enp1s0f1np1", "VENDOR_NS": "n106",
-    "PPPOE_USER": "pppoe-test", "PPPOE_PLUGIN": "/usr/lib/pppd/2.5.2/rp-pppoe.so",
+    "PPPOE_USER": "pppoe-test", "PPPOE_PLUGIN": "pppoe.so",
 }
 
 

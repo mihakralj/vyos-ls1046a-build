@@ -21,14 +21,9 @@ import stat
 import unittest
 
 from base_vyostest_shim import VyOSUnitTestSHIM
-
+from test_vpn_openconnect import ca_data, ca_key_data, cert_data, cert_key_data
 from vyos.configsession import ConfigSessionError
 from vyos.utils.process import rc_cmd
-
-from test_vpn_openconnect import ca_data
-from test_vpn_openconnect import ca_key_data
-from test_vpn_openconnect import cert_data
-from test_vpn_openconnect import cert_key_data
 
 base_path = ['vpn', 'headscale']
 pki_path = ['pki']

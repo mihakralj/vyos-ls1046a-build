@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Host gate for F-343 (W1-6c NAT-T UDP encapsulation inbound 0x06 FE records).
 
 Supports both:
@@ -8,13 +7,13 @@ Supports both:
     C unit tests extracted from the patched ``fman_pcd.h`` and ``fman_pcd.c``.
 """
 
-from pathlib import Path
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 try:
     import pytest
@@ -45,13 +44,17 @@ def _base_tree() -> Path:
     env = os.environ.get("KERNEL_TREE")
     if env:
         return Path(env)
-    for rel in ("work/linux-6.18.67", "work/replay-7.4-rc6/linux-7.4-rc6",
+    for rel in ("work/assembled/linux", "work/linux-6.18.67",
+                "work/replay-7.4-rc6/linux-7.4-rc6",
                 "work/linux-roundtrip", "work/linux-roundtrip-7.4"):
         cand = ROOT / rel
-        if (cand / "drivers/net/ethernet/freescale/fman/fman_pcd.c").is_file():
+        pcd = cand / "drivers/net/ethernet/freescale/fman/fman_pcd.c"
+        # A tree that already has F-343 may have an old one, or later fixups
+        # on top of it: only the CLI gate, at its place in the order, fits.
+        if pcd.is_file() and "F-343" not in pcd.read_text():
             return cand
     if pytest is not None:
-        pytest.skip("no kernel source tree available; set KERNEL_TREE")
+        pytest.skip("no kernel source tree without F-343 available; set KERNEL_TREE")
     raise RuntimeError("no kernel source tree available; set KERNEL_TREE")
 
 
@@ -71,8 +74,11 @@ def _stage_patched_tree(tmp_path: Path) -> Path:
     if "F-342" not in _read(tmp_path, "drivers/net/ethernet/freescale/fman/fman_pcd.c"):
         subprocess.run([sys.executable, str(ROOT / "bin/kernel-fixups/F_342.py")],
                        cwd=tmp_path, check=True)
-    subprocess.run([sys.executable, str(ROOT / "bin/kernel-fixups/F_343.py")],
-                   cwd=tmp_path, check=True)
+    first = subprocess.run([sys.executable, str(ROOT / "bin/kernel-fixups/F_343.py")],
+                           cwd=tmp_path, capture_output=True, text=True, check=False)
+    if first.returncode and "expected 1" in first.stdout and not os.environ.get("KERNEL_TREE"):
+        pytest.skip(f"{base} is a leftover tree of another state: {first.stdout.strip()}")
+    assert not first.returncode, first.stdout + first.stderr
     subprocess.run([sys.executable, str(ROOT / "bin/kernel-fixups/F_343.py")],
                    cwd=tmp_path, check=True)
     return tmp_path
@@ -105,7 +111,7 @@ def check_headers_and_structs(root: Path, tmp_path: Path) -> None:
     structs = re.search(
         r"/\* F-343 \(W1-6c\): NAT-T inbound 0x06.*?struct fman_ehash_strip_l2_hdrs \{.*?\n\} __packed;",
         pcd,
-        re.S,
+        re.DOTALL,
     )
     assert structs, "missing F-343 NAT-T struct definitions in fman_pcd.c"
 
@@ -160,19 +166,19 @@ def check_ehash_emit_and_flow_add_refusal(root: Path, tmp_path: Path) -> None:
     structs = re.search(
         r"/\* F-343 \(W1-6c\): NAT-T inbound 0x06.*?struct fman_ehash_strip_l2_hdrs \{.*?\n\} __packed;",
         pcd,
-        re.S,
+        re.DOTALL,
     )
     val_block = re.search(
         r"/\* F-342 \(W1-6a\): validate IPsec.*?(?=\n\t/\*\n\t \* F-219)",
         pcd,
-        re.S,
+        re.DOTALL,
     )
     emit_block = re.search(
         r"\t\tif \(l2_dst && l2_src && eth_type\).*?(?=\n\t/\* F-175:)",
         pcd,
-        re.S,
+        re.DOTALL,
     )
-    flow_add_fn = re.search(r"^int fman_pcd_fe_flow_add\(.*?^\}\n", pcd, re.M | re.S)
+    flow_add_fn = re.search(r"^int fman_pcd_fe_flow_add\(.*?^\}\n", pcd, re.MULTILINE | re.DOTALL)
     assert structs and val_block and emit_block and flow_add_fn
 
     key_off = re.search(r"#define\s+FMAN_EHASH_FLOW_KEY_OFF\s+(\d+)", pcd).group(1)
@@ -182,12 +188,12 @@ def check_ehash_emit_and_flow_add_refusal(root: Path, tmp_path: Path) -> None:
     natt_val = re.search(
         r"/\* F-343 \(W1-6c\): validate NAT-T inbound.*?(?=\n\t/\* F-262)",
         pcd,
-        re.S,
+        re.DOTALL,
     )
     natt_emit = re.search(
         r"else if \(vlan && \(vlan->flags & FMAN_PCD_VLANF_NATT_INBOUND\)\) \{.*?\n\t\t\} else \{\n\t\t\t/\* Byte-identical.*?\n\t\t\}\n\n\t\tif \(!\(vlan && \(vlan->flags & FMAN_PCD_VLANF_NATT_INBOUND\)\)\) \{.*?\n\t\t\tparam_end = enqueue_off \+ 16;\n\t\t\}",
         pcd,
-        re.S,
+        re.DOTALL,
     )
     assert natt_val and natt_emit
     natt_emit_code = natt_emit.group(0).removeprefix("else ")
@@ -375,6 +381,8 @@ typedef u16 __be16;
 typedef u32 __be32;
 #define EXPORT_SYMBOL_GPL(x)
 #define FMAN_PCD_VLANF_NATT_INBOUND (1u << 7)
+#define FMAN_PCD_VLANF_PUSH (1u << 1)
+#define FMAN_PCD_VLANF_PPPOE_INSERT (1u << 3)
 #define FMAN_PCD_FE_OWNER_MASK 0xfU
 #define FMAN_PCD_FE_OWNER_DEBUGFS 0xfU
 #define FMAN_PCD_FE_MAX_CLASSES 8
@@ -389,13 +397,13 @@ struct fman_pcd_ehash_table {{ int dummy; }};
 struct fman_pcd_fe_obj {{ int node; unsigned long muram_off; }};
 struct fman_pcd {{ struct fman *fman; int fe_lock; unsigned long fe_exit_off; int fe_enq; }};
 struct fman_pcd_nat_params {{ u8 flags; bool is_v6; __be16 sport, dport; u8 sip[16], dip[16]; }};
-struct fman_pcd_vlan_params {{ u8 flags; u16 ingress_vid, push_tci, push_tpid, pppoe_sid, egress_mtu; bool dscp_fq_map; u8 sec_plcr_pp_no; bool sec_police; }};
+struct fman_pcd_vlan_params {{ u8 flags; u16 ingress_vid, push_tci, push_tpid, pppoe_sid, egress_mtu, push_tci2, push_tpid2; bool dscp_fq_map, dscp_pcp_map; u8 sec_plcr_pp_no; bool sec_police; }};
 struct fman_pcd_fe_flow_action {{
     u8 table_idx, key[64], key_size, vlan_flags, nat_flags, nat_sip[16], nat_dip[16];
     u8 next_hop_mac[6], egress_mac[6];
-    u16 eth_type, vlan_ingress_vid, vlan_push_tci, vlan_push_tpid, pppoe_sid, egress_mtu;
+    u16 eth_type, vlan_ingress_vid, vlan_push_tci, vlan_push_tpid, pppoe_sid, egress_mtu, vlan_push_tci2, vlan_push_tpid2;
     __be16 nat_sport, nat_dport;
-    bool dscp_fq_map, drop_action;
+    bool dscp_fq_map, dscp_pcp_map, drop_action;
     u8 sec_plcr_pp_no;
     bool sec_police;
     u32 rx_fqid, tx_fqid, flags;
@@ -444,10 +452,10 @@ def check_natt_add_del_runtime(root: Path, tmp_path: Path) -> None:
     structs = re.search(
         r"/\* F-343 \(W1-6c\): NAT-T inbound 0x06.*?struct fman_ehash_strip_l2_hdrs \{.*?\n\} __packed;",
         pcd,
-        re.S,
+        re.DOTALL,
     )
-    natt_add = re.search(r"^int fman_pcd_fe_natt_add\(.*?^\}\n", pcd, re.M | re.S)
-    natt_del = re.search(r"^int fman_pcd_fe_natt_del\(.*?^\}\n", pcd, re.M | re.S)
+    natt_add = re.search(r"^int fman_pcd_fe_natt_add\(.*?^\}\n", pcd, re.MULTILINE | re.DOTALL)
+    natt_del = re.search(r"^int fman_pcd_fe_natt_del\(.*?^\}\n", pcd, re.MULTILINE | re.DOTALL)
     assert structs and natt_add and natt_del, "missing fman_pcd_fe_natt_{add,del}() in fman_pcd.c"
 
     key_off = re.search(r"#define\s+FMAN_EHASH_FLOW_KEY_OFF\s+(\d+)", pcd).group(1)
@@ -499,13 +507,13 @@ struct fman {{ int dummy; }};
 struct fman_pcd_fe_obj {{ unsigned long muram_off; }};
 struct fman_pcd_fe_port {{ struct {{ bool active; u8 hxs_slot; }} classes[8]; }};
 struct fman_pcd_ehash_flow {{ u8 owner; u64 owner_token; u8 record[256]; u8 key[64]; u8 key_size; bool live; }};
-struct fman_pcd_ehash_table {{ u8 key_size; bool draining; }};
+struct fman_pcd_ehash_table {{ u8 key_size; bool draining, poisoned; struct fman_pcd *pcd; }};
 struct fman_pcd {{ struct fman *fman; int fe_lock; struct fman_pcd_fe_obj *fe_enq; }};
 
 static struct fman fake_fm;
 static struct fman_pcd_fe_obj fake_enq = {{ .muram_off = 0x1000 }};
 static struct fman_pcd fake_pcd = {{ .fman = &fake_fm, .fe_enq = &fake_enq }};
-static struct fman_pcd_ehash_table fake_tbl = {{ .key_size = 50 }};
+static struct fman_pcd_ehash_table fake_tbl = {{ .key_size = 50, .pcd = &fake_pcd }};
 static struct fman_pcd_ehash_flow stored_flow;
 static unsigned int ehash_insert_sync_timeouts;
 static int inject_sync_err;
@@ -533,7 +541,32 @@ static u8 fman_pcd_fe_hxs_for_l4_proto(u8 proto) {{ (void)proto; return 0; }}
 static struct fman_pcd_fe_port *fman_pcd_fe_port_find(struct fman_pcd *p, u8 port) {{ (void)p; (void)port; return NULL; }}
 static struct fman_pcd_ehash_table *fman_pcd_ehash_table_for_port_class(struct fman_pcd *p, u8 port, u8 idx)
 {{ (void)p; (void)port; (void)idx; return &fake_tbl; }}
-static int fman_pcd_ehash_recover(struct fman_pcd_ehash_table *t) {{ (void)t; return 0; }}
+static int inject_hc_err;
+static bool inv0_faulted;
+static bool fman_fpm_inv0_faulted(struct fman *f) {{ (void)f; return inv0_faulted; }}
+static int fman_pcd_ehash_sync(struct fman_pcd_ehash_table *t, u32 *extc)
+{{
+    (void)t; *extc = 0;
+    trace_push('S');
+    if (inject_sync_err == -ETIMEDOUT)
+        inv0_faulted = true;    /* the driver latches it until a cold boot */
+    if (inject_sync_err)
+        return inject_sync_err;
+    trace_push('H');
+    return inject_hc_err;
+}}
+static int fman_pcd_ehash_recover(struct fman_pcd_ehash_table *t)
+{{
+    u32 extc;
+    int err;
+
+    if (!t->poisoned)
+        return 0;
+    err = fman_pcd_ehash_sync(t, &extc);
+    if (!err)
+        t->poisoned = false;
+    return err;
+}}
 
 static struct fman_pcd_ehash_flow *fman_pcd_ehash_lookup(struct fman_pcd_ehash_table *t, const u8 *k, u8 ks)
 {{
@@ -600,11 +633,13 @@ int main(void) {{
     memset(key, 0x40, sizeof(key));
     key[41] = IPPROTO_UDP;
 
-    /* 1. First SPI creates 0x06 record in slot 0 and syncs. */
+    /* 1. Zero SPI is rejected; first valid SPI creates 0x06 record in slot 0 and syncs. */
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, 0, 0x200, &slot) == -EINVAL);
     trace_reset();
     assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x1000), 0x200, &slot) == 0);
     assert(slot == 0 && stored_flow.live && !strcmp(trace, "AS"));
     assert(op->natt_arr_mask == htons(0x0001));
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x1000), 0x200, &slot) == -EEXIST);
 
     /* 2. Slots 1..15 set spi_param before dma_wmb(), set natt_arr_mask bit, wmb(), sync(). */
     for (int i = 1; i < 16; i++) {{
@@ -628,15 +663,42 @@ int main(void) {{
     inject_sync_err = -ETIMEDOUT;
     trace_reset();
     assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, 5) == -ETIMEDOUT);
-    assert(!strcmp(trace, "WS"));
+    assert(!strcmp(trace, "WS") && fake_tbl.poisoned);
     assert(be16_to_cpu(op->natt_arr_mask) == (0xffffu ^ (1u << 5)));
     assert(op->spi_param[5].spi == htonl(0x1005) && op->spi_param[5].fqid == htonl(0x205));
-    inject_sync_err = 0;
 
-    /* 6. Successful delete clears bit -> wmb() -> sync() -> zeroes spi_param[slot] -> dma_wmb(). */
+    /* 5b. No add may touch the slot the microcode may still read. */
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x7777), 0x777, &slot) == -ETIMEDOUT);
+    inject_sync_err = 0;
+    fake_tbl.poisoned = false;    /* even if the table itself is clean */
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x7777), 0x777, &slot) == -EIO);
+    assert(op->spi_param[5].spi == htonl(0x1005));
+    inv0_faulted = false;
+
+    /* 5c. The barrier works again, but slot 5 still belongs to the SA that
+     * has to retry its delete: giving it away would let that retry remove
+     * the new SA. */
+    fake_tbl.poisoned = true;
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x7777), 0x777, &slot) == -ENOSPC);
+    assert(!fake_tbl.poisoned && op->spi_param[5].spi == htonl(0x1005));
+
+    /* 5d. A host-command barrier failure is a failure too. */
+    inject_hc_err = -EBUSY;
+    assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, 5) == -EBUSY);
+    assert(fake_tbl.poisoned && op->spi_param[5].spi == htonl(0x1005));
+    inject_hc_err = 0;
+    fake_tbl.poisoned = false;
+
+    /* 5e. Without an FMan handle nothing is written. */
+    fake_pcd.fman = NULL;
+    trace_reset();
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x7777), 0x777, &slot) == -ENODEV && !trace_len);
+    fake_pcd.fman = &fake_fm;
+
+    /* 6. Successful delete clears bit -> wmb() -> both barriers -> zeroes spi_param[slot] -> dma_wmb(). */
     trace_reset();
     assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, 5) == 0);
-    assert(!strcmp(trace, "WSD"));
+    assert(!strcmp(trace, "WSHD"));
     assert(op->spi_param[5].spi == 0 && op->spi_param[5].fqid == 0);
 
     /* 7. Next add reuses freed slot 5. */
@@ -647,7 +709,7 @@ int main(void) {{
     for (int i = 0; i < 15; i++) {{
         trace_reset();
         assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, (u8)i) == 0);
-        assert(stored_flow.live && !strcmp(trace, "WSD"));
+        assert(stored_flow.live && !strcmp(trace, "WSHD"));
     }}
     trace_reset();
     assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, 15) == 0);

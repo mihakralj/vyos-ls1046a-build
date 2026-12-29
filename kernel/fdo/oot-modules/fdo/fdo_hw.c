@@ -47,6 +47,7 @@
 #include <linux/mutex.h>
 #include <linux/slab.h>
 #include <linux/string.h>
+#include <linux/sysfs.h>
 #include <linux/types.h>
 #include <linux/in.h>
 #include <linux/if_ether.h>
@@ -536,6 +537,9 @@ static void fdo_hw_set_family_locked(u8 hw_port_id, u8 family_mask)
 		}
 	}
 	WRITE_ONCE(fdo_hw_port_family[hw_port_id], family_mask);
+	/* One port decides for its whole bridge. */
+	if (old != family_mask)
+		fdo_bridge_kick();
 	/* A session's physical port may differ from its flow's ingress port. */
 	if (old & ~family_mask)
 		fdo_flow_pppoe_flush();
@@ -686,7 +690,10 @@ struct fdo_hw_port {
 	u8              g4_udp_class;   /* F-323 G4 UDP class row (1..3), 0=none */
 	u8              g4_esp_class;   /* F-323 G4 ESP class row (1..3), 0=none */
 	u8              l2_class;       /* F-324 G5b ETH-HXS L2_DA class row (1..3) */
-	bool            g4_suspended_for_l2; /* G4 detached/skipped for bridge L2 */
+	u32             punt_plcr_last_red;
+	u64             punt_plcr_drops;
+	bool            g4_suspended_for_l2; /* opt-in G4 detached/skipped for bridge L2 */
+	bool            g4_esp_suspended_for_l2; /* previously armed ESP needs restoring */
 	bool            fe_retained;    /* F-289 FE disengage failed; FMan kept state */
 	bool            teardown_in_progress;
 	bool            l2_tearing_down;
@@ -811,6 +818,7 @@ static DEFINE_SPINLOCK(fdo_soft_qdisc_lock);
 static u32 fdo_soft_qdisc_ifindexes[FDO_SOFT_QDISC_MAX];
 static unsigned int fdo_soft_qdisc_cnt;
 static bool fdo_soft_qdisc_overflow;
+static bool fdo_soft_qdisc_missed;	/* a device found no slot in this scan */
 
 bool fdo_hw_dev_has_soft_qdisc(u32 ifindex)
 {
@@ -849,8 +857,6 @@ bool fdo_hw_set_dev_soft_qdisc(u32 ifindex, bool soft)
 			if (!soft) {
 				fdo_soft_qdisc_ifindexes[i] =
 					fdo_soft_qdisc_ifindexes[--fdo_soft_qdisc_cnt];
-				if (fdo_soft_qdisc_cnt < FDO_SOFT_QDISC_MAX)
-					fdo_soft_qdisc_overflow = false;
 				changed = true;
 			}
 			spin_unlock_irqrestore(&fdo_soft_qdisc_lock, flags);
@@ -861,15 +867,70 @@ bool fdo_hw_set_dev_soft_qdisc(u32 ifindex, bool soft)
 		if (fdo_soft_qdisc_cnt < FDO_SOFT_QDISC_MAX) {
 			fdo_soft_qdisc_ifindexes[fdo_soft_qdisc_cnt++] = ifindex;
 			changed = true;
-		} else if (!fdo_soft_qdisc_overflow) {
-			fdo_soft_qdisc_overflow = true;
-			changed = true;
-			fdo_pr_warn("hw: G10 soft-qdisc guard table full (%u); failing closed to SW\n",
-				    FDO_SOFT_QDISC_MAX);
+		} else {
+			fdo_soft_qdisc_missed = true;
+			if (!fdo_soft_qdisc_overflow) {
+				fdo_soft_qdisc_overflow = true;
+				changed = true;
+				fdo_pr_warn("hw: G10 soft-qdisc guard table full (%u); failing closed to SW\n",
+					    FDO_SOFT_QDISC_MAX);
+			}
 		}
 	}
 	spin_unlock_irqrestore(&fdo_soft_qdisc_lock, flags);
 	return changed;
+}
+
+/*
+ * Bracket one scan of every netdev (rtnl held). Only a scan in which every
+ * software-qdisc device got a slot may reopen admission after an overflow:
+ * a freed slot alone says nothing about the devices never recorded.
+ */
+void fdo_hw_soft_qdisc_scan(bool begin)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&fdo_soft_qdisc_lock, flags);
+	if (begin)
+		fdo_soft_qdisc_missed = false;
+	else if (!fdo_soft_qdisc_missed)
+		fdo_soft_qdisc_overflow = false;
+	spin_unlock_irqrestore(&fdo_soft_qdisc_lock, flags);
+}
+
+/* @ifindex, or any device below it through VLANs, runs a software qdisc. */
+static bool fdo_hw_ifindex_soft_qdisc_rcu(u32 ifindex)
+{
+	struct net_device *dev;
+
+	if (!ifindex)
+		return false;
+	if (fdo_hw_dev_has_soft_qdisc(ifindex))
+		return true;
+	dev = dev_get_by_index_rcu(&init_net, ifindex);
+	while (dev && is_vlan_dev(dev)) {
+		dev = vlan_dev_priv(dev)->real_dev;
+		if (fdo_hw_dev_has_soft_qdisc(dev->ifindex))
+			return true;
+	}
+	return false;
+}
+
+/*
+ * Every netdev the kernel would queue this flow through on egress: @oif,
+ * the SVI or VLAN that owns the next hop, the bridge and the tunnel.
+ */
+static bool fdo_hw_flow_soft_qdisc(const struct fdo_flow_key *key, u32 oif)
+{
+	bool soft;
+
+	rcu_read_lock();
+	soft = fdo_hw_ifindex_soft_qdisc_rcu(oif) ||
+	       fdo_hw_ifindex_soft_qdisc_rcu(key->nh_ifindex) ||
+	       fdo_hw_ifindex_soft_qdisc_rcu(key->br_oif) ||
+	       fdo_hw_ifindex_soft_qdisc_rcu(key->tnl_ifindex);
+	rcu_read_unlock();
+	return soft;
 }
 
 static u32 fdo_hw_noconf_slot_users_locked(const struct fdo_hw_pcd *h,
@@ -1142,6 +1203,45 @@ module_param_named(g4_udp_class, fdo_g4_udp_class, bool, 0644);
 MODULE_PARM_DESC(g4_udp_class,
 		 "G4 multi-table dispatch: attach secondary UDP (HXS 11, 49B) and IPsec ESP (HXS 12, 45B) class tables on routed port engage (default 0)");
 
+static bool fdo_punt_rate_enable;
+static unsigned int fdo_punt_rate_cir = 1000;
+static unsigned int fdo_punt_rate_pir = 2000;
+static unsigned int fdo_punt_rate_cbs = 32;
+static unsigned int fdo_punt_rate_pbs = 64;
+
+module_param_named(punt_rate_cir, fdo_punt_rate_cir, uint, 0444);
+MODULE_PARM_DESC(punt_rate_cir, "FDO CPU punt policer CIR in packets/sec (default 1000)");
+module_param_named(punt_rate_pir, fdo_punt_rate_pir, uint, 0444);
+MODULE_PARM_DESC(punt_rate_pir, "FDO CPU punt policer PIR in packets/sec (default 2000)");
+module_param_named(punt_rate_cbs, fdo_punt_rate_cbs, uint, 0444);
+MODULE_PARM_DESC(punt_rate_cbs, "FDO CPU punt policer committed burst in packets (default 32)");
+module_param_named(punt_rate_pbs, fdo_punt_rate_pbs, uint, 0444);
+MODULE_PARM_DESC(punt_rate_pbs, "FDO CPU punt policer peak burst in packets (default 64)");
+
+static int fdo_punt_rate_enable_set(const char *val,
+				    const struct kernel_param *kp)
+{
+	bool requested;
+	int rc;
+
+	rc = kstrtobool(val, &requested);
+	if (rc)
+		return rc;
+	if (requested)
+		return -EOPNOTSUPP;
+	WRITE_ONCE(*(bool *)kp->arg, requested);
+	return 0;
+}
+
+static const struct kernel_param_ops fdo_punt_rate_enable_ops = {
+	.set = fdo_punt_rate_enable_set,
+	.get = param_get_bool,
+};
+module_param_cb(punt_rate_enable, &fdo_punt_rate_enable_ops,
+		&fdo_punt_rate_enable, 0644);
+MODULE_PARM_DESC(punt_rate_enable,
+		 "Enable per-port FMan PLCR on routed ehash MISS; unavailable until hardware validation");
+
 static u8 fdo_hw_port_udp_class[0x28];
 
 u8 fdo_hw_get_udp_class(u8 hw_port_id)
@@ -1151,23 +1251,10 @@ u8 fdo_hw_get_udp_class(u8 hw_port_id)
 	return READ_ONCE(fdo_hw_port_udp_class[hw_port_id]);
 }
 
-/* Caller holds h->lock. Optional; failures leave the port engaged on row 0. */
-static void fdo_hw_g4_attach_port(struct fdo_hw_pcd *h, struct fdo_hw_port *p)
+/* Caller holds h->lock. ESP does not depend on the UDP class opt-in. */
+static int fdo_hw_g4_esp_attach_locked(struct fdo_hw_pcd *h,
+				       struct fdo_hw_port *p)
 {
-	/* 49B G4 UDP key: family(1)+v4(8)+v6(32)+ports(4)+vlan1(2)+pppoe(2).
-	 * Proto byte is omitted (HXS 11 guarantees UDP) so both key size (49 vs
-	 * 50) and offsets differ from row 0 while preserving full VLAN/PPPoE
-	 * tenant isolation. */
-	static const u32 g4_udp_gec[8] = {
-		0x80F07B00U,	/* [0]     family (L3 byte 0 & 0xF0) */
-		0x87FF0B0CU,	/* [1..8]  IPv4 src+dst @ +12 */
-		0x8FFF1B08U,	/* [9..24] IPv6 src @ +8 */
-		0x8FFF1B18U,	/* [25..40] IPv6 dst @ +24 */
-		0x83FF7E00U,	/* [41..44] UDP sport+dport */
-		0x81FF0500U,	/* [45..46] outer VLAN1 TCI (0 if untagged) */
-		0x81FF0802U,	/* [47..48] PPPoE session ID (0 if none) */
-		0,
-	};
 	/* 49B all-GEC dual-lane ESP key (ekfc = 0):
 	 *   [0..3]   ESP SPI (4B, validated ESP HT=0x6e @ +0; 0 on AH)
 	 *   [4]      L3 byte 0 unmasked (0x45 = IPv4 ihl==5, rejects options)
@@ -1189,6 +1276,45 @@ static void fdo_hw_g4_attach_port(struct fdo_hw_pcd *h, struct fdo_hw_port *p)
 		0x80FF7200U,
 		0x81FF030CU,
 		0x80BF0B06U,
+	};
+	struct fman_pcd_fe_class_cfg cfg = {
+		.hxs_slot = 12,	/* IPsec ESP/AH HXS */
+		.key_size = FDO_FE_KEY_SIZE_G4_ESP,
+		.hash_mask = 0x3ffU,
+		.custom_gec = true,
+	};
+	u8 idx = 0;
+	int rc;
+
+	if (p->g4_esp_class)
+		return 0;
+	memcpy(cfg.gec, g4_esp_gec, sizeof(cfg.gec));
+	rc = fman_pcd_fe_class_attach(h->fman, p->port_id, &cfg, &idx);
+	if (rc)
+		return rc;
+	p->g4_esp_class = idx;
+	p->g4_esp_suspended_for_l2 = false;
+	fdo_pr_info("hw: G4 ESP class row %u armed on port 0x%02x (HXS 12, %uB)\n",
+		    idx, p->port_id, FDO_FE_KEY_SIZE_G4_ESP);
+	return 0;
+}
+
+/* Caller holds h->lock. Optional; failures leave the port engaged on row 0. */
+static void fdo_hw_g4_attach_port(struct fdo_hw_pcd *h, struct fdo_hw_port *p)
+{
+	/* 49B G4 UDP key: family(1)+v4(8)+v6(32)+ports(4)+vlan1(2)+pppoe(2).
+	 * Proto byte is omitted (HXS 11 guarantees UDP) so both key size (49 vs
+	 * 50) and offsets differ from row 0 while preserving full VLAN/PPPoE
+	 * tenant isolation. */
+	static const u32 g4_udp_gec[8] = {
+		0x80F07B00U,	/* [0]     family (L3 byte 0 & 0xF0) */
+		0x87FF0B0CU,	/* [1..8]  IPv4 src+dst @ +12 */
+		0x8FFF1B08U,	/* [9..24] IPv6 src @ +8 */
+		0x8FFF1B18U,	/* [25..40] IPv6 dst @ +24 */
+		0x83FF7E00U,	/* [41..44] UDP sport+dport */
+		0x81FF0500U,	/* [45..46] outer VLAN1 TCI (0 if untagged) */
+		0x81FF0802U,	/* [47..48] PPPoE session ID (0 if none) */
+		0,
 	};
 	struct fman_pcd_fe_class_cfg cfg;
 	u8 idx = 0;
@@ -1222,27 +1348,10 @@ static void fdo_hw_g4_attach_port(struct fdo_hw_pcd *h, struct fdo_hw_port *p)
 		}
 	}
 
-	if (!p->g4_esp_class) {
-		memset(&cfg, 0, sizeof(cfg));
-		cfg.hxs_slot = 12;	/* IPsec ESP/AH HXS */
-		cfg.key_size = FDO_FE_KEY_SIZE_G4_ESP;
-		cfg.hash_mask = 0x3ffU;
-		cfg.hash_shift = 0;
-		cfg.custom_gec = true;
-		cfg.ekfc = 0;
-		memcpy(cfg.gec, g4_esp_gec, sizeof(cfg.gec));
-		cfg.code_words = 0;	/* built-in 4-word direct-dispatch */
-		idx = 0;
-		rc = fman_pcd_fe_class_attach(h->fman, p->port_id, &cfg, &idx);
-		if (rc) {
-			fdo_pr_warn("hw: G4 ESP class attach port 0x%02x failed: %d\n",
-				    p->port_id, rc);
-		} else {
-			p->g4_esp_class = idx;
-			fdo_pr_info("hw: G4 ESP class row %u armed on port 0x%02x (HXS 12, %uB)\n",
-				    idx, p->port_id, FDO_FE_KEY_SIZE_G4_ESP);
-		}
-	}
+	rc = fdo_hw_g4_esp_attach_locked(h, p);
+	if (rc)
+		fdo_pr_warn("hw: G4 ESP class attach port 0x%02x failed: %d\n",
+			    p->port_id, rc);
 }
 
 /*
@@ -1252,22 +1361,10 @@ static void fdo_hw_g4_attach_port(struct fdo_hw_pcd *h, struct fdo_hw_port *p)
  */
 int fdo_hw_g4_esp_ensure(u8 hw_port_id, u8 *class_idx_out)
 {
-	static const u32 g4_esp_gec[8] = {
-		0x83FF6E00U,
-		0x80FF0B00U,
-		0x87FF0B0CU,
-		0x8FFF1B08U,
-		0x8FFF1B18U,
-		0x80FF7200U,
-		0x81FF030CU,
-		0x80BF0B06U,
-	};
 	struct fdo_hw_pcd *h = fdo_hw_pcd_get();
 	struct fdo_hw_port *p = NULL;
-	struct fman_pcd_fe_class_cfg cfg;
 	unsigned int i;
-	u8 idx = 0;
-	int rc = 0;
+	int rc;
 
 	if (!h || !h->fman || !class_idx_out)
 		return -ENODEV;
@@ -1290,26 +1387,9 @@ int fdo_hw_g4_esp_ensure(u8 hw_port_id, u8 *class_idx_out)
 		rc = -EBUSY;
 		goto out;
 	}
-	if (p->g4_esp_class) {
+	rc = fdo_hw_g4_esp_attach_locked(h, p);
+	if (!rc)
 		*class_idx_out = p->g4_esp_class;
-		goto out;
-	}
-	memset(&cfg, 0, sizeof(cfg));
-	cfg.hxs_slot = 12;
-	cfg.key_size = FDO_FE_KEY_SIZE_G4_ESP;
-	cfg.hash_mask = 0x3ffU;
-	cfg.hash_shift = 0;
-	cfg.custom_gec = true;
-	cfg.ekfc = 0;
-	memcpy(cfg.gec, g4_esp_gec, sizeof(cfg.gec));
-	cfg.code_words = 0;
-	rc = fman_pcd_fe_class_attach(h->fman, p->port_id, &cfg, &idx);
-	if (!rc) {
-		p->g4_esp_class = idx;
-		*class_idx_out = idx;
-		fdo_pr_info("hw: G4 ESP class row %u armed on port 0x%02x (HXS 12, %uB)\n",
-			    idx, p->port_id, FDO_FE_KEY_SIZE_G4_ESP);
-	}
 out:
 	mutex_unlock(&h->lock);
 	return rc;
@@ -2001,6 +2081,8 @@ EXPORT_SYMBOL_GPL(fdo_hw_get_enq_fe_off);
 /* Defined further down with the per-flow fast path; forward-declared here. */
 static struct fdo_hw_port *fdo_hw_port_slot_get(struct fdo_hw_pcd *h,
 						u8 port_id);
+static int fdo_hw_fe_engage_locked(struct fdo_hw_pcd *h, struct fdo_hw_port *p,
+				   enum fman_pcd_fe_profile profile);
 
 /*
  * Engage/disengage the coarse S0<->S1 PCD mode-switch on one FMan RX port.
@@ -2127,7 +2209,7 @@ static int fdo_hw_offload_engage_profile(u8 hw_port_id,
 		goto out_unlock;
 	}
 	p->module_pinned = true;
-	rc = fman_pcd_fe_engage_profile(h->fman, hw_port_id, 0, profile);
+	rc = fdo_hw_fe_engage_locked(h, p, profile);
 	if (rc) {
 		p->fe_retained = true;
 		fdo_hw_set_family_locked(hw_port_id, 0);
@@ -2183,12 +2265,10 @@ static int fdo_hw_offload_engage_profile(u8 hw_port_id,
 	 * family admission so concurrent REPLACE never routes UDP to row 0.
 	 * Skip when engaging a mixed-profile bridge member (G5b will attach
 	 * ETH HXS L2_DA immediately under rtnl). */
-	if (!skip_g4) {
-		p->g4_suspended_for_l2 = false;
+	p->g4_esp_suspended_for_l2 = false;
+	p->g4_suspended_for_l2 = skip_g4 && READ_ONCE(fdo_g4_udp_class);
+	if (!skip_g4)
 		fdo_hw_g4_attach_port(h, p);
-	} else {
-		p->g4_suspended_for_l2 = READ_ONCE(fdo_g4_udp_class);
-	}
 	fdo_hw_set_family_locked(hw_port_id, family);
 	/* F-266: optional; a failure leaves the port engaged without it. */
 	fdo_hw_punt_apply(h, p, fdo_hw_punt_wanted(p));
@@ -2232,7 +2312,7 @@ static int fdo_hw_offload_quiesce_port_owners(u8 hw_port_id)
 {
 	struct net_device *dev;
 	int ifindex = 0;
-	int brc, frc, wrc;
+	int brc, frc, wrc, mrc;
 
 	ASSERT_RTNL();
 	dev = fdo_hw_port_netdev(hw_port_id);
@@ -2240,13 +2320,16 @@ static int fdo_hw_offload_quiesce_port_owners(u8 hw_port_id)
 		ifindex = dev->ifindex;
 	brc = fdo_bridge_port_quiesce(hw_port_id);
 	frc = fdo_flow_port_withdraw(hw_port_id, ifindex);
+	mrc = fdo_mc_dev_quiesce(hw_port_id, ifindex);
 	wrc = dev ? dpaa_wgfp_port_quiesce(dev) : 0;
-	if (!brc && !frc && !wrc)
+	if (!brc && !frc && !wrc && !mrc)
 		wrc = fdo_xfrm_port_quiesce(hw_port_id);
 	if (brc)
 		return brc;
 	if (frc)
 		return frc;
+	if (mrc)
+		return mrc;
 	return wrc;
 }
 
@@ -2566,6 +2649,7 @@ int fdo_hw_offload_disengage(u8 hw_port_id)
 			p->g4_esp_class = 0;
 			p->l2_class = 0;
 			p->g4_suspended_for_l2 = false;
+			p->g4_esp_suspended_for_l2 = false;
 		}
 		p->teardown_in_progress = !rc;
 		p->l2_tearing_down = !rc && had_l2;
@@ -2577,7 +2661,7 @@ int fdo_hw_offload_disengage(u8 hw_port_id)
 	mutex_unlock(&h->lock);
 
 	if (rc) {
-		fdo_pr_err("hw: offload disengage port 0x%02x incomplete: %d; FE owners retained\n",
+		fdo_pr_err("hw: offload disengage port 0x%02x incomplete: %d; FE/PLCR owners retained\n",
 			   hw_port_id, rc);
 		return rc;
 	}
@@ -2778,8 +2862,9 @@ int fdo_hw_fe_reengage(u8 hw_port_id)
 		p->g4_esp_class = 0;
 		p->l2_class = 0;
 		p->g4_suspended_for_l2 = false;
+		p->g4_esp_suspended_for_l2 = false;
 		clear_bit(hw_port_id, fdo_hw_port_l2);
-		rc = fman_pcd_fe_engage(h->fman, hw_port_id, 0);
+		rc = fdo_hw_fe_engage_locked(h, p, FMAN_PCD_FE_PROFILE_ROUTED);
 	}
 	if (rc) {
 		p->offload_engaged = false;
@@ -3194,6 +3279,27 @@ bool fdo_hw_port_is_l2(u8 hw_port_id)
 	       test_bit(hw_port_id, fdo_hw_port_l2);
 }
 
+/* The parser of @hw_port_id sends TTL/hop limit <= 1 to the kernel. */
+bool fdo_hw_port_ttl_punt(u8 hw_port_id)
+{
+	struct fdo_hw_pcd *h = fdo_hw_pcd_get();
+	bool armed = false;
+	unsigned int i;
+
+	if (!h)
+		return false;
+	mutex_lock(&h->lock);
+	for (i = 0; i < FDO_HW_MAX_PORTS; i++) {
+		const struct fdo_hw_port *p = &h->port[i];
+
+		if (p->in_use && p->port_id == hw_port_id)
+			armed = p->punt_mask != FDO_HW_PUNT_UNKNOWN &&
+				(p->punt_mask & FMAN_PCD_PUNT_TTL);
+	}
+	mutex_unlock(&h->lock);
+	return armed;
+}
+
 /* Cache-only egress FQ lookup: safe under rtnl (never allocates). */
 int fdo_hw_oif_fqid_cached(u32 ifindex, u32 *fqid)
 {
@@ -3511,7 +3617,7 @@ int fdo_hw_egress_ceetm_event(struct net_device *dev, int ev, u32 fqid)
 {
 	struct fdo_hw_pcd *h = fdo_hw_pcd_get();
 	unsigned int i;
-	int slot = -1, brc = 0, frc = 0;
+	int slot = -1, brc = 0, frc = 0, mrc;
 
 	if (!dev)
 		return 0;
@@ -3537,6 +3643,8 @@ int fdo_hw_egress_ceetm_event(struct net_device *dev, int ev, u32 fqid)
 	if (ev == DPAA_EGRESS_CEETM_PRE_CHANGE) {
 		brc = fdo_bridge_dev_quiesce(0xff, dev->ifindex);
 		frc = fdo_flow_port_withdraw(0xff, dev->ifindex);
+		mrc = fdo_mc_dev_quiesce(0xff, dev->ifindex);
+		frc = frc ? frc : mrc;
 		if (brc || frc)
 			fdo_pr_warn("hw: G10 CEETM pre-change quiesce on %s incomplete (bridge=%d flow=%d)\n",
 				    netdev_name(dev), brc, frc);
@@ -3668,7 +3776,16 @@ bool fdo_hw_port_has_g4(u8 hw_port_id)
 	return has;
 }
 
-bool fdo_hw_port_wants_g4_restore(u8 hw_port_id)
+static bool fdo_hw_g4_restore_allowed_locked(const struct fdo_hw_port *p)
+{
+	return p->offload_engaged && !p->fe_retained && !p->teardown_in_progress &&
+	       p->engaged_profile == FMAN_PCD_FE_PROFILE_ROUTED &&
+	       p->port_id < ARRAY_SIZE(fdo_hw_role_admin_disabled) &&
+	       !fdo_hw_role_admin_disabled[p->port_id] &&
+	       fdo_hw_port_family_get(p->port_id) != 0;
+}
+
+bool fdo_hw_port_wants_g4_udp_restore(u8 hw_port_id)
 {
 	struct fdo_hw_pcd *h = fdo_hw_pcd_get();
 	bool wants = false;
@@ -3681,11 +3798,8 @@ bool fdo_hw_port_wants_g4_restore(u8 hw_port_id)
 		struct fdo_hw_port *p = &h->port[i];
 
 		if (p->in_use && p->port_id == hw_port_id) {
-			wants = p->offload_engaged && !p->fe_retained &&
-				!p->teardown_in_progress &&
-				!fdo_hw_role_admin_disabled[hw_port_id] &&
-				fdo_hw_port_family_get(hw_port_id) != 0 &&
-				p->g4_suspended_for_l2 &&
+			wants = fdo_hw_g4_restore_allowed_locked(p) &&
+				p->g4_suspended_for_l2 && !p->g4_udp_class &&
 				READ_ONCE(fdo_g4_udp_class);
 			break;
 		}
@@ -3694,10 +3808,29 @@ bool fdo_hw_port_wants_g4_restore(u8 hw_port_id)
 	return wants;
 }
 
+static void fdo_hw_g4_restore_locked(struct fdo_hw_pcd *h, struct fdo_hw_port *p)
+{
+	int rc;
+
+	if (!fdo_hw_g4_restore_allowed_locked(p))
+		return;
+
+	if (p->g4_suspended_for_l2 && READ_ONCE(fdo_g4_udp_class)) {
+		fdo_hw_g4_attach_port(h, p);
+	} else if (p->g4_esp_suspended_for_l2) {
+		/* Keep ESP pending on failure without reporting a failed L2 detach. */
+		rc = fdo_hw_g4_esp_attach_locked(h, p);
+		if (rc)
+			pr_warn_ratelimited("fdo: hw: G4 ESP class restore port 0x%02x failed: %d\n",
+					    p->port_id, rc);
+	}
+	p->g4_suspended_for_l2 = false;
+}
+
 static int fdo_hw_g4_detach_port_locked(struct fdo_hw_pcd *h,
 					struct fdo_hw_port *p)
 {
-	bool had_g4 = p->g4_udp_class || p->g4_esp_class;
+	bool had_udp = p->g4_udp_class != 0;
 	int rc;
 
 	if (p->g4_udp_class) {
@@ -3726,8 +3859,9 @@ static int fdo_hw_g4_detach_port_locked(struct fdo_hw_pcd *h,
 			return rc;
 		}
 		p->g4_esp_class = 0;
+		p->g4_esp_suspended_for_l2 = true;
 	}
-	if (had_g4)
+	if (had_udp)
 		p->g4_suspended_for_l2 = true;
 	return 0;
 }
@@ -3838,7 +3972,7 @@ int fdo_hw_l2_class_detach(u8 hw_port_id)
 	struct fdo_hw_pcd *h = fdo_hw_pcd_get();
 	struct fdo_hw_port *p = NULL;
 	unsigned int i;
-	int rc;
+	int rc = 0;
 
 	if (!h || !h->fman)
 		return 0;
@@ -3855,41 +3989,24 @@ int fdo_hw_l2_class_detach(u8 hw_port_id)
 		mutex_unlock(&h->lock);
 		return 0;
 	}
-	if (!p->l2_class) {
-		/* Restore G4 only if it was explicitly suspended for bridge L2
-		 * (e.g. aborted join or bridge_offload 1->0) and the port is
-		 * still active and not admin-disabled/disengaging. */
-		if (p->g4_suspended_for_l2 &&
-		    hw_port_id < ARRAY_SIZE(fdo_hw_role_admin_disabled) &&
-		    !fdo_hw_role_admin_disabled[hw_port_id] &&
-		    fdo_hw_port_family_get(hw_port_id) != 0) {
-			p->g4_suspended_for_l2 = false;
-			if (!p->g4_udp_class && !p->g4_esp_class)
-				fdo_hw_g4_attach_port(h, p);
+	if (p->l2_class) {
+		clear_bit(hw_port_id, fdo_hw_port_l2);
+		rc = fman_pcd_fe_class_detach(h->fman, hw_port_id, p->l2_class);
+		if (!rc) {
+			fdo_pr_info("hw: G5b L2_DA class row %u detached on port 0x%02x\n",
+				    p->l2_class, hw_port_id);
+			p->l2_class = 0;
+		} else if (rc == -EBUSY) {
+			set_bit(hw_port_id, fdo_hw_port_l2);
+		} else {
+			p->fe_retained = true;
+			fdo_pr_err("hw: G5b L2_DA class detach port 0x%02x incomplete (%d); state retained\n",
+				   hw_port_id, rc);
 		}
-		mutex_unlock(&h->lock);
-		return 0;
 	}
-	clear_bit(hw_port_id, fdo_hw_port_l2);
-	rc = fman_pcd_fe_class_detach(h->fman, hw_port_id, p->l2_class);
-	if (!rc) {
-		fdo_pr_info("hw: G5b L2_DA class row %u detached on port 0x%02x\n",
-			    p->l2_class, hw_port_id);
-		p->l2_class = 0;
-		if (p->g4_suspended_for_l2 &&
-		    hw_port_id < ARRAY_SIZE(fdo_hw_role_admin_disabled) &&
-		    !fdo_hw_role_admin_disabled[hw_port_id] &&
-		    fdo_hw_port_family_get(hw_port_id) != 0) {
-			p->g4_suspended_for_l2 = false;
-			fdo_hw_g4_attach_port(h, p);
-		}
-	} else if (rc == -EBUSY) {
-		set_bit(hw_port_id, fdo_hw_port_l2);
-	} else {
-		p->fe_retained = true;
-		fdo_pr_err("hw: G5b L2_DA class detach port 0x%02x incomplete (%d); state retained\n",
-			   hw_port_id, rc);
-	}
+	/* Also restore after an aborted join, where no L2 row was attached. */
+	if (!rc)
+		fdo_hw_g4_restore_locked(h, p);
 	mutex_unlock(&h->lock);
 	return rc;
 }
@@ -4099,6 +4216,9 @@ int fdo_hw_flow_preflight(const struct fdo_flow_key *key,
 	    is_zero_ether_addr(key->egress_mac))
 		return -EAGAIN;
 
+	if (fdo_hw_flow_soft_qdisc(key, oif))
+		return -EOPNOTSUPP;
+
 	/* Egress forward FQ must exist before we publish. CR-013: this runs
 	 * in the flow-insert hot path under flow_block_lock -- never allow
 	 * the cold-cache allocation here. */
@@ -4182,7 +4302,7 @@ int fdo_hw_flow_insert(const struct fdo_flow_key *key,
 		rc = -EAGAIN;
 		goto out_unlock;
 	}
-	if (fdo_hw_dev_has_soft_qdisc(oif) ||
+	if (fdo_hw_flow_soft_qdisc(key, oif) ||
 	    fdo_hw_dev_has_soft_qdisc(h->noconf_tx[oif_slot].ifindex)) {
 		rc = -EOPNOTSUPP;
 		goto out_unlock;
@@ -4320,7 +4440,7 @@ static int fdo_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 {
 	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
 	struct fdo_hw_pcd *h = fdo_hw_pcd_get();
-	int slot_idx = -1, brc = 0, frc = 0, wrc = 0, xrc = 0, drc = 0;
+	int slot_idx = -1, brc = 0, frc = 0, mrc = 0, wrc = 0, xrc = 0, drc = 0;
 	u8 port_id = 0xff;
 	bool has_port = false;
 	unsigned int i;
@@ -4381,14 +4501,16 @@ static int fdo_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 		bool retry_disengage = has_port &&
 				       fdo_hw_port_retry_disengage_locked(h, port_id);
 		bool clean;
+		int mrc;
 
-		if (retry_disengage) {
-			mutex_unlock(&h->lock);
-			if (!fdo_xfrm_port_quiesce(port_id))
-				(void)fdo_hw_offload_disengage(port_id);
-			mutex_lock(&h->lock);
-		}
-		clean = h->noconf_tx[slot_idx].dev == dev &&
+		mutex_unlock(&h->lock);
+		/* Multicast members hold no slot user: ask their owner. */
+		mrc = fdo_mc_dev_quiesce(has_port ? port_id : 0xff,
+					 dev->ifindex);
+		if (retry_disengage && !mrc && !fdo_xfrm_port_quiesce(port_id))
+			(void)fdo_hw_offload_disengage(port_id);
+		mutex_lock(&h->lock);
+		clean = !mrc && h->noconf_tx[slot_idx].dev == dev &&
 			h->noconf_tx[slot_idx].retained &&
 			fdo_hw_noconf_slot_users_locked(h, slot_idx) == 0 &&
 			(!has_port || !fdo_hw_port_active_locked(h, port_id)) &&
@@ -4425,6 +4547,8 @@ static int fdo_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 	/* Synchronously withdraw every owner referencing dev (ingress or egress). */
 	brc = fdo_bridge_dev_quiesce(port_id, dev->ifindex);
 	frc = fdo_flow_port_withdraw(port_id, dev->ifindex);
+	mrc = fdo_mc_dev_quiesce(has_port ? port_id : 0xff, dev->ifindex);
+	frc = frc ? frc : mrc;
 	wrc = dpaa_wgfp_port_quiesce(dev);
 	xrc = has_port ? fdo_xfrm_port_quiesce(port_id) : 0;
 	if (has_port && !brc && !frc && !wrc && !xrc)
@@ -4470,6 +4594,83 @@ static int fdo_hw_netdev_event(struct notifier_block *nb, unsigned long event,
 static struct notifier_block fdo_hw_netdev_nb = {
 	.notifier_call = fdo_hw_netdev_event,
 };
+
+static int fdo_hw_fe_engage_locked(struct fdo_hw_pcd *h, struct fdo_hw_port *p,
+				   enum fman_pcd_fe_profile profile)
+{
+	const struct fman_pcd_plcr_hw_profile hw = {
+		.trtcm = true,
+		.pkt_mode = true,
+		.no_pmr = true,
+		.cir_bps = fdo_punt_rate_cir,
+		.cbs_bytes = fdo_punt_rate_cbs,
+		.pir_bps = fdo_punt_rate_pir,
+		.pbs_bytes = fdo_punt_rate_pbs,
+	};
+	int rc;
+
+	lockdep_assert_held(&h->lock);
+	if (profile != FMAN_PCD_FE_PROFILE_ROUTED ||
+	    !READ_ONCE(fdo_punt_rate_enable))
+		return fman_pcd_fe_engage_profile(h->fman, p->port_id, 0,
+						  profile);
+	rc = fman_pcd_fe_engage_routed_punt(h->fman, p->port_id, &hw);
+	if (!rc) {
+		p->punt_plcr_last_red = 0;
+		p->punt_plcr_drops = 0;
+	}
+	return rc;
+}
+
+static int fdo_punt_rate_stats_get(char *buf, const struct kernel_param *kp)
+{
+	struct fdo_hw_pcd *h = fdo_hw_pcd_get();
+	unsigned int i;
+	int len = 0;
+
+	if (!h || !h->fman)
+		return sysfs_emit(buf, "unavailable\n");
+	mutex_lock(&h->lock);
+	for (i = 0; i < FDO_HW_MAX_PORTS; i++) {
+		struct fdo_hw_port *p = &h->port[i];
+		u32 green = 0, yellow = 0, red = 0;
+		u32 delta;
+		u8 profile_id = 0;
+		int rc;
+
+		if (!p->in_use)
+			continue;
+		rc = fman_pcd_fe_punt_read_counters(h->fman, p->port_id,
+						    &profile_id, &green, &yellow, &red);
+		if (rc == -ENOENT)
+			continue;
+		if (rc) {
+			len += sysfs_emit_at(buf, len,
+					     "port=0x%02x profile=%u error=%d\n",
+					     p->port_id, profile_id, rc);
+			continue;
+		}
+		delta = red - p->punt_plcr_last_red;
+		p->punt_plcr_drops += delta;
+		p->punt_plcr_last_red = red;
+		len += sysfs_emit_at(buf, len,
+				     "port=0x%02x profile=%u green=%u yellow=%u red=%u red_total=%llu\n",
+				     p->port_id, profile_id,
+				     green, yellow, red,
+				     (unsigned long long)p->punt_plcr_drops);
+	}
+	mutex_unlock(&h->lock);
+	if (!len)
+		return sysfs_emit(buf, "inactive\n");
+	return len;
+}
+
+static const struct kernel_param_ops fdo_punt_rate_stats_ops = {
+	.get = fdo_punt_rate_stats_get,
+};
+module_param_cb(punt_rate_stats, &fdo_punt_rate_stats_ops, NULL, 0444);
+MODULE_PARM_DESC(punt_rate_stats,
+		 "Read per-port CPU punt PLCR green/yellow/red and cumulative red counters");
 
 /* ------------------------------------------------------------------------- */
 /* W1-6f (F-344): SEC packet-mode policer & devlink trap policer id 2        */
@@ -4525,8 +4726,17 @@ static int fdo_sec_rate_enable_set(const char *val, const struct kernel_param *k
 		return rc;
 	new_val = READ_ONCE(fdo_sec_rate_enable);
 	WRITE_ONCE(fdo_sec_plcr.enabled, new_val);
-	if (old_val != new_val && fdo_hw_is_ready())
-		(void)fdo_flow_xfrm_flush_outbound();
+	if (old_val == new_val || !fdo_hw_is_ready())
+		return 0;
+	rc = fdo_flow_xfrm_flush_outbound();
+	if (rc) {
+		/* Records that stayed carry the old setting: keep it. */
+		WRITE_ONCE(fdo_sec_rate_enable, old_val);
+		WRITE_ONCE(fdo_sec_plcr.enabled, old_val);
+		fdo_pr_warn("hw: sec_rate stays %d: outbound IPsec flush failed: %d\n",
+			    old_val, rc);
+		return rc;
+	}
 	return 0;
 }
 
@@ -4836,15 +5046,25 @@ bool fdo_hw_is_ready(void)
 }
 EXPORT_SYMBOL_GPL(fdo_hw_is_ready);
 
+/* G10 for the WireGuard fast path (dpaa_wgfp.h). */
+static bool fdo_hw_wgfp_egress_soft(int ifindex)
+{
+	return fdo_hw_dev_has_soft_qdisc(ifindex);
+}
+
 void fdo_hw_set_ready(bool ready)
 {
-	if (!ready)	/* waits for running WGFP callers before teardown */
+	if (!ready) {	/* waits for running WGFP callers before teardown */
 		dpaa_wgfp_set_family_policy(NULL);
+		dpaa_wgfp_set_egress_policy(NULL);
+	}
 	kernel_param_lock(THIS_MODULE);
 	WRITE_ONCE(fdo_hw_ready, ready);
 	kernel_param_unlock(THIS_MODULE);
-	if (ready)
+	if (ready) {
+		dpaa_wgfp_set_egress_policy(fdo_hw_wgfp_egress_soft);
 		dpaa_wgfp_set_family_policy(fdo_hw_wgfp_family);
+	}
 }
 
 void fdo_hw_exit(void)

@@ -183,7 +183,23 @@ static u32 jhash(const void *key, u32 length, u32 initval)
 	return h;
 }
 
+/* The live neighbour the worker re-reads; NULL key means "gone". */
+static struct neighbour live_neigh;
+static bool live_present;
+static int neigh_refs;
+static struct neighbour *neigh_lookup(struct neigh_table *tbl, const void *key,
+				      struct net_device *dev)
+{
+	if (!live_present || live_neigh.tbl != tbl || live_neigh.dev != dev ||
+	    memcmp(live_neigh.primary_key, key, tbl->key_len))
+		return NULL;
+	neigh_refs++;
+	return &live_neigh;
+}
+static void neigh_release(struct neighbour *n) { (void)n; neigh_refs--; }
+
 static bool fail_alloc;
+static void (*alloc_race)(void);
 static int live_allocs;
 /* Linux 7.x typed allocators (kzalloc_obj & co.) over the mock kzalloc. */
 #ifndef kzalloc_obj
@@ -194,6 +210,12 @@ static int live_allocs;
 static void *kzalloc(size_t sz, int gfp)
 {
 	(void)gfp;
+	if (alloc_race) {
+		void (*race)(void) = alloc_race;
+
+		alloc_race = NULL;
+		race();
+	}
 	if (fail_alloc)
 		return NULL;
 	void *p = calloc(1, sz);
@@ -255,8 +277,56 @@ static void fire_and_drain(struct net_device *dev, u8 proto, const u8 *ip, const
 	fdo_neigh_work_fn(&fdo_neigh_work);
 }
 
+static struct net_device *race_dev;
+static const u8 *race_ip, *race_mac;
+static void race_other_cpu(void)
+{
+	fire_neigh(race_dev, FDO_FLOW_L3_IPV4, race_ip, race_mac);
+}
+
+/*
+ * Two CPUs report one neighbour. The one that allocated first queues last, so
+ * its older MAC must not be what the worker leaves in the records.
+ */
+static void test_event_order(void)
+{
+	struct net_device d = { .ifindex = 9, .refs = 1, .net = &init_net };
+	u8 ip[16] = { 10, 0, 0, 9 };
+	u8 old_mac[ETH_ALEN] = { 2, 0, 0, 0, 0, 1 }, new_mac[ETH_ALEN] = { 2, 0, 0, 0, 0, 2 };
+	int before = mac_changed_calls;
+
+	live_neigh = (struct neighbour){ .tbl = &arp_tbl, .dev = &d, .nud_state = NUD_VALID };
+	memcpy(live_neigh.primary_key, ip, 4);
+	ether_addr_copy(live_neigh.ha, new_mac);
+	live_present = true;
+
+	race_dev = &d; race_ip = ip; race_mac = new_mac;
+	alloc_race = race_other_cpu;
+	fire_neigh(&d, FDO_FLOW_L3_IPV4, ip, old_mac);
+	assert(fdo_neigh_ev_count == 1);	/* one event, not two */
+	fdo_neigh_work_fn(&fdo_neigh_work);
+	assert(mac_changed_calls == before + 1);
+	assert(ether_addr_equal(last_mac, new_mac));
+
+	/* A stale event alone is corrected from the live entry too. */
+	fire_and_drain(&d, FDO_FLOW_L3_IPV4, ip, old_mac);
+	assert(ether_addr_equal(last_mac, new_mac));
+	/* An entry that is no longer valid does not override the event. */
+	live_neigh.nud_state = 0;
+	fire_and_drain(&d, FDO_FLOW_L3_IPV4, ip, old_mac);
+	assert(ether_addr_equal(last_mac, old_mac));
+	live_present = false;
+	assert(!neigh_refs && d.refs == 1);
+	fdo_neigh_cache_clear();
+	assert(!live_allocs);
+}
+
 int main(void)
 {
+	test_event_order();
+	resolved_calls = mac_changed_calls = 0;
+	fdo_neigh_ev_coalesced.v = fdo_neigh_ev_same_mac.v = 0;
+
 	struct net_device d1 = { .ifindex = 5, .refs = 1, .net = &init_net };
 	struct net_device d2 = { .ifindex = 6, .refs = 1, .net = &init_net };
 	struct net_device d1_other = { .ifindex = 5, .refs = 1, .net = &other_net };

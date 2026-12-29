@@ -793,7 +793,7 @@ taps clean, port healthy — **the register itself is safe and responsive in
 isolation.**
 
 **Note — FPM SYNC scope.** The RM gives a general ordering contract beyond
-the Action Descriptor example in §5.12.14.1: §5.6 says a SYNC task stalls
+the Action Descriptor example in §5.12.14.1: §5.7.2 says a SYNC task stalls
 until all tasks ahead of it have finished, and §5.7.3.14 maps `FMFP_EXTC`
 `INVn` to execution of an external-request TNUM. The 210.10.1 FE external-hash
 lookup is part of packet processing through the FPM, so a completed `INV0`
@@ -1255,7 +1255,7 @@ Pre-allocate manip chains at install time; do not churn them at runtime
 
 FMPL CCSR base: `0x01AC0000`. 256 profiles, each a 64-byte entry in 16 KB
 PRAM (ECC-protected). Accessed indirectly via `FMPL_PAR` (Profile Access
-Register, offset `0x004`).
+Register, offset `0x08C`; LS1046A DPAA Reference Manual §5.11.4.14).
 
 ### 9.1 Policer registers
 
@@ -1264,9 +1264,9 @@ Register, offset `0x004`).
 | **FMPL_GCR** | `0x000` | `[31]` **EN** | Master enable. MUST be set (`plcr_enable_block()`) or ALL policer profiles are inert |
 | | | `[30]` **STEN** | Statistics enable. MUST be set for per-profile counters |
 | | | `[23:0]` DEFNIA | Default NIA for unmetered frames (standard NIA encoding, §5.1) |
-| **FMPL_PAR** | `0x004` | | Indirect access to 256 × 64 B PRAM entries |
-| **FMPL_PMR1–63** | `0x100+` | | Per-Port Metering Register: maps port N to profile ID |
-| **FMPL_DPMR** | `0x200+` | | Dual-Port Metering Register |
+| **FMPL_PAR** | `0x08C` | | Indirect access to 256 × 64 B PRAM entries |
+| **FMPL_PMR1–63** | `0x204+4*(N-1)` | | Per-Port Metering Register: maps port N to profile ID |
+| **FMPL_DPMR** | `0x200` | | Default Profile Mapping Register |
 
 `FMPL_GCR[EN]` and `FMPL_GCR[STEN]` are both clear at boot
 (`FMPL_GCR = 0x00500002`, decoding as `NIA_ENG_BMI | AC_ENQ_FRAME` in the
@@ -1351,15 +1351,22 @@ this project's own code:
 - `struct en_exthash_bucket { uint64_t h; uint64_t pad; }` — **16 bytes**,
   bit-for-bit identical to this project's own `FMAN_EHASH_BUCKET_SIZE = 16`
   / `{u64 h; u64 pad}`.
-- `struct en_exthash_node` (the DDR descriptor at `table_base`, the
+- `struct en_exthash_node` (the root AD the eHash lookup reads, the
   `#ifdef EXCLUDE_FMAN_IPR_OFFLOAD` variant — matching this board's
-  configuration): word0 = `table_base_hi:16 | hash_bytes_offset:2 |
-  reserved:6 | key_size:6 | miss_action_type:2`; word1 = `table_base_lo`
-  (plain 32-bit); word2 = `global_mem_offset:12 | hash_mask_bits:4 |
-  int_buf_pool_addr:16`; word3 = `nia`/`fqid` union. This project's own
-  `fman_pcd_ehash_encode_node()` (patch 0125, extended by F-143) produces
-  **exactly this encoding, bit position for bit position**, across all four
-  words — already correct, already board-tested.
+  configuration). The board-proven layout is the one
+  `fman_pcd_fe_enter_write_vendor_node()` writes and MURAM reads back
+  (eth4 root AD `b2400000 f7080000 04c1080f 00000300`), as 32-bit words
+  stored big-endian: word0 = `miss_action_type:2 (2 = ENQUE) | key_size:6 |
+  4:4 | hash_shift:4 | reserved:8 | table_base_hi:8`; word1 =
+  `table_base_lo` (plain 32-bit); word2 = `int_buf_pool_addr:16 |
+  global_mem_offset:12 | hash_mask_bits:4` (`global_mem_offset = 0x80`,
+  so `en_exthash_global_mem` sits at `int_buf + 0x8000`); word3 =
+  `nia`/`fqid` union. The DDR template built by
+  `fman_pcd_ehash_encode_node()` (patch 0122) did **not** match: it put
+  `hash_mask_bits` in word2 `[15:12]` and `global_mem_offset` in `[11:0]`
+  and left word0 without the miss type. The template is only printed by
+  debugfs `fe_ehash` (copying it into DDR bucket 0 was the F-143 DMA bus
+  error that F-263 removed); F-354 makes it emit the live layout above.
 - `struct en_ehash_entry`: `flags:16 | next_entry_hi:16 | next_entry_lo:32`
   then `key[]` — matches this project's existing flow-record header exactly
   (already noted correct in the original §10.2a below, before this

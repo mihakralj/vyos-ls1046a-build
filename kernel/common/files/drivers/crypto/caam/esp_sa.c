@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ESP tunnel SAs run by the SEC's IPsec protocol engine, see soc/fsl/caam_esp.h.
+ * ESP tunnel and transport SAs run by the SEC's IPsec protocol engines, see
+ * soc/fsl/caam_esp.h.
  * RM: LS1046A SEC Reference Manual, Rev. 0.
  */
 
@@ -26,6 +27,8 @@
 #include <soc/fsl/caam_esp.h>
 
 #define ESP_PCLID_TUNNEL	(0x11 << OP_PCLID_SHIFT)	/* PROTID 11h */
+#define ESP_PCLID_TRANSPORT	OP_PCLID_IPSEC			/* PROTID 01h, legacy */
+#define ESP_TRS_NH_OFFSET	1	/* RM 9.1.4, 9.1.6.1: IPv4 byte 9, IPv6 byte 6 */
 #define ESP_OIHI_FROM_PDB	0x0c				/* RM table 9-17 */
 #define ESP_DPOVRD		BIT(31)				/* RM table 9-26 */
 #define ESP_MATH0_BYTES		(LDST_CLASS_DECO | 0x38 << LDST_SRCDST_SHIFT)	/* RM table 7-18 */
@@ -58,6 +61,7 @@ struct caam_esp_sa {
 	struct esp_hwdesc *hw;		/* coherent; holds the key */
 	dma_addr_t hw_dma;
 	bool encap;
+	bool transport;			/* legacy protocol; outer_v6 is the SA's IP version */
 	bool outer_v6;
 	u8 inner_family;
 	bool esn;
@@ -81,6 +85,8 @@ struct esp_job {
 		struct iphdr ip4;
 		struct ipv6hdr ip6;
 	};				/* encap: outer header; decap w/ tag: saved outer hdr */
+	struct qm_sg_entry sgt[2];	/* transport encap: IP header, then the payload */
+	dma_addr_t sgt_dma;
 };
 
 /* esp_build_begin: tests/ipsec_substrate.py compiles the code up to esp_build_end */
@@ -223,7 +229,7 @@ static void esp_build_tail(u32 *desc, const struct caam_esp_params *p, const str
 			append_seq_fifo_store(desc, FIFOST_TYPE_MESSAGE_DATA, ETH_HLEN);
 		}
 	}
-	append_operation(desc, optype | ESP_PCLID_TUNNEL | proto);
+	append_operation(desc, optype | (p->transport ? ESP_PCLID_TRANSPORT : ESP_PCLID_TUNNEL) | proto);
 	append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
 	append_store(desc, 0, pdb_len / CAAM_CMD_SZ,
 		     LDST_CLASS_DECO | (1 << LDST_OFFSET_SHIFT) | LDST_SRCDST_WORD_DESCBUF_SHARED);
@@ -254,16 +260,24 @@ static void esp_build_encap(u32 *desc, const struct caam_esp_params *p, const st
 {
 	const size_t l3_len = p->outer_v6 ? sizeof(struct ipv6hdr) : sizeof(struct iphdr);
 	const size_t outer_len = l3_len + (p->natt ? sizeof(struct udphdr) : 0);
-	const size_t pdb_len = sizeof(struct ipsec_encap_pdb) + outer_len;
+	const size_t pdb_len = sizeof(struct ipsec_encap_pdb) + (p->transport ? 0 : outer_len);
 	struct ipsec_encap_pdb *pdb = (void *)(desc + 1);
 	u8 nh = p->inner_family == AF_INET6 ? IPPROTO_IPV6 : IPPROTO_IPIP;
 	u32 options = (nh << PDBNH_ESP_ENCAP_SHIFT) | ESP_OIHI_FROM_PDB;
 	u64 next = p->last_seq + 1;
 	struct udphdr *uh;
 
+	/*
+	 * Transport (RM table 9-3): the header comes from the frame (IPHdrSrc 0),
+	 * the SEC writes ESP into its NH byte and moves that byte to the trailer.
+	 */
+	if (p->transport)
+		options = IPPROTO_ESP << PDBNH_ESP_ENCAP_SHIFT | ESP_TRS_NH_OFFSET << PDB_NH_OFFSET_SHIFT |
+			  PDBOPTS_ESP_INCIPHDR | (p->outer_v6 ? PDBOPTS_ESP_IPVSN : PDBOPTS_ESP_UPDATE_CSUM);
 	init_sh_desc_pdb(desc, HDR_SHARE_SERIAL, pdb_len);
 	memset(pdb, 0, pdb_len);
-	if (p->copy_df && !p->outer_v6)
+	/* DFC is a PDB error in transport mode (RM table 9-6). */
+	if (p->copy_df && !p->outer_v6 && !p->transport)
 		options |= PDBHMO_ESP_DFBIT;
 	if (p->esn)
 		options |= PDBOPTS_ESP_ESN;
@@ -280,6 +294,10 @@ static void esp_build_encap(u32 *desc, const struct caam_esp_params *p, const st
 	pdb->seq_num = cpu_to_caam32((u32)next);
 	pdb->spi = cpu_to_caam32(be32_to_cpu(p->spi));
 	pdb->ip_hdr_len = cpu_to_caam32(outer_len);
+	if (p->transport) {	/* the frame's header length without options or extensions */
+		esp_build_tail(desc, p, s, OP_TYPE_ENCAP_PROTOCOL, pdb_len);
+		return;
+	}
 	if (p->outer_v6) {
 		struct ipv6hdr *ip6 = (void *)pdb->ip_hdr;
 
@@ -319,6 +337,15 @@ static void esp_build_decap(u32 *desc, const struct caam_esp_params *p, const st
 	struct ipsec_decap_pdb *pdb = (void *)(desc + 1);
 	u32 options = (outer_len << PDBHDRLEN_ESP_DECAP_SHIFT) | ESP_PDBOPTS_TECN;
 
+	/*
+	 * Transport (RM tables 9-8 to 9-10): the IP header and the payload come
+	 * back in place of the packet, without padding and trailer (OUT_FMT, AOFL).
+	 * Bit 5 is CKSM here, not TECN.
+	 */
+	if (p->transport)
+		options = outer_len << PDBHDRLEN_ESP_DECAP_SHIFT | ESP_TRS_NH_OFFSET << PDB_NH_OFFSET_SHIFT |
+			  PDBOPTS_ESP_OUTFMT | PDBOPTS_ESP_AOFL |
+			  (p->outer_v6 ? PDBOPTS_ESP_IPVSN : PDBOPTS_ESP_VERIFY_CSUM);
 	switch (p->replay_window) {
 	case 32:
 		options |= PDBOPTS_ESP_ARS32;
@@ -344,6 +371,15 @@ static void esp_build_decap(u32 *desc, const struct caam_esp_params *p, const st
 
 static int esp_check(const struct caam_esp_params *p)
 {
+	if (p->transport) {
+		if (p->natt || p->out_fqid)
+			return -EOPNOTSUPP;
+		if (p->inner_family != (p->outer_v6 ? AF_INET6 : AF_INET))
+			return -EINVAL;
+		/* T4: ARS 128 on the legacy protocol is unproven (K3). */
+		if (!p->encap && p->replay_window == 128)
+			return -EOPNOTSUPP;
+	}
 	if (p->inner_family && p->inner_family != AF_INET &&
 	    p->inner_family != AF_INET6)
 		return -EINVAL;
@@ -434,6 +470,7 @@ struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p)
 	u32 rsp_fqid;
 	int ret;
 
+	BUILD_BUG_ON(sizeof(struct esp_job) > CAAM_QI_MEMCACHE_SIZE);
 	ret = esp_check(p) ?: esp_find_suite(p, &suite);
 	if (ret)
 		return ERR_PTR(ret);
@@ -453,6 +490,7 @@ struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p)
 		goto err;
 	}
 	sa->encap = p->encap;
+	sa->transport = p->transport;
 	sa->outer_v6 = p->outer_v6;
 	sa->inner_family = p->inner_family;
 	sa->esn = p->esn;
@@ -656,6 +694,20 @@ static struct sk_buff *esp_job_done(struct caam_drv_req *req, struct esp_job *co
 	return copy->skb;
 }
 
+/* ESP trailer and ICV behind @len bytes of payload. */
+static unsigned int esp_tail_len(const struct caam_esp_sa *sa, unsigned int len)
+{
+	return ALIGN(len + 2, sa->block_len) - len + sa->icv_len;
+}
+
+static int esp_input_error(u32 status)
+{
+	if ((status & JRSTA_SSRC_MASK) == JRSTA_SSRC_CCB_ERROR &&
+	    (status & JRSTA_CCBERR_ERRID_MASK) == JRSTA_CCBERR_ERRID_ICVCHK)
+		return -EBADMSG;
+	return -EINVAL;
+}
+
 static void esp_output_job_done(struct caam_drv_req *req, u32 status)
 {
 	struct esp_job job;
@@ -748,11 +800,7 @@ static void esp_input_job_done(struct caam_drv_req *req, u32 status)
 			else
 				*ip_hdr(skb) = job.ip4;
 		}
-		if ((status & JRSTA_SSRC_MASK) == JRSTA_SSRC_CCB_ERROR &&
-		    (status & JRSTA_CCBERR_ERRID_MASK) == JRSTA_CCBERR_ERRID_ICVCHK)
-			nexthdr = -EBADMSG;
-		else
-			nexthdr = -EINVAL;
+		nexthdr = esp_input_error(status);
 	}
 	local_bh_disable();
 	xfrm_input_resume(skb, nexthdr);
@@ -798,12 +846,178 @@ err:
 	return ret;
 }
 
+/*
+ * Transport mode (specs/w1-8-esp-transport-spec.md). The PDB holds the offsets
+ * of an IPv4 header without options and an IPv6 header without extension
+ * headers. Others would need a DPOVRD whose NH-offset unit is not yet proven on
+ * silicon (K2): they are refused, and XFRM counts and drops them.
+ */
+static unsigned int esp_trs_ihl(const struct caam_esp_sa *sa)
+{
+	return sa->outer_v6 ? sizeof(struct ipv6hdr) : sizeof(struct iphdr);
+}
+
+static void esp_trs_output_job_done(struct caam_drv_req *req, u32 status)
+{
+	struct esp_job job, *j = container_of(req, struct esp_job, req);
+	struct sk_buff *skb;
+	unsigned int len;
+	int off;
+
+	dma_unmap_single(req->drv_ctx->qidev, j->sgt_dma, sizeof(j->sgt), DMA_TO_DEVICE);
+	skb = esp_job_done(req, &job);
+	off = -skb_network_offset(skb);
+	if (!status) {
+		len = job.outer_v6 ? sizeof(struct ipv6hdr) + ntohs(ipv6_hdr(skb)->payload_len)
+				   : ntohs(ip_hdr(skb)->tot_len);
+		if (len == job.out_len) {
+			__skb_put(skb, job.out_len - off - skb->len);
+			__skb_push(skb, off);
+		} else {
+			status = 1;
+		}
+	}
+	local_bh_disable();
+	xfrm_output_resume(skb_to_full_sk(skb), skb, status ? -EIO : 0);
+	local_bh_enable();
+}
+
+/*
+ * XFRM left a gap for ESP header and IV between the IP header and the payload.
+ * The SEC gathers both and writes the packet from the IP header on: the
+ * ciphertext lands on the payload, so it only writes where it has read.
+ */
+static int esp_trs_submit(struct caam_esp_sa *sa, struct esp_job *job, u8 *nh,
+			  unsigned int ihl, u8 *data, unsigned int len)
+{
+	struct device *dev = sa->qi.qidev;
+	int ret = -ENOMEM;
+
+	job->dma_len = job->out_len;
+	job->dma = dma_map_single(dev, nh, job->dma_len, DMA_BIDIRECTIONAL);
+	if (dma_mapping_error(dev, job->dma))
+		goto err;
+	dma_to_qm_sg_one(&job->sgt[0], job->dma, ihl, 0);
+	dma_to_qm_sg_one_last(&job->sgt[1], job->dma + (data - nh), len, 0);
+	job->sgt_dma = dma_map_single(dev, job->sgt, sizeof(job->sgt), DMA_TO_DEVICE);
+	if (dma_mapping_error(dev, job->sgt_dma))
+		goto unmap;
+	dma_to_qm_sg_one(&job->req.fd_sgt[0], job->dma, job->out_len, 0);
+	dma_to_qm_sg_one_last_ext(&job->req.fd_sgt[1], job->sgt_dma, ihl + len, 0);
+	job->req.drv_ctx = &sa->qi;
+	ret = caam_qi_enqueue_cmd(dev, &job->req, 0);
+	if (!ret)
+		return -EINPROGRESS;
+	dma_unmap_single(dev, job->sgt_dma, sizeof(job->sgt), DMA_TO_DEVICE);
+unmap:
+	dma_unmap_single(dev, job->dma, job->dma_len, DMA_BIDIRECTIONAL);
+err:
+	qi_cache_free(job);
+	return ret;
+}
+
+static int esp_trs_output(struct caam_esp_sa *sa, struct sk_buff *skb)
+{
+	unsigned int ihl = esp_trs_ihl(sa);
+	unsigned int hlen = sizeof(struct ip_esp_hdr) + sa->iv_len;
+	unsigned int tail = esp_tail_len(sa, skb->len);
+	int off = -skb_network_offset(skb);
+	const struct iphdr *ip;
+	struct esp_job *job;
+
+	if (off != (int)(ihl + hlen))
+		return off > (int)(ihl + hlen) ? -EOPNOTSUPP : -EINVAL;
+	ip = ip_hdr(skb);
+	/* XFRM points the MAC header at the protocol byte, which the SEC reads. */
+	if (ip->version != (sa->outer_v6 ? 6 : 4) || (!sa->outer_v6 && ip->ihl != 5) ||
+	    skb_mac_header(skb) != skb_network_header(skb) +
+	    (sa->outer_v6 ? offsetof(struct ipv6hdr, nexthdr) : offsetof(struct iphdr, protocol)))
+		return -EINVAL;
+	if (skb_linearize_cow(skb) ||
+	    (skb_tailroom(skb) < tail && pskb_expand_head(skb, 0, tail, GFP_ATOMIC)))
+		return -ENOMEM;
+	job = qi_cache_alloc(GFP_ATOMIC);
+	if (!job)
+		return -ENOMEM;
+	job->skb = skb;
+	job->outer_v6 = sa->outer_v6;
+	job->out_len = off + skb->len + tail;
+	job->req.cbk = esp_trs_output_job_done;
+	return esp_trs_submit(sa, job, skb_network_header(skb), ihl, skb->data, skb->len);
+}
+
+/* The SEC returned the IP header with N in its NH byte and the length fixed. */
+static void esp_trs_input_job_done(struct caam_drv_req *req, u32 status)
+{
+	struct esp_job job;
+	struct sk_buff *skb = esp_job_done(req, &job);
+	unsigned int len;
+	int nexthdr;
+
+	if (!status) {
+		if (job.outer_v6) {
+			len = sizeof(struct ipv6hdr) + ntohs(ipv6_hdr(skb)->payload_len);
+			nexthdr = ipv6_hdr(skb)->nexthdr;
+		} else {
+			len = ntohs(ip_hdr(skb)->tot_len);
+			nexthdr = ip_hdr(skb)->protocol;
+		}
+		if (len >= job.hdr_len && len <= job.out_len) {
+			struct xfrm_offload *xo = xfrm_offload(skb);
+
+			/* transport == network: xfrm{4,6}_transport_input() moves nothing */
+			if (xo)
+				xo->orig_mac_len = skb_mac_header_was_set(skb) ?
+						   skb_mac_header_len(skb) : 0;
+			__skb_trim(skb, len - job.hdr_len);
+			skb_set_transport_header(skb, -(int)job.hdr_len);
+			skb->ip_summed = CHECKSUM_NONE;
+		} else {
+			nexthdr = -EINVAL;
+		}
+	} else {
+		nexthdr = esp_input_error(status);
+	}
+	local_bh_disable();
+	xfrm_input_resume(skb, nexthdr);
+	local_bh_enable();
+}
+
+/* In place: the header stays, the payload moves down over ESP header and IV. */
+static int esp_trs_input(struct caam_esp_sa *sa, struct sk_buff *skb)
+{
+	unsigned int ihl = esp_trs_ihl(sa);
+	unsigned int hlen = sizeof(struct ip_esp_hdr) + sa->iv_len;
+	int off = -skb_network_offset(skb);
+	struct esp_job *job;
+
+	if (off != (int)ihl)
+		return off > (int)ihl ? -EOPNOTSUPP : -EINVAL;
+	if (skb->len < hlen + 2 + sa->icv_len ||
+	    ip_hdr(skb)->version != (sa->outer_v6 ? 6 : 4))
+		return -EINVAL;
+	if (skb_linearize_cow(skb))
+		return -ENOMEM;
+	job = qi_cache_alloc(GFP_ATOMIC);
+	if (!job)
+		return -ENOMEM;
+	job->skb = skb;
+	job->iv_len = sa->iv_len;
+	job->hdr_len = ihl;
+	job->outer_v6 = sa->outer_v6;
+	job->has_mac = false;
+	job->out_len = ihl + skb->len - hlen - sa->icv_len;
+	job->req.cbk = esp_trs_input_job_done;
+	return esp_submit(sa, job, skb_network_header(skb), ihl + skb->len,
+			  skb_network_header(skb), 0);
+}
+
 int caam_esp_output(struct caam_esp_sa *sa, struct sk_buff *skb)
 {
 	unsigned int l3_len = sa->outer_v6 ? sizeof(struct ipv6hdr) : sizeof(struct iphdr);
 	unsigned int hdr_len = l3_len + (sa->natt ? sizeof(struct udphdr) : 0);
 	unsigned int hlen = hdr_len + sizeof(struct ip_esp_hdr) + sa->iv_len;
-	unsigned int tail = ALIGN(skb->len + 2, sa->block_len) - skb->len + sa->icv_len;
+	unsigned int tail = esp_tail_len(sa, skb->len);
 	unsigned int head = hlen + (sa->eth ? ETH_HLEN : 0);
 	u8 pdb_inner = (sa->inner_family == AF_INET6) ? IPPROTO_IPV6 : IPPROTO_IPIP;
 	struct esp_job *job;
@@ -811,6 +1025,8 @@ int caam_esp_output(struct caam_esp_sa *sa, struct sk_buff *skb)
 	u32 cmd = 0;
 	u8 inner;
 
+	if (sa->transport)
+		return esp_trs_output(sa, skb);
 	if (skb_network_offset(skb) != -(int)hlen)
 		return -EINVAL;
 	if (skb_linearize_cow(skb) ||
@@ -851,6 +1067,8 @@ int caam_esp_input(struct caam_esp_sa *sa, struct sk_buff *skb)
 	struct esp_job *job;
 	u8 *out;
 
+	if (sa->transport)
+		return esp_trs_input(sa, skb);
 	/* The SA's descriptor skips an outer header without options. */
 	if (skb_network_offset(skb) != -(int)hdr_len ||
 	    skb->len < hlen + sizeof(struct iphdr) + 2 + sa->icv_len)

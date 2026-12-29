@@ -53,7 +53,7 @@ jobs:
     steps:
       # Only the workflow's own revision is checked out on the host. Fetch
       # the public branch under test inside the isolated replay workspace.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -63,6 +63,23 @@ jobs:
           set -euo pipefail
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends bubblewrap
+          # Ubuntu 24.04 restricts unprivileged user namespaces via AppArmor; grant
+          # userns only to /usr/bin/bwrap so the sandbox runs without loosening host sysctls.
+          if [ -d /sys/kernel/security/apparmor ] && command -v apparmor_parser >/dev/null 2>&1; then
+            sudo tee /etc/apparmor.d/bwrap >/dev/null <<'EOF'
+          abi <abi/4.0>,
+          include <tunables/global>
+
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+            include if exists <local/bwrap>
+          }
+          EOF
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          fi
+          bwrap --unshare-all --unshare-user --disable-userns \
+            --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib \
+            /bin/true
           scratch=$(mktemp -d "$RUNNER_TEMP/patch-rot.XXXXXXXX")
           echo "PATCH_ROT_SCRATCH=$scratch" >> "$GITHUB_ENV"
           mkdir -p "$scratch/.github/scripts"
@@ -71,9 +88,11 @@ jobs:
       - name: Install Mergiraf in replay workspace
         run: |
           ver="v0.17.0"
+          sha256="df1f8111acb6df3fa6b9fa9977bd18b7ef8fc1f814b8d81f426602f9fb4f547a"
           url="https://codeberg.org/mergiraf/mergiraf/releases/download/${ver}/mergiraf_aarch64-unknown-linux-gnu.tar.gz"
           tmp=$(mktemp -d)
           curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$tmp/m.tar.gz"
+          echo "${sha256}  $tmp/m.tar.gz" | sha256sum -c -
           tar -xzf "$tmp/m.tar.gz" -C "$tmp"
           install -D -m 0755 "$tmp"/mergiraf*/mergiraf /work/tools/mergiraf 2>/dev/null \
             || install -D -m 0755 "$tmp/mergiraf" /work/tools/mergiraf
