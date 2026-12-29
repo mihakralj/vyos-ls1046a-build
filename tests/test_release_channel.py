@@ -124,21 +124,10 @@ def test_rolling_checks_no_feed_pins():
     assert (pins == {}) == (channel() == "rolling")
 
 
-def test_own_package_builds_are_trixie_only():
+def test_rolling_carries_no_package_builds_of_its_own():
     s = (ROOT / "bin/ci-build-packages.sh").read_text()
-    block = s[s.index('if [ "$RELEASE_CHANNEL" = trixie ]; then'):]
-    block = block[:block.index("\nfi\n")]
     for pkg in ("strongswan", "openssh", "wireguard-tools", "squid"):
-        assert f"bin/ci-build-{pkg}.sh" in block, pkg
-        assert s.count(f"bin/ci-build-{pkg}.sh") == 1, pkg
-
-
-def test_trixie_only_vyos1x_patches_exist():
-    s = (ROOT / "bin/ci-setup-vyos1x.sh").read_text()
-    names = re.search(r"TRIXIE_ONLY_PATCHES='([^']*)'", s).group(1).split()
-    assert names
-    for n in names:
-        assert (ROOT / "data" / n).is_file(), n
+        assert f"ci-build-{pkg}.sh" not in s, pkg
 
 
 def test_rolling_resolves_vyos_build_and_kernel_from_upstream():
@@ -204,3 +193,18 @@ def test_module_signing_key_survives_the_workspace_wipe():
     script = (ROOT / 'bin/ci-build-packages.sh').read_text()
     assert 'ASK_KEY_STORE="${RUNNER_TOOL_CACHE:-/tmp}/ask-persistent-keys"' in script
     assert script.index('cp -p "$ASK_KEY_STORE/signing_key.pem"') < script.index('openssl req -new')
+
+
+def test_rolling_drops_packages_left_by_a_trixie_build(tmp_path):
+    # One checkout builds both branches, and vyos-build keeps untracked files.
+    s = (ROOT / "bin/ci-build-packages.sh").read_text()
+    start = s.index("### Leftovers of a trixie build")
+    block = s[start:s.index("\n\n", start)]
+    build = tmp_path / "vyos-build/scripts/package-build"
+    stray = [build / "strongswan/squid_7.8_arm64.deb", build / "vyatta-cfg/vyatta-cfg_1_arm64.deb"]
+    kept = [build / "strongswan/package.toml", build / "linux-kernel/linux-image-6.18_arm64.deb"]
+    for f in stray + kept:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.touch()
+    subprocess.run(["bash", "-euc", block], env={**os.environ, "GITHUB_WORKSPACE": str(tmp_path)}, check=True)
+    assert [f for f in stray + kept if f.exists()] == kept

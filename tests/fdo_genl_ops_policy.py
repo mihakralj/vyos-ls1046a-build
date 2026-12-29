@@ -62,6 +62,7 @@ def test_genl_family_uses_per_op_policies():
         "fdo_set_policer_op_policy",
         "fdo_engage_op_policy",
         "fdo_disengage_op_policy",
+        "fdo_get_port_stats_op_policy",
     ):
         assert f"const struct nla_policy {sym}[" in attr
 

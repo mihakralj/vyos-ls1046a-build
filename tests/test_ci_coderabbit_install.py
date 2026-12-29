@@ -54,12 +54,10 @@ def test_standalone_scan_provisions_requested_coderabbit(tmp_path, want, install
     scripts = tmp_path / "bin"
     scripts.mkdir()
     (scripts / "ci-install-coderabbit.sh").write_text(
-        'test -z "${CODERABBIT_KEY+x}" || exit 99\n'
         'echo install\n'
         'exit "$INSTALL_STATUS"\n'
     )
     (scripts / "verify-assembled.sh").write_text(
-        'test "$CODERABBIT_KEY" = test-key || exit 99\n'
         'printf "%s\\n" scan "$@"\n'
     )
     result = subprocess.run(
@@ -67,7 +65,7 @@ def test_standalone_scan_provisions_requested_coderabbit(tmp_path, want, install
         capture_output=True, text=True, timeout=5,
         env={**os.environ, "GITHUB_WORKSPACE": str(tmp_path), "WANT_CR": want,
              "WANT_SONAR": "false", "INPUT_PINNED": "false", "INPUT_BASELINE": "",
-             "CODERABBIT_KEY": "test-key", "INSTALL_STATUS": install},
+             "INSTALL_STATUS": install},
     )
     assert result.returncode == expected, result.stderr
     assert [line for line in result.stdout.splitlines()

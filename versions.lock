@@ -15,10 +15,9 @@
 # ── Release channel ──────────────────────────────────────────────
 # rolling: exactly what upstream VyOS rolling has when CI builds. The build
 # takes vyos-build's rolling HEAD and its kernel_version (within KERNEL_SERIES),
-# the feed's current package versions, and builds none of the package versions
-# below. KERNEL_VERSION then records the kernel main last published, and
-# VYOS_BUILD_COMMIT only feeds the weekly patch-rot check.
-# trixie: the newest of everything, from these pins.
+# the feed's current package versions. KERNEL_VERSION then records the kernel
+# main last published, and VYOS_BUILD_COMMIT is the reference for host replays.
+# trixie: the newest of everything, resolved at build time on its own branch.
 : "${RELEASE_CHANNEL:=rolling}"
 export RELEASE_CHANNEL
 
@@ -28,10 +27,6 @@ export RELEASE_CHANNEL
 # VyOS internal revision (vyos-build T9591): release = <version>-<revision>-vyos.
 : "${KERNEL_REVISION:=1}"
 export KERNEL_VERSION KERNEL_SERIES KERNEL_REVISION
-# Next Frontier ladder step (T-FR-K1): the weekly patch-rot check replays the
-# stack on the newest stable tag of this series (advisory).
-: "${FRONTIER_KERNEL_SERIES:=7.3}"
-export FRONTIER_KERNEL_SERIES
 
 # ── vyos-build (T-OA-B4 pinned input) ──────────────────────────────────
 # Pinned upstream vyos/vyos-build commit SHA so builds are reproducible
@@ -40,33 +35,8 @@ export FRONTIER_KERNEL_SERIES
 : "${VYOS_BUILD_COMMIT:=a25e1fed462e9cefa78d578c390c883a8e6b6a30}"
 export VYOS_BUILD_COMMIT
 
-# Trixie channel only, from here to FEED_PACKAGE_PINS.
-# ── strongSwan (T-OA-B9 security update: 6.1.0 fixes CVE-2026-78123..78135) ──
-: "${STRONGSWAN_TAG:=debian/6.1.0-2}"
-: "${STRONGSWAN_COMMIT:=1dd7e0f9c3e2e2ba224c7707242fb876d41c2455}"
-: "${STRONGSWAN_PKG_VER:=6.1.0-2+vyos0}"
-export STRONGSWAN_TAG STRONGSWAN_COMMIT STRONGSWAN_PKG_VER
-
-# ── OpenSSH (T-FR-PQ4: mlkem768x25519-sha256, built on bookworm) ─────────
-# Debian unstable packaging commit (salsa ssh-team/openssh master).
-: "${OPENSSH_COMMIT:=9445cf858d795b70cc8289d816f0f0e4d5cef06d}"
-: "${OPENSSH_DEB_VER:=1:10.6p2-1}"
-: "${OPENSSH_PKG_VER:=1:10.6p2-1+vyos0}"
-export OPENSSH_COMMIT OPENSSH_DEB_VER OPENSSH_PKG_VER
-
-# ── wireguard-tools (T-FR-N1: current release on bookworm) ──────────────
-: "${WIREGUARD_TOOLS_TAG:=debian/1.0.20260223-2}"
-: "${WIREGUARD_TOOLS_COMMIT:=6d5a599288e7b3cd732d7984e0ccee1cf0e4433c}"
-: "${WIREGUARD_TOOLS_PKG_VER:=1.0.20260223-2+vyos0}"
-export WIREGUARD_TOOLS_TAG WIREGUARD_TOOLS_COMMIT WIREGUARD_TOOLS_PKG_VER
-
-# squid debian/7.8-1, with debian/control of debian/7.6-2
-: "${SQUID_COMMIT:=d921a79acc28a735bb687586f01c1735217ca8bc}"
-: "${SQUID_CONTROL_COMMIT:=79b531de645399aae46a75d1f214717f407501ca}"
-: "${SQUID_PKG_VER:=7.8-1+vyos0}"
-export SQUID_COMMIT SQUID_CONTROL_COMMIT SQUID_PKG_VER
-
 # ── Packages taken from the VyOS and Debian feeds (T-FR-C1) ─────────────
+# Not checked on rolling, which takes the feed's current versions.
 # The VyOS feed keeps only its newest build, so an apt pin could not bring an
 # older one back. bin/ci-verify-iso-manifest.py stops the build when the image
 # holds another version. Review the new version, then change it here.

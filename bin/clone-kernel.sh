@@ -15,13 +15,17 @@
 #   bin/clone-kernel.sh --force [ver]   # fresh clone
 
 set -e
-VERSION="${1:-6.18.38}"
+VERSION="${1:-${KERNEL_VERSION:-}}"
 FORCE=0
-if [ "$1" = "--force" ]; then
-    VERSION="${2:-6.18.38}"
+if [ "${1:-}" = "--force" ]; then
+    VERSION="${2:-${KERNEL_VERSION:-}}"
     FORCE=1
 fi
 
+if [ -z "$VERSION" ]; then
+    # shellcheck disable=SC1091
+    VERSION="$(. "$(dirname "$0")/../kernel/common/scripts/sync-kernel-version.sh" && echo "$KERNEL_VERSION")"
+fi
 TAG="v${VERSION}"
 URL="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
 CACHE_ROOT="${HOME}/kernel-git-cache"
@@ -32,22 +36,31 @@ WORKSPACE="${GITHUB_WORKSPACE:-$(cd "$(dirname "$0")/.." && pwd)}"
 BKDIR="${WORKSPACE}/vyos-build/scripts/package-build/linux-kernel"
 KERNEL_SRC="${BKDIR}/linux"
 
+# A damaged cache must not make git fall back to a repository above it.
+export GIT_CEILING_DIRECTORIES="$CACHE_ROOT"
+
+update_cache() {
+    if ! git -C "$CACHE_DIR" rev-parse --verify --quiet "refs/tags/${TAG}^{commit}" >/dev/null; then
+        echo "### Fetching ${TAG}..."
+        git -C "$CACHE_DIR" fetch --depth=1 origin tag "$TAG" || return 1
+    fi
+    git -C "$CACHE_DIR" checkout -f --detach "refs/tags/${TAG}"
+}
+
 # Step 1: clone/fetch the kernel into the persistent cache
 mkdir -p "$CACHE_ROOT"
 
 if [ -d "${CACHE_DIR}/.git" ] && [ "$FORCE" != "1" ]; then
     echo "### Updating kernel git cache at $CACHE_DIR"
-    cd "$CACHE_DIR"
-    # Check if we're on the right tag
-    CURRENT=$(git tag --points-at HEAD 2>/dev/null | grep "^${TAG}" || true)
-    if [ -z "$CURRENT" ]; then
-        echo "### Fetching ${TAG}..."
-        git fetch --depth=1 origin tag "$TAG" 2>/dev/null || true
-        git checkout -f "$TAG" 2>/dev/null || \
-            git checkout -f "refs/tags/${TAG}" 2>/dev/null || true
-    else
-        echo "### Already at ${TAG}"
+    if ! update_cache; then
+        # Keep the cache when the tag itself is unavailable (network, wrong version).
+        git ls-remote --exit-code "$URL" "refs/tags/${TAG}" >/dev/null
+        echo "::warning::Kernel git cache is damaged; cloning ${TAG} again"
+        # The directory can be a mount point: empty it, do not remove it.
+        find "$CACHE_DIR" -mindepth 1 -delete
+        git clone --depth=1 --branch "$TAG" "$URL" "$CACHE_DIR"
     fi
+    cd "$CACHE_DIR"
     # Ensure blob objects are available for git apply --3way.
     # A shallow clone (--depth=1) only has the tree and commit objects,
     # not the individual file blobs referenced by patch index lines.
@@ -67,6 +80,11 @@ else
     cd "$CACHE_DIR"
     git fetch --unshallow 2>/dev/null || git fetch --depth=100000 2>/dev/null || true
     echo "### Clone depth: $(git rev-list --count HEAD 2>/dev/null || echo unknown)"
+fi
+
+if [ "$(git rev-parse HEAD)" != "$(git rev-parse "refs/tags/${TAG}^{commit}")" ]; then
+    echo "::error::Kernel checkout is not at the resolved tag ${TAG}" >&2
+    exit 1
 fi
 
 echo "### Kernel git cache ready: $(cd "$CACHE_DIR" && git describe --tags)"

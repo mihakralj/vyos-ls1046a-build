@@ -50,14 +50,11 @@ class PackageBuild:
         for name in (
             "apt-get",
             "ci-build-http-api-tools.sh",
-            "ci-build-strongswan.sh",
-            "ci-build-openssh.sh",
-            "ci-build-wireguard-tools.sh",
-            "ci-build-squid.sh",
         ):
             path = self.bin / name
             path.write_text("#!/bin/sh\nexit 0\n")
             path.chmod(0o755)
+        (self.bin / "ci_vpn_packages.py").touch()
         (self.package / "package.toml").write_text(f'commit_id = "{COMMIT}"\n')
         builder = self.package / "build.py"
         builder.write_text(
@@ -700,12 +697,3 @@ def test_old_cache_entries_are_not_replayed(build):
     assert status == "MISS"
     assert key != old_key
     assert build.builds() == 1
-
-
-def test_staged_patch_set_invalidates(build):
-    # -rolling stages fewer patches than -trixie from the same data/.
-    first = build.run()
-    (build.package / "ls1046a-patches/vyos-1x-001-test.patch").write_bytes(b"patch\n")
-    second = build.run()
-    assert first[0] == second[0] == "MISS"
-    assert first[1] != second[1]

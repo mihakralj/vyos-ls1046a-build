@@ -24,35 +24,21 @@ REQUIRED_SPECS=(
   "vyos-1x:vyos-1x_*_arm64.deb"
   "vyos-http-api-tools:vyos-http-api-tools_*+mcp*_arm64.deb"
 )
-# Our own builds of newer packages (bin/ci-build-packages.sh): required on
-# -trixie; -rolling takes upstream's from the VyOS repository and must not
-# carry any of them.
-TRIXIE_SPECS=(
-  "strongswan:strongswan_6.1.0-*_all.deb"
-  "strongswan-swanctl:strongswan-swanctl_6.1.0-*_arm64.deb"
-  "charon-systemd:charon-systemd_6.1.0-*_arm64.deb"
-  "libstrongswan:libstrongswan_6.1.0-*_arm64.deb"
-  "python3-vici:python3-vici_6.1.0-*_all.deb"
-  "wireguard-tools:wireguard-tools_1.0.20260223-*_arm64.deb"
-  "squid:squid_7.8-*_arm64.deb"
-  "squid-common:squid-common_7.8-*_all.deb"
-  "openssh-common:openssh-common_10.6p2-*_arm64.deb"
-  "openssh-client:openssh-client_10.6p2-*_arm64.deb"
-  "openssh-server:openssh-server_10.6p2-*_arm64.deb"
-  "openssh-sftp-server:openssh-sftp-server_10.6p2-*_arm64.deb"
+# -rolling takes these from the VyOS and Debian repositories, so a local build
+# (left over from a trixie build, for example) must not reach the image.
+REPOSITORY_PACKAGES=(
+  strongswan strongswan-swanctl charon-systemd libstrongswan python3-vici
+  wireguard-tools squid squid-common haproxy vyatta-cfg libvyatta-cfg1
+  openssh-common openssh-client openssh-server openssh-sftp-server
 )
 
 missing=0
-if [ "${RELEASE_CHANNEL:-trixie}" = trixie ]; then
-  REQUIRED_SPECS+=("${TRIXIE_SPECS[@]}")
-else
-  for spec in "${TRIXIE_SPECS[@]}"; do
-    while IFS= read -r f; do
-      echo "::error::FATAL: ${RELEASE_CHANNEL} image carries trixie package $(basename "$f")" >&2
-      missing=1
-    done < <(find "$PKG_DIR" -maxdepth 1 -name "${spec#*:}" -type f 2>/dev/null)
-  done
-fi
+for pkg in "${REPOSITORY_PACKAGES[@]}"; do
+  while IFS= read -r f; do
+    echo "::error::FATAL: rolling image carries a local build of ${pkg}: $(basename "$f")" >&2
+    missing=1
+  done < <(find "$PKG_DIR" -maxdepth 1 -name "${pkg}_*.deb" -type f)
+done
 for spec in "${REQUIRED_SPECS[@]}"; do
   label="${spec%%:*}"
   glob="${spec#*:}"

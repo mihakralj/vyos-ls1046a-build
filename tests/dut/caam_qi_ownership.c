@@ -18,6 +18,7 @@ typedef uint64_t dma_addr_t;
 #define unlikely(x) (x)
 #define READ_ONCE(x) (x)
 #define be32_to_cpu(x) be32toh(x)
+#define cpu_to_be32(x) htobe32(x)
 #define qm_mcr_frm_cnt_mask 0x00ffffffU
 #define qm_mcr_np_get(np, field) ((np)->field & qm_mcr_##field##_mask)
 #define dev_err(dev, ...) ((void)(dev))
@@ -152,7 +153,6 @@ static void refcount_dec(int *ref)
 }
 static int refcount_read(int *ref) { return *ref; }
 
-#define cpu_to_be32(x) htobe32(x)
 #ifdef TEST_CAAM_REAL_QMAN
 #define QM_EQCR_VERB_CMD_ENQUEUE 1
 #define local_irq_save(flags) do { (flags) = 123; irq_depth++; } while (0)
@@ -225,6 +225,10 @@ static void qm_eqcr_pvb_commit(struct qm_portal *p, int verb)
 
 #include "caam_qi_qman_body.h"
 #else
+#ifdef TEST_CAAM_ENQUEUE_CMD
+static u32 last_cmd;
+#endif
+
 #ifdef TEST_CAAM_FQID
 static int qman_enqueue_fqid(struct qman_fq *queue, u32 fqid,
 			     const struct qm_fd *fd)
@@ -233,6 +237,9 @@ static int qman_enqueue(struct qman_fq *queue, const struct qm_fd *fd)
 #endif
 {
 	assert(queue == &fq && fd->addr == mapped_addr);
+#ifdef TEST_CAAM_ENQUEUE_CMD
+	last_cmd = fd->cmd;
+#endif
 #ifdef TEST_CAAM_FQID
 	assert(fqid == queue->fqid);
 #endif
@@ -527,6 +534,15 @@ int main(int argc, char **argv)
 	failures += check(!rc && map_calls == 1 && !unmap_calls &&
 			  enqueue_calls == 2 && ctx.refcnt == 2,
 			  "retry then submission");
+
+#if defined(TEST_CAAM_ENQUEUE_CMD) && !defined(TEST_CAAM_REAL_QMAN)
+	failures += check(!last_cmd, "default command is zero");
+	reset();
+	succeed_at = 1;
+	rc = caam_qi_enqueue_cmd(&device, &request, 0x12345678);
+	failures += check(!rc && last_cmd == cpu_to_be32(0x12345678),
+			  "explicit command is queued in big endian");
+#endif
 
 	reset();
 	rc = caam_qi_enqueue(&device, &request);

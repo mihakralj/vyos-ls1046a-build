@@ -12,7 +12,7 @@ name: Pre-compile assembled source verification
 #   3. start-vm + verify (self-hosted ARM64-runner2):
 #        - Assembles complete post-patch source trees (linux + fdo.ko, vyos-1x, vyos-build)
 #        - ShellCheck, Ruff, Semgrep CE (--baseline-commit + .semgrep/ls1046a.yaml),
-#          VyOS config.boot & stacked XML schema checks, CodeRabbit CLI delta review
+#          VyOS config.boot & stacked XML schema checks, CodeRabbit release review
 #        - SonarQube Cloud US secretless OIDC analysis (CFamily compile_commands.json +
 #          Python/Shell + external SARIF import)
 #   4. codacy (ubuntu-24.04, advisory): uploads tracked-file coverage and local findings.
@@ -39,7 +39,7 @@ on:
   workflow_dispatch:
     inputs:
       coderabbit:
-        description: 'Run CodeRabbit CLI delta review against baseline (uses secrets.CODERABBIT_KEY)'
+        description: 'Run the CodeRabbit release review: patched kernel, patched vyos-1x, this repo (uses the login on the build machine)'
         type: boolean
         default: false
       sonarcloud:
@@ -360,7 +360,6 @@ jobs:
       - name: Assemble final post-patch sources and run verification suite
         id: assembled_verify
         env:
-          CODERABBIT_KEY: ${{ secrets.CODERABBIT_KEY }}
           WANT_CR: ${{ github.event_name == 'workflow_dispatch' && inputs.coderabbit }}
           INPUT_BASELINE: ${{ inputs.baseline_ref }}
           INPUT_PINNED: ${{ inputs.pinned }}
@@ -388,7 +387,7 @@ jobs:
             ARGS+=(--baseline-ref "$INPUT_BASELINE")
           fi
           if [[ "$WANT_CR" == "true" ]]; then
-            env -u CODERABBIT_KEY sh bin/ci-install-coderabbit.sh
+            sh bin/ci-install-coderabbit.sh
             ARGS+=(--require-coderabbit)
           fi
           bash bin/verify-assembled.sh "${ARGS[@]}"
@@ -421,7 +420,7 @@ jobs:
             tests/fdo_hw_disengage.py tests/fdo_telemetry.py tests/test_hardware_diagnostics.py \
             tests/test_mcp_error_handling.py tests/test_ci_sonar_gate.py tests/test_ci_sonar_badges.py \
             tests/test_ci_coderabbit_install.py tests/test_ci_coderabbit_review.py \
-            tests/test_ci_coverage_report.py tests/test_ci_codacy_report.py tests/test_ci_scanner_notification.py tests/test_ci_scanner_health.py tests/test_repo_move.py \
+            tests/test_ci_coverage_report.py tests/test_ci_codacy_report.py tests/test_ci_scanner_notification.py tests/test_ci_scanner_health.py tests/test_patch_replay.py tests/test_clone_kernel.py tests/test_repo_move.py \
             tests/test_factory_ssh.py tests/test_dco_check.py \
             tests/vpn_headscale.py tests/vpn_tailscale.py tests/test_vpn_commands.py tests/test_vpn_packages.py \
             tests/frontier_telemetry_collector.py tests/test_perf_ingest.py tests/test_dpkg_sbom.py \
@@ -753,6 +752,45 @@ jobs:
           def trunc(text: str, limit: int = 1024) -> str:
               return text[: limit - 1] + "…" if len(text) > limit else text
 
+          def coderabbit_review(review: dict, findings: list) -> str:
+              """Verdict, decision and the worst suggestions of this run's CodeRabbit review."""
+              status = review.get("status", "n/a")
+              if status == "skipped":
+                  return "Not run. This review runs only on request, once per release."
+              if status == "n/a":
+                  return "No report: the scan stopped before it wrote its results."
+              if status != "ran":
+                  notes = [target.get("note") for target in review.get("targets") or []]
+                  reason = next((note for note in notes if note), "") or review.get("reason") or "no report"
+                  return f"⚠️ **No verdict:** review `{status}` ({trunc(reason, 200)})\n**Decision:** run the review again."
+              order = ("critical", "major", "minor", "trivial", "info")
+              rows = []
+              for item in findings:
+                  if item.get("tool") == "CodeRabbit":
+                      level = str(item.get("rule", "")).removeprefix("CR-").lower()
+                      rows.append((order.index(level) if level in order else len(order), level or "info", item))
+              rows.sort(key=lambda row: row[0])
+              if not rows:
+                  return "✅ **No findings**\n**Decision:** nothing to do."
+              levels = [row[1] for row in rows]
+              summary = ", ".join(f"{levels.count(level)} {level}" for level in dict.fromkeys(levels))
+              serious = sum(level in ("critical", "major") for level in levels)
+              decision = (
+                  f"fix or dismiss the {serious} critical/major before a release."
+                  if serious else "does not block a release; fix what is worth it."
+              )
+              lines = [f"{'❌' if serious else '⚠️'} **{summary}**", f"**Decision:** {decision}"]
+              for _, level, item in rows[:4]:
+                  place = f"{item.get('origin_repo_path') or item.get('file')}:{item.get('origin_line') or item.get('line')}"
+                  if item.get("tree") in ("linux", "vyos-1x") and item.get("origin_line") != item.get("line"):
+                      # Patched code has no line of its own in this repository.
+                      place = f"{item['tree']}/{item.get('file')}:{item.get('line')}"
+                  message = " ".join(str(item.get("message", "")).split())
+                  lines.append(f"• **{level}** `{trunc(place, 80)}` {trunc(message, 100)}")
+              if len(rows) > 4:
+                  lines.append(f"• …and {len(rows) - 4} more in the run report")
+              return "\n".join(lines)
+
           class NoAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, req, fp, code, msg, headers, newurl):
                   new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -926,13 +964,16 @@ jobs:
           v_counts = {}
           v_errs = v_warns = 0
           cr_status = "n/a"
+          cr_review = coderabbit_review({}, [])
           if verify_json_path.is_file():
               try:
                   vdata = json.loads(verify_json_path.read_text(encoding="utf-8"))
                   v_counts = vdata.get("counts") or {}
                   v_errs = int(vdata.get("total_errors") or 0)
                   v_warns = int(vdata.get("total_warnings") or 0)
-                  cr_status = (vdata.get("coderabbit") or {}).get("status", "n/a")
+                  cr_report = vdata.get("coderabbit") or {}
+                  cr_status = cr_report.get("status", "n/a")
+                  cr_review = coderabbit_review(cr_report, vdata.get("findings") or [])
               except Exception:
                   pass
 
@@ -945,7 +986,9 @@ jobs:
 
           sonar_requested = os.environ["SONAR_REQUESTED"] == "true"
           sonar_status = os.environ["SONAR_STATUS"]
-          sonar_gate = sonar_status or ("unavailable" if sonar_requested else "skipped")
+          sonar_gate = sonar_status or (
+              "unavailable" if sonar_requested else "not requested" if ref_name == "main" else "not run (main only)"
+          )
           sonar_coverage = os.environ["SONAR_COVERAGE"]
           sonar_run_line = f"• **Sonar gate (this run):** `{sonar_gate}`"
           if sonar_coverage:
@@ -969,14 +1012,14 @@ jobs:
               cs_line = f"• **Code Scanning ({ref_name}):** `{cs_label}` open (`{cs_high_eff}` high/error in top 100)"
 
           metrics_lines = [
-              f"• **Assembled Gate:** `{v_errs}` err / `{v_warns}` warn — ShellCheck `{fmt_tool('ShellCheck')}` · Ruff `{fmt_tool('Ruff')}` · Semgrep `{fmt_tool('Semgrep')}` · VyOS `{fmt_tool('VyOS-Sanity')}` · CodeRabbit `{fmt_tool('CodeRabbit')}` (`{cr_status}`)",
+              f"• **Assembled Gate:** `{v_errs}` err / `{v_warns}` warn — ShellCheck `{fmt_tool('ShellCheck')}` · Ruff `{fmt_tool('Ruff')}` · Semgrep `{fmt_tool('Semgrep')}` · VyOS `{fmt_tool('VyOS-Sanity')}` · CodeRabbit `{fmt_tool('CodeRabbit')}`",
               f"• **Repo Security:** Gitleaks `{gl_total}` · Semgrep Cloud `{sg_ci_total}` (`{sg_ci_err}`e/`{sg_ci_warn}`w)"
               + (f" · Advisory alerts: `{advisory_notes}`" if advisory_notes else ""),
               sonar_run_line,
               cs_line,
           ]
           metrics_block = "\n".join(metrics_lines)
-          ai_metrics = metrics_block + "\n" + sonar_context
+          ai_metrics = metrics_block + "\n" + sonar_context + "\n• CodeRabbit: " + cr_review.splitlines()[0]
 
           has_open_risks = (
               v_errs > 0
@@ -985,15 +1028,16 @@ jobs:
               or sg_ci_err > 0
               or sg_ci_warn > 0
               or bool(advisory_notes)
-              or (sonar_total.isdigit() and int(sonar_total) > 0)
+              or (ref_name == "main" and sonar_total.isdigit() and int(sonar_total) > 0)
               or bool(cs_count)
               or cs_plus
           )
-          # CodeRabbit is paid and runs only on dispatch; an unrequested review is not missing evidence.
+          # Sonar analyses only main, and CodeRabbit runs only on dispatch:
+          # a scan that was not requested is not missing evidence.
           incomplete = (
-              sonar_gate in ("unavailable", "skipped", "NONE")
+              (sonar_requested and (sonar_gate in ("unavailable", "skipped", "NONE") or not sonar_total.isdigit()))
               or cr_status not in ("ran", "skipped")
-              or not sonar_total.isdigit() or cs_count is None
+              or cs_count is None
           )
 
           footer_time = datetime.datetime.now(datetime.timezone.utc).strftime("%B %-d, %Y %-I:%M %p UTC")
@@ -1012,6 +1056,7 @@ jobs:
                   {"name": "Sonar Gate", "value": f"`{sonar_gate}`", "inline": True},
                   {"name": "Failed jobs & sensors", "value": trunc("\n".join(failed_lines)), "inline": False},
                   {"name": "Findings & metrics", "value": trunc(metrics_block), "inline": False},
+                  {"name": "CodeRabbit review", "value": trunc(cr_review), "inline": False},
                   {"name": "SonarQube main", "value": trunc(sonar_badges), "inline": False},
               ]
               if ai_summary:
@@ -1025,7 +1070,7 @@ jobs:
                   title = f"⚠️ vyos-ls1046a CI Jobs Passed — {qualifier} on {ref_name}"
                   color = 16753920
                   default_verdict = (
-                      f"{len(passed_names)} CI jobs passed; this run's Sonar gate is `{sonar_gate}`. "
+                      f"{len(passed_names)} CI jobs passed. Sonar gate: `{sonar_gate}`. "
                       f"The latest SonarQube main snapshot has `{sonar_vulns}` security and `{sonar_bugs}` reliability issues; "
                       f"Code Scanning has `{cs_label}` open alerts."
                   )
@@ -1033,7 +1078,7 @@ jobs:
                   title = f"✅ vyos-ls1046a Scan Clean on {ref_name}"
                   color = 5763719
                   default_verdict = (
-                      f"All {len(passed_names)} CI jobs passed with Sonar Gate `{sonar_gate}`, "
+                      f"All {len(passed_names)} CI jobs passed. Sonar gate: `{sonar_gate}`. "
                       f"`0` secrets, `0` assembled errors, and `0` open Code Scanning alerts."
                   )
 
@@ -1049,6 +1094,7 @@ jobs:
                   {"name": "Run", "value": f"[#{run_number}]({run_url})", "inline": True},
                   {"name": "Sonar Gate", "value": f"`{sonar_gate}`", "inline": True},
                   {"name": "Findings & metrics", "value": trunc(metrics_block), "inline": False},
+                  {"name": "CodeRabbit review", "value": trunc(cr_review), "inline": False},
                   {"name": "SonarQube main", "value": trunc(sonar_badges), "inline": False},
                   {"name": "Quality verdict", "value": trunc(ai_verdict or default_verdict), "inline": False},
                   {"name": "Dashboards", "value": dashboards_value, "inline": False},

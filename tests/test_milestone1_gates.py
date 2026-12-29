@@ -415,15 +415,6 @@ def test_iso_manifest_gate_rejects_feed_package_drift(tmp_path, complete_rootfs)
         mod.read_feed_pins(tmp_path)
 
 
-def test_strongswan_610_pin_and_patches_present():
-    lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
-    assert 'STRONGSWAN_TAG:=debian/6.1.0-2' in lock
-    assert 'STRONGSWAN_COMMIT:=1dd7e0f9c3e2e2ba224c7707242fb876d41c2455' in lock
-    assert 'STRONGSWAN_PKG_VER:=6.1.0-2+vyos0' in lock
-    patches = sorted((REPO_ROOT / "data/strongswan-patches").glob("*.patch"))
-    assert len(patches) == 5
-
-
 def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path, complete_rootfs):
     mod = _load_module("ci_verify_iso_manifest_ssh", REPO_ROOT / "bin/ci-verify-iso-manifest.py")
     rootfs = complete_rootfs
@@ -442,22 +433,6 @@ def test_iso_manifest_gate_rejects_bookworm_openssh_92(tmp_path, complete_rootfs
     manifest = json.loads((out / "vyos-old-ssh.release-manifest.json").read_text())
     errs = "\n".join(manifest["audit"]["errors"])
     assert "OUTDATED security-pinned package 'openssh-server'" in errs
-
-
-def test_openssh_pin_and_pq_kex_patch_present():
-    lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
-    assert 'OPENSSH_PKG_VER:=1:10.6p2-1+vyos0' in lock
-    assert 'OPENSSH_COMMIT:=9445cf858d795b70cc8289d816f0f0e4d5cef06d' in lock
-    patch = (REPO_ROOT / "data/vyos-1x-066-ssh-pq-kex.patch").read_text(encoding="utf-8")
-    assert "WIREGUARD_TOOLS_PKG_VER:=1.0.20260223-2+vyos0" in lock
-    assert "mlkem768x25519-sha256" in patch
-    assert "sntrup761x25519-sha512@openssh.com" in patch
-
-
-def test_ipsec_hybrid_mlkem_patch_present():
-    patch = (REPO_ROOT / "data/vyos-1x-067-ipsec-hybrid-mlkem.patch").read_text(encoding="utf-8")
-    assert "additional-key-exchange" in patch
-    assert "'-ke1_'" in patch
 
 
 # ── T-OA-B1: Required-package gate negative tests ────────────────────────────
@@ -491,18 +466,6 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
         "nat-rtsp": "nat-rtsp_0.0+5aeee02-vyos_arm64.deb",
         "vyos-ipt-netflow": "vyos-ipt-netflow_2.6+6135551-vyos_arm64.deb",
         "vyos-1x": "vyos-1x_1.5_arm64.deb",
-        "strongswan": "strongswan_6.1.0-2+vyos0_all.deb",
-        "strongswan-swanctl": "strongswan-swanctl_6.1.0-2+vyos0_arm64.deb",
-        "charon-systemd": "charon-systemd_6.1.0-2+vyos0_arm64.deb",
-        "libstrongswan": "libstrongswan_6.1.0-2+vyos0_arm64.deb",
-        "python3-vici": "python3-vici_6.1.0-2+vyos0_all.deb",
-        "openssh-common": "openssh-common_10.6p2-1+vyos0_arm64.deb",
-        "openssh-client": "openssh-client_10.6p2-1+vyos0_arm64.deb",
-        "openssh-server": "openssh-server_10.6p2-1+vyos0_arm64.deb",
-        "openssh-sftp-server": "openssh-sftp-server_10.6p2-1+vyos0_arm64.deb",
-        "wireguard-tools": "wireguard-tools_1.0.20260223-2+vyos0_arm64.deb",
-        "squid": "squid_7.8-1+vyos0_arm64.deb",
-        "squid-common": "squid-common_7.8-1+vyos0_all.deb",
         "vyos-http-api-tools": "vyos-http-api-tools_2.9+mcp1_arm64.deb",
     }
     for label, fname in required.items():
@@ -525,9 +488,12 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
 
 
 @pytest.mark.host
-def test_required_package_gate_on_rolling_refuses_trixie_builds(tmp_path):
-    # -rolling takes strongSwan, OpenSSH, wireguard-tools and squid from the
-    # VyOS repository: none of our own builds may reach its image.
+@pytest.mark.parametrize("stray", [
+    "squid_7.8-1+vyos0_arm64.deb", "strongswan_6.2.0-3+vyos0_all.deb", "haproxy_3.4.10-1_arm64.deb",
+    "openssh-server_10.6p2-1+vyos0_arm64.deb", "vyatta-cfg_0.103.0+vyos1_arm64.deb"])
+def test_required_package_gate_on_rolling_refuses_trixie_builds(tmp_path, stray):
+    # -rolling takes these from the VyOS and Debian repositories, whatever
+    # version trixie builds: no local build may reach its image.
     pkg_dir = tmp_path / "packages"
     pkg_dir.mkdir()
     script = required_gate_with_vpn_fixtures(tmp_path, pkg_dir)
@@ -537,13 +503,12 @@ def test_required_package_gate_on_rolling_refuses_trixie_builds(tmp_path):
                   "vyos-ipt-netflow_2.6+6135551-vyos_arm64.deb", "vyos-1x_1.5_arm64.deb",
                   "vyos-http-api-tools_2.9+mcp1_arm64.deb"):
         _build_dummy_deb(pkg_dir / fname, fname.split("_")[0])
-    env = {**os.environ, "RELEASE_CHANNEL": "rolling"}
-    ok = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, env=env, check=False)
+    ok = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, check=False)
     assert ok.returncode == 0, ok.stdout + ok.stderr
 
-    _build_dummy_deb(pkg_dir / "squid_7.8-1+vyos0_arm64.deb", "squid")
-    bad = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, env=env, check=False)
-    assert bad.returncode != 0 and "squid_7.8-1+vyos0_arm64.deb" in bad.stdout + bad.stderr
+    _build_dummy_deb(pkg_dir / stray, stray.split("_")[0])
+    bad = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, check=False)
+    assert bad.returncode != 0 and stray in bad.stdout + bad.stderr
 
 
 # ── T-OA-B3 & T-OA-B4: vyos-1x test restoration & input pinning ──────────────
@@ -746,17 +711,12 @@ def test_readme_publishes_exact_minisign_key_and_verification():
 def test_strongswan_starter_not_shipped():
     # strongswan-starter's unit runs /usr/lib/ipsec/charon, which ships in the excluded strongswan-charon;
     # VyOS runs charon-systemd + swanctl, so the starter only adds a unit that fails at boot.
-    ss = (REPO_ROOT / "bin/ci-build-strongswan.sh").read_text(encoding="utf-8")
-    assert re.search(r"^\s+strongswan-starter\s*$", ss, re.MULTILINE) is None
     pick = (REPO_ROOT / "bin/ci-pick-packages.sh").read_text(encoding="utf-8")
     assert re.search(r"^\s+strongswan-starter\s*$", pick, re.MULTILINE)
 
 
 def test_ci_review_invariants_strongswan_nose2_and_manifest_age(monkeypatch):
     # Fix #1: strongswan-charon conflicts with charon-systemd in packages.chroot
-    ss = (REPO_ROOT / "bin/ci-build-strongswan.sh").read_text(encoding="utf-8")
-    assert re.search(r"^\s+strongswan-charon\s*$", ss, re.MULTILINE) is None
-    assert "sed -i '/ systemd-dev/d;" in ss
     pick = (REPO_ROOT / "bin/ci-pick-packages.sh").read_text(encoding="utf-8")
     assert "strongswan-charon" in pick
     assert "rm -f packages/*.deb" in pick
