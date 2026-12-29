@@ -19,7 +19,7 @@ Historical change records, newest first. Subheadings (Fixed / Added / Improved /
 
 ### 2.1 Unreleased
 
-Changes on `dpaa1` since release `2026.12.07-2151-frontier`. Test build: `2026.12.10-0229-frontier`. Notes for published releases are on the [GitHub releases page](https://github.com/mihakralj/vyos-ls1046a-build/releases); the entries in 2.1.1 are already part of published releases.
+Changes on `dpaa1` since release `2026.12.07-2151-frontier`. Test build: `2026.12.10-0229-frontier`. Notes for published releases are on the [GitHub releases page](https://github.com/hw-offload/vyos-ls1046a-build/releases); the entries in 2.1.1 are already part of published releases.
 
 **Fixed**
 - **Kernel crashes while VPP owns a port.** VPP's wakeup could process another CPU's packet queue, and adding a second port could switch VPP to an unsafe copy mode. VPP ports now use zero-copy or the commit fails.

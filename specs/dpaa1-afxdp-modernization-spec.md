@@ -2,7 +2,7 @@
 
 # DPAA1 Driver Modernization for LS1046A
 
-**Target:** `mihakralj/vyos-ls1046a-build` → `specs/dpaa1-afxdp-modernization-spec.md`
+**Target:** `hw-offload/vyos-ls1046a-build` → `specs/dpaa1-afxdp-modernization-spec.md`
 **Kernel base:** Linux 6.18.x mainline (VyOS rolling release)
 **Silicon:** NXP LS1046A — Cortex-A72 ×4 (2 clusters of 2 over CCI-400), FMan v3 Rev>1, QMan, BMan, MURAM (384 KiB), PAMU, SEC 5.4 (CAAM), CEETM, SerDes/XFI PCS, CoreNet
 **FMan microcode:** package `fsl_fman_ucode_ls1046a_r1.0_210.x.bin` (NXP LSDK; U-Boot loads from SPI `mtd3` "fman-ucode", flash offset 0x400000 — NOT mtd4, which is "recovery-dtb", an extended-args FDT; see the §5.4 archaeology note)

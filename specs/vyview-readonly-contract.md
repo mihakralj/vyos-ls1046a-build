@@ -2,7 +2,7 @@
 
 ## 1. Architectural Boundary
 
-VyView (`github.com/mihakralj/vyview`) is the integrated, **read-only** operational telemetry GUI for VyOS Frontier. Configuration, image installation, reboot, reset, and save remain exclusively in the VyOS CLI and authenticated configuration API.
+VyView (`github.com/hw-offload/vyview`) is the integrated, **read-only** operational telemetry GUI for VyOS Frontier. Configuration, image installation, reboot, reset, and save remain exclusively in the VyOS CLI and authenticated configuration API.
 
 Binding invariants (`plans/FDO-MASTER-PLAN.md` §2.1, §4.10 Workstream U):
 

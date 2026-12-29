@@ -52,7 +52,7 @@ if [[ -n "${OPENROUTER_KEY:-}" ]]; then
         https://openrouter.ai/api/v1/chat/completions \
         -H "Authorization: Bearer ${OPENROUTER_KEY}" \
         -H "Content-Type: application/json" \
-        -H "HTTP-Referer: https://github.com/${GITHUB_REPOSITORY:-mihakralj/vyos-ls1046a-build}" \
+        -H "HTTP-Referer: https://github.com/${GITHUB_REPOSITORY:-hw-offload/vyos-ls1046a-build}" \
         -H "X-Title: VyOS LS1046A CI" \
         -d @"$work/req.json") || http=000
     out=""

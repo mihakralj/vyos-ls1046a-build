@@ -178,7 +178,7 @@ reps = [
     ("'build_branch': git_branch,",
      f"'build_branch': {branch!r},\n            'debian_distribution': build_config['debian_distribution'],", 1),
     ("'bugtracker_url': build_config['bugtracker_url'],",
-     "'bugtracker_url': 'https://github.com/mihakralj/vyos-ls1046a-build/issues',", 1),
+     "'bugtracker_url': 'https://github.com/hw-offload/vyos-ls1046a-build/issues',", 1),
 ]
 for old, new, want in reps:
     if s.count(old) != want:

@@ -1,7 +1,7 @@
 # Improvement Plan: Scalable and Resilient Patching Pipeline
 
 **Document ID:** IP-2026-07-19-003 · **Version 1.3.0**
-**Repository:** `mihakralj/vyos-ls1046a-build`, branch `dpaa1`, reviewed at `9f67b56`
+**Repository:** `hw-offload/vyos-ls1046a-build`, branch `dpaa1`, reviewed at `9f67b56`
 **Baseline:** `plans/TA-2026-07-18-002-patch-architecture.md` v1.3, implemented across ~35 commits (`9a6cec4..9f67b56`)
 **Purpose:** Score Phase 0 + Phase R + Phase 2a + §17 implementation, register the new defects surfaced by count-gating, and lay out remaining work for the corrected sequencing.
 

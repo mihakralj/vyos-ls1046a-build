@@ -18,7 +18,7 @@ Mono, NXP, or upstream VyOS.
 
 ## Reporting a vulnerability
 
-Use GitHub's [private vulnerability reporting form](https://github.com/mihakralj/vyos-ls1046a-build/security/advisories/new).
+Use GitHub's [private vulnerability reporting form](https://github.com/hw-offload/vyos-ls1046a-build/security/advisories/new).
 Do not disclose vulnerabilities, credentials, or sensitive router
 configuration in public issues, pull requests, or Discord.
 
@@ -53,7 +53,7 @@ so affected users can receive a fix or mitigation first. The default embargo
 ends when a fixed image is published, or after 90 days, whichever comes first.
 
 Fixed vulnerabilities are published as
-[GitHub Security Advisories](https://github.com/mihakralj/vyos-ls1046a-build/security/advisories)
+[GitHub Security Advisories](https://github.com/hw-offload/vyos-ls1046a-build/security/advisories)
 (with a CVE when one applies) and mentioned in the release notes of the image
 that fixes them. Reporters are credited in the advisory unless they ask to stay
 anonymous.

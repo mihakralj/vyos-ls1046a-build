@@ -1,8 +1,8 @@
-[![Release](https://img.shields.io/github/v/release/mihakralj/vyos-ls1046a-build?label=release&display_name=tag)](https://github.com/mihakralj/vyos-ls1046a-build/releases/latest)
-[![Published](https://img.shields.io/github/release-date/mihakralj/vyos-ls1046a-build?display_date=published_at&label=published)](https://github.com/mihakralj/vyos-ls1046a-build/releases/latest)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mihakralj/vyos-ls1046a-build/badge)](https://scorecard.dev/viewer/?uri=github.com/mihakralj/vyos-ls1046a-build)
+[![Release](https://img.shields.io/github/v/release/hw-offload/vyos-ls1046a-build?label=release&display_name=tag)](https://github.com/hw-offload/vyos-ls1046a-build/releases/latest)
+[![Published](https://img.shields.io/github/release-date/hw-offload/vyos-ls1046a-build?display_date=published_at&label=published)](https://github.com/hw-offload/vyos-ls1046a-build/releases/latest)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/hw-offload/vyos-ls1046a-build/badge)](https://scorecard.dev/viewer/?uri=github.com/hw-offload/vyos-ls1046a-build)
 
-[![Code Quality](https://app.codacy.com/project/badge/Grade/5ac03c2f661140cb82b1b4975437bcd9)](https://app.codacy.com/gh/mihakralj/vyos-ls1046a-build/dashboard)
+[![Code Quality](https://app.codacy.com/project/badge/Grade/5ac03c2f661140cb82b1b4975437bcd9)](https://app.codacy.com/gh/hw-offload/vyos-ls1046a-build/dashboard)
 [![Security Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=security_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
 [![Reliability Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=reliability_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
 [![Maintainability Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=sqale_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
@@ -18,7 +18,7 @@
 > * It is **not** endorsed, warranted, or commercially supported by Mono (`we-are-mono`).
 > * It implements **FDO** (FMan DPAA1 Offload, formerly ASK2; `fdo.ko`, an out-of-tree kernel module paired with the in-kernel FMan PCD subsystem) for FMan/QMan hardware offload via nftables flowtables alongside VPP/AF_XDP, rather than NXP's legacy ASK1/CDX stack.
 > * If you are looking for Mono's official, vendor-maintained VyOS build using their standard `we-are-mono/ASK` (NXP ASK) board support package, see **[we-are-mono/vyos](https://github.com/we-are-mono/vyos)** instead.
-> * Please report issues with this build **only** in [this repository's issue tracker](https://github.com/mihakralj/vyos-ls1046a-build/issues) — do not file support requests with Mono or upstream VyOS (`vyos.dev`).
+> * Please report issues with this build **only** in [this repository's issue tracker](https://github.com/hw-offload/vyos-ls1046a-build/issues) — do not file support requests with Mono or upstream VyOS (`vyos.dev`).
 >
 > **Community & Discussion:** Join the **[VyOS Frontier Discord server](https://discord.gg/QvbbwX3a6Y)** for build discussions, benchmarks, and development updates.
 
@@ -43,7 +43,7 @@ The LS1046A SoC uses the Data Path Acceleration Architecture (DPAA1), which defi
 
 ## Build Comparison: Community (`FDO`) vs. Official Mono (`ASK1`)
 
-| Aspect | `mihakralj/vyos-ls1046a-build` (This Repo) | `we-are-mono/vyos` (Official Vendor Repo) |
+| Aspect | `hw-offload/vyos-ls1046a-build` (This Repo) | `we-are-mono/vyos` (Official Vendor Repo) |
 | ------ | ----------------------------------------- | ----------------------------------------- |
 | **Maintainer & Support** | Independent community R&D (best-effort, no SLA) | Maintained by Mono (`we-are-mono`) |
 | **HW Offload Engine** | **FDO** (`fdo.ko` out-of-tree module + in-kernel FMan PCD; nftables flowtable) | **ASK1** — legacy NXP ASK / CDX flowtable stack |
@@ -66,7 +66,7 @@ The LS1046A SoC uses the Data Path Acceleration Architecture (DPAA1), which defi
 | **See how this started**                           | [STARTING-GATE.md](STARTING-GATE.md): Getting mainline VyOS to work (at all)                                                                                      |
 | **See what's changed**                             | [plans/CHANGELOG.md](plans/CHANGELOG.md): Per-build changelog                                                                                                     |
 
-> Review the [open issues](https://github.com/mihakralj/vyos-ls1046a-build/issues) before installing. Some limitations are permanent hardware constraints. Better to know before you're three hours into a rack installation.
+> Review the [open issues](https://github.com/hw-offload/vyos-ls1046a-build/issues) before installing. Some limitations are permanent hardware constraints. Better to know before you're three hours into a rack installation.
 ## Architecture & Design
 
 The design specs and deep-dives behind the build. Start here to understand *how* it works, not just how to run it.
@@ -120,7 +120,7 @@ build provenance attestation for the ISO, the release manifest, and the SBOM.
 Verify it with the GitHub CLI:
 
 ```bash
-gh attestation verify vyos-<version>-arm64.iso --repo mihakralj/vyos-ls1046a-build
+gh attestation verify vyos-<version>-arm64.iso --repo hw-offload/vyos-ls1046a-build
 ```
 
 ## What This Build Actually Delivers

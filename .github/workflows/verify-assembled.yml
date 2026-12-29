@@ -64,7 +64,7 @@ permissions:
 
 env:
   # Repository variables override these after a SonarQube project move.
-  SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION || 'mihakralj' }}
+  SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION || 'vyview' }}
   SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY || 'mihakralj_vyos-ls1046a-build' }}
   SONAR_REQUESTED: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.sonarcloud) }}
 

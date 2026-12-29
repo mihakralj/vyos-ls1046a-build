@@ -100,7 +100,7 @@ flowchart LR
   end
 ```
 
-*(Note: Fresh eMMC partitioning currently leaves direct eMMC U-Boot boot inactive, tracked under [issue #24](https://github.com/mihakralj/vyos-ls1046a-build/issues/24). Because VyOS reserves bytes `4 KiB` to `64 MiB` unpartitioned, you can restore the eMMC backup firmware region any time from NOR Recovery using [`FIRMWARE.md`](FIRMWARE.md).)*
+*(Note: Fresh eMMC partitioning currently leaves direct eMMC U-Boot boot inactive, tracked under [issue #24](https://github.com/hw-offload/vyos-ls1046a-build/issues/24). Because VyOS reserves bytes `4 KiB` to `64 MiB` unpartitioned, you can restore the eMMC backup firmware region any time from NOR Recovery using [`FIRMWARE.md`](FIRMWARE.md).)*
 
 ## 2.2.1 Diving deeper
 

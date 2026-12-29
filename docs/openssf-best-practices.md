@@ -11,7 +11,7 @@ The links use the `main` branch. The SBOM and provenance attestation are
 attached to releases published after they were added; answer the criteria that
 cite them once such a release exists.
 
-`R` below stands for `https://github.com/mihakralj/vyos-ls1046a-build`.
+`R` below stands for `https://github.com/hw-offload/vyos-ls1046a-build`.
 
 ## Realistic targets
 
@@ -39,7 +39,7 @@ repository.
 | Step | Unlocks | How |
 |---|---|---|
 | Dependabot alerts and security updates | `dependency_monitoring`, `osps_vm_05_*` | Already enabled. |
-| Require 2FA | `require_2FA`, `osps_ac_01_01` | For a personal-account repository GitHub cannot enforce 2FA for collaborators. Confirm that @mihakralj, @Daegara and @HAHermsen have 2FA on, and say so in the justification. Moving the repository to an organization with **Require two-factor authentication** makes this enforceable. |
+| Require 2FA | `require_2FA`, `osps_ac_01_01` | Turn on **Require two-factor authentication** in the `hw-offload` organization. Until then, confirm that @mihakralj, @Daegara and @HAHermsen have 2FA on, and say so in the justification. |
 | Account successor | `access_continuity` | GitHub **Settings → Account → Successor settings**: name a successor for the account. |
 | Protect `main` | `osps_ac_03_01` | See [Protecting `main`](#protecting-main). |
 | Required check on `main` | `osps_qa_03_01`, `osps_qa_06_01` | See [Protecting `main`](#protecting-main), step 4. |
@@ -118,9 +118,9 @@ Do these in order:
 Check the result:
 
 ```bash
-gh api repos/mihakralj/vyos-ls1046a-build/rulesets/30177092 \
+gh api repos/hw-offload/vyos-ls1046a-build/rulesets/30177092 \
   --jq '{bypass: .bypass_actors, rules: [.rules[].type]}'
-gh api repos/mihakralj/vyos-ls1046a-build/rules/branches/main --jq '[.[].type]'
+gh api repos/hw-offload/vyos-ls1046a-build/rules/branches/main --jq '[.[].type]'
 ```
 
 After step 3 the bypass list must show admin with `"bypass_mode": "pull_request"`.
