@@ -36,18 +36,31 @@ WORKSPACE="${GITHUB_WORKSPACE:-$(cd "$(dirname "$0")/.." && pwd)}"
 BKDIR="${WORKSPACE}/vyos-build/scripts/package-build/linux-kernel"
 KERNEL_SRC="${BKDIR}/linux"
 
+# A damaged cache must not make git fall back to a repository above it.
+export GIT_CEILING_DIRECTORIES="$CACHE_ROOT"
+
+update_cache() {
+    if ! git -C "$CACHE_DIR" rev-parse --verify --quiet "refs/tags/${TAG}^{commit}" >/dev/null; then
+        echo "### Fetching ${TAG}..."
+        git -C "$CACHE_DIR" fetch --depth=1 origin tag "$TAG" || return 1
+    fi
+    git -C "$CACHE_DIR" checkout -f --detach "refs/tags/${TAG}"
+}
+
 # Step 1: clone/fetch the kernel into the persistent cache
 mkdir -p "$CACHE_ROOT"
 
 if [ -d "${CACHE_DIR}/.git" ] && [ "$FORCE" != "1" ]; then
     echo "### Updating kernel git cache at $CACHE_DIR"
-    cd "$CACHE_DIR"
-    # Check if we're on the right tag
-    if ! git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}" >/dev/null; then
-        echo "### Fetching ${TAG}..."
-        git fetch --depth=1 origin tag "$TAG"
+    if ! update_cache; then
+        # Keep the cache when the tag itself is unavailable (network, wrong version).
+        git ls-remote --exit-code "$URL" "refs/tags/${TAG}" >/dev/null
+        echo "::warning::Kernel git cache is damaged; cloning ${TAG} again"
+        # The directory can be a mount point: empty it, do not remove it.
+        find "$CACHE_DIR" -mindepth 1 -delete
+        git clone --depth=1 --branch "$TAG" "$URL" "$CACHE_DIR"
     fi
-    git checkout -f --detach "refs/tags/${TAG}"
+    cd "$CACHE_DIR"
     # Ensure blob objects are available for git apply --3way.
     # A shallow clone (--depth=1) only has the tree and commit objects,
     # not the individual file blobs referenced by patch index lines.

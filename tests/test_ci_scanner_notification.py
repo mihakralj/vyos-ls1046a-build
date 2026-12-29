@@ -10,12 +10,40 @@ pytestmark = pytest.mark.host
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/verify-assembled.yml"
 
 
-def notifier_tree():
+def notifier_steps():
     workflow = yaml.safe_load(WORKFLOW.read_text())
-    steps = workflow["jobs"]["notify"]["steps"]
-    run = next(step["run"] for step in steps if step.get("name") == "Notify Discord CI channel")
+    return workflow["jobs"]["notify"]["steps"]
+
+
+def notifier_tree():
+    run = next(step["run"] for step in notifier_steps() if step.get("name") == "Notify Discord CI channel")
     python = run.split("PAYLOAD=$(python3 - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
     return ast.parse(python)
+
+
+def test_sonar_snapshot_is_available_when_the_run_skips_sonar():
+    step = next(step for step in notifier_steps()
+                if step.get("name", "").startswith("Capture Sonar snapshot"))
+    assert "if" not in step
+
+
+def test_scan_notification_ignores_stale_badge_image(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "sonar-badges.png").touch()
+    nodes = notifier_tree().body
+    start = next(index for index, node in enumerate(nodes)
+                 if isinstance(node, ast.Assign)
+                 and any(isinstance(target, ast.Name) and target.id == "embed" for target in node.targets))
+    fields = [{"name": "SonarQube main", "value": "**Coverage** `8.1%`"}]
+    scope = {"title": "CI report", "color": 0, "fields": fields, "footer_time": "", "json": json, "Path": Path}
+    exec(compile(ast.Module(body=nodes[start:], type_ignores=[]), "<notifier>", "exec"), scope)
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["embeds"][0]["fields"] == fields
+    assert "image" not in payload["embeds"][0]
+    assert "attachments" not in payload
 
 
 def test_code_scanning_query_uses_scanned_branch():

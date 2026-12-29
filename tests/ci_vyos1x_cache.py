@@ -59,6 +59,7 @@ class PackageBuild:
             path = self.bin / name
             path.write_text("#!/bin/sh\nexit 0\n")
             path.chmod(0o755)
+        (self.bin / "ci_vpn_packages.py").touch()
         (self.package / "package.toml").write_text(f'commit_id = "{COMMIT}"\n')
         builder = self.package / "build.py"
         builder.write_text(

@@ -120,3 +120,22 @@ def test_candidate_stamp_cannot_reuse_published_tag_or_pairing_record(
 
     assert _run(monkeypatch) == 1
     assert "already" in capsys.readouterr().err
+
+
+def test_candidate_stamp_fails_closed_on_malformed_artifact_list(mock_github_api, capsys, monkeypatch):
+    mock_github_api["artifacts"] = None
+
+    assert _run(monkeypatch) == 1
+    assert "response is malformed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("release_id", "repo", "message"), [
+    (RELEASE_ID, "invalid", "--repo must be owner/name"),
+    ("2026.99.99-1957", "owner/repo", "must be a valid UTC date and time"),
+])
+def test_candidate_stamp_rejects_invalid_repository_or_date(
+    mock_github_api, capsys, release_id, repo, message
+):
+    with pytest.raises(SystemExit):
+        CHECK_RELEASE_ID.main(["--release-id", release_id, "--channel", "trixie", "--repo", repo])
+    assert message in capsys.readouterr().err

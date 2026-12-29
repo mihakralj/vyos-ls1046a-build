@@ -47,8 +47,9 @@ jobs:
       fail-fast: false
       matrix:
         # main is the published rolling tree; rolling runs ahead of it until the
-        # next release merge, so check both.
-        branch: [main, rolling]
+        # next release merge. The schedule runs main's copy of this workflow
+        # only, so it covers every channel branch.
+        branch: [main, rolling, trixie]
     name: "check (${{ matrix.branch }})"
     steps:
       # Only the workflow's own revision is checked out on the host. Fetch
@@ -103,6 +104,7 @@ jobs:
           git clone --depth 1 --single-branch --branch "$CHECK_BRANCH" \
             "https://github.com/$CHECK_REPO.git" target
 
+      # Builds of every channel take upstream's rolling HEAD, so that is the gate.
       - name: Check vyos-1x patches against rolling (hard gate, mirrors ci-setup-vyos1x.sh)
         run: |
           bash .github/scripts/patch-rot-probe.sh \
@@ -121,21 +123,31 @@ jobs:
       # bin/ci-setup-kernel.sh stages and runs the same REPLACEMENT block the
       # build runs (git apply --3way loop + every count-gated fixup), so a
       # stacked board series no longer fails falsely the way per-patch probes did.
-      - name: Fetch rolling vyos-build kernel patches
+      # The kernel is the one the branch would build now: vyos-build's within the
+      # pinned series, or the newest from kernel.org on trixie (no versions.lock).
+      - name: Resolve the kernel this branch builds
         run: |
           set -euo pipefail
-          [ -x target/bin/kernel-replay.sh ] || { echo "NOTICE: no bin/kernel-replay.sh on $CHECK_BRANCH"; exit 0; }
-          . target/versions.lock
-          git clone -q --filter=blob:none --no-checkout https://github.com/vyos/vyos-build.git vb-pin
-          git -C vb-pin checkout -q "$VYOS_BUILD_COMMIT" -- scripts/package-build/linux-kernel/patches
-          echo "### Resolved: kernel ${KERNEL_VERSION}, vyos-build rolling ${VYOS_BUILD_COMMIT}" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f target/versions.lock ]; then
+            . target/versions.lock
+            kver=$(awk -F'"' '/^kernel_version[[:space:]]*=/ {print $2; exit}' vyos-build-probe/data/defaults.toml)
+            case "$kver" in
+              "$KERNEL_SERIES".*) ;;
+              *) echo "::error::upstream kernel '$kver' is outside series $KERNEL_SERIES; port the patch stack first"; exit 1 ;;
+            esac
+          else
+            kver=$(python3 target/bin/ci-resolve-trixie-inputs.py --kernel-version)
+          fi
+          [ -n "$kver" ] || { echo "::error::no kernel version for $CHECK_BRANCH"; exit 1; }
+          echo "$kver" > kernel-version
+          echo "### $CHECK_BRANCH: kernel $kver, vyos-build $(git -C vyos-build-probe rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Replay kernel patches and fixups on the latest 7.x kernel (hard gate)
+      # vyos-build-probe carries this branch's own changes to upstream's kernel patches.
+      - name: Replay kernel patches and fixups on the kernel this branch builds (hard gate)
         run: |
           set -euo pipefail
-          [ -x target/bin/kernel-replay.sh ] || { echo "NOTICE: no bin/kernel-replay.sh on $CHECK_BRANCH"; exit 0; }
-          . target/versions.lock
-          VYOS_BUILD="$PWD/vb-pin" target/bin/kernel-replay.sh "$KERNEL_VERSION" replay-pin | tee -a "$GITHUB_STEP_SUMMARY"
+          VYOS_BUILD="$PWD/vyos-build-probe" target/bin/kernel-replay.sh "$(cat kernel-version)" replay \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Replay VyOS VPP patches on stable/2510, stable/2610 and master (advisory)
         if: ${{ !cancelled() }}
@@ -154,10 +166,9 @@ jobs:
         continue-on-error: true
         run: |
           set -eo pipefail
-          . target/versions.lock
           # torvalds/linux.git carries mainline series tags (v6.18), not
           # linux-stable point-release tags (v6.18.65).
-          BASE_TAG="v${KERNEL_SERIES}"
+          BASE_TAG="v$(grep -oE '^[0-9]+\.[0-9]+' kernel-version)"
           echo "### T-OA-B9 upstream radar: checking churn since ${BASE_TAG} on FDO-critical paths"
           git clone --filter=blob:none --no-checkout --branch master \
             https://github.com/torvalds/linux.git linux-radar

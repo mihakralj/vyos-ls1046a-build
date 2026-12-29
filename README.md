@@ -1,6 +1,7 @@
 [![Release](https://img.shields.io/github/v/release/hw-offload/vyos-ls1046a-build?label=release&display_name=tag)](https://github.com/hw-offload/vyos-ls1046a-build/releases/latest)
 [![Published](https://img.shields.io/github/release-date/hw-offload/vyos-ls1046a-build?display_date=published_at&label=published)](https://github.com/hw-offload/vyos-ls1046a-build/releases/latest)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/hw-offload/vyos-ls1046a-build/badge)](https://scorecard.dev/viewer/?uri=github.com/hw-offload/vyos-ls1046a-build)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18501/badge)](https://www.bestpractices.dev/projects/18501)
 
 [![Code Quality](https://app.codacy.com/project/badge/Grade/f926f1e51c9541c08b9c6e2452d19f10)](https://app.codacy.com/gh/hw-offload/vyos-ls1046a-build/dashboard)
 [![Security Rating](https://sonarqube.us/api/project_badges/measure?project=mihakralj_vyos-ls1046a-build&metric=security_rating)](https://sonarqube.us/summary/new_code?id=mihakralj_vyos-ls1046a-build)
@@ -18,15 +19,15 @@
 > * It is **not** endorsed, warranted, or commercially supported by Mono (`we-are-mono`).
 > * It implements **FDO** (FMan DPAA1 Offload, formerly ASK2; `fdo.ko`, an out-of-tree kernel module paired with the in-kernel FMan PCD subsystem) for FMan/QMan hardware offload via nftables flowtables alongside VPP/AF_XDP, rather than NXP's legacy ASK1/CDX stack.
 > * If you are looking for Mono's official, vendor-maintained VyOS build using their standard `we-are-mono/ASK` (NXP ASK) board support package, see **[we-are-mono/vyos](https://github.com/we-are-mono/vyos)** instead.
-> * Please report issues with this build **only** in [this repository's issue tracker](https://github.com/hw-offload/vyos-ls1046a-build/issues) — do not file support requests with Mono or upstream VyOS (`vyos.dev`).
+> * Please report non-security issues with this build **only** in [this repository's issue tracker](https://github.com/hw-offload/vyos-ls1046a-build/issues) — do not file support requests with Mono or upstream VyOS (`vyos.dev`). Report vulnerabilities privately using the [security policy](SECURITY.md).
 >
 > **Community & Discussion:** Join the **[VyOS Frontier Discord server](https://discord.gg/QvbbwX3a6Y)** for build discussions, benchmarks, and development updates.
 
 This repo builds VyOS for the aarch64 LS1046A board based on the newest upstream [VyOS rolling sources](https://vyos.net/get/nightly-builds/), shipped as the Frontier release. Frontier comes in two channels: **rolling** (Debian 12, with the kernel and package versions upstream VyOS rolling has at build time) and **trixie** (Debian 13, with the newest kernel and packages). Images are named `vyos-<date>-<HHMM>-rolling-arm64.iso` and `vyos-<date>-<HHMM>-trixie-arm64.iso`.
 
-The `trixie` branch builds the config backend natively from the moving
-`c-po/vyatta-cfg@move-to-overlayfs` migration branch
-([vyos/vyatta-cfg#155](https://github.com/vyos/vyatta-cfg/pull/155)).
+The `trixie` branch builds the config backend natively from upstream's
+overlayfs change ([vyos/vyatta-cfg#155](https://github.com/vyos/vyatta-cfg/pull/155),
+merged), pinned in `bin/ci-build-vyatta-cfg.sh`.
 Its overlayfs sessions replace the Bookworm-only unionfs-fuse, Boost 1.74 and
 libapt dependencies. CI requires both rebuilt packages in the staged repository
 and verifies that their exact versions are installed in the ISO.
@@ -65,6 +66,10 @@ The LS1046A SoC uses the Data Path Acceleration Architecture (DPAA1), which defi
 | **Manage VyOS via a web UI**                       | [VYMANAGER.md](VYMANAGER.md): Manage VyOS using the Vymanager SDN controller & web GUI                                                                            |
 | **See how this started**                           | [STARTING-GATE.md](STARTING-GATE.md): Getting mainline VyOS to work (at all)                                                                                      |
 | **See what's changed**                             | [plans/CHANGELOG.md](plans/CHANGELOG.md): Per-build changelog                                                                                                     |
+| **Download a signed image**                        | [GitHub Releases](https://github.com/hw-offload/vyos-ls1046a-build/releases): ISO, signature, checksum and release notes                                          |
+| **Report a bug or request a feature**              | [GitHub Issues](https://github.com/hw-offload/vyos-ls1046a-build/issues)                                                                                          |
+| **Report a vulnerability**                         | [SECURITY.md](SECURITY.md): Private reporting; never in a public issue                                                                                            |
+| **Contribute**                                     | [CONTRIBUTING.md](CONTRIBUTING.md): Pull requests, coding requirements, test policy and DCO sign-off                                                              |
 
 > Review the [open issues](https://github.com/hw-offload/vyos-ls1046a-build/issues) before installing. Some limitations are permanent hardware constraints. Better to know before you're three hours into a rack installation.
 ## Architecture & Design
@@ -86,6 +91,12 @@ The design specs and deep-dives behind the build. Start here to understand *how*
 ## Build and Release Assets
 
 Built on demand via GitHub Actions (`workflow_dispatch` — trigger "VyOS LS1046A build (self-hosted)"; no schedule).
+
+[OpenSSF Scorecard](.github/workflows/scorecard.yml) checks repository and CI/CD hygiene on pushes to `main`, weekly, and when branch protection rules change. It publishes results to the Scorecard API and uploads SARIF to GitHub code scanning.
+
+The [assembled verification workflow](.github/workflows/verify-assembled.yml) uploads Python and C line coverage and local ShellCheck/Ruff findings to Codacy on `main` runs that generate host coverage. The uploads and Codacy findings are advisory; they do not change any release gate.
+
+To enable uploads, create a [Codacy repository API token](https://docs.codacy.com/codacy-api/api-tokens/#repository-api-tokens) and save it as the GitHub Actions repository secret `CODACY_PROJECT_TOKEN` (run `gh secret set CODACY_PROJECT_TOKEN --repo hw-offload/vyos-ls1046a-build` and paste the token at the prompt). If that secret is absent, CI accepts an account API token in `CODACY_API_TOKEN` with permission to upload to this repository. For local findings, also enable **Run analysis on your build server** in the Codacy repository's general settings. Check the Actions run summary for upload status.
 
 | File                                      | Description                                                                                                                                    |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -122,6 +133,106 @@ Verify it with the GitHub CLI:
 ```bash
 gh attestation verify vyos-<version>-arm64.iso --repo hw-offload/vyos-ls1046a-build
 ```
+
+### Paired rolling/trixie candidates
+
+For a paired release candidate, dispatch the build workflow once on `rolling`
+and once on `trixie`, passing the same unused `build_version` stamp
+(`YYYY.MM.DD-HHMM`) to both and leaving `publish` disabled. Each build derives
+its channel-suffixed image version and is retained for up to 90 days. The
+workflow rejects a reused stamp and gates candidate builds on the assembled
+static scans. CodeRabbit is opt-in (`coderabbit=true`): request it once per
+release, on the final rolling candidate. A review that ran but did not complete
+cannot satisfy the promotion gate. Complete an exact-ISO
+qualification record for each ISO, then run the read-only pair validator
+against the exact ISO and scan artifact IDs, their source commits, and those
+qualification records.
+
+Use a fresh stamp for every candidate attempt; do not rebuild or retry under a
+stamp that has already produced an ISO. The update checker compares these
+version stamps, so a replacement ISO with the same ID would not appear newer.
+
+```bash
+bin/ci-validate-release-candidates.py \
+  --release-id 2026.12.20-1957 \
+  --rolling-dir work/candidates/rolling \
+  --rolling-qualification work/qual/rolling.qual.json \
+  --rolling-run-id <run-id> --rolling-run-attempt <attempt> \
+  --rolling-artifact-id <iso-artifact-id> \
+  --rolling-scan-report work/candidates/rolling-scan/verify-results.json \
+  --rolling-scan-artifact-id <scan-artifact-id> --rolling-commit <full-sha> \
+  --trixie-dir work/candidates/trixie \
+  --trixie-qualification work/qual/trixie.qual.json \
+  --trixie-run-id <run-id> --trixie-run-attempt <attempt> \
+  --trixie-artifact-id <iso-artifact-id> \
+  --trixie-scan-report work/candidates/trixie-scan/verify-results.json \
+  --trixie-scan-artifact-id <scan-artifact-id> --trixie-commit <full-sha>
+```
+
+The validator verifies both ISO and manifest signatures, their checksums and
+build provenance, the exact source scan, and
+passing exact-ISO qualifications. Its JSON summary records each channel's run,
+attempt, ISO and scan artifact IDs, source SHA, ISO digest, and qualification
+digest. It only prints that summary; it does not publish releases or modify
+the candidate artifacts.
+
+For a complete dry-run, `bin/ci-prepare-release.py` re-fetches those artifacts
+by their recorded immutable IDs on a hosted non-ARM runner, revalidates the
+pair, and writes a local promotion plan, tag-pinned ISO assets, both feed JSONs,
+and release notes. No ISO build runs. The plan always has `publish: false`; it
+never creates a tag, release, or Git change. Bench logs and qualification
+evidence files are not included in the generated public asset list.
+
+```bash
+python3 bin/ci-prepare-release.py \
+  --repo hw-offload/vyos-ls1046a-build \
+  --release-id 2026.12.20-1957 \
+  --rolling-run-id <run-id> --rolling-run-attempt <attempt> \
+  --rolling-artifact-id <iso-artifact-id> \
+  --rolling-scan-artifact-id <scan-artifact-id> \
+  --rolling-commit <full-sha> \
+  --rolling-qualification work/qual/rolling.qual.json \
+  --trixie-run-id <run-id> --trixie-run-attempt <attempt> \
+  --trixie-artifact-id <iso-artifact-id> \
+  --trixie-scan-artifact-id <scan-artifact-id> \
+  --trixie-commit <full-sha> \
+  --trixie-qualification work/qual/trixie.qual.json \
+  --output-dir work/promotion-plan
+```
+
+After validation, save the JSON report as
+`release-candidates/<release_id>.json` and merge that immutable report to
+`main` with the corresponding rolling source. The shadow job
+checks the report against both channel source commits and rejects changes to
+build inputs made after either ISO was built. Later changes to docs, tests,
+the bench harness (`bin/qual-*`, `bin/testrig-*`) and CI or release tooling
+(`.github/`, `bin/ci-*` except `bin/ci-setup-*`) are allowed and listed in
+the shadow summary; the ISO bytes are still re-verified by digest and
+signature. Everything else, including `kernel/`, `data/`, `board/` and the
+pin files, must match the ISO source exactly. It also waits for the exact
+`main` push's assembled verification and Sonar quality gate. The main scan
+reuses the upstream source and kernel revisions from the digest-checked
+rolling build scan, not the current lockfile or upstream HEADs. Keep both
+verification workflows enabled for the promotion push. The shadow job does
+not publish or update feeds.
+
+The separate publish job stays off unless the repository variable
+`FRONTIER_PAIRED_PUBLISH` is `true`. Before enabling it, configure the
+`frontier-release` environment with a required reviewer and restrict it to
+`main`. Keep the legacy ISO dispatcher manually disabled and drain existing
+builds before approving the job. For the first cutover, enable the variable
+only after a successful shadow run, then re-run that reviewed merge's
+workflow; do not make another build to publish.
+
+Promotion uses one new pairing record and publishes one Latest release tagged
+to the reviewed merge. It checks uploaded asset digests before taking the
+draft public. Both JSON feeds are release assets and point to tag-pinned ISOs.
+Only after verifying the public feeds does it mirror them to `main` and
+`trixie` for older clients. A retry never overwrites a release asset; if an
+upload left a corrupt draft asset, inspect and resolve it before retrying.
+The first successful publish sends one Discord message for both channels.
+If the notification or a post-publish feed check fails, verify the release
+and send any missing announcement manually after the mirrors are current.
 
 ## What This Build Actually Delivers
 
@@ -161,6 +272,6 @@ individual files and imported material keep their own terms. See
 release-compliance questions. The full texts of identified SPDX licenses are
 in [LICENSES/](LICENSES/).
 
-ARM64 builder image from [huihuimoe/vyos-arm64-build](https://github.com/huihuimoe/vyos-arm64-build). Hardware documentation from [mono-gateway-docs](https://github.com/we-are-mono/docs/tree/master).
-
-**Disclaimer:** This is an independent open-source project provided *"as is"*, without warranty of any kind, and is not affiliated with, endorsed by, or supported by Mono.
+**Disclaimer:** This project is provided *"as is"*, without warranty of any
+kind, to the extent permitted by law. No affiliation with or endorsement by
+Mono, NXP or VyOS is claimed.

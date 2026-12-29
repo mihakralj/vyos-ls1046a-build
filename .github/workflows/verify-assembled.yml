@@ -400,7 +400,7 @@ jobs:
             tests/fdo_hw_disengage.py tests/fdo_telemetry.py tests/test_hardware_diagnostics.py \
             tests/test_mcp_error_handling.py tests/test_ci_sonar_gate.py tests/test_ci_sonar_badges.py \
             tests/test_ci_coderabbit_install.py tests/test_ci_coderabbit_review.py \
-            tests/test_ci_coverage_report.py tests/test_ci_codacy_report.py tests/test_ci_scanner_notification.py tests/test_ci_scanner_health.py tests/test_repo_move.py \
+            tests/test_ci_coverage_report.py tests/test_ci_codacy_report.py tests/test_ci_scanner_notification.py tests/test_ci_scanner_health.py tests/test_patch_replay.py tests/test_clone_kernel.py tests/test_repo_move.py \
             tests/test_factory_ssh.py tests/test_dco_check.py \
             tests/vpn_headscale.py tests/vpn_tailscale.py tests/test_vpn_commands.py tests/test_vpn_packages.py \
             tests/frontier_telemetry_collector.py tests/test_perf_ingest.py tests/test_dpkg_sbom.py \
@@ -662,15 +662,12 @@ jobs:
           path: work/verify-report
         continue-on-error: true
 
-      - name: Capture Sonar snapshot and render badge grid
+      # This public main snapshot is independent of the current run's Sonar gate.
+      - name: Capture Sonar snapshot
         continue-on-error: true
         run: |
           mkdir -p work
-          python3 -m venv /tmp/badge-venv
-          if ! /tmp/badge-venv/bin/pip install --quiet --only-binary=:all: pillow==13.0.0; then
-            echo "::warning::Pillow unavailable; capturing Sonar metrics without a badge grid."
-          fi
-          /tmp/badge-venv/bin/python bin/ci-sonar-badges.py scan-snapshot work/sonar-measures.json work/sonar-badges.png
+          python3 bin/ci-sonar-badges.py scan-snapshot work/sonar-measures.json
 
       - name: Notify Discord CI channel
         env:
@@ -1040,23 +1037,15 @@ jobs:
               "fields": fields,
               "footer": {"text": footer_time},
           }
-          payload = {"embeds": [embed]}
-          if Path("work/sonar-badges.png").is_file():
-              embed["image"] = {"url": "attachment://sonar-badges.png"}
-              payload["attachments"] = [{"id": 0, "filename": "sonar-badges.png"}]
-          print(json.dumps(payload))
+          print(json.dumps({"embeds": [embed]}))
           PY
           )
 
-          printf '%s' "${PAYLOAD}" > /tmp/discord-payload.json
-          BODY=(-F "payload_json=</tmp/discord-payload.json;type=application/json")
-          if [[ -f work/sonar-badges.png ]]; then
-            BODY+=(-F "files[0]=@work/sonar-badges.png;type=image/png")
-          fi
           HTTP_CODE=$(curl --proto '=https' --tlsv1.2 -sS -o /tmp/discord-resp.txt -w '%{http_code}' -X POST \
             -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
             -H "User-Agent: DiscordBot (https://github.com/${GITHUB_REPOSITORY}, 1.0)" \
-            "${BODY[@]}" \
+            -H "Content-Type: application/json" \
+            --data-binary "${PAYLOAD}" \
             "https://discord.com/api/v10/channels/1519025519327318239/messages")
           if [[ "${HTTP_CODE}" -lt 200 || "${HTTP_CODE}" -ge 300 ]]; then
             echo "Discord API returned HTTP ${HTTP_CODE}:" >&2

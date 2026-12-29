@@ -20,10 +20,51 @@ def _steps():
     return {s.get("name", ""): s for s in next(iter(wf["jobs"].values()))["steps"]}
 
 
-def test_latest_kernel_replay_is_a_hard_gate():
-    step = _steps()["Replay kernel patches and fixups on the latest 7.x kernel (hard gate)"]
-    assert "continue-on-error" not in step
-    assert 'kernel-replay.sh "$KERNEL_VERSION"' in step["run"]
+def test_every_channel_branch_is_checked():
+    # The schedule runs only the default branch's copy of the workflow.
+    job = yaml.safe_load(WF.read_text())["jobs"]["check"]
+    assert job["strategy"]["matrix"]["branch"] == ["main", "rolling", "trixie"]
+
+
+def test_patches_and_kernel_are_gated_on_what_builds_use():
+    steps = _steps()
+    vyos1x = steps["Check vyos-1x patches against rolling (hard gate, mirrors ci-setup-vyos1x.sh)"]
+    vyos_build = steps["Check vyos-build patches against rolling (hard gate, mirrors auto-build.yml)"]
+    replay = steps["Replay kernel patches and fixups on the kernel this branch builds (hard gate)"]
+    assert "vyos-1x.git rolling" in vyos1x["run"]
+    assert "vyos-build.git rolling" in vyos_build["run"]
+    assert 'VYOS_BUILD="$PWD/vyos-build-probe" target/bin/kernel-replay.sh' in replay["run"]
+    for step in (vyos1x, vyos_build, replay, steps["Resolve the kernel this branch builds"]):
+        assert "continue-on-error" not in step and "if" not in step
+
+
+@pytest.mark.parametrize(("lock", "upstream", "expected"), [
+    ("6.18", "6.18.70", "6.18.70"),
+    ("6.18", "6.19.1", None),
+    ("6.18", "", None),
+    (None, "6.18.70", "7.4.1"),
+])
+def test_kernel_resolution_follows_the_branch(tmp_path, lock, upstream, expected):
+    (tmp_path / "target/bin").mkdir(parents=True)
+    (tmp_path / "target/bin/ci-resolve-trixie-inputs.py").write_text(
+        "import sys\nassert sys.argv[1:] == ['--kernel-version']\nprint('7.4.1')\n")
+    if lock:
+        (tmp_path / "target/versions.lock").write_text(f'KERNEL_SERIES="{lock}"\n')
+    probe = tmp_path / "vyos-build-probe"
+    (probe / "data").mkdir(parents=True)
+    (probe / "data/defaults.toml").write_text(f'kernel_version = "{upstream}"\n')
+    for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=probe, check=True)
+    result = subprocess.run(
+        ["bash", "-c", _steps()["Resolve the kernel this branch builds"]["run"]], cwd=tmp_path,
+        env={**os.environ, "CHECK_BRANCH": "x", "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")},
+        capture_output=True, text=True, timeout=30, check=False)
+    if expected is None:
+        assert result.returncode == 1 and "outside series" in result.stdout
+        assert not (tmp_path / "kernel-version").exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        assert (tmp_path / "kernel-version").read_text().strip() == expected
 
 
 def test_target_checkout_and_replays_use_isolated_shell():
@@ -74,8 +115,6 @@ def test_vpp_replay_is_advisory_and_covers_all_branches():
     assert "for ref in stable/2510 stable/2610 master" in vpp["run"]
     # the old per-patch probe against a pristine tree failed falsely on the stacked series
     assert "Check kernel patches against pinned tag (advisory)" not in steps
-    # no pins: the separate Frontier-series replay is folded into the latest-kernel gate
-    assert not any("Frontier stable kernel" in name for name in steps)
 
 
 def test_replacement_block_extracts_to_valid_shell(tmp_path):
@@ -160,3 +199,23 @@ def test_replay_selects_one_vlan_priority_patch(tmp_path, kver, dropped):
         assert result.returncode == 1 and "no validated" in result.stderr
     else:
         assert result.returncode == 0 and left == {"180", "181"} - {dropped}
+
+
+@pytest.mark.parametrize(("version", "url"), [
+    ("7.4", "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.4.tar.xz"),
+    ("6.18.70", "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.70.tar.xz"),
+    ("7.4-rc7", "https://git.kernel.org/torvalds/t/linux-7.4-rc7.tar.gz"),
+])
+def test_replay_downloads_release_candidates_from_the_mainline_tree(tmp_path, version, url):
+    # cdn.kernel.org has no -rc tarballs, and trixie builds them.
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "curl").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{tmp_path}/args"\nexit 22\n')
+    (fake / "curl").chmod(0o755)
+    (tmp_path / "vb/scripts/package-build/linux-kernel/patches/kernel").mkdir(parents=True)
+    result = subprocess.run(
+        ["bash", str(ROOT / "bin/kernel-replay.sh"), version, str(tmp_path / "out")],
+        env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "VYOS_BUILD": str(tmp_path / "vb")},
+        capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 22, result.stderr
+    assert url in (tmp_path / "args").read_text().splitlines()

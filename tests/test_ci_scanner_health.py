@@ -222,3 +222,10 @@ def test_coverage_exclusions_are_exact_and_never_hide_a_measured_file():
     measured = re.search(r"-Dsonar\.coverageReportPaths=(\S+)", workflow).group(1).split(",")
     names = {Path(report).name.removesuffix("-coverage.xml") for report in measured}
     assert not names & {Path(entry).stem for entry in excluded}
+
+
+def test_publishing_never_deletes_older_releases():
+    # Each release keeps the source and notices that belong to its image.
+    workflow = (ROOT / ".github/workflows/auto-build.yml").read_text(encoding="utf-8")
+    assert "delete-older-releases" not in workflow
+    assert "gh release delete" not in workflow
