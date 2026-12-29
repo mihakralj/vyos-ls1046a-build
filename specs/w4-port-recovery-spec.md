@@ -79,7 +79,7 @@ tables are not touched.
 ### 3.2 Ownership proof
 
 A `gen_pool` range check alone is not ownership (`F-291` finding). The proof
-is the conjunction of the following checks, all done under `pcd->fe_lock`
+is the conjunction of the following checks, all done under RTNL (outer) and `pcd->fe_lock`
 before the first write. They bind the bytes to be written to the allocation
 this driver made for this port, and to the pointer the microcode reads:
 
@@ -159,7 +159,7 @@ sequenceDiagram
     participant P as fman_port (BMI RX)
     participant F as FPM / ehash
     participant M as MURAM
-    D->>D: fe_lock; ownership checks 3.2; applicability 4.1
+    D->>D: RTNL, then fe_lock; ownership checks 3.2; applicability 4.1
     D->>P: fman_port_rx_enabled, else -ENETDOWN
     D->>P: fman_port_disable: clear FMBM_RCFG.EN
     P-->>D: poll FMBM_RST.BSY 500 x 10 us

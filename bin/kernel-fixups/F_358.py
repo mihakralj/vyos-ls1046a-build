@@ -78,6 +78,8 @@ EDITS = {
             "\t\t    (vlan->tnl_type == 2 && vlan->tnl_hdr_len != 20) ||\n"
             "\t\t    vlan->tnl_type > 2 || vlan->egress_mtu ||\n"
             "\t\t    vlan->sec_police || vlan->dscp_fq_map ||\n"
+            "\t\t    vlan->natpt_dir || vlan->push_tpid2 || vlan->dscp_pcp_map ||\n"
+            "\t\t    eth_type != (vlan->tnl_type == 1 ? 0x0800 : 0x86dd) ||\n"
             "\t\t    (vlan->flags & (FMAN_PCD_VLANF_PUSH |\n"
             "\t\t\t\t    FMAN_PCD_VLANF_PPPOE_STRIP |\n"
             "\t\t\t\t    FMAN_PCD_VLANF_PPPOE_INSERT |\n"

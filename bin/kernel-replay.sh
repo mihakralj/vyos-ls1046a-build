@@ -32,6 +32,12 @@ cp "$VB_PATCHES"/0001-*.patch "$VB_PATCHES"/0003-*.patch "$OUT/patches/kernel/"
 grep -vE '^[[:space:]]*(#|$)' "$REPO/kernel/common/patches/board/series" |
     while read -r p; do cp "$REPO/kernel/common/patches/board/$p" "$OUT/patches/kernel/"; done
 cp "$REPO"/kernel/common/patches/fixes/*.patch "$OUT/patches/kernel/"
+# The routed VLAN PCP fix has one version per kernel series, as in ci-setup-kernel.sh.
+case "$KVER" in
+    6.18|6.18[.-]*) rm "$OUT/patches/kernel/181-nf-flow-offload-vlan-priority-7x.patch" ;;
+    7.[34]|7.[34][.-]*) rm "$OUT/patches/kernel/180-nf-flow-offload-vlan-ingress-priority.patch" ;;
+    *) echo "kernel-replay: no validated routed VLAN PCP patch for $KVER" >&2; exit 1 ;;
+esac
 cp -a "$REPO/kernel/common/files" "$OUT/patches/files"
 
 # The REPLACEMENT string, with Python escape processing, is the shell block CI runs.

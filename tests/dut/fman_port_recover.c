@@ -52,7 +52,14 @@ static u8 muram[MURAM_SIZE];
 static u8 snapshot[MURAM_SIZE];
 
 struct mutex { int held; };
-static void mutex_lock(struct mutex *m) { assert(!m->held); m->held = 1; }
+/* Every other owner of a port's enable bit holds RTNL; it nests outside. */
+static int rtnl;
+static struct mutex *fe_lock_seen;
+static void rtnl_lock(void)
+{ assert(!rtnl && !(fe_lock_seen && fe_lock_seen->held)); rtnl = 1; }
+static void rtnl_unlock(void) { assert(rtnl && !fe_lock_seen->held); rtnl = 0; }
+static void mutex_lock(struct mutex *m)
+{ assert(!m->held); fe_lock_seen = m; m->held = 1; }
 static void mutex_unlock(struct mutex *m) { assert(m->held); m->held = 0; }
 
 static void set_bit(unsigned int nr, unsigned long *map)
@@ -139,12 +146,14 @@ static u32 fman_get_fpm_task_status(struct fman *f, u8 tnum)
 static bool fman_port_rx_enabled(struct fman_port *p) { return p && p->enabled; }
 static int fman_port_disable(struct fman_port *p)
 {
+	assert(rtnl);
 	disable_calls++;
 	p->enabled = 0;
 	return disable_rc;
 }
 static int fman_port_enable(struct fman_port *p)
 {
+	assert(rtnl);
 	enable_calls++;
 	p->enabled = 1;
 	return 0;
@@ -506,6 +515,7 @@ int main(void)
 	expect_rc(-EEXIST, fman_pcd_port_recover_inject(&the_pcd, PORT));
 	expect_untouched();
 
+	assert(!rtnl);
 	puts("fman_port_recover: OK");
 	return 0;
 }

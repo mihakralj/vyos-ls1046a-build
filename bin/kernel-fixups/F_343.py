@@ -346,6 +346,13 @@ int fman_pcd_fe_natt_add(struct fman *fm, u8 hw_port_id, u8 table_idx,
 \t\tmutex_unlock(&pcd->fe_lock);
 \t\treturn err;
 \t}
+\t/* Without a working barrier the microcode may still read a slot that a
+\t * timed-out delete gave up. */
+\tsync_fm = fman_pcd_get_fman(pcd);
+\tif (!sync_fm || fman_fpm_inv0_faulted(sync_fm)) {
+\t\tmutex_unlock(&pcd->fe_lock);
+\t\treturn sync_fm ? -EIO : -ENODEV;
+\t}
 \tif (key_size != t->key_size) {
 \t\tmutex_unlock(&pcd->fe_lock);
 \t\treturn -EINVAL;
@@ -369,8 +376,10 @@ int fman_pcd_fe_natt_add(struct fman *fm, u8 hw_port_id, u8 table_idx,
 \t\t}
 \t\top = (struct fman_ehash_ipsec_preempt_op *)(r + param_off);
 \t\tmask = be16_to_cpu(op->natt_arr_mask);
+\t\t/* Only a completed delete clears the SPI: a slot whose delete
+\t\t * failed still belongs to the SA that will retry it. */
 \t\tfor (slot = 0; slot < FMAN_PCD_FE_NATT_MAX_SPI; slot++)
-\t\t\tif (!(mask & (1u << slot)))
+\t\t\tif (!(mask & (1u << slot)) && !op->spi_param[slot].spi)
 \t\t\t\tbreak;
 \t\tif (slot >= FMAN_PCD_FE_NATT_MAX_SPI) {
 \t\t\tmutex_unlock(&pcd->fe_lock);
@@ -400,8 +409,7 @@ int fman_pcd_fe_natt_add(struct fman *fm, u8 hw_port_id, u8 table_idx,
 \t\tif (!err)
 \t\t\t*slot_out = 0;
 \t}
-\tsync_fm = fman_pcd_get_fman(pcd);
-\tif (!err && sync_fm) {
+\tif (!err) {
 \t\tu32 extc;
 \t\tunsigned int polls;
 \t\tint serr = fman_fpm_extc_sync(sync_fm, &extc, &polls);
@@ -426,9 +434,9 @@ int fman_pcd_fe_natt_del(struct fman *fm, u8 hw_port_id, u8 table_idx,
 \tstruct fman_pcd_ehash_table *t;
 \tstruct fman_pcd_ehash_flow *f;
 \tstruct fman_ehash_ipsec_preempt_op *op;
-\tstruct fman *sync_fm;
 \tsize_t opc_off, param_off;
 \tu8 *r;
+\tu32 extc;
 \tint err;
 
 \tif (!fm || !key || !key_size || !owner_token || hw_port_id < 0x08 ||
@@ -479,15 +487,12 @@ int fman_pcd_fe_natt_del(struct fman *fm, u8 hw_port_id, u8 table_idx,
 \t\tmutex_unlock(&pcd->fe_lock);
 \t\treturn err == -ENOENT ? 0 : err;
 \t}
-\tsync_fm = fman_pcd_get_fman(pcd);
-\terr = 0;
-\tif (sync_fm) {
-\t\tu32 extc;
-\t\tunsigned int polls;
-
-\t\terr = fman_fpm_extc_sync(sync_fm, &extc, &polls);
-\t}
-\tif (!err) {
+\t/* The caller retires the SA's SEC FQ next: like a record delete, this
+\t * needs both barriers (INV0 and the host command), and fails closed. */
+\terr = fman_pcd_ehash_sync(t, &extc);
+\tif (err) {
+\t\tt->poisoned = true;
+\t} else {
 \t\top->spi_param[slot].spi = 0;
 \t\top->spi_param[slot].fqid = 0;
 \t\tdma_wmb();

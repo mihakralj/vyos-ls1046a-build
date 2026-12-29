@@ -27,6 +27,9 @@ FMAN_H = FMAN_DIR / "fman.h"
 PORT_C = FMAN_DIR / "fman_port.c"
 PORT_H = FMAN_DIR / "fman_port.h"
 
+INCLUDE_OLD = "#include <linux/module.h>\n"
+INCLUDE_NEW = INCLUDE_OLD + "#include <linux/rtnetlink.h>\t/* F-356 */\n"
+
 RECOVERY_DISABLED = """\
 /* F-291: recovery disabled until workspace ownership and quiescence are proven. */
 int fman_pcd_port_recover(struct fman_pcd *pcd, u8 port_id)
@@ -188,6 +191,9 @@ int fman_pcd_port_recover(struct fman_pcd *pcd, u8 port_id)
 \t}
 \tfman = fman_pcd_get_fman(pcd);
 
+\t/* Everyone else who stops or starts a port (open, stop, margin reprogram,
+\t * AF_XDP) holds RTNL; nothing takes it under fe_lock. */
+\trtnl_lock();
 \tmutex_lock(&pcd->fe_lock);
 \terr = fman_pcd_fe_recover_own(pcd, port_id, &ws);
 \tif (err) {
@@ -245,6 +251,7 @@ int fman_pcd_port_recover(struct fman_pcd *pcd, u8 port_id)
 \t\t\tport_id, ws.pool_off, ws.tnums);
 out:
 \tmutex_unlock(&pcd->fe_lock);
+\trtnl_unlock();
 \treturn err;
 }
 
@@ -396,6 +403,8 @@ def apply(root: Path) -> None:
     if any(MARK in text for text in sources.values()):
         raise ValueError(f"partial {MARK} application detected")
     sources[PCD] = transform_recover(sources[PCD])
+    sources[PCD] = replace_once(sources[PCD], INCLUDE_OLD, INCLUDE_NEW,
+                                "fman_pcd.c: rtnetlink.h include")
     sources[PCD] = replace_once(sources[PCD], DEBUGFS_OLD, DEBUGFS_NEW,
                                 "fman_pcd.c: fe_recover debugfs write")
     for rel, changes in EDITS.items():

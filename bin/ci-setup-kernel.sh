@@ -1390,14 +1390,14 @@ for patch in $(find "${PATCH_DIR}" -maxdepth 1 -type f -name '*.patch' | sort); 
         # index; clear them so the commit below records only the fallback's
         # on-disk result.
         git reset -q || true
-        # patch(1) exit codes are unreliable: hunks applied with fuzz or
-        # offsets can return 0, and hunks silently skipped in batch mode
-        # can also return 0. The trustworthy failure signal is a .rej file
-        # left behind (--no-backup-if-mismatch writes one per mismatch).
+        # Success needs both signals. Exit 1 without a .rej file is a hunk
+        # whose target is gone upstream; a new .rej file is a failed hunk.
+        # -f, not -t: -t un-applies a patch that looks already applied.
         _rej_before=$(find . -name '*.rej' 2>/dev/null | wc -l)
-        patch -p1 -s -t --no-backup-if-mismatch < "$patch" >/dev/null 2>&1 || true
+        _patch_rc=0
+        patch -p1 -s -f --no-backup-if-mismatch < "$patch" >/dev/null 2>&1 || _patch_rc=$?
         _rej_after=$(find . -name '*.rej' 2>/dev/null | wc -l)
-        if [ "$_rej_after" -gt "$_rej_before" ]; then
+        if [ "$_patch_rc" -ne 0 ] || [ "$_rej_after" -gt "$_rej_before" ]; then
             echo "::error::Kernel patch FAILED to apply (both git apply --3way and patch -p1): $pname" >&2
             PATCH_FAIL=$((PATCH_FAIL + 1))
             PATCH_FAIL_LIST="$PATCH_FAIL_LIST $pname"

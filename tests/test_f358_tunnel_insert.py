@@ -61,7 +61,9 @@ def check_generated_sources(root: Path) -> None:
     val = add_key.index("vlan && vlan->tnl_type")
     assert val < add_key.index("kzalloc(sizeof(*flow), GFP_KERNEL)")
     v = add_key[val:add_key.index("BUILD_BUG_ON(sizeof(struct fman_ehash_ipsec_preempt_op)")]
-    for need in ("tnl_type == 1 && vlan->tnl_hdr_len != 40",
+    for need in ("vlan->natpt_dir || vlan->push_tpid2 || vlan->dscp_pcp_map",
+                 "eth_type != (vlan->tnl_type == 1 ? 0x0800 : 0x86dd)",
+                 "tnl_type == 1 && vlan->tnl_hdr_len != 40",
                  "tnl_type == 2 && vlan->tnl_hdr_len != 20",
                  "vlan->egress_mtu", "vlan->sec_police", "vlan->dscp_fq_map",
                  "FMAN_PCD_VLANF_PUSH", "FMAN_PCD_VLANF_PPPOE_INSERT",

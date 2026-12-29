@@ -502,13 +502,13 @@ struct fman {{ int dummy; }};
 struct fman_pcd_fe_obj {{ unsigned long muram_off; }};
 struct fman_pcd_fe_port {{ struct {{ bool active; u8 hxs_slot; }} classes[8]; }};
 struct fman_pcd_ehash_flow {{ u8 owner; u64 owner_token; u8 record[256]; u8 key[64]; u8 key_size; bool live; }};
-struct fman_pcd_ehash_table {{ u8 key_size; bool draining; }};
+struct fman_pcd_ehash_table {{ u8 key_size; bool draining, poisoned; struct fman_pcd *pcd; }};
 struct fman_pcd {{ struct fman *fman; int fe_lock; struct fman_pcd_fe_obj *fe_enq; }};
 
 static struct fman fake_fm;
 static struct fman_pcd_fe_obj fake_enq = {{ .muram_off = 0x1000 }};
 static struct fman_pcd fake_pcd = {{ .fman = &fake_fm, .fe_enq = &fake_enq }};
-static struct fman_pcd_ehash_table fake_tbl = {{ .key_size = 50 }};
+static struct fman_pcd_ehash_table fake_tbl = {{ .key_size = 50, .pcd = &fake_pcd }};
 static struct fman_pcd_ehash_flow stored_flow;
 static unsigned int ehash_insert_sync_timeouts;
 static int inject_sync_err;
@@ -536,7 +536,32 @@ static u8 fman_pcd_fe_hxs_for_l4_proto(u8 proto) {{ (void)proto; return 0; }}
 static struct fman_pcd_fe_port *fman_pcd_fe_port_find(struct fman_pcd *p, u8 port) {{ (void)p; (void)port; return NULL; }}
 static struct fman_pcd_ehash_table *fman_pcd_ehash_table_for_port_class(struct fman_pcd *p, u8 port, u8 idx)
 {{ (void)p; (void)port; (void)idx; return &fake_tbl; }}
-static int fman_pcd_ehash_recover(struct fman_pcd_ehash_table *t) {{ (void)t; return 0; }}
+static int inject_hc_err;
+static bool inv0_faulted;
+static bool fman_fpm_inv0_faulted(struct fman *f) {{ (void)f; return inv0_faulted; }}
+static int fman_pcd_ehash_sync(struct fman_pcd_ehash_table *t, u32 *extc)
+{{
+    (void)t; *extc = 0;
+    trace_push('S');
+    if (inject_sync_err == -ETIMEDOUT)
+        inv0_faulted = true;    /* the driver latches it until a cold boot */
+    if (inject_sync_err)
+        return inject_sync_err;
+    trace_push('H');
+    return inject_hc_err;
+}}
+static int fman_pcd_ehash_recover(struct fman_pcd_ehash_table *t)
+{{
+    u32 extc;
+    int err;
+
+    if (!t->poisoned)
+        return 0;
+    err = fman_pcd_ehash_sync(t, &extc);
+    if (!err)
+        t->poisoned = false;
+    return err;
+}}
 
 static struct fman_pcd_ehash_flow *fman_pcd_ehash_lookup(struct fman_pcd_ehash_table *t, const u8 *k, u8 ks)
 {{
@@ -631,15 +656,42 @@ int main(void) {{
     inject_sync_err = -ETIMEDOUT;
     trace_reset();
     assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, 5) == -ETIMEDOUT);
-    assert(!strcmp(trace, "WS"));
+    assert(!strcmp(trace, "WS") && fake_tbl.poisoned);
     assert(be16_to_cpu(op->natt_arr_mask) == (0xffffu ^ (1u << 5)));
     assert(op->spi_param[5].spi == htonl(0x1005) && op->spi_param[5].fqid == htonl(0x205));
-    inject_sync_err = 0;
 
-    /* 6. Successful delete clears bit -> wmb() -> sync() -> zeroes spi_param[slot] -> dma_wmb(). */
+    /* 5b. No add may touch the slot the microcode may still read. */
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x7777), 0x777, &slot) == -ETIMEDOUT);
+    inject_sync_err = 0;
+    fake_tbl.poisoned = false;    /* even if the table itself is clean */
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x7777), 0x777, &slot) == -EIO);
+    assert(op->spi_param[5].spi == htonl(0x1005));
+    inv0_faulted = false;
+
+    /* 5c. The barrier works again, but slot 5 still belongs to the SA that
+     * has to retry its delete: giving it away would let that retry remove
+     * the new SA. */
+    fake_tbl.poisoned = true;
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x7777), 0x777, &slot) == -ENOSPC);
+    assert(!fake_tbl.poisoned && op->spi_param[5].spi == htonl(0x1005));
+
+    /* 5d. A host-command barrier failure is a failure too. */
+    inject_hc_err = -EBUSY;
+    assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, 5) == -EBUSY);
+    assert(fake_tbl.poisoned && op->spi_param[5].spi == htonl(0x1005));
+    inject_hc_err = 0;
+    fake_tbl.poisoned = false;
+
+    /* 5e. Without an FMan handle nothing is written. */
+    fake_pcd.fman = NULL;
+    trace_reset();
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x7777), 0x777, &slot) == -ENODEV && !trace_len);
+    fake_pcd.fman = &fake_fm;
+
+    /* 6. Successful delete clears bit -> wmb() -> both barriers -> zeroes spi_param[slot] -> dma_wmb(). */
     trace_reset();
     assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, 5) == 0);
-    assert(!strcmp(trace, "WSD"));
+    assert(!strcmp(trace, "WSHD"));
     assert(op->spi_param[5].spi == 0 && op->spi_param[5].fqid == 0);
 
     /* 7. Next add reuses freed slot 5. */
@@ -650,7 +702,7 @@ int main(void) {{
     for (int i = 0; i < 15; i++) {{
         trace_reset();
         assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, (u8)i) == 0);
-        assert(stored_flow.live && !strcmp(trace, "WSD"));
+        assert(stored_flow.live && !strcmp(trace, "WSHD"));
     }}
     trace_reset();
     assert(fman_pcd_fe_natt_del(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, 15) == 0);
