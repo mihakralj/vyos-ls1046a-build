@@ -321,7 +321,7 @@ prepare_linux_base() {
     git -C "$dest" reset -q --hard
     git -C "$dest" clean -fdxq
     git -C "$dest" checkout -q -f "refs/tags/${tag}"
-    git -C "$dest" tag -f verify-base "refs/tags/${tag}" >/dev/null
+    git -C "$dest" tag -f verify-base "refs/tags/${tag}^{commit}" >/dev/null
 }
 
 if want_tree "linux"; then
@@ -371,7 +371,7 @@ assemble_from_source_root() {
     if want_tree "linux"; then
         prepare_linux_base "$kver" "$LINUX_DIR"
         git -C "$LINUX_DIR" checkout -q -B "assembled-${target_tag}" "refs/tags/v${kver}"
-        [[ "$target_tag" == "verify-assembled" ]] && git -C "$LINUX_DIR" tag -f verify-base "refs/tags/v${kver}" >/dev/null
+        [[ "$target_tag" == "verify-assembled" ]] && git -C "$LINUX_DIR" tag -f verify-base "refs/tags/v${kver}^{commit}" >/dev/null
     fi
 
     # 1. Stage vyos-1x, kernel, and vyos-build using the real CI setup scripts.
