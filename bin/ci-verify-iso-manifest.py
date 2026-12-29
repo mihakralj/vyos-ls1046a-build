@@ -615,7 +615,7 @@ def extract_from_iso(
     return dpkg_text, rootfs_files, builtin_text, handlers_dir, extract_dir
 
 
-def extract_from_rootfs_dir(rootfs_dir: Path) -> tuple[str, set[str], str, Path]:
+def extract_from_rootfs_dir(rootfs_dir: Path) -> tuple[str, set[str], str, Path, Path]:
     """Read dpkg/status, file listing, modules.builtin, and handlers from a dir."""
     dpkg_text = (rootfs_dir / "var/lib/dpkg/status").read_text(
         encoding="utf-8", errors="replace"

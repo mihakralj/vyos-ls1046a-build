@@ -198,8 +198,8 @@ NOTES="$STAGE/.release-notes.md"
     echo
     echo '```bash'
     echo "KERNEL_TAG=$TAG"
-    echo 'gh release download -R '"$REPO_SLUG"' "$KERNEL_TAG" \\'
-    echo '    --pattern "linux-*.deb" --pattern "SHA256SUMS" --pattern "manifest.json" \\'
+    printf '%s \\\n' "gh release download -R $REPO_SLUG \"\$KERNEL_TAG\"" \
+        '    --pattern "linux-*.deb" --pattern "SHA256SUMS" --pattern "manifest.json"'
     echo '    -D /tmp/ask-kernel/'
     echo '(cd /tmp/ask-kernel && sha256sum -c SHA256SUMS)'
     echo '```'
