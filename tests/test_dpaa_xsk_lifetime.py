@@ -1,10 +1,9 @@
 """Host tests for the AF_XDP pool attach order and detach lifetime."""
 
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import pytest
-
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,15 +30,18 @@ def test_detach_defers_intact_and_completes_on_retry(tmp_path):
 def test_attach_publishes_only_after_the_port_uses_the_pool():
     attach = func("static int af_xdp_pool_xsk_pool_attach(")
     programmed = attach.index("fman_port_set_rx_bpool(")
+    rxq_bound = attach.index("xsk_pool_set_rxq_info(")
     published = attach.index("smp_store_release(&priv->xsk_port, port)")
-    assert programmed < published < attach.index("afx_fill_locked(priv, port)")
+    assert programmed < rxq_bound < published < attach.index("afx_fill_locked(priv, port)")
     # Nothing after publication may fail, so no error path has to undo it.
-    assert "goto" not in attach[published:attach.index("return 0;", published)]
+    assert "goto" not in attach[rxq_bound:attach.index("return 0;", published)]
 
 
 def test_module_cannot_unload_under_a_pool_or_callback():
     assert ".owner                  = THIS_MODULE" in SOURCE
-    assert "__module_get(THIS_MODULE)" in func("static int af_xdp_pool_xsk_pool_attach(")
+    attach = func("static int af_xdp_pool_xsk_pool_attach(")
+    assert attach.count("__module_get(THIS_MODULE)") == 1
+    assert "try_module_get(THIS_MODULE)" in func("static bool afx_txconf_destroy(")
     setup = SETUP_PATCH[SETUP_PATCH.index("+static int dpaa_setup_xsk_pool("):]
     setup = setup[:setup.index("static int dpaa_xdp(")]
     get = setup.index("try_module_get(ops->owner)")

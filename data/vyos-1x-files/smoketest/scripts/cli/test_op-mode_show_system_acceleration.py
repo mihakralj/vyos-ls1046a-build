@@ -18,7 +18,6 @@ import subprocess
 import unittest
 
 from base_vyostest_shim import VyOSUnitTestSHIM
-
 from vyos.configquery import ConfigTreeQuery
 from vyos.frontier_capability import validate_capability_document
 

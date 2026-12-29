@@ -1,7 +1,7 @@
 """Host regression test for dedicated high-priority fdo_ctrl_wq in fdo.ko."""
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 import pytest
 

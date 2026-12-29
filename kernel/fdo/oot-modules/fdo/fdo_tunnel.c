@@ -34,7 +34,32 @@
 #include "include/fdo_internal.h"
 
 static bool fdo_tunnel_offload;
-module_param_named(tunnel_offload, fdo_tunnel_offload, bool, 0644);
+
+static int fdo_tunnel_offload_set(const char *val, const struct kernel_param *kp)
+{
+	bool enabled;
+	int rc;
+
+	if (!try_module_get(THIS_MODULE))
+		return -ENODEV;
+	rc = kstrtobool(val ? val : "1", &enabled);
+	if (rc)
+		goto out;
+	mutex_lock(&fdo_killswitch_mutex);
+	WRITE_ONCE(fdo_tunnel_offload, enabled);
+	if (!enabled)
+		rc = fdo_flow_tunnel_flush();
+	mutex_unlock(&fdo_killswitch_mutex);
+out:
+	module_put(THIS_MODULE);
+	return rc;
+}
+
+static const struct kernel_param_ops fdo_tunnel_offload_ops = {
+	.set = fdo_tunnel_offload_set,
+	.get = param_get_bool,
+};
+module_param_cb(tunnel_offload, &fdo_tunnel_offload_ops, &fdo_tunnel_offload, 0644);
 MODULE_PARM_DESC(tunnel_offload,
 		 "W3-3: classify 6in4 (sit) and 4in6 (ip6tnl ipip6) flows, "
 		 "count verdicts in tunnel_stats and offload approved encap "

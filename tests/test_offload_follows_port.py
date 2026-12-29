@@ -1,13 +1,12 @@
 """Offload follows the port: VLANs inherit it, a bridge or bond needs every member."""
 
 import importlib.util
-from pathlib import Path
 import subprocess
 import sys
 import types
+from pathlib import Path
 
 import pytest
-
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,3 +78,18 @@ def test_bonding_checks_inspection_like_bridge():
     for guard_name in ("verify_suricata_offload_guard", "verify_queue_offload_guard"):
         assert f"+    {guard_name}(\n" in patch
     assert "+    bond['_g7_topology'] = get_lower_topology(conf)" in patch
+
+
+def test_selective_user_flowtable_and_tailscale_exclusions(guard):
+    eth = {"eth3": ON, "eth4": ON}
+    fw = {"flowtable": {"FT_USER": {"interface": ["eth3.10"], "offload": "software"}}}
+    _, ft_by_fam = guard.get_offloaded_ifaces(eth, fw)
+    assert "eth3" not in ft_by_fam["ipv4"]
+    assert "eth3.10" in ft_by_fam["ipv4"]
+    assert "eth4" in ft_by_fam["ipv4"]
+
+    patch_097 = (ROOT / "data/vyos-1x-097-offload-flowtable-tailscale-and-uppers.patch").read_text()
+    assert '{{ key }} "tailscale*" return' in patch_097
+    assert "if ifname.startswith('tailscale'):" in patch_097
+    assert "user_ifaces.update(resolve_base_ifaces(iface, topology))" in patch_097
+    assert "peth['_g7_topology'] = get_lower_topology(conf)" in patch_097

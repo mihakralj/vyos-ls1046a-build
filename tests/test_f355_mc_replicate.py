@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Host gate for F-355 (W3-5 multicast replication roots and member chains).
 
   - CLI gate against an already-staged tree: ``python3 tests/test_f355_mc_replicate.py <kernel-tree>``
@@ -29,7 +28,7 @@ def _body(text: str, signature: str) -> str:
 
 
 def _code(text: str) -> str:
-    return re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
 
 
 def check_generated_source(root: Path) -> None:
@@ -63,6 +62,8 @@ def check_generated_source(root: Path) -> None:
         assert "fman_pcd_mc_table_locked(pcd, hw_port_id, key, &t)" in body
     assert "FMAN_PCD_FE_OWNER_MC, owner_token" in add
     assert "fman_pcd_ehash_bucket_publish(t, index, NULL, &old_cu)" in add
+    assert "if (fman_pcd_ehash_sync(t, &extc))" in add
+    assert "ehash_insert_sync_timeouts++;" in add
     assert "flow->mc = c;" in add
     assert "fman_pcd_mc_addr_ok(" in build
     assert build.index("for (i = n; i-- > 0;)") > build.index("dma_pool_zalloc")
@@ -105,9 +106,12 @@ def _load_fixup():
 def _stage(tmp_path: Path) -> Path:
     from test_f344_sec_policer import _base_tree
 
+    src_text = (_base_tree() / PCD).read_text()
+    if "F-355" in src_text:
+        pytest.skip("base tree already has F-355; CLI gate verifies assembled tree")
     target = tmp_path / PCD
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text((_base_tree() / PCD).read_text())
+    target.write_text(src_text)
     return target
 
 

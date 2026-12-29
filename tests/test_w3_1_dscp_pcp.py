@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import struct
-from typing import Dict, Mapping, Optional, Tuple
+from collections.abc import Mapping
 
 INSERT_VLAN_HDR_OPCODE = 0x42
 INSERT_VLAN_DSCP_PCP_BIT = 1 << 30  # 0x40000000
@@ -13,7 +13,7 @@ def compile_dscp_pcp_table(
     dscp_to_prio: Mapping[int, int],
     egress_qos_map: Mapping[int, int],
     default_pcp: int = 0,
-) -> Tuple[int, ...]:
+) -> tuple[int, ...]:
     """Compile a per-DSCP (0..63) -> PCP (0..7) operator view."""
     if not (0 <= default_pcp <= 7):
         raise ValueError(f"default_pcp out of range: {default_pcp}")
@@ -27,7 +27,7 @@ def compile_dscp_pcp_table(
     return tuple(table)
 
 
-def compile_hw_group_map(per_dscp: Tuple[int, ...]) -> Tuple[bool, Tuple[int, ...]]:
+def compile_hw_group_map(per_dscp: tuple[int, ...]) -> tuple[bool, tuple[int, ...]]:
     """Fold a 64-entry view into the 8-byte dscp_vlanpcp map (index DSCP >> 3).
 
     Mirrors F-354 fman_pcd_pcp_map_compile(): returns (usable, map); a view
@@ -41,8 +41,8 @@ def compile_hw_group_map(per_dscp: Tuple[int, ...]) -> Tuple[bool, Tuple[int, ..
 
 
 def resolve_fman_owner(
-    owner_port: Optional[int], egress_port: int, usable: bool,
-) -> Tuple[bool, str]:
+    owner_port: int | None, egress_port: int, usable: bool,
+) -> tuple[bool, str]:
     """One owner port per FMan: (set_bit30, fallback_reason)."""
     if owner_port is None or owner_port != egress_port:
         return False, ""
@@ -52,8 +52,8 @@ def resolve_fman_owner(
 
 
 def resolve_port_dscp_pcp_map(
-    vlan_tables: Mapping[int, Tuple[int, ...]],
-) -> Tuple[bool, Optional[Tuple[int, ...]], str]:
+    vlan_tables: Mapping[int, tuple[int, ...]],
+) -> tuple[bool, tuple[int, ...] | None, str]:
     """Sibling VLAN egress-qos-map homogeneity on one physical port.
 
     Returns (ok, agreed_table, fallback_reason).

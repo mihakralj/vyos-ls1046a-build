@@ -1,16 +1,16 @@
 """Verify MCP error handling without a running HTTP server or config session."""
 
 import asyncio
-from contextlib import asynccontextmanager
 import importlib
 import os
-from pathlib import Path
 import runpy
 import signal
 import stat
 import subprocess
 import sys
 import time
+from contextlib import asynccontextmanager
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, Mock, call
 
@@ -113,11 +113,23 @@ OP_REF = {
         system=_node("", commit=_node("log", diff=_node("d", "tagNode"),
                                       file=_node("f", "tagNode"))),
         tech_support=_node("", report=_node("r")),
-        vpn=_node("", ike=_node("", secrets=_node("psk"), sa=_node("sa"))),
+        vpn=_node("", ike=_node("", secrets=_node("psk"), sa=_node("sa")),
+                  ipsec=_node("", state=_node("xfrm"), status=_node("st"))),
         log=_node("log", image=_node("less", "tagNode"))),
     "ping": _node("ping.py", "tagNode", __virtual_tag=_node("ping.py ${@:2}", "virtualTagNode")),
     "monitor": _node("", log=_node("journalctl --follow")),
     "restart": _node("", ssh=_node("r", "leafNode")),
+    "reboot": _node("powerctrl.py --reboot",
+                    now=_node("powerctrl.py --yes --reboot", "leafNode"),
+                    cancel=_node("powerctrl.py --cancel", "leafNode"),
+                    **{"in": _node("powerctrl.py --yes --reboot-in $3", "tagNode")}),
+    "poweroff": _node("powerctrl.py --poweroff",
+                      now=_node("powerctrl.py --yes --poweroff", "leafNode"),
+                      cancel=_node("powerctrl.py --cancel", "leafNode"),
+                      **{"in": _node("powerctrl.py --yes --poweroff $3", "tagNode")}),
+    "connect": _node("", container=_node("podman", "tagNode"),
+                     tailscale=_node("ts.py")),
+    "execute": _node("", shell=_node("", vrf=_node("su", "tagNode"))),
 }
 
 
@@ -174,8 +186,6 @@ def mcp_api(monkeypatch):
 
 @pytest.mark.parametrize(("handler", "args", "method", "expected"), [
     ("_manage_system_image", {"action": "set", "name": "example"}, "set_default_image", "example"),
-    ("_reboot_system", {}, "reboot", ["now"]),
-    ("_poweroff_system", {}, "poweroff", ["now"]),
     ("_save_configuration", {}, "save_config", "/config/config.boot"),
 ])
 def test_write_tool_preserves_session_error(mcp_api, handler, args, method, expected):
@@ -187,6 +197,32 @@ def test_write_tool_preserves_session_error(mcp_api, handler, args, method, expe
         tool(args)
     op.assert_called_once_with(expected)
     assert exc.value.__cause__ is op.side_effect
+
+
+@pytest.mark.parametrize(("handler", "verb"), [
+    ("_reboot_system", "reboot"),
+    ("_poweroff_system", "poweroff"),
+])
+def test_reboot_and_poweroff_enforce_op_policy(mcp_api, op_policy, monkeypatch, handler, verb):
+    load, session, _ = mcp_api
+    session.get_session_env.return_value = {"VYATTA": "1"}
+    run = Mock(return_value="scheduled")
+    monkeypatch.setattr(op_policy, "run_op_command", run)
+    tool = getattr(load("tools"), handler)
+
+    for args in ({}, {"path": None}, {"path": []}):
+        assert tool(args) == "scheduled"
+        assert run.call_args.args == ([verb, "now"], {"VYATTA": "1"})
+
+    assert tool({"path": ["in", "5"]}) == "scheduled"
+    assert run.call_args.args == ([verb, "in", "5"], {"VYATTA": "1"})
+
+    for bad in ({"path": ["in", "5;id"]}, {"path": ["in", "$(id)"]},
+                {"path": "now"}, {"path": ["bogus"]}):
+        with pytest.raises(ValueError):
+            tool(bad)
+    session.reboot.assert_not_called()
+    session.poweroff.assert_not_called()
 
 
 def test_failed_commit_discards_candidate_and_releases_lock(mcp_api):
@@ -223,7 +259,11 @@ def op_policy(mcp_api):
     ["show", "system", "commit", "file", "0"],
     ["show", "tech-support", "report"],
     ["show", "vpn", "ike", "secrets"],
+    ["show", "vpn", "ipsec", "state"],
     ["show", "interfaces", "openvpn", "vtun0", "user", "u", "mfa", "secret"],
+    ["connect", "container", "c1"],
+    ["connect", "tailscale"],
+    ["execute", "shell", "vrf", "red"],
 ])
 def test_secret_and_file_commands_are_refused(op_policy, path):
     with pytest.raises(ValueError, match="not available over MCP"):
@@ -353,10 +393,12 @@ def test_authentication_accepts_tokens_and_header_keys_only(mcp_api, monkeypatch
     monkeypatch.setattr(fastapi, "HTTPException", Rejected)
     monkeypatch.setattr(fastapi, "Request", object, raising=False)
     monkeypatch.setattr(fastapi, "status", SimpleNamespace(HTTP_401_UNAUTHORIZED=401), raising=False)
-    state = SimpleNamespace(keys=[{"id": "k", "key": "good"}])
+    state = SimpleNamespace(keys=[{"id": "k", "key": "good"}, {"id": "rest", "key": "rk"}])
     monkeypatch.setattr(sys.modules["api.session"], "SessionState", lambda: state)
     module("api.rest.libs")
-    module("api.rest.libs.token_auth", verify_token=lambda t: "rest" if t == "rest-token" else None)
+    module("api.rest.libs.token_auth",
+           verify_token=lambda t: "rest" if t == "rest-token" else None,
+           verify_oidc_token=lambda t: "oidc-sub" if t == "oidc-token" else None)
     module("api.graphql")
     module("api.graphql.libs")
 
@@ -373,6 +415,7 @@ def test_authentication_accepts_tokens_and_header_keys_only(mcp_api, monkeypatch
         return asyncio.run(auth.mcp_auth(_request(*args)))
 
     assert run({"Authorization": "Bearer rest-token"}) == "rest"
+    assert run({"Authorization": "Bearer oidc-token"}) == "oidc-sub"
     assert run({"Authorization": "bearer gql-token"}) == "gql"
     assert run({"apikey": "good"}) == "k"
     for bad in (({"Authorization": "Bearer nope", "apikey": "good"},),
@@ -381,6 +424,9 @@ def test_authentication_accepts_tokens_and_header_keys_only(mcp_api, monkeypatch
         with pytest.raises(Rejected) as exc:
             run(*bad)
         assert "secret detail" not in exc.value.detail
+    state.keys = [{"id": "k", "key": "good"}]
+    with pytest.raises(Rejected):
+        run({"Authorization": "Bearer rest-token"})
     state.keys = []
     with pytest.raises(Rejected):
         run({"apikey": "good"})
@@ -495,3 +541,49 @@ def test_session_manager_propagates_cancellation_after_cleanup(mcp_api):
         assert exited.is_set()
 
     asyncio.run(run())
+
+
+def test_config_path_valid_rejects_unknown_nodes_and_handles_tags(monkeypatch):
+    xml_ref = ModuleType("vyos.xml_ref")
+    ref = {
+        "system": {
+            "node_data": {"node_type": "node"},
+            "host-name": {"node_data": {"node_type": "leaf", "valueless": False}},
+        },
+        "interfaces": {
+            "node_data": {"node_type": "node"},
+            "ethernet": {
+                "node_data": {"node_type": "tag"},
+                "address": {"node_data": {"node_type": "leaf", "multi": True, "valueless": False}},
+                "offload": {
+                    "node_data": {"node_type": "node"},
+                    "ipv4": {"node_data": {"node_type": "leaf", "valueless": True}},
+                },
+            },
+        },
+    }
+    xml_ref.load_reference = lambda: SimpleNamespace(ref=ref)
+    xml_ref.load_op_reference = lambda: SimpleNamespace(op_ref={})
+    monkeypatch.setitem(sys.modules, "vyos.xml_ref", xml_ref)
+
+    spec = importlib.util.spec_from_file_location("mcp_schema_real", API / "mcp/schema.py")
+    schema = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(schema)
+
+    assert schema.config_path_valid(["system", "host-name"])
+    assert schema.config_path_valid(["system", "host-name", "rtr1"])
+    assert schema.config_path_valid(["interfaces", "ethernet", "eth3"])
+    assert schema.config_path_valid(["interfaces", "ethernet", "eth3", "address", "192.0.2.1/24"])
+    assert schema.config_path_valid(["interfaces", "ethernet", "eth3", "offload", "ipv4"])
+    for invalid in (
+        [],
+        None,
+        "system",
+        ["bogus"],
+        ["system", "bogus"],
+        ["system", "host-name", "rtr1", "extra"],
+        ["interfaces", "ethernet", "eth3", "bogus"],
+        ["interfaces", "ethernet", "eth3", "offload", "ipv4", "extra"],
+        ["interfaces", "ethernet", "eth3", "offload", "ipv5"],
+    ):
+        assert not schema.config_path_valid(invalid), invalid

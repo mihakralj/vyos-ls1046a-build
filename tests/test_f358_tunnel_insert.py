@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Host gate for F-358 (W3-3 INSERT_L3_HDR 0x44 tunnel encap emitter).
 
   - CLI gate against an already-staged tree: ``python3 tests/test_f358_tunnel_insert.py <kernel-tree>``
@@ -119,6 +118,8 @@ def _stage(tmp_path: Path) -> None:
     from test_f344_sec_policer import _base_tree
 
     base = _base_tree()
+    if "F-358" in (base / PCD_C).read_text():
+        pytest.skip("base tree already has F-358; CLI gate verifies assembled tree")
     for rel in FILES:
         target = tmp_path / rel
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Host checks for F-354 (W3-1): FMan-global DSCP->PCP owner map.
 
 Covers the encode-node template layout, the 8-byte map compiler, byte-only
@@ -10,11 +9,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 try:
     import pytest
@@ -57,7 +56,7 @@ def _load_fixup():
 def _function(text: str, name: str) -> str:
     match = re.search(
         r"^static [^\n]*\b" + re.escape(name) + r"\(.*?^\}\n",
-        text, re.S | re.M)
+        text, re.DOTALL | re.MULTILINE)
     assert match, f"{name} not found"
     return match.group(0)
 

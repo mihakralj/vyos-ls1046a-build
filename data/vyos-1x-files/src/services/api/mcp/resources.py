@@ -4,11 +4,12 @@ import re
 from urllib.parse import unquote
 
 from pydantic import AnyUrl
+
 from mcp.server import Server
 from mcp.types import ResourceTemplate, TextResourceContents
 
-from . import schema as mcp_schema
 from ..session import SessionState
+from . import schema as mcp_schema
 
 LOG = logging.getLogger('http_api.mcp.resources')
 
@@ -41,9 +42,10 @@ def _read_config_running(path_str):
     # the full tree before stripping because VyOS' canonical secret map starts at
     # fixed top-level paths, then project the requested subtree. Public material
     # (SSH public keys, certificates and CRLs) intentionally remains visible.
+    from api.rest.routers import lock
     from vyos.config import Config
     from vyos.configtree import ConfigTree
-    from api.rest.routers import lock
+
     from .redaction import strip_mcp_secrets
     state = SessionState()
     session = state.session
@@ -70,8 +72,8 @@ def _read_config_running(path_str):
 
 
 def _read_config_effective(path_str):
-    from vyos.config import Config
     from api.rest.routers import lock
+    from vyos.config import Config
     state = SessionState()
     session = state.session
     env = session.get_session_env()

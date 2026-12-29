@@ -1,12 +1,11 @@
-#!/usr/bin/env python3
 """Host checks for F-352 reserved punt-policer profile ownership."""
 
 import ast
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 try:
     import pytest
@@ -32,7 +31,7 @@ def check_reserved_profile_range_and_pcd_api_contract():
     match = re.search(
         r"static bool plcr_profile_id_reserved\(u8 profile_id\)\s*\{.*?\n\}",
         fixup.replace(r"\t", "\t"),
-        re.S,
+        re.DOTALL,
     )
     assert match, "reserved-profile predicate is missing"
 
@@ -153,7 +152,7 @@ def check_fman_release_lifecycle(root: Path):
 
     caller_sites = []
     for source in (root / "drivers").rglob("*.c"):
-        text = re.sub(r"/\*.*?\*/|//[^\n]*", "", source.read_text(), flags=re.S)
+        text = re.sub(r"/\*.*?\*/|//[^\n]*", "", source.read_text(), flags=re.DOTALL)
         caller_sites.extend(
             source.relative_to(root).as_posix()
             for _ in re.finditer(r"\bfman_pcd_release\s*\(", text)
@@ -245,6 +244,7 @@ def test_fman_release_lifecycle_invariant_is_applied(tmp_path):
         cwd=tmp_path,
         capture_output=True,
         text=True,
+        check=False,
     )
     assert rejected.returncode != 0
     assert "PCD devres action must follow PCD initialization" in rejected.stdout
@@ -257,7 +257,7 @@ def check_fdo_integration():
     enable_setter = re.search(
         r"static int fdo_punt_rate_enable_set\(.*?^\}",
         fdo_hw,
-        re.S | re.M,
+        re.DOTALL | re.MULTILINE,
     )
     assert enable_setter
     assert "if (requested)\n\t\treturn -EOPNOTSUPP;" in enable_setter.group(0)

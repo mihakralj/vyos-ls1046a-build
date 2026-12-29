@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Tracked-repository FDO naming audit (CLI and @pytest.mark.host gate).
 
 Scans `git ls-files` (skipping binary files and explicitly exempt/historical
@@ -16,16 +15,16 @@ all unclassified hits fail (which must fail on the pre-rename tree in Phase 0).
 from __future__ import annotations
 
 import argparse
-from collections import Counter
-from dataclasses import dataclass
 import fnmatch
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
@@ -35,7 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Paths skipped completely (historical evidence, frozen patches, NXP/Mono
 # imports, and unrelated upstream migrations).
-EXEMPT_PREFIXES: Tuple[str, ...] = (
+EXEMPT_PREFIXES: tuple[str, ...] = (
     "plans/archive/",
     "docs/superpowers/",
     "decomp/",
@@ -72,7 +71,7 @@ EXEMPT_EXACT: frozenset[str] = frozenset({
     "plans/FDO-RENAMING-PLAN.md",
 })
 
-EXEMPT_GLOBS: Tuple[str, ...] = (
+EXEMPT_GLOBS: tuple[str, ...] = (
     "tests/flowtable_*.py",
     "tests/_flowtable_*.py",
     "tests/ipsec_*.py",
@@ -137,7 +136,7 @@ NXP_MONO_TOKENS = frozenset({
     "ask_profile_home", "ask_lan_", "askh",
 })
 
-NXP_MONO_PREFIXES: Tuple[str, ...] = (
+NXP_MONO_PREFIXES: tuple[str, ...] = (
     "ask_dut_ssh_",
     "ask_lan_ssh_",
     "ask_wan_ssh_",
@@ -179,7 +178,7 @@ class AuditHit:
     line_text: str
 
 
-def _git_ls_files(root: Path) -> List[str]:
+def _git_ls_files(root: Path) -> list[str]:
     out = subprocess.check_output(["git", "ls-files"], cwd=root, text=True)
     return out.splitlines()
 
@@ -199,9 +198,7 @@ def _is_exempt_path(rel: str) -> bool:
         return True
     if any(fnmatch.fnmatch(rel, pat) for pat in EXEMPT_GLOBS):
         return True
-    if rel.startswith("tests/ask_orch/") and rel not in ASK_ORCH_FDO_WIRING_FILES:
-        return True
-    return False
+    return bool(rel.startswith("tests/ask_orch/") and rel not in ASK_ORCH_FDO_WIRING_FILES)
 
 
 def _is_real_ask_token(token: str, line: str) -> bool:
@@ -230,7 +227,7 @@ def _is_historical_comparison_file(rel: str) -> bool:
     }
 
 
-def _classify_ask_orch_line(rel: str, line: str, token: str, full_text: str) -> Optional[str]:
+def _classify_ask_orch_line(rel: str, line: str, token: str, full_text: str) -> str | None:
     """Return classification for FDO-wiring tokens in tests/ask_orch/{lab,pytest_plugin}.py.
 
     Returns None when the token belongs to exempted Mono orchestration rather than FDO wiring.
@@ -257,7 +254,7 @@ def _classify_ask_orch_line(rel: str, line: str, token: str, full_text: str) -> 
     return None
 
 
-def _deferred_phase_for_file(rel: str) -> Optional[int]:
+def _deferred_phase_for_file(rel: str) -> int | None:
     """Map tracked paths to the phase in SPEC.md that finishes cleaning them."""
     if rel.startswith("kernel/ask/"):
         return 1
@@ -494,16 +491,20 @@ def classify_hit(rel: str, line: str, token: str, full_text: str, phase: int) ->
         return "nxp_mono_ask"
     if rel == "bin/ci-setup-vyos-build.sh" and "00-pin-ask-kernel.pref.chroot" in line:
         return "nxp_mono_ask"
-    if _is_historical_comparison_file(rel) and (
-        low in {"ask1", "ask2", "lane_ask1", "lane_ask2", "cmd_ask1_fastpath"}
-        or "verify-ask1-vs-ask2" in line
-        or "ask-vendor-ladder-sampler" in line
+    if (
+        _is_historical_comparison_file(rel)
+        and (
+            low in {"ask1", "ask2", "lane_ask1", "lane_ask2", "cmd_ask1_fastpath"}
+            or "verify-ask1-vs-ask2" in line
+            or "ask-vendor-ladder-sampler" in line
+        )
+        and "--family ask" not in line
+        and "ask.ko" not in line
     ):
         # In Phase 5, verify-ask1-vs-ask2.sh / ask-vendor-ladder-sampler.sh should
         # clarify FDO labels; ASK1/ASK2 historical comparison tokens remain valid
         # once no active `--family ask` / `ask.ko` / `ASK2_DUT` FDO runtime hits remain.
-        if "--family ask" not in line and "ask.ko" not in line:
-            return "nxp_mono_ask"
+        return "nxp_mono_ask"
 
     # 4. Single-release transition compatibility
     # Thin compat wrappers (only valid when delegating to fdo, not pre-rename primaries)
@@ -624,11 +625,11 @@ def classify_hit(rel: str, line: str, token: str, full_text: str, phase: int) ->
     return "unclassified"
 
 
-def run_audit(root: Path = REPO_ROOT, phase: int = 5) -> Tuple[List[AuditHit], Counter]:
+def run_audit(root: Path = REPO_ROOT, phase: int = 5) -> tuple[list[AuditHit], Counter]:
     if phase not in {1, 2, 3, 4, 5}:
         raise ValueError(f"audit phase must be 1..5, got {phase!r}")
 
-    hits: List[AuditHit] = []
+    hits: list[AuditHit] = []
     counts: Counter = Counter()
 
     for rel in _git_ls_files(root):
@@ -685,7 +686,7 @@ def test_fdo_naming_audit():
     )
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--phase",

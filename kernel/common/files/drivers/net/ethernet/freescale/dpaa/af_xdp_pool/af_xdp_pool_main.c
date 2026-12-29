@@ -733,7 +733,6 @@ static int af_xdp_pool_xsk_pool_attach(struct dpaa_priv *priv,
 					 MEM_TYPE_XSK_BUFF_POOL, NULL);
 	if (ret)
 		goto err_rxq;
-	xsk_pool_set_rxq_info(pool, &priv->xsk_zc_rxq[queue_id]);
 
 	/* The qband's Tx is submitted and confirmed on this CPU. */
 	target_cpu = afx_pick_cpu();
@@ -785,6 +784,7 @@ static int af_xdp_pool_xsk_pool_attach(struct dpaa_priv *priv,
 	priv->xsk_bpid[queue_id] = port->bpid;
 	priv->xsk_bpool[queue_id] = port->bpool;
 	priv->xsk_max_frm = data_max;
+	xsk_pool_set_rxq_info(pool, &priv->xsk_zc_rxq[queue_id]);
 	rcu_assign_pointer(priv->xsk_pool[queue_id], pool);
 	/* Pairs with smp_load_acquire() in the RX paths. */
 	smp_store_release(&priv->xsk_port, port);
@@ -839,10 +839,9 @@ err_map:
 	kvfree(port->map.slot);
 	port->map.slot = NULL;
 err_port:
+	/* afx_txconf_destroy() pins THIS_MODULE before returning false. */
 	if (txc_freed)
 		kfree(port);
-	else
-		__module_get(THIS_MODULE);	/* the live FQ calls into it */
 	priv->xsk_pool_attach_fail++;
 	return ret;
 }

@@ -76,7 +76,7 @@ def _spec_fallback_keys():
     text = (REPO_ROOT / "kernel/fdo/uapi/fdo.yaml").read_text()
     block = text.split("name-prefix: fdo-fallback-attr-", 1)[1].split("name-prefix:", 1)[0]
     # The next attribute set's own "name:" line sits at a lower indent.
-    return set(re.findall(r"^      - name: (\S+)$", block, re.M))
+    return set(re.findall(r"^      - name: (\S+)$", block, re.MULTILINE))
 
 
 def test_fallback_map_covers_the_netlink_spec():
@@ -110,7 +110,7 @@ def _run_probe(monkeypatch, capsys, *, loaded, info, stats):
         return subprocess.CompletedProcess(args, 3, "", "")
 
     monkeypatch.setattr(subprocess, "run", run)
-    exec(compile(source, "<fdo-check>", "exec"), {})
+    exec(compile(source, "<fdo-check>", "exec"), {})  # noqa: S102
     doc = json.loads(capsys.readouterr().out)
     assert fc.validate_capability_document(doc) == []
     return doc["backend"], doc["ports"][0]
@@ -269,7 +269,7 @@ def test_fdo_check_uses_vpp_service_liveness(monkeypatch, capsys, returncode, st
         return subprocess.CompletedProcess(args, returncode, "", "")
 
     monkeypatch.setattr(subprocess, "run", run)
-    exec(compile(source, "<fdo-check capability-json>", "exec"), {})
+    exec(compile(source, "<fdo-check capability-json>", "exec"), {})  # noqa: S102
     assert json.loads(capsys.readouterr().out)["ports"][0]["state"] == state
 
 
@@ -289,7 +289,7 @@ def test_caam_check_counts_driver_fields(monkeypatch, capsys):
             "name         : caam-alias\ndriver       : generic\n"
         ),
     )
-    exec(compile(source, "<caam-check capability-json>", "exec"), {})
+    exec(compile(source, "<caam-check capability-json>", "exec"), {})  # noqa: S102
     result = json.loads(capsys.readouterr().out)
     assert result["available"] is True
     assert result["caam_algorithms"] == 2

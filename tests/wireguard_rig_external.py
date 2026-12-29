@@ -4,10 +4,10 @@ import csv
 import ipaddress
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -270,7 +270,7 @@ def run_rig(tmp_path, script, extra, operation="run", cells=None):
         args.extend(cells or ["wg-v4"])
     elif script == SINGLE and cells:
         args.extend(cells)
-    result = subprocess.run(args, env=env, text=True, capture_output=True, timeout=30)
+    result = subprocess.run(args, env=env, text=True, capture_output=True, timeout=30, check=False)
     commands = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     return result, commands
 
@@ -488,7 +488,7 @@ def test_software_reservation_blocks_competing_binding_until_links_are_deleted(t
     competing = subprocess.run(
         [str(tmp_path / "ssh"), "-n", "vyos@dut",
          "echo existing | sudo tee /sys/module/wireguard/parameters/wgfp_peer"],
-        env=env, text=True, capture_output=True,
+        env=env, text=True, capture_output=True, check=False,
     )
     assert competing.returncode != 0
     before.append(json.loads((tmp_path / "ssh.log").read_text().splitlines()[-1]))
@@ -505,7 +505,7 @@ def test_software_reservation_blocks_competing_binding_until_links_are_deleted(t
     competing = subprocess.run(
         [str(tmp_path / "ssh"), "-n", "vyos@dut",
          "echo existing | sudo tee /sys/module/wireguard/parameters/wgfp_peer"],
-        env=env, text=True, capture_output=True,
+        env=env, text=True, capture_output=True, check=False,
     )
     assert competing.returncode == 0
 
@@ -677,7 +677,7 @@ elif args[:2] == ["link", "del"]:
     }
     result = subprocess.run(
         ["bash", str(SINGLE), "check"], env=env, text=True,
-        capture_output=True, timeout=30
+        capture_output=True, timeout=30, check=False
     )
     assert result.returncode != 0
     assert ("probe response lost" if failure == "lost" else f"probe {failure} failed") in result.stderr
@@ -692,7 +692,7 @@ elif args[:2] == ["link", "del"]:
         if failure == "lost":
             cleanup = subprocess.run(
                 ["bash", str(SINGLE), "probe-teardown"], env=env, text=True,
-                capture_output=True, timeout=30
+                capture_output=True, timeout=30, check=False
             )
             assert cleanup.returncode != 0 and "uncertain ownership" in cleanup.stderr
             assert (tmp_path / "probe.json").exists()
@@ -704,7 +704,7 @@ elif args[:2] == ["link", "del"]:
         env["WG_BINDING_UNATTEMPTED"] = "1"
         missing = subprocess.run(
             ["bash", str(SINGLE), "probe-teardown"], env=env, text=True,
-            capture_output=True, timeout=30
+            capture_output=True, timeout=30, check=False
         )
         assert missing.returncode != 0 and "reservation journal is missing" in missing.stderr
         assert (tmp_path / "probe.json").exists()
@@ -712,14 +712,14 @@ elif args[:2] == ["link", "del"]:
         (tmp_path / "wgfp-bound").write_text("other")
         active = subprocess.run(
             ["bash", str(SINGLE), "probe-teardown"], env=env, text=True,
-            capture_output=True, timeout=30
+            capture_output=True, timeout=30, check=False
         )
         assert active.returncode != 0 and "reservation became active" in active.stderr
         assert (tmp_path / "probe.json").exists()
         (tmp_path / "wgfp-bound").write_text("off")
         cleanup = subprocess.run(
             ["bash", str(SINGLE), "probe-teardown"], env=env, text=True,
-            capture_output=True, timeout=30
+            capture_output=True, timeout=30, check=False
         )
         assert cleanup.returncode == 0, cleanup.stdout + cleanup.stderr
         assert not lease.exists()
@@ -1206,7 +1206,7 @@ def test_multi_vendor_fw4_cleanup_preserves_foreign_rule_in_netns(tmp_path):
     nft = shutil.which("nft") or "/usr/sbin/nft"
     if not Path(nft).is_file() or not shutil.which("unshare"):
         pytest.skip("nft and unshare are required")
-    probe = subprocess.run(["unshare", "-Urn", "true"], capture_output=True, text=True)
+    probe = subprocess.run(["unshare", "-Urn", "true"], capture_output=True, text=True, check=False)
     if probe.returncode:
         pytest.skip(f"disposable network namespace unavailable: {probe.stderr.strip()}")
     result, commands = run_rig(tmp_path, MULTI, {"DUT_KIND": "vendor", "TUNNELS": "2"})
@@ -1229,7 +1229,7 @@ def test_multi_vendor_fw4_cleanup_preserves_foreign_rule_in_netns(tmp_path):
     env = os.environ | {"PATH": f"{Path(nft).parent}:{os.environ['PATH']}"}
     actual = subprocess.run(
         ["unshare", "-Urn", "sh", "-s"], input=script, env=env,
-        capture_output=True, text=True, timeout=30,
+        capture_output=True, text=True, timeout=30, check=False,
     )
     assert actual.returncode == 0, actual.stdout + actual.stderr
     before, after = actual.stdout.split("AFTER", 1)
@@ -1331,8 +1331,8 @@ def run_multi_steady(tmp_path, data, *, direction="up", measure_to=7):
     path.write_text(json.dumps(data))
     return subprocess.run(
         ["bash", "-c",
-         f'HERE="{MULTI.parent}"\nDUR=8 STEADY_FROM=2 STREAMS=2 MEASURE_TO={measure_to}\n'
-         f'{parser}\nsteady "$2" "$1"\n', "test", str(path), direction],
+         (f'HERE="{MULTI.parent}"\nDUR=8 STEADY_FROM=2 STREAMS=2 MEASURE_TO={measure_to}\n'
+         f'{parser}\nsteady "$2" "$1"\n'), "test", str(path), direction],
         capture_output=True, text=True, check=False,
     )
 
@@ -1506,11 +1506,11 @@ def test_invalid_qman_counters_abort_measurement(tmp_path, script, stats):
 @pytest.mark.parametrize("script", [SINGLE, MULTI])
 @pytest.mark.parametrize("stats", [
     "sinks=1 xmit_ok=1 xmit_fail=0 xmit_ern=0",
-    "sinks=1 xmit_ok=1 xmit_fail=0 xmit_ern=0\n"
-    "sink0 fqid=0x2be frames=1 errs=0 sg=bad",
-    "sinks=1 xmit_ok=1 xmit_fail=0 xmit_ern=0\n"
+    ("sinks=1 xmit_ok=1 xmit_fail=0 xmit_ern=0\n"
+    "sink0 fqid=0x2be frames=1 errs=0 sg=bad"),
+    ("sinks=1 xmit_ok=1 xmit_fail=0 xmit_ern=0\n"
     "sink0 fqid=0x2be frames=1 errs=0 sg=0\n"
-    "sink0 fqid=0x2bf frames=1 errs=0 sg=0",
+    "sink0 fqid=0x2bf frames=1 errs=0 sg=0"),
 ])
 def test_invalid_sink_counters_abort_measurement(tmp_path, script, stats):
     result, commands = run_rig(
@@ -2024,7 +2024,7 @@ def run_matrix(tmp_path, target, extra=None):
     env = {k: v for k, v in env.items() if v is not None}   # None in extra unsets a variable
     result = subprocess.run(
         ["bash", str(bin_dir / "wg-matrix.sh"), target],
-        env=env, text=True, capture_output=True, timeout=30
+        env=env, text=True, capture_output=True, timeout=30, check=False
     )
     commands = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     rigs = rig_log.read_text().splitlines() if rig_log.exists() else []
@@ -2082,7 +2082,7 @@ def test_vendor_matrix_supports_mirrored_outer_peer(tmp_path):
 
 
 def test_matrix_records_and_propagates_opt_in_generator_qdisc(tmp_path):
-    result, commands, rigs = run_matrix(tmp_path, "185", {"WG_GEN_QDISC": "fq"})
+    result, _commands, rigs = run_matrix(tmp_path, "185", {"WG_GEN_QDISC": "fq"})
     assert result.returncode == 0, result.stdout + result.stderr
     metadata = list((tmp_path / "out").glob("*/generator-qdisc.txt"))
     assert len(metadata) == 1 and metadata[0].read_text() == "fq\n"
@@ -2404,7 +2404,7 @@ def run_preflight(tmp_path, which, conflict=""):
         args = ["vendor", "0", "0"]
     return subprocess.run(
         ["sh", "-s", "--", *args], input=script, env=env,
-        text=True, capture_output=True, timeout=30
+        text=True, capture_output=True, timeout=30, check=False
     )
 
 
@@ -2455,20 +2455,20 @@ def test_matrix_preflights_accept_empty_resources(tmp_path, which):
 
 
 def test_matrix_runs_every_tunnel_over_ipv6_outer(tmp_path):
-    result, commands, rigs = run_matrix(tmp_path, "185", {"OUTER": "6"})
+    result, _commands, rigs = run_matrix(tmp_path, "185", {"OUTER": "6"})
     assert result.returncode == 0, result.stdout + result.stderr
     assert len(rigs) == FDO_MATRIX_RUNS and all(rig.endswith("outer=6") for rig in rigs)
 
 
 def test_matrix_rejects_unknown_outer_family(tmp_path):
-    result, commands, rigs = run_matrix(tmp_path, "185", {"OUTER": "5"})
+    result, _commands, rigs = run_matrix(tmp_path, "185", {"OUTER": "5"})
     assert result.returncode == 2 and "OUTER must be 4 or 6" in result.stderr
     assert rigs == []
 
 
 def test_matrix_receive_offload_follows_wgfp(tmp_path):
     # unset WGFP_RX with WGFP=1: the run requires P3 enabled and direct-RX frames
-    result, commands, rigs = run_matrix(
+    result, commands, _rigs = run_matrix(
         tmp_path, "185", {"WGFP": "1", "WGFP_RX": None, "FAKE_MATRIX_FAIL": "rx_moved"})
     assert result.returncode == 0, result.stdout + result.stderr
     assert any("cat /sys/module/wireguard/parameters/wgfp_rx" in command for command in commands)

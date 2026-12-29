@@ -73,6 +73,25 @@ def _write_candidate(directory, channel, secret, *, kunit=False):
             text=True,
         )
 
+    spdx = {
+        "spdxVersion": "SPDX-2.3",
+        "dataLicense": "CC0-1.0",
+        "SPDXID": "SPDXRef-DOCUMENT",
+        "name": f"{stem}-{RELEASE_ID}-frontier",
+        "documentNamespace": f"https://example.invalid/{stem}.spdx.json",
+        "creationInfo": {"created": "2026-12-20T19:57:00Z", "creators": ["Tool: test"]},
+        "packages": [
+            {
+                "SPDXID": "SPDXRef-Image",
+                "name": stem,
+                "versionInfo": f"{RELEASE_ID}-frontier",
+                "checksums": [{"algorithm": "SHA256", "checksumValue": iso_sha}],
+            }
+        ],
+        "relationships": [],
+    }
+    (directory / f"{stem}.spdx.json").write_text(json.dumps(spdx))
+
     qualification = {
         "iso": {
             "filename": iso.name,
@@ -715,6 +734,25 @@ def test_paired_candidates_reject_unreadable_checksum(
 
     assert result.returncode != 0
     assert "ISO checksum: cannot read" in result.stderr
+
+
+def test_paired_candidates_reject_missing_or_mismatched_spdx_sbom(
+    tmp_path, signing_key, monkeypatch, capsys
+):
+    pair = _candidate_pair(tmp_path, signing_key)
+    spdx_path = pair[0] / f"vyos-{RELEASE_ID}-rolling-arm64.spdx.json"
+    spdx = json.loads(spdx_path.read_text(encoding="utf-8"))
+    spdx["packages"][0]["checksums"][0]["checksumValue"] = "0" * 64
+    spdx_path.write_text(json.dumps(spdx), encoding="utf-8")
+
+    result = _validate(*pair, monkeypatch, capsys)
+    assert result.returncode != 0
+    assert "SPDX SBOM does not record matching ISO SHA-256" in result.stderr
+
+    spdx_path.unlink()
+    result = _validate(*pair, monkeypatch, capsys)
+    assert result.returncode != 0
+    assert "rolling SPDX SBOM: required regular file is missing" in result.stderr
 
 
 def test_paired_candidates_reject_missing_iso_before_hashing(

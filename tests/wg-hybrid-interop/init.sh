@@ -119,7 +119,11 @@ while [ $i -lt 5 ]; do
 	ping_from kernel 1 20 || break
 	i=$((i + 1))
 done
-[ $i -eq 5 ] && result rehandshake PASS || result rehandshake "FAIL(at $i)"
+if [ "$i" -eq 5 ]; then
+	result rehandshake PASS
+else
+	result rehandshake "FAIL(at $i)"
+fi
 teardown
 
 if dmesg | grep -E -q 'BUG:|WARNING:|circular locking|sleeping function|possible recursive'; then
@@ -129,9 +133,13 @@ else
 	result dmesg-clean PASS
 fi
 dmesg | grep -E '^\[.*\] *(ok|not ok) [0-9]+ mlkem' | sed 's/^/kunit: /'
-dmesg | grep -E -q 'not ok [0-9]+ mlkem' && result mlkem-kunit FAIL || {
-	dmesg | grep -E -q 'ok [0-9]+ mlkem' && result mlkem-kunit PASS || result mlkem-kunit MISSING
-}
+if dmesg | grep -E -q 'not ok [0-9]+ mlkem'; then
+	result mlkem-kunit FAIL
+elif dmesg | grep -E -q 'ok [0-9]+ mlkem'; then
+	result mlkem-kunit PASS
+else
+	result mlkem-kunit MISSING
+fi
 for f in /tmp/go.*.log; do echo "== $f"; grep -E -m 8 'andshake' "$f"; done
 echo WGH-DONE
 echo o > /proc/sysrq-trigger

@@ -1,17 +1,15 @@
 import asyncio
 import logging
 
+from fastapi import FastAPI, HTTPException
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response
 
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
-from fastapi import FastAPI
-from fastapi import HTTPException
-
-from .server import create_mcp_server
-from .auth import mcp_auth
 from ..session import SessionState
+from .auth import mcp_auth
+from .server import create_mcp_server
 
 LOG = logging.getLogger('http_api.mcp.routers')
 
@@ -67,7 +65,6 @@ async def _stop_session_manager():
 
 
 async def _run_session_manager():
-    global _session_manager
     sm = _session_manager
     if sm is None:
         return
@@ -108,7 +105,7 @@ def mcp_init(app: FastAPI):
 
 
 def mcp_clear(app: FastAPI):
-    global _session_manager, _startup_registered
+    global _session_manager
 
     app.router.routes = [r for r in app.router.routes if not getattr(r, 'path', '').startswith('/mcp')]
     _session_manager = None

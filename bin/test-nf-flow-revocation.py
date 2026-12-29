@@ -3,11 +3,10 @@
 
 import argparse
 import os
-from pathlib import Path
 import shlex
 import subprocess
 import tempfile
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS = ROOT / "tests/dut/nf_flow_revocation.c"

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Host gate for F-343 (W1-6c NAT-T UDP encapsulation inbound 0x06 FE records).
 
 Supports both:
@@ -8,13 +7,13 @@ Supports both:
     C unit tests extracted from the patched ``fman_pcd.h`` and ``fman_pcd.c``.
 """
 
-from pathlib import Path
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 try:
     import pytest
@@ -112,7 +111,7 @@ def check_headers_and_structs(root: Path, tmp_path: Path) -> None:
     structs = re.search(
         r"/\* F-343 \(W1-6c\): NAT-T inbound 0x06.*?struct fman_ehash_strip_l2_hdrs \{.*?\n\} __packed;",
         pcd,
-        re.S,
+        re.DOTALL,
     )
     assert structs, "missing F-343 NAT-T struct definitions in fman_pcd.c"
 
@@ -167,19 +166,19 @@ def check_ehash_emit_and_flow_add_refusal(root: Path, tmp_path: Path) -> None:
     structs = re.search(
         r"/\* F-343 \(W1-6c\): NAT-T inbound 0x06.*?struct fman_ehash_strip_l2_hdrs \{.*?\n\} __packed;",
         pcd,
-        re.S,
+        re.DOTALL,
     )
     val_block = re.search(
         r"/\* F-342 \(W1-6a\): validate IPsec.*?(?=\n\t/\*\n\t \* F-219)",
         pcd,
-        re.S,
+        re.DOTALL,
     )
     emit_block = re.search(
         r"\t\tif \(l2_dst && l2_src && eth_type\).*?(?=\n\t/\* F-175:)",
         pcd,
-        re.S,
+        re.DOTALL,
     )
-    flow_add_fn = re.search(r"^int fman_pcd_fe_flow_add\(.*?^\}\n", pcd, re.M | re.S)
+    flow_add_fn = re.search(r"^int fman_pcd_fe_flow_add\(.*?^\}\n", pcd, re.MULTILINE | re.DOTALL)
     assert structs and val_block and emit_block and flow_add_fn
 
     key_off = re.search(r"#define\s+FMAN_EHASH_FLOW_KEY_OFF\s+(\d+)", pcd).group(1)
@@ -189,12 +188,12 @@ def check_ehash_emit_and_flow_add_refusal(root: Path, tmp_path: Path) -> None:
     natt_val = re.search(
         r"/\* F-343 \(W1-6c\): validate NAT-T inbound.*?(?=\n\t/\* F-262)",
         pcd,
-        re.S,
+        re.DOTALL,
     )
     natt_emit = re.search(
         r"else if \(vlan && \(vlan->flags & FMAN_PCD_VLANF_NATT_INBOUND\)\) \{.*?\n\t\t\} else \{\n\t\t\t/\* Byte-identical.*?\n\t\t\}\n\n\t\tif \(!\(vlan && \(vlan->flags & FMAN_PCD_VLANF_NATT_INBOUND\)\)\) \{.*?\n\t\t\tparam_end = enqueue_off \+ 16;\n\t\t\}",
         pcd,
-        re.S,
+        re.DOTALL,
     )
     assert natt_val and natt_emit
     natt_emit_code = natt_emit.group(0).removeprefix("else ")
@@ -453,10 +452,10 @@ def check_natt_add_del_runtime(root: Path, tmp_path: Path) -> None:
     structs = re.search(
         r"/\* F-343 \(W1-6c\): NAT-T inbound 0x06.*?struct fman_ehash_strip_l2_hdrs \{.*?\n\} __packed;",
         pcd,
-        re.S,
+        re.DOTALL,
     )
-    natt_add = re.search(r"^int fman_pcd_fe_natt_add\(.*?^\}\n", pcd, re.M | re.S)
-    natt_del = re.search(r"^int fman_pcd_fe_natt_del\(.*?^\}\n", pcd, re.M | re.S)
+    natt_add = re.search(r"^int fman_pcd_fe_natt_add\(.*?^\}\n", pcd, re.MULTILINE | re.DOTALL)
+    natt_del = re.search(r"^int fman_pcd_fe_natt_del\(.*?^\}\n", pcd, re.MULTILINE | re.DOTALL)
     assert structs and natt_add and natt_del, "missing fman_pcd_fe_natt_{add,del}() in fman_pcd.c"
 
     key_off = re.search(r"#define\s+FMAN_EHASH_FLOW_KEY_OFF\s+(\d+)", pcd).group(1)
@@ -634,11 +633,13 @@ int main(void) {{
     memset(key, 0x40, sizeof(key));
     key[41] = IPPROTO_UDP;
 
-    /* 1. First SPI creates 0x06 record in slot 0 and syncs. */
+    /* 1. Zero SPI is rejected; first valid SPI creates 0x06 record in slot 0 and syncs. */
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, 0, 0x200, &slot) == -EINVAL);
     trace_reset();
     assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x1000), 0x200, &slot) == 0);
     assert(slot == 0 && stored_flow.live && !strcmp(trace, "AS"));
     assert(op->natt_arr_mask == htons(0x0001));
+    assert(fman_pcd_fe_natt_add(&fake_fm, 0x10, 0, key, 50, FMAN_PCD_FE_OWNER_FDO, 1001, htonl(0x1000), 0x200, &slot) == -EEXIST);
 
     /* 2. Slots 1..15 set spi_param before dma_wmb(), set natt_arr_mask bit, wmb(), sync(). */
     for (int i = 1; i < 16; i++) {{

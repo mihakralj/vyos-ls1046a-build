@@ -152,7 +152,33 @@ MODULE_PARM_DESC(vlan_push_only,
 /* W3-1 / W3-2: opt-in hardware offload gates (default off until cold-boot DUT1
  * wire-PCP and FMPR_PxCTPID 0x88A8 verification passes). */
 static bool fdo_dscp_pcp_offload;
-module_param_named(dscp_pcp_offload, fdo_dscp_pcp_offload, bool, 0644);
+static int fdo_flow_dscp_pcp_flush(void);
+
+static int fdo_dscp_pcp_offload_set(const char *val, const struct kernel_param *kp)
+{
+	bool enabled;
+	int rc;
+
+	if (!try_module_get(THIS_MODULE))
+		return -ENODEV;
+	rc = kstrtobool(val ? val : "1", &enabled);
+	if (rc)
+		goto out;
+	mutex_lock(&fdo_killswitch_mutex);
+	WRITE_ONCE(fdo_dscp_pcp_offload, enabled);
+	if (!enabled)
+		rc = fdo_flow_dscp_pcp_flush();
+	mutex_unlock(&fdo_killswitch_mutex);
+out:
+	module_put(THIS_MODULE);
+	return rc;
+}
+
+static const struct kernel_param_ops fdo_dscp_pcp_offload_ops = {
+	.set = fdo_dscp_pcp_offload_set,
+	.get = param_get_bool,
+};
+module_param_cb(dscp_pcp_offload, &fdo_dscp_pcp_offload_ops, &fdo_dscp_pcp_offload, 0644);
 MODULE_PARM_DESC(dscp_pcp_offload,
 		 "W3-1: enable INSERT_VLAN_HDR bit 30 DSCP->PCP lookup on the "
 		 "FMan's registered DSCP->PCP owner port (fman_pcd fe_pcp_map) "
@@ -3335,6 +3361,10 @@ static int fdo_fe_flow_remove_one_retain(const struct fdo_flow_key *key,
 		mutex_unlock(&fdo_fe_orphan_lock);
 		return -EAGAIN;
 	}
+	if (fdo_flow_policy_admission_fenced()) {
+		rc = -EBUSY;
+		goto unlock_natpt;
+	}
 	if (!try_module_get(THIS_MODULE)) {
 		mutex_unlock(&fdo_fe_orphan_lock);
 		pr_warn_ratelimited("fdo: flow_offload: %s cannot pin module; FE delete skipped cookie=0x%llx\n",
@@ -3774,6 +3804,10 @@ static int fdo_natpt_add(const struct fdo_natpt_req *req)
 		rc = -EBUSY;
 		goto unlock_natpt;
 	}
+	if (fdo_flow_policy_admission_fenced()) {
+		rc = -EBUSY;
+		goto unlock_natpt;
+	}
 	if (!try_module_get(THIS_MODULE)) {
 		rc = -ESHUTDOWN;
 		goto unlock_natpt;
@@ -3799,6 +3833,10 @@ static int fdo_natpt_add(const struct fdo_natpt_req *req)
 		goto remove_hw;
 
 	token = fman_pcd_fe_alloc_token();
+	if (!token) {
+		rc = -ENOMEM;
+		goto remove_hw;
+	}
 	fdo_fe_build_key_dual(&key, k);
 	memset(&action, 0, sizeof(action));
 	memcpy(action.key, k, FDO_FE_KEY_SIZE_DUAL);
@@ -4178,7 +4216,8 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key,
 	 * stays the inner one. */
 	if (key->tnl_type) {
 #ifdef FMAN_PCD_FE_TNL_INSERT
-		if (!tx_fqid || key->egress_mtu ||
+		if (!fdo_tnl_enabled() || !tx_fqid || key->egress_mtu ||
+		    !fdo_tnl_net_xfrm_allows(&init_net, XFRM_POLICY_OUT) ||
 		    key->tnl_hdr_len > sizeof(action.tnl_hdr))
 			return -EOPNOTSUPP;
 		action.tnl_type = key->tnl_type;
@@ -4271,7 +4310,8 @@ static int fdo_fe_flow_insert(const struct fdo_flow_key *key,
 		 * software if sibling VLANs on that port have conflicting
 		 * egress-qos-map tables or the owner map is not representable. */
 		if (READ_ONCE(fdo_dscp_pcp_offload) &&
-		    (key->vlan_edit_flags & FDO_VLANF_PUSH)) {
+		    (key->vlan_edit_flags & FDO_VLANF_PUSH) &&
+		    !(key->vlan_edit_flags & FDO_VLANF_PUSH2)) {
 			bool homogeneous = true;
 			u8 opid = 0;
 			int pcp;
@@ -5073,6 +5113,9 @@ static int fdo_xfrm_collect_policy(struct fdo_flow *f, void *arg)
 		drop = true;
 	if (f->key.xfrm_policy_epoch && f->key.xfrm_policy_epoch != cur_epoch)
 		drop = true;
+	if (f->key.tnl_type &&
+	    !fdo_tnl_net_xfrm_allows(&init_net, XFRM_POLICY_OUT))
+		drop = true;
 	if (!drop)
 		return 0;
 	return fdo_collect_flush_victim(f, arg);
@@ -5123,6 +5166,9 @@ static void fdo_flow_pending_drop_xfrm(bool policy_change, bool all_out)
 			drop = true;
 		if (policy_change && p->key.xfrm_policy_epoch &&
 		    p->key.xfrm_policy_epoch != cur_epoch)
+			drop = true;
+		if (policy_change && p->key.tnl_type &&
+		    !fdo_tnl_net_xfrm_allows(&init_net, XFRM_POLICY_OUT))
 			drop = true;
 		if (!drop)
 			continue;
@@ -5391,6 +5437,67 @@ int fdo_flow_nat44_flush(void)
 					      &fdo_nat44_withdraw_unresolved,
 					      FDO_FE_CAP_NAT44);
 	}
+	mutex_unlock(&fdo_flow_lifecycle_lock);
+	return rc;
+}
+
+static int fdo_tunnel_collect(struct fdo_flow *f, void *arg)
+{
+	if (!f->hw_backed || !f->key.tnl_type)
+		return 0;
+	return fdo_collect_flush_victim(f, arg);
+}
+
+static void fdo_flow_pending_drop_tunnel(void)
+{
+	struct fdo_flow_pending *p, *tmp;
+
+	lockdep_assert_held(&fdo_flow_lifecycle_lock);
+	spin_lock_bh(&fdo_flow_pending_lock);
+	list_for_each_entry_safe(p, tmp, &fdo_flow_pending_list, node) {
+		if (!p->key.tnl_type)
+			continue;
+		list_del(&p->node);
+		fdo_flow_pending_count--;
+		kfree(p);
+	}
+	spin_unlock_bh(&fdo_flow_pending_lock);
+}
+
+int fdo_flow_tunnel_flush(void)
+{
+	int rc;
+
+	if (!fdo_flow_default_table())
+		return 0;
+	mutex_lock(&fdo_flow_lifecycle_lock);
+	fdo_flow_pending_drop_tunnel();
+	rc = __fdo_flow_flush_matching(fdo_tunnel_collect,
+				       "W3-3 tunnel offload flush", true, NULL);
+	mutex_unlock(&fdo_flow_lifecycle_lock);
+	return rc;
+}
+
+static int fdo_dscp_pcp_collect(struct fdo_flow *f, void *arg)
+{
+	if (!f->hw_backed || !(f->key.vlan_edit_flags & FDO_VLANF_PUSH) ||
+	    (f->key.vlan_edit_flags & FDO_VLANF_PUSH2))
+		return 0;
+	return fdo_collect_flush_victim(f, arg);
+}
+
+static int fdo_flow_dscp_pcp_flush(void)
+{
+	int rc;
+
+	if (READ_ONCE(fdo_dscp_pcp_offload))
+		return -EINVAL;
+	if (!fdo_flow_default_table())
+		return 0;
+	mutex_lock(&fdo_flow_lifecycle_lock);
+	rc = __fdo_flow_flush_matching(fdo_dscp_pcp_collect,
+				       "W3-1 DSCP->PCP offload disabled",
+				       true, NULL);
 	mutex_unlock(&fdo_flow_lifecycle_lock);
 	return rc;
 }
@@ -6175,6 +6282,7 @@ static bool fdo_vlan_ingress_stacked_rcu(struct net_device *vlan)
 static bool fdo_flow_ingress_vid_ok_rcu(struct net_device *dev, u16 vid)
 {
 	struct net_device *vlan;
+	struct bridge_vlan_info vinfo;
 	u16 pvid = 0;
 
 	if (!vid)
@@ -6183,12 +6291,18 @@ static bool fdo_flow_ingress_vid_ok_rcu(struct net_device *dev, u16 vid)
 		dev = vlan_dev_real_dev(dev);
 	for (; dev; dev = netdev_master_upper_dev_get_rcu(dev)) {
 		vlan = __vlan_find_dev_deep_rcu(dev, htons(ETH_P_8021Q), vid);
+		if (!vlan)
+			vlan = __vlan_find_dev_deep_rcu(dev,
+							htons(ETH_P_8021AD),
+							vid);
 		if (vlan) {
 			if (!fdo_flow_ingress_eligible_rcu(vlan) ||
 			    fdo_vlan_ingress_stacked_rcu(vlan))
 				return false;
 		} else if (netif_is_bridge_master(dev) &&
-			   !br_vlan_get_pvid_rcu(dev, &pvid) && pvid == vid &&
+			   ((!br_vlan_get_pvid_rcu(dev, &pvid) && pvid == vid) ||
+			    (!br_vlan_get_info_rcu(dev, vid, &vinfo) &&
+			     (vinfo.flags & BRIDGE_VLAN_INFO_UNTAGGED))) &&
 			   fdo_vlan_ingress_stacked_rcu(dev)) {
 			return false;
 		}
@@ -7817,14 +7931,17 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 	 * HW-backed table if the FE-VM record was actually installed. */
 	rc = fdo_flow_fe_install(&key, hw_id, egress_dev, f->cookie, fe_token);
 	if (rc) {
+		bool pre_hw_refusal = (rc == -EAGAIN || rc == -EOPNOTSUPP);
 		int rrc = fdo_flow_withdraw_owned(t, (u64)f->cookie, generation,
 						  fe_token, &key,
-						  rc != -EAGAIN,
+						  !pre_hw_refusal,
 						  "REPLACE rollback", NULL);
 
-		fdo_fallback_inc(FDO_FALLBACK_HW_ERROR);
-		fdo_pr_warn("flow_offload: REPLACE rollback cookie=0x%lx fe_flow_insert=%d\n",
-			    f->cookie, rc);
+		if (rc != -EOPNOTSUPP) {
+			fdo_fallback_inc(FDO_FALLBACK_HW_ERROR);
+			fdo_pr_warn("flow_offload: REPLACE rollback cookie=0x%lx fe_flow_insert=%d\n",
+				    f->cookie, rc);
+		}
 		if (rrc && rrc != -ENOENT && rrc != -ESTALE) {
 			fdo_pr_warn("flow_offload: REPLACE rollback remove=%d cookie=0x%lx\n",
 				    rrc, f->cookie);
@@ -9166,7 +9283,7 @@ int fdo_flow_policy_revoke(void)
 	u32 rem_hw, unresolved;
 	bool sweep_identity_lost = false, exhausted, sticky_id_lost;
 	bool concurrent_unresolved;
-	int ft_rc, sweep_rc, wgfp_rc, mc_rc;
+	int ft_rc, sweep_rc, wgfp_rc, mc_rc, natpt_rc = 0;
 
 	mutex_lock(&fdo_policy_revoke_mutex);
 
@@ -9197,6 +9314,9 @@ int fdo_flow_policy_revoke(void)
 	sweep_rc = fdo_flow_policy_sweep_hw(&sweep_identity_lost);
 	wgfp_rc = dpaa_wgfp_policy_revoke();
 	mc_rc = fdo_mc_policy_revoke();
+#ifdef CONFIG_NET_FDO_DEBUG_FS
+	natpt_rc = fdo_natpt_del();
+#endif
 	orphans = fdo_fe_orphan_count_get();
 	hw_cnt = t ? atomic_read(&t->num_hw_backed) : 0;
 	rem_hw = hw_cnt > 0 ? (u32)hw_cnt : 0;
@@ -9211,6 +9331,8 @@ int fdo_flow_policy_revoke(void)
 	unresolved = fdo_u32_sat_add((u32)ft_unresolved, rem_hw);
 	unresolved = fdo_u32_sat_add(unresolved, (u32)orphans);
 	if (ft_rc && !ft_unresolved)
+		unresolved = fdo_u32_sat_add(unresolved, 1);
+	if (natpt_rc)
 		unresolved = fdo_u32_sat_add(unresolved, 1);
 	if (sweep_rc && !rem_hw)
 		unresolved = fdo_u32_sat_add(unresolved, 1);
@@ -9562,7 +9684,11 @@ static int fdo_flow_offload_setup_tc_common(struct net_device *dev,
 				NULL, cleanup);
 		} else {
 			/* Native DPAA callbacks have no provider cleanup hook. */
-			if (!try_module_get(THIS_MODULE)) {
+			if (fdo_flow_policy_admission_fenced()) {
+		rc = -EBUSY;
+		goto unlock_natpt;
+	}
+	if (!try_module_get(THIS_MODULE)) {
 				fdo_flow_block_priv_free(&e->priv);
 				return -ENODEV;
 			}
@@ -9942,24 +10068,29 @@ static void fdo_tc_qdisc_workfn(struct work_struct *work)
 	if (READ_ONCE(fdo_tc_qdisc_stopped))
 		return;
 	fdo_fib_nb_try();
+	if (!fdo_tnl_net_xfrm_allows(&init_net, XFRM_POLICY_OUT))
+		(void)fdo_flow_tunnel_flush();
 
 	rtnl_lock();
 	if (!READ_ONCE(fdo_tc_qdisc_stopped)) {
 		fdo_hw_soft_qdisc_scan(true);
 		for_each_netdev(&init_net, dev) {
-			struct net_device *phys = is_vlan_dev(dev) ?
-						  vlan_dev_real_dev(dev) : dev;
-			bool is_dpaa = phys && !fdo_hw_dev_port(phys, &pid);
-			bool is_br = netif_is_bridge_master(dev) ||
-				     (is_vlan_dev(dev) && phys &&
-				      netif_is_bridge_master(phys));
-			bool is_ppp = (dev->type == ARPHRD_PPP);
-			bool is_tnl = dev->type == ARPHRD_SIT ||
-				      dev->type == ARPHRD_TUNNEL6 ||
-				      (dev->rtnl_link_ops &&
-				       !strcmp(dev->rtnl_link_ops->kind,
-					       "wireguard"));
+			struct net_device *phys = dev;
+			bool is_dpaa, is_br, is_ppp, is_tnl;
 			bool soft, changed;
+
+			while (phys && is_vlan_dev(phys))
+				phys = vlan_dev_real_dev(phys);
+			is_dpaa = phys && !fdo_hw_dev_port(phys, &pid);
+			is_br = netif_is_bridge_master(dev) ||
+				(is_vlan_dev(dev) && phys &&
+				 netif_is_bridge_master(phys));
+			is_ppp = (dev->type == ARPHRD_PPP);
+			is_tnl = dev->type == ARPHRD_SIT ||
+				 dev->type == ARPHRD_TUNNEL6 ||
+				 (dev->rtnl_link_ops &&
+				  !strcmp(dev->rtnl_link_ops->kind,
+					  "wireguard"));
 
 			if (!is_dpaa && !is_br && !is_ppp && !is_tnl)
 				continue;

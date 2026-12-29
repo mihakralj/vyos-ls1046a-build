@@ -57,7 +57,7 @@ subprocess.run(["git", "config", "--get", "merge.mergiraf.driver"],
     bwrap.chmod(0o755)
     result = subprocess.run(
         ["bash", ".github/scripts/patch-rot-sandbox.sh", "/dev/null"],
-        cwd=ROOT, capture_output=True, text=True, timeout=5,
+        cwd=ROOT, capture_output=True, text=True, timeout=5, check=False,
         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
              "RUNNER_TEMP": str(tmp_path), "PATCH_ROT_SCRATCH": str(tmp_path),
              "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
@@ -90,7 +90,7 @@ def test_replacement_block_extracts_to_valid_shell(tmp_path):
     body = ast.literal_eval('"""' + s[i:s.index('"""', i)] + '"""')
     out = tmp_path / "replay.sh"
     out.write_text(body)
-    assert subprocess.run(["bash", "-n", str(out)], capture_output=True).returncode == 0
+    assert subprocess.run(["bash", "-n", str(out)], capture_output=True, check=False).returncode == 0
     assert 'git apply --3way --whitespace=nowarn "$patch"' in body
     assert head in (ROOT / "bin/kernel-replay.sh").read_text()
 
@@ -137,7 +137,7 @@ def test_patch_fallback_fails_closed(tmp_path, case, failed):
     result = subprocess.run(
         ["bash", "-c", _fallback_block() + '\necho "fail=$PATCH_FAIL fallback=$PATCH_FALLBACK_COUNT"'],
         cwd=tree, env={**os.environ, "PATCH_DIR": str(patches), "TMPDIR": str(tmp_path)},
-        capture_output=True, text=True, timeout=30)
+        capture_output=True, text=True, timeout=30, check=False)
     assert result.stdout.splitlines()[-1] == f"fail={int(failed)} fallback={int(not failed)}", result
     if failed:
         assert (tree / "a.c").read_text() == before
@@ -158,7 +158,7 @@ def test_replay_selects_one_vlan_priority_patch(tmp_path, kver, dropped):
     for name in names.values():
         (stage / name).touch()
     result = subprocess.run(["bash", "-e", "-c", block], capture_output=True, text=True,
-                            env={**os.environ, "KVER": kver, "OUT": str(tmp_path)})
+                            env={**os.environ, "KVER": kver, "OUT": str(tmp_path)}, check=False)
     left = {p.name[:3] for p in stage.iterdir()}
     if dropped is None:
         assert result.returncode == 1 and "no validated" in result.stderr

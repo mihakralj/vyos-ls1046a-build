@@ -39,20 +39,20 @@ PCD_C = "drivers/net/ethernet/freescale/fman/fman_pcd.c"
 H_EDITS = [
     (
         "add dscp_pcp_port to struct fman_pcd_fe_flow_action",
-        "\t/* F-350 (W3-1): set INSERT_VLAN_HDR bit 30 (DSCP->PCP MURAM lookup). */\n"
+        ("\t/* F-350 (W3-1): set INSERT_VLAN_HDR bit 30 (DSCP->PCP MURAM lookup). */\n"
         "\tbool dscp_pcp_map;\n"
-        "};\n",
-        "\t/* F-350 (W3-1): set INSERT_VLAN_HDR bit 30 (DSCP->PCP MURAM lookup). */\n"
+        "};\n"),
+        ("\t/* F-350 (W3-1): set INSERT_VLAN_HDR bit 30 (DSCP->PCP MURAM lookup). */\n"
         "\tbool dscp_pcp_map;\n"
         "\t/* F-354 (W3-1): egress hw port id; bit 30 needs the PCP map owner. */\n"
         "\tu8   dscp_pcp_port;\n"
-        "};\n",
+        "};\n"),
     ),
     (
         "declare the DSCP->PCP owner map API",
-        "int fman_pcd_dscp_map_set(struct fman *fm, u8 dscp, u32 fqid);\n"
-        "void fman_pcd_dscp_map_clear_all(struct fman *fm);\n",
-        "int fman_pcd_dscp_map_set(struct fman *fm, u8 dscp, u32 fqid);\n"
+        ("int fman_pcd_dscp_map_set(struct fman *fm, u8 dscp, u32 fqid);\n"
+        "void fman_pcd_dscp_map_clear_all(struct fman *fm);\n"),
+        ("int fman_pcd_dscp_map_set(struct fman *fm, u8 dscp, u32 fqid);\n"
         "void fman_pcd_dscp_map_clear_all(struct fman *fm);\n"
         "\n"
         "/* F-354 (W3-1): FMan-global 8-byte DSCP group -> PCP map read by\n"
@@ -63,7 +63,7 @@ H_EDITS = [
         "int fman_pcd_dscp_pcp_map_set(struct fman *fm, u8 hw_port_id,\n"
         "\t\t\t      const u8 *map, unsigned int n);\n"
         "int fman_pcd_dscp_pcp_map_clear(struct fman *fm, u8 hw_port_id);\n"
-        "int fman_pcd_dscp_pcp_port_state(struct fman *fm, u8 hw_port_id);\n",
+        "int fman_pcd_dscp_pcp_port_state(struct fman *fm, u8 hw_port_id);\n"),
     ),
 ]
 
@@ -71,27 +71,27 @@ C_EDITS = [
     (
         "add the DSCP->PCP shadow and owner to struct fman_pcd",
         "\tu32 fe_dscp_map[64];\t\t  /* F-328: shadow of MURAM dscp_fqid_map */\n",
-        "\tu32 fe_dscp_map[64];\t\t  /* F-328: shadow of MURAM dscp_fqid_map */\n"
+        ("\tu32 fe_dscp_map[64];\t\t  /* F-328: shadow of MURAM dscp_fqid_map */\n"
         "\tu8 fe_pcp_map[8];\t\t  /* F-354: shadow of global dscp_vlanpcp */\n"
         "\tu8 fe_pcp_owner;\t\t  /* F-354: owner hw port id, 0 = none */\n"
         "\tbool fe_pcp_usable;\t\t  /* F-354: map constant per DSCP group */\n"
-        "\tbool fe_pcp_verified;\t\t  /* F-354: MURAM bytes read back */\n",
+        "\tbool fe_pcp_verified;\t\t  /* F-354: MURAM bytes read back */\n"),
     ),
     (
         "define the dscp_vlanpcp map location",
-        "#define FMAN_EHASH_INT_BUF_TOTAL \\\n"
-        "\t(FMAN_EHASH_INT_BUF_POOL_SIZE + FMAN_EHASH_GLOBAL_MEM_SIZE)\n",
-        "#define FMAN_EHASH_INT_BUF_TOTAL \\\n"
+        ("#define FMAN_EHASH_INT_BUF_TOTAL \\\n"
+        "\t(FMAN_EHASH_INT_BUF_POOL_SIZE + FMAN_EHASH_GLOBAL_MEM_SIZE)\n"),
+        ("#define FMAN_EHASH_INT_BUF_TOTAL \\\n"
         "\t(FMAN_EHASH_INT_BUF_POOL_SIZE + FMAN_EHASH_GLOBAL_MEM_SIZE)\n"
         "/* F-354: en_exthash_global_mem starts at global_mem_offset (0x80 << 8)\n"
         " * past the pool; member 0 is dscp_vlanpcp[8] (DSCP >> 3 -> PCP), the\n"
         " * microcode-owned SEC failure counters follow at +8. */\n"
         "#define FMAN_EHASH_PCP_MAP_OFF\t\tFMAN_EHASH_INT_BUF_POOL_SIZE\n"
-        "#define FMAN_EHASH_PCP_MAP_COUNT\t8\n",
+        "#define FMAN_EHASH_PCP_MAP_COUNT\t8\n"),
     ),
     (
         "encode the ehash node template in the live root AD layout",
-        "/*\n"
+        ("/*\n"
         " * Encode the en_exthash_node DDR template in the lf-5.4 native little-endian\n"
         " * bitfield order (first field in the least-significant bits):\n"
         " *   word0: table_base_hi:16 | hash_bytes_offset:2 | rsv:6 | key_size:6 |\n"
@@ -117,8 +117,8 @@ C_EDITS = [
         "\t\t   ((u32)(t->hash_mask_bits & 0xf) << 12) |\n"
         "\t\t   (ibp << 16);\n"
         "\tt->ad[3] = 0;\n"
-        "}\n",
-        "/*\n"
+        "}\n"),
+        ("/*\n"
         " * F-354: encode the en_exthash_node template exactly as the live root AD\n"
         " * is written by fman_pcd_fe_enter_write_vendor_node() and read back from\n"
         " * MURAM on the board (b2400000 f7080000 04c1080f ...), as host-order\n"
@@ -147,12 +147,12 @@ C_EDITS = [
         "\tt->ad[2] = (ibp << 16) | (gmo << 4) |\n"
         "\t\t   (u32)(t->hash_mask_bits & 0xf);\n"
         "\tt->ad[3] = 0;\n"
-        "}\n",
+        "}\n"),
     ),
     (
         "add the DSCP->PCP map helpers before the internal-buffer pool",
         "/* Table teardown cascades to its inserted flow records (defined below). */\n",
-        "/* F-354: compile an 8-group or 64-DSCP map into the 8-byte hardware map.\n"
+        ("/* F-354: compile an 8-group or 64-DSCP map into the 8-byte hardware map.\n"
         " * A 64-entry map that differs inside a group of 8 cannot be represented:\n"
         " * *usable is false and @out is zeroed, so the owner port fails closed. */\n"
         "static int fman_pcd_pcp_map_compile(const u8 *in, unsigned int n, u8 *out,\n"
@@ -259,73 +259,73 @@ C_EDITS = [
         "\t\t   live, live + 8);\n"
         "}\n"
         "\n"
-        "/* Table teardown cascades to its inserted flow records (defined below). */\n",
+        "/* Table teardown cascades to its inserted flow records (defined below). */\n"),
     ),
     (
         "replay the DSCP->PCP shadow when the internal buffer is (re)built",
-        "\t\t\tiowrite32be(pcd->fe_dscp_map[di] & 0x00ffffffU,\n"
+        ("\t\t\tiowrite32be(pcd->fe_dscp_map[di] & 0x00ffffffU,\n"
         "\t\t\t\t    dscp_v + di * 4);\n"
         "\t}\n"
         "\n"
-        "\tpcd->fe_int_buf_raw_off = raw_off;\n",
-        "\t\t\tiowrite32be(pcd->fe_dscp_map[di] & 0x00ffffffU,\n"
+        "\tpcd->fe_int_buf_raw_off = raw_off;\n"),
+        ("\t\t\tiowrite32be(pcd->fe_dscp_map[di] & 0x00ffffffU,\n"
         "\t\t\t\t    dscp_v + di * 4);\n"
         "\t}\n"
         "\t/* F-354: replay the DSCP->PCP owner map; a readback mismatch leaves\n"
         "\t * fe_pcp_verified false so bit-30 flows fail closed. */\n"
         "\tfman_pcd_pcp_map_sync_locked(pcd, v + FMAN_EHASH_PCP_MAP_OFF);\n"
         "\n"
-        "\tpcd->fe_int_buf_raw_off = raw_off;\n",
+        "\tpcd->fe_int_buf_raw_off = raw_off;\n"),
     ),
     (
         "drop DSCP->PCP verification when the internal buffer is freed",
-        "\tpcd->fe_int_buf_raw_size = 0;\n"
-        "\tpcd->fe_int_buf_off = 0;\n",
-        "\tpcd->fe_int_buf_raw_size = 0;\n"
+        ("\tpcd->fe_int_buf_raw_size = 0;\n"
+        "\tpcd->fe_int_buf_off = 0;\n"),
+        ("\tpcd->fe_int_buf_raw_size = 0;\n"
         "\tpcd->fe_int_buf_off = 0;\n"
-        "\tpcd->fe_pcp_verified = false;\t/* F-354: replayed on next get */\n",
+        "\tpcd->fe_pcp_verified = false;\t/* F-354: replayed on next get */\n"),
     ),
     (
         "dump the DSCP->PCP map and SEC bytes in fe_ehash",
-        "\t\t   FMAN_EHASH_GLOBAL_MEM_SIZE);\n"
-        "\tif (list_empty(&pcd->fe_ehash_tables)) {\n",
-        "\t\t   FMAN_EHASH_GLOBAL_MEM_SIZE);\n"
+        ("\t\t   FMAN_EHASH_GLOBAL_MEM_SIZE);\n"
+        "\tif (list_empty(&pcd->fe_ehash_tables)) {\n"),
+        ("\t\t   FMAN_EHASH_GLOBAL_MEM_SIZE);\n"
         "\tfman_pcd_pcp_map_show_locked(s, pcd);\t/* F-354 */\n"
-        "\tif (list_empty(&pcd->fe_ehash_tables)) {\n",
+        "\tif (list_empty(&pcd->fe_ehash_tables)) {\n"),
     ),
     (
         "record bit-30 use per flow",
-        "\tu64 owner_token;\t\t/* F-286: software owner identity */\n"
-        "};\n",
-        "\tu64 owner_token;\t\t/* F-286: software owner identity */\n"
+        ("\tu64 owner_token;\t\t/* F-286: software owner identity */\n"
+        "};\n"),
+        ("\tu64 owner_token;\t\t/* F-286: software owner identity */\n"
         "\tbool dscp_pcp;\t\t\t/* F-354: record has INSERT_VLAN bit 30 */\n"
-        "};\n",
+        "};\n"),
     ),
     (
         "mark flows inserted with INSERT_VLAN bit 30",
-        "\tflow->owner = owner;\n"
-        "\tflow->owner_token = owner_token;\n",
-        "\tflow->owner = owner;\n"
+        ("\tflow->owner = owner;\n"
+        "\tflow->owner_token = owner_token;\n"),
+        ("\tflow->owner = owner;\n"
         "\tflow->owner_token = owner_token;\n"
         "\tflow->dscp_pcp = vlan && (vlan->flags & FMAN_PCD_VLANF_PUSH) &&\n"
-        "\t\t\t vlan->dscp_pcp_map;\t/* F-354 */\n",
+        "\t\t\t vlan->dscp_pcp_map;\t/* F-354 */\n"),
     ),
     (
         "admit dscp_pcp_map only for the verified owner port",
-        "\t\t    _vlan.dscp_pcp_map) {\n"
+        ("\t\t    _vlan.dscp_pcp_map) {\n"
         "\t\t\t/* F-350: unlock fe_lock before returning; dscp_pcp_map\n"
         "\t\t\t * fails closed unless the FMan-global 8-byte DSCP->PCP\n"
-        "\t\t\t * map has a verified owner port. */\n",
-        "\t\t    (_vlan.dscp_pcp_map &&\n"
+        "\t\t\t * map has a verified owner port. */\n"),
+        ("\t\t    (_vlan.dscp_pcp_map &&\n"
         "\t\t     !fman_pcd_pcp_flow_ok_locked(pcd, &_vlan,\n"
         "\t\t\t\t\t\t  action->dscp_pcp_port))) {\n"
         "\t\t\t/* F-350: unlock fe_lock before returning. F-354: bit 30\n"
-        "\t\t\t * needs the verified owner of the FMan-global map. */\n",
+        "\t\t\t * needs the verified owner of the FMan-global map. */\n"),
     ),
     (
         "add the DSCP->PCP owner API and debugfs fe_pcp_map",
         "EXPORT_SYMBOL_GPL(fman_pcd_dscp_map_clear_all);\n",
-        "EXPORT_SYMBOL_GPL(fman_pcd_dscp_map_clear_all);\n"
+        ("EXPORT_SYMBOL_GPL(fman_pcd_dscp_map_clear_all);\n"
         "\n"
         "/* F-354: any live or quarantined record still carrying bit 30? */\n"
         "static bool fman_pcd_pcp_flows_live_locked(struct fman_pcd *pcd)\n"
@@ -514,15 +514,15 @@ C_EDITS = [
         "\t.write\t\t= fman_pcd_pcp_map_dbg_write,\n"
         "\t.llseek\t\t= seq_lseek,\n"
         "\t.release\t= single_release,\n"
-        "};\n",
+        "};\n"),
     ),
     (
         "create debugfs fe_pcp_map next to fe_ehash",
         "\t\t\t\t\t\t    &fman_pcd_ehash_fops);\n",
-        "\t\t\t\t\t\t    &fman_pcd_ehash_fops);\n"
+        ("\t\t\t\t\t\t    &fman_pcd_ehash_fops);\n"
         "\t\t\t\tdebugfs_create_file(\"fe_pcp_map\", 0644,\n"
         "\t\t\t\t\t\t    pcd->debugfs_dir, pcd,\n"
-        "\t\t\t\t\t\t    &fman_pcd_pcp_map_fops);\t/* F-354 */\n",
+        "\t\t\t\t\t\t    &fman_pcd_pcp_map_fops);\t/* F-354 */\n"),
     ),
 ]
 

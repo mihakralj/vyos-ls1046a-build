@@ -258,23 +258,27 @@ static void mlkem_ek_modulus_check(struct kunit *test)
 			mlkem768_encaps_derand(b->ct, b->k, b->ek, b->msg));
 }
 
-/* A tampered ciphertext yields J(z || ct), not an error. */
+/* A tampered ciphertext yields J(z || ct), not an error, across all word lanes. */
 static void mlkem_implicit_rejection(struct kunit *test)
 {
+	static const size_t pos[] = { 0, 1, 2, 3, 4, 5, 6, 7, MLKEM768_CT_SIZE - 1 };
 	struct mlkem_bufs *b = keypair_from_counter(test);
 	struct mlkem_keccak ctx;
+	size_t i;
 
-	KUNIT_ASSERT_EQ(test, 0,
-			mlkem768_encaps_derand(b->ct, b->k, b->ek, b->msg));
-	b->ct[MLKEM768_CT_SIZE - 1] ^= 0x01;
-	KUNIT_ASSERT_EQ(test, 0, mlkem768_decaps(b->kk, b->ct, b->dk));
-	KUNIT_EXPECT_MEMNEQ(test, b->kk, b->k, MLKEM768_SS_SIZE);
+	for (i = 0; i < ARRAY_SIZE(pos); i++) {
+		KUNIT_ASSERT_EQ(test, 0,
+				mlkem768_encaps_derand(b->ct, b->k, b->ek, b->msg));
+		b->ct[pos[i]] ^= (u8)(0x01U << (i & 7));
+		KUNIT_ASSERT_EQ(test, 0, mlkem768_decaps(b->kk, b->ct, b->dk));
+		KUNIT_EXPECT_MEMNEQ(test, b->kk, b->k, MLKEM768_SS_SIZE);
 
-	mlkem_shake256_init(&ctx);
-	mlkem_keccak_absorb(&ctx, b->dk + MLKEM768_DK_SIZE - 32, 32);
-	mlkem_keccak_absorb(&ctx, b->ct, MLKEM768_CT_SIZE);
-	mlkem_keccak_squeeze(&ctx, b->k1, MLKEM768_SS_SIZE);
-	KUNIT_EXPECT_MEMEQ(test, b->kk, b->k1, MLKEM768_SS_SIZE);
+		mlkem_shake256_init(&ctx);
+		mlkem_keccak_absorb(&ctx, b->dk + MLKEM768_DK_SIZE - 32, 32);
+		mlkem_keccak_absorb(&ctx, b->ct, MLKEM768_CT_SIZE);
+		mlkem_keccak_squeeze(&ctx, b->k1, MLKEM768_SS_SIZE);
+		KUNIT_EXPECT_MEMEQ(test, b->kk, b->k1, MLKEM768_SS_SIZE);
+	}
 }
 
 /* FIPS 203 section 7.3: dk whose stored H(ek) mismatches is rejected. */

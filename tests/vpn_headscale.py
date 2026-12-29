@@ -29,10 +29,11 @@ def load_module():
 
 
 @pytest.fixture
-def hs():
+def hs(tmp_path):
     saved = sys.modules.get('vyos')
     module = load_module()
     module.RUN_OWNER_UID = os.getuid()
+    module.POLICY_ROOTS = (tmp_path,)
     yield module
     if saved is None:
         sys.modules.pop('vyos', None)
@@ -107,6 +108,8 @@ def test_validation_rejects_unsafe_or_unstartable_configs(hs, tmp_path):
         ({'server_url': 'https://u:p@hs.example.net'}, 'credentials'),
         ({'server_url': 'https://hs.example.net/sub'}, 'path'),
         ({'listen_address': 'hs.example.net'}, 'IP address'),
+        ({'listen_address': '0.0.0.0'}, 'unspecified'),
+        ({'listen_address': '::'}, 'unspecified'),
         ({'tls': {}}, 'exactly one'),
         ({'tls': {'certificate': 'hs', 'trusted_proxy': ['192.0.2.10']}}, 'exactly one'),
         ({'tls': {'trusted_proxy': ['0.0.0.0/0']}}, '0.0.0.0/0'),
@@ -250,12 +253,50 @@ def test_state_ownership_is_repaired_by_numeric_id(hs, tmp_path, monkeypatch):
     (state / 'db.sqlite').write_text('x')
     os.symlink('/etc/passwd', state / 'link')
     seen = []
-    monkeypatch.setattr(hs.os, 'chown', lambda path, uid, gid: seen.append(('chown', str(path))))
-    monkeypatch.setattr(hs.os, 'lchown', lambda path, uid, gid: seen.append(('lchown', str(path))))
+    monkeypatch.setattr(hs.os, 'fchown', lambda fd, uid, gid: seen.append(('fchown', fd)))
+    monkeypatch.setattr(
+        hs.os, 'chown',
+        lambda path, uid, gid, *, dir_fd=None, follow_symlinks=True:
+            seen.append(('chown', str(path), dir_fd is not None, follow_symlinks)),
+    )
     hs.ensure_state_dir((OWNER[0] + 1, OWNER[1]), state)
-    assert ('chown', str(state)) in seen
-    assert {path for kind, path in seen if kind == 'lchown'} == {
-        str(state / 'sub'), str(state / 'db.sqlite'), str(state / 'link')}
+    assert any(row[0] == 'fchown' for row in seen)
+    chown_rows = [row for row in seen if row[0] == 'chown']
+    assert {row[1] for row in chown_rows} == {'sub', 'db.sqlite', 'link'}
+    assert all(has_fd and follow is False for _, _, has_fd, follow in chown_rows)
+
+
+def test_policy_file_is_confined_to_config_root(hs, tmp_path):
+    cfg = tmp_path / 'config'
+    outside = tmp_path / 'outside'
+    cfg.mkdir()
+    outside.mkdir()
+    hs.POLICY_ROOTS = (cfg,)
+
+    good = cfg / 'policy.hujson'
+    good.write_text('{"acls": []}\n')
+    hs.validate(hs.effective(conf(policy={'file': str(good)})))
+    assert hs.read_policy(hs.effective(conf(policy={'file': str(good)}))) == '{"acls": []}\n'
+
+    secret = outside / 'secret.txt'
+    secret.write_text('{"acls": []}\n')
+    escape = cfg / 'escape.hujson'
+    os.symlink(secret, escape)
+    for sub in ('headscale', 'tailscale'):
+        (cfg / sub).mkdir()
+        (cfg / sub / 'p.hujson').write_text('{"acls": []}\n')
+
+    for bad_path, msg in (
+        (secret, 'reside under /config'),
+        (escape, 'reside under /config'),
+        (cfg / 'headscale/p.hujson', '/config/headscale'),
+        (cfg / 'tailscale/p.hujson', '/config/tailscale'),
+    ):
+        s = hs.effective(conf(policy={'file': str(bad_path)}))
+        with pytest.raises(hs.ConfigError, match=msg):
+            hs.validate(s)
+        with pytest.raises(hs.ConfigError, match=msg):
+            hs.read_policy(s)
 
 
 def test_summaries_never_copy_node_or_identity_keys(hs):
@@ -369,5 +410,5 @@ def test_pinned_binary_refuses_to_start_with_invalid_policy(hs, tmp_path):
     (run_dir / 'config.yaml').write_text(hs.render_config(settings, run_dir, state))
     (run_dir / 'policy.hujson').write_text('{"acls": [')
     result = subprocess.run([binary, '-c', str(run_dir / 'config.yaml'), 'serve'],
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=30, check=False)
     assert result.returncode != 0 and 'policy' in (result.stdout + result.stderr).lower()

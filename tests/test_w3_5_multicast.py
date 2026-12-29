@@ -12,7 +12,6 @@ import socket
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Tuple
 
 import pytest
 
@@ -62,14 +61,14 @@ def group_admit(group_ip: str) -> str:
 
 @dataclass
 class McGroup:
-    key: Tuple[str, str, int]  # (src_or_star, group, iif)
-    listeners: List[Tuple[int, int]] = field(default_factory=list)  # (oif, vid)
+    key: tuple[str, str, int]  # (src_or_star, group, iif)
+    listeners: list[tuple[int, int]] = field(default_factory=list)  # (oif, vid)
     down: set = field(default_factory=set)  # listeners whose port is down
     host: bool = False  # local member: phase 1 keeps the group in software
     iif_down: bool = False
     sync_count: int = 0
 
-    def chain(self) -> List[Tuple[int, int]]:
+    def chain(self) -> list[tuple[int, int]]:
         """Installed replication chain; empty means the group stays in software."""
         if self.iif_down or self.host:
             return []
@@ -80,15 +79,15 @@ class McReplicationTable:
     def __init__(self, max_groups: int = FDO_MC_MAX_GROUPS, max_listeners: int = FDO_MC_MAX_LISTENERS):
         self.max_groups = max_groups
         self.max_listeners = max_listeners
-        self.groups: Dict[Tuple[str, str, int], McGroup] = {}
+        self.groups: dict[tuple[str, str, int], McGroup] = {}
 
-    def _retire(self, grp: McGroup, before: List[Tuple[int, int]]) -> None:
+    def _retire(self, grp: McGroup, before: list[tuple[int, int]]) -> None:
         # Make-before-break: a replaced installed chain needs INV0 SYNC
         # before its listener nodes are freed.
         if before and grp.chain() != before:
             grp.sync_count += 1
 
-    def join(self, key: Tuple[str, str, int], oif: int, vid: int = 0, *, host: bool = False) -> Tuple[int, str]:
+    def join(self, key: tuple[str, str, int], oif: int, vid: int = 0, *, host: bool = False) -> tuple[int, str]:
         reason = group_admit(key[1])
         if reason:
             return -95, reason
@@ -111,7 +110,7 @@ class McReplicationTable:
         grp.listeners.append(member)
         return 0, ""
 
-    def leave(self, key: Tuple[str, str, int], oif: int, vid: int = 0) -> None:
+    def leave(self, key: tuple[str, str, int], oif: int, vid: int = 0) -> None:
         grp = self.groups.get(key)
         if not grp:
             return
@@ -494,7 +493,7 @@ int main(void)
 
 
 def _glue_fn(src: str, name: str) -> str:
-    m = re.search(rf"^(?:static )?(?:unsigned )?\w+ {name}\([^;{{]*\)\n\{{.*?^\}}\n", src, re.M | re.S)
+    m = re.search(rf"^(?:static )?(?:unsigned )?\w+ {name}\([^;{{]*\)\n\{{.*?^\}}\n", src, re.MULTILINE | re.DOTALL)
     assert m, f"{name}() missing from fdo_mc.c"
     return m.group()
 

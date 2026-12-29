@@ -372,6 +372,29 @@ def test_fdo_module_absent_is_unavailable(board_root):
     assert called == []
 
 
+def test_ynl_fdo_info_maps_eperm_to_unavailable(board_root, tmp_path, monkeypatch):
+    mod = _load()
+    fake_lib = tmp_path / "pyynl"
+    (fake_lib / "lib").mkdir(parents=True)
+    (fake_lib / "lib/__init__.py").write_text(
+        "import errno\n"
+        "class FakeNlError(Exception):\n"
+        "    def __init__(self):\n"
+        "        self.error = errno.EPERM\n"
+        "class YnlFamily:\n"
+        "    def __init__(self, *_a):\n"
+        "        pass\n"
+        "    def do(self, *_a):\n"
+        "        raise FakeNlError()\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    reader = mod.ynl_fdo_info("/unused/fdo.yaml", str(fake_lib))
+    doc = mod.collect(root=board_root, runner=_full_runner(), fdo_info=reader)
+    assert doc["sources"]["fdo"]["status"] == "unavailable"
+    assert "CAP_NET_ADMIN" in doc["sources"]["fdo"]["detail"]
+
+
 def test_collector_never_writes_and_runs_only_read_only_commands(board_root, monkeypatch):
     mod = _load()
     real_open = builtins.open

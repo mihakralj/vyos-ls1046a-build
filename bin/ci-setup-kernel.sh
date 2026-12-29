@@ -3345,6 +3345,7 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     python3 "${GITHUB_WORKSPACE}/tests/test_f358_tunnel_insert.py" "$(pwd)" 2>&1
     # F-359: count finished nftables commits (WireGuard receive offload polls it).
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_359.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_f359_nft_commits.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-f332-miss-rss.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_workspace_disarm,fman_arm_table,fman_kg_arm_order 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fe-stats-lock.py" "$(pwd)" 2>&1

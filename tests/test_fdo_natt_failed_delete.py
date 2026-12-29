@@ -1,7 +1,7 @@
 """A NAT-T slot whose delete failed is not shared with the next SA."""
 
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import pytest
 

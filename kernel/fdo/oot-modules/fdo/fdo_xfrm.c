@@ -408,6 +408,8 @@ struct fdo_xfrm_sa {
 	bool in_steered;
 	bool esp_record_live;
 	bool natt_del_failed;		/* still owns natt_in_slot, under fdo_xfrm_esp_lock */
+	bool in_release_deferred;	/* re-queue release work once natt_del_failed settles */
+	bool oh_release_deferred;	/* dev_put + kfree once oh_natt_root->del_failed settles */
 	bool to_cp_retained;		/* unwind failed: never kfree(sa) */
 	u8 family;
 	u8 inner_family;
@@ -1409,11 +1411,19 @@ static void fdo_xfrm_oh_natt_settled_locked(struct fdo_xfrm_oh_natt_root *root)
 		return;
 	root->del_failed = false;
 	list_for_each_entry_safe(s, tmp, &root->sas, oh_natt_node) {
-		if (rcu_access_pointer(s->x))
+		bool release = s->oh_release_deferred;
+
+		if (!release && (rcu_access_pointer(s->x) || s->sec || s->dev))
 			continue;
 		list_del_init(&s->oh_natt_node);
 		s->oh_natt_root = NULL;
+		s->oh_release_deferred = false;
 		root->refcnt--;
+		if (release) {
+			if (s->dev)
+				dev_put(s->dev);
+			kfree(s);
+		}
 	}
 }
 
@@ -1900,6 +1910,10 @@ static int fdo_xfrm_in_natt_del_locked(struct fdo_xfrm_sa *sa)
 			list_del(&root->list);
 			kfree(root);
 		}
+		if (sa->in_release_deferred) {
+			sa->in_release_deferred = false;
+			queue_work(fdo_walk_wq, &sa->work);
+		}
 		rc = 0;
 	} else {
 		sa->natt_del_failed = true;
@@ -2121,9 +2135,17 @@ static void fdo_xfrm_sa_release(struct work_struct *work)
 		/* Step 1: withdraw WAN G4 ESP class record (stop WAN -> TO_SEC). */
 		ret = fdo_xfrm_del_esp_record(sa);
 		if (ret) {
-			fdo_pr_warn("IPsec: WAN ESP record delete failed (%d), retaining SA/tag %u\n",
-				    ret, sa->vlan_tag);
-			return;
+			mutex_lock(&fdo_xfrm_esp_lock);
+			if (sa->natt && sa->natt_del_failed)
+				sa->in_release_deferred = true;
+			else if (sa->natt && !sa->esp_fe_token)
+				ret = 0;
+			mutex_unlock(&fdo_xfrm_esp_lock);
+			if (ret) {
+				fdo_pr_warn("IPsec: WAN ESP record delete failed (%d), retaining SA/tag %u\n",
+					    ret, sa->vlan_tag);
+				return;
+			}
 		}
 		/* Step 2: flush all O/H 0x05 flows (including pending & orphan check). */
 		for (i = 0; (ret = fdo_flow_xfrm_flush_all(false)) && i < 10; i++)
@@ -2179,13 +2201,35 @@ static void fdo_xfrm_sa_release(struct work_struct *work)
 		fdo_pr_warn("IPsec: outbound SEC teardown failed (%d), retaining SA/O/H record\n", ret);
 		return;
 	}
+	sa->sec = NULL;
 	if (sa->out_steered) {
 		msleep(20);
 		synchronize_net();
 		ret = fdo_xfrm_del_oh_esp_record(sa);
 		if (ret) {
-			fdo_pr_warn("IPsec: O/H 0x05 outbound ESP delete failed (%d), retaining SA\n", ret);
-			return;
+			bool settled = false;
+
+			mutex_lock(&fdo_xfrm_esp_lock);
+			if (sa->natt && sa->oh_natt_root) {
+				struct fdo_xfrm_oh_natt_root *root = sa->oh_natt_root;
+
+				if (root->del_failed) {
+					sa->oh_release_deferred = true;
+				} else {
+					list_del_init(&sa->oh_natt_node);
+					sa->oh_natt_root = NULL;
+					if (!--root->refcnt && !root->fe_token) {
+						list_del(&root->list);
+						kfree(root);
+					}
+					settled = true;
+				}
+			}
+			mutex_unlock(&fdo_xfrm_esp_lock);
+			if (!settled) {
+				fdo_pr_warn("IPsec: O/H 0x05 outbound ESP delete failed (%d), retaining SA\n", ret);
+				return;
+			}
 		}
 		if (sa->dev)
 			dev_put(sa->dev);
@@ -2500,7 +2544,7 @@ static void fdo_xfrm_advance_esn(struct xfrm_state *x)
 static void fdo_xfrm_state_update_stats(struct xfrm_state *x)
 {
 	struct fdo_xfrm_sa *sa;
-	bool encap;
+	bool encap, in_steered;
 	u64 seq;
 
 	rcu_read_lock();
@@ -2510,8 +2554,15 @@ static void fdo_xfrm_state_update_stats(struct xfrm_state *x)
 		return;
 	}
 	encap = sa->encap;
+	in_steered = sa->in_steered;
 	seq = caam_esp_sa_seq(sa->sec);
 	rcu_read_unlock();
+
+	/* CPU-submitted inbound SAs (unsteered tunnel and transport mode) run
+	 * xfrm_replay_advance() on completion; writing seq without shifting the
+	 * replay bitmap drops valid packets in xfrm_replay_recheck(). */
+	if (!encap && !in_steered)
+		return;
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(7, 4, 0)
 	if (!spin_trylock_bh(&x->lock))
@@ -2739,9 +2790,18 @@ static int fdo_xfrm_netdev_event(struct notifier_block *nb, unsigned long event,
 					continue;
 				}
 				urc = fdo_xfrm_oh_natt_program_root_locked(root, new_mtu);
-				if (urc)
+				if (urc) {
 					fdo_pr_warn("IPsec: O/H 0x05 NAT-T MTU update to %u failed (%d); CPU path active\n",
 						    new_mtu, urc);
+				} else {
+					list_for_each_entry(sa, &root->sas, oh_natt_node) {
+						if (!rcu_access_pointer(sa->x))
+							continue;
+						spin_lock_bh(&fdo_xfrm_lock);
+						WRITE_ONCE(sa->out_esp_record_live, true);
+						spin_unlock_bh(&fdo_xfrm_lock);
+					}
+				}
 			}
 			mutex_unlock(&fdo_xfrm_esp_lock);
 			(void)fdo_flow_xfrm_flush_outbound();

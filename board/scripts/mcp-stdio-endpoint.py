@@ -98,8 +98,8 @@ def _install_signal_handlers(state):
 
 
 async def _serve():
-    from mcp.server.stdio import stdio_server
     from api.mcp.server import create_mcp_server
+    from mcp.server.stdio import stdio_server
 
     server = create_mcp_server()
     async with stdio_server() as (read_stream, write_stream):

@@ -206,7 +206,7 @@ int fdo_stats_init(void)
 
 void fdo_stats_exit(void)
 {
-	struct fdo_port_stats *st;
+	struct fdo_port_stats *st = NULL;
 	unsigned long idx;
 
 	/* Safe: fdo_flow_offload_exit() unregisters the DPAA offload_stats

@@ -963,7 +963,12 @@ static void esp_trs_input_job_done(struct caam_drv_req *req, u32 status)
 			nexthdr = ip_hdr(skb)->protocol;
 		}
 		if (len >= job.hdr_len && len <= job.out_len) {
+			struct xfrm_offload *xo = xfrm_offload(skb);
+
 			/* transport == network: xfrm{4,6}_transport_input() moves nothing */
+			if (xo)
+				xo->orig_mac_len = skb_mac_header_was_set(skb) ?
+						   skb_mac_header_len(skb) : 0;
 			__skb_trim(skb, len - job.hdr_len);
 			skb_set_transport_header(skb, -(int)job.hdr_len);
 			skb->ip_summed = CHECKSUM_NONE;

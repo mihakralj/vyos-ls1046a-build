@@ -96,12 +96,17 @@ jobs:
         run: |
           mkdir -p work/scan
           gitleaks_ver="8.24.2"
+          gitleaks_sha256="fa0500f6b7e41d28791ebc680f5dd9899cd42b58629218a5f041efa899151a8e"
+          tmp_gl="$(mktemp -d)"
           curl --proto '=https' --tlsv1.2 -fsSL \
             "https://github.com/gitleaks/gitleaks/releases/download/v${gitleaks_ver}/gitleaks_${gitleaks_ver}_linux_x64.tar.gz" \
-            | tar -xz -C /usr/local/bin gitleaks
+            -o "${tmp_gl}/gitleaks.tar.gz"
+          echo "${gitleaks_sha256}  ${tmp_gl}/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "${tmp_gl}/gitleaks.tar.gz" -C /usr/local/bin gitleaks
+          rm -rf "${tmp_gl}"
+          rc=0
           gitleaks detect --no-git --redact --config .gitleaks.toml \
-            --report-format sarif --report-path work/scan/gitleaks.sarif
-          rc=$?
+            --report-format sarif --report-path work/scan/gitleaks.sarif || rc=$?
           if [[ -f work/scan/gitleaks.sarif ]]; then
             # Gitleaks can emit endColumn=0 on multiline matches, which GitHub Code Scanning rejects.
             jq '(.runs[]?.results[]?.locations[]?.physicalLocation?.region? // empty) |= (if (.endColumn? != null and .endColumn < 1) then .endColumn = 1 else . end)' \
@@ -140,20 +145,22 @@ jobs:
           mkdir -p work/scan
           python3 -m venv /tmp/semgrep-venv
           /tmp/semgrep-venv/bin/pip install --quiet --no-deps --require-hashes -r .github/requirements/verify-tools.txt
+          rc=0
           if [[ -n "${SEMGREP_APP_TOKEN}" ]]; then
-            /tmp/semgrep-venv/bin/semgrep ci --sarif --output work/scan/semgrep-ci.sarif
+            /tmp/semgrep-venv/bin/semgrep ci --sarif --output work/scan/semgrep-ci.sarif || rc=$?
           else
             /tmp/semgrep-venv/bin/semgrep scan \
               --config p/github-actions \
               --config p/owasp-top-ten \
               --sarif --output work/scan/semgrep-ci.sarif \
-              --error
+              --error || rc=$?
           fi
           if [[ -f work/scan/semgrep-ci.sarif ]]; then
             jq '.runs[].results |= map(select((.suppressions // []) | length == 0))' \
               work/scan/semgrep-ci.sarif > work/scan/semgrep-ci.sarif.tmp
             mv work/scan/semgrep-ci.sarif.tmp work/scan/semgrep-ci.sarif
           fi
+          exit "$rc"
 
       - name: Upload Semgrep Cloud/Security SARIF
         if: always() && hashFiles('work/scan/semgrep-ci.sarif') != ''

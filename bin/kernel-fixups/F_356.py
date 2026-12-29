@@ -16,8 +16,8 @@ fman.c/h gain read-only FMFP_PSn/FMFP_TSn accessors; fman_port.c/h gain
 fman_port_rx_enabled().
 """
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 MARK = "F-356"
 FMAN_DIR = Path("drivers/net/ethernet/freescale/fman")

@@ -70,9 +70,7 @@ def _explicit_congestion(iperf_args):
                 raise ValueError(f"missing congestion control value in {word!r}")
             chosen = value
         elif word.startswith("-C") and len(word) > 2:
-            value = word[2:]
-            if value.startswith("="):
-                value = value[1:]
+            value = word[2:].removeprefix("=")
             if not value or value.startswith("-"):
                 raise ValueError(f"missing congestion control value in {word!r}")
             chosen = value

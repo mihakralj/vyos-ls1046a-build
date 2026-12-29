@@ -20,7 +20,6 @@ from typing import Any
 from ci_download_artifact import download_artifact
 from ci_release_scan import manifest_vyos_1x_commit, release_scan_passed
 
-
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_KEY = ROOT / "data/vyos-ls1046a.minisign.pub"
 MINISIGN = Path(shutil.which("minisign") or "minisign")
@@ -34,6 +33,7 @@ ASSET_SUFFIXES = (
     ".iso.sha256",
     ".release-manifest.json",
     ".release-manifest.json.minisig",
+    ".spdx.json",
 )
 
 
@@ -170,6 +170,29 @@ def download_exact(
     verify_signature(iso)
     verify_signature(manifest_path)
 
+    spdx_path = artifact_dir / f"{stem}.spdx.json"
+    try:
+        spdx = json.loads(spdx_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"{channel}: SPDX SBOM is unreadable: {exc}") from exc
+    image_pkgs = [
+        pkg for pkg in (spdx.get("packages") if isinstance(spdx, dict) else None) or []
+        if isinstance(pkg, dict) and pkg.get("SPDXID") == "SPDXRef-Image"
+    ]
+    image_checksums = image_pkgs[0].get("checksums") if len(image_pkgs) == 1 else None
+    if (
+        not isinstance(spdx, dict)
+        or spdx.get("spdxVersion") != "SPDX-2.3"
+        or not isinstance(image_checksums, list)
+        or not any(
+            isinstance(c, dict)
+            and c.get("algorithm") == "SHA256"
+            and c.get("checksumValue") == actual_sha
+            for c in image_checksums
+        )
+    ):
+        raise RuntimeError(f"{channel}: SPDX SBOM does not match the reviewed ISO SHA-256")
+
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -275,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         with tempfile.TemporaryDirectory(prefix="release-shadow-") as raw_temp:
             temp = Path(raw_temp)
             for channel in CHANNELS:
-                iso, manifest, scan = download_exact(
+                iso, manifest, _scan = download_exact(
                     repo=args.repo,
                     channel=channel,
                     release_id=release_id,

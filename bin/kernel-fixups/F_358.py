@@ -44,25 +44,25 @@ EDITS = {
         ),
         (
             "\tbool sec_police;\t/* F-344: set OpMask |= 0x04 */\n",
-            "\tbool sec_police;\t/* F-344: set OpMask |= 0x04 */\n"
+            ("\tbool sec_police;\t/* F-344: set OpMask |= 0x04 */\n"
             "\tu8  tnl_type;\t\t/* F-358 (W3-3): 1 = 4o6, 2 = 6o4 */\n"
             "\tu8  tnl_hdr_len;\t/* F-358: 40 (4o6) or 20 (6o4) */\n"
-            "\tu8  tnl_hdr[40];\t/* F-358: outer header template */\n",
+            "\tu8  tnl_hdr[40];\t/* F-358: outer header template */\n"),
             "tunnel fields in struct fman_pcd_vlan_params",
         ),
         (
             "struct fman_pcd_fe_flow_action {\n",
-            "/* F-358 (W3-3): the FE record emitter builds INSERT_L3_HDR (0x44). */\n"
+            ("/* F-358 (W3-3): the FE record emitter builds INSERT_L3_HDR (0x44). */\n"
             "#define FMAN_PCD_FE_TNL_INSERT\t1\n"
             "\n"
-            "struct fman_pcd_fe_flow_action {\n",
+            "struct fman_pcd_fe_flow_action {\n"),
             "FMAN_PCD_FE_TNL_INSERT feature macro",
         ),
     ],
     PCD_C: [
         (
             "\tBUILD_BUG_ON(sizeof(struct fman_ehash_ipsec_preempt_op) != 136);\n",
-            "\t/* F-358 (W3-3): a tunnel encap record is a plain routed L2/TX\n"
+            ("\t/* F-358 (W3-3): a tunnel encap record is a plain routed L2/TX\n"
             "\t * record plus 0x44; refuse every other combination and check the\n"
             "\t * 256 B budget: key, 16 B opcodes, 04/12 prefix, the TTL or\n"
             "\t * worst-case v6 NAT params, 0x44, L2, ENQ and the ctx pointer. */\n"
@@ -91,41 +91,41 @@ EDITS = {
             "\t\tif (tnl_end > 256)\n"
             "\t\t\treturn -E2BIG;\n"
             "\t}\n"
-            "\tBUILD_BUG_ON(sizeof(struct fman_ehash_ipsec_preempt_op) != 136);\n",
+            "\tBUILD_BUG_ON(sizeof(struct fman_ehash_ipsec_preempt_op) != 136);\n"),
             "tunnel validation and record budget",
         ),
         (
-            "\t\t\tif (vlan && (vlan->flags &\n"
+            ("\t\t\tif (vlan && (vlan->flags &\n"
             "\t\t\t\t     (FMAN_PCD_VLANF_POP | FMAN_PCD_VLANF_PUSH |\n"
             "\t\t\t\t      FMAN_PCD_VLANF_PPPOE_STRIP |\n"
             "\t\t\t\t      FMAN_PCD_VLANF_PPPOE_INSERT))) { /* F-260/F-261 */\n"
-            "\t\t\t\tr[opc_off + oi++] = FMAN_EHASH_OPC_UPDATE_ETH_RX_STATS;\n",
-            "\t\t\tif ((vlan && (vlan->flags &\n"
+            "\t\t\t\tr[opc_off + oi++] = FMAN_EHASH_OPC_UPDATE_ETH_RX_STATS;\n"),
+            ("\t\t\tif ((vlan && (vlan->flags &\n"
             "\t\t\t\t     (FMAN_PCD_VLANF_POP | FMAN_PCD_VLANF_PUSH |\n"
             "\t\t\t\t      FMAN_PCD_VLANF_PPPOE_STRIP |\n"
             "\t\t\t\t      FMAN_PCD_VLANF_PPPOE_INSERT))) ||\n"
             "\t\t\t    (vlan && vlan->tnl_type)) { /* F-260/F-261, F-358 */\n"
-            "\t\t\t\tr[opc_off + oi++] = FMAN_EHASH_OPC_UPDATE_ETH_RX_STATS;\n",
+            "\t\t\t\tr[opc_off + oi++] = FMAN_EHASH_OPC_UPDATE_ETH_RX_STATS;\n"),
             "force 04/11 prefix for a tunnel",
         ),
         (
-            "\t\t\tif (vlan && (vlan->flags &\n"
+            ("\t\t\tif (vlan && (vlan->flags &\n"
             "\t\t\t\t     (FMAN_PCD_VLANF_POP | FMAN_PCD_VLANF_PUSH |\n"
             "\t\t\t\t      FMAN_PCD_VLANF_PPPOE_STRIP |\n"
             "\t\t\t\t      FMAN_PCD_VLANF_PPPOE_INSERT))) { /* F-260/F-261 */\n"
-            "\t\t\t\tr[opc_off + oi++] = FMAN_EHASH_OPC_STRIP_ALL_VLAN;\n",
-            "\t\t\tif ((vlan && (vlan->flags &\n"
+            "\t\t\t\tr[opc_off + oi++] = FMAN_EHASH_OPC_STRIP_ALL_VLAN;\n"),
+            ("\t\t\tif ((vlan && (vlan->flags &\n"
             "\t\t\t\t     (FMAN_PCD_VLANF_POP | FMAN_PCD_VLANF_PUSH |\n"
             "\t\t\t\t      FMAN_PCD_VLANF_PPPOE_STRIP |\n"
             "\t\t\t\t      FMAN_PCD_VLANF_PPPOE_INSERT))) ||\n"
             "\t\t\t    (vlan && vlan->tnl_type)) { /* F-260/F-261, F-358 */\n"
-            "\t\t\t\tr[opc_off + oi++] = FMAN_EHASH_OPC_STRIP_ALL_VLAN;\n",
+            "\t\t\t\tr[opc_off + oi++] = FMAN_EHASH_OPC_STRIP_ALL_VLAN;\n"),
             "force 12 prefix for a tunnel",
         ),
         (
-            "\t\t\tif (vlan && (vlan->flags & FMAN_PCD_VLANF_PPPOE_INSERT)) {\n"
-            "\t\t\t\tr[opc_off + oi++] = 0x43;\t/* INSERT_PPPoE_HDR */\n",
-            "\t\t\t/* F-358 (W3-3): vendor create_tunnel_insert_hm(): 0x44\n"
+            ("\t\t\tif (vlan && (vlan->flags & FMAN_PCD_VLANF_PPPOE_INSERT)) {\n"
+            "\t\t\t\tr[opc_off + oi++] = 0x43;\t/* INSERT_PPPoE_HDR */\n"),
+            ("\t\t\t/* F-358 (W3-3): vendor create_tunnel_insert_hm(): 0x44\n"
             "\t\t\t * after TTL/NAT (which act on the inner header), before\n"
             "\t\t\t * the L2 rebuild, which then carries the outer family. */\n"
             "\t\t\tif (vlan && vlan->tnl_type) {\n"
@@ -140,37 +140,37 @@ EDITS = {
             "\t\t\t\tl2_eth_type = vlan->tnl_type == 1 ? 0x86dd : 0x0800;\n"
             "\t\t\t}\n"
             "\t\t\tif (vlan && (vlan->flags & FMAN_PCD_VLANF_PPPOE_INSERT)) {\n"
-            "\t\t\t\tr[opc_off + oi++] = 0x43;\t/* INSERT_PPPoE_HDR */\n",
+            "\t\t\t\tr[opc_off + oi++] = 0x43;\t/* INSERT_PPPoE_HDR */\n"),
             "0x44 emission before PPPoE/VLAN insert",
         ),
         (
-            "\t\t\t\t\tcpu_to_be32(t->pcd->fe_frag_off & 0x00ffffffU);\n"
+            ("\t\t\t\t\tcpu_to_be32(t->pcd->fe_frag_off & 0x00ffffffU);\n"
             "\t\t\t}\n"
-            "\t\t\t/* F-328: vendor create_enque_hm() word2",
-            "\t\t\t\t\tcpu_to_be32(t->pcd->fe_frag_off & 0x00ffffffU);\n"
+            "\t\t\t/* F-328: vendor create_enque_hm() word2"),
+            ("\t\t\t\t\tcpu_to_be32(t->pcd->fe_frag_off & 0x00ffffffU);\n"
             "\t\t\t}\n"
             "\t\t\tif (vlan && vlan->tnl_type)\n"
             "\t\t\t\t*(r + enqueue_off + 2) = vlan->tnl_hdr_len;\t/* F-358 hdr_xpnd_sz */\n"
-            "\t\t\t/* F-328: vendor create_enque_hm() word2",
+            "\t\t\t/* F-328: vendor create_enque_hm() word2"),
             "ENQ hdr_xpnd_sz",
         ),
         (
             "\t\t\t.sec_police = action->sec_police,\t/* F-344 */\n",
-            "\t\t\t.sec_police = action->sec_police,\t/* F-344 */\n"
+            ("\t\t\t.sec_police = action->sec_police,\t/* F-344 */\n"
             "\t\t\t.tnl_type    = action->tnl_type,\t/* F-358 */\n"
-            "\t\t\t.tnl_hdr_len = action->tnl_hdr_len,\t/* F-358 */\n",
+            "\t\t\t.tnl_hdr_len = action->tnl_hdr_len,\t/* F-358 */\n"),
             "thread tunnel fields in fman_pcd_fe_flow_add",
         ),
         (
             "\t\tmemcpy(_nat.sip, action->nat_sip, 16);\n",
-            "\t\tmemcpy(_vlan.tnl_hdr, action->tnl_hdr, sizeof(_vlan.tnl_hdr));\t/* F-358 */\n"
-            "\t\tmemcpy(_nat.sip, action->nat_sip, 16);\n",
+            ("\t\tmemcpy(_vlan.tnl_hdr, action->tnl_hdr, sizeof(_vlan.tnl_hdr));\t/* F-358 */\n"
+            "\t\tmemcpy(_nat.sip, action->nat_sip, 16);\n"),
             "copy tunnel header in fman_pcd_fe_flow_add",
         ),
         (
             "\t\t\t\t\t\t  action->sec_police) ? &_vlan : NULL,\n",
-            "\t\t\t\t\t\t  action->sec_police ||\n"
-            "\t\t\t\t\t\t  action->tnl_type) ? &_vlan : NULL,\n",
+            ("\t\t\t\t\t\t  action->sec_police ||\n"
+            "\t\t\t\t\t\t  action->tnl_type) ? &_vlan : NULL,\n"),
             "pass vlan params for a tunnel",
         ),
     ],

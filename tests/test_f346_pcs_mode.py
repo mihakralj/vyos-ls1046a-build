@@ -1,11 +1,10 @@
 """F-346: writing pcs_1g_autoneg at run time takes effect, in both directions."""
 
 import ast
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import pytest
-
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +33,7 @@ struct fman_mac {
 	struct delayed_work pcs_1g_work;
 	struct phylink_pcs *sgmii_pcs;
 	void *regs;
-	bool pcs_1g_active, pcs_1g_forced, pcs_1g_fixed, pcs_1g_link, pcs_1g_heard;
+	bool pcs_1g_active, pcs_1g_forced, pcs_1g_inband_an, pcs_1g_fixed, pcs_1g_link, pcs_1g_heard;
 	unsigned int pcs_1g_down_ticks, pcs_1g_quiet_ticks;
 	u64 pcs_1g_rx_snap;
 };
@@ -48,21 +47,31 @@ static void schedule_delayed_work(struct delayed_work *w, int d) { (void)w; (voi
 static void cancel_delayed_work_sync(struct delayed_work *w) { (void)w; pending = false; }
 #define PHY_INTERFACE_MODE_SGMII 1
 #define PHY_INTERFACE_MODE_1000BASEX 2
-struct phylink_link_state { int interface; };
+#define MLO_AN_INBAND 1
+#define MLO_AN_FIXED 2
+#define ETHTOOL_LINK_MODE_Autoneg_BIT 0
+static bool phylink_autoneg_inband(unsigned int m) { return m == MLO_AN_INBAND; }
+static bool linkmode_test_bit(int bit, const unsigned long *adv) { return (*adv >> bit) & 1UL; }
+struct phylink_link_state { int interface; unsigned long advertising[1]; };
 static struct phylink_pcs pcs;
-static struct fman_mac mac = { .sgmii_pcs = &pcs, .pcs_1g_active = true };
+static struct fman_mac mac = { .sgmii_pcs = &pcs, .pcs_1g_active = true, .pcs_1g_inband_an = true };
 
 @STEP@
 
 /* The PCS part of memac_mac_config(). */
-static void config(int interface)
+static void config_an(int interface, unsigned int mode, bool adv_an)
 {
-	struct phylink_link_state st = { interface }, *state = &st;
+	struct phylink_link_state st = { interface, { adv_an ? 1UL : 0UL } }, *state = &st;
 	struct fman_mac *memac = &mac;
 	void *regs = memac->regs;
 
 	(void)regs;
 @CONFIG@}
+
+static void config(int interface)
+{
+	config_an(interface, MLO_AN_INBAND, true);
+}
 
 static void step(void)
 {
@@ -121,6 +130,25 @@ int main(void)
 			assert(!hw_fixed && !pending && !mac.pcs_1g_active);
 		}
 	}
+
+	/* Explicit ethtool autoneg off / MLO_AN_FIXED stays fixed in auto mode. */
+	memset(&mac, 0, sizeof(mac));
+	mac.sgmii_pcs = &pcs;
+	pcs_1g_autoneg = 2;
+	config(PHY_INTERFACE_MODE_1000BASEX);
+	assert(!hw_fixed && pending);
+	config_an(PHY_INTERFACE_MODE_1000BASEX, MLO_AN_INBAND, false);
+	assert(hw_fixed && pending);
+	link = true;
+	for (int i = 0; i < 15; i++)
+		step();
+	assert(hw_fixed);	/* 10+ quiet ticks must NOT re-enable Clause-37 AN */
+	link = false;
+	for (int i = 0; i < 10; i++)
+		step();
+	assert(hw_fixed);	/* link drop must NOT re-enable Clause-37 AN */
+	config_an(PHY_INTERFACE_MODE_1000BASEX, MLO_AN_INBAND, true);
+	assert(!hw_fixed && pending);
 	return 0;
 }
 """

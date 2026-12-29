@@ -8,9 +8,8 @@ no register write, no QMan management command and no driver state reset,
 unlike dpaa_get_ethtool_stats(). Spec: specs/frontier-drop-telemetry.md.
 """
 
-from pathlib import Path
 import sys
-
+from pathlib import Path
 
 MARK = "F-353"
 PORT = Path("drivers/net/ethernet/freescale/fman/fman_port.c")
@@ -102,21 +101,21 @@ static ssize_t dpaa_eth_show_counters(struct device *dev,
 EDITS = {
     PORT_H: (
         ("\tu32 tx_unsupp_fmt;\n};\n",
-         "\tu32 tx_unsupp_fmt;\n"
+         ("\tu32 tx_unsupp_fmt;\n"
          "\t/* F-353: FMBM_RSTC/FMBM_TSTC[EN]; counters are frozen while clear */\n"
-         "\tbool rx_stats_en;\n\tbool tx_stats_en;\n};\n",
+         "\tbool rx_stats_en;\n\tbool tx_stats_en;\n};\n"),
          "stats-enable flags in the BMI snapshot"),
     ),
     PORT: (
         ("\t\tout->rx_out_of_buffers = ioread32be(&rx->fmbm_rodc);\n",
-         "\t\tout->rx_out_of_buffers = ioread32be(&rx->fmbm_rodc);\n"
+         ("\t\tout->rx_out_of_buffers = ioread32be(&rx->fmbm_rodc);\n"
          "\t\t/* F-353 */\n"
-         "\t\tout->rx_stats_en = !!(ioread32be(&rx->fmbm_rstc) & FMBM_RSTC_EN);\n",
+         "\t\tout->rx_stats_en = !!(ioread32be(&rx->fmbm_rstc) & FMBM_RSTC_EN);\n"),
          "read FMBM_RSTC[EN]"),
         ("\t\tout->tx_unsupp_fmt = ioread32be(&tx->fmbm_tfufdc);\n",
-         "\t\tout->tx_unsupp_fmt = ioread32be(&tx->fmbm_tfufdc);\n"
+         ("\t\tout->tx_unsupp_fmt = ioread32be(&tx->fmbm_tfufdc);\n"
          "\t\t/* F-353: TSTC[EN] is the same bit 0 as RSTC[EN] */\n"
-         "\t\tout->tx_stats_en = !!(ioread32be(&tx->fmbm_tstc) & FMBM_RSTC_EN);\n",
+         "\t\tout->tx_stats_en = !!(ioread32be(&tx->fmbm_tstc) & FMBM_RSTC_EN);\n"),
          "read FMBM_TSTC[EN]"),
     ),
     SYSFS: (
@@ -124,8 +123,8 @@ EDITS = {
          SHOW + "\nstatic struct device_attribute dpaa_eth_attrs[] = {\n",
          "dpaa_counters show()"),
         ("\t__ATTR(bpids, 0444, dpaa_eth_show_bpids, NULL),\n",
-         "\t__ATTR(bpids, 0444, dpaa_eth_show_bpids, NULL),\n"
-         "\t__ATTR(dpaa_counters, 0444, dpaa_eth_show_counters, NULL),\t/* F-353 */\n",
+         ("\t__ATTR(bpids, 0444, dpaa_eth_show_bpids, NULL),\n"
+         "\t__ATTR(dpaa_counters, 0444, dpaa_eth_show_counters, NULL),\t/* F-353 */\n"),
          "register dpaa_counters"),
     ),
 }

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """T-FR-P2: Backend-neutral dataplane capability and fallback JSON schema (v1).
 
 Implements the contract defined in specs/frontier-backend-capability-schema.md:
@@ -14,8 +13,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
+from typing import Any
 
 SCHEMA_VERSION = 1
 
@@ -74,7 +74,7 @@ REQUIRED_COUNTER_KEYS = (
 
 # FDO YNL get-info fallback counter (kernel/fdo/uapi/fdo.yaml) to canonical P2
 # reason. board/scripts/frontier-telemetry.py carries the same map.
-FDO_FALLBACK_MAP: Dict[str, str] = {
+FDO_FALLBACK_MAP: dict[str, str] = {
     "admission-gate": "packet_gate_warmup",
     "policy-fenced": "policy_bypass",
     "unsupported-proto": "unsupported_feature",
@@ -86,9 +86,9 @@ FDO_FALLBACK_MAP: Dict[str, str] = {
 }
 
 
-def map_fdo_fallback_reasons(raw_counters: Mapping[str, int]) -> Dict[str, int]:
+def map_fdo_fallback_reasons(raw_counters: Mapping[str, int]) -> dict[str, int]:
     """Aggregate FDO-specific fallback counter names into canonical P2 keys."""
-    mapped: Dict[str, int] = {}
+    mapped: dict[str, int] = {}
     for key, val in raw_counters.items():
         if val is None:
             continue
@@ -112,16 +112,16 @@ def build_fdo_port(
     families: Sequence[str] = (),
     driver: str = "fsl_dpa",
     max_offload_mtu: int = 9000,
-    killswitches: Optional[Mapping[str, bool]] = None,
-    counters: Optional[Mapping[str, int]] = None,
-    raw_fallbacks: Optional[Mapping[str, int]] = None,
+    killswitches: Mapping[str, bool] | None = None,
+    counters: Mapping[str, int] | None = None,
+    raw_fallbacks: Mapping[str, int] | None = None,
     vpp_owned: bool = False,
     vpp_running: bool = True,
     caam_live: bool = True,
-    blocked_reason: Optional[str] = None,
-    degraded_reason: Optional[str] = None,
-    active_features: Optional[Iterable[str]] = None,
-) -> Dict[str, Any]:
+    blocked_reason: str | None = None,
+    degraded_reason: str | None = None,
+    active_features: Iterable[str] | None = None,
+) -> dict[str, Any]:
     """Build a single LS1046A FDO port record conforming to schema v1."""
     ks = dict(killswitches or {})
     act = set(active_features or ())
@@ -148,7 +148,7 @@ def build_fdo_port(
     else:
         port_state = "idle"
 
-    def _feat(name: str, supported: bool, ks_key: Optional[str] = None) -> str:
+    def _feat(name: str, supported: bool, ks_key: str | None = None) -> str:
         if not supported:
             return "unsupported"
         if blocked_reason:
@@ -186,7 +186,7 @@ def build_fdo_port(
     norm_counters = {k: int(c_in.get(k, 0)) for k in REQUIRED_COUNTER_KEYS}
     fallbacks = map_fdo_fallback_reasons(raw_fallbacks or {})
 
-    port: Dict[str, Any] = {
+    port: dict[str, Any] = {
         "ifname": ifname,
         "driver": driver,
         "owner": "fdo-dpaa1" if engaged and not blocked_reason else "kernel-sw",
@@ -211,17 +211,17 @@ def build_vpp_port(
     owner: str = "vpp-afxdp",
     families: Sequence[str] = ("ipv4", "ipv6"),
     max_offload_mtu: int = 1766,
-    counters: Optional[Mapping[str, int]] = None,
-    raw_fallbacks: Optional[Mapping[str, int]] = None,
-    degraded_reason: Optional[str] = None,
-) -> Dict[str, Any]:
+    counters: Mapping[str, int] | None = None,
+    raw_fallbacks: Mapping[str, int] | None = None,
+    degraded_reason: str | None = None,
+) -> dict[str, Any]:
     """Build a VPP-owned port record conforming to schema v1."""
     c_in = dict(counters or {})
     norm_counters = {k: int(c_in.get(k, 0)) for k in REQUIRED_COUNTER_KEYS}
     features = {k: "unsupported" for k in CANONICAL_FEATURES}
     features["routed_unicast"] = "active"
     features["vlan_8021q"] = "active"
-    port: Dict[str, Any] = {
+    port: dict[str, Any] = {
         "ifname": ifname,
         "driver": driver,
         "owner": owner,
@@ -243,7 +243,7 @@ def build_kernel_sw_port(
     driver: str = "generic",
     families: Sequence[str] = ("ipv4", "ipv6"),
     max_offload_mtu: int = 1500,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Build a pure Linux kernel software port record (all offload unsupported)."""
     return {
         "ifname": ifname,
@@ -267,12 +267,12 @@ def build_capability_document(
     firmware: str,
     backend_state: str,
     ports: Sequence[Mapping[str, Any]],
-    degraded_reason: Optional[str] = None,
-    flows: Optional[Mapping[str, int]] = None,
-    raw_fallbacks: Optional[Mapping[str, int]] = None,
-) -> Dict[str, Any]:
+    degraded_reason: str | None = None,
+    flows: Mapping[str, int] | None = None,
+    raw_fallbacks: Mapping[str, int] | None = None,
+) -> dict[str, Any]:
     """Assemble a complete T-FR-P2 capability JSON document."""
-    backend: Dict[str, Any] = {
+    backend: dict[str, Any] = {
         "id": backend_id,
         "driver": driver,
         "version": version,
@@ -294,12 +294,12 @@ def build_capability_document(
     }
 
 
-def validate_capability_document(doc: Mapping[str, Any]) -> List[str]:
+def validate_capability_document(doc: Mapping[str, Any]) -> list[str]:
     """Validate a capability document against T-FR-P2 schema v1.
 
     Returns a list of error strings (empty list on PASS).
     """
-    errors: List[str] = []
+    errors: list[str] = []
     if doc.get("schema_version") != SCHEMA_VERSION:
         errors.append(f"schema_version must be {SCHEMA_VERSION}, got {doc.get('schema_version')!r}")
     if not isinstance(doc.get("board_id"), str) or not doc["board_id"]:
@@ -397,7 +397,7 @@ def validate_capability_document(doc: Mapping[str, Any]) -> List[str]:
     return errors
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--validate", type=Path, help="Validate a JSON capability document")
     args = parser.parse_args(argv)

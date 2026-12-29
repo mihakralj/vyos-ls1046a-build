@@ -23,9 +23,9 @@ import os
 import platform
 import subprocess
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional, Sequence
-
+from typing import Any
 
 DEFAULT_PROBE_BIN = "/usr/local/bin/fdo-check"
 DEFAULT_CAAM_PROBE_BIN = "/usr/local/bin/caam-check"
@@ -51,7 +51,7 @@ def _load_capability_module():
         return mod
 
 
-def _fallback_kernel_sw_doc(cap_mod) -> Dict[str, Any]:
+def _fallback_kernel_sw_doc(cap_mod) -> dict[str, Any]:
     return cap_mod.build_capability_document(
         board_id=os.environ.get("FRONTIER_BOARD", "generic"),
         backend_id="kernel-sw",
@@ -69,7 +69,7 @@ def _validate_or_raise(cap_mod, raw: Mapping[str, Any]) -> None:
         raise ValueError("capability schema validation failed: " + "; ".join(errors))
 
 
-def _run_json_probe(probe_bin: str, args: Sequence[str]) -> Dict[str, Any]:
+def _run_json_probe(probe_bin: str, args: Sequence[str]) -> dict[str, Any]:
     exe = Path(probe_bin)
     if not exe.exists():
         raise RuntimeError(f"backend probe not found: {probe_bin}")
@@ -88,7 +88,7 @@ def _run_json_probe(probe_bin: str, args: Sequence[str]) -> Dict[str, Any]:
     return json.loads(proc.stdout)
 
 
-def apply_caam_adapter(doc: Dict[str, Any], caam_status: Mapping[str, Any]) -> Dict[str, Any]:
+def apply_caam_adapter(doc: dict[str, Any], caam_status: Mapping[str, Any]) -> dict[str, Any]:
     """Apply live CAAM availability to IPsec ESP feature states."""
     available = caam_status.get("available")
     if not isinstance(available, bool):
@@ -102,7 +102,7 @@ def apply_caam_adapter(doc: Dict[str, Any], caam_status: Mapping[str, Any]) -> D
     return doc
 
 
-def apply_vpp_adapter(doc: Dict[str, Any], vpp_doc: Mapping[str, Any]) -> Dict[str, Any]:
+def apply_vpp_adapter(doc: dict[str, Any], vpp_doc: Mapping[str, Any]) -> dict[str, Any]:
     """Merge VPP-owned ports into the capability document."""
     vpp_ports = vpp_doc.get("ports")
     if not isinstance(vpp_ports, list):
@@ -115,14 +115,14 @@ def apply_vpp_adapter(doc: Dict[str, Any], vpp_doc: Mapping[str, Any]) -> Dict[s
     return doc
 
 
-def _apply_caam_probe(cap_mod, doc: Dict[str, Any], probe_bin: str) -> None:
+def _apply_caam_probe(cap_mod, doc: dict[str, Any], probe_bin: str) -> None:
     caam_status = _run_json_probe(probe_bin, ("--capability-json",))
     if not isinstance(caam_status, Mapping):
         raise ValueError("CAAM adapter must report a JSON object")
     apply_caam_adapter(doc, caam_status)
 
 
-def _apply_vpp_probe(cap_mod, doc: Dict[str, Any], probe_bin: str) -> None:
+def _apply_vpp_probe(cap_mod, doc: dict[str, Any], probe_bin: str) -> None:
     vpp_doc = _run_json_probe(probe_bin, ("--capability-json",))
     if not isinstance(vpp_doc, Mapping):
         raise ValueError("VPP adapter must report a JSON object")
@@ -134,12 +134,12 @@ def _apply_vpp_probe(cap_mod, doc: Dict[str, Any], probe_bin: str) -> None:
 
 def _apply_adapter_probes(
     cap_mod,
-    doc: Dict[str, Any],
+    doc: dict[str, Any],
     *,
-    caam_probe_bin: Optional[str],
-    vpp_probe_bin: Optional[str],
+    caam_probe_bin: str | None,
+    vpp_probe_bin: str | None,
     soft_adapters: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     adapters = (
         ("CAAM", caam_probe_bin, _apply_caam_probe),
         ("VPP", vpp_probe_bin, _apply_vpp_probe),
@@ -162,12 +162,12 @@ def _apply_adapter_probes(
 def load_capability_document(
     cap_mod,
     *,
-    input_json: Optional[str] = None,
+    input_json: str | None = None,
     probe_cmd: Sequence[str] = (DEFAULT_PROBE_BIN, "--capability-json"),
-    caam_probe_bin: Optional[str] = None,
-    vpp_probe_bin: Optional[str] = None,
+    caam_probe_bin: str | None = None,
+    vpp_probe_bin: str | None = None,
     soft_adapters: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     if input_json:
         in_path = Path(input_json)
         if ".." in in_path.parts:
@@ -296,7 +296,7 @@ def format_capabilities(doc: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Show vendor-neutral dataplane acceleration status."
     )
@@ -316,7 +316,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             vpp_probe_bin=DEFAULT_VPP_PROBE_BIN,
             soft_adapters=True,
         )
-    except Exception as exc:
+    except (OSError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

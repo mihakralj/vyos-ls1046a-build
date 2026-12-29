@@ -119,6 +119,8 @@ jobs:
       contents: read
       actions: read
       security-events: write # upload the pre-compile SARIF
+      id-token: write # Sigstore OIDC identity for candidate ISO/manifest/SBOM provenance attestations
+      attestations: write # store build-provenance attestations on candidate and publish runs
     # Single-image build: there is one ISO. The fdo.ko / VPP dataplanes ship
     # dormant in it and are switched at runtime (set interfaces ethernet ethN
     # offload ipv4|ipv6 / set vpp settings), not selected at build time. The FLAVOR
@@ -150,6 +152,7 @@ jobs:
       kernel_version: ${{ steps.resolve_kernel_version.outputs.kernel_version }}
       kernel_revision: ${{ steps.resolve_kernel_version.outputs.kernel_revision }}
       vyos_build_commit: ${{ steps.resolve_vyos_build_pin.outputs.vyos_build_commit }}
+      vyos_1x_commit: ${{ steps.setup_vyos1x.outputs.vyos_1x_commit }}
 
     steps:
       - name: Verify Hardware
@@ -342,6 +345,7 @@ jobs:
         run: bin/ci-setup-opam.sh
 
       - name: Setup vyos-1x patches
+        id: setup_vyos1x
         env:
           MOK_KEY: ${{ secrets.MOK_KEY }}
           MINISIGN_PRIVATE_KEY: ${{ secrets.MINISIGN_PRIVATE_KEY }}
@@ -530,6 +534,20 @@ jobs:
           KASAN: ${{ inputs.kasan }}
         run: bin/ci-build-iso.sh
 
+      - name: Generate SPDX SBOM
+        env:
+          IMAGE_ISO: ${{ steps.build_iso.outputs.image_iso }}
+          IMAGE_NAME: ${{ steps.build_iso.outputs.image_name }}
+          SBOM_VERSION: ${{ steps.set_env_variables.outputs.candidate_id != '' && format('{0}-frontier', steps.set_env_variables.outputs.candidate_id) || (startsWith(github.ref_name, 'nxp-sdk') && 'nxp-ask' || steps.set_env_variables.outputs.build_version) }}
+        run: |
+          python3 bin/ci-dpkg-sbom.py \
+            --dpkg-status "$IMAGE_NAME.dpkg-status" \
+            --name "$IMAGE_NAME" \
+            --version "$SBOM_VERSION" \
+            --namespace "https://github.com/$GITHUB_REPOSITORY/releases/download/$SBOM_VERSION/$IMAGE_NAME.spdx.json#run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --iso-sha256-file "$IMAGE_ISO.sha256" \
+            --output "$IMAGE_NAME.spdx.json"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ steps.build_iso.outputs.image_name }}
@@ -543,9 +561,18 @@ jobs:
             ${{ steps.build_iso.outputs.image_name }}.packages.txt
             ${{ steps.build_iso.outputs.image_name }}.modules.txt
             ${{ steps.build_iso.outputs.image_name }}.dpkg-status
+            ${{ steps.build_iso.outputs.image_name }}.spdx.json
           retention-days: ${{ steps.set_env_variables.outputs.candidate_id != '' && 90 || 15 }}
           if-no-files-found: error
           compression-level: 0
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ steps.build_iso.outputs.image_iso }}
+            ${{ steps.build_iso.outputs.image_name }}.release-manifest.json
+            ${{ steps.build_iso.outputs.image_name }}.spdx.json
 
   publish:
     needs:
@@ -588,6 +615,7 @@ jobs:
         with:
           repository: vyos/vyos-1x
           path: vyos-1x
+          ref: ${{ needs.build_iso.outputs.vyos_1x_commit }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -621,7 +649,7 @@ jobs:
           repo: "vyos-1x"
           fetchReviewers: false
           fromTag: ${{ steps.commit_ids.outputs.CHANGELOG_COMMIT_VYOS_1X }}
-          toTag: HEAD
+          toTag: ${{ needs.build_iso.outputs.vyos_1x_commit || 'HEAD' }}
           configurationJson: |
             {
               "categories": [{"title": "", "labels": []}],
@@ -928,13 +956,15 @@ jobs:
           IMAGE_NAME: ${{ needs.build_iso.outputs.image_name }}
           RELEASE_TAG: ${{ startsWith(github.ref_name, 'nxp-sdk') && 'nxp-ask' || needs.build_iso.outputs.build_version }}
         run: |
-          python3 bin/ci-dpkg-sbom.py \
-            --dpkg-status "$IMAGE_NAME.dpkg-status" \
-            --name "$IMAGE_NAME" \
-            --version "$RELEASE_TAG" \
-            --namespace "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$IMAGE_NAME.spdx.json#run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --iso-sha256-file "$IMAGE_ISO.sha256" \
-            --output "$IMAGE_NAME.spdx.json"
+          if [[ ! -f "$IMAGE_NAME.spdx.json" ]]; then
+            python3 bin/ci-dpkg-sbom.py \
+              --dpkg-status "$IMAGE_NAME.dpkg-status" \
+              --name "$IMAGE_NAME" \
+              --version "$RELEASE_TAG" \
+              --namespace "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$IMAGE_NAME.spdx.json#run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+              --iso-sha256-file "$IMAGE_ISO.sha256" \
+              --output "$IMAGE_NAME.spdx.json"
+          fi
 
       - name: "Release publishing: attest build provenance"
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

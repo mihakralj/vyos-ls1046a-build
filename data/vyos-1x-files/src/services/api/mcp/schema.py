@@ -1,7 +1,7 @@
 import json
 import logging
 
-from vyos.xml_ref import load_reference, load_op_reference
+from vyos.xml_ref import load_op_reference, load_reference
 
 LOG = logging.getLogger('http_api.mcp.schema')
 
@@ -203,22 +203,23 @@ def project_op_schema(path=None, depth=1):
 
 
 def config_path_valid(path):
-    if not path:
-        return True
-    ref = _get_conf_xml().ref
+    if not isinstance(path, (list, tuple)) or not path:
+        return False
+    if not all(isinstance(p, str) and p for p in path):
+        return False
+    d = _get_conf_xml().ref
     path_copy = list(path)
-    d = ref
     while path_copy:
-        if not isinstance(d, dict) or 'node_data' not in d:
+        if not isinstance(d, dict):
             return False
         key = path_copy.pop(0)
+        d = d.get(key)
+        if not isinstance(d, dict) or 'node_data' not in d:
+            return False
         if _is_tag(d) and path_copy:
             path_copy.pop(0)
-            continue
-        next_d = d.get(key)
-        if next_d is None:
-            return True
-        d = next_d
+        elif _is_leaf_node(d) and path_copy:
+            return len(path_copy) == 1 and not _is_valueless_node(d)
     return True
 
 

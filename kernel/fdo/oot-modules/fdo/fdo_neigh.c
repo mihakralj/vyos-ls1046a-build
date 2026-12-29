@@ -157,7 +157,7 @@ out:
 static void fdo_neigh_cache_commit(int ifindex, u8 l3_proto, const u8 *dst_ip,
 				   const u8 *mac, u64 ev_gen)
 {
-	struct fdo_neigh_cache_entry *e, *fresh;
+	struct fdo_neigh_cache_entry *e = NULL, *fresh;
 	u32 bkt = fdo_neigh_cache_bucket(ifindex, l3_proto, dst_ip);
 
 	spin_lock_bh(&fdo_neigh_cache_lock);
@@ -218,7 +218,7 @@ static void fdo_neigh_cache_commit(int ifindex, u8 l3_proto, const u8 *dst_ip,
 static void fdo_neigh_cache_invalidate(int ifindex, u8 l3_proto,
 				       const u8 *dst_ip)
 {
-	struct fdo_neigh_cache_entry *e;
+	struct fdo_neigh_cache_entry *e = NULL;
 	u32 bkt = fdo_neigh_cache_bucket(ifindex, l3_proto, dst_ip);
 
 	spin_lock_bh(&fdo_neigh_cache_lock);
@@ -237,7 +237,7 @@ static void fdo_neigh_cache_invalidate(int ifindex, u8 l3_proto,
 
 static void fdo_neigh_cache_purge_dev(int ifindex)
 {
-	struct fdo_neigh_cache_entry *e, *tmp;
+	struct fdo_neigh_cache_entry *e = NULL, *tmp = NULL;
 
 	spin_lock_bh(&fdo_neigh_cache_lock);
 	WRITE_ONCE(fdo_neigh_cache_gen, fdo_neigh_cache_gen + 1);
@@ -254,7 +254,7 @@ static void fdo_neigh_cache_purge_dev(int ifindex)
 
 static void fdo_neigh_cache_clear(void)
 {
-	struct fdo_neigh_cache_entry *e, *tmp;
+	struct fdo_neigh_cache_entry *e = NULL, *tmp = NULL;
 
 	spin_lock_bh(&fdo_neigh_cache_lock);
 	WRITE_ONCE(fdo_neigh_cache_gen, fdo_neigh_cache_gen + 1);
@@ -348,7 +348,7 @@ static bool fdo_neigh_ev_coalesce(const struct net_device *dev, u8 l3_proto,
 				  const u8 *dst_ip, unsigned int key_len,
 				  const u8 *mac, u64 cur_gen)
 {
-	struct fdo_neigh_event *ev;
+	struct fdo_neigh_event *ev = NULL;
 
 	list_for_each_entry(ev, &fdo_neigh_ev_list, node) {
 		if (ev->dev != dev || ev->l3_proto != l3_proto ||

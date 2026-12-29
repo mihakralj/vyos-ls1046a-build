@@ -151,7 +151,7 @@ def _run_recover_harness(kernel: Path, work: Path):
 
     return subprocess.run(
         [sys.executable, str(REPO_ROOT / "bin/test-fman-port-recover.py"), str(kernel), str(work)],
-        capture_output=True, text=True, timeout=120,
+        capture_output=True, text=True, timeout=120, check=False,
     )
 
 

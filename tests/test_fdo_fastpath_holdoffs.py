@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
 FDO = ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c"

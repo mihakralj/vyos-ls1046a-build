@@ -14,22 +14,23 @@ Patch-Name: 4036-lib-crypto-mlkem.patch
 Upstream-Status: Inappropriate [Tailscale hybrid handshake in wireguard.ko]
 Risk-Tier: B
 ---
- lib/crypto/Kconfig        | 3 +++
+ lib/crypto/Kconfig        | 4 ++++
  lib/crypto/Makefile       | 3 +++
  lib/crypto/tests/Kconfig  | 9 +++++++++
  lib/crypto/tests/Makefile | 1 +
- 4 files changed, 16 insertions(+)
+ 4 files changed, 17 insertions(+)
 
 diff --git a/lib/crypto/Kconfig b/lib/crypto/Kconfig
-index 2f2edeaf9..28fe41a6c 100644
+index 2f2edeaf9..74d0a1da6 100644
 --- a/lib/crypto/Kconfig
 +++ b/lib/crypto/Kconfig
-@@ -190,6 +190,9 @@ config CRYPTO_LIB_SHA512_ARCH
+@@ -190,6 +190,10 @@ config CRYPTO_LIB_SHA512_ARCH
  config CRYPTO_LIB_SM3
  	tristate
  
 +config CRYPTO_LIB_MLKEM
 +	tristate
++	select CRYPTO_LIB_UTILS
 +
  source "lib/crypto/tests/Kconfig"
  

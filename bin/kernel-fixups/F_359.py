@@ -19,20 +19,33 @@ EDITS = {
     Path("include/net/netns/nftables.h"): [
         (
             "\tu8\t\t\tgencursor;\n",
-            "\tu8\t\t\tgencursor;\n"
-            "\tunsigned int\t\tcommits;\t/* F-359: rulesets fully in use */\n",
+            ("\tu8\t\t\tgencursor;\n"
+            "\tunsigned int\t\tcommits;\t/* F-359: rulesets fully in use */\n"),
             "commit counter",
         ),
     ],
     Path("net/netfilter/nf_tables_api.c"): [
         (
             "\tnft_commit_notify(net, NETLINK_CB(skb).portid);\n",
-            "\t/* F-359: rules, policies and sets are all switched now.  Pairs\n"
+            ("\t/* F-359: rules, policies and sets are all switched now.  Pairs\n"
             "\t * with the smp_load_acquire() in wgfp_ruleset_poll(). */\n"
             "\tsmp_store_release(&net->nft.commits, net->nft.commits + 1);\n"
             "\n"
-            "\tnft_commit_notify(net, NETLINK_CB(skb).portid);\n",
+            "\tnft_commit_notify(net, NETLINK_CB(skb).portid);\n"),
             "count the commit after its last step",
+        ),
+        (
+            ("\t\tif (restart)\n"
+            "\t\t\tgoto again;\n"
+            "\t}\n"
+            "\tnft_gc_seq_end(nft_net, gc_seq);\n"),
+            ("\t\tif (restart)\n"
+            "\t\t\tgoto again;\n"
+            "\t\t/* F-359: an owner-bound table's hooks are gone too. */\n"
+            "\t\tsmp_store_release(&net->nft.commits, net->nft.commits + 1);\n"
+            "\t}\n"
+            "\tnft_gc_seq_end(nft_net, gc_seq);\n"),
+            "count owner-bound table release on NETLINK_URELEASE",
         ),
     ],
 }

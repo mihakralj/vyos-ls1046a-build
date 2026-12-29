@@ -39,61 +39,61 @@ PCS_LYNX_H_EDITS = [
     (
         "declare lynx_pcs 1000basex helpers",
         "void lynx_pcs_destroy(struct phylink_pcs *pcs);\n",
-        "void lynx_pcs_destroy(struct phylink_pcs *pcs);\n"
+        ("void lynx_pcs_destroy(struct phylink_pcs *pcs);\n"
         "/* F-346: 1000BASE-X Clause-37 <-> fixed fallback helpers */\n"
         "int lynx_pcs_set_1000basex_fixed(struct phylink_pcs *pcs, bool fixed);\n"
-        "bool lynx_pcs_read_c22_link(struct phylink_pcs *pcs);\n",
+        "bool lynx_pcs_read_c22_link(struct phylink_pcs *pcs);\n"),
     ),
 ]
 
 PCS_LYNX_C_EDITS = [
     (
         "add force_1000basex_fixed to struct lynx_pcs",
-        "struct lynx_pcs {\n"
+        ("struct lynx_pcs {\n"
         "\tstruct phylink_pcs pcs;\n"
         "\tstruct mdio_device *mdio;\n"
-        "};\n",
-        "struct lynx_pcs {\n"
+        "};\n"),
+        ("struct lynx_pcs {\n"
         "\tstruct phylink_pcs pcs;\n"
         "\tstruct mdio_device *mdio;\n"
         "\tbool force_1000basex_fixed;\t/* F-346 */\n"
-        "};\n",
+        "};\n"),
     ),
     (
         "honor force_1000basex_fixed in lynx_pcs_get_state",
-        "\tstruct lynx_pcs *lynx = phylink_pcs_to_lynx(pcs);\n"
+        ("\tstruct lynx_pcs *lynx = phylink_pcs_to_lynx(pcs);\n"
         "\n"
-        "\tswitch (state->interface) {\n",
-        "\tstruct lynx_pcs *lynx = phylink_pcs_to_lynx(pcs);\n"
+        "\tswitch (state->interface) {\n"),
+        ("\tstruct lynx_pcs *lynx = phylink_pcs_to_lynx(pcs);\n"
         "\n"
         "\tif (state->interface == PHY_INTERFACE_MODE_1000BASEX &&\n"
         "\t    READ_ONCE(lynx->force_1000basex_fixed))\n"
         "\t\tneg_mode = PHYLINK_PCS_NEG_INBAND_DISABLED;\n"
         "\n"
-        "\tswitch (state->interface) {\n",
+        "\tswitch (state->interface) {\n"),
     ),
     (
         "honor force_1000basex_fixed in lynx_pcs_config",
-        "\tstruct lynx_pcs *lynx = phylink_pcs_to_lynx(pcs);\n"
+        ("\tstruct lynx_pcs *lynx = phylink_pcs_to_lynx(pcs);\n"
         "\n"
-        "\tswitch (ifmode) {\n",
-        "\tstruct lynx_pcs *lynx = phylink_pcs_to_lynx(pcs);\n"
+        "\tswitch (ifmode) {\n"),
+        ("\tstruct lynx_pcs *lynx = phylink_pcs_to_lynx(pcs);\n"
         "\n"
         "\tif (ifmode == PHY_INTERFACE_MODE_1000BASEX &&\n"
         "\t    READ_ONCE(lynx->force_1000basex_fixed))\n"
         "\t\tneg_mode = PHYLINK_PCS_NEG_INBAND_DISABLED;\n"
         "\n"
-        "\tswitch (ifmode) {\n",
+        "\tswitch (ifmode) {\n"),
     ),
     (
         "implement lynx_pcs_set_1000basex_fixed and lynx_pcs_read_c22_link",
-        "static void lynx_pcs_an_restart(struct phylink_pcs *pcs)\n"
+        ("static void lynx_pcs_an_restart(struct phylink_pcs *pcs)\n"
         "{\n"
         "\tstruct lynx_pcs *lynx = phylink_pcs_to_lynx(pcs);\n"
         "\n"
         "\tphylink_mii_c22_pcs_an_restart(lynx->mdio);\n"
-        "}\n",
-        "static void lynx_pcs_an_restart(struct phylink_pcs *pcs)\n"
+        "}\n"),
+        ("static void lynx_pcs_an_restart(struct phylink_pcs *pcs)\n"
         "{\n"
         "\tstruct lynx_pcs *lynx = phylink_pcs_to_lynx(pcs);\n"
         "\n"
@@ -135,16 +135,16 @@ PCS_LYNX_C_EDITS = [
         "\t\tbmsr = mdiodev_read(lynx->mdio, MII_BMSR);\n"
         "\treturn bmsr >= 0 && !!(bmsr & BMSR_LSTATUS);\n"
         "}\n"
-        "EXPORT_SYMBOL_GPL(lynx_pcs_read_c22_link);\n",
+        "EXPORT_SYMBOL_GPL(lynx_pcs_read_c22_link);\n"),
     ),
 ]
 
 MEMAC_EDITS = [
     (
         "include moduleparam/workqueue and define pcs_1g_autoneg",
-        "#include <linux/phy/phy.h>\n"
-        "#include <linux/of_mdio.h>\n",
-        "#include <linux/phy/phy.h>\n"
+        ("#include <linux/phy/phy.h>\n"
+        "#include <linux/of_mdio.h>\n"),
+        ("#include <linux/phy/phy.h>\n"
         "#include <linux/of_mdio.h>\n"
         "#include <linux/moduleparam.h>\n"
         "#include <linux/workqueue.h>\n"
@@ -157,14 +157,14 @@ MEMAC_EDITS = [
         "static int pcs_1g_autoneg = 2;\n"
         "module_param(pcs_1g_autoneg, int, 0644);\n"
         "MODULE_PARM_DESC(pcs_1g_autoneg,\n"
-        "\t\t \"1000BASE-X PCS autoneg mode (0=fixed, 1=clause37, 2=auto)\");\n",
+        "\t\t \"1000BASE-X PCS autoneg mode (0=fixed, 1=clause37, 2=auto)\");\n"),
     ),
     (
         "add 1G PCS auto-fallback state fields to struct fman_mac",
-        "\tbool allmulti_enabled;\n"
+        ("\tbool allmulti_enabled;\n"
         "\tbool rgmii_no_half_duplex;\n"
-        "};\n",
-        "\tbool allmulti_enabled;\n"
+        "};\n"),
+        ("\tbool allmulti_enabled;\n"
         "\tbool rgmii_no_half_duplex;\n"
         "\t/* F-346: 1000BASE-X Clause-37 <-> fixed auto-fallback state */\n"
         "\tstruct delayed_work pcs_1g_work;\n"
@@ -175,27 +175,28 @@ MEMAC_EDITS = [
         "\tu8 pcs_1g_down_ticks;\n"
         "\tu8 pcs_1g_quiet_ticks;\n"
         "\tbool pcs_1g_forced;\n"
+        "\tbool pcs_1g_inband_an;\n"
         "\tu64 pcs_1g_rx_snap;\n"
-        "};\n",
+        "};\n"),
     ),
     (
         "stop pcs_1g_work before serdes power-off in memac_disable",
-        "static void memac_disable(struct fman_mac *memac)\n"
+        ("static void memac_disable(struct fman_mac *memac)\n"
         "{\n"
         "\tphy_power_off(memac->serdes);\n"
         "\tphy_exit(memac->serdes);\n"
-        "}\n",
-        "static void memac_disable(struct fman_mac *memac)\n"
+        "}\n"),
+        ("static void memac_disable(struct fman_mac *memac)\n"
         "{\n"
         "\tWRITE_ONCE(memac->pcs_1g_active, false);\n"
         "\tcancel_delayed_work_sync(&memac->pcs_1g_work);\n"
         "\tphy_power_off(memac->serdes);\n"
         "\tphy_exit(memac->serdes);\n"
-        "}\n",
+        "}\n"),
     ),
     (
         "add memac_1g_pcs_auto_step and wire memac_mac_config",
-        "static void memac_mac_config(struct phylink_config *config, unsigned int mode,\n"
+        ("static void memac_mac_config(struct phylink_config *config, unsigned int mode,\n"
         "\t\t\t     const struct phylink_link_state *state)\n"
         "{\n"
         "\tstruct mac_device *mac_dev = fman_config_to_mac(config);\n"
@@ -207,8 +208,8 @@ MEMAC_EDITS = [
         "\tif (phylink_autoneg_inband(mode))\n"
         "\t\ttmp |= IF_MODE_RGMII_AUTO;\n"
         "\tiowrite32be(tmp, &regs->if_mode);\n"
-        "}\n",
-        "static u64 memac_read_rfrm(struct memac_regs __iomem *regs)\n"
+        "}\n"),
+        ("static u64 memac_read_rfrm(struct memac_regs __iomem *regs)\n"
         "{\n"
         "\tu32 hi1, lo, hi2;\n"
         "\n"
@@ -237,6 +238,15 @@ MEMAC_EDITS = [
         "\t\t\tmemac->pcs_1g_forced = true;\n"
         "\t\t\tmemac->pcs_1g_fixed = !mode;\n"
         "\t\t\tlynx_pcs_set_1000basex_fixed(memac->sgmii_pcs, !mode);\n"
+        "\t\t}\n"
+        "\t\tgoto again;\n"
+        "\t}\n"
+        "\t/* Respect explicit ethtool autoneg off / MLO_AN_FIXED in auto mode. */\n"
+        "\tif (!READ_ONCE(memac->pcs_1g_inband_an)) {\n"
+        "\t\tif (memac->pcs_1g_forced || !memac->pcs_1g_fixed) {\n"
+        "\t\t\tmemac->pcs_1g_forced = false;\n"
+        "\t\t\tmemac->pcs_1g_fixed = true;\n"
+        "\t\t\tlynx_pcs_set_1000basex_fixed(memac->sgmii_pcs, true);\n"
         "\t\t}\n"
         "\t\tgoto again;\n"
         "\t}\n"
@@ -302,14 +312,20 @@ MEMAC_EDITS = [
         "\tif (state->interface == PHY_INTERFACE_MODE_1000BASEX &&\n"
         "\t    !IS_ERR_OR_NULL(memac->sgmii_pcs)) {\n"
         "\t\tint an_mode = READ_ONCE(pcs_1g_autoneg);\n"
+        "\t\tbool inband_an = phylink_autoneg_inband(mode) &&\n"
+        "\t\t\t\t linkmode_test_bit(ETHTOOL_LINK_MODE_Autoneg_BIT,\n"
+        "\t\t\t\t\t\t   state->advertising);\n"
+        "\t\tbool inband_changed = READ_ONCE(memac->pcs_1g_inband_an) != inband_an;\n"
         "\n"
+        "\t\tWRITE_ONCE(memac->pcs_1g_inband_an, inband_an);\n"
         "\t\t/* The work runs in every mode, so a later write takes effect. */\n"
-        "\t\tif (an_mode == 0 || an_mode == 1 ||\n"
+        "\t\tif (an_mode == 0 || an_mode == 1 || inband_changed ||\n"
         "\t\t    !READ_ONCE(memac->pcs_1g_active)) {\n"
         "\t\t\tWRITE_ONCE(memac->pcs_1g_active, false);\n"
         "\t\t\tcancel_delayed_work_sync(&memac->pcs_1g_work);\n"
         "\t\t\tmemac->pcs_1g_forced = an_mode == 0 || an_mode == 1;\n"
-        "\t\t\tmemac->pcs_1g_fixed = an_mode == 0;\n"
+        "\t\t\tmemac->pcs_1g_fixed = an_mode == 0 ||\n"
+        "\t\t\t\t\t      (an_mode == 2 && !inband_an);\n"
         "\t\t\tmemac->pcs_1g_link = false;\n"
         "\t\t\tmemac->pcs_1g_heard = false;\n"
         "\t\t\tmemac->pcs_1g_down_ticks = 0;\n"
@@ -326,34 +342,34 @@ MEMAC_EDITS = [
         "\t\tif (!IS_ERR_OR_NULL(memac->sgmii_pcs))\n"
         "\t\t\tlynx_pcs_set_1000basex_fixed(memac->sgmii_pcs, false);\n"
         "\t}\n"
-        "}\n",
+        "}\n"),
     ),
     (
         "cancel pcs_1g_work in memac_free and init in memac_config",
-        "static int memac_free(struct fman_mac *memac)\n"
+        ("static int memac_free(struct fman_mac *memac)\n"
         "{\n"
         "\tfree_init_resources(memac);\n"
         "\n"
-        "\tpcs_put(memac->sgmii_pcs);\n",
-        "static int memac_free(struct fman_mac *memac)\n"
+        "\tpcs_put(memac->sgmii_pcs);\n"),
+        ("static int memac_free(struct fman_mac *memac)\n"
         "{\n"
         "\tWRITE_ONCE(memac->pcs_1g_active, false);\n"
         "\tcancel_delayed_work_sync(&memac->pcs_1g_work);\n"
         "\tfree_init_resources(memac);\n"
         "\n"
-        "\tpcs_put(memac->sgmii_pcs);\n",
+        "\tpcs_put(memac->sgmii_pcs);\n"),
     ),
     (
         "INIT_DELAYED_WORK in memac_config before any memac_free error path",
-        "\tif (!memac)\n"
+        ("\tif (!memac)\n"
         "\t\treturn NULL;\n"
         "\n"
-        "\t/* allocate memory for the m_emac driver parameters data structure */\n",
-        "\tif (!memac)\n"
+        "\t/* allocate memory for the m_emac driver parameters data structure */\n"),
+        ("\tif (!memac)\n"
         "\t\treturn NULL;\n"
         "\tINIT_DELAYED_WORK(&memac->pcs_1g_work, memac_1g_pcs_auto_step);\n"
         "\n"
-        "\t/* allocate memory for the m_emac driver parameters data structure */\n",
+        "\t/* allocate memory for the m_emac driver parameters data structure */\n"),
     ),
 ]
 

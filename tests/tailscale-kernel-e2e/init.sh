@@ -76,9 +76,13 @@ check_ping() { # <name> <from> <to-ip>
 	if ping_ok $2 $3; then result $1 PASS; else result $1 FAIL; fi
 }
 
-ip -n a link show tailscale0 | grep -q 'link/none' && k=ok || k=bad
-ip -n a -d link show tailscale0 | grep -q wireguard && k=$k-ok || k=$k-bad
-[ "$k" = ok-ok ] && result kernel-link PASS || result kernel-link "FAIL($k)"
+if ip -n a link show tailscale0 | grep -q 'link/none'; then k=ok; else k=bad; fi
+if ip -n a -d link show tailscale0 | grep -q wireguard; then k=$k-ok; else k=$k-bad; fi
+if [ "$k" = ok-ok ]; then
+	result kernel-link PASS
+else
+	result kernel-link "FAIL($k)"
+fi
 
 check_ping ping-a-to-b a "$B"
 check_ping ping-b-to-a b "$A"
@@ -90,20 +94,29 @@ peers=$(ip netns exec a wghtest kget tailscale0)
 echo "kernel peers on a:"; echo "$peers"
 np=$(echo "$peers" | grep -c 'hybrid=1$')
 nh=$(echo "$peers" | grep -c 'handshake_sec=[1-9]')
-[ "$np" = 2 ] && [ "$nh" = 2 ] && result kernel-peers-hybrid PASS ||
+if [ "$np" = 2 ] && [ "$nh" = 2 ]; then
+	result kernel-peers-hybrid PASS
+else
 	result kernel-peers-hybrid "FAIL(hybrid=$np handshakes=$nh)"
+fi
 
 ts b status --json > /tmp/b/status.json 2>&1
 grep -c '"Protocol": "wg-v1-ts-pqh-v1"' /tmp/b/status.json > /tmp/b/np
-[ "$(cat /tmp/b/np)" -ge 2 ] && result stock-sees-hybrid PASS ||
+if [ "$(cat /tmp/b/np)" -ge 2 ]; then
+	result stock-sees-hybrid PASS
+else
 	result stock-sees-hybrid "FAIL($(cat /tmp/b/np))"
+fi
 
 ts a status > /tmp/a/status.txt 2>&1
 cat /tmp/a/status.txt
 ts a status --json > /tmp/a/status.json 2>&1
 na=$(grep -c '"Protocol": "wg-v1-ts-pqh-v1"' /tmp/a/status.json)
-[ "$na" -ge 2 ] && result kernel-status-hybrid PASS ||
+if [ "$na" -ge 2 ]; then
+	result kernel-status-hybrid PASS
+else
 	result kernel-status-hybrid "FAIL($na)"
+fi
 
 # DERP: with direct UDP between a and b dropped, traffic must fall back to
 # the embedded DERP and flow through a's loopback relay to the kernel.
@@ -115,8 +128,11 @@ table inet derponly {
 NFT
 if ping_ok b "$A" && ping_ok a "$B"; then
 	ts b status > /tmp/b/derp.txt 2>&1
-	grep -q ' a .*relay "hs"' /tmp/b/derp.txt && result derp-relay PASS ||
+	if grep -q ' a .*relay "hs"' /tmp/b/derp.txt; then
+		result derp-relay PASS
+	else
 		result derp-relay "FAIL($(grep ' a ' /tmp/b/derp.txt))"
+	fi
 else
 	result derp-relay "FAIL(no ping)"
 fi
@@ -126,7 +142,7 @@ ip netns exec b nft delete table inet derponly
 # stock node must re-handshake with a's re-keyed kernel device.
 ts a down >/dev/null 2>&1
 sleep 2
-ip netns exec b ping -q -c 2 -w 4 "$A" >/dev/null 2>&1 && d=leak || d=ok
+if ip netns exec b ping -q -c 2 -w 4 "$A" >/dev/null 2>&1; then d=leak; else d=ok; fi
 ts a up --login-server=http://10.0.0.1:8080 --hostname=a --netfilter-mode=off \
 	--accept-dns=false --timeout=60s >/dev/null 2>&1
 if [ "$d" = ok ] && ping_ok b "$A" && ping_ok a "$C"; then
@@ -247,7 +263,11 @@ ts a down >/dev/null 2>&1
 for p in $(ip netns pids a); do kill "$p" 2>/dev/null; done
 i=0
 while ip -n a link show tailscale0 >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done
-ip -n a link show tailscale0 >/dev/null 2>&1 && result link-cleanup FAIL || result link-cleanup PASS
+if ip -n a link show tailscale0 >/dev/null 2>&1; then
+	result link-cleanup FAIL
+else
+	result link-cleanup PASS
+fi
 
 if dmesg | grep -E -q 'BUG:|WARNING:|circular locking|sleeping function|possible recursive'; then
 	dmesg | grep -E -A20 'BUG:|WARNING:|circular locking|sleeping function|possible recursive'

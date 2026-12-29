@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Fault-test the generated fman_pcd_port_recover() (W4-2) on the host."""
 
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS = ROOT / "tests/dut/fman_port_recover.c"
@@ -25,12 +25,12 @@ def run(kernel: Path, work: Path) -> int:
     build = subprocess.run(
         ["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
          "-Wno-unused-function", "-I", str(work), str(HARNESS), "-o", str(binary)],
-        capture_output=True, text=True,
+        capture_output=True, text=True, check=False,
     )
     if build.returncode:
         sys.stderr.write(build.stderr)
         return build.returncode
-    return subprocess.run([str(binary)], timeout=30).returncode
+    return subprocess.run([str(binary)], timeout=30, check=False).returncode
 
 
 def main() -> None:

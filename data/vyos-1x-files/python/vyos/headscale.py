@@ -19,6 +19,7 @@ import json
 import os
 import pwd
 import re
+import stat
 import subprocess
 import tempfile
 import time
@@ -37,6 +38,8 @@ POLICY_NAME = 'policy.hujson'
 TLS_CERT_NAME = 'tls.crt'
 TLS_KEY_NAME = 'tls.key'
 STATE_DIR = Path('/config/headscale')
+POLICY_ROOTS = (Path('/config'), Path('/opt/vyatta/etc/config'))
+POLICY_DENY_SUBDIRS = ('headscale', 'tailscale')
 SOCKET = '/run/headscale/headscale.sock'
 RUN_OWNER_UID = 0
 GRPC_LISTEN = '127.0.0.1:50443'
@@ -116,7 +119,38 @@ def _safe_base_domain(server_host, base_domain):
                           'MagicDNS would make the control and DERP server unreachable')
 
 
-def validate(settings, policy_path=Path):
+def _resolve_policy_path(raw_path, policy_path=Path, policy_roots=None):
+    candidate = policy_path(raw_path)
+    if not candidate.is_absolute():
+        raise ConfigError('Headscale policy file must be an absolute path')
+    try:
+        resolved = candidate.resolve(strict=True)
+    except OSError as error:
+        raise ConfigError(f"Headscale policy file '{candidate}' does not exist") from error
+    roots = []
+    for root in (POLICY_ROOTS if policy_roots is None else policy_roots):
+        try:
+            roots.append(Path(root).resolve(strict=False))
+        except OSError:
+            continue
+    allowed_root = next(
+        (root for root in roots if resolved != root and resolved.is_relative_to(root)),
+        None,
+    )
+    if allowed_root is None:
+        raise ConfigError('Headscale policy file must reside under /config')
+    for subdir in POLICY_DENY_SUBDIRS:
+        denied = (allowed_root / subdir).resolve(strict=False)
+        if resolved == denied or resolved.is_relative_to(denied):
+            raise ConfigError(f'Headscale policy file must not reside in /config/{subdir}')
+    if not resolved.is_file():
+        raise ConfigError(f"Headscale policy file '{candidate}' does not exist")
+    if resolved.stat().st_size > POLICY_MAX_BYTES:
+        raise ConfigError('Headscale policy file is larger than 1 MiB')
+    return resolved
+
+
+def validate(settings, policy_path=Path, policy_roots=None):
     if settings is None or settings['disable']:
         return
     if not settings['server_url']:
@@ -125,9 +159,11 @@ def validate(settings, policy_path=Path):
     if not settings['listen_address']:
         raise ConfigError('Headscale listen-address is required')
     try:
-        ipaddress.ip_address(settings['listen_address'])
+        listen_ip = ipaddress.ip_address(settings['listen_address'])
     except ValueError as error:
         raise ConfigError('Headscale listen-address must be an IP address') from error
+    if listen_ip.is_unspecified:
+        raise ConfigError('Headscale listen-address must not be unspecified (0.0.0.0 or ::)')
     if not 1 <= settings['port'] <= 65535:
         raise ConfigError('Headscale port must be between 1 and 65535')
 
@@ -171,25 +207,45 @@ def validate(settings, policy_path=Path):
         raise ConfigError('Headscale DERP stun-port must be between 1 and 65535')
 
     if settings['policy_file']:
-        path = policy_path(settings['policy_file'])
-        if not path.is_absolute():
-            raise ConfigError('Headscale policy file must be an absolute path')
-        if not path.is_file():
-            raise ConfigError(f"Headscale policy file '{path}' does not exist")
-        if path.stat().st_size > POLICY_MAX_BYTES:
-            raise ConfigError('Headscale policy file is larger than 1 MiB')
+        _resolve_policy_path(settings['policy_file'], policy_path=policy_path,
+                             policy_roots=policy_roots)
 
 
-def read_policy(settings):
+def read_policy(settings, policy_roots=None):
     if not settings['policy_file']:
         return DEFAULT_POLICY
+    resolved = _resolve_policy_path(settings['policy_file'], policy_roots=policy_roots)
     try:
-        text = Path(settings['policy_file']).read_text(encoding='utf-8')
+        fd = os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, 'r', encoding='utf-8') as handle:
+            text = handle.read(POLICY_MAX_BYTES + 1)
     except (OSError, UnicodeDecodeError) as error:
         raise ConfigError(f'Cannot read Headscale policy file: {error}') from error
+    if len(text.encode('utf-8')) > POLICY_MAX_BYTES:
+        raise ConfigError('Headscale policy file is larger than 1 MiB')
     if not text.strip():
         raise ConfigError('Headscale policy file is empty; an empty policy allows all traffic')
     return text
+
+
+def tls_material(settings, pki):
+    if not settings or not settings['tls_certificate']:
+        return None
+    from vyos.pki import (
+        encode_certificate,
+        find_chain,
+        load_certificate,
+        wrap_private_key,
+    )
+
+    cert = (pki or {}).get('certificate', {}).get(settings['tls_certificate'])
+    if not cert or 'certificate' not in cert or 'key' not in cert.get('private', {}):
+        raise ConfigError('Headscale TLS certificate material is missing')
+    cas = {load_certificate(ca['certificate']) for ca in (pki or {}).get('ca', {}).values()
+           if 'certificate' in ca}
+    chain = find_chain(load_certificate(cert['certificate']), cas)
+    return {'cert': '\n'.join(encode_certificate(c) for c in chain),
+            'key': wrap_private_key(cert['private']['key']) + '\n'}
 
 
 def _host_port(address, port):
@@ -273,26 +329,41 @@ def _write_atomic(path, text, mode, owner):
         raise
 
 
-def _private_dir(path, owner, mode):
+def _open_private_dir(path, owner, mode):
     path.mkdir(mode=mode, parents=True, exist_ok=True)
-    if path.is_symlink() or not path.is_dir():
-        raise ConfigError(f'{path} must be a directory')
-    info = path.stat()
-    if (info.st_uid, info.st_gid) != owner:
-        os.chown(path, *owner)
-    if info.st_mode & 0o7777 != mode:
-        os.chmod(path, mode)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as error:
+        raise ConfigError(f'{path} must be a directory') from error
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise ConfigError(f'{path} must be a directory')
+        if (info.st_uid, info.st_gid) != owner:
+            os.fchown(fd, *owner)
+        if info.st_mode & 0o7777 != mode:
+            os.fchmod(fd, mode)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _private_dir(path, owner, mode):
+    os.close(_open_private_dir(path, owner, mode))
 
 
 def ensure_state_dir(owner, path=STATE_DIR):
-    """Own state by the numeric headscale UID, which can differ after an image copy."""
-    _private_dir(path, owner, 0o700)
-    for root, dirs, files in os.walk(path):
-        for name in dirs + files:
-            entry = os.path.join(root, name)
-            info = os.lstat(entry)
-            if (info.st_uid, info.st_gid) != owner:
-                os.lchown(entry, *owner)
+    """Own state by the numeric headscale UID without following symlinks."""
+    top_fd = _open_private_dir(path, owner, 0o700)
+    try:
+        for _root, dirs, files, dir_fd in os.fwalk('.', dir_fd=top_fd, follow_symlinks=False):
+            for name in dirs + files:
+                info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                if (info.st_uid, info.st_gid) != owner:
+                    os.chown(name, owner[0], owner[1], dir_fd=dir_fd, follow_symlinks=False)
+    finally:
+        os.close(top_fd)
 
 
 def _read(path):

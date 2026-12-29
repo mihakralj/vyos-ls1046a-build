@@ -1,10 +1,9 @@
 """Exercise the VLAN lookup and PCP admission code without a dataplane."""
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 import pytest
-
 from _c_coverage import run_harness, source_fragment
 
 pytestmark = pytest.mark.host
@@ -264,7 +263,7 @@ def test_vlan_lookup_actions_and_qos_map_homogeneity(tmp_path):
     uapi = (FDO / "include/uapi/linux/fdo/fdo.h").read_text()
     defines = re.findall(
         r"^#define[ \t]+FDO_(?:(?:ACT|NATF|FLOW_L3|VLANF)_\w+)[ \t]+[^\n]+",
-        header + "\n" + uapi, re.M,
+        header + "\n" + uapi, re.MULTILINE,
     )
     intent_start = header.index("enum fdo_action_type {")
     intent_end = header.index("\n}\n", header.index("static inline int fdo_intent_add_vlan(")) + 3

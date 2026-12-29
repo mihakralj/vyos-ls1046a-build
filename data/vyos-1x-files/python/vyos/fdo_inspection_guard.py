@@ -129,7 +129,7 @@ def get_software_uppers(family, ethernet, topology, ports):
     )
 
 
-def get_offloaded_ifaces(ethernet=None, firewall=None):
+def get_offloaded_ifaces(ethernet=None, firewall=None, bridges=None):
     """Collect interfaces with active FDO hardware offload or flowtables.
 
     Returns `(hw_ifaces, ft_ifaces_by_family)`:
@@ -152,7 +152,7 @@ def get_offloaded_ifaces(ethernet=None, firewall=None):
         is_hw = ft_conf.get('offload') == 'hardware'
         label = f'flowtable "{ft_name}" ({"hardware" if is_hw else "software"})'
         for ifname in _normalize_list(ft_conf.get('interface')):
-            user_ft_ifaces.add(ifname)
+            user_ft_ifaces.update(resolve_base_ifaces(ifname, bridges))
             for fam in ('ipv4', 'ipv6'):
                 ft_by_fam[fam].setdefault(ifname, []).append(label)
             if is_hw:
@@ -184,7 +184,7 @@ def find_suricata_offload_conflicts(suricata, ethernet=None, firewall=None, brid
     if not monitored:
         return []
 
-    hw_sources, _ = get_offloaded_ifaces(ethernet, firewall)
+    hw_sources, _ = get_offloaded_ifaces(ethernet, firewall, bridges=bridges)
     if not hw_sources:
         return []
 
@@ -299,7 +299,7 @@ def find_queue_offload_conflicts(firewall, ethernet=None, bridges=None):
     if not firewall or not isinstance(firewall, dict):
         return []
 
-    _, ft_by_fam = get_offloaded_ifaces(ethernet, firewall)
+    _, ft_by_fam = get_offloaded_ifaces(ethernet, firewall, bridges=bridges)
     iface_groups = (firewall.get('group') or {}).get('interface_group') or {}
     conflicts = []
 
@@ -433,7 +433,7 @@ def find_netflow_offload_conflicts(flow_config, ethernet=None, firewall=None, br
     nf_ifaces = _normalize_list((flow_config.get('netflow') or {}).get('interface'))
     if not nf_ifaces:
         return []
-    hw_sources, ft_by_fam = get_offloaded_ifaces(ethernet, firewall)
+    hw_sources, ft_by_fam = get_offloaded_ifaces(ethernet, firewall, bridges=bridges)
     all_sources = {}
     for ifname, srcs in hw_sources.items():
         all_sources.setdefault(ifname, []).extend(srcs)

@@ -1,6 +1,7 @@
 import hmac
 
-from fastapi import Request, HTTPException, status
+from fastapi import HTTPException, Request, status
+
 from ..session import SessionState
 
 
@@ -16,10 +17,21 @@ def check_auth(key_list, key):
 
 
 def _bearer_identity(request, token):
-    from ..rest.libs.token_auth import verify_token
     from ..graphql.libs.token_auth import get_user_context
+    from ..rest.libs import token_auth as rest_token_auth
 
-    return verify_token(token) or get_user_context(request).get('user')
+    key_id = rest_token_auth.verify_token(token)
+    if key_id is not None:
+        valid_ids = {k.get('id') for k in (SessionState().keys or [])
+                     if isinstance(k, dict)}
+        if key_id in valid_ids:
+            return key_id
+    verify_oidc = getattr(rest_token_auth, 'verify_oidc_token', None)
+    if verify_oidc is not None:
+        oidc_sub = verify_oidc(token)
+        if oidc_sub:
+            return oidc_sub
+    return get_user_context(request).get('user')
 
 
 async def mcp_auth(request: Request):
@@ -33,7 +45,7 @@ async def mcp_auth(request: Request):
     if scheme.lower() == 'bearer' and token:
         try:
             identity = _bearer_identity(request, token)
-        except Exception:
+        except Exception:  # noqa: BLE001
             identity = None
     else:
         api_key = request.headers.get('apikey')

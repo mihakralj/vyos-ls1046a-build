@@ -15,8 +15,8 @@ Risk-Tier: B
 ---
  include/net/xfrm.h     |  19 ++++++
  net/xfrm/xfrm_policy.c | 130 +++++++++++++++++++++++++++++++++++++++++
- net/xfrm/xfrm_user.c   |   4 +-
- 3 files changed, 152 insertions(+), 1 deletion(-)
+ net/xfrm/xfrm_user.c   |   8 ++-
+ 3 files changed, 155 insertions(+), 2 deletions(-)
 
 diff --git a/include/net/xfrm.h b/include/net/xfrm.h
 index 07d2e1e54..6d86e7c66 100644
@@ -56,14 +56,14 @@ index 07d2e1e54..6d86e7c66 100644
  {
  }
 diff --git a/net/xfrm/xfrm_policy.c b/net/xfrm/xfrm_policy.c
-index da3639124..7ed4b25de 100644
+index da3639124..7a3c82c70 100644
 --- a/net/xfrm/xfrm_policy.c
 +++ b/net/xfrm/xfrm_policy.c
 @@ -2329,6 +2329,8 @@ static void __xfrm_policy_link(struct xfrm_policy *pol, int dir)
  
  	list_add(&pol->walk.all, &net->xfrm.policy_all);
  	WRITE_ONCE(net->xfrm.policy_count[dir], net->xfrm.policy_count[dir] + 1);
-+	if (dir == XFRM_POLICY_FWD)
++	if (dir == XFRM_POLICY_FWD || dir == XFRM_POLICY_OUT)
 +		xfrm_fwd_policy_changed();
  	xfrm_pol_hold(pol);
  }
@@ -72,7 +72,7 @@ index da3639124..7ed4b25de 100644
  
  	list_del_init(&pol->walk.all);
  	WRITE_ONCE(net->xfrm.policy_count[dir], net->xfrm.policy_count[dir] - 1);
-+	if (dir == XFRM_POLICY_FWD)
++	if (dir == XFRM_POLICY_FWD || dir == XFRM_POLICY_OUT)
 +		xfrm_fwd_policy_changed();
  
  	return pol;
@@ -81,7 +81,7 @@ index da3639124..7ed4b25de 100644
  	err = xfrm_policy_migrate(pol, m, num_migrate, extack);
  	if (err < 0)
  		goto restore_state;
-+	if (dir == XFRM_POLICY_FWD)
++	if (dir == XFRM_POLICY_FWD || dir == XFRM_POLICY_OUT)
 +		xfrm_fwd_policy_changed();
  
  	/* Stage 4 - delete old state(s) */
@@ -215,10 +215,10 @@ index da3639124..7ed4b25de 100644
 +EXPORT_SYMBOL_GPL(xfrm_flowtable_fwd_check);
 +#endif
 diff --git a/net/xfrm/xfrm_user.c b/net/xfrm/xfrm_user.c
-index 2646ac6e7..ff4942630 100644
+index 2646ac6e7..990a18131 100644
 --- a/net/xfrm/xfrm_user.c
 +++ b/net/xfrm/xfrm_user.c
-@@ -2502,8 +2502,10 @@ static int xfrm_set_default(struct sk_buff *skb, struct nlmsghdr *nlh,
+@@ -2502,11 +2502,15 @@ static int xfrm_set_default(struct sk_buff *skb, struct nlmsghdr *nlh,
  	if (xfrm_userpolicy_is_valid(up->in))
  		WRITE_ONCE(net->xfrm.policy_default[XFRM_POLICY_IN], up->in);
  
@@ -228,5 +228,11 @@ index 2646ac6e7..ff4942630 100644
 +		xfrm_fwd_policy_changed();
 +	}
  
- 	if (xfrm_userpolicy_is_valid(up->out))
+-	if (xfrm_userpolicy_is_valid(up->out))
++	if (xfrm_userpolicy_is_valid(up->out)) {
  		WRITE_ONCE(net->xfrm.policy_default[XFRM_POLICY_OUT], up->out);
++		xfrm_fwd_policy_changed();
++	}
+ 
+ 	rt_genid_bump_all(net);
+ 

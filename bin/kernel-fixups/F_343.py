@@ -301,7 +301,7 @@ int fman_pcd_fe_natt_add(struct fman *fm, u8 hw_port_id, u8 table_idx,
 \tint err;
 
 \tBUILD_BUG_ON(FMAN_PCD_FE_NATT_MAX_SPI != FMAN_EHASH_NATT_MAX_SPI);
-\tif (!fm || !key || !key_size || !sec_fqid || !slot_out ||
+\tif (!fm || !key || !key_size || !spi || !sec_fqid || !slot_out ||
 \t    !owner_token || hw_port_id < 0x08 ||
 \t    table_idx > FMAN_PCD_FE_MAX_CLASSES ||
 \t    (owner & FMAN_PCD_FE_OWNER_MASK) == FMAN_PCD_FE_OWNER_DEBUGFS)
@@ -376,6 +376,11 @@ int fman_pcd_fe_natt_add(struct fman *fm, u8 hw_port_id, u8 table_idx,
 \t\t}
 \t\top = (struct fman_ehash_ipsec_preempt_op *)(r + param_off);
 \t\tmask = be16_to_cpu(op->natt_arr_mask);
+\t\tfor (slot = 0; slot < FMAN_PCD_FE_NATT_MAX_SPI; slot++)
+\t\t\tif (op->spi_param[slot].spi == spi) {
+\t\t\t\tmutex_unlock(&pcd->fe_lock);
+\t\t\t\treturn -EEXIST;
+\t\t\t}
 \t\t/* Only a completed delete clears the SPI: a slot whose delete
 \t\t * failed still belongs to the SA that will retry it. */
 \t\tfor (slot = 0; slot < FMAN_PCD_FE_NATT_MAX_SPI; slot++)

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Host gate for F-353 (passive dpaa per-cause drop counters in sysfs).
 
   - CLI gate against an already-staged tree: ``python3 tests/test_f353_dpaa_counters.py <kernel-tree>``
@@ -55,7 +54,7 @@ def check_generated_sources(root: Path) -> None:
     assert "iowrite" not in getter
 
     show = _body(sysfs, "static ssize_t dpaa_eth_show_counters(struct device *dev,")
-    code = re.sub(r"/\*.*?\*/", "", show, flags=re.S)
+    code = re.sub(r"/\*.*?\*/", "", show, flags=re.DOTALL)
     # Passive: no register write, no QMan command, no driver state reset.
     for banned in ("iowrite", "qman_", "cgr_data", "congested", "memset(&priv",
                    "spin_lock", "mutex_lock"):
@@ -87,14 +86,20 @@ def _load_fixup():
     return mod
 
 
-def test_fixup_generates_passive_sysfs_export(tmp_path):
+def _stage(tmp_path: Path) -> None:
     from test_f344_sec_policer import _base_tree
 
     base = _base_tree()
+    if any("F-353" in (base / rel).read_text() for rel in FILES):
+        pytest.skip("base tree already has F-353; CLI gate verifies assembled tree")
     for rel in FILES:
         target = tmp_path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text((base / rel).read_text())
+
+
+def test_fixup_generates_passive_sysfs_export(tmp_path):
+    _stage(tmp_path)
     fixup = _load_fixup()
     fixup.apply(tmp_path)
     first = {rel: (tmp_path / rel).read_text() for rel in FILES}
@@ -104,13 +109,7 @@ def test_fixup_generates_passive_sysfs_export(tmp_path):
 
 
 def test_fixup_refuses_partial_application(tmp_path):
-    from test_f344_sec_policer import _base_tree
-
-    base = _base_tree()
-    for rel in FILES:
-        target = tmp_path / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text((base / rel).read_text())
+    _stage(tmp_path)
     hdr = tmp_path / FILES[1]
     hdr.write_text(hdr.read_text() + "\n/* F-353 */\n")
     with pytest.raises(ValueError, match="partial"):

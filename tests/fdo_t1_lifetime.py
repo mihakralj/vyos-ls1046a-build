@@ -1,7 +1,8 @@
 """Host regression tests for Priority 2 (T1b/T1f) and Priority 3 (P3.4/WGFP revoke) in fdo.ko."""
 
-from pathlib import Path
 import re
+from pathlib import Path
+
 import pytest
 
 pytestmark = pytest.mark.host

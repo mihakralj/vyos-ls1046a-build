@@ -3,9 +3,9 @@
 import copy
 import importlib
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -200,8 +200,8 @@ def test_wg_tcp_parser_uses_the_same_guarded_window(tmp_path, direction):
     path.write_text(json.dumps(data))
     result = subprocess.run(
         ["bash", "-c",
-         f'HERE="{root / "bin"}"\nSTEADY_FROM=2 DUR=8 STREAMS=2 MODE=tcp\n'
-         f'{parser}\nparse "$1" "$2"\n', "test", str(path), direction],
+         (f'HERE="{root / "bin"}"\nSTEADY_FROM=2 DUR=8 STREAMS=2 MODE=tcp\n'
+         f'{parser}\nparse "$1" "$2"\n'), "test", str(path), direction],
         capture_output=True, text=True, check=False,
     )
     assert result.returncode == 0, result.stderr

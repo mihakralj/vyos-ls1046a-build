@@ -108,7 +108,7 @@ def test_ethernet_checks_the_queue_guard_before_arming():
 
 # ── T-OA-A4 & T-OA-B2: Post-ISO manifest & handler-to-backend auditor ────────
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _trixie() -> Path:
     """A workspace whose versions.lock is on the trixie channel, which pins
     and version-checks its own packages; rolling checks neither."""
@@ -508,7 +508,7 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
     for label, fname in required.items():
         _build_dummy_deb(pkg_dir / fname, label)
 
-    ok = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True)
+    ok = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, check=False)
     assert ok.returncode == 0, ok.stdout + ok.stderr
 
     # Negative test: removing ANY single required artifact fails and names it
@@ -517,7 +517,7 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
         backup = tmp_path / f"bak-{fname}"
         target.rename(backup)
         try:
-            bad = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True)
+            bad = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, check=False)
             assert bad.returncode != 0, f"Gate unexpectedly passed without {label}"
             assert label in (bad.stdout + bad.stderr), f"Gate error did not name {label}"
         finally:
@@ -538,11 +538,11 @@ def test_required_package_gate_on_rolling_refuses_trixie_builds(tmp_path):
                   "vyos-http-api-tools_2.9+mcp1_arm64.deb"):
         _build_dummy_deb(pkg_dir / fname, fname.split("_")[0])
     env = {**os.environ, "RELEASE_CHANNEL": "rolling"}
-    ok = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, env=env)
+    ok = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, env=env, check=False)
     assert ok.returncode == 0, ok.stdout + ok.stderr
 
     _build_dummy_deb(pkg_dir / "squid_7.8-1+vyos0_arm64.deb", "squid")
-    bad = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, env=env)
+    bad = subprocess.run(["bash", str(script), str(pkg_dir)], capture_output=True, text=True, env=env, check=False)
     assert bad.returncode != 0 and "squid_7.8-1+vyos0_arm64.deb" in bad.stdout + bad.stderr
 
 
@@ -561,7 +561,7 @@ def test_vyos1x_setup_restores_isolated_nose2_and_keeps_completeness_deps():
 @pytest.mark.parametrize("broken_patch", [False, True])
 def test_vyos1x_hook_patches_files_before_packaging_adjustments(tmp_path, broken_patch):
     source = (REPO_ROOT / "bin/ci-setup-vyos1x.sh").read_text(encoding="utf-8")
-    hook = re.search(r"^pre_build_hook = '''\n(.*?)\n'''$", source, re.M | re.S)
+    hook = re.search(r"^pre_build_hook = '''\n(.*?)\n'''$", source, re.MULTILINE | re.DOTALL)
     assert hook
     # Do not remove the runner's shared cache when executing the hook in a test.
     script = "\n".join(line for line in hook[1].splitlines()
@@ -595,7 +595,7 @@ def test_vyos1x_hook_patches_files_before_packaging_adjustments(tmp_path, broken
 
     if broken_patch:
         (staging / "vyos-1x-010-broken.patch").write_text("not a patch\n", encoding="utf-8")
-    result = subprocess.run(["bash", "-c", script], cwd=upstream, capture_output=True, text=True)
+    result = subprocess.run(["bash", "-c", script], cwd=upstream, capture_output=True, text=True, check=False)
     if broken_patch:
         assert result.returncode != 0
         assert "::error::vyos-1x-010-broken.patch" in result.stderr
@@ -616,7 +616,7 @@ def test_vyos1x_hook_patches_files_before_packaging_adjustments(tmp_path, broken
 
 def test_vyos_build_pin_is_declared_and_consumed_by_auto_build():
     lock = (REPO_ROOT / "versions.lock").read_text(encoding="utf-8")
-    m = re.search(r'^: "\$\{VYOS_BUILD_COMMIT:=([0-9a-f]{40})\}"', lock, re.M)
+    m = re.search(r'^: "\$\{VYOS_BUILD_COMMIT:=([0-9a-f]{40})\}"', lock, re.MULTILINE)
     assert m, "versions.lock must pin VYOS_BUILD_COMMIT to a 40-hex commit SHA"
 
     wf = (REPO_ROOT / ".github/workflows/auto-build.yml").read_text(encoding="utf-8")
@@ -667,7 +667,7 @@ gh() {
            "RELEASE_NOTES": "notes.md", "RELEASE_TITLE": "Release title", "RELEASE_TAG": "tag",
            "RELEASE_LATEST": latest, "RELEASE_PRERELEASE": "false", "GITHUB_REPOSITORY": "owner/repo"}
     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", stub + step["run"]],
-                            cwd=tmp_path, env=env, text=True, capture_output=True, timeout=5)
+                            cwd=tmp_path, env=env, text=True, capture_output=True, timeout=5, check=False)
     assert (result.returncode == 0) == (mode in {"create", "rerun"}), result.stderr
     log = tmp_path / "gh-args"
     args = [line.rstrip("\0").split("\0") for line in log.read_text().splitlines()] if log.exists() else []
@@ -747,15 +747,15 @@ def test_strongswan_starter_not_shipped():
     # strongswan-starter's unit runs /usr/lib/ipsec/charon, which ships in the excluded strongswan-charon;
     # VyOS runs charon-systemd + swanctl, so the starter only adds a unit that fails at boot.
     ss = (REPO_ROOT / "bin/ci-build-strongswan.sh").read_text(encoding="utf-8")
-    assert re.search(r"^\s+strongswan-starter\s*$", ss, re.M) is None
+    assert re.search(r"^\s+strongswan-starter\s*$", ss, re.MULTILINE) is None
     pick = (REPO_ROOT / "bin/ci-pick-packages.sh").read_text(encoding="utf-8")
-    assert re.search(r"^\s+strongswan-starter\s*$", pick, re.M)
+    assert re.search(r"^\s+strongswan-starter\s*$", pick, re.MULTILINE)
 
 
 def test_ci_review_invariants_strongswan_nose2_and_manifest_age(monkeypatch):
     # Fix #1: strongswan-charon conflicts with charon-systemd in packages.chroot
     ss = (REPO_ROOT / "bin/ci-build-strongswan.sh").read_text(encoding="utf-8")
-    assert re.search(r"^\s+strongswan-charon\s*$", ss, re.M) is None
+    assert re.search(r"^\s+strongswan-charon\s*$", ss, re.MULTILINE) is None
     assert "sed -i '/ systemd-dev/d;" in ss
     pick = (REPO_ROOT / "bin/ci-pick-packages.sh").read_text(encoding="utf-8")
     assert "strongswan-charon" in pick

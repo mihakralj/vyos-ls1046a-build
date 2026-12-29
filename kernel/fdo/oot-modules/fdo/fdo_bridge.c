@@ -457,8 +457,10 @@ static bool fdo_bridge_dev_offloaded(struct net_device *dev, u8 fam)
 	u8 port;
 
 	ASSERT_RTNL();
-	if (is_vlan_dev(dev))
+	while (dev && is_vlan_dev(dev))
 		dev = vlan_dev_real_dev(dev);
+	if (!dev)
+		return false;
 	if (!netif_is_bridge_master(dev) && !netif_is_bond_master(dev))
 		return !fdo_hw_dev_port(dev, &port) &&
 		       (fdo_hw_port_family_mask(port) & fam);
@@ -685,6 +687,9 @@ static bool fdo_bridge_flow_ok(int br_ifindex, int in_ifindex, int out_ifindex,
 		rcu_read_lock();
 		v = __vlan_find_dev_deep_rcu(in, htons(ETH_P_8021Q),
 					     tci & VLAN_VID_MASK);
+		if (!v)
+			v = __vlan_find_dev_deep_rcu(in, htons(ETH_P_8021AD),
+						     tci & VLAN_VID_MASK);
 		vif = v && vlan_dev_real_dev(v) == in;
 		rcu_read_unlock();
 	}

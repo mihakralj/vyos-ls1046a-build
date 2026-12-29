@@ -230,6 +230,7 @@ def check_generated_sources(root: Path) -> None:
     legacy = add_key.index("} else if (l2_dst && l2_src && eth_type) {")
     assert natpt_branch < legacy
     assert "FMAN_EHASH_FLOW_KEY_OFF + ALIGN(FMAN_EHASH_FLOW_KEY_MAX, sizeof(u32))" in add_key
+    assert "((vlan && vlan->natpt_dir) ? 0x1000 : 0x3000)" in add_key
 
     flow_add = _body(pcd, "int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,")
     check = flow_add.index("if (action->natpt_dir &&")
@@ -306,6 +307,8 @@ def _stage(tmp_path: Path) -> Path:
     from test_f344_sec_policer import _base_tree
 
     base = _base_tree()
+    if "F-357" in (base / PCD_C).read_text():
+        pytest.skip("base tree already has F-357; CLI gate verifies assembled tree")
     for rel in FILES:
         target = tmp_path / rel
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -114,12 +114,14 @@ def validate_channel(
     checksum = artifact_dir / f"{stem}.iso.sha256"
     manifest_path = artifact_dir / f"{stem}.release-manifest.json"
     manifest_sig = artifact_dir / f"{stem}.release-manifest.json.minisig"
+    spdx_path = artifact_dir / f"{stem}.spdx.json"
     for path, label in (
         (iso, f"{channel} ISO"),
         (iso_sig, f"{channel} ISO signature"),
         (checksum, f"{channel} ISO checksum"),
         (manifest_path, f"{channel} release manifest"),
         (manifest_sig, f"{channel} manifest signature"),
+        (spdx_path, f"{channel} SPDX SBOM"),
         (qualification_path, f"{channel} qualification record"),
         (scan_report_path, f"{channel} assembled-source scan report"),
     ):
@@ -129,6 +131,25 @@ def validate_channel(
         return None
 
     iso_sha = sha256_file(iso)
+    if spdx_path.is_file() and not spdx_path.is_symlink():
+        spdx = read_json(spdx_path, f"{channel} SPDX SBOM", errors)
+        if spdx is not None:
+            image_pkgs = [
+                pkg for pkg in (spdx.get("packages") or [])
+                if isinstance(pkg, dict) and pkg.get("SPDXID") == "SPDXRef-Image"
+            ]
+            checksums = image_pkgs[0].get("checksums") if len(image_pkgs) == 1 else None
+            if (
+                spdx.get("spdxVersion") != "SPDX-2.3"
+                or not isinstance(checksums, list)
+                or not any(
+                    isinstance(c, dict)
+                    and c.get("algorithm") == "SHA256"
+                    and c.get("checksumValue") == iso_sha
+                    for c in checksums
+                )
+            ):
+                errors.append(f"{channel} SPDX SBOM does not record matching ISO SHA-256")
     if checksum.is_file() and not checksum.is_symlink():
         try:
             checksum_text = checksum.read_text(encoding="ascii").strip()

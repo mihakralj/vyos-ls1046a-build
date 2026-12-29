@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Host gate for F-344 (W1-6f SEC packet-mode policer & 0x05 PREEMPT_POLICE_PKT).
 
 Supports both:
@@ -310,15 +309,15 @@ def check_plcr_behavior(root: Path, tmp_path: Path) -> None:
     m_hdr_plcr = re.search(
         r"#define FMAN_PCD_PLCR_SEC_PROFILE_ID.*?^struct fman_pcd_plcr_hw_profile \{.*?\};",
         hdr,
-        re.M | re.S,
+        re.MULTILINE | re.DOTALL,
     )
     assert m_hdr_plcr, "missing F-344 struct fman_pcd_plcr_hw_profile in fman_pcd.h"
 
     body_start = plcr.index("#define FMAN_PLCR_BLOCK_OFFSET")
     body = plcr[body_start:]
     # Stop before update_next_nia / read_nias or keep read_counters while dropping EXPORT_SYMBOL_GPL.
-    body = re.sub(r"^EXPORT_SYMBOL_GPL\(.*?\);\n", "", body, flags=re.M)
-    body = re.sub(r"^static DEFINE_SPINLOCK\(plcr_hw_lock\);\n", "", body, flags=re.M)
+    body = re.sub(r"^EXPORT_SYMBOL_GPL\(.*?\);\n", "", body, flags=re.MULTILINE)
+    body = re.sub(r"^static DEFINE_SPINLOCK\(plcr_hw_lock\);\n", "", body, flags=re.MULTILINE)
 
     c_code = f"""
 #include <assert.h>
@@ -639,13 +638,13 @@ def check_pcd_0x05_emit(root: Path, tmp_path: Path) -> None:
     m_val = re.search(
         r"/\* F-342 \(W1-6a\): validate IPsec.*?(?=\n\t/\*\n\t \* F-219)",
         pcd,
-        re.S,
+        re.DOTALL,
     )
     assert m_val, "missing F-342..F-344 validation block in fman_pcd.c"
     m_seal = re.search(
         r"if \(pre_off\) \{.*?(?=\n\t+/\* F-328:)",
         pcd,
-        re.S,
+        re.DOTALL,
     )
     assert m_seal, "missing PREEMPTIVE_CHECKS seal block in fman_pcd.c"
 

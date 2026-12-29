@@ -12,9 +12,8 @@ frees its chain. Encoders: include/linux/fsl/fman_pcd_mc.h.
 Spec: specs/w3-5-multicast-replicate-spec.md.
 """
 
-from pathlib import Path
 import sys
-
+from pathlib import Path
 
 MARK = "F-355"
 PCD = Path("drivers/net/ethernet/freescale/fman/fman_pcd.c")
@@ -245,16 +244,16 @@ int fman_pcd_fe_mc_root_add(struct fman *fm, u8 hw_port_id, const u8 *key,
 \t\tgoto out;
 \t}
 \tlist_add(&flow->node, &t->flows);
-\tif (old_cu) {
-\t\tif (fman_pcd_ehash_sync(t, &extc)) {
+\tif (fman_pcd_ehash_sync(t, &extc)) {
+\t\tehash_insert_sync_timeouts++;
+\t\tif (old_cu)
 \t\t\tlist_add_tail(&old_cu->quarantine_node,
 \t\t\t\t      &t->quarantined_cu);
-\t\t\tt->poisoned = true;
-\t\t\tpr_warn_ratelimited("fman_pcd: F-355 mc root insert SYNC failed (fmfp_extc=0x%08x): bucket %u generation quarantined\\n",
-\t\t\t\t\t    extc, index);
-\t\t} else {
-\t\t\tfman_pcd_ehash_cu_free(t, old_cu);
-\t\t}
+\t\tt->poisoned = true;
+\t\tpr_warn_ratelimited("fman_pcd: F-355 mc root insert SYNC failed (fmfp_extc=0x%08x): bucket %u generation quarantined\\n",
+\t\t\t\t    extc, index);
+\t} else if (old_cu) {
+\t\tfman_pcd_ehash_cu_free(t, old_cu);
 \t}
 out:
 \tmutex_unlock(&pcd->fe_lock);
@@ -331,7 +330,7 @@ EXPORT_SYMBOL_GPL(fman_pcd_fe_mc_root_update);
 
 """
 
-OWNER_TOKEN = "\tu64 owner_token;\t\t/* F-286: software owner identity */\n"
+F286_OWNER_ANCHOR = "\tu64 owner_token;\t\t/* F-286: software owner identity */\n"
 F354_FLOW_TAIL = "\tbool dscp_pcp;\t\t\t/* F-354: record has INSERT_VLAN bit 30 */\n"
 FREE_FLOW = "dma_pool_free(t->rec_pool, flow->record, flow->record_dma);"
 FREE_X = "dma_pool_free(t->rec_pool, x->record, x->record_dma);"
@@ -339,17 +338,17 @@ FREE_X = "dma_pool_free(t->rec_pool, x->record, x->record_dma);"
 # (old, new, label, expected anchor count)
 EDITS = (
     ("#include <linux/fsl/fman_pcd.h>\n",
-     "#include <linux/fsl/fman_pcd.h>\n"
-     "#include <linux/fsl/fman_pcd_mc.h>\t/* F-355 */\n",
+     ("#include <linux/fsl/fman_pcd.h>\n"
+     "#include <linux/fsl/fman_pcd_mc.h>\t/* F-355 */\n"),
      "include the multicast record encoders", 1),
     ("\tstruct list_head quarantined_flows;\n\tbool poisoned;",
-     "\tstruct list_head quarantined_flows;\n"
+     ("\tstruct list_head quarantined_flows;\n"
      "\tstruct list_head quarantined_mc;\t/* F-355: chains awaiting a SYNC */\n"
-     "\tbool poisoned;",
+     "\tbool poisoned;"),
      "quarantined_mc list", 1),
     ("\tINIT_LIST_HEAD(&t->quarantined_flows);\n",
-     "\tINIT_LIST_HEAD(&t->quarantined_flows);\n"
-     "\tINIT_LIST_HEAD(&t->quarantined_mc);\t/* F-355 */\n",
+     ("\tINIT_LIST_HEAD(&t->quarantined_flows);\n"
+     "\tINIT_LIST_HEAD(&t->quarantined_mc);\t/* F-355 */\n"),
      "init quarantined_mc", 1),
     ("\tu64 owner_token;\t\t/* F-286: software owner identity */\n};\n",
      "\tu64 owner_token;\t\t/* F-286: software owner identity */\n"
@@ -363,14 +362,14 @@ EDITS = (
      "\tfman_pcd_mc_chain_release(x->mc);\t/* F-355 */\n\t" + FREE_X + "\n",
      "free a deleted root's chain", 1),
     ("\tt->poisoned = false;\n\tehash_poison_clears++;\t/* F-288 */\n\treturn 0;\n",
-     "\tfman_pcd_mc_quarantine_free(t);\t/* F-355 */\n"
-     "\tt->poisoned = false;\n\tehash_poison_clears++;\t/* F-288 */\n\treturn 0;\n",
+     ("\tfman_pcd_mc_quarantine_free(t);\t/* F-355 */\n"
+     "\tt->poisoned = false;\n\tehash_poison_clears++;\t/* F-288 */\n\treturn 0;\n"),
      "recover frees quarantined chains", 1),
-    ("\tif (t->poisoned)\n\t\tehash_poison_clears++;\t/* F-288 */\n"
-     "\tt->poisoned = false;\n\tt->draining = false;\n",
-     "\tfman_pcd_mc_quarantine_free(t);\t/* F-355 */\n"
+    (("\tif (t->poisoned)\n\t\tehash_poison_clears++;\t/* F-288 */\n"
+     "\tt->poisoned = false;\n\tt->draining = false;\n"),
+     ("\tfman_pcd_mc_quarantine_free(t);\t/* F-355 */\n"
      "\tif (t->poisoned)\n\t\tehash_poison_clears++;\t/* F-288 */\n"
-     "\tt->poisoned = false;\n\tt->draining = false;\n",
+     "\tt->poisoned = false;\n\tt->draining = false;\n"),
      "drain frees quarantined chains", 1),
     ("\nint fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,\n",
      "\n" + API.lstrip("\n") + "int fman_pcd_fe_flow_add(struct fman *fm, u8 hw_port_id,\n",
@@ -394,10 +393,10 @@ def apply(root: Path) -> None:
         print(f"### {MARK}: already applied")
         return
     for old, new, label, count in EDITS:
-        if F354_FLOW_TAIL in text and old.startswith(OWNER_TOKEN + "};"):
+        if F354_FLOW_TAIL in text and old.startswith(F286_OWNER_ANCHOR + "};"):
             # F-354 runs first in CI and appends dscp_pcp after owner_token.
-            old = old.replace(OWNER_TOKEN, OWNER_TOKEN + F354_FLOW_TAIL, 1)
-            new = new.replace(OWNER_TOKEN, OWNER_TOKEN + F354_FLOW_TAIL, 1)
+            old = old.replace(F286_OWNER_ANCHOR, F286_OWNER_ANCHOR + F354_FLOW_TAIL, 1)
+            new = new.replace(F286_OWNER_ANCHOR, F286_OWNER_ANCHOR + F354_FLOW_TAIL, 1)
         text = replace_counted(text, old, new, f"{PCD.name}: {label}", count)
     path.write_text(text)
     print(f"### {MARK}: multicast replication roots and member chains applied")

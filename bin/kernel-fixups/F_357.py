@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """F-357 (X2): NATPT_4to6 (0x51) / NATPT_6to4 (0x52) one-flow probe record.
 
 Adds opt-in fields to struct fman_pcd_fe_flow_action and struct
@@ -41,7 +40,7 @@ NATPT_FIELDS = (
 H_EDITS = [
     (
         "#define FMAN_PCD_FE_ROUTED_KEY_SIZE 50\n",
-        "#define FMAN_PCD_FE_ROUTED_KEY_SIZE 50\n"
+        ("#define FMAN_PCD_FE_ROUTED_KEY_SIZE 50\n"
         "/* F-357 (X2): NATPT probe record (opcodes 04 11 51|52 41 01). The word\n"
         " * holds flags in [26:24] (24 = TTL/hop limit from the replaced header,\n"
         " * 25 = 6to4 TOS copy, 26 = 6to4 template ID), the template length in\n"
@@ -51,13 +50,13 @@ H_EDITS = [
         "#define FMAN_PCD_NATPT_TMPL_MAX\t40\n"
         "#define FMAN_PCD_NATPT_WORD_MASK\t0x07ffffffU\n"
         "#define FMAN_PCD_NATPT_WORD_TTL\t(1U << 24)\n"
-        "#define FMAN_PCD_NATPT_WORD_TPL_ID\t(1U << 26)\n",
+        "#define FMAN_PCD_NATPT_WORD_TPL_ID\t(1U << 26)\n"),
         "NATPT constants",
     ),
     (
-        "\t/* F-350 (W3-1): set INSERT_VLAN_HDR bit 30 (DSCP->PCP MURAM lookup). */\n"
+        ("\t/* F-350 (W3-1): set INSERT_VLAN_HDR bit 30 (DSCP->PCP MURAM lookup). */\n"
         "\tbool dscp_pcp_map;\n"
-        "};\n",
+        "};\n"),
         "\t/* F-350 (W3-1): set INSERT_VLAN_HDR bit 30 (DSCP->PCP MURAM lookup). */\n"
         "\tbool dscp_pcp_map;\n"
         "\t/* F-357 (X2): NATPT lab probe; tx_fqid only, no other edit. */\n"
@@ -65,8 +64,8 @@ H_EDITS = [
         "action NATPT fields",
     ),
     (
-        "\tbool dscp_pcp_map;\t/* F-350 (W3-1): INSERT_VLAN_HDR bit 30 */\n"
-        "};\n",
+        ("\tbool dscp_pcp_map;\t/* F-350 (W3-1): INSERT_VLAN_HDR bit 30 */\n"
+        "};\n"),
         "\tbool dscp_pcp_map;\t/* F-350 (W3-1): INSERT_VLAN_HDR bit 30 */\n"
         + NATPT_FIELDS + "};\n",
         "vlan_params NATPT fields",
@@ -158,7 +157,7 @@ C_EDITS = [
     ),
     (
         "\tBUILD_BUG_ON(sizeof(struct fman_ehash_ipsec_preempt_op) != 136);\n",
-        "\t/* F-357 (X2): NATPT is an L2/TX record with no other edit. */\n"
+        ("\t/* F-357 (X2): NATPT is an L2/TX record with no other edit. */\n"
         "\tif (vlan && vlan->natpt_dir) {\n"
         "\t\tif (!(l2_dst && l2_src && eth_type) || (nat && nat->flags) ||\n"
         "\t\t    fman_pcd_natpt_check(vlan, eth_type))\n"
@@ -167,25 +166,32 @@ C_EDITS = [
         "\tBUILD_BUG_ON(FMAN_EHASH_FLOW_KEY_OFF + ALIGN(FMAN_EHASH_FLOW_KEY_MAX, sizeof(u32)) +\n"
         "\t\t     16 + 4 + 4 + FMAN_PCD_NATPT_TMPL_MAX + 20 + 16 + sizeof(u64) >\n"
         "\t\t     FMAN_EHASH_REC_PKT_COUNT_OFF);\n"
-        "\tBUILD_BUG_ON(sizeof(struct fman_ehash_ipsec_preempt_op) != 136);\n",
+        "\tBUILD_BUG_ON(sizeof(struct fman_ehash_ipsec_preempt_op) != 136);\n"),
         "add_key NATPT gate",
     ),
     (
-        "\t\tif (l2_dst && l2_src && eth_type) {\n"
-        "\t\t\t/* F-200 (T-M7-2 S3): for routed IPv4, prepend UPDATE_TTL\n",
-        "\t\tif (vlan && vlan->natpt_dir) {\n"
+        "\t\tu16 flags = stats ? 0x3000 : 0;\n",
+        ("\t\t/* F-357: NATPT probe has no MURAM timestamp_counter at +280;\n"
+        "\t\t * set SET_STATS_ENABLE (0x1000) without SET_TIMESTAMP_ENABLE. */\n"
+        "\t\tu16 flags = stats ? ((vlan && vlan->natpt_dir) ? 0x1000 : 0x3000) : 0;\n"),
+        "add_key NATPT stats-only flag",
+    ),
+    (
+        ("\t\tif (l2_dst && l2_src && eth_type) {\n"
+        "\t\t\t/* F-200 (T-M7-2 S3): for routed IPv4, prepend UPDATE_TTL\n"),
+        ("\t\tif (vlan && vlan->natpt_dir) {\n"
         "\t\t\tenqueue_off = fman_pcd_ehash_emit_natpt(r, opc_off, param_off,\n"
         "\t\t\t\t\t\t\t\tt->pcd->fe_stats_off,\n"
         "\t\t\t\t\t\t\t\tvlan, l2_dst, l2_src,\n"
         "\t\t\t\t\t\t\t\teth_type);\t/* F-357 */\n"
         "\t\t} else if (l2_dst && l2_src && eth_type) {\n"
-        "\t\t\t/* F-200 (T-M7-2 S3): for routed IPv4, prepend UPDATE_TTL\n",
+        "\t\t\t/* F-200 (T-M7-2 S3): for routed IPv4, prepend UPDATE_TTL\n"),
         "emitter NATPT branch",
     ),
     (
-        "\t\t\t.dscp_pcp_map = action->dscp_pcp_map,\t/* F-350 */\n"
-        "\t\t};\n",
-        "\t\t\t.dscp_pcp_map = action->dscp_pcp_map,\t/* F-350 */\n"
+        ("\t\t\t.dscp_pcp_map = action->dscp_pcp_map,\t/* F-350 */\n"
+        "\t\t};\n"),
+        ("\t\t\t.dscp_pcp_map = action->dscp_pcp_map,\t/* F-350 */\n"
         "\t\t\t.natpt_dir = action->natpt_dir,\t/* F-357 */\n"
         "\t\t\t.natpt_tmpl_len = action->natpt_tmpl_len,\n"
         "\t\t\t.natpt_word = action->natpt_word,\n"
@@ -202,7 +208,7 @@ C_EDITS = [
         "\t\t     fman_pcd_natpt_check(&_vlan, action->eth_type))) {\n"
         "\t\t\tmutex_unlock(&pcd->fe_lock);\n"
         "\t\t\treturn -EINVAL;\n"
-        "\t\t}\n",
+        "\t\t}\n"),
         "flow_add NATPT params",
     ),
     (
@@ -212,8 +218,8 @@ C_EDITS = [
     ),
     (
         "\t\t\t\t\t\t  action->sec_police) ? &_vlan : NULL,\n",
-        "\t\t\t\t\t\t  action->sec_police ||\n"
-        "\t\t\t\t\t\t  action->natpt_dir) ? &_vlan : NULL,\n",
+        ("\t\t\t\t\t\t  action->sec_police ||\n"
+        "\t\t\t\t\t\t  action->natpt_dir) ? &_vlan : NULL,\n"),
         "flow_add NATPT vlan params",
     ),
 ]

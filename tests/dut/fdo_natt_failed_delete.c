@@ -49,11 +49,14 @@ struct caam_esp_sa { u32 fqid; };
 
 #include "root_type.h"
 
+struct work_struct { int queued; };
+
 struct fdo_xfrm_sa {
 	struct list_head esp_list;
+	struct work_struct work;
 	struct caam_esp_sa *sec;
 	struct net_device *dev;
-	bool natt, esp_record_live, natt_del_failed;
+	bool natt, esp_record_live, natt_del_failed, in_release_deferred;
 	u8 family, wan_port, natt_in_table_idx, natt_in_slot;
 	__be16 sport, dport;
 	union { __be32 saddr; __be32 saddr6[4]; };
@@ -65,9 +68,10 @@ struct fdo_xfrm_sa {
 
 static LIST_HEAD(fdo_xfrm_esp_sas);
 static LIST_HEAD(fdo_xfrm_in_natt_roots);
-static int fdo_xfrm_lock;
+static int fdo_xfrm_lock, fdo_walk_wq;
 static void spin_lock_bh(int *l) { (void)l; }
 static void spin_unlock_bh(int *l) { (void)l; }
+static void queue_work(int wq, struct work_struct *w) { (void)wq; w->queued++; }
 static void *kzalloc(size_t n, int f) { (void)f; return calloc(1, n); }
 static void kfree(void *p) { free(p); }
 static struct fman fm;
@@ -199,12 +203,13 @@ int main(void)
 	assert(!DEL(c));
 	CLEAN();
 
-	/* The same SPI comes back (a manually keyed SA). */
+	/* The same SPI comes back (a manually keyed SA), and deferred release runs. */
 	a = sa(1); b = sa(1);
 	assert(!ADD(a));
 	failing = 1;
 	assert(DEL(a) == -EBUSY);
-	assert(!ADD(b) && !a.in_natt_root && b.in_natt_root);
+	a.in_release_deferred = true;
+	assert(!ADD(b) && !a.in_natt_root && !a.in_release_deferred && a.work.queued == 1 && b.in_natt_root);
 	assert(ADD(a) == -EEXIST);
 	assert(!DEL(b));
 	CLEAN();

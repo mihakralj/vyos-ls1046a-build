@@ -1,0 +1,204 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS maintainers <maintainers@vyos.io>
+Subject: [PATCH] offload: exclude tailscale from flowtables and cover stacked uppers
+
+Exclude tailscale* interfaces from VYOS_FDO_AUTO_FORWARD and user flowtables,
+expand user flowtable interfaces through resolve_base_ifaces() when computing
+auto-offload ports, enforce Suricata/NFQUEUE offload guards on
+pseudo-ethernet, refresh firewall dependents when pppoe/pseudo-ethernet
+parents change over offloaded ports, and reject Headscale STUN UDP port
+collisions in WireGuard.
+---
+diff --git a/data/templates/firewall/nftables-offload.j2 b/data/templates/firewall/nftables-offload.j2
+index 0754179a4..67f6d0cf9 100644
+--- a/data/templates/firewall/nftables-offload.j2
++++ b/data/templates/firewall/nftables-offload.j2
+@@ -24,6 +24,9 @@
+     chain VYOS_FDO_AUTO_FORWARD {
+         type filter hook forward priority 10; policy accept;
+         ct state != established return
++{%     for key in ['iifname', 'oifname', 'meta sdifname'] %}
++        {{ key }} "tailscale*" return
++{%     endfor %}
+ {%     for ifname in software_uppers %}
+ {%         for key in ['iifname', 'oifname', 'meta sdifname'] %}
+         {{ key }} "{{ ifname }}" return
+diff --git a/src/conf_mode/firewall.py b/src/conf_mode/firewall.py
+index 99397227e..796175507 100644
+--- a/src/conf_mode/firewall.py
++++ b/src/conf_mode/firewall.py
+@@ -21,6 +21,7 @@ from sys import exit
+ from vyos.fdo_inspection_guard import (
+     get_lower_topology,
+     get_software_uppers,
++    resolve_base_ifaces,
+     verify_queue_offload_guard,
+     verify_suricata_offload_guard,
+ )
+@@ -145,9 +146,11 @@ def get_fdo_auto_flowtable(conf, firewall):
+                                     key_mangling=('-', '_'),
+                                     get_first_key=True,
+                                     no_tag_node_value_mangle=True)
++    topology = get_lower_topology(conf)
+     user_ifaces = set()
+     for flowtable_conf in (firewall.get('flowtable') or {}).values():
+-        user_ifaces.update(flowtable_conf.get('interface', []))
++        for iface in flowtable_conf.get('interface', []):
++            user_ifaces.update(resolve_base_ifaces(iface, topology))
+ 
+     auto = {}
+     for ifname, if_conf in sorted(ethernet.items()):
+@@ -677,6 +680,12 @@ def verify(firewall):
+                 raise ConfigError(f'Flowtable "{flowtable}" requires at least one interface')
+ 
+             for ifname in flowtable_conf['interface']:
++                if ifname.startswith('tailscale'):
++                    raise ConfigError(
++                        f'Flowtable "{flowtable}" cannot include Tailscale '
++                        f'interface "{ifname}"; Tailscale packet filtering '
++                        f'requires full per-packet netfilter evaluation'
++                    )
+                 verify_interface_exists(firewall, ifname)
+ 
+             if dict_search_args(flowtable_conf, 'offload') == 'hardware':
+diff --git a/src/conf_mode/interfaces_pppoe.py b/src/conf_mode/interfaces_pppoe.py
+index f290d2bbb..1b1053594 100644
+--- a/src/conf_mode/interfaces_pppoe.py
++++ b/src/conf_mode/interfaces_pppoe.py
+@@ -81,9 +81,16 @@ def get_config(config=None):
+     if is_vrf_changed(conf, ifname):
+         set_dependents('firewall', conf)
+ 
++    ethernet = get_guard_config(conf, ['interfaces', 'ethernet'])
++    if (
++        ('deleted' in pppoe or is_node_changed(conf, base + [ifname, 'source-interface']))
++        and any('offload' in (port or {}) for port in ethernet.values())
++    ):
++        set_dependents('firewall', conf)
++
+     if 'deleted' not in pppoe:
+         pppoe['_g7_suricata'] = get_guard_config(conf, ['service', 'suricata'])
+-        pppoe['_g7_ethernet'] = get_guard_config(conf, ['interfaces', 'ethernet'])
++        pppoe['_g7_ethernet'] = ethernet
+         pppoe['_g7_firewall'] = get_guard_config(conf, ['firewall'])
+         pppoe['_g7_topology'] = get_lower_topology(conf)
+ 
+diff --git a/src/conf_mode/interfaces_pseudo-ethernet.py b/src/conf_mode/interfaces_pseudo-ethernet.py
+index 7fd4a0b00..86ca77a7d 100644
+--- a/src/conf_mode/interfaces_pseudo-ethernet.py
++++ b/src/conf_mode/interfaces_pseudo-ethernet.py
+@@ -17,6 +17,12 @@ from sys import exit
+ from vyos.config import Config
+ from vyos.configdep import set_dependents
+ from vyos.configdep import call_dependents
++from vyos.fdo_inspection_guard import (
++    get_guard_config,
++    get_lower_topology,
++    verify_queue_offload_guard,
++    verify_suricata_offload_guard,
++)
+ from vyos.configdict import get_interface_dict
+ from vyos.configdict import is_source_interface
+ from vyos.configdict import is_node_changed
+@@ -79,6 +85,19 @@ def get_config(config=None):
+     if is_vrf_changed(conf, ifname):
+         set_dependents('firewall', conf)
+ 
++    ethernet = get_guard_config(conf, ['interfaces', 'ethernet'])
++    if (
++        ('deleted' in peth or is_node_changed(conf, base + [ifname, 'source-interface']))
++        and any('offload' in (port or {}) for port in ethernet.values())
++    ):
++        set_dependents('firewall', conf)
++
++    if 'deleted' not in peth:
++        peth['_g7_suricata'] = get_guard_config(conf, ['service', 'suricata'])
++        peth['_g7_ethernet'] = ethernet
++        peth['_g7_firewall'] = get_guard_config(conf, ['firewall'])
++        peth['_g7_topology'] = get_lower_topology(conf)
++
+     return peth
+ 
+ def _verify_anycast_gateway(peth: dict):
+@@ -136,6 +155,19 @@ def verify(peth):
+ 
+     _verify_anycast_gateway(peth)
+ 
++    if 'disable' not in peth:
++        verify_suricata_offload_guard(
++            peth.get('_g7_suricata'),
++            ethernet=peth.get('_g7_ethernet'),
++            firewall=peth.get('_g7_firewall'),
++            bridges=peth.get('_g7_topology'),
++        )
++        verify_queue_offload_guard(
++            peth.get('_g7_firewall'),
++            ethernet=peth.get('_g7_ethernet'),
++            bridges=peth.get('_g7_topology'),
++        )
++
+     return None
+ 
+ def generate(peth):
+diff --git a/src/conf_mode/interfaces_wireguard.py b/src/conf_mode/interfaces_wireguard.py
+index 3cb94caac..75ab84400 100644
+--- a/src/conf_mode/interfaces_wireguard.py
++++ b/src/conf_mode/interfaces_wireguard.py
+@@ -74,6 +74,19 @@ def get_config(config=None):
+             ['vpn', 'tailscale'], key_mangling=('-', '_'), get_first_key=True,
+             with_recursive_defaults=True,
+         ).get('port')
++    if (
++        conf.exists(['vpn', 'headscale'])
++        and not conf.exists(['vpn', 'headscale', 'disable'])
++        and conf.exists(['vpn', 'headscale', 'derp', 'server'])
++    ):
++        from vyos import headscale
++
++        hs = headscale.effective(conf.get_config_dict(
++            ['vpn', 'headscale'], key_mangling=('-', '_'), get_first_key=True,
++            with_recursive_defaults=True,
++        ))
++        if hs and hs['derp_server']:
++            wireguard['headscale_stun_port'] = str(hs['stun_port'])
+ 
+     # Check if a port was changed
+     tmp = is_node_changed(conf, base + [ifname, 'port'])
+@@ -163,6 +176,12 @@ def verify(wireguard):
+         and wireguard['port'] == wireguard.get('tailscale_port')
+     ):
+         raise ConfigError(f'UDP port {wireguard["port"]} is used by "vpn tailscale"!')
++    if (
++        'port' in wireguard
++        and 'disable' not in wireguard
++        and wireguard['port'] == wireguard.get('headscale_stun_port')
++    ):
++        raise ConfigError(f'UDP port {wireguard["port"]} is used by "vpn headscale" STUN!')
+ 
+     # T8921: Skip the port-availability check on a qos.py-triggered
+     # dependent re-run: by then this interface already holds the port
+diff --git a/src/conf_mode/system_conntrack.py b/src/conf_mode/system_conntrack.py
+index bc5984ce4..743a60b0a 100644
+--- a/src/conf_mode/system_conntrack.py
++++ b/src/conf_mode/system_conntrack.py
+@@ -19,6 +19,7 @@ from sys import exit
+ from vyos.base import Warning
+ from vyos.config import Config
+ from vyos.configdep import set_dependents, call_dependents
++from vyos.fdo_inspection_guard import get_lower_topology, resolve_base_ifaces
+ from vyos.utils.dict import dict_search
+ from vyos.utils.dict import dict_search_args
+ from vyos.utils.dict import dict_search_recursive
+@@ -112,9 +113,11 @@ def get_config(config=None):
+                                     key_mangling=('-', '_'),
+                                     get_first_key=True,
+                                     no_tag_node_value_mangle=True)
++    topology = get_lower_topology(conf)
+     user_ifaces = set()
+     for flowtable_conf in (conntrack['firewall'].get('flowtable') or {}).values():
+-        user_ifaces.update(flowtable_conf.get('interface', []))
++        for iface in flowtable_conf.get('interface', []):
++            user_ifaces.update(resolve_base_ifaces(iface, topology))
+     for ifname, if_conf in ethernet.items():
+         if ifname in user_ifaces or 'disable' in if_conf:
+             continue

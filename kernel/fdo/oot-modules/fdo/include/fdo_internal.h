@@ -1700,6 +1700,7 @@ struct fdo_tnl_path {
 };
 
 bool fdo_tnl_enabled(void);
+int fdo_flow_tunnel_flush(void);
 enum fdo_tnl_verdict fdo_tnl_check(const struct fdo_tnl_params *p);
 int fdo_tnl_build_outer(const struct fdo_tnl_params *p, u8 *buf, size_t len);
 bool fdo_tnl_xfrm_allows(u32 policy_count, u8 policy_default);

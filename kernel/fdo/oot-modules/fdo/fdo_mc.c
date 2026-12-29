@@ -30,6 +30,7 @@
  * in software. Bridged groups stay software: switchdev objects are never
  * claimed and MFC entries are never flagged as offloaded (no counter feed).
  */
+#include <linux/fsl/dpaa_flow_offload.h>
 #include <linux/fsl/fman_pcd.h>
 #include <linux/fsl/fman_pcd_mc.h>
 #include <linux/hashtable.h>
@@ -529,7 +530,10 @@ static unsigned int fdo_mc_nf_hook(void *priv, struct sk_buff *skb,
 		off = sizeof(*ip6);
 	}
 	if (fdo_mc_skb_rewritten(skb) || !fdo_mc_xfrm_allows() ||
-	    skb_copy_bits(skb, skb_network_offset(skb) + off, l4, sizeof(l4)))
+	    skb->len < (unsigned int)(skb_network_offset(skb) + off +
+				      sizeof(struct udphdr)) ||
+	    skb_copy_bits(skb, skb_network_offset(skb) + off, l4, sizeof(l4)) ||
+	    !(l4[2] | l4[3]))
 		return NF_ACCEPT;
 	k.iif = skb->skb_iif;
 	fdo_mc_learn(&k, l4, st->out->ifindex);
@@ -610,6 +614,7 @@ static int fdo_mc_admit(const struct fdo_mc_root *r,
 		if (!out || fdo_hw_dev_port(out, &oport) ||
 		    fdo_hw_port_is_l2(oport) ||
 		    fdo_hw_dev_has_soft_qdisc(out->ifindex) ||
+		    dpaa_ceetm_dscp_map_active(out) ||
 		    fdo_hw_oif_fqid_cached(out->ifindex, &fqid) || !fqid)
 			return FDO_MC_R_OIF;
 		if (out->mtu < in->mtu)
@@ -631,7 +636,7 @@ static int fdo_mc_root_delete(struct fdo_mc_root *r)
 						       FMAN_PCD_FE_OWNER_MC,
 						       r->token) : -ENODEV;
 
-	if (rc == -ENOENT)
+	if (rc == -ENOENT || rc == -ESTALE)
 		rc = 0;
 	spin_lock_bh(&fdo_mc_lock);
 	if (rc) {
@@ -882,6 +887,10 @@ static int fdo_mc_stats_get(char *buf, const struct kernel_param *kp)
 		return scnprintf(buf, PAGE_SIZE, "off\n");
 
 	spin_lock_bh(&fdo_mc_lock);
+	if (!fdo_mc_tbl) {
+		spin_unlock_bh(&fdo_mc_lock);
+		return scnprintf(buf, PAGE_SIZE, "off\n");
+	}
 	for (i = 0; i < FDO_MC_MAX_GROUPS; i++) {
 		n = fdo_mc_chain_build(&fdo_mc_tbl->g[i], c);
 		installed += n > 0;

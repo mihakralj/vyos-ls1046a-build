@@ -40,10 +40,11 @@ import time
 from ipaddress import ip_address
 
 from tabulate import tabulate
-
-from vyos.fdo_inspection_guard import describe_inspection_bypass_status
-from vyos.fdo_inspection_guard import get_lower_topology
 from vyos.configquery import ConfigTreeQuery
+from vyos.fdo_inspection_guard import (
+    describe_inspection_bypass_status,
+    get_lower_topology,
+)
 from vyos.utils.process import rc_cmd
 
 YNL = '/usr/local/bin/ynl'

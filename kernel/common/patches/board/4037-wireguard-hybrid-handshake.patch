@@ -24,13 +24,13 @@ Risk-Tier: B
  drivers/net/Kconfig              |   1 +
  drivers/net/wireguard/messages.h |  36 +++
  drivers/net/wireguard/netlink.c  |  12 +-
- drivers/net/wireguard/noise.c    | 401 ++++++++++++++++++++++++++-----
+ drivers/net/wireguard/noise.c    | 403 ++++++++++++++++++++++++++-----
  drivers/net/wireguard/noise.h    |  28 +++
  drivers/net/wireguard/peer.c     |   1 +
- drivers/net/wireguard/receive.c  |  59 ++++-
+ drivers/net/wireguard/receive.c  |  61 ++++-
  drivers/net/wireguard/send.c     |  53 +++-
  include/uapi/linux/wireguard.h   |   9 +
- 9 files changed, 513 insertions(+), 87 deletions(-)
+ 9 files changed, 516 insertions(+), 88 deletions(-)
 
 diff --git a/drivers/net/Kconfig b/drivers/net/Kconfig
 index ac12eaf11..98ffa13ee 100644
@@ -143,7 +143,7 @@ index 67f962eb8..e032b2663 100644
  		struct sockaddr *addr = nla_data(attrs[WGPEER_A_ENDPOINT]);
  		size_t len = nla_len(attrs[WGPEER_A_ENDPOINT]);
 diff --git a/drivers/net/wireguard/noise.c b/drivers/net/wireguard/noise.c
-index 7eca02e60..c224d9c7c 100644
+index 7eca02e60..1fe2415f5 100644
 --- a/drivers/net/wireguard/noise.c
 +++ b/drivers/net/wireguard/noise.c
 @@ -23,24 +23,48 @@
@@ -777,6 +777,15 @@ index 7eca02e60..c224d9c7c 100644
  		goto fail;
  
  	/* Success! Copy everything to peer */
+@@ -787,7 +1039,7 @@ wg_noise_handshake_consume_response(struct message_handshake_response *src,
+ 	/* Check that the state is the same and that this is still the
+ 	 * initiation we started with, while we have an exclusive lock.
+ 	 */
+-	if (handshake->state != state ||
++	if (handshake->state != state || handshake->hybrid != hybrid ||
+ 	    crypto_memneq(handshake->ephemeral_private, ephemeral_private, NOISE_PUBLIC_KEY_LEN)) {
+ 		up_write(&handshake->lock);
+ 		goto fail;
 @@ -795,7 +1047,8 @@ wg_noise_handshake_consume_response(struct message_handshake_response *src,
  	memcpy(handshake->remote_ephemeral, e, NOISE_PUBLIC_KEY_LEN);
  	memcpy(handshake->hash, hash, NOISE_HASH_LEN);
@@ -884,10 +893,10 @@ index 487817ec1..b26aff1f0 100644
  	/* The final zeroing takes care of clearing any remaining handshake key
  	 * material and other potentially sensitive information.
 diff --git a/drivers/net/wireguard/receive.c b/drivers/net/wireguard/receive.c
-index c5cc20aa3..e45722ef3 100644
+index c5cc20aa3..9f1cfc1e2 100644
 --- a/drivers/net/wireguard/receive.c
 +++ b/drivers/net/wireguard/receive.c
-@@ -26,20 +26,40 @@ static void update_rx_stats(struct wg_peer *peer, size_t len)
+@@ -26,20 +26,42 @@ static void update_rx_stats(struct wg_peer *peer, size_t len)
  
  #define SKB_TYPE_LE32(skb) (((struct message_header *)(skb)->data)->type)
  
@@ -900,8 +909,10 @@ index c5cc20aa3..e45722ef3 100644
 +	__le32 type = SKB_TYPE_LE32(skb);
 +	__le32 base = type & ~cpu_to_le32(MESSAGE_HANDSHAKE_RETRY_FLAG);
 +
-+	if (base == cpu_to_le32(MESSAGE_HANDSHAKE_INITIATION) ||
-+	    base == cpu_to_le32(MESSAGE_HANDSHAKE_RESPONSE))
++	if ((base == cpu_to_le32(MESSAGE_HANDSHAKE_INITIATION) &&
++	     skb->len == sizeof(struct message_handshake_initiation_hybrid)) ||
++	    (base == cpu_to_le32(MESSAGE_HANDSHAKE_RESPONSE) &&
++	     skb->len == sizeof(struct message_handshake_response_hybrid)))
 +		return base;
 +	return type;
 +}
@@ -936,7 +947,7 @@ index c5cc20aa3..e45722ef3 100644
  	    skb->len == sizeof(struct message_handshake_cookie))
  		return sizeof(struct message_handshake_cookie);
  	return 0;
-@@ -102,7 +122,7 @@ static void wg_receive_handshake_packet(struct wg_device *wg,
+@@ -102,7 +124,7 @@ static void wg_receive_handshake_packet(struct wg_device *wg,
  	bool packet_needs_cookie;
  	bool under_load;
  
@@ -945,7 +956,7 @@ index c5cc20aa3..e45722ef3 100644
  		net_dbg_skb_ratelimited("%s: Receiving cookie response from %pISpfsc\n",
  					wg->dev->name, skb);
  		wg_cookie_message_consume(
-@@ -132,7 +152,10 @@ static void wg_receive_handshake_packet(struct wg_device *wg,
+@@ -132,7 +154,10 @@ static void wg_receive_handshake_packet(struct wg_device *wg,
  		return;
  	}
  
@@ -957,7 +968,7 @@ index c5cc20aa3..e45722ef3 100644
  	case cpu_to_le32(MESSAGE_HANDSHAKE_INITIATION): {
  		struct message_handshake_initiation *message =
  			(struct message_handshake_initiation *)skb->data;
-@@ -142,7 +165,12 @@ static void wg_receive_handshake_packet(struct wg_device *wg,
+@@ -142,7 +167,12 @@ static void wg_receive_handshake_packet(struct wg_device *wg,
  							message->sender_index);
  			return;
  		}
@@ -971,7 +982,7 @@ index c5cc20aa3..e45722ef3 100644
  		if (unlikely(!peer)) {
  			net_dbg_skb_ratelimited("%s: Invalid handshake initiation from %pISpfsc\n",
  						wg->dev->name, skb);
-@@ -164,7 +192,12 @@ static void wg_receive_handshake_packet(struct wg_device *wg,
+@@ -164,7 +194,12 @@ static void wg_receive_handshake_packet(struct wg_device *wg,
  							message->sender_index);
  			return;
  		}
@@ -985,7 +996,7 @@ index c5cc20aa3..e45722ef3 100644
  		if (unlikely(!peer)) {
  			net_dbg_skb_ratelimited("%s: Invalid handshake response from %pISpfsc\n",
  						wg->dev->name, skb);
-@@ -566,7 +599,7 @@ void wg_packet_receive(struct wg_device *wg, struct sk_buff *skb)
+@@ -566,7 +601,7 @@ void wg_packet_receive(struct wg_device *wg, struct sk_buff *skb)
  {
  	if (unlikely(prepare_skb_header(skb, wg) < 0))
  		goto err;

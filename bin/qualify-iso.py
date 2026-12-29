@@ -28,11 +28,11 @@ import datetime as dt
 import hashlib
 import json
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any
 
-
-REQUIRED_GATES: Tuple[str, ...] = (
+REQUIRED_GATES: tuple[str, ...] = (
     "fdo-check",
     "offload-quick",
     "A5-smoketests",
@@ -57,16 +57,16 @@ def build_template(
     iso_path: Path,
     rig: str,
     boot_type: str,
-    manifest_path: Optional[Path] = None,
-) -> Dict[str, Any]:
+    manifest_path: Path | None = None,
+) -> dict[str, Any]:
     iso_sha = sha256_file(iso_path)
-    manifest: Dict[str, Any] = {}
+    manifest: dict[str, Any] = {}
     if manifest_path and manifest_path.is_file():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     return {
         "schema_version": 1,
-        "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "iso": {
             "filename": iso_path.name,
             "sha256": iso_sha,
@@ -96,11 +96,11 @@ def build_template(
 
 
 def validate_record(
-    record: Dict[str, Any],
-    expected_iso_sha256: Optional[str] = None,
-) -> List[str]:
+    record: dict[str, Any],
+    expected_iso_sha256: str | None = None,
+) -> list[str]:
     """Validate a qualification record. Returns list of errors (empty = PASS)."""
-    errors: List[str] = []
+    errors: list[str] = []
 
     iso = record.get("iso") or {}
     rec_sha = str(iso.get("sha256") or "").strip().lower()
@@ -156,7 +156,7 @@ def validate_record(
     return errors
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--template", action="store_true", help="Emit qualification JSON template for an ISO")

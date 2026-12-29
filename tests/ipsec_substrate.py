@@ -1,12 +1,11 @@
 """Host regression tests for the parts FMan -> SEC -> FMan is built on (T-OA-C2)."""
 
-from pathlib import Path
 import os
 import re
 import subprocess
+from pathlib import Path
 
 import pytest
-
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,9 +82,9 @@ int main(void) { return 0; }
 def build_and_run(tmp_path, harness):
     (tmp_path / "t.c").write_text(harness)
     made = subprocess.run(["cc", "-std=gnu11", "-Wall", "-Werror", f"-I{tmp_path}", str(tmp_path / "t.c"),
-                           "-o", str(tmp_path / "t")], capture_output=True, text=True)
+                           "-o", str(tmp_path / "t")], capture_output=True, text=True, check=False)
     assert made.returncode == 0, made.stderr
-    ran = subprocess.run([str(tmp_path / "t")], capture_output=True, text=True)
+    ran = subprocess.run([str(tmp_path / "t")], capture_output=True, text=True, check=False)
     assert ran.returncode == 0, ran.stderr
 
 
@@ -97,14 +96,14 @@ def need(path):
 
 def test_offline_port_enable_also_enables_its_queue_interface(tmp_path):
     functions = re.findall(r"^int (?:fman_port_(?:oh_enable|enable|disable))\([^;{]*\)\n\{.*?^\}\n",
-                           need(PORT), re.M | re.S)
+                           need(PORT), re.MULTILINE | re.DOTALL)
     assert len(functions) == 3
     (tmp_path / "driver.h").write_text("\n".join(functions))
     build_and_run(tmp_path, PORT_HARNESS)
 
 
 def test_esp_pdb_matches_the_sec_manual(tmp_path):
-    structs = re.findall(r"^struct ipsec_(?:en|de)cap_\w+ \{.*?^\}[^;]*;\n", need(PDB), re.M | re.S)
+    structs = re.findall(r"^struct ipsec_(?:en|de)cap_\w+ \{.*?^\}[^;]*;\n", need(PDB), re.MULTILINE | re.DOTALL)
     assert len(structs) == 10
     (tmp_path / "structs.h").write_text("\n".join(structs))
     build_and_run(tmp_path, PDB_HARNESS)
@@ -562,8 +561,8 @@ def esp_harness(tmp_path, source):
         (tmp_path / name).write_text((caam / name).read_text())
     for name in ("regs.h", "compat.h"):
         (tmp_path / name).write_text("")
-    defines = re.search(r"^#define ESP_PCLID_TUNNEL.*?(?=^struct esp_hwdesc)", source, re.M | re.S).group()
-    builder = re.search(r"/\* esp_build_begin.*?/\* esp_build_end \*/", source, re.S).group()
+    defines = re.search(r"^#define ESP_PCLID_TUNNEL.*?(?=^struct esp_hwdesc)", source, re.MULTILINE | re.DOTALL).group()
+    builder = re.search(r"/\* esp_build_begin.*?/\* esp_build_end \*/", source, re.DOTALL).group()
     return (ESP_SHIM + '#pragma GCC diagnostic ignored "-Wunused-function"\n#include "desc.h"\n'
             '#include "desc_constr.h"\n#include "pdb.h"\nstruct device; struct completion { int done; };\n#include "key_gen.h"\n' + defines + builder + ESP_HARNESS)
 
@@ -608,7 +607,11 @@ typedef unsigned int gfp_t;
 #define JRSTA_CCBERR_ERRID_MASK 0xff
 #define JRSTA_CCBERR_ERRID_ICVCHK 0x0a
 struct ip_esp_hdr { u32 spi, seq_no; };
-struct sk_buff { u8 *head, *data, *end, *net, *mac, *trans; unsigned int len; int ip_summed; };
+struct xfrm_offload { u32 orig_mac_len; };
+struct sk_buff { u8 *head, *data, *end, *net, *mac, *trans; unsigned int len; int ip_summed; struct xfrm_offload *xo; };
+static struct xfrm_offload *xfrm_offload(struct sk_buff *s) { return s->xo; }
+static bool skb_mac_header_was_set(const struct sk_buff *s) { return s->mac != NULL; }
+static int skb_mac_header_len(const struct sk_buff *s) { return s->net - s->mac; }
 static int skb_network_offset(const struct sk_buff *s) { return s->net - s->data; }
 static u8 *skb_network_header(const struct sk_buff *s) { return s->net; }
 static u8 *skb_mac_header(const struct sk_buff *s) { return s->mac; }
@@ -960,8 +963,16 @@ int main(void)
 		assert(!jobs && !mapped);
 
 		__skb_pull(&s, ihl);				/* ip_rcv(), xfrm4_rcv() */
-		encrypting = false; in_skb = NULL;
-		assert(caam_esp_input(&sa, &s) == -EINPROGRESS && in_skb == &s && result == proto);
+		{
+			struct xfrm_offload xo = { .orig_mac_len = 0 };
+
+			s.mac = s.net - 14;
+			s.xo = &xo;
+			encrypting = false; in_skb = NULL;
+			assert(caam_esp_input(&sa, &s) == -EINPROGRESS && in_skb == &s && result == proto);
+			assert(xo.orig_mac_len == 14);
+			s.xo = NULL;
+		}
 		assert(s.trans == s.net && s.data == s.net + ihl && s.len == len && !memcmp(s.data, orig, len));
 		assert(!memcmp(s.net, hdr, ihl));			/* NH byte, length and checksum restored */
 		for (int i = 0; i < 64; i++) assert(room[i] == 0xa5 && s.end[i] == 0xa5);
@@ -1027,9 +1038,9 @@ int main(void)
 
 
 def job_harness(source):
-    struct = re.search(r"^struct esp_job \{.*?^};\n", source, re.M | re.S).group()
+    struct = re.search(r"^struct esp_job \{.*?^};\n", source, re.MULTILINE | re.DOTALL).group()
     code = source[source.index("static struct sk_buff *esp_job_done("):]
-    word = "".join(re.findall(r"^#define ESP_DPOVRD.*\n", source, re.M))
+    word = "".join(re.findall(r"^#define ESP_DPOVRD.*\n", source, re.MULTILINE))
     quiet = "".join(f'#pragma GCC diagnostic ignored "-Wunused-{x}"\n' for x in ("function", "variable"))
     return quiet + ESP_SHIM + JOB_SHIM + word + struct + code + JOB_HARNESS
 
@@ -1046,6 +1057,7 @@ def test_packets_from_a_cpu_stay_inside_their_buffer(tmp_path):
     ("cmd = ESP_DPOVRD | inner;", "cmd = ESP_DPOVRD | hdr_len << 16 | inner;"),
     ("job->out_len = skb->len - hlen - sa->icv_len;", "job->out_len = skb->len;"),
     ("skb_set_transport_header(skb, -(int)job.hdr_len);", "skb_reset_transport_header(skb);"),
+    ("if (xo)", "if (0)"),
     ("dma_to_qm_sg_one(&job->sgt[0], job->dma, ihl, 0);", "dma_to_qm_sg_one(&job->sgt[0], job->dma, ihl + 4, 0);"),
     ("__skb_trim(skb, len - job.hdr_len);", "__skb_trim(skb, len);"),
     ("return off > (int)(ihl + hlen) ? -EOPNOTSUPP : -EINVAL;", "return -EINVAL;"),
@@ -1337,7 +1349,7 @@ int main(void)
 
 def xfrm_admission(source):
     """fdo_xfrm_params() and the mode gate it calls."""
-    return "".join(re.search(rf"^{head}\(.*?^}}\n", source, re.M | re.S).group() for head in (
+    return "".join(re.search(rf"^{head}\(.*?^}}\n", source, re.MULTILINE | re.DOTALL).group() for head in (
         r"static bool fdo_xfrm_transport_on", r"int fdo_xfrm_mode_check", r"int fdo_xfrm_params"))
 
 
@@ -1463,10 +1475,10 @@ def test_esp_transport_mode_is_gated_and_described(tmp_path):
     """W1-8: transport SAs only behind ipsec_transport, and the DPOVRD each frame needs."""
     source = XFRM.read_text()
     header = (XFRM.parent / "include/fdo_internal.h").read_text()
-    trs = re.search(r"^#define FDO_XFRM_TRS_HDR_MAX.*?^struct fdo_xfrm_trs_hdr \{.*?^};\n", header, re.M | re.S)
+    trs = re.search(r"^#define FDO_XFRM_TRS_HDR_MAX.*?^struct fdo_xfrm_trs_hdr \{.*?^};\n", header, re.MULTILINE | re.DOTALL)
     assert trs, "fdo_internal.h has no struct fdo_xfrm_trs_hdr"
     (tmp_path / "trs.h").write_text(trs.group() + xfrm_admission(source) + "".join(
-        re.search(rf"^{head}\(.*?^}}\n", source, re.M | re.S).group()
+        re.search(rf"^{head}\(.*?^}}\n", source, re.MULTILINE | re.DOTALL).group()
         for head in (r"int fdo_xfrm_trs_hdr", r"u32 fdo_xfrm_trs_dpovrd")))
     build_and_run(tmp_path, TRANSPORT_HARNESS)
 
@@ -1845,7 +1857,7 @@ int main(void)
 
 def steer_source(text):
     return "".join(
-        re.search(rf"^(?:static )?(?:void|int|bool|struct fdo_xfrm_sa \*) ?{name}\(.*?^}}\n", text, re.M | re.S).group()
+        re.search(rf"^(?:static )?(?:void|int|bool|struct fdo_xfrm_sa \*) ?{name}\(.*?^}}\n", text, re.MULTILINE | re.DOTALL).group()
         for name in ("fdo_xfrm_build_g4_esp_key", "fdo_xfrm_in_match_sa",
                      "fdo_xfrm_flow", "fdo_xfrm_find", "fdo_xfrm_id_live",
                      "fdo_xfrm_in_flow_check", "fdo_xfrm_flow_fqid"))
@@ -1883,7 +1895,7 @@ def test_the_steering_test_notices_known_mistakes(tmp_path, old, new):
 def test_every_ipsec_record_names_the_sa_queue_or_fails():
     """Both publication paths (a new flow, a changed MAC address) end in fdo_fe_flow_insert()."""
     text = (XFRM.parent / "fdo_flow_offload.c").read_text()
-    insert = re.search(r"^static int fdo_fe_flow_insert\([^;{]*\)\n\{.*?^}\n", text, re.M | re.S).group()
+    insert = re.search(r"^static int fdo_fe_flow_insert\([^;{]*\)\n\{.*?^}\n", text, re.MULTILINE | re.DOTALL).group()
     check = insert.index("if (key->xfrm_id)")
     assert insert.rindex("fdo_hw_tx_fqid_live_locked") < check < insert.index("fdo_fe_flow_publish(")
     assert insert.index(
@@ -1893,11 +1905,11 @@ def test_every_ipsec_record_names_the_sa_queue_or_fails():
     assert re.search(r"fdo_xfrm_flow_fqid\(key->xfrm_id, key->port_id, &action\.tx_fqid\);\s*"
                      r"if \(rc\) \{\s*fdo_hw_flow_publish_end\(guard\);\s*return rc;", insert[check:])
     # The X2 NATPT lab probe publishes its own non-IPsec record (no xfrm_id).
-    probe = re.search(r"/\* X2 NATPT probe: begin \*/.*?/\* X2 NATPT probe: end \*/", text, re.S)
+    probe = re.search(r"/\* X2 NATPT probe: begin \*/.*?/\* X2 NATPT probe: end \*/", text, re.DOTALL)
     rest = text.replace(probe.group(), "") if probe else text
     assert len(re.findall(r"= fdo_fe_flow_publish\(", rest)) == 1
     assert len(re.findall(r"= fman_pcd_fe_flow_add\(", text)) == 1
-    replace = re.search(r"^static int fdo_flow_offload_replace\([^;{]*\)\n\{.*?^}\n", text, re.M | re.S).group()
+    replace = re.search(r"^static int fdo_flow_offload_replace\([^;{]*\)\n\{.*?^}\n", text, re.MULTILINE | re.DOTALL).group()
     assert replace.index("fdo_flow_cookie_xfrm(") < replace.index("fdo_flow_gen_next(")
 
 
@@ -1959,7 +1971,7 @@ def test_w1_6a_tagged_lan_mtu_unwrap(tmp_path):
     m_blk = re.search(
         r"\t\t\t\t\tif \(key\.xfrm_id\) \{\n(.*?)\n\t\t\t\t\t\} else if \(emtu",
         flow_c,
-        re.S,
+        re.DOTALL,
     )
     assert m_blk, "missing W1-6a tagged-LAN MTU check block in fdo_flow_offload.c"
     blk = m_blk.group(1)
@@ -2070,7 +2082,7 @@ def test_w1_6a_xfrm_quiesce_and_mtu_races(tmp_path):
     src = XFRM.read_text()
 
     def grab(pattern):
-        m = re.search(pattern, src, re.M | re.S)
+        m = re.search(pattern, src, re.MULTILINE | re.DOTALL)
         assert m, f"missing pattern in fdo_xfrm.c: {pattern}"
         return m.group(0)
 
@@ -2255,6 +2267,7 @@ struct fdo_xfrm_sa {{
     bool out_esp_record_live;
     bool in_steered;
     bool esp_record_live;
+    bool in_release_deferred, oh_release_deferred;
     bool to_cp_retained;
     u8 family, inner_family, wan_port;
     u8 esp_class_idx;
@@ -2531,9 +2544,9 @@ def test_caam_esp_sa_seq_reads_64bit_esn(tmp_path):
     (tmp_path / "pdb.h").write_text(PDB.read_text())
     (tmp_path / "compat.h").write_text("")
     src = ESP.read_text()
-    hwdesc = re.search(r"^struct esp_hwdesc \{.*?^\}[^;]*;\n", src, re.M | re.S).group()
-    sa_struct = re.search(r"^struct caam_esp_sa \{.*?^\};\n", src, re.M | re.S).group()
-    seq_fn = re.search(r"^u64 caam_esp_sa_seq\(.*?^\}\n", src, re.M | re.S).group()
+    hwdesc = re.search(r"^struct esp_hwdesc \{.*?^\}[^;]*;\n", src, re.MULTILINE | re.DOTALL).group()
+    sa_struct = re.search(r"^struct caam_esp_sa \{.*?^\};\n", src, re.MULTILINE | re.DOTALL).group()
+    seq_fn = re.search(r"^u64 caam_esp_sa_seq\(.*?^\}\n", src, re.MULTILINE | re.DOTALL).group()
 
     harness = f"""
 #include <assert.h>
@@ -2622,12 +2635,12 @@ def test_ask_xfrm_state_update_stats_and_ops(tmp_path, kver):
     """W1-6b ESN: xdo_dev_state_update_stats wiring, lock safety, and 64-bit replay sync."""
     src = XFRM.read_text()
     ops = re.search(r"^static const struct xfrmdev_ops fdo_xfrmdev_ops = \{.*?^\};\n",
-                    src, re.M | re.S)
+                    src, re.MULTILINE | re.DOTALL)
     assert ops, "missing fdo_xfrmdev_ops in fdo_xfrm.c"
     assert ".xdo_dev_state_update_stats = fdo_xfrm_state_update_stats," in ops.group(0)
     assert ".xdo_dev_state_advance_esn = fdo_xfrm_advance_esn," in ops.group(0)
 
-    fn = re.search(r"^static void fdo_xfrm_state_update_stats\(.*?^\}\n", src, re.M | re.S)
+    fn = re.search(r"^static void fdo_xfrm_state_update_stats\(.*?^\}\n", src, re.MULTILINE | re.DOTALL)
     assert fn, "missing fdo_xfrm_state_update_stats() in fdo_xfrm.c"
 
     maj, minv, patch = kver
@@ -2651,7 +2664,7 @@ struct spinlock_s {{ int held; }};
 struct caam_esp_sa {{ int dummy; }};
 struct fdo_xfrm_sa {{
     struct caam_esp_sa *sec;
-    bool encap;
+    bool encap, in_steered;
 }};
 struct xfrm_state {{
     struct {{ unsigned long offload_handle; }} xso;
@@ -2744,9 +2757,13 @@ int main(void)
     fdo_xfrm_state_update_stats(&x);
     assert(esn.oseq_hi == 1 && esn.oseq == 5);
 
-    /* 5. Inbound ESN updates seq_hi/seq monotonically across 32-bit wrap. */
+    /* 5. Steered inbound ESN updates seq_hi/seq monotonically; unsteered / transport skips it. */
     sa.encap = false;
+    sa.in_steered = false;
     mock_seq = 0x200000009ULL;
+    fdo_xfrm_state_update_stats(&x);
+    assert(esn.seq_hi == 1 && esn.seq == 0xffffffffU);
+    sa.in_steered = true;
     fdo_xfrm_state_update_stats(&x);
     assert(esn.seq_hi == 2 && esn.seq == 9);
     mock_seq = 0x200000001ULL;
@@ -2784,7 +2801,7 @@ def test_w1_6c_natt_outbound_refcount_and_quiesce(tmp_path):
     internal_h = (XFRM.parent / "include/fdo_internal.h").read_text()
 
     def grab(src, pattern):
-        m = re.search(pattern, src, re.M | re.S)
+        m = re.search(pattern, src, re.MULTILINE | re.DOTALL)
         assert m, f"missing pattern: {pattern}"
         return m.group(0)
 
@@ -2927,7 +2944,7 @@ struct fdo_xfrm_oh_natt_root {{
 struct fdo_xfrm_sa {{
     struct list_head list, esp_list, oh_esp_list, oh_natt_node;
     u64 id;
-    bool outer_v6, natt, out_esp_record_live, esp_record_live;
+    bool outer_v6, natt, out_esp_record_live, esp_record_live, oh_release_deferred;
     u8 family, inner_family, wan_port, esp_class_idx, oh_esp_class_idx;
     u16 esp_oh, oh_esp_mtu;
     __be16 sport, dport;
@@ -2937,7 +2954,11 @@ struct fdo_xfrm_sa {{
     u8 esp_key[FDO_FE_KEY_SIZE_G4_ESP];
     struct fdo_xfrm_oh_natt_root *oh_natt_root;
     struct xfrm_state *x;
+    void *sec;
+    struct net_device *dev;
 }};
+static int oh_dev_puts;
+static void dev_put(struct net_device *d) {{ (void)d; oh_dev_puts++; }}
 
 static LIST_HEAD(fdo_xfrm_sas);
 static LIST_HEAD(fdo_xfrm_esp_sas);
@@ -3172,9 +3193,35 @@ int main(void) {{
         assert(flow_add_calls == shared);
         if (shared)
             assert(!sa1.oh_natt_root && sa2.oh_natt_root->refcnt == 1 &&
-                   sa2.oh_natt_root->mtu == wan.mtu && sa2.oh_natt_root->fe_token);
+                   sa2.oh_natt_root->mtu == wan.mtu && sa2.oh_natt_root->fe_token &&
+                   sa2.out_esp_record_live);
         assert(fdo_xfrm_del_oh_esp_record(shared ? &sa2 : &sa1) == 0);
         assert(list_empty(&fdo_xfrm_oh_natt_roots));
+    }}
+
+    /* 13. Deferred outbound release frees dev+sa on settle, while in-drain SA (sec != NULL) stays attached. */
+    {{
+        struct fdo_xfrm_sa *deferred = kzalloc(sizeof(*deferred), GFP_KERNEL);
+        int fake_sec = 1;
+
+        assert(deferred);
+        *deferred = sa1;
+        INIT_LIST_HEAD(&deferred->oh_natt_node);
+        deferred->dev = &wan;
+        deferred->x = NULL;
+        sa2.x = NULL;
+        sa2.sec = &fake_sec; /* still draining in caam_esp_sa_destroy */
+        mutex_lock(&fdo_xfrm_esp_lock);
+        assert(fdo_xfrm_oh_natt_add_locked(deferred, 1500) == 0);
+        assert(fdo_xfrm_oh_natt_add_locked(&sa2, 1500) == 0);
+        deferred->oh_natt_root->del_failed = true;
+        deferred->oh_release_deferred = true;
+        oh_dev_puts = 0;
+        assert(fdo_xfrm_oh_natt_unprogram_locked(sa2.oh_natt_root) == 0);
+        assert(oh_dev_puts == 1 && sa2.oh_natt_root && sa2.oh_natt_root->refcnt == 1);
+        sa2.sec = NULL;
+        mutex_unlock(&fdo_xfrm_esp_lock);
+        assert(fdo_xfrm_del_oh_esp_record(&sa2) == 0 && list_empty(&fdo_xfrm_oh_natt_roots));
     }}
     assert(!fdo_xfrm_esp_lock.held && !fdo_xfrm_lock.held);
     return 0;
@@ -3190,7 +3237,7 @@ def test_w1_6c_natt_inbound_16_spi_limit_and_fallback(tmp_path):
     internal_h = (XFRM.parent / "include/fdo_internal.h").read_text()
 
     def grab(src, pattern):
-        m = re.search(pattern, src, re.M | re.S)
+        m = re.search(pattern, src, re.MULTILINE | re.DOTALL)
         assert m, f"missing pattern: {pattern}"
         return m.group(0)
 
@@ -3396,7 +3443,7 @@ struct fdo_xfrm_sa {{
     struct net_device *dev;
     u64 id;
     u32 if_id, pcpu_num;
-    bool encap, outer_v6, natt, out_steered, out_esp_record_live, in_steered, esp_record_live, to_cp_retained, natt_del_failed;
+    bool encap, outer_v6, natt, out_steered, out_esp_record_live, in_steered, esp_record_live, to_cp_retained, natt_del_failed, in_release_deferred, oh_release_deferred;
     u8 family, inner_family, wan_port, esp_class_idx, oh_esp_class_idx, natt_in_table_idx, natt_in_slot;
     u16 vlan_tag, esp_oh, oh_esp_mtu;
     __be16 sport, dport;
@@ -3419,7 +3466,8 @@ static DEFINE_SPINLOCK(fdo_xfrm_lock);
 static DEFINE_MUTEX(fdo_xfrm_esp_lock);
 static DEFINE_MUTEX(steer_lock);
 static void *fdo_xfrm_in_to_cp = NULL;
-static int fdo_xfrm_tag_ida;
+static int fdo_xfrm_tag_ida, fdo_walk_wq;
+static void queue_work(int wq, struct work_struct *w) {{ (void)wq; (void)w; }}
 static bool fdo_ipsec_steer = true;
 static struct bman_pool fake_pool = {{ .bpid = 5 }};
 static struct {{
@@ -3604,13 +3652,13 @@ def test_w1_6d_outer_v6_no_oh_frag_and_mtu_caps(tmp_path):
 
     assert "0x80FF0B00U" in hw_src
     assert "0x80FF0B00U" in xfrm_src
-    m_hw_ensure = re.search(r"^int fdo_hw_g4_esp_ensure\(.*?^\}\n", hw_src, re.M | re.S)
+    m_hw_ensure = re.search(r"^int fdo_hw_g4_esp_ensure\(.*?^\}\n", hw_src, re.MULTILINE | re.DOTALL)
     assert m_hw_ensure and "(FDO_FAM_V4 | FDO_FAM_V6)" in m_hw_ensure.group(0)
 
     internal_h = (XFRM.parent / "include/fdo_internal.h").read_text()
 
     def grab(src, pattern):
-        m = re.search(pattern, src, re.M | re.S)
+        m = re.search(pattern, src, re.MULTILINE | re.DOTALL)
         assert m, f"missing pattern: {pattern}"
         return m.group(0)
 
@@ -3743,7 +3791,7 @@ struct fdo_xfrm_oh_natt_root {{
 struct fdo_xfrm_sa {{
     struct list_head list, esp_list, oh_esp_list, oh_natt_node;
     u64 id;
-    bool outer_v6, natt, out_esp_record_live;
+    bool outer_v6, natt, out_esp_record_live, oh_release_deferred;
     u8 family, inner_family, wan_port, esp_class_idx, oh_esp_class_idx;
     u16 esp_oh, oh_esp_mtu;
     __be16 sport, dport;
@@ -3752,8 +3800,9 @@ struct fdo_xfrm_sa {{
     u64 esp_fe_token, oh_esp_fe_token;
     u8 esp_key[FDO_FE_KEY_SIZE_G4_ESP];
     struct fdo_xfrm_oh_natt_root *oh_natt_root;
-    void *x;
+    void *x, *sec, *dev;
 }};
+static void dev_put(void *d) {{ (void)d; }}
 
 static LIST_HEAD(fdo_xfrm_sas);
 static LIST_HEAD(fdo_xfrm_oh_esp_sas);
@@ -3847,7 +3896,7 @@ def test_w1_6d_6in4_nh_family_neigh_encoding(tmp_path):
     flow_src = (XFRM.parent / "fdo_flow_offload.c").read_text()
 
     def grab(src, pattern):
-        m = re.search(pattern, src, re.M | re.S)
+        m = re.search(pattern, src, re.MULTILINE | re.DOTALL)
         assert m, f"missing pattern: {pattern}"
         return m.group(0)
 
@@ -3863,7 +3912,7 @@ def test_w1_6d_6in4_nh_family_neigh_encoding(tmp_path):
         r"if\s*\(key\.xfrm_id\)\s*\{\n"
         r"([^\}]*)\}",
         flow_src,
-        re.S,
+        re.DOTALL,
     )
     assert m_assign, "missing key.xfrm_id nh_family block in fdo_flow_offload.c"
     xfrm_nh_block = m_assign.group(1)
@@ -3962,14 +4011,14 @@ def test_w1_6d_patch_170_nf_flow_offload_ipsec_routes(tmp_path):
     kernel_tree = os.environ.get("KERNEL_TREE")
     if kernel_tree:
         nf_src = (Path(kernel_tree) / "net/netfilter/nf_flow_table_offload.c").read_text()
-        m_fn = re.search(r"^static int flow_offload_eth_dst\(.*?^\}\n", nf_src, re.M | re.S)
+        m_fn = re.search(r"^static int flow_offload_eth_dst\(.*?^\}\n", nf_src, re.MULTILINE | re.DOTALL)
         assert m_fn, "missing flow_offload_eth_dst in patched nf_flow_table_offload.c"
         m_case = re.search(
             r"(\tcase FLOW_OFFLOAD_XMIT_XFRM:\n.*?#endif\n)"
             r"\tcase FLOW_OFFLOAD_XMIT_NEIGH:.*?"
             r"(xfrm_neigh:\n\t\tn = dst_neigh_lookup\(dst_cache, daddr\);)",
             m_fn.group(0),
-            re.S,
+            re.DOTALL,
         )
         assert m_case, "missing FLOW_OFFLOAD_XMIT_XFRM block in patched nf_flow_table_offload.c"
         real_xfrm_block = m_case.group(1) + "\t" + m_case.group(2)
@@ -4070,7 +4119,7 @@ def test_w1_6e_esp_overhead_and_mtu_caps(tmp_path):
     xfrm_src = XFRM.read_text()
 
     def grab(pattern):
-        m = re.search(pattern, xfrm_src, re.M | re.S)
+        m = re.search(pattern, xfrm_src, re.MULTILINE | re.DOTALL)
         assert m, f"missing pattern: {pattern}"
         return m.group(0)
 
@@ -4195,7 +4244,7 @@ def test_w1_6f_sec_rate_policer_control_and_fe_wiring(tmp_path):
     ):
         assert needle in hdr_src, f"missing {needle!r} in fdo_internal.h"
 
-    insert = re.search(r"^static int fdo_fe_flow_insert\([^;{]*\)\n\{.*?^}\n", flow_src, re.M | re.S).group()
+    insert = re.search(r"^static int fdo_fe_flow_insert\([^;{]*\)\n\{.*?^}\n", flow_src, re.MULTILINE | re.DOTALL).group()
     assert "if (fdo_hw_sec_plcr_get(&sec_pp_no))" in insert
     assert "action.sec_police = true;" in insert
     assert "action.sec_plcr_pp_no = sec_pp_no;" in insert
@@ -4204,14 +4253,14 @@ def test_w1_6f_sec_rate_policer_control_and_fe_wiring(tmp_path):
     m_sec = re.search(
         r"static bool fdo_sec_rate_enable = true;.*?^static void fdo_hw_sec_plcr_exit\(void\)\n\{.*?^\}\n",
         hw_src,
-        re.M | re.S,
+        re.MULTILINE | re.DOTALL,
     )
     assert m_sec, "missing W1-6f SEC policer section in fdo_hw.c"
     sec_code = m_sec.group(0)
-    sec_code = re.sub(r"^(?:module_param_|MODULE_PARM_DESC).*?\n", "", sec_code, flags=re.M)
-    sec_code = re.sub(r"^#(?:if|else|endif).*\n", "", sec_code, flags=re.M)
+    sec_code = re.sub(r"^(?:module_param_|MODULE_PARM_DESC).*?\n", "", sec_code, flags=re.MULTILINE)
+    sec_code = re.sub(r"^#(?:if|else|endif).*\n", "", sec_code, flags=re.MULTILINE)
 
-    m_defs = re.search(r"#define FDO_SEC_PLCR_ID.*?#define FDO_SEC_PLCR_BURST_MAX\s+\d+U", hdr_src, re.S)
+    m_defs = re.search(r"#define FDO_SEC_PLCR_ID.*?#define FDO_SEC_PLCR_BURST_MAX\s+\d+U", hdr_src, re.DOTALL)
     assert m_defs
 
     harness = f"""

@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 import socket
 import struct
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
 
 import pytest
 
@@ -136,7 +136,7 @@ def test_6in4_and_4in6_outer_templates_and_fallbacks():
 
 def _kunit_golden(name: str) -> bytes:
     source = (FDO_DIR / "tests/fdo_test_tunnel.c").read_text()
-    match = re.search(rf"{name}\[[^\]]*\] = \{{(.*?)\}};", source, re.S)
+    match = re.search(rf"{name}\[[^\]]*\] = \{{(.*?)\}};", source, re.DOTALL)
     assert match, f"{name} missing from fdo_test_tunnel.c"
     return bytes(int(tok, 16) for tok in re.findall(r"0x[0-9a-fA-F]{2}", match.group(1)))
 
@@ -172,8 +172,8 @@ def _function(source: str, signature: str) -> str:
 
 def test_tunnel_offload_switch_is_default_off_and_built():
     source = (FDO_DIR / "fdo_tunnel.c").read_text()
-    assert re.search(r"^static bool fdo_tunnel_offload;$", source, re.M)
-    assert "module_param_named(tunnel_offload, fdo_tunnel_offload, bool, 0644);" in source
+    assert re.search(r"^static bool fdo_tunnel_offload;$", source, re.MULTILINE)
+    assert "module_param_cb(tunnel_offload, &fdo_tunnel_offload_ops, &fdo_tunnel_offload, 0644);" in source
     assert "fdo_tunnel.o" in (FDO_DIR / "Kbuild").read_text()
     assert "fdo_test_tunnel.o" in (FDO_DIR / "tests/Kbuild").read_text()
     assert "&fdo_tunnel_suite" in (FDO_DIR / "tests/fdo_test_main.c").read_text()

@@ -1,13 +1,14 @@
 import logging
 
-from mcp.server import Server
-from mcp.types import Tool, TextContent
 from fastapi.concurrency import run_in_threadpool
-
 from vyos.configsession import ConfigSessionError
+
+from mcp.server import Server
+from mcp.types import TextContent, Tool
+
+from ..session import SessionState
 from . import op_policy
 from . import schema as mcp_schema
-from ..session import SessionState
 
 LOG = logging.getLogger('http_api.mcp.tools')
 
@@ -135,9 +136,10 @@ def _redacted_show_configuration(remainder):
     # masked, public keys/certs kept). Only the presentation verbs are handled
     # here; anything else (e.g. a bare subtree path) is rendered from the
     # stripped tree too.
+    from api.rest.routers import lock
     from vyos.config import Config
     from vyos.configtree import ConfigTree
-    from api.rest.routers import lock
+
     from .redaction import strip_mcp_secrets
 
     state = SessionState()
@@ -260,28 +262,29 @@ def _manage_system_image(arguments):
         raise ValueError(str(e)) from e
 
 
-def _reboot_system(arguments):
-    path = arguments.get('path', ['now'])
+def _power_op(verb, arguments):
+    path = arguments.get('path')
+    if path is None or path == []:
+        path = ['now']
+    elif not isinstance(path, (list, tuple)):
+        raise ValueError('path must be a list of strings')
+    checked = op_policy.check_op_path([verb, *path])
     state = SessionState()
     session = state.session
     if session is None:
         raise ValueError('Config session is not initialized')
     try:
-        return session.reboot(path)
+        return op_policy.run_op_command(checked, session.get_session_env())
     except ConfigSessionError as e:
         raise ValueError(str(e)) from e
+
+
+def _reboot_system(arguments):
+    return _power_op('reboot', arguments)
 
 
 def _poweroff_system(arguments):
-    path = arguments.get('path', ['now'])
-    state = SessionState()
-    session = state.session
-    if session is None:
-        raise ValueError('Config session is not initialized')
-    try:
-        return session.poweroff(path)
-    except ConfigSessionError as e:
-        raise ValueError(str(e)) from e
+    return _power_op('poweroff', arguments)
 
 
 def _save_configuration(arguments):

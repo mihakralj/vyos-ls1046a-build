@@ -24,7 +24,7 @@ CHANNELS = ("rolling", "trixie")
 # only lets the release tag sit on a newer tooling commit. Every such path is
 # reported in the shadow summary. Anything not matched here is a build input.
 TOOLING_PREFIXES = (
-    ".github/",
+    ".semgrep/",
     "arch/",
     "docs/",
     "LICENSES/",
@@ -36,19 +36,61 @@ TOOLING_PREFIXES = (
     "bin/testrig-",
 )
 TOOLING_FILES = {
+    ".codacy.yml",
+    ".coderabbit.yaml",
+    ".gitleaks.toml",
+    "bin/assemble-sources.sh",
+    "bin/ci-ai-complete.sh",
+    "bin/ci-check-coderabbit.py",
+    "bin/ci-check-coverage.py",
+    "bin/ci-check-dco.py",
+    "bin/ci-check-release-candidate-artifacts.py",
+    "bin/ci-check-release-candidate-main-scan.py",
+    "bin/ci-check-release-candidate-merge.py",
+    "bin/ci-check-release-id.py",
+    "bin/ci-codacy-report.py",
+    "bin/ci-dpkg-sbom.py",
+    "bin/ci-install-coderabbit.sh",
+    "bin/ci-install-copilot.sh",
+    "bin/ci-install-verify-tools.sh",
+    "bin/ci-lead-regression-gate.sh",
+    "bin/ci-prepare-release.py",
+    "bin/ci-publish-release-pair.py",
+    "bin/ci-sonar-badges.py",
+    "bin/ci-sonar-gate.py",
+    "bin/ci-validate-release-candidates.py",
+    "bin/ci_crypto_inventory.py",
+    "bin/ci_download_artifact.py",
+    "bin/ci_release_scan.py",
     "bin/dev-build.sh",
+    "bin/fdo-matrix-table.py",
+    "bin/hubitat-power-cycle.sh",
+    "bin/kernel-replay.sh",
+    "bin/kernel-roundtrip.sh",
     "bin/local-build.sh",
     "bin/minisign",
+    "bin/qdrant-reconcile.sh",
+    "bin/qualify-iso.py",
+    "bin/test-fixups.sh",
+    "bin/testrig_iperf.py",
+    "bin/verify-assembled.sh",
+    "bin/vpp-patch-replay.sh",
     "sonar-project.properties",
 }
-# CI helpers that prepare kernel or vyos-1x sources feed ISO content directly.
-STRICT_CI_PREFIXES = ("bin/ci-setup-",)
+# Workflows that produce ISO artifacts are build inputs; verification/release
+# governance workflows under .github/ may evolve between build and promotion.
+STRICT_GITHUB_FILES = {
+    ".github/workflows/auto-build.yml",
+    ".github/workflows/self-hosted-build.yml",
+}
 
 
 def is_tooling_path(path: str) -> bool:
-    if path.endswith(".md") or path in TOOLING_FILES or path.startswith(TOOLING_PREFIXES):
+    if path in STRICT_GITHUB_FILES:
+        return False
+    if path.startswith(".github/"):
         return True
-    return path.startswith("bin/ci-") and not path.startswith(STRICT_CI_PREFIXES)
+    return path.endswith(".md") or path in TOOLING_FILES or path.startswith(TOOLING_PREFIXES)
 
 
 def git_output(arguments: list[str], errors: list[str]) -> str | None:

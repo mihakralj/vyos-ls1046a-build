@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-#
 # Copyright VyOS maintainers and contributors <maintainers@vyos.io>
 #
 # This program is free software; you can redistribute it and/or modify
@@ -16,18 +14,11 @@
 
 import sys
 
-from vyos import ConfigError
-from vyos import airbag
-from vyos import headscale
-from vyos.base import Warning
+from vyos import ConfigError, airbag, headscale
+from vyos.base import Warning  # pylint: disable=redefined-builtin
 from vyos.config import Config
 from vyos.configverify import verify_pki_certificate
-from vyos.pki import encode_certificate
-from vyos.pki import find_chain
-from vyos.pki import load_certificate
-from vyos.pki import wrap_private_key
-from vyos.utils.network import check_port_availability
-from vyos.utils.network import is_listen_port_bind_service
+from vyos.utils.network import check_port_availability, is_listen_port_bind_service
 
 airbag.enable()
 
@@ -44,13 +35,7 @@ def get_config(config=None):
 
 
 def _tls_material(config):
-    pki = config['pki']
-    cert = pki['certificate'][config['settings']['tls_certificate']]
-    cas = {load_certificate(ca['certificate']) for ca in pki.get('ca', {}).values()
-           if 'certificate' in ca}
-    chain = find_chain(load_certificate(cert['certificate']), cas)
-    return {'cert': '\n'.join(encode_certificate(c) for c in chain),
-            'key': wrap_private_key(cert['private']['key']) + '\n'}
+    return headscale.tls_material(config['settings'], config.get('pki'))
 
 
 def verify(config):
@@ -68,7 +53,8 @@ def verify(config):
         listeners.append((settings['stun_port'], 'udp'))
     for port, protocol in listeners:
         if (not check_port_availability(settings['listen_address'], port, protocol)
-                and not is_listen_port_bind_service(port, 'headscale')):
+                and not is_listen_port_bind_service(
+                    port, 'headscale', address=settings['listen_address'])):
             raise ConfigError(f'{protocol.upper()} port {port} on {settings["listen_address"]} '
                               'is in use by another service or the address is not '
                               'configured on this router')

@@ -20,7 +20,6 @@ import stat
 import unittest
 
 from base_vyostest_shim import VyOSUnitTestSHIM
-
 from vyos.configsession import ConfigSessionError
 from vyos.utils.network import interface_exists
 from vyos.utils.process import rc_cmd

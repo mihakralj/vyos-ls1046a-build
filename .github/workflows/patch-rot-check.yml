@@ -88,9 +88,11 @@ jobs:
       - name: Install Mergiraf in replay workspace
         run: |
           ver="v0.17.0"
+          sha256="df1f8111acb6df3fa6b9fa9977bd18b7ef8fc1f814b8d81f426602f9fb4f547a"
           url="https://codeberg.org/mergiraf/mergiraf/releases/download/${ver}/mergiraf_aarch64-unknown-linux-gnu.tar.gz"
           tmp=$(mktemp -d)
           curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$tmp/m.tar.gz"
+          echo "${sha256}  $tmp/m.tar.gz" | sha256sum -c -
           tar -xzf "$tmp/m.tar.gz" -C "$tmp"
           install -D -m 0755 "$tmp"/mergiraf*/mergiraf /work/tools/mergiraf 2>/dev/null \
             || install -D -m 0755 "$tmp/mergiraf" /work/tools/mergiraf

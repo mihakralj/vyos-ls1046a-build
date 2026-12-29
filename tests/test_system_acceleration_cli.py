@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Host tests for T-FR-X4 (`show system acceleration`) op-mode CLI and XML."""
 
 from __future__ import annotations
@@ -6,9 +5,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
-from types import ModuleType
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -430,6 +429,74 @@ def test_vpp_check_capability_json_executes_and_validates(tmp_path):
     assert doc["backend"]["id"] == "vpp-afxdp"
 
 
+def test_fdo_check_capability_json_non_ls1046a_and_partial_ynl(monkeypatch, tmp_path, capsys):
+    import os
+    import subprocess
+
+    fdo_check = ROOT / "board/scripts/fdo-check"
+    result = subprocess.run(
+        ["bash", str(fdo_check), "--capability-json"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=15, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    doc = json.loads(result.stdout)
+    cap = _load_cap()
+    assert cap.validate_capability_document(doc) == []
+    assert doc["backend"]["id"] in ("kernel-sw", "fdo-dpaa1")
+
+    text = fdo_check.read_text(encoding="utf-8")
+    src = text.split("exec python3 -I -c '\n", 1)[1].split("\n' \"$0\"", 1)[0]
+    monkeypatch.setitem(sys.modules, "frontier_capability", cap)
+    monkeypatch.setattr(sys, "argv", ["python3", str(fdo_check)])
+    monkeypatch.setattr(os, "access", lambda *_: True)
+
+    orig_is_dir = Path.is_dir
+    orig_is_file = Path.is_file
+    orig_read_bytes = Path.read_bytes
+    monkeypatch.setattr(
+        Path, "is_file",
+        lambda self: True if str(self) == "/proc/device-tree/compatible" else orig_is_file(self),
+    )
+    monkeypatch.setattr(
+        Path, "read_bytes",
+        lambda self: b"fsl,ls1046a\x00" if str(self) == "/proc/device-tree/compatible" else orig_read_bytes(self),
+    )
+    monkeypatch.setattr(
+        Path, "is_dir",
+        lambda self: True if str(self) in ("/sys/module/fdo", "/sys/class/net/eth3", "/sys/class/net/eth4") else False if str(self).startswith("/sys/class/net/eth") else orig_is_dir(self),
+    )
+
+    def run(args, **_kwargs):
+        if args[0].endswith("vyatta-op-cmd-wrapper"):
+            return subprocess.CompletedProcess(
+                args, 0,
+                "set interfaces ethernet eth3 offload ipv4\n"
+                "set interfaces ethernet 'eth4' offload 'ipv4'\n"
+                "set vpp settings interface 'eth4'\n",
+                "",
+            )
+        if args[0].endswith("/ynl") and "get-info" in args:
+            return subprocess.CompletedProcess(args, 0, json.dumps({"info": {"num-flows": 3, "max-flows": 64}}), "")
+        if args[0].endswith("/ynl") and "get-port-stats" in args:
+            return subprocess.CompletedProcess(
+                args, 0,
+                json.dumps({"ifname": "eth3", "hw-rx-packets": 5, "hw-tx-packets": 7, "hw-rx-bytes": 100, "hw-tx-bytes": 200}),
+                "",
+            )
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    exec(compile(src, "<fdo-check capability-json>", "exec"), {})  # noqa: S102
+    parsed = json.loads(capsys.readouterr().out)
+    assert cap.validate_capability_document(parsed) == []
+    assert parsed["board_id"] == "ls1046a"
+    assert parsed["backend"]["firmware"] == "unknown"
+    assert parsed["backend"]["flows"] == {"active": 3, "max": 64}
+    by_if = {p["ifname"]: p for p in parsed["ports"]}
+    assert by_if["eth3"]["counters"]["hw_packets"] == 12
+    assert by_if["eth4"]["owner"] == "vpp-afxdp"
+
+
 @pytest.mark.parametrize(("returncode", "state"), [(0, "active"), (3, "degraded")])
 def test_vpp_check_maps_configured_vpp_interfaces(monkeypatch, capsys, returncode, state):
     import os
@@ -456,7 +523,7 @@ def test_vpp_check_maps_configured_vpp_interfaces(monkeypatch, capsys, returncod
         return subprocess.CompletedProcess(args, 1, "", "")
 
     monkeypatch.setattr(subprocess, "run", run)
-    exec(compile(_vpp_check_source(), "<vpp-check capability-json>", "exec"), {})
+    exec(compile(_vpp_check_source(), "<vpp-check capability-json>", "exec"), {})  # noqa: S102
     doc = json.loads(capsys.readouterr().out)
     assert cap.validate_capability_document(doc) == []
     assert [p["ifname"] for p in doc["ports"]] == ["eth3", "eth4"]

@@ -478,6 +478,7 @@ cp board/systemd/ls1046a-console.service "$CHROOT/etc/systemd/system/ls1046a-con
 ### the NXP SDK fsl_dpa pr_err spam at T+62-64s that otherwise buries
 ### the login prompt on ttyS0. Applied by systemd-sysctl.service.
 mkdir -p "$CHROOT/etc/sysctl.d"
+cp board/scripts/90-ls1046a-default-qdisc.conf "$CHROOT/etc/sysctl.d/90-ls1046a-default-qdisc.conf"
 cp board/scripts/99-ls1046a-quiet-console.conf "$CHROOT/etc/sysctl.d/99-ls1046a-quiet-console.conf"
 
 ### Post-install helper: writes /boot/vyos.env + one-time U-Boot env setup

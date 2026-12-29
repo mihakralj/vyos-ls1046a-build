@@ -30,7 +30,7 @@ set -u
 
 if [ "${1:-}" = "--capability-json" ]; then
     exec python3 -I -c '
-import json, os, re, subprocess, sys
+import json, os, platform, re, subprocess, sys
 from pathlib import Path
 for p in ("/usr/lib/python3/dist-packages/vyos",
           str(Path(sys.argv[1]).resolve().parents[2] / "data/vyos-1x-files/python/vyos")):
@@ -38,101 +38,137 @@ for p in ("/usr/lib/python3/dist-packages/vyos",
         sys.path.insert(0, p)
 import frontier_capability as fc
 
-cfg = ""
-if os.access("/opt/vyatta/bin/vyatta-op-cmd-wrapper", os.X_OK):
-    cfg = subprocess.run(
-        ["/opt/vyatta/bin/vyatta-op-cmd-wrapper", "show", "configuration", "commands"],
-        capture_output=True, text=True, check=False,
-    ).stdout
-
-ks = {}
-for name in ("vlan_offload", "pppoe_offload", "nat44_offload", "nat66_offload",
-             "bridge_offload", "ipsec"):
-    p = Path(f"/sys/module/fdo/parameters/{name}")
-    if p.is_file():
-        ks[name] = p.read_text(encoding="utf-8").strip().lower() in ("y", "1", "true")
-
-caam_live = (
-    os.path.isdir("/sys/bus/platform/drivers/caam_jr")
-    and bool(__import__("glob").glob("/sys/bus/platform/drivers/caam_jr/*.jr"))
-)
-proc_crypto = Path("/proc/crypto")
-if proc_crypto.is_file():
-    caam_live = caam_live and "caam" in proc_crypto.read_text(
-        encoding="utf-8", errors="replace"
-    )
-
-vpp_running = subprocess.run(
-    ["systemctl", "is-active", "--quiet", "vpp.service"],
-    capture_output=True, check=False, timeout=5,
-).returncode == 0
-
-def ynl(*args):
-    # Needs CAP_NET_ADMIN; None means the counters could not be read.
-    try:
-        res = subprocess.run(["/usr/local/bin/ynl", "--family", "fdo", *args, "--output-json"],
-                             capture_output=True, text=True, check=False, timeout=5)
-        return json.loads(res.stdout) if res.returncode == 0 else None
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-
+compat = Path("/proc/device-tree/compatible")
+non_ls1046a_dt = compat.is_file() and b"fsl,ls1046a" not in compat.read_bytes()
 fdo_loaded = Path("/sys/module/fdo").is_dir()
-info = stats = None
-if fdo_loaded:
-    info = ynl("--do", "get-info")
-    stats = ynl("--dump", "get-port-stats")
-info = (info or {}).get("info")
-port_stats = {s.get("ifname"): s for s in stats or []}
 
-ver = "?"
-vp = Path("/sys/module/fdo/version")
-if vp.is_file():
-    ver = vp.read_text(encoding="utf-8").strip()
+if non_ls1046a_dt and not fdo_loaded:
+    doc = fc.build_capability_document(
+        board_id=os.environ.get("FRONTIER_BOARD", "generic"),
+        backend_id="kernel-sw",
+        driver="linux",
+        version=platform.release(),
+        firmware="none",
+        backend_state="idle",
+        ports=[],
+    )
+else:
+    cfg = ""
+    if os.access("/opt/vyatta/bin/vyatta-op-cmd-wrapper", os.X_OK):
+        res = subprocess.run(
+            ["/opt/vyatta/bin/vyatta-op-cmd-wrapper", "show", "configuration", "commands"],
+            capture_output=True, text=True, check=False, timeout=10,
+        )
+        cfg = res.stdout if res.returncode == 0 else ""
 
-ports = []
-for dev in ("eth0", "eth1", "eth2", "eth3", "eth4"):
-    if not Path(f"/sys/class/net/{dev}").is_dir():
-        continue
-    fams = []
-    for fam in ("ipv4", "ipv6"):
-        if re.search(rf"^set interfaces ethernet {dev} offload {fam}$", cfg, re.M):
-            fams.append(fam)
-    vpp_owned = bool(re.search(rf"^set vpp settings interface {dev}\b", cfg, re.M))
-    st = port_stats.get(dev, {})
-    degraded = None
-    if fams and not vpp_owned:
-        if not fdo_loaded:
-            degraded = "fdo-module-not-loaded"
-        elif stats is None:
-            degraded = "fdo-telemetry-unavailable"
-        elif not st:
-            degraded = "port-not-registered-with-fdo"
-    ports.append(fc.build_fdo_port(
-        dev,
-        counters={
-            "hw_packets": st.get("hw-rx-packets", 0) + st.get("hw-tx-packets", 0),
-            "hw_bytes": st.get("hw-rx-bytes", 0) + st.get("hw-tx-bytes", 0),
-        },
-        degraded_reason=degraded,
-        families=fams,
-        killswitches=ks,
-        vpp_owned=vpp_owned,
-        vpp_running=vpp_running,
-        caam_live=caam_live,
-    ))
+    ks = {}
+    for name in ("vlan_offload", "pppoe_offload", "nat44_offload", "nat66_offload",
+                 "bridge_offload", "tunnel_offload", "dscp_pcp_offload", "ipsec"):
+        p = Path(f"/sys/module/fdo/parameters/{name}")
+        if p.is_file():
+            ks[name] = p.read_text(encoding="utf-8").strip().lower() in ("y", "1", "true")
 
-doc = fc.build_capability_document(
-    board_id="ls1046a",
-    backend_id="fdo-dpaa1",
-    driver="fdo",
-    version=ver,
-    firmware="fman-ucode-{ucode-family}.{ucode-major}.{ucode-minor}".format(**info) if info else "unknown",
-    backend_state=("active" if info else "degraded") if fdo_loaded else "idle",
-    degraded_reason="fdo-telemetry-unavailable" if fdo_loaded and not info else None,
-    flows={"active": info["num-flows"], "max": info["max-flows"]} if info else None,
-    raw_fallbacks=info.get("fallback", {}) if info else None,
-    ports=ports,
-)
+    caam_live = (
+        os.path.isdir("/sys/bus/platform/drivers/caam_jr")
+        and bool(__import__("glob").glob("/sys/bus/platform/drivers/caam_jr/*.jr"))
+    )
+    proc_crypto = Path("/proc/crypto")
+    if proc_crypto.is_file():
+        caam_live = caam_live and "caam" in proc_crypto.read_text(
+            encoding="utf-8", errors="replace"
+        )
+
+    try:
+        vpp_running = subprocess.run(
+            ["systemctl", "is-active", "--quiet", "vpp.service"],
+            capture_output=True, check=False, timeout=5,
+        ).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        vpp_running = False
+
+    def ynl(*args):
+        # Needs CAP_NET_ADMIN; None means the counters could not be read.
+        try:
+            res = subprocess.run(["/usr/local/bin/ynl", "--family", "fdo", *args, "--output-json"],
+                                 capture_output=True, text=True, check=False, timeout=5)
+            return json.loads(res.stdout) if res.returncode == 0 else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+
+    info = stats = None
+    if fdo_loaded:
+        info = ynl("--do", "get-info")
+        stats = ynl("--dump", "get-port-stats")
+    if isinstance(info, dict) and isinstance(info.get("info"), dict):
+        info = info["info"]
+    elif not isinstance(info, dict):
+        info = None
+    if isinstance(stats, dict):
+        stats_rows = [stats]
+    elif isinstance(stats, list):
+        stats_rows = [s for s in stats if isinstance(s, dict)]
+    else:
+        stats_rows = []
+    port_stats = {s.get("ifname"): s for s in stats_rows if s.get("ifname")}
+
+    ver = "?"
+    vp = Path("/sys/module/fdo/version")
+    if vp.is_file():
+        ver = vp.read_text(encoding="utf-8").strip()
+
+    ports = []
+    for dev in ("eth0", "eth1", "eth2", "eth3", "eth4"):
+        if not Path(f"/sys/class/net/{dev}").is_dir():
+            continue
+        fams = []
+        for fam in ("ipv4", "ipv6"):
+            if re.search(rf"^set interfaces ethernet [\x27\x22]?{dev}[\x27\x22]? offload [\x27\x22]?{fam}[\x27\x22]?$", cfg, re.M):
+                fams.append(fam)
+        vpp_owned = bool(re.search(rf"^set vpp settings interface [\x27\x22]?{dev}[\x27\x22]?(?:\s|$)", cfg, re.M))
+        st = port_stats.get(dev, {})
+        degraded = None
+        if fams and not vpp_owned:
+            if not fdo_loaded:
+                degraded = "fdo-module-not-loaded"
+            elif stats is None:
+                degraded = "fdo-telemetry-unavailable"
+            elif not st:
+                degraded = "port-not-registered-with-fdo"
+        ports.append(fc.build_fdo_port(
+            dev,
+            counters={
+                "hw_packets": st.get("hw-rx-packets", 0) + st.get("hw-tx-packets", 0),
+                "hw_bytes": st.get("hw-rx-bytes", 0) + st.get("hw-tx-bytes", 0),
+            },
+            degraded_reason=degraded,
+            families=fams,
+            killswitches=ks,
+            vpp_owned=vpp_owned,
+            vpp_running=vpp_running,
+            caam_live=caam_live,
+        ))
+
+    firmware = "unknown"
+    flows = None
+    if info:
+        uf, umaj, umin = info.get("ucode-family"), info.get("ucode-major"), info.get("ucode-minor")
+        if uf is not None and umaj is not None and umin is not None:
+            firmware = f"fman-ucode-{uf}.{umaj}.{umin}"
+        if "num-flows" in info and "max-flows" in info:
+            flows = {"active": info["num-flows"], "max": info["max-flows"]}
+
+    doc = fc.build_capability_document(
+        board_id="ls1046a",
+        backend_id="fdo-dpaa1",
+        driver="fdo",
+        version=ver,
+        firmware=firmware,
+        backend_state=("active" if info else "degraded") if fdo_loaded else "idle",
+        degraded_reason="fdo-telemetry-unavailable" if fdo_loaded and not info else None,
+        flows=flows,
+        raw_fallbacks=info.get("fallback", {}) if info and isinstance(info.get("fallback"), dict) else None,
+        ports=ports,
+    )
 errs = fc.validate_capability_document(doc)
 if errs:
     for e in errs:

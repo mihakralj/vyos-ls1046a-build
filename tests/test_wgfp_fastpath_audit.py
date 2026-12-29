@@ -1,12 +1,11 @@
 """Host ASan/UBSan + source-contract test for wireguard/fastpath.c audit fixes."""
 
-from pathlib import Path
 import re
 import subprocess
 import tempfile
+from pathlib import Path
 
 import pytest
-
 
 pytestmark = pytest.mark.host
 ROOT = Path(__file__).resolve().parents[1]

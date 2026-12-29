@@ -21,9 +21,9 @@ OP_MAX_OUTPUT = 1024 * 1024
 _WRAPPER = '/opt/vyatta/bin/vyatta-op-cmd-wrapper'
 _TOKEN_RE = re.compile(r'[A-Za-z0-9_@%+=:,./][A-Za-z0-9_@%+=:,./-]*')
 
-# Commands that print credentials, read arbitrary files or URLs, or print a
-# saved configuration without redaction. '*' matches one tag value; each entry
-# covers everything below it.
+# Commands that print credentials, read arbitrary files or URLs, print a saved
+# configuration without redaction, or require an interactive terminal. '*'
+# matches one tag value; each entry covers everything below it.
 _DENIED = (
     ('show', 'file'),
     ('show', 'history'),
@@ -35,9 +35,13 @@ _DENIED = (
     ('show', 'system', 'login', 'authentication', 'user', '*', 'otp'),
     ('show', 'tech-support'),
     ('show', 'vpn', 'ike', 'secrets'),
+    ('show', 'vpn', 'ipsec', 'state'),
     ('clone',),
+    ('connect', 'container'),
+    ('connect', 'tailscale'),
     ('copy', 'file'),
     ('delete', 'file'),
+    ('execute', 'shell'),
 )
 
 

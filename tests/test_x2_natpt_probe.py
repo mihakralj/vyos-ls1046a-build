@@ -573,7 +573,7 @@ int main(void)
 
 def test_readmitted_key_frees_the_probe_slot(tmp_path):
     src = (ROOT / "kernel/fdo/oot-modules/fdo/fdo_flow_offload.c").read_text()
-    body = re.search(r"^static void fdo_natpt_settle_locked\(void\)\n\{.*?^\}\n", src, re.M | re.S)
+    body = re.search(r"^static void fdo_natpt_settle_locked\(void\)\n\{.*?^\}\n", src, re.MULTILINE | re.DOTALL)
     assert body, "an orphaned probe slot is never re-evaluated"
     for user in ("static int fdo_natpt_add(", "static int fdo_natpt_show("):
         fn = src[src.index(user):]

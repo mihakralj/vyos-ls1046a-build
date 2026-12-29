@@ -27,6 +27,7 @@ unavailable.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import re
@@ -217,8 +218,8 @@ def _interfaces(root: Path, only: Iterable[str] | None) -> list[str]:
     base = root / "sys/class/net"
     try:
         names = sorted(p.name for p in base.iterdir())
-    except (FileNotFoundError, NotADirectoryError):
-        raise SourceUnavailable(f"{base} not present")
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise SourceUnavailable(f"{base} not present") from exc
     names = [n for n in names if n != "lo"]
     if only is not None:
         wanted = set(only)
@@ -268,11 +269,11 @@ def collect_dpaa(root: Path, ifaces: Iterable[str] | None) -> list[dict[str, Any
                 out.append(_metric("frontier_bmi_counters_enabled", int(enabled[direction]), "dpaa",
                                    {"interface": ifname, "direction": direction}, unit="boolean"))
 
-        def counting(key: str) -> bool:
+        def counting(key: str, _enabled: Mapping[str, bool] = enabled) -> bool:
             # A disabled BMI counter is frozen, not zero drops: do not report it.
             if not key.startswith("fmbm_"):
                 return True
-            return enabled.get("rx" if key.startswith("fmbm_r") else "tx", False)
+            return _enabled.get("rx" if key.startswith("fmbm_r") else "tx", False)
 
         for key, reason in DPAA_DROP_COUNTERS.items():
             if key in vals and counting(key):
@@ -382,10 +383,10 @@ def collect_caam(root: Path) -> list[dict[str, Any]]:
     dbg = root / "sys/kernel/debug"
     try:
         entries = sorted(dbg.iterdir())
-    except (FileNotFoundError, NotADirectoryError):
-        raise SourceUnavailable("debugfs not mounted")
-    except PermissionError:
-        raise SourceUnavailable("debugfs not readable (requires root)")
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise SourceUnavailable("debugfs not mounted") from exc
+    except PermissionError as exc:
+        raise SourceUnavailable("debugfs not readable (requires root)") from exc
     out = []
     for entry in entries:
         ctl = entry / "ctl"
@@ -420,8 +421,8 @@ def collect_sfp(root: Path) -> list[dict[str, Any]]:
     base = root / "sys/class/hwmon"
     try:
         hwmons = sorted(base.iterdir())
-    except (FileNotFoundError, NotADirectoryError):
-        raise SourceUnavailable(f"{base} not present")
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise SourceUnavailable(f"{base} not present") from exc
     out = []
     for hw in hwmons:
         name = (_read_text(hw / "name") or "").strip()
@@ -485,7 +486,7 @@ def collect(root: Path = Path("/"), runner: Runner | None = run_read_only,
             if name == "ethtool":
                 doc["sources"][name]["counters"] = list(ETHTOOL_ONLY_COUNTERS)
             continue
-        except Exception as exc:  # noqa: BLE001 - isolate one broken source from the others
+        except Exception as exc:  # noqa: BLE001
             doc["sources"][name] = {"status": "error", "detail": f"{type(exc).__name__}: {exc}"}
             continue
         if metrics:
@@ -544,8 +545,16 @@ def ynl_fdo_info(spec_path: str, pyynl_dir: str) -> FdoInfoFn:
         try:
             from lib import YnlFamily  # type: ignore
         except ImportError as exc:
-            raise SourceUnavailable(f"YNL client not available: {exc}")
-        raw = YnlFamily(spec_path, "").do("get-info", {}) or {}
+            raise SourceUnavailable(f"YNL client not available: {exc}") from exc
+        try:
+            raw = YnlFamily(spec_path, "").do("get-info", {}) or {}
+        except PermissionError as exc:
+            raise SourceUnavailable("fdo get-info requires CAP_NET_ADMIN") from exc
+        except Exception as exc:
+            err = exc.errno if isinstance(exc, OSError) else getattr(exc, "error", None)
+            if err in (errno.EPERM, errno.EACCES):
+                raise SourceUnavailable("fdo get-info requires CAP_NET_ADMIN") from exc
+            raise
         if isinstance(raw, dict) and isinstance(raw.get("info"), dict):
             return raw["info"]
         return raw if isinstance(raw, dict) else None

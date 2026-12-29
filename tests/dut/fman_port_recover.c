@@ -248,7 +248,7 @@ static void setup(void)
 	stall_after_sync = -1;
 	ps_stall_after_sync = false;
 	inject_mode = false;
-	put_be32(MGMT, 0x00000000U | POOL);	/* cursor exhausted */
+	put_be32(MGMT, POOL);			/* cursor exhausted (count = 0) */
 	muram[MGMT + 4 + TNUMS] = 0xff;
 	put_be32(PAGE_OFF + FMAN_PP_FE_MGMT_IDX_OFF, MGMT);
 	put_be32(PAGE_OFF + FMAN_PP_FE_DEPL_CNT_OFF, 7);
