@@ -1,9 +1,10 @@
 """F-359: count finished nftables commits in struct netns_nftables.
 
 nf_tables_commit() moves base_seq and gencursor before it applies chain
-policies and before nft_set_commit_update() publishes interval sets, so a
-change of either does not prove that the new rules decide packets. Add
-nft.commits, stored with release semantics after the last of these steps.
+policies and, on 6.18, before nft_set_commit_update() publishes interval sets
+(7.x publishes them first), so a change of either does not prove that the new
+rules decide packets. Add nft.commits, stored with release semantics after
+the last of these steps, just before the commit is announced.
 WireGuard's receive offload polls it: once it has changed and a grace period
 has passed, no packet is still judged by the old rules.
 
@@ -25,17 +26,13 @@ EDITS = {
     ],
     Path("net/netfilter/nf_tables_api.c"): [
         (
-            "\tnft_set_commit_update(&set_update_list);\n"
-            "\n"
             "\tnft_commit_notify(net, NETLINK_CB(skb).portid);\n",
-            "\tnft_set_commit_update(&set_update_list);\n"
-            "\n"
             "\t/* F-359: rules, policies and sets are all switched now.  Pairs\n"
             "\t * with the smp_load_acquire() in wgfp_ruleset_poll(). */\n"
             "\tsmp_store_release(&net->nft.commits, net->nft.commits + 1);\n"
             "\n"
             "\tnft_commit_notify(net, NETLINK_CB(skb).portid);\n",
-            "count the commit after the sets are published",
+            "count the commit after its last step",
         ),
     ],
 }

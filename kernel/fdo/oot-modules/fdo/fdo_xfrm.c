@@ -2685,13 +2685,13 @@ static int fdo_xfrm_netdev_event(struct notifier_block *nb, unsigned long event,
 			list_for_each_entry_safe(root, rtmp, &fdo_xfrm_oh_natt_roots, list) {
 				if (root->wan_port != port || !root->fe_token)
 					continue;
-				if (oob) {
-					if (!fdo_xfrm_oh_natt_unprogram_locked(root) &&
-					    !root->refcnt) {
-						list_del(&root->list);
-						kfree(root);
-					}
-				} else {
+				if ((oob || root->del_failed) &&
+				    fdo_xfrm_oh_natt_unprogram_locked(root))
+					continue;
+				if (!root->refcnt) {
+					list_del(&root->list);
+					kfree(root);
+				} else if (!oob) {
 					int urc = fdo_xfrm_oh_natt_program_root_locked(root, new_mtu);
 
 					if (urc) {
@@ -2728,9 +2728,16 @@ static int fdo_xfrm_netdev_event(struct notifier_block *nb, unsigned long event,
 			list_for_each_entry_safe(root, rtmp, &fdo_xfrm_oh_natt_roots, list) {
 				int urc;
 
-				if (root->wan_port != port || !root->fe_token ||
-				    !root->refcnt)
+				if (root->wan_port != port || !root->fe_token)
 					continue;
+				if (root->del_failed &&
+				    fdo_xfrm_oh_natt_unprogram_locked(root))
+					continue;
+				if (!root->refcnt) {
+					list_del(&root->list);
+					kfree(root);
+					continue;
+				}
 				urc = fdo_xfrm_oh_natt_program_root_locked(root, new_mtu);
 				if (urc)
 					fdo_pr_warn("IPsec: O/H 0x05 NAT-T MTU update to %u failed (%d); CPU path active\n",

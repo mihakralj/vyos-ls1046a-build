@@ -3145,6 +3145,37 @@ int main(void) {{
     assert(sa2.oh_natt_root->refcnt == 1);
     assert(fdo_xfrm_del_oh_esp_record(&sa1) == 0 && sa2.oh_natt_root->fe_token);
     assert(fdo_xfrm_del_oh_esp_record(&sa2) == 0 && list_empty(&fdo_xfrm_oh_natt_roots));
+
+    /* 12. After a failed delete an MTU change (shrink, grow) completes it: a root
+     * without SAs goes away, one with a live SA gets a new record. */
+    for (int k = 0; k < 6; k++) {{
+        bool grow = k & 1, shared = k / 2 == 1, still_failing = k / 2 == 2;
+
+        sa1.x = &x1; sa2.x = &x2; wan.mtu = 1500;
+        assert(fdo_xfrm_oh_natt_add_locked(&sa1, 1500) == 0);
+        if (shared)
+            assert(fdo_xfrm_oh_natt_add_locked(&sa2, 1500) == 0);
+        sim_flow_del_rc = -ETIMEDOUT;
+        if (shared) {{
+            assert(fdo_xfrm_port_quiesce_scope(0x10, true) == -ETIMEDOUT);
+            sa1.x = NULL;
+        }} else {{
+            sa1.x = NULL;
+            assert(fdo_xfrm_del_oh_esp_record(&sa1) == -ETIMEDOUT);
+        }}
+        if (!still_failing)
+            sim_flow_del_rc = 0;
+        flow_add_calls = 0;
+        wan.mtu = grow ? 1600 : 1300;
+        assert(fdo_xfrm_netdev_event(NULL, NETDEV_CHANGEMTU, &wan) == NOTIFY_DONE);
+        sim_flow_del_rc = 0;
+        assert(flow_add_calls == shared);
+        if (shared)
+            assert(!sa1.oh_natt_root && sa2.oh_natt_root->refcnt == 1 &&
+                   sa2.oh_natt_root->mtu == wan.mtu && sa2.oh_natt_root->fe_token);
+        assert(fdo_xfrm_del_oh_esp_record(shared ? &sa2 : &sa1) == 0);
+        assert(list_empty(&fdo_xfrm_oh_natt_roots));
+    }}
     assert(!fdo_xfrm_esp_lock.held && !fdo_xfrm_lock.held);
     return 0;
 }}
