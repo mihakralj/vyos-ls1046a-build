@@ -19,7 +19,7 @@ A hybrid image layout makes that dual role work. The file is a valid ISO9660 fil
 
 ## Before You Install
 
-Check the [open issues](https://github.com/mihakralj/vyos-ls1046a-build/issues) and [`README.md`](README.md) before racking the router. Several limits live in LS1046A silicon or U-Boot storage geometry, and five minutes of reading beats an hour on the floor with a serial cable.
+Check the [open issues](https://github.com/hw-offload/vyos-ls1046a-build/issues) and [`README.md`](README.md) before racking the router. Several limits live in LS1046A silicon or U-Boot storage geometry, and five minutes of reading beats an hour on the floor with a serial cable.
 
 ---
 
@@ -34,7 +34,7 @@ Check the [open issues](https://github.com/mihakralj/vyos-ls1046a-build/issues) 
 
 ## Step 1: Write the ISO to USB
 
-Download the newest `vyos-...-rolling-arm64.iso` (Debian 12) or `vyos-...-trixie-arm64.iso` (Debian 13) from [Releases](https://github.com/mihakralj/vyos-ls1046a-build/releases), and verify its SHA-256 and Minisign signature per [`README.md`](README.md).
+Download the newest `vyos-...-rolling-arm64.iso` (Debian 12) or `vyos-...-trixie-arm64.iso` (Debian 13) from [Releases](https://github.com/hw-offload/vyos-ls1046a-build/releases), and verify its SHA-256 and Minisign signature per [`README.md`](README.md).
 
 > [!NOTE]
 > Write the hybrid ISO as a **raw disk image** to the whole USB block device, never to a partition and never by extracting files onto a pre-formatted FAT32 stick.
@@ -271,7 +271,7 @@ reset
 
 Fresh factory profiles include the intentionally public `vanityssh@vyos` key
 and do not accept SSH passwords. The matching private key is published in
-[`vyos_sshkey.md`](https://github.com/mihakralj/vyos-ls1046a-build/blob/fc67dc9d2d6299c3dc4dd079149cf9aa3bc4b9b3/vyos_sshkey.md).
+[`vyos_sshkey.md`](https://github.com/hw-offload/vyos-ls1046a-build/blob/fc67dc9d2d6299c3dc4dd079149cf9aa3bc4b9b3/vyos_sshkey.md).
 Use an isolated management network: anyone with that published private key can
 authenticate to a factory profile.
 

@@ -92,7 +92,7 @@ Two artefact paths coexist on `/srv/tftp/`; the same HTTP daemon (rooted at `/sr
 ```ini
 [Unit]
 Description=Static HTTP server for VyOS LS1046A dev-loop (squashfs + ISO downloads)
-Documentation=https://github.com/mihakralj/vyos-ls1046a-build
+Documentation=https://github.com/hw-offload/vyos-ls1046a-build
 After=network-online.target
 Wants=network-online.target
 
@@ -141,8 +141,8 @@ gh workflow run "VyOS LS1046A build (self-hosted)" --ref rolling
 gh run list --workflow "VyOS LS1046A build (self-hosted)" --limit 1
 
 # 2. download the artifact (-R is needed outside a git checkout)
-A=$(gh api repos/mihakralj/vyos-ls1046a-build/actions/runs/<run-id>/artifacts --jq '.artifacts[0].name')
-gh run download <run-id> -R mihakralj/vyos-ls1046a-build -n "$A" -D /tmp/ci-iso
+A=$(gh api repos/hw-offload/vyos-ls1046a-build/actions/runs/<run-id>/artifacts --jq '.artifacts[0].name')
+gh run download <run-id> -R hw-offload/vyos-ls1046a-build -n "$A" -D /tmp/ci-iso
 
 # 3. publish to lxc200 and refresh BOTH aliases (ISO and .minisig)
 V=$A.iso

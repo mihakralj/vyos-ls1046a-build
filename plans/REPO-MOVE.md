@@ -108,20 +108,11 @@ On other clones and machines, run the same `git remote set-url`.
 | OpenSSF Scorecard | None; badge follows the new URL | |
 | Azure, Discord, signing keys | None; stored as repository secrets | |
 
-SonarQube can rebind a project only within one organization, so create a new one:
-
-1. On sonarqube.us, import the `hw-offload` organization and this repository.
-2. Turn on secretless analysis for GitHub Actions; turn off Automatic Analysis.
-3. Make a token that can read the project and store it as `SONAR_GATE_TOKEN`.
-4. Store the new names. No commit is needed for the scans:
-
-```bash
-gh variable set SONAR_ORGANIZATION -R $NEW -b <organization key>
-gh variable set SONAR_PROJECT_KEY -R $NEW -b <project key>
-```
-
-History does not carry over as far as SonarQube documents. A new project may have
-no gate result until its second analysis, so expect the first run to fail.
+The SonarQube project keeps its history and its key `mihakralj_vyos-ls1046a-build`,
+and belongs to the SonarQube organization `vyview`. Check that it is bound to the
+new repository, that secretless analysis is on, and that `SONAR_GATE_TOKEN` can read
+it. If either name changes, set the repository variables `SONAR_ORGANIZATION` and
+`SONAR_PROJECT_KEY`; the scans need no commit.
 
 ## 6. Switch the links
 
@@ -136,8 +127,7 @@ git grep -lz 'mihakralj/vyos-ls1046a-build' -- '*.md' .github bin board \
 
 - Leave `data/vyos-1x-077-*.patch` alone; it must list both owners. `version*.json`
   changes with the next release.
-- Put the new SonarQube names in `sonar-project.properties` and the README badges,
-  and the new Codacy badge in the README.
+- Put the new Codacy badge in the README.
 - `gh attestation verify --repo` checks the owner recorded at signing time. Images
   published before the move may need the old name. Their Minisign signatures are
   unaffected.

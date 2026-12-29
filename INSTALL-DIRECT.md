@@ -110,7 +110,7 @@ Fetch the latest published ISO URL and version tag from `version.json`:
 
 ```sh
 cd /tmp
-FEED=https://raw.githubusercontent.com/mihakralj/vyos-ls1046a-build/main/version.json
+FEED=https://raw.githubusercontent.com/hw-offload/vyos-ls1046a-build/main/version.json
 URL=$(curl -fsSL $FEED | sed -n 's/.*"url": *"\([^"]*\)".*/\1/p')
 VER=$(curl -fsSL $FEED | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p')
 echo "$VER  $URL"
@@ -120,7 +120,7 @@ curl -fL -o vyos.iso "$URL"
 Compare your downloaded file's SHA-256 and byte length against GitHub's release API metadata:
 
 ```sh
-curl -fsSL https://api.github.com/repos/mihakralj/vyos-ls1046a-build/releases/tags/$VER \
+curl -fsSL https://api.github.com/repos/hw-offload/vyos-ls1046a-build/releases/tags/$VER \
   | grep -E '"name"|"digest"'
 sha256sum vyos.iso
 wc -c vyos.iso

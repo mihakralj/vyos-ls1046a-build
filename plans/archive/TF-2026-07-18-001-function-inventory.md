@@ -10,7 +10,7 @@ ranks findings by cost-to-value ratio.
 ---
 
 **Document ID:** TF-2026-07-18-001
-**Repository:** `mihakralj/vyos-ls1046a-build`
+**Repository:** `hw-offload/vyos-ls1046a-build`
 **Branch:** `dpaa1`
 **Commit:** doc origin `73e39e9` → current `dpaa1` HEAD `9f67b56` (2026-07-18). **The P1–P3 closure series `4493ce8`→`9970745` was reset OUT of the branch after a CI cascade — see §1.2.**
 **Scope:** All stubbed, incomplete, or type-drifted functions across `kernel/ask/oot-modules/ask/` and `kernel/common/patches/board/`

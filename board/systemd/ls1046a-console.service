@@ -29,7 +29,7 @@
 
 [Unit]
 Description=LS1046A serial console (ttyS0) — VyOS-policy-independent
-Documentation=https://github.com/mihakralj/vyos-ls1046a-build
+Documentation=https://github.com/hw-offload/vyos-ls1046a-build
 After=systemd-user-sessions.service plymouth-quit-wait.service getty-pre.target
 ConditionPathExists=/dev/ttyS0
 # Cooperate with the upstream serial-getty@ttyS0.service when both are
