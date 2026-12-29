@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
+from _c_coverage import run_harness
 
 pytestmark = pytest.mark.host
 
@@ -273,18 +274,9 @@ def test_c_reason_names():
 
 
 def test_c_core_asan_ubsan(tmp_path):
-    bin_path = tmp_path / "fdo_mc_core"
-    subprocess.run(
-        [
-            "cc", "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
-            "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-            "-I", str(FDO / "include"),
-            str(HARNESS), str(MC_CORE), "-o", str(bin_path),
-        ],
-        check=True,
-    )
-    out = subprocess.run([str(bin_path)], check=True, timeout=30, capture_output=True, text=True)
-    assert "fdo_mc_core: all checks passed" in out.stdout
+    out = run_harness(HARNESS, tmp_path / "fdo_mc_core", MC_CORE,
+                      extra_flags=("-O1", "-g", "-I", str(FDO / "include")), extra_sources=(MC_CORE,))
+    assert "fdo_mc_core: all checks passed" in out
 
 
 def test_mc_offload_default_off_and_never_claims_offload():
