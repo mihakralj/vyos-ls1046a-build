@@ -191,3 +191,9 @@ def test_kernel_baseline_is_a_commit_not_a_release_tag():
     targets = re.findall(r'tag -f verify-base "(refs/tags/[^"]+)"', script)
     assert len(targets) == 2
     assert all(target.endswith("^{commit}") for target in targets), targets
+
+
+def test_patch_rot_sandbox_resolves_alternatives():
+    """Ubuntu's /usr/bin/cc is a link through /etc/alternatives; a fixup compiles with it."""
+    sandbox = (ROOT / ".github/scripts/patch-rot-sandbox.sh").read_text(encoding="utf-8")
+    assert "--ro-bind /etc/alternatives /etc/alternatives" in sandbox
