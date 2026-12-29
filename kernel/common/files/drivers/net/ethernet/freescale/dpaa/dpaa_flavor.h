@@ -79,8 +79,8 @@ struct qm_fd;
  *                    and atomic_dec(xsk_tx_inflight). Spec sec 6.1.4.
  */
 struct dpaa_qmgmt_ops {
-	struct module *owner;
 	int  (*alloc_rx_fqs)(struct dpaa_priv *priv, struct list_head *list);
+	struct module *owner;
 	bool (*rx_hook)(struct dpaa_priv *priv, struct qman_fq *fq,
 			const struct qm_dqrr_entry *dq);
 	int  (*xsk_pool_attach)(struct dpaa_priv *priv,
