@@ -10,19 +10,28 @@ parents change over offloaded ports, and reject Headscale STUN UDP port
 collisions in WireGuard.
 ---
 diff --git a/data/templates/firewall/nftables-offload.j2 b/data/templates/firewall/nftables-offload.j2
-index 0754179a4..67f6d0cf9 100644
+index 0754179a4..608dde439 100644
 --- a/data/templates/firewall/nftables-offload.j2
 +++ b/data/templates/firewall/nftables-offload.j2
-@@ -24,6 +24,9 @@
+@@ -24,12 +24,15 @@
      chain VYOS_FDO_AUTO_FORWARD {
          type filter hook forward priority 10; policy accept;
          ct state != established return
-+{%     for key in ['iifname', 'oifname', 'meta sdifname'] %}
+-{%     for ifname in software_uppers %}
+-{%         for key in ['iifname', 'oifname', 'meta sdifname'] %}
++{% for key in ['iifname', 'oifname', 'meta sdifname'] %}
 +        {{ key }} "tailscale*" return
-+{%     endfor %}
- {%     for ifname in software_uppers %}
- {%         for key in ['iifname', 'oifname', 'meta sdifname'] %}
++{% endfor %}
++{% for ifname in software_uppers %}
++{%     for key in ['iifname', 'oifname', 'meta sdifname'] %}
          {{ key }} "{{ ifname }}" return
+         {{ key }} "{{ ifname }}.*" return
+-{%         endfor %}
+ {%     endfor %}
++{% endfor %}
+         meta l4proto tcp ct original proto-dst { 21, 1723, 5060, 5061 } return
+         meta l4proto udp ct original proto-dst { 5060, 5061 } return
+         meta l4proto { tcp, udp } {{ 'ct packets >= ' ~ min_packets ~ ' ' if min_packets else '' }}counter flow add @VYOS_FLOWTABLE_FDO_AUTO
 diff --git a/src/conf_mode/firewall.py b/src/conf_mode/firewall.py
 index 99397227e..796175507 100644
 --- a/src/conf_mode/firewall.py
