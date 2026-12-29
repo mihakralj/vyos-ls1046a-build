@@ -193,11 +193,14 @@ def test_fdo_stacked_check_covers_every_ingress_vid(tmp_path):
 
 typedef unsigned short u16;
 #define ETH_P_8021Q 0x8100
+#define ETH_P_8021AD 0x88a8
+#define BRIDGE_VLAN_INFO_UNTAGGED (1 << 2)
 #define htons(x) (x)
 struct list_head { int unused; };
+struct bridge_vlan_info { u16 flags, vid; };
 struct net_device {
     bool vlan, bridge, ineligible;
-    u16 vid, pvid;
+    u16 vid, pvid, untagged_vid;
     struct net_device *master, *real_dev, *uppers[4];
 };
 #define is_vlan_dev(dev) ((dev)->vlan)
@@ -209,6 +212,14 @@ struct net_device {
 static int br_vlan_get_pvid_rcu(const struct net_device *dev, u16 *pvid)
 {
     *pvid = dev->pvid;
+    return 0;
+}
+static int br_vlan_get_info_rcu(const struct net_device *dev, u16 vid,
+                                struct bridge_vlan_info *vinfo)
+{
+    vinfo->vid = vid;
+    vinfo->flags = (dev->untagged_vid && dev->untagged_vid == vid) ?
+                   BRIDGE_VLAN_INFO_UNTAGGED : 0;
     return 0;
 }
 static bool fdo_flow_ingress_eligible_rcu(struct net_device *dev)

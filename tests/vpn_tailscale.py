@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -45,10 +46,32 @@ class FakeSystem:
         self.prefs = prefs or {}
         self.calls = []
 
-    def __call__(self, argv, check=True, timeout=60):
+    def __call__(self, argv, check=True, timeout=60, input_text=None):
         self.calls.append(list(argv))
         rc, out = 0, ''
-        if argv[1:3] == ['is-active', '--quiet']:
+        if argv[0].endswith('nft'):
+            if argv[1:] == ['-f', '-']:
+                self.nft_table = input_text or ''
+            elif argv[1:4] == ['list', 'table', 'inet']:
+                out = getattr(self, 'nft_table', '')
+                rc = 0 if out else 1
+            elif argv[1:4] == ['delete', 'table', 'inet']:
+                self.nft_table = ''
+        elif argv[0].endswith('/ip'):
+            if argv[1:4] == ['link', 'add', 'dev'] and hasattr(self, 'sys_net'):
+                ifdir = self.sys_net / argv[4]
+                ifdir.mkdir(parents=True, exist_ok=True)
+                (ifdir / 'uevent').write_text('DEVTYPE=wireguard\n')
+            elif argv[1:4] == ['link', 'set', 'dev'] and 'alias' in argv and hasattr(self, 'sys_net'):
+                idx = argv.index('alias')
+                (self.sys_net / argv[4] / 'ifalias').write_text(argv[idx + 1] + '\n')
+            elif argv[1:4] == ['link', 'delete', 'dev'] and hasattr(self, 'sys_net'):
+                ifdir = self.sys_net / argv[4]
+                if ifdir.exists():
+                    for child in ifdir.iterdir():
+                        child.unlink()
+                    ifdir.rmdir()
+        elif argv[1:3] == ['is-active', '--quiet']:
             rc = 0 if self.active else 3
         elif argv[1] == 'is-enabled':
             out = 'masked\n' if self.masked else 'static\n'
@@ -76,14 +99,16 @@ def settings(ts, **conf):
 
 def test_validation_accepts_defaults_and_rejects_out_of_scope_values(ts):
     base = settings(ts)
-    assert base == {'disable': False, 'backend': 'userspace', 'interface': 'tailscale0',
-                    'port': 41641, 'hostname': '', 'login_server': '', 'tags': [],
-                    'shields_up': False}
+    assert base == {'disable': False, 'backend': 'userspace', 'wgfp': False,
+                    'interface': 'tailscale0', 'port': 41641, 'hostname': '',
+                    'login_server': '', 'tags': [], 'shields_up': False}
     ts.validate(base, wireguard_ports=['51820'])
-    ts.validate(settings(ts, hostname='edge-1', login_server='https://hs.example.net:8443',
+    ts.validate(settings(ts, backend='kernel', dataplane={'wgfp': {'enable': {}}},
+                         hostname='edge-1', login_server='https://hs.example.net:8443',
                          tag=['tag:router', 'tag:edge'], firewall={'shields_up': {}}))
     bad = [
-        ({'backend': 'kernel'}, 'backend'),
+        ({'backend': 'vpp'}, 'backend'),
+        ({'backend': 'userspace', 'dataplane': {'wgfp': {'enable': {}}}}, 'backend kernel'),
         ({'interface': 'eth0'}, 'tailscaleN'),
         ({'hostname': 'a.b'}, 'DNS label'),
         ({'login_server': 'http://hs.example.net'}, 'https://'),
@@ -97,7 +122,7 @@ def test_validation_accepts_defaults_and_rejects_out_of_scope_values(ts):
         ts.validate(settings(ts, port='51820'), wireguard_ports=['51820'])
     with pytest.raises(ts.ConfigError, match='Headscale STUN'):
         ts.validate(settings(ts, port='3478'), headscale_stun_port=3478)
-    ts.validate(settings(ts, disable={}, backend='kernel'))
+    ts.validate(settings(ts, disable={}, backend='vpp'))
     assert ts.effective({}) is None
 
 
@@ -257,7 +282,7 @@ def test_schema_drop_in_and_support_bundle_contract(ts):
     assert node.get('owner') == '${vyos_conf_scripts_dir}/vpn_tailscale.py'
     assert node.find('properties/priority').text == '901'
     leaves = {leaf.get('name') for leaf in node.find('children').iter('leafNode')}
-    assert leaves == {'backend', 'interface', 'port', 'hostname', 'login-server', 'tag', 'shields-up'}
+    assert leaves == {'backend', 'enable', 'interface', 'port', 'hostname', 'login-server', 'tag', 'shields-up'}
     assert '#include <include/generic-disable-node.xml.i>' in source
     defaults = {leaf.get('name'): leaf.findtext('defaultValue')
                 for leaf in node.find('children').findall('leafNode')}
@@ -330,3 +355,125 @@ def test_wait_ready_gives_up_at_the_deadline(ts):
     assert slept == [0.5]
     system = FakeSystem(active=True, state='Running')
     assert ts.wait_ready(system)['BackendState'] == 'Running'
+
+
+def test_kernel_backend_fences_before_link_and_handles_transitions(ts, tmp_path):
+    system = FakeSystem()
+    sys_net = tmp_path / 'sys_net'
+    sys_net.mkdir()
+    system.sys_net = sys_net
+    wgfp_param = tmp_path / 'wgfp_peer'
+    wgfp_param.write_text('on stopping=0 sealed=0 dev=wg0\n')
+    wg0_dir = sys_net / 'wg0'
+    wg0_dir.mkdir()
+    (wg0_dir / 'uevent').write_text('DEVTYPE=wireguard\n')
+    static_state = tmp_path / 'static.json'
+    static_state.write_text('{"interfaces": ["wg0"]}')
+
+    class SysfsHook:
+        def __init__(self):
+            self.cur = 'on stopping=0 sealed=0 dev=wg0'
+            self.writes = []
+
+        def exists(self, p):
+            p = str(p)
+            if p == str(wgfp_param):
+                return True
+            if p.endswith('wgfp_peer_lease'):
+                return False
+            return Path(p).exists()
+
+        def open(self, p, mode='r', encoding=None):
+            import io
+            if 'w' in mode:
+                outer = self
+
+                class Writer(io.StringIO):
+                    def close(self):
+                        val = self.getvalue().strip()
+                        outer.writes.append(val)
+                        outer.cur = 'off' if val == 'off' else f'on stopping=0 sealed=0 dev={val}'
+                        super().close()
+                return Writer()
+            return io.StringIO(self.cur)
+
+    hook = SysfsHook()
+    wgfp_kw = {
+        'param_path': str(wgfp_param),
+        'lease_path': str(tmp_path / 'wgfp_peer_lease'),
+        'static_state_file': static_state,
+        'exists': hook.exists,
+        'opener': hook.open,
+    }
+    env, state = tmp_path / 'run/tailscaled.env', tmp_path / 'config/tailscale'
+    wait = lambda run: ts.status(run)
+
+    # 1. Kernel backend + opt-in WGFP fences inet ts_acl BEFORE creating tailscale0,
+    # binds wg0 + tailscale0, and warns on hold-offs.
+    warnings = ts.apply(
+        settings(ts, backend='kernel', dataplane={'wgfp': {'enable': {}}}),
+        system, env, state, wait, sys_net=str(sys_net),
+        ethernet_conf={'eth1': {'mtu': '9000'}}, vrfs=['blue'], xfrm_active=True,
+        wgfp_kwargs=wgfp_kw,
+    )
+    assert env.read_text() == 'PORT=41641\nTUN=wgkernel:tailscale0\n'
+    nft_idx = next(i for i, c in enumerate(system.calls) if c[0].endswith('nft'))
+    ip_add_idx = next(i for i, c in enumerate(system.calls) if c[:4] == ['/sbin/ip', 'link', 'add', 'dev'])
+    restart_idx = next(i for i, c in enumerate(system.calls) if c[:2] == ['/usr/bin/systemctl', 'restart'])
+    assert nft_idx < ip_add_idx < restart_idx
+    assert (sys_net / 'tailscale0/ifalias').read_text().strip() == 'vyos-tailscale'
+    assert hook.writes == ['wg0 tailscale0']
+    assert any('VRF present' in w for w in warnings)
+    assert any('XFRM' in w for w in warnings)
+    assert any('3300' in w for w in warnings)
+
+    # 2. Preference change in kernel mode neither recreates link nor rebinds static wg0.
+    hook.writes.clear()
+    ts.apply(
+        settings(ts, backend='kernel', hostname='edge2', dataplane={'wgfp': {'enable': {}}}),
+        system, env, state, wait, sys_net=str(sys_net), wgfp_kwargs=wgfp_kw,
+    )
+    assert hook.writes == []
+
+    # 3. Switching kernel -> userspace unbinds tailscale0 (keeping wg0!), deletes
+    # the wireguard link, and switches TUN back to tailscale0.
+    ts.apply(settings(ts, backend='userspace'), system, env, state, wait,
+             sys_net=str(sys_net), wgfp_kwargs=wgfp_kw)
+    assert hook.writes == ['wg0']
+    assert not (sys_net / 'tailscale0').exists()
+    assert env.read_text() == 'PORT=41641\nTUN=tailscale0\n'
+
+    # 4. Foreign unguarded wireguard link is rejected fail-closed.
+    foreign = sys_net / 'tailscale0'
+    foreign.mkdir()
+    (foreign / 'uevent').write_text('DEVTYPE=wireguard\n')
+    (foreign / 'ifalias').write_text('manual-foreign\n')
+    with pytest.raises(ts.ConfigError, match='not owned by VyOS'):
+        ts.apply(settings(ts, backend='kernel'), system, env, state, wait,
+                 sys_net=str(sys_net), wgfp_kwargs=wgfp_kw)
+    shutil.rmtree(foreign)
+
+    # 5. Kernel interface rename (tailscale0 -> tailscale1) with missing link_marker
+    # recovers prev_klink from env_file, unbinds & deletes tailscale0, and creates tailscale1.
+    link_marker = tmp_path / 'run/kernel-link'
+    ts.apply(
+        settings(ts, backend='kernel', interface='tailscale0', dataplane={'wgfp': {'enable': {}}}),
+        system, env, state, wait, link_marker=link_marker, sys_net=str(sys_net), wgfp_kwargs=wgfp_kw,
+    )
+    link_marker.unlink()
+    ts.apply(
+        settings(ts, backend='kernel', interface='tailscale1', dataplane={'wgfp': {'enable': {}}}),
+        system, env, state, wait, link_marker=link_marker, sys_net=str(sys_net), wgfp_kwargs=wgfp_kw,
+    )
+    assert not (sys_net / 'tailscale0').exists()
+    assert (sys_net / 'tailscale1').exists()
+    assert hook.writes[-1] == 'wg0 tailscale1'
+
+    # 6. Stuck stopping=1 on static wg0 does NOT block stopping/disabling Tailscale when
+    # tailscale1 is unbound, and even if tailscale1 IS stuck bound, stop() still stops & masks
+    # tailscaled.service and removes tailscaled.env.
+    hook.cur = 'on stopping=1 sealed=0 dev=wg0 tailscale1'
+    with pytest.raises(ts.ConfigError, match='teardown is incomplete'):
+        ts.stop(system, env, link_marker=link_marker, sys_net=str(sys_net), wgfp_kwargs=wgfp_kw)
+    assert not env.exists()
+    assert system.masked is True and system.active is False

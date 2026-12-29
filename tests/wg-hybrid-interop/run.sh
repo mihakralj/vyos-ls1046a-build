@@ -46,7 +46,7 @@ log="$out/console.log"
 timeout 900 qemu-system-aarch64 -machine virt -cpu max -smp 4 -m 2048 \
 	-nographic -no-reboot -kernel "$out/arch/arm64/boot/Image" \
 	-initrd "$out/initramfs.gz" \
-	-append "console=ttyAMA0 rdinit=/init panic=-1 quiet loglevel=4" \
+	-append "console=ttyAMA0 rdinit=/init panic=-1 quiet loglevel=4" </dev/null \
 	| tee "$log"
 
 tr -d '\r' <"$log" | grep -qx 'WGH-DONE' || { echo "guest did not finish" >&2; exit 1; }

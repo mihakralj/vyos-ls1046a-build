@@ -40,9 +40,29 @@ typedef uint64_t u64;
 #define TCPHDR_SYN 0x02
 #define TCPHDR_RST 0x04
 #define INET_ECN_ECT_1 1
+#define PACKET_HOST 0
 #define POLY1305_DIGEST_SIZE 16
+#define MESSAGE_HANDSHAKE_INITIATION 1
+#define MESSAGE_HANDSHAKE_RESPONSE 2
+#define MESSAGE_HANDSHAKE_COOKIE 3
 #define MESSAGE_DATA 4
+#define MESSAGE_HANDSHAKE_RETRY_FLAG 0x80000000U
 #define MESSAGE_MINIMUM_LENGTH 32
+#define atomic64_read(p) (*(p))
+
+typedef uint32_t __wsum;
+typedef uint16_t __sum16;
+
+static inline u32 get_unaligned_le32(const void *p)
+{
+	const u8 *b = p;
+
+	return (u32)b[0] | ((u32)b[1] << 8) |
+	       ((u32)b[2] << 16) | ((u32)b[3] << 24);
+}
+
+struct message_handshake_initiation_hybrid { u8 raw[1348]; };
+struct message_handshake_response_hybrid { u8 raw[1196]; };
 #define REJECT_AFTER_MESSAGES (~0ULL - 8192)
 #define REJECT_AFTER_TIME 180
 #define atomic64_inc(p) (++*(p))
@@ -119,6 +139,8 @@ struct wgfp_pst {
 	unsigned long last_rx_timer;
 	int last_rx_egress;
 	int last_rx_ifindex;
+	u64 rx_seen_epoch;
+	bool stopping;
 };
 static inline bool is_zero_ether_addr(const u8 *a)
 {
@@ -129,6 +151,8 @@ struct wgfp_flow {
 	struct dpaa_wgfp_tuple t;
 	struct wgfp_pst *pst;
 	u8 dst_mac[ETH_ALEN];
+	int ifindex;
+	bool del;
 };
 #include "wgfp_p6_nat.h"
 
@@ -148,13 +172,15 @@ struct sk_buff {
 	u8 *data;
 	u32 len;
 	unsigned short protocol;
-	int ip_summed, csum_level, mac_len;
+	int ip_summed, csum_level, mac_len, pkt_type, skb_iif;
 	struct net_device *dev;
 };
 
 static unsigned int wgfp_rx_fast = 2;
-static long wgfp_p6_fwd, wgfp_p6_stack, wgfp_p6_replay, wgfp_p6_auth,
-	    wgfp_p6_err, wgfp_p6_aip, wgfp_p6_nomem;
+static long wgfp_p6_fwd, wgfp_p6_stack, wgfp_p6_punt, wgfp_p6_replay, wgfp_p6_auth,
+	    wgfp_p6_err, wgfp_p6_aip, wgfp_p6_nomem, wgfp_rx_frames, wgfp_rx_stack;
+static u64 wgfp_obs_epoch = 1;
+static int wg_received;
 static int drops, xmits, xmit_egress, xmit_ifindex, delivered, timers, ecn_outer = -1;
 static int tx_allocs, tx_cancels, tx_submits, orp_settles, orp_settled_before_deliver;
 static int tx_alloc_fail_eg = -999;
@@ -400,6 +426,90 @@ struct message_data {
 #include "wgfp_p6_body.h"
 #include "wgfp_p7_body.h"
 
+static int *dev_net(const struct net_device *d) { (void)d; return &init_net; }
+static bool wgfp_rx_path_blocked(int *net, const struct net_device *d)
+{
+	(void)net; (void)d;
+	return false;
+}
+static bool wgfp_rx_xfrm_policy_allows(int *net) { (void)net; return true; }
+static struct sk_buff *netdev_alloc_skb_ip_align(struct net_device *d, u32 len)
+{
+	struct sk_buff *skb = netdev_alloc_skb(d, len + 2);
+
+	skb_reserve(skb, 2);
+	return skb;
+}
+static unsigned short eth_type_trans(struct sk_buff *skb, struct net_device *d)
+{
+	__be16 proto;
+
+	(void)d;
+	memcpy(&proto, skb->data + 12, 2);
+	skb->data += ETH_HLEN;
+	skb->len -= ETH_HLEN;
+	skb->pkt_type = PACKET_HOST;
+	return proto;
+}
+static __wsum csum_partial(const void *data, int len, __wsum sum)
+{
+	const u8 *p = data;
+
+	while (len >= 2) {
+		sum += ((u32)p[0] << 8) | p[1];
+		p += 2;
+		len -= 2;
+	}
+	if (len)
+		sum += (u32)*p << 8;
+	return sum;
+}
+static __sum16 finish_checksum(__wsum sum)
+{
+	while (sum >> 16)
+		sum = (sum & 0xffff) + (sum >> 16);
+	return (uint16_t)~sum;
+}
+static __sum16 csum_tcpudp_magic(__be32 src, __be32 dst, u32 len,
+				 u8 proto, __wsum sum)
+{
+	sum = csum_partial(&src, sizeof(src), sum);
+	sum = csum_partial(&dst, sizeof(dst), sum);
+	return finish_checksum(sum + len + proto);
+}
+static __sum16 csum_ipv6_magic(const struct in6_addr *src,
+			       const struct in6_addr *dst, u32 len,
+			       u8 proto, __wsum sum)
+{
+	sum = csum_partial(src, sizeof(*src), sum);
+	sum = csum_partial(dst, sizeof(*dst), sum);
+	return finish_checksum(sum + len + proto);
+}
+static int pskb_trim(struct sk_buff *skb, u32 len)
+{
+	if (len > skb->len)
+		return -1;
+	skb->len = len;
+	return 0;
+}
+static void skb_set_transport_header(struct sk_buff *skb, u32 off)
+{
+	(void)skb; (void)off;
+}
+static void wg_packet_receive(struct wg_device *wg, struct sk_buff *skb)
+{
+	(void)wg;
+	wg_received++;
+	free(skb);
+}
+static int wgfp_punt(struct dpaa_wgfp_frame *f, struct wgfp_flow *fl, bool withdraw)
+{
+	(void)f; (void)fl; (void)withdraw;
+	return 1;
+}
+
+#include "wgfp_rx_full_body.h"
+
 /* ---- fixtures ---- */
 
 static const u8 our_mac[ETH_ALEN] = { 2, 0, 0, 0, 0, 0x11 };
@@ -505,7 +615,7 @@ static struct net_device wg0 = { .flags = IFF_UP, .ifindex = 9 };
 static struct wg_device wgd;
 static struct noise_keypair kp = { { 7 }, { true, 0, { 0 } }, { 0 } };
 static struct wg_peer peer = { &wgd, { &kp }, false, 42 };
-static struct wgfp_pst pst = { &peer, &wg0, 0, -1, 0 };
+static struct wgfp_pst pst = { &peer, &wg0, 0, -1, 0, 1, false };
 static struct wgfp_rflow rec;
 
 static void learn(const struct pkt *p)
@@ -875,6 +985,108 @@ static void test_pppoe_vlan_and_nat_forward(void)
 	}
 }
 
+static void test_real_p6_with_p3_disco_punt(void)
+{
+	static const u8 disco_magic[6] = { 0x54, 0x53, 0xf0, 0x9f, 0x92, 0xac };
+	struct pkt p = { .inner_proto = IPPROTO_TCP, .tcp_flags = 0x10, .ttl = 64,
+			 .payload = 64, .nonce = 50, .key_idx = 7 };
+	struct wgfp_flow fl = { .ifindex = 2, .pst = &pst };
+	struct dpaa_wgfp_frame f;
+
+	port.ifindex = 2;
+	tail_eg = &port;
+	pst.rx_seen_epoch = wgfp_obs_epoch;
+
+	/* Valid WG DATA takes real P6 zero-copy forward through wgfp_rx_frame. */
+	wgfp_rx_fast = 2;
+	learn(&p);
+	p.nonce = 51;
+	f = build(&p);
+	fl.t.family = AF_INET;
+	reset();
+	wgfp_rx_frames = wgfp_rx_stack = wgfp_p6_punt = wg_received = 0;
+	frame_snapshot_len = sizeof(frame);
+	memcpy(frame_snapshot, frame, sizeof(frame));
+	CHECK(wgfp_rx_frame(&f, &fl) == 1);
+	CHECK(wgfp_p6_fwd == 1 && wgfp_p6_punt == 0 && wg_received == 0 &&
+	      wgfp_rx_stack == 0 && !frame_mutated_before_drop);
+
+	/* Same matching outer tuple carrying DISCO (IPv4 & IPv6, P6 on & off):
+	 * real P6 declines untouched, P3 copies, releases f, and punts to stack. */
+	for (int outer6 = 0; outer6 <= 1; outer6++) {
+		for (unsigned int p6 = 0; p6 <= 2; p6 += 2) {
+			u32 ohl = outer6 ? sizeof(struct ipv6hdr) : sizeof(struct iphdr);
+			u32 pay_len = 38, ulen = sizeof(struct udphdr) + pay_len;
+			u8 *eth = frame + 66, *ip = eth + ETH_HLEN;
+			struct udphdr *udp = (struct udphdr *)(ip + ohl);
+			__sum16 csum;
+
+			wgfp_rx_fast = p6;
+			memset(frame, 0, sizeof(frame));
+			memcpy(eth, our_mac, ETH_ALEN);
+			eth[12] = outer6 ? 0x86 : 0x08;
+			eth[13] = outer6 ? 0xdd : 0x00;
+			if (outer6) {
+				struct ipv6hdr *o = (struct ipv6hdr *)ip;
+
+				o->version = 6;
+				o->payload_len = htons(ulen);
+				o->nexthdr = IPPROTO_UDP;
+				o->saddr.s6_addr[15] = 1;
+				o->daddr.s6_addr[15] = 2;
+			} else {
+				struct iphdr *o = (struct iphdr *)ip;
+
+				o->version = 4;
+				o->ihl = 5;
+				o->tot_len = htons(ohl + ulen);
+				o->ttl = 64;
+				o->protocol = IPPROTO_UDP;
+				o->saddr = htonl(0x0a000001);
+				o->daddr = htonl(0x0a000002);
+				o->check = htons(ip_fast_csum(ip, 5));
+			}
+			udp->source = htons(41641);
+			udp->dest = htons(41641);
+			udp->len = htons(ulen);
+			memcpy(udp + 1, disco_magic, sizeof(disco_magic));
+			if (outer6)
+				csum = csum_ipv6_magic(&((struct ipv6hdr *)ip)->saddr,
+						       &((struct ipv6hdr *)ip)->daddr,
+						       ulen, IPPROTO_UDP,
+						       csum_partial(udp, ulen, 0));
+			else
+				csum = csum_tcpudp_magic(((struct iphdr *)ip)->saddr,
+							 ((struct iphdr *)ip)->daddr,
+							 ulen, IPPROTO_UDP,
+							 csum_partial(udp, ulen, 0));
+			udp->check = htons(csum ? csum : 0xffff);
+			f = (struct dpaa_wgfp_frame){
+				.buf = frame, .off = 66,
+				.len = ETH_HLEN + ohl + ulen,
+				.buf_size = sizeof(frame),
+			};
+			fl.t.family = outer6 ? AF_INET6 : AF_INET;
+			fl.t.vlan_vid = 0;
+			fl.t.pppoe_sid = 0;
+			reset();
+			wgfp_rx_frames = wgfp_rx_stack = wgfp_p6_punt = wg_received = 0;
+			frame_snapshot_len = sizeof(frame);
+			memcpy(frame_snapshot, frame, sizeof(frame));
+			CHECK(wgfp_rx_frame(&f, &fl) == 1);
+			CHECK(wgfp_p6_fwd == 0 && wg_received == 0 &&
+			      wgfp_rx_frames == 0 && wgfp_rx_stack == 1 &&
+			      delivered == 1 && wgfp_p6_punt == (long)(p6 != 0) &&
+			      drops == 1 && orp_settles == 1 &&
+			      orp_settled_before_deliver == 1 &&
+			      !frame_mutated_before_drop);
+			CHECK(!memcmp(last_skb->data + ohl + sizeof(*udp),
+				      disco_magic, sizeof(disco_magic)));
+		}
+	}
+	wgfp_rx_fast = 2;
+}
+
 int main(void)
 {
 	test_forward_v4();
@@ -883,6 +1095,7 @@ int main(void)
 	test_left_to_p3();
 	test_tail();
 	test_pppoe_vlan_and_nat_forward();
+	test_real_p6_with_p3_disco_punt();
 	free(last_skb);
 	puts("wgfp_p6: ok");
 	return 0;

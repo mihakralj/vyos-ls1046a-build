@@ -21,8 +21,10 @@ def test_p6_decrypt_forward_handoff_and_punts(tmp_path):
     nat = _between(source, "#define WGFP_NAT_SRC_IP", "\n/*\n * One NEON section a packet")
     body = _between(source, "static bool wgfp_parse(", "\n/* Writer side")
     body += "\n" + _between(source, "static int wgfp_rx_fast_stack(", "\n/*\n * P2b-3 slow-path punt")
+    rx_body = _between(source, "static int wgfp_rx_frame(", "\nstatic int wgfp_peer_frame(")
     (tmp_path / "wgfp_p6_nat.h").write_text(nat)
     (tmp_path / "wgfp_p6_body.h").write_text(body)
+    (tmp_path / "wgfp_rx_full_body.h").write_text(rx_body)
     tail = _between(source, "bool wg_fastpath_rx_tail(", "\n/* P6 stack hand-off")
     (tmp_path / "wgfp_p7_body.h").write_text(tail)
     binary = tmp_path / "wgfp_p6"

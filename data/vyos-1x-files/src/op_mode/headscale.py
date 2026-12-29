@@ -18,6 +18,7 @@ import json
 import re
 import subprocess
 import sys
+from typing import Optional
 
 import vyos.opmode
 from tabulate import tabulate
@@ -124,7 +125,7 @@ def delete_user(name: str):
     print(f"Deleted Headscale user '{name}'")
 
 
-def generate_preauth_key(raw: bool, user: str, expiration: str | None = None,
+def generate_preauth_key(raw: bool, user: str, expiration: Optional[str] = None,
                          reusable: bool = False):
     """Generate a pre-authorized key; it is shown once and never stored by VyOS."""
     expiration = expiration or '1h'

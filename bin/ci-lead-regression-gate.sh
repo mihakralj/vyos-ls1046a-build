@@ -42,6 +42,7 @@ python3 -m py_compile \
   data/vyos-1x-files/python/vyos/frontier_capability.py \
   data/vyos-1x-files/python/vyos/headscale.py \
   data/vyos-1x-files/python/vyos/tailscale.py \
+  data/vyos-1x-files/python/vyos/wgfp.py \
   data/vyos-1x-files/src/conf_mode/vpn_headscale.py \
   data/vyos-1x-files/src/conf_mode/vpn_tailscale.py \
   data/vyos-1x-files/src/op_mode/headscale.py \
@@ -72,6 +73,13 @@ pytest -p pytester -q --noconftest \
   tests/test_vpn_packages.py \
   tests/vpn_headscale.py \
   tests/vpn_tailscale.py \
+  tests/test_vpn_commands.py \
+  tests/wgfp_cli.py \
+  tests/wireguard_fastpath_rx.py \
+  tests/wgfp_p6.py \
+  tests/wgfp_flow_teardown.py \
+  tests/test_wgfp_fastpath_audit.py \
+  tests/test_fdo_fastpath_holdoffs.py \
   tests/fan_configuration.py \
   tests/show_hardware_fan.py \
   tests/vpp_fdo_mutex.py \
