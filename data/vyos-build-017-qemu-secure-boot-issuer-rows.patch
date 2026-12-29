@@ -1,8 +1,8 @@
 diff --git a/scripts/check-qemu-install b/scripts/check-qemu-install
-index 0ed23d87667fece441f0f7e888888f6e03c1889d..48493b629d2abad31919ba825277e81a5486f05c 100755
+index cab7dedf568f0854d0b21e68d542338ef33d7489..5d2d36ba117ef570cb3a3313280d895ce2b64005 100755
 --- a/scripts/check-qemu-install
 +++ b/scripts/check-qemu-install
-@@ -747,4 +747,30 @@ def verifySecureBootActive(c, log):
+@@ -793,4 +793,30 @@ def verifySecureBootActive(c, log):
      c.expect(op_mode_prompt)
  
 +def verify_secure_boot_signers(c, log, custom_ca):
@@ -33,7 +33,7 @@ index 0ed23d87667fece441f0f7e888888f6e03c1889d..48493b629d2abad31919ba825277e81a
 +
  def get_cmd_output(c, cmd, prompt=op_mode_prompt):
      """ Run cmd on the console and return its last line of output, stripped of
-@@ -2499,25 +2525,5 @@ try:
+@@ -2631,25 +2657,5 @@ try:
      elif args.secure_boot_test:
          verifySecureBootActive(c, log)
 -
@@ -58,5 +58,5 @@ index 0ed23d87667fece441f0f7e888888f6e03c1889d..48493b629d2abad31919ba825277e81a
 -            if not re.search(pattern, detail):
 -                raise Exception(f'"show secure-boot detail" does not show {description}')
 +        verify_secure_boot_signers(c, log, sb_custom_ca)
-     else:
-         log.info('No testcase selected!')
+     elif args.vpp_reboot_test:
+         vpp_reboot_test(c, log)
