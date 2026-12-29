@@ -401,7 +401,14 @@ jobs:
             tests/test_mcp_error_handling.py tests/test_ci_sonar_gate.py tests/test_ci_sonar_badges.py \
             tests/test_ci_coderabbit_install.py tests/test_ci_coderabbit_review.py \
             tests/test_ci_coverage_report.py tests/test_ci_codacy_report.py tests/test_ci_scanner_notification.py tests/test_ci_scanner_health.py tests/test_repo_move.py \
-            tests/test_factory_ssh.py tests/test_dco_check.py tests/test_release_stamp.py
+            tests/test_factory_ssh.py tests/test_dco_check.py \
+            tests/vpn_headscale.py tests/vpn_tailscale.py tests/test_vpn_commands.py tests/test_vpn_packages.py \
+            tests/frontier_telemetry_collector.py tests/test_perf_ingest.py tests/test_dpkg_sbom.py \
+            tests/test_offload_follows_port.py tests/test_milestone1_gates.py \
+            tests/test_mlkem_vectors.py tests/test_w3_5_multicast.py tests/fman_port_recover_offset.py \
+            tests/test_f353_dpaa_counters.py tests/test_f354_dscp_pcp_owner.py tests/test_f355_mc_replicate.py \
+            tests/test_f357_natpt.py tests/test_f358_tunnel_insert.py tests/test_f359_nft_commits.py \
+            tests/test_release_stamp.py
           "$python" -m coverage run -m pytest -c /dev/null --rootdir="$PWD" \
             --noconftest -p no:cacheprovider -o "pythonpath=$PWD/data/vyos-1x-files/python" \
             -k 'test_parse or test_offline_withdrawal or test_offline_rollback' \
@@ -413,7 +420,9 @@ jobs:
             work/verify-report/fdo_align-coverage.xml \
             work/verify-report/fdo_flow_offload-coverage.xml \
             work/verify-report/fdo_hw-coverage.xml \
-            work/verify-report/fman_pcd_plcr-coverage.xml
+            work/verify-report/fdo_mc_core-coverage.xml \
+            work/verify-report/fman_pcd_plcr-coverage.xml \
+            work/verify-report/mlkem-coverage.xml
 
       - name: Authenticate with SonarQube Cloud via OIDC (secretless)
         id: sonar_auth
@@ -434,7 +443,7 @@ jobs:
             -Dsonar.cfamily.compile-commands=work/sonar-staged/compile_commands.json
             -Dsonar.scanner.metadataFilePath=${{ runner.temp }}/sonar-${{ github.run_id }}-${{ github.run_attempt }}.txt
             -Dsonar.python.coverage.reportPaths=work/verify-report/python-coverage.xml
-            -Dsonar.coverageReportPaths=work/verify-report/fdo_align-coverage.xml,work/verify-report/fdo_flow_offload-coverage.xml,work/verify-report/fdo_hw-coverage.xml,work/verify-report/fman_pcd_plcr-coverage.xml
+            -Dsonar.coverageReportPaths=work/verify-report/fdo_align-coverage.xml,work/verify-report/fdo_flow_offload-coverage.xml,work/verify-report/fdo_hw-coverage.xml,work/verify-report/fdo_mc_core-coverage.xml,work/verify-report/fman_pcd_plcr-coverage.xml,work/verify-report/mlkem-coverage.xml
             -Dsonar.sarifReportPaths=work/verify-report/sonar.sarif
 
       - name: Read the quality gate for this Sonar analysis

@@ -467,3 +467,59 @@ def test_cli_json_and_prometheus(board_root, capsys):
     rc = mod.main(["--root", str(board_root), "--no-commands", "--no-fdo"])
     assert rc == 0
     assert "# TYPE frontier_drop_packets_total counter" in capsys.readouterr().out
+
+
+def test_command_runner_returns_none_when_a_tool_fails(monkeypatch):
+    mod = _load()
+    argv = next(iter(mod.READ_ONLY_COMMANDS))
+    results = [mod.subprocess.CompletedProcess(argv, 0, "[]", ""), mod.subprocess.CompletedProcess(argv, 1, "x", ""),
+               FileNotFoundError(), mod.subprocess.TimeoutExpired(argv, 1)]
+
+    def run(*args, **kwargs):
+        result = results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    assert [mod.run_read_only(argv) for _ in range(4)] == ["[]", None, None, None]
+
+
+def test_malformed_kernel_text_is_skipped(board_root):
+    mod = _load()
+    _write(board_root / "sys/class/net/eth3/statistics/rx_dropped", "garbage\n")
+    _write(board_root / "proc/net/softnet_stat", "0000a000 00000005\n0000b000 00000003 00000001\n")
+    assert mod._parse_kv("good 1\nbad value\nthree word line\n") == {"good": 1}
+    doc = mod.collect(root=board_root, runner=None)
+    dropped = [m for m in doc["metrics"] if m["labels"].get("interface") == "eth3"
+               and m["labels"].get("counter") == "rx_dropped"]
+    assert dropped == []
+    assert _metric(doc, "frontier_drop_packets_total", source="softnet")["value"] == 3
+
+
+def test_interface_filter_and_atomic_output_file(board_root, tmp_path):
+    mod = _load()
+    out = tmp_path / "frontier.prom"
+    assert mod.main(["--root", str(board_root), "--no-commands", "--no-fdo", "--interface", "eth4",
+                     "--output", str(out)]) == 0
+    text = out.read_text()
+    assert 'interface="eth4"' in text and 'interface="eth3"' not in text
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []
+
+
+def test_unreadable_debugfs_and_incomplete_tool_output(board_root, monkeypatch):
+    mod = _load()
+    runner = FakeRunner({
+        mod.READ_ONLY_COMMANDS[0]: json.dumps([{"kind": "mq"}]),
+        mod.READ_ONLY_COMMANDS[1]: json.dumps({"trap": {"pci/0": [{"type": "control"}, {"type": "drop"}]}}),
+    })
+    real = Path.iterdir
+
+    def iterdir(path):
+        if path == board_root / "sys/kernel/debug":
+            raise PermissionError
+        return real(path)
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    sources = mod.collect(root=board_root, runner=runner)["sources"]
+    assert sources["tc"]["detail"] == "source present, no series"
+    assert "no devlink drop" in sources["devlink"]["detail"]
+    assert "requires root" in sources["caam"]["detail"]
