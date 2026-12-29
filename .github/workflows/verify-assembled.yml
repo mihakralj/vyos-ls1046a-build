@@ -39,7 +39,7 @@ on:
   workflow_dispatch:
     inputs:
       coderabbit:
-        description: 'Run the CodeRabbit release review: patched kernel, patched vyos-1x, this repo (uses the login on the build machine)'
+        description: 'Run the CodeRabbit release review of this repo, patches included (one free review, login on the build machine)'
         type: boolean
         default: false
       sonarcloud:
