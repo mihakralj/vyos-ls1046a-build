@@ -2895,6 +2895,20 @@ static int fdo_parse_action(struct flow_cls_offload *f,
 /* so the flow is guaranteed not to be freed while we read.                 */
 /* ------------------------------------------------------------------------- */
 
+/*
+ * The netdev a tuple's packets leave by: the device the kernel expects the other
+ * direction on, but for IPsec the bundle's. Replies may then come from an XFRM
+ * interface. RCU read lock held.
+ */
+static struct net_device *
+fdo_tuple_egress_dev_rcu(const struct flow_offload_tuple *t,
+			 const struct flow_offload_tuple *other)
+{
+	if (t->xmit_type == FLOW_OFFLOAD_XMIT_XFRM && t->dst_cache)
+		return dst_dev_rcu(t->dst_cache);
+	return dev_get_by_index_rcu(&init_net, other->iifidx);
+}
+
 static __be32 fdo_z11_other_src_v4(unsigned long cookie, int *out_dir,
 				   struct net_device **out_iif,
 				   u8 *out_direct_dst_mac,
@@ -2948,13 +2962,11 @@ static __be32 fdo_z11_other_src_v4(unsigned long cookie, int *out_dir,
 		*out_dir = dir;
 	if (out_iif) {
 		/*
-		 * The OTHER tuple's iifidx is the netdev the kernel
-		 * routed the THIS direction's egress against — i.e.
-		 * the real egress device for the resolvable next-hop.
-		 * Recover it via init_net (DPAA1 is always init_net).
+		 * The real egress device for the resolvable next-hop,
+		 * via init_net (DPAA1 is always init_net).
 		 */
 		rcu_read_lock();
-		*out_iif = dev_get_by_index_rcu(&init_net, other->iifidx);
+		*out_iif = fdo_tuple_egress_dev_rcu(t, other);
 		/* No refcount held outside rcu — caller treats as
 		 * borrowed and re-resolves under its own rcu/ref. */
 		rcu_read_unlock();
@@ -3073,7 +3085,7 @@ static bool fdo_z11_other_src_v6(unsigned long cookie, int *out_dir,
 		*out_dir = dir;
 	if (out_iif) {
 		rcu_read_lock();
-		*out_iif = dev_get_by_index_rcu(&init_net, other->iifidx);
+		*out_iif = fdo_tuple_egress_dev_rcu(t, other);
 		rcu_read_unlock();
 	}
 	*out_nh = other->src_v6;

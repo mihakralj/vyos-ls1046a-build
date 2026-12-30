@@ -475,6 +475,16 @@ static bool fdo_ipsec_steer = true;
 module_param_named(ipsec_steer, fdo_ipsec_steer, bool, 0444);
 MODULE_PARM_DESC(ipsec_steer, "With ipsec: IPv4/IPv6 IPsec flows bypass the CPUs (default: true)");
 
+/*
+ * Outbound flows through an XFRM interface (VyOS vti). The kernel (fixes/4100)
+ * then skips that interface for them: its TX counters, qdisc and captures do not
+ * see the packets, in software either. Inbound SAs with an if_id stay on the
+ * CPUs. Read when an SA is installed.
+ */
+static bool fdo_ipsec_vti;
+module_param_named(ipsec_vti, fdo_ipsec_vti, bool, 0444);
+MODULE_PARM_DESC(ipsec_vti, "With ipsec_steer: outbound flows through XFRM interfaces bypass the CPUs (default: false)");
+
 static unsigned long fdo_steer_errors;		/* frames from the SEC that reached a CPU */
 
 static DEFINE_MUTEX(steer_lock);
@@ -1177,6 +1187,24 @@ static int fdo_xfrm_in_match_sa(const struct flow_offload_tuple *t,
 }
 
 /*
+ * The device the replies to an outbound flow come from: the SA's port, or with an
+ * if_id the XFRM interface the flow was routed to. RCU read lock held.
+ */
+static bool fdo_xfrm_out_iif_ok(const struct flow_offload_tuple *t,
+				const struct flow_offload_tuple *other,
+				const struct xfrm_state *x)
+{
+	const struct net_device *dev;
+
+	if (!x->if_id)
+		return x->xso.dev->ifindex == other->iifidx;
+	if (!(x->xso.flags & XFRM_DEV_OFFLOAD_FLAG_IF_FLOW))
+		return false;
+	dev = dst_dev_rcu(((const struct xfrm_dst *)t->dst_cache)->route);
+	return dev != x->xso.dev && dev->ifindex == other->iifidx;
+}
+
+/*
  * One direction of a flow the flowtable offers.
  *   - 0 with *id: outbound through that SA.
  *   - 0 with *in_id: inbound through that SA (O/H 0x05 table keyed by *in_tag).
@@ -1277,7 +1305,7 @@ int fdo_xfrm_flow(const struct flow_offload_tuple *t, const struct flow_offload_
 	sa = (void *)READ_ONCE(x->xso.offload_handle);
 	if (sa && READ_ONCE(sa->out_esp_record_live) && caam_esp_sa_fqid(sa->sec) &&
 	    sa->inner_family == family &&
-	    x->xso.dev && x->xso.dev == outer_dst->dev && x->xso.dev->ifindex == other->iifidx &&
+	    x->xso.dev && x->xso.dev == outer_dst->dev && fdo_xfrm_out_iif_ok(t, other, x) &&
 	    (!sa->natt || (x->encap && x->encap->encap_type == UDP_ENCAP_ESPINUDP &&
 			   x->encap->encap_sport == sa->sport &&
 			   x->encap->encap_dport == sa->dport))) {
@@ -2356,6 +2384,9 @@ static int fdo_xfrm_state_add(struct net_device *dev, struct xfrm_state *x,
 	}
 	RCU_INIT_POINTER(sa->x, x);
 	x->xso.flags |= XFRM_DEV_OFFLOAD_FLAG_CPU;
+	if (fdo_ipsec_steer && fdo_ipsec_vti && x->if_id &&
+	    x->xso.dir == XFRM_DEV_OFFLOAD_OUT)
+		x->xso.flags |= XFRM_DEV_OFFLOAD_FLAG_IF_FLOW;
 	WRITE_ONCE(x->xso.offload_handle, (unsigned long)sa);
 	spin_lock_bh(&fdo_xfrm_lock);
 	list_add(&sa->list, &fdo_xfrm_sas);

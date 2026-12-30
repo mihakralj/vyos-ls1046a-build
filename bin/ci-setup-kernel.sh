@@ -939,6 +939,17 @@ else
     echo "ERROR: $NF_FLOW_TUNNEL_PATCH missing"; exit 1
 fi
 
+# IPsec 2g: a flow through an XFRM interface (VyOS vti) carries its SA, which
+# fdo.ko needs (fdo.ipsec_vti). It changes lines of 176, 186 and board/4034, so
+# its number has to sort after the board patches.
+NF_FLOW_XFRMI_PATCH="$COMMON_FIXES_DIR/4100-nf-flow-offload-xfrm-interface.patch"
+if [ -f "$NF_FLOW_XFRMI_PATCH" ]; then
+    echo "### Staging $(basename "$NF_FLOW_XFRMI_PATCH") (XFRM interface flows carry their SA)"
+    cp "$NF_FLOW_XFRMI_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $NF_FLOW_XFRMI_PATCH missing"; exit 1
+fi
+
 # A5: 802.3ad logged "speed changed to 0" at KERN_ERR on every ordinary
 # carrier loss of a slave whose driver reports an unknown speed (phylink).
 # Keep the error for an up slave; log the carrier-loss path at debug.

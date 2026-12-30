@@ -6,7 +6,10 @@
 # hardware driver. Needs an aarch64 host, qemu, nft and a kernel tree with the
 # netfilter fixes applied.
 #
-#   tests/flowtable-tunnel-e2e/run.sh <kernel-source> <build-dir>
+#   tests/flowtable-tunnel-e2e/run.sh <kernel-source> <build-dir> [tunnel|vti]
+#
+# vti: flows through an XFRM interface whose SA a crypto device offloads
+# (fixes/4100). xfrm_probe stands in for that device.
 #
 # Exit status is 0 only when every check passes.
 set -euo pipefail
@@ -16,6 +19,11 @@ src=$(readlink -f "${1:?kernel source}")
 mkdir -p "${2:?build dir}"
 out=$(readlink -f "$2")
 jobs=${JOBS:-$(nproc)}
+case ${3:-tunnel} in
+tunnel) init=$here/init.sh ;;
+vti) init=$here/init-vti.sh ;;
+*) echo "unknown suite $3" >&2; exit 2 ;;
+esac
 [ "$(uname -m)" = aarch64 ] || { echo "needs an aarch64 host" >&2; exit 2; }
 
 if ! cmp -s "$here/kernel.config" "$out/.fragment"; then
@@ -36,9 +44,10 @@ mkdir -p "$root"/{bin,proc,sys,dev,run,tmp,lib,etc,mod}
 cp "$here"/probe/* "$root/mod/"
 # Image only: there is no Module.symvers, so symbols resolve at load time.
 make -C "$src" O="$out" M="$root/mod" KBUILD_MODPOST_WARN=1 modules >/dev/null
-mv "$root/mod/ft_probe.ko" "$root/ft_probe.ko"
+mv "$root"/mod/{ft,xfrm}_probe.ko "$root/"
 rm -rf "$root/mod"
 cc -static -O2 -Wall -Werror -o "$root/bin/udpx" "$here/udpx.c"
+cc -static -O2 -Wall -Werror -o "$root/bin/xfrmpol" "$here/xfrmpol.c"
 
 export PATH="/usr/sbin:/sbin:$PATH"
 for b in sh ip sleep cat grep mkdir mount dmesg sed nft insmod sort uniq; do
@@ -49,18 +58,18 @@ for b in sh ip sleep cat grep mkdir mount dmesg sed nft insmod sort uniq; do
 		cp -Ln "$l" "$root$l"
 	done
 done
-install -m 755 "$here/init.sh" "$root/init"
-(cd "$root" && find . | cpio -o -H newc --quiet | gzip -1) > "$out/initramfs.gz"
+install -m 755 "$init" "$root/init"
+(cd "$root" && find . | cpio -o -H newc --quiet | gzip -1) > "$out/initramfs-$(basename "$init").gz"
 
-log="$out/console.log"
+log="$out/console-$(basename "$init").log"
 timeout "${TIMEOUT:-420}" qemu-system-aarch64 -machine virt -cpu max -smp 4 -m 2048 \
 	-nographic -no-reboot -kernel "$out/arch/arm64/boot/Image" \
-	-initrd "$out/initramfs.gz" \
+	-initrd "$out/initramfs-$(basename "$init").gz" \
 	-append "console=ttyAMA0 rdinit=/init panic=-1 quiet loglevel=4" </dev/null \
 	| tr -d '\r' | tee "$log"
 
 grep -q '^FTT-DONE' "$log" || { echo "guest did not finish" >&2; exit 1; }
-want=$(grep -cE '^(expect|run) ' "$here/init.sh")
+want=$(grep -cE '^(expect|run) ' "$init")
 got=$(grep -c '^FTT-RESULT ' "$log" || true)
 [ "$got" -ge "$want" ] || { echo "only $got of at least $want checks reported" >&2; exit 1; }
 if grep '^FTT-RESULT ' "$log" | grep -v -q ' PASS$'; then
