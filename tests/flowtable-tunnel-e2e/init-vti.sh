@@ -57,9 +57,6 @@ pol() { # <ns|-> <dir> <sel> <src> <dst>
 	ip $ns xfrm policy add src $3 dst $3 dir $2 if_id 42 \
 		tmpl src $4 dst $5 proto esp reqid 1 mode tunnel
 }
-# The software SA goes in first: XFRM_STATE_INSERT() puts one that finds only
-# packet-offloaded SAs in its hash bucket ahead of them, and xfrm_state_find()
-# for an offloaded policy stops at the first software SA.
 sa - 10.9.0.2 10.9.0.1 0x200
 expect sa-offloaded sa - 10.9.0.1 10.9.0.2 0x100 offload dev vs dir out
 sa s 10.9.0.1 10.9.0.2 0x100
