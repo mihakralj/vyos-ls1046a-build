@@ -20,8 +20,9 @@ enum flow_cls_command { FLOW_CLS_REPLACE, FLOW_CLS_DESTROY, FLOW_CLS_STATS };
 enum {
 	NF_FLOW_HW, NF_FLOW_HW_DYING, NF_FLOW_HW_DEAD, NF_FLOW_PENDING,
 	NF_FLOW_HW_BIDIRECTIONAL, NF_FLOW_CLOSING, NF_FLOW_TEARDOWN,
-	IPS_HW_OFFLOAD_BIT,
+	NF_FLOW_HW_DEL_WARNED, IPS_HW_OFFLOAD_BIT,
 };
+static unsigned int net_warn_count;
 #define ETH_P_ALL 3
 #define TC_SETUP_CLSFLOWER 1
 #define NF_FLOWTABLE_COUNTER 1
@@ -29,7 +30,7 @@ enum {
 #define TCP_CONNTRACK_LAST_ACK 1
 #define TCP_CONNTRACK_TIME_WAIT 2
 #define NF_FLOW_TABLE_STAT_DEC_ATOMIC(net, count) ((void)(net))
-#define net_warn_ratelimited(...) do { } while (0)
+#define net_warn_ratelimited(...) do { net_warn_count++; } while (0)
 #define pr_info_ratelimited(...) do { } while (0)
 #define pr_warn_ratelimited(...) do { } while (0)
 #define pr_warn(...) do { } while (0)
@@ -150,6 +151,13 @@ struct sk_buff { struct tcphdr tcp; };
 static bool test_bit(int n, const unsigned long *v) { return (*v >> n) & 1; }
 static void set_bit(int n, unsigned long *v) { *v |= 1UL << n; }
 static void clear_bit(int n, unsigned long *v) { *v &= ~(1UL << n); }
+static __attribute__((unused)) bool test_and_set_bit(int n, unsigned long *v)
+{
+	bool old = test_bit(n, v);
+
+	set_bit(n, v);
+	return old;
+}
 static void down_read(int *lock) { assert(!*lock); *lock = 1; }
 static void up_read(int *lock) { assert(*lock); *lock = 0; }
 static void spin_lock_bh(int *lock) { assert(!*lock); *lock = 1; }
@@ -865,10 +873,74 @@ static bool run_table_destroy_case(bool settled)
 	return safe;
 }
 
+static bool test_unsettled_delete_warns_once_and_settles(void)
+{
+	struct nf_conn ct = { .proto.tcp.state = TCP_CONNTRACK_LAST_ACK };
+	struct flow_offload flow = { .ct = &ct };
+	struct net net = {};
+	struct nf_flowtable table = { .net = &net };
+	struct mock_owner owner = {
+		.flow = &flow, .present = { true, true },
+		.fail_dir = FLOW_OFFLOAD_DIR_ORIGINAL,
+		.unrelated_result = 0,
+	};
+	struct flow_block_cb other = { .cb = unrelated_callback, .cb_priv = &owner };
+	struct flow_block_cb block = { .cb = owner_callback, .cb_priv = &owner };
+	unsigned int i;
+
+	init_callbacks(&table, &block, &other);
+	flow.tuplehash[0].tuple.dir = FLOW_OFFLOAD_DIR_ORIGINAL;
+	flow.tuplehash[1].tuple.dir = FLOW_OFFLOAD_DIR_REPLY;
+	set_bit(NF_FLOW_HW, &flow.flags);
+	set_bit(NF_FLOW_HW_BIDIRECTIONAL, &flow.flags);
+	set_bit(NF_FLOW_CLOSING, &flow.flags);
+	set_bit(IPS_HW_OFFLOAD_BIT, &ct.status);
+
+	net_warn_count = 0;
+	for (i = 0; i < 3; i++) {
+		struct flow_offload_work *work = calloc(1, sizeof(*work));
+
+		assert(work);
+		set_bit(NF_FLOW_HW_DYING, &flow.flags);
+		set_bit(NF_FLOW_PENDING, &flow.flags);
+		work->flowtable = &table;
+		work->flow = &flow;
+		work->cmd = FLOW_CLS_DESTROY;
+		flow_offload_work_handler(&work->work);
+		assert(!test_bit(NF_FLOW_HW_DEAD, &flow.flags));
+		assert(!test_bit(NF_FLOW_HW_DYING, &flow.flags));
+		assert(test_bit(IPS_HW_OFFLOAD_BIT, &ct.status));
+	}
+	if (net_warn_count != 1) {
+		printf("unsettled delete retry spam: warned %u times across 3 retries (expected 1)\n",
+		       net_warn_count);
+		return false;
+	}
+
+	/* Once the orphan settles (e.g. via fe_orphan_readmit), the next GC
+	 * retry must finalize the flow cleanly. */
+	owner.fail_dir = -1;
+	{
+		struct flow_offload_work *work = calloc(1, sizeof(*work));
+
+		assert(work);
+		set_bit(NF_FLOW_HW_DYING, &flow.flags);
+		set_bit(NF_FLOW_PENDING, &flow.flags);
+		work->flowtable = &table;
+		work->flow = &flow;
+		work->cmd = FLOW_CLS_DESTROY;
+		flow_offload_work_handler(&work->work);
+	}
+	assert(test_bit(NF_FLOW_HW_DEAD, &flow.flags));
+	assert(!test_bit(IPS_HW_OFFLOAD_BIT, &ct.status));
+	puts("unsettled delete retry: warned once across 3 retries, finalized on settle");
+	return true;
+}
+
 int main(int argc, char **argv)
 {
 	bool characterize = argc == 2 && !strcmp(argv[1], "--characterize");
-	unsigned int unsafe = 0, unsafe_add, unsafe_destroy;
+	unsigned int unsafe = 0, unsafe_add, unsafe_destroy, unsafe_spam;
 
 	assert(argc == 1 || characterize);
 	test_error_fanout_is_disambiguated();
@@ -878,6 +950,7 @@ int main(int argc, char **argv)
 		unsafe++;
 	if (!run_case(FLOW_OFFLOAD_DIR_REPLY))
 		unsafe++;
+	unsafe_spam = !test_unsettled_delete_warns_once_and_settles();
 	assert(run_table_destroy_case(true));
 	unsafe_destroy = !run_table_destroy_case(false);
 	printf("Flowtable add-status gate: %u uncontained check(s)\n",
@@ -885,5 +958,5 @@ int main(int argc, char **argv)
 	printf("Flowtable withdrawal gate: %u uncontained direction(s)\n", unsafe);
 	printf("Flowtable destruction gate: %u uncontained scenario(s)\n",
 	       unsafe_destroy);
-	return !characterize && (unsafe || unsafe_add || unsafe_destroy) ? 1 : 0;
+	return !characterize && (unsafe || unsafe_add || unsafe_destroy || unsafe_spam) ? 1 : 0;
 }

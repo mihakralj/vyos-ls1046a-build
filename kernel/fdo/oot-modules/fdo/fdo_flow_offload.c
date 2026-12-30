@@ -8100,6 +8100,7 @@ static int fdo_flow_offload_destroy(struct flow_cls_offload *f)
 		u64 flow_gen = 0;
 		bool have_key = false;
 		bool hw_backed = false;
+		bool destroy_warned = false;
 
 		rcu_read_lock();
 		fl = fdo_flow_lookup(t, (u64)f->cookie);
@@ -8108,6 +8109,7 @@ static int fdo_flow_offload_destroy(struct flow_cls_offload *f)
 			dkey = fl->key;
 			fe_token = fl->fe_token;
 			hw_backed = fl->hw_backed;
+			destroy_warned = READ_ONCE(fl->destroy_warned);
 			have_key = true;
 		}
 		rcu_read_unlock();
@@ -8151,8 +8153,18 @@ static int fdo_flow_offload_destroy(struct flow_cls_offload *f)
 			return 0;
 		}
 		if (rc) {
-			pr_warn_ratelimited("fdo: flow_offload: DESTROY cookie=0x%lx withdrawal failed rc=%d; owner and tombstone retained\n",
-					    f->cookie, rc);
+			if (!destroy_warned) {
+				rcu_read_lock();
+				fl = fdo_flow_lookup(t, (u64)f->cookie);
+				if (fl && fl->generation == destroy_gen)
+					WRITE_ONCE(fl->destroy_warned, true);
+				rcu_read_unlock();
+				pr_warn_ratelimited("fdo: flow_offload: DESTROY cookie=0x%lx withdrawal failed rc=%d; owner and tombstone retained\n",
+						    f->cookie, rc);
+			} else {
+				fdo_pr_dbg("flow_offload: DESTROY cookie=0x%lx retry still unsettled rc=%d\n",
+					   f->cookie, rc);
+			}
 			return rc;
 		}
 

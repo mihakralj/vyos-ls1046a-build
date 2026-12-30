@@ -32,6 +32,18 @@ Drivers that return 0 or -EOPNOTSUPP keep the old behaviour.
 
 Signed-off-by: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
 ---
+diff --git a/include/net/netfilter/nf_flow_table.h b/include/net/netfilter/nf_flow_table.h
+index 9f0b05e..3c7f86c 100644
+--- a/include/net/netfilter/nf_flow_table.h
++++ b/include/net/netfilter/nf_flow_table.h
+@@ -190,6 +190,7 @@ enum nf_flow_flags {
+ 	NF_FLOW_HW_DEAD,
+ 	NF_FLOW_HW_BIDIRECTIONAL,
+ 	NF_FLOW_HW_ESTABLISHED,
++	NF_FLOW_HW_DEL_WARNED,
+ };
+ 
+ enum flow_offload_type {
 diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
 index 2aa2647ed9df..a5c5aead7f6b 100644
 --- a/net/netfilter/nf_flow_table_core.c
@@ -168,7 +180,7 @@ index 944247fb8986..04e49fe15d4e 100644
  }
  
  static int flow_offload_rule_add(struct flow_offload_work *offload,
-@@ -1014,12 +1028,27 @@ static void flow_offload_hw_close_fixup(struct flow_offload *flow)
+@@ -1014,12 +1028,29 @@ static void flow_offload_hw_close_fixup(struct flow_offload *flow)
  
  static void flow_offload_work_del(struct flow_offload_work *offload)
  {
@@ -188,10 +200,12 @@ index 944247fb8986..04e49fe15d4e 100644
 +		/* A hardware record may still forward. Keep the flow, its
 +		 * cookie and its hardware-live state; clearing HW_DYING lets
 +		 * gc retry the delete. Settled callbacks treat a repeated
-+		 * DESTROY as "not mine".
++		 * DESTROY as "not mine". Warn once per flow so repeated GC
++		 * retries do not flood dmesg while an orphan is held.
 +		 */
-+		net_warn_ratelimited("nf_flow_table_offload: hardware delete unsettled flow=%p err=%d/%d, retained for retry\n",
-+				     flow, err, rerr);
++		if (!test_and_set_bit(NF_FLOW_HW_DEL_WARNED, &flow->flags))
++			net_warn_ratelimited("nf_flow_table_offload: hardware delete unsettled flow=%p err=%d/%d, retained for retry\n",
++					     flow, err, rerr);
 +		smp_mb__before_atomic();
 +		clear_bit(NF_FLOW_HW_DYING, &flow->flags);
 +		return;
