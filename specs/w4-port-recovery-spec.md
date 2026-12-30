@@ -315,9 +315,9 @@ step is one command, and its output is read before the next.
 7. MURAM used, BMan and FQ counts equal step 1.
 8. Repeat steps 3-7 five times in the same boot, then cold-cycle and repeat
    once.
-9. W4-3: with `ehash_sync_inject=3`, delete one flow to create an orphan,
-   clear the injection, run readmit. Expect orphan count 0, the key
-   re-publishable, MURAM flat.
+9. W4-3 (run in order before final cold boot):
+   - **9a (R1 — transient non-INV0 barrier failure):** with `ehash_hc_sync_inject=1` (`F-361`), delete one offloaded flow to quarantine its generation and create an orphan without poisoning `inv0_faulted`. Confirm orphan held and no repeated dmesg retry storm. Write `1` to `fdo.fe_orphan_readmit`; expect `readmitted=1`, orphan count `0`, GC finalizes the flow cleanly, the key is re-publishable, and MURAM is flat.
+   - **9b (R2 — fail-closed `INV0` latch, last before cold boot):** with `ehash_sync_inject=1` (`F-282`/`F-293`), delete one offloaded flow to latch `inv0_faulted` and create an orphan. Write `1` to `fdo.fe_orphan_readmit`; expect `readmitted=0` (orphan stays held), re-publication refused (`-ESHUTDOWN`), no repeated dmesg retry storm, and a cold boot clears the fault.
 
 Any warm reboot voids the run. Report every result as cold.
 

@@ -1011,6 +1011,7 @@ u8  dir;
  * rcu_read_lock() alongside @hw_flow_id.
  */
 bool hw_backed;
+bool destroy_warned; /* warn once per retained unsettled DESTROY */
 int hw_fallback_rc; /* -ENODEV / -EOPNOTSUPP when !hw_backed; immutable */
 u16 v6frag_slot; /* held IPv6 fragment-ID pair slot + 1, 0 = none (fdo_flow.c); immutable */
 /*
