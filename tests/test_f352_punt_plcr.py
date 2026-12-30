@@ -273,6 +273,64 @@ def test_fdo_punt_policer_is_opt_in_and_counted():
     check_fdo_integration()
 
 
+PUNT_PARAMS_HARNESS = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdio.h>
+typedef unsigned int u32;
+#define FDO_SEC_PLCR_RATE_MIN 1U
+#define FDO_SEC_PLCR_RATE_MAX 14880952U
+#define FDO_SEC_PLCR_BURST_MIN 1U
+#define FDO_SEC_PLCR_BURST_MAX 2048U
+static int warned;
+#define fdo_pr_warn(...) (warned++, printf(__VA_ARGS__))
+%s
+static bool run(bool on, u32 cir, u32 pir, u32 cbs, u32 pbs)
+{
+	fdo_punt_rate_validate = on;
+	fdo_punt_rate_cir = cir; fdo_punt_rate_pir = pir;
+	fdo_punt_rate_cbs = cbs; fdo_punt_rate_pbs = pbs;
+	warned = 0;
+	fdo_punt_rate_params_init();
+	assert(warned == on);
+	return fdo_punt_rate_validate;
+}
+int main(void)
+{
+	assert(!fdo_punt_rate_enable && !fdo_punt_rate_validate);
+	assert(fdo_punt_rate_pir == 195312 && fdo_punt_rate_cir == 97656);
+	assert(fdo_punt_rate_cbs == 1024 && fdo_punt_rate_pbs == 2048);
+	assert(run(true, 97656, 195312, 1024, 2048));
+	assert(run(true, 2, 2, 1, 2));
+	assert(!run(false, 97656, 195312, 1024, 2048));
+	assert(!run(true, 0, 2, 1, 2));
+	assert(!run(true, 3, 2, 1, 2));
+	assert(!run(true, 2, 14880953, 1, 2));
+	assert(!run(true, 2, 2, 0, 2));
+	assert(!run(true, 2, 2, 1, 0));
+	assert(!run(true, 2, 2, 1, 2049));
+	assert(!run(true, 2, 2, 2049, 2));
+	return 0;
+}
+"""
+
+
+def test_punt_validation_switch_is_load_time_and_checked(tmp_path):
+    fdo_hw = (ROOT / "kernel/fdo/oot-modules/fdo/fdo_hw.c").read_text()
+    assert "module_param_named(punt_rate_validate, fdo_punt_rate_validate, bool, 0444);" in fdo_hw
+    init = fdo_hw[fdo_hw.index("int fdo_hw_init(void)\n{"):]
+    assert init.index("fdo_punt_rate_params_init();") < init.index("fdo_hw_pcd_bringup();")
+
+    variables = re.findall(r"^static (?:bool|unsigned int) fdo_punt_rate_\w+(?: = \d+)?;$", fdo_hw, re.M)
+    assert len(variables) == 6
+    checker = re.search(r"^static void fdo_punt_rate_params_init\(void\)\n\{.*?^\}", fdo_hw, re.S | re.M)
+    assert checker
+    source = tmp_path / "punt.c"
+    source.write_text(PUNT_PARAMS_HARNESS.replace("%s", "\n".join([*variables, checker.group(0)])))
+    subprocess.run(["cc", "-Wall", "-Werror", "-o", str(tmp_path / "punt"), str(source)], check=True)
+    subprocess.run([str(tmp_path / "punt")], check=True)
+
+
 def test_f352_fixup_applies_after_f344(tmp_path):
     from test_f344_sec_policer import _stage_patched_tree, check_plcr_behavior
 
