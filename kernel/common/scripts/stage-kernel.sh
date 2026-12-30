@@ -260,6 +260,33 @@ cp "$FILES_DIR/fman-pcd-fe-static-asserts.h" "$FMAN_DIR/"
 mkdir -p "$FMAN_DIR/tests"
 cp "$FILES_DIR/fman_pcd_fe_test.c" "$FMAN_DIR/tests/"
 
+# ── Post-patch CI fixups (bin/ci-setup-kernel.sh REPLACEMENT) ─────────
+# Run the exact post-patch fixup and host-gate section from ci-setup-kernel.sh
+# so `bin/dev-build.sh kernel` produces the same patched tree as CI (F-331
+# CEETM declarations, F-35x/F-36x fixups, and all count-gated checks).
+if [[ -f "$REPO_ROOT/bin/ci-setup-kernel.sh" ]]; then
+    info "running CI post-patch kernel fixups (bin/kernel-fixups/F_*.py)…"
+    FIXUP_SCRIPT="$(mktemp)"
+    trap 'rm -f "$FIXUP_SCRIPT"' EXIT
+    python3 - "$REPO_ROOT/bin/ci-setup-kernel.sh" "$FIXUP_SCRIPT" <<'PY'
+import ast, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+head = 'REPLACEMENT = SENTINEL + """'
+i = src.index(head) + len(head)
+body = ast.literal_eval('"""' + src[i:src.index('"""', i)] + '"""')
+marker = 'git -c user.email=ci@local -c user.name=ci commit -q -m "kernel post-patches" --allow-empty || true\n'
+j = body.index(marker) + len(marker)
+open(sys.argv[2], "w", encoding="utf-8").write(body[j:])
+PY
+    ( cd "$KSRC" && GITHUB_WORKSPACE="$REPO_ROOT" bash -e "$FIXUP_SCRIPT" ) \
+        || err "CI post-patch fixups failed in $KSRC"
+    rm -f "$FIXUP_SCRIPT"
+    trap - EXIT
+    ( cd "$KSRC" && git add -A && \
+        git commit -qm "ci-setup-kernel post-patch fixups" --allow-empty )
+    ok "CI post-patch fixups applied cleanly"
+fi
+
 # ── Inline Python patchers — RETIRED ────────────────────────────────────
 # Previously this script ran 3 inline Python patchers (patch-phylink.py,
 # patch-dpaa-xdp-queue-index.py, patch-xhci-ls1046a-quirks.py) against the
