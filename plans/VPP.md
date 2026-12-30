@@ -102,4 +102,4 @@ kernel/common/files/drivers/net/ethernet/freescale/dpaa/af_xdp_pool/   zero-copy
 kernel/common/patches/board/4023, 4024, 4027-4029     receive, transmit and portal fixes
 ```
 
-By default VPP comes from the package feed. On Trixie, `BUILD_VPP_2610=1` selects the experimental source build; its resolved commit and installed package version are recorded in the release manifest. VPP 26.10 remains subject to the T-FR-V3 board gates.
+By default VPP comes from the package feed. On Trixie, the `vpp_2610` option of the self-hosted build workflow (`BUILD_VPP_2610=1`) selects the experimental source build with DPDK 26.07, for unpublished test images only; its resolved commit and installed package version are recorded in the release manifest. VPP 26.10 remains subject to the T-FR-V3 board gates.

@@ -49,6 +49,11 @@ on:
         type: boolean
         required: false
         default: false
+      vpp_2610:
+        description: 'trixie only: build VPP 26.10 from source instead of using the feed package (test images, cannot be published)'
+        type: boolean
+        required: false
+        default: false
       coderabbit:
         description: 'Run one CodeRabbit review; use once per release, on the final rolling candidate'
         type: boolean
@@ -99,6 +104,8 @@ env:
   CMAKE_C_COMPILER_LAUNCHER: "ccache"
   CMAKE_CXX_COMPILER_LAUNCHER: "ccache"
 
+  BUILD_VPP_2610: ${{ inputs.vpp_2610 && '1' || '0' }}
+
 permissions:
   contents: read
 
@@ -147,6 +154,13 @@ jobs:
       vyos_1x_commit: ${{ steps.resolve_inputs.outputs.vyos_1x_commit }}
 
     steps:
+      - name: Refuse VPP 26.10 outside trixie test builds
+        if: inputs.vpp_2610 && (github.ref_name != 'trixie' || inputs.publish)
+        shell: bash
+        run: |
+          echo "::error::vpp_2610 is only for trixie test builds that are not published"
+          exit 1
+
       - name: Verify Hardware
         shell: 'sudo -E bash -e {0}'
         run: |

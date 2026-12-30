@@ -14,7 +14,8 @@
 #   VPP_COMMIT — exact VPP source commit (required)
 #   VPP_REF — source branch (default: stable/2610)
 #   VPP_SKIP_CACHE=1 — force clean rebuild ignoring cache
-#   VPP_INSTALL_DEP=1 — run `make UNATTENDED=yes install-dep` before pkg-deb
+#
+# Build dependencies come from bin/ci-install-deps.sh (BUILD_VPP_2610=1).
 set -euo pipefail
 
 DEST_DIR="$(mkdir -p "${1:?Usage: ci-build-vpp.sh <DEST_DIR>}" && cd "$1" && pwd)"
@@ -35,6 +36,14 @@ verify_bundle() {
     f="$(find "$dir" -maxdepth 1 -name "${pkg}_26.10*.deb" -type f | head -1)"
     if [ -z "$f" ]; then
       echo "::error::FATAL: ${pkg}_26.10*.deb missing in $dir" >&2
+      return 1
+    fi
+  done
+  # VPP's CMake only warns and drops a plugin when one of its libraries is missing.
+  f="$(find "$dir" -maxdepth 1 -name "vpp-plugin-core_26.10*.deb" -type f | head -1)"
+  for pkg in af_xdp linux_cp; do
+    if ! dpkg-deb --fsys-tarfile "$f" | tar -t | grep "/${pkg}_plugin\.so$" >/dev/null; then
+      echo "::error::FATAL: $(basename "$f") has no ${pkg}_plugin.so" >&2
       return 1
     fi
   done
@@ -86,9 +95,6 @@ done
 
 (
   cd "$SRC"
-  if [ "${VPP_INSTALL_DEP:-0}" = "1" ]; then
-    make UNATTENDED=yes VPP_ENABLE_SYSTEMD_NOTIFY=ON install-dep
-  fi
   make VPP_EXTRA_CMAKE_ARGS="-DVPP_ENABLE_SYSTEMD_NOTIFY=ON" pkg-deb
 )
 

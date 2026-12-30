@@ -325,7 +325,11 @@ Implementation sketch for the dedicated-FQ design (written before patch 4024, wh
 
 ### P5: single-queue performance (T-M4-4e)
 
-- Batch the flush per NAPI poll: add a flavor op called at the end of `dpaa_eth_poll()`, and run one `bpf_net_ctx` and one flush per poll (D8). Tune the refill batch and threshold against BMan depletion. Profile the RX hook and refill with `perf`.
+- Profile first. Batching the flush (D8) is only worth its risk if `perf` shows `xdp_do_flush()` and `bpf_net_ctx` as a real cost. One flush at the end of `dpaa_eth_poll()` is not safe by itself:
+  - The Rx FQs of one port are spread over all CPUs, but XSKMAP slot 0 leads to one socket with one `flush_node`. `port->lock` covers redirect and flush together today. A later flush runs outside it and races another CPU on the Rx ring producer and on that list entry.
+  - Another port, CAAM or WGFP may poll the shared portal and does not flush for this port (patch 4029).
+  - A batch therefore needs a per-CPU pending port, a flush under that port's lock before the CPU handles another port, before any other `xdp_do_flush()` on that CPU and at the end of the poll, and the per-frame flush in every other poller. It needs an independent review.
+- Tune the refill batch and threshold against BMan depletion. Profile the RX hook and refill with `perf`.
 - On the VPP side, tune `rxq_size`/`txq_size`, buffers and `poll-sleep-usec`. Watch the thermal trade-off: a poll-mode core without sleep has shut the board down, and `board/scripts/fan-check` must be logged.
 - Measure with iperf3 (60 s, both directions) and TRex NDR (64 B, 512 B, 1518 B and IMIX; S2 cell of `plans/TREX-NDR-PERF-PLAN.md`), and record VPP `show runtime`.
 - **Gate.** Pass criteria:
@@ -345,7 +349,7 @@ Implementation sketch for the dedicated-FQ design (written before patch 4024, wh
 
 - Fold any board-side fixes into `data/vyos-1x-010-vpp-platform-bus.patch`:
   - Explicit zero-copy mode for DPAA1, which fails loudly when attach falls back. Done in `data/vyos-1x-032-afxdp-bpf-prog.patch`.
-  - MTU admission from the P2 geometry. A VyOS patch with host tests is ready: it limits the MTU to 1766 with default buffers and goes in after the merge to `main`. Not board-tested, and a saved configuration with a larger MTU on a VPP port would then be refused, also at boot. Until then: an MTU of 3000 set in the same commit as VPP is accepted. VPP attaches at 1500 first, then only the tap gets 3000, and the port still receives at most 1792-byte frames.
+  - MTU admission from the P2 geometry. Done in `data/vyos-1x-069-vpp-dpaa-mtu-limit.patch`: 1766 is the limit with default buffers. On both boards the installed check accepts 1766 and refuses 1767 on eth3 and eth4. A real commit with VPP configured is still to be tested. A saved configuration with a larger MTU on a VPP port is refused, also at boot.
   - Single queue until P6 says otherwise.
 - Pass `git apply --3way --check` against the pinned upstream. The CI log must show `### Cached N vyos-1x .deb(s)` with N ≥ 1.
 - Build a CI ISO and publish it to the relay. The operator installs it, and the gates are re-run after a cold boot. T-M4-4g is complete only when steered ZC RX, TX and reversibility all pass on a freshly installed image.

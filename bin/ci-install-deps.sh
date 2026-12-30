@@ -169,3 +169,12 @@ fi
 "$SYFT_BIN" version || echo "WARN: syft install failed — ISO SBOM generation will fail"
 
 bash "$(dirname "$0")/ci-install-j2lint.sh"
+
+# VPP 26.10 source build (bin/ci-build-vpp.sh). Not `make install-dep`: it also
+# installs tshark and an iperf3 service, which do not configure in the chroot.
+if [ "${BUILD_VPP_2610:-0}" = "1" ]; then
+  apt-get install -y --no-install-recommends \
+    python3-ply python3-jsonschema python3-venv python3-virtualenv ninja-build nasm chrpath \
+    libelf-dev libiberty-dev libmnl-dev libnl-3-dev libnl-route-3-dev \
+    libnl-xfrm-3-200 libnuma-dev libunwind-dev
+fi
