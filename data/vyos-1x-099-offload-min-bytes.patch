@@ -1,0 +1,305 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS maintainers <maintainers@vyos.io>
+Subject: [PATCH] firewall: add a byte threshold for flowtable offload
+
+`firewall global-options hardware-offload-min-bytes` adds a flow to a
+flowtable once its connection has carried that many bytes, or
+hardware-offload-min-packets packets, whichever comes first. The default 0
+leaves the rules as they are. For a byte threshold alone, set
+hardware-offload-min-packets to 0.
+
+An nftables rule cannot express "or". With both thresholds set, a user
+offload rule jumps to VYOS_OFFLOAD_<flowtable>, so it stays one rule with one
+counter; the state policy and automatic flowtable chains get a second rule.
+Either threshold turns on conntrack accounting.
+---
+diff --git a/data/templates/firewall/nftables-offload.j2 b/data/templates/firewall/nftables-offload.j2
+index 608dde439..dda95db5b 100644
+--- a/data/templates/firewall/nftables-offload.j2
++++ b/data/templates/firewall/nftables-offload.j2
+@@ -1,4 +1,15 @@
+-{% macro flowtable(name, config) %}
++{# Add a flow to a flowtable once it has carried min_packets or min_bytes,
++   whichever comes first; 0 is off. A rule cannot express "or". #}
++{% macro flow_add(target, min_packets=0, min_bytes=0, match='') %}
++{% if min_packets or not min_bytes %}
++        {{ match }}{{ 'ct packets >= ' ~ min_packets ~ ' ' if min_packets else '' }}counter flow add @VYOS_FLOWTABLE_{{ target }}
++{% endif %}
++{% if min_bytes %}
++        {{ match }}ct bytes >= {{ min_bytes }} counter flow add @VYOS_FLOWTABLE_{{ target }}
++{% endif %}
++{% endmacro %}
++
++{% macro flowtable(name, config, min_packets=0, min_bytes=0) %}
+     flowtable VYOS_FLOWTABLE_{{ name }} {
+         hook ingress priority 0; devices = { {{ config.interface | join(', ') }} };
+ {% if config.offload is vyos_defined('hardware') %}
+@@ -6,6 +17,12 @@
+ {% endif %}
+         counter
+     }
++{% if min_packets and min_bytes %}
++
++    chain VYOS_OFFLOAD_{{ name }} {
++{{ flow_add(name, min_packets, min_bytes) }}
++    }
++{% endif %}
+ {% endmacro %}
+ 
+ {# LS1046A FDO (G1): auto flowtable for `interfaces ethernet ethN offload
+@@ -14,7 +31,7 @@
+    firewall accepted; ALG control sessions stay in software, and so does
+    everything through a bridge or bond with a member that is not. In a VRF
+    the forward hook sees the VRF as iifname and the interface as sdifname. #}
+-{% macro fdo_auto(devices, min_packets=0, software_uppers=[]) %}
++{% macro fdo_auto(devices, min_packets=0, software_uppers=[], min_bytes=0) %}
+     flowtable VYOS_FLOWTABLE_FDO_AUTO {
+         hook ingress priority 0; devices = { {{ devices | join(', ') }} };
+         flags offload;
+@@ -35,6 +52,6 @@
+ {% endfor %}
+         meta l4proto tcp ct original proto-dst { 21, 1723, 5060, 5061 } return
+         meta l4proto udp ct original proto-dst { 5060, 5061 } return
+-        meta l4proto { tcp, udp } {{ 'ct packets >= ' ~ min_packets ~ ' ' if min_packets else '' }}counter flow add @VYOS_FLOWTABLE_FDO_AUTO
++{{ flow_add('FDO_AUTO', min_packets, min_bytes, 'meta l4proto { tcp, udp } ') }}
+     }
+ {% endmacro %}
+diff --git a/data/templates/firewall/nftables.j2 b/data/templates/firewall/nftables.j2
+index e19e16c47..93f923c83 100755
+--- a/data/templates/firewall/nftables.j2
++++ b/data/templates/firewall/nftables.j2
+@@ -37,7 +37,7 @@ table ip vyos_filter {
+ {% if ipv4 is vyos_defined %}
+ {%     if flowtable is vyos_defined %}
+ {%         for name, flowtable_conf in flowtable.items() %}
+-{{ offload_tmpl.flowtable(name, flowtable_conf) }}
++{{ offload_tmpl.flowtable(name, flowtable_conf, fdo_offload_min_packets, fdo_offload_min_bytes) }}
+ {%         endfor %}
+ {%     endif %}
+ 
+@@ -215,7 +215,7 @@ table ip vyos_filter {
+ 
+     chain VYOS_STATE_POLICY_FORWARD {
+ {%     if global_options.state_policy.offload is vyos_defined %}
+-        {{ 'ct packets >= ' ~ fdo_offload_min_packets ~ ' ' if fdo_offload_min_packets else '' }}counter flow add @VYOS_FLOWTABLE_{{ global_options.state_policy.offload.offload_target }}
++{{ offload_tmpl.flow_add(global_options.state_policy.offload.offload_target, fdo_offload_min_packets, fdo_offload_min_bytes) }}
+ {%     endif %}
+ {%     if global_options.state_policy.established is vyos_defined %}
+         {{ global_options.state_policy.established | nft_state_policy('established') }}
+@@ -230,7 +230,7 @@ table ip vyos_filter {
+     }
+ {% endif %}
+ {% if fdo_auto_flowtable.ipv4 is vyos_defined %}
+-{{ offload_tmpl.fdo_auto(fdo_auto_flowtable.ipv4, fdo_offload_min_packets, fdo_software_uppers.ipv4) }}
++{{ offload_tmpl.fdo_auto(fdo_auto_flowtable.ipv4, fdo_offload_min_packets, fdo_software_uppers.ipv4, fdo_offload_min_bytes) }}
+ {% endif %}
+ }
+ 
+@@ -240,7 +240,7 @@ table ip6 vyos_filter {
+ {% if ipv6 is vyos_defined %}
+ {%     if flowtable is vyos_defined %}
+ {%         for name, flowtable_conf in flowtable.items() %}
+-{{ offload_tmpl.flowtable(name, flowtable_conf) }}
++{{ offload_tmpl.flowtable(name, flowtable_conf, fdo_offload_min_packets, fdo_offload_min_bytes) }}
+ {%         endfor %}
+ {%     endif %}
+ 
+@@ -414,7 +414,7 @@ table ip6 vyos_filter {
+ 
+     chain VYOS_STATE_POLICY6_FORWARD {
+ {%     if global_options.state_policy.offload is vyos_defined %}
+-        {{ 'ct packets >= ' ~ fdo_offload_min_packets ~ ' ' if fdo_offload_min_packets else '' }}counter flow add @VYOS_FLOWTABLE_{{ global_options.state_policy.offload.offload_target }}
++{{ offload_tmpl.flow_add(global_options.state_policy.offload.offload_target, fdo_offload_min_packets, fdo_offload_min_bytes) }}
+ {%     endif %}
+ {%     if global_options.state_policy.established is vyos_defined %}
+         {{ global_options.state_policy.established | nft_state_policy('established') }}
+@@ -429,7 +429,7 @@ table ip6 vyos_filter {
+     }
+ {% endif %}
+ {% if fdo_auto_flowtable.ipv6 is vyos_defined %}
+-{{ offload_tmpl.fdo_auto(fdo_auto_flowtable.ipv6, fdo_offload_min_packets, fdo_software_uppers.ipv6) }}
++{{ offload_tmpl.fdo_auto(fdo_auto_flowtable.ipv6, fdo_offload_min_packets, fdo_software_uppers.ipv6, fdo_offload_min_bytes) }}
+ {% endif %}
+ }
+ 
+diff --git a/interface-definitions/include/firewall/global-options.xml.i b/interface-definitions/include/firewall/global-options.xml.i
+index 9574720cd..42b7beff8 100644
+--- a/interface-definitions/include/firewall/global-options.xml.i
++++ b/interface-definitions/include/firewall/global-options.xml.i
+@@ -194,6 +194,19 @@
+         <valueless/>
+       </properties>
+     </leafNode>
++    <leafNode name="hardware-offload-min-bytes">
++      <properties>
++        <help>Conntrack bytes that add a flow to a flowtable before it reaches hardware-offload-min-packets</help>
++        <valueHelp>
++          <format>u32:0-4294967295</format>
++          <description>Byte count threshold, both directions (0 disables the byte gate; for a byte gate alone set hardware-offload-min-packets 0)</description>
++        </valueHelp>
++        <constraint>
++          <validator name="numeric" argument="--range 0-4294967295"/>
++        </constraint>
++      </properties>
++      <defaultValue>0</defaultValue>
++    </leafNode>
+     <leafNode name="hardware-offload-min-packets">
+       <properties>
+         <help>Minimum conntrack packets before adding a flow to a flowtable (skips short-lived flows)</help>
+diff --git a/python/vyos/firewall.py b/python/vyos/firewall.py
+index f1ee48b6e..3c4781609 100755
+--- a/python/vyos/firewall.py
++++ b/python/vyos/firewall.py
+@@ -94,6 +94,21 @@ def nft_action(vyos_action):
+         return 'return'
+     return vyos_action
+ 
++def nft_offload(target, min_packets=0, min_bytes=0):
++    """Return the match and the action that add a flow to a flowtable.
++
++    A flow qualifies at either threshold. A rule cannot express "or", so with
++    both set the template's VYOS_OFFLOAD_<target> chain holds the thresholds.
++    """
++    if min_packets and min_bytes:
++        return '', f'jump VYOS_OFFLOAD_{target}'
++    match = ''
++    if min_packets:
++        match = f'ct packets >= {min_packets}'
++    elif min_bytes:
++        match = f'ct bytes >= {min_bytes}'
++    return match, f'flow add @VYOS_FLOWTABLE_{target}'
++
+ def parse_rule(rule_conf, hook, fw_name, rule_id, ip_name):
+     output = []
+ 
+@@ -575,8 +590,14 @@ def parse_rule(rule_conf, hook, fw_name, rule_id, ip_name):
+     if 'last_used' in rule_conf:
+         output.append('last')
+ 
+-    if rule_conf.get('action') == 'offload' and rule_conf.get('_offload_min_packets'):
+-        output.append(f'ct packets >= {rule_conf["_offload_min_packets"]}')
++    if rule_conf.get('action') == 'offload':
++        offload_match, offload_action = nft_offload(
++            rule_conf['offload_target'],
++            rule_conf.get('_offload_min_packets'),
++            rule_conf.get('_offload_min_bytes'),
++        )
++        if offload_match:
++            output.append(offload_match)
+ 
+     output.append('counter')
+ 
+@@ -632,8 +653,7 @@ def parse_rule(rule_conf, hook, fw_name, rule_id, ip_name):
+ 
+     if 'action' in rule_conf:
+         if rule_conf['action'] == 'offload':
+-            offload_target = rule_conf['offload_target']
+-            output.append(f'flow add @VYOS_FLOWTABLE_{offload_target}')
++            output.append(offload_action)
+         else:
+             output.append(f'{rule_conf["action"]}')
+ 
+diff --git a/smoketest/scripts/cli/test_firewall.py b/smoketest/scripts/cli/test_firewall.py
+index 00bd42650..a363d4e26 100755
+--- a/smoketest/scripts/cli/test_firewall.py
++++ b/smoketest/scripts/cli/test_firewall.py
+@@ -2152,6 +2152,24 @@ def test_flow_offload(self):
+         self.verify_nftables_chain([['accept']], 'ip vyos_conntrack', 'FW_CONNTRACK')
+         self.verify_nftables_chain([['accept']], 'ip6 vyos_conntrack', 'FW_CONNTRACK')
+ 
++        # A flow is added at the packet or the byte threshold
++        options = ['firewall', 'global-options']
++        self.cli_set(options + ['hardware-offload-min-packets', '20'])
++        self.cli_set(options + ['hardware-offload-min-bytes', '64000'])
++        self.cli_commit()
++        for table in ['ip vyos_filter', 'ip6 vyos_filter']:
++            self.verify_nftables([['counter', 'jump VYOS_OFFLOAD_smoketest']], table)
++            self.verify_nftables_chain([
++                ['ct packets >= 20', 'flow add @VYOS_FLOWTABLE_smoketest'],
++                ['ct bytes >= 64000', 'flow add @VYOS_FLOWTABLE_smoketest'],
++            ], table, 'VYOS_OFFLOAD_smoketest')
++
++        # Bytes alone
++        self.cli_set(options + ['hardware-offload-min-packets', '0'])
++        self.cli_commit()
++        for table in ['ip vyos_filter', 'ip6 vyos_filter']:
++            self.verify_nftables([['ct bytes >= 64000', 'flow add @VYOS_FLOWTABLE_smoketest']], table)
++
+         # Test interface deletion
+         self.cli_delete(['interfaces', 'ethernet', 'eth0', 'vif', '10'])
+ 
+diff --git a/src/conf_mode/firewall.py b/src/conf_mode/firewall.py
+index 796175507..20bf16e11 100644
+--- a/src/conf_mode/firewall.py
++++ b/src/conf_mode/firewall.py
+@@ -217,16 +217,19 @@ def get_config(config=None):
+     firewall['fdo_auto_flowtable'] = get_fdo_auto_flowtable(conf, firewall)
+ 
+     # LS1046A FDO: gate short-lived flows before `flow add @FT` (both S0 SW
+-    # rhashtable and S1 FDO workqueue churn). Propagate the global packet
+-    # threshold onto every `action offload` rule so nft_rule emits `ct packets`.
++    # rhashtable and S1 FDO workqueue churn). Propagate the global packet and
++    # byte thresholds onto every `action offload` rule for nft_rule.
+     offload_min_raw = dict_search('global_options.hardware_offload_min_packets', firewall)
+     offload_min_pkts = 16 if offload_min_raw is None else int(offload_min_raw)
++    offload_min_bytes = int(dict_search('global_options.hardware_offload_min_bytes', firewall) or 0)
+     firewall['fdo_offload_min_packets'] = offload_min_pkts
+-    if offload_min_pkts > 0:
++    firewall['fdo_offload_min_bytes'] = offload_min_bytes
++    if offload_min_pkts > 0 or offload_min_bytes > 0:
+         for rules, _ in dict_search_recursive(firewall, 'rule'):
+             for rule_conf in rules.values():
+                 if isinstance(rule_conf, dict) and rule_conf.get('action') == 'offload':
+                     rule_conf['_offload_min_packets'] = offload_min_pkts
++                    rule_conf['_offload_min_bytes'] = offload_min_bytes
+ 
+     # G7 Track 0 (D8): snapshot Suricata, ethernet, and bridge state for
+     # commit-time silent-bypass validation.
+@@ -962,18 +965,20 @@ def apply(firewall):
+     if offload_delay is not None and os.path.exists(fdo_offload_delay):
+         write_file(fdo_offload_delay, offload_delay)
+ 
+-    offload_min_pkts = firewall.get('fdo_offload_min_packets', 0)
+-    packet_gate = offload_min_pkts > 0 and bool(firewall.get('flowtable') or firewall.get('fdo_auto_flowtable'))
+-    if packet_gate:
++    volume_gate = bool(
++        (firewall.get('fdo_offload_min_packets') or firewall.get('fdo_offload_min_bytes'))
++        and (firewall.get('flowtable') or firewall.get('fdo_auto_flowtable'))
++    )
++    if volume_gate:
+         if os.path.exists('/proc/sys/net/netfilter/nf_conntrack_acct'):
+             write_file('/proc/sys/net/netfilter/nf_conntrack_acct', '1')
+-        # fdo.ko ages a flow from conntrack creation, so the packet gate does not add a 1 s retry
++        # fdo.ko ages a flow from conntrack creation, so the volume gate does not add a 1 s retry
+         if os.path.exists('/proc/sys/net/netfilter/nf_conntrack_timestamp'):
+             write_file('/proc/sys/net/netfilter/nf_conntrack_timestamp', '1')
+-    # The packet gate keeps mice in software, so fdo.ko's flood floor (500 ms above
++    # The volume gate keeps mice in software, so fdo.ko's flood floor (500 ms above
+     # 1000 new connections/s) would only hold back a burst of real flows by ~1 s.
+     if os.path.exists(fdo_offload_flood_rate):
+-        write_file(fdo_offload_flood_rate, '0' if packet_gate else '1000')
++        write_file(fdo_offload_flood_rate, '0' if volume_gate else '1000')
+ 
+     # F-192 (LS1046A, 2026-08-14): the DPAA1 netdev advertises NETIF_F_HW_TC
+     # toggleable but defaults it OFF, and the standard `offload hw-tc-offload`
+diff --git a/src/conf_mode/system_conntrack.py b/src/conf_mode/system_conntrack.py
+index 743a60b0a..a8bc93fa6 100644
+--- a/src/conf_mode/system_conntrack.py
++++ b/src/conf_mode/system_conntrack.py
+@@ -238,12 +238,13 @@ def generate(conntrack):
+     for family in conntrack['fdo_auto_families']:
+         conntrack[f'{family}_firewall_action'] = 'accept'
+ 
+-    # LS1046A FDO: `ct packets >= N` before `flow add @FT` requires conntrack
+-    # packet accounting (nf_conntrack_acct=1) whenever a flowtable is active,
++    # LS1046A FDO: `ct packets` or `ct bytes` before `flow add @FT` requires
++    # conntrack accounting (nf_conntrack_acct=1) whenever a flowtable is active,
+     # and timestamps (nf_conntrack_timestamp=1) so fdo.ko ages flows from creation.
+     offload_min_pkts = dict_search_args(conntrack['firewall'], 'global_options', 'hardware_offload_min_packets')
+     offload_min_pkts = 16 if offload_min_pkts is None else int(offload_min_pkts)
+-    if offload_min_pkts > 0 and (conntrack['firewall'].get('flowtable') or conntrack['fdo_auto_families']):
++    offload_min_bytes = dict_search_args(conntrack['firewall'], 'global_options', 'hardware_offload_min_bytes')
++    if (offload_min_pkts > 0 or int(offload_min_bytes or 0) > 0) and (conntrack['firewall'].get('flowtable') or conntrack['fdo_auto_families']):
+         conntrack['flow_accounting'] = {}
+         conntrack['fdo_ct_timestamp'] = {}
+ 
