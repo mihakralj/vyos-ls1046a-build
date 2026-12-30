@@ -6,10 +6,11 @@
 # hardware driver. Needs an aarch64 host, qemu, nft and a kernel tree with the
 # netfilter fixes applied.
 #
-#   tests/flowtable-tunnel-e2e/run.sh <kernel-source> <build-dir> [tunnel|vti]
+#   tests/flowtable-tunnel-e2e/run.sh <kernel-source> <build-dir> [tunnel|vti|sa-order]
 #
 # vti: flows through an XFRM interface whose SA a crypto device offloads
 # (fixes/4100). xfrm_probe stands in for that device.
+# sa-order: an offloaded SA is found beside software SAs (fixes/187).
 #
 # Exit status is 0 only when every check passes.
 set -euo pipefail
@@ -22,6 +23,7 @@ jobs=${JOBS:-$(nproc)}
 case ${3:-tunnel} in
 tunnel) init=$here/init.sh ;;
 vti) init=$here/init-vti.sh ;;
+sa-order) init=$here/init-sa-order.sh ;;
 *) echo "unknown suite $3" >&2; exit 2 ;;
 esac
 [ "$(uname -m)" = aarch64 ] || { echo "needs an aarch64 host" >&2; exit 2; }

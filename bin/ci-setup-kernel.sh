@@ -939,6 +939,16 @@ else
     echo "ERROR: $NF_FLOW_TUNNEL_PATCH missing"; exit 1
 fi
 
+# A packet-offloaded SA was no longer found once a software SA joined its hash
+# bucket: the tunnel stopped sending. Independent of the flowtable patches.
+XFRM_SA_ORDER_PATCH="$COMMON_FIXES_DIR/187-xfrm-state-offloaded-sas-first.patch"
+if [ -f "$XFRM_SA_ORDER_PATCH" ]; then
+    echo "### Staging $(basename "$XFRM_SA_ORDER_PATCH") (offloaded SAs stay in front of software SAs)"
+    cp "$XFRM_SA_ORDER_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $XFRM_SA_ORDER_PATCH missing"; exit 1
+fi
+
 # IPsec 2g: a flow through an XFRM interface (VyOS vti) carries its SA, which
 # fdo.ko needs (fdo.ipsec_vti). It changes lines of 176, 186 and board/4034, so
 # its number has to sort after the board patches.
