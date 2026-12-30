@@ -347,8 +347,16 @@ index bae045dfc..1e9ef5d5e 100644
 +#include <linux/if_arp.h>
  #include <linux/tc_act/tc_csum.h>
  #include <net/flow_offload.h>
+<<<<<<< HEAD
  #include <net/ip_tunnels.h>
-@@ -246,6 +248,100 @@ static bool flow_offload_xfrm_ok(const struct flow_offload_tuple *tuple)
+@@ -246,4 +248,5 @@ static bool flow_offload_xfrm_ok(const struct flow_offload_tuple *tuple)
+=======
++#include <net/ip_tunnels.h>
+ #include <net/netfilter/nf_flow_table.h>
+ #include <net/netfilter/nf_tables.h>
+ #include <net/netfilter/nf_conntrack.h>
+@@ -244,6 +247,111 @@ static bool flow_offload_xfrm_ok(const struct flow_offload_tuple *tuple)
+>>>>>>> b22c55d4 (kernel: isolate RCU section in flow_offload_tunnel_get() (186))
  #endif
  }
  
@@ -371,6 +379,44 @@ index bae045dfc..1e9ef5d5e 100644
 +	kfree(flow_rule->tunnel);
 +}
 +
++static struct net_device *
++flow_offload_tunnel_resolve(struct net *net,
++			    const struct flow_offload_tuple *tuple,
++			    const struct dst_entry *dst,
++			    struct net_device_path *path)
++{
++	struct net_device_path_ctx ctx = { .tunnel = true };
++	struct net_device *dev, *lower = NULL;
++
++	rcu_read_lock();
++	dev = dst_dev_rcu(dst);
++	if (!(dev->type == ARPHRD_SIT && tuple->l3proto == NFPROTO_IPV6) &&
++	    !(dev->type == ARPHRD_TUNNEL6 && tuple->l3proto == NFPROTO_IPV4))
++		goto out;
++	if (!dev->netdev_ops->ndo_fill_forward_path)
++		goto out;
++
++	ctx.dev = dev;
++	if (dev->netdev_ops->ndo_fill_forward_path(&ctx, path) < 0 ||
++	    path->type != DEV_PATH_TUNNEL)
++		goto out;
++
++	/* Only a port: a VLAN, bridge, bond or PPPoE underlay has a path of its
++	 * own, which this rule could not describe.
++	 */
++	lower = (struct net_device *)ctx.dev;
++	if (lower->type != ARPHRD_ETHER || !net_eq(dev_net(lower), net) ||
++	    lower->netdev_ops->ndo_fill_forward_path ||
++	    !is_valid_ether_addr(path->tunnel.h_dest)) {
++		lower = NULL;
++		goto out;
++	}
++	dev_hold(lower);
++out:
++	rcu_read_unlock();
++	return lower;
++}
++
 +/* Resolved for every rule instead of once per flow: the underlay route or next
 + * hop can change while the software tuple stays valid. Without a hop the rule
 + * keeps naming the tunnel device, as it does for any device a driver does not
@@ -379,16 +425,16 @@ index bae045dfc..1e9ef5d5e 100644
 +static struct nf_flow_rule_tunnel *
 +flow_offload_tunnel_get(struct net *net, const struct flow_offload_tuple *tuple)
 +{
-+	struct net_device_path_ctx ctx = { .tunnel = true };
 +	const struct dst_entry *dst = READ_ONCE(tuple->dst_cache);
 +	struct nf_flow_rule_tunnel *tun;
 +	struct net_device_path path = {};
-+	struct net_device *dev, *lower;
++	struct net_device *lower;
 +	struct ip_tunnel_key *key;
 +
 +	if (tuple->xmit_type != FLOW_OFFLOAD_XMIT_NEIGH || !dst)
 +		return NULL;
 +
+<<<<<<< HEAD
 +	rcu_read_lock();
 +	dev = dst_dev_rcu(dst);
 +	if (!(dev->type == ARPHRD_SIT && tuple->l3proto == NFPROTO_IPV6) &&
@@ -414,6 +460,11 @@ index bae045dfc..1e9ef5d5e 100644
 +		goto none;
 +	dev_hold(lower);
 +	rcu_read_unlock();
+=======
++	lower = flow_offload_tunnel_resolve(net, tuple, dst, &path);
++	if (!lower)
++		return NULL;
+>>>>>>> b22c55d4 (kernel: isolate RCU section in flow_offload_tunnel_get() (186))
 +
 +	tun = kzalloc_obj(*tun);
 +	if (!tun) {
@@ -440,10 +491,6 @@ index bae045dfc..1e9ef5d5e 100644
 +	}
 +
 +	return tun;
-+
-+none:
-+	rcu_read_unlock();
-+	return NULL;
 +}
 +
  static int flow_offload_eth_src(struct net *net,
