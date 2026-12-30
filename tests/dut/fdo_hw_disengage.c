@@ -102,7 +102,7 @@ struct fman_pcd_plcr_hw_profile {
 	u32 cir_bps, pir_bps, cbs_bytes, pbs_bytes;
 };
 
-static bool fdo_punt_rate_enable;
+static bool fdo_punt_rate_enable, fdo_punt_rate_validate;
 static const u32 fdo_punt_rate_cir = 1000, fdo_punt_rate_pir = 2000;
 static const u32 fdo_punt_rate_cbs = 8, fdo_punt_rate_pbs = 16;
 static struct fdo_hw_pcd *fdo_hw_pcd_inst;
@@ -390,7 +390,7 @@ static void reset(void)
 {
 	disengage_rc = reserve_rc = engage_rc = punt_rc = vlan_rc = 0;
 	disengages = engages = punt_engages = forgets = flushes = 0;
-	fdo_punt_rate_enable = false;
+	fdo_punt_rate_enable = fdo_punt_rate_validate = false;
 	punt_calls = vlan_teardowns = prepare_calls = 0;
 	module_refs = 0;
 	prewarms = bridge_kicks = 0;
@@ -683,6 +683,25 @@ int main(void)
 	assert(families[0x10] == FDO_FAM_V4 && h->port[0].offload_engaged &&
 	       flushes == 1);
 	assert(punt_engages == 2 && engages == punt_engages);
+	assert(fdo_hw_offload_disengage(0x10) == 0);
+	fdo_hw_pcd_teardown();
+
+	/* The load-time validation switch alone selects the punt policer. */
+	reset();
+	h = new_pcd();
+	fdo_punt_rate_validate = true;
+	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
+					     false, FDO_FAM_V4, 0, false) == 0);
+	assert(punt_engages == 1 && engages == 1);
+	assert(fdo_hw_offload_disengage(0x10) == 0);
+	fdo_hw_pcd_teardown();
+
+	/* With both switches off the port arms without a policer. */
+	reset();
+	h = new_pcd();
+	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
+					     false, FDO_FAM_V4, 0, false) == 0);
+	assert(!punt_engages && engages == 1);
 	assert(fdo_hw_offload_disengage(0x10) == 0);
 	fdo_hw_pcd_teardown();
 

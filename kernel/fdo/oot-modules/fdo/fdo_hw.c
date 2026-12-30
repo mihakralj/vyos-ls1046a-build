@@ -1203,20 +1203,31 @@ module_param_named(g4_udp_class, fdo_g4_udp_class, bool, 0644);
 MODULE_PARM_DESC(g4_udp_class,
 		 "G4 multi-table dispatch: attach secondary UDP (HXS 11, 49B) and IPsec ESP (HXS 12, 45B) class tables on routed port engage (default 0)");
 
+/*
+ * CPU punt policer. Every routed ehash MISS passes it, including the first
+ * packets of each connection and all traffic that stays in software, so PIR
+ * is a per-port ceiling on software forwarding. The PIR default is the vendor
+ * exception rate; PBS is the largest burst the PLCR driver accepts.
+ */
 static bool fdo_punt_rate_enable;
-static unsigned int fdo_punt_rate_cir = 1000;
-static unsigned int fdo_punt_rate_pir = 2000;
-static unsigned int fdo_punt_rate_cbs = 32;
-static unsigned int fdo_punt_rate_pbs = 64;
+static bool fdo_punt_rate_validate;
+static unsigned int fdo_punt_rate_cir = 97656;
+static unsigned int fdo_punt_rate_pir = 195312;
+static unsigned int fdo_punt_rate_cbs = 1024;
+static unsigned int fdo_punt_rate_pbs = 2048;
+
+module_param_named(punt_rate_validate, fdo_punt_rate_validate, bool, 0444);
+MODULE_PARM_DESC(punt_rate_validate,
+		 "Lab only, load time: arm the unproven CPU punt policer on routed ports (default 0)");
 
 module_param_named(punt_rate_cir, fdo_punt_rate_cir, uint, 0444);
-MODULE_PARM_DESC(punt_rate_cir, "FDO CPU punt policer CIR in packets/sec (default 1000)");
+MODULE_PARM_DESC(punt_rate_cir, "FDO CPU punt policer CIR in packets/sec (default 97656)");
 module_param_named(punt_rate_pir, fdo_punt_rate_pir, uint, 0444);
-MODULE_PARM_DESC(punt_rate_pir, "FDO CPU punt policer PIR in packets/sec (default 2000)");
+MODULE_PARM_DESC(punt_rate_pir, "FDO CPU punt policer PIR in packets/sec (default 195312)");
 module_param_named(punt_rate_cbs, fdo_punt_rate_cbs, uint, 0444);
-MODULE_PARM_DESC(punt_rate_cbs, "FDO CPU punt policer committed burst in packets (default 32)");
+MODULE_PARM_DESC(punt_rate_cbs, "FDO CPU punt policer committed burst in packets (default 1024)");
 module_param_named(punt_rate_pbs, fdo_punt_rate_pbs, uint, 0444);
-MODULE_PARM_DESC(punt_rate_pbs, "FDO CPU punt policer peak burst in packets (default 64)");
+MODULE_PARM_DESC(punt_rate_pbs, "FDO CPU punt policer peak burst in packets (default 2048)");
 
 static int fdo_punt_rate_enable_set(const char *val,
 				    const struct kernel_param *kp)
@@ -1241,6 +1252,29 @@ module_param_cb(punt_rate_enable, &fdo_punt_rate_enable_ops,
 		&fdo_punt_rate_enable, 0644);
 MODULE_PARM_DESC(punt_rate_enable,
 		 "Enable per-port FMan PLCR on routed ehash MISS; unavailable until hardware validation");
+
+/* A profile the PLCR refuses would fail the port arm, so check it at load. */
+static void fdo_punt_rate_params_init(void)
+{
+	if (!fdo_punt_rate_validate)
+		return;
+	if (fdo_punt_rate_cir < FDO_SEC_PLCR_RATE_MIN ||
+	    fdo_punt_rate_pir < fdo_punt_rate_cir ||
+	    fdo_punt_rate_pir > FDO_SEC_PLCR_RATE_MAX ||
+	    fdo_punt_rate_cbs < FDO_SEC_PLCR_BURST_MIN ||
+	    fdo_punt_rate_cbs > FDO_SEC_PLCR_BURST_MAX ||
+	    fdo_punt_rate_pbs < FDO_SEC_PLCR_BURST_MIN ||
+	    fdo_punt_rate_pbs > FDO_SEC_PLCR_BURST_MAX) {
+		fdo_punt_rate_validate = false;
+		fdo_pr_warn("hw: invalid punt_rate params (%u/%u, %u/%u); punt policer stays off\n",
+			    fdo_punt_rate_cir, fdo_punt_rate_pir,
+			    fdo_punt_rate_cbs, fdo_punt_rate_pbs);
+		return;
+	}
+	fdo_pr_warn("hw: LAB ONLY: punt_rate_validate=1 arms the unproven CPU punt policer (cir=%u pir=%u pps, cbs=%u pbs=%u pkts)\n",
+		    fdo_punt_rate_cir, fdo_punt_rate_pir,
+		    fdo_punt_rate_cbs, fdo_punt_rate_pbs);
+}
 
 static u8 fdo_hw_port_udp_class[0x28];
 
@@ -4611,7 +4645,7 @@ static int fdo_hw_fe_engage_locked(struct fdo_hw_pcd *h, struct fdo_hw_port *p,
 
 	lockdep_assert_held(&h->lock);
 	if (profile != FMAN_PCD_FE_PROFILE_ROUTED ||
-	    !READ_ONCE(fdo_punt_rate_enable))
+	    !(READ_ONCE(fdo_punt_rate_enable) || fdo_punt_rate_validate))
 		return fman_pcd_fe_engage_profile(h->fman, p->port_id, 0,
 						  profile);
 	rc = fman_pcd_fe_engage_routed_punt(h->fman, p->port_id, &hw);
@@ -5030,6 +5064,7 @@ int fdo_hw_init(void)
 		fdo_pr_warn("hw: ucode version probe failed (%d); FDO_CMD_GET_INFO will report zeros\n",
 			    rc);
 
+	fdo_punt_rate_params_init();
 	(void)fdo_hw_pcd_bringup();
 	fdo_hw_sec_plcr_init();
 	rc = register_netdevice_notifier(&fdo_hw_netdev_nb);
