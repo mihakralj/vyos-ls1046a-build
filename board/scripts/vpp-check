@@ -164,6 +164,17 @@ else
     mark_fail
 fi
 
+# VPP links libxdp statically, so ldd shows it only for an unusual build.
+xdp_linkage() {
+    if ldd "$1" 2>/dev/null | grep -q "libxdp"; then
+        ok "Library Linkage: linked with libxdp.so (XSK socket API enabled)"
+    elif grep -qa "xsk_socket__create" "$1"; then
+        ok "Library Linkage: libxdp is static (XSK socket API enabled)"
+    else
+        warn "Library Linkage: no XSK socket API in af_xdp_plugin.so"
+    fi
+}
+
 PLUGIN_PATH=""
 for p in /usr/lib/aarch64-linux-gnu/vpp_plugins/af_xdp_plugin.so /usr/lib/vpp_plugins/af_xdp_plugin.so; do
     if [ -f "$p" ]; then
@@ -174,13 +185,7 @@ done
 
 if [ -n "$PLUGIN_PATH" ]; then
     ok "AF_XDP Plugin: found at $PLUGIN_PATH"
-    if command -v ldd >/dev/null 2>&1; then
-        if ldd "$PLUGIN_PATH" | grep -q "libxdp"; then
-            ok "Library Linkage: linked with libxdp.so (XSK socket API enabled)"
-        else
-            warn "Library Linkage: libxdp.so not linked in af_xdp_plugin.so (copy-mode fallback)"
-        fi
-    fi
+    xdp_linkage "$PLUGIN_PATH"
 else
     fail "AF_XDP Plugin: af_xdp_plugin.so not found"
     mark_fail

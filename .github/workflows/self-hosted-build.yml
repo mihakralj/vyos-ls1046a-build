@@ -32,6 +32,10 @@ on:
         description: 'trixie only: publish this build as a -trixie release and feed entry (main always publishes)'
         type: boolean
         default: false
+      vpp_2610:
+        description: 'trixie only: build VPP 26.10 from source instead of using the feed package (test images, cannot be published)'
+        type: boolean
+        default: false
       coderabbit:
         description: 'Run one CodeRabbit review; use once per release, on the final rolling candidate'
         type: boolean
@@ -143,6 +147,7 @@ jobs:
       kunit: ${{ github.event.inputs.kunit == 'true' }}
       kasan: ${{ github.event.inputs.kasan == 'true' }}
       publish: ${{ github.event.inputs.publish == 'true' }}
+      vpp_2610: ${{ github.event.inputs.vpp_2610 == 'true' }}
       coderabbit: ${{ github.event.inputs.coderabbit == 'true' }}
     secrets:
       MOK_KEY: ${{ secrets.MOK_KEY }}
