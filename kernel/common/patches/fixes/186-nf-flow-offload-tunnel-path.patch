@@ -1,0 +1,523 @@
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Subject: [PATCH] netfilter: flowtable: describe sit and ip6_tnl egress to
+ hardware
+
+A flow that leaves by a 6in4 (sit) or 4in6 (ip6_tnl) device reaches the
+hardware driver with the tunnel device in FLOW_ACTION_REDIRECT. The driver
+cannot see the outer header, the port below or the outer next hop, so it
+has to refuse the flow.
+
+Give both devices a DEV_PATH_TUNNEL hop: the outer header their transmit
+path builds, resolved with the route and neighbour that path uses. Only a
+caller that sets ctx->tunnel gets it. For every other caller the path ends
+at the tunnel device, so the software flow keeps that device as its egress
+and the device still adds the outer header.
+
+nf_flow_table_offload asks for the hop each time it builds a rule and then
+emits FLOW_ACTION_TUNNEL_ENCAP with an ip_tunnel_info, and points REDIRECT
+and the Ethernet mangles at the underlay. Nothing is kept in the flow: the
+underlay route or next hop can change while the software flow stays valid,
+and a refreshed rule must carry the new one.
+
+Only a header that is the same for every packet qualifies. Inherited TTL,
+TOS or flow label, an encapsulation limit, FOU/GUE, external metadata, 6rd,
+ISATAP, a mark, an IPsec-protected outer route and an underlay that is not
+a plain Ethernet port keep the previous rule. Decapsulation is unchanged.
+
+ip6_tnl_fill_forward_path() refused an IPv4 payload, and nft_flow_route()
+treats a failed walk as an error, so a 4in6 flow was not even added to the
+software flowtable. End its path at the tunnel device instead.
+---
+ include/linux/netdevice.h             |  26 ++++++++
+ include/net/ip_tunnels.h              |  26 ++++++++
+ include/net/netfilter/nf_flow_table.h |   4 ++
+ net/ipv6/ip6_tunnel.c                 |  82 +++++++++++++++++++++++
+ net/ipv6/sit.c                        |  68 +++++++++++++++++++
+ net/netfilter/nf_flow_table_offload.c | 119 +++++++++++++++++++++++++++++++++-
+ 6 files changed, 324 insertions(+), 1 deletion(-)
+
+diff --git a/include/linux/netdevice.h b/include/linux/netdevice.h
+index 286b2f452..f4d28406a 100644
+--- a/include/linux/netdevice.h
++++ b/include/linux/netdevice.h
+@@ -898,6 +898,7 @@ enum net_device_path_type {
+ 	DEV_PATH_MTK_WDMA,
+ 	DEV_PATH_TUN,
+ 	DEV_PATH_IEEE80211,
++	DEV_PATH_TUNNEL,
+ };
+ 
+ struct net_device_path {
+@@ -944,6 +945,27 @@ struct net_device_path {
+ 			u8 bss;
+ 			u8 amsdu;
+ 		} mtk_wdma;
++		/* The fixed outer header of a point-to-point IP-in-IP device
++		 * and the MAC of the outer packet's next hop. Reported only
++		 * when ctx->tunnel is set; the walk continues on the device
++		 * the outer route leaves by.
++		 */
++		struct {
++			u8		family;		/* outer: AF_INET or AF_INET6 */
++			u8		ttl;
++			u8		tos;
++			bool		df;
++			u8		h_dest[ETH_ALEN];
++			__be32		flowlabel;
++			union {
++				struct in_addr	src_v4;
++				struct in6_addr	src_v6;
++			};
++			union {
++				struct in_addr	dst_v4;
++				struct in6_addr	dst_v6;
++			};
++		} tunnel;
+ 	};
+ };
+ 
+@@ -967,6 +989,10 @@ struct net_device_path_ctx {
+ 	} vlan[NET_DEVICE_PATH_VLAN_MAX];
+ 
+ 	bool			ieee80211;
++	/* The caller can describe a DEV_PATH_TUNNEL hop. For any other caller
++	 * the path ends at the tunnel device, which adds the outer header.
++	 */
++	bool			tunnel;
+ };
+ 
+ enum tc_setup_type {
+diff --git a/include/net/ip_tunnels.h b/include/net/ip_tunnels.h
+index 5cccf4c0e..9abc8e96d 100644
+--- a/include/net/ip_tunnels.h
++++ b/include/net/ip_tunnels.h
+@@ -358,6 +358,32 @@ static inline __be32 tunnel_id_to_key32(__be64 tun_id)
+ 
+ #ifdef CONFIG_INET
+ 
++/* MAC of the next hop of a tunnel's outer route. An unresolved neighbour is
++ * asked for and reported as -EAGAIN, so that the caller retries.
++ */
++static inline int ip_tunnel_path_neigh(const struct dst_entry *dst,
++				       const void *daddr, u8 *ha)
++{
++	struct neighbour *n = dst_neigh_lookup(dst, daddr);
++	int ret = 0;
++
++	if (IS_ERR_OR_NULL(n))
++		return -EAGAIN;
++
++	read_lock_bh(&n->lock);
++	if (n->nud_state & NUD_VALID)
++		memcpy(ha, n->ha, ETH_ALEN);
++	else
++		ret = -EAGAIN;
++	read_unlock_bh(&n->lock);
++
++	if (ret)
++		neigh_event_send(n, NULL);
++	neigh_release(n);
++
++	return ret;
++}
++
+ static inline void ip_tunnel_init_flow(struct flowi4 *fl4,
+ 				       int proto,
+ 				       __be32 daddr, __be32 saddr,
+diff --git a/include/net/netfilter/nf_flow_table.h b/include/net/netfilter/nf_flow_table.h
+index b2af33d39..911b017e0 100644
+--- a/include/net/netfilter/nf_flow_table.h
++++ b/include/net/netfilter/nf_flow_table.h
+@@ -46,9 +46,13 @@ struct nf_flow_match {
+ 	struct nf_flow_key	mask;
+ };
+ 
++struct nf_flow_rule_tunnel;
++
+ struct nf_flow_rule {
+ 	struct nf_flow_match	match;
+ 	struct flow_rule	*rule;
++	/* The IP-in-IP hop the rule transmits through, or NULL. */
++	struct nf_flow_rule_tunnel *tunnel;
+ };
+ 
+ struct nf_flowtable_type {
+diff --git a/net/ipv6/ip6_tunnel.c b/net/ipv6/ip6_tunnel.c
+index 64a184bca..f997a177e 100644
+--- a/net/ipv6/ip6_tunnel.c
++++ b/net/ipv6/ip6_tunnel.c
+@@ -1836,6 +1836,74 @@ int ip6_tnl_encap_setup(struct ip6_tnl *t,
+ }
+ EXPORT_SYMBOL_GPL(ip6_tnl_encap_setup);
+ 
++/* The outer IPv6 header that ip6_tnl_xmit() builds for an IPv4 packet, and where
++ * the result leaves. As for sit, only a header that is the same for every packet
++ * qualifies: nothing inherited, no encapsulation limit option, no FOU/GUE, no
++ * external metadata and no mark. Called under rcu_read_lock().
++ */
++static int ip6_tnl_fill_tunnel_path(struct net_device_path_ctx *ctx,
++				    struct net_device_path *path)
++{
++	const struct net_device *dev = ctx->dev;
++	struct ip6_tnl *t = netdev_priv(dev);
++	const struct __ip6_tnl_parm *p = &t->parms;
++	const struct rt6_info *rt;
++	struct net_device *lower;
++	struct dst_entry *dst;
++	struct flowi6 fl6;
++	int ret;
++
++	if ((p->proto && p->proto != IPPROTO_IPIP) || p->collect_md ||
++	    ipv6_addr_any(&p->laddr) || ipv6_addr_any(&p->raddr) ||
++	    !p->hop_limit || p->fwmark || !(p->flags & IP6_TNL_F_CAP_XMIT) ||
++	    !(p->flags & IP6_TNL_F_IGN_ENCAP_LIMIT) ||
++	    (p->flags & (IP6_TNL_F_USE_ORIG_TCLASS |
++			 IP6_TNL_F_USE_ORIG_FLOWLABEL |
++			 IP6_TNL_F_USE_ORIG_FWMARK)) ||
++	    t->encap.type != TUNNEL_ENCAP_NONE || !net_eq(t->net, dev_net(dev)))
++		return -EOPNOTSUPP;
++
++	memcpy(&fl6, &t->fl.u.ip6, sizeof(fl6));
++	fl6.flowi6_proto = IPPROTO_IPIP;
++	fl6.flowi6_uid = sock_net_uid(t->net, NULL);
++
++	dst = ip6_route_output(t->net, NULL, &fl6);
++	if (dst->error) {
++		dst_release(dst);
++		return -EAGAIN;
++	}
++	dst = xfrm_lookup(t->net, dst, flowi6_to_flowi(&fl6), NULL, 0);
++	if (IS_ERR(dst))
++		return -EAGAIN;
++
++	ret = -EOPNOTSUPP;
++	if (dst_xfrm(dst) || dst->lwtstate)
++		goto out;
++	rt = dst_rt6_info(dst);
++	lower = dst_dev_rcu(dst);
++	if (lower == dev ||
++	    (rt->rt6i_flags & (RTF_LOCAL | RTF_ANYCAST | RTF_REJECT)))
++		goto out;
++
++	ret = ip_tunnel_path_neigh(dst, &fl6.daddr, path->tunnel.h_dest);
++	if (ret)
++		goto out;
++
++	path->type = DEV_PATH_TUNNEL;
++	path->dev = dev;
++	path->tunnel.family = AF_INET6;
++	path->tunnel.ttl = p->hop_limit;
++	path->tunnel.tos = ip6_tclass(p->flowinfo);
++	path->tunnel.flowlabel = p->flowinfo & IPV6_FLOWLABEL_MASK;
++	path->tunnel.src_v6 = p->laddr;
++	path->tunnel.dst_v6 = p->raddr;
++	ether_addr_copy(ctx->daddr, path->tunnel.h_dest);
++	ctx->dev = lower;
++out:
++	dst_release(dst);
++	return ret;
++}
++
+ static int ip6_tnl_fill_forward_path(struct net_device_path_ctx *ctx,
+ 				     struct net_device_path *path)
+ {
+@@ -1844,6 +1912,20 @@ static int ip6_tnl_fill_forward_path(struct net_device_path_ctx *ctx,
+ 	struct flowi6 fl6;
+ 	int err;
+ 
++	if (ctx->tunnel)
++		return ip6_tnl_fill_tunnel_path(ctx, path);
++
++	/* An IPv4 packet has no DEV_PATH_TUN form here. End the path at this
++	 * device, whose transmit path adds the outer header, rather than
++	 * refuse the flow.
++	 */
++	if (ctx->ether_type == cpu_to_be16(ETH_P_IP) && !t->parms.collect_md) {
++		path->type = DEV_PATH_ETHERNET;
++		path->dev = ctx->dev;
++		ctx->dev = NULL;
++		return 0;
++	}
++
+ 	if (ctx->ether_type != cpu_to_be16(ETH_P_IPV6))
+ 		return -EOPNOTSUPP;
+ 
+diff --git a/net/ipv6/sit.c b/net/ipv6/sit.c
+index a7ec80021..3181d8ecc 100644
+--- a/net/ipv6/sit.c
++++ b/net/ipv6/sit.c
+@@ -26,6 +26,7 @@
+ #include <linux/in6.h>
+ #include <linux/netdevice.h>
+ #include <linux/if_arp.h>
++#include <linux/etherdevice.h>
+ #include <linux/icmp.h>
+ #include <linux/slab.h>
+ #include <linux/uaccess.h>
+@@ -1526,6 +1527,72 @@ static int ipip6_get_iflink(const struct net_device *dev)
+ 	return link;
+ }
+ 
++/* The outer IPv4 header that ipip6_tunnel_xmit() builds for an IPv6 packet, and
++ * where the result leaves, for a caller that can describe it. Only a header that
++ * is the same for every packet qualifies: no 6rd, ISATAP or NBMA destination, no
++ * inherited TTL or TOS, no FOU/GUE and no mark, which could select a route the
++ * caller cannot follow. Called under rcu_read_lock().
++ */
++static int ipip6_fill_forward_path(struct net_device_path_ctx *ctx,
++				   struct net_device_path *path)
++{
++	const struct net_device *dev = ctx->dev;
++	struct ip_tunnel *t = netdev_priv(dev);
++	const struct ip_tunnel_parm_kern *parms;
++	const struct iphdr *tiph;
++	struct net_device *lower;
++	struct flowi4 fl4;
++	struct rtable *rt;
++	int ret;
++
++	if (!ctx->tunnel) {
++		path->type = DEV_PATH_ETHERNET;
++		path->dev = dev;
++		ctx->dev = NULL;
++		return 0;
++	}
++
++	parms = rcu_dereference(t->sit_parms);
++	tiph = &parms->iph;
++
++	if (!tiph->daddr || !tiph->saddr || !tiph->ttl || tiph->tos == 1 ||
++	    (tiph->protocol && tiph->protocol != IPPROTO_IPV6) ||
++	    (dev->priv_flags & IFF_ISATAP) || READ_ONCE(t->fwmark) ||
++	    t->encap.type != TUNNEL_ENCAP_NONE || !net_eq(t->net, dev_net(dev)))
++		return -EOPNOTSUPP;
++
++	flowi4_init_output(&fl4, parms->link, 0, tiph->tos & INET_DSCP_MASK,
++			   RT_SCOPE_UNIVERSE, IPPROTO_IPV6, 0, tiph->daddr,
++			   tiph->saddr, 0, 0, sock_net_uid(t->net, NULL));
++	rt = ip_route_output_flow(t->net, &fl4, NULL);
++	if (IS_ERR(rt))
++		return -EAGAIN;
++
++	ret = -EOPNOTSUPP;
++	lower = dst_dev_rcu(&rt->dst);
++	if (rt->rt_type != RTN_UNICAST || rt->rt_gw_family == AF_INET6 ||
++	    dst_xfrm(&rt->dst) || rt->dst.lwtstate || lower == dev)
++		goto out;
++
++	ret = ip_tunnel_path_neigh(&rt->dst, &fl4.daddr, path->tunnel.h_dest);
++	if (ret)
++		goto out;
++
++	path->type = DEV_PATH_TUNNEL;
++	path->dev = dev;
++	path->tunnel.family = AF_INET;
++	path->tunnel.ttl = tiph->ttl;
++	path->tunnel.tos = tiph->tos;
++	path->tunnel.df = !!(tiph->frag_off & htons(IP_DF));
++	path->tunnel.src_v4.s_addr = tiph->saddr;
++	path->tunnel.dst_v4.s_addr = tiph->daddr;
++	ether_addr_copy(ctx->daddr, path->tunnel.h_dest);
++	ctx->dev = lower;
++out:
++	ip_rt_put(rt);
++	return ret;
++}
++
+ static const struct net_device_ops ipip6_netdev_ops = {
+ 	.ndo_init	= ipip6_tunnel_init,
+ 	.ndo_uninit	= ipip6_tunnel_uninit,
+@@ -1533,6 +1600,7 @@ static const struct net_device_ops ipip6_netdev_ops = {
+ 	.ndo_siocdevprivate = ipip6_tunnel_siocdevprivate,
+ 	.ndo_get_iflink = ipip6_get_iflink,
+ 	.ndo_tunnel_ctl = ipip6_tunnel_ctl,
++	.ndo_fill_forward_path = ipip6_fill_forward_path,
+ };
+ 
+ static void ipip6_dev_free(struct net_device *dev)
+diff --git a/net/netfilter/nf_flow_table_offload.c b/net/netfilter/nf_flow_table_offload.c
+index bae045dfc..1e9ef5d5e 100644
+--- a/net/netfilter/nf_flow_table_offload.c
++++ b/net/netfilter/nf_flow_table_offload.c
+@@ -5,6 +5,8 @@
+ #include <linux/netfilter.h>
+ #include <linux/rhashtable.h>
+ #include <linux/netdevice.h>
++#include <linux/etherdevice.h>
++#include <linux/if_arp.h>
+ #include <linux/tc_act/tc_csum.h>
+ #include <net/flow_offload.h>
+ #include <net/ip_tunnels.h>
+@@ -246,6 +248,100 @@ static bool flow_offload_xfrm_ok(const struct flow_offload_tuple *tuple)
+ #endif
+ }
+ 
++/* The hop of a flow that leaves by a sit (6in4) or ip6_tnl (4in6) device. The
++ * software tuple names the tunnel device, which adds the outer header itself; a
++ * driver needs that header, the port below and the outer next hop's MAC.
++ */
++struct nf_flow_rule_tunnel {
++	struct ip_tunnel_info	info;
++	struct net_device	*dev;
++	u8			h_dest[ETH_ALEN];
++};
++
++static void flow_offload_tunnel_put(struct nf_flow_rule *flow_rule)
++{
++	if (!flow_rule->tunnel)
++		return;
++
++	dev_put(flow_rule->tunnel->dev);
++	kfree(flow_rule->tunnel);
++}
++
++/* Resolved for every rule instead of once per flow: the underlay route or next
++ * hop can change while the software tuple stays valid. Without a hop the rule
++ * keeps naming the tunnel device, as it does for any device a driver does not
++ * know, and the flow stays in software until the next refresh.
++ */
++static struct nf_flow_rule_tunnel *
++flow_offload_tunnel_get(struct net *net, const struct flow_offload_tuple *tuple)
++{
++	struct net_device_path_ctx ctx = { .tunnel = true };
++	const struct dst_entry *dst = READ_ONCE(tuple->dst_cache);
++	struct nf_flow_rule_tunnel *tun;
++	struct net_device_path path = {};
++	struct net_device *dev, *lower;
++	struct ip_tunnel_key *key;
++
++	if (tuple->xmit_type != FLOW_OFFLOAD_XMIT_NEIGH || !dst)
++		return NULL;
++
++	rcu_read_lock();
++	dev = dst_dev_rcu(dst);
++	if (!(dev->type == ARPHRD_SIT && tuple->l3proto == NFPROTO_IPV6) &&
++	    !(dev->type == ARPHRD_TUNNEL6 && tuple->l3proto == NFPROTO_IPV4))
++		goto none;
++	if (!dev->netdev_ops->ndo_fill_forward_path)
++		goto none;
++
++	ctx.dev = dev;
++	ctx.ether_type = tuple->l3proto == NFPROTO_IPV4 ? htons(ETH_P_IP) :
++							  htons(ETH_P_IPV6);
++	if (dev->netdev_ops->ndo_fill_forward_path(&ctx, &path) < 0 ||
++	    path.type != DEV_PATH_TUNNEL)
++		goto none;
++
++	/* Only a port: a VLAN, bridge, bond or PPPoE underlay has a path of its
++	 * own, which this rule could not describe.
++	 */
++	lower = (struct net_device *)ctx.dev;
++	if (lower->type != ARPHRD_ETHER || !net_eq(dev_net(lower), net) ||
++	    lower->netdev_ops->ndo_fill_forward_path ||
++	    !is_valid_ether_addr(path.tunnel.h_dest))
++		goto none;
++	dev_hold(lower);
++	rcu_read_unlock();
++
++	tun = kzalloc_obj(*tun);
++	if (!tun) {
++		dev_put(lower);
++		return NULL;
++	}
++
++	tun->dev = lower;
++	ether_addr_copy(tun->h_dest, path.tunnel.h_dest);
++	tun->info.mode = IP_TUNNEL_INFO_TX;
++	key = &tun->info.key;
++	key->ttl = path.tunnel.ttl;
++	key->tos = path.tunnel.tos;
++	key->label = path.tunnel.flowlabel;
++	if (path.tunnel.df)
++		__set_bit(IP_TUNNEL_DONT_FRAGMENT_BIT, key->tun_flags);
++	if (path.tunnel.family == AF_INET6) {
++		tun->info.mode |= IP_TUNNEL_INFO_IPV6;
++		key->u.ipv6.src = path.tunnel.src_v6;
++		key->u.ipv6.dst = path.tunnel.dst_v6;
++	} else {
++		key->u.ipv4.src = path.tunnel.src_v4.s_addr;
++		key->u.ipv4.dst = path.tunnel.dst_v4.s_addr;
++	}
++
++	return tun;
++
++none:
++	rcu_read_unlock();
++	return NULL;
++}
++
+ static int flow_offload_eth_src(struct net *net,
+ 				const struct flow_offload *flow,
+ 				enum flow_offload_tuple_dir dir,
+@@ -273,6 +369,10 @@ static int flow_offload_eth_src(struct net *net,
+ 			return -EOPNOTSUPP;
+ 		fallthrough;
+ 	case FLOW_OFFLOAD_XMIT_NEIGH:
++		if (flow_rule->tunnel) {
++			addr = flow_rule->tunnel->dev->dev_addr;
++			break;
++		}
+ 		other_tuple = &flow->tuplehash[!dir].tuple;
+ 		dev = dev_get_by_index(net, other_tuple->iifidx);
+ 		if (!dev)
+@@ -344,6 +444,10 @@ static int flow_offload_eth_dst(struct net *net,
+ 		return -EOPNOTSUPP;
+ #endif
+ 	case FLOW_OFFLOAD_XMIT_NEIGH:
++		if (flow_rule->tunnel) {
++			ether_addr_copy(ha, flow_rule->tunnel->h_dest);
++			break;
++		}
+ 		other_tuple = &flow->tuplehash[!dir].tuple;
+ 		daddr = &other_tuple->src_v4;
+ 		dst_cache = this_tuple->dst_cache;
+@@ -641,7 +745,8 @@ static int flow_offload_redirect(struct net *net,
+ 	case FLOW_OFFLOAD_XMIT_XFRM:
+ 	case FLOW_OFFLOAD_XMIT_NEIGH:
+ 		other_tuple = &flow->tuplehash[!dir].tuple;
+-		ifindex = other_tuple->iifidx;
++		ifindex = flow_rule->tunnel ? flow_rule->tunnel->dev->ifindex :
++					      other_tuple->iifidx;
+ 		break;
+ 	default:
+ 		return -EOPNOTSUPP;
+@@ -675,6 +780,15 @@ static int flow_offload_encap_tunnel(const struct flow_offload *flow,
+ 	if (this_tuple->xmit_type == FLOW_OFFLOAD_XMIT_DIRECT)
+ 		return 0;
+ 
++	if (flow_rule->tunnel) {
++		entry = flow_action_entry_next(flow_rule);
++		if (!entry)
++			return -E2BIG;
++		entry->id = FLOW_ACTION_TUNNEL_ENCAP;
++		entry->tunnel = &flow_rule->tunnel->info;
++		return 0;
++	}
++
+ 	dst = this_tuple->dst_cache;
+ 	if (dst && dst->lwtstate) {
+ 		struct ip_tunnel_info *tun_info;
+@@ -868,6 +982,7 @@ nf_flow_offload_rule_alloc(struct net *net,
+ 	if (err < 0)
+ 		goto err_flow_match;
+ 
++	flow_rule->tunnel = flow_offload_tunnel_get(net, tuple);
+ 	flow_rule->rule->action.num_entries = 0;
+ 	if (flowtable->type->action(net, flow, dir, flow_rule) < 0)
+ 		goto err_flow_match;
+@@ -875,6 +990,7 @@ nf_flow_offload_rule_alloc(struct net *net,
+ 	return flow_rule;
+ 
+ err_flow_match:
++	flow_offload_tunnel_put(flow_rule);
+ 	kfree(flow_rule->rule);
+ err_flow_rule:
+ 	kfree(flow_rule);
+@@ -894,6 +1010,7 @@ static void __nf_flow_offload_destroy(struct nf_flow_rule *flow_rule)
+ 
+ 		dev_put(entry->dev);
+ 	}
++	flow_offload_tunnel_put(flow_rule);
+ 	kfree(flow_rule->rule);
+ 	kfree(flow_rule);
+ }

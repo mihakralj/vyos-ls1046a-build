@@ -909,6 +909,18 @@ else
     echo "ERROR: $NF_FLOW_XFRM_INGRESS_PATCH missing"; exit 1
 fi
 
+# W3-3 D1: a rule for a flow that leaves by sit (6in4) or ip6_tnl (4in6)
+# carries TUNNEL_ENCAP, the underlay port and the outer next hop, which
+# fdo.ko needs (fdo.tunnel_offload). On 7.x it also returns 4in6 flows to
+# the software flowtable. Applies after 180/181.
+NF_FLOW_TUNNEL_PATCH="$COMMON_FIXES_DIR/186-nf-flow-offload-tunnel-path.patch"
+if [ -f "$NF_FLOW_TUNNEL_PATCH" ]; then
+    echo "### Staging $(basename "$NF_FLOW_TUNNEL_PATCH") (6in4/4in6 egress described to hardware)"
+    cp "$NF_FLOW_TUNNEL_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $NF_FLOW_TUNNEL_PATCH missing"; exit 1
+fi
+
 # A5: 802.3ad logged "speed changed to 0" at KERN_ERR on every ordinary
 # carrier loss of a slave whose driver reports an unknown speed (phylink).
 # Keep the error for an up slave; log the carrier-loss path at debug.
