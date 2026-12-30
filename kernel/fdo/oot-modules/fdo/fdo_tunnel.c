@@ -11,8 +11,8 @@
  * sit/ip6tnl flows, applies the W2-6 holds and the fail-closed rules below
  * and counts the verdict. Only an encap flow whose rule carries
  * FLOW_ACTION_TUNNEL_ENCAP plus the underlay REDIRECT and ETH mangles (D1)
- * can pass; the rolling 6.18 flowtable delivers the tunnel netdev instead,
- * so those flows count no_path. With tunnel_offload=0 (default) the replace
+ * can pass; the kernel patch fixes/186 builds it. A rule that still names the
+ * tunnel netdev counts no_path. With tunnel_offload=0 (default) the replace
  * path does not call into this file and refuses TUNNEL_ENCAP.
  */
 
