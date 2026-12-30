@@ -77,3 +77,42 @@ def test_multi_pcpu_inbound_matcher_model():
     # RFC 9611 fallback non-pcpu SA + sibling per-CPU SA: refuses fail-closed regardless of order
     assert match_sa([(50, 5, U32_MAX, True), (30, 3, 0, True)]) == (-95, 0, 0)
     assert match_sa([(30, 3, 0, True), (50, 5, U32_MAX, True), (40, 4, 1, True)]) == (-95, 0, 0)
+
+
+def _body(src: str, start: str) -> str:
+    begin = src.index(start)
+    return src[begin : src.index("\n}\n", begin)]
+
+
+def test_outbound_vti_is_opt_in():
+    src = FDO_XFRM.read_text(encoding="utf-8")
+    assert "static bool fdo_ipsec_vti;" in src
+    assert "module_param_named(ipsec_vti, fdo_ipsec_vti, bool, 0444);" in src
+    ask = src.index("|= XFRM_DEV_OFFLOAD_FLAG_IF_FLOW")
+    cond = src[src.rindex("if (", 0, ask) : ask]
+    for need in ("fdo_ipsec_steer", "fdo_ipsec_vti", "x->if_id", "XFRM_DEV_OFFLOAD_OUT"):
+        assert need in cond
+
+
+def test_outbound_vti_replies_must_come_from_the_interface():
+    src = FDO_XFRM.read_text(encoding="utf-8")
+    body = _body(src, "static bool fdo_xfrm_out_iif_ok(")
+    assert "if (!(x->xso.flags & XFRM_DEV_OFFLOAD_FLAG_IF_FLOW))" in body
+    assert "dev != x->xso.dev && dev->ifindex == other->iifidx" in body
+    flow = _body(src, "int fdo_xfrm_flow(")
+    assert "fdo_xfrm_out_iif_ok(t, other, x)" in flow
+    assert "x->xso.dev->ifindex == other->iifidx" not in flow
+
+
+def test_egress_port_of_an_ipsec_flow_comes_from_its_bundle():
+    src = (FDO_XFRM.parent / "fdo_flow_offload.c").read_text(encoding="utf-8")
+    body = _body(src, "fdo_tuple_egress_dev_rcu(const struct flow_offload_tuple *t,")
+    assert "FLOW_OFFLOAD_XMIT_XFRM" in body
+    assert "dst_dev_rcu(t->dst_cache)" in body
+    assert src.count("*out_iif = fdo_tuple_egress_dev_rcu(t, other);") == 2
+
+
+def test_kernel_patch_is_staged():
+    patch = "4100-nf-flow-offload-xfrm-interface.patch"
+    assert (REPO_ROOT / "kernel/common/patches/fixes" / patch).is_file()
+    assert patch in (REPO_ROOT / "bin/ci-setup-kernel.sh").read_text(encoding="utf-8")

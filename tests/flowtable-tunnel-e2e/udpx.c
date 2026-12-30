@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* udpx server <port>
- * udpx client <addr> <port> <count> <gap-ms>: prints "<replies>/<count>" */
+ * udpx client <addr> <port> <count> <gap-ms>: prints "<replies>/<count>"
+ * udpx oneway <addr> <port> <count> <gap-ms>: one reply, then only sends */
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <poll.h>
@@ -32,7 +33,7 @@ int main(int argc, char **argv)
 				sendto(s, buf, n, 0, (struct sockaddr *)&peer, len);
 		}
 	}
-	if (argc == 6 && !strcmp(argv[1], "client")) {
+	if (argc == 6 && (!strcmp(argv[1], "client") || !strcmp(argv[1], "oneway"))) {
 		struct addrinfo hint = { .ai_flags = AI_NUMERICHOST,
 					 .ai_socktype = SOCK_DGRAM }, *ai;
 		int count = atoi(argv[4]), gap = atoi(argv[5]), ok = 0, s;
@@ -45,6 +46,11 @@ int main(int argc, char **argv)
 		for (int i = 0; i < count; i++) {
 			struct pollfd p = { .fd = s, .events = POLLIN };
 
+			if (i && !strcmp(argv[1], "oneway")) {
+				ok += send(s, buf, 200, 0) == 200;
+				usleep(gap * 1000);
+				continue;
+			}
 			if (send(s, buf, 200, 0) == 200 && poll(&p, 1, 500) == 1 &&
 			    recv(s, buf, sizeof(buf), 0) == 200)
 				ok++;

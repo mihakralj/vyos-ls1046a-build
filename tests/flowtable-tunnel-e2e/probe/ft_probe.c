@@ -9,17 +9,23 @@
 #include <linux/netdevice.h>
 #include <net/flow_offload.h>
 #include <net/ip_tunnels.h>
+#include <net/netfilter/nf_flow_table.h>
 #include <net/pkt_cls.h>
+#include <net/xfrm.h>
 
 static LIST_HEAD(probe_block_list);
 
 static int probe_replace(struct net_device *dev, struct flow_cls_offload *f)
 {
 	const struct flow_action_entry *act;
+	const struct flow_offload_tuple *tuple = (void *)f->cookie;
 	const struct ip_tunnel_info *tun = NULL;
+	const struct xfrm_state *x;
 	const char *out = "none";
 	u8 hdr[16] = {};
 	char enc[128] = "none";
+	struct net_device *idev;
+	char in[IFNAMSIZ] = "none";
 	u16 proto = 0;
 	int i, b, decap = 0;
 
@@ -28,6 +34,15 @@ static int probe_replace(struct net_device *dev, struct flow_cls_offload *f)
 
 		flow_rule_match_basic(f->rule, &m);
 		proto = ntohs(m.key->n_proto);
+	}
+	if (flow_rule_match_key(f->rule, FLOW_DISSECTOR_KEY_META)) {
+		struct flow_match_meta m;
+
+		flow_rule_match_meta(f->rule, &m);
+		idev = dev_get_by_index(&init_net, m.key->ingress_ifindex);
+		if (idev)
+			strscpy(in, idev->name, sizeof(in));
+		dev_put(idev);
 	}
 	flow_action_for_each(i, act, &f->rule->action) {
 		switch (act->id) {
@@ -62,8 +77,12 @@ static int probe_replace(struct net_device *dev, struct flow_cls_offload *f)
 			 &tun->key.u.ipv4.src, &tun->key.u.ipv4.dst,
 			 tun->key.ttl, tun->key.tos);
 
-	pr_info("FTP proto=%04x out=%s dmac=%pM smac=%pM encap=%s decap=%d\n",
-		proto, out, hdr, hdr + 6, enc, decap);
+	/* fdo.ko finds the SA of a flow the same way: the rule does not name it. */
+	x = tuple->xmit_type == FLOW_OFFLOAD_XMIT_XFRM ?
+		dst_xfrm(tuple->dst_cache) : NULL;
+	pr_info("FTP proto=%04x out=%s dmac=%pM smac=%pM encap=%s decap=%d spi=%x if_id=%u mtu=%u in=%s\n",
+		proto, out, hdr, hdr + 6, enc, decap,
+		x ? ntohl(x->id.spi) : 0, x ? x->if_id : 0, tuple->mtu, in);
 	return -EOPNOTSUPP;
 }
 
