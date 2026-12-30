@@ -12,6 +12,10 @@ vpn_units=(tailscaled.service tailscale-wait-online.service tailscale-online.tar
 systemctl --root=/ disable "${vpn_units[@]}" || exit 1
 systemctl --root=/ mask "${vpn_units[@]}" || exit 1
 
+# fastnetmon has no VyOS CLI owner; Debian 12 postinst enables it as root by default (TX-4 S3).
+systemctl --root=/ disable fastnetmon.service 2>/dev/null || true
+ln -sf /dev/null /etc/systemd/system/fastnetmon.service
+
 # ACPI daemon is useless on ARM64/DeviceTree platforms
 ln -sf /dev/null /etc/systemd/system/acpid.service
 ln -sf /dev/null /etc/systemd/system/acpid.socket

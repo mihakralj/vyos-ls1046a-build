@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VyOS maintainers <maintainers@vyos.io>
+Subject: [PATCH] bonding: allow empty offload container on bond members
+
+Deleting offload leaves individually on a bond member (for example
+`delete interfaces ethernet eth2 offload ipv4` and `ipv6`) leaves an empty
+`offload {}` container node. `dict_to_paths_values()` emits that empty
+container as `'offload'` rather than `'offload.<leaf>'`, which caused
+`interfaces_ethernet.py` and `interfaces_bonding.py` to reject the commit
+even though every offload leaf is allowed.
+
+Allow `'offload'` in `EthernetIf.get_bond_member_allowed_options()`. Any
+non-empty child leaf still expands to `'offload.<leaf>'` and continues to
+be checked individually.
+---
+diff --git a/python/vyos/ifconfig/ethernet.py b/python/vyos/ifconfig/ethernet.py
+index 7f8c31b20..2d4b9f4e1 100644
+--- a/python/vyos/ifconfig/ethernet.py
++++ b/python/vyos/ifconfig/ethernet.py
+@@ -116,6 +116,9 @@ class EthernetIf(Interface):
+             'eapol.passphrase',
+             'mirror.egress',
+             'mirror.ingress',
++            # Empty container left when deleting offload leaves individually;
++            # non-empty children still expand to 'offload.<leaf>'.
++            'offload',
+             'offload.gro',
+             'offload.gso',
+             # FDO engage is per physical port; a flow through the bond has

@@ -93,3 +93,8 @@ def test_selective_user_flowtable_and_tailscale_exclusions(guard):
     assert "if ifname.startswith('tailscale'):" in patch_097
     assert "user_ifaces.update(resolve_base_ifaces(iface, topology))" in patch_097
     assert "peth['_g7_topology'] = get_lower_topology(conf)" in patch_097
+
+
+def test_bonding_allows_empty_offload_container():
+    patch_098 = (ROOT / "data/vyos-1x-098-bonding-empty-offload-container.patch").read_text()
+    assert "+            'offload',\n" in patch_098
