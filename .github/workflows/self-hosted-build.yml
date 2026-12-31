@@ -9,6 +9,13 @@ on:
   #   - cron: "0 5 * * 6"  # Friday 21:00 PST (UTC-8) — DISABLED 2026-08-29 on request
   workflow_dispatch:
     inputs:
+      runner:
+        description: 'Self-hosted build runner (Spark skips Azure VM startup)'
+        type: choice
+        options:
+          - ARM64-runner2
+          - arm64-runner-spark
+        default: ARM64-runner2
       BUILD_BY:
         description: 'Builder identifier (auto: <repository owner>@users.noreply.github.com)'
         default: ''
@@ -50,6 +57,7 @@ jobs:
   # API, skip Azure Login and `az vm start` entirely (saves ~30–90s on warm
   # runs). Only call az vm start when the runner is actually offline.
   start-vm:
+    if: inputs.runner != 'arm64-runner-spark'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -131,6 +139,7 @@ jobs:
   # ── Step 2: Build VyOS on the self-hosted ARM64 runner ───────────
   call-auto-build:
     needs: start-vm
+    if: ${{ !cancelled() && (needs.start-vm.result == 'success' || needs.start-vm.result == 'skipped') }}
     uses: $/.github/workflows/auto-build.yml
     permissions:
       contents: write
@@ -140,7 +149,7 @@ jobs:
       attestations: write    # publish stores the ISO/SBOM attestations
       copilot-requests: write # AI release notes and Discord summaries via Copilot CLI
     with:
-      runs_on: ARM64-runner2
+      runs_on: ${{ inputs.runner || 'ARM64-runner2' }}
       BUILD_BY: ${{ github.event.inputs.BUILD_BY }}
       build_version: ${{ github.event.inputs.build_version }}
       force_clean_caches: ${{ github.event.inputs.force_clean_caches == 'true' }}
