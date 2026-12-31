@@ -5,9 +5,9 @@
 ## 1. Architecture & Hard Bounds
 
 - **Kernel owners:** `ipmr`/`ip6mr` (routed MFC) and bridge switchdev MDB (`SWITCHDEV_OBJ_ID_HOST_MDB` / `SWITCHDEV_OBJ_ID_PORT_MDB`).
-- **Bounded replication group, never N unicast records:** Uses microcode opcode `0x02` (`REPLICATE_PKT`) with a root multicast ehash entry pointing to a bounded linked listener chain (`FDO_MC_MAX_LISTENERS = 16` per group, bounded total groups; exhaustion falls back cleanly to software with `fallback_reason: table_full`).
-- **Tables & MACs:** Distinct 3-tuple `(S, G, ingress_if)` / `(*, G, ingress_if)` lookup entries separate from the 5-tuple unicast table. Egress multicast MACs are derived deterministically (`01:00:5e:...` for IPv4, `33:33:...` for IPv6).
-- **Local membership:** Explicit copy-to-CPU listener when host membership is active.
+- **Bounded replication group, never N unicast records:** Uses microcode opcode `0x02` (`REPLICATE_PKT`) with a root multicast ehash entry pointing to a bounded linked listener chain (`FDO_MC_MAX_LISTENERS = 8` per group, `FDO_MC_MAX_GROUPS = 256`; exhaustion falls back cleanly to software with `fallback_reason: table_full`).
+- **Tables & MACs:** Group roots live in the port's existing ROUTED (routed) or L2_DA (bridged) table; there is no separate 3-tuple multicast table (D1). Egress multicast MACs are derived deterministically (`01:00:5e:...` for IPv4, `33:33:...` for IPv6).
+- **Local membership:** A group with a host member stays in software (`refused-host`, D3).
 - **Lifecycle:** Listener join/leave updates the chain atomically with `FMFP_EXTC` INV0 SYNC before freeing retired listener nodes; port-down immediately prunes affected listeners and tears down empty groups with zero duplicates.
 
 ## Addendum: resolved design
@@ -18,8 +18,7 @@ encoding, delivery to local CPU members, and safe chain retirement. It also
 defines how IGMP/MLD snooping and routed membership map onto chains. Facts are
 taken from the vendor ASK `cdx` source and the FDO kernel tree. None of them is
 yet proven on FDO silicon; the board proofs at the end are the acceptance gate.
-Where this addendum differs from §1, the difference is listed under Open
-decisions and §1 stays in force until the operator approves the change.
+§1 states the approved decisions (A9).
 
 The held control-plane prototype (default off, `fdo.mc_offload=0`) defines the
 group model, refusal reasons and port-down parking. It left the hardware table
@@ -214,8 +213,8 @@ On kernel 6.18 only part of the duplicate suppression exists:
   `switchdev_bridge_port_offload()`, which FDO does not do.
 
 Phase 1 (recommended) therefore refuses host membership with reason
-`refused-host`, the same as the vendor. This supersedes the §1 copy-to-CPU
-listener and the prototype's `FDO_MC_GF_HOST` member. Phase 2 (decision D3) is
+`refused-host`, the same as the vendor. This supersedes the
+prototype's `FDO_MC_GF_HOST` member. Phase 2 (decision D3) is
 an FDO-owned host FQ as the last member. Its consumer would deliver the frame
 locally, marked so the kernel does not forward it again. That needs a port
 parent id, bridge port offload and an ip6mr kernel change.
@@ -324,7 +323,7 @@ The recommended option of each decision is approved and implemented. No
 option that writes MURAM or programs a KeyGen scheme was taken.
 
 - **D1. Root table.** Recommended: reuse the port's existing ROUTED or L2_DA
-  table, which needs no MURAM. The alternative is the §1 distinct 3-tuple
+  table, which needs no MURAM. The alternative is a distinct 3-tuple
   multicast table per family and mode. That alternative costs an EXT_HASH FE
   (28 B MURAM) per table, a KeyGen scheme per port per table out of 32, and a
   second classification path per port that FDO has previously wedged.
@@ -337,8 +336,7 @@ option that writes MURAM or programs a KeyGen scheme was taken.
   host FQ delivery needs kernel changes (parent id, bridge port offload,
   ip6mr mark).
 - **D4. Bound.** Recommended: 8 members per group, the vendor ceiling and the
-  prototype's value, replacing §1's 16 and the master plan's P6 figure. 256
-  groups.
+  prototype's value. 256 groups.
 - **D5. Mechanism.** Recommended: ehash `REPLICATE_PKT`, not the Frame
   Replicator.
 
