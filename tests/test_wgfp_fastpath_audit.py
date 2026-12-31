@@ -140,3 +140,49 @@ def test_wgfp_stacked_vlan_gates_receive_only():
     assert "vlan_stacked" not in _extract_fn(src, "wgfp_tmpl4")
     event = _extract_fn(src, "wgfp_netdev_event")
     assert event.index("NETDEV_CHANGEUPPER") < event.index("wgfp_refresh_psts();")
+
+
+def test_wgfp_records_need_a_usable_outer_path(tmp_path):
+    """Without a transmit template a record only detours every packet through a sink."""
+    src = FASTPATH_C.read_text()
+    limit = re.search(r"#define WGFP_TMPL_MISS_MAX\t(\d+)", src)
+    assert limit, "WGFP_TMPL_MISS_MAX missing"
+    (tmp_path / "t.c").write_text("""
+#include <assert.h>
+#include <stdbool.h>
+typedef unsigned char u8;
+#define READ_ONCE(x) (x)
+#define WRITE_ONCE(x, v) ((x) = (v))
+struct wgfp_pst { u8 tmpl_miss; };
+""" + limit.group(0) + "\n" + _extract_fn(src, "wgfp_tmpl_account") + _extract_fn(src, "wgfp_no_outer_path") + """
+int main(void)
+{
+	struct wgfp_pst p = {};
+	int i;
+
+	assert(!wgfp_no_outer_path(&p));
+	for (i = 1; i < WGFP_TMPL_MISS_MAX; i++) {
+		wgfp_tmpl_account(&p, false);
+		assert(!wgfp_no_outer_path(&p));
+	}
+	wgfp_tmpl_account(&p, true);		/* a short gap does not add up */
+	assert(!wgfp_no_outer_path(&p));
+	for (i = 0; i < 1000; i++)		/* no wrap back to usable */
+		wgfp_tmpl_account(&p, false);
+	assert(wgfp_no_outer_path(&p));
+	wgfp_tmpl_account(&p, true);
+	assert(!wgfp_no_outer_path(&p));
+	return 0;
+}
+""")
+    subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
+                    str(tmp_path / "t.c"), "-o", str(tmp_path / "t")], check=True)
+    subprocess.run([str(tmp_path / "t")], check=True, timeout=15)
+
+    refresh = _extract_fn(src, "wgfp_pst_refresh")
+    assert refresh.index("rcu_replace_pointer(pst->tmpl") < refresh.index("wgfp_tmpl_account(pst, t != NULL)")
+    learn = _extract_fn(src, "wg_fastpath_learn")
+    gate = learn[learn.index(">= WGFP_ADMIT"):learn.index("fl->state = WGFP_PENDING")]
+    assert "rcu_access_pointer(fl->pst->tmpl)" in gate
+    age = _extract_fn(src, "wgfp_age_run_chunk")
+    assert re.search(r"wgfp_no_outer_path\(pst\)\) \{\s+fl->del = true;\s+kick = true;", age)
