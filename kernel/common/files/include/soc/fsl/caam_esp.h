@@ -44,6 +44,7 @@ struct caam_esp_params {
 	u8 bpid;		/* output buffers; input buffers return to theirs */
 	u16 buf_size;
 	u16 vlan_tag;		/* decap with out_fqid: private 802.1Q SA tag (1..4094) */
+	bool inner_any;		/* decap with vlan_tag: the SEC writes each packet's EtherType */
 };
 
 /*

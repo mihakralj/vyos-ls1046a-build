@@ -35,6 +35,8 @@
 #define ESP_MATH1_BYTES		(LDST_CLASS_DECO | 0x39 << LDST_SRCDST_SHIFT)
 #define ESP_MATH2_BYTES		(LDST_CLASS_DECO | 0x3a << LDST_SRCDST_SHIFT)
 #define ESP_PDBOPTS_TECN	0x20				/* RM table 9-19: RFC 6040 ECN decap */
+#define ESP_PDBOPTS_ETU		0x01				/* RM table 9-22: write the EtherType */
+#define ESP_ETU_AOIPHO		2	/* bytes ahead of the outer IP header: the EtherType */
 #define ESP_CSTA_IDLE		BIT(1)
 #define ESP_TAILDROP		(512 * 1024)	/* bytes waiting for one SA */
 
@@ -190,14 +192,17 @@ static void esp_build_tail(u32 *desc, const struct caam_esp_params *p, const str
 			 * (4B), and EtherType (2B) contiguously in Math0..2 (RM 7.7.6).
 			 */
 			u8 vlan[4] = { 0x81, 0x00, p->vlan_tag >> 8, p->vlan_tag & 0xff };
+			/* The protocol replaces the EtherType itself (RM 9.1.9.1). */
+			u32 l2_len = 2 * ETH_ALEN + VLAN_HLEN + (p->inner_any ? 0 : 2);
 
 			append_seq_load(desc, 2 * ETH_ALEN, ESP_MATH0_BYTES);
-			append_seq_load(desc, 2, ESP_MATH2_BYTES);
+			if (!p->inner_any)
+				append_seq_load(desc, 2, ESP_MATH2_BYTES);
 			/* Wait for async SEQ LOADs (RM 7.10) before patching MATH1/MATH2. */
 			append_jump(desc, JUMP_COND_CALM | (1 << JUMP_OFFSET_SHIFT));
 			append_load_as_imm(desc, vlan, sizeof(vlan),
 					   ESP_MATH1_BYTES | (4 << LDST_OFFSET_SHIFT));
-			if (p->inner_family &&
+			if (!p->inner_any && p->inner_family &&
 			    p->outer_v6 != (p->inner_family == AF_INET6)) {
 				__be16 eth = htons(p->inner_family == AF_INET6 ?
 						   ETH_P_IPV6 : ETH_P_IP);
@@ -205,10 +210,8 @@ static void esp_build_tail(u32 *desc, const struct caam_esp_params *p, const str
 				append_load_as_imm(desc, &eth, sizeof(eth),
 						   ESP_MATH2_BYTES);
 			}
-			append_move(desc, MOVE_SRC_MATH0 | MOVE_DEST_OUTFIFO | MOVE_WAITCOMP |
-				    (ETH_HLEN + VLAN_HLEN));
-			append_seq_fifo_store(desc, FIFOST_TYPE_MESSAGE_DATA,
-					      ETH_HLEN + VLAN_HLEN);
+			append_move(desc, MOVE_SRC_MATH0 | MOVE_DEST_OUTFIFO | MOVE_WAITCOMP | l2_len);
+			append_seq_fifo_store(desc, FIFOST_TYPE_MESSAGE_DATA, l2_len);
 		} else {
 			append_seq_load(desc, ETH_HLEN, ESP_MATH0_BYTES);
 			/*
@@ -346,6 +349,11 @@ static void esp_build_decap(u32 *desc, const struct caam_esp_params *p, const st
 		options = outer_len << PDBHDRLEN_ESP_DECAP_SHIFT | ESP_TRS_NH_OFFSET << PDB_NH_OFFSET_SHIFT |
 			  PDBOPTS_ESP_OUTFMT | PDBOPTS_ESP_AOFL |
 			  (p->outer_v6 ? PDBOPTS_ESP_IPVSN : PDBOPTS_ESP_VERIFY_CSUM);
+	/* The length counts the bytes ahead of the outer header too (RM 9.1.8.2). */
+	if (p->inner_any)
+		options = (outer_len + ESP_ETU_AOIPHO) << PDBHDRLEN_ESP_DECAP_SHIFT |
+			  ESP_ETU_AOIPHO << PDB_NH_OFFSET_SHIFT |
+			  ESP_PDBOPTS_TECN | ESP_PDBOPTS_ETU;
 	switch (p->replay_window) {
 	case 32:
 		options |= PDBOPTS_ESP_ARS32;
@@ -384,6 +392,8 @@ static int esp_check(const struct caam_esp_params *p)
 	    p->inner_family != AF_INET6)
 		return -EINVAL;
 	if (p->natt && (!p->sport || !p->dport))
+		return -EINVAL;
+	if (p->inner_any && (p->encap || p->transport || !p->vlan_tag))
 		return -EINVAL;
 	if (p->out_fqid) {
 		if (p->buf_size <= CAAM_ESP_HEADROOM || p->buf_size & 1)
