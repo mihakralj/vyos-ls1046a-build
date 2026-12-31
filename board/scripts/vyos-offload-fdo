@@ -136,7 +136,7 @@ disengage() {
                 || die "disengage of $PORT succeeded but FE arm state is unreadable"
         else
             for entry in "${arm_fields[@]:2}"; do
-                [[ "$entry" =~ ^0x(0[89a-f]|1[0-9a-f]|2[0-7])$ ]] \
+                [[ "$entry" =~ ^0x(0[2-9a-f]|1[0-9a-f]|2[0-7])$ ]] \
                     || die "disengage of $PORT succeeded but FE arm state is unreadable"
                 [ "$entry" != "$port_hex" ] \
                     || die "disengage did not hold for $PORT — still armed ($armed)"
@@ -162,7 +162,7 @@ disengage() {
                 || die "disengage of $PORT succeeded but FE fault state is unreadable"
         else
             for entry in "${fault_fields[@]:2}"; do
-                [[ "$entry" =~ ^0x(0[89a-f]|1[0-9a-f]|2[0-7])$ ]] \
+                [[ "$entry" =~ ^0x(0[2-9a-f]|1[0-9a-f]|2[0-7])$ ]] \
                     || die "disengage of $PORT succeeded but FE fault state is unreadable"
             done
             die "disengage of $PORT is unverified; FE faulted ports remain ($faulted)"
