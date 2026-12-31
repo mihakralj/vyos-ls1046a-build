@@ -118,7 +118,7 @@ jobs:
   build_iso:
     runs-on: ${{ inputs.runs_on || 'ARM64-runner2' }}
     # A null image preserves Azure's native job. Spark must not build against Ubuntu's ABI.
-    container: ${{ fromJSON(inputs.runs_on == 'arm64-runner-spark' && '{"image":"debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c","options":"--privileged --cpuset-cpus=0-7 --memory=12g --memory-swap=14g","volumes":["/home/vyos/cache/spark-bookworm-home:/home/vyos","/home/vyos/cache/spark-bookworm-opam:/opt/opam"]}' || '{"image":null}') }}
+    container: ${{ fromJSON(inputs.runs_on == 'arm64-runner-spark' && '{"image":"debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c","options":"--privileged --cpuset-cpus=0-7 --memory=12g --memory-swap=14g","volumes":["/home/vyos/cache/spark-bookworm-home:/home/vyos","/home/vyos/cache/spark-bookworm-opt:/opt"]}' || '{"image":null}') }}
     concurrency:
       group: candidate-${{ github.ref_name }}-${{ inputs.build_version || github.event.inputs.build_version || github.run_id }}
       cancel-in-progress: false
@@ -169,7 +169,7 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq
           apt-get install -y --no-install-recommends \
-            ca-certificates curl git git-lfs jq python3 python3-venv sudo
+            ca-certificates curl git git-lfs jq procps python3 python3-venv sudo util-linux
           if ! id -u vyos >/dev/null 2>&1; then
             useradd --uid 1001 --create-home --shell /bin/bash vyos
           fi
