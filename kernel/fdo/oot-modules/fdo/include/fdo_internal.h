@@ -1716,6 +1716,7 @@ int fdo_tnl_info_params(const struct ip_tunnel_info *info,
 			struct fdo_tnl_params *p);
 bool fdo_tnl_params_match(const struct fdo_tnl_params *dev,
 			  const struct fdo_tnl_params *rule);
+unsigned int fdo_tnl_rx_max_ip(unsigned int mtu);
 bool fdo_tnl_mtu_ok(unsigned int ingress, unsigned int tunnel,
 		    unsigned int lower, unsigned int hdr_len);
 

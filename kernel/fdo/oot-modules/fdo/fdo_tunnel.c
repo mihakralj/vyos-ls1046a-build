@@ -413,16 +413,28 @@ EXPORT_SYMBOL_GPL(fdo_tnl_params_match);
 #endif
 
 /*
- * Conservative MTU rule for both families: no inner frame that can arrive
- * on the ingress port exceeds the tunnel MTU (so Linux would never have
- * fragmented or sent ICMP for it), and the encapsulated frame always fits
- * the underlay. 0x44 neither fragments nor checks DF.
+ * Largest IP packet the MAC admits on a port: dpaa_apply_max_frame() keeps
+ * room for a 1500 B packet at any smaller MTU, plus two VLAN tags, which an
+ * untagged frame can fill with payload. 0 for an unknown port.
+ */
+unsigned int fdo_tnl_rx_max_ip(unsigned int mtu)
+{
+	return mtu ? max_t(unsigned int, mtu, ETH_DATA_LEN) + 2 * VLAN_HLEN : 0;
+}
+
+/*
+ * Conservative MTU rule for both families: no inner frame that the ingress
+ * port (MTU @ingress) admits exceeds the tunnel MTU (so Linux would never
+ * have fragmented or sent ICMP for it), and the encapsulated frame always
+ * fits the underlay. 0x44 neither fragments nor checks DF.
  */
 bool fdo_tnl_mtu_ok(unsigned int ingress, unsigned int tunnel,
 		    unsigned int lower, unsigned int hdr_len)
 {
-	return ingress && tunnel && lower && ingress <= tunnel &&
-	       ingress + hdr_len <= lower;
+	unsigned int rx_max = fdo_tnl_rx_max_ip(ingress);
+
+	return rx_max && tunnel && lower && rx_max <= tunnel &&
+	       rx_max + hdr_len <= lower;
 }
 #ifdef FDO_KUNIT_EXPORTS
 EXPORT_SYMBOL_GPL(fdo_tnl_mtu_ok);

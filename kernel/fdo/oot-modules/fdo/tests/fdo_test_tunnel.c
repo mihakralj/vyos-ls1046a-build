@@ -286,17 +286,27 @@ static void fdo_tnl_test_info_params(struct kunit *test)
 	KUNIT_EXPECT_FALSE(test, fdo_tnl_params_match(&dev, &p));
 }
 
-/* {ingress, tunnel, lower, hdr, ok}: shared with test_w3_3_tunnels.py. */
+/*
+ * {ingress, tunnel, lower, hdr, ok}: shared with test_w3_3_tunnels.py.
+ * Ingress is the port MTU. The MAC admits 1508 B of IP at any MTU up to 1500.
+ */
 static const struct {
 	unsigned int ingress, tunnel, lower, hdr;
 	bool ok;
 } fdo_tnl_mtu_cases[] = {
-	{ 1480, 1480, 1500, 20, true },
+	{ 1400, 1476, 1500, 20, false },
+	{ 1400, 1460, 1500, 40, false },
 	{ 1500, 1480, 1500, 20, false },
-	{ 1460, 1460, 1500, 40, true },
-	{ 1500, 1500, 1500, 40, false },
-	{ 1500, 1500, 1540, 40, true },
-	{ 0, 1500, 1540, 40, false },
+	{ 1500, 1500, 1540, 40, false },
+	{ 1500, 1507, 1600, 20, false },
+	{ 1500, 1508, 1527, 20, false },
+	{ 1500, 1508, 1528, 20, true },
+	{ 1500, 1508, 1547, 40, false },
+	{ 1500, 1508, 1548, 40, true },
+	{ 1280, 1508, 1528, 20, true },
+	{ 2000, 2007, 2100, 20, false },
+	{ 2000, 2008, 2028, 20, true },
+	{ 0, 1508, 1548, 40, false },
 };
 
 static void fdo_tnl_test_mtu_rule(struct kunit *test)
