@@ -176,8 +176,9 @@ EXPORT_SYMBOL_GPL(fdo_xfrm_trs_dpovrd);
  * Fill in the SEC's parameters for @x, or refuse it. XFRM does not process the
  * packets of an offloaded SA, so anything the SEC would ignore is refused here.
  * The caller adds the output queue and buffer pool, and must only steer flows
- * whose inner family matches the SA's configured inner_family; AF_UNSPEC mixed-
- * inner traffic falls back to the CPU path with DPOVRD.
+ * whose inner family matches the SA's configured inner_family. An AF_UNSPEC SA
+ * names the outer one: outbound, the other family takes the CPU path with
+ * DPOVRD; inbound, fdo_steer_in_prepare() decides.
  */
 int fdo_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p)
 {
@@ -485,6 +486,21 @@ static bool fdo_ipsec_vti;
 module_param_named(ipsec_vti, fdo_ipsec_vti, bool, 0444);
 MODULE_PARM_DESC(ipsec_vti, "With ipsec_steer: outbound flows through XFRM interfaces bypass the CPUs (default: false)");
 
+/*
+ * strongSwan marks its tunnel SAs af-unspec: one SA carries IPv4 and IPv6. The
+ * SEC then has to write the EtherType per packet (SEC RM 9.1.9.1), which no
+ * board has proven yet. Off: such SAs are not steered inbound. Read when an SA
+ * is installed.
+ */
+static bool fdo_ipsec_in_mixed;
+module_param_named(ipsec_in_mixed, fdo_ipsec_in_mixed, bool, 0444);
+MODULE_PARM_DESC(ipsec_in_mixed, "With ipsec_steer: inbound SAs for both IP versions (strongSwan) bypass the CPUs (default: false)");
+
+/* Stays 0 if the SEC writes the EtherType. */
+static unsigned long fdo_ipsec_in_relabelled;
+module_param_named(ipsec_in_relabelled, fdo_ipsec_in_relabelled, ulong, 0444);
+MODULE_PARM_DESC(ipsec_in_relabelled, "Decrypted packets whose EtherType a CPU corrected");
+
 static unsigned long fdo_steer_errors;		/* frames from the SEC that reached a CPU */
 
 static DEFINE_MUTEX(steer_lock);
@@ -541,6 +557,21 @@ static enum qman_cb_dqrr_result fdo_steer_error(struct qman_portal *portal, stru
 			    be32_to_cpu(fd->status), fd->bpid, qm_fd_get_length(fd));
 	fdo_steer_release_fd(fd);
 	return qman_cb_dqrr_consume;
+}
+
+/* Make the EtherType of the frame at @eth name the IP version that follows it. */
+static bool fdo_xfrm_in_fix_proto(u8 *eth)
+{
+	u8 version = eth[ETH_HLEN] >> 4;
+	u16 proto;
+
+	if (version != 4 && version != 6)
+		return false;	/* no IP packet: the stack drops it */
+	proto = version == 6 ? ETH_P_IPV6 : ETH_P_IP;
+	if (get_unaligned_be16(eth + 2 * ETH_ALEN) == proto)
+		return false;
+	put_unaligned_be16(proto, eth + 2 * ETH_ALEN);
+	return true;
 }
 
 /*
@@ -623,6 +654,8 @@ static enum qman_cb_dqrr_result fdo_xfrm_in_to_cp(struct qman_portal *portal, st
 	sp->len = 1;
 	WRITE_ONCE(x->curlft.use_time, ktime_get_real_seconds());
 
+	if (!sa->inner_family && fdo_xfrm_in_fix_proto(skb->data))
+		WRITE_ONCE(fdo_ipsec_in_relabelled, READ_ONCE(fdo_ipsec_in_relabelled) + 1);
 	skb->protocol = eth_type_trans(skb, sa->dev);
 	skb->ip_summed = CHECKSUM_NONE;
 	/* Runs in QMan portal hard-IRQ or VDQCR context: netif_rx() defers to backlog NAPI. */
@@ -999,12 +1032,13 @@ static int fdo_steer_params(const struct xfrm_state *x, struct net_device *dev, 
 
 /*
  * Check inbound SA eligibility for W1-5 steering (WAN G4 ESP -> SEC -> O/H 0x05 -> to_cp).
- * Refuses VTI (if_id != 0), AF_UNSPEC (inner IPv6 would carry 0x0800), byte/packet
+ * Refuses VTI (if_id != 0), AF_UNSPEC without ipsec_in_mixed, byte/packet
  * lifetimes, jumbo WAN MTU, ICID mismatch, or ports with bridge L2_DA active.
  */
 static int fdo_steer_in_prepare(const struct xfrm_state *x, struct net_device *dev, u8 port,
 				struct fdo_xfrm_sa *sa, struct caam_esp_params *p)
 {
+	bool mixed = x->props.flags & XFRM_STATE_AF_UNSPEC;
 	struct fman *fm = fdo_hw_get_fman();
 	const cpumask_t *cpus;
 	unsigned int cpu_idx;
@@ -1012,7 +1046,7 @@ static int fdo_steer_in_prepare(const struct xfrm_state *x, struct net_device *d
 
 	if (!fm)
 		return -ENODEV;
-	if (x->if_id || (x->props.flags & XFRM_STATE_AF_UNSPEC))
+	if (x->if_id || (mixed && !fdo_ipsec_in_mixed))
 		return -EOPNOTSUPP;
 	if (x->lft.soft_byte_limit != XFRM_INF || x->lft.hard_byte_limit != XFRM_INF ||
 	    x->lft.soft_packet_limit != XFRM_INF || x->lft.hard_packet_limit != XFRM_INF)
@@ -1075,6 +1109,9 @@ static int fdo_steer_in_prepare(const struct xfrm_state *x, struct net_device *d
 	p->bpid = bman_get_bpid(steer.pool);
 	p->buf_size = STEER_BUF_SIZE;
 	p->vlan_tag = sa->vlan_tag;
+	p->inner_any = mixed;
+	if (mixed)
+		sa->inner_family = 0;	/* flows of either IP version may match */
 	sa->wan_port = port;
 	sa->in_steered = true;
 	if (!p->natt)

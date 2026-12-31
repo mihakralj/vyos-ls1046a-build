@@ -161,13 +161,14 @@ struct caam_esp_params { bool encap; const char *cipher; const u8 *key; unsigned
   const u8 *auth_key; unsigned int auth_key_len, icv_len; __be32 spi; bool outer_v6; u8 inner_family;
   __be32 saddr, daddr; __be32 saddr6[4], daddr6[4]; bool copy_df;
   bool esn, natt; __be16 sport, dport; u64 last_seq; unsigned int replay_window; u32 out_fqid; u8 bpid; u16 buf_size, vlan_tag;
-  bool transport; };
+  bool transport, inner_any; };
 #define CAAM_ESP_HEADROOM 128
 """
 
 ESP_HARNESS = r"""
 #define W(i) be32toh(d[i])
 #define AUTH_DMA 0x812345670ull
+static bool any_family;	/* the SEC writes the EtherType: only MACs and tag are copied */
 static void common_ex(const u32 *d, int pdb_words, int key_words, bool hmac, int split_len, u32 op, bool eth, u16 vlan_tag, u16 patch_eth)
 {
 	int at = 1 + pdb_words, n = W(0) & 0x7f, skip = 2 + key_words + (hmac ? 3 : 0);
@@ -185,7 +186,10 @@ static void common_ex(const u32 *d, int pdb_words, int key_words, bool hmac, int
 	assert(W(at - key_words) == 0x00010203);
 	if (eth && vlan_tag) {
 		assert(W(at) == (0x18000000u | 3u << 25 | 0x38 << 16 | 12));
-		assert(W(at + 1) == (0x18000000u | 3u << 25 | 0x3a << 16 | 2));
+		if (any_family)
+			at--;
+		else
+			assert(W(at + 1) == (0x18000000u | 3u << 25 | 0x3a << 16 | 2));
 		assert(W(at + 2) == 0xa1001001);	/* wait for seq loads, RM 7.10 */
 		assert(W(at + 3) == (CMD_LOAD | LDST_IMM | LDST_CLASS_DECO | (0x39 << 16) | (4 << 8) | 4));
 		assert(W(at + 4) == (0x81000000u | vlan_tag));
@@ -195,8 +199,8 @@ static void common_ex(const u32 *d, int pdb_words, int key_words, bool hmac, int
 			assert((W(at + 1) >> 16) == patch_eth);
 			at += 2;
 		}
-		assert(W(at) == (0x78000000 | 1 << 24 | 4 << 20 | 2 << 16 | 18));
-		assert(W(at + 1) == (0x68000000 | 0x30 << 16 | 18));
+		assert(W(at) == (0x78000000u | 1 << 24 | 4 << 20 | 2 << 16 | (any_family ? 16 : 18)));
+		assert(W(at + 1) == (0x68000000u | 0x30 << 16 | (any_family ? 16 : 18)));
 		at += 2;
 	} else if (eth) {	/* RM tables 7-18, 7-30 and 7-47: 14 bytes to Math 0, on to the output FIFO, to the output */
 		assert(W(at) == (0x18000000u | 3u << 25 | 0x38 << 16 | 14));
@@ -498,6 +502,30 @@ int main(void)
 			  OP_TYPE_DECAP_PROTOCOL | (is_ctr ? 0x0d0e : 0x030e), true, 42, 0);
 	}
 
+	/* One SA for both inner versions: ETU, AOIPHO 2 and a header length that counts those 2 bytes (RM 9.1.8.2). */
+	any_family = true;
+	for (unsigned int n = 0; n < ARRAY_SIZE(suites); n++)
+	for (int cfg = 0; cfg < 8; cfg++) {
+		const bool v6 = cfg & 1, natt = (cfg & 2) && !v6, esn = cfg & 4;
+
+		p = good; p.cipher = suites[n].cipher; p.auth = suites[n].auth; p.icv_len = suites[n].icv;
+		p.key_len = 24 + suites[n].salt;
+		assert(!esp_find_suite(&p, &s));
+		if (s.auth) { s.auth_key = AUTH_DMA; s.auth_key_len = suites[n].split; }
+		p.outer_v6 = v6; p.inner_family = v6 ? AF_INET6 : AF_INET; p.esn = esn; p.encap = false;
+		p.natt = natt; p.sport = p.dport = natt ? htons(4500) : 0;
+		p.last_seq = 0; p.replay_window = 64; p.out_fqid = 1; p.vlan_tag = 0x0123; p.inner_any = true;
+		assert(!esp_check(&p));
+		memset(d, 0xff, sizeof(d));
+		esp_build_decap(d, &p, &s);
+		common(d, 9, 6, s.auth, suites[n].split, OP_TYPE_DECAP_PROTOCOL | suites[n].proto, true, 0x0123);
+		assert(W(1) == (((v6 ? 40u : 20u) + (natt ? 8 : 0) + 2) << 16 | 2 << 8 | 0xc0 | 0x20 | (esn ? 0x10 : 0) | 1));
+	}
+	any_family = false;
+	p.encap = true; p.vlan_tag = 0; p.replay_window = 0; assert(esp_check(&p) == -EINVAL);
+	p.encap = false; p.out_fqid = 0; assert(esp_check(&p) == -EINVAL);
+	p.inner_any = false; assert(!esp_check(&p));
+
 	/* W1-8 transport: legacy PDBs (RM tables 9-3 to 9-10), header from the frame, in-place decap. */
 	p = good; p.natt = false; p.sport = p.dport = 0; p.out_fqid = 0; p.vlan_tag = 0; p.transport = true;
 	for (unsigned int n = 0; n < ARRAY_SIZE(suites); n++)
@@ -583,6 +611,10 @@ def test_esp_descriptors_for_every_cipher(tmp_path):
     ("!p->outer_v6 && !p->transport)", "!p->outer_v6)"),
     ("if (!p->encap && p->replay_window == 128)", "if (0)"),
     ("(p->transport ? 0 : outer_len)", "outer_len"),
+    ("(outer_len + ESP_ETU_AOIPHO)", "outer_len"),
+    ("ESP_PDBOPTS_TECN | ESP_PDBOPTS_ETU", "ESP_PDBOPTS_TECN"),
+    ("(p->inner_any ? 0 : 2)", "2"),
+    ("if (p->inner_any && (p->encap || p->transport || !p->vlan_tag))", "if (false)"),
 ])
 def test_the_descriptor_test_notices_known_mistakes(tmp_path, old, new):
     source = ESP.read_text()
@@ -1543,7 +1575,8 @@ static bool refcount_inc_not_zero(struct refcount_struct *r)
 #define UDP_ENCAP_ESPINUDP_NON_IKE 1
 struct xfrm_encap_tmpl { u16 encap_type; __be16 encap_sport, encap_dport; };
 struct xfrm_state {
-	struct { int type, dir; struct net_device *dev; unsigned long offload_handle; } xso;
+	struct { int type, dir; struct net_device *dev; unsigned long offload_handle; u32 flags; } xso;
+	u32 if_id;
 	struct { u8 state; } km;
 	struct refcount_struct refcnt;
 	struct { __be32 spi; union { __be32 a4; __be32 a6[4]; } daddr; } id;
@@ -1558,6 +1591,9 @@ static void xfrm_state_put(struct xfrm_state *x) { x->refcnt.refs--; }
 struct dst_entry { struct xfrm_state *xfrm; struct dst_entry *child, *path; struct net_device *dev; unsigned int mtu; };
 static unsigned int dst_mtu(const struct dst_entry *d) { return d->mtu ? d->mtu : d->dev->mtu; }
 struct rtable { struct dst_entry dst; int rt_gw_family; };
+struct xfrm_dst { struct dst_entry dst; struct dst_entry *route; };
+#define dst_dev_rcu(d) ((d)->dev)
+#define XFRM_DEV_OFFLOAD_FLAG_IF_FLOW 16
 struct flow_offload_tuple {
 	int xmit_type, l3proto, iifidx;
 	struct dst_entry *dst_cache;
@@ -1637,7 +1673,8 @@ int main(void)
 	struct xfrm_state x = { .xso = { XFRM_DEV_OFFLOAD_PACKET, XFRM_DEV_OFFLOAD_OUT, &wan, (unsigned long)&sa },
 				.props = { .family = AF_INET } };
 	struct rtable path = { { .dev = &wan }, AF_INET };
-	struct dst_entry bundle = { &x, &path.dst, &path.dst, &wan };
+	struct xfrm_dst xdst = { { &x, &path.dst, &path.dst, &wan }, NULL };
+#define bundle xdst.dst
 	struct flow_offload_tuple out = { FLOW_OFFLOAD_XMIT_XFRM, NFPROTO_IPV4, 3, &bundle, IPPROTO_TCP,
 					  { htonl(0x0a020002) }, { htonl(0x0a010002) }, htons(50000), htons(443) };
 	struct flow_offload_tuple back = { FLOW_OFFLOAD_XMIT_DIRECT, NFPROTO_IPV4, 7, NULL, IPPROTO_TCP,
@@ -1859,7 +1896,7 @@ def steer_source(text):
     return "".join(
         re.search(rf"^(?:static )?(?:void|int|bool|struct fdo_xfrm_sa \*) ?{name}\(.*?^}}\n", text, re.MULTILINE | re.DOTALL).group()
         for name in ("fdo_xfrm_build_g4_esp_key", "fdo_xfrm_in_match_sa",
-                     "fdo_xfrm_flow", "fdo_xfrm_find", "fdo_xfrm_id_live",
+                     "fdo_xfrm_out_iif_ok", "fdo_xfrm_flow", "fdo_xfrm_find", "fdo_xfrm_id_live",
                      "fdo_xfrm_in_flow_check", "fdo_xfrm_flow_fqid"))
 
 
@@ -1975,6 +2012,8 @@ def test_w1_6a_tagged_lan_mtu_unwrap(tmp_path):
     )
     assert m_blk, "missing W1-6a tagged-LAN MTU check block in fdo_flow_offload.c"
     blk = m_blk.group(1)
+    rx_max = re.search(r"^unsigned int fdo_tnl_rx_max_ip\(.*?^\}\n",
+                       (XFRM.parent / "fdo_tunnel.c").read_text(), re.MULTILINE | re.DOTALL).group()
 
     harness = f"""
 #include <assert.h>
@@ -1986,6 +2025,11 @@ def test_w1_6a_tagged_lan_mtu_unwrap(tmp_path):
 typedef uint16_t u16;
 typedef uint64_t u64;
 #define READ_ONCE(x) (x)
+#define ETH_DATA_LEN 1500
+#define VLAN_HLEN 4
+#define max(a, b) ((a) > (b) ? (a) : (b))
+#define max_t(t, a, b) ((t)(a) > (t)(b) ? (t)(a) : (t)(b))
+{rx_max}
 #define FDO_IPSEC_MIN_MTU {m_min.group(1)}
 #define FDO_IPSEC_MAX_IN_MTU {m_in.group(1)}
 #define FDO_FALLBACK_UNSUPPORTED_ACTION 3
@@ -2057,16 +2101,16 @@ int main(void)
     mock_max_in_mtu = 0;
     assert(run_check(&phys, NULL, 1430, false, false, &k) == -EOPNOTSUPP);
 
-    /* 7. W1-6d IPv6 inner/nexthop refuses when log_mtu > emtu or phys_mtu > emtu. */
+    /* 7. IPv6 inner/nexthop refuses when the MAC admits more than emtu: 1508 B at least. */
     mock_max_in_mtu = FDO_IPSEC_MAX_IN_MTU;
     phys.mtu = 1500; vlan.mtu = 1500;
-    assert(run_check(&phys, NULL, 1500, false, true, &k) == 0 && k.egress_mtu == 1500);
-    assert(run_check(&phys, NULL, 1499, false, true, &k) == -EOPNOTSUPP);
-    assert(run_check(&phys, NULL, 1499, true, false, &k) == -EOPNOTSUPP);
+    assert(run_check(&phys, NULL, 1508, false, true, &k) == 0 && k.egress_mtu == 1508);
+    assert(run_check(&phys, NULL, 1507, false, true, &k) == -EOPNOTSUPP);
+    assert(run_check(&phys, NULL, 1507, true, false, &k) == -EOPNOTSUPP);
     vlan.mtu = 1400; phys.mtu = 1500;
     assert(run_check(&vlan, &vlan, 1400, false, true, &k) == -EOPNOTSUPP);
     phys.mtu = 1400;
-    assert(run_check(&vlan, &vlan, 1400, false, true, &k) == 0 && k.egress_mtu == 1400);
+    assert(run_check(&vlan, &vlan, 1400, false, true, &k) == -EOPNOTSUPP);
     /* Contrast: IPv4 inner/nexthop allows log_mtu > emtu (relies on O/H 0x05 frag). */
     assert(run_check(&phys, NULL, 1300, false, false, &k) == 0 && k.egress_mtu == 1300);
 
@@ -2150,6 +2194,8 @@ typedef struct {{ s64 counter; }} atomic64_t;
 #define FMAN_PCD_FE_OWNER_FDO 1U
 #define XFRM_DEV_OFFLOAD_FLAG_ACQ 1
 #define XFRM_DEV_OFFLOAD_FLAG_CPU 2
+#define XFRM_DEV_OFFLOAD_FLAG_IF_FLOW 16
+#define XFRM_DEV_OFFLOAD_OUT 2
 #define NETDEV_CHANGEMTU 0x0007
 #define NOTIFY_DONE 0
 
@@ -2209,7 +2255,7 @@ struct xfrm_state {{
     struct {{ __be32 spi; union {{ __be32 a4; __be32 a6[4]; }} daddr; }} id;
     struct {{ u16 family; u8 mode; }} props;
     u32 if_id, pcpu_num;
-    struct {{ u8 flags; unsigned long offload_handle; }} xso;
+    struct {{ u8 flags, dir; unsigned long offload_handle; }} xso;
 }};
 struct caam_esp_params {{ bool encap, outer_v6, natt; const char *cipher; unsigned int icv_len; u8 inner_family; __be16 sport, dport; __be32 saddr, daddr, saddr6[4], daddr6[4], spi; }};
 struct caam_esp_sa {{ u32 fqid; }};
@@ -2298,7 +2344,7 @@ static LIST_HEAD(fdo_xfrm_in_natt_roots);
 static DEFINE_SPINLOCK(fdo_xfrm_lock);
 static DEFINE_MUTEX(fdo_xfrm_esp_lock);
 static int fdo_xfrm_tag_ida;
-static bool fdo_ipsec_steer = true;
+static bool fdo_ipsec_steer = true, fdo_ipsec_vti;
 static struct {{
     u8 oh_esp_class_idx;
     struct {{ u32 tx_fqid; }} egress[0x12];
@@ -3318,6 +3364,8 @@ typedef struct {{ int counter; }} atomic_t;
 #define XFRM_STATE_AF_UNSPEC 32
 #define XFRM_DEV_OFFLOAD_FLAG_ACQ 1
 #define XFRM_DEV_OFFLOAD_FLAG_CPU 2
+#define XFRM_DEV_OFFLOAD_FLAG_IF_FLOW 16
+#define XFRM_DEV_OFFLOAD_OUT 2
 #define FMAN_PCD_FE_OWNER_FDO 1U
 #define QMAN_FQ_FLAG_TO_DCPORTAL 4
 
@@ -3383,7 +3431,7 @@ struct xfrm_state {{
     struct {{ u16 family; u8 flags, mode; union {{ __be32 a4; __be32 a6[4]; }} saddr; }} props;
     struct {{ u64 soft_byte_limit, hard_byte_limit, soft_packet_limit, hard_packet_limit; }} lft;
     u32 if_id, pcpu_num;
-    struct {{ u8 flags; unsigned long offload_handle; }} xso;
+    struct {{ u8 flags, dir; unsigned long offload_handle; }} xso;
     __be16 test_sport, test_dport;
 }};
 struct caam_esp_params {{
@@ -3396,6 +3444,7 @@ struct caam_esp_params {{
     u32 out_fqid;
     u8 bpid;
     u16 buf_size, vlan_tag;
+    bool inner_any;
 }};
 struct caam_esp_sa {{ u32 fqid; }};
 struct bman_pool {{ u8 bpid; }};
@@ -3468,7 +3517,9 @@ static DEFINE_MUTEX(steer_lock);
 static void *fdo_xfrm_in_to_cp = NULL;
 static int fdo_xfrm_tag_ida, fdo_walk_wq;
 static void queue_work(int wq, struct work_struct *w) {{ (void)wq; (void)w; }}
-static bool fdo_ipsec_steer = true;
+static bool fdo_ipsec_steer = true, fdo_ipsec_vti;
+static bool fdo_ipsec_in_mixed;
+static struct caam_esp_params last_params;
 static struct bman_pool fake_pool = {{ .bpid = 5 }};
 static struct {{
     struct bman_pool *pool;
@@ -3513,6 +3564,7 @@ static u64 fman_pcd_fe_alloc_token(void) {{ return ++next_token; }}
 static struct caam_esp_sa *caam_esp_sa_create(const struct caam_esp_params *p) {{
     struct caam_esp_sa *s = malloc(sizeof(*s));
     s->fqid = p->out_fqid ? ++next_fqid : 0;
+    last_params = *p;
     return s;
 }}
 static u32 caam_esp_sa_fqid(const struct caam_esp_sa *s) {{ return s->fqid; }}
@@ -3523,6 +3575,7 @@ static int fdo_xfrm_params(const struct xfrm_state *x, struct caam_esp_params *p
     p->spi = x->id.spi;
     p->saddr = x->props.saddr.a4; p->daddr = x->id.daddr.a4;
     p->sport = x->test_sport; p->dport = x->test_dport;
+    p->inner_family = AF_INET;	/* the outer family, as x->inner_mode of an af-unspec SA */
     return 0;
 }}
 static void fdo_xfrm_build_g4_esp_key(const struct xfrm_state *x, u8 k[FDO_FE_KEY_SIZE_G4_ESP]) {{ (void)x; (void)k; }}
@@ -3637,6 +3690,30 @@ int main(void) {{
     }}
     mutex_unlock(&fdo_xfrm_esp_lock);
     assert(sim_natt_mask == 0 && list_empty(&fdo_xfrm_in_natt_roots));
+
+    /* 6. strongSwan's af-unspec SA: steered only with ipsec_in_mixed, then for both inner versions. */
+    for (int on = 0; on < 2; on++) {{
+        struct xfrm_state m = xs[0];
+        struct fdo_xfrm_sa *sa;
+
+        m.id.spi = htonl(0x3000 + on);
+        m.props.flags = XFRM_STATE_AF_UNSPEC;
+        fdo_ipsec_in_mixed = on;
+        assert(fdo_xfrm_state_add(&wan, &m, &ea) == 0);
+        sa = (struct fdo_xfrm_sa *)(uintptr_t)m.xso.offload_handle;
+        assert(sa->in_steered == on && last_params.inner_any == on);
+        assert(sa->inner_family == (on ? 0 : AF_INET));
+        m.if_id = 5;		/* a VTI stays on the CPUs in either case */
+        m.id.spi = htonl(0x4000 + on);
+        assert(fdo_xfrm_state_add(&wan, &m, &ea) == 0);
+        sa = (struct fdo_xfrm_sa *)(uintptr_t)m.xso.offload_handle;
+        assert(!sa->in_steered && !last_params.inner_any && sa->inner_family == AF_INET);
+        m = xs[0];		/* an SA for one version is as before */
+        m.id.spi = htonl(0x5000 + on);
+        assert(fdo_xfrm_state_add(&wan, &m, &ea) == 0);
+        sa = (struct fdo_xfrm_sa *)(uintptr_t)m.xso.offload_handle;
+        assert(sa->in_steered && !last_params.inner_any && sa->inner_family == AF_INET);
+    }}
     assert(!fdo_xfrm_esp_lock.held && !fdo_xfrm_lock.held);
     return 0;
 }}

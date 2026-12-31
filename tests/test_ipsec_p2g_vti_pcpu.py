@@ -39,7 +39,7 @@ def test_fdo_xfrm_tracks_pcpu_and_if_id_and_guards_multi_pcpu_inbound():
     assert "sa->pcpu_num = x->pcpu_num;" in src
     assert "pcpu_matches > 1" in src
     # Fail-closed VTI inbound guard remains until full outbound+inbound VTI xfrmi steering is board-verified
-    assert "if (x->if_id || (x->props.flags & XFRM_STATE_AF_UNSPEC))" in src
+    assert "if (x->if_id || (mixed && !fdo_ipsec_in_mixed))" in src
 
 
 def test_multi_pcpu_inbound_matcher_model():
