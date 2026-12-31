@@ -2576,14 +2576,12 @@ struct fdo_hw_fe_transition {
 	struct fdo_hw_pcd *hw;
 	struct fdo_hw_port *port;
 	u8 port_id;
-	bool remove_dependents;
 	bool prepared;
 };
 
 static int fdo_hw_fe_prepare_disengage(void *data)
 {
 	struct fdo_hw_fe_transition *transition = data;
-	int rc;
 
 	transition->prepared = true;
 	fdo_hw_set_family_locked(transition->port_id, 0);
@@ -2591,15 +2589,7 @@ static int fdo_hw_fe_prepare_disengage(void *data)
 		WRITE_ONCE(fdo_hw_port_udp_class[transition->port_id], 0);
 	/* F-332: always disarm F-266 control punt before FE disarm tears down
 	 * the port's secondary miss_rss KeyGen scheme (including re-engage). */
-	rc = fdo_hw_punt_apply(transition->hw, transition->port, 0);
-	if (rc)
-		return rc;
-	if (transition->remove_dependents) {
-		rc = fdo_vlan_cc_teardown_port(transition->port_id);
-		if (rc)
-			return rc;
-	}
-	return 0;
+	return fdo_hw_punt_apply(transition->hw, transition->port, 0);
 }
 
 int fdo_hw_offload_disengage(u8 hw_port_id)
@@ -2651,7 +2641,6 @@ int fdo_hw_offload_disengage(u8 hw_port_id)
 	 */
 	transition = (struct fdo_hw_fe_transition) {
 		.hw = h, .port = p, .port_id = hw_port_id,
-		.remove_dependents = true,
 	};
 	rc = fman_pcd_fe_disengage_prepared(h->fman, hw_port_id,
 					   fdo_hw_fe_prepare_disengage, &transition);

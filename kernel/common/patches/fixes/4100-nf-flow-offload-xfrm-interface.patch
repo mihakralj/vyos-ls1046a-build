@@ -78,7 +78,7 @@ index 4eae4089e..691d72e09 100644
 --- a/net/netfilter/nf_flow_table_offload.c
 +++ b/net/netfilter/nf_flow_table_offload.c
 @@ -339,6 +339,24 @@ flow_offload_tunnel_get(struct net *net, const struct flow_offload_tuple *tuple)
- 	return NULL;
+ 	return tun;
  }
  
 +/* The port a flow leaves by. Replies to an IPsec flow may come from an XFRM

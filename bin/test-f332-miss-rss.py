@@ -48,8 +48,8 @@ def check_tree(ktree: Path) -> None:
     # and fdo_hw_fe_reengage must re-apply punt after re-engage.
     prep_fn = extract_fn(fdo_hw, "fdo_hw_fe_prepare_disengage")
     reeng_fn = extract_fn(fdo_hw, "fdo_hw_fe_reengage")
-    assert prep_fn.index("fdo_hw_punt_apply(") < prep_fn.index("if (transition->remove_dependents)"), (
-        "fdo_hw_fe_prepare_disengage must disarm punt unconditionally before remove_dependents"
+    assert "fdo_hw_punt_apply(transition->hw, transition->port, 0)" in prep_fn, (
+        "fdo_hw_fe_prepare_disengage must disarm punt unconditionally"
     )
     assert "fdo_hw_punt_apply(h, p, fdo_hw_punt_wanted(p))" in reeng_fn, (
         "fdo_hw_fe_reengage must re-arm punt after fman_pcd_fe_engage"
