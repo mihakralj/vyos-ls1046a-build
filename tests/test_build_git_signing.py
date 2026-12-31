@@ -24,8 +24,9 @@ def test_plain_tag_works_with_signing_configured(tmp_path):
                    cwd=tmp_path, env=env, check=True, timeout=30)
 
 
-def test_build_workflow_disables_signing():
-    env = (ROOT / ".github/workflows/auto-build.yml").read_text()
+@pytest.mark.parametrize("name", ["auto-build.yml", "verify-assembled.yml"])
+def test_workflow_disables_signing(name):
+    env = (ROOT / ".github/workflows" / name).read_text()
     for i, key in enumerate(("tag.gpgsign", "commit.gpgsign")):
-        assert f'  GIT_CONFIG_KEY_{i}: {key}\n  GIT_CONFIG_VALUE_{i}: "false"\n' in env
-    assert '  GIT_CONFIG_COUNT: "2"\n' in env
+        assert re.search(rf'(?m)^( +)GIT_CONFIG_KEY_{i}: {key}\n\1GIT_CONFIG_VALUE_{i}: "false"$', env)
+    assert re.search(r'(?m)^ +GIT_CONFIG_COUNT: "2"$', env)

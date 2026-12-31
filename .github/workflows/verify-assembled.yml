@@ -317,6 +317,13 @@ jobs:
     name: Assembled Source & SonarQube
     needs: start-vm
     runs-on: ARM64-runner2
+    env:
+      # The runner shares its account's git settings, which may sign tags.
+      GIT_CONFIG_COUNT: "2"
+      GIT_CONFIG_KEY_0: tag.gpgsign
+      GIT_CONFIG_VALUE_0: "false"
+      GIT_CONFIG_KEY_1: commit.gpgsign
+      GIT_CONFIG_VALUE_1: "false"
     permissions:
       actions: read
       contents: read
@@ -429,6 +436,8 @@ jobs:
             tests/test_mlkem_vectors.py tests/test_w3_5_multicast.py tests/fman_port_recover_offset.py \
             tests/test_f353_dpaa_counters.py tests/test_f354_dscp_pcp_owner.py tests/test_f355_mc_replicate.py \
             tests/test_f357_natpt.py tests/test_f358_tunnel_insert.py tests/test_f359_nft_commits.py \
+            tests/ipsec_substrate.py tests/test_ipsec_p2g_vti_pcpu.py tests/test_fdo_ipsec_mtu.py tests/test_fdo_ipsec_in_mixed.py tests/test_fdo_ipsec_in_mtu.py \
+            tests/test_build_git_signing.py tests/test_bench_script_defaults.py \
             tests/test_release_candidates.py tests/test_release_shadow.py \
             tests/test_release_main_scan.py tests/test_release_prepare.py \
             tests/test_release_publish.py tests/test_release_stamp.py
