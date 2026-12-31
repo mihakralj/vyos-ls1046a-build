@@ -123,9 +123,9 @@ static bool fdo_hw_role_admin_disabled[64];
 static struct fman fm;
 static struct device fman_dev = { .refs = 1 };
 
-static int disengage_rc, reserve_rc, engage_rc, punt_rc, vlan_rc;
+static int disengage_rc, reserve_rc, engage_rc, punt_rc;
 static int disengages, engages, punt_engages, forgets, flushes;
-static int punt_calls, vlan_teardowns, prepare_calls;
+static int punt_calls, prepare_calls;
 static int module_refs;
 static int prewarms, bridge_kicks;
 static bool rtnl_held;
@@ -236,12 +236,6 @@ static int fdo_hw_punt_apply(struct fdo_hw_pcd *h, struct fdo_hw_port *p, u32 m)
 	return 0;
 }
 static u32 fdo_hw_punt_wanted(struct fdo_hw_port *p) { (void)p; return 0; }
-static int fdo_vlan_cc_teardown_port(u8 port)
-{
-	(void)port;
-	vlan_teardowns++;
-	return vlan_rc;
-}
 static void fdo_flow_pppoe_flush(void)
 {
 	if (check_flush_family)
@@ -388,10 +382,10 @@ static struct fdo_hw_pcd *new_pcd(void)
 
 static void reset(void)
 {
-	disengage_rc = reserve_rc = engage_rc = punt_rc = vlan_rc = 0;
+	disengage_rc = reserve_rc = engage_rc = punt_rc = 0;
 	disengages = engages = punt_engages = forgets = flushes = 0;
 	fdo_punt_rate_enable = fdo_punt_rate_validate = false;
-	punt_calls = vlan_teardowns = prepare_calls = 0;
+	punt_calls = prepare_calls = 0;
 	module_refs = 0;
 	prewarms = bridge_kicks = 0;
 	rtnl_held = false;
@@ -519,7 +513,7 @@ int main(void)
 		assert(h->port[0].module_pinned && module_refs == 1);
 		assert(families[0x10] == FDO_FAM_V4 && h->port[0].punt_mask == 0x5);
 		assert(fdo_hw_port_l2[0] == (1UL << 0x10));
-		assert(punt_calls == old_punts && !vlan_teardowns && !prepare_calls);
+		assert(punt_calls == old_punts && !prepare_calls);
 		assert(!disengages && !forgets && flushes == old_flushes);
 	}
 	reserve_rc = 0;
@@ -585,7 +579,7 @@ int main(void)
 					     false, FDO_FAM_V4, 0, false) == 0);
 	disengage_rc = -EBUSY;
 	assert(fdo_hw_offload_disengage(0x10) == -EBUSY);
-	assert(prepare_calls == 1 && disengages == 1 && vlan_teardowns == 1);
+	assert(prepare_calls == 1 && disengages == 1);
 	assert(!families[0x10] && !h->port[0].offload_engaged);
 	assert(h->port[0].fe_retained && module_refs == 1);
 	assert(!forgets && flushes == 1);
@@ -598,34 +592,20 @@ int main(void)
 					     false, FDO_FAM_V4, 0, false) == 0);
 	reserve_rc = -ESHUTDOWN;
 	assert(fdo_hw_offload_disengage(0x10) == -ESHUTDOWN);
-	assert(!prepare_calls && !disengages && !vlan_teardowns);
+	assert(!prepare_calls && !disengages);
 	assert(!families[0x10] && h->port[0].fe_retained && module_refs == 1 &&
 	       flushes == 1);
 	discard_retained_fixture(h);
 
-	/* A failed punt detach must not proceed into CC or FE teardown. */
+	/* A failed punt detach must not proceed into FE teardown. */
 	reset();
 	h = new_pcd();
 	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_ROUTED,
 					     false, FDO_FAM_V4, 0, false) == 0);
 	punt_rc = -ETIMEDOUT;
 	assert(fdo_hw_offload_disengage(0x10) == -ETIMEDOUT);
-	assert(prepare_calls == 1 && !disengages && !vlan_teardowns);
+	assert(prepare_calls == 1 && !disengages);
 	assert(!families[0x10] && h->port[0].fe_retained && module_refs == 1);
-	assert(!forgets && flushes == 1);
-	discard_retained_fixture(h);
-
-	/* Legacy CC owners remain pinned if their teardown cannot be proved. */
-	reset();
-	h = new_pcd();
-	assert(fdo_hw_offload_engage_profile(0x10, FMAN_PCD_FE_PROFILE_L2_DA,
-					     false, FDO_FAM_V4, 0, false) == 0);
-	assert(fdo_hw_port_l2[0] == (1UL << 0x10));
-	vlan_rc = -EOPNOTSUPP;
-	assert(fdo_hw_offload_disengage(0x10) == -EOPNOTSUPP);
-	assert(prepare_calls == 1 && vlan_teardowns == 1 && !disengages);
-	assert(!families[0x10] && h->port[0].fe_retained && module_refs == 1);
-	assert(!fdo_hw_port_l2[0]);
 	assert(!forgets && flushes == 1);
 	assert(fdo_hw_offload_disengage(0x10) == -ESHUTDOWN);
 	fdo_hw_pcd_teardown();

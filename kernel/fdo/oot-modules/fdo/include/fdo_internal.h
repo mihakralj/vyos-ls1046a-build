@@ -530,8 +530,6 @@ void fdo_bridge_vlan_pause(void);
 void fdo_bridge_vlan_resume(void);
 void fdo_flow_pppoe_flush(void);
 void fdo_flow_fdb_change(const u8 *addr, int ifindex);
-int  fdo_vlan_cc_teardown_port(u8 port_id);
-int  fdo_vlan_cc_agg_stats(u8 port_id, u64 *packets, u64 *bytes);
 /* Legacy exported re-engage helper; no in-tree callers. */
 int  fdo_hw_fe_reengage(u8 hw_port_id);
 int  fdo_hw_flow_insert(const struct fdo_flow_key *key,

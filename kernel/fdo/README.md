@@ -52,7 +52,7 @@ kernel/fdo/
     ├── fdo_neigh.c            # arp_tbl + nd_tbl netevent notifier
     ├── fdo_bridge.c           # bridge and IRB offload
     ├── fdo_xfrm.c             # xfrmdev_ops IPsec offload
-    ├── fdo_align.c fdo_vlan_cc.c
+    ├── fdo_align.c
     ├── fdo_caam.c fdo_op.c fdo_stats.c fdo_debugfs.c
     ├── fdo_trace.h
     ├── include/               # fdo_internal.h, fdo_fman_caps.h,

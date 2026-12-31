@@ -669,24 +669,6 @@ if (f->key.nat_flags) {
 		goto nla_put_failure;
 }
 
-/*
- * VLAN CC-path flows have no per-key silicon counters, so their per-flow
- * packets/bytes above stay 0.  Attach the port's HW-forwarded aggregate
- * (delta since the port's first VLAN flow) so `show offload flow` can
- * tell a working offload from a dead one.
- */
-if (f->key.vlan_edit_flags) {
-u64 apkts, abytes;
-
-if (!fdo_vlan_cc_agg_stats(f->key.port_id, &apkts, &abytes)) {
-if (nla_put_u64_64bit(skb, FDO_FLOW_ATTR_AGG_PACKETS, apkts,
-      FDO_FLOW_ATTR_UNSPEC) ||
-    nla_put_u64_64bit(skb, FDO_FLOW_ATTR_AGG_BYTES, abytes,
-      FDO_FLOW_ATTR_UNSPEC))
-goto nla_put_failure;
-}
-}
-
 return 0;
 
 nla_put_failure:
