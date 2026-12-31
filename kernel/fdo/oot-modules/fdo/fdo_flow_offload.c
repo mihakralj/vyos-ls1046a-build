@@ -7655,7 +7655,8 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 						fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);
 						return -EOPNOTSUPP;
 					}
-					if (key.tnl_type && emtu && emtu < in_mtu) {
+					if (key.tnl_type && emtu &&
+					    emtu < fdo_tnl_rx_max_ip(in_mtu)) {
 						/* W3-3: 0x44 neither fragments nor
 						 * checks DF; Linux must see oversize. */
 						if (true_iif_dev)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import socket
 import struct
+import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -213,7 +214,7 @@ def test_replace_runs_tunnel_gate_only_when_enabled_and_fails_closed():
     assert "ether_addr_equal(key.egress_mac, tnl_path.eth.hdr + ETH_ALEN)" in replace
     assert "if (tnl_path.p.mode && (!tnl_encap || pppoe))" in replace
     # The F-262 MTU block refuses an oversize-capable tunnel flow.
-    assert "if (key.tnl_type && emtu && emtu < in_mtu)" in replace
+    assert "emtu < fdo_tnl_rx_max_ip(in_mtu))" in replace
 
 
 def test_hw_insert_hands_template_to_f358_only():
@@ -238,26 +239,49 @@ def test_tunnel_flows_are_revoked():
     assert "event == NETDEV_CHANGE" in ev
 
 
-def mtu_ok(ingress: int, tunnel: int, lower: int, hdr_len: int) -> bool:
-    """Conservative MTU rule for both families until B4 proves 6in4 host-pass:
-    no inner frame from the ingress port can exceed the tunnel MTU, and the
-    encapsulated frame always fits the underlay."""
-    return bool(ingress and tunnel and lower) and ingress <= tunnel and ingress + hdr_len <= lower
-
-
-def test_mtu_rule_model():
-    assert mtu_ok(1480, 1480, 1500, 20)
-    assert not mtu_ok(1500, 1480, 1500, 20)
-    assert mtu_ok(1460, 1460, 1500, 40)
-    assert not mtu_ok(1500, 1500, 1500, 40)
-    assert mtu_ok(1500, 1500, 1540, 40)
-    assert not mtu_ok(0, 1500, 1540, 40)
+def _mtu_rows():
     src = (FDO_DIR / "tests/fdo_test_tunnel.c").read_text()
-    rows = re.findall(r"\{\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(true|false)\s*\}", src)
-    assert len(rows) >= 5, "fdo_tnl_mtu_cases missing from fdo_test_tunnel.c"
-    for row in rows:
-        *nums, want = row
-        assert mtu_ok(*map(int, nums)) == (want == "true"), row
+    table = src[src.index("} fdo_tnl_mtu_cases[] = {"):]
+    rows = re.findall(r"\{\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(true|false)\s*\}",
+                      table[:table.index("};")])
+    assert len(rows) >= 10, "fdo_tnl_mtu_cases missing from fdo_test_tunnel.c"
+    return rows
+
+
+def test_mtu_rule_compiled(tmp_path):
+    """Run the module's own rule over the KUnit table. A frame above the port
+    MTU still reaches the hardware (B4), so the rule must use what the MAC
+    admits."""
+    source = (FDO_DIR / "fdo_tunnel.c").read_text()
+    rule = source[source.index("unsigned int fdo_tnl_rx_max_ip("):]
+    rule = rule[:rule.index("#ifdef FDO_KUNIT_EXPORTS")]
+    rows = ",".join("{%s,%s,%s,%s,%s}" % r for r in _mtu_rows())
+    prog = tmp_path / "mtu.c"
+    prog.write_text(
+        "#include <stdbool.h>\n#include <stdio.h>\n"
+        "#define ETH_DATA_LEN 1500\n#define VLAN_HLEN 4\n"
+        "#define max_t(t, a, b) ((t)(a) > (t)(b) ? (t)(a) : (t)(b))\n"
+        + rule +
+        "int main(void)\n{\n"
+        "\tstruct { unsigned int i, t, l, h; bool ok; } c[] = {" + rows + "};\n"
+        "\tint bad = 0;\n"
+        "\tfor (unsigned int n = 0; n < sizeof(c) / sizeof(c[0]); n++)\n"
+        "\t\tif (fdo_tnl_mtu_ok(c[n].i, c[n].t, c[n].l, c[n].h) != c[n].ok) {\n"
+        "\t\t\tprintf(\"row %u\\n\", n);\n\t\t\tbad = 1;\n\t\t}\n"
+        "\treturn bad;\n}\n")
+    exe = tmp_path / "mtu"
+    subprocess.run(["cc", "-Wall", "-Werror", "-o", exe, prog], check=True)
+    run = subprocess.run([exe], capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout
+
+
+def test_mtu_rule_matches_the_mac_limit():
+    """fdo_tnl_rx_max_ip() mirrors dpaa_apply_max_frame() in patch 0177."""
+    patch = next((ROOT / "kernel/common/patches/board").glob("0177-*.patch")).read_text()
+    assert ("mfl = max(mtu, ETH_DATA_LEN) + ETH_HLEN + ETH_FCS_LEN + 2 * VLAN_HLEN;"
+            in patch)
+    source = (FDO_DIR / "fdo_tunnel.c").read_text()
+    assert "max_t(unsigned int, mtu, ETH_DATA_LEN) + 2 * VLAN_HLEN" in source
 
 
 def test_tunnel_gate_preserves_w2_6_holds():

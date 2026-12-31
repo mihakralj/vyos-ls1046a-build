@@ -240,6 +240,9 @@ Forged cross-SA traffic   possible (A280)               closed, private VLAN tag
 - **Bound every queue that can hold a SEC output buffer**, the CPU's and a paused port's included. An empty pool stops every SA (A333, A335).
 - **An O/H port checks every frame from SEC, in both directions.** Its input queue has `A1` = 2 in context A (`0xa0000002` with the FQ override): the vendor's 210 microcode then drops and counts frames with a SEC error. Prove on the bench, with both fault cases, that our O/H setup does the same before a physical port is connected. SEC can still write the Ethernet header itself (`AOIPHO` = 14, 2 bytes of padding in the PDB), so this port may need no header rewrite.
 - **Program the outer MTU**, or full-size frames silently take the CPU path (0.07 instead of 2.54 Gbit/s).
+- **Known limitation: oversize inner IPv6 is lost without a Packet Too Big.** The outbound guard compares the LAN port MTU with the tunnel route MTU, but the MAC admits `max(port MTU, 1500) + 8` bytes of IP (patch `0177`). Measured on 6.18.70 with IPv6 in IPv6, LAN MTU 1400 and WAN MTU 1500: inner 1430 B left as a 1504 B packet, inner 1500 B was lost, and no ICMPv6 was sent.
+    - **When:** the LAN port MTU is at or below the tunnel route MTU (1426 in that test) and a host sends more than the LAN MTU. With a LAN MTU of 1500 these flows stay in software and are correct. Inner IPv4 is correct in hardware. Inner IPv4 over outer IPv6 uses the same guard and is not tested.
+    - **Not fixed:** a guard based on what the MAC admits would end this offload over a 1500 B WAN. It needs a host pass for oversize IPv6, which `F-262` does not give.
 
 **Where FDO can go further, in order of value:**
 
