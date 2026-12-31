@@ -57,6 +57,27 @@ int count;
 u64 sum_cookies;
 };
 
+/*
+ * A table resize restarts the walk (-EAGAIN), and the walker then sees entries
+ * again: count each flow once. Callbacks of fdo_flow_walk_resched() must cope.
+ */
+struct walk_seen_ctx {
+	unsigned long *seen;
+	int n, count, foreign;
+};
+
+static int walk_seen_cb(struct fdo_flow *f, void *arg)
+{
+	struct walk_seen_ctx *c = arg;
+	unsigned long i = f->cookie - 0x5000;
+
+	if (i >= c->n)
+		c->foreign++;
+	else if (!__test_and_set_bit(i, c->seen))
+		c->count++;
+	return 0;
+}
+
 static int walk_count_cb(struct fdo_flow *f, void *arg)
 {
 struct walk_count_ctx *c = arg;
@@ -330,12 +351,13 @@ static void fdo_flow_test_walk_resched(struct kunit *test)
 const int N = 3 * FDO_FLOW_WALK_CHUNK + 7;
 struct fdo_flow_table t;
 struct fdo_flow_key key;
-struct walk_count_ctx ctx;
+struct walk_seen_ctx ctx = { .n = N };
 struct mutex removal_lock;
-u64 expected_sum = 0;
 u32 hw_id = 0;
 int i;
 
+ctx.seen = kunit_kcalloc(test, BITS_TO_LONGS(N), sizeof(long), GFP_KERNEL);
+KUNIT_ASSERT_NOT_NULL(test, ctx.seen);
 mutex_init(&removal_lock);
 KUNIT_ASSERT_EQ(test, fdo_flow_table_create(&t, "kunit-resched"), 0);
 for (i = 0; i < N; i++) {
@@ -344,16 +366,14 @@ make_key_v4(&key, htonl(0x30000000 + i), htonl(0x40000000 + i),
 KUNIT_ASSERT_EQ(test,
 fdo_flow_insert(&t, 0x5000 + i, &key, i & 7, 0,
 FDO_HW_DIR_FWD, &hw_id), 0);
-expected_sum += 0x5000 + i;
 }
 
 mutex_lock(&removal_lock);
-ctx = (struct walk_count_ctx){ 0 };
-KUNIT_EXPECT_EQ(test, fdo_flow_walk_resched(&t, walk_count_cb, &ctx,
+KUNIT_EXPECT_EQ(test, fdo_flow_walk_resched(&t, walk_seen_cb, &ctx,
     &removal_lock), 0);
 mutex_unlock(&removal_lock);
 KUNIT_EXPECT_EQ(test, ctx.count, N);
-KUNIT_EXPECT_EQ(test, ctx.sum_cookies, expected_sum);
+KUNIT_EXPECT_EQ(test, ctx.foreign, 0);
 
 fdo_flow_flush(&t);
 rcu_barrier();
