@@ -3388,6 +3388,9 @@ if [ -f drivers/net/ethernet/freescale/fman/fman_pcd.c ]; then
     # F-362: heap-allocate fman_port_oh_test_cc_arm spec (5.4 KiB stack frame) + 5 FMan prototypes.
     python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_362.py" 2>&1
     python3 "${GITHUB_WORKSPACE}/tests/test_f362_fman_warnings.py" "$(pwd)" 2>&1
+    # F-363: rate-limit the QMan invalid-enqueue details a hardware drop rule raises per packet.
+    python3 "${GITHUB_WORKSPACE}/bin/kernel-fixups/F_363.py" 2>&1
+    python3 "${GITHUB_WORKSPACE}/tests/test_f363_qman_err_ratelimit.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-f332-miss-rss.py" "$(pwd)" 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fman-disarm.py" "$(pwd)" --only fman_disarm,fman_prepared_disarm,fman_workspace_disarm,fman_arm_table,fman_kg_arm_order 2>&1
     python3 "${GITHUB_WORKSPACE}/bin/test-fe-stats-lock.py" "$(pwd)" 2>&1

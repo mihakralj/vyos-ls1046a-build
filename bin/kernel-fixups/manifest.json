@@ -158,9 +158,10 @@
     "F_359.py": "include/net/netns/nftables.h, net/netfilter/nf_tables_api.c: nft.commits, a counter stored just before nft_commit_notify(), when rules, chain policies and interval sets are all in use. base_seq and gencursor move before that. Polled by wgfp_ruleset_poll() in wireguard/fastpath.c. Host check: tests/wireguard_fastpath_rx.py.",
     "F_360.py": "net/netfilter/nft_payload.c (T-FR-X3): accept 4-byte coalesced sport+dport payload loads at offset 0 in nft_payload_offload_tcp() and nft_payload_offload_udp() via FLOW_DISSECTOR_KEY_PORTS tp.ports so nft netdev ingress flags offload 5-tuple TCP/UDP drop rules offload cleanly. Host check: tests/test_f360_nft_payload_ports.py.",
     "F_361.py": "fman_pcd_hc.c (W4-3): add lab-only, default-off ehash_hc_sync_inject (0600) and ehash_hc_sync_injected (0444) inside fman_pcd_hc_ehash_sync() after the real INV0 barrier (and hc_sync_one if enabled) completes, returning -EIO without poisoning inv0_faulted so W4-3 R1 orphan readmission and ehash quarantine reclamation can be exercised safely on silicon. Host check: tests/test_f361_hc_sync_inject.py.",
-    "F_362.py": "fman_port.c, fman_pcd.h: heap-allocate struct fman_pcd_cc_hw_spec in fman_port_oh_test_cc_arm() (removing 5,408 B stack frame warning > 2,048 B limit) and declare 5 exported FMan PCD/KeyGen prototypes (fman_pcd_fe_set_port_v6, fman_pcd_fe_context_build, fman_pcd_port_recover, fman_pcd_kg_detach_cc, fman_pcd_kg_scheme_set_ekfc). Host check: tests/test_f362_fman_warnings.py."
+    "F_362.py": "fman_port.c, fman_pcd.h: heap-allocate struct fman_pcd_cc_hw_spec in fman_port_oh_test_cc_arm() (removing 5,408 B stack frame warning > 2,048 B limit) and declare 5 exported FMan PCD/KeyGen prototypes (fman_pcd_fe_set_port_v6, fman_pcd_fe_context_build, fman_pcd_port_recover, fman_pcd_kg_detach_cc, fman_pcd_kg_scheme_set_ekfc). Host check: tests/test_f362_fman_warnings.py.",
+    "F_363.py": "qman_ccsr.c: rate-limit the portal and FQID detail lines of qman_isr(), which a hardware drop rule raised twice per packet; ECC details stay unlimited"
   },
-  "count": 149,
+  "count": 150,
   "count_note": "Total *.py in bin/kernel-fixups/ (active + mutate.py helper). test-fixups.sh check[5] asserts this equals the file count on disk.",
   "dormant": {
     "F_132.py": "commented out in ci-setup-kernel.sh; M2_4_3.py frees the params pages",
