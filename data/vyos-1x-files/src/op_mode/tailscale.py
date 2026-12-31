@@ -17,6 +17,7 @@
 import getpass
 import subprocess
 import sys
+import time
 
 from tabulate import tabulate
 import vyos.opmode
@@ -95,7 +96,7 @@ def _format_offload(report):
         lines.append(f'Bound devs: {bound_devs}')
         stats_parts = [
             f'{k}={counters[k]}'
-            for k in ('sealed', 'p6_fwd', 'rx_stack', 'stopping')
+            for k in ('sealed', 'p6_fwd', 'punted', 'rx_stack', 'stopping')
             if k in counters
         ]
         if stats_parts:
@@ -139,13 +140,16 @@ def show_peers(raw: bool):
 
 def show_offload(raw: bool):
     settings, ethernet, vrfs, xfrm_cfg = _query_context()
-    summary = tailscale.summarize(tailscale.status())
+    status = tailscale.status()
+    summary = tailscale.summarize(status)
     report = tailscale.wgfp.inspect_offload(
         settings,
         status_summary=summary,
         ethernet_conf=ethernet,
         vrfs=vrfs,
         xfrm_active=xfrm_cfg,
+        path_reasons=tailscale.outer_path_reasons(status, ethernet),
+        sample=lambda: time.sleep(1),
     )
     return report if raw else _format_offload(report)
 

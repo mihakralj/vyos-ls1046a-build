@@ -56,6 +56,7 @@ SYS_NET = '/sys/class/net'
 KERNEL_LINK_ALIAS = 'vyos-tailscale'
 KERNEL_LINK_MTU = '1280'
 ACL_TABLE = 'ts_acl'
+BYPASS_MARK = '0x80000'  # tailscaled's own underlay traffic
 DEFAULT_CONTROL_URL = 'https://controlplane.tailscale.com'
 DEFAULTS = {'backend': 'userspace', 'interface': 'tailscale0', 'port': '41641'}
 BACKENDS = ('userspace', 'kernel')
@@ -522,6 +523,19 @@ def login(settings, key=None, run=_run, key_dir=KEY_DIR, interactive=subprocess.
 
 def _ips(values):
     return [str(value) for value in values or []]
+
+
+def outer_path_reasons(current, ethernet_conf, reason=None):
+    """Per direct peer, keyed by its first tailnet address: why its path stays in software."""
+    reason = reason or wgfp.outer_path_reason
+    out = {}
+    for peer in ((current or {}).get('Peer') or {}).values():
+        addresses = _ips(peer.get('TailscaleIPs'))
+        if addresses and peer.get('Online') and peer.get('CurAddr'):
+            why = reason(peer['CurAddr'], ethernet_conf, BYPASS_MARK)
+            if why:
+                out[addresses[0]] = why
+    return out
 
 
 def summarize(current):
