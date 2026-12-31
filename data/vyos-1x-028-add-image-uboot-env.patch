@@ -1,9 +1,9 @@
 diff --git a/src/op_mode/image_installer.py b/src/op_mode/image_installer.py
-index a6f5eae64..248e54bac 100755
+index 25ded594d..a49a356ae 100755
 --- a/src/op_mode/image_installer.py
 +++ b/src/op_mode/image_installer.py
-@@ -1496,8 +1496,6 @@ def add_image(image_path: str, vrf: str = None, username: str = '',
- 
+@@ -1540,8 +1540,6 @@
+         remove_items.clear()
          # add information about version
          grub.version_add(image_name, root_dir)
 -        if set_as_default:
@@ -11,10 +11,11 @@ index a6f5eae64..248e54bac 100755
  
          if Path(f'{target_config_dir}/config.boot').exists():
              cmdline_options = get_cli_kernel_options(
-@@ -1506,6 +1504,22 @@ def add_image(image_path: str, vrf: str = None, username: str = '',
+@@ -1549,6 +1547,22 @@
+             grub_util.update_kernel_cmdline_options(' '.join(cmdline_options),
                                                      root_dir=root_dir,
                                                      version=image_name)
- 
++
 +        if set_as_default:
 +            grub.set_default(image_name, root_dir)
 +            postinstall = Path('/usr/local/bin/vyos-postinstall')
@@ -30,7 +31,6 @@ index a6f5eae64..248e54bac 100755
 +                except Exception as e:
 +                    print(f'  [ERROR] QSPI : {type(e).__name__}: {e}; '
 +                          'verify U-Boot configuration before reboot')
-+
-     except OSError as e:
-         # if no space error, remove image dir and cleanup
-         if e.errno == ENOSPC:
+ 
+     except KeyboardInterrupt:
+         cleanup(mounts=[str(iso_path)], remove_items=remove_items)
