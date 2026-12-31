@@ -193,7 +193,7 @@ Images 2026.12.31-0238 on 6.18.70 and 7.4.0, cold boot, same result on both.
 - **B1:** not compared byte by byte. Hits on both families show that the predicted key matches.
 - **B2: pass.** Both families get a hardware hit, the outer lengths and the IPv4 checksum are correct, and MURAM used is unchanged.
 - **B3:** not run. Nothing in the driver sets bit 27.
-- **B4: fail with the rule based on the port MTU.** With the port MTU at 1400, inner packets above the tunnel limit left as 1501 B outer packets on a 1500 B link or were lost, and no ICMP was sent. The MTU rule above now refuses such flows; the board run of that change is open. Offload over a 1500 B underlay needs the `F-262` host pass on the post-insert header for 6in4, which is not proven; 4in6 has no host pass.
+- **B4: fail with the rule based on the port MTU.** With the port MTU at 1400, inner packets above the tunnel limit left as 1501 B outer packets on a 1500 B link or were lost, and no ICMP was sent. The MTU rule above fixes this. **Pass with it** on images 2026.12.31-0505 (6.18.70 and 7.4.0, cold boot): over a 1500 B underlay with the port MTU at 1400, both families stay in software with verdict `mtu`, and oversize packets get an ICMP reply. With an underlay MTU of 1600 and tunnel MTU 1508, both families are offloaded and 1500 B inner packets arrive. Offload over a 1500 B underlay needs the `F-262` host pass on the post-insert header for 6in4, which is not proven; 4in6 has no host pass.
 - **B5: pass.** Each change removed or republished the record within about 0.3 s, and the flow offloaded again afterwards.
 - **B6: pass.**
 
