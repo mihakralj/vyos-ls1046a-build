@@ -146,7 +146,7 @@ def test_readback_compares_numeric_port_id(tmp_path, port, armed):
 
 
 @pytest.mark.parametrize("armed", [
-    "", "unknown", "0x10,0x11", "0x1g", "0x00", "0x07", "0x28", "(none) 0x10",
+    "", "unknown", "0x10,0x11", "0x1g", "0x00", "0x01", "0x28", "(none) 0x10",
     "0x10\nArmed ports: 0x11",
 ])
 def test_invalid_arm_list_does_not_confirm_disengage(tmp_path, armed):
@@ -158,7 +158,7 @@ def test_invalid_arm_list_does_not_confirm_disengage(tmp_path, armed):
     assert calls == ["ynl:disengage"]
 
 
-@pytest.mark.parametrize("armed", ["0x10", "0x20", "0x27"])
+@pytest.mark.parametrize("armed", ["0x02", "0x05 0x09 0x10", "0x07", "0x10", "0x20", "0x27"])
 def test_other_armed_port_does_not_block_numeric_id(tmp_path, armed):
     result, calls = run_disengage(tmp_path, armed=armed,
                                   fail="stays-armed", port="17")
