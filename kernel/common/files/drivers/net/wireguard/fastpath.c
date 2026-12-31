@@ -1293,8 +1293,30 @@ struct wgfp_pst {
 	struct wgfp_rx_cnt __percpu *rx_pend;	/* P6 bytes not yet in peer->rx_bytes */
 	int last_rx_egress;		/* P6 speculative TX slot egress hint */
 	int last_rx_ifindex;		/* P6 speculative TX slot ifindex hint */
+	u8 tmpl_miss;			/* refreshes in a row without a template */
 	bool stopping;
 };
+
+/* Refreshes (one a second) without a template before installed transmit records
+ * are withdrawn: a neighbour or route may be missing for a moment. */
+#define WGFP_TMPL_MISS_MAX	3
+
+/* Refresh worker, after it swapped pst->tmpl. */
+static void wgfp_tmpl_account(struct wgfp_pst *pst, bool usable)
+{
+	if (usable)
+		WRITE_ONCE(pst->tmpl_miss, 0);
+	else if (pst->tmpl_miss < WGFP_TMPL_MISS_MAX)
+		WRITE_ONCE(pst->tmpl_miss, pst->tmpl_miss + 1);
+}
+
+/* The peer's outer path cannot carry the fast path (no DPAA egress, no offload
+ * for the family, NAT, a soft hook).  Its records would only take every packet
+ * through a sink and back to the stack. */
+static bool wgfp_no_outer_path(const struct wgfp_pst *pst)
+{
+	return READ_ONCE(pst->tmpl_miss) >= WGFP_TMPL_MISS_MAX;
+}
 
 /* P6 receive statistics.  Upstream update_rx_stats() adds every packet to
  * peer->rx_bytes, one cache line that all four CPUs write in spread mode
@@ -1966,6 +1988,7 @@ static void wgfp_pst_refresh(struct work_struct *w)
 	}
 	old = rcu_replace_pointer(pst->tmpl, t,
 				  lockdep_is_held(&wgfp_flows_lock));
+	wgfp_tmpl_account(pst, t != NULL);
 	spin_unlock_bh(&wgfp_flows_lock);
 	if (old)
 		kfree_rcu(old, rcu);
@@ -3771,7 +3794,8 @@ static struct wgfp_pst *wgfp_pst_get_locked(struct wg_peer *peer,
  * wg_fastpath_learn().  An inner IPv4 TCP/UDP flow of a bound device that
  * arrived on a DPAA port, whose conntrack entry is established, not NAT'ed,
  * not related to a master and has no helper, is tracked from that packet on;
- * after WGFP_ADMIT slow-path packets it gets an FMan record (installed by a
+ * after WGFP_ADMIT slow-path packets, and once its peer has a transmit
+ * template, it gets an FMan record (installed by a
  * worker; the record API sleeps) that steers its later frames on that port
  * straight to a sink (round-robin), where wgfp_peer_frame() seals them.  Mice
  * (an iperf3 control connection, DNS) never take a record or a sink.  Only
@@ -3869,7 +3893,8 @@ void wg_fastpath_learn(struct wg_peer *peer, struct sk_buff *skb)
 				fl->del = true;
 				queue_work(wgfp_wq(), &wgfp_flow_work);
 			}
-		} else if (fl->state == WGFP_LEARNING && ++fl->pkts >= WGFP_ADMIT) {
+		} else if (fl->state == WGFP_LEARNING && ++fl->pkts >= WGFP_ADMIT &&
+			   rcu_access_pointer(fl->pst->tmpl)) {
 			fl->pkts = 0;
 			fl->state = WGFP_PENDING;
 			queue_work(wgfp_wq(), &wgfp_flow_work);
@@ -4513,6 +4538,10 @@ static bool wgfp_age_run_chunk(struct wgfp_age_job *job, unsigned int n,
 				fl->del = true;
 				kick = true;
 				atomic64_inc(&wgfp_aip_withdraws);
+			} else if (wgfp_no_outer_path(pst)) {
+				fl->del = true;
+				kick = true;
+				atomic64_inc(&wgfp_decline_withdraws);
 			} else if (err || pkts == fl->pkts) {
 				if (++fl->idle >= WGFP_AGE_IDLE) {
 					fl->del = true;

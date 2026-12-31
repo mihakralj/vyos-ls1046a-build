@@ -54,6 +54,7 @@ struct net_device {
 	int reg_state, references, netns;
 	unsigned short type;
 	struct rtnl_link_ops *rtnl_link_ops;
+	int ifindex;
 };
 static bool wgfp_ingress_mtu_ok(const struct net_device *dev) { (void)dev; return true; }
 static int wgfp_port_quiesce(void *priv, struct net_device *dev) { (void)priv; (void)dev; return 0; }
@@ -205,6 +206,10 @@ static void unregister_netdevice_notifier(int *nb)
 }
 static void synchronize_rcu(void) {}
 static int wgfp_flows_flush(void) { return flow_flush_error; }
+static int wgfp_flows_lock;
+static void spin_lock_bh(int *lock) { assert(!*lock); *lock = 1; }
+static void spin_unlock_bh(int *lock) { assert(*lock); *lock = 0; }
+static void wgfp_bind_clear_min_obs_locked(int ifindex) { (void)ifindex; assert(wgfp_flows_lock); }
 static void wgfp_psts_reap(bool all) {}
 static void wgfp_rflows_reap(bool all) {}
 static void wgfp_nf_register(void) {}
