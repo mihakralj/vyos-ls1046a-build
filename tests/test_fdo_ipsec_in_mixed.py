@@ -10,9 +10,9 @@ pytestmark = pytest.mark.host
 XFRM = Path(__file__).resolve().parents[1] / "kernel/fdo/oot-modules/fdo/fdo_xfrm.c"
 
 
-def test_mixed_inbound_sas_are_opt_in():
+def test_mixed_inbound_sas_are_steered_by_default():
     src = XFRM.read_text()
-    assert "static bool fdo_ipsec_in_mixed;" in src
+    assert "static bool fdo_ipsec_in_mixed = true;" in src
     assert "module_param_named(ipsec_in_mixed, fdo_ipsec_in_mixed, bool, 0444);" in src
     assert "if (x->if_id || (mixed && !fdo_ipsec_in_mixed))" in src
 

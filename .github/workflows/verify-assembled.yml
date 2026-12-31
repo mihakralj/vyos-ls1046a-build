@@ -417,6 +417,7 @@ jobs:
             tests/test_f357_natpt.py tests/test_f358_tunnel_insert.py tests/test_f359_nft_commits.py \
             tests/ipsec_substrate.py tests/test_ipsec_p2g_vti_pcpu.py tests/test_fdo_ipsec_mtu.py tests/test_fdo_ipsec_in_mixed.py tests/test_fdo_ipsec_in_mtu.py \
             tests/test_build_git_signing.py tests/test_bench_script_defaults.py \
+            tests/test_ipsec_replay_window_default.py \
             tests/test_release_stamp.py
           "$python" -m coverage run -m pytest -c /dev/null --rootdir="$PWD" \
             --noconftest -p no:cacheprovider -o "pythonpath=$PWD/data/vyos-1x-files/python" \

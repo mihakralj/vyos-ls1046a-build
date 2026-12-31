@@ -1,0 +1,88 @@
+From: Miha Kralj <miha.kralj@outlook.com>
+Subject: [PATCH] ipsec: raise the default replay window from 32 to 128
+
+A peer that encrypts on several CPUs sends packets more than 32 out of order,
+and the anti-replay check drops them. Four 500 Mbit/s TCP streams in one
+tunnel reached 1.3 Gbit/s with a window of 32 and 2.0 Gbit/s with 128. 128 is
+the largest window the SEC supports; a larger one keeps the tunnel in software.
+Applies to connections without a "replay-window" of their own.
+
+diff --git a/interface-definitions/include/ipsec/replay-window.xml.i b/interface-definitions/include/ipsec/replay-window.xml.i
+index f35ed550a..a1e708d0a 100644
+--- a/interface-definitions/include/ipsec/replay-window.xml.i
++++ b/interface-definitions/include/ipsec/replay-window.xml.i
+@@ -14,6 +14,6 @@
+         <validator name="numeric" argument="--range 0-2040"/>
+       </constraint>
+     </properties>
+-    <defaultValue>32</defaultValue>
++    <defaultValue>128</defaultValue>
+   </leafNode>
+   <!-- include end -->
+diff --git a/smoketest/scripts/cli/test_vpn_ipsec.py b/smoketest/scripts/cli/test_vpn_ipsec.py
+index c4dd6b4d3..d71662e51 100755
+--- a/smoketest/scripts/cli/test_vpn_ipsec.py
++++ b/smoketest/scripts/cli/test_vpn_ipsec.py
+@@ -288,7 +288,7 @@ class TestVPNIPsec(VyOSUnitTestSHIM.TestCase):
+             f'remote_ts = 10.2.0.0/16',
+             f'priority = {priority}',
+             f'mode = tunnel',
+-            f'replay_window = 32',
++            f'replay_window = 128',
+             'unique = never',
+         ]
+         for line in swanctl_conf_lines:
+@@ -583,7 +583,7 @@ class TestVPNIPsec(VyOSUnitTestSHIM.TestCase):
+             f'ipcomp = yes',
+             f'hw_offload = auto',
+             f'start_action = none',
+-            f'replay_window = 32',
++            f'replay_window = 128',
+             f'if_id_in = {if_id}', # will be 11 for vti10 - shifted by one
+             f'if_id_out = {if_id}',
+             f'updown = "/etc/ipsec.d/vti-up-down {vti}"'
+@@ -659,7 +659,7 @@ class TestVPNIPsec(VyOSUnitTestSHIM.TestCase):
+             f'remote_ts = 192.0.2.1/32,192.0.2.3/32',
+             f'ipcomp = yes',
+             f'start_action = none',
+-            f'replay_window = 32',
++            f'replay_window = 128',
+             f'if_id_in = {if_id}', # will be 11 for vti10 - shifted by one
+             f'if_id_out = {if_id}',
+             f'updown = "/etc/ipsec.d/vti-up-down {vti}"'
+@@ -801,7 +801,7 @@ class TestVPNIPsec(VyOSUnitTestSHIM.TestCase):
+             f'local_ts = 172.16.10.0/24',
+             f'remote_ts = 172.17.10.0/24',
+             f'mode = tunnel',
+-            f'replay_window = 32',
++            f'replay_window = 128',
+         ]
+         for line in swanctl_conf_lines:
+             self.assertIn(line, swanctl_conf)
+@@ -1395,7 +1395,7 @@ class TestVPNIPsec(VyOSUnitTestSHIM.TestCase):
+             f'esp_proposals = aes256-sha512-noesn,aes256-sha512,aes256-sha384-noesn,aes256-sha384,aes256-sha256-noesn,aes256-sha256,aes256-sha1-noesn,aes256-sha1,aes128gcm128-sha256-noesn,aes128gcm128-sha256',
+             f'life_time = {eap_lifetime}s',
+             f'dpd_action = clear',
+-            f'replay_window = 32',
++            f'replay_window = 128',
+             f'inactivity = 28800',
+             f'local_ts = 0.0.0.0/0,::/0',
+         ]
+@@ -1954,7 +1954,7 @@ class TestVPNIPsec(VyOSUnitTestSHIM.TestCase):
+             f'esp_proposals = aes256-sha512-noesn,aes256-sha512,aes256-sha384-noesn,aes256-sha384,aes256-sha256-noesn,aes256-sha256,aes256-sha1-noesn,aes256-sha1,aes128gcm128-sha256-noesn,aes128gcm128-sha256',
+             f'life_time = {eap_lifetime}s',
+             f'dpd_action = clear',
+-            f'replay_window = 32',
++            f'replay_window = 128',
+             f'inactivity = 28800',
+             f'local_ts = 0.0.0.0/0,::/0',
+         ]
+@@ -2090,7 +2090,7 @@ class TestVPNIPsec(VyOSUnitTestSHIM.TestCase):
+             f'esp_proposals = aes256-sha512-noesn,aes256-sha512,aes256-sha384-noesn,aes256-sha384,aes256-sha256-noesn,aes256-sha256,aes256-sha1-noesn,aes256-sha1,aes128gcm128-sha256-noesn,aes128gcm128-sha256',
+             f'life_time = {eap_lifetime}s',
+             f'dpd_action = clear',
+-            f'replay_window = 32',
++            f'replay_window = 128',
+             f'if_id_in = {if_id}', # will be 11 for vti10 - shifted by one
+             f'if_id_out = {if_id}',
+             f'inactivity = 28800',

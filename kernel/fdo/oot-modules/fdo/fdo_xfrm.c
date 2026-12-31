@@ -488,13 +488,12 @@ MODULE_PARM_DESC(ipsec_vti, "With ipsec_steer: outbound flows through XFRM inter
 
 /*
  * strongSwan marks its tunnel SAs af-unspec: one SA carries IPv4 and IPv6. The
- * SEC then has to write the EtherType per packet (SEC RM 9.1.9.1), which no
- * board has proven yet. Off: such SAs are not steered inbound. Read when an SA
- * is installed.
+ * SEC then writes the EtherType per packet (SEC RM 9.1.9.1). Off: such SAs are
+ * not steered inbound. Read when an SA is installed.
  */
-static bool fdo_ipsec_in_mixed;
+static bool fdo_ipsec_in_mixed = true;
 module_param_named(ipsec_in_mixed, fdo_ipsec_in_mixed, bool, 0444);
-MODULE_PARM_DESC(ipsec_in_mixed, "With ipsec_steer: inbound SAs for both IP versions (strongSwan) bypass the CPUs (default: false)");
+MODULE_PARM_DESC(ipsec_in_mixed, "With ipsec_steer: inbound SAs for both IP versions (strongSwan) bypass the CPUs (default: true)");
 
 /* Stays 0 if the SEC writes the EtherType. */
 static unsigned long fdo_ipsec_in_relabelled;
