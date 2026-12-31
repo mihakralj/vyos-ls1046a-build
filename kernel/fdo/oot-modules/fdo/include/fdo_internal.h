@@ -1476,6 +1476,7 @@ bool fdo_xfrm_id_live(u64 id);
 bool fdo_xfrm_in_id_live(u64 id);
 bool fdo_xfrm_out_is_v6(u64 id);
 unsigned int fdo_xfrm_out_max_in_mtu(u64 id);
+unsigned int fdo_xfrm_in_max_ip(u64 id, unsigned int mtu);
 int  fdo_xfrm_in_flow_check(u64 id, u16 tag, u64 policy_epoch);
 int  fdo_xfrm_flow_fqid(u64 id, u8 in_port, u32 *fqid);
 int  fdo_xfrm_port_quiesce(u8 hw_port_id);

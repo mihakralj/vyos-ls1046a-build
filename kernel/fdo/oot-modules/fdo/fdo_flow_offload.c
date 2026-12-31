@@ -7694,11 +7694,14 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 					 * flow into a 1500 LAN needs no check. */
 					if (key.vlan_edit_flags & FDO_VLANF_PPPOE_STRIP)
 						in_mtu -= PPPOE_SES_HLEN;
-					if (key.in_xfrm_id && emtu && emtu < in_mtu) {
+					if (key.in_xfrm_id && emtu &&
+					    (emtu < in_mtu ||
+					     emtu < fdo_xfrm_in_max_ip(key.in_xfrm_id, in_mtu))) {
 						/* O/H 0x05 PREEMPTIVE_CHECKS (05) punts
 						 * DF=1 oversize to fmbm_oefqid (drop);
 						 * keep MTU-constrained inbound flows in SW
-						 * so Linux generates ICMP Frag-Needed. */
+						 * so Linux generates ICMP Frag-Needed. The
+						 * MAC takes 1508 B at any smaller WAN MTU. */
 						if (true_iif_dev)
 							dev_put(true_iif_dev);
 						fdo_fallback_inc(FDO_FALLBACK_UNSUPPORTED_ACTION);

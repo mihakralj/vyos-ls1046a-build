@@ -1429,6 +1429,24 @@ unsigned int fdo_xfrm_out_max_in_mtu(u64 id)
 	return mtu;
 }
 
+/*
+ * The largest packet inbound SA @id can deliver from a port with MTU @mtu: what
+ * the MAC admits, less the smallest ESP overhead. esp_oh counts the longest
+ * padding, up to 15 bytes more than the shortest. U32_MAX if the SA is gone.
+ */
+unsigned int fdo_xfrm_in_max_ip(u64 id, unsigned int mtu)
+{
+	unsigned int max_ip = U32_MAX;
+	struct fdo_xfrm_sa *sa;
+
+	spin_lock_bh(&fdo_xfrm_lock);
+	sa = fdo_xfrm_find(id);
+	if (sa)
+		max_ip = fdo_tnl_rx_max_ip(mtu) - (sa->esp_oh - 15U);
+	spin_unlock_bh(&fdo_xfrm_lock);
+	return max_ip;
+}
+
 /* Re-validate inbound SA, tag, and FWD policy epoch under fdo_flow_lifecycle_lock. */
 int fdo_xfrm_in_flow_check(u64 id, u16 tag, u64 policy_epoch)
 {
