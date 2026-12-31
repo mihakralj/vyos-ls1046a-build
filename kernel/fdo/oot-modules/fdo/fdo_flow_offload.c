@@ -7720,7 +7720,9 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 						 * ESP (+ optional 8B NAT-T UDP) encap. For outer
 						 * IPv6 (RFC 8200: no post-SEC frag) or inner
 						 * IPv6 (210.10.1 05 drops oversize instead of
-						 * PTB), also keep LAN MTU <= emtu in SW. */
+						 * PTB), offload only if no packet the LAN
+						 * MAC admits exceeds emtu: it takes 1508 B
+						 * at any smaller port MTU. */
 						const struct net_device *phys_in =
 							is_vlan_dev(bind_dev) ?
 							vlan_dev_real_dev(bind_dev) : bind_dev;
@@ -7733,7 +7735,7 @@ static int fdo_flow_offload_replace(struct net_device *ingress_dev,
 						    log_mtu > max_in_mtu ||
 						    phys_mtu > max_in_mtu ||
 						    ((nh_v6 || is_v6) &&
-						     (log_mtu > emtu || phys_mtu > emtu)) ||
+						     fdo_tnl_rx_max_ip(max(log_mtu, phys_mtu)) > emtu) ||
 						    emtu < FDO_IPSEC_MIN_MTU ||
 						    emtu == 0xffff) {
 							if (true_iif_dev)
