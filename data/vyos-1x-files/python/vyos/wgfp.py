@@ -616,6 +616,10 @@ def inspect_offload(settings, status_summary=None, ethernet_conf=None, vrfs=(),
                 active_state = 'software (punting)'
                 holdoffs.append('fast-path packets are returned to software; check the outer path of each peer')
             counters = latest
+        active, templates = (counters.get(key) for key in ('peers', 'tmpl'))
+        if active and templates is not None and templates < active:
+            holdoffs.append(f'{active - templates} of {active} active WireGuard peers have no usable '
+                            'transmit path; packets to them are sent in software')
     elif any_direct_online:
         active_state = 'software (outer path)'
     else:
