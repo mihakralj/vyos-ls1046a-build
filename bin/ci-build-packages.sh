@@ -54,15 +54,17 @@ for package in $packages; do
   # sudo -E bash).
   if [ "$package" == "linux-kernel" ] && [ -z "${ASK_KERNEL_TAG:-}" ]; then
     CACHE="${HOME:-/home/vyos}/kernel-git-cache/linux"
-    if [ -d "$CACHE" ] && ! mountpoint -q "$CACHE"; then
+    if [ "${KERNEL_CACHE_TMPFS:-1}" = "1" ] && [ -d "$CACHE" ] && ! mountpoint -q "$CACHE"; then
       mv "$CACHE" "${CACHE}.disk"
       mkdir -p "$CACHE"
       mount -t tmpfs -o size=28G,mode=755 tmpfs "$CACHE"
       cp -a "${CACHE}.disk/." "$CACHE/"
       rm -rf "${CACHE}.disk"
       echo "### Mounted tmpfs (28G) on $CACHE (kernel git cache + build tree)"
-    elif [ -d "$CACHE" ]; then
+    elif mountpoint -q "$CACHE"; then
       echo "### tmpfs already mounted on $CACHE"
+    elif [ -d "$CACHE" ]; then
+      echo "### Using disk-backed kernel cache at $CACHE"
     fi
     df -h "$CACHE" 2>/dev/null || true
 

@@ -176,6 +176,10 @@ jobs:
           chown vyos:vyos /home/vyos
           install -d -o vyos -g vyos /home/vyos/.cache /home/vyos/.local
           echo 'HOME=/home/vyos' >> "$GITHUB_ENV"
+          echo 'KERNEL_CACHE_TMPFS=0' >> "$GITHUB_ENV"
+          for repo in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/vyos-build" /home/vyos/kernel-git-cache/linux; do
+            git config --system --add safe.directory "$repo"
+          done
           # The persistent checkout may have hooks from Ubuntu's newer Git LFS.
           if [[ -d "$GITHUB_WORKSPACE/.git" ]]; then
             git -c safe.directory="$GITHUB_WORKSPACE" -C "$GITHUB_WORKSPACE" lfs update --force
