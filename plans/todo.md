@@ -18,6 +18,7 @@
 4. **W1-8 (Parity P4) and IPsec §2g VTI steering**
    - Outbound VTI (`fdo.ipsec_vti`, default off) is board-proven on both channels with manual keys: IPv4 UDP and TCP, rekey without loss, no cleartext after SA removal. Still open: a VTI set up through VyOS (strongSwan) and NAT-T.
    - Inbound VTI steering is not written.
+   - **Defect, open:** inbound steering never engages for a tunnel configured through VyOS (policy or VTI), because strongSwan marks its SAs `af-unspec`. The CPUs forward the inbound direction; nothing is lost. Needs a design decision (`plans/FDO-IPSEC-OFFLOAD-PLAN.md`).
    - `specs/w1-8-esp-transport-spec.md` refuses IPv4 options/IPv6 extension headers until DPOVRD per-frame header-length PDBs (K2) are built.
    - Outbound IPsec with inner or outer IPv6 stays in software unless the tunnel route MTU covers what the LAN MAC admits, so oversize packets get a Packet Too Big (`plans/FDO-IPSEC-OFFLOAD-PLAN.md`). Board check open. Offload over a 1500 B WAN needs a host pass for oversize IPv6. The inbound path is not tested.
 
@@ -80,7 +81,8 @@ Some remaining items are implemented but still need the stated build, host, or c
    - Passed on `2026.12.31-0505` (both routers): F-359 (accelerated WireGuard peer stops within 0.6 s of an INPUT address-group block and recovers on unblock); Tailscale kernel backend with a bench Headscale: `ts_acl` closed before login, grant revocation under TCP/UDP load (IPv4/IPv6 in software, forwarded IPv4 with WGFP), daemon `SIGKILL` and node deletion on `trixie`.
    - Tailscale still open: IPv6 with WGFP, SNAT on the enforcing router with fast receive, relay to direct changes with WGFP, failed policy updates, MagicDNS/PeerAPI, MTU steps, Tailscale SaaS, T-OA-D4.
    - Tailscale finding: a peer reachable on several ports can select the management port. `show vpn tailscale offload` then still says `eligible-direct` while every packet is punted to software. Fixed (`cae31709`, `6f6260a2`) and passed on both routers, images `2026.12.31-0636-rolling` and `2026.12.31-0622-trixie`, cold boot: the status names the real outer port, WGFP installs no record for a peer without a usable outer path and withdraws existing ones (4 of 4, punting ended within about 5 s), and grant revocation under WGFP still passes.
-   - Fixed in code, board check open: `fdo_tc_qdisc_is_soft()` never saw a filter on a port's clsact egress hook, so offloaded flows bypassed it (seen on both kernels; WGFP measured, other offloaded flows use the same check).
+   - Fixed in code, board check open: `fdo_tc_qdisc_is_soft()` never saw a filter on a port's clsact egress hook, so offloaded flows bypassed it. Measured on both kernels: a filter saw none of about 1600 routed packets.
+   - VyOS strongSwan tunnel between the routers: policy mode and forced NAT-T pass on both. VTI failed on `trixie`, because Debian 13 restricts the strongSwan service and the up/down hook crashed. Fixed in code (`vyos-1x-068`, `strongswan.service.d`), proven on the board by hand, image check open.
    - By design: WGFP receive stays in software for flows that are source-NATed on egress, which includes Tailscale's default subnet-route NAT.
 2. **Default-off silicon gates, one at a time from a cold boot**
    - W3-7 F-352 → W1-8 → W3-5 → W4-2/W4-3 (with F-361) → T-FR-X2/X3.
