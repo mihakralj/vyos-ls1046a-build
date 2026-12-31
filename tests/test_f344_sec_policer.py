@@ -297,7 +297,8 @@ def check_headers_and_sources(root: Path) -> None:
     pcd = _read(root, "drivers/net/ethernet/freescale/fman/fman_pcd.c")
     assert ".sec_plcr_pp_no = action->sec_plcr_pp_no," in pcd
     assert ".sec_police = action->sec_police," in pcd
-    assert "action->sec_police) ? &_vlan : NULL," in pcd
+    # Later fixups add conditions after sec_police.
+    assert re.search(r"action->sec_police(?: \|\|\s+action->\w+)*\) \? &_vlan : NULL,", pcd)
     assert "op_mask |= 0x04;" in pcd
     assert "r[pre_off + 3] = vlan->sec_plcr_pp_no;" in pcd
 
@@ -667,6 +668,9 @@ typedef uint32_t __be32;
 #define ALIGN(x, a) (((x) + ((a) - 1)) & ~((a) - 1))
 #define FMAN_PCD_FE_ROUTED_KEY_SIZE 48
 #define FMAN_EHASH_FLOW_KEY_OFF 16
+#define FMAN_EHASH_FLOW_KEY_MAX 56
+#define FMAN_EHASH_REC_PKT_COUNT_OFF 256
+#define FMAN_PCD_NATPT_TMPL_MAX 40
 #define FMAN_PCD_VLANF_POP (1u << 0)
 #define FMAN_PCD_VLANF_PUSH (1u << 1)
 #define FMAN_PCD_VLANF_PPPOE_STRIP (1u << 2)
@@ -684,8 +688,13 @@ struct fman_ehash_strip_l2_hdrs {{ u8 raw[8]; }};
 struct pcd_s {{ u32 fe_frag_off; }};
 struct tbl_s {{ struct pcd_s *pcd; }};
 struct nat_s {{ u8 flags; }};
-struct vlan_s {{ u8 flags; u16 egress_mtu; bool dscp_fq_map; bool sec_police; u8 sec_plcr_pp_no; }};
+struct vlan_s {{ u8 flags; u16 egress_mtu; bool dscp_fq_map; bool sec_police; u8 sec_plcr_pp_no;
+    u8 natpt_dir; u8 tnl_type; u8 tnl_hdr_len;
+    u16 push_tpid2; bool dscp_pcp_map; }};
 
+/* NAT-PT and tunnel records (F-357, F-358) are not exercised here. */
+static bool fman_pcd_natpt_check(const struct vlan_s *v, u16 e) {{ (void)v; (void)e; return true; }}
+static const u8 key_size = 48;
 static int fman_pcd_frag_pool_bpid(struct pcd_s *p) {{ (void)p; return 6; }}
 
 static int run_emit(struct tbl_s *t, const u8 *l2_dst, const u8 *l2_src, u16 eth_type,
