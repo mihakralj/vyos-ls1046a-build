@@ -242,6 +242,7 @@ Forged cross-SA traffic   possible (A280)               closed, private VLAN tag
 - **Program the outer MTU**, or full-size frames silently take the CPU path (0.07 instead of 2.54 Gbit/s).
 - **IPv6 is offloaded outbound only where no packet can be oversize.** With inner or outer IPv6 a flow is refused unless the tunnel route MTU covers what the LAN port's MAC admits, `max(port MTU, 1500) + 8` bytes of IP (patch `0177`). Over a 1500 B WAN these flows therefore stay in software, at any LAN MTU.
     - **Why:** the hardware path drops an oversize IPv6 packet without a Packet Too Big. Measured on 6.18.70 with IPv6 in IPv6, LAN MTU 1400 and WAN MTU 1500, when the guard still compared the LAN port MTU: inner 1430 B left as a 1504 B packet, inner 1500 B was lost, and no ICMPv6 was sent.
+    - Measured again on both kernels with the old guard, LAN MTU 1400, 20 packets of 1500 B: IPv6 in IPv6 lost all of them without a Packet Too Big, and so did IPv4 in IPv6 with DF clear. IPv4 in IPv6 with DF set got its ICMP error, and IPv4 in IPv4 was correct.
     - **To offload them over a 1500 B WAN:** a host pass for oversize IPv6, which `F-262` does not give. Inner IPv4 over outer IPv4 is correct in hardware and not affected.
 
 **Where FDO can go further, in order of value:**
@@ -251,7 +252,7 @@ Forged cross-SA traffic   possible (A280)               closed, private VLAN tag
     - **Cost when off:** one extra SA lookup per direction when a TCP or UDP flow through the interface is set up.
     - **Cost when on:** these flows skip the interface, in software as well: its TX counters, its qdisc and captures on it miss them.
     - **Not covered:** protocols other than TCP and UDP, flows with source NAT into the interface, an inner family other than the SA's (IPv6 in an IPv4 tunnel), `collect_md` interfaces. They go through the interface as before, and so does a flow that was running while there was no SA, until it ends or its route changes.
-    - **Inbound** stays on the CPUs: `fdo_steer_in_prepare()` refuses an SA with an `if_id`.
+    - **Inbound** stays on the CPUs: `fdo_steer_in_prepare()` refuses an SA with an `if_id`. It also refuses `XFRM_STATE_AF_UNSPEC`, which strongSwan sets on every tunnel-mode SA it installs. No tunnel configured through VyOS is therefore steered inbound (`inbound SA ... is not steered (-95)`, both kernels); outbound is. The refusal is deliberate: a decrypted IPv6 packet would carry the IPv4 EtherType. Lifting it needs a way to restrict such an SA to one inner family.
     - **Test:** `tests/flowtable-tunnel-e2e/run.sh <kernel> <build> vti`.
 2. **More than one SA per tunnel (RFC 9611).** strongSwan 6.1.0 (`per_cpu_sas`) and the kernel (`XFRMA_SA_PCPU`) support it. With flows spread over three SAs, one tunnel could use all three DECOs: up to about 8 Gbit/s one way, or 4.2 each way, in place of 2.8. The peer must support it, and a single flow stays at one SA's rate. Children with separate subnets do the same with any peer.
 3. **A bound per SA** in place of one for all, so that one flooded tunnel does not get the others' frames refused. Many SAs together then need a limit too.
