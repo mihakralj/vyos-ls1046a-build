@@ -5,8 +5,8 @@
 # aarch64 (32 cores, 125 GB RAM), so kernel builds are MUCH faster than
 # the LXC 200 cross-compile path (~30 s incremental, ~2–3 min full,
 # vs. ~2 min / ~8 min on LXC 200). The board's U-Boot still TFTPs/HTTPs
-# from 192.168.1.137 (LXC 200), so after each build we rsync artefacts
-# to admin@192.168.1.137:/srv/tftp/ via passwordless sudo.
+# from the relay (LXC 200), so after each build we rsync artefacts
+# to $LXC200_HOST:/srv/tftp/ via passwordless sudo.
 #
 # All build steps reuse the EXACT CI scripts under bin/ci-*.sh and
 # kernel/common/scripts/stage-kernel.sh — no forked build logic.
@@ -28,7 +28,7 @@
 #   help                This message.
 #
 # Environment:
-#   LXC200_HOST         SSH target for TFTP server (default: admin@192.168.1.137)
+#   LXC200_HOST         SSH target for TFTP server (user@host; required to push)
 #   TFTP_DIR_REMOTE     Path on LXC 200             (default: /srv/tftp)
 #   USE_CCACHE          1 to wire ccache (default: 1 if /usr/bin/ccache exists)
 #   JOBS                make -j N                   (default: nproc)
@@ -39,6 +39,10 @@
 #                       plain-HTTP relay is an explicit local opt-in; set its
 #                       URL from .agents/local.md.
 #
+# Bench values may be set in .agents/local.env (gitignored), with lines like
+#   : "${LXC200_HOST:=user@host}"
+# so that the environment still wins.
+#
 # Local staging area: $REPO_ROOT/work/dev-tftp/  (rsync source).
 
 set -euo pipefail
@@ -47,7 +51,11 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 # ── Defaults ──────────────────────────────────────────────────────────
-LXC200_HOST="${LXC200_HOST:-admin@192.168.1.137}"
+if [[ -r .agents/local.env ]]; then
+    # shellcheck source=/dev/null
+    source .agents/local.env
+fi
+LXC200_HOST="${LXC200_HOST:-}"
 TFTP_DIR_REMOTE="${TFTP_DIR_REMOTE:-/srv/tftp}"
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/admin_key}"
 ISO_RELAY_URL="${ISO_RELAY_URL:-https://${LXC200_HOST#*@}/iso}"
@@ -126,9 +134,10 @@ rsync_lxc() {
 }
 
 check_lxc_reachable() {
+    [[ -n "$LXC200_HOST" ]] || die "LXC200_HOST is not set (environment or .agents/local.env)."
     if ! ssh -o ConnectTimeout=5 "${SSH_OPTS[@]}" "$LXC200_HOST" true 2>/dev/null; then
         die "Cannot reach LXC 200 at $LXC200_HOST (key=$SSH_KEY). \
-Check that the VM has LAN/Tailscale connectivity to 192.168.1.137 and that \
+Check that the VM has LAN/Tailscale connectivity to it and that \
 $SSH_KEY is authorised on the LXC."
     fi
 }

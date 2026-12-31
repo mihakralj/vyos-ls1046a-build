@@ -30,9 +30,10 @@
 #   vlan-offload-standard-test.sh run [lane] [-P N] [-T SEC]
 #   vlan-offload-standard-test.sh all [-P N] [-T SEC]
 #
-# Env overrides (defaults match tonight's .135 -> .185 -> HELGA wiring):
+# Bench values, from the environment or .agents/local.env (gitignored; lines
+# like : "${DUT_HOST:=user@host}", so that the environment wins):
 #   DUT_HOST, DUT_KEY          SSH target/key for the DUT (CPU sampling)
-#   GEN_USER, GEN_PASS         generator login (supply a password; no default)
+#   GEN_ADDR, GEN_USER, GEN_PASS  generator address and login (supply a password; no default)
 # Both the DUT and generator must already be in the SSH known_hosts file.
 #   UNICAST_V4/V6 GEN, DST     generator bind addr + dest addr (untagged)
 #   NAT_V4/V6 GEN, DST         generator bind addr + dest addr (NAT lane)
@@ -40,12 +41,17 @@
 
 set -u
 
-DUT_HOST="${DUT_HOST:-vyos@192.168.1.185}"
+LOCAL_ENV="$(dirname "${BASH_SOURCE[0]}")/../.agents/local.env"
+if [[ -r "$LOCAL_ENV" ]]; then
+  # shellcheck source=/dev/null
+  source "$LOCAL_ENV"
+fi
+DUT_HOST="${DUT_HOST:-}"
 DUT_KEY="${DUT_KEY:-$HOME/.ssh/vyos_key}"
 GEN_USER="${GEN_USER:-user}"
 GEN_PASS="${GEN_PASS:-}"
 export -n GEN_PASS
-GEN_ADDR="${GEN_ADDR:-10.99.1.135}"   # reached via ProxyJump through DUT_HOST
+GEN_ADDR="${GEN_ADDR:-}"   # reached via ProxyJump through DUT_HOST
 PORT="${PORT:-5201}"
 
 SSH_DUT() { ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -i "$DUT_KEY" "$DUT_HOST" "$@"; }
@@ -61,12 +67,12 @@ SSH_GEN() {
 }
 
 # lane: name | gen_bind_addr | dst_addr
-LANE_UNICAST_V4="${UNICAST_V4_GEN:-10.99.1.135}|${UNICAST_V4_DST:-10.99.2.16}"
-LANE_UNICAST_V6="${UNICAST_V6_GEN:-fd99:1::135}|${UNICAST_V6_DST:-fd99:2::16}"
-LANE_NAT_V4="${NAT_V4_GEN:-10.99.1.135}|${NAT_V4_DST:-10.99.2.16}"
-LANE_NAT_V6="${NAT_V6_GEN:-fd99:1::135}|${NAT_V6_DST:-fd99:2::16}"
-LANE_VLAN_V4="${VLAN_V4_GEN:-10.99.10.135}|${VLAN_V4_DST:-10.99.20.16}"
-LANE_VLAN_V6="${VLAN_V6_GEN:-fd99:10::135}|${VLAN_V6_DST:-fd99:20::16}"
+LANE_UNICAST_V4="${UNICAST_V4_GEN:-}|${UNICAST_V4_DST:-}"
+LANE_UNICAST_V6="${UNICAST_V6_GEN:-}|${UNICAST_V6_DST:-}"
+LANE_NAT_V4="${NAT_V4_GEN:-}|${NAT_V4_DST:-}"
+LANE_NAT_V6="${NAT_V6_GEN:-}|${NAT_V6_DST:-}"
+LANE_VLAN_V4="${VLAN_V4_GEN:-}|${VLAN_V4_DST:-}"
+LANE_VLAN_V6="${VLAN_V6_GEN:-}|${VLAN_V6_DST:-}"
 
 OUTDIR="${OUTDIR:-/tmp/vlan-offload-test}"
 mkdir -p "$OUTDIR"
@@ -113,6 +119,7 @@ run_lane() { # <lane-name> <streams> <duration>
   lane=$(lane_of "$name")
   [ -n "$lane" ] || { echo "unknown lane: $name" >&2; return 1; }
   gen="${lane%%|*}"; dst="${lane##*|}"
+  [[ -n "$gen" && -n "$dst" ]] || { echo "$name: no addresses set (see the header)" >&2; return 1; }
   case "$dst" in *:*) v6flag="-6" ;; esac
 
   log "=== $name === gen=$gen dst=$dst P=$P T=${T}s bidir"
@@ -155,6 +162,10 @@ cmd_all() {
 }
 
 sub="${1:-check}"; shift || true
+case "$sub" in
+  check|run|all)
+    [[ -n "$DUT_HOST" && -n "$GEN_ADDR" ]] || { echo "set DUT_HOST and GEN_ADDR (see the header)" >&2; exit 1; } ;;
+esac
 case "$sub" in
   check) cmd_check ;;
   run) run_lane "${1:?lane name required}" "${2:-8}" "${3:-12}" ;;
