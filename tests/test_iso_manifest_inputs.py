@@ -65,8 +65,8 @@ def test_optional_vpp_does_not_require_a_feed_candidate(monkeypatch, tmp_path):
 
 
 FEED_VERSIONS = (
-    "vpp=1 frr=2 iproute2=3 nftables=4 libnftnl11=5 "
-    "conntrack=6 ethtool=7 libbpf1=8 libxdp1=9"
+    "vpp=1 frr=2 nftables=4 libnftnl11=5 "
+    "conntrack=6 ethtool=7"
 )
 
 
@@ -74,8 +74,8 @@ def test_feed_versions_can_be_supplied_without_a_lock(monkeypatch, tmp_path):
     monkeypatch.setenv("FEED_PACKAGE_PINS", FEED_VERSIONS)
     pins = MANIFEST.read_feed_pins(tmp_path)
     assert pins["vpp"] == "1"
-    assert pins["libxdp1"] == "9"
-    assert len(pins) == 9
+    assert pins["ethtool"] == "7"
+    assert len(pins) == 6
 
 
 def test_feed_versions_use_apt_candidates_not_legacy_lock(monkeypatch, tmp_path):
@@ -89,7 +89,7 @@ def test_feed_versions_use_apt_candidates_not_legacy_lock(monkeypatch, tmp_path)
 
 @pytest.mark.parametrize("pins", [
     "", "vpp", "vpp=", "=1", FEED_VERSIONS + " vpp=2",
-    FEED_VERSIONS.replace("libxdp1=9", ""),
+    FEED_VERSIONS.replace("ethtool=7", ""),
 ])
 def test_feed_versions_reject_missing_or_invalid_inputs(monkeypatch, tmp_path, pins):
     monkeypatch.setenv("FEED_PACKAGE_PINS", pins)

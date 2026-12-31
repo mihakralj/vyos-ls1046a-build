@@ -27,6 +27,12 @@ a plain Ethernet port keep the previous rule. Decapsulation is unchanged.
 ip6_tnl_fill_forward_path() refused an IPv4 payload, and nft_flow_route()
 treats a failed walk as an error, so a 4in6 flow was not even added to the
 software flowtable. End its path at the tunnel device instead.
+
+Because 7.4's nft_dev_path_info() rejects any flow whose final path device
+is not listed in the flowtable, also accept a sit/ip6_tnl device when its
+fixed outer header resolves to a plain Ethernet underlay port that IS in
+the flowtable (matching 6.18 and VyOS auto/user flowtables that list only
+physical ports).
 ---
  include/linux/netdevice.h             |  26 ++++++++
  include/net/ip_tunnels.h              |  26 ++++++++
@@ -34,7 +40,8 @@ software flowtable. End its path at the tunnel device instead.
  net/ipv6/ip6_tunnel.c                 |  82 +++++++++++++++++++++++
  net/ipv6/sit.c                        |  68 +++++++++++++++++++
  net/netfilter/nf_flow_table_offload.c | 119 +++++++++++++++++++++++++++++++++-
- 6 files changed, 324 insertions(+), 1 deletion(-)
+ net/netfilter/nf_flow_table_path.c    |  49 +++++++++++++++++++++++++++++++++--
+ 7 files changed, 370 insertions(+), 4 deletions(-)
 
 diff --git a/include/linux/netdevice.h b/include/linux/netdevice.h
 index 286b2f452..f4d28406a 100644
@@ -534,3 +541,95 @@ index bae045dfc..1e9ef5d5e 100644
  	kfree(flow_rule->rule);
  	kfree(flow_rule);
  }
+
+diff --git a/net/netfilter/nf_flow_table_path.c b/net/netfilter/nf_flow_table_path.c
+index 3a1988e..7ea5520 100644
+--- a/net/netfilter/nf_flow_table_path.c
++++ b/net/netfilter/nf_flow_table_path.c
+@@ -3,6 +3,7 @@
+ #include <linux/module.h>
+ #include <linux/init.h>
+ #include <linux/etherdevice.h>
++#include <linux/if_arp.h>
+ #include <linux/netlink.h>
+ #include <linux/netfilter.h>
+ #include <linux/spinlock.h>
+@@ -102,10 +103,14 @@ struct nft_forward_info {
+ 
+ static bool nft_flowtable_find_dev(const struct net_device *dev,
+ 				   struct nft_flowtable *ft);
++static bool nft_flowtable_find_tunnel_dev(const struct net_device *dev,
++					  __be16 ether_type,
++					  struct nft_flowtable *ft);
+ 
+ static int nft_dev_path_info(struct net_device_path_stack *stack,
+ 			     struct nft_forward_info *info,
+-			     unsigned char *ha, struct nft_flowtable *ft)
++			     unsigned char *ha, __be16 ether_type,
++			     struct nft_flowtable *ft)
+ {
+ 	const struct net_device_path *path;
+ 	int i;
+@@ -196,7 +201,8 @@ static int nft_dev_path_info(struct net_device_path_stack *stack,
+ 	    nft_is_valid_ether_device(info->dev))
+ 		info->xmit_type = FLOW_OFFLOAD_XMIT_DIRECT;
+ 
+-	if (!nft_flowtable_find_dev(info->dev, ft))
++	if (!nft_flowtable_find_dev(info->dev, ft) &&
++	    !nft_flowtable_find_tunnel_dev(info->dev, ether_type, ft))
+ 		goto err_out;
+ 
+ 	return 0;
+@@ -223,6 +229,43 @@ static bool nft_flowtable_find_dev(const struct net_device *dev,
+ 	return found;
+ }
+ 
++/* A sit (6in4) or ip6_tnl (4in6) device stops the software path at itself so
++ * software forwarding still encapsulates through it. When the tunnel device is
++ * not listed in the flowtable, accept it if its fixed outer header resolves to
++ * a plain Ethernet underlay port that is in the flowtable. Called under
++ * rcu_read_lock().
++ */
++static bool nft_flowtable_find_tunnel_dev(const struct net_device *dev,
++					  __be16 ether_type,
++					  struct nft_flowtable *ft)
++{
++	struct net_device_path_ctx ctx = {
++		.dev = dev,
++		.ether_type = ether_type,
++		.tunnel = true,
++	};
++	struct net_device_path path = {};
++	const struct net_device *lower;
++
++	if (!dev || !dev->netdev_ops->ndo_fill_forward_path)
++		return false;
++	if (!(dev->type == ARPHRD_SIT && ether_type == htons(ETH_P_IPV6)) &&
++	    !(dev->type == ARPHRD_TUNNEL6 && ether_type == htons(ETH_P_IP)))
++		return false;
++	if (dev->netdev_ops->ndo_fill_forward_path(&ctx, &path) < 0 ||
++	    path.type != DEV_PATH_TUNNEL)
++		return false;
++
++	lower = ctx.dev;
++	if (!lower || lower->type != ARPHRD_ETHER ||
++	    !net_eq(dev_net(lower), dev_net(dev)) ||
++	    lower->netdev_ops->ndo_fill_forward_path ||
++	    !is_valid_ether_addr(path.tunnel.h_dest))
++		return false;
++
++	return nft_flowtable_find_dev(lower, ft);
++}
++
+ static int nft_dev_forward_path(const struct nft_pktinfo *pkt,
+ 				struct nf_flow_route *route,
+ 				const struct nf_conn *ct,
+@@ -236,7 +279,7 @@ static int nft_dev_forward_path(const struct nft_pktinfo *pkt,
+ 	int i;
+ 
+ 	if (nft_dev_fill_forward_path(dst, ct, dir, ha, pkt->ethertype, &stack) < 0 ||
+-	    nft_dev_path_info(&stack, &info, ha, ft) < 0)
++	    nft_dev_path_info(&stack, &info, ha, pkt->ethertype, ft) < 0)
+ 		return -ENOENT;
+ 
+ 	route->tuple[!dir].in.ifindex = info.dev->ifindex;

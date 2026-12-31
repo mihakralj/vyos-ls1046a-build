@@ -122,6 +122,9 @@ REQUIRED_STAGED_PACKAGES: tuple[str, ...] = (
     "openssh-sftp-server",
     "wireguard-tools",
     "vyos-http-api-tools",
+    "libbpf1",
+    "libxdp1",
+    "iproute2",
     "squid",
     "squid-common",
     "haproxy",
@@ -419,8 +422,8 @@ def verify_rootfs_state(
 
 
 REQUIRED_FEED_PACKAGES = frozenset({
-    "vpp", "frr", "iproute2", "nftables", "libnftnl11",
-    "conntrack", "ethtool", "libbpf1", "libxdp1",
+    "vpp", "frr", "nftables", "libnftnl11",
+    "conntrack", "ethtool",
 })
 
 

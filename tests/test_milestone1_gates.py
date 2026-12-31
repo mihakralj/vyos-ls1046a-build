@@ -118,6 +118,9 @@ STAGED_VERSIONS = {
     "openssh-sftp-server": "1:10.6p2-1+vyos0",
     "wireguard-tools": "1.0.20260223-2+vyos0",
     "vyos-http-api-tools": "2.9+mcp1",
+    "libbpf1": "1:1.8.0-1",
+    "libxdp1": "1.6.3-1",
+    "iproute2": "7.3.0-1",
     "squid": "7.8-1",
     "squid-common": "7.8-1",
     "haproxy": "3.4.9-1",
@@ -126,13 +129,10 @@ STAGED_VERSIONS = {
 FEED_VERSIONS = {
     "vpp": "25.10.0-81~vyos20261212015742.5d0538fb9",
     "frr": "10.7.1-0",
-    "iproute2": "6.18.0-1",
     "nftables": "1.0.9-1",
     "libnftnl11": "1.2.6-2",
     "conntrack": "1:1.4.8-2+b1",
     "ethtool": "1:6.10-1",
-    "libbpf1": "1:1.7.0-1~exp1",
-    "libxdp1": "1.5.4-1",
 }
 
 
@@ -541,6 +541,9 @@ def test_required_package_gate_passes_and_rejects_any_missing_artifact(tmp_path)
         "openssh-sftp-server": "openssh-sftp-server_10.6p2-1+vyos0_arm64.deb",
         "wireguard-tools": "wireguard-tools_1.0.20260223-2+vyos0_arm64.deb",
         "vyos-http-api-tools": "vyos-http-api-tools_2.9+mcp1_arm64.deb",
+        "libbpf1": "libbpf1_1.8.0-1_arm64.deb",
+        "libxdp1": "libxdp1_1.6.3-1_arm64.deb",
+        "iproute2": "iproute2_7.3.0-1_arm64.deb",
         "squid": "squid_7.8-1_arm64.deb",
         "squid-common": "squid-common_7.8-1_all.deb",
         "haproxy": "haproxy_3.4.9-1_arm64.deb",

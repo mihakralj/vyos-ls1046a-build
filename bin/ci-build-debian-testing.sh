@@ -2,7 +2,10 @@
 # ci-build-debian-testing.sh — build unpatched packages from Debian testing for Trixie.
 #
 # Trixie's squid (6.13) and haproxy (3.0.11) are older than what VyOS ships on
-# Bookworm (7.6 and 3.0.29). apt verifies the sources against Debian's keys.
+# Bookworm (7.6 and 3.0.29); N1 also rebuilds libbpf (1.8+), xdp-tools/libxdp1
+# (1.6.3+) and iproute2 (7.3+) from Debian testing with libbpf built and
+# installed into the chroot first so downstream packages compile against its
+# headers. apt verifies the sources against Debian's keys.
 #
 # Usage: bin/ci-build-debian-testing.sh <DEST_DIR>      (root, in the Trixie build chroot)
 set -euo pipefail
@@ -12,8 +15,24 @@ CACHE_ROOT="${RUNNER_TOOL_CACHE:-/tmp}/debian-testing-cache"
 MIRROR="${DEBIAN_MIRROR:-http://deb.debian.org/debian}"
 export DEBIAN_FRONTEND=noninteractive
 
-# source package => binary packages for the image
-declare -A WANT=([squid]="squid squid-common" [haproxy]="haproxy")
+# Explicit build order: libbpf must build and install libbpf-dev before
+# xdp-tools and iproute2 compile against it.
+SOURCES=(libbpf xdp-tools iproute2 squid haproxy)
+
+# source package => binary packages copied into DEST_DIR (shipped in the ISO)
+declare -A WANT=(
+  [libbpf]="libbpf1"
+  [xdp-tools]="libxdp1"
+  [iproute2]="iproute2"
+  [squid]="squid squid-common"
+  [haproxy]="haproxy"
+)
+
+# source package => extra binary packages cached under build-deps/ and installed
+# into the build chroot (never copied into DEST_DIR / ISO).
+declare -A BUILD_DEPS_WANT=(
+  [libbpf]="libbpf-dev"
+)
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/debian-testing.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
@@ -34,11 +53,20 @@ APT=(apt-get -qq -o Dir::Etc::sourcelist="$WORK/sources.list" -o Dir::Etc::sourc
      -o Dir::State::lists="$WORK/lists" -o APT::Sandbox::User=root)
 "${APT[@]}" update
 
-for src in "${!WANT[@]}"; do
+for src in "${SOURCES[@]}"; do
   ver="$("${APT[@]}" source --only-source --print-uris "$src" | sed -nE "s/^'[^']*' ${src}_([^ ]+)\.dsc .*/\1/p")"
   [ -n "$ver" ] || { echo "::error::FATAL: no source package $src in Debian testing" >&2; exit 1; }
   cache="$CACHE_ROOT/${src}_${ver}"
+  bdeps="${BUILD_DEPS_WANT[$src]:-}"
+  need_build=0
   if [ ! -d "$cache" ]; then
+    need_build=1
+  elif [ -n "$bdeps" ] && [ ! -d "$cache/build-deps" ]; then
+    # Upgrade older cache entries that predate build-deps/ caching.
+    rm -rf "$cache"
+    need_build=1
+  fi
+  if [ "$need_build" -eq 1 ]; then
     echo "### Building $src $ver from Debian testing"
     mkdir "$WORK/$src"
     (
@@ -53,9 +81,17 @@ for src in "${!WANT[@]}"; do
     )
     stage="$(mktemp -d "$CACHE_ROOT/.staging.XXXXXX")"
     for pkg in ${WANT[$src]}; do cp "$WORK/$src/${pkg}_${ver}"_*.deb "$stage/"; done
+    if [ -n "$bdeps" ]; then
+      mkdir -p "$stage/build-deps"
+      for pkg in $bdeps; do cp "$WORK/$src/${pkg}_${ver}"_*.deb "$stage/build-deps/"; done
+    fi
     mv -T "$stage" "$cache"
   fi
   touch "$cache"
+  if [ -n "$bdeps" ]; then
+    echo "### Installing freshly built $src build-deps into chroot"
+    dpkg -i "$cache"/*.deb "$cache/build-deps"/*.deb || "${APT[@]}" install -f -y
+  fi
   for pkg in ${WANT[$src]}; do rm -f "$DEST_DIR/${pkg}"_*.deb; done
   cp -v "$cache"/*.deb "$DEST_DIR/"
 done

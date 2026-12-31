@@ -96,8 +96,10 @@ run() { # <name> <addr> <port>; leaves the rules offered in /tmp/rules
 	echo "== $1"; cat /tmp/rules
 }
 soft() { grep "$1" /tmp/ct | grep -q OFFLOAD; }
+not_soft() { ! soft "$1"; }
 has() { grep -q -- "$1" /tmp/rules; }
 hasnot() { [ -s /tmp/rules ] && ! has "$1"; }
+norules() { [ ! -s /tmp/rules ]; }
 
 run 6in4 fd06::2
 expect 6in4-software-flow soft fd06
@@ -108,6 +110,25 @@ run 4in6 10.6.0.2
 expect 4in6-software-flow soft 10.6.0.2
 expect 4in6-encap has "proto=0800 out=vs dmac=$SMAC smac=$RMAC encap=v6,fd09::1,fd09::2,ttl63,tos0,label0 decap=0"
 expect 4in6-reply-plain has "proto=0800 out=vc .* encap=none"
+
+# physical ports only in the flowtable (VyOS auto/user flowtable shape):
+# sit1/tn1 are omitted, while their underlay port vs IS registered in the FT.
+expect flowtable-load-physonly load_ft "vc, vs"
+run 6in4-physonly fd06::2
+expect 6in4-physonly-software-flow soft fd06
+expect 6in4-physonly-encap has "proto=86dd out=vs dmac=$SMAC smac=$RMAC encap=v4,10.9.0.1,10.9.0.2,ttl64,tos32,label0 decap=0"
+
+run 4in6-physonly 10.6.0.2
+expect 4in6-physonly-software-flow soft 10.6.0.2
+expect 4in6-physonly-encap has "proto=0800 out=vs dmac=$SMAC smac=$RMAC encap=v6,fd09::1,fd09::2,ttl63,tos0,label0 decap=0"
+
+# underlay excluded from the flowtable must still be refused
+expect flowtable-load-no-underlay load_ft "vc"
+run 6in4-no-underlay fd06::2 7000 40
+expect 6in4-no-underlay-refused not_soft fd06
+expect 6in4-no-underlay-no-rule norules
+
+expect flowtable-reload load_ft "vc, vs, sit1, tn1"
 
 # a flow that crosses no tunnel is described as before
 nsc ip addr add 10.1.0.3/24 dev eth0
