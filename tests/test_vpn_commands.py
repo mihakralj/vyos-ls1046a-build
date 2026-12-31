@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import types
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -462,6 +463,54 @@ def test_tailscale_show_offload_reports_eligibility_and_aggregate_counters(tails
     )
     with pytest.raises(tailscale.opmode.InternalError, match="lease busy"):
         tailscale.op.restart()
+
+
+def _route(device):
+    return lambda argv, **kw: SimpleNamespace(returncode=0, stdout=json.dumps([{"dev": device}]))
+
+
+@pytest.mark.parametrize("endpoint, device, expected", [
+    ("192.0.2.9:41641", "eth0", "outer path uses eth0, which has no 'offload ipv4'"),
+    ("[2001:db8::9]:41641", "eth1", "outer path uses eth1, which has no 'offload ipv6'"),
+    ("192.0.2.9:41641", "eth0.10", "outer path uses eth0.10, which has no 'offload ipv4'"),
+    ("192.0.2.9:41641", "eth1", None),
+    ("192.0.2.9:41641", "eth1.10", None),
+    ("192.0.2.9:41641", "br0", None),
+    ("bogus", "eth0", None),
+])
+def test_wgfp_outer_path_reason(tailscale, endpoint, device, expected):
+    ethernet = {"eth0": {"offload": {"gro": {}}}, "eth1": {"offload": {"ipv4": {}}}}
+    wgfp = tailscale.tailscale.wgfp
+    assert wgfp.outer_path_reason(endpoint, ethernet, "0x80000", run=_route(device)) == expected
+
+
+@pytest.mark.parametrize("device, after, state, eligible", [
+    ("eth0", "sealed=128 punted=9", "software (outer path)", False),
+    ("eth1", "sealed=128 punted=9", "software (punting)", True),
+    ("eth1", "sealed=140 punted=9", "eligible-direct", True),
+    ("eth1", "sealed=128 punted=5", "eligible-direct", True),
+])
+def test_wgfp_offload_state_follows_the_real_path(tailscale, tmp_path, device, after, state, eligible):
+    mod = tailscale.tailscale
+    (tmp_path / "net" / "tailscale0").mkdir(parents=True)
+    (tmp_path / "net" / "tailscale0" / "uevent").write_text("DEVTYPE=wireguard\n")
+    param = tmp_path / "wgfp_peer"
+    line = "on stopping=0 {} p6_fwd=1 dev=tailscale0\n"
+    param.write_text(line.format("sealed=128 punted=5"))
+    ethernet = {"eth0": {}, "eth1": {"offload": {"ipv4": {}, "ipv6": {}}}}
+    status = {"BackendState": "Running", "Peer": {"k": {
+        "HostName": "p", "Online": True, "CurAddr": "192.0.2.9:41641", "TailscaleIPs": ["100.64.0.2"]}}}
+    reasons = mod.outer_path_reasons(
+        status, ethernet, reason=lambda *a: mod.wgfp.outer_path_reason(*a, run=_route(device)))
+    report = mod.wgfp.inspect_offload(
+        {"interface": "tailscale0", "backend": "kernel", "wgfp": True, "disable": False},
+        status_summary=mod.summarize(status), ethernet_conf=ethernet, xfrm_active=False,
+        param_path=str(param), lease_path=str(tmp_path / "none"), sys_net=str(tmp_path / "net"),
+        stats_path=str(tmp_path / "none"), path_reasons=reasons,
+        sample=lambda: param.write_text(line.format(after)))
+    assert report["active_state"] == state
+    assert report["peers"][0]["wgfp_eligible"] is eligible
+    assert "192.0.2.9" not in json.dumps(report)
 
 
 def test_opmode_entrypoints_avoid_pep604_union_types(box):

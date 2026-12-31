@@ -25,6 +25,7 @@ readback before a kernel link is deleted.
 from contextlib import contextmanager
 import errno
 import fcntl
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -477,11 +478,43 @@ def read_dpaa_sw_stats(stats_path=DPAA_STATS_SW):
     return out or None
 
 
+def outer_path_reason(endpoint, ethernet_conf, mark, run=subprocess.run):
+    """Why the route to a peer's underlay endpoint cannot carry WGFP, or None.
+
+    Only a path that ends on a configured ethernet port, directly or through its
+    VLANs, is judged; anything else is not claimed either way.
+    """
+    try:
+        host = ipaddress.ip_address(str(endpoint).rpartition(':')[0].strip('[]').partition('%')[0])
+        res = run(['/sbin/ip', '-j', 'route', 'get', str(host), 'mark', str(mark)],
+                  check=False, capture_output=True, text=True,
+                  stdin=subprocess.DEVNULL, timeout=5)
+        device = json.loads(res.stdout)[0]['dev'] if res.returncode == 0 else ''
+    except (OSError, ValueError, LookupError, TypeError, subprocess.SubprocessError):
+        return None
+    port = (ethernet_conf or {}).get(device.partition('.')[0])
+    family = f'ipv{host.version}'
+    if not isinstance(port, dict) or family in (port.get('offload') or {}):
+        return None
+    return f"outer path uses {device}, which has no 'offload {family}'"
+
+
+def punting_only(before, after):
+    """True when sampled fast-path frames all went back to the software path."""
+    def delta(key):
+        return (after or {}).get(key, 0) - (before or {}).get(key, 0)
+    return delta('punted') > 0 and delta('sealed') <= 0 and delta('p6_fwd') <= 0
+
+
 def inspect_offload(settings, status_summary=None, ethernet_conf=None, vrfs=(),
                     xfrm_active=None, param_path=WGFP_PARAM,
                     lease_path=WGFP_LEASE_PARAM, sys_net=SYS_NET,
-                    stats_path=DPAA_STATS_SW):
-    """Build operator-facing offload evidence for `show vpn tailscale offload`."""
+                    stats_path=DPAA_STATS_SW, path_reasons=None, sample=None):
+    """Build operator-facing offload evidence for `show vpn tailscale offload`.
+
+    `path_reasons` maps a peer's first tailnet address to its outer_path_reason();
+    `sample` waits between two counter reads.
+    """
     ifname = settings['interface']
     kind = link_kind(ifname, sys_net=sys_net)
     supported = os.path.exists(param_path)
@@ -536,11 +569,16 @@ def inspect_offload(settings, status_summary=None, ethernet_conf=None, vrfs=(),
 
     peers_out = []
     any_direct_online = False
+    any_eligible = False
     for peer in (status_summary or {}).get('peers') or ():
         conn = peer.get('connection', 'idle')
         is_direct = conn == 'direct' and bool(peer.get('online'))
         if is_direct:
             any_direct_online = True
+        addresses = list(peer.get('addresses') or ())
+        path_reason = (path_reasons or {}).get(addresses[0]) if is_direct and addresses else None
+        if path_reason:
+            holdoffs.append(f"peer {peer.get('hostname', '')}: {path_reason}")
         eligible = (
             settings['backend'] == 'kernel'
             and settings.get('wgfp', False)
@@ -548,10 +586,12 @@ def inspect_offload(settings, status_summary=None, ethernet_conf=None, vrfs=(),
             and bound
             and not blocking
             and is_direct
+            and not path_reason
         )
+        any_eligible = any_eligible or eligible
         peers_out.append({
             'hostname': peer.get('hostname', ''),
-            'addresses': list(peer.get('addresses') or ()),
+            'addresses': addresses,
             'online': bool(peer.get('online')),
             'path': conn,
             'wgfp_eligible': eligible,
@@ -564,8 +604,20 @@ def inspect_offload(settings, status_summary=None, ethernet_conf=None, vrfs=(),
         active_state = 'unbound'
     elif blocking:
         active_state = 'hold-off'
-    elif any_direct_online:
+    elif any_eligible:
         active_state = 'eligible-direct'
+        if sample is not None:
+            sample()
+            try:
+                latest = parse_counters(Path(param_path).read_text(encoding='utf-8').strip())
+            except OSError:
+                latest = counters
+            if punting_only(counters, latest):
+                active_state = 'software (punting)'
+                holdoffs.append('fast-path packets are returned to software; check the outer path of each peer')
+            counters = latest
+    elif any_direct_online:
+        active_state = 'software (outer path)'
     else:
         active_state = 'bound-no-direct-peers'
 
