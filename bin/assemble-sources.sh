@@ -33,6 +33,12 @@ set -euo pipefail
 # running Kconfig / syntax probes unprivileged on self-hosted runners.
 export CCACHE_DISABLE=1
 
+# The tags and commits here are scratch. A user's tag.gpgsign would make every
+# plain `git tag` open an editor, and commit.gpgsign would sign with their key.
+export GIT_CONFIG_COUNT=2
+export GIT_CONFIG_KEY_0=tag.gpgsign GIT_CONFIG_VALUE_0=false
+export GIT_CONFIG_KEY_1=commit.gpgsign GIT_CONFIG_VALUE_1=false
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${REPO_ROOT}/work/assembled"
 PINNED=0

@@ -98,6 +98,13 @@ env:
   OCAML_VERSION: "4.14.2"
   # Compiler Caching (ccache / sccache) across Linux kernel, out-of-tree modules, and VPP builds.
   CCACHE_DIR: "/home/vyos/cache/ccache"
+  # The runner shares its account's git settings: never sign build trees with
+  # a personal key, and never let `git tag` ask for a message.
+  GIT_CONFIG_COUNT: "2"
+  GIT_CONFIG_KEY_0: tag.gpgsign
+  GIT_CONFIG_VALUE_0: "false"
+  GIT_CONFIG_KEY_1: commit.gpgsign
+  GIT_CONFIG_VALUE_1: "false"
   CCACHE_MAXSIZE: "20G"
   CCACHE_COMPRESS: "1"
   CCACHE_SLOPPINESS: "time_macros,file_macro,include_file_mtime,include_file_ctime,pch_defines"
