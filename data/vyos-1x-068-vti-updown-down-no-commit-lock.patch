@@ -1,8 +1,25 @@
 diff --git a/src/etc/ipsec.d/vti-up-down b/src/etc/ipsec.d/vti-up-down
-index 8fa7b7c1b..eb1783163 100755
+index 8fa7b7c..0b6b4c6 100755
 --- a/src/etc/ipsec.d/vti-up-down
 +++ b/src/etc/ipsec.d/vti-up-down
-@@ -54,7 +54,13 @@ if __name__ == '__main__':
+@@ -20,6 +20,7 @@
+ import os
+ import sys
+ 
++from time import sleep
+ from syslog import syslog
+ from syslog import openlog
+ from syslog import LOG_PID
+@@ -27,7 +28,7 @@ from syslog import LOG_INFO
+ 
+ from vyos.configquery import ConfigTreeQuery
+ from vyos.configdict import get_interface_dict
+-from vyos.utils.commit import wait_for_commit_lock
++from vyos.utils.commit import commit_in_progress2
+ from vyos.utils.vti_updown_db import open_vti_updown_db_for_create_or_update
+ 
+ def supply_interface_dict(interface):
+@@ -54,7 +55,17 @@ if __name__ == '__main__':
      openlog(ident=f'vti-up-down', logoption=LOG_PID, facility=LOG_INFO)
      syslog(f'Interface {interface} {verb} {connection}')
  
@@ -12,8 +29,12 @@ index 8fa7b7c1b..eb1783163 100755
 +    # strongSwan while it holds the lock (deleting `vpn ipsec` with a VTI up:
 +    # vpn_ipsec.py apply() -> systemctl stop -> this hook) until systemd's stop
 +    # timeout killed charon and left stale SAs and policies behind.
++    #
++    # wait_for_commit_lock() inspects every process. strongSwan's service runs
++    # this hook without the rights for that on Debian 13; test the lock instead.
 +    if not verb.startswith('down'):
-+        wait_for_commit_lock()
++        while commit_in_progress2():
++            sleep(1)
  
      if verb in ['up-client', 'up-client-v6', 'up-host', 'up-host-v6']:
          with open_vti_updown_db_for_create_or_update() as db:
