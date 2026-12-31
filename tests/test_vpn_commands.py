@@ -513,6 +513,23 @@ def test_wgfp_offload_state_follows_the_real_path(tailscale, tmp_path, device, a
     assert "192.0.2.9" not in json.dumps(report)
 
 
+@pytest.mark.parametrize("templates, notes", [(2, 0), (1, 1)])
+def test_wgfp_offload_names_peers_that_transmit_in_software(tailscale, tmp_path, templates, notes):
+    (tmp_path / "net" / "tailscale0").mkdir(parents=True)
+    (tmp_path / "net" / "tailscale0" / "uevent").write_text("DEVTYPE=wireguard\n")
+    param = tmp_path / "wgfp_peer"
+    param.write_text(f"on stopping=0 sealed=1 punted=0 p6_fwd=1 peers=2 tmpl={templates} dev=tailscale0\n")
+    report = tailscale.tailscale.wgfp.inspect_offload(
+        {"interface": "tailscale0", "backend": "kernel", "wgfp": True, "disable": False},
+        status_summary={"peers": [{"hostname": "p", "addresses": ["100.64.0.2"], "online": True,
+                                   "connection": "direct"}]},
+        ethernet_conf={"eth1": {"offload": {"ipv4": {}, "ipv6": {}}}}, xfrm_active=False,
+        param_path=str(param), lease_path=str(tmp_path / "none"), sys_net=str(tmp_path / "net"),
+        stats_path=str(tmp_path / "none"), sample=lambda: None)
+    assert report["active_state"] == "eligible-direct"
+    assert sum("1 of 2 active WireGuard peers" in h for h in report["holdoffs"]) == notes
+
+
 def test_opmode_entrypoints_avoid_pep604_union_types(box):
     """vyos.opmode crashes on PEP 604 `X | None` union annotations (`UnionType is not callable`)."""
     import inspect
