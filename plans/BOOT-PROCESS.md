@@ -404,13 +404,10 @@ recovery=sf probe 0:0; sf read ${kernel_addr_r} ${kernel_addr} ${kernel_size};
 
 ## 12. EFI & GRUB Status
 
-- U-Boot on this board is compiled without EFI debug support (`CONFIG_CMD_EFIDEBUG` disabled):
-  ```
-  => efidebug devices
-  Unknown command 'efidebug' - try 'help'
-  ```
-- `bootefi` is a command stub; EFI runtime is not functional. Even if compiled in, GRUB permanently OOMs due to DPAA1 `reserved-memory` nodes consuming EFI memory pools.
-- Permanent boot method: `booti` via U-Boot environment / `boot.scr`.
+- UEFI boot is compiled into U-Boot 2026.04 (`bootefi`, `bootefi bootmgr`, `eficonfig`, the device-tree fixup protocol). VyOS starts with `bootefi` when U-Boot loads the files itself. EFI programs such as systemd-boot cannot load files from eMMC, because `CONFIG_EFI_LOADER_BOUNCE_BUFFER` is off; see `MONO-EFI-FIRMWARE.md`. `efidebug` is not included.
+- The U-Boot heap is about 1 MiB (`CONFIG_SYS_MALLOC_LEN=0x102000`). It was enough for the EFI boot above.
+- A device tree loaded by an EFI loader must go through U-Boot's fixup protocol, which GRUB does not call. Without it, MAC addresses, FMan microcode and the PSCI CPU start method are missing.
+- Current boot method: `booti` via U-Boot environment / `boot.scr`.
 
 ---
 

@@ -64,6 +64,8 @@ Live planning, operational, and reference documents for VyOS Frontier on the LS1
 | Document | Owns |
 |---|---|
 | [`BOOT-PROCESS.md`](BOOT-PROCESS.md) | Seamless `/boot/vyos.env` boot chain, U-Boot environment variables, memory map, clock tree, and MTD layout. |
+| [`MONO-EFI-FIRMWARE.md`](MONO-EFI-FIRMWARE.md) | Proposal: firmware strategy, specification and plan for UEFI boot of VyOS, OpenWrt and OPNsense, alone or sharing one board. |
+| [`UNIFIED-INSTALL-PLAN.md`](UNIFIED-INSTALL-PLAN.md) | Proposal: one signed installer for VyOS, OpenWrt and OPNsense on the Mono Gateway, with shared firmware-zone, manifest and rollback rules. |
 | [`FIRMWARE.md`](FIRMWARE.md) | SPI NOR and eMMC factory firmware recovery and update procedure. |
 | [`LED-DAEMON.md`](LED-DAEMON.md) | LP5812 RGBW status LED daemon and CLI control (`led`). |
 | [`NETWORKING-DEEP-DIVE.md`](NETWORKING-DEEP-DIVE.md) | LS1046A FMan, BMan, QMan portals, VPP AF_XDP, and FDO packet-walk comparison. |
