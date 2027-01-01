@@ -536,3 +536,73 @@ def test_unicast_withdraw_failure_does_not_skip_multicast():
             assert not any(re.search(r"\bif \(", line) for line in before), (name, before)
     withdraw = _glue_fn((FDO / "fdo_flow_offload.c").read_text(), "fdo_tc_qdisc_withdraw_dev")
     assert "fdo_mc_dev_quiesce(0xff, dev->ifindex)" in withdraw
+
+
+INTAKE_HARNESS = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int32_t s32;
+#define U16_MAX 0xffff
+#define READ_ONCE(x) (x)
+#define min_t(t, a, b) ((t)(a) < (t)(b) ? (t)(a) : (t)(b))
+/* include/uapi/linux/rtnetlink.h, include/net/ip6_fib.h */
+enum { RT_TABLE_DEFAULT = 253, RT_TABLE_MAIN = 254 };
+#define RT6_TABLE_MAIN RT_TABLE_MAIN
+#define RT6_TABLE_DFLT RT6_TABLE_MAIN
+enum { FDO_MC_IP4, FDO_MC_IP6 };
+
+/* IFF_UP && __LINK_STATE_START, and the operstate linkwatch keeps. */
+struct net_device { bool running, oper_up; unsigned int mtu; };
+static struct net_device *by_index;
+static int init_net;
+#define netif_running(d) ((d)->running)
+#define netif_oper_up(d) ((d)->oper_up)
+#define dev_get_by_index_rcu(net, i) ((void)(net), (void)(i), by_index)
+#include "body.h"
+
+int main(void)
+{
+	struct net_device d = { .running = true, .oper_up = true, .mtu = 1500 };
+	u16 mtu;
+
+	/* ipmr's default table is 253, ip6mr's is the main table. */
+	assert(fdo_mc_dflt_table(FDO_MC_IP4, RT_TABLE_DEFAULT));
+	assert(!fdo_mc_dflt_table(FDO_MC_IP4, RT_TABLE_MAIN));
+	assert(fdo_mc_dflt_table(FDO_MC_IP6, RT6_TABLE_DFLT));
+	assert(!fdo_mc_dflt_table(FDO_MC_IP6, RT_TABLE_DEFAULT));
+	assert(!fdo_mc_dflt_table(FDO_MC_IP4, 100) && !fdo_mc_dflt_table(FDO_MC_IP6, 100));
+
+	by_index = &d;
+	assert(fdo_mc_dev_up(&d) && !fdo_mc_ifindex_down(1, &mtu) && mtu == 1500);
+	/* "ip link set down": NETDEV_DOWN comes before linkwatch runs. */
+	d.running = false;
+	assert(!fdo_mc_dev_up(&d) && fdo_mc_ifindex_down(1, &mtu));
+	/* Cable pulled, and up again without a carrier yet. */
+	d.running = true; d.oper_up = false;
+	assert(!fdo_mc_dev_up(&d) && fdo_mc_ifindex_down(1, &mtu));
+	by_index = NULL;
+	assert(fdo_mc_ifindex_down(1, &mtu) && !mtu);
+	puts("intake ok");
+	return 0;
+}
+"""
+
+
+def test_default_tables_and_admin_down(tmp_path):
+    src = MC_GLUE.read_text()
+    (tmp_path / "body.h").write_text("".join(_glue_fn(src, n) for n in (
+        "fdo_mc_dflt_table", "fdo_mc_dev_up", "fdo_mc_ifindex_down")))
+    (tmp_path / "t.c").write_text(INTAKE_HARNESS)
+    subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
+                    str(tmp_path / "t.c"), "-o", str(tmp_path / "t")], check=True)
+    out = subprocess.run([str(tmp_path / "t")], check=True, timeout=30, capture_output=True, text=True)
+    assert "intake ok" in out.stdout
+    # Every table and link check goes through the two helpers.
+    code = _code(src)
+    assert len(re.findall(r"!fdo_mc_dflt_table\(kind, \w+->tb_id\)", code)) == 2
+    assert code.count("RT_TABLE_DEFAULT") == 1 and code.count("RT6_TABLE_DFLT") == 1
+    assert code.count("netif_oper_up(") == 1
+    assert "!fdo_mc_dev_up(dev)" in _glue_fn(code, "fdo_mc_nd_event")
+    assert "!fdo_mc_dev_up(dev)" in _glue_fn(code, "fdo_mc_sd_event")
