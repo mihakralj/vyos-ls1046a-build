@@ -433,7 +433,7 @@ jobs:
             tests/wireguard_fastpath_rx.py tests/wgfp_p6.py tests/wgfp_flow_teardown.py tests/test_wgfp_fastpath_audit.py tests/test_fdo_fastpath_holdoffs.py \
             tests/frontier_telemetry_collector.py tests/test_perf_ingest.py tests/test_dpkg_sbom.py \
             tests/test_offload_follows_port.py tests/test_milestone1_gates.py \
-            tests/test_mlkem_vectors.py tests/test_w3_5_multicast.py tests/fman_port_recover_offset.py \
+            tests/test_mlkem_vectors.py tests/test_w3_5_multicast.py tests/test_ipmr_receive_timestamp.py tests/fman_port_recover_offset.py \
             tests/test_f353_dpaa_counters.py tests/test_f354_dscp_pcp_owner.py tests/test_f355_mc_replicate.py \
             tests/test_f357_natpt.py tests/test_f358_tunnel_insert.py tests/test_f359_nft_commits.py \
             tests/ipsec_substrate.py tests/test_ipsec_p2g_vti_pcpu.py tests/test_fdo_ipsec_mtu.py tests/test_fdo_ipsec_in_mixed.py tests/test_fdo_ipsec_in_mtu.py \

@@ -56,6 +56,7 @@
 #include <net/fib_notifier.h>
 #include <net/if_inet6.h>
 #include <net/ip.h>
+#include <net/ip6_fib.h>
 #include <net/ipv6.h>
 #include <net/netfilter/nf_conntrack.h>
 #include <net/switchdev.h>
@@ -151,13 +152,28 @@ static bool fdo_mc_dev_ok(struct net_device *dev)
 	return dev && !fdo_hw_dev_port(dev, &port);
 }
 
+/* ip6mr keeps its default table under the main table's ID, ipmr does not. */
+static bool fdo_mc_dflt_table(u8 kind, u32 tb_id)
+{
+	return tb_id == (kind == FDO_MC_IP6 ? RT6_TABLE_DFLT : RT_TABLE_DEFAULT);
+}
+
+/*
+ * The operstate alone is not enough: linkwatch updates it after NETDEV_DOWN,
+ * and then sends no NETDEV_CHANGE for a port that is administratively down.
+ */
+static bool fdo_mc_dev_up(const struct net_device *dev)
+{
+	return netif_running(dev) && netif_oper_up(dev);
+}
+
 /* Caller holds rcu_read_lock(). */
 static bool fdo_mc_ifindex_down(s32 ifindex, u16 *mtu)
 {
 	struct net_device *dev = dev_get_by_index_rcu(&init_net, ifindex);
 
 	*mtu = dev ? min_t(unsigned int, READ_ONCE(dev->mtu), U16_MAX) : 0;
-	return !dev || !netif_oper_up(dev);
+	return !dev || !fdo_mc_dev_up(dev);
 }
 
 static void fdo_mc_vif_event(u8 kind, unsigned long event,
@@ -168,7 +184,7 @@ static void fdo_mc_vif_event(u8 kind, unsigned long event,
 						  MIFF_REGISTER;
 	unsigned int i = vi->vif_index;
 
-	if (vi->tb_id != RT_TABLE_DEFAULT || i >= FDO_MC_MAX_VIFS)
+	if (!fdo_mc_dflt_table(kind, vi->tb_id) || i >= FDO_MC_MAX_VIFS)
 		return;
 	if (v->ifindex[i])
 		fdo_mc_port_remove(fdo_mc_tbl, v->ifindex[i], FDO_MC_KIND_BIT(kind));
@@ -191,7 +207,7 @@ static void fdo_mc_mfc_event(u8 kind, unsigned long event,
 	enum fdo_mc_reason r;
 	u16 iif_mtu;
 
-	if (mi->tb_id != RT_TABLE_DEFAULT) {
+	if (!fdo_mc_dflt_table(kind, mi->tb_id)) {
 		if (event != FIB_EVENT_ENTRY_DEL)
 			fdo_mc_tbl->refused[FDO_MC_R_MRT_TABLE]++;
 		return;
@@ -321,7 +337,7 @@ static int fdo_mc_sd_event(struct notifier_block *nb, unsigned long event,
 	memcpy(k.grp, mdb->addr, ETH_ALEN);
 	l.oif = dev->ifindex;
 	l.vid = mdb->vid;
-	if (!netif_oper_up(dev))
+	if (!fdo_mc_dev_up(dev))
 		l.flags = FDO_MC_LF_DOWN;
 
 	spin_lock_bh(&fdo_mc_lock);
@@ -354,7 +370,7 @@ static int fdo_mc_nd_event(struct notifier_block *nb, unsigned long event,
 	case NETDEV_UP:
 	case NETDEV_DOWN:
 	case NETDEV_CHANGE:
-		fdo_mc_port_state(fdo_mc_tbl, dev->ifindex, !netif_oper_up(dev),
+		fdo_mc_port_state(fdo_mc_tbl, dev->ifindex, !fdo_mc_dev_up(dev),
 				  FDO_MC_KINDS_ALL);
 		break;
 	case NETDEV_CHANGEMTU:

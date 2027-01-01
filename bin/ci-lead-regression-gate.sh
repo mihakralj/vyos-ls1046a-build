@@ -100,7 +100,8 @@ pytest -p pytester -q --noconftest \
   tests/test_w3_2_qinq.py \
   tests/test_w3_3_tunnels.py \
   tests/test_w3_4_pppoe_bridge.py \
-  tests/test_w3_5_multicast.py
+  tests/test_w3_5_multicast.py \
+  tests/test_ipmr_receive_timestamp.py
 pytest -p pytester -q --noconftest \
   tests/_harness_tests.py \
   -k "not test_dhcp_options_preserve_authoritative_isolated_server"

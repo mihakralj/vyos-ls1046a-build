@@ -1,0 +1,42 @@
+From: VyOS LS1046A maintainers <ask20@vyos-ls1046a-build>
+Subject: [PATCH] ipmr, ip6mr: clear the receive timestamp when forwarding
+
+ip_forward_finish() and ip6_forward_finish() clear skb->tstamp, the
+multicast forwarding path does not. While anything on the router asks for
+receive timestamps (chrony does), a forwarded multicast packet reaches the
+egress qdisc with its wall-clock receive time. fq on 6.18 reads that as a
+departure time on the monotonic clock, decades ahead, and drops the packet
+(FQ_HORIZON_LIMIT, horizon_drops). fq is the VyOS default qdisc, so no
+routed multicast left the router, while the MFC counted it as forwarded.
+
+Linux 7.x converts the timestamp to the monotonic clock in fq and does not
+need this patch.
+---
+ net/ipv4/ipmr.c  | 1 +
+ net/ipv6/ip6mr.c | 1 +
+ 2 files changed, 2 insertions(+)
+
+diff --git a/net/ipv4/ipmr.c b/net/ipv4/ipmr.c
+index 263bde3..2581fc1 100644
+--- a/net/ipv4/ipmr.c
++++ b/net/ipv4/ipmr.c
+@@ -1877,6 +1877,7 @@ static inline int ipmr_forward_finish(struct net *net, struct sock *sk,
+ 	if (unlikely(opt->optlen))
+ 		ip_forward_options(skb);
+ 
++	skb_clear_tstamp(skb);
+ 	return dst_output(net, sk, skb);
+ }
+ 
+diff --git a/net/ipv6/ip6mr.c b/net/ipv6/ip6mr.c
+index 70c2248..87be214 100644
+--- a/net/ipv6/ip6mr.c
++++ b/net/ipv6/ip6mr.c
+@@ -2047,6 +2047,7 @@ static inline int ip6mr_forward2_finish(struct net *net, struct sock *sk, struct
+ {
+ 	IP6_INC_STATS(net, ip6_dst_idev(skb_dst(skb)),
+ 		      IPSTATS_MIB_OUTFORWDATAGRAMS);
++	skb_clear_tstamp(skb);
+ 	return dst_output(net, sk, skb);
+ }
+ 

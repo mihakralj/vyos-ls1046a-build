@@ -949,6 +949,16 @@ else
     echo "ERROR: $XFRM_SA_ORDER_PATCH missing"; exit 1
 fi
 
+# Routed multicast kept its receive timestamp, which fq on 6.18 takes for a
+# departure time far in the future: every packet was dropped.
+IPMR_TSTAMP_PATCH="$COMMON_FIXES_DIR/188-ipmr-clear-receive-timestamp.patch"
+if [ -f "$IPMR_TSTAMP_PATCH" ]; then
+    echo "### Staging $(basename "$IPMR_TSTAMP_PATCH") (routed multicast passes fq)"
+    cp "$IPMR_TSTAMP_PATCH" "$KERNEL_PATCHES/"
+else
+    echo "ERROR: $IPMR_TSTAMP_PATCH missing"; exit 1
+fi
+
 # IPsec 2g: a flow through an XFRM interface (VyOS vti) carries its SA, which
 # fdo.ko needs (fdo.ipsec_vti). It changes lines of 176, 186 and board/4034, so
 # its number has to sort after the board patches.
