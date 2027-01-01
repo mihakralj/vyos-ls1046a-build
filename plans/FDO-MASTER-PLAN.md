@@ -20,7 +20,7 @@ carries one image of each:
 - **`rolling`** (publishes through `main`): Debian 12, upstream VyOS kernel
   (`6.18.x`) and package versions at build time, plus board support and FDO.
 - **`trixie`**: Debian 13, Linux `7.4.0` final, and newest userland
-  (`strongSwan 6.1.0`, `OpenSSH 10.6p2`, `wireguard-tools`, `VPP 26.10` track).
+  (`strongSwan 6.2.0`, `OpenSSH 10.7p2`, `wireguard-tools`, `VPP 26.10` track).
 
 **Shipped and silicon-verified on FDO (LS1046A):** routed IPv4/IPv6, NAT44/NAT66,
 single-tag 802.1Q VLAN (push/pop/translate, PCP≠0 SW fallback), PPPoE
@@ -33,18 +33,17 @@ with AES-GCM/CTR/CBC/3DES, ESN, IPv4 NAT-T, `esp6`, post-SEC O/H fragmentation
 `tc-flower` exact-match drop ACL, `monoledd` status LED daemon, and `F-338`
 QMan cache-clean fix.
 
-**In both branches, board proof pending.** `rolling` and `trixie` carry the same
-`F-350`–`F-359` fixups, with FDO sources adapted to each kernel. The new
-offloads are default off; only the routed two-tag push (`W3-2a`) has been seen
-working on a cold board. These fixes passed host checks only:
+**In both branches, newer than the published pair.** `rolling` and `trixie` carry
+the same `F-350`–`F-359` fixups, with FDO sources adapted to each kernel. The
+new offloads are default off. These fixes have passed on both routers:
 
-| Fix | What it changes | Board check still needed |
+| Fix | What it changes | Still open |
 |---|---|---|
-| `F-352` drain | A second `INV0` SYNC after the verified detach replaces the single `FMBM_RST.BSY` poll before the punt profile and RSS scheme are freed | With `W3-7` (P2) |
-| Inner-tag containment (`W3-2a`) | Flows entering on a VLAN with another VLAN above it, or on a bridge PVID, stay in software and cannot hit single-tag records | Spec §1.1, with P3 |
-| `F-359` | Counts finished nftables commits, so an accelerated WireGuard peer must pass new INPUT rules again; a failed delete is held as `WGFP_STUCK` | New INPUT rule against an accelerated peer |
-| `F-343` NAT-T delete | Settles a failed delete before its slot is reused (use-after-free) and removes outbound roots left by a WAN MTU change | SA churn and MTU change on a NAT-T tunnel |
-| All-members rule (`vyos-1x-094`, `vyos-1x-096`) | A bridge or bond is offloaded only if every member port is | Mixed-member bridge and bond |
+| `F-352` punt policer and drain | Meters every routed ehash MISS per port; a second `INV0` SYNC after the verified detach precedes the release of the profile and RSS scheme | Default rates and devlink control (`W3-7`, P2) |
+| Inner-tag containment (`W3-2a`) | Flows entering on a VLAN with another VLAN above it, or on a bridge PVID, stay in software and cannot hit single-tag records | Default-on decision (P3) |
+| `F-359` | Counts finished nftables commits, so an accelerated WireGuard peer must pass new INPUT rules again; a failed delete is held as `WGFP_STUCK` | None |
+| `F-343` NAT-T delete | Settles a failed delete before its slot is reused (use-after-free) and removes outbound roots left by a WAN MTU change | No recorded board result for a WAN MTU change on a NAT-T tunnel |
+| All-members rule (`vyos-1x-094`, `vyos-1x-096`) | A bridge or bond is offloaded only if every member port is | None |
 
 ---
 
@@ -105,11 +104,11 @@ table do not count toward it.
 
 ```mermaid
 flowchart LR
-    H["P1 W2-6 hold-offs: closed on both channels (DUT matrix passed)"] --> PP["P2 W3-7 punt policer: gated, board proof pending"]
+    H["P1 W2-6 hold-offs: closed on both channels (DUT matrix passed)"] --> PP["P2 W3-7 punt policer: silicon path proven, default rates and devlink open"]
     PP --> Q["P3 W3-2a 802.1Q-in-802.1Q: opt-in, board-proven"]
-    Q --> T["P4 W1-8 ESP transport"]
+    Q --> T["P4 W1-8 ESP transport: opt-in, board-proven except K2"]
     T --> TN["P5 W3-3 6in4/4in6"]
-    TN --> MC["P6 W3-5 multicast"]
+    TN --> MC["P6 W3-5 multicast: IPv4 replication proven, fixes await board test"]
     MC --> TR["P7 W3-6 transit tunnels"]
     TR --> R["P8 W4-2/W4-3 recovery"]
     EV["Evidence: W2-1, W2-2, scale/CPS, 64B/IMIX, W4-1"] -.-> R
@@ -120,8 +119,9 @@ resolved FDO ingress and preserves supported bridge and bond paths. Both
 channels passed the focused host suite, including the Trixie port of the
 conntrack-zone and WGFP holds. The exact-candidate DUT matrix passed on both
 channels (Rolling `2026.12.21-1516` on DUT1, Trixie `2026.12.21-1447` on DUT2,
-cold-booted), so P1 is closed. P2's gated F-352 policer is on both channels,
-default off; its punt-path silicon gate remains open. P3's routed two-tag push
+cold-booted), so P1 is closed. P2's F-352 policer is on both channels,
+default off; its punt path is proven on cold-booted silicon, and its default
+rates and devlink control remain open. P3's routed two-tag push
 is proven on a cold-booted DUT1; it stays default off because the routed key
 does not see the inner tag. P4, P5, P6 and P8 are implemented on both channels,
 default off, without board proof.
@@ -130,11 +130,11 @@ P7 remains deferred under its decision memo.
 | Prio | ID | Capability | Current State | Remaining Gate |
 |---|---|---|---|---|
 | P1 | `W2-6` | VRF / receive-handler / xfrm-policy / conntrack-zone hold-offs on shipped fast paths | Closed. FDO checks logical, lower and resolved ingress, including VLANs identified by the tuple VID, and keeps bridge and bond paths only with a matching master. Exact-candidate DUT matrix on `eth3`/`eth4`, both channels cold-booted: routed and VLAN in hardware (9.2–9.4 Gbit/s); VLAN-in-VRF and non-default zone fall back to software and recover to hardware after release; mid-flow VRF attach/release retires and re-offloads every cycle; B7 bridge in hardware (9.4 Gbit/s one-way, 18.0–18.4 Gbit/s bidirectional, v4/v6, reversible PCD); WGFP falls back under inbound XFRM, VRF and macvlan and recovers after removal; active-backup bond in hardware both directions, eth4 clean after release; `fdo-check` READY (44/46 OK, two unrelated carrier warnings) | Carry equivalent holds into P5 before enable. Any VRF or bond cycling test must first install main-table `unreachable` guards for the test subnets: without them, flows created mid-release follow the default route to `eth0` and FDO offloads that leak in hardware |
-| P2 | `W3-7` | CPU exception (punt) policer (`QM_EXPT_RATE`, devlink `punt` trap policer) | Gated F-352 policer is on both channels; host and fixup checks passed. A `rolling` image was cold-booted on DUT1, and both channels report `punt_rate_enable=N`; `devlink trap policer show` lists only SEC policer 2, not punt policer 1, so the punt path remains unvalidated and production enable is rejected. For the board test, the load-time module option `punt_rate_validate=1` (default off, logged as lab only) arms the policer. Defaults are PIR 195,312 pps (the vendor exception rate), CIR 97,656 pps, CBS 1,024 and PBS 2,048 packets. The policer meters every routed ehash MISS, so PIR also caps software forwarding per ingress port (about 2.3 Gbit/s at 1500 bytes). The fix installs and verifies the per-port profile and programs the root/class MISS rows before publication, not after engage. Teardown runs a second `INV0` SYNC after the verified detach; a failed SYNC keeps the profile and RSS scheme. Runtime destroy retains an uncertain profile and blocks slot reuse. F-278 suppresses supported FMan sysfs unbind; PCD release can otherwise not veto devres teardown and is only reachable during immediate action-registration failure before consumers exist. Parser-direct control punts bypass the ehash MISS policer. | With `punt_rate_validate=1` and a PIR of a few packets per second, cold-test the exact MISS-to-PLCR-to-RSS path with single pings, the SYNC drain (a completed `INV0` SYNC after verified detach, before the profile and RSS scheme are released) and re-engage on `eth3`/`eth4`. Verify no-PMR ownership, bounded rate/counters, per-port isolation, non-head misses, and unchanged F-329/F-344. Measure offloaded, software-forwarded and new-connection rates with the policer off and at its defaults before any default-on decision. Then add devlink control. Never flood-test the ingress policer |
+| P2 | `W3-7` | CPU exception (punt) policer (`QM_EXPT_RATE`, devlink `punt` trap policer) | F-352 is on both channels, default off; `punt_rate_enable` still refuses to arm, and the load-time lab option `punt_rate_validate=1` arms it. **MISS→PLCR→RSS passed on both routers from a cold boot** (images `2026.12.31-2221-rolling`, `2026.12.31-2238-trixie`). At CIR 2/PIR 4 pps, CBS 4/PBS 8: single IPv4 and IPv6 pings all pass, 16 of 40 pings in 2.2 s pass (4 pps plus the 8-packet burst), each direction is metered only on its own ingress port, and forwarding recovers at once. 20 release and re-arm cycles per router with pings in flight: no loss, flat MURAM, PCD snapshot identical. At the default rates (PIR 195,312 pps, CIR 97,656 pps, CBS 1,024, PBS 2,048 packets; DUT1 only): offloaded TCP 9.3–9.4 Gbit/s, 80,000 one-way software-forwarded packets at 10k pps and 1,000 new connections/s without loss. **The default burst is too small for 10G TCP starts:** 3 of 4 starts of an 8-stream TCP test lost 850–1,430 packets to the policer before the flows reached hardware; first-second retransmits averaged 984 with it and 182 without (four runs each, separate cold boots), with the same 9.41 Gbit/s. The policer meters every routed ehash MISS, so PIR also caps software forwarding per ingress port (about 2.3 Gbit/s at 1500 bytes). Runtime destroy retains an uncertain profile and blocks slot reuse. F-278 suppresses supported FMan sysfs unbind. Parser-direct control punts bypass the ehash MISS policer. | Choose a policy that does not drop TCP starts before they are offloaded (PBS is already the driver maximum of 2,048), then repeat the start test. Re-check F-329 and F-344 with the policer armed. Then add devlink control for the punt policer and decide on default-on. Software forwarding above PIR is not measured; never flood-test the ingress policer |
 | P3 | `W3-2a` (`G12`) | Two stacked 802.1Q tags, key is port + 5-tuple without the tag (`specs/w3-2-qinq-8021ad-spec.md`) | `F_350.py` (`0x42` `num_hdrs=2`, 16 B param) and routed `fdo.ko` support landed on both channels behind the default-off `qinq_offload` flag; cold DUT1: routed push hits hardware with both tags on the wire, a plain bridge keeps both tags, two-tag ingress stays software. Containment on both channels (host-checked): a flow entering on a VLAN with a second VLAN above it, or on a bridge PVID, stays in software, because a stacked frame could otherwise match a single-tag record with the same outer VID and 5-tuple; board-proven on both channels | Decide on default enable. No `FMPR_PxCTPID` change needed for parity |
-| P4 | `W1-8` | ESP transport mode (vendor `cdx/ask_flowtable_ipsec.c`, `docs/flowtable/ipsec.md:265`) | Implemented on both channels, default off (`ipsec_transport=1`): legacy-protocol PDBs, S/G outbound, in-place inbound ([`w1-8-esp-transport-spec.md`](../specs/w1-8-esp-transport-spec.md)); IPv4 options and IPv6 extension headers refused until K2; board proof K1-K5 pending | Transport encap/decap PDBs with the frame's own IP header length (options included), inbound `xfrm*_transport_finish()` equivalence, cold-device B IPv4 then IPv6 |
+| P4 | `W1-8` | ESP transport mode (vendor `cdx/ask_flowtable_ipsec.c`, `docs/flowtable/ipsec.md:265`) | Implemented on both channels, default off (`ipsec_transport=1`): legacy-protocol PDBs, S/G outbound, in-place inbound ([`w1-8-esp-transport-spec.md`](../specs/w1-8-esp-transport-spec.md)); IPv4 options and IPv6 extension headers refused until K2. **K1, K3 (windows 32 and 64) and K5 passed on both routers from a cold boot**; K4 does not apply (S/G input) | K2: `fdo.ko` must first build per-frame `DPOVRD` header lengths; until then such frames are counted and dropped. K3's window-128 probe needs a test hook, the driver refuses it. Then decide on default-on |
 | P5 | `W3-3` (`G11`) | 6in4 (`sit`) and 4in6 (`ip6_tnl` ipip6) (`specs/w3-3-tunnels-6in4-4in6-spec.md`) | Encap-only offload implemented on both channels, default off (`tunnel_offload`): `fdo.ko` gate, underlay neighbour follow, MTU rule and revocation, `F-358` `0x44` emitter; decap stays software (D2). Both channels carry the D1 delivery patch (`fixes/186`: `DEV_PATH_TUNNEL` hop, `TUNNEL_ENCAP` entry; on 7.4 also 4in6 in the software flowtable), checked in qemu by `tests/flowtable-tunnel-e2e` | B2, B4, B5 and B6 passed on both channels; B1 is shown only by hardware hits, and B3 cannot run because the driver never sets bit 27. Tunnels over a 1500 B underlay stay in software until an oversize host pass exists; decap after `F-266` proof and an SP slot |
-| P6 | `W3-5` (`G6`) | Routed IPv4/IPv6 MFC and bridged MDB multicast, at most 8 listeners (`specs/w3-5-multicast-replicate-spec.md`) | Routed MFC offload implemented on both channels, default off (`fdo.mc_offload`): `F-355` `OWNER_MC` roots in the ROUTED table with `REPLICATE_PKT` (`0x02`) chains of up to 8 members, chain swap + INV0 SYNC, no MURAM writes; bridged MDB tracked only; host, ASan/UBSan and KUnit `fdo_mc` tests pass; silicon unproven | Board proofs P1-P8 (spec A10) on cold device A, eth3 only: IPv4 MFC → IPv6 MFC; bridged MDB after P6 |
+| P6 | `W3-5` (`G6`) | Routed IPv4/IPv6 MFC and bridged MDB multicast, at most 8 listeners (`specs/w3-5-multicast-replicate-spec.md`) | Routed MFC offload implemented on both channels, default off (`fdo.mc_offload`): `F-355` `OWNER_MC` roots in the ROUTED table with `REPLICATE_PKT` (`0x02`) chains of up to 8 members, chain swap + INV0 SYNC, no MURAM writes; bridged MDB tracked only; host, ASan/UBSan and KUnit `fdo_mc` tests pass. **IPv4 `REPLICATE_PKT` works on silicon** (DUT1, cold boot, `rolling`, up to 3 members; P1, P2 and P5 pass) | Board test of three coded fixes: (1) IPv6 groups were always refused, (2) a member port set down administratively stayed in the chain, (3) `rolling` dropped all software-forwarded multicast (`fq` horizon), also with `mc_offload=0` (`fixes/188`). Then P3 (8 members), P4 growth, P7 IPv6, the rest of P8, and `trixie`. Details: spec A11. Bridged MDB after P6 |
 | P7 | `W3-6` | Transit ESP v4/v6 and GRE, IPIP, 6in4 over IPv4, untranslated, keyed on address pair + protocol (vendor `docs/flowtable/transit.md`, cdx `transit`, patch 174) | **Deferred by [`specs/p0-7-transit-tunnels-decision.md`](../specs/p0-7-transit-tunnels-decision.md)** (upstream `nf_flowtable` offloads TCP/UDP only; vendor relies on an out-of-tree hook). `fdo_flow_offload.c` admits ports-bearing TCP/UDP only (`:2252`). Until re-opened this is a recorded parity exception | Re-open only under the memo's trigger (a) or (b). Trigger (b) needs both a silicon-qualified `W3-5` 3-tuple table and an operator workload that software forwarding cannot carry; then cold device A one protocol at a time (ESP, GRE, IPIP, 6in4) |
 | P8 | `W4-2` / `W4-3` | Datapath restart and same-boot recovery after an unproven delete | `F-356` opt-in port recovery and `fe_orphan_readmit` implemented on both channels, default off, host fault tests pass; cold-board proof (spec §8) pending | `W4-2` gate below; `W4-3`: retire and readmit after an unproven delete without a cold boot, flat MURAM/FQ/BMan |
 
@@ -209,7 +209,7 @@ at least monthly.
 | **`F-308` `vlan-port-9k` bidir `-2.4%..-3.5%` residual** | 9k collapse fixed by `F-316`; remaining mEMAC `rdrp` loss awaiting `P0-4` 80 vs 112 KiB RX FIFO A/B (`FDO-JUMBO-MTU-PLAN.md`) |
 | **`M3-3f` port recovery (`fman_pcd_port_recover`)** | Default refused (`F-291`, `-EOPNOTSUPP`); `F-356` lab opt-in `fe_port_recover=1` recovers from the owned allocation behind ownership, applicability and quiescence checks, not yet board-proven |
 | **VRF / receive-handler / zone hold-offs (`W2-6`)** | Closed on both channels: exact-candidate DUT matrix passed (see §2.1) |
-| **No production CPU punt policer (`W3-7`)** | Only the SEC path is policed (`F-344`). The gated F-352 candidate covers ehash misses, not parser-direct punts; cold verification and devlink control remain open |
+| **No production CPU punt policer (`W3-7`)** | Only the SEC path is policed (`F-344`). F-352 covers ehash misses, not parser-direct punts. It works on silicon but at its default rates drops packets of starting 10G TCP flows; rate policy and devlink control remain open |
 | **VPP ZC refill under flood** | Refill freeze tracked in `VPP-AFXDP-ZC-FULLSPEED.md` (`T-OA-E1`–`E3`) |
 | **Short non-IP bridge frames & 10G remote-carrier drop** | Bridge restricted to v4/v6 until `W2-3`; carrier invalidation awaiting `W2-4` |
 | **`W3-1` DSCP→PCP map unproven on silicon** | `F_354.py` owns the 8-byte FMan-global map at `fe_int_buf_off + 0x8000` (single owner port, byte write/readback, replay on internal-buffer init); the `DSCP >> 3` index and the 2-tag rewrite target are vendor-source facts not yet captured on a cold device A (`specs/w3-1-dscp-pcp-spec.md` §3.5); QinQ with bit 30 stays refused |
@@ -295,7 +295,7 @@ candidate; the other scans run on every candidate build.
 
 1. **Immediate board & release gates:** Qualify the next pair (all seven gates and the 12 h soak), prove the fixes listed under Current Baseline, `P0-4` 9k RX FIFO A/B, and already-coded board checks (`vyos-1x-069` VPP MTU, `T-FR-PQ1`–`PQ4`, `T-FR-X3` `nft ingress flags offload`, `T-FR-X4` `show system acceleration`, `W2-5` A11 fragment battery).
 2. **`trixie` & VPP 26.10 qualification:** `TX-2` and the `TX-4` board comparison → `T-FR-V1`–`V3` & `T-OA-E1`–`E3` (VPP 26.10 P2–P7) → `TX-5`/`TX-7` → Linux `7.4` defect re-tests (`TX-6`, `T-FR-C5`, `Q3`, `N1`–`N4`).
-3. **Vendor parity and reliability:** With `W2-6` (P1) closed on both channels, qualify the gated `W3-7` punt policer (P2) on cold silicon. Then `W1-8` ESP transport mode → `W3-3` 6in4/4in6 → `W3-5` multicast → `W4-2`/`W4-3` recovery. `W3-6` transit tunnels (P7) stay deferred and do not hold up recovery. Run alongside: `T-OA-D4` 60-cycle WGFP post-`F-338` soak, parity evidence (`W2-1` PPPoE 10k soak, `W2-2` B7b, scale/CPS, 64 B/IMIX), `W2-4`, IPsec `§2g` VTI outbound steering, and `W4-1` 24 h soak.
+3. **Vendor parity and reliability:** With `W2-6` (P1) closed on both channels, settle the default rates and devlink control of the `W3-7` punt policer (P2; silicon path proven). Then the board test of the `W3-5` multicast fixes (the `rolling` software-multicast loss affects shipped images) → `W1-8` K2 → `W3-3` 6in4/4in6 → `W4-2`/`W4-3` recovery. `W3-6` transit tunnels (P7) stay deferred and do not hold up recovery. Run alongside: `T-OA-D4` 60-cycle WGFP post-`F-338` soak, parity evidence (`W2-1` PPPoE 10k soak, `W2-2` B7b, scale/CPS, 64 B/IMIX), `W2-4`, IPsec `§2g` VTI outbound steering, and `W4-1` 24 h soak.
 4. **Beyond-parity silicon:** `W3-1` DSCP→PCP cold-board proof, `W3-2b` 802.1ad, `W2-3` non-IP de-risk → `W3-4` PPPoE-session bridging.
 5. **New feature programs:** Tailscale + Headscale DUT qualification (`TAILSCALE-HEADSCALE-WGFP-PLAN.md`), VyView panels (`T-FR-U2`/`U3`), DNS RPZ qualification (`DNS-FORWARDING-FILTERING-PLAN.md`), `T-FR-X1`/`X2`/`X5`–`X16` differentiators, and first non-LS1046A board port (`T-FR-P3`).
 

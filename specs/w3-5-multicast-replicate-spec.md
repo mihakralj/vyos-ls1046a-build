@@ -1,6 +1,6 @@
 # W3-5 (`G6` / `#25`): Multicast Offload (`REPLICATE_PKT` `0x02`) Specification
 
-**Status: Bounded replication-group model, IPv4/IPv6 multicast MAC derivation, port-down pruning, and `table_full` exhaustion host tests landed; silicon bring-up gated on cold device A (IPv4 routed MFC -> IPv6 routed MFC -> bridge MDB).**
+**Status: Bounded replication-group model, IPv4/IPv6 multicast MAC derivation, port-down pruning, and `table_full` exhaustion host tests landed; IPv4 routed replication works on silicon; fixes for three defects found there await a board test (A11).**
 
 ## 1. Architecture & Hard Bounds
 
@@ -290,8 +290,8 @@ vendor-style key. This is open item D2.
 
 - qdrant gate: `REPLICATE_PKT`, `multicast replicate MURAM`, `W3-5`,
   `MURAM allocator ownership`, ehash INV0 SYNC retirement and quiescence, and
-  two qdrant-docs queries on the FMan Frame Replicator. qdrant holds no
-  silicon observation of `REPLICATE_PKT`. It does record the walker fact that
+  two qdrant-docs queries on the FMan Frame Replicator. `REPLICATE_PKT` has
+  since been observed on silicon (A11). It does record the walker fact that
   a bucket record's next pointer is not followed on mismatch, the F-269/F-271
   SYNC timeout and quarantine semantics, the MURAM use of about 52.9 KB, and
   the missing IPv6 fragmenter punt (F-262).
@@ -395,3 +395,24 @@ All proofs on cold device A, eth3 only, never eth0, low-rate traffic only.
 - **P7.** IPv6 with `UPDATE_HOPLIMIT` and 33:33 MAC, then member MTU refusal.
 - **P8.** Port down and up and module unload with live groups: chains are
   drained and `dma_pool_destroy` completes without warnings.
+
+### A11. Board results
+
+DUT1, `2026.12.31-2221-rolling` (6.18.71), cold boot, ingress eth3, IPv4, 100 packets/s, sequence-numbered, IP and UDP checksums verified at the receivers. `trixie` has not been tested with `mc_offload=1`.
+
+| Test | Result |
+| --- | --- |
+| P1 | Pass: 26,996 bytes of MURAM free before and after |
+| P2 | Pass with two and three members: one copy per frame and port, TTL 16 to 15, MAC `01:00:5e:...`, no reordering; the MFC packet count stands still while the root is installed |
+| P3 | Not run (8 members). A VLAN member is refused (`refused_oif`) |
+| P4 | Shrinking the set swaps the chain without loss. Growth deletes the root and relearns in software, which loses packets on every member because of defect 1 |
+| P5 | Pass at this rate: chain swaps and root deletes under traffic, no FMan error, stall or SYNC timeout |
+| P6 | Not run (bridged groups are not installed) |
+| P7 | IPv6 fails (defect 2). A member MTU below the ingress MTU withdraws the root, and restoring it reinstalls |
+| P8 | Port down fails (defect 3); the other members lose nothing. Live roots hold a reference on `fdo.ko`; unload was not attempted |
+
+Defects found in that image. All three are fixed in the source and covered by host tests; the board test is pending.
+
+1. **Software-forwarded multicast is dropped on 6.18, also with `mc_offload=0`.** 200 of 200 packets lost from a cold boot. `ipmr_forward_finish()` and `ip6mr_forward2_finish()` do not call `skb_clear_tstamp()` as `ip_forward()` does, so `fq` reads the wall-clock receive timestamp as a send time and drops the packet (`FQ_HORIZON_LIMIT`, `horizon_drops`). With the offload on, this loses the packets sent before a root is installed (about 11 at 100 packets/s) and every packet of a refused group. IPv6 behaved the same (1,200 of 1,200 lost). Fix: `fixes/188-ipmr-clear-receive-timestamp.patch`, `rolling` only. On 7.4, `fq` converts the timestamp to the monotonic clock and IPv4 passed 200 of 200.
+2. **IPv6 groups are never offloaded.** `fdo_mc_mfc_event()` and `fdo_mc_vif_event()` compare the table with `RT_TABLE_DEFAULT` (253); the ip6mr default is `RT6_TABLE_DFLT`, which is `RT6_TABLE_MAIN` (254). Entries counted as `refused_mroute_table`. Fix: `fdo_mc_dflt_table()`.
+3. **A member set down administratively stays in the chain.** `fdo_mc_nd_event()` uses `netif_oper_up()`, which still reads up at `NETDEV_DOWN`, and linkwatch sends no `NETDEV_CHANGE` for a port without `IFF_UP`. The root kept the port for the 6 s it was down and dropped it only at the next `NETDEV_UP`. Fix: `fdo_mc_dev_up()` also checks `netif_running()`.

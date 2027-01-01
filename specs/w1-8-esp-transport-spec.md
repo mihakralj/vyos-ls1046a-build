@@ -156,6 +156,20 @@ The board runs the paired build. Only small known-answer flows are needed, with 
 - **K4.** Only if T3 chooses memmove: an outbound frame with a 60 B IPv4 header decrypts at the peer.
 - **K5. Mixed SAs.** A tunnel SA and a transport SA run on the same device at the same time, and the tunnel path shows no regression (W1-5 inbound and W1-x outbound counters).
 
+### 6.1 Board results
+
+Both routers, cold boot, `ipsec_transport=1`, images `2026.12.31-2221-rolling` (6.18.71) and `2026.12.31-2238-trixie` (7.4.0), over the direct 1G link, manual keys. Each router was the offload side against software ESP on the other.
+
+| Test | Result |
+| --- | --- |
+| K1 | Pass, 16 of 16: GCM-128, GCM-256, CBC-128+HMAC-SHA256 and CTR-128+HMAC-SHA256, IPv4 and IPv6, both routers. All pings answered (56 B and 1300 B), packet counts match on both ends, only ESP on the wire |
+| K2 | Not run: the driver refuses these frames. The refusal works both ways for IPv4 options and IPv6 hop-by-hop headers: 3 of 3 counted (`XfrmOutStateProtoError`, `XfrmInStateProtoError`) and dropped, nothing sent in clear, later traffic unaffected |
+| K3 | Pass for windows 32 and 64, IPv4 and IPv6: replayed and out-of-window packets dropped and counted in `XfrmInStateSeqError`, no valid packet refused. Window 128 is refused at SA creation, so ARS `10` stays untested |
+| K4 | Not applicable (S/G input) |
+| K5 | Pass: an offloaded ESN tunnel with window 128 forwarded 906-907 Mbit/s alone and 897-898 Mbit/s with transport SAs carrying pings (120 of 120 answered), under 1 % CPU in both cases. Paced at 600 Mbit/s the tunnel had no retransmits |
+
+TCP between the routers over a transport SA reached 743-917 Mbit/s with no retransmits; transport runs on the CPUs (8-42 %).
+
 ## 7. Evidence
 
 - LS1046A SEC RM (LS1046ASECRM):
